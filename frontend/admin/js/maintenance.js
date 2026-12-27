@@ -779,12 +779,12 @@ function mtPlayWire() {
     // the arrow keys step from one saved moment to the next, because a step of the slider itself is one millisecond
     P.range.addEventListener('keydown', (e) => {
         const p = mt.play;
-        if (!p || !p.stops.length) return;
-        const i = p.stops.indexOf(p.t), last = p.stops.length - 1;
+        if (!p || !(p.points || p.stops).length) return;
+        const points = p.points || p.stops, i = points.indexOf(p.t), last = points.length - 1;
         const to = { ArrowLeft: i - 1, ArrowDown: i - 1, ArrowRight: i + 1, ArrowUp: i + 1, PageDown: i - 10, PageUp: i + 10, Home: 0, End: last }[e.key];
         if (to === undefined) return;
         e.preventDefault();
-        mtPlayGo(p.stops[Math.max(0, Math.min(last, to))]);
+        mtPlayGo(points[Math.max(0, Math.min(last, to))]);
     });
 }
 
@@ -811,7 +811,7 @@ function mtPlayShow(on, text) {
 // timeline block that was clicked ({ from, to }) when it had a warning or a failure, so the slider lands on its worst
 // saved moment instead of the clicked spot. pin: { inc, stop } when an incident stop outside the loaded stretch asked
 // for the stretch around it, so the playback lands on that stop and keeps the incident chosen. { id }: an incident that
-// opened at that moment (mtPlayIncident)
+// opened at that moment (mtPlayIncident). { sign }: the row of a sign off that was answered then (mtPlaySignOff)
 async function mtPlayStart(at, block, pin) {
     if (mt.play || !mt.twin || mt.twinDead) return;
     const now = Math.max(mtPlayNow(), pin ? at : 0);
@@ -819,7 +819,7 @@ async function mtPlayStart(at, block, pin) {
     if (Number.isFinite(at) && !asked) return;
     const to = asked ? asked.to : now, from = asked ? asked.from : to - MT_PLAY_SPAN_MS;
     const stretch = to < now ? 'the 24 hours around ' + mtPlayClock(at) : 'the last 24 hours';
-    const my = mt.play = { data: null, from, to, t: null, stops: [], pin: pin && pin.inc ? pin.inc : null };
+    const my = mt.play = { data: null, from, to, t: null, stops: [], pin: pin && pin.inc ? pin.inc : null, sign: pin && pin.sign ? { row: pin.sign, at } : null };
     const P = mt.el.play;
     // the dots and lines in flight belong to now, so they stop, and a replay still waiting is dropped
     mt.twin.stopMotion();
@@ -836,7 +836,8 @@ async function mtPlayStart(at, block, pin) {
         my.from = my.data.from;
         my.to = my.data.to;
         my.stops = maintenancePlayback.stops(my.data, my.from, my.to);
-        if (!my.stops.length) { P.say.textContent = 'Nothing was saved in ' + stretch + '.'; return; }
+        if (my.sign) my.points = maintenancePlayback.withStop(my.stops, at);
+        if (!(my.points || my.stops).length) { P.say.textContent = 'Nothing was saved in ' + stretch + '.'; return; }
         P.range.min = String(my.from);
         P.range.max = String(my.to);
         const span = my.to - my.from;
@@ -848,6 +849,7 @@ async function mtPlayStart(at, block, pin) {
         P.range.disabled = false;
         P.range.focus({ preventScroll: true });
         if (pin && pin.stop) { mtPlayStop(pin.stop, true); return; }
+        if (my.sign) { mtPlayGo(at); return; }
         if (pin) { mtPlayOpening(my, pin.id, at); return; }
         const worst = block ? maintenancePlayback.worst(my.data, block.from, block.to) : null;
         mtPlayGo(Number.isFinite(worst) ? worst : asked ? Math.min(at, now) : my.stops[my.stops.length - 1]);
@@ -903,11 +905,22 @@ function mtPlayOpening(p, id, at) {
     if (!p.pin) say.textContent = 'What is saved of that time does not hold this incident. ' + say.textContent;
 }
 
+// "Show in the live twin" of a sign off. row: its row of submission_traces, at: when its answer went out, or its arrival when it
+// got none. That moment becomes one more stop (p.points), where this sign off always plays. The saved moments (p.stops) stay as they
+// are, so the count, the holes on the track and the stops of an incident do not know it. false: it cannot be played back, and
+// nothing has changed
+function mtPlaySignOff(row, at) {
+    if (!mtPlayCan(at)) return false;
+    mtPlayAt(at, null, { sign: row });
+    return true;
+}
+
 // stop: the incident stop that asked for this moment, so its button shows as pressed and the incident stays chosen
 function mtPlayGo(want, stop) {
     const p = mt.play, P = mt.el.play;
-    if (!p || !p.stops.length || !Number.isFinite(want)) return;
-    const t = maintenancePlayback.nearest(p.stops, want);
+    if (!p || !Number.isFinite(want)) return;
+    const points = p.points || p.stops, t = maintenancePlayback.nearest(stop ? p.stops : points, want);
+    if (t === null) return;
     p.t = t;
     P.range.value = String(t);
     const when = mtPlayClock(t);
@@ -916,14 +929,16 @@ function mtPlayGo(want, stop) {
     P.tag.textContent = 'Playback · ' + when;
     // the tag takes the place of the Drag to turn hint, so the labels keep off it the same way
     if (P.tag.hidden) { P.tag.hidden = false; mt.el.turn.hidden = true; if (mt.twin) mt.twin.setAvoid(P.tag); }
-    const said = maintenancePlayback.journeysSay(p.data, maintenancePlayback.journeysAt(p.data, p.stops, t, MT_PLAY_DOTS));
+    const said = maintenancePlayback.journeysSay(p.data, maintenancePlayback.journeysAt(p.data, points, t, MT_PLAY_DOTS, p.sign));
     const st = maintenancePlayback.stateAt(p.data, t), alarms = maintenancePlayback.alarmsSay(st.o.alarms);
     // a moment picked on the slider chooses the incident open then, unless the chosen one is still open in the same
     // stretch (a reopened incident is a new stretch, with its own three stops)
     if (!stop && st.incidents.length && !(p.pin && st.incidents.some((inc) => inc.id === p.pin.id && inc.openedAt === p.pin.openedAt))) p.pin = st.incidents[0];
     if (p.pin) p.pin = maintenancePlayback.pinAt(p.data, p.pin, t); // its title can change while it is open
     mtPlayStopsShow(p, stop);
-    P.say.textContent = (stop === 'after' ? miStopAfter(p.pin) : stop ? MT_STOP_SAY[stop] : '') + 'Saved moment ' + (p.stops.indexOf(t) + 1) + ' of ' + p.stops.length + (said ? ' · ' + said : '') + (alarms ? ' · ' + alarms : '');
+    const n = p.stops.indexOf(t) + 1, saved = n ? 'Saved moment ' + n + ' of ' + p.stops.length : p.stops.length ? '' : 'Nothing was saved in these 24 hours';
+    const sign = p.sign && p.sign.at === t ? (rfTotal(p.sign.row) === null ? 'When this sign off arrived. ' : 'When the answer to this sign off went out. ') : '';
+    P.say.textContent = (stop === 'after' ? miStopAfter(p.pin) : stop ? MT_STOP_SAY[stop] : sign) + [saved, said, alarms].filter(Boolean).join(' · ');
     // the bars show the server PC readings of that minute, saved by the Hardware page sampler
     const load = maintenancePlayback.loadAt(p.data, t);
     if (mt.twin) mt.twin.setBars(load, 300, load ? 'saved then' : 'not saved then');
@@ -943,11 +958,12 @@ const MT_PLAY_SETTLE_MS = 350;
 function mtPlayDots(my, t) {
     if (mt.play !== my || my.t !== t || !mt.twin || !mt.twin.pulse || typeof rfDotItem !== 'function') return;
     try {
-        const fb = maintenancePlayback.journeysAt(my.data, my.stops, t, MT_PLAY_DOTS);
-        const items = fb.items.map(rfDotItem).filter((it) => Number.isFinite(it.receivedAt));
+        const fb = maintenancePlayback.journeysAt(my.data, my.points || my.stops, t, MT_PLAY_DOTS, my.sign);
+        const rows = fb.own ? [fb.own].concat(fb.items.filter((j) => j !== fb.own)) : fb.items;
+        const items = rows.map(rfDotItem).filter((it) => Number.isFinite(it.receivedAt));
         const clock = (ms) => new Date(ms).toLocaleTimeString('en-SG', { hour: 'numeric', minute: '2-digit' });
         const plans = maintenanceTwinPlan.past(items, (it) => 'Then · ' + clock(it.receivedAt), t);
-        const row = (id) => fb.items.find((t) => String(t.id) === id);
+        const row = (id) => rows.find((t) => String(t.id) === id);
         if (plans.length) mt.twin.pulse(plans, (id) => { if (mt.play === my) { mtTwinSmaller(); rfOpen(id, row(id)); } });
     } catch (err) {
         // a past dot is extra: the playback keeps working without it

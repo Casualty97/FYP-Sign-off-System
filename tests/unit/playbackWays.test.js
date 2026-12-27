@@ -1,6 +1,7 @@
 // Owner: Role 3, Jun Kai.
-// The ways into the live twin's playback at one past moment: from an incident to its opening, and back to live. The real
-// scripts of the Maintenance page run here on a small stand in for the browser. Run: npm run test:unit
+// The ways into the live twin's playback at one past moment: from an incident to its opening, from a sign off to the moment
+// its answer went out, and back to live. The real scripts of the Maintenance page run here on a small stand in for the
+// browser. Run: npm run test:unit
 // <Jun Kai start>
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -24,7 +25,7 @@ function pageAt(now, answer) {
         focus() { if (!this.disabled && !this.hidden) page.document.activeElement = this; }, querySelector: () => null, ...more });
     const keys = Object.fromEntries(['before', 'worst', 'after'].map((k) => [k, el(k)]));
     const page = vm.createContext({ console, matchMedia: () => ({ matches: true }), setInterval() {}, addEventListener() {}, clearTimeout() {}, setTimeout: (f) => waits.push(f),
-        maintenanceDependencies: require('../../backend/features/maintenance/dependencies'), miMs: (v) => Date.parse(v), incidentText: String, incidentFind: () => null, incidentsDetail: new Map(), incidentsPageOpen: () => false,
+        maintenanceDependencies: require('../../backend/features/maintenance/dependencies'), incidentText: String, incidentFind: () => null, incidentsDetail: new Map(), incidentsPageOpen: () => false,
         document: { activeElement: null, addEventListener() {}, createElement: () => el('tag'), getElementById: () => null, querySelector: () => null },
         incidentsFetch: async (url) => { const [, from, to] = /from=(\d+)&to=(\d+)/.exec(url).map(Number); log.push('read'); return { playback: { from, to, ...answer(from, to) } }; } });
     vm.runInContext(`Date = class extends Date { constructor(...given) { super(...(given.length ? given : [${now}])); } static now() { return ${now}; } };
@@ -134,7 +135,105 @@ test('the twin comes into view, and the keyboard goes to the slider and after "B
     assert.deepEqual([none.log, none.P.box.hidden, none.mt.el.note.hidden], [['to note'], true, false]);
 });
 
-// ---- its two buttons ----
+// ---- the sign off ----
+
+const at = (row) => { const steps = [row.line_ms, row.gate_ms, row.save_ms, row.reply_ms]; return Date.parse(row.received_at) + (steps.includes(null) ? 0 : steps.reduce((a, b) => a + b, 0)); };
+const signOff = (id, arrived, save = 60, more) => ({ id, feedback_id: id, server: 'main', outcome: 'saved', received_at: iso(arrived), line_ms: 5, gate_ms: 2, save_ms: save, reply_ms: 8, committed_at: iso(arrived + 7 + save), email_state: 'none', email_ms: null, wall2d_ms: null, wall3d_ms: null, ...more });
+const came = (...rows) => rows.map((r) => ({ ...r, t: Date.parse(r.received_at) }));
+async function signed(data, row, now = T + DAY) {
+    const p = pageAt(now, () => data), said = p.page.mtPlaySignOff(row, at(row));
+    await new Promise(setImmediate);
+    p.settle();
+    return { ...p, said, dot: () => p.dots[p.dots.length - 1].map((d) => [d.id, d.end.text]), text: () => p.P.say.textContent, key: (key) => p.P.range.on.keydown({ key, preventDefault() {} }) };
+}
+
+test('a sign off opens the playback when its answer went out, plays there, and that stop is no saved moment', async () => {
+    const me = signOff(41, T + 2 * MIN), p = await signed({ ...snaps(-10, 0, 20), journeys: came(signOff(40, T + MIN), me, signOff(42, T + 3 * MIN)) }, me);
+    assert.deepEqual([p.said, p.at() - T, p.dot()], [true, 2 * MIN + 75, [['41', 'Saved · 75 ms'], ['40', 'Saved · 75 ms']]]);
+    assert.equal(p.text(), 'When the answer to this sign off went out. 2 feedback since the moment before');
+    // no check was saved from 10:30 to 10:50: the stop in the middle leaves that hole on the track, and the count too
+    assert.equal(p.P.gaps.innerHTML, (await opened({ ...snaps(-10, 0, 20), incidents: [] }, '12', 2, T + DAY)).P.gaps.innerHTML);
+    p.key('ArrowRight');
+    assert.deepEqual([p.at() - T, p.text()], [20 * MIN, 'Saved moment 3 of 3 · 1 feedback since the moment before']);
+    p.key('ArrowLeft');
+    p.key('ArrowLeft');
+    assert.deepEqual([p.at() - T, p.text()], [0, 'Saved moment 2 of 3']);
+    p.page.mtPlayGo(T + 3 * MIN);
+    assert.equal(p.at(), at(me), 'the slider reaches it as well');
+    p.P.live.on.click();
+    assert.deepEqual([p.mt.play, p.focus()], [null, 'open']);
+});
+
+test('one that got no answer opens when it arrived', async () => {
+    const left = signOff(41, T + 2 * MIN, null, { outcome: 'client_gone', feedback_id: null, reply_ms: null, committed_at: null });
+    const p = await signed({ ...snaps(0, 5), journeys: came(left) }, left);
+    assert.deepEqual([p.at() - T, p.dot(), p.text()], [2 * MIN, [['41', 'No answer by then']], 'When this sign off arrived. 1 feedback since the moment before']);
+});
+
+test('a slow sign off plays first when more than three came in while it waited, also after a saved moment', async () => {
+    const me = signOff(41, T - MIN, 3 * MIN), late = [42, 43, 44, 45].map((id, i) => signOff(id, T + (i + 1) * 1000));
+    let p = await signed({ ...snaps(-5, 0, 5), journeys: came(me, ...late) }, me);
+    assert.deepEqual(p.dot(), [['41', 'Saved · 3 min 0 s'], ['44', 'Saved · 75 ms'], ['45', 'Saved · 75 ms']]);
+    assert.equal(p.text(), 'When the answer to this sign off went out. 4 other feedback since the moment before, this one and the last 2 play');
+    p = await signed({ ...snaps(-5, 5), journeys: came(me, ...late) }, me);
+    assert.deepEqual([p.dot().map(([id]) => id), p.text()], [['41', '44', '45'], 'When the answer to this sign off went out. 5 feedback since the moment before, this one and the last 2 play']);
+    p.key('ArrowLeft');
+    p.settle();
+    assert.equal(p.dots.length, 1, 'only at its own stop');
+});
+
+test('its own dot also plays when the feedback of that time could not be read, was cut, or is gone', async () => {
+    const me = signOff(41, T + 2 * MIN), say = 'When the answer to this sign off went out. ';
+    for (const [more, text] of [[{ journeys: null }, 'The other feedback could not be read'], [{ journeys: [] }, 'No other feedback was recorded in this stretch'], [{ journeys: came(signOff(1, T)), journeysCut: T }, 'Too much other feedback in these 24 hours to show it from here on']]) {
+        const p = await signed({ ...snaps(0, 5), ...more }, me);
+        assert.deepEqual([p.dot(), p.text()], [[['41', 'Saved · 75 ms']], say + text]);
+    }
+    const alone = await signed({ snaps: [], journeys: came(me) }, me);
+    assert.deepEqual([alone.dot(), alone.text()], [[['41', 'Saved · 75 ms']], say + 'Nothing was saved in these 24 hours · 1 feedback since the start of this stretch · Whether fault alarms were on was not saved then']);
+});
+
+test('a sign off that cannot be played back answers false and changes nothing', () => {
+    const p = pageAt(T + 9 * DAY, () => ({})), me = signOff(41, T);
+    p.mt.play = { stops: [] };
+    assert.deepEqual([p.page.mtPlaySignOff(me, at(me)), p.log, p.mt.play], [false, [], { stops: [] }]);
+});
+
+test('100 random kiosks: the extra stop plays its sign off, changes no saved moment, and every feedback has one stop', async () => {
+    let seed = 7, data = null;
+    const rnd = (n) => { seed = (seed * 48271) % 2147483647; return seed % n; };
+    const p = pageAt(T + DAY, () => data), { pb } = p.page, seen = { before: 0, after: 0, same: 0, pair: 0, crowd: 0, left: 0 };
+    for (let k = 0; k < 100; k += 1) {
+        const rounds = Array.from({ length: 30 }, (_, i) => T + i * 5 * MIN + rnd(9000)).filter(() => rnd(4)), rows = [];
+        for (let i = 0; i < 25; i += 1) {
+            const near = rows.length && !rnd(3) ? Date.parse(rows[rows.length - 1].received_at) + rnd(3) * 400 : T - 20 * MIN + rnd(190 * MIN), save = rnd(4) ? rnd(90) : rnd(200000);
+            rows.push(signOff(i + 1, near, save, rnd(6) ? {} : { reply_ms: null, outcome: 'client_gone' }));
+        }
+        const times = rows.map(at), pick = [() => times.indexOf(Math.min(...times)), () => times.indexOf(Math.max(...times)), () => rows.findIndex((r, i) => times.indexOf(times[i]) !== i || rows.findIndex((x) => x.received_at === r.received_at) !== i), () => rnd(25)][k % 4](), me = rows[Math.max(0, pick)], M = at(me);
+        if (k % 8 === 3) rounds.push(M); // saved in the same millisecond
+        data = { snaps: rounds.sort((a, b) => a - b).map((t) => ({ t, alarms: 'on' })), health: rounds.map((t) => ({ key: 'database', t, status: rnd(5) ? 'ok' : 'down' })), journeys: came(...rows).sort((a, b) => a.t - b.t), incidents: [incident(12, 30, 60, 'x')] };
+        p.page.mtPlayEnd();
+        p.dots.length = 0;
+        assert.equal(p.page.mtPlaySignOff(me, M), true);
+        await new Promise(setImmediate);
+        p.settle();
+        const play = p.mt.play, saved = pb.stops(play.data, play.from, play.to), points = [...new Set([...saved, M])].sort((a, b) => a - b), i = points.indexOf(M);
+        assert.deepEqual([play.t, plain(play.stops), plain(play.points)], [M, plain(saved), points], `kiosk ${k}`);
+        // the dots: this one first, then the last ones that came in since the stop before
+        const from = i ? points[i - 1] : play.from - 1, others = data.journeys.filter((j) => j.t > from && j.t <= M && j.id !== me.id).slice(-2).map((j) => String(j.id));
+        assert.deepEqual(p.dots[0].map((d) => d.id), [String(me.id), ...others], `kiosk ${k}`);
+        if (me.reply_ms !== null) assert.match(p.dots[0][0].end.text, /^Saved/, 'its answer had just gone out');
+        // every feedback belongs to one stop, and the count under the twin holds all of a stop
+        const all = points.flatMap((t) => { const fb = pb.journeysAt(play.data, play.points, t, 99, play.sign); return fb.items.map((j) => j.id); });
+        assert.deepEqual(all.sort((a, b) => a - b), data.journeys.filter((j) => j.t <= points[points.length - 1]).map((j) => j.id).sort((a, b) => a - b), `kiosk ${k}`);
+        const three = pb.journeysAt(play.data, play.points, M, 3, play.sign);
+        assert.equal(three.items.length + three.more, data.journeys.filter((j) => j.t > from && j.t <= M).length);
+        assert.equal(/Saved moment/.test(p.P.say.textContent), saved.includes(M));
+        for (const [key, is] of Object.entries({ before: M < saved[0], after: M > saved[saved.length - 1], same: saved.includes(M), pair: rows.some((r) => r !== me && r.received_at === me.received_at), crowd: three.more > 0, left: me.reply_ms === null })) seen[key] += is ? 1 : 0;
+    }
+    assert.ok(Object.values(seen).every((n) => n >= 3), `each edge came up: ${JSON.stringify(seen)}`);
+});
+
+// ---- the two buttons of an incident ----
 
 const routes = incidentRoutes();
 // the foot of the panel and of the file of one incident at the minute now. events: [minute, type]
