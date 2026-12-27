@@ -71,6 +71,17 @@ test('the nearest sign offs come first, however many there are, and the count is
     assert.deepEqual([none.count, none.before, none.after, none.from, none.to, times(none)], [0, T(10, 0), null, T(10, 25), NOW, [T(10, 0), T(-30, 0)]]);
 });
 
+test('rows that are later than now are found too, up to a day, because the clock of the PC can have been put back', async () => {
+    assert.deepEqual(times(await ask({ at: T(10, 48) }, { rows: [T(10, 40), T(10, 55), NOW + DAY, NOW + DAY + 1] })), [T(10, 55), T(10, 40), NOW + DAY]);
+});
+
+test('sign offs of the same moment have one order in both questions, or the next page could repeat one or leave one out', async () => {
+    const w = world({ rows: [T(10, 20)] });
+    await ask({ at: T(10, 30) }, w);
+    const orders = w.asked.filter((sql) => /ORDER BY t\./.test(sql)).map((sql) => /ORDER BY (.*) LIMIT/.exec(sql)[1]);
+    assert.deepEqual(orders, ['t.received_at, t.id', 't.received_at DESC, t.id DESC'], 'MySQL promises no other one');
+});
+
 test('a stretch comes oldest first in pages of 20, each sign off once', async () => {
     for (const n of [0, 1, 20, 21, 200, 201, 2340]) {
         const w = world({ rows: list(n, (i) => T(9, 0) + i * 1000) }), seen = [];
