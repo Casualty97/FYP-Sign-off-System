@@ -156,6 +156,9 @@ test('a COMMIT that hangs longer than the 15 minutes of looking: the same sign o
     Object.assign(kiosk.mysql, { mute: COMMIT, times: 1, saved: 'locked' });
     assert.match((await kiosk.signOff('a')).text, /could not check/);
     await wait(600);
+    Object.assign(kiosk.mysql, { mute: /^SELECT metadata/, times: 1 }); // and one of its questions gets no answer
+    const asked = kiosk.count(/^SELECT metadata/);
+    while (kiosk.count(/^SELECT metadata/) < asked + 4) await wait(5);
     assert.match((await kiosk.signOff('a')).text, /could not check/);
     assert.equal(kiosk.count(/^INSERT INTO feedback \(/), 1);
     kiosk.mysql.saved = true;
@@ -213,6 +216,7 @@ test('no free connection: the work ends before anything is sent, and the connect
     for (const connection of taken) connection.release();
     await settle();
     assert.equal(kiosk.count(/^START TRANSACTION/), 0);
+    assert.equal(require('../../backend/core/answerLimit').wasSilent(), true, 'this is a silence too, so the next sign off leaves the gate out');
     const again = await all();
     for (const connection of again) connection.release();
     assert.deepEqual([ends, again.filter(Boolean).length], [1, 10]);

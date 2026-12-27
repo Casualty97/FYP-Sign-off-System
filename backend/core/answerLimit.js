@@ -48,7 +48,7 @@ function closeAfter(connection, ms, callback) {
 // A connection of this pool. One that comes too late goes back unused
 function connectionOf(pool, ms, callback) {
     let late = false;
-    const stop = whenQuiet(ms, () => { late = true; callback(noAnswer(ms)); });
+    const stop = whenQuiet(ms, () => { late = true; silences += 1; callback(noAnswer(ms)); });
     pool.getConnection((error, connection) => {
         stop();
         if (late) connection?.release(); else callback(error, connection);

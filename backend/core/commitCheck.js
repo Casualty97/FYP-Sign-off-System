@@ -92,7 +92,7 @@ function follow(connect, save) {
     commit.lookOnce = async () => {
         const answer = await ask(connect, save, LIMITS.later.askMs);
         if (answer !== 'locked') return told(answer);
-        until = Math.max(until, performance.now() + LIMITS.later.askMs); // one lost question does not end it
+        until = Math.max(until, performance.now() + 2 * (LIMITS.later.everyMs + LIMITS.later.askMs)); // one lost question does not end it
         return null;
     };
     followed.add(commit);
