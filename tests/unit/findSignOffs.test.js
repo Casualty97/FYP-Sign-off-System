@@ -187,6 +187,7 @@ test('the stretches come from the tables: the rounds of one check, and each time
     const odd = { rounds: every5(T(8, 0), NOW, [T(9, 0), T(9, 40), T(10, 20)]) }, many = list(30, (i) => T(10, 30) + i), whys = async (query, more) => (await at(query, { ...odd, ...more })).recording.holes.map((h) => [h.from, h.to, h.why]);
     assert.deepEqual(await whys({ at: T(10, 30) }, { rows: [T(9, 10), T(10, 17), ...many] }), [[T(10, 17), T(10, 25), 'nothing']]);
     assert.deepEqual(await whys({ from: T(10, 21), to: T(10, 40) }, { rows: [T(10, 17), ...many] }), [[T(10, 17), T(10, 25), 'nothing']]);
+    assert.deepEqual(await whys({ from: T(10, 0), to: T(10, 16) }, { rows: [T(10, 17)] }), [], 'or after it');
     assert.deepEqual(await whys({ from: T(8, 30), to: NOW }, { rows: [T(8, 55), T(9, 5), { received_at: T(9, 40), outcome: 'error' }, T(10, 15), T(10, 25)] }), [[T(8, 55), T(9, 5), 'nothing'], [T(10, 15), T(10, 25), 'nothing']], 'two pieces of 5 minutes are no gap');
     assert.deepEqual((await at({ from: T(10, 0), to: T(10, 40) }, { rows: [T(10, 27)], ...past(1, [[T(10, 25), T(10, 33)]]) })).recording.holes, [{ from: T(10, 25), to: T(10, 33), why: 'database' }]);
     // off from 6 pm to 8:10 am: the rounds on both sides are needed, also when they are more than 12 hours away
