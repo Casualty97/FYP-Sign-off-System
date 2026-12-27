@@ -87,6 +87,7 @@ function browser() {
     p.open = (id = 'mt-find') => { openers[id].run({ currentTarget: openers[id] }); return p.asks[0]; };
     p.press = async (q) => { const target = inner.querySelector(q); assert.ok(target, 'there is no ' + q); target.focus(); heard.click.forEach((run) => run({ target })); await settle(); };
     p.type = (day, time) => { const [d, t] = p.fields(); d.value = day; t.value = time; t.focus(); heard.input.forEach((run) => run({ target: t })); };
+    p.enter = (target) => heard.focusin.forEach((run) => run({ target }));
     p.key = (key) => heard.keydown.forEach((run) => run({ key, target: p.fields()[1] }));
     p.escape = async () => { heard.cancel.forEach((run) => run({ preventDefault() {} })); await settle(); };
     p.pass = async (ms) => { p.now += ms; for (const timer of p.timers) if (timer.run && timer.at <= p.now) { const { run } = timer; timer.run = null; run(); } await settle(); };
@@ -123,7 +124,7 @@ test('it opens with the newest sign offs, and closing it gives the keyboard back
         assert.deepEqual([p.dialog.open, p.found(), p.inner.inside.said['aria-busy'], p.focused()], [true, 'Looking for sign offs…', 'true', 'input time']);
         assert.match(words(p.inner.innerHTML), /^Recent feedback Find a sign off When did the visitor sign off, about\? No name is shown here\. When the visitor gives a name, search for it on the Feedback page\.$/);
         assert.deepEqual([p.fields()[0].value, p.fields()[1].value], ['2026-12-26', '']);
-        assert.match(p.inner.innerHTML, /min="2026-11-26" max="2026-12-26"/);
+        assert.match(p.inner.innerHTML, /type="date"[^>]* min="2026-11-26">/);
         await first.ok(near(NOW, [T(10, 40), T(-1, 0)], { count: 1 }));
         assert.equal(p.found(), 'The newest sign offs Read at 10:50 am 10:40:00 am Saved Loaded by the wall, emailed 52 ms 25 Dec 11:00:00 pm Saved Loaded by the wall, emailed 52 ms ' + SAVING);
         assert.deepEqual([p.say(), p.inner.inside.said['aria-busy']], ['The newest sign offs. Read at 10:50 am', 'false']);
@@ -397,6 +398,14 @@ test('an email that was sent again from the journey is told in its row, and one 
         await p.escape();
         assert.equal(/data-kind="(\w+)"/.exec(p.html())[1] + /Loaded by the wall,( \D*) \d/.exec(p.found())[1], want);
     }
+});
+
+test('a sheet that stays open over midnight lets the new day be chosen', async () => {
+    const p = browser(), enter = () => p.fields().map((field) => { p.enter(field); return field.max; });
+    await p.open().ok(near(NOW, [T(10, 40)]));
+    assert.deepEqual(enter(), ['2026-12-26', undefined], 'the time has no last day');
+    p.now = T(24, 5);
+    assert.deepEqual(enter(), ['2026-12-27', undefined]);
 });
 
 test('a journey from the list begins at its top with the way back, and its title is said once it is there', async () => {

@@ -15,14 +15,14 @@ const rfFindFields = () => document.querySelectorAll('#mt-journey-in .rf-find in
 
 // opener: the button that gets the keyboard back when the sheet closes. kind, query: what is listed first (rfFindAsk)
 function rfFindOpen(opener, kind = 'newest', query = { at: 'now' }) {
-    const dialog = document.getElementById('mt-journey'), now = rfNow(), today = soFields(now).day;
+    const dialog = document.getElementById('mt-journey'), now = rfNow();
     if (!dialog) return;
     rf.html.delete(document.getElementById('mt-journey-in')); // the fields start empty again
     // asked: the question that is out. typed: the time that waits to be asked. list: the last answer. row and scroll: the place in the list while a journey is open
     rf.find = {
         opener, asked: null, typed: null, list: null, timer: 0, row: null, scroll: 0, day: soFields(query.from || now).day, time: '',
         frame: rfHead('Find a sign off', '', 'Recent feedback', 'Close the search') + '<fieldset class="rf-find"><legend class="ui-mode-label">When did the visitor sign off, about?</legend>'
-            + '<input type="date" class="ui-input" aria-label="Day" min="' + soFields(now - 30 * MI_DAY).day + '" max="' + today + '"><input type="time" class="ui-input" aria-label="Time"></fieldset><p class="ui-text rf-note" id="rf-note"></p><div class="rf-found" id="rf-found"></div>'
+            + '<input type="date" class="ui-input" aria-label="Day" min="' + soFields(now - 30 * MI_DAY).day + '"><input type="time" class="ui-input" aria-label="Time"></fieldset><p class="ui-text rf-note" id="rf-note"></p><div class="rf-found" id="rf-found"></div>'
             + '<p class="rf-foot mt-soft">No name is shown here. When the visitor gives a name, <button type="button" class="ui-link" data-rf="go" data-to="feedback-data">search for it on the Feedback page</button>.</p>'
     };
     Object.assign(rf, { openId: null, openTrace: null, asked: null, leaving: false });
@@ -202,6 +202,8 @@ function rfFindDo(key) {
     if (!dialog) return;
     for (const id of ['mt-find', 'mt-sign-all']) document.getElementById(id)?.addEventListener('click', (event) => rfFindOpen(event.currentTarget));
     dialog.addEventListener('input', (event) => { if (event.target.closest('.rf-find')) rfFindTyped(RF_TYPE_MS); });
+    // the last day that can be chosen, at the moment it is chosen: the sheet can stay open over midnight
+    dialog.addEventListener('focusin', (event) => { const [day] = rfFindFields(); if (event.target === day) day.max = soFields(rfNow()).day; });
     dialog.addEventListener('keydown', (event) => { if (event.key === 'Enter' && event.target.closest('.rf-find')) rfFindTyped(0); });
     dialog.addEventListener('click', (event) => {
         const target = event.target.closest('#rf-found [data-trace], #rf-found [data-rf]');
