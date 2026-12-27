@@ -101,6 +101,12 @@ test('a fold stays the way the reader left it, also one that was open by itself'
     two.fold.turn('changes');
     two.paint();
     assert.equal(two.fold.open('changes'), true);
+    // a fold that nobody touched follows the file
+    const late = drawn();
+    late.paint(marked);
+    assert.equal(late.fold.open('changes'), true);
+    late.paint();
+    assert.equal(late.fold.open('changes'), false);
 });
 
 test('the paper has the whole list, and the screen is as before after it', () => {
