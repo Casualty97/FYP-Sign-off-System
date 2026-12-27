@@ -522,6 +522,13 @@ for (const [what, rows, t, want] of SAID) test(`in words, where a later fault st
     assert.equal(line.replace(' It is not closed.', ''), want);
 });
 
+test('the proof of a fault that was found later has its first failed check, the good one before it and how old an answer can be', async () => {
+    const proof = async (what, key, list, health) => (await parts({ ...steady(), faults: [on(what, 10, 5, { closed: null })], health: looks(key, ...(health || list)) }))[1].lines.find((l) => l.label === '10:40 am').proof;
+    assert.match(await proof(KIOSK, 'kiosk', [[2, 'ok'], [5], [10]]), / was opened by a check .*10:40:00 am\. The first check that failed ran .*10:35:00 am, the last good one before it .*10:32:00 am\.$/);
+    assert.match(await proof(KIOSK, 'kiosk', [[5], [10]]), / The first check that failed ran .*10:35:00 am\.$/);
+    assert.match(await proof(MAILS, 'email', [[2, 'ok'], [5], [10]]), / the last good one before it .*10:32:00 am\. An answer can be up to 5 minutes old\.$/);
+});
+
 test('a start that was not kept: the proof has the good check, and a fault of a later day that surely came later is not called unread', async () => {
     const rows = (open, more) => ({ ...steady(), faults: [noStart(open, KIOSK, { closed: null })], health: looks('kiosk', [2, 'ok'], [5], [10]), ...more }), proof = async (r) => (await parts(r))[1].lines.find((l) => l.label === '10:40 am').proof;
     assert.match(await proof(rows(10)), / The last good check before it ran .*10:32:00 am\.$/);
