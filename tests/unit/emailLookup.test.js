@@ -201,6 +201,7 @@ test('with migration 027 a search names the ranges of its index and never compar
     const { sql, params } = mod.where('A@b.co');
     assert.strictEqual(sql, ` AND (${mod.NOT_FILLED_INDEXED} OR (email_lookup_valid = ? AND email_lookup = ?)) ORDER BY id`);
     assert.doesNotMatch(sql, /LEFT\(|email_lookup_iv|email_lookup_key|email_encrypted/, 'these make MySQL read every visitor');
+    assert.ok(sql.includes(`email_lookup_valid <> '${mod.NO_EMAIL}'`), 'or every visitor without an email is read');
     assert.deepStrictEqual(params, [auth.keyFingerprint(), auth.keyFingerprint(), auth.emailLookup('a@b.co')]);
     assert.strictEqual((sql.match(/\?/g) || []).length, params.length);
     assert.deepStrictEqual(mod.where(''), { sql: '', params: [] });
@@ -218,8 +219,9 @@ test('a server that runs while migration 027 is applied uses it within a minute,
     await mod.checkColumns();
     assert.match(await search(), /LEFT\(email_encrypted, 32\)/);
     assert.strictEqual(asked, 1, 'not at every question');
-    columns = null; // MySQL does not answer the question about the columns: the search goes on with what is known
+    columns = null; // MySQL does not answer the question about the columns: the search goes on with what is known, and so does the fill
     passed = 61 * 1000;
+    assert.strictEqual(await mod.checkColumns(), true);
     await search();
     assert.strictEqual(asked, 2);
     assert.match(await search(), /LEFT\(email_encrypted, 32\)/);
