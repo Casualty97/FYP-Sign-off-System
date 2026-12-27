@@ -10361,10 +10361,14 @@ html[data-theme="dark"] .wg-hw .hw-c-disk { background-color: #cbd5e1; }
 .wg-gallery-head p { margin: 0; font-size: 12.5px; color: var(--wg-soft); }
 .wg-gallery-head input { box-sizing: border-box; width: 210px; height: 32px; margin: 0 0 0 auto; padding: 0 12px; border: 1px solid var(--l3-field-edge); border-radius: 9px; background: var(--l3-field); color: inherit; font: inherit; font-size: 13px; }
 .wg-gallery-head input:focus-visible { outline: 2px solid var(--l3-focus); outline-offset: 1px; }
+/* the browser's own grey is too dark on the dark panel */
+html[data-theme="dark"] .wg-gallery-head input::placeholder { color: var(--wg-soft); opacity: 1; }
 .wg-gallery-body { display: flex; flex: 1; min-height: 0; }
 .wg-cats { display: flex; flex-direction: column; gap: 2px; flex: 0 0 150px; padding: 2px 8px 12px 12px; overflow-y: auto; }
 .wg-cats button { display: flex; justify-content: space-between; align-items: center; flex: 0 0 auto; height: 32px; padding: 0 10px; border: 0; border-radius: 9px; background: transparent; color: var(--wg-soft); font: inherit; font-size: 13px; font-weight: 600; text-align: left; cursor: pointer; }
 .wg-cats button em { font-style: normal; font-size: 12px; opacity: 0.75; }
+/* on the light page the faded number was too pale to read */
+html:not([data-theme="dark"]) .wg-cats button:not(.is-on) em { opacity: 1; }
 .wg-cats button.is-on { background: var(--wg-well); color: var(--wg-ink); }
 .wg-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(232px, 1fr)); align-content: start; gap: 12px; flex: 1; padding: 2px 16px 16px 6px; overflow-y: auto; overscroll-behavior: contain; }
 .wg-tile { display: flex; flex-direction: column; gap: 9px; padding: 12px; border-radius: 18px; background: var(--wg-well); }
@@ -10378,6 +10382,8 @@ html[data-theme="dark"] .wg-hw .hw-c-disk { background-color: #cbd5e1; }
 .wg-add { display: inline-flex; align-items: center; gap: 5px; flex: 0 0 auto; height: 30px; padding: 0 12px; border: 0; border-radius: 999px; background: var(--theme-btn-primary-bg); color: var(--theme-btn-primary-text); font: inherit; font-size: 12.5px; font-weight: 650; cursor: pointer; transition: transform 0.1s ease-out; }
 .wg-add:active { transform: scale(0.94); }
 .wg-add.is-on { background: color-mix(in srgb, var(--wg-green) 16%, transparent); color: var(--wg-green); }
+/* on the light page the plain green was too pale to read on its own tint */
+html:not([data-theme="dark"]) .wg-add.is-on { color: color-mix(in srgb, var(--wg-green) 62%, var(--wg-ink)); }
 .wg-none { grid-column: 1 / -1; padding: 30px; text-align: center; color: var(--wg-soft); font-size: 13px; }
 
 .wg-menu { position: fixed; z-index: 90; min-width: 190px; padding: 6px; border: 1px solid var(--l3-edge); border-radius: 14px; background: var(--wg-panel); box-shadow: var(--wg-menu-shadow); -webkit-backdrop-filter: blur(24px) saturate(170%); backdrop-filter: blur(24px) saturate(170%); color: var(--wg-ink); animation: wg-pop 0.18s cubic-bezier(0.2, 0.9, 0.3, 1.15); }
