@@ -120,12 +120,16 @@ function aroundOf(rows, holes, from, to, holdMs) {
 }
 
 // The row of a sign off only tells its first email. emailed_at: when the mail server took one after all, from the saved feedback, or
-// null. It is missing when that could not be read. A number that was given again is another feedback
+// null. It is missing when that is not known: it could not be read, or the record is gone. A number that was given again is another
+// feedback. The record has whole seconds
 async function sentLater(rows, saved) {
     const open = rows.filter((t) => t.feedback_id && t.email_state !== 'sent');
     if (!open.length) return;
-    const kept = await saved(`SELECT id, created_at, email_sent_at FROM feedback WHERE email_sent_at IS NOT NULL AND id IN (${open.map(() => '?')})`, open.map((t) => t.feedback_id));
-    for (const t of open) t.emailed_at = kept.filter((f) => f.id === t.feedback_id && f.email_sent_at >= t.received_at && sameSignOff(t, f)).map((f) => f.email_sent_at)[0] || null;
+    const kept = await saved(`SELECT id, created_at, email_sent_at FROM feedback WHERE id IN (${open.map(() => '?')})`, open.map((t) => t.feedback_id));
+    for (const t of open) {
+        const own = kept.find((f) => f.id === t.feedback_id && sameSignOff(t, f));
+        if (own) t.emailed_at = +own.email_sent_at > +t.received_at - 1000 ? own.email_sent_at : null;
+    }
 }
 
 // each part as it comes, and null for one that takes longer than PART_MS from now
