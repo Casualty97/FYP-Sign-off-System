@@ -290,7 +290,7 @@ function createEngine({ store, detect, now = () => new Date(), settings, load, a
             .catch((error) => console.warn(`[aiops] after opening incident ${id}: ${error.message}`));
     };
 
-    // reason: why it closed without the readings going back to normal ('detector-off'); none for the normal case
+    // reason: why it closed without the readings going back to normal ('detector-off', 'not-soon'); none for the normal case
     const autoResolve = async (incident, at, reason) => {
         await store.update(incident.id, { status: 'resolved', resolved_at: at, resolved_by: 'auto', resolve_note: null });
         await store.addEvent(incident.id, 'resolved', reason ? { auto: true, reason } : { auto: true }, at);
@@ -305,6 +305,7 @@ function createEngine({ store, detect, now = () => new Date(), settings, load, a
     // id of an open incident -> when a check looked for its fault and did not find it any more (ms). The incident closes when
     // it stays that way for clearAfterMinutes
     let gone = new Map();
+    let unlooked = -Infinity; // the last check that held the incident of a rising disk, because there was no reading
     let lookKeptMs = LOOK_KEPT_MS;
     const quietSince = (current, at) => ms(at) - minutesToMs(current.clearAfterMinutes, 10)
         - 2 * 1000 * (Number(current.intervalSeconds) > 0 ? Number(current.intervalSeconds) : 60);
@@ -365,6 +366,8 @@ function createEngine({ store, detect, now = () => new Date(), settings, load, a
         // still: the newest check still finds the fault, but not enough of it for an alarm. It is not over, so its incident
         // stays open and counts as seen
         const still = Array.isArray(detected.still) ? detected.still : [];
+        // calm: a rise that needs nobody at the speed of now, so its incident says that when it closes
+        const calm = Array.isArray(detected.calm) ? detected.calm : [];
         // unread: this check did not judge these either, so they may close, but nobody may say that their fault is gone
         const unread = Array.isArray(detected.unread) ? detected.unread : [];
         quiet.clear();
@@ -392,15 +395,17 @@ function createEngine({ store, detect, now = () => new Date(), settings, load, a
             }
             if (!test && startsWithAny(held, incident.fingerprint)) {
                 asBefore(incident);
+                if (incident.fingerprint === 'drift:rising:disk') unlooked = ms(at);
                 continue;
             }
-            const age = ms(at) - ms(test ? incident.opened_at : incident.last_seen_at);
+            // a rise of the disk that was held had no reading for a day: the quiet minutes only count from the first one after it
+            const age = ms(at) - Math.max(ms(test ? incident.opened_at : incident.last_seen_at), incident.fingerprint === 'drift:rising:disk' ? unlooked : -Infinity);
             if (age < (test ? TEST_RESOLVE_MS : clearMs)) {
                 if (startsWithAny(unread, incident.fingerprint)) asBefore(incident);
                 else notFound.set(incident.id, ms(at));
                 continue;
             }
-            await autoResolve(incident, at);
+            await autoResolve(incident, at, calm.includes(incident.fingerprint) ? 'not-soon' : null);
             result.resolved++;
         }
         gone = notFound;
