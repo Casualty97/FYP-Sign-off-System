@@ -213,6 +213,13 @@ test('a disk that wobbles around the limit of its level is one incident, not one
     assert.equal(opened, 1);
 });
 
+test('an open incident stays while the disk would be full soon, also when the running sum falls under its limit', () => {
+    // files come and go for days, so the usual swing is wide. Then 3 % came in a day with 17 % free: too little for the sum, but full in about 6 days
+    const swing = (gain) => disk((h) => (h > 112 ? 80 + (Math.floor(h / 12) % 2 ? 4 : -4) : 80 + Math.max(0, gain * (24 - h) / 24)));
+    assert.deepEqual([told(swing(3)), look(swing(0))], [STAYS, null]);
+    assert.equal(detectors.detectDrift({ series: swing(3).series, metric: 'memory', now: NOW, sensitivity: 3 }), null);
+});
+
 test('while the newest reading is too old nothing is known, so an open incident stays open', () => {
     const run = (h) => 78 + 0.2 * Math.max(0, 20 - h);
     assert.deepEqual(told(disk(run, { old: 27 })), HELD);
