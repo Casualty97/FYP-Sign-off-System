@@ -245,10 +245,10 @@ function withTransaction(work, done) {
                     // An error that MySQL sent (it has an sqlState) says that nothing was saved. When the connection broke
                     // before an answer came, the work may be saved or not
                     const noAnswer = commitErr.fatal || !commitErr.sqlState;
-                    return connection.rollback((rollbackErr) => {
+                    return connection.rollback(limited((rollbackErr) => {
                         giveBack(rollbackErr);
                         if (noAnswer) findOut(commitErr, result, sentAt, canLook); else done(commitErr);
-                    });
+                    }));
                 }
                 // <Jun Kai end>
                 connection.release();
