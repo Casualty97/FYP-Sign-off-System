@@ -95,7 +95,7 @@ test('a repair counts for every page at once, without the next check of the reco
     assert.equal((await mailPage(kiosk, '?refresh=1')).line, 'Ready to send');
     assert.equal(kiosk.maintenance().summary, 'Ready to send');
     kiosk.verify = refuse; // the round after a repair takes in what the page saw, and does not ask again itself
-    assert.equal((await kiosk.recorder.runNow()).results.find((r) => r.key === 'email').status, 'ok');
+    assert.deepEqual([await kiosk.recorder.runNow(), await kiosk.recorder.runNow()].map((run) => run.results.find((r) => r.key === 'email')?.status), ['ok', undefined], 'once');
     kiosk.write(account('second'));
     kiosk.verify = null;
     assert.equal(kiosk.maintenance().summary, 'Not checked yet', 'a login of an older account never counts for a new one');
