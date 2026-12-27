@@ -371,7 +371,7 @@ test('how far apart the rounds are comes from the settings, in seconds', async (
 });
 
 test('the route: signed in only, never kept by the browser, and a list that cannot be read is an error', async (t) => {
-    t.mock.method(console, 'warn', () => {});
+    const warn = t.mock.method(console, 'warn', () => {});
     const app = express(), site = http.createServer(app), w = world({ rows: [{ received_at: Date.now() - MIN, outcome: 'saved', feedback_id: 1, email_state: 'failed' }] });
     app.use((req, res, next) => { res.set('Connection', 'close'); req.session = req.headers['x-test-user'] ? { user: { username: 'tester', role: 'staff' } } : {}; next(); });
     app.use('/twin', require('../../backend/features/trace/twinRoutes'));
@@ -386,6 +386,11 @@ test('the route: signed in only, never kept by the browser, and a list that cann
         assert.deepEqual([status, cache, body.success, body.traces.length, body.count, [...pools]], [200, 'no-store', true, 1, 1, ['twin-feed', 'twin-saved']], 'the emails over other connections than the list, and nothing over those of the saves');
         answer = async () => down();
         assert.deepEqual(await get('at=' + Date.now()), [500, 'no-store', { success: false, error: 'The sign offs could not be read. Try again.' }]);
+        // the terminal says why, once. A next page has no other part that would say it
+        answer = async () => { throw Object.assign(new Error('x'), { code: 'NEXT_PAGE_LOST' }); };
+        const from = Date.now() - 2 * MIN, lost = () => warn.mock.calls.filter((call) => /NEXT_PAGE_LOST/.test(call.arguments[0])).length;
+        for (let i = 0; i < 2; i += 1) assert.equal((await get(`from=${from}&to=${from + MIN}&after=${from}-1`))[0], 500);
+        assert.equal(lost(), 1);
     } finally {
         answer = async () => [];
         site.closeAllConnections();
