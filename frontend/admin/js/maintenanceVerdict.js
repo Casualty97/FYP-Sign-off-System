@@ -94,6 +94,8 @@ const maintenanceVerdict = (() => {
     const missedOf = (o) => { const s = o && o.readiness && o.readiness.saves; return s && s.n > 0 ? s : null; };
     const missedText = (s) => 'The newest ' + s.n + ' sign offs ' + (s.unknown ? 'have no save on record.' : 'were not saved.');
     const missed = (o) => { const s = missedOf(o); return s ? missedText(s) : ''; };
+    // said when the newest read gave nothing, so an earlier one is told
+    const missedRead = (s, now) => (s.readAt ? 'This was last read at ' + when(toMs(s.readAt), now) + '.' : '');
 
     function checkedPart(o, now) {
         const at = toMs(o.lastRun.at), next = toMs(o.nextRunAt);
@@ -126,12 +128,12 @@ const maintenanceVerdict = (() => {
             tab.state === 'stopped' ? tablets : 'None has reported today.',
             tone !== 'warn' ? email : quietAlarms ? email || 'The server checks passed.' : email ? email.slice(0, -1) + ', the rest passed.' : 'The checks on the server passed.');
         if (r.level === 'not-saving') {
-            const s = r.saves, [first, last, read, tested] = [s.first, s.last, s.readAt, ((stepOf(o, 'save') || {}).detail || {}).testedAt].map((t) => (t ? when(toMs(t), now) : ''));
+            const s = r.saves, read = missedRead(s, now), [first, last, tested] = [s.first, s.last, ((stepOf(o, 'save') || {}).detail || {}).testedAt].map((t) => (t ? when(toMs(t), now) : ''));
             // a step that needs a look can be the reason, so the button leads there. Email and the test table are not needed for a sign off
             const step = ['start', 'questions', 'save'].map((key) => stepOf(o, key)).find((x) => x && x.state === 'warn');
-            return say({ s: 'warn', mayNot: true, pill: 'Needs a look', icon: 'alert', text: MAY_NOT + ': ' + lower(missedText(s)), dot: s.unknown ? 'No save on record' : 'Sign offs are not saved', link: 'signoffs', step: step && step.key },
+            return say({ s: 'warn', mayNot: true, pill: 'Needs a look', icon: 'alert', text: MAY_NOT + ': ' + lower(missedText(s)), dot: s.unknown ? 'No save on record' : 'Sign offs are not saved', link: 'signoffs', step: step && step.key, read },
                 step ? (noPhoto(step) ? 'The check could not save a photo.' : STEP[step.key].warn) : '',
-                'They came ' + (first === last ? 'at ' + last : 'from ' + first + ' to ' + last) + '.', read ? 'This was last read at ' + read + '.' : '',
+                'They came ' + (first === last ? 'at ' + last : 'from ' + first + ' to ' + last) + '.', read,
                 tested ? 'The test sign off of ' + tested + ' was saved.' : '', 'The warning ends when a real one is saved.');
         }
         if (r.level === 'incomplete') {
@@ -186,7 +188,8 @@ const maintenanceVerdict = (() => {
         }
         // a closed kiosk, or a check that is missing or too old, does not hide that the newest sign offs were not saved
         const missed = ['off', 'meant'].includes(v.s) && !old && !(opts && opts.failed) ? missedOf(o) : null;
-        if (missed) Object.assign(v, { link: 'signoffs', note: missedText(missed), sub: missedText(missed) + ' ' + v.sub });
+        const aside = missed ? [missedText(missed), missedRead(missed, now)].filter(Boolean).join(' ') + ' ' : '';
+        if (missed) Object.assign(v, { link: 'signoffs', note: aside.trim(), sub: aside + v.sub });
         // The kiosk server only feeds the wall screen. The tablets use the main server, so the path above keeps passing
         // while it is stopped, and its open incident is a fault of its own. opts.kiosk comes from the page ({ sub, pill,
         // fixing, head } with where the fix stands, or null once the incidents are read); o.kioskDown is the bare mark of the
@@ -206,12 +209,12 @@ const maintenanceVerdict = (() => {
         const beside = (text) => (lead ? lead + lower(text) : text);
         // the page on the wall itself (o.wall, backend wallPresence.js) stopped, although the kiosk server works
         const wall = reached && (!kiosk || back) && !(ks && ks.answers === false) ? wallFact(o, now) : null;
-        const more = lead ? (v.level === 'quiet' && !v.mayNot ? 'No tablet is reporting. ' : '') : NOT_KNOWN + '. ';
+        const more = lead ? (v.level === 'quiet' && !v.mayNot ? 'No tablet is reporting. ' : v.read ? v.read + ' ' : '') : NOT_KNOWN + '. ';
         if (kiosk && !back && reached && v.s !== 'fault') {
             // a form without questions, or sign offs that are not saved, stop visitors, and the kiosk server only the wall: the
             // button stays with them then
             const step = v.mayNot ? v.step : undefined, link = v.mayNot && v.link === 'signoffs' ? v.link : undefined, stays = !!(step || link);
-            v = { s: kiosk.fixing && !stays ? 'fixing' : 'fault', step, link, pill: kiosk.pill || 'Fault found', icon: 'alert', text: beside(kiosk.head === 'wall' ? KIOSK_WALL : KIOSK_DOWN), sub: more + (kiosk.sub || 'The wall screen on the server PC cannot load its pages.'), dot: 'Fault: kiosk server', incidentId: stays ? undefined : kiosk.id };
+            v = { s: kiosk.fixing && !stays ? 'fixing' : 'fault', step, link, mayNot: v.mayNot, pill: kiosk.pill || 'Fault found', icon: 'alert', text: beside(kiosk.head === 'wall' ? KIOSK_WALL : KIOSK_DOWN), sub: aside + more + (kiosk.sub || 'The wall screen on the server PC cannot load its pages.'), dot: 'Fault: kiosk server', incidentId: stays ? undefined : kiosk.id };
         }
         // With no open incident the band still says when the newest kiosk server check failed (o.kioskServer: { answers,
         // open, checkedAt, stale }). Closed on purpose stays closed with one line about it; open, it needs a look. The
@@ -234,7 +237,7 @@ const maintenanceVerdict = (() => {
                 const why = marked ? (marked.by ? marked.by + ' marked it' : 'It was marked') + ' as a false alarm, so no incident opens.' : o.alarms === 'detection-off' ? 'Anomaly detection is off, so no incident opens.'
                     // opts.kioskUnread: the page could not read the list of incidents again, so it cannot say that none is open
                     : opts && opts.kioskUnread ? 'Whether an incident is open for it could not be read just now.' : 'No incident is open for it.';
-                v = { s: 'warn', alone: true, ...(v.link === 'signoffs' ? { link: v.link, step: v.step } : {}), pill: 'Needs a look', icon: 'alert', text: beside('The kiosk server is not answering.'), sub: more + why + ksChecked, dot: 'Needs a look: kiosk server' };
+                v = { s: 'warn', alone: true, ...(v.link === 'signoffs' ? { link: v.link, step: v.step, mayNot: v.mayNot } : {}), pill: 'Needs a look', icon: 'alert', text: beside('The kiosk server is not answering.'), sub: aside + more + why + ksChecked, dot: 'Needs a look: kiosk server' };
             }
         }
         // The sign off works, but another fault that concerns it is open (a slow database, a tablet, the disk): the top of the

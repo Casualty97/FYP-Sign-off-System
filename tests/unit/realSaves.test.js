@@ -274,6 +274,16 @@ test('a kiosk server that is down as well stands beside it, and the button stays
     assert.deepEqual([quiet.s, quiet.link], ['warn', 'signoffs']);
     assert.match(quiet.text, /were not saved, and the kiosk server is not answering\.$/);
     assert.equal(verdict({ ...answer(), kioskServer: { answers: false, checkedAt: iso(NOW - MIN) } }).link, undefined);
+    // the Dashboard has to know that visitors are concerned (maintenance.js mtPaintDot)
+    assert.deepEqual([down.mayNot, fixing.mayNot, quiet.mayNot], [true, true, true]);
+    // closed, or without a check: the kiosk server takes the sentence, and the line under it still tells of the sign offs
+    const also = { kioskDown: { id: 7 } }, silent = { kioskServer: { answers: false, checkedAt: iso(NOW - MIN) } }, none = { state: 'unknown', note: 'The visitor path check is not running' };
+    const shutDown = verdict({ ...answer({ saves: FAILED, open: { open: false } }), ...also });
+    assert.deepEqual([shutDown.text, shutDown.link, !!shutDown.mayNot], ['The kiosk is closed, and the kiosk server does not answer.', undefined, false]);
+    for (const v of [shutDown, verdict({ ...answer({ saves: FAILED, more: none }), ...also }), verdict({ ...answer({ saves: FAILED, more: none }), ...silent })]) assert.ok(v.sub.startsWith('The newest 3 sign offs were not saved. '), v.sub);
+    // an earlier read says from when it is, in each of them
+    const kept = { ...FAILED, readAt: iso(NOW - 3 * MIN) };
+    for (const v of [verdict({ ...answer({ saves: kept }), ...also }), verdict({ ...answer({ saves: kept }), ...silent }), verdict(answer({ saves: kept, open: { open: false } }))]) assert.match(v.sub, /This was last read at 1:57 pm\. /);
     // closed: both facts stay
     const shut = verdict({ ...answer({ saves: FAILED, open: { open: false } }), kioskServer: { answers: false, open: false, checkedAt: iso(NOW - MIN) } });
     assert.equal(shut.note, 'The kiosk server is not running now. The newest 3 sign offs were not saved.');
