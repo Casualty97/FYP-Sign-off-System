@@ -1258,7 +1258,7 @@ function pageThatPaints() {
         performance: { now: () => 50000 },
         MT_NODES: { database: { name: 'Database', steps: ['db', 'questions', 'save'] } }, MT_EDGE_STEPS: {},
         mtQ: () => page.icon, uiIcon: (name) => 'icon ' + name,
-        mtPaintSteps: (cards) => { page.cards = cards; }, mtPaintLive() {}, mtTwinRepaint() {}, mtPlaceFault() {},
+        mtPaintSteps: (cards) => { page.cards = cards; }, mtPaintLive() {}, mtTwinRepaint() {}, mtPlaceFault() {}, mtPanelOpens() {}, mtPanelStays() {},
         mtPaintDot: (v) => { page.dots.push(v); }, mtLocalPaint: () => { page.panelPaints += 1; }, mtLocalSync: () => { page.syncs += 1; }
     });
     vm.runInContext(`${read('maintenanceVerdict.js')}\nglobalThis.maintenanceVerdict = maintenanceVerdict;`, ctx, { filename: 'maintenanceVerdict.js' });
