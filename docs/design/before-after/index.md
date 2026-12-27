@@ -239,6 +239,42 @@ The server had stopped answering 14 seconds before. The line at the top said so,
 
 **The branch:** `fix/map-not-known`
 
+### The map
+
+Window 1440 x 900, light
+
+![8. The map while the server gives no answer. The map. Window 1440 x 900, light. Today left, new right](8-not-known-while-the-server-is-away/map/1440-light.jpg)
+
+Window 1440 x 900, dark
+
+![8. The map while the server gives no answer. The map. Window 1440 x 900, dark. Today left, new right](8-not-known-while-the-server-is-away/map/1440-dark.jpg)
+
+Window 1366 x 768, light
+
+![8. The map while the server gives no answer. The map. Window 1366 x 768, light. Today left, new right](8-not-known-while-the-server-is-away/map/1366-light.jpg)
+
+Phone 390 x 844, light
+
+![8. The map while the server gives no answer. The map. Phone 390 x 844, light. Today left, new right](8-not-known-while-the-server-is-away/map/390-light.jpg)
+
+### The live twin
+
+Window 1440 x 900, light
+
+![8. The map while the server gives no answer. The live twin. Window 1440 x 900, light. Today left, new right](8-not-known-while-the-server-is-away/live-twin/1440-light.jpg)
+
+Window 1440 x 900, dark
+
+![8. The map while the server gives no answer. The live twin. Window 1440 x 900, dark. Today left, new right](8-not-known-while-the-server-is-away/live-twin/1440-dark.jpg)
+
+Window 1366 x 768, light
+
+![8. The map while the server gives no answer. The live twin. Window 1366 x 768, light. Today left, new right](8-not-known-while-the-server-is-away/live-twin/1366-light.jpg)
+
+Phone 390 x 844, light
+
+![8. The map while the server gives no answer. The live twin. Phone 390 x 844, light. Today left, new right](8-not-known-while-the-server-is-away/live-twin/390-light.jpg)
+
 ## 9. The Visitor Data Archive
 
 At 125 % zoom "Archive now", the last card and the end of the table stood outside the window. In the dark the links "3 answers" were too dark to read. Now the page fits, and the links have the link colour of the page.
