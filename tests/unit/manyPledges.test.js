@@ -29,7 +29,7 @@ async function calls(owner, name, counts, work) {
 }
 
 test('the list holds the same pledges in the same order as when the details of every row were read', async () => {
-    const sentences = ['I pledge to save water every day.', 'You are all stupid and I hate this', 'Trams', 'I will never give up', '\u{1F600}'];
+    const sentences = ['I pledge to save water every day.', 'You are all stupid and I hate this', 'Trams', 'I will never give up', '\u{1F600}', 'I am not  going', 'I am not going']; // the last two are judged differently
     const details = [null, '', 'broken {', 'null', '[]', '"negative"', '7', JSON.stringify({ pledge: 'a negative word in the text' }), '{"pledgeSentiment":"\\u006eegative"}', '{"pledgeSentiment":"\\u006eegative","pledgeStatus":"approved"}'];
     for (const pledgeSentiment of [undefined, null, 'negative', 'neutral', 'positive', 'needs_review', 'Negative']) {
         for (const pledgeStatus of [undefined, null, '', 'approved', 'pending', 'rejected', 1]) details.push(JSON.stringify({ device: 'tablet', pledgeSentiment, pledgeStatus }));

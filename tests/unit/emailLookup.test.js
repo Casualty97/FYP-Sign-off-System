@@ -207,7 +207,7 @@ test('with migration 027 a search names the ranges of its index and never compar
     assert.deepStrictEqual(mod.where(''), { sql: '', params: [] });
 });
 
-test('a server that runs while migration 027 is applied uses it within a minute, and searches the old way until then', async (t) => {
+test('a server that runs while migration 027 is applied, or while an older backup is loaded, searches the right way within a minute', async (t) => {
     const fake = fakeDb([]);
     const conn = fake.exports.sidePool().promise();
     let columns = 3, asked = 0;
@@ -229,9 +229,21 @@ test('a server that runs while migration 027 is applied uses it within a minute,
     passed = 122 * 1000;
     await search();
     assert.match(await search(), /email_lookup_valid = \?/);
-    passed = 600 * 1000;
+    assert.strictEqual(asked, 3);
+    // an older backup is loaded while the server runs: a search for a column it lacks would fail every sign off
+    columns = 3;
+    passed = 183 * 1000;
     await search();
-    assert.strictEqual(asked, 3, 'nobody asks any more');
+    assert.match(await search(), /LEFT\(email_encrypted, 32\)/, 'a backup from before 027');
+    columns = 0;
+    passed = 244 * 1000;
+    await search();
+    assert.strictEqual(await search(), '', 'a backup from before 019');
+    columns = 4;
+    passed = 305 * 1000;
+    await search();
+    assert.match(await search(), /email_lookup_valid = \?/);
+    assert.strictEqual(asked, 6, 'once a minute');
 });
 
 test('the search with migration 027 finds the same visitors in the same order as the one before, in every state a row can be in', async () => {
@@ -269,5 +281,30 @@ test('the search with migration 027 finds the same visitors in the same order as
     }
     assert.ok(find(after, 'me@b.co').length > find(after, 'nobody@b.co').length, 'the visitor with the right hash is found');
     assert.match(rule, new RegExp(after.NO_EMAIL), 'the migration and the search use the same text for a visitor without an email');
+});
+
+test('migration 027 does only what is missing, from every half state, so it can run twice', () => {
+    const { DatabaseSync } = require('node:sqlite'), { readFileSync } = require('fs'), path = require('path');
+    const migration = readFileSync(path.join(__dirname, '../../database/migrations/027_users_email_lookup_valid.sql'), 'utf8');
+    const parts = migration.match(/SET @parts := ([\s\S]*?);\nSET @statement := IF\(@parts = '', 'SELECT 1', CONCAT\('ALTER TABLE users ', @parts\)\);/)[1].replace(/\bIF\(/g, 'iif(');
+    const db = new DatabaseSync(':memory:');
+    db.function('DATABASE', () => 'kiosk');
+    db.exec(`ATTACH ':memory:' AS information_schema;
+        CREATE TABLE information_schema.COLUMNS (TABLE_SCHEMA TEXT, TABLE_NAME TEXT, COLUMN_NAME TEXT);
+        CREATE TABLE information_schema.STATISTICS (TABLE_SCHEMA TEXT, TABLE_NAME TEXT, INDEX_NAME TEXT)`);
+    for (const column of [0, 1]) for (const index of [0, 1]) for (const oldIndex of [0, 1]) {
+        db.exec('DELETE FROM information_schema.COLUMNS; DELETE FROM information_schema.STATISTICS');
+        // the names of another database and another table must not count
+        for (const [schema, table, all] of [['kiosk', 'users', false], ['other', 'users', true], ['kiosk', 'users_old', true]]) {
+            if (all || column) db.prepare('INSERT INTO information_schema.COLUMNS VALUES (?, ?, ?)').run(schema, table, 'email_lookup_valid');
+            // MySQL has one row for each column of an index
+            if (all ? !index : index) for (let i = 0; i < 2; i++) db.prepare('INSERT INTO information_schema.STATISTICS VALUES (?, ?, ?)').run(schema, table, 'idx_users_email_lookup_valid');
+            if (all ? !oldIndex : oldIndex) db.prepare('INSERT INTO information_schema.STATISTICS VALUES (?, ?, ?)').run(schema, table, 'idx_users_email_lookup');
+        }
+        const done = db.prepare(`SELECT ${parts} AS parts`).get().parts;
+        assert.deepStrictEqual(done.match(/(ADD COLUMN|ADD INDEX|DROP INDEX) \w+/g) || [],
+            [...(column ? [] : ['ADD COLUMN email_lookup_valid']), ...(index ? [] : ['ADD INDEX idx_users_email_lookup_valid']), ...(oldIndex ? ['DROP INDEX idx_users_email_lookup'] : [])]);
+        assert.match(done, column ? /^(?!.*CASE)/ : /VIRTUAL INVISIBLE/);
+    }
 });
 // <Jun Kai end>

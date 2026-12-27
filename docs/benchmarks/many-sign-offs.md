@@ -101,6 +101,7 @@ requests, the page was not changed).
 | Flagged list (`/api/admin/flagged-feedback`) | 0.42 s | 5.5 s | asked when the page is opened, and nearly all of it is the work of MySQL, so others wait 0.1 s |
 | Summary of the reports (`/api/admin/feedback-insight-summary`) | 0.27 s | 3.2 s | asked when the page is opened |
 | Pledge list of the admin | 0.28 s | 3.2 s | asked when the page is opened |
+| Hearts on the pledge board | not timed | not timed | the page asks once for each pledge of this month whether it was liked (`checkUserLikes`). With about 1,000 pledges in a month it runs into the limit of 1,000 requests a minute, and a like fails. Seen in a browser, the page is not changed here |
 | Passport and alerts of the Dashboard | 0.12 and 0.09 s | 1.2 and 0.8 s | asked every 30 seconds while a Dashboard with them is on screen. Others wait 0.07 s at 10,000 |
 | Count for the visitor number | 2 ms | 17 ms | small, and a number kept beside the rows could become wrong |
 | Fill of the hashes | 30 ms | 230 ms | reads every visitor twice, every 30 seconds, on a connection of its own |

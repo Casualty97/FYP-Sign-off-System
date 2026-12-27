@@ -35,10 +35,10 @@ function side() {
     return db.sidePool('emailLookup', 1).promise();
 }
 
-// Are the columns there? Asked again every minute until they are, so a database migrated while the server runs is
-// picked up without a restart
+// Are the columns there? Asked again every minute, so a database that is migrated while the server runs is picked up without
+// a restart, and so is an older backup that is loaded while it runs: a search for a column it lacks fails every sign off
 function checkColumns() {
-    if (indexed || checking || performance.now() - checkedAt < RECHECK_MS) return checking || Promise.resolve(ready);
+    if (checking || performance.now() - checkedAt < RECHECK_MS) return checking || Promise.resolve(ready);
     checkedAt = performance.now();
     checking = side().query(
         `SELECT COUNT(*) AS n FROM information_schema.COLUMNS
@@ -46,7 +46,7 @@ function checkColumns() {
            AND COLUMN_NAME IN ('email_lookup', 'email_lookup_iv', 'email_lookup_key', 'email_lookup_valid')`
     ).then(([rows]) => {
         const n = Number(rows[0].n);
-        ready = ready || n >= 3; // three are the ones of 019, because 027 comes after it
+        ready = n >= 3; // three are the ones of 019, because 027 comes after it
         indexed = n === 4;
         return ready;
     }).catch(() => ready).finally(() => { checking = null; });
@@ -57,16 +57,13 @@ checkColumns();
 // The extra condition for a SELECT on users that will decrypt and compare each email with `email`. The hash is made
 // from the same string the caller compares, so a filled row whose hash differs could never have matched.
 function where(email) {
-    if (!ready) {
-        checkColumns();
-        return { sql: '', params: [] };
-    }
+    checkColumns();
+    if (!ready) return { sql: '', params: [] };
     const hash = auth.emailLookup(email);
     if (!hash) return { sql: '', params: [] };
     const fingerprint = auth.keyFingerprint();
     // The oldest visitor first, as when every row was read: the save takes the first one with the same email and name
     if (indexed) return { sql: ` AND (${NOT_FILLED_INDEXED} OR (email_lookup_valid = ? AND email_lookup = ?)) ORDER BY id`, params: [fingerprint, fingerprint, hash] };
-    checkColumns();
     return { sql: ` AND (${NOT_FILLED} OR email_lookup = ?)`, params: [fingerprint, hash] };
 }
 
