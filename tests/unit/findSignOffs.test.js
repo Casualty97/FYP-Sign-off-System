@@ -249,22 +249,23 @@ test('closed, or no device online: only when the snapshots say it for the whole 
 
 test('an email that went out after the first try is told, and only the one of this sign off counts', async () => {
     const one = (id, at, email_state, more) => ({ received_at: at, committed_at: at + 50, outcome: 'saved', feedback_id: id, email_state, ...more }), kept = (id, at, sent) => ({ id, created_at: Math.floor(at / 1000) * 1000, email_sent_at: sent });
-    const rows = [one(1, T(10, 1), 'failed'), one(2, T(10, 2), 'failed'), one(3, T(10, 3), 'failed'), one(4, T(10, 4), 'failed'), one(5, T(10, 5), 'queued'), one(6, T(10, 6), null, { outcome: 'error' }), one(7, T(10, 7), 'sent'), { received_at: T(10, 8), outcome: 'error' }];
+    const rows = [one(1, T(10, 1), 'failed'), one(2, T(10, 2), 'failed'), one(3, T(10, 3), 'failed'), one(4, T(10, 4), 'failed'), one(5, T(10, 5), 'queued'), one(6, T(10, 6), null, { outcome: 'error' }), one(7, T(10, 7), 'sent'), { received_at: T(10, 8), outcome: 'error' }, one(9, T(10, 9), 'failed'), one(10, T(10, 10) + 900, 'queued')];
     const feedback = [
         kept(1, T(10, 1), T(10, 30)), kept(2, T(10, 2), null),
-        kept(3, T(10, 20), T(10, 21)),                      // its number was given again
+        kept(3, T(10, 20), T(10, 21)),                      // its number was given again, so its own record is gone. So is the one of 9
         kept(4, T(10, 4), T(9, 0)),                         // a time from before it came is of another email
-        kept(5, T(10, 5), T(10, 5, 9)), kept(6, T(10, 6), T(10, 40)), kept(7, T(10, 7), T(10, 45))
-    ], want = [T(10, 30), null, null, null, T(10, 5, 9), T(10, 40), undefined, undefined];
+        kept(5, T(10, 5), T(10, 5, 9)), kept(6, T(10, 6), T(10, 40)), kept(7, T(10, 7), T(10, 45)),
+        kept(10, T(10, 10), T(10, 10))                      // the record has whole seconds
+    ], want = [T(10, 30), null, undefined, null, T(10, 5, 9), T(10, 40), undefined, undefined, undefined, T(10, 10)];
     const told = (found) => [...found.traces].sort((a, b) => a.received_at - b.received_at).map((t) => (t.emailed_at ? +t.emailed_at : t.emailed_at));
     for (const query of [{ at: T(10, 4) }, { from: T(10, 0), to: T(10, 40) }]) assert.deepEqual(told(await ask(query, { rows, feedback })), want);
     assert.deepEqual(told(await ask({ from: T(10, 0), to: T(10, 40), after: `${T(10, 0)}-0` }, { rows, feedback })), want, 'the next pages too');
     // not read is not "none": the field is missing then
     for (const query of [{ at: T(10, 4) }, { from: T(10, 0), to: T(10, 40), after: `${T(10, 0)}-0` }]) {
         const found = await ask(query, { rows, feedback, fail: /FROM feedback/ });
-        assert.deepEqual([found.traces.length, told(found).filter((t) => t !== undefined)], [8, []]);
+        assert.deepEqual([found.traces.length, told(found).filter((t) => t !== undefined)], [10, []]);
     }
-    const w = world({ rows: rows.slice(6) });
+    const w = world({ rows: rows.slice(6, 8) });
     await ask({ at: T(10, 4) }, w);
     assert.ok(!w.asked.some((sql) => /FROM feedback/.test(sql)), 'without such a row nothing is asked');
 });
