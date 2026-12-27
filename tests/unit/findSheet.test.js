@@ -150,6 +150,15 @@ test('a list that goes up to now says that a sign off that is still being saved 
     assert.deepEqual([await said(near(T(10, 34), [T(10, 31)])), await said(near(T(10, 30), [T(10, 31)])), await said(near(T(10, 34), [T(10, 31)], { off: true }))], [true, false, false]);
 });
 
+test('a list with rows also says when new sign offs are not recorded', async () => {
+    const OFF = ' The steps of new sign offs are not written down now, because that is switched off on the server. The feedback itself is still saved.', at = T(9, 0), p = await searched(at, near(at, [T(8, 50)], { off: true }));
+    assert.ok(p.found().startsWith('Nearest to 9:00 am 1 within') && p.found().endsWith(OFF), p.found());
+    p.run(`rfFindAsk('all', { from: ${T(8, 45)}, to: ${T(9, 15)} })`);
+    await p.last().ok({ ...known, off: true, at: iso(NOW), from: T(8, 45), to: T(9, 15), count: 40, next: 'n20', traces: list(20, (i) => row(i + 1, T(8, 50) + i)) });
+    assert.ok(p.found().endsWith('Show 20 more' + OFF), p.found());
+    assert.ok(!(await searched(at, near(at, [T(8, 50)]))).found().includes(OFF));
+});
+
 test('a chosen time is asked half a second after the last change or at once with Enter, and only the newest question counts', async () => {
     const p = browser();
     await p.open().ok(near(NOW, [T(10, 40)]));

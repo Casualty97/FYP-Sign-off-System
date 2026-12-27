@@ -156,7 +156,7 @@ function rfFound({ asked, list }) {
     const more = kind === 'near' ? (data.count > rows.length ? rfFindButton('all', 'Show all ' + rfNumber(data.count) + ' from ' + soWhen(data.from, data.to) + ' to ' + soWhen(data.to, data.to)) : '')
         : !next ? '' : rows.length >= RF_MOST ? says('Only ' + RF_MOST + ' are listed at once. Choose a time above to see the ones around it.')
             : (late ? says('The next ones could not be read. ' + late) : '') + rfFindButton('more', busy ? 'Reading…' : late ? 'Try again' : 'Show 20 more', busy);
-    return head + '<div class="rf-list">' + rfFoundRows(list) + '</div>' + more + [soSaving(data), soRecording(data.recording)].filter(Boolean).map(says).join('');
+    return head + '<div class="rf-list">' + rfFoundRows(list) + '</div>' + more + [soSaving(data), data.off && SO_OFF, soRecording(data.recording)].filter(Boolean).map(says).join('');
 }
 
 // the nearest one on either side of a time without any
