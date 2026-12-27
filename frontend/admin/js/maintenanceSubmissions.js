@@ -253,8 +253,8 @@ function rfPaintLive() {
 
 // past: the row of a dot in the playback. A row that is not in the list is read from the server (maintenanceSignOff.js)
 function rfOpen(id, past) {
-    const t = rf.traces.get(id), how = past ? 'past' : 'row', link = rfLink(t || past || { id, received_at: rf.seen.get(id) });
-    if (!t) { rfAsk(link, how); return; }
+    const card = rf.traces.get(id), t = card && past && !rfSame(card, past) ? null : card, how = past ? 'past' : 'row', link = rfLink(t || past || { id, received_at: rf.seen.get(id) });
+    if (!t) { rfAsk(link, how, past); return; }
     rf.asked = null;
     rfShow(id, t, how, link);
     rfAsk(link, 'quiet');
@@ -387,7 +387,8 @@ function rfOpenRow() {
         const late = Array.from(rf.traces.values()).find((t) => t.outcome === 'saved_late' && t.server === was.server && t.received_at === was.received_at);
         if (late) rf.openId = String(late.id);
     }
-    return rf.traces.get(rf.openId) || was;
+    const now = rf.traces.get(rf.openId);
+    return now && (!was || rfSame(now, was)) ? now : was;
 }
 
 // repainted in place while open, from the newest list, or from the last copy once the row has left the list

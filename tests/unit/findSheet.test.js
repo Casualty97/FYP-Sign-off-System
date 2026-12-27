@@ -387,6 +387,45 @@ test('closing the search stays on the page, also when a journey was opened from 
     assert.deepEqual([p.dialog.open, p.went, p.hash, p.focused()], [false, [], '#maintenance', 'mt-find']);
 });
 
+test('a feedback number that was used again opens neither of its two journeys', async () => {
+    const old = row(5, T(9, 0), { feedback_id: 12, committed_at: iso(T(9, 0, 1)) }), fresh = row(5, T(10, 48), { feedback_id: 12 }), sheet = (p) => words(p.inner.innerHTML), ONLY = { trace: null, saved_at: iso(T(9, 0, 3) + 1) };
+    const pressed = async (card, was = old) => {
+        const p = browser();
+        await p.open().ok(near(NOW, [], { traces: [was], count: 0 }));
+        if (card) p.run(`rf.traces.set('5', ${JSON.stringify(card)})`);
+        await p.press('[data-trace="5"]');
+        assert.equal(p.journeys.at(-1).url, '/api/admin/twin/signoff?of=12');
+        assert.ok(!sheet(p).includes(fresh.received_at));
+        return p;
+    }, answer = (p, more) => p.journeys.at(-1).ok({ at: iso(NOW), kept_days: 30, now: null, ...more });
+    for (const [name, card, more] of [['the card has the new one already', fresh, { trace: fresh }], ['the row was written again', null, { trace: fresh }], ['the card had the old one', old, { trace: fresh }], ['only the record is another one', null, ONLY], ['the same, with the row in the card', old, ONLY]]) {
+        const p = await pressed(card);
+        await answer(p, more);
+        assert.equal(sheet(p), 'Back to the list This number now belongs to another sign off The sign off of ' + old.received_at + ' had feedback number 12. The numbers started again since then, so its journey can no longer be opened.', name);
+        await p.escape();
+        assert.deepEqual([p.focused(), / 9:00:00 am Saved /.test(p.found())], ['5', true], name);
+    }
+    // its own journey opens, and one that is gone meanwhile is not told as another one
+    const own = await pressed(null);
+    await answer(own, { trace: old });
+    assert.match(sheet(own), /How long each step took/);
+    for (const was of [old, { ...old, committed_at: null }]) {
+        const gone = await pressed(null, was);
+        await answer(gone, { trace: null, saved_at: iso(T(9, 0, 3)) });
+        assert.match(sheet(gone), /No journey of this sign off is found/);
+    }
+    // another try still knows which row was pressed
+    const again = await pressed(null);
+    await again.journeys.at(-1).not(500);
+    await again.press('[data-rf="again"]');
+    await answer(again, { trace: fresh });
+    assert.match(sheet(again), /now belongs to another sign off/);
+    // the list of the card brings the other one while this journey is open
+    const open = await pressed(old);
+    open.run(`rf.traces.set('5', ${JSON.stringify(fresh)}); rfPaintSheet()`);
+    assert.ok(sheet(open).includes(old.received_at) && !sheet(open).includes(fresh.received_at));
+});
+
 test('a replay, and a link to another page, leave the sheet and the list behind', async () => {
     const p = await searched(T(10, 30), near(T(10, 30), [T(10, 31)]));
     await p.press('[data-trace="1"]');

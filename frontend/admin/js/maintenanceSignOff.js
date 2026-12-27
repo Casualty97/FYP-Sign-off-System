@@ -8,9 +8,12 @@
 
 const RF_ASK_MS = 12000;      // the server gives up on its database after 11 s (8 for the journey, 3 for its leaf and email), so after this nobody answers
 const RF_MAIL_MS = 180000;   // so long the page waits for the answer about an email. The server refuses another try of it until its own one ended
+const RF_SLACK_MS = 2000;     // the time of a record has whole seconds (sameSignOff in backend/features/trace/signOffNow.js)
 const RF_YOUNG_MS = 120000;   // a sign off this new can still change: its save, its email, a wall that loads the leaf
 
 const rfLink = (t) => (t.feedback_id ? String(t.feedback_id) : 't' + t.id + '-' + new Date(t.received_at).getTime());
+// numbers start over when a table is emptied: then the same number names a sign off that came at another time
+const rfSame = (a, b) => miMs(a.received_at) === miMs(b.received_at);
 const rfAddress = (state, link) => history.replaceState(state, '', location.pathname + location.search + '#' + link);
 
 // opens a link. away: it was followed from another page of the admin, so closing the journey goes back there. A step in
@@ -26,10 +29,11 @@ function openSignOff(key, away) {
 }
 
 // Opens the sheet and reads the journey for it. Only the newest question counts: another click or a closed sheet drops
-// the older one. how: 'link', 'row' or 'past' (a dot in the playback), or 'quiet' to read the open journey again
-async function rfAsk(key, how) {
+// the older one. how: 'link', 'row' or 'past' (a dot in the playback), or 'quiet' to read the open journey again.
+// row: the one that was pressed
+async function rfAsk(key, how, row) {
     const had = rf.asked, again = !!had && had.key === key && !!had.done;
-    const my = rf.asked = again ? { ...had, again } : { key, quiet: how === 'quiet' };
+    const my = rf.asked = again ? { ...had, again } : { key, quiet: how === 'quiet', was: how === 'quiet' ? rf.openTrace : row };
     if (again) rfPaintSheet();
     else if (!my.quiet) rfShow('#' + key, null, how, key);
     const stop = new AbortController(), timer = setTimeout(() => stop.abort(), RF_ASK_MS);
@@ -41,8 +45,9 @@ async function rfAsk(key, how) {
     }
     clearTimeout(timer);
     if (rf.asked !== my) return;
-    if (!data || !data.trace) {
-        rf.asked = my.quiet ? null : { key, done: true, status, data };
+    const { was } = my, other = !!data && !!was && (data.trace ? !rfSame(data.trace, was) : !!was.committed_at && miMs(data.saved_at) > miMs(was.committed_at) + RF_SLACK_MS);
+    if (!data || !data.trace || other) {
+        rf.asked = my.quiet && !other ? null : { key, done: true, status, data, was, other };
         if (my.quiet) rf.now = { ...rf.now, read: Date.now(), failed: data ? 'gone' : 'unread' };
     } else {
         const t = data.trace, id = String(t.id);
@@ -138,7 +143,8 @@ function rfAskSheet(a) {
 const rfWhy = (status, what) => (status === 500 ? 'The server could not read ' + what + ' from the database.' : status >= 400 ? 'The server answered with an error (' + status + ').' : status ? 'The answer of the server broke off.' : 'The server did not answer.');
 
 // the title, the line under it, and whether another try can help. A read that failed never says that something is gone
-function rfAskSays({ key, status, data }) {
+function rfAskSays({ key, status, data, was, other }) {
+    if (other) return ['This number now belongs to another sign off', 'The sign off of ' + miStamp(was.received_at) + ' had feedback number ' + key + '. The numbers started again since then, so its journey can no longer be opened.'];
     if (status === 400) return ['This link names no sign off', 'It was cut off or changed. Copy the whole link again, or open the sign off from the Feedback page, under the name of the visitor.'];
     if (status === 403) return ['You may not see this sign off', 'Your account has no right to open it. Ask a system admin.'];
     if (!data) return ['This sign off could not be read', rfWhy(status, 'it') + ' It may still be kept.', true];
