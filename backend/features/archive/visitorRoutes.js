@@ -293,7 +293,7 @@ router.put('/settings', auth.requireAuth, auth.requireAdmin, async (req, res) =>
         settingsStore.write(settings);
         logAudit('VISITOR_ARCHIVE_SETTINGS', req.session.user.username, 'visitor_archive', 'settings', req);
         folderTest.note(tested);
-        const folder = { ...await folderTest.savedReport(), testedNow: !tested.problem };
+        const report = await folderTest.savedReport(), folder = { ...report, problem: report.problem || tested.problem, testedNow: !tested.problem };
         if (!expiring.length) return res.json({ success: true, settings, warnings, folder });
         const expired = await runner.expireFiles(settings.keepFiles, now, req.session.user.username, req);
         viewCache = null;

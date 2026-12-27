@@ -245,6 +245,10 @@ async function archiveStep(cookie) {
 
     archiveDir = fs.mkdtempSync(path.join(process.env.RUNNER_TEMP || os.tmpdir(), 'kiosk-archive-'));
     await expect('POST /api/admin/visitor-archive/runs takes no folder from the request', `${API}/runs`, (r) => r.status === 400 && r.body && r.body.field === 'folder' || r.text.slice(0, 160), send({ ...criteria, password: ADMIN_PASS, deleteAfter: true, folder: archiveDir }));
+    // the folder of a developer may be on a drive that is away. Then it could not be put back, so nothing is changed
+    const nowSaved = await get(`${API}/folder-check`, send({ saved: true }));
+    check(nowSaved.body && nowSaved.body.folder && !nowSaved.body.folder.problem, 'POST /api/admin/visitor-archive/folder-check writes into the saved folder', nowSaved.text.slice(0, 160));
+    if (!nowSaved.body || !nowSaved.body.folder || nowSaved.body.folder.problem) return;
     savedFolder = overview.body.settings.folder;
     await expect('PUT /api/admin/visitor-archive/settings writes into the new folder before it is saved', `${API}/settings`, (r) => r.body && r.body.success === true && r.body.settings.folder === archiveDir && !!r.body.folder && !!r.body.folder.testedAt && !fs.readdirSync(archiveDir).length || r.text.slice(0, 160), put({ folder: archiveDir }));
     const started = await get(`${API}/runs`, send({ ...criteria, password: ADMIN_PASS, deleteAfter: true }));

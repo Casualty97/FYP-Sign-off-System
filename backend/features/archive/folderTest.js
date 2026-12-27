@@ -23,7 +23,7 @@ const savedTarget = () => targetOf(settingsStore.read().folder);
 // One job at a time for each drive, and 5 seconds. A job on a drive that hangs holds one of the 4 threads that the server has for all its
 // files, whatever folder it asks for. So everybody after it is told at once, and while 3 drives are stuck no other one is asked
 const lanes = new Map(); // drive: { last, stuck }
-async function inTime(folder, work) {
+async function inTime(folder, work, limit = LIMIT_MS) {
     const drive = files.driveOf(folder), lane = lanes.get(drive) || { last: Promise.resolve(), stuck: false }, job = { began: false, over: false };
     const silent = () => Object.assign(new Error(`The drive of ${folder} ${SILENT}`), { late: true, began: job.began });
     if (lane.stuck) throw silent();
@@ -34,8 +34,8 @@ async function inTime(folder, work) {
     lane.last = turn.catch(() => {}).then(() => { job.over = true; lane.stuck = false; });
     let timer;
     // setImmediate: when the server itself stood still, an answer that is there by now still counts
-    const limit = new Promise((_, refuse) => { timer = setTimeout(() => setImmediate(() => { if (!job.over) { job.over = lane.stuck = true; refuse(silent()); } }), LIMIT_MS).unref(); });
-    return Promise.race([turn, limit]).finally(() => clearTimeout(timer));
+    const late = new Promise((_, refuse) => { timer = setTimeout(() => setImmediate(() => { if (!job.over) { job.over = lane.stuck = true; refuse(silent()); } }), limit).unref(); });
+    return Promise.race([turn, late]).finally(() => clearTimeout(timer));
 }
 
 // Many folders: the drives side by side, the folders of one drive one after the other, so that each has its own
@@ -52,11 +52,13 @@ const isGone = ({ code }) => ['ENOENT', 'ENOTDIR'].includes(code);
 // What the page shows about a folder. Writes nothing. A \\server\share is refused by its text and never asked
 async function look(folder) {
     const text = typeof folder === 'string' ? folder.trim() : '', target = targetOf(text);
+    const refused = (problem) => ({ path: text || target, isDefault: !text, exists: false, writable: false, willCreate: false, freeBytes: null, totalBytes: null, problem });
     if (files.folderProblem(text)) return files.checkFolder(text);
+    if (files.nameProblem(text)) return refused(files.nameProblem(text));
     try {
         const report = await inTime(target, () => files.checkFolder(text));
         return { ...report, problem: report.problem || tooFull(target, report.freeBytes) };
-    } catch (error) { return { path: text || target, isDefault: !text, exists: false, writable: false, willCreate: false, freeBytes: null, totalBytes: null, problem: error.message }; }
+    } catch (error) { return refused(error.message); }
 }
 
 // For staff. The code is for the person who looks after the kiosk
@@ -65,33 +67,46 @@ function whyNot(folder, { code = 'no code', message, late, gone }) {
     if (gone) return message;
     if (['EEXIST', 'ENOTDIR'].includes(code)) return `the path leads to a file and not to a folder (${code}). Choose another folder.`;
     if (code === 'ENOSPC') return `the drive is full (${code}). Make room on it, or choose a folder on another drive.`;
+    if (code === 'CHANGED') return `a test file came back changed (${code}). The drive may be damaged, so choose a folder on another drive.`;
     if (['ENOENT', 'ENODEV', 'ENXIO', 'EIO', 'UNKNOWN'].includes(code)) return `the drive cannot be reached (${code}). Connect it and try again, or choose another folder.`;
     if (path.parse(folder).root === folder) return `this is the drive itself (${code}). Choose a folder on the drive, for example ${path.join(folder, 'Archives')}.`;
     if (['EACCES', 'EPERM', 'EROFS'].includes(code)) return `it is not allowed to write, read and delete files there (${code}). Ask the person who looks after the kiosk to allow it, or choose another folder.`;
     return `something went wrong (${code}). Try again, or choose another folder.`;
 }
 
-// The folders that are gone and still hold archive files, as the history says. A drive that does not answer tells nothing
+// The real path. Also for a link whose target is gone, and for folders that are not there yet
+async function realWay(folder, turns = 100) {
+    const real = await fs.promises.realpath(folder).catch(() => null), up = path.dirname(folder);
+    if (real || up === folder || !turns) return real || folder;
+    const above = await realWay(up, turns - 1), link = await fs.promises.readlink(folder).catch(() => null);
+    return link ? realWay(path.resolve(above, link), turns - 1) : path.join(above, path.basename(folder));
+}
+
+// The folders that are gone and still hold archive files, as the history says. unsure: its drive did not answer in time
 async function goneFolders() {
     const [rows] = await db.pool.promise().query("SELECT DISTINCT folder FROM visitor_archives WHERE file_state = 'present' AND folder IS NOT NULL");
-    const answers = await askAll(rows.map((row) => row.folder), async (folder) => (await fs.promises.stat(folder).then(() => false, isGone) ? { folder, real: await files.realPath(folder) } : null));
-    return [...answers.values()].filter(Boolean);
+    const answers = await askAll(rows.map((row) => row.folder), async (folder) => (await fs.promises.stat(folder).then(() => false, isGone) ? { folder, real: await realWay(folder) } : null));
+    return rows.map(({ folder }) => (answers.has(folder) ? answers.get(folder) : { folder, real: path.resolve(folder), unsure: true })).filter(Boolean);
 }
 
 // Before a run and for a test: makes the folder when it is not there, and tries a small file. An empty new folder in the place of one
 // that was moved away would make its archive files look deleted, and the timer would write that into the history. Real paths are
 // compared, because a folder can have a second name: a junction, a letter of subst, a short name
 async function prepare(target, gone, job = {}) {
-    const real = gone.length && await files.realPath(target), away = gone.find((one) => files.isInside(real, one.real));
-    if (away) throw Object.assign(new Error(`${away.folder} is not there any more, and it held archive files. Connect its drive or put the folder back, then try again. Or choose another folder.`), { gone: true });
+    const real = gone.length && await realWay(target);
+    for (const one of gone) {
+        if (!files.isInside(one.unsure ? target : real, one.real) || (one.unsure && await files.pathExists(one.folder))) continue;
+        throw Object.assign(new Error(`${one.folder} is not there any more, and it held archive files. Connect its drive or put the folder back, then try again. Or choose another folder.`), { gone: true });
+    }
     return job.over ? null : files.prepareFolder(target);
 }
 
 // Writes a small file into the folder, reads it and deletes it. Never for a path that comes straight from a request. problem is for staff or
 // null, place says that no archive may be there, folder and error are for note()
 async function tryFolder(folder) {
-    const target = targetOf(folder);
+    const target = targetOf(folder), name = files.nameProblem(folder);
     let place = null;
+    if (name) return { problem: name };
     const gone = await goneFolders().catch(() => null);
     if (!gone) return { problem: 'The folder could not be tested, because the database did not answer. Try again in a minute.' };
     try {
@@ -147,7 +162,7 @@ async function filesThere(list) {
     const names = await askAll(list.filter(Boolean).map((file) => path.dirname(file)), (folder) => fs.promises.readdir(folder).then((all) => new Set(all.map(plain)), (error) => { if (isGone(error)) return new Set(); throw error; }));
     return list.map((file) => (file ? names.has(path.dirname(file)) ? names.get(path.dirname(file)).has(plain(path.basename(file))) : null : false));
 }
-const folderThere = (folder) => inTime(folder, () => files.pathExists(folder)).catch(() => false);
+const folderThere = (folder, limit) => inTime(folder, () => files.pathExists(folder), limit).catch(() => false);
 
 module.exports = { MIN_FREE, formatSize, inTime, goneFolders, prepare, look, tryFolder, testNew, note, savedReport, filesThere, folderThere };
 // <Jun Kai end>

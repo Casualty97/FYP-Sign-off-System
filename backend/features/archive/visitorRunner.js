@@ -624,10 +624,10 @@ function progressFor(runId) {
 
 // Deletes the zip and its sidecar and records why (deleted by an admin, or expired). An unplugged drive looks like a
 // missing file, so the folder must be there first: otherwise a 409 and nothing is recorded (the file is still there)
-async function removeArchiveFile(row, fileState) {
+async function removeArchiveFile(row, fileState, limit) {
     const file = archivePath(row);
     if (file) {
-        if (!(await folderTest.folderThere(row.folder))) throw httpError(409, MISSING_FOLDER_MESSAGE);
+        if (!(await folderTest.folderThere(row.folder, limit))) throw httpError(409, MISSING_FOLDER_MESSAGE);
         await fs.promises.rm(file, { force: true, maxRetries: 5 });
         await fs.promises.rm(`${file}.sha256`, { force: true, maxRetries: 5 });
     }
@@ -648,7 +648,7 @@ async function expireFiles(keepFiles, now = new Date(), by = 'system', req = nul
     let bytes = 0;
     for (const row of await filesToExpire(keepFiles, now)) {
         try {
-            await removeArchiveFile(row, 'expired');
+            await removeArchiveFile(row, 'expired', by === 'system' ? 60000 : undefined); // nobody waits for the timer, and a USB drive that sleeps needs up to 10 seconds
             logAudit('VISITOR_ARCHIVE_EXPIRE', by, 'visitor_archive', row.id, req);
             count++;
             bytes += Number(row.file_size) || 0;

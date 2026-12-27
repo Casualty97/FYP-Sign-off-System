@@ -78,7 +78,8 @@ function folderTextProblem(folder) {
     return null;
 }
 
-// Windows drops a dot or a space at the end of a name and keeps names like NUL for itself, so the archive would go somewhere else
+// Windows drops a dot or a space at the end of a name and keeps names like NUL for itself, so the archive would go somewhere else.
+// Only a look and a test ask this: a folder that was saved before this rule still works and must not stop the other settings
 const badName = (name) => (/[. ]$/.test(name) && !/^\.\.?$/.test(name)) || /^(con|prn|aux|nul|(com|lpt)[1-9¹²³]) *(\.|$)/i.test(name);
 function nameProblem(folder, windows = IS_WINDOWS) {
     const names = folder.split(/[\\/]+/).filter(Boolean);
@@ -86,10 +87,9 @@ function nameProblem(folder, windows = IS_WINDOWS) {
     return windows && names.some(badName) ? 'Windows allows no folder name that ends with a dot or a space, and no name like CON, NUL or COM1. Choose another name.' : null;
 }
 
-// Path rules without touching the disk (settings validation): the text, then the place of the folder as written. nameProblem is not
-// asked for a setting that is read: a folder that was saved before this rule stays on the page, which says what is wrong with it
+// Path rules without touching the disk (settings validation): the text, then the place of the folder as written
 function folderProblem(folder) {
-    const problem = folderTextProblem(folder) || nameProblem(folder.trim());
+    const problem = folderTextProblem(folder);
     if (problem || !folder.trim()) return problem;
     return placeProblem(path.resolve(folder.trim()), servedFolders().map((dir) => path.resolve(dir)), path.resolve(paths.ROOT), path.resolve(paths.DATA));
 }
@@ -135,11 +135,13 @@ async function checkFolder(folder) {
 async function prepareFolder(dir) {
     await fs.promises.mkdir(dir, { recursive: true });
     const probe = path.join(dir, `.write-test-${process.pid}-${Date.now()}.tmp`);
-    await fs.promises.writeFile(probe, 'ok');
+    const clean = () => fs.promises.rm(probe, { force: true, maxRetries: 5 });
     try {
-        await fs.promises.readdir(dir);
-        await fs.promises.readFile(probe);
-    } finally { await fs.promises.rm(probe, { force: true, maxRetries: 5 }); }
+        await fs.promises.writeFile(probe, 'ok');
+        const names = await fs.promises.readdir(dir);
+        if (!names.includes(path.basename(probe)) || String(await fs.promises.readFile(probe)) !== 'ok') throw Object.assign(new Error('the test file came back changed'), { code: 'CHANGED' });
+    } catch (error) { await clean().catch(() => {}); throw error; } // a full disk keeps an empty file
+    await clean();
     const stats = await fs.promises.statfs(dir);
     return stats.bavail * stats.bsize;
 }
@@ -208,6 +210,6 @@ function pickArchiveName(folder, now, taken = [], onDisk = null) {
 
 module.exports = {
     DEFAULT_FOLDER, isTemporary, resolveUploadPath, folderTextProblem, folderProblem, folderRealProblem, checkFolder, prepareFolder,
-    pathExists, realPath, isInside, driveOf, nameProblem, photoEntryName, planPhotos, pickArchiveName, csvCell, toCsv
+    pathExists, isInside, driveOf, nameProblem, photoEntryName, planPhotos, pickArchiveName, csvCell, toCsv
 };
 // <Jun Kai end>

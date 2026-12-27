@@ -695,10 +695,13 @@ test('a folder that was moved away is not made again through a second name of it
         assert.deepEqual([status, body.error.includes(words)], [400, true], `${folder}: ${body.error}`);
         await assert.rejects(run(folder), (error) => error.status === 400 && error.message.startsWith(words));
     }
-    assert.equal((await save({ folder: at('itself') })).status, 400, 'a link that leads to it');
+    assert.ok((await save({ folder: at('itself') })).body.error.includes(`${path.join(real, 'archives')} is not there any more`), 'a link that leads to it');
     db.exec('DELETE FROM visitor_archives');
     zip(2, path.join(at('above'), 'archives'), false);
     assert.match((await save({ folder: path.join(real, 'archives') })).body.error, /is not there any more, and it held archive files/, 'the history has the second name');
+    db.exec('DELETE FROM visitor_archives');
+    zip(3, at('itself'), false);
+    assert.match((await save({ folder: path.join(real, 'archives') })).body.error, /itself is not there any more, and it held archive files/, 'the history has a link that leads to nothing now');
     assert.equal(fs.existsSync(path.join(real, 'archives')), false);
     assert.equal((await save({ folder: path.join(at('above'), 'other') })).status, 200, 'another folder beside it');
 });
@@ -722,9 +725,11 @@ test('a zip whose name has other capitals is there for Windows, and only for Win
     fs.writeFileSync(path.join(OLD, '1.ZIP'), 'zip');
     const { platform } = process;
     t.after(() => Object.defineProperty(process, 'platform', { value: platform }));
+    db.add('visitor_archives', { id: 2, status: 'done', stage: 'finished', started_at: '2020-01-01 00:00:00', finished_at: '2020-01-01 00:00:00', folder: OLD, file_name: 'Two.zip', file_size: 1000, file_state: 'present' });
+    fs.writeFileSync(path.join(OLD, 'two.zip'), 'zip');
     for (const [value, there] of [['win32', true], ['linux', false]]) {
         Object.defineProperty(process, 'platform', { value });
-        assert.equal((await send('GET', '/runs')).body.runs[0].file.exists, there, value);
+        assert.deepEqual((await send('GET', '/runs')).body.runs.map((one) => one.file.exists), [there, there], value);
     }
 });
 
@@ -736,6 +741,8 @@ test('when the server cannot write its own note, the words name that file and no
     assert.equal(status, 400);
     for (const part of [NOTE, '(EPERM)', 'Ask the person who looks after the kiosk', 'Nothing was saved']) assert.ok(body.error.includes(part), body.error);
     assert.deepEqual([settings.read().folder, fs.readdirSync(NEW)], [OLD, []]);
+    const same = await save({ includePhotos: false });
+    assert.deepEqual([same.status, settings.read().includePhotos, same.body.folder.testedNow, String(same.body.folder.problem).includes(NOTE)], [200, false, false, true], 'the other settings are kept, and the reason is told too');
 });
 
 test('an archive takes no folder from the request, only the one that is saved', async () => {
@@ -763,11 +770,73 @@ test('folder names that Windows changes or keeps for itself, and names that are 
     for (const name of ['Archives.', 'Archives ', 'Archives /deep', 'NUL', 'nul.txt', 'con', 'COM1', 'lpt9', 'aux /deep']) assert.match(files.nameProblem(`D:\\${name}`, true) || '', /^Windows allows no folder name/, name);
     for (const name of ['Archives.old', 'null', 'console', 'com', 'COM10', '..\\Archives', '.\\Archives', '.archives', 'My archives']) assert.equal(files.nameProblem(`D:\\${name}`, true), null, name);
     assert.equal(files.nameProblem('/mnt/Archives.', false), null);
-    assert.equal(Boolean(files.folderProblem(at('NUL'))), process.platform === 'win32');
+    assert.equal(Boolean(files.nameProblem(at('NUL'))), process.platform === 'win32');
     const long = at('x'.repeat(256)), words = 'A folder name in this path is too long (255 characters at most).';
-    assert.deepEqual([(await check({ folder: long })).body.folder.problem, (await save({ folder: long })).body.error], [words, words]);
-    assert.equal(files.folderProblem(at('x'.repeat(255))), null);
+    assert.deepEqual([(await check({ folder: long })).body.folder.problem, (await save({ folder: long })).body.error], [words, `${words} Nothing was saved, so the archive folder is still ${OLD}.`]);
+    assert.equal(files.nameProblem(at('x'.repeat(255))), null);
     settings.write({ ...settings.read(), folder: long }); // from before this rule
     assert.deepEqual([settings.forRun().problem, (await report()).problem], [null, words], 'the page still opens and says it');
+});
+
+test('a test file that stays, comes back changed or is not in the list is no Ready, and a full disk keeps no empty file', async (t) => {
+    const real = { ...fs.promises }, probe = (target) => inside(NEW, target) && String(target).includes('.write-test');
+    const faults = {
+        rm: [async (target, ...rest) => { if (probe(target)) throw errorOf('EPERM'); return real.rm(target, ...rest); }, /\(EPERM\)/],
+        readFile: [async (target, ...rest) => (probe(target) ? 'no' : real.readFile(target, ...rest)), /came back changed/],
+        readdir: [async (target, ...rest) => (inside(NEW, target) ? [] : real.readdir(target, ...rest)), /came back changed/],
+        writeFile: [async (target, ...rest) => { if (!probe(target)) return real.writeFile(target, ...rest); await real.writeFile(target, ''); throw errorOf('ENOSPC'); }, /the drive is full \(ENOSPC\)/]
+    };
+    for (const [name, [fault, words]] of Object.entries(faults)) {
+        await fresh();
+        t.mock.method(fs.promises, name, fault);
+        const { status, body } = await save({ folder: NEW });
+        assert.deepEqual([status, words.test(body.error), settings.read().folder], [400, true, OLD], `${name}: ${body.error}`);
+        t.mock.restoreAll();
+        assert.equal(fs.readdirSync(NEW).length, name === 'rm' ? 1 : 0, name);
+    }
+});
+
+test('the timer gives a drive that sleeps the time to wake up, and a request does not wait that long', async (t) => {
+    const keep = { amount: 1, unit: 'years' };
+    for (const [by, count] of [['ben', 0], ['system', 1]]) {
+        await fresh();
+        zip(1, HUNG);
+        const drive = hang(t, [HUNG], ['stat']), pass = clock(t), work = runner.expireFiles(keep, new Date(), by);
+        await until(() => drive.held());
+        await pass(8000);
+        assert.equal(await stillWaits(work), by === 'system', by);
+        drive.letGo();
+        assert.deepEqual([(await work).count, fs.readdirSync(HUNG).length], [count, 1 - count], by);
+        await drive.end();
+        t.mock.timers.reset();
+    }
+});
+
+test('a run does not make a folder that was moved away while another folder of its drive hangs', async (t) => {
+    const moved = path.join(PAST, 'moved');
+    await fresh(moved);
+    visitor();
+    zip(1, path.join(PAST, 'slow'), false);
+    zip(2, moved, false);
+    const drive = hang(t, [path.join(PAST, 'slow')]), pass = clock(t), started = run(undefined).catch((error) => error);
+    await until(() => drive.held());
+    await pass(5100);
+    assert.match((await started).message, /moved is not there any more, and it held archive files/);
+    assert.equal(fs.existsSync(moved), false);
+    await drive.end();
+});
+
+test('a folder with such a name that was saved before the rule stops neither the other settings nor an archive', async (t) => {
+    const before = at('Archives.');
+    const real = files.nameProblem;
+    t.mock.method(files, 'nameProblem', (folder) => real(folder, true));
+    await fresh(before);
+    visitor();
+    const { status, body } = await save({ includePhotos: false });
+    assert.deepEqual([status, settings.read().includePhotos, body.folder && body.folder.testedNow, /^Windows allows no folder name/.test(body.folder && body.folder.problem)], [200, false, false, true], body.error);
+    assert.match((await save({ folder: at('More.') })).body.error, /^Windows allows no folder name .* Nothing was saved/);
+    assert.ok(await run(undefined));
+    await idle();
+    assert.equal(db.rows('SELECT status FROM visitor_archives')[0].status, 'saved');
 });
 // <Jun Kai end>
