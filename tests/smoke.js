@@ -109,6 +109,7 @@ async function archiveStep(cookie) {
   const mysql = require('mysql2/promise');
   const writer = require('../backend/features/archive/visitorWriter');
   const { isLocalDbHost } = require('../backend/core/dbHost');
+  const { savedAlone } = require('../backend/features/trace/bothSides');
   const API = `${BASE}/api/admin/visitor-archive`;
   const dbName = process.env.DB_NAME || 'dp_kiosk_db';
   const send = (body) => ({ method: 'POST', headers: { 'Content-Type': 'application/json', cookie }, body: JSON.stringify(body) });
@@ -194,10 +195,19 @@ async function archiveStep(cookie) {
     const [vipUser] = await conn.query('INSERT INTO users (name, visit_count, created_at, last_visit) VALUES (?, 1, ?, ?)', [vipName, old, old]);
     vipUserId = vipUser.insertId;
     const [vipFeedback] = await conn.query("INSERT INTO feedback (user_id, comment, metadata, data_retention, created_at, is_active) VALUES (?, ?, '{}', 'longterm', ?, 1)", [vipUserId, `Vip smoke pledge ${stamp}`, old]);
-    // the file of an incident of that minute counts both saved ones: this one has no journey, and the journey of the first one is of today
+    // more rows of that minute: test data has no metadata, or only the word of an admin on its pledge, and the path check saves a test sign off.
+    // None of these is a visitor. The last one is, and it was saved 5 seconds before the others
+    const more = [];
+    for (const [metadata, at] of [[null, old], ['{"pledgeStatus":"approved"}', old], ['{"saveId":"smoke","device":"save-check"}', old], ['{}', new Date(+old - 5000)]]) {
+      more.push((await conn.query('INSERT INTO feedback (user_id, comment, metadata, created_at, is_active) VALUES (?, ?, ?, ?, 1)', [vipUserId, `Smoke row ${stamp}`, metadata, at]))[0].insertId);
+    }
+    const alone = (await savedAlone(+old - 60000, +old + 60000, async (sql, params) => (await conn.query(sql, params))[0])).rows.map((r) => r.id);
+    check(alone.join() === [vipFeedback.insertId, row.id, more[3]].join(), 'the saved feedback without a journey is read newest first, without test data and the test sign off of the path check', `rows ${alone.join()}, more ${more.join()}`);
+    // the file of an incident of that minute counts the three saved ones: two have no journey, and the journey of the first one is of today
     const [past] = await conn.query("INSERT INTO incidents (fingerprint, detector, kind, subject, severity, status, title, opened_at, last_seen_at, resolved_at) VALUES ('smoke', 'path', 'step', 'save', 'warn', 'resolved', 'Smoke', ?, ?, ?)", [new Date(old - 60000), old, new Date(+old + 60000)]);
-    await expect('GET /api/admin/maintenance/incident-file/:id counts the saved feedback without a journey', `${BASE}/api/admin/maintenance/incident-file/${past.insertId}`, (r) => r.body && r.body.success === true && !!r.body.file.impact.both && r.body.file.impact.both.alone === 2 || `impact=${JSON.stringify(r.body && r.body.file && r.body.file.impact).slice(0, 300)}`, { headers: { cookie } });
+    await expect('GET /api/admin/maintenance/incident-file/:id counts the saved feedback without a journey', `${BASE}/api/admin/maintenance/incident-file/${past.insertId}`, (r) => r.body && r.body.success === true && !!r.body.file.impact.both && r.body.file.impact.both.alone === 3 || `impact=${JSON.stringify(r.body && r.body.file && r.body.file.impact).slice(0, 300)}`, { headers: { cookie } });
     await conn.query('DELETE FROM incidents WHERE id = ?', [past.insertId]);
+    await conn.query('DELETE FROM feedback WHERE id IN (?)', [more]);
 
     // running totals before the delete: the deleted rows go into deleted_record_counts, so the kiosk count must not drop
     const tallyOf = async () => Object.fromEntries((await conn.query('SELECT kind, SUM(record_count) AS n FROM deleted_record_counts GROUP BY kind'))[0].map((t) => [t.kind, Number(t.n)]));
