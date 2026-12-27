@@ -1227,7 +1227,7 @@ function mtBandExtra(v) {
     // The button belongs to the sentence. A fault of a step: its own incident counts, not another one (it may not be open yet, then
     // the button opens the step). A sentence with a next step of its own (the tablets, Operating Hours, the disk), or one that no
     // incident belongs to (v.alone), never gets the button of an incident it does not name: only the pill tells of that one
-    const own = v.alone || v.byAdmin || policy || disk;
+    const own = v.alone || v.byAdmin || v.link === 'signoffs' || policy || disk;
     const first = named && !miDone(named) ? named : miOpen().find((i) => (v.step ? !i.test && miStepOf(i) === v.step : v.link === 'tablets' ? known && !i.test && i.detector === 'tablets' && !miLook(i) : !own && (known || v.open)));
     const go = { first, step: v.step, back, disk: !!disk };
     if (policy) {
@@ -1244,7 +1244,7 @@ function mtBandExtra(v) {
 // away: the next step of that panel is not on the screen
 function mtBandAct(v, said) {
     const go = said.go || {}, part = (is, on) => (is ? { ...is, away: !on || miPanelAway() } : null), inc = (i) => i && part({ id: i.id, fix: miBandFix(i) }, mi.faultId === String(i.id));
-    return maintenanceVerdict.bandAct({ fault: inc(go.first), step: part(go.step && { step: go.step }, mi.step === go.step), change: part(go.policy && {}, mi.policyOn), ended: inc(go.back), byAdmin: v.byAdmin && incidentsIsAdmin(), tablets: v.link === 'tablets', disk: go.disk });
+    return maintenanceVerdict.bandAct({ fault: inc(go.first), step: part(go.step && { step: go.step }, mi.step === go.step), change: part(go.policy && {}, mi.policyOn), ended: inc(go.back), byAdmin: v.byAdmin && incidentsIsAdmin(), tablets: v.link === 'tablets', signoffs: v.link === 'signoffs', disk: go.disk });
 }
 
 // a press on the button of the band also moves the keyboard to the panel it opened
@@ -2180,6 +2180,7 @@ function miAct(event) {
         case 'hardware': showPage('hardware'); break;
         case 'hours': showPage('server-schedule'); break;
         case 'tablets': showHealthTablets(); break;
+        case 'signoffs': document.getElementById('mt-sign-title').scrollIntoView({ block: 'center' }); break;
         case 'show-policy': miShowPolicy(); break;
         case 'show-step':
             // a second click on a step closes its panel, but this button only ever shows it

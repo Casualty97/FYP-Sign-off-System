@@ -221,7 +221,8 @@ test('the status, the overview and Check now each read the tablets for their own
     const status = () => statusOf({}, { at: Date.now() - MIN });
     stub('maintenance/runner', { status, overview: status, isStarted: () => true, runNow: async () => status().lastRun });
     stub('health/checks', { checkTablets: async () => { asked += 1; return devices(); } });
-    let list = null;
+    let list = null, saves = null;
+    stub('maintenance/realSaves', { now: async () => saves });
     stub('serverControl/openState', { current: () => ({ open: true }), policiesInForce: () => { if (list === 'broken') throw new Error('no file'); return list; } });
     delete require.cache[file('maintenance/routes')];
     const router = require(file('maintenance/routes'));
@@ -229,6 +230,10 @@ test('the status, the overview and Check now each read the tablets for their own
     const all = async () => [(await ask('/status')).status, (await ask('/overview')).overview, (await ask('/check-now')).status];
     for (const got of await all()) assert.deepEqual([got.readiness.level, got.readiness.tablets.online, got.readiness.runAt], ['ready', 3, got.lastRun.at]);
     assert.equal(asked, 3);
+    // real sign offs that are not saved: none of the three answers says that visitors can sign off
+    saves = { n: 3, unknown: 0, since: iso(NOW - 3 * MIN), last: iso(NOW - MIN), failedAt: NOW - MIN };
+    for (const got of await all()) assert.deepEqual([got.readiness.level, got.readiness.saves.n], ['not-saving', 3]);
+    saves = null;
     // the tablets went away since the last answer: no answer after that promises a sign off
     devices = () => tabletsCheck([200, 700]);
     for (const got of await all()) assert.deepEqual([got.readiness.level, got.readiness.tablets.online], ['passed', 0]);

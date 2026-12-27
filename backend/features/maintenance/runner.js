@@ -227,6 +227,7 @@ function startOnServer({ port, host, cert }) {
         readConfig: () => require('../parameters/store').readParametersConfig(),
         validate: require('../feedback/validationRules').validateFeedbackSubmission,
         score: require('../feedback/pledgeSentiment').detectPledgeSentimentRule,
+        failedAt: () => require('./realSaves').now().then((saves) => saves && saves.failedAt),
         photoFolders: ['photos', 'processed'].map((name) => require('path').join(require('../../core/paths').UPLOADS, name))
     });
     runner.start({

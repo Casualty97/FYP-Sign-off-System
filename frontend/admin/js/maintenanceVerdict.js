@@ -102,7 +102,7 @@ const maintenanceVerdict = (() => {
     function claim(o, now) {
         const r = readinessOf(o), tab = r.tablets || {}, last = toMs(tab.lastAt), missing = r.noAnswer || [];
         const tablets = tab.state === 'online' ? (tab.online ? (tab.online === 1 ? '1 tablet is online.' : tab.online + ' tablets are online.') : 'A tablet last reported at ' + when(last, now) + '.')
-            : tab.state === 'stopped' ? 'The last one reported at ' + when(last, now) + '.' : ['none-today', 'never'].includes(tab.state) ? 'No tablet has reported today.' : '';
+            : tab.state === 'other' ? 'Only a device without a name is reporting.' : tab.state === 'stopped' ? 'The last one reported at ' + when(last, now) + '.' : ['none-today', 'never'].includes(tab.state) ? 'No tablet has reported today.' : '';
         // amber only while Operating Hours say that a tablet should be on. Without them every evening would be a warning
         const tone = tab.gone && tab.expected ? 'warn' : 'off';
         const mail = missing.find((m) => m.step === 'mail'), email = !mail ? '' : mail.why === 'not-set-up' ? 'Email is not set up.' : 'Email could not be checked.';
@@ -119,6 +119,11 @@ const maintenanceVerdict = (() => {
         if (r.level === 'quiet') return say({ s: tone, mayNot: tone === 'warn', pill: tone === 'warn' ? 'Needs a look' : 'No tablet', icon: tone === 'warn' ? 'alert' : 'clock', text: (tone === 'warn' ? MAY_NOT + ': ' : PASSED + ', but ') + 'no tablet is reporting.', dot: 'No tablet is reporting', link: 'tablets' },
             tab.state === 'stopped' ? tablets : 'None has reported today.',
             tone !== 'warn' ? email : quietAlarms ? email || 'The server checks passed.' : email ? email.slice(0, -1) + ', the rest passed.' : 'The checks on the server passed.');
+        if (r.level === 'not-saving') {
+            const s = r.saves || {}, tested = (stepOf(o, 'save') || {}).state === 'ok';
+            return say({ s: 'warn', mayNot: true, pill: 'Needs a look', icon: 'alert', text: MAY_NOT + ': the newest ' + s.n + (s.unknown ? ' have no save on record.' : ' were not saved.'), dot: s.unknown ? 'No save on record' : 'Sign offs are not saved', link: 'signoffs' },
+                'The last one came at ' + when(toMs(s.last), now) + '.', tested ? 'The test sign off was saved.' : '');
+        }
         if (r.level === 'incomplete') {
             const names = list(missing.filter((m) => m.why !== 'not-set-up').map((m) => SUBJECT[m.step]));
             return say({ s: tone, pill: 'No answer', icon: 'alert', text: NOT_KNOWN + ': some checks gave no answer.', dot: 'Some checks gave no answer', link: tab.gone ? 'tablets' : undefined },
@@ -156,6 +161,8 @@ const maintenanceVerdict = (() => {
             else if (!run) v = { text: NOT_KNOWN + ' yet: the first check has not run.', sub: 'Press Check now to run it.', dot: 'Not checked yet' };
             else v = { text: NOT_KNOWN + ' now: the last check ran at ' + when(toMs(run.at), now) + '.', sub: 'That check ' + ({ down: 'found a fault', warn: 'needed a look' }[run.state] || 'passed') + '. Press Check now to check again.', dot: 'Not checked lately' };
             Object.assign(v, { s: 'off', pill: 'Not checked', icon: 'clock' });
+        } else if (readinessOf(o).level === 'not-saving') {
+            v = claim(o, now);
         } else if (o.state === 'down' || o.state === 'warn') {
             const step = worstStep(o), info = step && STEP[step.key], down = o.state === 'down';
             const text = stepText(o, step);
@@ -292,6 +299,7 @@ const maintenanceVerdict = (() => {
         if (f.ended) return to(f.ended, 'show-fault', 'See how it ended');
         if (f.byAdmin) return to({}, 'hours', 'Open Operating Hours');
         if (f.tablets) return to({}, 'tablets', 'View tablets');
+        if (f.signoffs) return to({}, 'signoffs', 'View the sign offs');
         return f.disk ? to({}, 'show-disk', 'See the forecast') : null;
     }
 

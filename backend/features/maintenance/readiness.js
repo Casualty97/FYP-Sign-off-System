@@ -1,7 +1,8 @@
 // Owner: Role 3, Jun Kai.
 // What the Maintenance page and the button in the admin header may claim about the kiosk now. One place decides it, on
 // the server, and answers codes only; the page turns them into words (maintenanceVerdict.js). Pure: the route hands in
-// the state of the visitor path check, the opening state, the opening hours, the tablets as they are now and the time, so
+// the state of the visitor path check, the opening state, the opening hours, the tablets as they are now, the newest real
+// sign offs (realSaves.js) and the time, so
 // nothing here reads the database.
 // <Jun Kai start>
 const probes = require('./probes');
@@ -34,6 +35,7 @@ function noAnswer(run) {
 // The tablets as the Tablets check of this answer saw them. online: how many count as online (the Offline after time of
 // System Health); it can be 0 in a short gap. lastAt: when the last one reported.
 //   online      one is online, or reported in the last 10 minutes
+//   other       only a device without a name is, although the tablets have names: it can be the phone of a visitor
 //   stopped     one reported earlier today, and none for 10 minutes or longer
 //   none-today  the last report was on another day
 //   never       no tablet ever reported
@@ -44,12 +46,17 @@ function tabletsOf(check, now) {
     // a list that could not be read is empty too, but only a list that was read comes with its window
     const { devices, onlineWindowSeconds } = check.detail || {};
     if (!Array.isArray(devices) || !Number.isFinite(onlineWindowSeconds)) return unknown;
-    const ages = devices.map((device) => number(device && device.seconds_ago)), sure = ages.filter((age) => age >= -AHEAD_MS / 1000);
+    // the page of the kiosk also runs on the phones of visitors. Once a tablet has a name, only the named ones count
+    const named = devices.filter((device) => device && device.name), counted = named.length ? named : devices;
+    const agesOf = (list) => list.map((device) => number(device && device.seconds_ago));
+    const ages = agesOf(counted), sure = ages.filter((age) => age >= -AHEAD_MS / 1000);
     const online = sure.filter((age) => age <= onlineWindowSeconds).length;
     const newest = Math.max(0, Math.min(...sure)), lastAt = sure.length ? now - newest * 1000 : null;
     if (online || newest < QUIET_SECONDS) return { state: 'online', online, lastAt: new Date(lastAt).toISOString() };
     // the ones left could be online: nothing is said
     if (sure.length < ages.length) return unknown;
+    // a tablet that nobody named yet looks the same, so nothing is said to be missing
+    if (named.length && agesOf(devices).some((age) => age >= -AHEAD_MS / 1000 && age < QUIET_SECONDS)) return { ...unknown, state: 'other', lastAt: lastAt === null ? null : new Date(lastAt).toISOString() };
     if (!ages.length) return { ...unknown, state: 'never' };
     return { state: day(lastAt) === day(now) ? 'stopped' : 'none-today', online, lastAt: new Date(lastAt).toISOString() };
 }
@@ -72,6 +79,7 @@ function expected(seen, hours, now) {
 // status: runner.status(). open: openState.current(), null when it cannot be read. hours: hoursOf(). tablets: the Tablets
 // check of System Health, made for this answer, null when it cannot be read. level:
 //   fault, attention  the last run found a fault, or something that needs a look
+//   not-saving        the steps passed (mail aside), but none of the newest real sign offs has a save on record (realSaves.js)
 //   unchecked         no run that shows the state now (clockBack: the run's time is later than this PC's clock)
 //   closed            closed by Operating Hours or by an admin: the tablets do not matter then
 //   incomplete        a step that a sign off needs gave no answer
@@ -79,15 +87,18 @@ function expected(seen, hours, now) {
 //                     tablets.expected: one should, by Operating Hours
 //   passed            the steps passed, and that is all that is known
 //   ready             the steps passed, the kiosk is open and at least one tablet is online
-function decide({ status, open, hours = null, tablets, now }) {
+function decide({ status, open, hours = null, tablets, saves = null, now }) {
     const run = (status && status.lastRun) || null;
     const missing = noAnswer(run), seen = tabletsOf(tablets, now), due = expected(seen, hours, now);
     const gone = seen.state === 'stopped' || (seen.state === 'none-today' && due);
     const isOpen = open && typeof open.open === 'boolean' ? open.open : null;
     const clockBack = !!run && !(Date.parse(run.at) - now <= AHEAD_MS);
     const fault = !!status && Array.isArray(status.faults) && status.faults.some((f) => f && !f.quiet);
+    // a test sign off that passes says nothing against real ones that fail
+    const notSaving = !!saves && saves.n > 0 && !!run && !clockBack && isOpen !== false;
     const levelOf = () => {
         if (status && status.state === 'down') return 'fault';
+        if (notSaving && status && ['ok', 'warn'].includes(status.state)) return 'not-saving';
         if (status && status.state === 'warn') return 'attention';
         if (!run || !status || status.state !== 'ok' || clockBack) return 'unchecked';
         if (isOpen === false) return 'closed';
@@ -96,7 +107,7 @@ function decide({ status, open, hours = null, tablets, now }) {
         return seen.online && isOpen === true && !fault ? 'ready' : 'passed';
     };
     return { level: levelOf(), runAt: run ? run.at : null, clockBack, open: isOpen, opensAt: (isOpen === false && open.opensAt) || null, byAdmin: isOpen === false && !!open.byAdmin,
-        noAnswer: run ? missing : [], tablets: { ...seen, gone, expected: due } };
+        noAnswer: run ? missing : [], tablets: { ...seen, gone, expected: due }, saves: notSaving ? { n: saves.n, unknown: saves.unknown, since: saves.since, last: saves.last } : null };
 }
 
 module.exports = { decide, tabletsOf, hoursOf, NEEDED, QUIET_SECONDS, SETTLE_MS, AHEAD_MS };

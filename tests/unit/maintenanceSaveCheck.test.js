@@ -23,7 +23,7 @@ const CONFIG = {
 
 // a database with a users table: a save inside a transaction only lands in it on commit. commitAnyway: a broken
 // transaction that commits even when it is told to roll back
-function fakes({ saveError = null, questionsError = null, deleteError = null, commitAnyway = false, valid = true, photoFolders, photoMs, featureFlags = {} } = {}) {
+function fakes({ saveError = null, questionsError = null, deleteError = null, commitAnyway = false, valid = true, photoFolders, photoMs, featureFlags = {}, failedAt } = {}) {
     let clock = START;
     const users = [];
     const calls = { save: 0, deletes: 0, validate: 0 };
@@ -61,7 +61,7 @@ function fakes({ saveError = null, questionsError = null, deleteError = null, co
         return valid ? { valid: true, errors: [] } : { valid: false, errors: [{ field: 'name', message: 'Name is required' }] };
     };
     const check = createSaveCheck({
-        save, withTransaction, pool, validate, photoFolders, photoMs,
+        save, withTransaction, pool, validate, photoFolders, photoMs, failedAt,
         readConfig: () => ({ ...CONFIG, featureFlags }),
         score: () => ({ sentiment: 'positive', confidence: 0.9 }),
         now: () => clock,
@@ -303,5 +303,19 @@ test('after a kiosk fix, the real runner saves a new test sign off and the fix r
     assert.equal(runner.lastRun().trigger, 'fix');
     assert.equal(outcome.path.ok, true, outcome.path.reason);
     assert.equal(outcome.level, 4);
+});
+test('a pass from before a real sign off that was not saved is not used again', async () => {
+    let failed = null;
+    const { check, calls, tick } = fakes({ failedAt: async () => { if (failed === 'broken') throw new Error('no answer'); return failed; } });
+    assert.equal((await check.run({ trigger: 'timer' })).state, 'ok');
+    const again = async () => { tick(5 * 60 * 1000); const r = await check.run({ trigger: 'timer' }); return [r.state, calls.save, !!r.detail.reused]; };
+    assert.deepEqual(await again(), ['ok', 1, true]);
+    failed = START - 1000;
+    assert.deepEqual(await again(), ['ok', 1, true], 'the pass is newer than that failure');
+    failed = 'broken';
+    assert.deepEqual(await again(), ['ok', 1, true], 'not known is no reason for a new test');
+    failed = START + 12 * 60 * 1000;
+    assert.deepEqual(await again(), ['ok', 2, false], 'a new test, although the pass is only 20 minutes old');
+    assert.deepEqual(await again(), ['ok', 2, true], 'one new test for one failure');
 });
 // <Jun Kai end>
