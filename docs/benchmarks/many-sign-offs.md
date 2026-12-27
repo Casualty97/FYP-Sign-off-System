@@ -58,7 +58,8 @@ refused, nothing of them was saved, and they could press Submit again. This is s
 the program of before, 40 small changes of that table refused 15 of 216 sign offs. The installer stops the servers first.
 
 **An older backup.** A backup from before the migration lacks the new column. When it is loaded while the servers run, sign offs fail until the server has
-looked again, which it does once a minute (57 seconds in the try). The written way to restore a backup stops the kiosk first. Run `npm run db:migrate` after it.
+looked again, which it does once a minute (57 seconds in the try). The installer closes the kiosk before it loads a
+backup. Who loads one by hand stops the servers first and runs `npm run db:migrate` after it.
 
 **A visitor without an email.** When staff turn "email required" off, a sign off without an email still read and sent every visitor and then looked at
 none of them. MySQL is now told to read nobody.
@@ -115,7 +116,7 @@ requests, the page was not changed).
   email, hashes that do not fit, emails that cannot be read, no email. All answers and all saved rows were the same. The same test without
   the sorting of the new search found 27 other rows, so it can see a fault.
 - Somebody who did not write the repair tried to get a different answer from old and new, also with MySQL 8.4: odd names and emails, 100 sign offs at once, a new key,
-  an archive run, staff decisions about pledges. The older backup above was the only case, and it was worse before: it needed a restart.
+  an archive run, staff decisions about pledges. The older backup above was the only case found. It needed a restart then, and was repaired.
 - 15 requests of the wall, the tablet and the admin at each of the four sizes, up to 92 MB long, were compared between old and new. 12 were the same to the last
   letter. The other three held the same values: two carry the time of the answer, and one writes its names in the order in which MySQL answers, also
   when the old program is asked twice.
