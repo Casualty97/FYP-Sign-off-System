@@ -53,7 +53,7 @@ function aloneOf(journeys, saved) {
 // waiting: sign offs that this server knows of and that are not in the journeys. now: null while no journeys are written.
 // saved: how many were saved in it for certain. sent: at least so many came in during it. alone: the saved ones without a journey. fresh: of
 // those, the ones whose journey can still come. early: came in before the stretch and were saved in it. after: came in
-// during it and were saved after it. pairs: at most so many
+// during it and were saved after it. pairs: at most so many. recorded: the journeys of the saved ones
 function stretch(journeys, saved, from, to, { waiting = 0, now = null } = {}) {
     const own = journeys.filter((r) => r.t >= from && r.t <= to), isSaved = (r) => saveState(r) === 'saved';
     const alone = aloneOf(journeys, saved).filter((f) => f.t >= whole(from) && f.t <= to);
@@ -74,7 +74,8 @@ function stretch(journeys, saved, from, to, { waiting = 0, now = null } = {}) {
         fresh: alone.filter((f) => now - f.t < STILL_MS && now - f.t >= -2 * SEC).length, // now null gives 0: it is far below that
         pairs,
         early: savedIn.filter((r) => r.t < from).length,
-        after: own.filter((r) => end(r) > to).length // only a saved one has its own end
+        after: own.filter((r) => end(r) > to).length, // only a saved one has its own end
+        recorded: savedIn
     };
 }
 

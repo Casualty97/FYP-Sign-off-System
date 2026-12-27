@@ -229,6 +229,7 @@ function receipt(incident, data, win, now = Date.now(), recordedFrom = null, { t
     const visitors = unrecordedWhy ? 'unrecorded' : readable;
     const known = visitors === 'ok';
     const kioskOnly = isKioskOutage(incident);
+    const { recorded = [], ...sides } = journeys ? stretch(journeys, kept ? kept.rows : [], win.from, win.to, { waiting: notRecorded, now: tracing ? now : null }) : {};
     const out = {
         from: new Date(win.from).toISOString(),
         to: new Date(win.to).toISOString(),
@@ -239,10 +240,11 @@ function receipt(incident, data, win, now = Date.now(), recordedFrom = null, { t
         visitors,
         // why the sign offs were not recorded when visitors is 'unrecorded': 'database' (it was down) or 'off'
         unrecordedWhy,
-        // null unless the visitors state is 'ok'
-        during: known ? countJourneys(journeys.filter((r) => inWindow(r.t))) : null,
-        // the same stretch counted from both tables (bothSides.stretch), whatever the visitors state is. null: one was not read
-        both: kept && { ...stretch(journeys, kept.rows, win.from, win.to, { waiting: notRecorded, now: tracing ? now : null }),
+        // null unless the visitors state is 'ok'. early: came in before it and were saved in it, so they are in none of the other numbers
+        during: known ? { ...countJourneys(journeys.filter((r) => inWindow(r.t))), early: sides.early } : null,
+        // the same stretch counted from both tables (bothSides.stretch), whatever the visitors state is. null: one was not read.
+        // recorded: what the journeys say about the ones that were saved in it
+        both: kept && { ...sides, recorded: countJourneys(recorded),
             cut: Boolean((data.journeysCut && data.journeysCut <= win.to) || (kept.cut && kept.cut >= win.from)) },
         // sign offs on top of these that could not be recorded, and whether there may be more of them
         notRecorded: known ? notRecorded : 0,

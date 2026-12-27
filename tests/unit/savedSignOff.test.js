@@ -1059,7 +1059,7 @@ test('the impact of an incident: a save answered with an error is no failure and
     assert.equal(read([erred(end - 2 * MIN, { committed_at: new Date(end + 2 * MIN).toISOString() })]).after.savedOnlyBefore, 1);
 
     // nothing recorded is not nobody
-    assert.equal(words.during(read([]), ctx).lead, 'The records show no saved or failed visitor sign off while this incident was open.');
+    assert.equal(words.during(read([]), ctx).lead, 'The records show no visitor sign off that came in or was saved while this incident was open.');
     const going = impact.receipt({}, { journeys: [], walks: [], snaps: [] }, { ...win, open: true, afterTo: null }, end, end - 100 * MIN);
     assert.ok(words.during(going, ctx).soft.includes('A sign off that is still being saved is only recorded once it ends.'));
     assert.ok(!words.during(read([]), ctx).soft.some((text) => /still being saved/.test(text)));

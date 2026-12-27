@@ -21,7 +21,7 @@ const base = (over = {}) => ({ open: false, cut: false, visitors: 'ok', journeys
 
 test('a quiet incident says that the records show none, and never turns it into missed visitors', () => {
     const out = words.during(base(), ctx);
-    assert.equal(out.lead, 'The records show no saved or failed visitor sign off while this incident was open.');
+    assert.equal(out.lead, 'The records show no visitor sign off that came in or was saved while this incident was open.');
     assert.deepEqual(out.soft, [words.QUIET]);
     assert.ok(out.lines.includes('The kiosk was meant to be open the whole time. 2 of 2 known devices had the feedback page open.'));
     assert.ok(!JSON.stringify(out).match(/missed|lost \d|would have/i));
@@ -44,8 +44,8 @@ test('a reopened incident is worded from its reopening', () => {
     const reopenedAt = new Date(T).toISOString();
     const counts = { received: 3, saved: 3, limit: 0, failed: 0, emailsSent: 0, emailsFailed: 0, slowestMs: null };
     assert.equal(words.during(base({ reopenedAt, during: counts }), ctx).lead, '3 of 3 sign offs sent from its reopening at 16:10 to its end were saved.');
-    assert.equal(words.during(base({ reopenedAt, open: true }), ctx).lead, 'The records show no saved or failed visitor sign off since it reopened at 16:10.');
-    assert.equal(words.during(base({ reopenedAt, cut: true }), ctx).lead, 'The records show no saved or failed visitor sign off in the first day after it reopened at 16:10.');
+    assert.equal(words.during(base({ reopenedAt, open: true }), ctx).lead, 'The records show no visitor sign off that came in or was saved since it reopened at 16:10.');
+    assert.equal(words.during(base({ reopenedAt, cut: true }), ctx).lead, 'The records show no visitor sign off that came in or was saved in the first day after it reopened at 16:10.');
 });
 
 test('a slowest time with a stage missing is worded as "at least"', () => {
@@ -109,7 +109,7 @@ test('sign offs that this server knows of and could not record are said with the
     assert.equal(down({ received: 3, saved: 2 }, { notRecorded: 2 }), only + 'at least 2 of 5 sign offs' + were + 'were saved.');
     assert.equal(down({ received: 1, unknown: 1 }), only + 'the one sign off' + were + 'is not known to be saved.');
     assert.equal(down({ received: 1, unknown: 1 }, { notRecorded: 2 }), only + 'none of the 3 sign offs' + were + 'is known to be saved.');
-    assert.match(words.during(base(), ctx).lead, /^The records show no saved or failed visitor sign off/);
+    assert.match(words.during(base(), ctx).lead, /^The records show no visitor sign off that came in or was saved/);
 });
 
 test('sign offs that could not be recorded are said so, with no number', () => {
