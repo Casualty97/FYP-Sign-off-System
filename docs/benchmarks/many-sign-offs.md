@@ -116,7 +116,7 @@ requests, the page was not changed).
 - The old and the new program got the same 562 questions (300 sign offs and 262 passports) on two copies of the same odd data: several visitors with one
   email, hashes that do not fit, emails that cannot be read, no email. All answers and all saved rows were the same. The same test without
   the sorting of the new search found 27 other rows, so it can see a fault.
-- Somebody who did not write the repair tried to get a different answer from old and new, also with MySQL 8.4: odd names and emails, 100 sign offs at once, a new key,
+- A separate review tried to get a different answer from old and new, also with MySQL 8.4: odd names and emails, 100 sign offs at once, a new key,
   an archive run, staff decisions about pledges. The older backup above was the only case found. It needed a restart then, and was repaired.
 - 15 requests of the wall, the tablet and the admin at each of the four sizes, up to 92 MB long, were compared between old and new. 12 were the same to the last
   letter. The other three held the same values: two carry the time of the answer, and one writes its names in the order in which MySQL answers, also
