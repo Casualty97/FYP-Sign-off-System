@@ -58,7 +58,7 @@ function browser() {
     for (const id of ['mt-find', 'mt-sign-all']) openers[id] = { id, focus() { doc.activeElement = this; }, addEventListener(type, run) { this.run = run; } };
     const dialog = p.dialog = { open: false, classList: inner.classList, addEventListener: (type, run) => { (heard[type] ||= []).push(run); }, showModal() { this.open = true; }, close() { this.open = false; setImmediate(() => heard.close.forEach((run) => run())); }, getBoundingClientRect: () => ({ left: 0, right: 9, top: 0, bottom: 9 }) };
     const ids = { 'mt-journey': dialog, 'mt-journey-in': inner, 'mt-journey-say': say, 'mt-sign-list': list, ...openers };
-    doc.getElementById = (id) => (id === 'rf-found' ? inner.inside : id === 'rf-note' ? inner.note : ids[id] || null);
+    doc.getElementById = (id) => (id === 'mt-journey-title' ? { textContent: words(/<h3 id="mt-journey-title">(.*?)<\/h3>/.exec(inner.innerHTML)[1]) } : id === 'rf-found' ? inner.inside : id === 'rf-note' ? inner.note : ids[id] || null);
     doc.querySelectorAll = (q) => (q === '#mt-journey-in .rf-find input' ? inner.querySelectorAll() : []);
     doc.querySelector = (q) => (q.startsWith('#mt-sign-list ') ? list.querySelector(q.slice(14)) : q === '#mt-journey .mt-x' ? inner.querySelector('.mt-x') : null);
     const ctx = vm.createContext({
@@ -397,6 +397,40 @@ test('an email that was sent again from the journey is told in its row, and one 
         await p.escape();
         assert.equal(/data-kind="(\w+)"/.exec(p.html())[1] + /Loaded by the wall,( \D*) \d/.exec(p.found())[1], want);
     }
+});
+
+test('a journey from the list begins at its top with the way back, and its title is said once it is there', async () => {
+    const opened = async (card) => {
+        const p = await searched(T(10, 30), near(T(10, 30), [T(10, 31), T(10, 28)]));
+        if (card) p.run(`rf.traces.set('2', ${JSON.stringify(row(2, T(10, 28)))})`);
+        p.inner.scrollTop = 340;
+        await p.press('[data-trace="2"]');
+        assert.deepEqual([p.focused(), p.inner.scrollTop, p.say()], ['back', 0, ''], 'not said before the answer is there');
+        return p;
+    };
+    for (const card of [false, true]) {
+        const p = await opened(card), answer = { at: iso(NOW), trace: row(2, T(10, 28)), now: { email: { key: 'sent', ok: true, text: 'x' } } };
+        p.inner.scrollTop = 90;
+        await p.journeys[0].ok(answer);
+        assert.deepEqual([p.focused(), p.inner.scrollTop, p.say()], ['back', 90, card ? p.say() : 'Saved']);
+        assert.match(p.say(), /^Saved/);
+        // only once: what is said later is not talked over
+        p.run("rfAloud('The mail server took it.'); rfPaintSheet()");
+        assert.equal(p.say(), 'The mail server took it.');
+        await p.press('[data-rf="back"]');
+        assert.deepEqual([p.focused(), p.inner.scrollTop, p.say()], ['2', 340, '']);
+    }
+    const lost = await opened(false);
+    await lost.journeys[0].not(500);
+    assert.deepEqual([lost.focused(), lost.say()], ['back', 'This sign off could not be read']);
+    await lost.press('[data-rf="again"]');
+    await lost.journeys[1].ok({ at: iso(NOW), trace: row(2, T(10, 28)), now: null });
+    assert.match(lost.say(), /^Saved, but its leaf and its email could not be read/, 'and what another try found');
+    // a journey from the card has no list, so the sheet reads its title when it opens
+    const card = browser();
+    card.run(`rf.traces.set('9', ${JSON.stringify(row(9, T(10, 40)))}); rfOpen('9')`);
+    await card.journeys[0].ok({ at: iso(NOW), trace: row(9, T(10, 40)), now: null });
+    assert.equal(card.say(), '');
 });
 
 test('an older copy of the card never takes the place of a row of the list', async () => {

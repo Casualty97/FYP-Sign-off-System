@@ -207,9 +207,11 @@ function rfFindDo(key) {
         const target = event.target.closest('#rf-found [data-trace], #rf-found [data-rf]');
         if (!target || target.getAttribute('aria-disabled')) return;
         if (target.dataset.rf) { rfFindDo(target.dataset.rf); return; }
-        rf.find.row = target.dataset.trace;
-        rf.find.scroll = document.getElementById('mt-journey-in').scrollTop;
-        rfOpen(rf.find.row, rf.find.list.rows.find((t) => String(t.id) === rf.find.row));
+        const f = rf.find, inner = document.getElementById('mt-journey-in');
+        Object.assign(f, { row: target.dataset.trace, scroll: inner.scrollTop });
+        rfOpen(f.row, f.list.rows.find((t) => String(t.id) === f.row));
+        inner.scrollTop = 0;
+        inner.querySelector('[data-rf="back"]').focus({ preventScroll: true });
     });
 })();
 // <Jun Kai end>

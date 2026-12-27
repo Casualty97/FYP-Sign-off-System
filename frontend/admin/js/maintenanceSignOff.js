@@ -12,8 +12,6 @@ const RF_SLACK_MS = 2000;     // the time of a record has whole seconds (sameSig
 const RF_YOUNG_MS = 120000;   // a sign off this new can still change: its save, its email, a wall that loads the leaf
 
 const rfLink = (t) => (t.feedback_id ? String(t.feedback_id) : 't' + t.id + '-' + new Date(t.received_at).getTime());
-// numbers start over when a table is emptied: then the same number names a sign off that came at another time
-const rfSame = (a, b) => miMs(a.received_at) === miMs(b.received_at);
 const rfAddress = (state, link) => history.replaceState(state, '', location.pathname + location.search + '#' + link);
 
 // opens a link. away: it was followed from another page of the admin, so closing the journey goes back there. A step in
@@ -36,7 +34,7 @@ async function rfAsk(key, how, row) {
     const my = rf.asked = again ? { ...had, again } : { key, quiet: how === 'quiet', was: how === 'quiet' ? rf.openTrace : row };
     if (again) rfPaintSheet();
     else if (!my.quiet) rfShow('#' + key, null, how, key);
-    const stop = new AbortController(), timer = setTimeout(() => stop.abort(), RF_ASK_MS);
+    const first = !rf.now, stop = new AbortController(), timer = setTimeout(() => stop.abort(), RF_ASK_MS);
     let data = null, status = 0;
     try {
         data = await incidentsFetch('/api/admin/twin/signoff?of=' + encodeURIComponent(key), { cache: 'no-store', signal: stop.signal });
@@ -61,6 +59,7 @@ async function rfAsk(key, how, row) {
         rfLoadUsual(id, t);
     }
     rfPaintSheet();
+    if (first && rf.find) rfAloud(document.getElementById('mt-journey-title').textContent); // the sheet was open with the list, so its new title is not read out by itself
     if (again) rfHoldFocus(); // "Try again" is gone once there is an answer
 }
 
