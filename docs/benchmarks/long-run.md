@@ -17,7 +17,7 @@ promise for the PC at the centre. Nothing was watched for longer than 5 hours an
 | Elements and memory of the 2D wall | grows until the first fades are over, by default for 24 hours | 4.7 h, two runs, and 2 h with a short fade | the colour fade of a leaf waits 24 hours and holds the leaf, also after the leaf was taken off the page |
 | Memory of an admin tab that walks through the pages | grew with each list it loaded, repaired | 4.6 h, two runs | the page logged whole lists, and the browser keeps the last 1,000 things a page logged |
 | Memory of the 3D wall's page beside other pages | not known | 4.7 h, four legs | it crept up by 4 to 8 MB an hour, and stayed level when the wall was alone on its computer |
-| Time of one visit, from the questions to the saved sign off | grows with the number of saved sign offs, no end seen | 4.7 h, three runs | not measured, three places that could do it are named below |
+| Time of one visit, from the questions to the saved sign off | grows with the number of saved sign offs, no end seen | 4.7 h, three runs | the search for earlier sign offs with the same email read every visitor, twice in each sign off. Found and repaired on 27 December 2026 |
 
 Everything else that was measured either stayed level or has a limit that is written in the code. The tables are further down.
 
@@ -136,9 +136,10 @@ seen. The same holds for the admin tabs (3.5 to 6.1 MB an hour with visitors, no
 **Time of one sign off.** The lab times a whole visit: the questions, the two photos and the sign off itself. In all three runs of `servers` the
 typical time rose in a straight line with the number of saved sign offs, by 1.07 ± 0.05, 1.93 ± 0.08 and 1.95 ± 0.07 ms for each 1,000 more.
 It began at 18 to 30 ms and stood at 27 to 44 ms after 7,700. A pause of 40 minutes did not bring it down. Which of the four steps gets
-slower was not measured. Reading the code gives these places that can grow with what is saved: the search for a returning visitor
-(`backend/features/feedback/emailLookup.js`), which reads every visitor because MySQL can use no index for its condition and which a sign off makes twice, the count for the
-visitor number, and the saving of a photo into a folder that holds thousands of them.
+slower was not measured in these runs. It was measured afterwards: it is the search for a returning visitor
+(`backend/features/feedback/emailLookup.js`), which read every visitor and which a sign off makes twice. The saving of the photos did not
+get slower with 100,000 photos in the folder, on Linux. [Many sign offs](many-sign-offs.md) has the numbers, the repair and what was
+left alone. The hours were not repeated after this repair.
 
 ## What stayed level
 
