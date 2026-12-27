@@ -342,6 +342,8 @@ test('the pages say that something is filling the disk, that a full disk is full
     assert.deepEqual([back(14, 0, 370), back(62, 0, 370)], ['days', 'days'], 'cleared at the shutdown');
     assert.deepEqual([back(14, 10, 430, 430), back(14, 40, 430, 430), back(14, 10, 430, 430, 430)], ['before', 'days', 'days'], 'over');
     assert.deepEqual([back(14, 10, 430, 442), back(14, 40, 430, 447), back(14, 10, 430, 450, 462)], ['now', 'now', 'now'], 'goes on');
+    const twice = END + 31 * HOUR + 40 * 60000, reads = [[14, 430], [15, 450], [30, 450], [31, 450]].map(([h, v]) => ({ t: END + h * HOUR, v }));
+    assert.equal(atNow(diskOutlook([...run, ...reads], 700, twice), twice).left.kind, 'days', 'it went on after the first night and not after the second');
     // a forecast of less than a day by whole days still gives the hours
     const both = leftOf({ days: 0, daysLow: 0, freeGb: 10, usable: true, measuredAt: new Date(END).toISOString(), lately: { days: 0.6, hours: 3, fresh: true } }, END);
     assert.deepEqual([both.kind, both.text], ['now', 'about 14 hours']);
