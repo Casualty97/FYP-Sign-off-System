@@ -40,7 +40,7 @@ test('each kind of file gives its own code, and a login is there for the code "s
         unreadable: ['', JSON.stringify({ provider: 'custom', custom: server }).slice(0, 60), '[]', 'null', { provider: 'pigeon' }, { provider: 'constructor', gmail: login }, { provider: 7 },
             '{"provider":{"toString":null}}', `{"provider":${'['.repeat(20000)}${']'.repeat(20000)}}`], // these two cannot even be made a text
         incomplete: [
-            { provider: 'gmail', gmail: { user: login.user } }, { provider: 'outlook', outlook: { pass: login.pass } }, { provider: 'custom', custom: { host: server.host } },
+            { provider: 'gmail', gmail: { user: login.user } }, { gmail: { pass: login.pass } }, { provider: 'outlook', outlook: { pass: login.pass } }, { provider: 'outlook', outlook: { user: login.user } }, { provider: 'custom', custom: { host: server.host } },
             { provider: 'custom', custom: { ...server, port: '' } }, { provider: 'custom', custom: login },
             { provider: 'custom', gmail: login }, { provider: 'gmail', custom: server }, { outlook: login } // under another provider than the chosen one
         ],
@@ -75,18 +75,25 @@ test('the file is read once for each change, and one that another program holds 
     const { ofFile } = newServer();
     ofFile();
     const real = fs.readFileSync;
-    let held = false, reads = 0;
+    let held = false, reads = 0, during = null;
     t.mock.method(fs, 'readFileSync', (file, ...rest) => {
         if (file !== FILE) return real(file, ...rest);
         reads++;
         if (held) throw Object.assign(new Error('busy'), { code: 'EBUSY' });
-        return real(file, ...rest);
+        const text = real(file, ...rest), save = during;
+        during = null;
+        if (save) save();
+        return text;
     });
     for (let i = 0; i < 5; i++) assert.equal(ofFile(), 'set');
     assert.equal(reads, 0);
     put({ outlook: login, provider: 'outlook' });
     for (let i = 0; i < 5; i++) assert.equal(ofFile(), 'set');
     assert.equal(reads, 1);
+    // a save that lands during the read counts the next time
+    put('{}');
+    during = () => put({ gmail: login });
+    assert.deepEqual([ofFile(), ofFile()], ['not-set-up', 'set']);
     held = true;
     put({ provider: 'gmail' });
     assert.equal(ofFile(), 'unreadable');

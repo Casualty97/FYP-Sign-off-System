@@ -167,8 +167,9 @@ function checkKiosk() {
 // A server that starts without the mail account file gets a new one with nothing in it (core/paths.js), so only the database
 // can tell a lost account from one that was never entered: an email went out in the last 30 days, or a login worked. An
 // archive deletes sign offs, so the first question alone is not enough
-const HAD_ACCOUNT = ['SELECT 1 AS found FROM feedback WHERE email_sent_at >= NOW() - INTERVAL 30 DAY LIMIT 1',
-    "SELECT 1 AS found FROM health_check_results WHERE check_key = 'email' AND status = 'ok' AND checked_at >= UTC_TIMESTAMP() - INTERVAL 30 DAY LIMIT 1"];
+// MySQL ends a question after 2 seconds itself: while a table is locked they would pile up and take every connection
+const HAD_ACCOUNT = ['SELECT /*+ MAX_EXECUTION_TIME(2000) */ 1 AS found FROM feedback WHERE email_sent_at >= NOW() - INTERVAL 30 DAY LIMIT 1',
+    "SELECT /*+ MAX_EXECUTION_TIME(2000) */ 1 AS found FROM health_check_results WHERE check_key = 'email' AND status = 'ok' AND checked_at >= UTC_TIMESTAMP() - INTERVAL 30 DAY LIMIT 1"];
 // The answer of the check when an account was there, or when nobody knows, and null when there was none
 async function lostAccount(base) {
     const answers = await Promise.all(HAD_ACCOUNT.map((sql) => withTimeout(query('all', sql, []), 2000, 'MySQL').then((rows) => rows.length > 0, (error) => error.message)));
