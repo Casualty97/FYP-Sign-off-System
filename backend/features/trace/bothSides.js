@@ -13,7 +13,9 @@ const STILL_MS = LIMITS.later.forMs + MIN;      // the server looks this long fo
 const NEAR_MS = 5 * SEC;                        // so far apart are two clocks that are set by the network at most
 const CLOCK_MS = 10 * MIN;                      // MySQL can run on another PC, and its clock can be ahead by this much
 const MAX = 2001;
-const SURE_FROM = Date.parse('2026-12-27T00:00:00+08:00'); // up to 26 Dec 2026 a save that nobody saw end could be written as "error"
+// Until 26 Dec 2026 a save that nobody saw end was written as "error", and the kiosk writes save_unknown since that day. A row does
+// not say which version wrote it, so on a PC that got the update later the errors up to then count as failed ones here
+const SURE_FROM = Date.parse('2026-12-27T00:00:00+08:00');
 
 const has = (v) => v !== null && v !== undefined;
 const msOf = (v) => (has(v) ? new Date(v).getTime() : null);
@@ -53,7 +55,8 @@ function aloneOf(journeys, saved) {
 // waiting: sign offs that this server knows of and that are not in the journeys. now: null while no journeys are written.
 // saved: how many were saved in it for certain. sent: at least so many came in during it. alone: the saved ones without a journey. fresh: of
 // those, the ones whose journey can still come. early: came in before the stretch and were saved in it. after: came in
-// during it and were saved after it. pairs: at most so many. recorded: the journeys of the saved ones
+// during it and were saved after it. pairs: at most so many
+// sign offs that stand on both sides. orFailed: one of these can be such an older error. recorded: the journeys of the saved ones
 function stretch(journeys, saved, from, to, { waiting = 0, now = null } = {}) {
     const own = journeys.filter((r) => r.t >= from && r.t <= to), isSaved = (r) => saveState(r) === 'saved';
     const alone = aloneOf(journeys, saved).filter((f) => f.t >= whole(from) && f.t <= to);
@@ -61,10 +64,10 @@ function stretch(journeys, saved, from, to, { waiting = 0, now = null } = {}) {
     // anywhere in STILL_MS
     const unsure = own.filter((r) => !has(r.feedback_id) && (saveState(r) === 'unknown' || (r.outcome === 'error' && r.t < SURE_FROM))).map((r) => {
         const steps = [r.line_ms, r.gate_ms, r.save_ms];
-        return [whole(r.t) - NEAR_MS, r.t + (steps.every(has) ? steps.reduce((sum, ms) => sum + Number(ms), NEAR_MS) : STILL_MS)];
+        return { a: whole(r.t) - NEAR_MS, b: r.t + (steps.every(has) ? steps.reduce((sum, ms) => sum + Number(ms), NEAR_MS) : STILL_MS), error: r.outcome === 'error' };
     });
-    const fits = (f, [a, b]) => f.t >= a && f.t <= b;
-    const pairs = Math.min(alone.filter((f) => unsure.some((u) => fits(f, u))).length, unsure.filter((u) => alone.some((f) => fits(f, u))).length);
+    const fits = (f, { a, b }) => f.t >= a && f.t <= b, found = unsure.filter((u) => alone.some((f) => fits(f, u)));
+    const pairs = Math.min(alone.filter((f) => unsure.some((u) => fits(f, u))).length, found.length);
     const end = (r) => msOf(r.committed_at) ?? r.t, savedIn = journeys.filter((r) => isSaved(r) && end(r) >= from && end(r) <= to);
     return {
         saved: savedIn.length + alone.length,
@@ -73,6 +76,7 @@ function stretch(journeys, saved, from, to, { waiting = 0, now = null } = {}) {
         alone: alone.length,
         fresh: alone.filter((f) => now - f.t < STILL_MS && now - f.t >= -2 * SEC).length, // now null gives 0: it is far below that
         pairs,
+        orFailed: found.some((u) => u.error),
         early: savedIn.filter((r) => r.t < from).length,
         after: own.filter((r) => end(r) > to).length, // only a saved one has its own end
         recorded: savedIn

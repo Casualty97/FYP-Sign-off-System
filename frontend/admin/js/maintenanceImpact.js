@@ -100,7 +100,7 @@ const maintenanceImpact = (() => {
                 const rec = e.saved === 1 ? 'the one on record as saved' : 'the ' + e.saved + ' on record as saved';
                 // one that waits in the memory of the server can be one of the saved ones
                 const rest = Math.max(0, n - alone);
-                if (alone && s.pairs) out.lines.push((s.pairs === 1 ? 'One' : 'Up to ' + s.pairs) + ' of the saved ones can be the same sign off as one below that failed or is not known to be saved.');
+                if (alone && s.pairs) out.lines.push((s.pairs === 1 ? 'One' : 'Up to ' + s.pairs) + ' of the saved ones can be the same sign off as one below that ' + (s.orFailed ? 'failed or ' : '') + 'is not known to be saved.');
                 if (rest) out.lines.push((alone ? 'At least ' + rest + ' more sign off' + (rest === 1 ? '' : 's') : plural(rest, 'sign off')) + (rest === 1 ? ' is' : ' are') + ' not in the records, so this file cannot say whether ' + (rest === 1 ? 'it was' : 'they were') + ' saved.' + (d.unknown ? '' : LOOK));
                 if (e.late) out.lines.push(plural(e.late, 'sign off') + (e.late === 1 ? ' was' : ' were') + " saved late: the save ended over a minute after the visitor's screen had left.");
                 if (e.answeredError) out.lines.push((e.answeredError === e.saved && !alone && !half && !cut ? (e.saved === 1 ? 'It' : 'All the saved ones') : alone && e.saved === 1 ? cap(rec) : e.answeredError + ' of ' + (alone ? rec : 'the saved ones')) + ' got an error as the answer after the save. No thank you email is recorded for ' + (e.answeredError === 1 ? 'it' : 'them') + ', and the visitor may think it was not saved or may have sent it again.');
@@ -138,11 +138,11 @@ const maintenanceImpact = (() => {
     // The sign offs before the first proof that were neither proof nor a failed save, as one more sentence each. They also
     // stand behind "no sign off was saved ...", which only speaks of sign offs that were answered in time
     function between(a, first) {
-        const n = a.savedOnlyBefore || 0, u = a.unknownBefore || 0, one = first ? 'earlier sign off' : a.alone && !a.pairs ? 'other sign off' : 'sign off';
+        const n = a.savedOnlyBefore || 0, u = a.unknownBefore || 0, failed = a.orFailed && a.failedBefore, one = first ? 'earlier sign off' : a.alone && !a.pairs ? 'other sign off' : 'sign off';
         return (n ? ' ' + plural(n, one) + (n === 1 ? ' was' : ' were') + ' saved, but the visitor got an error or had left over a minute before.' : '')
             + (u ? ' For ' + plural(u, one) + ' it is not known whether ' + (u === 1 ? 'it was' : 'they were') + ' saved.' : '')
             + (first && a.alone ? ' ' + plural(a.alone, 'earlier sign off') + be(a.alone) + ' saved too, but how ' + (a.alone === 1 ? 'it' : 'they') + ' went is not on record.' : '')
-            + (a.pairs && (u || a.failedBefore) ? ' A sign off that failed or is not known to be saved can be one of the saved ones.' : '');
+            + (a.pairs && (u || failed) ? ' A sign off that ' + (failed ? 'failed or ' : '') + 'is not known to be saved can be one of the saved ones.' : '');
     }
 
     // section 4: the proof from visitors and the path check after the end, one sentence each; [] when there is none
@@ -157,8 +157,8 @@ const maintenanceImpact = (() => {
         // the server says whether the hour after was recorded (a database outage can end inside it)
         const signOffsKnown = a.signOffsKnown !== undefined ? a.signOffsKnown : r.visitors === 'ok';
         if (a.endKnown === false) return unseen(a, signOffsKnown, fresh ? 'the first minute' : looked, hour ? '' : ' so far', ctx);
-        // "The first" only when nothing else can have been first
-        const f = signOffsKnown ? a.firstSignOff : null, The = a.savedOnlyBefore || a.unknownBefore || a.alone || a.alone === null ? 'A' : 'The first', more = between(a, f);
+        // "The first" only when nothing on record can have been first
+        const f = signOffsKnown ? a.firstSignOff : null, The = a.savedOnlyBefore || a.unknownBefore || a.alone || a.alone === null || a.endSecond ? 'A' : 'The first', more = between(a, f);
         const time = fresh ? ' since it ended' : ' in ' + looked + ' after it ended' + (hour ? '' : ' so far'), ends = (fresh ? ' yet' : '') + time + '.';
         if (signOffsKnown && r.server === 'kiosk') {
             // a kiosk server incident: tablet sign offs go through the main server, so only these prove it works again

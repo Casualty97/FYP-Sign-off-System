@@ -266,13 +266,15 @@ function receipt(incident, data, win, now = Date.now(), recordedFrom = null, { t
         const readableAfter = readable === 'ok' && !databaseDownIn(incident, data, end, win.afterTo, false) && (tracing || !noRows(later));
         const proofs = readableAfter ? journeys.map((r) => proofOf(r, kioskOnly, !endKnown)).filter((p) => p && later(p.at)) : [];
         const firstSaved = proofs.sort((a, b) => a.at - b.at)[0] || null;
+        const counted = (r) => !kioskOnly || r.server === 'kiosk';
         // saved without a journey after the end and before the first proof, oldest first. null: it was not read
         const late = data && (data.savedAfter === undefined ? data.saved : data.savedAfter);
-        const alone = journeys && late && !(late.cut > end) ? aloneOf(journeys, late.rows).filter((f) => later(f.t) && !(firstSaved && f.t >= firstSaved.at)).sort((a, b) => a.t - b.t) : null;
+        const lone = journeys && late && !(late.cut > end) ? aloneOf(journeys, late.rows) : null;
+        const alone = lone && lone.filter((f) => later(f.t) && !(firstSaved && f.t >= firstSaved.at)).sort((a, b) => a.t - b.t);
+        const both = alone ? stretch(journeys.filter((r) => later(r.t) && counted(r)), alone, end, win.afterTo) : { pairs: 0, orFailed: false };
         // an hour with more sign offs than one read keeps: without a proof in the part that was read, nothing is known.
         // The same when one that came before the proof is not in the records: it may be the first
         const signOffsKnown = readableAfter && Boolean(firstSaved || !data.afterCut) && !missing(end + 1, firstSaved ? firstSaved.at : win.afterTo);
-        const counted = (r) => !kioskOnly || r.server === 'kiosk';
         // how many of these came after the end and before the first proof, or null when they were not recorded
         const when = (r) => (savedRow(r) ? savedAt(r) : r.t);
         const before = (test) => (signOffsKnown ? journeys.filter((r) => later(when(r)) && counted(r) && test(r) && (!firstSaved || when(r) < firstSaved.at)).length : null);
@@ -298,8 +300,11 @@ function receipt(incident, data, win, now = Date.now(), recordedFrom = null, { t
             // saved, but the visitor got an error or had left over a minute before: no proof, and no failed save either
             savedOnlyBefore: before((r) => savedOnly(r) && !(firstSaved && r === firstSaved.row)),
             alone: alone && alone.length,
-            // of these, so many can be one of failedBefore or unknownBefore
-            pairs: alone ? stretch(journeys.filter((r) => later(r.t) && counted(r)), alone, end, win.afterTo).pairs : 0,
+            // of these, so many can be one of unknownBefore. orFailed: or of failedBefore (bothSides.js)
+            pairs: both.pairs,
+            orFailed: both.orFailed,
+            // one was saved in the second of the end, and its row has whole seconds: it may have been the first one after it
+            endSecond: Boolean(lone && lone.some((f) => f.t <= end && f.t + 1000 > end)),
             firstAlone: alone && alone.length ? { at: new Date(alone[0].t).toISOString(), afterMs: alone[0].t - end } : null,
             // via: for a kiosk server incident, 'kiosk' (saved through it) or 'wall' (its leaf reached a wall screen)
             firstSignOff: firstSaved ? { at: new Date(firstSaved.at).toISOString(), afterMs: firstSaved.at - end, email: firstSaved.row.email_state || null, via: firstSaved.via } : null,
