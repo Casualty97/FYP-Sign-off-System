@@ -2,7 +2,8 @@
 // <Jun Kai start>
 // A MySQL in memory for the tests that need the real mysql2 driver, with its own pools, connections and errors. Both sides
 // are joined by two streams, so no port is opened and no real database can be reached.
-// answer(sql) says what a statement gets: { code, message } is an error, a list gives rows, anything else means "done".
+// answer(sql, tell) says what a statement gets: { code, message } is an error, a list gives rows, 'silent' is no answer (it
+// can still come with tell(answer)), anything else means "done".
 const { Duplex } = require('stream');
 const mysql = require('mysql2');
 
@@ -11,8 +12,8 @@ const column = (name, value) => ({ catalog: 'def', schema: 's', table: 't', orgT
 
 // What is written at one end comes out of the other a moment later, as on a real connection
 function joinedStreams() {
-    const end = () => new Duplex({ read() {}, write(bytes, encoding, done) { setImmediate(() => this.other.push(bytes)); done(); } });
-    const [driver, database] = [end(), end()];
+    const end = () => new Duplex({ read() {}, write(bytes, encoding, done) { setImmediate(() => { this.other.bytesRead += bytes.length; this.other.push(bytes); }); done(); } });
+    const [driver, database] = [end(), end()].map((stream) => Object.assign(stream, { bytesRead: 0 }));
     driver.other = database;
     database.other = driver;
     return [driver, database];
@@ -27,8 +28,11 @@ function memoryMysql(answer) {
             write();
             connection.sequenceId = 0;
         };
-        const reply = (sql) => send(() => {
-            const told = answer(sql);
+        const reply = (sql) => {
+            const told = answer(sql, tell);
+            if (told !== 'silent') tell(told);
+        };
+        const tell = (told) => send(() => {
             if (told && told.code) connection.writeError(told);
             else if (Array.isArray(told)) connection.writeTextResult(told, Object.entries(told[0] || { none: 0 }).map(([name, value]) => column(name, value)));
             else connection.writeOk({ affectedRows: 1, insertId: 41 });
@@ -47,7 +51,7 @@ function memoryMysql(answer) {
         server._handleConnection(database);
         return driver;
     };
-    return { ...mysql, createPool: (options) => mysql.createPool({ ...options, stream }) };
+    return { ...mysql, createPool: (options) => mysql.createPool({ ...options, stream }), createConnection: (options) => mysql.createConnection({ ...options, stream }) };
 }
 
 module.exports = { memoryMysql };
