@@ -235,7 +235,7 @@ test('the anomaly detection makes an incident of such an error, without the name
 test('the admin server watches the requests of its page before anything else reads the database for them', () => {
     const code = (file) => fs.readFileSync(path.join(BACKEND, file), 'utf8');
     const server = code('server.js');
-    const at = server.indexOf("app.use(['/api/admin', '/api/pledgeboard/admin'], require('./core/requestFaults').watch);");
+    const at = server.search(/^app\.use\(\['\/api\/admin', '\/api\/pledgeboard\/admin'\], require\('\.\/core\/requestFaults'\)\.watch\);/m);
     assert.ok(at > server.indexOf('app.use(session('), 'it stands behind the readers of the body and the session, which lose what a request carries');
     for (const next of ['app.use(adminSessions.dropEnded)', "app.use('/api/admin', rememberRestore)", "app.use('/api/admin', adminRoutes)", "app.use('/api/pledgeboard', pledgeboardRoutes)"]) assert.ok(server.indexOf(next) > at, next);
     assert.ok(!code('kioskServer.js').includes('requestFaults'), 'the sign off of a visitor is not caught, see requestFaults.js');
