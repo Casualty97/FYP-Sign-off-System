@@ -420,12 +420,8 @@ function readCurrentBadgeTemplateForm() {
 
 function renderBadgeTemplateForm(key) {
     const template = badgeTemplateState.templates[key] || {};
-    // <Jun Kai start> only another text is written, so somebody who types in it goes on where they are
-    for (const part of ['subject', 'message', 'highlights']) {
-        const field = document.getElementById(`badge-template-${part}`), text = badgeTemplateText(template, part);
-        if (field.value.trim() !== text) field.value = text;
-    }
-    // <Jun Kai end>
+    // <Jun Kai/> only another text is written, so somebody who types in it goes on where they are
+    for (const part of ['subject', 'message', 'highlights']) { const field = document.getElementById(`badge-template-${part}`), text = badgeTemplateText(template, part); if (field.value.trim() !== text) field.value = text; }
     renderBadgeTemplateBadgeList();
     // <Jun Kai start> the editor names the chosen badge, and the preview follows
     const badge = badgeTemplateState.badges.find(item => item.key === key) || {};

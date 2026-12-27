@@ -71,6 +71,18 @@ test('the keyboard goes back to the field after Stay when the page search had it
     assert.equal(p.focused.id, 'link', 'a link of the menu keeps the keyboard');
 });
 
+test('Stay brings the field back into view when the menu stands above the page', async () => {
+    for (const wide of [false, true]) {
+        const p = await texts();
+        let seen = 0;
+        p.get('fm-title').scrollIntoView = () => { seen += 1; };
+        p.ctx.navMenuButton = () => ({ getClientRects: () => (wide ? [] : [1]), focus() {} });
+        p.fire('pointerdown', {});
+        await p.show('audit');
+        assert.deepEqual([p.focused.id, seen], ['fm-title', wide ? 0 : 1]);
+    }
+});
+
 test('nothing is asked when the values are the same as before', async () => {
     const p = await texts();
     p.type('fm-title', 'Welcome');
@@ -627,6 +639,58 @@ test('the fields of a form that is filled again after its save are locked until 
     end();
     await assert.rejects(again, /refused/);
     assert.equal(warn.disabled, false);
+});
+
+test('a window with a form: a choice that was changed back is no change', () => {
+    const p = open(TEXTS), inside = { closest: (selector) => (selector.includes('.users-dialog') ? {} : null), type: 'radio', name: 'role' };
+    const [staff, admin] = [p.field('role-staff', { ...inside, checked: true }), p.field('role-admin', inside)];
+    p.window = p.element('users-window');
+    const choose = (one) => { p.fire('focusin', { target: one }); for (const other of [staff, admin]) other.checked = other === one; };
+    choose(admin);
+    assert.equal(p.closing(), true);
+    choose(staff);
+    assert.equal(p.closing(), false);
+});
+
+test('Questions: a new question with only another number or choice counts too', () => {
+    const p = open(TEXTS, { questionEditIsDirty: () => false, questionAddIsDirty: () => false });
+    const order = p.field('display-order', { type: 'number', value: '4' }), required = p.field('is-required', { value: '1', options: ['1', '0'] });
+    const all = p.ctx.document.querySelectorAll;
+    p.ctx.document.querySelectorAll = (selector) => (selector.startsWith('#add-question-form :is(') ? [order, required] : all(selector));
+    p.run("unsavedOpened('questions')");
+    assert.deepEqual(p.names(), []);
+    order.value = '9';
+    assert.deepEqual(p.names(), ['the new question']);
+    order.value = '4';
+    required.value = '0';
+    assert.deepEqual(p.names(), ['the new question']);
+});
+
+test('Visitor Data Archive: a custom number that is not in use is no change', () => {
+    const box = { hidden: true }, field = (value, inside) => ({ type: 'text', value, closest: () => (inside && box.hidden ? box : null) });
+    const [keep, custom] = [field('12 months'), field('5', true)];
+    const ctx = vm.createContext({ document: { getElementById: () => ({ querySelectorAll: () => [keep, custom] }) } });
+    vm.runInContext(part('visitorArchive', 'vaSnapshot'), ctx);
+    const first = ctx.vaSnapshot();
+    Object.assign(box, { hidden: false });
+    Object.assign(keep, { value: 'custom' });
+    custom.value = '7';
+    assert.notEqual(ctx.vaSnapshot(), first);
+    keep.value = '12 months';
+    box.hidden = true;
+    assert.equal(ctx.vaSnapshot(), first);
+});
+
+test('Style & Theme: the name of the next theme, typed while the first one is saved, stays in the box', async () => {
+    for (const next of ['', 'Second']) {
+        let closed = 0;
+        const box = { value: 'First', focus() {} };
+        const ctx = vm.createContext({ document: { getElementById: (id) => (id === 'new-theme-name' ? box : null) }, savedThemesCache: [], captureCurrentThemeData: () => ({}), themeSay() {}, console: { log() {}, error() {} }, closeSaveThemeForm: () => { closed += 1; }, loadSavedThemes: async () => {},
+            fetch: async () => { if (next) box.value = next; return { ok: true, json: async () => ({ theme_id: 1 }) }; } });
+        vm.runInContext(part('themes', 'saveCurrentTheme'), ctx);
+        await ctx.saveCurrentTheme();
+        assert.equal(closed, next ? 0 : 1);
+    }
 });
 
 test('a window with a form asks on a refresh, a closed tab and Sign out now', async () => {

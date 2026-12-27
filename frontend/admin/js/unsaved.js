@@ -22,7 +22,7 @@ const UNSAVED_PAGES = {
     'theme-settings': { fields: '#new-theme-name, #rename-theme-input', names: (typed) => [themeUnsaved && 'your colour changes', ...typed.map(unsavedLabel)] },
     health: { fields: '#health-tablets .health-rename input', names: (typed) => [typed.length && 'the tablet name'], drop: () => stopHealthRename() },
     overlay: { names: () => [[...document.querySelectorAll('#ov-add-form input')].some((field) => field.value) && 'the new overlay'], drop: () => closeAddOverlayModal(true) },
-    questions: { names: () => [questionEditIsDirty() && 'the question you are editing', questionAddIsDirty() && 'the new question'], drop: () => { closeEditQuestionModal(); closeAddQuestionModal(); } },
+    questions: { names: () => [questionEditIsDirty() && 'the question you are editing', (questionAddIsDirty() || [...document.querySelectorAll('#add-question-form :is(input, select)')].some((field) => unsavedValue(field) !== unsavedDrawn(field))) && 'the new question'], drop: () => { closeEditQuestionModal(); closeAddQuestionModal(); } },
     'visitor-archive': { names: () => [vaIsDirty() && 'the archive settings'], drop: () => vaDiscardSettings() },
     asset: { names: () => [unsavedAsset() && 'the asset settings'], drop: () => resetAssetSettingsForm() },
     maintenance: { names: () => [document.getElementById('incidents-drawer').open && incidentsDrawerDirty && 'the incident settings'] },
@@ -109,7 +109,7 @@ async function unsavedAsk(names, what = 'Leave') {
     const list = names.length > 6 ? [...names.slice(0, 5), `${names.length - 5} more`] : names;
     if (await uiConfirm({ title: `${what} without saving?`, message: `Not saved yet: ${list.join(', ')}. Press Stay to go back and save.`, confirmText: `${what} without saving`, cancelText: 'Stay', danger: true })) return true;
     window.scrollTo(0, top);
-    if (field && field.isConnected) field.focus({ preventScroll: true }); // the click on the menu had taken the keyboard along
+    if (field && field.isConnected) { field.focus({ preventScroll: true }); if (navMenuButton()?.getClientRects().length) field.scrollIntoView({ block: 'nearest' }); } // the click on the menu had taken the keyboard along, and the narrow menu the place
     else if (document.activeElement === document.body) navMenuButton()?.focus({ preventScroll: true }); // the link went away with the narrow menu
     return false;
 }
@@ -172,13 +172,13 @@ for (const type of ['input', 'change', 'click']) window.addEventListener(type, (
 });
 
 // Windows with a form: the menu is out of reach while one is open, so only a refresh, a closed tab and "Sign out now" can
-// lose its text. The first visit of a field notes what the window had put into it
+// lose its text. The first visit of a field, or of its radio buttons, notes what the window had put into it
 const unsavedHeld = new Map();
 document.addEventListener('focusin', ({ target }) => {
     const box = adminWindow(), field = target.matches('input, select, textarea');
     if (!box) unsavedHeld.clear();
     if (field && !box && target.closest('.page.active')) unsavedField = target;
-    if (field && target.closest('#schedule-modal, .users-dialog, .asset-dialog') && !unsavedHeld.has(target)) unsavedHeld.set(target, unsavedValue(target));
+    if (field && target.closest('#schedule-modal, .users-dialog, .asset-dialog')) for (const one of target.type === 'radio' ? document.getElementsByName(target.name) : [target]) if (!unsavedHeld.has(one)) unsavedHeld.set(one, unsavedValue(one));
 });
 const unsavedInWindow = () => [...unsavedHeld].some(([field, was]) => field.getClientRects().length && unsavedValue(field) !== was);
 // The asset settings are Ryan's: his mark stays after a value was changed back, so the values are compared

@@ -632,7 +632,7 @@ function vaSyncForm() {
 // only the settings fields count: the password and user name boxes in the save bar are not settings
 function vaSnapshot() {
     const fields = document.getElementById('va-settings-fields');
-    return JSON.stringify([...fields.querySelectorAll('input, select')].map((el) => (el.type === 'checkbox' || el.type === 'radio' ? el.checked : el.value)));
+    return JSON.stringify([...fields.querySelectorAll('input, select')].filter((el) => !el.closest('.hw-custom[hidden]')).map((el) => (el.type === 'checkbox' || el.type === 'radio' ? el.checked : el.value))); // <Jun Kai/> not a custom number that is not in use
 }
 
 function vaIsDirty() {

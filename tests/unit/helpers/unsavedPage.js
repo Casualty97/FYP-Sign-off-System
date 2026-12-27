@@ -54,7 +54,7 @@ function open(saved = {}, more = {}) {
     p.kiosk = [];
     p.tree = [];
     const document = {
-        get activeElement() { return p.focused || document.body; }, body: element('', { tagName: 'BODY' }), documentElement: { dataset: {} }, visibilityState: 'visible', getElementById: (id) => byId.get(id) || null, createElement: () => element(''),
+        get activeElement() { return p.focused || document.body; }, body: element('', { tagName: 'BODY' }), documentElement: { dataset: {} }, visibilityState: 'visible', getElementById: (id) => byId.get(id) || null, getElementsByName: (name) => [...byId.values()].filter((one) => one.name === name), createElement: () => element(''),
         addEventListener: listen('document'), removeEventListener: forget('document'),
         querySelectorAll(selector) {
             if (selector === '.page') return pages;

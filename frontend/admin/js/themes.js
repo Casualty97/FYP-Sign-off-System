@@ -2603,7 +2603,7 @@ async function saveCurrentTheme() {
             updatePreview(currentSection);
         }
         themeSay(`The theme "${themeName}" is saved${isActive ? ' and in use' : ''}.`, 'ok');
-        closeSaveThemeForm();
+        if (document.getElementById('new-theme-name').value.trim() === themeName) closeSaveThemeForm(); // not the next name, typed while this one was saved
         // <Jun Kai end>
         
         // Reload saved themes
