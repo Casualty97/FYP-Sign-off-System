@@ -28,8 +28,9 @@ function fail(request, error) {
 }
 
 // The callback as the database has to call it. It runs for the request that asked, because a connection of the pool calls
-// back for the request that opened it. onError: what a transaction does with the error (db.js)
-function guard(callback, request = current(), onError = (error) => fail(request, error)) {
+// back for the request that opened it. request: read when the question was asked, nothing for background work.
+// onError: what a transaction does with the error (db.js)
+function guardFor(request, callback, onError = (error) => fail(request, error)) {
     return function (...args) {
         return requests.run(request, () => {
             if (!request) return callback.apply(this, args);
@@ -44,5 +45,7 @@ function guard(callback, request = current(), onError = (error) => fail(request,
     };
 }
 
-module.exports = { watch, current, guard, fail, SORRY };
+const guard = (callback) => guardFor(current(), callback);
+
+module.exports = { watch, current, guard, guardFor, fail, SORRY };
 // <Jun Kai end>

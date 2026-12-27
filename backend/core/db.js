@@ -215,7 +215,7 @@ const commitCheck = require('./commitCheck'); // <Jun Kai/> what became of a sig
 function withTransaction(work, done) {
     const trace = traceContext.current(); // <Jun Kai/> read here: a pooled connection calls back in the context of another request
     const request = requestFaults.current(); // <Jun Kai/> read here too
-    done = requestFaults.guard(done, request); // <Jun Kai/>
+    done = requestFaults.guard(done); // <Jun Kai/>
     pool.getConnection((connErr, connection) => {
         if (connErr) return done(connErr);
         let finished = false;
@@ -268,7 +268,7 @@ function withTransaction(work, done) {
         };
         // <Jun Kai end>
         // <Jun Kai/> an error in a callback of a page's transaction takes the transaction back, so its connection is free again
-        const own = (callback) => requestFaults.guard(callback, request, (thrown) => (finished ? requestFaults.fail(request, thrown) : finish(thrown)));
+        const own = (callback) => requestFaults.guardFor(request, callback, (thrown) => (finished ? requestFaults.fail(request, thrown) : finish(thrown)));
         const tx = {
             run: (sql, params, callback) => connection.query(sql, params, function(error, results) {
                 if (error) return own(callback).call({ lastID: null, changes: 0 }, error);

@@ -44,7 +44,7 @@ test('a theme nested too deep to be written is refused, and the server goes on',
 });
 
 // the page only makes #hex colours. A number in the colour of the open or the pointed row of the menu stopped the page of its account
-const NO_COLOUR = [5, true, null, '', 'green', '#12345', '#047857;', 'constructor', { a: 1 }, ['#047857'], 'red;}body{display:none!important}x{'];
+const NO_COLOUR = [5, true, null, '', 'green', 'red #047857', '#12345', '#047857;', 'constructor', { a: 1 }, ['#047857'], 'red;}body{display:none!important}x{'];
 const themeWith = (value, page = 'global') => ({ ...COLOURS, [page]: { useGlobal: false, colors: { 'button-color': '#047857', 'navbar-hover': value, 'page-background': value } } });
 
 test('a theme with a colour that is no #hex text is refused, for all pages and for one page', async () => {

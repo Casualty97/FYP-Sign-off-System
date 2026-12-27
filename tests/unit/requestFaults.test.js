@@ -20,6 +20,7 @@ const hash = require('bcrypt').hashSync(WORD, 4);
 const USER = { id: 9, username: 'other', full_name: 'Other', email: 'other@example.com', role: 'IT_staff', is_active: 1, is_deleted: 0, password_hash: hash };
 
 const kiosk = create({ answer: (sql) => {
+    if (/^UPDATE broken/.test(sql)) return new Error('the table is not there');
     if (!/^\s*SELECT/i.test(sql)) return undefined;
     if (/SELECT id(, is_deleted)? FROM admin_users/.test(sql)) return [];
     if (/FROM admin_users/.test(sql)) return [/WHERE id/.test(sql) ? USER : { ...USER, id: 7, username: 'staff', role: 'system_admin' }];
@@ -95,6 +96,8 @@ test('every helper of the database is covered, also when the callback fails late
         'tx.get': (callback) => db.withTransaction((tx) => tx.get('SELECT 1', [], callback), (error) => { throw error; }),
         'tx.all': (callback) => db.withTransaction((tx) => tx.all('SELECT 1', [], callback), (error) => { throw error; }),
         'tx.run': (callback) => db.withTransaction((tx) => tx.run('UPDATE questions SET id = 1', [], callback), (error) => { throw error; }),
+        'tx.run that failed': (callback) => db.withTransaction((tx) => tx.run('UPDATE broken SET id = 1', [], callback), (error) => { throw error; }),
+        'the start of a transaction': (callback) => db.withTransaction(callback, (error) => { throw error; }),
         'a question in the answer of another': (callback) => db.get('SELECT 1', [], () => db.all('SELECT 1', [], callback))
     };
     let way;
@@ -107,6 +110,12 @@ test('every helper of the database is covered, also when the callback fails late
             assert.deepEqual([hung, status, told.map(([, error]) => error.message)], [undefined, 500, ['on purpose']], `${name}, ${callback === later ? 'later' : 'at once'}`);
         }
     }
+});
+
+test('a callback still gets what db.run() says about the change', async () => {
+    extra.post('/this', (req, res) => db.run('INSERT INTO questions (id) VALUES (1)', [], function () { res.json({ lastID: this.lastID, changes: this.changes }); }));
+    const { body } = await ask('POST', '/extra/this', {});
+    assert.ok(body.lastID > 0 && body.changes > 0, JSON.stringify(body));
 });
 
 test('a request is told once, whatever its other callbacks find out, and half an answer is broken off', async () => {
@@ -145,13 +154,16 @@ test('without a request of the admin page an error goes on as before, and it is 
         const seen = [];
         const look = (name) => new Promise((resolve) => pool.get('SELECT 1', [], () => {
             seen.push([name, own.current()?.req]);
-            pool.withTransaction((tx, finish) => tx.get('SELECT 1', [], () => { seen.push([name, own.current()?.req]); finish(null); }), () => { seen.push([name, own.current()?.req]); resolve(); });
+            pool.withTransaction((tx, finish) => {
+                seen.push([name, own.current()?.req]);
+                tx.get('SELECT 1', [], () => { seen.push([name, own.current()?.req]); finish(null); });
+            }, () => { seen.push([name, own.current()?.req]); resolve(); });
         }));
         await own.watch('first', {}, () => look('first'));
         await look('background');
         await own.watch('second', {}, () => look('second'));
         await look('background');
-        assert.equal(seen.length, 12);
+        assert.equal(seen.length, 16);
         for (const [name, req] of seen) assert.equal(req, name === 'background' ? undefined : name);
     } finally {
         pool_end();

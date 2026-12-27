@@ -4465,7 +4465,7 @@ const isThemeData = (data) => data !== null && typeof data === 'object' && !Arra
 // The same rule as themeSafeColor() of the page. Another value stopped the page of its account at every refresh (a number),
 // or got into the style sheet of the page as it is (a text)
 const isThemeColour = (value) => typeof value === 'string' && /^#(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(value);
-const hasColours = (own) => isThemeData(own) && isThemeData(own.colors); // own: what a theme holds for one page, or for all
+const hasColours = (own) => isThemeData(own?.colors); // own: what a theme holds for one page, or for all
 // a damaged theme comes back without colours, and one with a damaged colour without that one: the page opens and the theme can be deleted
 function readThemeData(stored) {
     let data = stored;
