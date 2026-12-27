@@ -307,6 +307,20 @@ test('when the oldest record cannot be read, the file does not say how far the r
     assert.doesNotMatch(all, /go back/);
 });
 
+test('the saved feedback is asked for once when it does not answer, and a busy hour does not ask for it twice', async () => {
+    const inc = (hours) => ({ detector: 'hardware', kind: 'cpu', opened_at: new Date(T0).toISOString(), resolved_at: new Date(T0 + hours * HOUR).toISOString() });
+    const asked = async (incident, saved, journeysCut = null) => {
+        const calls = [];
+        const load = async (from, to, readers) => { calls.push(readers.saved === require('../../backend/features/trace/twinFeed').savedAlone); return { journeys: [], journeysCut, walks: [], health: [], snaps: [], incidents: [], ...(readers.saved ? { saved } : {}) }; };
+        const r = await impact.forIncident(incident, { load, oldest: async () => T0 - DAY, events: async () => [], tracing: () => true, missing: () => 0, snapEvery: () => 300000, now: T0 + 5 * DAY, timing: null });
+        return [calls, r.both === null, r.after.alone];
+    };
+    assert.deepEqual(await asked(inc(48), { rows: [], cut: null }), [[true, true], false, 0]);
+    assert.deepEqual(await asked(inc(48), null), [[true, false], true, null]);
+    assert.deepEqual(await asked(inc(1), { rows: [], cut: null }, T0 + MIN), [[true, false], false, 0]);
+    assert.deepEqual(await asked(inc(1), { rows: [], cut: null }), [[true], false, 0]);
+});
+
 test('an incident longer than a day reads the saved feedback of the hour after its end apart', async () => {
     const end = T0 + 2 * DAY, inc = { detector: 'hardware', kind: 'cpu', opened_at: new Date(T0).toISOString(), resolved_at: new Date(end).toISOString() };
     const list = [alone(T0 + MIN), alone(end + 5 * MIN)], load = (fails) => async (from, to) => ({ journeys: [], journeysCut: null, walks: [], health: [], snaps: [], incidents: [],

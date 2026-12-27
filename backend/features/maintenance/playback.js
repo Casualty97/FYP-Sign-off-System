@@ -197,11 +197,12 @@ async function episodeEvents(ids) {
     return { byId, capped };
 }
 
-// saved, journeys and readEpisodes are swapped in by the tests
-async function load(from, to, { saved = twinFeed.savedAlone, journeys = twinFeed.between, readEpisodes = episodeEvents } = {}) {
+// saved: the reader of the saved feedback without a journey, which can wait 8 s when that table is locked. Only the incident file
+// hands it in (impact.js), because the playback page shows none of it. journeys and readEpisodes are swapped in by the tests
+async function load(from, to, { saved = null, journeys = twinFeed.between, readEpisodes = episodeEvents } = {}) {
     // The saved feedback without a journey first and the journeys after it: one that is saved between the two reads is then in
     // the journeys. The other way round it would be in neither. null when it cannot be read
-    const alone = Promise.resolve().then(() => saved(from, to)).catch(() => null);
+    const alone = saved ? Promise.resolve().then(() => saved(from, to)).catch(() => null) : Promise.resolve();
     const [health, walks, incidents, load, traces, snaps, reasons] = await Promise.all([
         all('SELECT check_key, UNIX_TIMESTAMP(checked_at) * 1000 AS t, status, summary FROM health_check_results WHERE checked_at >= ? AND checked_at <= ? ORDER BY checked_at LIMIT ?', [new Date(from - LEAD_MS), new Date(to), MAX_HEALTH]),
         all('SELECT UNIX_TIMESTAMP(checked_at) * 1000 AS t, state, run_trigger, steps FROM maintenance_checks WHERE checked_at >= ? AND checked_at <= ? ORDER BY checked_at LIMIT ?', [new Date(from - LEAD_MS), new Date(to), MAX_WALKS]),
@@ -251,7 +252,7 @@ async function load(from, to, { saved = twinFeed.savedAlone, journeys = twinFeed
         }),
         load: load === null ? null : load.map((r) => ({ t: ms(r.last), cpu: pct(r.cpu), mem: pct(r.mem), gpu: pct(r.gpu), disk: pct(r.disk) })),
         journeys: fb,
-        saved: await alone,
+        ...(saved ? { saved: await alone } : {}),
         journeysCut: cut,
         capped: (traces !== null && traces.length >= twinFeed.BETWEEN_MAX) || health.length >= MAX_HEALTH || walks.length >= MAX_WALKS || incidents.length >= MAX_INCIDENTS || Boolean(episodes && episodes.capped)
     };

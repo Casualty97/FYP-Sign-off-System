@@ -10,6 +10,7 @@
 // The page words the result (frontend/admin/js/maintenanceImpact.js).
 const playback = require('./playback');
 const { saveState } = require('../trace/saveState');
+const { savedAlone } = require('../trace/twinFeed');
 const { aloneOf, stretch, STILL_MS } = require('../trace/bothSides');
 const { latestStart } = require('../aiops/episodes');
 const { closingOf, inOrder } = require('../aiops/fixRuns');
@@ -346,14 +347,15 @@ async function forIncident(incident, { load = playback.load, oldest = oldestRow,
         const closing = closingOf(incident, { resolved: last('resolved'), reopened: last('reopened') });
         // one read covers the incident and the hour after it. An incident cut at a day reads its last hour apart, and one
         // with more sign offs than a read keeps (journeysCut) too, so the row caps can never hide the visitors after it
-        const [data, recordedFrom] = await Promise.all([load(win.from - HUNG_MS, win.open || win.cut ? win.to : win.afterTo), oldest().catch(() => false)]);
+        const [data, recordedFrom] = await Promise.all([load(win.from - HUNG_MS, win.open || win.cut ? win.to : win.afterTo, { saved: savedAlone }), oldest().catch(() => false)]);
         if (!win.open && (win.cut || data.journeysCut)) {
-            const after = await load(win.cut ? Math.max(win.to + 1, win.realTo - HUNG_MS) : win.realTo - HUNG_MS, win.afterTo);
+            // the first read holds the saved feedback of that hour, unless the incident is cut at a day. When that read got none,
+            // this one does not wait for it again
+            const after = await load(win.cut ? Math.max(win.to + 1, win.realTo - HUNG_MS) : win.realTo - HUNG_MS, win.afterTo, win.cut && data.saved ? { saved: savedAlone } : {});
             // only what came or was saved after the end, and nothing twice
             const read = new Set((data.journeys || []).map((r) => r.id)), late = (r) => Math.max(r.t, savedAt(r)) > win.realTo && !read.has(r.id);
             data.journeys = data.journeys && after.journeys ? data.journeys.concat(after.journeys.filter(late)) : null;
             data.afterCut = after.journeysCut;
-            // the first read holds the saved feedback of that hour, unless the incident is cut at a day
             if (win.cut) data.savedAfter = after.saved || null;
             // the first read already holds the rest of that hour, unless the incident is cut at a day
             for (const part of win.cut ? ['walks', 'health', 'incidents'] : []) data[part] = (data[part] || []).concat(after[part] || []);

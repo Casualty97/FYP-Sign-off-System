@@ -200,6 +200,10 @@ test('the playback answer carries the feedback of the stretch, or null when it c
         assert.equal((await playback.load(T0, T0 + MIN, { saved: wait('saved', side), journeys: wait('journeys', []) })).saved, side);
         assert.deepEqual(order, ['saved asked', 'saved read', 'journeys asked', 'journeys read']);
         const half = await playback.load(T0, T0 + MIN, { saved: async () => { throw new Error('gone'); }, journeys: async () => [] });
+        // the playback page shows no saved feedback, so it never waits for that table
+        const page = await playback.load(T0, T0 + MIN, { journeys: async () => [] });
+        assert.equal('saved' in page, false);
+        assert.deepEqual(page.journeys, []);
         assert.deepEqual([half.saved, half.journeys], [null, []]);
         // 2,000 rows are a full read, also when one sign off stands in them twice
         const twice = Array.from({ length: max }, (_, i) => ({ id: i, server: 'main', received_at: new Date(T0 + Math.max(1, i)), feedback_id: i ? null : 5, outcome: i ? 'client_gone' : 'saved_late' }));
