@@ -4462,15 +4462,21 @@ Backup includes all files in the uploads directory.`;
 // <Jun Kai start> A theme is an object of colours. The database gives a JSON column back already read, so a theme that was
 // saved as a text comes back as a text, and reading that text once more threw inside the callback and ended the server.
 const isThemeData = (data) => data !== null && typeof data === 'object' && !Array.isArray(data);
-// a damaged theme comes back without colours: the page opens and the theme can be deleted
+// The same rule as themeSafeColor() of the page. Another value stopped the page of its account at every refresh (a number),
+// or got into the style sheet of the page as it is (a text)
+const isThemeColour = (value) => typeof value === 'string' && /^#(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(value);
+const hasColours = (own) => isThemeData(own) && isThemeData(own.colors); // own: what a theme holds for one page, or for all
+// a damaged theme comes back without colours, and one with a damaged colour without that one: the page opens and the theme can be deleted
 function readThemeData(stored) {
     let data = stored;
     if (typeof stored === 'string') { try { data = JSON.parse(stored); } catch { data = null; } }
-    return isThemeData(data) ? data : {};
+    if (!isThemeData(data)) return {};
+    return Object.fromEntries(Object.entries(data).map(([page, own]) => [page, hasColours(own)
+        ? { ...own, colors: Object.fromEntries(Object.entries(own.colors).filter(([, value]) => isThemeColour(value))) } : own]));
 }
 // the text to save, or null for anything that is no theme. An object nested thousands of levels deep cannot be written
 function writeThemeData(data) {
-    if (!isThemeData(data)) return null;
+    if (!isThemeData(data) || !Object.values(data).filter(hasColours).every((own) => Object.values(own.colors).every(isThemeColour))) return null;
     try { return JSON.stringify(data); } catch { return null; }
 }
 // <Jun Kai end>

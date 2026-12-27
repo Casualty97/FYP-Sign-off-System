@@ -1,0 +1,48 @@
+// Owner: Role 3, Jun Kai.
+// <Jun Kai start>
+// An error in a callback of the database ends the request it belongs to, not the whole admin server. Express answers an
+// error of a route with a 500 when the route throws it, but it never sees one that is thrown in a callback. Such an error
+// ended the server for everybody, for example after one value of the wrong kind in one request.
+// Nothing is hidden: the error is printed like every other error of the server, so it is in the log and the anomaly
+// detection (backend/features/aiops) makes an incident of it, "New error" for a kind it does not know or a burst.
+// Only the requests that pass watch() are caught, the ones of the admin page (server.js). Everything else ends the server
+// as before and startAll.js starts it again: the sign off of a visitor, because the next ones wait for its end
+// (features/feedback/submissionQueue.js), and background work, because nobody would get an answer.
+const { AsyncLocalStorage } = require('async_hooks');
+
+const requests = new AsyncLocalStorage(); // { req, res, failed } of the request that is handled now
+const SORRY = 'Something went wrong on the server, so this was not finished. Reload the page to see what was saved.';
+
+const watch = (req, res, next) => requests.run({ req, res, failed: false }, next);
+const current = () => requests.getStore();
+
+function fail(request, error) {
+    const { req, res } = request;
+    // another callback of a request that has its 500 already: it can only find that out
+    if (request.failed && error?.code === 'ERR_HTTP_HEADERS_SENT') return;
+    request.failed = true;
+    // the route as it is written, because an address can hold the name of a VIP
+    console.error(`❌ ${req.method} ${req.baseUrl}${req.route ? req.route.path : ''} was ended by an error in a database callback:`, error);
+    if (!res.headersSent) res.status(500).json({ success: false, error: SORRY });
+    else if (!res.writableEnded) res.destroy(); // half a file is a broken download, not one that never ends
+}
+
+// The callback as the database has to call it. It runs for the request that asked, because a connection of the pool calls
+// back for the request that opened it. onError: what a transaction does with the error (db.js)
+function guard(callback, request = current(), onError = (error) => fail(request, error)) {
+    return function (...args) {
+        return requests.run(request, () => {
+            if (!request) return callback.apply(this, args);
+            try {
+                const result = callback.apply(this, args);
+                // only a real promise: a query of the driver has a then() too, and that one throws
+                if (result instanceof Promise) result.catch(onError);
+            } catch (error) {
+                onError(error);
+            }
+        });
+    };
+}
+
+module.exports = { watch, current, guard, fail, SORRY };
+// <Jun Kai end>

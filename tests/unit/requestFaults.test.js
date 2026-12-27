@@ -1,0 +1,193 @@
+// Owner: Role 3, Jun Kai.
+// Unit tests for an error in a callback of the database (backend/core/requestFaults.js, used by backend/core/db.js): it ends
+// the request of the admin page it belongs to and is told to the log, and the server goes on. Run: npm run test:unit
+// <Jun Kai start>
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { create, request, settle } = require('./helpers/kioskRoutes');
+const { memoryMysql } = require('./helpers/memoryMysql');
+const { detectLogs } = require('../../backend/features/aiops/detectors');
+
+const BACKEND = path.join(__dirname, '..', '..', 'backend');
+const told = [];
+for (const name of ['log', 'warn', 'debug']) console[name] = () => {};
+console.error = (...args) => told.push(args);
+const WORD = 'made-up-word-1';
+const hash = require('bcrypt').hashSync(WORD, 4);
+const USER = { id: 9, username: 'other', full_name: 'Other', email: 'other@example.com', role: 'IT_staff', is_active: 1, is_deleted: 0, password_hash: hash };
+
+const kiosk = create({ answer: (sql) => {
+    if (!/^\s*SELECT/i.test(sql)) return undefined;
+    if (/SELECT id(, is_deleted)? FROM admin_users/.test(sql)) return [];
+    if (/FROM admin_users/.test(sql)) return [/WHERE id/.test(sql) ? USER : { ...USER, id: 7, username: 'staff', role: 'system_admin' }];
+    return /FROM feedback f/.test(sql) ? [{ id: 5, user_id: 9, name: 'Ann', photo_path: null, processed_photo_path: null, created_at: new Date('2026-12-20') }] : undefined;
+} });
+const faults = require('../../backend/core/requestFaults');
+const db = require('../../backend/core/db');
+kiosk.app.use('/api/admin', faults.watch, require('../../backend/features/admin/routes'));
+const extra = require('express').Router(); // routes of this test
+kiosk.app.use('/api/admin/extra', faults.watch, extra);
+test.after(async () => { await settle(); kiosk.remove(); });
+test.beforeEach(() => { told.length = 0; });
+
+let people = 0; // each request comes from an admin of its own, because wrong passwords are counted
+const ask = (method, url, body, text) => request(kiosk, method, `/api/admin${url}`, { body, text, session: { user: { id: 100 + people, username: `staff${people++}`, role: 'system_admin' } }, waitMs: 3000 });
+const writes = () => kiosk.queries.filter((q) => /^(INSERT|UPDATE|DELETE)/.test(q.sql) && !/audit_logs|last_login/.test(q.sql));
+
+const NO_TEXT = { toString: 1, valueOf: 1 };
+const NEW_USER = { username: 'new1', full_name: 'New', email: 'new@example.com', role: 'IT_staff', password: 'Abcdefgh12' };
+const CHOICE = { question_text: 'How?', question_type: 'choice', is_active: true, options: [{ option_label: 'A' }] };
+const VALUES = [
+    ['a new password that is a number', 'PUT', '/users/9', { password: 12345678 }],
+    ['a username that is no text', 'PUT', '/users/9', { username: NO_TEXT, password: 'Abcdefgh12' }],
+    ['a new user whose name is no text', 'POST', '/users', { ...NEW_USER, username: NO_TEXT }],
+    ['a new user whose email is no text', 'POST', '/users', { ...NEW_USER, email: NO_TEXT }],
+    ['a new user whose password is no text', 'POST', '/users', { ...NEW_USER, password: NO_TEXT }],
+    ['an option that is a number', 'POST', '/questions', { ...CHOICE, options: [{ option_label: 5 }] }],
+    ['an option that is nothing', 'POST', '/questions', { ...CHOICE, options: [null] }],
+    ['a number of records that is no number', 'POST', '/archive/delete-by-date', { beforeDate: '2026-12-01', password: WORD, expected: NO_TEXT }]
+];
+
+test('a value of the wrong kind gets an answer, changes nothing, is told once, and the server goes on', async () => {
+    for (const [name, method, url, body] of VALUES) {
+        told.length = 0;
+        kiosk.queries.length = 0;
+        const answer = await ask(method, url, body);
+        assert.deepEqual([answer.hung, answer.status, answer.body], [undefined, 500, { success: false, error: faults.SORRY }], name);
+        assert.deepEqual(writes(), [], name);
+        assert.equal(told.length, 1, name);
+        const [line, error] = told[0];
+        assert.equal(line, `❌ ${method} /api/admin${url.replace('9', ':id')} was ended by an error in a database callback:`);
+        assert.ok(error instanceof TypeError && /backend/.test(error.stack), `${name}: the log says where it happened`);
+        assert.equal((await ask('POST', '/verify-password', { password: WORD })).status, 200, 'the next request is answered');
+    }
+});
+
+test('an error in the middle of a transaction takes the transaction back', async () => {
+    const before = [kiosk.commits, kiosk.rollbacks];
+    const { hung, status, body } = await ask('POST', '/questions', { ...CHOICE, options: [{ option_label: 'A' }, { option_label: 'B', display_order: NO_TEXT }] });
+    assert.deepEqual([hung, status, body.success], [undefined, 500, false]);
+    assert.deepEqual([kiosk.commits, kiosk.rollbacks], [before[0], before[1] + 1]);
+    assert.equal(told.length, 1);
+});
+
+test('an error after the end of a transaction is told too, and the answer of the route stays', async () => {
+    extra.post('/after', (req, res) => db.withTransaction((tx, finish) => {
+        tx.run('UPDATE questions SET question_text = ?', ['x'], () => { finish(null, 1); throw new Error('after the end'); });
+    }, () => res.headersSent || res.json({ success: true })));
+    const { status } = await ask('POST', '/extra/after', {});
+    assert.equal(status, 500);
+    assert.deepEqual(told.map(([, error]) => error.message), ['after the end']);
+    extra.post('/done', (req, res) => db.withTransaction((tx, finish) => finish(null, 1), () => { throw new Error('in the last step'); }));
+    assert.equal((await ask('POST', '/extra/done', {})).status, 500);
+    assert.equal(told.at(-1)[1].message, 'in the last step');
+});
+
+test('every helper of the database is covered, also when the callback fails later', async () => {
+    const boom = () => { throw new Error('on purpose'); };
+    const later = async () => { await null; boom(); };
+    const ways = {
+        get: (callback) => db.get('SELECT 1', [], callback), all: (callback) => db.all('SELECT 1', [], callback), run: (callback) => db.run('UPDATE questions SET id = 1', [], callback),
+        query: (callback) => db.query('SELECT 1', [], callback),
+        'tx.get': (callback) => db.withTransaction((tx) => tx.get('SELECT 1', [], callback), (error) => { throw error; }),
+        'tx.all': (callback) => db.withTransaction((tx) => tx.all('SELECT 1', [], callback), (error) => { throw error; }),
+        'tx.run': (callback) => db.withTransaction((tx) => tx.run('UPDATE questions SET id = 1', [], callback), (error) => { throw error; }),
+        'a question in the answer of another': (callback) => db.get('SELECT 1', [], () => db.all('SELECT 1', [], callback))
+    };
+    let way;
+    extra.post('/ways', () => way());
+    for (const [name, start] of Object.entries(ways)) {
+        for (const callback of [boom, later]) {
+            told.length = 0;
+            way = () => { start(callback); };
+            const { hung, status } = await ask('POST', '/extra/ways', {});
+            assert.deepEqual([hung, status, told.map(([, error]) => error.message)], [undefined, 500, ['on purpose']], `${name}, ${callback === later ? 'later' : 'at once'}`);
+        }
+    }
+});
+
+test('a request is told once, whatever its other callbacks find out, and half an answer is broken off', async () => {
+    extra.post('/twice', (req, res) => {
+        db.get('SELECT 1', [], () => { throw new Error('the first'); });
+        db.get('SELECT 2', [], () => setImmediate(() => db.get('SELECT 3', [], () => res.status(200).json({ success: true }))));
+    });
+    assert.equal((await ask('POST', '/extra/twice', {})).status, 500);
+    await settle();
+    assert.deepEqual(told.map(([, error]) => error.message), ['the first'], 'the second callback only found an answer that was sent');
+
+    for (const [done, broken] of [[false, 1], [true, 0]]) {
+        told.length = 0;
+        let destroyed = 0;
+        const res = { headersSent: true, writableEnded: done, destroy: () => { destroyed += 1; } };
+        faults.watch({ method: 'GET', baseUrl: '/api/admin' }, res, () => faults.guard(() => { throw new Error('halfway'); })());
+        assert.deepEqual([destroyed, told.length], [broken, 1]);
+    }
+});
+
+test('the query object of the driver is not taken for a promise', () => {
+    const query = { then() { throw new Error('You have tried to call .then()'); } };
+    faults.watch({}, {}, () => faults.guard(() => query)());
+    assert.deepEqual(told, []);
+});
+
+test('without a request of the admin page an error goes on as before, and it is never put on another request', async () => {
+    assert.equal(faults.current(), undefined);
+    assert.throws(() => faults.guard(() => { throw new Error('goes on'); })(), /goes on/);
+    assert.deepEqual(told, []);
+
+    // the real driver: the first request opens the only connection, and the work after it uses the same one
+    const other = create({ mysql: memoryMysql(() => [{ a: 1 }]) });
+    try {
+        const own = require('../../backend/core/requestFaults'), pool = require('../../backend/core/db');
+        const seen = [];
+        const look = (name) => new Promise((resolve) => pool.get('SELECT 1', [], () => {
+            seen.push([name, own.current()?.req]);
+            pool.withTransaction((tx, finish) => tx.get('SELECT 1', [], () => { seen.push([name, own.current()?.req]); finish(null); }), () => { seen.push([name, own.current()?.req]); resolve(); });
+        }));
+        await own.watch('first', {}, () => look('first'));
+        await look('background');
+        await own.watch('second', {}, () => look('second'));
+        await look('background');
+        assert.equal(seen.length, 12);
+        for (const [name, req] of seen) assert.equal(req, name === 'background' ? undefined : name);
+    } finally {
+        pool_end();
+        other.remove();
+    }
+    function pool_end() { require('../../backend/core/db').pool.end(() => {}); }
+});
+
+test('the anomaly detection makes an incident of such an error, without the name in the address', async () => {
+    const log = require('../../backend/core/log');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'request-faults-'));
+    const kept = console.error;
+    try {
+        const { file, stop } = log.captureEvents('server', { dir });
+        extra.delete('/vips/:name', () => db.get('SELECT 1', [], () => { throw new TypeError('it is not a function'); }));
+        await ask('DELETE', '/extra/vips/Ann%20Tan');
+        stop();
+        const events = fs.readFileSync(file, 'utf8').trim().split('\n').map(JSON.parse).filter((event) => event.level === 'error');
+        assert.equal(events.length, 1);
+        assert.ok(!/Ann|Tan/.test(JSON.stringify(events)), 'the name of a VIP stays out');
+        const { anomalies } = detectLogs({ events, now: Date.now(), sensitivity: 'medium', known: [], historyHours: 48 });
+        assert.equal(anomalies.length, 1);
+        assert.match(anomalies[0].title, /^New error: DELETE/);
+        assert.match(anomalies[0].explanation, /The admin server logged a kind of error not seen in the last 7 days.*ended by an error in a database callback: TypeError: it is not a function/);
+    } finally {
+        console.error = kept;
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test('the admin server watches the requests of its page before anything else reads the database for them', () => {
+    const code = (file) => fs.readFileSync(path.join(BACKEND, file), 'utf8');
+    const server = code('server.js');
+    const at = server.indexOf("app.use(['/api/admin', '/api/pledgeboard/admin'], require('./core/requestFaults').watch);");
+    assert.ok(at > server.indexOf('app.use(session('), 'it stands behind the readers of the body and the session, which lose what a request carries');
+    for (const next of ['app.use(adminSessions.dropEnded)', "app.use('/api/admin', rememberRestore)", "app.use('/api/admin', adminRoutes)", "app.use('/api/pledgeboard', pledgeboardRoutes)"]) assert.ok(server.indexOf(next) > at, next);
+    assert.ok(!code('kioskServer.js').includes('requestFaults'), 'the sign off of a visitor is not caught, see requestFaults.js');
+});
+// <Jun Kai end>
