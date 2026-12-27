@@ -43,8 +43,15 @@ for (const [name, size] of [['a wide window', wide], ['a window of 1341 to 1420 
     });
 }
 
-test('the four columns fit in the map of a 1440 px window, so it does not scroll sideways', () => {
+test('the four columns fit in the map of a 1440 px window, so its boxes keep their width', () => {
     const boxes = 2 + boxOf('tablets', wide) + Math.max(boxOf('kiosk', wide), wide['--mt-wt']) + boxOf('archive', wide) + boxOf('tree', wide) + 24;
-    assert.ok(boxes + 24 <= 706, `${boxes} px of boxes and 24 px for the lines in 706 px`); // mtLayout scrolls below that
+    assert.ok(boxes + 24 <= 706, `${boxes} px of boxes and 24 px for the lines in 706 px`); // below that mtLayout makes the boxes as wide as their words
+});
+
+test('a box that is as wide as its words keeps the whole empty edge beside them', () => {
+    const rules = css.split(/\r?\n/), at = (start) => rules.findIndex((line) => line.startsWith(start));
+    // on a narrow card (is-tight) and on a phone (is-tall). Heavier than the rule of the line, so its place does not matter
+    assert.ok(at('.mt-map:is(.is-tight, .is-tall) .mt-n-line { margin-right: 0; }') > 0);
+    assert.ok(at('.mt-map.is-tight .mt-node:not(.mt-tile), .mt-map.is-tall .mt-node:not(.mt-tile) { width: max-content; }') > 0);
 });
 // <Jun Kai end>

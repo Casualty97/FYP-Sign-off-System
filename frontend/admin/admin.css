@@ -10538,6 +10538,7 @@ html[data-theme="dark"] .mt-band-ic, html[data-theme="dark"] .mt-step-ic i { col
    (is-tight), and on a phone the map runs from top to bottom (is-tall). The live twin keeps the height it has */
 @media (max-width: 760px) { .mt-map { margin: 0 -12px; } }
 .mt-map.is-tight .mt-node:not(.mt-tile), .mt-map.is-tall .mt-node:not(.mt-tile) { width: max-content; }
+.mt-map:is(.is-tight, .is-tall) .mt-n-line { margin-right: 0; }
 .mt-map.is-tall .mt-node { max-width: calc(100% - 52px); }
 .mt-map:not(.is-tight) .mt-node { min-width: var(--w); }
 .mt-map.is-tall .mt-node.is-gone { display: none; }
