@@ -219,7 +219,7 @@ const signOffPast = (() => {
         if (s.paused) return `${known}. The checks paused around this sign off, so ${NOBODY}`;
         if (s.past && s.to === null) return `${known}. When it ended is not recorded, so ${NOBODY}`;
         if (T < s.by) return `${s.past ? `${known}. ` : ''}It began ${between}, so ${NOBODY}`;
-        return `${known}. ${none(s.last) ? 'Which check failed last is not recorded' : `The last check that failed ran ${at(s.last, T)}`}${none(s.answeredBy) ? '' : `, and the database answered again by ${clock(s.answeredBy, T)}`}.${OLD} So ${NOBODY}`;
+        return `${known}. ${none(s.last) ? 'Which check failed last is not recorded' : `The last check that failed ran ${at(s.last, T)}`}${none(s.answeredBy) ? '' : `, and the database answered again by ${clock(s.answeredBy, T)}`}.${none(s.last) ? '' : OLD} So ${NOBODY}`;
     }
     // the newest answer of staff about it, when it came after the moment. The one that closed it is in the words of the closing
     const markedLater = (s, T) => { const m = list(s.marks).slice(-1)[0]; return m && m.falseAlarm && !known(m.at, T) && !(s.how === 'false-alarm' && m.at >= s.to && m.at - s.to <= LOOK_MS) ? m : null; };
