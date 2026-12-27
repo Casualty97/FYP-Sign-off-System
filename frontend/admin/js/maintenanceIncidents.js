@@ -1499,7 +1499,7 @@ function miFileKept(key) {
     if (entry.failed || entry.retry || !inc || !miDone(inc)) return false;
     // a visitor count that could not be read, was made while the incident was open, or did not cover the hour after it yet
     const imp = entry.file.impact, copy = miFileCopy(entry);
-    if (!imp || imp.open || (imp.after && imp.after.lookedMs < 3600000)) return false;
+    if (!imp || imp.both === null || imp.visitors === 'unread' || imp.open || (imp.after && (imp.after.lookedMs < 3600000 || imp.after.alone === null))) return false;
     return Boolean(copy && copy.state === 'final' && miFileCur(key) === entry.ep);
 }
 
