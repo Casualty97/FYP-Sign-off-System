@@ -8,7 +8,7 @@ const YEAR_MS = 365 * 24 * 60 * 60 * 1000;
 
 // Only the tables and columns the tests need. A time is kept as a number and comes back as a Date, as mysql2 gives it.
 const TABLES = `
-    CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT, email_encrypted TEXT);
+    CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT, email_encrypted TEXT, last_visit TEXT);
     CREATE TABLE feedback (id INTEGER PRIMARY KEY, user_id INTEGER, metadata TEXT, photo_path TEXT COLLATE NOCASE, processed_photo_path TEXT COLLATE NOCASE,
         data_retention TEXT DEFAULT 'longterm', is_active INTEGER DEFAULT 1, created_at INTEGER);
     CREATE TABLE lost_found_reports (id INTEGER PRIMARY KEY, item_photo_path TEXT COLLATE NOCASE, feedback_progress TEXT);
@@ -16,7 +16,8 @@ const TABLES = `
 `;
 
 const toDate = (value) => (value === null ? null : new Date(value));
-const fromMysql = (sql) => sql.replace(/DATE_SUB\(NOW\(\), INTERVAL 1 YEAR\)/g, () => String(Date.now() - YEAR_MS));
+// MySQL moves last_visit to now at each UPDATE of a visitor that does not name it
+const fromMysql = (sql) => sql.replace(/DATE_SUB\(NOW\(\), INTERVAL 1 YEAR\)/g, () => String(Date.now() - YEAR_MS)).replace(/^UPDATE users SET (?!.*last_visit)/, "UPDATE users SET last_visit = 'now', ");
 
 function memoryDb() {
     const lite = new DatabaseSync(':memory:');

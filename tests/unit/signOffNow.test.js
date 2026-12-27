@@ -249,7 +249,7 @@ test('what became of the email', () => {
         [{}, { savedAt: NOW + 5 * SEC }, 'not-recorded: Nothing is recorded about it, so it is not known whether one was sent.'],
         [{}, { savedAt: NOW - 30 * SEC }, 'not-recorded: Nothing is recorded about it, so it is not known whether one was sent.'],
         [{ state: 'something new' }, {}, 'not-recorded: Nothing is recorded about it, so it is not known whether one was sent.'],
-        [{}, { outcome: 'error' }, 'not-started: None was sent, because the server hit an error right after the save.'],
+        [{}, { outcome: 'error' }, 'not-started: None is recorded. The server answered this sign off with an error. After that an email goes out only when the visitor sends the same again or staff send it.'],
         [{}, { outcome: 'save_unknown', saved: 'unknown', ...unread }, 'not-started: None was sent, because the visitor was not told that the feedback is saved.'],
         [{}, { outcome: 'error', saved: 'not-saved' }, 'not-saved: None was due, because this sign off was not saved.'],
         [{}, { outcome: 'daily_limit', saved: 'not-saved' }, 'not-saved: None was due, because this sign off was not saved. Its email address had reached the daily limit.']
@@ -528,7 +528,8 @@ test('what became of the email that staff sent again: from its record or the Aud
     const written = rows.map((r) => (r.id === 25 ? { ...r, email_sent_at: date(NOW - MIN) } : r));
     assert.match((await email([press(5, 'RESEND_VISITOR_EMAIL')], {}, {}, written))[1], /^The mail server last took one at 10:18 am\./);
     assert.deepEqual(await email([], {}, { resent: () => { throw new Error('down'); } }), ['failed', FAILED + ' Whether staff sent it again could not be read.', undefined, true]);
-    assert.deepEqual(await email([press(2)], { email_state: null, outcome: 'error' }), ['not-started', 'None was sent, because the server hit an error right after the save.' + BACK, NOW - 2 * MIN, true]);
+    assert.deepEqual(await email([press(2)], { email_state: null, outcome: 'error' }), ['not-started', 'None is recorded. The server answered this sign off with an error. After that an email goes out only when the visitor sends the same again or staff send it.' + BACK, NOW - 2 * MIN, true]);
+    assert.deepEqual(await email([press(2)], { email_state: null, outcome: 'save_unknown' }), ['not-started', 'None was sent, because the visitor was not told that the feedback is saved.' + BACK, NOW - 2 * MIN, true]);
     assert.deepEqual(await email([], { email_state: null }), ['not-recorded', 'Nothing is recorded about it, so it is not known whether one was sent.', undefined, true]);
     for (const email_state of ['sent', 'none']) assert.equal((await email([press(2)], { email_state }))[3], false, 'nobody can send that one again from here');
     // a number that another sign off has now: its emails say nothing about this one
@@ -583,6 +584,11 @@ test('the line about the newest leaves: each thing it can say, and nothing when 
     const auto = { settings: settings({ treeStageMode: 'auto', leafThresholds: { stage1: 10, stage2: 20, stage3: 30, stage4: 40 } }, () => { throw new Error('counted'); }) };
     assert.equal(await say(auto), NEWEST);
     assert.equal(await say(auto, { rows: rowsOf(120).map((r) => ({ ...r, comment: 'terrible', created_at: date(NOW - r.id * SEC) })) }), null);
+    // on 1 January the stage is 0 because the year has no leaf, and not because somebody changed it
+    const BARE = 'The tree shows no leaves now, because its growth stage is 0.', four = rowsOf(4), lastYear = four.map((r) => ({ ...r, created_at: date(Date.UTC(2025, 11, 31, 15, 59)) }));
+    for (const none of [[], lastYear, four.map((r) => ({ ...r, comment: 'terrible' }))]) assert.equal(await say(auto, { rows: none }), 'The tree has no leaf of this year.');
+    assert.deepEqual([await say(auto, { rows: four }), await say({ settings: settings({ treeStage: 0 }) }, { rows: [] })], [BARE, BARE], 'too few leaves, and a stage that was chosen');
+    assert.equal(await say({ ...auto, now: () => NOW - 2 * HOUR }), null, 'the clock of the server was put back');
     // 25 leaves are enough for the place of the newest 15, but not to know the stage
     const half = rowsOf(120).map((r) => ({ ...r, comment: r.id > 25 ? 'terrible' : LITTER, created_at: date(NOW - r.id * SEC) }));
     assert.equal(await say({ settings: { ...auto.settings, read: () => ({ ...auto.settings.read(), leafThresholds: { stage1: 30, stage2: 40, stage3: 50, stage4: 60 } }) } }, { rows: half }), null);

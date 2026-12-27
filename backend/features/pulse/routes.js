@@ -115,8 +115,13 @@ function buildBadgeEarners(rows) {
             badges.push(topicBadge);
         }
 
-        if (!earners.has(name)) {
-            earners.set(name, {
+        // <Jun Kai start>
+        // one entry for each person and not for each name: a visitor who comes back with the same email and name keeps
+        // the row in users (feedback/routes.js). The number of that row stays here and is not sent to the page
+        const person = row.user_id;
+        // <Jun Kai end>
+        if (!earners.has(person)) { // <Jun Kai/>
+            earners.set(person, { // <Jun Kai/>
                 name,
                 badgeCount: 0,
                 latestBadge: badges[badges.length - 1],
@@ -124,7 +129,7 @@ function buildBadgeEarners(rows) {
             });
         }
 
-        const earner = earners.get(name);
+        const earner = earners.get(person); // <Jun Kai/>
         earner.badgeCount += badges.length;
 
         if (!earner.lastSeen || new Date(row.created_at) > new Date(earner.lastSeen)) {
@@ -217,7 +222,7 @@ router.get('/summary', async (req, res) => {
                 LIMIT ${PLEDGES_READ}
             `),
             queryAll(`
-                SELECT u.name, f.comment, f.metadata, f.created_at, f.data_retention
+                SELECT f.user_id, u.name, f.comment, f.metadata, f.created_at, f.data_retention
                 FROM feedback f
                 JOIN users u ON f.user_id = u.id
                 WHERE f.is_active = 1

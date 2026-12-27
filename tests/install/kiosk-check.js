@@ -108,7 +108,7 @@ async function visitor(action, appDir) {
 }
 
 // The tables that only change when a visitor, an admin or an update changes them, so two readings can be compared. A
-// running kiosk itself writes the columns named here (the lookup of an email, which also moves last_visit, and the last
+// running kiosk itself writes the columns named here (the lookup of an email, which also moved last_visit in older versions, and the last
 // sign in), and all health, audit and trace tables: those are left out. The last lines are every table's structure and
 // the visitor photos.
 const COMPARED = { users: ['email_lookup', 'email_lookup_iv', 'email_lookup_key', 'last_visit'], admin_users: ['last_login'], feedback: [], feedback_answers: [],

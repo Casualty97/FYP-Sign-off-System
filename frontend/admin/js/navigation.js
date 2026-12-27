@@ -342,7 +342,7 @@ function renderBluetoothAssets() {
         const rssiText = Number.isFinite(asset.rssi)
             ? `${asset.rssi} dBm${asset.readingFresh ? '' : ' (last reading)'}` : 'No reading';
         const signalAge = Number.isFinite(asset.signalAgeMs) ? `${(asset.signalAgeMs / 1000).toFixed(1)}s` : 'No reading';
-        const safeBluetoothId = String(asset.bluetoothId || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'"); // <Jun Kai/> the backslash first
+        const safeBluetoothId = escapeAssetHtml(String(asset.bluetoothId || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'")); // <Jun Kai/> the backslash first, then for the attribute
 
         return `
             <article class="asset-card">

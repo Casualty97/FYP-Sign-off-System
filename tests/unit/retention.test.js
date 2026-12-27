@@ -54,7 +54,7 @@ function signOff(id, more = {}) {
         id, user_id: id, data_retention: 'temporary', created_at: daysAgo(30), metadata: null,
         photo_path: `photos/Mei_Lin_kiosk_${id}.png`, processed_photo_path: `processed/Mei_Lin_kiosk_forest_processed_${id}.png`, ...more
     };
-    if (!db.row('users', row.user_id).id) db.add('users', { id: row.user_id, name: 'Mei Lin', email_encrypted: `secret-${row.user_id}` });
+    if (!db.row('users', row.user_id).id) db.add('users', { id: row.user_id, name: 'Mei Lin', email_encrypted: `secret-${row.user_id}`, last_visit: 'the day of the visit' });
     db.add('feedback', row);
     for (const stored of [row.photo_path, row.processed_photo_path]) {
         if (stored && !isThere(stored)) fs.writeFileSync(upload(stored), 'photo');
@@ -87,6 +87,7 @@ test('an expired sign off loses both photos and the email, and its record stays'
     assert.deepEqual([after.photo_path, after.processed_photo_path, after.data_retention], [null, null, 'temporary']);
     assert.equal(db.row('users', 1).email_encrypted, null);
     assert.equal(db.row('users', 1).name, 'Mei Lin');
+    assert.equal(db.row('users', 1).last_visit, 'the day of the visit', 'the clean up is no visit');
 });
 
 test('a photo that cannot be deleted keeps its path, the other photo and the email still go, and the next run finishes it', async () => {
