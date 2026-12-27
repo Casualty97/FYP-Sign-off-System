@@ -61,6 +61,10 @@ test('beside an open incident the card gives its days and the speed of now, and 
     assert.doesNotMatch(card(steady), /Apart from|sooner|At that speed|Not expected/);
     // the speed is only named while it is sooner than the forecast
     assert.doesNotMatch(card(disk((h) => 90 - 2 * (h / 24))), /At that speed|still open/);
+    // and not when both are far away: 1 GB came in 24 hours with 50 GB free
+    const slow = disk((h) => 80 - 0.1 * h / 24 - 0.3 * Math.min(h, 24) / 24);
+    assert.match(card(slow), /The disk may be full in about \d{3} days\./);
+    assert.doesNotMatch(card(slow), /At that speed/);
     const weekly = disk((h) => 80 - 2 * ((h + 24) % 168) / 24);
     assert.match(card(weekly), /At that speed the disk would be full in about \d+ days\./);
     // the page finds the open incident itself
@@ -169,6 +173,15 @@ test('an incident only closes as not soon when nothing says that the disk fills 
     assert.deepEqual(told(weeks), STAYS);
     // nothing in the newest 24 hours but a start of something fast in the last three
     assert.deepEqual(told(disk((h) => 84 - (h > 40 ? 6 : 0) + log(0.24, 3)(h) - h / 1000)), STAYS);
+    // 1 % a day for weeks and nearly nothing for two days: only the forecast still says that it is close
+    assert.deepEqual(told(disk((h) => 84 - (h > 48 ? 0.6 + (h - 48) / 24 : 0.3 * h / 24))), STAYS);
+    // 60 hours after the end 0.5 % came since a small clean up 12 hours ago: 1 % a day, although less is used than a day before
+    assert.deepEqual(told(disk((h) => 90 - 6 * Math.max(0, Math.min(1, (h - 62) / 10)) - (h <= 12 ? 1.5 - 0.04 * (12 - h) : 0))), STAYS);
+    // level 1 asks for 3 days. 2.2 % came within 2 hours, 5 hours ago: slow over 24 hours, but too fast in those hours to be over
+    const burst = (gain) => told(disk((h) => 86 - 6 * Math.max(0, Math.min(1, (h - 60) / 10)) - gain * Math.max(0, Math.min(1, (h - 5) / 2))), 1);
+    assert.deepEqual([burst(2.2), burst(0)], [STAYS, CLOSES]);
+    // the PC was off for a day and wrote 0.6 % for an hour right after the start: the first hours after a start say nothing about the speed
+    assert.deepEqual(told(disk((h) => 84 - 6 * Math.max(0, Math.min(1, (h - 60) / 10)) + (h === 18 ? 0.6 : 0), { on: (h) => h < 20 || h > 50 })), CLOSES);
     // the percent jumped 20 hours ago because the disk got smaller, the GB did not: the GB count, for the closing too
     const smaller = disk((h) => 80 - 0.1 * (h / 24));
     smaller.series.forEach((p, i) => { if (i < 148) p.v /= 1.2; });
@@ -193,6 +206,9 @@ test('what happens inside an hour each night is no growth, and the days in the t
     // a backup of 6 % that is there from 10 past to 50 past
     const backup = (minute) => running((ago) => { const at = ((minute - ago) % 1440 + 1440) % 1440; return 70 + (at >= 10 && at < 50 ? 6 : 0) + (ago > 6000 ? -1 : 0); }, minute);
     for (const minute of [20, 45, 60]) assert.ok(!alarms(backup(minute)).some((s) => / newest 24 hours /.test(look(backup(minute), s).explanation)), minute + ' minutes into the hour');
+    // 1 % a day is 16 days, too slow for this level. 0.4 % more in the hour that still runs does not open it, a whole hour does
+    const file = (from) => told(disk((h) => 84 - h / 24 + (h <= from ? 0.4 : 0)));
+    assert.deepEqual([file(-1), file(0), file(1)], [STAYS, STAYS, OPENS]);
     // with a real 1.2 % a day on top the text gives the days of the 1.2 %: 16 % free at 84 %, so 13 days
     const grows = look(nightly(29, 1.2), 3);
     assert.match(grows.explanation, / full in about 1[34] days\./);
