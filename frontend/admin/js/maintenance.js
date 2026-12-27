@@ -527,6 +527,7 @@ async function refreshMaintenanceDot(force, land) {
     const old = () => (incidentsPageOpen() && mt.loaded) || (mt.overviewFrom !== null && mt.overviewFrom > from);
     try {
         const data = await mtAsk('/api/admin/maintenance/status', 8000);
+        mt.header = data.status; // the number in the menu goes by the same answer (miLook in maintenanceIncidents.js)
         if (!old()) {
             mtPaintDot(maintenanceVerdict.verdict(data.status, {}));
             // the page opens with the overview it kept: a click on a red button must not show the old green one first
@@ -534,6 +535,7 @@ async function refreshMaintenanceDot(force, land) {
         }
         if (land && mtShouldLand(data.status, land)) openIncidentsPage();
     } catch (err) {
+        mt.header = {};
         if (err.status === 401 || old()) return;
         mtPaintDot(maintenanceVerdict.verdict(null, { failed: true }));
         mtLost(err);

@@ -58,7 +58,8 @@ test('questions that load again: the tablets that opened the page during the fau
 test('the line about the tablets stands only with the questions, and not for an alarm that was no fault', () => {
     for (const more of [{ subject: 'save' }, { subject: 'start' }, { subject: 'db' }, { test: true }]) {
         const gone = said(row({ look: 'gone', ...more }));
-        assert.ok(gone.panel.startsWith('Nothing to do now The newest check did not find the fault any more.'), gone.panel);
+        const shown = gone.page.run('mi.faultId = "7"; miFaultView(document.getElementById("mt-fault")); document.getElementById("mt-f-body").innerHTML');
+        assert.equal(words(shown), 'Nothing to do: the newest check did not find the fault any more. The incident closes by itself when it stays that way.');
         if (!more.test) assert.equal(gone.todo, 'Nothing now.');
     }
     const alarm = said(ended(10 * MIN, { verdict: 'false-alarm', verdict_by: 'Jun Kai', verdict_at: iso(NOW - 5 * MIN) }));

@@ -10900,7 +10900,9 @@ button.mt-row:focus-visible, .rf-row:focus-visible { outline: 2px solid var(--l3
 .mt-fault-head strong { font-size: 18px; font-weight: 700; line-height: 1.25; letter-spacing: -0.005em; }
 .mt-fault .mt-x { position: absolute; top: 12px; right: 14px; }
 .mt-fault-sub { font-size: 13px; line-height: 1.3; color: var(--wg-soft); font-variant-numeric: tabular-nums; }
-.mt-path .mt-fault :is(.mt-todo, .mt-known, .mt-fault-foot) { grid-column: 1; grid-row: auto; }
+.mt-path .mt-fault :is(.mt-todo, .mt-known, .mt-fault-foot), .mt-fault.is-over :is(.mt-todo, .mt-fault-foot) { grid-column: 1; grid-row: auto; }
+/* a fault that is over: one sentence or one box over the full width, and the links under it */
+.mt-fault.is-over { grid-template-columns: minmax(0, 1fr); }
 /* one step on the left (.mt-todo), what is known on the right (.mt-known) with the links under it, and every check below */
 .mt-fault-body { display: contents; }
 .mt-eff, .mt-all, .mt-fault-body > .mt-sec { grid-column: 1 / -1; }

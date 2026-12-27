@@ -598,7 +598,7 @@ async function loadIncidents(force) {
         incidentsLoadedAt = Date.now();
         incidentsLoading = false;
         renderIncidents();
-        if (!incidentsError) renderIncidentsBadge(incidentsStatus);
+        if (!incidentsError) renderIncidentsBadge(incidentsStatus, incidentsList);
         if (incidentsSelected && (!incidentsDetail.has(incidentsSelected) || incidentsDetailStale.has(incidentsSelected))) loadIncidentDetail(incidentsSelected);
         if (incidentsList.some((i) => i.adviceBusy)) incidentsWatchAdvice();
         if (incidentsReloadQueued) {
@@ -669,9 +669,10 @@ function openIncidentsPage(id) {
     if (typeof mtShowIncident === 'function') mtShowIncident(id !== undefined && id !== null && id !== '' ? String(id) : null);
 }
 
-// The count in the sidebar: the incidents that need a look, red while one of them is critical.
-// Hidden while anomaly detection is off: nothing resolves itself then, so it would never go away.
-function renderIncidentsBadge(status) {
+// The count in the sidebar: the incidents that need a look (miMenu in maintenanceIncidents.js), red while a critical fault is there
+// now. Hidden while anomaly detection is off: nothing resolves itself then, so it would never go away.
+// list: the open incidents. Without it all the open ones of the status count
+function renderIncidentsBadge(status, list) {
     const badge = document.getElementById('incidents-nav-badge');
     if (!badge) return;
     if (!status) { // it could not be read: neither the number of before nor none
@@ -681,26 +682,27 @@ function renderIncidentsBadge(status) {
         badge.setAttribute('aria-label', 'the open incidents could not be read');
         return;
     }
-    const counts = status.counts || {};
-    const open = Number(counts.open) || 0;
+    const counts = status.counts || {}, tones = Array.isArray(list) && typeof miMenu === 'function' ? list.filter((i) => i.status === 'open').map(miMenu).filter(Boolean) : null;
+    const open = tones ? tones.length : Number(counts.open) || 0;
     const show = status.enabled !== false && open > 0;
     badge.hidden = !show;
     if (!show) return;
     const text = open > 99 ? '99+' : String(open);
     if (badge.textContent !== text) badge.textContent = text;
-    badge.classList.toggle('is-critical', Number(counts.critical) > 0);
+    badge.classList.toggle('is-critical', tones ? tones.includes('red') : Number(counts.critical) > 0);
     badge.setAttribute('aria-label', `${open} incident${open === 1 ? ' needs' : 's need'} a look`);
 }
 
-// On every page change (navigation.js) and every minute after the first: one GET /status
+// On every page change (navigation.js) and every minute after the first: GET /status, and the open incidents while there are some
 async function refreshIncidentsBadge(force) {
     if (!sessionStorage.getItem('loggedUser')) return;
     if (!incidentsBadgeTimer) incidentsBadgeTimer = setInterval(() => refreshIncidentsBadge(true), INCIDENT_BADGE_MS);
     if (force !== true && Date.now() - incidentsBadgeAt < 15000) return;
     incidentsBadgeAt = Date.now();
     try {
-        const data = await incidentsFetch('/api/admin/aiops/status');
-        renderIncidentsBadge(data.status);
+        const { status } = await incidentsFetch('/api/admin/aiops/status');
+        const some = !!status && !!status.counts && Number(status.counts.open) > 0;
+        renderIncidentsBadge(status, some && (await incidentsFetch('/api/admin/aiops/incidents?status=open&limit=100').catch(() => ({}))).incidents);
     } catch { renderIncidentsBadge(null); }
 }
 
@@ -715,7 +717,7 @@ async function incidentsQuick() {
                 incidentsFetch('/api/admin/aiops/incidents?status=open&limit=100')
             ]);
             incidentsQuickData = { at: Date.now(), status: status.status || {}, open: Array.isArray(list.incidents) ? list.incidents : [], error: null };
-            renderIncidentsBadge(incidentsQuickData.status);
+            renderIncidentsBadge(incidentsQuickData.status, incidentsQuickData.open);
         } catch (error) {
             incidentsQuickData = { at: Date.now(), status: null, open: [], error: error.message };
         }
