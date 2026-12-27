@@ -314,7 +314,6 @@ const maintenanceTwinPlan = (() => {
     // at once. Heartbeats after a health check play at their real place inside the minute between the two checks.
     const BEAT_STEP_MS = 30000;
     const HEALTH_LEG = { database: 'adminDb', kiosk: 'adminKiosk', email: 'adminEmail' };
-    // off is not here: nobody set the mail account up, so there is nothing to watch and no line to it
     const RAN = { ok: 'graphite', warn: 'amber', down: 'red' };
     const STEP_KEY = { ok: 'violet', warn: 'amber', down: 'red' };
     function events(seen, { run = null, checkedAt = null, checks = null } = {}) {

@@ -168,6 +168,12 @@ test('a kiosk that never had an account has nothing to watch', async (t) => {
     assert.equal(email.summary, 'Mail is not set up');
 });
 
+test('what the database is asked: the last 30 days, a login that worked, and 2 seconds at most also behind a locked table', async (t) => {
+    const { kiosk } = await halfAnHour(t, SHIPPED), [sent, loggedIn] = [SENT, LOGGED_IN].map((asked) => kiosk.queries.find(({ sql }) => asked.test(sql)).sql);
+    for (const sql of [sent, loggedIn]) assert.match(sql, /^SELECT \/\*\+ MAX_EXECUTION_TIME\(2000\) \*\/ 1 .* >= (NOW|UTC_TIMESTAMP)\(\) - INTERVAL 30 DAY LIMIT 1$/);
+    assert.match(loggedIn, / AND status = 'ok' AND /, 'the rows of a kiosk without an account are "unknown"');
+});
+
 test('while the database does not say it, it is not known whether an account got lost, and each round asks again', async (t) => {
     let broken = true;
     const answer = (sql) => (!SENT.test(sql) && !LOGGED_IN.test(sql) ? undefined : broken && LOGGED_IN.test(sql) ? new Error('Table is locked') : []);

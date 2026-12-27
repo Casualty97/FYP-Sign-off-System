@@ -1,8 +1,6 @@
 // Owner: Role 3, Jun Kai.
-// Unit tests for the one state of the mail account (current() in backend/features/email/state.js): in each of eight states
-// System Health, the visitor path check, the Mail Account page and the incident say the same. The checks, the recorder, the
-// detection, the route and the scripts of the pages are the real ones; the database and the mail library are stand ins
-// (helpers/kioskRoutes.js). No email is sent. Run: npm run test:unit
+// Unit tests for the one state of the mail account (backend/features/email/state.js): in each of eight states every page and
+// the incident say the same. All is real but the database and the mail library (helpers/kioskRoutes.js). Run: npm run test:unit
 // <Jun Kai start>
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -76,7 +74,6 @@ test('in each of the eight states every page and the incident say the same', asy
         assert.equal(/not set up|undefined|null/i.test(page.next + (title ? incidents[0].explanation : '')), false, name);
         if (!title) continue;
         assert.equal(incidents[0].fingerprint, 'services:down:email', name);
-        // the panel of the incident says what to do, and it fits the state
         const help = real('aiops/playbooks').helpFor(incidents[0], null).steps.map((s) => s.text).join('\n'), advice = real('aiops/advisor').ruleAdvice(incidents[0]);
         assert.equal(/enter the account again and press \*\*Save\*\*/.test(help), code !== 'refused', name);
         assert.deepEqual([/copy of the damaged file/.test(help), /False alarm/.test(help)], [code === 'unreadable', code === 'gone'], name);

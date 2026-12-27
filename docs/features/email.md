@@ -81,7 +81,7 @@ The email is an extra, so a kiosk that nobody gave a mail account is a normal ki
 - While the code is `not-set-up`, no email is due. The sign off is saved as always, the tablet promises no email and the log gets no error line. Every other code is tried, because a running server can still hold the login that worked last.
 - `GET /api/parameters` then says that both email switches are off, so the page of the visitors shows "Disabled" and "Visitor email disabled". The saved switches stay as they are. The page reads them once, when it is opened. **After a mail account is entered, load the page on every open tablet again.** The emails go out before that too, only the words on the tablet are old.
 - "Send the email again", "Send test" and the email about a Lost & Found report answer that no mail account is set up.
-- A server that starts without the file makes a new one with nothing in it, so a lost account looks like none. The mail check then asks the database whether an email went out or a mail login worked in the last 30 days. When one did, the check fails with "The saved mail account is gone", and the second failed check opens an incident. When the database does not answer within 2 seconds, the check says "Not checked yet", and the next round asks again.
+- A server that starts without the file makes a new one with nothing in it, so a lost account looks like none. The mail check then asks the database whether an email went out or a mail login worked in the last 30 days. When one did, the check fails with "The saved mail account is gone", and an incident opens when the next checks fail too, about 10 minutes after a start. When the database does not answer within 2 seconds, the check says "Not checked yet", and the next round asks again.
 
 **One state for every page** (27 Dec 2026)
 
@@ -98,7 +98,7 @@ The email is an extra, so a kiosk that nobody gave a mail account is a normal ki
 | `ready` | Ready to send | no |
 | `refused`, `unreachable`, `later`, `certificate`, `other` | the five sentences in mailFault.js | yes |
 
-- A fault is "down" on System Health, and the second failed check opens an incident. While the admin server still holds a login that works, a file that is gone or damaged only needs a look: "The admin server can still send until it starts again". No incident opens then. The kiosk server holds a login of its own, and the admin server cannot see whether it still has one.
+- A fault is "down" on System Health, and an incident opens when the next check fails too. While the admin server still holds a login that works, a file that is gone or damaged only needs a look: "The admin server can still send until it starts again". No incident opens then. The kiosk server holds a login of its own, and the admin server cannot see whether it still has one.
 - The incident of a file that is gone, damaged or not complete has that as its title, and its steps say to enter the account again. When somebody took the account out on purpose, "False alarm" keeps it quiet while the PC runs.
 - When a page sees that the mail works again, the next round of the background check takes that in, so the incident closes about 15 minutes later and not after the next login of its own.
 - `ofRow()` reads the words of rows, incidents and visitor checks that were saved before. A row says what it said then.
