@@ -251,6 +251,9 @@ function rfPaintLive() {
 
 // the journey of one submission
 
+// numbers start over when a table is emptied: then the same number names a sign off that came at another time
+const rfSame = (a, b) => miMs(a.received_at) === miMs(b.received_at);
+
 // past: the row of a dot in the playback. A row that is not in the list is read from the server (maintenanceSignOff.js)
 function rfOpen(id, past) {
     const card = rf.traces.get(id), t = card && past && !rfSame(card, past) ? null : card, how = past ? 'past' : 'row', link = rfLink(t || past || { id, received_at: rf.seen.get(id) });
