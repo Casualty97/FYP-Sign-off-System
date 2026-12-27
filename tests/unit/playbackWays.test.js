@@ -37,7 +37,7 @@ function pageAt(now, answer) {
     P.inc = el('inc', { querySelector: (s) => keys[/data-stop="(\w+)"/.exec(s)[1]] });
     mt.el = { play: P, twin: el('twin', { querySelector: () => el('stage') }), turn: el('turn'), note: el('note'), views: el('views'), view: { map: part('map'), twin: part('twin button') } };
     const dots = [];
-    mt.twin = { stopMotion() {}, setBars() {}, setAvoid() {}, isShown: () => true, dotsBusy: () => [], dotIds: () => [], pulse: (plans) => dots.push(plain(plans)) };
+    mt.twin = { stopMotion() {}, setBars() {}, setAvoid() {}, isShown: () => true, dotsBusy: () => [], dotIds: () => [], pulse: (plans, click) => { dots.push(plain(plans)); page.click = click; } };
     mt.twinLoad = Promise.resolve();
     page.mtFitHead = page.mtTwinStep = () => {};
     page.mtPlayWire();
@@ -177,9 +177,19 @@ test('a slow sign off plays first when more than three came in while it waited, 
     assert.equal(p.text(), 'When the answer to this sign off went out. 4 other feedback since the moment before, this one and the last 2 play');
     p = await signed({ ...snaps(-5, 5), journeys: came(me, ...late) }, me);
     assert.deepEqual([p.dot().map(([id]) => id), p.text()], [['41', '44', '45'], 'When the answer to this sign off went out. 5 feedback since the moment before, this one and the last 2 play']);
+    p.page.rfOpen = (id, row) => p.log.push([id, row && row.id]);
+    p.page.click('41');
+    assert.deepEqual(p.log.pop(), ['41', 41], 'a click on its chip opens it');
     p.key('ArrowLeft');
     p.settle();
     assert.equal(p.dots.length, 1, 'only at its own stop');
+});
+
+test('the stops of an incident stay on saved moments beside the extra one', async () => {
+    const me = signOff(41, T + 5 * MIN + 100), p = await signed({ ...snaps(0, 5.05), health: [{ key: 'database', t: T + 5 * MIN, status: 'down' }], incidents: [incident(12, 1, null, 'x')] }, me);
+    assert.deepEqual([p.at() - T, p.P.incName.textContent], [5 * MIN + 175, 'When it opened: x']);
+    p.page.mtPlayStop('worst');
+    assert.equal(p.at() - T, 5.05 * MIN, 'the end of the round with the failed check, although the sign off is nearer to it');
 });
 
 test('its own dot also plays when the feedback of that time could not be read, was cut, or is gone', async () => {

@@ -779,7 +779,7 @@ function mtPlayWire() {
     // the arrow keys step from one saved moment to the next, because a step of the slider itself is one millisecond
     P.range.addEventListener('keydown', (e) => {
         const p = mt.play;
-        if (!p || !(p.points || p.stops).length) return;
+        if (!p || !p.stops.length) return;
         const points = p.points || p.stops, i = points.indexOf(p.t), last = points.length - 1;
         const to = { ArrowLeft: i - 1, ArrowDown: i - 1, ArrowRight: i + 1, ArrowUp: i + 1, PageDown: i - 10, PageUp: i + 10, Home: 0, End: last }[e.key];
         if (to === undefined) return;
