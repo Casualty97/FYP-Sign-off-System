@@ -8,6 +8,7 @@
 
 const RF_TYPE_MS = 500; // the wait after a change of the day or the time, because an arrow key changes it step by step
 const RF_MOST = 200;    // rows that are listed at once
+const RF_SLOW_MS = 1000; // an answer that takes longer is worth a line
 
 const rfFindFields = () => document.querySelectorAll('#mt-journey-in .rf-find input');
 
@@ -38,6 +39,7 @@ async function rfFindAsk(kind, query) {
     f.typed = null;
     rfPaintSheet();
     const stop = new AbortController(), timer = setTimeout(() => stop.abort(), RF_ASK_MS);
+    setTimeout(() => { my.slow = true; rfPaintSheet(); }, RF_SLOW_MS);
     let data = null, error = null;
     try {
         data = await incidentsFetch('/api/admin/twin/find?' + new URLSearchParams(query), { cache: 'no-store', signal: stop.signal });
@@ -82,7 +84,8 @@ function rfFindTyped(wait) {
     rfPaintSheet();
 }
 
-const rfNote = ({ half }) => (half ? 'Choose the day and the whole time, with AM or PM.' : '');
+// the line under the fields. The first list says in its own place that it is on its way
+const rfNote = ({ asked, list, half }) => (asked && asked.slow && list ? 'Looking for sign offs…' : half ? 'Choose the day and the whole time, with AM or PM.' : '');
 
 function rfFindFill() {
     const [day, time] = rfFindFields();

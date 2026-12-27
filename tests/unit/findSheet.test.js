@@ -261,6 +261,31 @@ test('a button of the list never takes the place of a time that was typed', asyn
     }
 });
 
+test('while a new answer is on its way the old one is dimmed, and after a second it says so', async () => {
+    const LOOKING = 'Looking for sign offs…', busy = (p) => p.inner.inside.said['aria-busy'];
+    const first = browser();
+    first.open();
+    await first.pass(1000);
+    assert.deepEqual([first.found(), first.note()], [LOOKING, ''], 'said once');
+    const states = { rows: async (p) => p.last().ok(near(T(10, 30), [T(10, 31)])), none: async (p) => p.last().ok(near(T(10, 30), [])), 'not yet': async (p) => p.last().not(400, 'This time has not come yet.'), 'not read': async (p) => p.last().not(500) };
+    for (const [name, answer] of Object.entries(states)) {
+        const p = await searched(T(10, 30));
+        await answer(p);
+        const was = p.found().replace(/ Try again$/, '');
+        p.type('2026-12-26', '08:02');
+        await p.pass(500);
+        await p.pass(999);
+        assert.deepEqual([busy(p), p.note()], ['true', ''], name);
+        await p.pass(1);
+        assert.deepEqual([busy(p), p.note(), p.found().startsWith(was)], ['true', LOOKING, true], name);
+        await p.last().ok(near(T(8, 2), [T(8, 1)]));
+        assert.deepEqual([busy(p), p.note()], ['false', ''], name);
+    }
+    const css = fs.readFileSync(path.join(ROOT, 'frontend/admin/admin.css'), 'utf8');
+    assert.match(css, /\.rf-found\[aria-busy="true"\] > :not\(\.mt-soft\) \{ opacity: 0\.6; \}/, 'every answer, not only the rows');
+    assert.match(css, /\.rf-note \{ min-height: 22px; /, 'the line has its place already, so nothing moves under the pointer');
+});
+
 test('how many of them are shown is always said, up to 200 rows', async () => {
     const at = T(10, 30), step = (i) => at + (i % 2 ? -1 : 1) * Math.ceil(i / 2) * 1000;
     for (const [n, note, button] of [[1, '1 within 15 minutes'], [20, '20 within 15 minutes'], [21, '20 of 21 within 15 minutes', 'Show all 21 from 10:15 am to 10:45 am'], [2340, '20 of 2,340 within 15 minutes', 'Show all 2,340 from 10:15 am to 10:45 am']]) {

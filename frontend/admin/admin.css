@@ -11367,7 +11367,7 @@ dialog.rf-sheet.is-closing::backdrop { animation: rf-fade-out 0.15s ease-in forw
 .rf-find { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 10px; min-width: 0; margin: 2px 0 0; padding: 0; border: 0; }
 .rf-find legend { margin-bottom: 6px; padding: 0; }
 .rf-note { min-height: 22px; margin: 4px 0; }
-.rf-found[aria-busy="true"] > .rf-list { opacity: 0.6; }
+.rf-found[aria-busy="true"] > :not(.mt-soft) { opacity: 0.6; }
 .rf-found > h4 { margin: 0; }
 .rf-found > .ui-text { margin: 6px 0; }
 .rf-found > .mt-btn { margin: 6px 0 2px; }
