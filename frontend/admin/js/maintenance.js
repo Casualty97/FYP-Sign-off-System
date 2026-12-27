@@ -37,7 +37,9 @@ const mt = { built: false, loaded: false, overview: null, failed: false, failTex
     overviewSince: 0, overviewFrom: null, failStatus: null,
     // the number of the newest request of each source (mtLoad), whether the last overview request brought no answer, and
     // the PC's time of the last one that did
-    asks: {}, overviewStale: false, overviewReadAt: null, stateReadAt: null };
+    asks: {}, overviewStale: false, overviewReadAt: null, stateReadAt: null,
+    // the open fault and the size of the window that mtPlaceFault decided for, and whether the panel stands beside the map
+    beside: { key: '', on: false } };
 let mtTimer = null, mtTick = 0, mtDotTimer = null;
 
 // a steady clock for the waits and ages of the database panel: a computer clock that is set back or forward moves
@@ -104,6 +106,33 @@ function mtBuild() {
     document.getElementById('mt-feed').innerHTML = '<div class="mt-feed-top"><h3>Recent activity</h3><button type="button" class="ui-link" id="mt-feed-all" data-act="feed-all" hidden>See all</button></div><div class="mt-feed-list" id="mt-feed-list"></div>';
     document.getElementById('mt-check').addEventListener('click', mtCheckNow);
     if (window.ResizeObserver) new ResizeObserver(mtLayout).observe(map);
+    window.addEventListener('resize', mtPlaceFault);
+}
+
+// On a wide page the panel of a fault stands beside the map, so the answer, the next step and the map are on the first
+// screen together. That is only right when the whole next step is on that screen: with a longer one, and with an arrow
+// that has to reach a step further to the right, the panel stays over the map in its full width
+function mtPlaceFault() {
+    const page = document.getElementById('maintenance-page'), fault = document.getElementById('mt-fault'), todo = fault && mtQ('.mt-todo', fault);
+    if (!mt.built || !incidentsPageOpen()) return;
+    // the step by step help grows with each answer, and the panel of a database that is down needs the whole width too
+    const may = !!todo && !fault.hidden && fault.parentElement.id === 'mt-fault-slot' && !!mtQ('.mt-go', todo) && !mtQ('.mt-walk', fault) &&
+        document.getElementById('mt-local').hidden && matchMedia('(min-width: 1341px)').matches;
+    const key = may ? [mi.faultId, window.innerWidth, window.innerHeight].join('|') : '';
+    if (mt.beside.key !== key) mt.beside = { key, on: may };
+    const on = mt.beside.on, y = window.scrollY;
+    page.classList.toggle('is-beside', on);
+    if (!on || mtFaultFits(fault, todo)) return;
+    // it stays there until the panel closes, so it never goes to and fro while somebody reads it
+    mt.beside.on = false;
+    page.classList.remove('is-beside');
+    if (window.scrollY !== y) window.scrollTo(0, y);
+}
+function mtFaultFits(fault, todo) {
+    const step = mt.el.step[miPanelStep()], at = step && step.getBoundingClientRect();
+    // a line that somebody opened to read more does not count
+    const more = [...todo.querySelectorAll('details[open]:not(details details)')].reduce((sum, el) => sum + el.offsetHeight - el.firstElementChild.offsetHeight, 0);
+    return todo.getBoundingClientRect().bottom + window.scrollY - more <= window.innerHeight && (!at || at.left + at.width / 2 < fault.getBoundingClientRect().right - 24);
 }
 
 function mtMeasure() {
@@ -357,6 +386,7 @@ function mtPaint() {
     mt.twinIn = { o, nodes, chips: maintenanceVerdict.chips(o), kiosk: v.kiosk };
     mtTwinRepaint();
     mtLocalPaint();
+    mtPlaceFault();
     mt.band = { v, said, down };
     mtPaintBandAct();
     if (mt.loaded) mtPaintDot(down ? { ...v, s: down.s, base: down.s, dot: down.dot, pill: down.pill, text: down.text } : v);
