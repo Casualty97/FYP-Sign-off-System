@@ -45,17 +45,17 @@ async function mailPage(kiosk, query = '') {
     return { status, code: status.state.code, tone: page.said[0], line: page.said[1], next: page.said[2] };
 }
 
-const ON = '. The admin server can still send until it starts again', NEXT = '. A System Admin has to enter the account again on the Mail Account page';
+const ON = '. The admin server can still send until it starts again', NEXT = '. A System Admin has to enter it again on the Mail Account page';
 // how the server came to it, the code, the status and words of System Health, the step on Maintenance, the colour of the Mail Account page, the incident
 const STATES = {
     'never entered': [{ file: SHIPPED }, 'not-set-up', 'off', 'Mail is not set up', 'Mail is not set up', 'muted', null],
     'the file holds nothing': [{ file: '{}' }, 'not-set-up', 'off', 'Mail is not set up', 'Mail is not set up', 'muted', null],
-    'a user and no password': [{ file: '{"provider":"gmail","gmail":{"user":"made-up"}}' }, 'incomplete', 'down', 'The saved mail account is not complete', 'Not ready: The saved mail account is not complete', 'down', 'The saved mail account is not complete'],
-    'damaged before the start': [{ file: CUT }, 'unreadable', 'down', 'The saved mail account cannot be read', 'Not ready: The saved mail account cannot be read', 'down', 'The saved mail account cannot be read'],
-    'damaged while the server runs': [{ file: ACCOUNT, then: CUT }, 'unreadable', 'warn', `The saved mail account cannot be read${ON}`, `The saved mail account cannot be read${ON}${NEXT}`, 'warn', null],
+    'a user and no password': [{ file: '{"provider":"gmail","gmail":{"user":"made-up"}}' }, 'incomplete', 'down', 'The saved mail account is not complete', `The saved mail account is not complete${NEXT}`, 'down', 'The saved mail account is not complete'],
+    'damaged before the start': [{ file: CUT }, 'unreadable', 'down', 'The saved mail account cannot be read', `The saved mail account cannot be read${NEXT}`, 'down', 'The saved mail account cannot be read'],
+    'damaged while the server runs': [{ file: ACCOUNT, then: CUT }, 'unreadable', 'warn', `The saved mail account cannot be read${ON}`, `The saved mail account cannot be read${NEXT}`, 'warn', null],
     'the login works': [{ file: ACCOUNT }, 'ready', 'ok', 'Ready to send', 'Ready to send', 'ok', null],
     'the login is refused': [{ file: ACCOUNT, verify: refuse }, 'refused', 'down', 'Cannot log in to the mail server', 'Not ready: Cannot log in to the mail server', 'down', 'Mail login failing (3 checks in a row)'],
-    'the account got lost': [{ file: SHIPPED, sent: true }, 'gone', 'down', 'The saved mail account is gone', 'Not ready: The saved mail account is gone', 'down', 'The saved mail account is gone']
+    'the account got lost': [{ file: SHIPPED, sent: true }, 'gone', 'down', 'The saved mail account is gone', `The saved mail account is gone${NEXT}`, 'down', 'The saved mail account is gone']
 };
 
 test('in each of the eight states every page and the incident say the same', async (t) => {
@@ -66,7 +66,7 @@ test('in each of the eight states every page and the incident say the same', asy
         const recorded = kiosk.recorder.latest('email'), page = await mailPage(kiosk), check = await real('health/checks').checkEmail();
         const incidents = real('aiops/detectors').detectServices({ runs: kiosk.recorder.runs(), before: [], now: Date.now(), sensitivity: 3, quiet: true, everySeconds: 300 });
         assert.deepEqual([check.detail.code, page.code, real('email/state').current().code, recorded.detail.code], Array(4).fill(code), name);
-        assert.deepEqual([check.status, check.summary.replace(/: custom login works, \d+ ms$/, ''), kiosk.maintenance().summary, page.line, page.tone], [status, words, step, words, tone], name);
+        assert.deepEqual([check.status, check.summary.replace(/: custom login works, \d+ ms$/, ''), kiosk.maintenance().summary, page.line, page.tone], [status, words, step, words.split('. ')[0], tone], name);
         assert.deepEqual([recorded.status, recorded.summary], [status === 'off' ? 'unknown' : status, check.summary.replace(/\d+ ms$/, recorded.summary.match(/\d+ ms$/)?.[0])], `${name}: the row that is saved`);
         assert.equal(real('email/state').ofRow(recorded).code, code, `${name}: and it is read back as the same`);
         assert.deepEqual([real('passwordReset/mailer').notSetUp(), await real('passwordReset/mailer').ready()], [code === 'not-set-up', ['ok', 'warn'].includes(status)], `${name}: a new password by email`);
@@ -98,7 +98,7 @@ test('a repair counts for every page at once, without the next check of the reco
     assert.equal(kiosk.maintenance().summary, 'Not checked yet', 'a login of an older account never counts for a new one');
     kiosk.write(CUT);
     assert.equal(kiosk.maintenance().summary, `The saved mail account cannot be read${NEXT}`, 'at once, and not yet whether a login still works');
-    assert.equal((await mailPage(kiosk, '?refresh=1')).line, `The saved mail account cannot be read${ON}`, '"Check again" asks for a damaged file too');
+    assert.equal((await mailPage(kiosk, '?refresh=1')).next.split('. ')[0], ON.slice(2), '"Check again" asks for a damaged file too');
     // a login is no proof for ever, and a clock that was set back does not make it younger
     kiosk.write(account('third'));
     await real('health/checks').checkEmail();

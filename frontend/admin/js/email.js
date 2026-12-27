@@ -197,6 +197,7 @@ async function loadEmailHealth(refresh) {
     const time = s.lastTest ? `Last test ${emailAgo(s.lastTest.at)}: ${s.lastTest.ok ? 'sent' : 'failed'}` : 'No test sent yet';
     // the server decides the state and its words, the same on every page (backend/features/email/state.js). Only what to do next is written here
     const checked = s.login.cached ? 'Login checked in the last 5 minutes' : `Login checked just now (${Number(s.login.latencyMs || 0).toLocaleString('en-SG')} ms)`;
+    const [headline, ...more] = s.state.words.split('. ');
     const next = {
       'not-set-up': 'Pick a provider, enter the account and save, then send yourself a test.',
       'not-checked': `${s.login.hint || 'Click Check again to log in to the mail server'}.`,
@@ -206,7 +207,7 @@ async function loadEmailHealth(refresh) {
       incomplete: 'A part of the login is missing. Enter the account again below and save.',
       refused: 'The kiosk cannot send email. Check the account below, save, then Check again.'
     }[s.state.code] || 'The kiosk cannot send email just now. The login itself may be fine, so leave it as it is. If this goes on, the Maintenance & Diagnostics page says what to do.';
-    setEmailHealth({ ok: 'ok', warn: 'warn', down: 'down' }[s.state.status] || 'muted', s.state.words, next, counts, time);
+    setEmailHealth({ ok: 'ok', warn: 'warn', down: 'down' }[s.state.status] || 'muted', headline, [...more, next].join('. '), counts, time);
   } catch (err) {
     console.error(err);
     setEmailHeld(null);

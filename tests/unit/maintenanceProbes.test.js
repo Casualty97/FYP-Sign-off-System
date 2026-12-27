@@ -184,7 +184,7 @@ test('mail follows the System Health mail check and has no time of its own', () 
     const bad = probes.mail({ status: 'down', words: 'Login refused' });
     assert.equal(bad.state, 'warn');
     assert.equal(bad.summary, 'Not ready: Login refused');
-    const works = probes.mail({ status: 'warn', words: 'The saved mail account is gone. The admin server can still send until it starts again' });
-    assert.deepEqual([works.state, works.summary], ['warn', 'The saved mail account is gone. The admin server can still send until it starts again. A System Admin has to enter the account again on the Mail Account page'], 'never "not ready" while a login works');
+    const again = probes.mail({ status: 'warn', enter: true, words: 'The saved mail account is gone. The admin server can still send until it starts again' });
+    assert.deepEqual([again.state, again.summary], ['warn', 'The saved mail account is gone. A System Admin has to enter it again on the Mail Account page'], 'what to do, and never "not ready" while a login works');
 });
 // <Jun Kai end>
