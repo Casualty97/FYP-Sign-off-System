@@ -423,7 +423,8 @@ function rfSheet(t) {
     // the title can be about the leaf while the email did not go out either: then the line of the email has the link
     const link = mail.email && mail.email.again && !(says.act && says.act.to === 'resend') ? rfMailButton('ui-link', mail.email.key === 'not-started' ? 'Send it' : 'Send it again', mail) : '';
     const took = leaf && leaf.took;
-    return rfHead(says.title, meta) + (act || says.todo ? '<div class="rf-do">' + (act || '') + (says.todo || says.act.why ? '<p>' + miEsc(says.todo || says.act.why) + '</p>' : '') + '</div>' : '')
+    const slow = slowSay(t, rf.usual.get(rf.openId));
+    return rfHead(says.title, meta) + (slow ? '<div class="mt-file-meta">' + miEsc(slow) + '</div>' : '') + (act || says.todo ? '<div class="rf-do">' + (act || '') + (says.todo || says.act.why ? '<p>' + miEsc(says.todo || says.act.why) + '</p>' : '') + '</div>' : '')
         + '<section class="mt-known"><h4>True now</h4><p class="mt-soft">' + (at && (leaf || mail.email) ? 'Read at ' + miClock(new Date(at).toISOString()) + '.' : 'Not read yet.') + '</p><ul class="mt-log is-steps rf-next">'
         + rfItem(rfNowItem('Email', mail.email, 'is-bad', mail.email && mail.email.key === 'sent' ? rfUsual(rf.openId, t, 'email', rfMs(t.email_ms)) : null, mail.text), link)
         + rfItem(rfNowItem('Leaf', leaf, 'is-wait', took ? rfUsual(rf.openId, t, 'wall' + took.kind, took.ms) : null)) + '</ul></section>'
@@ -479,7 +480,7 @@ function rfServer(t, total) {
         const usual = rfUsualText(s.usual);
         return '<li data-k="' + s.key + '"' + (slow ? ' data-usual="slow"' : '') + '>'
             + '<span class="rf-fall-name">' + miEsc(s.name) + (s === longest ? '<em>longest</em>' : '')
-            + (slow ? '<em class="rf-slow">slower than usual</em>' : '') + '<small>' + miEsc(s.hint) + '</small>'
+            + (slow ? '<em class="rf-slow">slower than usual</em>' : '') + '<small>' + miEsc(s.hint + (slow && s.key === 'gate' ? '. The gate also writes its own row, so a slow database makes the gate slow too' : '')) + '</small>'
             + (usual ? '<small class="rf-usual">' + miEsc(usual) + '</small>' : '') + '</span>'
             + '<span class="rf-fall-track">' + bar + '</span>'
             + (s.ms !== null ? '<b>' + miEsc(rfDur(s.ms)) + '</b>' : '<b class="is-none">' + miEsc(s.none) + '</b>') + '</li>';
@@ -490,7 +491,7 @@ function rfServer(t, total) {
     const behind = rfMs(t.waited_behind);
     if (behind !== null) {
         lines.push('<p class="mt-soft">' + (behind === 0 ? 'No other save was ahead of it in the line.'
-            : behind === 1 ? '1 save was ahead of it in the line.' : behind + ' saves were ahead of it in the line.') + '</p>');
+            : behind === 1 ? '1 other form had its turn while it waited.' : behind + ' other forms had their turn while it waited.') + '</p>');
     }
     lines.push(rfUsualNote(steps));
     return '<ol class="rf-fall">' + rows + '</ol>' + lines.join('');

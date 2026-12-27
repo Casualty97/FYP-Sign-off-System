@@ -75,4 +75,27 @@ function answerOf(t, { leaf, email = {}, failed, now, wallFault, noSignOffs, sys
     if (key === 'last-year') return say('Saved, and its leaf is on the tree of ' + leaf.year);
     return say(email.ok ? (leaf.ok ? 'Saved, on the tree and emailed' : 'Saved and emailed') : on);
 }
+
+// Under the title of a sign off that took 3 s or more: the step that held most of that time, from the numbers of its own row. usual:
+// the usual times that the page has read for it (rf.usual), and without them only that number is left out. It gives no reason
+const SO_UNREAD = { line: 'How long it waited in line is not recorded.', gate: 'How long it waited at the save gate is not recorded.', save: 'How long the save took is not recorded.' };
+function slowSay(t, usual) {
+    const data = (usual && usual.state === 'ok' && usual.data) || {}, all = RF_STAGES.map(([key, field]) => ({ key, ms: rfMs(t[field]) }));
+    const steps = all.filter((s) => s.ms !== null).sort((a, b) => b.ms - a.ms), total = steps.reduce((sum, s) => sum + s.ms, 0), top = steps[0];
+    // who left has no reply. The first step without a time is where nobody saw the end
+    const lost = all.find((s) => s.ms === null && s.key !== 'reply'), unread = lost ? [SO_UNREAD[lost.key]] : [];
+    // the recorder waits a minute for the save of a visitor who has left (submissionTrace.js), so without its time it was slow too
+    if (total < SO_SLOW_MS) return lost && t.outcome === 'client_gone' ? unread[0] : '';
+    const NAMES = { line: 'the wait in line', gate: 'the save gate', reply: 'the reply', save: rfSaveState(t) === 'saved' ? 'the save' : t.outcome === 'daily_limit' ? 'the check of the daily limit' : 'the try to save' };
+    const usually = ({ key, ms }) => { const j = rfJudged(key, t) && maintenanceTwinPlan.usual(ms, (data.steps || {})[key], Number.isFinite(data.min) ? data.min : 20); return j && Number.isFinite(j.median) ? ', usually ' + rfDur(j.median) : ''; };
+    const took = (list) => list.filter((s) => s.ms >= 1000).map((s) => 'T' + NAMES[s.key].slice(1) + ' took ' + rfDur(s.ms) + usually(s) + '.');
+    if (all.some((s) => s.ms === null)) return [...took(steps), ...unread].join(' ');
+    if (top.ms * 2 <= total) {
+        const parts = steps.filter((s) => s.ms >= 500).map((s) => NAMES[s.key] + ' ' + rfDur(s.ms));
+        return 'No single step took most of the ' + rfDur(total) + ': ' + parts.slice(0, -1).join(', ') + ' and ' + parts[parts.length - 1] + '.';
+    }
+    // waited_behind counts every form that had its turn, also one that failed or was refused
+    const n = rfMs(t.waited_behind), before = top.key !== 'line' || n === null ? [] : [n === 0 ? 'No other save was ahead of it.' : n === 1 ? '1 other form had its turn in that time.' : n + ' other forms had their turn in that time.'];
+    return [rfDur(top.ms) + ' of the ' + rfDur(total) + ' was ' + NAMES[top.key] + usually(top) + '.', ...before, ...took(steps.slice(1))].join(' ');
+}
 // <Jun Kai end>
