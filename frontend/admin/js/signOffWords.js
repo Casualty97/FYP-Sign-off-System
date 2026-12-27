@@ -100,14 +100,12 @@ function soRow(t, ref, found) {
     };
 }
 
-// A stretch in which a form can have left no record (holesOf in backend/features/trace/findSignOffs.js). check: a sign off came in
-// the middle of it, so the kiosk was on at that moment
+// A stretch in which a form can have left no record (holesOf in backend/features/trace/findSignOffs.js)
 const SO_HOLE = {
     database: 'the database was away, so a form sent then may have left no record.', // most are written down once it is back (rowFor in traceStore.js)
     restart: 'the kiosk was starting again, and the tablets could not reach it. A form sent from a tablet then did not arrive.',
     update: 'an update ran and was put back. The kiosk was stopped for a part of it, and a form sent while it was stopped did not arrive.',
-    nothing: 'nothing was recorded. The kiosk may have been off or without its database, or its clock was changed. So a form sent then may have left no record.',
-    check: 'no check of the kiosk is recorded, so a form sent then may have left no record.'
+    nothing: 'nothing was recorded. The kiosk may have been off or without its database, or its clock was changed. So a form sent then may have left no record.'
 };
 function holeText(hole, ref) {
     const from = soWhen(hole.from, ref), to = soWhen(hole.to, ref);

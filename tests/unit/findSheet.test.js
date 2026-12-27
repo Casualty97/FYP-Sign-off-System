@@ -401,7 +401,7 @@ test('an email that was sent again from the journey is told in its row, and one 
 });
 
 test('a stretch without a record around the chosen moment stands before every row', async () => {
-    const p = await searched(T(10, 30), near(T(10, 30), [T(10, 31), T(10, 18)], { recording: { known: true, holes: [{ from: T(10, 20), to: T(10, 40), why: 'check' }] } }));
+    const p = await searched(T(10, 30), near(T(10, 30), [T(10, 31), T(10, 18)], { recording: { known: true, holes: [{ from: T(10, 20), to: T(10, 40), why: 'database' }] } }));
     assert.match(p.found(), / 10:20 am to 10:40 am: .* 10:31:00 am Saved .* 10:18:00 am Saved /);
 });
 
@@ -669,9 +669,9 @@ test('a stretch without a record stands between the rows, at its place', async (
         await p.last().ok(all(next));
         assert.deepEqual(order(p), want);
     }
-    // the server knows whether a sign off came in the middle of it, also one that is not listed
-    const said = async (why) => /9:50 am to 10:05 am: (\S+ \S+)/.exec((await searched(T(10, 0), near(T(10, 0), [T(9, 55)], { recording: { known: true, holes: [{ ...holes[0], why }] } }))).found())[1];
-    assert.deepEqual([await said('check'), await said('nothing')], ['no check', 'nothing was']);
+    // a gap that was cut at a sign off stands behind it, seen from the moment that was chosen
+    const cut = { recording: { known: true, holes: [[T(10, 0), T(10, 20)], [T(10, 31), T(10, 44)]].map(([from, to]) => ({ from, to, why: 'nothing' })) } };
+    assert.deepEqual(order(await searched(T(10, 30), near(T(10, 30), [T(10, 31), T(10, 20), T(10, 44)], cut))), ['1', '10:31\u00a0am to', '2', '10:00\u00a0am to', '3']);
 });
 
 test('a row whose late save comes with the next page is there once', async () => {

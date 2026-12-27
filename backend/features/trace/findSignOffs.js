@@ -17,6 +17,7 @@ const NEAR_MS = 15 * MIN;      // a visitor who says "about half past ten"
 const WIDE_MS = DAY_MS / 2;    // so far around that moment the list can tell when nothing was recorded
 const PART_MS = 3000;          // the wait for the parts once the list is there. The page gives up after 12 s, the list may take 8
 const MAX_ROUNDS = 3000;       // a day has 1,440 rounds at the shortest distance that can be set
+const MAX_CAME = 3000;         // sign offs that are read in the gaps of one answer
 const SIDE = 5;                // the distances on each side of a gap that tell how far apart the rounds usually are
 const WHY = { [OUTAGE_FINGERPRINT]: 'database', [RESTART_FINGERPRINT]: 'restart', [PUTBACK_FINGERPRINT]: 'update' };
 
@@ -29,7 +30,7 @@ const WITHIN = 'FROM submission_traces t WHERE t.received_at >= ? AND t.received
 const ONWARDS_SQL = `${COLUMNS}${WITHIN} AND (t.received_at > ? OR t.id > ?) ${ONCE} ORDER BY t.received_at, t.id LIMIT ?`;
 const BACK_SQL = `${COLUMNS}FROM submission_traces t WHERE t.received_at < ? ${ONCE} ORDER BY t.received_at DESC, t.id DESC LIMIT ?`;
 const COUNT_SQL = `SELECT COUNT(*) AS n ${WITHIN} ${ONCE}`;
-const INSIDE = 'EXISTS(SELECT 1 FROM submission_traces WHERE received_at > ? AND received_at < ?)';
+const CAME_SQL = (gaps) => `SELECT received_at FROM submission_traces WHERE ${gaps.map(() => '(received_at > ? AND received_at < ?)').join(' OR ')} LIMIT ?`;
 // The kiosk check marks a full round. A slow database is checked again a minute later, alone (aiops/healthRecorder.js). With the
 // rounds around the stretch, which tell how far apart they were
 const round = (which) => `SELECT * FROM (SELECT id, checked_at FROM health_check_results WHERE check_key = 'kiosk' AND checked_at ${which} LIMIT ?)`;
@@ -61,8 +62,9 @@ function askedFor({ at, from, to, after }, now) {
 // was written down: after the clock of the PC was set back the same hour comes twice, and read by their time alone two rounds
 // would stand one minute apart. A distance to the next one counts as a gap when it is longer than one and a half times the usual
 // one before it and after it. So a day is judged by its own rounds: a setting that was changed for good makes no gap, one that
-// was changed for a few rounds can. every: the setting now, where there are no rounds
-function holesOf({ rounds, every, away, now }, from, to) {
+// was changed for a few rounds can. every: the setting now, where there are no rounds. came: when sign offs came in. Each one proves
+// that the kiosk was recording at that moment and not longer, so it cuts a gap in two
+function holesOf({ rounds, came = [], every, away, now }, from, to) {
     const times = [...rounds, now], steps = times.slice(1).map((t, i) => t - times[i]), holes = [];
     const usual = (first, end) => { // a start of the server or a changed setting makes a round seconds after another one
         const near = steps.slice(Math.max(0, first), end).filter((ms) => ms >= MIN / 2).sort((a, b) => a - b);
@@ -71,6 +73,7 @@ function holesOf({ rounds, every, away, now }, from, to) {
     const limits = steps.map((_, i) => 1.5 * Math.max(usual(i - SIDE, i), usual(i + 1, Math.min(i + 1 + SIDE, steps.length - 1)))); // the last step ends now, not at a round
     // what is known about a time: the kiosk was recording then, or why it was not
     const told = steps.flatMap((ms, i) => (ms > 0 && ms <= limits[i] ? [[times[i], times[i + 1]]] : []));
+    for (const t of came) told.push([t, t]);
     for (const { from: a, to: b, why } of away) { holes.push({ from: a, to: Math.min(b, now), why }); told.push([a, b]); }
     steps.forEach((ms, i) => {
         if (ms <= limits[i]) return;
@@ -158,15 +161,14 @@ async function find(query, { run = twinFeed.pageQuery, saved = twinFeed.savedQue
         return pageOf(rows);
     }
     const from = near ? q.at - WIDE_MS : q.from, to = near ? Math.min(nowMs, q.at + WIDE_MS) : q.to;
-    // the stretches without a record stand between the rows of the list, so none is told that lies outside of it. A sign off that
-    // came in the middle of one, listed or not, proves that it was on at that moment, so the gap only says that no check is recorded
+    // the stretches without a record stand between the rows of the list, so none is told that lies outside of it. The sign offs in a
+    // gap are read for the whole gap, listed or not
     const recorded = async ({ rounds, ...seen }) => {
         const times = near ? (await shown()).map((row) => +row.received_at) : [];
-        const holes = holesOf({ rounds, ...seen, now: nowMs }, Math.max(from, Math.min(q.from, ...times)), Math.min(to, Math.max(q.to, ...times)));
-        const bare = holes.filter((h) => h.why === 'nothing');
-        const came = bare.length ? Object.values((await read(`SELECT ${bare.map((_, i) => `${INSIDE} AS h${i}`).join(', ')}`, ...bare.flatMap((h) => [date(h.from), date(h.to)])))[0]) : [];
-        bare.forEach((h, i) => { if (Number(came[i])) h.why = 'check'; });
-        return { known: rounds.some((t) => t <= q.from), holes };
+        const holes = (came) => holesOf({ rounds, came, ...seen, now: nowMs }, Math.max(from, Math.min(q.from, ...times)), Math.min(to, Math.max(q.to, ...times)));
+        const gaps = holes([]).filter((h) => h.why === 'nothing'), came = gaps.length ? await read(CAME_SQL(gaps), ...gaps.flatMap((h) => [date(h.from), date(h.to)]), MAX_CAME + 1) : [];
+        if (came.length > MAX_CAME) throw new Error('too many sign offs in the gaps');
+        return { known: rounds.some((t) => t <= q.from), holes: holes(came.map((r) => +r.received_at)) };
     };
     const parts = [
         part(async () => Number((await read(COUNT_SQL, date(q.from), date(q.to)))[0].n)),
