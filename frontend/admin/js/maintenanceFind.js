@@ -114,7 +114,7 @@ const rfWithin = ({ rows, data }) => rows.filter((t) => miMs(t.received_at) >= d
 
 // nothing was found: near a moment that is so when even the nearest one came more than 15 minutes from it
 function rfNone(list) {
-    if (list.kind === 'newest') return list.rows.length ? null : { title: 'No sign off is recorded in the last ' + list.data.kept_days + ' days', lines: list.data.off ? [SO_OFF] : [] };
+    if (list.kind === 'newest') return list.rows.length ? null : { title: 'No sign off is recorded in the last ' + list.data.kept_days + ' days', lines: [soSaving(list.data), list.data.off && SO_OFF].filter(Boolean) };
     return rfWithin(list) ? null : noneText(list.data, list.query.at);
 }
 
@@ -156,7 +156,7 @@ function rfFound({ asked, list }) {
     const more = kind === 'near' ? (data.count > rows.length ? rfFindButton('all', 'Show all ' + rfNumber(data.count) + ' from ' + soWhen(data.from, data.to) + ' to ' + soWhen(data.to, data.to)) : '')
         : !next ? '' : rows.length >= RF_MOST ? says('Only ' + RF_MOST + ' are listed at once. Choose a time above to see the ones around it.')
             : (late ? says('The next ones could not be read. ' + late) : '') + rfFindButton('more', busy ? 'Reading…' : late ? 'Try again' : 'Show 20 more', busy);
-    return head + '<div class="rf-list">' + rfFoundRows(list) + '</div>' + more + (soRecording(data.recording) ? says(soRecording(data.recording)) : '');
+    return head + '<div class="rf-list">' + rfFoundRows(list) + '</div>' + more + [soSaving(data), soRecording(data.recording)].filter(Boolean).map(says).join('');
 }
 
 // the nearest one on either side of a time without any

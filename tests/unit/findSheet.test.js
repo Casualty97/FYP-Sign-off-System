@@ -97,6 +97,7 @@ const row = (id, at, more) => ({ id, feedback_id: id + 1000, server: 'main', out
 const known = { recording: { known: true, holes: [] }, around: { closed: false, tablets: { online: 1, of: 2, named: true } }, kept_days: 30, off: false, email_try_ms: 150000 };
 const near = (at, times, more) => ({ ...known, at: iso(NOW), from: at - 15 * MIN, to: Math.min(NOW, at + 15 * MIN), traces: times.map((t, i) => row(i + 1, t)), count: times.filter((t) => Math.abs(t - at) <= 15 * MIN).length, before: times.filter((t) => t < at)[0] ?? null, after: times.filter((t) => t >= at)[0] ?? null, ...more });
 const list = (n, one) => Array.from({ length: n }, (_, i) => one(i));
+const SAVING = 'A sign off that is still being saved is not listed yet. Search again in a minute.';
 async function searched(at, answer) { // the sheet, open, after a search for a time of 26 Dec
     const p = browser();
     await p.open().ok(near(NOW, [T(10, 40)]));
@@ -123,7 +124,7 @@ test('it opens with the newest sign offs, and closing it gives the keyboard back
         assert.deepEqual([p.fields()[0].value, p.fields()[1].value], ['2026-12-26', '']);
         assert.match(p.inner.innerHTML, /min="2026-11-26" max="2026-12-26"/);
         await first.ok(near(NOW, [T(10, 40), T(-1, 0)], { count: 1 }));
-        assert.equal(p.found(), 'The newest sign offs Read at 10:50 am 10:40:00 am Saved Loaded by the wall, emailed 52 ms 25 Dec 11:00:00 pm Saved Loaded by the wall, emailed 52 ms');
+        assert.equal(p.found(), 'The newest sign offs Read at 10:50 am 10:40:00 am Saved Loaded by the wall, emailed 52 ms 25 Dec 11:00:00 pm Saved Loaded by the wall, emailed 52 ms ' + SAVING);
         assert.deepEqual([p.say(), p.inner.inside.said['aria-busy']], ['The newest sign offs. Read at 10:50 am', 'false']);
         await p.escape();
         assert.deepEqual([p.dialog.open, p.focused(), p.run('rf.find'), p.hash], [false, button, null, '#maintenance']);
@@ -137,9 +138,16 @@ test('it opens with the newest sign offs, and closing it gives the keyboard back
         await p.asks[1].ok(near(NOW, [T(10, 40)]));
         assert.deepEqual([p.found(), p.say()], ['Looking for sign offs…', '']);
     }
-    const none = browser();
+    const none = browser(), quiet = browser();
+    await quiet.open().ok(near(NOW, []));
+    assert.equal(quiet.found(), 'No sign off is recorded in the last 30 days ' + SAVING);
     await none.open().ok(near(NOW, [], { off: true }));
     assert.equal(none.found(), 'No sign off is recorded in the last 30 days The steps of new sign offs are not written down now, because that is switched off on the server. The feedback itself is still saved.');
+});
+
+test('a list that goes up to now says that a sign off that is still being saved is not in it', async () => {
+    const said = async (answer) => (await searched(T(10, 30), answer)).found().endsWith(' ' + SAVING);
+    assert.deepEqual([await said(near(T(10, 34), [T(10, 31)])), await said(near(T(10, 30), [T(10, 31)])), await said(near(T(10, 34), [T(10, 31)], { off: true }))], [true, false, false]);
 });
 
 test('a chosen time is asked half a second after the last change or at once with Enter, and only the newest question counts', async () => {
