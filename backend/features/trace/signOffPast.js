@@ -186,8 +186,8 @@ async function around(asked, { ask = null, now = Date.now, limitMs = READ_MS, ke
     const reasons = read.walks !== null && !read.walks.some((w) => w.steps.some((s) => s.key === 'save' && s.state === 'warn' && !s.summary));
     const walksFrom = reasons && Number.isFinite(oldest.walk) ? Math.max(from - playback.LEAD_MS, oldest.walk) : Infinity;
     const incidents = found && found.map((inc) => withTold(withoutChecks(inc, walksFrom), told));
-    // when it was saved, only when that was before its answer: a late save says nothing about the moment
-    const saved = row.feedback_id === null || moment.kind === 'arrived' ? null : timeOf(row.committed_at);
+    // when it was saved, only when its own answer said so: a save that was found out later says nothing about the moment
+    const saved = row.outcome === 'saved' && moment.kind !== 'arrived' ? timeOf(row.committed_at) : null;
     const starts = incidents === null || await addBegan(incidents, moment.at, saved, read, ask);
     // from when on the rows of each part must still be there. Before that they can be deleted
     const keptFrom = Object.fromEntries(Object.entries(keep()).map(([key, days]) => [key, at - days * 24 * 60 * MIN]));
