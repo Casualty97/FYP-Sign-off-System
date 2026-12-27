@@ -45,7 +45,7 @@ async function mailPage(kiosk, query = '') {
     return { status, code: status.state.code, tone: page.said[0], line: page.said[1], next: page.said[2] };
 }
 
-const ON = '. The admin server can still send until it starts again', NEXT = '. A System Admin has to enter it again on the Mail Account page';
+const ON = '. The admin server can still send for now', NEXT = '. A System Admin has to enter it again on the Mail Account page';
 // how the server came to it, the code, the status and words of System Health, the step on Maintenance, the colour of the Mail Account page, the incident
 const STATES = {
     'never entered': [{ file: SHIPPED }, 'not-set-up', 'off', 'Mail is not set up', 'Mail is not set up', 'muted', null],
@@ -76,7 +76,7 @@ test('in each of the eight states every page and the incident say the same', asy
         assert.equal(incidents[0].fingerprint, 'services:down:email', name);
         const help = real('aiops/playbooks').helpFor(incidents[0], null).steps.map((s) => s.text).join('\n'), advice = real('aiops/advisor').ruleAdvice(incidents[0]);
         assert.equal(/enter the account again and press \*\*Save\*\*/.test(help), code !== 'refused', name);
-        assert.deepEqual([/copy of the damaged file/.test(help), /False alarm/.test(help)], [code === 'unreadable', code === 'gone'], name);
+        assert.deepEqual([/copy of the damaged file/.test(help), /False alarm.*30 days at most/.test(help), /closes by itself later, about 15 minutes after/.test(help)], [code === 'unreadable', code === 'gone', true], name);
         assert.equal(`${check.detail.error} ${check.detail.hint}`.split('Mail Account page').length, 2, `${name}: the card names the page once`);
         if (code !== 'refused') assert.deepEqual([/could not reach/.test(incidents[0].explanation), advice.summary, advice.action], [false, `${title}.`, 'check-mail-login'], name);
     }
@@ -91,8 +91,11 @@ test('a repair counts for every page at once, without the next check of the reco
     assert.equal((await mailPage(kiosk)).line, 'Cannot log in to the mail server', 'the answer of the last 5 minutes');
     assert.equal((await mailPage(kiosk, '?refresh=1')).line, 'Ready to send');
     assert.equal(kiosk.maintenance().summary, 'Ready to send');
-    kiosk.verify = refuse; // the round after a repair takes in what the page saw, and does not ask again itself
-    assert.deepEqual([await kiosk.recorder.runNow(), await kiosk.recorder.runNow()].map((run) => run.results.find((r) => r.key === 'email')?.status), ['ok', undefined], 'once');
+    kiosk.verify = refuse; // the next round takes in what a page saw, and does not ask again itself
+    const round = async () => (await kiosk.recorder.runNow()).results.find((r) => r.key === 'email')?.status;
+    assert.deepEqual([await round(), await round()], ['ok', undefined], 'once');
+    await mailPage(kiosk, '?refresh=1');
+    assert.deepEqual([await round(), await round()], ['down', undefined], 'it fails again, so its incident does not close');
     kiosk.write(account('second'));
     kiosk.verify = null;
     assert.equal(kiosk.maintenance().summary, 'Not checked yet', 'a login of an older account never counts for a new one');
@@ -146,7 +149,7 @@ test('an account that changes while a login runs gets no answer of the old one, 
     kiosk.verify = null;
     assert.equal((await checkEmail(true)).status, 'ok');
     end().reject(Object.assign(new Error('late'), { code: 'ETIMEDOUT' }));
-    assert.deepEqual([(await first).status, current().code], ['ok', 'ready'], 'the check that began last, on every page');
+    assert.deepEqual([(await first).status, (await first).cached, current().code], ['ok', true, 'ready'], 'the check that began last, on every page');
     // while another program holds the file it cannot be read, and that ends without a new file
     const open = fs.readFileSync, hold = t.mock.method(fs, 'readFileSync', (file, ...rest) => { if (/emailConfig\.json$/.test(file)) throw Object.assign(new Error('busy'), { code: 'EBUSY' }); return open(file, ...rest); });
     kiosk.write(account('third'));

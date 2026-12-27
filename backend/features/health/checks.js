@@ -186,7 +186,7 @@ async function tryLogin(file) {
     const { value, ms } = await timed(() => withTimeout(emailService.checkEmailService(), 15000, 'SMTP check'))
         .catch((error) => ({ value: { fault: 'unreachable', sender: 'the saved account', error: error.message }, ms: null })); // no answer in 15 s
     const works = value.available && value.verified, broken = file === 'set' ? null : file, { sender, service: provider } = value;
-    if (works && broken) return { status: 'warn', summary: `${WORDS[broken]}. The admin server can still send until it starts again`, detail: { code: broken, provider, sender, hint: ENTER }, latencyMs: ms };
+    if (works && broken) return { status: 'warn', summary: `${WORDS[broken]}. The admin server can still send for now`, detail: { code: broken, provider, sender, hint: ENTER }, latencyMs: ms };
     if (works) return { status: 'ok', summary: `${WORDS.ready}: ${provider || 'SMTP'} login works, ${ms} ms`, detail: { code: 'ready', provider, sender }, latencyMs: ms };
     const code = broken || (Object.hasOwn(FAULTS, value.fault) ? value.fault : 'other');
     return { status: 'down', summary: WORDS[code], detail: { code, sender, error: value.error || 'verification failed', hint: /Mail Account page/.test(value.error) ? null : broken ? ENTER : 'Check the Mail Account page' }, latencyMs: ms };
