@@ -26,13 +26,17 @@ const WHERE = {
         split: [['menu', '#admin-sidebar'], ['header', '.admin-header']],
         // the shapes that say a state, also those that only the stylesheet draws
         marks: ['.mt-step-ic i', '.mt-band-ic', '.mt-status > i', '.mt-fault-tag i', '.mt-flag i'],
+        // only the names of the parts, without the title and the answer
+        tags: '.mt-node, #mt-twin-labels [data-part]',
         names: '.mt-node strong, .mt-node .mt-n-line, .mt-pc-label, .mt-twin-labels > *', parts: '.mt-node'
     },
     look: {
         picture: '.rm-room', pictureTwin: '.rm-room', strip: '.rm-strip', dock: '.rm-dock',
         next: '#mt-fault .mt-go', facts: '#mt-fault .mt-known', time: '.rm-strip',
-        split: [['menu', '#admin-sidebar'], ['header', '.admin-header'], ['dock', '.rm-dock'], ['room', '.rm-room']],
+        split: [['menu', '#admin-sidebar'], ['header', '.admin-header'], ['line', '.rm-visit'], ['dock', '.rm-dock'], ['room', '.rm-room']],
         marks: ['.room-mark', '.mt-node[data-mark]::before', '.mt-status > i', '.mt-band-ic', '.mt-step-ic', '.mt-row > i', '.mt-step-ic i', '.mt-flag i'],
+        // only the names of the parts, without the title and the answer
+        tags: '.mt-node, #mt-twin-labels [data-part]',
         names: '.rm-room .mt-node, .rm-sign, .rm-room .mt-title, .rm-room .mt-band, .mt-twin-labels > *', parts: '.mt-node'
     }
 };
@@ -155,7 +159,9 @@ function look({ W, winW, first }) {
         if (!first && (!whole || cover.length)) { if (!seenEls.has(e)) later.push([e, text, cover[0] && cover[0].by]); return; }
         const dis = e.closest(':disabled, [aria-disabled="true"], fieldset:disabled');
         texts.push({ e, kind, text: text.trim().replace(/\s+/g, ' ').slice(0, 90), sel: name(e) + (kind[0] === ':' ? kind : ''), region: region(e), px: parseFloat(s.fontSize), weight: +s.fontWeight || 400, color: fill, o,
-            boxes: vis, words: words.length, onScreen: hits, cover: cover.length, coverBy: cover[0] && cover[0].by, coverSure: cover.some((x) => x.sure), points: vis.length * 5, bad: [...new Set(bad)], disabled: !!dis, again: seenEls.has(e), whole,
+            boxes: vis, words: words.length, onScreen: hits, cover: cover.length, coverBy: cover[0] && cover[0].by, coverSure: cover.some((x) => x.sure), hidden: vis.length > 0 && cover.filter((x) => x.sure).length >= vis.length * 5, points: vis.length * 5, bad: [...new Set(bad)], disabled: !!dis, again: seenEls.has(e), whole, name: !!e.closest(W.tags),
+            // a line of letters that the lower edge of the window cuts through
+            edge: !c.fixed && lines.some((l) => area(cut(l, c.soft)) > 1 && l.t < H - 2 && l.b > H + 2),
             shine: /text/.test(s.webkitBackgroundClip || '') });
         if (whole) mark.push(e);
         byEl.set(e, texts[texts.length - 1]);
@@ -214,10 +220,12 @@ function look({ W, winW, first }) {
     })(document.body);
 
     // two texts over each other. The boxes of letters are a little higher than the letters
+    // only a text that lies behind something as a whole is left out: a corner under an icon says nothing about the rest
+    const twoNames = (a, b) => { const x = a.closest(W.tags), y = b.closest(W.tags); return x && y && x !== y; };    // counted below, with their plates
     const flat = texts.flatMap((t, i) => t.boxes.map((b) => ({ i, b: { l: b.l + 1, r: b.r - 1, t: b.t + (b.b - b.t) * 0.22, b: b.b - (b.b - b.t) * 0.22 } }))), cross = [];
     for (let i = 0; i < flat.length; i++) for (let k = i + 1; k < flat.length; k++) {
         const a = flat[i], b = flat[k], q = cut(a.b, b.b);
-        if (a.i !== b.i && q.r - q.l > 2 && q.b - q.t > 2 && !texts[a.i].coverSure && !texts[b.i].coverSure) cross.push([texts[a.i].text + ' [' + texts[a.i].sel + ']', texts[b.i].text + ' [' + texts[b.i].sel + ']']);
+        if (a.i !== b.i && q.r - q.l > 2 && q.b - q.t > 2 && !texts[a.i].hidden && !texts[b.i].hidden && !twoNames(texts[a.i].e, texts[b.i].e)) cross.push([texts[a.i].text + ' [' + texts[a.i].sel + ']', texts[b.i].text + ' [' + texts[b.i].sel + ']']);
     }
 
     const shown = (e, of) => { if (!e.checkVisibility({ opacityProperty: true, visibilityProperty: true }) || opacity(e) <= 0.1) return null; const r = of || box(e.getBoundingClientRect()), b = cut(cut(r, clipOf(e).soft), screen); return area(b) > 0.8 * area(r) && area(b) > 4 && !(over((b.l + b.r) / 2, (b.t + b.b) / 2, e) || {}).sure ? b : null; };
@@ -649,7 +657,7 @@ function showCost(r) {
     console.log(`  ${seen.filter((p) => p.reached).length} of ${seen.length} pages change with the shared part alone, ${seen.filter((p) => p.reached && !p.left.length).length} of them in every sheet, heading and button that was looked at.` + (r.pages.length > seen.length ? ` ${r.pages.length - seen.length} could not be looked at.` : '') + ` Not in the menu, left out: ${r.other.join(', ') || 'none'}.`);
 }
 
-module.exports = { WHERE, measure, show, cost };
+module.exports = { WHERE, measure, show, cost, look, drawn, picture };
 if (require.main === module) (async () => {
     const argv = process.argv.slice(2), opt = (n) => { const i = argv.indexOf(n); return i < 0 ? null : argv.splice(i, 2)[1]; }, flag = (n) => { const i = argv.indexOf(n); return i >= 0 && !!argv.splice(i, 1); };
     const json = opt('--json'), keep = opt('--pictures'), only = opt('--only'), today = flag('--today'), [state, ...shots] = argv, out = [];

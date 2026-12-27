@@ -1,0 +1,833 @@
+/* Owner: Role 3, Jun Kai. */
+/* <Jun Kai start> The look "room": the admin pages of the centre in its own colours. The Maintenance page opens onto the
+   centre itself, a dark green room with the answer on it, the next step at its right and the last 24 hours at its foot.
+   look.js moves the parts of the page and writes data-mark (the state) and data-word (its one word). The product keeps
+   painting its own elements, so everything here only changes how they look.
+
+   For pages.css and pages.js: everything above the line "5. The room" is for every page: the variables, the ten marks
+   (data-mark, .room-mark), the header and the menu. The style #dynamic-theme-styles (Style & Theme Settings, "important"
+   on many texts and cards) rests in light and in dark as long as look.js runs, so no rule here needs "important" against
+   it. In dark mode it rests in the product too, so a light card there comes from another rule. */
+
+/* 1. Colours and letters. The variables of the product come first, so pages without rules of their own follow */
+html[data-look="room"][data-look] {
+    --rm-font: "Segoe UI Variable Text", "Segoe UI", "Open Sans", "Noto Sans", Inter, system-ui, sans-serif;
+    --rm-display: "Segoe UI Variable Display", "Segoe UI Variable Text", "Segoe UI", "Open Sans", "Noto Sans", "Inter Display", Inter, system-ui, sans-serif;
+    --rm-forest: #10392d; --rm-paper: #fffefa; --rm-lime: #c4ee83;
+    --rm-head: 56px; --rm-menu: 232px; --rm-dock: 360px; --rm-strip: 60px; --rm-pad: 32px;
+    --rm-ease: cubic-bezier(0.2, 0, 0, 1);
+    --rm-bar: #33463d;
+    --rm-page: #f6f8f4; --rm-sheet: #ffffff; --rm-ink: #16271f; --rm-soft: #50625a; --rm-link: #1b6b45; --rm-line: rgba(22, 39, 31, 0.14); --rm-edge: #75877e;
+    --rm-good: #2b7548; --rm-look: #8a5200; --rm-bad: #b3241c; --rm-busy: #1f5fbf; --rm-none: #5a6b62; --rm-focus: #1f5fbf;
+    --rm-main: #10392d; --rm-main-ink: #ffffff; --rm-well: rgba(16, 57, 45, 0.06); --rm-open: #10392d;
+    --rm-cpu: #1f6fd0; --rm-mem: #0f8a71; --rm-gpu: #a0408f; --rm-disk: #33463d;
+    --rm-i-ok: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cmask id='m'%3E%3Cpath fill='%23fff' d='M0 0h24v24H0z'/%3E%3Cpath d='M7.2 12.5l3.3 3.3 6.4-7' fill='none' stroke='%23000' stroke-width='2.7' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/mask%3E%3Cg mask='url(%23m)'%3E%3Ccircle cx='12' cy='12' r='11'/%3E%3C/g%3E%3C/svg%3E");
+    --rm-i-look: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cmask id='m'%3E%3Cpath fill='%23fff' d='M0 0h24v24H0z'/%3E%3Cpath d='M12 9.4v4.6M12 17.6v.01' fill='none' stroke='%23000' stroke-width='2.7' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/mask%3E%3Cg mask='url(%23m)'%3E%3Cpath d='M12 3.2 22 20.8H2z' stroke='%23000' stroke-width='2.4' stroke-linejoin='round'/%3E%3C/g%3E%3C/svg%3E");
+    --rm-i-fault: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cmask id='m'%3E%3Cpath fill='%23fff' d='M0 0h24v24H0z'/%3E%3Cpath d='M8.4 8.4l7.2 7.2M15.6 8.4l-7.2 7.2' fill='none' stroke='%23000' stroke-width='2.7' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/mask%3E%3Cg mask='url(%23m)'%3E%3Cpath d='M7.6 1.2h8.8l6.4 6.4v8.8l-6.4 6.4H7.6L1.2 16.4V7.6z'/%3E%3C/g%3E%3C/svg%3E");
+    --rm-i-back: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Ccircle cx='12' cy='12' r='9.8' fill='none' stroke='%23000' stroke-width='2.4' stroke-dasharray='49.6 12' transform='rotate(-55 12 12)'/%3E%3Cpath d='M7.8 12.6l3 3 5.6-6.2' fill='none' stroke='%23000' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+    --rm-i-check: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Ccircle cx='12' cy='12' r='9.8' fill='none' stroke='%23000' stroke-width='3' stroke-dasharray='46 15.6' stroke-linecap='round'/%3E%3C/svg%3E");
+    --rm-i-unknown: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Ccircle cx='12' cy='12' r='9.8' fill='none' stroke='%23000' stroke-width='2.4' stroke-dasharray='4.7 3'/%3E%3Cpath d='M9.7 9.7a2.4 2.4 0 1 1 3.5 2.2c-.8.4-1.2.9-1.2 1.7M12 16.6v.01' fill='none' stroke='%23000' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+    --rm-i-closed: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Ccircle cx='12' cy='12' r='9.8' fill='none' stroke='%23000' stroke-width='2.4'/%3E%3Cpath d='M7.9 12h8.2' fill='none' stroke='%23000' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+    --rm-i-off: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect x='2.8' y='2.8' width='18.4' height='18.4' rx='2' fill='none' stroke='%23000' stroke-width='2.4'/%3E%3Cpath d='M7.9 12h8.2' fill='none' stroke='%23000' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+    --rm-i-unwatched: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Ccircle cx='12' cy='12' r='9.6' fill='none' stroke='%23000' stroke-width='3.8' stroke-linecap='round' stroke-dasharray='.01 7.53' transform='rotate(22.5 12 12)'/%3E%3C/svg%3E");
+    --rm-i-expect: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Ccircle cx='12' cy='12' r='10' fill='none' stroke='%23000' stroke-width='3.4' stroke-linecap='round' stroke-dasharray='.01 7.53' transform='rotate(22.5 12 12)'/%3E%3Cpath d='M7.7 7.7l8.6 8.6M16.3 7.7l-8.6 8.6' fill='none' stroke='%23000' stroke-width='3.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+    --rm-i-again: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M19.6 12.4a7.7 7.7 0 1 1-2-5.6l2.2 2.4M20 4v5.4h-5.4' fill='none' stroke='%23000' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+    --theme-bg-color: var(--rm-page); --theme-text-color: var(--rm-ink); --theme-card-bg: var(--rm-sheet); --theme-card-text: var(--rm-soft);
+    --theme-border-color: color-mix(in srgb, var(--rm-edge) 45%, transparent); --theme-header-color: var(--rm-ink);
+    --theme-btn-primary-bg: var(--rm-main); --theme-btn-primary-text: var(--rm-main-ink); --theme-btn-secondary-bg: var(--rm-sheet); --theme-btn-secondary-text: var(--rm-ink);
+    --l3-page: var(--rm-page); --l3-wash: none; --l3-header: var(--rm-forest); --l3-nav: transparent; --l3-edge: transparent; --l3-shadow: none;
+    --l3-head-text: var(--rm-paper); --l3-head-muted: #bcd6c6;
+    --l3-nav-heading: var(--rm-soft); --l3-nav-text: var(--rm-ink); --l3-nav-strong: var(--rm-ink);
+    --l3-nav-hover: var(--rm-well); --l3-nav-active: var(--rm-open); --l3-nav-active-shadow: none;
+    --l3-field: var(--rm-sheet); --l3-field-edge: var(--rm-edge);
+    --l3-btn: transparent; --l3-btn-hover: rgba(255, 254, 250, 0.1); --l3-btn-text: var(--rm-paper); --l3-btn-edge: transparent;
+    --l3-avatar: #224d3d; --l3-focus: var(--rm-focus); --l3-link: var(--rm-link);
+    --l3-card: var(--rm-sheet); --l3-card-edge: var(--rm-line); --l3-card-shadow: none;
+    --wg-blue: var(--rm-link); --wg-green: var(--rm-good); --wg-orange: var(--rm-look); --wg-red: var(--rm-bad); --wg-amber: var(--rm-look);
+    --wg-graphite: var(--rm-none); --wg-violet: var(--rm-soft); --wg-ink: var(--rm-ink); --wg-soft: var(--rm-soft);
+    --wg-line: var(--rm-line); --wg-well: var(--rm-well); --wg-hover: none; --wg-lift: 0 12px 32px rgba(16, 57, 45, 0.18); --wg-drop: none;
+    --wg-panel: var(--rm-sheet); --wg-panel-shadow: 0 -1px 0 var(--rm-line); --wg-menu-shadow: 0 12px 32px rgba(16, 57, 45, 0.18);
+    --wg-toast: var(--rm-forest); --wg-toast-ink: var(--rm-paper); --wg-toast-link: var(--rm-lime); --wg-on-colour: #ffffff; --wg-on-amber: #ffffff;
+    --wg-tip: #0f3329; --wg-tip-ink: var(--rm-paper); --wg-tip-shadow: none;
+    --mt-rail: var(--rm-edge); --mt-box-shadow: none; --mt-sheet: var(--rm-sheet); --mt-shade: rgba(10, 21, 17, 0.5); --mt-sheet-shadow: 0 0 0 1px var(--rm-line);
+    --mt-hw-cpu: var(--rm-cpu); --mt-hw-mem: var(--rm-mem); --mt-hw-gpu: var(--rm-gpu); --mt-hw-disk: var(--rm-disk);
+    --color-dark-gray: var(--rm-soft); --color-muted: var(--rm-soft);
+    scroll-padding-top: calc(var(--rm-head) + 16px);
+}
+html[data-look="room"][data-look][data-theme="dark"] {
+    --rm-bar: #c3d2c9;
+    --rm-page: #0a1511; --rm-sheet: #14231c; --rm-ink: #e9f1ec; --rm-soft: #a6b8ae; --rm-link: #a6dd9a; --rm-line: rgba(163, 181, 170, 0.22); --rm-edge: #68807a;
+    --rm-good: #7fcf8f; --rm-look: #f2b84b; --rm-bad: #ff9a90; --rm-busy: #8fbcff; --rm-none: #a3b5aa; --rm-focus: #c4ee83;
+    --rm-main: #c4ee83; --rm-main-ink: #10392d; --rm-well: rgba(233, 241, 236, 0.07); --rm-open: #1a4a3b;
+    --rm-cpu: #6ba6ff; --rm-mem: #3cc9a7; --rm-gpu: #d58bc9; --rm-disk: #c3d2c9;
+    --l3-btn-hover: rgba(255, 254, 250, 0.1); --wg-on-colour: #0a1511; --wg-on-amber: #0a1511; --mt-shade: rgba(0, 0, 0, 0.6);
+}
+html[data-look="room"][data-look] body { font-family: var(--rm-font); font-size: 15px; line-height: 1.55; }
+html[data-look="room"][data-look] body :is(button, input, select, textarea) { font-family: inherit; }
+html[data-look="room"][data-look] body::before { display: none; }
+/* what stands in the room is the same in light and dark */
+html[data-look="room"][data-look] .rm-room, html[data-look="room"][data-look] .rm-visit, html[data-look="room"][data-look] .admin-header {
+    --rm-ink: #fffefa; --rm-soft: #bcd6c6; --rm-link: #fffefa; --rm-line: rgba(127, 179, 156, 0.34); --rm-edge: #7fb39c;
+    --rm-good: #8fd6a0; --rm-look: #ffc560; --rm-bad: #ff9a90; --rm-busy: #8fbcff; --rm-none: #a3b5aa; --rm-focus: #fffefa;
+    --rm-main: #c4ee83; --rm-main-ink: #10392d; --rm-sheet: #17413a; --rm-well: rgba(255, 254, 250, 0.08);
+    --theme-text-color: #fffefa; --theme-card-bg: #17413a; --theme-border-color: #7fb39c; --theme-btn-primary-bg: #c4ee83; --theme-btn-primary-text: #10392d;
+    --l3-focus: #fffefa; --l3-link: #fffefa; --l3-card: #17413a; --l3-card-edge: rgba(127, 179, 156, 0.34);
+    --wg-blue: #fffefa; --wg-green: #8fd6a0; --wg-red: #ff9a90; --wg-amber: #ffc560; --wg-graphite: #a3b5aa; --wg-violet: #bcd6c6; --wg-ink: #fffefa; --wg-soft: #bcd6c6;
+    --wg-line: rgba(127, 179, 156, 0.34); --wg-well: rgba(255, 254, 250, 0.08); --wg-on-colour: #0f3329; --wg-on-amber: #0f3329;
+    --mt-sheet: #17413a;
+}
+
+/* 2. The ten states: one shape and one colour each. An element with data-mark hands both on to the mark drawn from it */
+html[data-look="room"][data-look] [data-mark="ok"] { --rm-i: var(--rm-i-ok); --rm-c: var(--rm-good); }
+html[data-look="room"][data-look] [data-mark="look"] { --rm-i: var(--rm-i-look); --rm-c: var(--rm-look); }
+html[data-look="room"][data-look] [data-mark="fault"] { --rm-i: var(--rm-i-fault); --rm-c: var(--rm-bad); }
+html[data-look="room"][data-look] [data-mark="back"] { --rm-i: var(--rm-i-back); --rm-c: var(--rm-good); }
+html[data-look="room"][data-look] [data-mark="check"] { --rm-i: var(--rm-i-check); --rm-c: var(--rm-busy); }
+html[data-look="room"][data-look] [data-mark="unknown"] { --rm-i: var(--rm-i-unknown); --rm-c: var(--rm-none); }
+html[data-look="room"][data-look] [data-mark="closed"] { --rm-i: var(--rm-i-closed); --rm-c: var(--rm-none); }
+html[data-look="room"][data-look] [data-mark="off"] { --rm-i: var(--rm-i-off); --rm-c: var(--rm-none); }
+html[data-look="room"][data-look] [data-mark="unwatched"] { --rm-i: var(--rm-i-unwatched); --rm-c: var(--rm-none); }
+html[data-look="room"][data-look] [data-mark="expect"] { --rm-i: var(--rm-i-expect); --rm-c: var(--rm-look); }
+html[data-look="room"][data-look] .room-mark,
+html[data-look="room"][data-look] .mt-node[data-mark]:not([data-node="pc"])::before,
+html[data-look="room"][data-look] .mt-status[data-mark] > i,
+html[data-look="room"][data-look] .mt-step[data-mark] .mt-step-ic,
+html[data-look="room"][data-look] .mt-row[data-mark] > i {
+    content: ""; display: block; box-sizing: border-box; flex: 0 0 auto; width: var(--rm-is, 18px); height: var(--rm-is, 18px); margin: 0; border: 0; border-radius: 0; box-shadow: none;
+    background: var(--rm-c, var(--rm-none)); -webkit-mask: var(--rm-i, var(--rm-i-unknown)) center / contain no-repeat; mask: var(--rm-i, var(--rm-i-unknown)) center / contain no-repeat;
+}
+html[data-look="room"][data-look] :is(.mt-step-ic, .mt-row > i) > * { display: none; }
+html[data-look="room"][data-look] [data-mark="fault"] { --rm-is: 24px; }
+html[data-look="room"][data-look] .mt-node[data-mark="check"]::before, html[data-look="room"][data-look] [data-mark="check"] > .mt-step-ic, html[data-look="room"][data-look] .mt-status[data-mark="check"] > i, html[data-look="room"][data-look] .room-mark[data-mark="check"] { animation: rm-turn 1.1s linear infinite; }
+@keyframes rm-turn { to { transform: rotate(360deg); } }
+
+/* 3. The header: one forest bar, always on top */
+html[data-look="room"][data-look] .admin-header { position: sticky; top: 0; z-index: 40; height: var(--rm-head); min-height: 0; margin: 0; padding: 0 20px 0 24px; border: 0; border-radius: 0; background: var(--rm-forest); box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
+html[data-look="room"][data-look] .admin-header .header-left { display: flex; align-items: center; gap: 12px; }
+html[data-look="room"][data-look] .admin-header .header-left::before { content: ""; flex: 0 0 auto; width: 32px; height: 32px; border-radius: 6px; background: var(--rm-paper) url("/assets/static/rp-logo.png") center / 26px 26px no-repeat; }
+html[data-look="room"][data-look] .admin-header .header-left h1 { margin: 0; font-size: 15px; font-weight: 600; line-height: 1.3; letter-spacing: 0; color: var(--rm-paper); }
+html[data-look="room"][data-look] .admin-header .header-left p, html[data-look="room"][data-look] .admin-header .user-avatar, html[data-look="room"][data-look] .admin-header .user-role { display: none; }
+html[data-look="room"][data-look] .admin-header .header-right { gap: 4px; }
+html[data-look="room"][data-look] .admin-header :is(.mt-status, .theme-toggle, .logout-btn) { height: 36px; border: 0; border-radius: 8px; background: transparent; color: var(--rm-paper); font-size: 14px; font-weight: 600; transition: background-color 0.12s var(--rm-ease); }
+html[data-look="room"][data-look] .admin-header :is(.mt-status, .theme-toggle, .logout-btn):hover { background: rgba(255, 254, 250, 0.1); }
+html[data-look="room"][data-look] .admin-header :is(.mt-status, .theme-toggle, .logout-btn):focus-visible { outline: 3px solid var(--rm-focus); outline-offset: 2px; }
+html[data-look="room"][data-look] .admin-header .theme-toggle { width: 36px; }
+html[data-look="room"][data-look] .admin-header .logout-btn { padding: 0 12px; }
+html[data-look="room"][data-look] .admin-header .user-info { padding: 0 8px 0 12px; }
+html[data-look="room"][data-look] .admin-header .username { font-size: 14px; font-weight: 400; color: var(--rm-soft); }
+html[data-look="room"][data-look] .mt-status { gap: 8px; padding: 0 12px; }
+html[data-look="room"][data-look] .mt-status[data-mark="fault"] { --rm-is: 22px; }
+html[data-look="room"][data-look] .mt-status > i { transition: none; }
+html[data-look="room"][data-look] .mt-status.is-new > i::after { display: none; }
+/* on the Maintenance page the sentence stands in the room, so one word is enough up here */
+html[data-look="room"][data-look]:has(#maintenance-page.active) #mt-status-word { display: none; }
+html[data-look="room"][data-look]:has(#maintenance-page.active) .mt-status::after { content: attr(data-word); }
+html[data-look="room"][data-look] .mt-status-tip { border-radius: 8px; }
+
+/* 4. The menu stands on the page itself */
+html[data-look="room"][data-look] .admin-content { min-height: calc(100vh - var(--rm-head)); }
+html[data-look="room"][data-look] .page-content { min-width: 0; }
+html[data-look="room"][data-look] .nav-item { border-radius: 8px; font-size: 14px; font-weight: 400; }
+html[data-look="room"][data-look] .nav-item.active { color: var(--rm-paper); font-weight: 600; }
+html[data-look="room"][data-look] .nav-item:focus-visible, html[data-look="room"][data-look] .nav-item.nav-cursor, html[data-look="room"][data-look] .nav-group-toggle:focus-visible { outline: 3px solid var(--rm-focus); outline-offset: 2px; }
+html[data-look="room"][data-look] .nav-search { border-radius: 8px; }
+html[data-look="room"][data-look] .nav-search:focus-within { box-shadow: none; outline: 3px solid var(--rm-focus); outline-offset: 2px; }
+html[data-look="room"][data-look] .nav-search kbd { border: 0; padding: 0; font-family: inherit; font-weight: 400; }
+html[data-look="room"][data-look] .nav-search:not(:hover) kbd { visibility: hidden; }
+/* the group names are typed in capitals */
+html[data-look="room"][data-look] .nav-group-name { display: inline-block; text-transform: lowercase; }
+html[data-look="room"][data-look] .nav-group-name::first-letter { text-transform: uppercase; }
+html[data-look="room"][data-look] .sidebar-section h3 { font-size: 13px; font-weight: 600; letter-spacing: 0; }
+/* how many pages a group has comes with the mouse or the keyboard, the badge of an incident always stays */
+html[data-look="room"][data-look] .nav-group-count { font-weight: 400; }
+html[data-look="room"][data-look] .nav-group-toggle:not(:hover, :focus-visible) .nav-group-count { visibility: hidden; }
+/* red for a fault that is there, amber for a warning, grey once it is gone (look.js) */
+html[data-look="room"][data-look] :is(.inc-nav-badge, .nav-group-badge) { background: var(--rm-look); color: var(--wg-on-colour); }
+html[data-look="room"][data-look] :is(.inc-nav-badge, .nav-group-badge)[data-tone][data-tone="fault"] { background: var(--rm-bad); }
+html[data-look="room"][data-look] :is(.inc-nav-badge, .nav-group-badge)[data-tone][data-tone="look"] { background: var(--rm-look); }
+html[data-look="room"][data-look] :is(.inc-nav-badge, .nav-group-badge)[data-tone][data-tone="none"] { background: var(--rm-none); }
+@media (min-width: 1025px) {
+    html[data-look="room"][data-look] .sidebar { top: var(--rm-head); width: var(--rm-menu); max-height: calc(100vh - var(--rm-head)); margin: 0; padding: 16px 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
+    /* it ends after a whole line, the arrow says that it goes on */
+    html[data-look="room"][data-look] .sidebar[data-more] { padding-bottom: 0; }
+    html[data-look="room"][data-look] .sidebar[data-more]::after { content: ""; position: sticky; bottom: 0; display: block; height: 28px; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2350625a' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E") 24px center / 14px no-repeat var(--rm-page); }
+    html[data-look="room"][data-look][data-theme="dark"] .sidebar[data-more]::after { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23b9c9bf' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E"); }
+    html[data-look="room"][data-look] .nav-item { margin: 1px 12px; padding: 8px 12px; }
+    html[data-look="room"][data-look] .sidebar-section h3 { padding: 0 12px; }
+    html[data-look="room"][data-look] .nav-search { margin: 0 12px 8px; }
+}
+@media (max-width: 1024px) {
+    html[data-look="room"][data-look] .sidebar { margin: 0; padding: 8px 12px; border: 0; border-radius: 0; background: var(--rm-page); box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
+    html[data-look="room"][data-look] .nav-top { padding: 0; }
+    html[data-look="room"][data-look] :is(.nav-menu-btn, .nav-search) { border-radius: 8px; }
+}
+/* a phone: the crest, the state, the moon and the menu button. Logout stands at the end of the open menu */
+@media (max-width: 639px) {
+    html[data-look="room"][data-look] { --rm-head: 52px; --rm-pad: 20px; }
+    html[data-look="room"][data-look] .admin-header { padding: 0 60px 0 20px; }
+    html[data-look="room"][data-look] .admin-header .header-left h1 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+    html[data-look="room"][data-look] .admin-header .user-info { display: none; }
+    html[data-look="room"][data-look] .admin-header .header-left { flex: none; margin-right: 12px; }
+    html[data-look="room"][data-look] .admin-header .header-right { flex: 1; justify-content: flex-end; min-width: 0; }
+    html[data-look="room"][data-look] .admin-header .mt-status { width: auto; min-width: 0; margin-right: auto; padding: 0 8px; }
+    html[data-look="room"][data-look] .admin-header #mt-status-word { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    html[data-look="room"][data-look] .admin-header :is(.mt-status, .theme-toggle) { height: 44px; }
+    html[data-look="room"][data-look] .admin-header .theme-toggle { width: 44px; }
+    html[data-look="room"][data-look] .sidebar { position: relative; z-index: 45; padding: 0; }
+    html[data-look="room"][data-look] .sidebar:is(.is-menu-open, .is-searching) { padding: 12px 8px; }
+    html[data-look="room"][data-look] .sidebar .nav-menu-btn { position: fixed; z-index: 45; right: 8px; top: 4px; flex: none; justify-content: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--rm-paper); }
+    html[data-look="room"][data-look] .sidebar .nav-menu-btn > :not(svg:first-child) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+    html[data-look="room"][data-look] .sidebar:not(.is-menu-open, .is-searching) .nav-search { display: none; }
+    html[data-look="room"][data-look] .rm-nav-end { padding: 8px 12px; }
+    html[data-look="room"][data-look] .rm-nav-end .logout-btn { height: 44px; padding: 0 12px; border: 1px solid var(--rm-edge); border-radius: 8px; background: transparent; color: var(--rm-ink); font-size: 14px; font-weight: 600; }
+}
+
+/* 5. The room */
+html[data-look="room"][data-look] #maintenance-page.mt-page.active { gap: 0; padding: 0; }
+html[data-look="room"][data-look] .rm-room { --rm-free-r: 0px; --rm-a1: 50px; --rm-a2: 34px; --rm-a3: 38px; --rm-in: 54px; position: relative; box-sizing: border-box; height: max(calc(100vh - 206px), 400px); overflow: hidden; background: #0f3329; color: var(--rm-ink); --rm-bar: #c3d2c9; }
+html[data-look="room"][data-look] .rm-room[data-mode="wide"][data-dock] { --rm-free-r: var(--rm-dock); }
+html[data-look="room"][data-look][data-theme="dark"] .rm-room { box-shadow: 0 1px 0 #4a8469, -1px 0 0 #4a8469; }
+html[data-look="room"][data-look] :is(.rm-room, .rm-visit) :focus-visible { outline: 3px solid var(--rm-focus); outline-offset: 2px; }
+html[data-look="room"][data-look] .rm-stage { position: absolute; inset: 0 var(--rm-free-r) var(--rm-strip) 0; }
+html[data-look="room"][data-look] .rm-scene { position: absolute; inset: 0; overflow: hidden; }
+html[data-look="room"][data-look] .rm-scene > svg { display: block; width: 100%; height: 100%; }
+html[data-look="room"][data-look] .rm-scene :is(.rs-part, .rs-rail) { transition: opacity 0.6s var(--rm-ease), filter 0.6s var(--rm-ease); }
+html[data-look="room"][data-look] .rm-scene .rs-part { pointer-events: auto; cursor: pointer; }
+/* parts that the picture leaves out stand right under it */
+html[data-look="room"][data-look] .rm-room[data-mode="wide"][data-also] .rm-stage { bottom: calc(var(--rm-strip) + 40px); }
+html[data-look="room"][data-look] .rm-room.is-first .rm-scene *, html[data-look="room"][data-look] .rm-room.is-first .mt-node, html[data-look="room"][data-look] .rm-room.is-first .rm-sign { transition: none; }
+/* a thin line leads from a name that found no place at its part */
+html[data-look="room"][data-look] .rm-leads { position: absolute; inset: 0; pointer-events: none; }
+html[data-look="room"][data-look] .rm-leads path { fill: none; stroke: #7fb39c; stroke-width: 1.2px; }
+html[data-look="room"][data-look] .rm-leads path[data-dim] { opacity: 0.55; }
+html[data-look="room"][data-look] .rm-room.is-3d :is(.rm-leads, .rm-scene, .rm-sign) { visibility: hidden; }
+
+/* The visit line: the stations of a visit, joined by a thin line. The first line of a station is its name, the second its fact */
+html[data-look="room"][data-look] .rm-visit { position: relative; display: flex; box-sizing: border-box; height: 50px; padding: 0 24px 0 var(--rm-pad); border-bottom: 1px solid var(--rm-line); background: #0f3329; color: var(--rm-ink); }
+html[data-look="room"][data-look] .rm-visit .mt-steps { display: contents; }
+html[data-look="room"][data-look] .rm-visit :is(button, .mt-step) { flex: 1 0 auto; display: flex; flex-direction: row; align-items: flex-start; gap: 8px; min-width: 0; height: 49px; min-height: 0; margin: 0; padding: 6px 0 0; border: 0; border-radius: 0; background: none !important; box-shadow: none !important; font: inherit; text-align: left; color: var(--rm-ink); cursor: pointer; --rm-is: 18px; }
+html[data-look="room"][data-look] .rm-visit > button:last-child { flex-grow: 0; }
+html[data-look="room"][data-look] .rm-visit .mt-step::after { display: none; }
+html[data-look="room"][data-look] .rm-visit .mt-step .mt-step-ic { margin-top: 0; }
+html[data-look="room"][data-look] .rm-visit .mt-step-text { flex: 1 1 auto; display: block; width: auto; min-width: 0; }
+html[data-look="room"][data-look] .rm-visit strong { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; line-height: 18px; letter-spacing: 0; white-space: nowrap; }
+html[data-look="room"][data-look] .rm-visit strong::after { content: ""; flex: 1 1 auto; min-width: 8px; height: 2px; margin-right: 8px; background: #5f9a82; }
+html[data-look="room"][data-look] .rm-visit > button:last-child strong::after { display: none; }
+html[data-look="room"][data-look] .rm-visit .mt-step-line { position: static; display: block; width: auto; height: auto; padding-right: 12px; overflow: visible; clip-path: none; font-size: 14px; font-weight: 400; line-height: 18px; white-space: nowrap; color: var(--rm-soft); }
+html[data-look="room"][data-look] .rm-visit > button:last-child .mt-step-line { padding-right: 0; }
+html[data-look="room"][data-look] .rm-visit [data-mark="fault"] .mt-step-line { font-weight: 600; color: var(--rm-bad); }
+html[data-look="room"][data-look] .rm-visit :is([data-mark="look"], [data-mark="expect"]) .mt-step-line { color: var(--rm-look); }
+html[data-look="room"][data-look] .rm-visit .mt-step-line[data-say], html[data-look="room"][data-look] .rm-visit[data-brief] .mt-step-line { font-size: 0; }
+html[data-look="room"][data-look] .rm-visit .mt-step-line[data-say]::after { content: attr(data-say); font-size: 14px; }
+html[data-look="room"][data-look] .rm-visit[data-brief] .mt-step-line::after { content: attr(data-short); font-size: 14px; }
+html[data-look="room"][data-look] .rm-visit[data-brief="2"] { padding: 0 16px; }
+html[data-look="room"][data-look] .rm-visit[data-brief="2"] :is(button, .mt-step) { gap: 6px; }
+html[data-look="room"][data-look] .rm-visit[data-brief="2"] strong { gap: 6px; }
+html[data-look="room"][data-look] .rm-visit[data-brief="2"] strong::after { min-width: 4px; margin-right: 6px; }
+html[data-look="room"][data-look] .rm-visit[data-brief="2"] .mt-step-line { padding-right: 8px; }
+html[data-look="room"][data-look] .rm-visit :is(button, .mt-step):hover strong { text-decoration: underline; text-underline-offset: 3px; }
+
+/* the name of the page and the answer, like a title on a wall. The answer alone has the light letters */
+html[data-look="room"][data-look] .rm-text { position: absolute; z-index: 6; left: 0; right: 0; top: 0; padding: 16px var(--rm-pad) 0; pointer-events: none; }
+html[data-look="room"][data-look] .rm-text > * { pointer-events: none; }
+html[data-look="room"][data-look] .rm-text :is(button, a, .ui-info, .mt-head-actions, .mt-title h2, .mt-band-text > *) { pointer-events: auto; }
+html[data-look="room"][data-look] .rm-room .mt-header { position: static; display: block; margin: 0; }
+html[data-look="room"][data-look] .rm-room .mt-title { width: max-content; max-width: calc(100% - var(--rm-free-r)); }
+html[data-look="room"][data-look] .rm-room .mt-tagline { margin: 0 0 2px; font-size: 13px; font-weight: 400; line-height: 1.4; letter-spacing: 0; color: var(--rm-soft); }
+html[data-look="room"][data-look] .rm-room .mt-title h2 { margin: 0; font-size: 18px; font-weight: 600; line-height: 1.35; letter-spacing: -0.005em; color: var(--rm-soft); }
+html[data-look="room"][data-look] .rm-room .mt-title h2 .ui-info { margin-left: 6px; vertical-align: -3px; }
+html[data-look="room"][data-look] .rm-room .ui-info-btn { width: 24px; height: 24px; border: 0; background: transparent; color: var(--rm-soft); }
+html[data-look="room"][data-look] .rm-room .ui-info-btn:is(:hover, [aria-expanded="true"]) { background: var(--rm-well); color: var(--rm-ink); }
+html[data-look="room"][data-look] .rm-room .mt-band { position: static; display: block; width: max-content; max-width: calc(100% - var(--rm-free-r)); min-height: 0; margin: 12px 0 0; padding: 0; overflow: visible; border: 0; border-radius: 0; background: none; }
+/* The answer in two halves, each with its own sign. The sentence of the product stays for a screen reader */
+html[data-look="room"][data-look] .rm-room .mt-band-ic { display: none; }
+html[data-look="room"][data-look] .rm-room .mt-band-text { display: block; margin-left: var(--rm-in); }
+html[data-look="room"][data-look] .rm-room .mt-band-text strong { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+html[data-look="room"][data-look] .rm-half { display: flex; align-items: flex-start; font-family: var(--rm-display); font-size: var(--rm-a1); line-height: 1.08; letter-spacing: -0.025em; }
+html[data-look="room"][data-look] .rm-half + .rm-half { margin-top: 6px; font-size: var(--rm-a2); line-height: 1.16; letter-spacing: -0.02em; }
+html[data-look="room"][data-look] .rm-answer[data-long] .rm-half:first-child { font-size: var(--rm-a3); line-height: 1.14; }
+html[data-look="room"][data-look] .rm-half b { font-weight: 700; text-wrap: balance; }
+html[data-look="room"][data-look] .rm-half > i { --rm-is: 0.8em; flex: none; width: var(--rm-is); height: var(--rm-is); margin: 0.17em calc(var(--rm-in) - var(--rm-is)) 0 0; }
+html[data-look="room"][data-look] .rm-half + .rm-half > i { --rm-is: 0.94em; margin-top: 0.12em; }
+html[data-look="room"][data-look] .rm-room .mt-band-text span, html[data-look="room"][data-look] .rm-room .mt-band-text[data-say]:not([data-say=""])::after { display: block; padding-top: 8px; font-size: 15px; line-height: 1.5; color: var(--rm-soft); }
+/* what stands elsewhere on the page is not said again: look.js leaves the rest of the line in data-say */
+html[data-look="room"][data-look] .rm-room .mt-band-text[data-say] span { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }
+html[data-look="room"][data-look] .rm-room .mt-band-text[data-say]:not([data-say=""])::after { content: attr(data-say); width: max-content; max-width: 100%; }
+html[data-look="room"][data-look] .rm-room .mt-band-act { margin: 14px 0 0 var(--rm-in); height: 48px; padding: 0 20px; border: 1px solid var(--rm-edge); border-radius: 8px; background: transparent; color: var(--rm-ink); font-size: 16px; font-weight: 600; }
+html[data-look="room"][data-look] .rm-room .mt-band[data-s="fault"] .mt-band-act { border-color: transparent; background: var(--rm-lime); color: var(--rm-forest); font-weight: 700; }
+/* the way to the fix is not needed while the fix itself is open */
+html[data-look="room"][data-look] .rm-room[data-told] .mt-band-act { display: none; }
+html[data-look="room"][data-look] .rm-room .mt-band .ui-link { color: var(--rm-ink); text-decoration: underline; text-underline-offset: 3px; }
+html[data-look="room"][data-look] .rm-room .mt-pill { width: max-content; height: auto; margin: 8px 0 0 var(--rm-in); padding: 0; border-radius: 0; background: none; color: var(--c); font-size: 15px; font-weight: 600; }
+html[data-look="room"][data-look] .rm-room .mt-pill i, html[data-look="room"][data-look] .rm-room .mt-pill[data-told] { display: none; }
+
+/* the row of buttons in the top right corner keeps its place, with and without the dock */
+html[data-look="room"][data-look] .rm-room .mt-head-actions { display: flex; align-items: center; gap: 8px; }
+html[data-look="room"][data-look] .rm-text .mt-head-actions { position: absolute; z-index: 6; right: 24px; top: 12px; }
+html[data-look="room"][data-look] .rm-room #mt-check { min-width: 0; height: 36px; padding: 0 16px; border: 1px solid var(--rm-edge); border-radius: 8px; background: transparent; color: var(--rm-ink); font-size: 14px; }
+html[data-look="room"][data-look] .rm-room #mt-check:hover:not(:disabled) { filter: none; background: var(--rm-well); }
+html[data-look="room"][data-look] .rm-room:not([data-main]) #mt-check { border-color: transparent; background: var(--rm-lime); color: var(--rm-forest); }
+html[data-look="room"][data-look] .rm-room:not([data-main]) #mt-check:hover:not(:disabled) { background: #d2f49b; }
+html[data-look="room"][data-look] .rm-room .mt-alerts-btn { border: 0; border-radius: 8px; background: transparent; color: var(--rm-ink); }
+html[data-look="room"][data-look] .rm-room .mt-alerts-btn:is(:hover, [aria-expanded="true"]) { background: var(--rm-well); color: var(--rm-ink); }
+html[data-look="room"][data-look] .rm-room .mt-head { position: static; margin: 0 8px 0 0; }
+html[data-look="room"][data-look] .rm-room .mt-map-title { display: none; }
+html[data-look="room"][data-look] .rm-room .mt-view { gap: 4px; padding: 0; border: 0; border-radius: 0; background: none; }
+html[data-look="room"][data-look] .rm-room .mt-view button { height: 36px; padding: 0 8px; border-radius: 8px; background: transparent; box-shadow: none; color: var(--rm-soft); font-size: 14px; font-weight: 600; white-space: nowrap; }
+html[data-look="room"][data-look] .rm-room .mt-view button:hover:not(:disabled) { background: var(--rm-well); }
+html[data-look="room"][data-look] .rm-room .mt-view button[aria-pressed="true"] { color: var(--rm-ink); text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 6px; }
+
+/* the names in the room are the buttons of the product. The drawing brings the parts and the rails */
+html[data-look="room"][data-look] .rm-room .mt-path { --rm-free-r: 0px; position: absolute; inset: 0; display: block; padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; pointer-events: none; }
+html[data-look="room"][data-look] .rm-room .mt-path :is(.mt-node, .mt-twin, .mt-twin-note) { pointer-events: auto; }
+html[data-look="room"][data-look] .rm-room :is(.mt-views, .mt-map) { position: absolute; inset: 0; min-height: 0 !important; overflow: visible !important; }
+html[data-look="room"][data-look] .rm-room :is(.mt-lines, .mt-pc-label) { display: none; }
+html[data-look="room"][data-look] .rm-room .mt-node { left: 0 !important; top: 0 !important; display: flex; align-items: center; gap: 8px; width: max-content; height: 28px; padding: 0 10px 0 6px; border: 0; border-radius: 4px; background: #17413a; box-shadow: none; color: var(--rm-ink); cursor: pointer; transform: translate(calc(var(--rx, 0) * 1px), calc(var(--ry, 0) * 1px)); transition: transform 0.6s var(--rm-ease), background-color 0.12s var(--rm-ease), opacity 0.24s var(--rm-ease); }
+html[data-look="room"][data-look] .rm-room .mt-node:is(:hover, :focus-visible) { z-index: 5; background: #21544b; }
+html[data-look="room"][data-look] .rm-room .mt-node::after { content: attr(data-word) !important; position: static !important; font-size: 14px; line-height: 17px; color: var(--rm-soft); white-space: nowrap; animation: none !important; box-shadow: none !important; }
+/* the tick alone says "Working". The word comes back for somebody who points at the name */
+html[data-look="room"][data-look] .rm-room .mt-node[data-calm]:not(:hover, :focus-visible)::after { content: none !important; }
+/* the visit line right above says it with its word: here it is only a name, so no ring stands without its word */
+html[data-look="room"][data-look] .rm-room .mt-node[data-plain]:not(:hover, :focus-visible) { padding-left: 10px; }
+html[data-look="room"][data-look] .rm-room .mt-node[data-plain]:not(:hover, :focus-visible)::before { display: none; }
+html[data-look="room"][data-look] .rm-room .mt-node strong { align-self: auto; overflow: visible; font-size: 14px; font-weight: 600; line-height: 18px; }
+html[data-look="room"][data-look] .rm-room .mt-node :is(.mt-n-ic, .mt-n-line, .mt-hw) { display: none; }
+html[data-look="room"][data-look] .rm-room .mt-node[data-mark="fault"]::after { font-weight: 600; color: var(--rm-bad); }
+html[data-look="room"][data-look] .rm-room .mt-node:is([data-mark="look"], [data-mark="expect"])::after { color: var(--rm-look); }
+html[data-look="room"][data-look] .rm-room .mt-node[data-node="pc"] { height: 26px; padding: 0 8px; background: transparent; }
+html[data-look="room"][data-look] .rm-room .mt-node[data-node="pc"]::before { content: "Server PC"; font-size: 14px; font-weight: 600; line-height: 18px; color: var(--rm-soft); }
+html[data-look="room"][data-look] .rm-room .mt-node[data-node="pc"]::after { content: none !important; }
+html[data-look="room"][data-look] .rm-room .mt-node[data-node="pc"]:hover { background: var(--rm-well); }
+
+/* while one part has a fault the others step back. The names stay readable, and the parts that get nothing stay clear */
+html[data-look="room"][data-look] .rm-room .mt-node[data-dim] { background: rgba(23, 65, 58, 0.7); color: #a9c0b4; --rm-good: #5f9a76; --rm-none: #7f9488; }
+html[data-look="room"][data-look] .rm-room .mt-node[data-dim]::after { color: #93ab9f; }
+html[data-look="room"][data-look] .rm-room .mt-node[data-dim][data-mark="expect"] { background: #17413a; color: var(--rm-ink); }
+html[data-look="room"][data-look] .rm-room .mt-node[data-dim][data-mark="expect"]::after { color: var(--rm-look); }
+/* a name without a free place comes back for the keyboard, over its part */
+html[data-look="room"][data-look] .rm-room .mt-node[data-node="pc"][data-dim]:not(:hover) { background: transparent; }
+html[data-look="room"][data-look] .rm-room .mt-node[data-lost]:not(:focus-visible) { opacity: 0; pointer-events: none; }
+/* the part everything is about is the strongest name in the room. With a fault it is one unit with its sign */
+html[data-look="room"][data-look] .rm-room .mt-node[data-loud] { z-index: 4; gap: 0 10px; height: 40px; padding: 0 14px 0 10px; background: #17413a; color: #ffffff; --rm-is: 22px; }
+html[data-look="room"][data-look] .rm-room .mt-node[data-loud] strong { font-size: 16px; font-weight: 700; line-height: 20px; }
+html[data-look="room"][data-look] .rm-room .mt-node[data-loud]::after { font-size: 15px; font-weight: 700; line-height: 20px; }
+/* its sign says "Fault" */
+html[data-look="room"][data-look] .rm-room .mt-node[data-signed]:not(:hover, :focus-visible)::after { content: none !important; }
+html[data-look="room"][data-look] .rm-room .mt-node[data-loud]:is([data-mark="fault"], [data-signed]) { padding: 0 14px 0 12px; }
+html[data-look="room"][data-look] .rm-room .mt-node[data-signed] { height: 32px; min-height: 0; }
+html[data-look="room"][data-look] .rm-room .mt-node[data-loud]:is([data-mark="fault"], [data-signed])::before { display: none; }
+
+html[data-look="room"][data-look] .rm-room .mt-node[data-node="pc"][data-loud] { height: 32px; background: #17413a; }
+html[data-look="room"][data-look] .rm-room .mt-node[data-node="pc"][data-loud]::before { display: inline; font-size: 16px; font-weight: 700; line-height: 20px; color: #ffffff; }
+/* the only white area in the room */
+html[data-look="room"][data-look] .rm-sign { position: absolute; z-index: 5; left: 0; top: 0; width: 40px; height: 40px; margin: -56px 0 0 -20px; display: grid; place-items: center; border-radius: 4px; background: #ffffff; pointer-events: none; transition: transform 0.6s var(--rm-ease); }
+html[data-look="room"][data-look] .rm-sign[hidden] { display: none; }
+html[data-look="room"][data-look] .rm-sign .room-mark { --rm-c: #b3241c; --rm-is: 30px; }
+html[data-look="room"][data-look] .rm-sign .room-mark[data-mark="look"] { --rm-c: #8a5200; }
+html[data-look="room"][data-look] .rm-sign .room-mark[data-mark="unknown"] { --rm-c: #4a5c53; }
+html[data-look="room"][data-look] .rm-sign::after { content: ""; position: absolute; left: 50%; top: 100%; width: 3px; height: 16px; margin-left: -1.5px; background: #ffffff; }
+
+/* the 3D view stands in the place of the drawing, with one quiet line at its foot */
+html[data-look="room"][data-look] .rm-room .mt-twin { position: absolute; inset: 0; }
+html[data-look="room"][data-look] .rm-room .mt-twin[hidden] { display: none; }
+html[data-look="room"][data-look] .rm-room .mt-twin-stage { position: absolute; inset: 0; border-radius: 0; }
+html[data-look="room"][data-look] .rm-room .mt-twin-foot { position: absolute; left: 0; right: 0; bottom: 6px; flex-wrap: nowrap; gap: 4px 16px; min-height: 28px; padding: 0 24px 0 var(--rm-pad); font-size: 13px; color: var(--rm-soft); }
+html[data-look="room"][data-look] .rm-room .mt-twin-legend { flex: 1 1 0; gap: 0 14px; }
+html[data-look="room"][data-look] .rm-room[data-dock] .mt-twin-legend-cap { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+html[data-look="room"][data-look] .rm-room[data-dock] .mt-twin-foot { gap: 4px; }
+html[data-look="room"][data-look] .rm-room[data-dock] .mt-twin-foot button { padding: 0 5px; }
+html[data-look="room"][data-look] .rm-room[data-dock] .mt-twin-legend { gap: 0 8px; }
+html[data-look="room"][data-look] .rm-room:is([data-dock], [data-mode="mid"], [data-mode="low"]) .mt-twin-turn { display: none; }
+html[data-look="room"][data-look] .rm-room[data-past] .mt-twin-foot { visibility: hidden; }
+html[data-look="room"][data-look] .rm-room .mt-twin-legend-cap { font-weight: 400; color: inherit; opacity: 1; }
+html[data-look="room"][data-look] .rm-room :is(.mt-play-open, .mt-twin-more) { height: 28px; padding: 0 8px; border: 0; background: transparent; color: var(--rm-ink); text-decoration: underline; text-underline-offset: 3px; }
+html[data-look="room"][data-look] .rm-room :is(.mt-play-open, .mt-twin-more):hover { background: var(--rm-well); }
+html[data-look="room"][data-look] .rm-room .mt-twin-turn { top: auto; right: auto; left: var(--rm-pad); bottom: 36px; font-size: 13px; color: var(--rm-soft); }
+html[data-look="room"][data-look] .rm-room .mt-play-tag { display: none; }
+html[data-look="room"][data-look] .rm-room .mt-twin-note { position: absolute; left: var(--rm-pad); bottom: 8px; max-width: 520px; margin: 0; font-size: 13px; color: var(--rm-soft); }
+html[data-look="room"][data-look] .rm-room .mt-twin-wait { color: var(--rm-soft); }
+/* a past moment: nobody may read it as now. The dock stays outside the frame, it is about now */
+html[data-look="room"][data-look] .rm-room[data-past]::after { content: ""; position: absolute; z-index: 8; inset: 0 var(--rm-free-r) 0 0; border: 3px dashed #fffefa; pointer-events: none; }
+html[data-look="room"][data-look] .rm-past { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; width: max-content; max-width: calc(100% - var(--rm-free-r)); margin: 14px 0 0; }
+html[data-look="room"][data-look] .rm-past[hidden] { display: none; }
+html[data-look="room"][data-look] .rm-past b { font-family: var(--rm-display); font-size: var(--rm-a3); font-weight: 700; line-height: 1.14; letter-spacing: -0.02em; }
+html[data-look="room"][data-look] .rm-past button { height: 36px; padding: 0 14px; border: 1px solid var(--rm-edge); border-radius: 8px; background: transparent; color: var(--rm-ink); font: inherit; font-size: 14px; font-weight: 600; white-space: nowrap; cursor: pointer; }
+/* the answer of now steps back: one small line that says "Now" */
+html[data-look="room"][data-look] .rm-room .rm-past:not([hidden]) + .mt-band { display: block; margin-top: 6px; }
+html[data-look="room"][data-look] .rm-room .rm-past:not([hidden]) + .mt-band :is(.rm-answer, .mt-band-act, .mt-pill, .mt-band-text > span) { display: none; }
+html[data-look="room"][data-look] .rm-room .rm-past:not([hidden]) + .mt-band .mt-band-text { margin-left: 0; }
+html[data-look="room"][data-look] .rm-room .rm-past:not([hidden]) + .mt-band .mt-band-text::after { content: none !important; }
+html[data-look="room"][data-look] .rm-room .rm-past:not([hidden]) + .mt-band .mt-band-text strong { position: static; width: auto; height: auto; overflow: visible; clip-path: none; font-family: inherit; font-size: 14px; font-weight: 400; line-height: 1.45; letter-spacing: 0; color: var(--rm-soft); }
+/* where the dock lies between the parts of the room the frame goes behind it: the dock is about now */
+html[data-look="room"][data-look] .rm-room[data-past]:is([data-mode="phone"], [data-mode="mid"], [data-mode="low"]) .rm-dock { position: relative; z-index: 9; }
+html[data-look="room"][data-look] .rm-room .rm-past:not([hidden]) + .mt-band .mt-band-text strong::before, html[data-look="room"][data-look] .rm-room[data-past] .rm-dock :is(.mt-fault-head strong, .mt-local-top h3)::before { content: "Now: "; }
+html[data-look="room"][data-look] .rm-past button:hover { background: var(--rm-well); }
+
+/* The 3D scene of the room (maintenanceTwin.js). It takes every colour from here, the same in light and dark. The
+   signs of the states are the .room-mark of the look. */
+html[data-look="room"][data-look] .mt-twin {
+    /* states: working, fault, needs a look, not checked */
+    --tw-green: #8fd6a0; --tw-red: #ff9a90; --tw-amber: #ffc560; --tw-graphite: #a3b5aa;
+    /* the hall. A body shows its colour on the top, the front of it then is #2a6350 and the front of a frame #1f5141 */
+    --tw-ground: #0f3329; --tw-floor: #143d31; --tw-shade: #061d17;
+    --tw-plate: #1a4a3b; --tw-glass: #3d7d68; --tw-screen-body: #2f6b57; --tw-slot: #1d4c3d;
+    --tw-edge3d: #7fb39c; --tw-rail-line: #5f9a82; --tw-card-solid: #3d7d68; --tw-dot: transparent;
+    /* the pictures on the screens, from dark to light */
+    --tw-pic-1: #0b2a21; --tw-pic-2: #2f7a55; --tw-pic-3: #8fd6a0; --tw-pic-4: #f2fbe0;
+    /* real events: a sign off is lime, the test sign off (path check) a paler lime */
+    --tw-blue: #c4ee83; --tw-violet: #e6f7c8;
+    /* names */
+    --tw-ink: #fffefa; --tw-soft: #bcd6c6; --tw-chip: #17413a; --tw-chip-edge: transparent;
+    /* the marks on the dark ground */
+    --rm-good: #8fd6a0; --rm-look: #ffc560; --rm-bad: #ff9a90; --rm-none: #a3b5aa; --rm-is: 18px;
+}
+html[data-look="room"][data-look] .mt-twin-stage { border-radius: 0; }
+/* a cut way is amber in the room, like the walls that get nothing. Only the broken part is red */
+html[data-look="room"][data-look] .mt-key[data-c="cut"] i { background: repeating-linear-gradient(90deg, var(--tw-amber) 0 4px, transparent 4px 7px); }
+/* a part in focus: the note would stand on the legend, and nobody turns the room then */
+html[data-look="room"][data-look] .rm-room[data-focus] .mt-twin-turn { display: none; }
+html[data-look="room"][data-look] .mt-twin .lab { --g: 8px; box-sizing: border-box; height: 28px; padding: 0 10px 0 6px; border: 0; border-radius: 4px; background: var(--tw-chip); box-shadow: none; font-size: 14px; line-height: 28px; transition: opacity 240ms cubic-bezier(0.2, 0, 0, 1); }
+html[data-look="room"][data-look] .mt-twin .lab > b { gap: 8px; font-weight: 600; }
+html[data-look="room"][data-look] .mt-twin .lab > b em { font-size: 14px; font-weight: 400; }
+html[data-look="room"][data-look] .mt-twin .lab > b i { width: var(--rm-is); height: var(--rm-is); border-radius: 0; box-shadow: none; }
+html[data-look="room"][data-look] .mt-twin .lab.sig > b i { width: 8px; height: 8px; margin-left: 4px; border-radius: 50%; }
+html[data-look="room"][data-look] .mt-twin .lab[data-part="hw"] { padding: 0 8px; background: transparent; color: var(--tw-soft); }
+/* the state in words is only for a screen reader here, the sign shows it */
+html[data-look="room"][data-look] .mt-twin .lab .sub { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); }
+/* one part in focus: the names of the others step back like in the flat picture */
+html[data-look="room"][data-look] .mt-twin .lab.is-dim { background: #153b34; color: #b0c7bb; --rm-good: #6fb084; --rm-none: #93a79b; }
+html[data-look="room"][data-look] .mt-twin .lab.is-out { opacity: 0; }
+html[data-look="room"][data-look] .mt-twin-labels .links line { stroke: var(--tw-edge3d); stroke-width: 1px; }
+/* the sign of a fault stands on a pole over its part, and the name of the part is joined to it */
+html[data-look="room"][data-look] .mt-twin .lab.is-unit { height: 40px; padding: 0 14px 0 12px; border-radius: 0 4px 4px 0; font-size: 16px; line-height: 40px; }
+html[data-look="room"][data-look] .mt-twin .lab.is-unit.is-left { padding: 0 12px 0 14px; border-radius: 4px 0 0 4px; }
+html[data-look="room"][data-look] .mt-twin .lab.is-unit .room-mark { display: none; }
+html[data-look="room"][data-look] .mt-twin-sign { --rm-is: 30px; --rm-bad: #b3241c; position: absolute; left: 0; top: 0; width: 40px; height: 40px; margin: -56px 0 0 -20px; display: grid; place-items: center; border-radius: 4px; background: #ffffff; }
+html[data-look="room"][data-look] .mt-twin-sign::after { content: ""; position: absolute; left: 50%; top: 100%; width: 3px; height: 16px; margin-left: -1.5px; background: #ffffff; }
+html[data-look="room"][data-look] .mt-twin-stage.compact .lab { --g: 5px; --rm-is: 14px; height: 20px; padding: 0 7px 0 4px; font-size: 12px; line-height: 20px; }
+html[data-look="room"][data-look] .mt-twin-stage.compact .lab > b { gap: 5px; }
+html[data-look="room"][data-look] .mt-twin-stage.compact .lab > b em { font-size: 12px; }
+html[data-look="room"][data-look] .mt-twin-stage.compact .lab.is-unit { height: 28px; padding: 0 9px 0 8px; font-size: 13px; line-height: 28px; }
+html[data-look="room"][data-look] .mt-twin-stage.compact .mt-twin-sign { --rm-is: 21px; width: 28px; height: 28px; margin: -38px 0 0 -14px; }
+html[data-look="room"][data-look] .mt-twin-stage.compact .mt-twin-sign::after { height: 10px; width: 2px; margin-left: -1px; }
+/* on a phone the signs stand alone, and only a part that needs somebody says its name */
+html[data-look="room"][data-look] .mt-twin-stage.narrow .lab:not([data-k="fault"], [data-k="look"], [data-k="expect"], .sig) { padding: 0 3px; }
+html[data-look="room"][data-look] .mt-twin-stage.narrow .lab:not([data-k="fault"], [data-k="look"], [data-k="expect"], .sig) :is(.tt, em) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+html[data-look="room"][data-look] .mt-twin-stage.narrow .lab[data-part="hw"] { visibility: hidden; padding: 0; width: 0; }
+@media (prefers-reduced-motion: reduce) {
+    html[data-look="room"][data-look] .mt-twin .lab { transition: none; }
+}
+
+/* 6. The dock at the right side of the room: one calm column, the next step first */
+html[data-look="room"][data-look] .rm-dock { box-sizing: border-box; background: #17413a; }
+html[data-look="room"][data-look] .rm-room:not([data-dock]) .rm-dock { display: none; }
+html[data-look="room"][data-look] .rm-dock-in { display: flex; flex-direction: column; box-sizing: border-box; padding: 16px 24px 12px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: #5f9a82 transparent; }
+html[data-look="room"][data-look] .rm-room[data-mode="wide"] .rm-dock { position: absolute; z-index: 5; right: 0; top: 0; bottom: 0; width: var(--rm-dock); padding: 60px 0 0; border-left: 1px solid var(--rm-line); }
+html[data-look="room"][data-look] .rm-room[data-mode="wide"] .rm-dock::before { content: ""; position: absolute; left: 0; right: 0; top: 59px; border-top: 1px solid var(--rm-line); }
+html[data-look="room"][data-look] .rm-room[data-mode="wide"] .rm-dock-in { height: 100%; }
+/* the links at the end stand at the foot of the dock, also when there is little above them */
+html[data-look="room"][data-look] .rm-dock-in > :has(> .mt-fault:not([hidden])) { display: flex; flex-direction: column; flex: 1 0 auto; }
+html[data-look="room"][data-look] .rm-dock .mt-fault { position: relative; display: flex; flex-direction: column; flex: 1 0 auto; margin: 0; padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; color: var(--rm-ink); font-size: 14px; animation: rm-in 0.24s var(--rm-ease); user-select: text; -webkit-user-select: text; }
+html[data-look="room"][data-look] .rm-dock .mt-fault[hidden] { display: none; }
+html[data-look="room"][data-look] .rm-dock .mt-fault::before { display: none; }
+@keyframes rm-in { from { opacity: 0; } }
+html[data-look="room"][data-look] .rm-dock .mt-fault-body { display: block; }
+html[data-look="room"][data-look] .rm-dock .mt-fault-head { display: block; padding: 0 36px 12px 0; line-height: 1.45; }
+html[data-look="room"][data-look] .rm-dock .mt-fault-tag { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+html[data-look="room"][data-look] .rm-dock .mt-fault-head strong { font-size: 14px; font-weight: 600; line-height: 1.4; letter-spacing: 0; }
+html[data-look="room"][data-look] .rm-dock .mt-fault-sub { display: block; font-size: 13px; line-height: 1.4; color: var(--rm-soft); }
+html[data-look="room"][data-look] .rm-dock .mt-fault .mt-x { z-index: 1; top: -6px; right: -8px; width: 32px; height: 32px; border-radius: 8px; background: transparent; color: var(--rm-soft); }
+html[data-look="room"][data-look] .rm-dock .mt-fault .mt-x:hover { background: var(--rm-well); color: var(--rm-ink); }
+/* the answer beside the dock names this incident, and the room shows what gets nothing: the dock starts with the way out */
+html[data-look="room"][data-look] .rm-room[data-told] :is(.mt-fault-head strong, .mt-eff) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+/* what the head said stands in the facts below, with the time of the last check (look.js) */
+html[data-look="room"][data-look] .rm-room[data-told] .mt-fault-sub { display: none; }
+html[data-look="room"][data-look] .rm-facts { margin: 6px 0 0; font-size: 13px; line-height: 1.45; color: var(--rm-soft); }
+html[data-look="room"][data-look] .rm-text .rm-facts { margin: 6px 0 0 var(--rm-in); }
+/* the same names as in the picture, for the parts it leaves out */
+html[data-look="room"][data-look] .rm-also { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-height: 40px; box-sizing: border-box; padding: 6px var(--rm-pad); background: #0f3329; }
+html[data-look="room"][data-look] .rm-room:not([data-also]) .rm-also { display: none; }
+html[data-look="room"][data-look] .rm-room[data-mode="wide"] .rm-also { position: absolute; z-index: 4; left: 0; right: var(--rm-free-r); bottom: var(--rm-strip); }
+html[data-look="room"][data-look] .rm-also button { display: flex; align-items: center; gap: 8px; min-height: 28px; padding: 4px 10px 4px 6px; border: 0; border-radius: 4px; background: #17413a; font: inherit; font-size: 14px; line-height: 18px; text-align: left; color: var(--rm-soft); cursor: pointer; }
+html[data-look="room"][data-look] .rm-also button:hover { background: #21544b; }
+html[data-look="room"][data-look] .rm-also b { font-weight: 600; white-space: nowrap; color: var(--rm-ink); }
+html[data-look="room"][data-look] .rm-also [data-mark="fault"] { --rm-is: 18px; color: var(--rm-bad); }
+html[data-look="room"][data-look] .rm-also :is([data-mark="look"], [data-mark="expect"]) { color: var(--rm-look); }
+html[data-look="room"][data-look] .rm-room[data-told] .mt-fault-head { padding: 0; }
+html[data-look="room"][data-look] .rm-dock .mt-eff { display: block; margin: 0 0 12px; font-size: 14px; line-height: 1.45; color: var(--rm-soft); }
+html[data-look="room"][data-look] .rm-room[data-told] .rm-dock .mt-eff { padding-right: 32px; }
+html[data-look="room"][data-look] .rm-dock .mt-eff li { display: block; }
+html[data-look="room"][data-look] .rm-dock .mt-eff svg { display: none; }
+html[data-look="room"][data-look] .rm-dock .mt-todo { margin: 0; padding: 0; border: 0; font-size: 15px; line-height: 1.5; }
+html[data-look="room"][data-look] .rm-room:not([data-told]) .rm-dock .mt-todo { padding-top: 12px; border-top: 1px solid var(--rm-line); }
+html[data-look="room"][data-look] .rm-dock .mt-go, html[data-look="room"][data-look] .rm-dock .mt-go:has(> .mt-do[data-s]) { padding: 0; border-radius: 0; background: none; }
+html[data-look="room"][data-look] .rm-dock .mt-go-k { font-size: 13px; font-weight: 400; line-height: 1.4; color: var(--rm-soft); }
+html[data-look="room"][data-look] .rm-dock .mt-do { margin: 0; }
+html[data-look="room"][data-look] .rm-dock .mt-go .mt-go-q { margin: 2px 0 0; font-size: 20px; font-weight: 600; line-height: 1.3; letter-spacing: -0.01em; }
+html[data-look="room"][data-look] .rm-dock .mt-go .mt-go-why { margin: 6px 0 0; font-size: 15px; line-height: 1.45; color: var(--rm-ink); }
+html[data-look="room"][data-look] .rm-dock .mt-go .mt-btns { margin: 18px 0 0; }
+html[data-look="room"][data-look] .rm-dock .mt-btn { border: 1px solid var(--rm-edge); border-radius: 8px; background: transparent; color: var(--rm-ink); }
+html[data-look="room"][data-look] .rm-dock .mt-btn:hover { background: var(--rm-well); }
+html[data-look="room"][data-look] .rm-dock .mt-go .mt-btn.is-main { width: 100%; min-height: 56px; border-color: transparent; background: var(--rm-lime); color: #10392d; font-size: 16px; font-weight: 700; }
+html[data-look="room"][data-look] .rm-dock .mt-go .mt-btn.is-main:hover { background: #d2f49b; }
+html[data-look="room"][data-look] .rm-dock .mt-btn:active { transform: none; }
+html[data-look="room"][data-look] .rm-dock details > summary, html[data-look="room"][data-look] .rm-causes { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 0; border: 0; background: none; font: inherit; font-size: 14px; font-weight: 400; color: var(--rm-soft); list-style: none; cursor: pointer; }
+html[data-look="room"][data-look] .rm-dock .mt-go details > summary { margin-top: 10px; }
+html[data-look="room"][data-look] .rm-dock details > summary::-webkit-details-marker { display: none; }
+html[data-look="room"][data-look] .rm-dock details > summary::before, html[data-look="room"][data-look] .rm-causes::before { content: ""; width: 6px; height: 6px; margin: 0 2px 0 3px; border: solid currentColor; border-width: 1.6px 1.6px 0 0; transform: rotate(45deg); transition: transform 0.12s var(--rm-ease); }
+html[data-look="room"][data-look] .rm-dock details[open] > summary::before, html[data-look="room"][data-look] .rm-causes[aria-expanded="true"]::before { transform: rotate(135deg); }
+html[data-look="room"][data-look] .rm-dock details > summary:hover, html[data-look="room"][data-look] .rm-causes:hover { color: var(--rm-ink); }
+html[data-look="room"][data-look] .rm-dock .mt-proc { margin: 0; padding: 0; border: 0; font-size: 13px; line-height: 1.5; }
+html[data-look="room"][data-look] .rm-dock .mt-known { position: relative; margin: 12px 0 0; padding: 16px 0 0; border-top: 1px solid var(--rm-line); font-size: 14px; line-height: 1.45; }
+html[data-look="room"][data-look] .rm-dock .mt-known h4 { margin: 0 0 4px; font-size: 14px; font-weight: 600; line-height: 1.4; }
+html[data-look="room"][data-look] .rm-dock .mt-flag { display: block; padding: 0; font-size: 14px; line-height: 1.45; }
+html[data-look="room"][data-look] .rm-dock .mt-flag > span { padding: 0; }
+html[data-look="room"][data-look] .rm-dock .mt-flag > span::before { display: none; }
+html[data-look="room"][data-look] .rm-dock .mt-flag b { font-weight: 400; color: var(--rm-soft); }
+/* the heading above already says that this was found */
+html[data-look="room"][data-look] .rm-dock .mt-known:has(> h4) .mt-flag b { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+html[data-look="room"][data-look] .rm-dock .mt-known:has(> h4) .mt-flag > span { display: block; }
+html[data-look="room"][data-look] .rm-dock .mt-known:has(> h4) .mt-flag > span::first-letter { text-transform: uppercase; }
+/* the answer itself is the first part of what was found: only the rest stands here (look.js) */
+html[data-look="room"][data-look] .rm-dock .mt-flag > span[data-rest] { font-size: 0; }
+html[data-look="room"][data-look] .rm-dock .mt-flag > span[data-rest]::after { content: attr(data-rest); font-size: 14px; }
+html[data-look="room"][data-look] .rm-dock[data-air] .mt-flag > span[data-rest]::after { font-size: 15px; }
+/* "Check now" stands above, so its twin is a small round arrow in the line of what was found */
+html[data-look="room"][data-look] .rm-dock .mt-flag { text-wrap: pretty; }
+html[data-look="room"][data-look] .rm-dock .mt-flag .mt-btn { position: absolute; right: -6px; top: 12px; width: 28px; min-width: 0; height: 28px; min-height: 0; padding: 0; overflow: hidden; border: 0; border-radius: 8px; background: none; color: transparent; font-size: 0; }
+html[data-look="room"][data-look] .rm-dock .mt-flag .mt-btn::before { content: ""; position: absolute; inset: 6px; background: var(--rm-soft); -webkit-mask: var(--rm-i-again) center / contain no-repeat; mask: var(--rm-i-again) center / contain no-repeat; }
+html[data-look="room"][data-look] .rm-dock .mt-flag .mt-btn:hover { background: var(--rm-well); }
+html[data-look="room"][data-look] .rm-dock .mt-flag .mt-btn:hover::before { background: var(--rm-ink); }
+html[data-look="room"][data-look] .rm-dock .mt-flag .mt-btn:disabled { opacity: 0.5; }
+html[data-look="room"][data-look] .rm-dock .mt-known:not(:has(> h4)) .mt-flag { padding-right: 36px; }
+/* the possible causes are folded until somebody asks */
+html[data-look="room"][data-look] .rm-causes { margin-top: 4px; }
+html[data-look="room"][data-look] .rm-dock .mt-adv { height: 0; margin: 0; padding: 0; overflow: hidden; visibility: hidden; opacity: 0; border: 0; border-radius: 0; background: none; interpolate-size: allow-keywords; transition: height 0.24s var(--rm-ease), opacity 0.24s var(--rm-ease), visibility 0s 0.24s; }
+html[data-look="room"][data-look] .rm-dock[data-causes] .mt-adv { height: auto; visibility: visible; opacity: 1; transition: height 0.24s var(--rm-ease), opacity 0.24s var(--rm-ease), visibility 0s; }
+html[data-look="room"][data-look] .rm-dock .mt-adv-head { font-size: 13px; font-weight: 400; letter-spacing: 0; text-transform: none; color: var(--rm-soft); }
+html[data-look="room"][data-look] .rm-dock .mt-adv-head b { font-weight: 400; }
+html[data-look="room"][data-look] .rm-dock .mt-adv-head svg { display: none; }
+html[data-look="room"][data-look] .rm-dock .mt-adv > p { margin: 0 0 4px; font-size: 14px; line-height: 1.45; }
+html[data-look="room"][data-look] .rm-dock .mt-cause { grid-template-columns: 76px minmax(0, 1fr); gap: 0; font-size: 14px; line-height: 1.45; }
+html[data-look="room"][data-look] .rm-dock .mt-fault .mt-cause + .mt-cause { margin-top: 2px; }
+html[data-look="room"][data-look] .rm-dock .mt-likely, html[data-look="room"][data-look] .rm-dock .mt-likely.is-low { margin: 0; padding: 0; border-radius: 0; background: none; color: var(--rm-soft); font-size: 13px; font-weight: 400; line-height: 20px; }
+html[data-look="room"][data-look] .rm-dock .mt-fault-foot { margin: auto 0 0; padding: 14px 0 0; border: 0; }
+/* the last row keeps its place at the foot, a longer text goes under it */
+html[data-look="room"][data-look] .rm-room[data-mode="wide"] .rm-dock-in { padding-bottom: 0; }
+html[data-look="room"][data-look] .rm-room[data-mode="wide"] .rm-dock .mt-fault-foot { position: sticky; z-index: 1; bottom: 0; box-sizing: border-box; width: 100%; padding: 12px 0 14px; background: #17413a; box-shadow: 0 14px 0 #17413a; }
+html[data-look="room"][data-look] .rm-room[data-mode="wide"] .rm-dock[data-over] .mt-fault-foot::after { content: ""; position: absolute; left: 0; right: 0; bottom: 100%; height: 40px; background: linear-gradient(rgba(23, 65, 58, 0), #17413a 85%); pointer-events: none; }
+html[data-look="room"][data-look] .rm-room[data-mode="wide"] .rm-dock[data-two][data-over] .mt-fault-foot::after { bottom: calc(100% + 30px); }
+html[data-look="room"][data-look] .rm-room[data-mode="wide"] .rm-dock .mt-fault-foot::before { content: ""; position: absolute; left: 0; right: 0; top: 0; border-top: 1px solid var(--rm-line); }
+/* room left in the dock: a little more air */
+html[data-look="room"][data-look] .rm-dock[data-air] .mt-todo { padding-top: 8px; }
+html[data-look="room"][data-look] .rm-dock[data-air] .mt-go .mt-go-q { margin-top: 4px; font-size: 22px; }
+html[data-look="room"][data-look] .rm-dock[data-air] .mt-go .mt-go-why { margin-top: 8px; font-size: 16px; line-height: 1.5; }
+html[data-look="room"][data-look] .rm-dock[data-air] .mt-go .mt-btns { margin-top: 24px; }
+html[data-look="room"][data-look] .rm-dock[data-air] .mt-known { margin-top: 24px; padding-top: 24px; }
+html[data-look="room"][data-look] .rm-dock[data-air] .mt-known :is(h4, .mt-flag) { font-size: 15px; line-height: 1.5; }
+html[data-look="room"][data-look] .rm-dock[data-air] .mt-flag .mt-btn { top: 20px; }
+html[data-look="room"][data-look] .rm-dock[data-air] .rm-causes { margin-top: 8px; }
+/* a long reason folds after its first sentence when the dock is full */
+html[data-look="room"][data-look] .rm-rest-b { display: none; margin-left: 6px; padding: 0; border: 0; background: none; font: inherit; color: var(--rm-soft); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+html[data-look="room"][data-look] .rm-dock[data-tight~="1"] .mt-go-why:not([data-open]) .rm-rest { display: none; }
+html[data-look="room"][data-look] .rm-dock[data-tight~="1"] .mt-go-why:not([data-open]) .rm-rest-b { display: inline; }
+/* The database does not answer while an incident is open: the panel about the database comes first, because the answer is
+   about it. Of both panels only what matters now is open */
+html[data-look="room"][data-look] .rm-dock .mt-local-top h3 { margin: 0 0 4px; font-size: 14px; font-weight: 600; line-height: 1.4; }
+html[data-look="room"][data-look] .rm-dock .mt-local :is(p, li) { margin: 0; font-size: 14px; line-height: 1.45; }
+html[data-look="room"][data-look] .rm-dock .mt-local-do { margin: 12px 0 0; padding: 12px 0 0 !important; border-top: 1px solid var(--rm-line); }
+html[data-look="room"][data-look] .rm-dock .mt-local-do p.mt-go-k { font-size: 13px; }
+html[data-look="room"][data-look] .rm-dock .mt-local-do p.mt-go-q { margin: 2px 0 0; font-size: 20px; line-height: 1.3; }
+html[data-look="room"][data-look] .rm-dock .mt-local-do p.mt-go-why { margin: 6px 0 0; font-size: 15px; }
+html[data-look="room"][data-look] .rm-dock .mt-local-do :is(.mt-go-dont, .mt-go-tell, .mt-soft) { margin-top: 6px; }
+html[data-look="room"][data-look] .rm-more { display: flex; align-items: center; gap: 8px; min-height: 32px; margin-top: 6px; padding: 0; border: 0; background: none; font: inherit; font-size: 14px; color: var(--rm-soft); cursor: pointer; }
+html[data-look="room"][data-look] .rm-more:hover { color: var(--rm-ink); }
+html[data-look="room"][data-look] .rm-more::before { content: ""; width: 6px; height: 6px; margin: 0 2px 0 3px; border: solid currentColor; border-width: 1.6px 1.6px 0 0; transform: rotate(45deg); transition: transform 0.12s var(--rm-ease); }
+html[data-look="room"][data-look] .rm-more[aria-expanded="true"]::before { transform: rotate(135deg); }
+html[data-look="room"][data-look] .rm-dock:not([data-local]) .rm-more ~ .mt-local-part { display: none; }
+html[data-look="room"][data-look] .rm-dock .mt-local-part { margin: 12px 0 0; padding: 0; border: 0; }
+html[data-look="room"][data-look] .rm-dock .mt-local-part h4 { margin: 0 0 4px; font-size: 14px; font-weight: 600; line-height: 1.4; }
+html[data-look="room"][data-look] .rm-dock .mt-local-part ul { margin: 0; padding: 0; list-style: none; }
+html[data-look="room"][data-look] .rm-dock[data-rests] #mt-fault-slot { display: none; }
+/* what folds when it still does not fit comes back with "What can still be read" */
+html[data-look="room"][data-look] .rm-dock[data-tight~="1"]:not([data-local]) .mt-local-top h3 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+html[data-look="room"][data-look] .rm-dock[data-tight~="2"]:not([data-local]) :is(.mt-local-top p:nth-of-type(n + 2), .mt-local-do .mt-soft) { display: none; }
+html[data-look="room"][data-look] .rm-dock[data-tight~="3"] .rm-dock-in { padding-top: 10px; }
+html[data-look="room"][data-look] .rm-dock[data-tight~="3"] :is(.mt-known, .mt-local-do) { margin-top: 8px; padding-top: 8px !important; }
+html[data-look="room"][data-look] .rm-dock[data-tight~="3"] .mt-flag .mt-btn { top: 4px; }
+/* the tightest dock: the title of the findings is only read out, and the two folds share a line */
+html[data-look="room"][data-look] .rm-dock[data-tight~="4"] .mt-known > h4 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+html[data-look="room"][data-look] .rm-dock[data-tight~="4"] .mt-known .mt-flag { padding-right: 32px; }
+html[data-look="room"][data-look] .rm-dock[data-tight~="4"]:not([data-causes]) .mt-known:has(> .rm-causes:not([hidden])) + details:not([open]) { position: relative; width: max-content; margin: -32px 0 0 auto; }
+html[data-look="room"][data-look] .rm-dock[data-tight~="5"] .mt-go > :is(.mt-go-k, small):first-child { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+/* of the incident only its name, its fix when one waits, and the way to its file */
+html[data-look="room"][data-look] .rm-dock[data-two] #mt-fault-slot { margin-top: auto; padding-top: 10px; border-top: 1px solid var(--rm-line); background: #17413a; flex: none; }
+html[data-look="room"][data-look] .rm-room[data-mode="wide"] .rm-dock[data-two] #mt-fault-slot:not(:has(.mt-btn.is-main)) { position: sticky; z-index: 1; bottom: 0; }
+html[data-look="room"][data-look] .rm-dock[data-two] .mt-fault .mt-x, html[data-look="room"][data-look] .rm-dock[data-two] .mt-fault-foot::before { display: none; }
+html[data-look="room"][data-look] .rm-dock[data-two] .mt-fault .mt-fault-head { padding: 0; }
+html[data-look="room"][data-look] .rm-room .rm-dock[data-two] .mt-fault .mt-fault-head strong { position: static; width: auto; height: auto; overflow: visible; clip-path: none; }
+html[data-look="room"][data-look] .rm-dock[data-two] .mt-fault-body > :not(.mt-todo:has(.mt-btn.is-main:not(:disabled))), html[data-look="room"][data-look] .rm-dock[data-two] .mt-fault-sub { display: none; }
+html[data-look="room"][data-look] .rm-room[data-mode="wide"] .rm-dock[data-two] .mt-fault-foot { padding: 6px 0 14px; }
+html[data-look="room"][data-look] .rm-dock .mt-foot-links .ui-link { font-size: 14px; font-weight: 600; color: var(--rm-ink); text-decoration: underline; text-underline-offset: 3px; }
+html[data-look="room"][data-look] .rm-dock .mt-foot-links .mt-false { font-size: 13px; font-weight: 400; color: var(--rm-soft); text-decoration: none; }
+html[data-look="room"][data-look] .rm-dock .mt-foot-links .mt-false:hover { text-decoration: underline; }
+/* a part that somebody clicked: here the name is the heading */
+html[data-look="room"][data-look] .rm-dock #mt-part-slot .mt-fault-head strong { font-size: 20px; line-height: 1.3; }
+html[data-look="room"][data-look] .rm-dock .mt-todo h4 { font-size: 14px; font-weight: 600; line-height: 1.4; }
+html[data-look="room"][data-look] .rm-dock .mt-todo > h4 { margin: 0 0 4px; }
+html[data-look="room"][data-look] .rm-dock .mt-known .mt-soft { margin-top: 8px; font-size: 14px; }
+html[data-look="room"][data-look] .rm-room .mt-node[data-picked] { outline: 2px solid var(--rm-paper); outline-offset: 2px; }
+html[data-look="room"][data-look] .rm-dock .mt-local { padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; }
+
+/* 7. The strip at the foot of the room: the last 24 hours */
+html[data-look="room"][data-look] .rm-strip { position: absolute; z-index: 4; left: 0; right: var(--rm-free-r); bottom: 0; height: var(--rm-strip); display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 24px; box-sizing: border-box; padding: 0 32px 0 var(--rm-pad); border-top: 1px solid var(--rm-line); background: #0f3329; }
+html[data-look="room"][data-look] .rm-strip > b { font-size: 14px; font-weight: 600; white-space: nowrap; }
+html[data-look="room"][data-look] .rm-line { position: relative; height: 59px; font-variant-numeric: tabular-nums; }
+html[data-look="room"][data-look] .rm-line > * { position: absolute; }
+html[data-look="room"][data-look] .rm-line[data-play] { cursor: pointer; touch-action: pan-y; }
+html[data-look="room"][data-look] .rm-seg { top: 29px; height: 2px; background: var(--rm-good); }
+html[data-look="room"][data-look] .rm-seg[data-k="none"] { height: 0; background: none; border-top: 2px dashed #5f9a82; opacity: 1; }
+html[data-look="room"][data-look] .rm-seg[data-k="warn"] { background: var(--rm-look); }
+html[data-look="room"][data-look] .rm-seg[data-k="bad"] { background: var(--rm-bad); }
+html[data-look="room"][data-look] .rm-block { top: 23px; height: 14px; min-width: 6px; border-radius: 2px; background: var(--rm-bad); }
+html[data-look="room"][data-look] .rm-block[data-k="look"] { background: var(--rm-look); }
+html[data-look="room"][data-look] .rm-tick { top: 21px; width: 2px; height: 18px; margin-left: -1px; background: var(--rm-ink); }
+html[data-look="room"][data-look] .rm-dot { top: 26px; width: 8px; height: 8px; margin-left: -4px; border-radius: 50%; background: var(--rm-lime); }
+html[data-look="room"][data-look] .rm-say { top: 4px; font-size: 13px; line-height: 16px; white-space: nowrap; color: var(--rm-soft); }
+html[data-look="room"][data-look] .rm-say[data-k="bad"] { font-weight: 600; color: var(--rm-bad); }
+html[data-look="room"][data-look] .rm-say[data-k="look"] { font-weight: 600; color: var(--rm-look); }
+html[data-look="room"][data-look] .rm-hour { top: 41px; font-size: 12px; line-height: 14px; white-space: nowrap; color: var(--rm-soft); transform: translateX(-50%); }
+html[data-look="room"][data-look] .rm-hour[data-now] { right: 0; transform: none; font-weight: 600; color: var(--rm-ink); }
+html[data-look="room"][data-look] .rm-notch { top: 33px; width: 1px; height: 6px; background: #5f9a82; }
+/* the playback of the product lies exactly over the line, so its slider is the line */
+html[data-look="room"][data-look] .rm-strip .mt-play { grid-column: 2; grid-row: 1; z-index: 1; display: block; position: relative; height: 59px; padding: 0; pointer-events: none; }
+html[data-look="room"][data-look] .rm-strip .mt-play[hidden] { display: none; }
+html[data-look="room"][data-look] .rm-strip .rm-line { grid-column: 2; grid-row: 1; }
+html[data-look="room"][data-look] .rm-strip .mt-play :is(.mt-play-when, .mt-play-live, .mt-play-gaps, .mt-play-marks) { display: none; }
+html[data-look="room"][data-look] .rm-strip .mt-play-track { position: absolute; left: -8px; right: -8px; top: 18px; height: 24px; min-width: 0; }
+html[data-look="room"][data-look] .rm-strip .mt-play-range { height: 24px; background: transparent; appearance: none; -webkit-appearance: none; pointer-events: auto; }
+html[data-look="room"][data-look] .rm-strip .mt-play-range::-webkit-slider-thumb { -webkit-appearance: none; width: 16px; height: 24px; border: 0; border-radius: 4px; background: var(--rm-paper); box-shadow: 0 0 0 2px #0f3329; }
+html[data-look="room"][data-look] .rm-strip .mt-play-range::-moz-range-thumb { width: 16px; height: 24px; border: 0; border-radius: 4px; background: var(--rm-paper); }
+html[data-look="room"][data-look] .rm-strip:has(.mt-play:not([hidden])) .rm-say { visibility: hidden; }
+html[data-look="room"][data-look] .rm-strip .mt-play-say { position: absolute; left: 0; top: 2px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; font-size: 13px; line-height: 16px; white-space: nowrap; color: var(--rm-soft); }
+html[data-look="room"][data-look] .rm-strip .mt-play-inc { position: absolute; right: 0; bottom: 72px; flex-wrap: nowrap; justify-content: flex-end; max-width: 100%; pointer-events: auto; }
+html[data-look="room"][data-look] .rm-strip .mt-play-inc-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+html[data-look="room"][data-look] .rm-strip .mt-play-inc button { height: 32px; padding: 0 10px; border: 0; border-radius: 8px; background: #17413a; color: var(--rm-ink); font-size: 13px; }
+html[data-look="room"][data-look] .rm-strip .mt-play-inc button[aria-pressed="true"] { font-weight: 700; text-decoration: underline; text-underline-offset: 4px; }
+html[data-look="room"][data-look] .rm-strip .mt-play-inc button:disabled { color: #8ba99b; }
+
+/* 8. Under the room: the readings of the server PC as one line, then what happened beside what may come */
+html[data-look="room"][data-look] .mt-page .mt-card { padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; }
+html[data-look="room"][data-look] .mt-page h3 { font-size: 15px; font-weight: 600; line-height: 1.4; letter-spacing: 0; }
+html[data-look="room"][data-look] .rm-under { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; gap: 0 64px; box-sizing: border-box; padding: 0 var(--rm-pad) 24px; }
+html[data-look="room"][data-look] .mt-page .rm-under > section { grid-column: auto; min-width: 0; }
+/* the row of the server PC ends the first window, what happened and what may come begin below it */
+html[data-look="room"][data-look] .mt-page .rm-under > .rm-pc { grid-column: 1 / -1; height: 100px; }
+html[data-look="room"][data-look] .mt-page .rm-under > :not(.rm-pc) { padding-top: 24px; }
+html[data-look="room"][data-look] .mt-feed-top { margin-bottom: 6px; }
+html[data-look="room"][data-look] .mt-row { align-items: flex-start; gap: 12px; padding: 6px 0; border: 0; }
+html[data-look="room"][data-look] .mt-row:first-child { padding-top: 0; }
+html[data-look="room"][data-look] .mt-row[data-mark] > i { margin-top: 2px; }
+html[data-look="room"][data-look] .mt-row[data-mark="fault"] > i { --rm-is: 22px; margin: 0 -2px; }
+html[data-look="room"][data-look] .mt-row-tx { font-size: 13px; line-height: 1.5; }
+html[data-look="room"][data-look] .mt-row-tx b { font-size: 15px; font-weight: 400; line-height: 1.5; }
+html[data-look="room"][data-look] .mt-row-tx:is([data-when], [data-only]) > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+/* two incidents close together on the time line stay two */
+html[data-look="room"][data-look] #mt-lanes .mt-inc { box-shadow: 0 0 0 2px var(--rm-page); }
+html[data-look="room"][data-look] .mt-row[data-later] { display: none; }
+html[data-look="room"][data-look] #mt-feed-all[data-more] { display: inline-flex !important; }
+html[data-look="room"][data-look] .mt-row-tx[data-name] > b { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+html[data-look="room"][data-look] .mt-row-tx[data-name]::before { content: attr(data-name); display: block; font-size: 15px; line-height: 1.5; color: var(--rm-ink); }
+html[data-look="room"][data-look] .mt-row-tx[data-when]::after { content: attr(data-when); display: block; color: var(--rm-soft); }
+html[data-look="room"][data-look] button.mt-row::after { margin-top: 8px; }
+html[data-look="room"][data-look] .mt-fc-disk { padding-bottom: 4px; border: 0; line-height: 1.5; }
+html[data-look="room"][data-look] .mt-fc-disk .mt-fc-say, html[data-look="room"][data-look] .mt-fc-disk .mt-fc-big { font-size: 15px; font-weight: 400; line-height: 1.5; }
+/* the remarks of the forecasts open together with the list under them */
+html[data-look="room"][data-look] #mt-ahead:has(> .mt-out-row > .mt-out-tog[aria-expanded="false"]) > .mt-fc-disk .mt-fc-sub, html[data-look="room"][data-look] #mt-ahead > .mt-out-row > .mt-out-tog[aria-expanded="false"] .mt-out-val { display: none; }
+html[data-look="room"][data-look] #mt-ahead > .mt-out-row { border: 0; }
+html[data-look="room"][data-look] #mt-ahead > .mt-out-row > .mt-out-tog { justify-content: flex-start; gap: 8px; min-height: 28px; color: var(--rm-soft); }
+html[data-look="room"][data-look] .mt-out-tog strong { font-size: 15px; font-weight: 400; }
+html[data-look="room"][data-look] #mt-ahead > .mt-out-row > .mt-out-tog strong { flex: none; font-size: 14px; color: inherit; text-decoration: underline; text-decoration-color: var(--rm-line); text-underline-offset: 3px; }
+html[data-look="room"][data-look] .rm-pc { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 0 48px; }
+html[data-look="room"][data-look] .rm-pc-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px 40px; margin: 0; }
+html[data-look="room"][data-look] .rm-pc-row > div { position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: baseline; gap: 0 10px; min-width: 0; }
+html[data-look="room"][data-look] .rm-pc-row dt { font-size: 14px; line-height: 1.5; color: var(--rm-soft); }
+html[data-look="room"][data-look] .rm-pc-row dd { margin: 0; font-size: 24px; font-weight: 600; line-height: 30px; letter-spacing: -0.01em; font-variant-numeric: tabular-nums; }
+html[data-look="room"][data-look] .rm-pc-row dd[data-none] { font-size: 14px; font-weight: 400; letter-spacing: 0; color: var(--rm-soft); white-space: nowrap; }
+html[data-look="room"][data-look] .rm-pc-row .rm-bar { grid-column: 1 / -1; display: block; height: 4px; margin-top: 6px; background: color-mix(in srgb, var(--rm-bar) 20%, transparent); }
+html[data-look="room"][data-look] .rm-pc-row .rm-bar[data-none] { height: 0; margin-top: 8px; border-top: 2px dashed var(--rm-edge); background: none; }
+html[data-look="room"][data-look] .rm-pc-row .rm-bar u { display: block; height: 100%; background: var(--rm-bar); transition: width 0.6s var(--rm-ease); }
+html[data-look="room"][data-look] .rm-pc-row [data-mark] .rm-bar u { background: var(--rm-c); }
+html[data-look="room"][data-look] .rm-pc-row [data-mark] dd { color: var(--rm-c); }
+html[data-look="room"][data-look] .rm-pc-row .rm-word { position: absolute; right: 0; top: 4px; display: flex; align-items: center; gap: 6px; font-size: 14px; line-height: 18px; color: var(--rm-c); }
+html[data-look="room"][data-look] .rm-pc h3 .rm-word { display: flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 400; color: var(--rm-look); --rm-is: 16px; }
+html[data-look="room"][data-look] .rm-pc-row .rm-word .room-mark { --rm-is: 16px; }
+/* beside a large number in a narrow column only the shape has room, the word is read out and shown by the mouse */
+html[data-look="room"][data-look] .rm-pc-row > div { container-type: inline-size; }
+@container (max-width: 209px) { html[data-look="room"][data-look] .rm-pc-row .rm-word { top: 7px; font-size: 0; gap: 0; } }
+
+html[data-look="room"][data-look] .rm-below { display: flex; flex-direction: column; padding: 0 var(--rm-pad) 48px; }
+html[data-look="room"][data-look] .rm-below > * { margin: 0; padding: 20px 0 0; border-top: 1px solid var(--rm-line); }
+html[data-look="room"][data-look] .rm-below > * + * { margin-top: 24px; }
+html[data-look="room"][data-look] .mt-page .rm-below > .mt-card { padding: 20px 0 0; border-top: 1px solid var(--rm-line); }
+
+/* the sections under them: plain text buttons instead of pills */
+html[data-look="room"][data-look] .mt-filter { gap: 4px; padding: 0; border: 0; background: none; }
+html[data-look="room"][data-look] .mt-filter button { height: 32px; padding: 0 8px; border-radius: 8px; font-size: 14px; }
+html[data-look="room"][data-look] .mt-filter button:hover { background: var(--rm-well); }
+html[data-look="room"][data-look] .mt-filter button.is-on { background: none; text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 6px; }
+html[data-look="room"][data-look] .mt-time-tog { height: 32px; padding: 0 8px; border: 0; border-radius: 8px; background: none; font-size: 14px; }
+html[data-look="room"][data-look] .mt-time-tog:hover { background: var(--rm-well); }
+html[data-look="room"][data-look] :is(.mt-filter button, .mt-time-tog, .mt-row, .mt-out-tog, .rf-row, .ui-link, .ui-btn):focus-visible { outline: 3px solid var(--rm-focus); outline-offset: 2px; border-radius: 8px; }
+html[data-look="room"][data-look] .mt-caps { font-weight: 400; letter-spacing: 0; text-transform: none; }
+html[data-look="room"][data-look] .mt-name { font-size: 12px; }
+html[data-look="room"][data-look] .mt-name b { font-size: 13px; font-weight: 400; }
+html[data-look="room"][data-look] .mt-track { border-radius: 2px; }
+html[data-look="room"][data-look] .mt-time-sum { font-size: 14px; }
+html[data-look="room"][data-look] .rf-live.is-on i { animation: none; }
+
+/* 9. What opens over the page: white sheets with small corners */
+html[data-look="room"][data-look] :is(.va-dialog, .inc-drawer, .mt-file, .rf-sheet, .ui-info-pop, .mt-tip) { box-shadow: 0 12px 32px rgba(10, 21, 17, 0.24); }
+html[data-look="room"][data-look] :is(.va-dialog, .rf-sheet, .ui-info-pop) { border-radius: 4px; }
+html[data-look="room"][data-look] :is(.va-dialog, .inc-drawer)::backdrop { background: rgba(10, 21, 17, 0.5); }
+html[data-look="room"][data-look] .mt-file { top: 0; right: 0; bottom: 0; width: min(640px, 100%); padding: 16px 32px 24px; border: 0; border-radius: 0; }
+html[data-look="room"][data-look] .mt-file-body { grid-template-columns: minmax(0, 1fr); align-content: start; }
+html[data-look="room"][data-look] .mt-file-kicker { font-size: 13px; font-weight: 400; letter-spacing: 0; text-transform: none; }
+html[data-look="room"][data-look] .mt-file-head h3 { font-size: 20px; font-weight: 600; }
+html[data-look="room"][data-look] .mt-end { padding: 0; border-radius: 0; background: none; }
+html[data-look="room"][data-look] .ui-switch input:checked + .ui-switch-track { background: var(--rm-good); }
+html[data-look="room"][data-look] .inc-levels, html[data-look="room"][data-look] .inc-modes { border-radius: 4px; }
+html[data-look="room"][data-look] :is(.inc-level, .inc-mode) input:checked + span { background: var(--rm-main); }
+html[data-look="room"][data-look] :is(.inc-level, .inc-mode) input:checked + span :is(b, small, strong) { color: var(--rm-main-ink); }
+html[data-look="room"][data-look] .inc-drawer-callout { border: 0; border-left: 3px solid var(--rm-look); border-radius: 0; background: var(--rm-well); color: var(--rm-ink); }
+html[data-look="room"][data-look] .inc-drawer-title { font-size: 15px; font-weight: 600; letter-spacing: 0; text-transform: none; color: var(--rm-ink); }
+html[data-look="room"][data-look] .mt-fsec h4, html[data-look="room"][data-look] .mt-sec h4 { font-size: 15px; font-weight: 600; letter-spacing: 0; text-transform: none; color: var(--rm-ink); }
+
+/* 10. Other windows. look.js writes data-mode and puts the parts in the order of the screen */
+@media (max-width: 1199px) { html[data-look="room"][data-look] { --rm-dock: 320px; } }
+@media (min-height: 1000px) and (min-width: 1025px) { html[data-look="room"][data-look] .rm-room { --rm-a1: 54px; --rm-a2: 38px; --rm-a3: 42px; --rm-in: 58px; } }
+@media (max-height: 860px) and (min-width: 1025px) { html[data-look="room"][data-look] .rm-room { --rm-a1: 40px; --rm-a2: 28px; --rm-a3: 32px; --rm-in: 44px; } }
+@media (max-height: 760px) and (min-width: 1025px) {
+    html[data-look="room"][data-look] .rm-room { --rm-a1: 34px; --rm-a2: 25px; --rm-a3: 28px; --rm-in: 38px; }
+    html[data-look="room"][data-look] .rm-room[data-mode="wide"] .rm-text { padding-top: 12px; }
+    html[data-look="room"][data-look] .rm-room[data-mode="wide"] .mt-tagline { margin: 0; }
+    html[data-look="room"][data-look] .rm-room[data-mode="wide"] .mt-band { margin-top: 8px; }
+    html[data-look="room"][data-look] .rm-room[data-mode="wide"] .rm-dock-in { padding: 12px 24px 10px; }
+    html[data-look="room"][data-look] .rm-room[data-mode="wide"] .rm-dock .mt-go .mt-btns { margin-top: 12px; }
+    html[data-look="room"][data-look] .rm-room[data-mode="wide"] .rm-dock .mt-go .mt-btn.is-main { min-height: 48px; }
+    html[data-look="room"][data-look] .rm-room[data-mode="wide"] .rm-dock .mt-go details > summary { margin-top: 4px; }
+    html[data-look="room"][data-look] .rm-room[data-mode="wide"] .rm-dock .mt-known { margin-top: 6px; padding-top: 10px; }
+    html[data-look="room"][data-look] .rm-room[data-mode="wide"] .rm-dock .mt-flag .mt-btn { top: 6px; }
+    html[data-look="room"][data-look] .rm-room[data-mode="wide"] .rm-dock .mt-fault-foot { padding-top: 6px; }
+}
+html[data-look="room"][data-look] .rm-room:not([data-mode="wide"]) { height: auto; }
+html[data-look="room"][data-look] .rm-room:not([data-mode="wide"]) :is(.rm-strip) { position: relative; right: 0; }
+/* the picture with the answer on it, then the next step, then the 24 hours */
+html[data-look="room"][data-look] .rm-room[data-mode="mid"] { --rm-a1: 32px; --rm-a2: 25px; --rm-a3: 27px; --rm-in: 36px; display: grid; grid-template-columns: minmax(0, 1fr); }
+html[data-look="room"][data-look] .rm-room[data-mode="mid"] .rm-text { position: relative; grid-area: 1 / 1; }
+html[data-look="room"][data-look] .rm-room[data-mode="mid"] .rm-stage { position: relative; inset: auto; grid-area: 1 / 1; min-height: 240px; }
+html[data-look="room"][data-look] .rm-room[data-mode="mid"]:not([data-dock]) .rm-stage { min-height: max(320px, calc(100vh - 322px)); }
+html[data-look="room"][data-look] .rm-room[data-mode="mid"] .mt-band { max-width: min(560px, 100%); }
+html[data-look="room"][data-look] .rm-room[data-mode="mid"] .mt-title { max-width: calc(100% - 330px); }
+html[data-look="room"][data-look] .rm-room[data-mode="mid"] .rm-dock-in { padding: 14px var(--rm-pad); overflow: visible; }
+html[data-look="room"][data-look] .rm-room[data-mode="mid"] .mt-fault:not([hidden]) { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: auto auto auto 1fr; gap: 0 48px; }
+html[data-look="room"][data-look] .rm-room[data-mode="mid"] .mt-fault-body { display: contents; }
+html[data-look="room"][data-look] .rm-room[data-mode="mid"] .mt-fault :is(.mt-fault-head, .mt-eff) { grid-column: 1 / -1; }
+html[data-look="room"][data-look] .rm-room[data-mode="mid"] .mt-fault .mt-todo { grid-column: 1; grid-row: 3 / 5; }
+html[data-look="room"][data-look] .rm-room[data-mode="mid"] .mt-fault .mt-known { grid-column: 2; grid-row: 3; }
+html[data-look="room"][data-look] .rm-room[data-mode="mid"] .mt-fault .mt-fault-foot { grid-column: 2; grid-row: 4; align-self: end; }
+html[data-look="room"][data-look] .rm-room[data-mode="mid"] .rm-dock .mt-known { margin: 0; padding: 0 36px 0 0; border: 0; }
+html[data-look="room"][data-look] .rm-room[data-mode="mid"] .rm-dock .mt-flag .mt-btn { top: -4px; right: 32px; }
+html[data-look="room"][data-look] .rm-room[data-mode="mid"] .rm-dock .mt-todo { padding: 0; border: 0; }
+html[data-look="room"][data-look] .rm-room[data-mode="mid"] .rm-dock .mt-go .mt-btns { margin-top: 12px; }
+/* a low window: the answer and the next step in the left half, the picture beside them, both complete in the first window */
+html[data-look="room"][data-look] .rm-room[data-mode="low"] { --rm-a1: 32px; --rm-a2: 23px; --rm-a3: 25px; --rm-in: 36px; --rm-top: 106px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: auto 1fr auto auto; align-content: start; }
+@media (max-width: 1024px) { html[data-look="room"][data-look] .rm-room[data-mode="low"] { --rm-top: 162px; } }
+html[data-look="room"][data-look] .rm-room[data-mode="low"] .rm-text { position: relative; grid-area: 1 / 1; padding: 12px 16px 12px var(--rm-pad); }
+html[data-look="room"][data-look] .rm-room[data-mode="low"] .rm-text .mt-head-actions { left: 100%; right: auto; }
+html[data-look="room"][data-look] .rm-room[data-mode="low"] .mt-band { max-width: 100%; margin-top: 10px; }
+html[data-look="room"][data-look] .rm-room[data-mode="low"] .rm-dock { grid-area: 2 / 1 / 5 / 2; }
+html[data-look="room"][data-look] .rm-room[data-mode="low"] .rm-dock-in { padding: 10px 24px 12px var(--rm-pad); overflow: visible; }
+html[data-look="room"][data-look] .rm-room[data-mode="low"] .rm-stage { position: relative; inset: auto; grid-area: 1 / 2 / 3 / 3; height: calc(100vh - var(--rm-top)); }
+html[data-look="room"][data-look] .rm-room[data-mode="low"]:not([data-dock]) .rm-stage { height: calc(100vh - var(--rm-top) - var(--rm-strip)); }
+html[data-look="room"][data-look] .rm-room[data-mode="low"][data-also]:not([data-dock]) .rm-stage { height: calc(100vh - var(--rm-top) - var(--rm-strip) - 40px); }
+html[data-look="room"][data-look] .rm-room[data-mode="low"] :is(.rm-also, .rm-strip, .rm-visit) { grid-column: 1 / -1; }
+html[data-look="room"][data-look] .rm-room[data-mode="low"][data-dock] :is(.rm-also, .rm-strip) { grid-column: 2; }
+html[data-look="room"][data-look] .rm-room[data-mode="low"] .rm-dock .mt-go .mt-go-q { font-size: 18px; }
+html[data-look="room"][data-look] .rm-room[data-mode="low"] .rm-dock .mt-go .mt-go-why { margin-top: 2px; }
+html[data-look="room"][data-look] .rm-room[data-mode="low"] .rm-dock .mt-go .mt-btns { margin-top: 10px; }
+html[data-look="room"][data-look] .rm-room[data-mode="low"] .rm-dock .mt-go .mt-btn.is-main { min-height: 48px; }
+html[data-look="room"][data-look] .rm-room[data-mode="low"] .rm-dock .mt-go details > summary { margin-top: 2px; }
+html[data-look="room"][data-look] .rm-room[data-mode="low"] .rm-dock .mt-known { margin-top: 4px; padding-top: 10px; }
+html[data-look="room"][data-look] .rm-room[data-mode="low"] .rm-dock .mt-flag .mt-btn { top: 6px; }
+html[data-look="room"][data-look] .rm-room[data-mode="low"] .rm-dock .mt-fault-foot { padding-top: 6px; }
+/* a very small window (zoom 2): the answer and the next step side by side, then the visit, then the whole picture */
+html[data-look="room"][data-look] .rm-room[data-slim] { --rm-a1: 27px; --rm-a2: 21px; --rm-a3: 22px; --rm-in: 30px; --rm-pad: 24px; grid-template-rows: auto; }
+html[data-look="room"][data-look] .rm-room[data-slim]:not([data-dock]) .rm-stage { height: calc(100vh - var(--rm-top)); }
+html[data-look="room"][data-look] .rm-room[data-slim][data-dock] .rm-dock { grid-area: 1 / 2; }
+html[data-look="room"][data-look] .rm-room[data-slim][data-dock] :is(.rm-also, .rm-strip) { grid-column: 1 / -1; }
+html[data-look="room"][data-look] .rm-room[data-slim][data-dock] .rm-text { padding-bottom: 60px; }
+html[data-look="room"][data-look] .rm-room[data-slim][data-dock] .rm-text .mt-head-actions { top: auto; bottom: 14px; left: var(--rm-pad); }
+html[data-look="room"][data-look] .rm-room[data-slim] .rm-visit { display: grid; grid-template-columns: repeat(4, auto); height: auto; border-top: 1px solid var(--rm-line); }
+html[data-look="room"][data-look] .rm-room[data-slim] .rm-visit > button:last-child { flex-grow: 1; }
+html[data-look="room"][data-look] .rm-room[data-slim][data-dock] .rm-stage { grid-area: auto; grid-column: 1 / -1; height: 320px; }
+
+/* a phone */
+html[data-look="room"][data-look] .rm-room[data-mode="phone"] { --rm-a1: 27px; --rm-a2: 21px; --rm-a3: 22px; --rm-in: 32px; }
+html[data-look="room"][data-look] .rm-room[data-mode="phone"] .rm-text { position: relative; padding-top: 6px; }
+html[data-look="room"][data-look] .rm-room[data-mode="phone"] .mt-title { width: auto; max-width: none; }
+html[data-look="room"][data-look] .rm-room[data-mode="phone"] .mt-tagline { margin: 0; font-size: 12px; line-height: 16px; }
+html[data-look="room"][data-look] .rm-room[data-mode="phone"] .mt-title h2 { font-size: 15px; line-height: 20px; white-space: normal; text-wrap: balance; }
+html[data-look="room"][data-look] .rm-room[data-mode="phone"] .mt-band { width: auto; max-width: none; margin-top: 6px; }
+html[data-look="room"][data-look] .rm-room[data-mode="phone"] .mt-band-text { margin-left: 0; }
+html[data-look="room"][data-look] .rm-room[data-mode="phone"] .rm-past { width: auto; max-width: none; margin-top: 6px; }
+html[data-look="room"][data-look] .rm-room[data-mode="phone"] .rm-past b { font-size: 22px; line-height: 27px; }
+html[data-look="room"][data-look] .rm-room[data-mode="phone"] .rm-past button { height: 44px; }
+html[data-look="room"][data-look] .rm-room[data-mode="phone"] .rm-text :is(.rm-facts, .rm-also) { margin-left: 0; }
+html[data-look="room"][data-look] .rm-room[data-mode="phone"] .mt-band-text::after { padding-top: 4px !important; }
+html[data-look="room"][data-look] .rm-room[data-mode="phone"] .mt-band-act { width: 100%; margin-left: 0; }
+html[data-look="room"][data-look] .rm-room[data-mode="phone"] .mt-pill { margin-left: 0; }
+html[data-look="room"][data-look] .rm-room[data-mode="phone"] .rm-stage { position: relative; inset: auto; height: 180px; }
+html[data-look="room"][data-look] .rm-room[data-mode="phone"] :is(.mt-map, .mt-twin-legend, .mt-twin-turn) { display: none; }
+html[data-look="room"][data-look] .rm-room[data-mode="phone"] .rm-dock-in { padding: 12px var(--rm-pad); overflow: visible; }
+html[data-look="room"][data-look] .rm-room[data-mode="phone"] .rm-dock .mt-fault .mt-x { top: -8px; right: -12px; width: 44px; height: 44px; }
+html[data-look="room"][data-look] .rm-room[data-mode="phone"] .rm-dock .mt-go .mt-go-why { margin-top: 2px; }
+html[data-look="room"][data-look] .rm-room[data-mode="phone"] .rm-dock .mt-go .mt-btns { margin-top: 10px; }
+html[data-look="room"][data-look] .rm-room[data-mode="phone"] .rm-dock .mt-go .mt-btn.is-main { min-height: 48px; }
+html[data-look="room"][data-look] .rm-room[data-mode="phone"] .rm-dock :is(summary, .rm-causes) { min-height: 44px; }
+html[data-look="room"][data-look] .rm-room[data-mode="phone"] .rm-dock .mt-known { margin-top: 0; padding-top: 12px; }
+html[data-look="room"][data-look] .rm-room[data-mode="phone"] .rm-dock .mt-todo:not(:has(details)) + .mt-known { margin-top: 12px; }
+html[data-look="room"][data-look] .rm-room[data-mode="phone"] .rm-dock .mt-flag .mt-btn { top: 2px; right: -12px; width: 44px; height: 44px; }
+html[data-look="room"][data-look] .rm-room[data-mode="phone"] .rm-dock .mt-flag .mt-btn::before { inset: 14px; }
+/* on a phone the steps of the visit are the first rows of the list of the parts. Tablets, Email and the walls stand in the list */
+html[data-look="room"][data-look] .rm-room[data-mode="phone"] .rm-visit { display: block; height: auto; padding: 12px var(--rm-pad) 0; border: 0; border-top: 1px solid var(--rm-line); }
+html[data-look="room"][data-look] .rm-room[data-mode="phone"] :is(.rm-visit > button, .mt-step[data-step="mail"]) { display: none; }
+html[data-look="room"][data-look] .rm-room[data-mode="phone"] .rm-visit .mt-steps { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 16px; }
+html[data-look="room"][data-look] .rm-room[data-mode="phone"] .rm-visit .mt-step { gap: 10px; height: auto; min-height: 48px; }
+html[data-look="room"][data-look] .rm-room[data-mode="phone"] .rm-visit strong::after { display: none; }
+html[data-look="room"][data-look] .rm-parts { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 16px; margin: 0; padding: 0 var(--rm-pad) 12px; list-style: none; }
+html[data-look="room"][data-look] .rm-parts button { display: flex; align-items: flex-start; gap: 10px; width: 100%; min-height: 48px; padding: 6px 0; border: 0; background: none; font: inherit; font-size: 14px; line-height: 18px; text-align: left; color: var(--rm-soft); cursor: pointer; }
+html[data-look="room"][data-look] .rm-parts .room-mark { --rm-is: 18px; margin-top: 1px; }
+html[data-look="room"][data-look] .rm-parts b { display: block; font-size: 14px; font-weight: 600; color: var(--rm-ink); }
+html[data-look="room"][data-look] .rm-parts :is([data-mark="fault"], [data-mark="look"], [data-mark="expect"]) > span { color: var(--rm-c); }
+html[data-look="room"][data-look] .rm-room .rm-pc { padding: 16px var(--rm-pad); border-top: 1px solid var(--rm-line); }
+html[data-look="room"][data-look] .rm-room .rm-pc { display: block; }
+html[data-look="room"][data-look] .rm-room .rm-pc h3 { margin: 0 0 8px; color: var(--rm-ink); }
+html[data-look="room"][data-look] .rm-room .rm-pc-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px 24px; }
+html[data-look="room"][data-look] .rm-tools { display: flex; justify-content: flex-end; padding: 8px 12px; border-top: 1px solid var(--rm-line); }
+html[data-look="room"][data-look] .rm-tools .mt-head-actions { flex: 1; }
+html[data-look="room"][data-look] .rm-tools .mt-head { margin-right: auto; }
+html[data-look="room"][data-look] .rm-tools :is(#mt-check, .mt-alerts-btn, .mt-view button) { height: 44px; }
+@media (max-width: 1100px) {
+    html[data-look="room"][data-look] .rm-pc { gap: 0 32px; }
+    html[data-look="room"][data-look] .rm-pc-row { gap: 12px 24px; }
+}
+@media (max-width: 639px) {
+    html[data-look="room"][data-look] .rm-under { grid-template-columns: minmax(0, 1fr); padding: 20px var(--rm-pad) 24px; }
+    html[data-look="room"][data-look] .rm-strip { gap: 0; grid-template-columns: minmax(0, 1fr); height: 84px; padding: 0 var(--rm-pad); }
+    html[data-look="room"][data-look] .rm-strip > b { align-self: end; }
+    html[data-look="room"][data-look] .rm-strip .rm-line, html[data-look="room"][data-look] .rm-strip .mt-play { grid-column: 1; grid-row: 2; }
+}
+
+@media (prefers-reduced-motion: reduce) { html[data-look="room"][data-look] *, html[data-look="room"][data-look] *::before, html[data-look="room"][data-look] *::after { transition: none !important; animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; } }
+/* <Jun Kai end> */

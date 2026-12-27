@@ -1459,41 +1459,47 @@ window.roomScene = (() => {
         return !cam || (wide && (cam.k < 0.36 || !free(cam))) ? null : cam;
     }
 
-    // ---- the head of Hardware: a low piece of the same room with the server PC alone, cut by its lower edge ------------
-    const PC = ['pc', 'admin', 'kiosk', 'database', 'archive'];
-    function buildLow() {
-        const page = q('#hardware-page'), head = page && q('.ui-page-header', page);
-        if (R.low || !head || typeof roomScene !== 'object') return;
-        const low = R.low = make('<section class="pg-room pg-low is-first" aria-label="Hardware"><div class="pg-scene" aria-hidden="true">' + safe(() => roomScene.svg(), '') + '</div></section>');
-        // only the PC and what runs on it: no screens, no lines that would leave the picture
-        qa('.rs-part', low).forEach((el) => { el.toggleAttribute('hidden', ![...PC, 'ai'].includes(el.dataset.part)); });
-        qa('.rs-rail', low).forEach((el) => el.toggleAttribute('hidden', !['ad', 'da', 'ia'].includes(el.dataset.e)));
-        qa('.rs-spill', low).forEach((el) => el.setAttribute('hidden', ''));
-        page.prepend(low);
-        low.prepend(head);
+    // ---- Hardware: the dark band of the centre holds the readings themselves -------------------------------------------
+    // The name of the page, its live line, the open incident and the buttons of the parts are moved into it, not copied
+    function buildBand() {
+        const page = q('#hardware-page'), head = page && q('.ui-page-header', page), keys = page && q('.hw-keys', page), main = page && q('.hw-main', page);
+        if (R.band || !head || !keys || !main) return;
+        const band = R.band = make('<section class="pg-room pg-band" aria-label="The server PC now"></section>'), live = q('#hardware-live-note'), note = q('#hardware-incidents-note');
+        page.prepend(band);
+        band.append(head, ...(note ? [note] : []), keys);
+        if (live) head.firstElementChild.append(live);
+        qa('.hw-key:not(.hw-key-all) .hw-key-side', keys).forEach((el) => el.after(make('<span class="pg-meter" aria-hidden="true"><i></i></span>')));
+        // the controls of the graph in one row, and what it shows in one line under them
+        const bar = q('.hw-toolbar', main), table = q('#hardware-table-btn'), words = q('.ui-card-header', main), says = q('#hardware-series-note'), line = make('<div class="pg-line"></div>');
+        if (bar && table && words && says) { bar.append(table); bar.after(line); line.append(words.firstElementChild, says); words.hidden = true; }
         // "Last" belongs to the ranges, also when the row breaks
         const word = q('#hardware-range-word'), ranges = q('#hardware-range-wrap');
         if (word && ranges) { const row = make('<div class="pg-last"></div>'); word.before(row); row.append(word, ranges); }
-        const see = new ResizeObserver(() => { cancelAnimationFrame(R.lowFrame); R.lowFrame = requestAnimationFrame(placeLow); });
-        [low, head.lastElementChild].forEach((el) => see.observe(el));
+        const again = () => { cancelAnimationFrame(R.bandFrame); R.bandFrame = requestAnimationFrame(paintBand); };
+        new MutationObserver(again).observe(keys, { childList: true, characterData: true, subtree: true });
+        const mode = q('#hardware-mode');
+        if (mode) new MutationObserver(again).observe(mode, { attributes: true, subtree: true, attributeFilter: ['aria-pressed'] });
+        paintBand();
+        // the parts stand above the graph now, and the marked button says already that every part is on it
+        const own = window.hardwarePartWords;
+        if (typeof own !== 'function') return;
+        window.hardwarePartWords = () => {
+            own();
+            const el = q('#hardware-main-text');
+            if (el) el.textContent = el.textContent.replace(/ ?Click a part on the left to see it on its own\./, '').replace(/^Every part on one graph\.$/, '').replace('a part on the left', 'a part above');
+        };
+        window.hardwarePartWords();
     }
-    function placeLow() {
-        const low = R.low, w = low.clientWidth, cam0 = { x: 0, y: 0, k: 1 };
-        if (!w) return;
-        put(low, 'wide', w >= 900 ? '' : null);
-        const box = (id) => roomScene.box(cam0, id), left0 = low.getBoundingClientRect().left, range = document.createRange(), pc = box('pc'), db = box('database');
-        range.selectNodeContents(q('.ui-page-header > div', low));
-        const words = Math.max(0, ...Array.from(range.getClientRects(), (b) => b.right)) - left0, acts = q('.ui-page-header', low).lastElementChild.getBoundingClientRect().left - left0;
-        // beside the words. Where a tower would stand behind the state and the buttons, the PC goes under them
-        let left = words + 40, k = Math.min(1, (w - 32 - left) / pc.w), top = left + (db.x + db.w - pc.x) * k > acts - 20 ? 68 : 24;
-        if (w < 900 || k < 0.6) {
-            put(low, 'wide', null);
-            k = Math.min(1, (w - 32) / pc.w); left = (w - pc.w * k) / 2; top = 4;
-        }
-        const high = Math.min(...PC.map((id) => box(id).y));
-        paintAi(low);
-        q('.rs-cam', low).style.transform = 'translate(' + (left - pc.x * k).toFixed(1) + 'px,' + (top - high * k).toFixed(1) + 'px) scale(' + k.toFixed(4) + ')';
-        requestAnimationFrame(() => low.classList.remove('is-first'));
+    function paintBand() {
+        const ahead = !!q('#hardware-mode [data-mode="forecast"][aria-pressed="true"]');
+        qa('.hw-key', R.band).forEach((el) => {
+            const bar = q('.pg-meter', el), side = q('.hw-key-side', el), n = bar ? parseInt(q('.hw-key-value', el).textContent, 10) : NaN;
+            // that there is no forecast is said where somebody asks for one
+            put(side, 'none', !ahead && /^(no forecast line|forecast not ready)$/.test(side.textContent) ? '' : null);
+            if (!bar) return;
+            put(bar, 'none', Number.isFinite(n) ? null : '');
+            bar.firstElementChild.style.width = (Number.isFinite(n) ? Math.max(0, Math.min(100, n)) : 0) + '%';
+        });
     }
 
     // ---- the charts of the board: a count per day is a bar from zero, everything else a straight line -----------------
@@ -1539,7 +1545,7 @@ window.roomScene = (() => {
 
     // ---- the graphs of Hardware and Feedback Reports ------------------------------------------------------------------
     const PART = { light: { cpu: '#1f6fd0', memory: '#0f8a71', gpu: '#a0408f', disk: '#33463d' }, dark: { cpu: '#6ba6ff', memory: '#3cc9a7', gpu: '#d58bc9', disk: '#c3d2c9' } };
-    const ink = () => (isDark() ? { text: '#e9f1ec', muted: '#a6b8ae', grid: 'rgba(163, 181, 170, 0.2)', card: '#14231c', none: 'rgba(163, 181, 170, 0.05)', count: '#c4ee83' } : { text: '#16271f', muted: '#50625a', grid: 'rgba(22, 39, 31, 0.12)', card: '#ffffff', none: 'rgba(16, 57, 45, 0.03)', count: '#10392d' });
+    const ink = () => (isDark() ? { text: '#e9f1ec', muted: '#a6b8ae', grid: 'rgba(163, 181, 170, 0.2)', card: '#0a1511', count: '#c4ee83' } : { text: '#16271f', muted: '#50625a', grid: 'rgba(22, 39, 31, 0.12)', card: '#f6f8f4', count: '#10392d' });
     const font = (weight = 400) => weight + ' 12px ' + getComputedStyle(document.body).fontFamily;
     const lastOf = (set) => { const d = (set && set.data) || []; for (let i = d.length - 1; i >= 0; i--) if (d[i] && Number.isFinite(d[i].y)) return d[i]; return null; };
     function hardware() {
@@ -1553,36 +1559,49 @@ window.roomScene = (() => {
             o.scales.x.ticks.font = o.scales.y.ticks.font = { size: 12 };
             o.scales.x.border.color = c.grid;
             o.scales.y.ticks.stepSize = 50;
-            o.layout.padding.right = chart.$hardwareKey === 'all' ? 116 : 52;
+            o.layout.padding.right = chart.$hardwareKey === 'all' ? 84 : 4;
         };
         const paintAll = () => {
             Object.assign(HARDWARE_COLORS, PART[isDark() ? 'dark' : 'light']);
             Object.values(hardwareCharts).forEach(calm);
         };
+        // the range is the marked word over the graph, so the line under it does not say it again
+        const shorter = () => { const el = q('#hardware-series-note'); if (el) el.textContent = el.textContent.replace(/^(Averages per [^,.]+), last (?:hour|1 hour|6 hours|24 hours|7 days|30 days)$/, '$1'); };
+        shorter();
         const config = window.hardwareChartConfig, render = window.renderHardwareSeries;
         // the product has a fixed grey for the disk in dark mode; the line takes the colour of its square beside the name
         const colour = (key) => PART[isDark() ? 'dark' : 'light'][key], own = window.hardwarePaint;
         window.hardwarePaint = (sets, key) => { own(sets, key); sets.slice(0, 2).forEach((d) => { d.borderColor = d.pointHoverBackgroundColor = colour(key); }); sets.slice(2).forEach((d) => { d.backgroundColor = colour(key) + '1f'; }); };
         window.hardwareTheme = ink;
         window.hardwareChartConfig = (key) => { Object.assign(HARDWARE_COLORS, PART[isDark() ? 'dark' : 'light']); return config(key); };
-        window.renderHardwareSeries = (data) => { paintAll(); render(data); };
-        // where nothing was measured the ground is a little darker; the two alert lines are thin and say their number once
+        window.renderHardwareSeries = (data) => {
+            paintAll();
+            render(data);
+            shorter();
+        };
+        // Where nothing was measured the lines of the graph stop and its foot is dashed, like the hours without a record on
+        // Maintenance. The two alert lines are thin and say their number once
         hardwareGuidePlugin.beforeDatasetsDraw = (chart) => {
             const { ctx, chartArea: a, scales } = chart, c = ink();
             if (!a || !scales.x || !scales.y) return;
+            const legend = q('#hardware-page .hw-legend'), why = legend && q('.hw-legend-gap', legend), words = why ? why.parentElement.textContent.trim() : 'No samples';
+            let told = false;
             ctx.save();
-            ctx.fillStyle = c.none;
             (chart.$hardwareSpans || []).forEach(([from, to]) => {
-                const l = Math.max(a.left, scales.x.getPixelForValue(from)), r = Math.min(a.right, scales.x.getPixelForValue(to));
+                const l = Math.max(a.left, scales.x.getPixelForValue(from)), r = Math.min(a.right, scales.x.getPixelForValue(to)), y = Math.round(a.bottom) + 0.5;
                 if (r - l < 3) return;
-                ctx.fillRect(l, a.top, r - l, a.bottom - a.top);
-                if (r - l < 160) return;
-                ctx.save(); ctx.fillStyle = c.muted; ctx.font = font(); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-                ctx.fillText('No samples', (l + r) / 2, (a.top + a.bottom) / 2 + 22); ctx.restore();
+                ctx.fillStyle = c.card; ctx.fillRect(l, y - 2, r - l, 4);
+                ctx.strokeStyle = c.muted; ctx.lineWidth = 1; ctx.setLineDash([5, 4]);
+                ctx.beginPath(); ctx.moveTo(l, y); ctx.lineTo(r, y); ctx.stroke();
+                ctx.font = font();
+                if (told || r - l < ctx.measureText(words).width + 40) return;
+                told = true;
+                ctx.fillStyle = c.muted; ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic'; ctx.fillText(words, (l + r) / 2, y - 10);
             });
+            if (legend) put(legend, 'gap', told || !(chart.$hardwareSpans || []).length ? '' : null);
             ctx.font = font();
             ctx.textBaseline = 'middle';
-            const lines = hardwareLinesFor(chart), legend = q('#hardware-page .hw-legend');
+            const lines = hardwareLinesFor(chart);
             // the two lines say their limit. The legend says it only when they are not drawn, because the parts have different ones
             if (legend) put(legend, 'told', lines.length > 1 ? '' : null);
             lines.forEach(([value, color, label]) => {
@@ -1594,32 +1613,27 @@ window.roomScene = (() => {
             });
             ctx.restore();
         };
-        // the name and the last value of each line stand at its end, spread apart when they would touch
-        const ends = (chart, keys) => {
+        // the name of each line stands at its end, spread apart when they would touch. Its number stands in the band
+        const ends = (chart) => {
             const { ctx, chartArea: a, scales } = chart, c = ink();
             if (!a || !scales.y) return;
-            const all = keys.map((key, i) => {
+            const all = HARDWARE_METRICS.map((key, i) => {
                 const [own, ahead] = chart.data.datasets.slice(i * 4, i * 4 + 2), last = lastOf(own), end = lastOf(ahead) || last;
-                return end && { key, y: Math.min(a.bottom - 6, Math.max(a.top + 6, scales.y.getPixelForValue(end.y))), text: end === last ? Math.round(end.y) + '%' : '' };
+                return end && { key, y: Math.min(a.bottom - 6, Math.max(a.top + 6, scales.y.getPixelForValue(end.y))) };
             }).filter(Boolean).sort((p, r) => p.y - r.y);
             for (let i = 1; i < all.length; i++) all[i].y = Math.max(all[i].y, all[i - 1].y + 18);
             const over = all.length ? all[all.length - 1].y - (a.bottom - 6) : 0;
             if (over > 0) { all[all.length - 1].y -= over; for (let i = all.length - 2; i >= 0; i--) all[i].y = Math.min(all[i].y, all[i + 1].y - 18); }
             ctx.save();
             ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
-            all.forEach(({ key, y, text }) => {
-                let x = a.right + 10;
-                if (keys.length > 1) {
-                    ctx.fillStyle = colour(key); ctx.fillRect(x, y - 1, 10, 2.5);
-                    ctx.fillStyle = c.text; ctx.font = font(600); ctx.fillText(HARDWARE_NAMES[key], x + 16, y);
-                    x += 20 + ctx.measureText(HARDWARE_NAMES[key]).width;
-                }
-                ctx.fillStyle = c.text; ctx.font = font(keys.length > 1 ? 400 : 600); ctx.fillText(text, x, y);
+            all.forEach(({ key, y }) => {
+                const x = a.right + 10;
+                ctx.fillStyle = colour(key); ctx.fillRect(x, y - 1, 10, 2.5);
+                ctx.fillStyle = c.text; ctx.font = font(600); ctx.fillText(HARDWARE_NAMES[key], x + 16, y);
             });
             ctx.restore();
         };
-        hardwareEndLabelPlugin.afterDatasetsDraw = (chart) => ends(chart, HARDWARE_METRICS);
-        hardwareGuidePlugin.afterDatasetsDraw = (chart) => { if (chart.$hardwareKey !== 'all') ends(chart, [chart.$hardwareKey]); };
+        hardwareEndLabelPlugin.afterDatasetsDraw = ends;
         // graphs that were drawn before this script came
         R.graphs = () => {
             paintAll();
@@ -1666,7 +1680,7 @@ window.roomScene = (() => {
         safe(hardware);
         safe(reports);
         build();
-        buildLow();
+        safe(buildBand);
         pills();
         const main = q('.page-content');
         if (main) new MutationObserver(() => { cancelAnimationFrame(R.next); R.next = requestAnimationFrame(pills); }).observe(main, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
