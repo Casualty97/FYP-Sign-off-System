@@ -44,6 +44,9 @@ server.on('connection', (connection) => {
     connection.on('query', (sql) => {
         if (/FROM feedback WHERE id/.test(sql)) return answerLook(connection, sql);
         if (/^COMMIT/i.test(sql) && atCommit === 'breaks') return connection.stream.destroy();
+        // a MySQL that is killed resets its connections, and the driver calls back before it knows that the connection is gone
+        if (atCommit === `reset at ${sql.split(' ')[0]}`) return connection.stream.resetAndDestroy();
+        if (/^INSERT/i.test(sql) && atCommit === 'reset at ROLLBACK') return connection.writeError({ code: 1406, message: 'Data too long' });
         if (/^COMMIT/i.test(sql) && atCommit === 'silent') return muted.push(connection);
         if (/^COMMIT/i.test(sql) && atCommit === 'busy') { // the answer is on its way, and then the server of the kiosk is busy
             connection.writeOk();
@@ -325,12 +328,12 @@ test('the limits of the kiosk: 5 s for a sign off, 60 s for other work, and none
 test('a connection that was closed or broke is not handed to the next one that waits for a free one', async () => {
     const ask = () => new Promise((resolve) => { db.pool.query("SELECT 'who'", [], (error, rows) => resolve(error ? error.message : rows[0].metadata)); });
     answerLimit.LIMITS.signOffCommitMs = 60;
-    for (const how of ['silent', 'breaks']) {
+    for (const [how, ends] of [['silent'], ['breaks'], ['reset at COMMIT'], ['reset at START', 'ECONNRESET'], ['reset at ROLLBACK', 'ER_DATA_TOO_LONG']]) {
         const taken = await Promise.all(Array.from({ length: 9 }, () => new Promise((resolve) => { db.pool.getConnection((error, connection) => resolve(connection)); })));
         const saving = save(how, 'here');
         for (let turn = 0; turn < 5; turn++) await new Promise(setImmediate);
         const waiting = ask();
-        assert.equal((await saving).error, null);
+        assert.equal((await saving).error?.code, ends, how);
         assert.match(await waiting, /^[0-9]+$/, how);
         for (const connection of taken) connection.release();
     }
