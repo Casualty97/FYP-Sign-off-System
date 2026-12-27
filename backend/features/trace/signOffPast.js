@@ -149,13 +149,23 @@ function placeOf(s, inc, read, T, saved) {
     if (s.pauses.some(([from, to]) => timeOf(from) <= T && T < timeOf(to))) return { began, good, by, during: null, paused: true };
     const works = outage || (inc.detector === 'path' && ['save', 'db'].includes(inc.subject) && s.state !== 'warn' && s.severity !== 'warn');
     if (T < by && fine && fine.at - SEC > T) return { began, good, by, during: false };
-    if (works && saved !== null && (began > T || (open && began <= saved))) return { began, good, by, during: false, saved: true };
-    if (T < by) return { began, good, by, during: null };
-    if (!open) return { began, good, by, during: s.answeredBy !== null && T < s.answeredBy && !(works && saved !== null) ? null : false };
     // the last check of the same row that failed: the fault can have ended after it. The row of an outage has it for its newest one
+    // only (null for the others), and an older one had a last failed check at most a pause before its end (engine.js gapMs)
     const next = looks.find((r) => r.t > began && r.bad === false), row = looks.filter((r) => r.bad && r.t >= began - SEC && (!next || r.t < next.t)).pop();
-    const last = !s.past ? (row ? row.t : null) : s.answeredBy === null && inc.lastSeen >= began && inc.lastSeen <= s.to ? inc.lastSeen : s.to;
-    return { began, good, by, last, during: s.to === null && s.past ? null : last !== null && T > (row && !s.past ? row.at : last) + SEC ? null : true };
+    const last = !s.past ? (row ? row.t : null) : s.answeredBy !== null ? s.to : inc.lastSeen >= began && inc.lastSeen <= s.to ? inc.lastSeen : null;
+    const until = !s.past ? (row ? row.at : Infinity) : last ?? s.to - Math.max(5 * MIN, 3 * SEC * (Number(settings.read().intervalSeconds) || 0));
+    if (works && saved !== null && (began > T || (open && began <= saved))) return { began, good, by, last, during: false, saved: true };
+    if (T < by) return { began, good, by, during: null };
+    if (!open) return { began, good, by, last, during: s.answeredBy !== null && T < s.answeredBy && !(works && saved !== null) ? null : false };
+    return { began, good, by, last, during: (s.to === null && s.past) || T > until + SEC ? null : true };
+}
+
+// Whether a check had judged a fault before it closed without anybody: the last one before that was fine. A System Health fault and
+// one of the disk stay open until a check has looked. The others can also close when nobody looks at their part any more
+function judged(inc, read, s) {
+    if (['services', 'disk'].includes(inc.detector)) return true;
+    const own = (looksAt(inc, read, s) || []).filter((r) => r.bad !== null && r.t <= s.to + SEC).pop();
+    return !!own && !own.bad && own.t > s.from;
 }
 
 // Adds to each fault that was found after the moment when it had begun, and whether it was going on at the moment (placeOf). The
@@ -192,6 +202,7 @@ async function around(asked, { ask = null, now = Date.now, limitMs = READ_MS, ke
     const incidents = found && found.map((inc) => withTold(withoutChecks(inc, walksFrom), told));
     // when it was saved, only when its own answer said so: a save that was found out later says nothing about the moment
     const saved = row.outcome === 'saved' && moment.kind !== 'arrived' ? timeOf(row.committed_at) : null;
+    for (const inc of incidents || []) for (const s of inc.stretches || []) if (s.how === 'gone' && !judged(inc, read, s)) s.how = 'by-itself';
     const starts = incidents === null || await addBegan(incidents, moment.at, saved, read, ask);
     // from when on the rows of each part must still be there. Before that they can be deleted
     const keptFrom = Object.fromEntries(Object.entries(keep()).map(([key, days]) => [key, at - days * 24 * 60 * MIN]));

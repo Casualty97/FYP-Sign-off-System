@@ -107,6 +107,7 @@ const signOffPast = (() => {
     // ' at 10:32 am', or '' when the time stands beside the line. was: 'had been' in the first part
     const ENDS = {
         gone: (when, was) => `It ${was} closed${when}. The checks had not found it any more.`,
+        'by-itself': (when, was) => `It ${was} closed${when} by the kiosk itself.`, // whether a check had judged it is not recorded
         'detector-off': (when, was) => `It ${was} closed${when && `${when},`} when its alarm was switched off. That does not show that it was over.`,
         'not-soon': (when, was) => `It ${was} closed${when}. The disk was not filling up fast enough for this alarm any more.`,
         staff: (when, was) => `Staff ${was === 'was' ? '' : 'had '}closed it${when}.`,
@@ -212,13 +213,13 @@ const signOffPast = (() => {
         const between = from === null ? `at ${first} or before` : from === first ? `at about ${first}` : `between ${from} and ${first}`;
         if (s.during) return `${known}, so it was going on during this sign off.`;
         if (s.saved && s.began > T) return `This sign off was still saved, so the fault began after it. The first check that failed ran ${at(s.began, T)}.`;
-        if (s.saved) return s.past ? `${known}. The database answered again by the time this sign off was saved.${none(s.answeredBy) && s.to !== null ? ` The first check that reached it ran ${at(s.to, T)}.` : ''}` : `${known}, but this sign off was saved all the same.`;
+        if (s.saved) return s.past && !none(s.last) && s.last <= T ? `${known}. The database answered again by the time this sign off was saved.${none(s.answeredBy) && s.to !== null ? ` The first check that reached it ran ${at(s.to, T)}.` : ''}` : `${known}, but this sign off was saved all the same.`;
         if (s.during === false && s.began <= T) return `${known}, so it was over before this sign off.`;
         if (s.during === false) return s.past ? `${known}, after this sign off.${s.to === null ? ' When it ended is not recorded.' : ''}` : `It began ${between}, after this sign off.`;
         if (s.paused) return `${known}. The checks paused around this sign off, so ${NOBODY}`;
         if (s.past && s.to === null) return `${known}. When it ended is not recorded, so ${NOBODY}`;
         if (T < s.by) return `${s.past ? `${known}. ` : ''}It began ${between}, so ${NOBODY}`;
-        return `${known}. The last check that failed ran ${at(s.last ?? s.to, T)}${none(s.answeredBy) ? '' : `, and the database answered again by ${clock(s.answeredBy, T)}`}.${OLD} So ${NOBODY}`;
+        return `${known}. ${none(s.last) ? 'Which check failed last is not recorded' : `The last check that failed ran ${at(s.last, T)}`}${none(s.answeredBy) ? '' : `, and the database answered again by ${clock(s.answeredBy, T)}`}.${OLD} So ${NOBODY}`;
     }
     // the newest answer of staff about it, when it came after the moment. The one that closed it is in the words of the closing
     const markedLater = (s, T) => { const m = list(s.marks).slice(-1)[0]; return m && m.falseAlarm && !known(m.at, T) && !(s.how === 'false-alarm' && m.at >= s.to && m.at - s.to <= LOOK_MS) ? m : null; };
