@@ -112,6 +112,16 @@ function holeText(hole, ref) {
     return (from === to ? 'Around ' + from : from + ' to ' + to) + ': ' + SO_HOLE[hole.why];
 }
 
+// More than SO_FEW stretches of which only the missing checks are known: one sentence for all of them, and only the longest one stays
+// in the list. Gives [the sentence or '', the stretches of the list]
+const SO_FEW = 3;
+function soFold(holes, ref) {
+    const bare = holes.filter((h) => h.why === 'nothing'), long = Math.max(...bare.map((h) => h.to - h.from)), most = bare.find((h) => h.to - h.from === long);
+    if (bare.length <= SO_FEW) return ['', holes];
+    return ['Between ' + soWhen(Math.min(...bare.map((h) => h.from)), ref) + ' and ' + soWhen(Math.max(...bare.map((h) => h.to)), ref) + ' ' + SO_HOLE.nothing.replace('.', () => ' in ' + bare.length + ' stretches of up to '
+        + (long < 90 * 60000 ? Math.ceil(long / 60000) + ' min.' : Math.ceil(long / 3600000) + ' h.')), holes.filter((h) => h.why !== 'nothing' || h === most)];
+}
+
 // what is not known about the stretches without a record
 const soRecording = (recording) => (!recording ? 'Whether the kiosk was recording at that time could not be read just now.' : recording.known ? '' : 'Whether the kiosk was recording at that time is not known.');
 

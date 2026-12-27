@@ -152,15 +152,16 @@ function rfFoundRow(t, ref, data) {
         + '<span>' + miEsc(row.took) + '</span></button>';
 }
 
-// the rows, and between them each stretch in which the kiosk recorded nothing: the nearest first. All of a stretch come after its
-// beginning, so the nearest first is the order of the day there. While half a time stands in the fields each one tells its day
+// The rows, and between them each stretch in which the kiosk recorded nothing: the nearest first. All of a stretch come after its
+// beginning, so the nearest first is the order of the day there. While half a time stands in the fields each one tells its day. Many
+// stretches are told once above the list (soFold)
 function rfFoundRows({ kind, query, data, rows, next }, half) {
     const ref = kind === 'newest' ? miMs(data.at) : kind === 'near' ? query.at : data.from, times = rows.map((t) => miMs(t.received_at)), last = next ? times.at(-1) : Infinity, day = half ? null : ref;
-    const place = (from, to) => Math.max(from - ref, ref - to), holes = data.recording ? data.recording.holes : [];
-    return [
+    const place = (from, to) => Math.max(from - ref, ref - to), [told, holes] = soFold((data.recording ? data.recording.holes : []).filter((h) => h.from <= last), day);
+    return (told && '<p class="ui-text">' + miEsc(told) + '</p>') + '<div class="rf-list">' + [
         ...rows.map((t, i) => [place(times[i], times[i]), rfFoundRow(t, day, data)]),
-        ...holes.filter((h) => h.from <= last).map((h) => [place(h.from, h.to), '<p class="rf-foot rf-hole">' + miEsc(holeText(h, day)) + '</p>'])
-    ].sort((a, b) => a[0] - b[0]).map(([, html]) => html).join('');
+        ...holes.map((h) => [place(h.from, h.to), '<p class="rf-foot rf-hole">' + miEsc(holeText(h, day)) + '</p>'])
+    ].sort((a, b) => a[0] - b[0]).map(([, html]) => html).join('') + '</div>';
 }
 
 function rfFound({ asked, list, half }) {
@@ -174,7 +175,7 @@ function rfFound({ asked, list, half }) {
     const more = kind === 'near' ? (all ? rfFindButton('all', all) : '')
         : !next ? '' : rows.length >= RF_MOST ? says('Only ' + RF_MOST + ' are listed at once. Choose a time above to see the ones around it.')
             : (late ? says('The next ones could not be read. ' + late) : '') + rfFindButton('more', busy ? 'Reading…' : late ? 'Try again' : 'Show 20 more', busy);
-    return head + '<div class="rf-list">' + rfFoundRows(list, half) + '</div>' + more + [soSaving(data), data.off && SO_OFF, soRecording(data.recording)].filter(Boolean).map(says).join('');
+    return head + rfFoundRows(list, half) + more + [soSaving(data), data.off && SO_OFF, soRecording(data.recording)].filter(Boolean).map(says).join('');
 }
 
 // the nearest one on either side of a time without any

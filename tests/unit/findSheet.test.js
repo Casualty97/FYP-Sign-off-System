@@ -400,6 +400,22 @@ test('an email that was sent again from the journey is told in its row, and one 
     }
 });
 
+test('the checks were missing for hours while visitors came: that is told once above the list', async () => {
+    const times = list(20, (i) => T(10, 48) - i * 12 * MIN), holes = [...list(19, (i) => ({ from: times[i + 1], to: times[i] + (i === 4 ? 1000 : 0), why: 'nothing' })), { from: T(9, 1), to: T(9, 3), why: 'database' }].sort((a, b) => a.from - b.from), more = { recording: { known: true, holes } };
+    const TOLD = (from, n) => `Between ${from} and 10:48 am nothing was recorded in ${n} stretches of up to 13 min. The kiosk may have been off`, drawn = (p) => p.html().split('class="rf-foot rf-hole">').slice(1).map((s) => words(s.split('</p>')[0]).split(':').slice(0, 3).join(':'));
+    const p = await searched(T(10, 48), near(T(10, 48), times, more));
+    assert.ok(words(p.html().split('<div class="rf-list">')[0]).includes(TOLD('7:00 am', 19)), p.found().slice(0, 200));
+    assert.deepEqual(drawn(p), ['9:48 am to 10:00 am', '9:01 am to 9:03 am']);
+    // only what is shown counts: the pages after it are not there yet
+    p.run(`rfFindAsk('all', { from: ${T(7, 0)}, to: ${NOW} })`);
+    const early = [...times].reverse().slice(0, 4).map((t, i) => row(i + 1, t));
+    await p.last().ok({ ...known, ...more, at: iso(NOW), from: T(7, 0), to: NOW, count: 20, next: 'n4', traces: early.slice(0, 3) });
+    assert.deepEqual([p.found().includes('stretches of up to'), drawn(p).length], [false, 3]);
+    await p.press('[data-rf="more"]');
+    await p.last().ok({ at: iso(NOW), next: 'n5', traces: early.slice(3) });
+    assert.deepEqual([/Between .*? min/.exec(p.found())[0], drawn(p).length], ['Between 7:00 am and 7:48 am nothing was recorded in 4 stretches of up to 12 min', 1]);
+});
+
 test('a stretch without a record around the chosen moment stands before every row', async () => {
     const p = await searched(T(10, 30), near(T(10, 30), [T(10, 31), T(10, 18)], { recording: { known: true, holes: [{ from: T(10, 20), to: T(10, 40), why: 'database' }] } }));
     assert.match(p.found(), / 10:20 am to 10:40 am: .* 10:31:00 am Saved .* 10:18:00 am Saved /);

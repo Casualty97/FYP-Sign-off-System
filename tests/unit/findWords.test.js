@@ -12,7 +12,7 @@ const { holesOf } = require('../../backend/features/trace/findSignOffs');
 
 const page = vm.createContext({ MI_DAY: 86400000, document: { getElementById: () => null }, miMs: (v) => { const ms = Date.parse(v); return Number.isFinite(ms) ? ms : null; } });
 for (const name of ['signOffWords', 'maintenanceSubmissions']) vm.runInContext(fs.readFileSync(path.join(__dirname, '../../frontend/admin/js', name + '.js'), 'utf8'), page, { filename: name + '.js' });
-const { holeText, noneText, soRow, soMoment, soFields } = page;
+const { holeText, soFold, noneText, soRow, soMoment, soFields } = page;
 const MIN = 60000, T = (h, m, s = 0) => Date.parse('2026-12-25T16:00:00Z') + (h * 3600 + m * 60 + s) * 1000, NOW = T(10, 50); // times of 26 Dec in Singapore
 const every5 = (from, to, not = []) => { const out = []; for (let t = from; t <= to; t += 5 * MIN) if (!not.includes(t)) out.push(t); return out; };
 const own = (value) => JSON.parse(JSON.stringify(value)), said = [];
@@ -46,6 +46,16 @@ test('a stretch without a record names its times, and never claims more than wha
         assert.deepEqual(got, want, name);
     }
     assert.match(holeText({ from: T(-6, 0), to: T(-5, 0), why: 'database' }, T(-6, 0)), /^6:00 pm to 7:00 pm: /, 'the day that is looked at needs no date');
+});
+
+test('many short stretches are told once, and the longest one keeps its place', () => {
+    const gap = (from, to, why = 'nothing') => ({ from, to, why }), four = [gap(T(7, 0), T(7, 12)), gap(T(7, 12), T(7, 25, 10)), gap(T(8, 0), T(8, 8)), gap(T(9, 0), T(9, 13, 10))], away = gap(T(8, 30), T(8, 32), 'database');
+    const fold = (holes, ref = NOW) => own(soFold(holes, ref)), OF = (text) => text + '. ' + OFF.slice(OFF.indexOf('The kiosk'));
+    assert.deepEqual(fold([...four.slice(0, 3), away]), ['', [...four.slice(0, 3), away]], 'three are listed as they are, and another reason does not count');
+    assert.deepEqual(fold([...four, away]), [OF('Between 7:00 am and 9:13 am nothing was recorded in 4 stretches of up to 14 min'), [four[1], away]], 'the first one of the two longest');
+    assert.equal(fold([...four, gap(T(-6, 0), T(6, 10))])[0], OF('Between 25 Dec, 6:00 pm and 9:13 am nothing was recorded in 5 stretches of up to 13 h'));
+    assert.match(fold(four, null)[0], /^Between 26 Dec, 7:00 am and 26 Dec, 9:13 am /);
+    said.push(fold(four)[0]);
 });
 
 test('no sign off at that time: what is recorded about it, and never that nobody came', () => {
