@@ -254,7 +254,7 @@ async function serve() {
 test('the recent submissions and the live stream need a signed in session', async () => {
     const site = await serve();
     try {
-        for (const path of ['/traces', '/events']) {
+        for (const path of ['/traces', '/events', '/around?of=41']) {
             const response = await fetch(site.base + path);
             assert.equal(response.status, 401, path);
         }
@@ -287,6 +287,20 @@ test('a signed in page gets the recent submissions, and a clear error when the d
         const failed = await fetch(`${site.base}/traces`, { headers: { 'x-test-user': '1' } });
         assert.equal(failed.status, 500);
         assert.deepEqual(await failed.json(), { success: false, error: 'The recent feedback could not be loaded. Try again.' });
+    } finally {
+        answer = () => [];
+        await site.close();
+    }
+});
+
+test('the time around one sign off: a link that is none, one that is not there, and a row that cannot be read', async () => {
+    const site = await serve(), get = async (of) => { const r = await fetch(`${site.base}/around?of=${of}`, { headers: { 'x-test-user': '1' } }), body = await r.json(); delete body.at; return [r.status, r.headers.get('cache-control'), body]; };
+    try {
+        answer = () => [];
+        assert.deepEqual(await get('41x'), [400, 'no-store', { success: false, error: 'This is not the number of a sign off.' }]);
+        assert.deepEqual(await get('41'), [200, 'no-store', { success: true, moment: null }]);
+        answer = () => { throw Object.assign(new Error('down'), { code: 'ECONNREFUSED' }); };
+        assert.deepEqual(await get('41'), [500, 'no-store', { success: false, error: 'What was saved around this sign off could not be read. Try again.' }]);
     } finally {
         answer = () => [];
         await site.close();

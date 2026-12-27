@@ -400,6 +400,7 @@ GET    /api/admin/recovery-view  (backend/features/serverControl/recoveryView.js
 GET    /api/admin/twin/traces  (backend/features/trace/twinRoutes.js)
 GET    /api/admin/twin/signoff  (backend/features/trace/twinRoutes.js)
 GET    /api/admin/twin/usual  (backend/features/trace/twinRoutes.js)
+GET    /api/admin/twin/around  (backend/features/trace/twinRoutes.js)
 GET    /api/admin/twin/events  (backend/features/trace/twinRoutes.js)
 GET    /api/tree  (backend/features/tree/routes.js)
 GET    /api/tree/events  (backend/features/tree/routes.js)

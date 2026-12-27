@@ -39,6 +39,8 @@ const SNAPS_SQL = 'SELECT UNIX_TIMESTAMP(taken_at) * 1000 AS t, tablets_online, 
 // the twin has three tablet stands, and the saved list puts the online tablets first, so the first three are enough
 const STANDS = 3;
 
+// an outage whose end nobody saw is closed with the time of its last failed check, and was open until this time (incidents.js savePast)
+const ANSWERED_BY = "JSON_UNQUOTE(JSON_EXTRACT(evidence, '$.answeredBy')) >= ?";
 const all = (sql, params) => new Promise((resolve, reject) => db().all(sql, params, (err, rows) => (err ? reject(err) : resolve(rows || []))));
 const ms = (v) => (v === null || v === undefined ? null : Math.round(Number(v)));
 // one decimal, null for a part that was not read (no GPU, for example)
@@ -183,9 +185,9 @@ function spansOf(events, closedAt) {
 
 // the events of the incidents read that open, worsen or close one, by incident id, without who closed it and the note. When
 // the cap is reached the last incident read may have lost some of its events, so it gets none and falls back to its row
-async function episodeEvents(ids) {
+async function episodeEvents(ids, past = null) {
     if (!ids.length) return { byId: new Map(), capped: false };
-    const rows = await all("SELECT id, incident_id, UNIX_TIMESTAMP(at) * 1000 AS t, type, JSON_REMOVE(detail, '$.by', '$.note') AS detail FROM incident_events WHERE incident_id IN (?) AND type IN ('opened', 'reopened', 'severity', 'resolved') ORDER BY incident_id, at, id LIMIT ?", [ids, MAX_EPISODE_EVENTS]);
+    const rows = await (past ? past.ask : all)(`SELECT id, incident_id, UNIX_TIMESTAMP(at) * 1000 AS t, type, JSON_REMOVE(detail, '$.by', '$.note') AS detail FROM incident_events WHERE incident_id IN (?) AND type IN ('opened', 'reopened', 'severity', 'resolved'${past ? ", 'verdict'" : ''}) ORDER BY incident_id, at, id LIMIT ?`, [ids, MAX_EPISODE_EVENTS]);
     const capped = rows.length >= MAX_EPISODE_EVENTS;
     const cut = capped && rows.length ? rows[rows.length - 1].incident_id : null;
     const byId = new Map();
@@ -198,37 +200,41 @@ async function episodeEvents(ids) {
 }
 
 // saved: the reader of the saved feedback without a journey, which can wait 8 s when that table is locked. Only the incident file
-// hands it in (impact.js), because the playback page shows none of it. journeys and readEpisodes are swapped in by the tests
-async function load(from, to, { saved = null, journeys = twinFeed.between, readEpisodes = episodeEvents } = {}) {
+// hands it in (impact.js), because the playback page shows none of it. journeys and readEpisodes are swapped in by the tests.
+// past: the time around one sign off (trace/signOffPast.js), { ask, checks, until }. Its reads go through ask, and one that fails is
+// null for its own part alone. Of System Health only these checks are read, which uses the index (check_key, checked_at). Faults
+// that opened up to until are in it, each with its events and the start that its row holds. The PC readings are left out
+async function load(from, to, { saved = null, journeys = twinFeed.between, readEpisodes = episodeEvents, past = null } = {}) {
+    const ask = past ? past.ask : all, part = (read) => (past ? read.catch(() => null) : read);
     // The saved feedback without a journey first and the journeys after it: one that is saved between the two reads is then in
     // the journeys. The other way round it would be in neither. null when it cannot be read
     const alone = saved ? Promise.resolve().then(() => saved(from, to)).catch(() => null) : Promise.resolve();
     const [health, walks, incidents, load, traces, snaps, reasons] = await Promise.all([
-        all('SELECT check_key, UNIX_TIMESTAMP(checked_at) * 1000 AS t, status, summary FROM health_check_results WHERE checked_at >= ? AND checked_at <= ? ORDER BY checked_at LIMIT ?', [new Date(from - LEAD_MS), new Date(to), MAX_HEALTH]),
-        all('SELECT UNIX_TIMESTAMP(checked_at) * 1000 AS t, state, run_trigger, steps FROM maintenance_checks WHERE checked_at >= ? AND checked_at <= ? ORDER BY checked_at LIMIT ?', [new Date(from - LEAD_MS), new Date(to), MAX_WALKS]),
-        all("SELECT id, fingerprint, detector, kind, subject, severity, title, JSON_UNQUOTE(JSON_EXTRACT(evidence, '$.state')) AS state, UNIX_TIMESTAMP(opened_at) * 1000 AS opened, UNIX_TIMESTAMP(resolved_at) * 1000 AS closed, verdict, UNIX_TIMESTAMP(verdict_at) * 1000 AS verdict_t FROM incidents WHERE opened_at <= ? AND (resolved_at IS NULL OR resolved_at >= ?) ORDER BY opened_at DESC LIMIT ?", [new Date(to), new Date(from), MAX_INCIDENTS]),
+        part(ask(`SELECT check_key, UNIX_TIMESTAMP(checked_at) * 1000 AS t, status, summary FROM health_check_results WHERE ${past ? 'check_key IN (?) AND ' : ''}checked_at >= ? AND checked_at <= ? ORDER BY checked_at LIMIT ?`, [...(past ? [past.checks] : []), new Date(from - LEAD_MS), new Date(to), MAX_HEALTH])),
+        part(ask('SELECT UNIX_TIMESTAMP(checked_at) * 1000 AS t, state, run_trigger, steps FROM maintenance_checks WHERE checked_at >= ? AND checked_at <= ? ORDER BY checked_at LIMIT ?', [new Date(from - LEAD_MS), new Date(to), MAX_WALKS])),
+        part(ask("SELECT id, fingerprint, detector, kind, subject, severity, title, JSON_UNQUOTE(JSON_EXTRACT(evidence, '$.state')) AS state, JSON_UNQUOTE(JSON_EXTRACT(evidence, '$.since')) AS since, UNIX_TIMESTAMP(opened_at) * 1000 AS opened, UNIX_TIMESTAMP(resolved_at) * 1000 AS closed, verdict, UNIX_TIMESTAMP(verdict_at) * 1000 AS verdict_t, UNIX_TIMESTAMP(last_seen_at) * 1000 AS seen FROM incidents WHERE opened_at <= ? AND (resolved_at IS NULL OR resolved_at >= ?" + (past ? ' OR ' + ANSWERED_BY : '') + ') ORDER BY opened_at DESC LIMIT ?', [new Date(past ? past.until : to), new Date(from), ...(past ? [new Date(from).toISOString()] : []), MAX_INCIDENTS])),
         // a sample can be up to 10 minutes apart (the Hardware page setting); a table that cannot be read only loses the bars.
         // The average of a minute holds its last sample, so it has the time of that one
-        all('SELECT FLOOR(UNIX_TIMESTAMP(sampled_at) / 60) AS m, UNIX_TIMESTAMP(MAX(sampled_at)) * 1000 AS last, AVG(cpu_percent) AS cpu, AVG(memory_percent) AS mem, AVG(gpu_percent) AS gpu, AVG(disk_percent) AS disk FROM hardware_samples WHERE sampled_at >= ? AND sampled_at <= ? GROUP BY m ORDER BY m LIMIT ?', [new Date(from - 11 * MIN), new Date(to), MAX_LOAD]).catch(() => null),
+        past ? null : all('SELECT FLOOR(UNIX_TIMESTAMP(sampled_at) / 60) AS m, UNIX_TIMESTAMP(MAX(sampled_at)) * 1000 AS last, AVG(cpu_percent) AS cpu, AVG(memory_percent) AS mem, AVG(gpu_percent) AS gpu, AVG(disk_percent) AS disk FROM hardware_samples WHERE sampled_at >= ? AND sampled_at <= ? GROUP BY m ORDER BY m LIMIT ?', [new Date(from - 11 * MIN), new Date(to), MAX_LOAD]).catch(() => null),
         // the feedback received in the stretch, read on the twin feed's own small pool; null when it cannot be read, so
         // the page can tell "none received" from "not known"
         alone.then(() => journeys(from, to)).catch(() => null),
         // the snapshots and the step reasons only exist after migration 018: before it, or when they cannot be read,
         // the page keeps saying "Not recorded then" for those parts and the rest still plays
         // (a database without migration 022 is read without the alarms column)
-        all(SNAPS_SQL.replace('{alarms}', ', alarms'), [new Date(from - LEAD_MS), new Date(to), MAX_SNAPS])
-            .catch((error) => (error && error.code === 'ER_BAD_FIELD_ERROR' ? all(SNAPS_SQL.replace('{alarms}', ''), [new Date(from - LEAD_MS), new Date(to), MAX_SNAPS]) : null))
+        ask(SNAPS_SQL.replace('{alarms}', ', alarms'), [new Date(from - LEAD_MS), new Date(to), MAX_SNAPS])
+            .catch((error) => (error && error.code === 'ER_BAD_FIELD_ERROR' ? ask(SNAPS_SQL.replace('{alarms}', ''), [new Date(from - LEAD_MS), new Date(to), MAX_SNAPS]) : null))
             .catch(() => null),
-        all('SELECT UNIX_TIMESTAMP(checked_at) * 1000 AS t, step_detail FROM maintenance_checks WHERE checked_at >= ? AND checked_at <= ? AND step_detail IS NOT NULL ORDER BY checked_at LIMIT ?', [new Date(from - LEAD_MS), new Date(to), MAX_WALKS]).catch(() => null)
+        ask('SELECT UNIX_TIMESTAMP(checked_at) * 1000 AS t, step_detail FROM maintenance_checks WHERE checked_at >= ? AND checked_at <= ? AND step_detail IS NOT NULL ORDER BY checked_at LIMIT ?', [new Date(from - LEAD_MS), new Date(to), MAX_WALKS]).catch(() => null)
     ]);
     const detailAt = new Map((reasons || []).map((r) => [ms(r.t), parse(r.step_detail)]));
-    const walked = walks.map((r) => {
+    const walked = (walks || []).map((r) => {
         const t = ms(r.t), steps = stepsOf(r.steps), detail = detailAt.get(t);
         return { t, known: walkKnownAt(t, steps, detail), state: r.state, trigger: r.run_trigger, steps: withReasons(steps, detail) };
     });
-    const shown = incidents.filter((r) => !isTest(r));
+    const shown = (incidents || []).filter((r) => !isTest(r));
     // events that cannot be read leave every incident on its row's times, as before
-    const episodes = await readEpisodes(shown.map((r) => r.id)).catch(() => null);
+    const episodes = await readEpisodes(shown.map((r) => r.id), past).catch(() => null);
     const fb = traces === null ? null : onceEach(traces).map((r) => ({ ...r, t: r.received_at ? new Date(r.received_at).getTime() : null }))
         .filter((r) => Number.isFinite(r.t));
     // a stretch with more feedback than the read keeps is cut at the last one read, so the page can say so after it
@@ -236,25 +242,28 @@ async function load(from, to, { saved = null, journeys = twinFeed.between, readE
     return {
         from,
         to,
-        health: health.map((r) => ({ key: r.check_key, t: ms(r.t), status: r.status, summary: r.summary || '' })),
-        walks: walked,
+        health: health && health.map((r) => ({ key: r.check_key, t: ms(r.t), status: r.status, summary: r.summary || '' })),
+        walks: walks && walked,
+        ...(past ? { stepTimes: reasons !== null } : {}), // how long each step of a path check took
         snaps: snaps === null ? null : snaps.map(snapOf),
-        incidents: shown.map((r) => {
+        incidents: incidents && shown.map((r) => {
             const out = {
                 id: r.id, detector: r.detector, kind: r.kind, subject: r.subject, severity: r.severity, title: r.title,
                 openedAt: ms(r.opened), closedAt: ms(r.closed), verdict: r.verdict || null, verdictAt: ms(r.verdict_t),
                 ...(isSave(r) && r.state ? { evidence: { state: r.state } } : {}) // of today, for a fault without its events
             };
             const events = episodes ? episodes.byId.get(r.id) : null, spans = spansOf(events, out.closedAt);
-            if (!spans) return out;
+            // read, and there is none: the row was saved and its events were not (incidents.js savePast)
+            if (!spans) return past && episodes ? { ...out, history: 'none' } : out;
             const stretches = stretchesOf(events);
+            if (past) Object.assign(out, { events, since: timeOf(r.since), lastSeen: ms(r.seen) });
             return { ...out, spans, stretches: isSave(r) ? stretches.map((s) => withSaveState(s, walked)) : stretches };
         }),
         load: load === null ? null : load.map((r) => ({ t: ms(r.last), cpu: pct(r.cpu), mem: pct(r.mem), gpu: pct(r.gpu), disk: pct(r.disk) })),
         journeys: fb,
         ...(saved ? { saved: await alone } : {}),
         journeysCut: cut,
-        capped: (traces !== null && traces.length >= twinFeed.BETWEEN_MAX) || health.length >= MAX_HEALTH || walks.length >= MAX_WALKS || incidents.length >= MAX_INCIDENTS || Boolean(episodes && episodes.capped)
+        capped: (traces !== null && traces.length >= twinFeed.BETWEEN_MAX) || (health || []).length >= MAX_HEALTH || walked.length >= MAX_WALKS || (incidents || []).length >= MAX_INCIDENTS || Boolean(episodes && episodes.capped)
     };
 }
 

@@ -7,6 +7,7 @@ const express = require('express');
 const auth = require('../../core/auth');
 const twinFeed = require('./twinFeed');
 const usualTimes = require('./usualTimes');
+const signOffPast = require('./signOffPast');
 
 const router = express.Router();
 const feed = twinFeed.createTwinFeed();
@@ -49,6 +50,20 @@ router.get('/usual', auth.requireAuth, async (req, res) => {
     } catch (error) {
         twinFeed.reportOnce(error);
         res.status(500).json({ success: false, error: 'The usual times could not be worked out. Try again.' });
+    }
+});
+
+// GET /api/admin/twin/around?of=7341  the saved readings and faults from 20 minutes before the answer of one sign off to an hour
+// after it, by the same link as /signoff (signOffPast.js). moment is null when no such journey is there
+router.get('/around', auth.requireAuth, async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    try {
+        const found = await signOffPast.around(req.query.of);
+        if (!found) return res.status(400).json({ success: false, error: 'This is not the number of a sign off.' });
+        res.json({ success: true, ...found });
+    } catch (error) {
+        twinFeed.reportOnce(error);
+        res.status(500).json({ success: false, error: 'What was saved around this sign off could not be read. Try again.' });
     }
 });
 

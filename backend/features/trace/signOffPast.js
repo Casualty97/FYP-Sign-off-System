@@ -1,0 +1,195 @@
+// Owner: Role 3, Jun Kai.
+// <Jun Kai start>
+// What is saved about the time around one sign off, for the two parts of its sheet "Known at that moment" and "What happened
+// after" (GET /api/admin/twin/around). The rows are the ones that the playback of the live twin shows (maintenance/playback.js),
+// from 20 minutes before the answer to an hour after it. The page works both parts out of them (maintenancePlayback.js stateAt
+// with known, and signOffPast.js). Every part is read on its own: one that could not be read is null, and the page says so.
+const playback = require('../maintenance/playback');
+const { timeOf } = require('../aiops/episodes');
+const { KEEP_DAYS } = require('../maintenance/checksLog');
+const settings = require('../aiops/settings');
+const twinFeed = require('./twinFeed');
+
+const SEC = 1000, MIN = 60 * SEC;
+const BEFORE_MS = 20 * MIN;             // a check speaks for the 15 minutes after it, and a fault that ended 15 minutes before is told
+const AFTER_MS = 60 * MIN;
+const FOUND_MS = 4 * 24 * 60 * MIN;     // a fault that began on Friday evening can be found on Monday
+const READ_MS = 8000;                   // for the whole answer. The page gives up after 12 s
+const CHECKS = ['database', 'kiosk'], MAIL = 'email'; // the mail login only tells when a fault of it began
+const ROUND_MS = 20 * 1000;             // a health round is stamped when it begins, and its slowest check may take 15 s
+const WALL_MS = 190 * 1000;             // a wall page that runs asks for its leaves at least so often (wallPresence.js)
+
+// Two connections of its own: these are about twelve reads, and staff open sheets most when the database is slow. The pool that
+// saves the visitors' forms and the ones of the lists and of the "now" part never wait for them. A database that hangs keeps
+// what is asked in the line of this pool, and a full line refuses the next ones
+const query = async (sql, params) => (await require('../../core/db').sidePool('twin-past', 2, { queueLimit: 60 }).promise().query(sql, params))[0];
+
+// The reads of one answer, with one limit for all of them: work gets ask(sql, params), and what has not come by then fails
+async function withLimit(work, limitMs) {
+    let over = false, timer;
+    const late = new Promise((resolve, reject) => { timer = setTimeout(() => { over = true; reject(Object.assign(new Error('The database does not answer'), { code: 'ETIMEDOUT' })); }, limitMs); });
+    late.catch(() => {}); // told by the read that waits for it
+    const ask = (sql, params) => Promise.race([over ? late : query(sql, params), late]).catch((error) => { if (error.code !== 'ER_BAD_FIELD_ERROR') twinFeed.reportOnce(error); throw error; });
+    try { return await work(ask); } finally { clearTimeout(timer); }
+}
+
+// The moment of a sign off: when its answer went out. Without one of the four times nobody knows when that was, and it is the
+// arrival, which is never written again: a late save replaces the row and keeps it. The page has the same rule (momentOf)
+function momentOf(row) {
+    const steps = [row.line_ms, row.gate_ms, row.save_ms, row.reply_ms], at = timeOf(row.received_at);
+    return steps.some((ms) => ms === null || ms === undefined) ? { at, kind: 'arrived' } : { at: at + steps.reduce((sum, ms) => sum + Number(ms), 0), kind: 'answered' };
+}
+
+// The two kinds of links that twinFeed.signOff takes, and the row that it would take
+const LINK = /^(?:([1-9]\d{0,9})|t([1-9]\d{0,9})-(\d{13}))$/;
+const ROW = 'SELECT id, outcome, received_at, line_ms, gate_ms, save_ms, reply_ms, feedback_id, committed_at FROM submission_traces WHERE';
+async function rowOf([, number, id, arrived], ask) {
+    if (number) return (await ask(`${ROW} feedback_id = ? AND received_at IS NOT NULL`, [Number(number)]))[0];
+    const rows = await ask(`${ROW} received_at = ? ORDER BY id`, [new Date(Number(arrived))]), late = rows.filter((r) => r.outcome === 'saved_late');
+    return rows.find((r) => r.id === Number(id)) || (late.length === 1 ? late[0] : undefined);
+}
+
+// How long each part keeps its rows, in days: the path checks and the snapshots, and the System Health checks and the closed
+// incidents as it is set today
+function keepDays() {
+    const set = settings.read(), days = (key) => Number(set[key]) || settings.DEFAULTS[key], health = days('retentionDays');
+    return { database: health, kiosk: health, walk: KEEP_DAYS, snap: KEEP_DAYS, faults: days('keepIncidentsDays') };
+}
+
+// The oldest row that each part still holds, so the page can tell "no longer kept" from "nothing was recorded then". null: it
+// holds none. One that could not be read is missing
+async function oldestRows(ask) {
+    const out = {}, first = (key, sql, params) => ask(`SELECT UNIX_TIMESTAMP(MIN(${sql}`, params).then(([r]) => { out[key] = r.t === null ? null : Math.round(Number(r.t)); }, () => {});
+    await Promise.all([...CHECKS.map((key) => first(key, 'checked_at)) * 1000 AS t FROM health_check_results WHERE check_key = ?', [key])),
+        first('walk', 'checked_at)) * 1000 AS t FROM maintenance_checks'), first('snap', 'taken_at)) * 1000 AS t FROM maintenance_snapshots')]);
+    return out;
+}
+
+// When it was surely known what an event says, null when nothing shows it. A running check gives its events the time it began,
+// and it can take LOOK_MS: many statements, and each of them may wait 20 s (core/readGuard.js). An outage, a restart or an
+// update that was put back is written later than its times say, and no row has that time. The events are numbered as they were
+// written, so it was there when the next event of a running check was
+const LOOK_MS = 90 * 1000;
+const AFTERWARDS = ['database-back', 'starter-restart', 'update-put-back'];
+const afterwards = (e) => !!e.detail && (e.detail.past === true || AFTERWARDS.includes(e.detail.reason));
+function toldBy(events) {
+    const live = events.filter((e) => !afterwards(e)).sort((a, b) => a.id - b.id);
+    return (e, later = afterwards(e)) => {
+        const by = later ? live.find((x) => x.id > e.id && x.t >= e.t) : e;
+        return by ? by.t + LOOK_MS : null;
+    };
+}
+
+// Adds to each time a fault was open (playback.js stretchesOf, one for each opening event) when its beginning and its end were
+// known (toldAt, endToldAt), how it was closed (how), the answers about a false alarm (marks), the pauses of the checks in it, and
+// the number of its opening
+function withTold({ events, ...inc }, told) {
+    if (!events) return inc;
+    const openings = [];
+    for (const e of [...events].sort((a, b) => a.id - b.id)) {
+        const own = openings[openings.length - 1];
+        if (e.type === 'opened' || e.type === 'reopened') openings.push({ event: e, closing: null, marks: [] });
+        else if (own && e.type === 'resolved') own.closing = own.closing || e;
+        else if (own && e.type === 'verdict') own.marks.push({ at: e.t, falseAlarm: (e.detail || {}).verdict === 'false-alarm' });
+    }
+    return { ...inc, stretches: inc.stretches.map((s, i, all) => {
+        const { event, closing, marks } = openings[i], next = all[i + 1];
+        // a closing that was never written: it was over when it opened again, or at the time that the row has
+        const to = s.to !== null ? s.to : next ? next.from : inc.closedAt >= s.from ? inc.closedAt : null;
+        const endToldAt = closing ? told(closing) : to === null ? null : told({ id: event.id, t: to }, true);
+        const toldAt = !s.past ? s.from : closing ? endToldAt : told(event, true), end = (closing && closing.detail) || {};
+        // an outage whose end nobody saw: its end is the last check that failed, and by this time the database answered again
+        const answeredBy = end.endKnown === false ? timeOf(end.answeredBy) : null;
+        // the names of who closed it stay in the database, so a closing without auto is one by staff. null: it is not recorded
+        const how = !closing || !closing.detail ? null : end.reason || (end.auto ? 'gone' : 'staff');
+        return { ...s, to, id: event.id, toldAt, endToldAt, answeredBy, how, marks, pauses: ((event.detail || {}).stillDown || {}).pauses || [] };
+    }) };
+}
+
+// A save fault can turn into a photo fault and back, and only the path checks tell that (playback.js withSaveState). When some of
+// them are gone or unread, from the few that its alarm counted on, a change can be missing or wrong. Then only its own events
+// speak, and state is null: what it was after them is not known
+function withoutChecks(inc, walksFrom) {
+    if (!inc.events) return inc;
+    const told = inc.events.filter((e) => e.type === 'severity').map((e) => e.t); // only a save fault has a state
+    const stretches = inc.stretches.map((s) => (s.state === undefined || s.from - BEFORE_MS >= walksFrom ? s : { ...s, state: null, worse: (s.worse || []).filter((w) => told.includes(w.at)).map((w) => ({ ...w, state: null })) }));
+    return { ...inc, stretches };
+}
+
+// The checks that look at the same part as a fault, oldest first: [{ t, by, bad }], by: when its answer was surely there, bad: null
+// when it did not look. null: no row says when this part was fine (a slow database, a tablet, the hardware), or it cannot be read
+function looksAt({ detector, kind, subject }, { health, walks }) {
+    if (detector === 'services' && kind === 'down') return health && health.filter((r) => r.key === subject).map((r) => ({ t: r.t, by: r.t + ROUND_MS, bad: r.status === 'down' ? true : ['ok', 'warn'].includes(r.status) ? false : null }));
+    if (detector !== 'path' || kind !== 'fault' || subject === 'wall' || !walks) return null;
+    // a warning of the save step without a photo is about the check itself (saveCheck.js)
+    const bad = (s) => (s.state === 'ok' ? false : s.state === 'down' || (s.state === 'warn' && (s.key !== 'save' || !!s.detail)) ? true : null);
+    return walks.flatMap((w) => w.steps.filter((s) => s.key === subject).map((s) => ({ t: w.t, by: Math.max(w.known, w.t), bad: bad(s) })));
+}
+
+// Whether a fault that was found or written down later was there at the moment T. began is the first check that failed, and the
+// fault itself began at any time after the last good check before it (good, null when no row has it). So it was there when a
+// check found it before T and another one after it, it came later when a check was fine after T, and in between nobody knows (null).
+// saved: when this sign off was saved, which proves that the database and the save worked then
+function placeOf(s, inc, read, T, saved) {
+    const outage = inc.detector === 'services' && inc.kind === 'down' && inc.subject === 'database', wall = inc.detector === 'path' && inc.subject === 'wall';
+    // since of a wall is when its page last loaded the leaves, so that was the last good time
+    const began = wall ? s.began + WALL_MS : s.began;
+    // a restart and an update that was put back have the times of the server itself, and an end that was never written tells nothing
+    if (s.past && !outage) return { during: s.to === null && began <= T ? null : began <= T && T < s.to };
+    const looks = looksAt(inc, read) || [], first = looks.find((r) => r.bad && Math.abs(r.t - began) <= SEC), by = wall ? began : first ? first.by : began + ROUND_MS;
+    const good = wall ? s.began : looks.filter((r) => r.bad === false && r.t < began - SEC).map((r) => r.t).pop() ?? null, open = s.to === null || T < s.to;
+    // while the checks paused nobody looked whether the outage went on
+    if (s.pauses.some(([from, to]) => timeOf(from) <= T && T < timeOf(to))) return { began, good, by, during: null, paused: true };
+    const works = outage || (inc.detector === 'path' && ['save', 'db'].includes(inc.subject) && s.state !== 'warn' && s.severity !== 'warn');
+    if (T < by && good !== null && good - SEC > T) return { began, good, by, during: false };
+    if (works && saved !== null && (began > T || (open && began <= saved))) return { began, good, by, during: false, saved: true };
+    if (T < by) return { began, good, by, during: null };
+    if (!open) return { began, good, by, during: s.answeredBy !== null && T < s.answeredBy && !(works && saved !== null) ? null : false };
+    // the last check of the same row that failed: the fault can have ended after it. The row of an outage has it for its newest one
+    const next = looks.find((r) => r.t > began && r.bad === false), row = looks.filter((r) => r.bad && r.t >= began - SEC && (!next || r.t < next.t)).pop();
+    const last = !s.past ? (row ? row.t : null) : s.answeredBy === null && inc.lastSeen >= began && inc.lastSeen <= s.to ? inc.lastSeen : s.to;
+    return { began, good, by, last, during: s.to === null && s.past ? null : last !== null && T > last + SEC ? null : true };
+}
+
+// Adds to each fault that was found after the moment when it had begun, and whether it was going on at the moment (placeOf). The
+// start is the one that the reliability figures keep for this opening, or the one on the row, which belongs to the newest opening.
+// It counts when it lies before the opening and after the time the fault was open before. False when the kept starts could not be read
+async function addBegan(incidents, moment, saved, read, ask) {
+    const later = incidents.flatMap((inc) => (inc.stretches || []).filter((s) => s.from > moment));
+    const starts = !later.length ? new Map() : await ask('SELECT event_id, UNIX_TIMESTAMP(started_at) * 1000 AS t FROM reliability_episodes WHERE event_id IN (?) AND started_at IS NOT NULL', [later.map((s) => s.id)])
+        .then((rows) => new Map(rows.map((r) => [Number(r.event_id), Math.round(Number(r.t))])), () => null);
+    for (const inc of incidents) (inc.stretches || []).forEach((s, i, all) => {
+        if (!s.past && s.from <= moment) return;
+        const before = i ? all[i - 1].to : null, newest = i === all.length - 1 ? inc.since : null;
+        s.began = s.past ? s.from : [starts && starts.get(s.id), newest].find((t) => Number.isFinite(t) && t <= s.from && (before === null || t >= before)) ?? null;
+        Object.assign(s, s.began === null ? { during: null } : placeOf(s, inc, read, moment, saved));
+    });
+    return starts !== null;
+}
+
+// asked: the end of a link to a sign off. null when it names none, moment: null when no such row is kept. at: the server's clock,
+// id: the row it is about, because a feedback number can come back after the table was emptied. Only the row can fail the answer. ask and now are swapped in by the tests
+async function around(asked, { ask = null, now = Date.now, limitMs = READ_MS, keep = keepDays } = {}) {
+    const link = LINK.exec(asked), at = now();
+    if (!link) return null;
+    if (!ask) return withLimit((own) => around(asked, { ask: own, now, keep }), limitMs);
+    const row = await rowOf(link, ask);
+    if (!row) return { at, moment: null };
+    const moment = momentOf(row), from = moment.at - BEFORE_MS, to = Math.min(at, moment.at + AFTER_MS);
+    const [read, oldest] = await Promise.all([playback.load(from, to, { journeys: async () => [], past: { ask, checks: [...CHECKS, MAIL], until: Math.min(at, moment.at + FOUND_MS) } }), oldestRows(ask)]);
+    // a list that reached its limit can have left the fault of that time out
+    const found = read.capped ? null : read.incidents, told = found && toldBy(found.flatMap((inc) => inc.events || []));
+    // from when on every path check is there with its reason
+    const reasons = read.walks !== null && !read.walks.some((w) => w.steps.some((s) => s.key === 'save' && s.state === 'warn' && !s.summary));
+    const walksFrom = reasons && Number.isFinite(oldest.walk) ? Math.max(from - playback.LEAD_MS, oldest.walk) : Infinity;
+    const incidents = found && found.map((inc) => withTold(withoutChecks(inc, walksFrom), told));
+    // when it was saved, only when that was before its answer: a late save says nothing about the moment
+    const saved = row.feedback_id === null || moment.kind === 'arrived' ? null : timeOf(row.committed_at);
+    const starts = incidents === null || await addBegan(incidents, moment.at, saved, read, ask);
+    // from when on the rows of each part must still be there. Before that they can be deleted
+    const keptFrom = Object.fromEntries(Object.entries(keep()).map(([key, days]) => [key, at - days * 24 * 60 * MIN]));
+    return { at, id: row.id, moment, data: { from, to, health: read.health, walks: read.walks, stepTimes: read.stepTimes, snaps: read.snaps, incidents, oldest, keptFrom, starts } };
+}
+
+module.exports = { around, momentOf };
+// <Jun Kai end>
