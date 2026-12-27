@@ -1,0 +1,112 @@
+// Owner: Role 3, Jun Kai.
+// The time until the disk is full on a PC that is switched off at night and at the weekend, on one that is on for a few hours, and
+// while only the kiosk app is closed: what the pages say (left) and what the alarm about a slow rise does. All readings are made up.
+// Run: npm run test:unit
+// <Jun Kai start>
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const detectors = require('../../backend/features/aiops/detectors');
+const { diskOutlook, atNow, leftWith, predictor } = require('../../backend/features/maintenance/predict');
+
+const MINUTE = 60000, HOUR = 60 * MINUTE, DAY = 24 * HOUR, RISE = 'drift:rising:disk';
+const sgt = (text) => Date.parse(`2026-12-${text}:00+08:00`); // sgt('14T08:00') is a Monday
+const hourOf = (t) => new Date(t + 8 * HOUR).getUTCHours();
+const weekday = (t) => new Date(t + 8 * HOUR).getUTCDay() % 6 > 0;
+const work = (from, to) => (t) => weekday(t) && hourOf(t) >= from && hourOf(t) < to;
+
+// the average of each hour that had readings until now, as the database gives them. used(t): GB
+function hourly(used, on, now, days = 30) {
+    const sums = new Map();
+    for (let t = now - days * DAY; t <= now; t += 2 * MINUTE) {
+        if (!on(t)) continue;
+        const start = Math.floor(t / HOUR) * HOUR, sum = sums.get(start) || { gb: 0, n: 0 };
+        sums.set(start, { gb: sum.gb + used(t), n: sum.n + 1 });
+    }
+    return [...sums].map(([t, sum]) => ({ t, v: Math.round((sum.gb / sum.n) * 10) / 10 }));
+}
+const left = (points, total, now) => atNow(diskOutlook(points, total, now), now).left;
+const off = Object.fromEntries(detectors.DETECTOR_KEYS.map((key) => [key, { enabled: false }]));
+function alarm(points, total, now) {
+    const series = points.filter((p) => p.t > now - 7 * DAY).map((p) => ({ t: p.t, v: Math.round((p.v / total) * 1000) / 10 }));
+    const disk = { points, totalGb: total, percent: series.at(-1).v, readAt: now };
+    const { anomalies, calm, still, held } = detectors.runAll({ now, disk, driftSeries: { memory: [], disk: series } }, { detectors: { ...off, drift: { enabled: true, sensitivity: 3 } } });
+    return anomalies.length ? 'opens' : calm.includes(RISE) ? 'closes' : still.concat(held).includes(RISE) ? 'stays' : '';
+}
+const at = (from, to, step) => Array.from({ length: Math.floor((to - from) / step) + 1 }, (_, i) => from + i * step);
+
+test('a copy that ended on Friday is no rise of Monday, also when the averages swing', () => {
+    const on = work(8, 18), end = sgt('11T18:00');
+    const copied = (t) => 415 + 0.2 * (t - end) / DAY + 25 * Math.max(0, Math.min(1, (t - sgt('11T13:00')) / (5 * HOUR)));
+    const before = hourly(copied, on, end), monday = [440.9, 441.1, 438.8, 440.1, 439.2, 441.5, 440.2, 441.4];
+    monday.forEach((_, i) => {
+        const now = sgt('14T08:00') + (i + 1) * HOUR - MINUTE, points = [...before, ...monday.slice(0, i + 1).map((v, h) => ({ t: sgt('14T08:00') + h * HOUR, v }))];
+        assert.notEqual(left(points, 500, now).kind, 'now', `at hour ${i + 1}`);
+        if (i > 1) assert.notEqual(alarm(points, 500, now), 'opens', `at hour ${i + 1}`);
+    });
+    // the same Friday, and it goes on at the speed it had
+    const goesOn = (t) => copied(t) + 5 * Math.max(0, (t - sgt('14T08:00')) / HOUR), now = sgt('14T12:30');
+    assert.deepEqual([left(hourly(goesOn, on, now), 500, now).kind, alarm(hourly(goesOn, on, now), 500, now)], ['now', 'opens']);
+});
+
+test('a disk that fills up within days is one incident, also on a disk that is cleaned every week', () => {
+    const start = sgt('22T11:00'), always = () => true;
+    const used = (t) => { const days = (t - sgt('22T11:00')) / DAY; return t < start ? 380 + 5 * ((days + 700) % 7) : 380 + 18 * days; };
+    const said = at(start + 53 * HOUR, start + 57 * HOUR, 6 * MINUTE).map((now) => alarm(hourly(used, always, now), 476, now));
+    const first = said.indexOf('opens');
+    assert.ok(first >= 0, said.join(','));
+    assert.ok(!said.slice(first).includes('closes'), said.join(','));
+});
+
+test('on a PC that is on for 3 hours a day an incident of a copy is over a week later', () => {
+    const on = work(8, 11), copied = (t) => 440 + (t > sgt('07T08:18') ? 12 : 0);
+    const said = [8, 9, 14, 15, 16].map((day) => { const now = sgt(`${String(day).padStart(2, '0')}T08:30`); return alarm(hourly(copied, on, now), 500, now); });
+    assert.ok(said[0] === 'opens' && said.slice(2).every((s) => s === '' || s === 'closes'), said.join(','));
+});
+
+test('while only the kiosk app was closed, what came meanwhile counts at the first reading', () => {
+    const closed = [sgt('11T12:05'), sgt('11T16:05')], on = (t) => t < closed[0] || t >= closed[1], now = closed[1] + 2 * MINUTE;
+    const log = (t) => 400 + 8 * Math.max(0, (t - closed[0]) / HOUR), points = hourly(log, on, now), said = left(points, 500, now);
+    assert.equal(said.kind, 'now');
+    assert.ok(said.unit === 'hours' && said.n >= 6 && said.n <= 9, said.text);
+    // over a night such a step says nothing about this moment
+    const night = [sgt('10T18:00'), sgt('11T08:00')], woke = night[1] + 2 * MINUTE;
+    assert.equal(left(hourly((t) => 400 + (t >= night[1] ? 32 : 0), (t) => t < night[0] || t >= night[1], woke), 500, woke).kind, 'none');
+});
+
+test('hours that lie more than 3 days back say nothing, however many breaks there were', () => {
+    // on for 20 minutes every 40 hours after a log stopped
+    const stop = sgt('01T12:00'), on = (t) => t < stop || (t - stop) % (40 * HOUR) < 20 * MINUTE;
+    const used = (t) => 380 + 0.2 * (t - stop) / DAY + 6 * Math.max(0, Math.min(3, (t - stop) / HOUR + 3));
+    const kinds = [1, 2, 3, 6].map((n) => { const now = stop + n * 40 * HOUR + 10 * MINUTE; return left(hourly(used, on, now), 500, now).kind; });
+    assert.ok(!kinds.includes('now'), kinds.join(','));
+    assert.deepEqual(kinds.slice(1), ['days', 'days', 'days']);
+});
+
+test('an old speed never hides a date that is over, and its date does not lie in the past', () => {
+    const stop = sgt('11T17:30'), log = (t) => 390 + 4 * (t - stop) / DAY + 6 * Math.max(0, (t - (stop - 5 * HOUR)) / HOUR);
+    const points = hourly(log, () => true, stop), said = (hours, total) => left(points, total, stop + hours * HOUR);
+    assert.deepEqual([said(14, 500).kind, said(14, 500).text], ['before', said(40, 500).text], 'not counted down');
+    for (const hours of [3, 14, 40]) assert.ok(Date.parse(said(hours, 500).at) > stop + hours * HOUR, `${hours} hours later`);
+    assert.ok(['due', 'over'].includes(said(50, 424).kind), said(50, 424).kind);
+    // a full disk that a log still fills: the date is now, not an hour ago
+    const now = stop + 50 * MINUTE;
+    assert.ok(Date.parse(left(points, 421, now).firstAt) >= now);
+    // with more space the same day moves on by what that space takes, also from an old answer
+    const old = atNow(diskOutlook(points, 500, stop), stop + 14 * HOUR), more = leftWith(old, 48, stop + 14 * HOUR);
+    assert.ok(Math.abs(Date.parse(more.at) - Date.parse(old.left.at) - 48 / old.left.gbPerDay * DAY) < 2 * MINUTE);
+    assert.equal(leftWith(old, 0, stop + 14 * HOUR).text, old.left.text);
+});
+
+test('when the open incidents cannot be read, the last answer about them counts', async () => {
+    const now = sgt('11T17:30'), used = (t) => 440 + 0.3 * (t - now) / DAY + 8 * Math.max(-1, Math.min(0, (t - now) / DAY));
+    let open = async () => { throw new Error('down'); };
+    const current = predictor({ clock: () => now, load: async () => ({ points: hourly(used, () => true, now), totalGb: 500 }), rise: () => open() });
+    assert.equal((await current()).left.kind, 'days', 'none is known yet');
+    open = async () => true;
+    assert.equal((await current()).left.kind, 'rise');
+    open = async () => { throw new Error('down'); };
+    assert.equal((await current()).left.kind, 'rise');
+    open = async () => false;
+    assert.equal((await current()).left.kind, 'days');
+});
+// <Jun Kai end>
