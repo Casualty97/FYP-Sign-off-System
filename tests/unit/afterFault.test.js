@@ -173,7 +173,8 @@ test('a panel that gets small while somebody is there moves nothing, and gives t
     Object.assign(fault, { offsetHeight: 420, hidden: false });
     page.run('mi.moved = Date.now()');
     assert.match(p.show(), /data-act="approve"/);
-    assert.deepEqual(place(), ['', '', false]);
+    p.show();
+    assert.deepEqual(place(), ['', '', false], 'a whole panel that is painted again keeps no height');
     const body = p.show(gone);
     assert.deepEqual(place(), ['420px', 'translateY(180px)', false], 'the links under it stay where they were');
     assert.doesNotMatch(body, /<button|mt-known/, 'and nothing else in it can be pressed');
@@ -195,10 +196,14 @@ test('a panel that gets small while somebody is there moves nothing, and gives t
     page.run('mi.pop = true');
     assert.match(p.show(closed), /How it ended.*mt-known/, 'opened from the list it is as before');
     page.run('mi.pop = false');
-    // there again: everything is back at once
+    // there again: everything is back at once, also while the small one was held
     p.show(gone);
     assert.match(p.show(kiosk()), /data-act="approve".*mt-known/);
-    assert.deepEqual([small(), fault.style.minHeight], [false, '']);
+    page.run('mi.moved = Date.now()');
+    p.show(gone);
+    assert.equal(fault.style.minHeight, '421px');
+    assert.match(p.show(kiosk()), /data-act="approve".*mt-known/);
+    assert.deepEqual(place(), ['', '', false]);
 });
 
 test('nobody there, another incident or a panel that just opened: no place is kept', () => {
