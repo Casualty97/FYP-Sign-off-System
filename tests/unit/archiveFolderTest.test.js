@@ -823,6 +823,10 @@ test('a run does not make a folder that was moved away while another folder of i
     await pass(5100);
     assert.match((await started).message, /moved is not there any more, and it held archive files/);
     assert.equal(fs.existsSync(moved), false);
+    fs.mkdirSync(moved);
+    assert.ok(await run(undefined), 'the folder is back, and the other one still hangs');
+    await idle();
+    assert.equal(fs.readdirSync(moved).filter((name) => name.endsWith('.zip')).length, 1);
     await drive.end();
 });
 
