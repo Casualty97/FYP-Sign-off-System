@@ -495,6 +495,16 @@ test('a row whose late save comes with the next page is there once', async () =>
     await p.press('[data-rf="more"]');
     await p.last().ok({ at: iso(NOW), next: null, traces: [row(9, T(10, 6), { outcome: 'saved_late' }), row(10, T(10, 7))] });
     assert.deepEqual(p.html().match(/data-trace="\d+"/g).map((s) => s.slice(12, -1)), ['1', '3', '4', '9', '5', '10'], 'another sign off of the same moment stays');
+    // the last row of the page was opened, and its late save took its place in the list already
+    p.run(`rfFindAsk('all', { from: ${T(10, 0)}, to: ${NOW} })`);
+    await p.last().ok({ ...known, at: iso(NOW), from: T(10, 0), to: NOW, count: 3, next: 'n2', traces: [row(1, T(10, 5)), row(2, T(10, 6), gone)] });
+    await p.press('[data-trace="2"]');
+    await p.journeys.at(-1).ok({ at: iso(NOW), trace: row(9, T(10, 6), { outcome: 'saved_late' }), now: null });
+    await p.escape();
+    await p.press('[data-rf="more"]');
+    await p.last().ok({ at: iso(NOW), next: null, traces: [row(9, T(10, 6), { outcome: 'saved_late' }), row(10, T(10, 7))] });
+    assert.deepEqual(p.html().match(/data-trace="\d+"/g).map((s) => s.slice(12, -1)), ['1', '9', '10']);
+    assert.match(p.found(), /^10:00 am to 10:50 am 3 sign offs /);
 });
 
 test('a row is amber once the try of its email must be over by the clock of the server', async () => {

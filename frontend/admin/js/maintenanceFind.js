@@ -51,8 +51,8 @@ async function rfFindAsk(kind, query) {
     if (kind !== 'more') f.list = { kind, query, data, error, rows: data ? data.traces : [], next: data && data.next };
     else if (error) f.list.late = error.why || error.title;
     else {
-        // the late save of a row that is listed already came in as a new row
-        const again = (row) => row.outcome === 'client_gone' && data.traces.some((t) => t.outcome === 'saved_late' && t.server === row.server && t.received_at === row.received_at);
+        // the late save of a row that is listed already came in as a new row, or it stands in the list by now (rfFindBack)
+        const again = (row) => data.traces.some((t) => String(t.id) === String(row.id) || (row.outcome === 'client_gone' && t.outcome === 'saved_late' && t.server === row.server && t.received_at === row.received_at));
         Object.assign(f.list, { rows: [...f.list.rows.filter((row) => !again(row)), ...data.traces], next: data.next, late: '' });
     }
     const box = document.getElementById('rf-found'), had = !!box && box.contains(document.activeElement);
