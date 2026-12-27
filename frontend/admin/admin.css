@@ -10531,8 +10531,14 @@ html[data-theme="dark"] .mt-band-ic, html[data-theme="dark"] .mt-step-ic i { col
 /* the map: the parts of the kiosk as boxes, with the steps of the visitor path on them as chips */
 .mt-path { display: flex; flex-direction: column; min-width: 0; padding: 16px 20px 18px; user-select: none; -webkit-user-select: none; }
 .mt-map { position: relative; flex: 1 1 auto; min-height: 330px; }
-/* a phone is narrower than the four columns of parts: the map scrolls sideways in its card (maintenance.js mtLayout) */
-.mt-map.is-wide { overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; }
+/* a card that is too narrow for the four columns of parts (maintenance.js mtLayout): the boxes are as wide as their words
+   (is-tight), and on a phone the map runs from top to bottom (is-tall). The live twin keeps the height it has */
+@media (max-width: 760px) { .mt-map { margin: 0 -12px; } }
+.mt-map.is-tight .mt-node:not(.mt-tile), .mt-map.is-tall .mt-node:not(.mt-tile) { width: max-content; }
+.mt-map.is-tall .mt-node { max-width: calc(100% - 52px); }
+.mt-map:not(.is-tight) .mt-node { min-width: var(--w); }
+.mt-map.is-tall .mt-node.is-gone { display: none; }
+.mt-views:not(.is-twin) > .mt-map::before { content: ""; display: block; height: var(--mt-tall-h, 0); }
 .mt-lines { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
 .mt-lines path { fill: none; stroke: var(--mt-rail); stroke-width: 2; stroke-linecap: round; }
 .mt-lines path.is-off { stroke-dasharray: 4 5; }

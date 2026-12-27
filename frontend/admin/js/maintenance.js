@@ -19,6 +19,8 @@ const MT_NODES = {
 };
 const MT_COLS = { a: ['tablets'], k: ['kiosk', 'admin', 'pc'], d: ['ai', 'database', 'archive'], o: ['email', 'tree', 'pledge'] };
 const MT_ROWS = [['kiosk', 'ai', 'email'], ['tablets', 'admin', 'database', 'tree'], ['pc', 'archive', 'pledge']];
+// the same parts from top to bottom for a narrow card, [left, right]. The first and the last pair stand outside the frame
+const MT_TALL = [['tablets', 'email'], ['admin', 'ai'], ['database', 'archive'], ['', 'pc'], ['', 'kiosk'], ['pledge', 'tree']];
 // the lines between the boxes come from the same table, in the order they are painted
 const MT_EDGES = maintenanceDependencies.drawnEdges();
 // the line each step travels, to the box the step tries: a line is dashed when every step on it could not be checked
@@ -26,7 +28,7 @@ const MT_EDGE_STEPS = Object.fromEntries(maintenanceDependencies.EDGES.filter((e
 const MT_READ = [['cpu', 'CPU'], ['mem', 'Memory'], ['gpu', 'GPU'], ['disk', 'Disk']];
 const MT_TWIN_KEYS = [['blue', 'Sign off as the server saw it'], ['green', 'Tablet heartbeat'], ['violet', 'Path check'], ['graphite', 'Health check'], ['cut', 'Cut off']];
 
-const mt = { built: false, loaded: false, overview: null, failed: false, failText: '', health: null, live: null, checking: false, busy: {}, el: {}, G: { x: {}, y: {}, w: {}, h: {}, W: 0 },
+const mt = { built: false, loaded: false, overview: null, failed: false, failText: '', health: null, live: null, checking: false, busy: {}, el: {}, G: { x: {}, y: {}, w: {}, h: {}, W: 0 }, snug: false,
     twin: null, twinIn: null, twinLoad: null, twinDead: false, twinStop: null, bars: null, barsKey: '',
     // the answer of GET /maintenance/local while the database is in doubt, when it was asked and the last question (on
     // mtNow's clock), the answers that decide the panel, its state and the timer of a question asked at once
@@ -104,24 +106,43 @@ function mtBuild() {
     if (window.ResizeObserver) new ResizeObserver(mtLayout).observe(map);
 }
 
-// where everything goes: measured from the boxes, so the map fits its card at any size
-function mtLayout() {
-    const E = mt.el, G = mt.G, W0 = E.map.clientWidth, H0 = E.map.clientHeight;
-    if (!W0 || !H0) return;
-    G.W = W0;
+function mtMeasure() {
+    const E = mt.el, G = mt.G;
     Object.keys(MT_NODES).forEach((id) => { G.w[id] = E.node[id].offsetWidth; G.h[id] = E.node[id].offsetHeight; });
     // a readings box that stands into the edge of the frame (its margin in admin.css) needs no wider column
     G.w.pc += parseFloat(getComputedStyle(E.node.pc).marginLeft) || 0;
-    const most = (a) => Math.max.apply(null, a);
-    const cw = {}; Object.keys(MT_COLS).forEach((c) => { cw[c] = most(MT_COLS[c].map((id) => G.w[id])); });
-    const rh = MT_ROWS.map((r) => most(r.map((id) => G.h[id])));
-    const lab = Math.ceil(E.pcLabel.offsetHeight / 2), fx = 12, e0 = 1, boxes = 2 * e0 + cw.a + cw.k + cw.d + cw.o + 2 * fx;
-    // on a phone the four columns do not fit, so the map keeps the width it needs and scrolls sideways inside the card
-    // instead of pushing the whole page wider than the screen
-    const W = Math.max(W0, boxes + 24), spare = W - boxes;
+}
+// where everything goes: measured from the boxes, so the map fits its card at any size
+function mtLayout() {
+    const E = mt.el, G = mt.G, ids = Object.keys(MT_NODES);
+    E.map.classList.remove('is-tight', 'is-tall');
+    const W = E.map.clientWidth;
+    if (!W) return;
     G.W = W;
-    E.map.classList.toggle('is-wide', W > W0);
-    E.svg.style.width = W > W0 ? W + 'px' : '';
+    ids.forEach((id) => { E.node[id].style.minWidth = ''; });
+    const most = (a) => Math.max.apply(null, a), cw = {}, fx = 12, e0 = 1;
+    // the width the four columns leave for the lines between them
+    const room = () => {
+        mtMeasure();
+        Object.keys(MT_COLS).forEach((c) => { cw[c] = most(MT_COLS[c].map((id) => G.w[id])); });
+        return W - (2 * e0 + cw.a + cw.k + cw.d + cw.o + 2 * fx);
+    };
+    let spare = room();
+    // a card a little too narrow gets boxes as wide as their words, alike in each column. Below that the map runs from top
+    // to bottom, so no part is ever cut off or out of sight
+    mt.snug = spare < 14;
+    if (mt.snug) {
+        E.map.classList.add('is-tight');
+        spare = room();
+        if (spare < 14) return mtLayoutTall(W);
+        Object.values(MT_COLS).forEach((col) => {
+            const words = col.filter((id) => id !== 'pc'), wide = most(words.map((id) => G.w[id]));
+            words.forEach((id) => { G.w[id] = wide; E.node[id].style.minWidth = wide + 'px'; });
+        });
+    }
+    // the height of the narrow map goes only here: without it for a moment a page scrolled to its end would jump
+    E.map.style.removeProperty('--mt-tall-h');
+    const H0 = E.map.clientHeight, rh = MT_ROWS.map((r) => most(r.map((id) => G.h[id]))), lab = Math.ceil(E.pcLabel.offsetHeight / 2);
     const cx = { a: e0 + cw.a / 2 }, fl = e0 + cw.a + spare * 0.3;
     cx.k = fl + fx + cw.k / 2; cx.d = cx.k + cw.k / 2 + spare * 0.38 + cw.d / 2;
     const fr = cx.d + cw.d / 2 + fx; cx.o = W - e0 - cw.o / 2;
@@ -156,11 +177,53 @@ function mtLayout() {
         ia: up + ' L' + (xi - ri) + ' ' + ym + ' Q' + xi + ' ' + ym + ' ' + xi + ' ' + Bt('ai'),
         kt: 'M' + xk + ' ' + Bt('kiosk') + ' Q' + xk + ' ' + yk + ' ' + (xk + 22) + ' ' + yk + ' L' + xa + ' ' + yk + ' C' + mid(xa, xt) + ' ' + yk + ' ' + mid(xa, xt) + ' ' + yt + ' ' + xt + ' ' + yt
     };
-    E.svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H0);
+    mtDraw(W, H0, D, [fl, ft, fr - fl, fb - ft], fl + 14);
+}
+function mtDraw(W, H, D, frame, labelX) {
+    const E = mt.el;
+    E.svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
     MT_EDGES.forEach((k) => E.edge[k].setAttribute('d', D[k]));
-    ['x', 'y', 'width', 'height'].forEach((a, i) => E.frame.setAttribute(a, Math.round([fl, ft, fr - fl, fb - ft][i])));
-    E.pcLabel.style.transform = 'translate(' + Math.round(fl + 14) + 'px,' + Math.round(ft - lab) + 'px)';
+    ['x', 'y', 'width', 'height'].forEach((a, i) => E.frame.setAttribute(a, Math.round(frame[i])));
+    E.pcLabel.style.transform = 'translate(' + Math.round(labelX) + 'px,' + Math.round(frame[1] - Math.ceil(E.pcLabel.offsetHeight / 2)) + 'px)';
     mtFitHead();
+}
+// The map of a phone: the same boxes, lines and frame from top to bottom. The path of a sign off runs down the left side,
+// from icon to icon, and what hangs on a part stands at its right. Two parts that do not fit side by side stand under each
+// other, the right one indented
+function mtLayoutTall(W) {
+    const E = mt.el, G = mt.G, wide = Math.min(W, 500), l = Math.round((W - wide) / 2) + 9, r = l + wide - 18, lab = Math.ceil(E.pcLabel.offsetHeight / 2), last = MT_TALL.length - 1;
+    // inside the frame a line runs between the two
+    const beside = ([a, b], i) => !a || G.w[a] + (i && i < last ? 14 : 8) + G.w[b] <= r - l;
+    E.map.classList.replace('is-tight', 'is-tall');
+    mtMeasure();
+    if (!MT_TALL.every(beside)) { E.map.classList.add('is-tight'); mtMeasure(); }
+    const at = {}, put = (id, x, y) => { at[id] = { l: x, r: x + G.w[id], t: y, b: y + G.h[id], y: y + Math.round(G.h[id] / 2) }; };
+    let y = 1, ft = 0, fb = 0;
+    MT_TALL.forEach((pair, i) => {
+        if (i === 1) { ft = y + 14 + lab; y = ft + lab + 5; }
+        if (i === last) { fb = y - 4; y = fb + 26; }
+        const [a, b] = pair, row = beside(pair, i);
+        // the tree wall comes before the pledgeboard then, so its line from the kiosk server stays free
+        (i === last ? [b, a] : [a, b]).filter(Boolean).forEach((id, k, all) => {
+            put(id, id === a ? l : r - G.w[id], y);
+            if (!row || k === all.length - 1) y += Math.max(G.h[id], row && k ? G.h[a] : 0) + 12;
+        });
+    });
+    Object.keys(at).forEach((id) => { E.node[id].style.left = at[id].l + 'px'; E.node[id].style.top = at[id].t + 'px'; });
+    E.map.style.setProperty('--mt-tall-h', y - 11 + 'px');
+    // down the left side through the middle of the icons
+    const sx = l + 26, P = (...n) => n.join(' '), down = (from, to) => P('M', sx, at[from].b, 'L', sx, at[to].t);
+    // to the box at the right, or a branch of the line that goes on down when that box stands lower
+    const branch = (from, to) => at[from].t === at[to].t ? P('M', at[from].r, at[from].y, 'L', at[to].l, at[to].y) : P('M', sx, at[to].y - 10, 'Q', sx, at[to].y, sx + 10, at[to].y, 'L', at[to].l, at[to].y);
+    const step = (x0, y0, x1, y1, m) => P('M', x0, y0, 'L', x0, m + Math.sign(y0 - m) * 8, 'Q', x0, m, x0 + 8, m, 'L', x1 - 8, m, 'Q', x1, m, x1, m + Math.sign(y1 - m) * 8, 'L', x1, y1);
+    const ax = at.admin.r - 20, kx = r - 40;
+    mtDraw(W, E.map.clientHeight, {
+        ta: down('tablets', 'admin'), ad: down('admin', 'database'), dp: down('database', 'pledge'), ia: branch('admin', 'ai'), da: branch('database', 'archive'),
+        dt: at.pledge.t === at.tree.t ? step(sx, fb, at.tree.l + 26, at.tree.t, fb + 11) : branch('database', 'tree'),
+        // to Email above the name of the frame
+        ae: step(ax, at.admin.t, Math.max(at.email.l + 26, ax + 16), at.email.b, at.email.b + 8),
+        kt: P('M', kx, at.kiosk.b, 'L', kx, at.tree.t)
+    }, [l - 8, ft, r - l + 16, fb - ft], sx + 8);
 }
 // the 3D stage starts under the header row
 function mtFitHead() {
@@ -275,6 +338,8 @@ function mtPaint() {
         el.title = n.title;
         el.setAttribute('aria-label', MT_NODES[id].name + ': ' + n.line);
     });
+    // boxes as wide as their words: new words can move the others
+    if (mt.snug) mtLayout();
     const steps = o && o.lastRun ? o.lastRun.steps || [] : [];
     Object.keys(MT_EDGE_STEPS).forEach((k) => {
         const on = MT_EDGE_STEPS[k].map((key) => steps.find((x) => x.key === key)).filter(Boolean);
