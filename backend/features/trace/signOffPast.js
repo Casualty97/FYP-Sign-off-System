@@ -118,10 +118,9 @@ function withoutChecks(inc, walksFrom) {
     return { ...inc, stretches };
 }
 
-// The checks that look at the same part as a fault, oldest first: [{ t, at, by, bad }], at: the earliest
-// time that its answer can be from, by: when it was surely there, bad: null
-// when it did not look. null: no row says when this part was fine (a slow database, a tablet, the hardware). None when its rows are
-// gone or could not be read.
+// The checks that look at the same part as a fault, oldest first: [{ t, at, by, bad }], at: the earliest time that its answer can
+// be from, by: when it was surely there, bad: null when it did not look. null: no row says when this part was fine (a slow
+// database, a tablet, the hardware). None when its rows are gone or could not be read.
 // A save test that passed is used again for an hour (maintenance/saveCheck.js), so it only counts with the time when it ran
 // (testedAt), and without that time it says nothing. The photo folders are tried in every check. s: one opening of the fault
 function looksAt({ detector, kind, subject }, { health, walks }, s) {
