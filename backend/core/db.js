@@ -267,8 +267,14 @@ function withTransaction(work, done) {
             done(commitErr);
         };
         // <Jun Kai end>
-        // <Jun Kai/> an error in a callback of a page's transaction takes the transaction back, so its connection is free again
-        const own = (callback) => requestFaults.guardFor(request, callback, (thrown) => (finished ? requestFaults.fail(request, thrown) : finish(thrown)));
+        // <Jun Kai start> an error in a callback of a page's transaction takes the transaction back, so its connection is free
+        // again. It is told here, because not every caller prints the error it gets
+        const own = (callback) => requestFaults.guardFor(request, callback, (thrown) => {
+            if (finished) return requestFaults.fail(request, thrown);
+            requestFaults.tell(request, thrown);
+            finish(thrown);
+        });
+        // <Jun Kai end>
         const tx = {
             run: (sql, params, callback) => connection.query(sql, params, function(error, results) {
                 if (error) return own(callback).call({ lastID: null, changes: 0 }, error);

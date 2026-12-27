@@ -64,7 +64,7 @@ test('a value of the wrong kind gets an answer, changes nothing, is told once, a
         assert.deepEqual(writes(), [], name);
         assert.equal(told.length, 1, name);
         const [line, error] = told[0];
-        assert.equal(line, `❌ ${method} /api/admin${url.replace('9', ':id')} stopped:`);
+        assert.equal(line, `❌ ${method} /api/admin${url.replace('9', ':id')} failed:`);
         assert.ok(error instanceof TypeError && /backend/.test(error.stack), `${name}: the log says where it happened`);
         assert.equal((await ask('POST', '/verify-password', { password: WORD })).status, 200, 'the next request is answered');
     }
@@ -75,7 +75,27 @@ test('an error in the middle of a transaction takes the transaction back', async
     const { hung, status, body } = await ask('POST', '/questions', { ...CHOICE, options: [{ option_label: 'A' }, { option_label: 'B', display_order: NO_TEXT }] });
     assert.deepEqual([hung, status, body.success], [undefined, 500, false]);
     assert.deepEqual([kiosk.commits, kiosk.rollbacks], [before[0], before[1] + 1]);
-    assert.equal(told.length, 1);
+    assert.equal(told[0][0], '❌ POST /api/admin/questions failed:');
+
+    // a route that answers an error without a word in the log
+    told.length = 0;
+    extra.post('/quiet', (req, res) => db.withTransaction((tx) => tx.all('SELECT 1', [], () => { throw new Error('in the middle'); }), (error) => res.status(500).json({ error: error.message })));
+    const quiet = await ask('POST', '/extra/quiet', {});
+    assert.deepEqual([quiet.status, quiet.body, kiosk.rollbacks], [500, { error: 'in the middle' }, before[1] + 2]);
+    assert.deepEqual(told.map(([line, error]) => [line, error.message]), [['❌ POST /api/admin/extra/quiet failed:', 'in the middle']]);
+});
+
+test('work that a request leaves behind is told under its route, and its answer stays', async () => {
+    let over;
+    const ended = new Promise((resolve) => { over = resolve; });
+    extra.post('/later', (req, res) => {
+        res.json({ success: true });
+        setTimeout(() => db.get('SELECT 1', [], () => { setImmediate(over); throw new Error('after the answer'); }), 20);
+    });
+    assert.deepEqual((await ask('POST', '/extra/later', {})).body, { success: true });
+    assert.deepEqual(told, []);
+    await ended;
+    assert.deepEqual(told.map(([line, error]) => [line, error.message]), [['❌ POST /api/admin/extra/later failed:', 'after the answer']]);
 });
 
 test('an error after the end of a transaction is told too, and the answer of the route stays', async () => {
@@ -93,18 +113,20 @@ test('an error after the end of a transaction is told too, and the answer of the
 test('every helper of the database is covered, also when the callback fails later', async () => {
     const boom = () => { throw new Error('on purpose'); };
     const later = async () => { await null; boom(); };
+    let res;
+    const no = (error) => res.status(500).json({ error: error.message }); // the end of a transaction
     const ways = {
         get: (callback) => db.get('SELECT 1', [], callback), all: (callback) => db.all('SELECT 1', [], callback), run: (callback) => db.run('UPDATE questions SET id = 1', [], callback),
         query: (callback) => db.query('SELECT 1', [], callback),
-        'tx.get': (callback) => db.withTransaction((tx) => tx.get('SELECT 1', [], callback), (error) => { throw error; }),
-        'tx.all': (callback) => db.withTransaction((tx) => tx.all('SELECT 1', [], callback), (error) => { throw error; }),
-        'tx.run': (callback) => db.withTransaction((tx) => tx.run('UPDATE questions SET id = 1', [], callback), (error) => { throw error; }),
-        'tx.run that failed': (callback) => db.withTransaction((tx) => tx.run('UPDATE broken SET id = 1', [], callback), (error) => { throw error; }),
-        'the start of a transaction': (callback) => db.withTransaction(callback, (error) => { throw error; }),
+        'tx.get': (callback) => db.withTransaction((tx) => tx.get('SELECT 1', [], callback), no),
+        'tx.all': (callback) => db.withTransaction((tx) => tx.all('SELECT 1', [], callback), no),
+        'tx.run': (callback) => db.withTransaction((tx) => tx.run('UPDATE questions SET id = 1', [], callback), no),
+        'tx.run that failed': (callback) => db.withTransaction((tx) => tx.run('UPDATE broken SET id = 1', [], callback), no),
+        'the start of a transaction': (callback) => db.withTransaction(callback, no),
         'a question in the answer of another': (callback) => db.get('SELECT 1', [], () => db.all('SELECT 1', [], callback))
     };
     let way;
-    extra.post('/ways', () => way());
+    extra.post('/ways', (req, answer) => { res = answer; way(); });
     for (const [name, start] of Object.entries(ways)) {
         for (const callback of [boom, later]) {
             told.length = 0;
@@ -202,8 +224,8 @@ test('the anomaly detection makes an incident of such an error, without the name
         assert.ok(!/Ann|Tan/.test(JSON.stringify(events)), 'the name of a VIP stays out');
         const { anomalies } = detectLogs({ events, now: Date.now(), sensitivity: 'medium', known: [], historyHours: 48 });
         assert.equal(anomalies.length, 1);
-        assert.match(anomalies[0].title, /^New error: DELETE .* stopped: TypeError: it is not a function/);
-        assert.match(anomalies[0].explanation, /The admin server logged a kind of error not seen in the last 7 days.*stopped: TypeError: it is not a function/);
+        assert.match(anomalies[0].title, /^New error: DELETE .* failed: TypeError: it is not a function/);
+        assert.match(anomalies[0].explanation, /The admin server logged a kind of error not seen in the last 7 days.*failed: TypeError: it is not a function/);
     } finally {
         console.error = kept;
         fs.rmSync(dir, { recursive: true, force: true });

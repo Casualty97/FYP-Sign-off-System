@@ -5,9 +5,9 @@
 // ended the server for everybody, for example after one value of the wrong kind in one request.
 // Nothing is hidden: the error is printed like every other error of the server, so it is in the log and the anomaly
 // detection (backend/features/aiops) makes an incident of it, "New error" for a kind it does not know or a burst.
-// Only the requests that pass watch() are caught, the ones of the admin page (server.js). Everything else ends the server
-// as before and startAll.js starts it again: the sign off of a visitor, because the next ones wait for its end
-// (features/feedback/submissionQueue.js), and background work, because nobody would get an answer.
+// Only requests that pass watch() are caught, the ones of the admin page (server.js), with everything they start, also what
+// goes on after the answer. The rest ends the server as before and startAll.js starts it again: the sign off of a visitor,
+// because the next ones wait for its end (features/feedback/submissionQueue.js), and work that the server starts by itself.
 const { AsyncLocalStorage } = require('async_hooks');
 
 const requests = new AsyncLocalStorage(); // { req, res, failed } of the request that is handled now
@@ -16,13 +16,15 @@ const SORRY = 'Something went wrong on the server, so this was not finished. Rel
 const watch = (req, res, next) => requests.run({ req, res, failed: false }, next);
 const current = () => requests.getStore();
 
+// the route as it is written, because an address can hold the name of a VIP. Short, because the title of the incident is cut
+const tell = ({ req }, error) => console.error(`❌ ${req.method} ${req.baseUrl}${req.route ? req.route.path : ''} failed:`, error);
+
 function fail(request, error) {
-    const { req, res } = request;
+    const { res } = request;
     // another callback of a request that has its 500 already: it can only find that out
     if (request.failed && error?.code === 'ERR_HTTP_HEADERS_SENT') return;
     request.failed = true;
-    // the route as it is written, because an address can hold the name of a VIP. Short, because the title of the incident is cut
-    console.error(`❌ ${req.method} ${req.baseUrl}${req.route ? req.route.path : ''} stopped:`, error);
+    tell(request, error);
     if (!res.headersSent) res.status(500).json({ success: false, error: SORRY });
     else if (!res.writableEnded) res.destroy(); // half a file is a broken download, not one that never ends
 }
@@ -47,5 +49,5 @@ function guardFor(request, callback, onError = (error) => fail(request, error)) 
 
 const guard = (callback) => guardFor(current(), callback);
 
-module.exports = { watch, current, guard, guardFor, fail, SORRY };
+module.exports = { watch, current, guard, guardFor, tell, fail, SORRY };
 // <Jun Kai end>

@@ -137,8 +137,6 @@ function createSaveCheck({ save, withTransaction, pool, readConfig, validate, sc
         } catch (error) {
             return result('warn', ms, `Could not make sure the test sign off was undone: ${reason(error)}`);
         }
-        // every error of the database has a number. One without is a fault in the code, which db.js caught for "Check now"
-        if (failure && failure !== KEPT && failure.errno === undefined) console.error('[maintenance] save check: an error in the code of the save:', failure);
         if (failure && failure !== KEPT) return result('down', ms, `A sign off could not be saved: ${reason(failure)}`);
         if (kept) return result('warn', ms, 'The test sign off was not undone, so it was deleted again');
         if (failure === KEPT) return result('warn', ms, 'The test sign off was not undone, and it could not be found to delete');

@@ -202,18 +202,6 @@ test('a save that fails is down and is tried again on the next run', async () =>
     assert.equal(calls.save, 2, 'a failure is never reused');
 });
 
-test('a fault in the code of the save is down and told to the log, an error of the database only to the page', async (t) => {
-    const told = t.mock.method(console, 'error', () => {}).mock;
-    const { check } = fakes({ saveError: new TypeError('it is not a function') });
-    const r = await check.run({ trigger: 'button' });
-    assert.deepEqual([r.state, r.summary], ['down', 'A sign off could not be saved: it is not a function']);
-    assert.deepEqual(told.calls.map((call) => call.arguments[1].message), ['it is not a function']);
-    await fakes({ saveError: Object.assign(new Error('Table is full'), { code: 'ER_RECORD_FILE_FULL', errno: 1114 }) }).check.run({ trigger: 'button' });
-    await fakes().check.run({ trigger: 'button' });
-    await fakes({ commitAnyway: true }).check.run({ trigger: 'button' }); // saved, and not undone: no fault of the save
-    assert.equal(told.calls.length, 1);
-});
-
 test('questions that cannot be read are down, and the save is not tried', async () => {
     const { check, calls } = fakes({ questionsError: Object.assign(new Error('gone'), { code: 'ECONNREFUSED' }) });
     const r = await check.run({ trigger: 'timer' });
