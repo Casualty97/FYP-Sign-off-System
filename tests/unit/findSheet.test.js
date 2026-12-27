@@ -64,7 +64,7 @@ function browser() {
     const ctx = vm.createContext({
         console, document: doc, AbortController, URLSearchParams, CSS: { escape: String }, setInterval() {}, matchMedia: () => ({ matches: true }), Date: class extends Date { static now() { return p.now; } },
         setTimeout: (run, ms) => p.timers.push({ run, at: p.now + ms }), clearTimeout: (id) => { if (p.timers[id - 1]) p.timers[id - 1].run = null; },
-        location: { pathname: '/admin', search: '' }, history: { state: null, replaceState(state, title, url) { p.hash = url.slice(url.indexOf('#')); }, back() { p.went.push('back'); } },
+        location: { pathname: '/admin', search: '' }, history: { state: null, replaceState(state, title, url) { this.state = state; p.hash = url.slice(url.indexOf('#')); }, back() { p.went.push('back'); } },
         sessionStorage: { getItem: () => 'staff' }, incidentsPageOpen: () => true, showPage: (name) => p.went.push(name), mtTwinCanReplay: () => true, mtTwinReplay: () => p.went.push('replay'), mtTwinRepaint() {},
         maintenanceTwinPlan: { usual: () => null, signoffs: () => [], stages: () => ({ seen: new Map(), plays: [] }) }, MI_DAY: 1440 * MIN, uiIcon: () => '', miEsc: (v) => String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;'), miMs: (v) => { const ms = Date.parse(v); return Number.isFinite(ms) ? ms : null; }, miClock: String, miStamp: String,
         incidentsFetch: (url, options) => new Promise((resolve, reject) => {
@@ -355,6 +355,14 @@ test('an email that was sent again from the journey is told in its row, and one 
         await p.escape();
         assert.equal(/data-kind="(\w+)"/.exec(p.html())[1] + /Loaded by the wall,( \D*) \d/.exec(p.found())[1], want);
     }
+});
+
+test('closing the search stays on the page, also when a journey was opened from another page before', async () => {
+    const p = browser();
+    p.ctx.history.state = { signOffAway: true }; // the sidebar keeps it in the address
+    await p.open().ok(near(NOW, [T(10, 40)]));
+    await p.escape();
+    assert.deepEqual([p.dialog.open, p.went, p.hash, p.focused()], [false, [], '#maintenance', 'mt-find']);
 });
 
 test('a replay, and a link to another page, leave the sheet and the list behind', async () => {

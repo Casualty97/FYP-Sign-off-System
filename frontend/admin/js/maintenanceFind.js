@@ -25,6 +25,7 @@ function rfFindOpen(opener, kind = 'newest', query = { at: 'now' }) {
     };
     Object.assign(rf, { openId: null, openTrace: null, asked: null, leaving: false });
     rfAloud('');
+    rfAddress(null, 'maintenance'); // like every way into the sheet: closing it never goes back to another page
     rfFindAsk(kind, query);
     dialog.showModal();
     rfFindFields()[1].focus(); // the day is there already
