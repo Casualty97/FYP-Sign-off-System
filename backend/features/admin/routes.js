@@ -1425,7 +1425,7 @@ router.put('/feedback/:id', auth.requireAuth, auth.requireAdmin, (req, res) => {
 });
 
 // Delete feedback - with photo deletion and proper cascade
-router.delete('/feedback/:id', auth.requireAuth, async (req, res) => {
+router.delete('/feedback/:id', auth.requireAuth, requestLimit.passwordChecks, async (req, res) => { // <Jun Kai/> the limit for wrong passwords
     const { id } = req.params;
     const username = req.session.user.username;
     
@@ -1470,6 +1470,8 @@ router.delete('/feedback/:id', auth.requireAuth, async (req, res) => {
             });
         }
         
+        // <Jun Kai/> the password is checked here too, not only by the window of the page
+        ownPassword(req, res, () => {
         console.debug('✅ Authorized deletion by:', username, '(', user.role, ')');
     
     try {
@@ -1539,6 +1541,7 @@ router.delete('/feedback/:id', auth.requireAuth, async (req, res) => {
         console.error('❌ Unexpected error:', error);
         res.status(500).json({ error: 'Unexpected error: ' + error.message });
     }
+        }); // <Jun Kai/> ownPassword
     }); // Close db.get callback
 });
 
@@ -3340,7 +3343,7 @@ router.put('/users/:id', auth.requireAuth, auth.requireAdmin, ensureEmailColumn,
 // POST /data-export/unlock lives in backend/features/archive/exportRoutes.js (mounted at /api/admin/data-export)
 
 // Re-check the logged-in admin's password before a destructive action (feedback delete).
-router.post('/verify-password', auth.requireAuth, requestLimit.passwordChecks, (req, res) => {
+function ownPassword(req, res, next) {
     const password = req.body && req.body.password;
     const username = req.session.user.username;
     if (!password) return res.status(400).json({ success: false, error: 'Password required' });
@@ -3353,9 +3356,11 @@ router.post('/verify-password', auth.requireAuth, requestLimit.passwordChecks, (
             logAudit('PASSWORD_VERIFY_FAILED', username, null, null, req);
             return res.status(403).json({ success: false, error: 'Invalid password' });
         }
-        res.json({ success: true });
+        next();
     });
-});
+}
+
+router.post('/verify-password', auth.requireAuth, requestLimit.passwordChecks, ownPassword, (req, res) => res.json({ success: true }));
 
 // ==================== 13. EXPORT/IMPORT ROUTES ====================
 
