@@ -365,7 +365,7 @@ Tests: tests/unit/starterRestarts.test.js (the file: cleaning, held, oldest firs
 
 ## An error in a database callback ends its request, not the admin server, 28 Dec 2026
 
-Express answers an error of a route with status 500, but it never sees an error that is thrown in the callback of a database question. Such an error ended the admin server for everybody until startAll.js had started it again. One value of the wrong kind in one request of a system admin was enough, for example a number as the new password of an account.
+Express answers an error of a route with status 500, but it never sees an error that is thrown in the callback of a database question. Such an error ended the admin server for everybody until startAll.js had started it again. One value of the wrong kind in one request of a system admin was enough, for example in the request that changes an account.
 
 - `backend/core/requestFaults.js` remembers which request asks the database (`watch`, switched on in server.js for `/api/admin` and `/api/pledgeboard/admin`). `db.get`, `db.all`, `db.run`, `db.query` and `db.withTransaction` run the callback for that request. An error in it is printed, the request gets a 500 with a sentence that asks to reload the page, and the server goes on.
 - In a transaction the error takes the transaction back, so nothing of it is kept and its connection is free again. The route then answers like after an error of the database.
