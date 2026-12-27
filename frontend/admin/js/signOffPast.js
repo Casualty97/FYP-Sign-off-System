@@ -207,7 +207,9 @@ const signOffPast = (() => {
         if (s.began === null) return `When it began ${data.starts === false ? 'could not be read' : 'is not recorded'}.`;
         const NOBODY = 'nobody knows whether it was there at this sign off.', began = clock(s.began, T), first = T >= s.began ? clock(s.by, T) : began;
         const known = s.past && s.to !== null ? `It is recorded from ${began} to ${clock(s.to, T)}` : s.past ? `It began ${at(s.began, T)}` : `It had begun by ${began}`;
-        const between = none(s.good) ? `at ${first} or before` : clock(s.good, T) === first ? `at about ${first}` : `between ${clock(s.good, T)} and ${first}`;
+        // old: how much older than its check an answer about the mail login can be
+        const from = none(s.good) ? null : clock(s.good - (s.old || 0), T), OLD = s.old ? ` Its answer can be up to ${s.old / MIN} minutes old.` : '';
+        const between = from === null ? `at ${first} or before` : from === first ? `at about ${first}` : `between ${from} and ${first}`;
         if (s.during) return `${known}, so it was going on during this sign off.`;
         if (s.saved && s.began > T) return `This sign off was still saved, so the fault began after it. The first check that failed ran ${at(s.began, T)}.`;
         if (s.saved) return s.past ? `${known}. The database answered again by the time this sign off was saved.${none(s.answeredBy) && s.to !== null ? ` The first check that reached it ran ${at(s.to, T)}.` : ''}` : `${known}, but this sign off was saved all the same.`;
@@ -216,7 +218,7 @@ const signOffPast = (() => {
         if (s.paused) return `${known}. The checks paused around this sign off, so ${NOBODY}`;
         if (s.past && s.to === null) return `${known}. When it ended is not recorded, so ${NOBODY}`;
         if (T < s.by) return `${s.past ? `${known}. ` : ''}It began ${between}, so ${NOBODY}`;
-        return `${known}. The last check that failed ran ${at(s.last ?? s.to, T)}${none(s.answeredBy) ? '' : `, and the database answered again by ${clock(s.answeredBy, T)}`}. So ${NOBODY}`;
+        return `${known}. The last check that failed ran ${at(s.last ?? s.to, T)}${none(s.answeredBy) ? '' : `, and the database answered again by ${clock(s.answeredBy, T)}`}.${OLD} So ${NOBODY}`;
     }
     // the newest answer of staff about it, when it came after the moment. The one that closed it is in the words of the closing
     const markedLater = (s, T) => { const m = list(s.marks).slice(-1)[0]; return m && m.falseAlarm && !known(m.at, T) && !(s.how === 'false-alarm' && m.at >= s.to && m.at - s.to <= LOOK_MS) ? m : null; };
@@ -246,7 +248,7 @@ const signOffPast = (() => {
                 told.push({ inc, from: (s.began ?? s.from - LOOK_MS) - 1000, to: s.to });
                 found = found || (!s.past && s.from <= until);
                 say(s.past ? s.foundAt ?? s.to ?? s.from : s.from, foundLater(s, T, data, inc, same), severe(s.severity || inc.severity),
-                    s.past ? 'was written down after it was over, so its times are older than its record.' : `was opened by a check ${exact(s.from, T)}.${s.began === null ? '' : ` The first check that failed ran ${exact(s.began, T)}${none(s.good) ? '' : `, the last good one before it ${exact(s.good, T)}`}.`}`);
+                    s.past ? 'was written down after it was over, so its times are older than its record.' : `was opened by a check ${exact(s.from, T)}.${s.began === null ? '' : ` The first check that failed ran ${exact(s.began, T)}${none(s.good) ? '' : `, the last good one before it ${exact(s.good, T)}`}.${s.old ? ` An answer can be up to ${s.old / MIN} minutes old.` : ''}`}`);
             } else {
                 const mark = markedLater(s, T), named = (ms) => (list(s.worse).filter((x) => x.title && x.at <= ms).pop() || s).title; // the title it had by then
                 if (mark) say(mark.at, 'Staff marked it as a false alarm.', '', `has an entry of ${of(mark.at, T)} that says so.`, named(mark.at));

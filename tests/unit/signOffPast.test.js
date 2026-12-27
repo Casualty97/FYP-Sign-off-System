@@ -249,7 +249,13 @@ const PLACED = [
     ['the photo folders are tried in every check', { faults: [fault([opened(at(10), 'x')], { ...SAVE, since: iso(at(5)) })], walks: runs('save', [1, 'ok', -30], [5, 'warn'], [10, 'warn']) }, FAILED, [false, 1, 5]],
     ['an error whose save was found later does not show that the database worked', away(-5, 4, { seen: at(3) }), { outcome: 'error' }, [true, null, -5, { last: 3 }]],
     ['the same for a save fault', { faults: [on(SAVE, 10, 5)], walks: runs('save', [-5, 'ok'], [5], [10]) }, { outcome: 'error' }, [null, -5, 5]],
-    ['the mail login, half an hour apart', { faults: [on(MAILS, 20, 15)], health: looks('email', [-15, 'ok'], [15], [20]) }, {}, [null, -15, 15]],
+    ['a good answer about the mail login can be 5 minutes old', { faults: [on(MAILS, 20, 15)], health: looks('email', [-25, 'ok'], [5.2, 'ok'], [15], [20]) }, {}, [null, 5.2, 15, { old: 5 }]],
+    ['the same, and it is from after the sign off all the same', { faults: [on(MAILS, 20, 15)], health: looks('email', [5.5, 'ok'], [15], [20]) }, {}, [false, 5.5, 15, { old: 5 }]],
+    ['a failed answer about it can be as old', { faults: [on(MAILS, 2, -8)], health: looks('email', [-30, 'ok'], [-8], [2]) }, {}, [null, -30, -8, { last: 2, old: 5 }]],
+    ['the same, and it is from after the sign off all the same', { faults: [on(MAILS, 2, -8)], health: looks('email', [-30, 'ok'], [-8], [2], [5.5]) }, {}, [true, -30, -8, { last: 5.5, old: 5 }]],
+    ['a round is written down when its checks have ended: it was fine some seconds after it', { faults: [on(KIOSK, 10, 5)], health: looks('kiosk', [0.2, 'ok'], [5], [10]) }, {}, [null, 0.2, 5]],
+    ['the same, and it failed some seconds after it', { faults: [on(KIOSK, 1, -5)], health: looks('kiosk', [-10, 'ok'], [-5], [0.2], [3, 'ok']) }, {}, [null, -10, -5, { last: 0.2 }]],
+    ['the mail login, half an hour apart', { faults: [on(MAILS, 20, 15)], health: looks('email', [-15, 'ok'], [15], [20]) }, {}, [null, -15, 15, { old: 5 }]],
     ['an outage over a sign off that was not saved', away(-5, 4), FAILED, [true, null, -5, { last: 4 }]],
     ['the same, and its last failed check ran before it', away(-5, 4, { seen: at(-1) }), FAILED, [null, null, -5, { last: -1 }]],
     ['the same, and it ran after it', away(-5, 4, { seen: at(3) }), FAILED, [true, null, -5, { last: 3 }]],
@@ -271,8 +277,8 @@ const PLACED = [
 ];
 for (const [name, rows, t, [during, good, began, more = {}]] of PLACED) test(`whether a later fault was there: ${name}`, async () => {
     const { data } = await around({ traces: [{ ...SIGN_OFF, ...t }], ...rows, health: rows.health || [] }, { of: t === FAILED ? `t9-${T0}` : '41' }), [s] = data.incidents[0].stretches, near = (ms) => (ms === null || ms === undefined ? ms ?? null : Math.round(minutes(ms) * 100) / 100);
-    assert.deepEqual([s.during, near(s.good), near(s.began), s.saved === true, 'last' in s ? near(s.last) : undefined, near(s.answeredBy)],
-        [during, good, Math.round(began * 100) / 100, more.saved === true, 'last' in more ? more.last : undefined, more.answeredBy ?? null]);
+    assert.deepEqual([s.during, near(s.good), near(s.began), s.saved === true, 'last' in s ? near(s.last) : undefined, near(s.answeredBy), s.old && s.old / MIN],
+        [during, good, Math.round(began * 100) / 100, more.saved === true, 'last' in more ? more.last : undefined, more.answeredBy ?? null, more.old]);
 });
 
 test('a save fault that became a photo fault: the words of then, and only the ones of its events when path checks are gone or unread', async () => {
@@ -467,8 +473,9 @@ const SAID = [
     ['the daily limit is no trouble of the save', { faults: [on(SAVE, 10, 5)], walks: runs('save', [-5, 'ok'], [5], [10]) }, { ...FAILED, outcome: 'daily_limit' }, FOUND + 'It began between 10:25 am and 10:35 am, so ' + NOBODY],
     ['the save test was used again', { faults: [on(SAVE, 35, 30)], walks: runs('save', [-30, 'ok'], [0.7, 'ok', -30], [25, 'ok', -30], [30], [35]) }, FAILED, FOUND + 'It began between 10:00 am and 11:00 am, so ' + NOBODY + ' ' + SAME],
     ['a save that was only found later, and the save failed', { faults: [on(SAVE, 10, 5)], walks: runs('save', [-5, 'ok'], [5], [10]) }, { outcome: 'error' }, FOUND + 'It began between 10:25 am and 10:35 am, so ' + NOBODY],
-    ['the mail login failed, and so did the email', { faults: [on(MAILS, 20, 15)], health: looks('email', [-15, 'ok'], [15], [20]) }, { email_state: 'failed', email_ms: 900 }, 'A check found it. It began between 10:15 am and 10:45 am, so ' + NOBODY + ' ' + SAME],
-    ['the mail login failed, and the email went out', { faults: [on(MAILS, 20, 15)], health: looks('email', [-15, 'ok'], [15], [20]) }, { email_state: 'sent', email_ms: 900 }, 'A check found it. It began between 10:15 am and 10:45 am, so ' + NOBODY],
+    ['the last failed answer about the mail login can be from before it', { faults: [on(MAILS, 2, -8)], health: looks('email', [-30, 'ok'], [-8], [2]) }, {}, FOUND + 'It had begun by 10:22 am. The last check that failed ran at 10:32 am. Its answer can be up to 5 minutes old. So ' + NOBODY],
+    ['the mail login failed, and so did the email', { faults: [on(MAILS, 20, 15)], health: looks('email', [-15, 'ok'], [15], [20]) }, { email_state: 'failed', email_ms: 900 }, 'A check found it. It began between 10:10 am and 10:45 am, so ' + NOBODY + ' ' + SAME],
+    ['the mail login failed, and the email went out', { faults: [on(MAILS, 20, 15)], health: looks('email', [-15, 'ok'], [15], [20]) }, { email_state: 'sent', email_ms: 900 }, 'A check found it. It began between 10:10 am and 10:45 am, so ' + NOBODY],
     ['an outage over a sign off that was not saved', away(-5, 4), FAILED, PAST + 'It is recorded from 10:25 am to 10:34 am, so it was going on during this sign off.'],
     ['nobody saw its end', away(-40, -10, {}, { endKnown: false, answeredBy: iso(at(15)) }), FAILED, PAST + 'It is recorded from 9:50 am to 10:20 am. The last check that failed ran at 10:20 am, and the database answered again by 10:45 am. So ' + NOBODY],
     ['an outage after it', { ...away(8, 12), health: looks('database', [-3, 'ok']) }, FAILED, PAST + 'It is recorded from 10:38 am to 10:42 am. It began between 10:27 am and 10:38 am, so ' + NOBODY]

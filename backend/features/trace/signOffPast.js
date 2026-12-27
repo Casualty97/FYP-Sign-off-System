@@ -16,7 +16,9 @@ const AFTER_MS = 60 * MIN;
 const FOUND_MS = 4 * 24 * 60 * MIN;     // a fault that began on Friday evening can be found on Monday
 const READ_MS = 8000;                   // for the whole answer. The page gives up after 12 s
 const CHECKS = ['database', 'kiosk'], MAIL = 'email'; // the mail login only tells when a fault of it began
-const ROUND_MS = 20 * 1000;             // a health round is stamped when it begins, and its slowest check may take 15 s
+const ROUND_MS = 20 * 1000;             // a health round has one time for all its checks, and its slowest one may take 15 s
+// the mail check can give an answer again that is so old. Read when it is asked for, because that file brings the mail service along
+const mailAge = () => require('../health/checks').EMAIL_CACHE_MS;
 const WALL_MS = 190 * 1000;             // a wall page that runs asks for its leaves at least so often (wallPresence.js)
 
 // Two connections of its own: these are about twelve reads, and staff open sheets most when the database is slow. The pool that
@@ -116,17 +118,19 @@ function withoutChecks(inc, walksFrom) {
     return { ...inc, stretches };
 }
 
-// The checks that look at the same part as a fault, oldest first: [{ t, by, bad }], by: when its answer was surely there, bad: null
+// The checks that look at the same part as a fault, oldest first: [{ t, at, by, bad }], at: the earliest
+// time that its answer can be from, by: when it was surely there, bad: null
 // when it did not look. null: no row says when this part was fine (a slow database, a tablet, the hardware), or it cannot be read.
 // A save test that passed is used again for an hour (maintenance/saveCheck.js), so it only counts with the time when it ran
 // (testedAt), and without that time it says nothing. The photo folders are tried in every check. s: one opening of the fault
 function looksAt({ detector, kind, subject }, { health, walks }, s) {
-    if (detector === 'services' && kind === 'down') return health && health.filter((r) => r.key === subject).map((r) => ({ t: r.t, by: r.t + ROUND_MS, bad: r.status === 'down' ? true : ['ok', 'warn'].includes(r.status) ? false : null }));
+    const late = ROUND_MS + (subject === MAIL ? mailAge() : 0);
+    if (detector === 'services' && kind === 'down') return health && health.filter((r) => r.key === subject).map((r) => ({ t: r.t, at: r.t - late, by: r.t + ROUND_MS, bad: r.status === 'down' ? true : ['ok', 'warn'].includes(r.status) ? false : null }));
     if (detector !== 'path' || kind !== 'fault' || subject === 'wall' || !walks) return null;
     // a warning of the save step without a photo is about the check itself (saveCheck.js)
     const bad = (step) => (step.state === 'ok' ? false : step.state === 'down' || (step.state === 'warn' && (step.key !== 'save' || !!step.detail)) ? true : null);
     const photo = s.state === 'warn' || s.severity === 'warn', ranAt = (w, step) => (step.key === 'save' && step.state === 'ok' && !photo ? timeOf(step.testedAt) : w.t);
-    return walks.flatMap((w) => w.steps.filter((step) => step.key === subject).map((step) => { const t = ranAt(w, step); return { t: t ?? w.t, by: Math.max(w.known, w.t), bad: t === null ? null : bad(step) }; }));
+    return walks.flatMap((w) => w.steps.filter((step) => step.key === subject).map((step) => { const t = ranAt(w, step); return { t: t ?? w.t, at: t ?? w.t, by: Math.max(w.known, w.t), bad: t === null ? null : bad(step) }; }));
 }
 
 // Whether a fault that was found or written down later was there at the moment T. began is the first check that failed, and the
@@ -140,18 +144,18 @@ function placeOf(s, inc, read, T, saved) {
     // a restart and an update that was put back have the times of the server itself, and an end that was never written tells nothing
     if (s.past && !outage) return { during: s.to === null && began <= T ? null : began <= T && T < s.to };
     const looks = looksAt(inc, read, s) || [], first = looks.find((r) => r.bad && Math.abs(r.t - began) <= SEC), by = wall ? began : first ? first.by : began + ROUND_MS;
-    const good = wall ? s.began : looks.filter((r) => r.bad === false && r.t < began - SEC).map((r) => r.t).pop() ?? null, open = s.to === null || T < s.to;
+    const fine = wall ? { t: s.began, at: s.began } : looks.filter((r) => r.bad === false && r.t < began - SEC).pop(), good = fine ? fine.t : null, open = s.to === null || T < s.to;
     // while the checks paused nobody looked whether the outage went on
     if (s.pauses.some(([from, to]) => timeOf(from) <= T && T < timeOf(to))) return { began, good, by, during: null, paused: true };
     const works = outage || (inc.detector === 'path' && ['save', 'db'].includes(inc.subject) && s.state !== 'warn' && s.severity !== 'warn');
-    if (T < by && good !== null && good - SEC > T) return { began, good, by, during: false };
+    if (T < by && fine && fine.at - SEC > T) return { began, good, by, during: false };
     if (works && saved !== null && (began > T || (open && began <= saved))) return { began, good, by, during: false, saved: true };
     if (T < by) return { began, good, by, during: null };
     if (!open) return { began, good, by, during: s.answeredBy !== null && T < s.answeredBy && !(works && saved !== null) ? null : false };
     // the last check of the same row that failed: the fault can have ended after it. The row of an outage has it for its newest one
     const next = looks.find((r) => r.t > began && r.bad === false), row = looks.filter((r) => r.bad && r.t >= began - SEC && (!next || r.t < next.t)).pop();
     const last = !s.past ? (row ? row.t : null) : s.answeredBy === null && inc.lastSeen >= began && inc.lastSeen <= s.to ? inc.lastSeen : s.to;
-    return { began, good, by, last, during: s.to === null && s.past ? null : last !== null && T > last + SEC ? null : true };
+    return { began, good, by, last, during: s.to === null && s.past ? null : last !== null && T > (row && !s.past ? row.at : last) + SEC ? null : true };
 }
 
 // Adds to each fault that was found after the moment when it had begun, and whether it was going on at the moment (placeOf). The
@@ -165,7 +169,7 @@ async function addBegan(incidents, moment, saved, read, ask) {
         if (!s.past && s.from <= moment) return;
         const before = i ? all[i - 1].to : null, newest = i === all.length - 1 ? inc.since : null;
         s.began = s.past ? s.from : [starts && starts.get(s.id), newest].find((t) => Number.isFinite(t) && t <= s.from && (before === null || t >= before)) ?? null;
-        Object.assign(s, s.began === null ? { during: null } : placeOf(s, inc, read, moment, saved));
+        Object.assign(s, s.began === null ? { during: null } : placeOf(s, inc, read, moment, saved), inc.detector === 'services' && inc.subject === MAIL ? { old: mailAge() } : {});
     });
     return starts !== null;
 }
