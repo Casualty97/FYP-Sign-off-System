@@ -1,13 +1,15 @@
 // Owner: Role 3, Jun Kai.
-// The disk prediction on the Maintenance page: when the disk will be full, and a rough range around it (not a probability).
-// The growth, the days left and the range are the one forecast of the whole product (hardware/diskTrend.js, from the
-// hourly points of hardware/diskPoints.js), so the Hardware page and the dashboard show the same date. Here come the
-// states the page words, and the kept answer. Statistics only, no AI.
+// When the disk will be full, and a rough range around it (not a probability): the one answer of the whole product. The
+// growth, the days left and the range come from hardware/diskTrend.js and the hourly points of hardware/diskPoints.js. Here
+// come the states, the words (left) and the kept answer. Every place that shows a time until the disk is full takes it from
+// here: the Maintenance page with its window and archive rows, the Hardware page, the dashboard and the incidents. The list
+// of these places is in docs/features/disk-forecast.md. Statistics only, no AI.
 // slopeRange, diskOutlook and predictor are unit-tested in tests/unit/maintenancePredict.test.js.
 // <Jun Kai start>
 const forecast = require('../hardware/forecast');
 const { newestOf, tOf } = require('../hardware/diskTrend'); // the sign off time uses tOf with slopeRange
 const { hourlyDisk } = require('../hardware/diskPoints');
+const { createOneRead } = require('./oneRead');
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 // a prediction needs 6 days of readings (the same wait as the Hardware page and the dashboard) and looks 14 days ahead
@@ -51,12 +53,12 @@ function slopeRange(points) {
 // spanDays: all the readings; rateDays: the days the growth was measured over (7 when the last week grew faster);
 // netGb: the change over all the readings without the events in leftOut (one jump, up to three clean ups), without the files
 // that came and went, and without what only came today (lately)
-function diskOutlook(points, totalGb) {
+function diskOutlook(points, totalGb, now) {
     const list = cleanOf(points);
     const total = Number(totalGb) > 0 ? Number(totalGb) : null;
     const span = list.length >= 2 ? (list[list.length - 1].t - list[0].t) / DAY_MS : 0;
     const base = { readyDays: READY_DAYS, aheadDays: AHEAD_DAYS, spanDays: round1(span), totalGb: total, measuredAt: list.length ? new Date(list[list.length - 1].t).toISOString() : null };
-    const fit = forecast.diskForecast(list, total);
+    const fit = forecast.diskForecast(list, total, now);
     if (!forecast.diskReady(fit)) return { ...base, state: 'learning', recorded: fit ? fit.recordedDays : 0 };
     const out = {
         ...base, gbPerDay: fit.gbPerDay, usedGb: fit.lastUsedGb, freeGb: round1(Math.max(0, total - fit.lastUsedGb)),
@@ -67,43 +69,95 @@ function diskOutlook(points, totalGb) {
     return { ...out, state: fit.daysUntilFull === null ? 'steady' : growing(out) };
 }
 
+// "about 18 hours", "about 6 days": one way to say a time until full. n and unit are the same as a big number
+const YEARS = 3650;
+function timeWords(hours) {
+    const word = (n, one) => ({ n, unit: n === 1 ? one : one + 's', text: `about ${n} ${n === 1 ? one : one + 's'}` });
+    return hours < 36 ? word(Math.max(1, Math.round(hours)), 'hour') : daysWords(Math.round(hours / 24));
+}
+function daysWords(days) {
+    const text = days < 1 ? 'less than a day' : days > YEARS ? 'more than 10 years' : `about ${days} ${days === 1 ? 'day' : 'days'}`;
+    return { n: days < 1 || days > YEARS ? null : days, unit: days === 1 ? 'day' : 'days', text };
+}
+const rangeWords = (low, high) => (low === null || low === undefined || low === high || low > YEARS ? '' : high === null || high > YEARS ? `not before ${low} ${low === 1 ? 'day' : 'days'}` : `${low} to ${high} days`);
+
+// The time until the disk is full in the words of every page, for an answer at the time now. kind: now (something fills the disk
+// at this moment, sooner than the whole days say), before (it did when the readings stopped, and none after that says whether it
+// goes on), days, none (not growing), due and over (the date, or the whole range, of an old estimate has passed). text and range
+// go into a sentence, basis says at what speed, gbPerDay is that speed. at: the full date, firstAt: the first day it may be full.
+// rise: the answer at the speed of the newest 24 hours, when that is sooner. It counts while an incident about a rise is open
+function leftOf(value, now) {
+    const { days, daysLow, lately } = value, measured = Date.parse(value.measuredAt);
+    const by = `at the growth of the last ${value.rateDays} ${value.rateDays === 1 ? 'day' : 'days'}`;
+    const day = value.newestGb > 0 && !value.stale ? (value.freeGb / value.newestGb) * 24 : Infinity;
+    if (lately && lately.days !== null && value.usable && (days === null || days < 1 || lately.days < days)) {
+        const at = measured + lately.days * DAY_MS, fresh = lately.fresh && now - measured <= lately.hours * 3600000;
+        const words = timeWords((fresh ? Math.max(0, at - Math.max(now, measured)) : lately.days * DAY_MS) / 3600000);
+        const date = new Date(at).toISOString();
+        return { kind: fresh ? 'now' : 'before', ...words, range: '', basis: fresh ? `at the speed of the newest ${lately.hours} hours of readings` : 'at the speed before the break in the readings', gbPerDay: round1(value.freeGb / lately.days), at: date, firstAt: date };
+    }
+    const base = { n: null, unit: '', range: '', basis: '', gbPerDay: 0, at: value.fullAt, firstAt: value.earliestAt || value.fullAt };
+    if (day <= 2 * AHEAD_DAYS * 24 && !(days !== null && days * 24 <= day)) {
+        const at = new Date(measured + day * 3600000).toISOString(), range = days === null ? '' : rangeWords(daysLow, value.daysHigh);
+        base.rise = { ...base, kind: 'rise', ...timeWords(day), basis: 'at the speed of the newest 24 hours of readings', gbPerDay: value.newestGb, at, firstAt: at, byDays: days === null ? 'not growing' : daysWords(days).text + (range && ` (${range})`) };
+    }
+    if (days === null) return { ...base, kind: 'none', text: 'not growing' };
+    if (value.passed) return { ...base, kind: 'over', text: 'date has passed', gbPerDay: value.gbPerDay };
+    if (value.due) return { ...base, kind: 'due', text: 'may be full by now', gbPerDay: value.gbPerDay };
+    return { ...base, kind: 'days', ...daysWords(days), range: rangeWords(daysLow, value.daysHigh), basis: by, gbPerDay: value.gbPerDay };
+}
+
 const growing = ({ days, daysLow }) => ((daysLow === null ? days : daysLow) <= AHEAD_DAYS ? 'filling' : 'far');
 
 // The kept answer as it is given out at the time now: its dates stay, the days are counted from now to them.
-// stale and usable: forecast.ageOf; refreshFailed: the last try to read the disk again brought nothing
+// stale and usable: forecast.ageOf; refreshFailed: the last try to read the disk again brought nothing; left: leftOf
 function atNow(value, now, refreshFailed = false) {
     if (!value) return value;
     const out = { ...value, ...forecast.ageOf(value, now), refreshFailed };
-    // what filled the disk hours ago says nothing about this moment
-    if (value.lately && value.lately.days !== null && now - Date.parse(value.measuredAt) > value.lately.hours * 3600000) out.lately = { ...value.lately, days: null };
-    if (!value.fullAt) return out;
-    const left = (date) => forecast.daysUntil(date, value.measuredAt, now);
-    Object.assign(out, { days: left(value.fullAt), daysLow: left(value.earliestAt), daysHigh: left(value.latestAt) });
-    return { ...out, state: growing(out) };
+    if (value.state === 'learning') return out;
+    if (value.fullAt) {
+        const left = (date) => forecast.daysUntil(date, value.measuredAt, now);
+        Object.assign(out, { days: left(value.fullAt), daysLow: left(value.earliestAt), daysHigh: left(value.latestAt) });
+        out.state = growing(out);
+    }
+    out.left = leftOf(out, now);
+    // what filled the disk hours ago, or before the PC was off, says nothing about this moment
+    if (out.lately && out.lately.days !== null && out.left.kind !== 'now' && !(value.lately.fresh && now - Date.parse(value.measuredAt) <= value.lately.hours * 3600000)) out.lately = { ...value.lately, days: null };
+    return out;
 }
 
-// days until full, counted from the newest reading, when extraGb more space were free (less when it is negative),
-// worked out the same way as forecast.diskForecast, so extraGb 0 gives the days to disk.fullAt; null when the disk is
-// not growing or still learning
-function daysWithExtra(disk, extraGb) {
-    if (!disk || !['filling', 'far'].includes(disk.state)) return null;
-    const rate = Number(disk.gbPerDay);
-    const total = Number(disk.totalGb);
-    const used = Number(disk.usedGb);
-    if (!(rate >= 0.01) || !Number.isFinite(total) || !Number.isFinite(used) || !Number.isFinite(extraGb)) return null;
-    return Math.max(0, Math.round((total - used + extraGb) / rate));
+// The answer at the time now (atNow) if extraGb more space were free, less when it is negative: { days (whole ones, null at the
+// speed of the newest hours), text, at }, worked out the same way, so extraGb 0 gives the words of left. Null when the disk is not
+// growing, still learning, or its date is over
+function leftWith(disk, extraGb, now) {
+    const left = disk && disk.left;
+    if (!left || !['now', 'before', 'rise', 'days'].includes(left.kind) || !(left.gbPerDay > 0) || !Number.isFinite(extraGb)) return null;
+    const from = Date.parse(disk.measuredAt), date = (days) => forecast.dateAfter(disk.measuredAt, days);
+    if (left.kind === 'days') {
+        const at = extraGb ? date(Math.max(0, Math.round((disk.freeGb + extraGb) / disk.gbPerDay))) : disk.fullAt, days = forecast.daysUntil(at, disk.measuredAt, now);
+        return { days, text: daysWords(days).text, at };
+    }
+    const more = (extraGb / left.gbPerDay) * DAY_MS, at = Math.max(from, Date.parse(left.at) + more);
+    return { days: null, text: timeWords((left.kind === 'now' ? Math.max(0, at - Math.max(now, from)) : at - from) / 3600000).text, at: new Date(at).toISOString() };
 }
+
+// the answer while an incident about a rise of the disk is open: the newest 24 hours are that rise, so their speed counts
+const risen = (disk) => (disk && disk.left && disk.left.rise ? { ...disk, left: disk.left.rise } : disk);
+
+// whether such an incident is open ("Slow creep"). Not known in time counts as no
+const oneRead = createOneRead({ waitMs: WAIT_MS });
+const riseOpen = async () => Boolean(await oneRead('open rise of the disk', async () => (await require('../aiops/engine').store.listOpen()).some((i) => i.fingerprint === 'drift:rising:disk')));
 
 // the newest prediction: the readings are read again every 10 minutes, and a slow or failed read gives the last answer
 // with the dates it had
-function predictor({ load = hourlyDisk, clock = Date.now, waitMs = WAIT_MS } = {}) {
+function predictor({ load = hourlyDisk, clock = () => Date.now(), waitMs = WAIT_MS, rise = riseOpen } = {}) {
     let cache = { at: -Infinity, value: null, failed: false };
     let running = null;
     function refresh() {
         if (!running) {
             running = load()
                 .then(({ points, totalGb }) => {
-                    cache = { at: clock(), value: { ...diskOutlook(points, totalGb), madeAt: new Date(clock()).toISOString() }, failed: false };
+                    cache = { at: clock(), value: { ...diskOutlook(points, totalGb, clock()), madeAt: new Date(clock()).toISOString() }, failed: false };
                 })
                 .catch(() => { cache = { at: clock() - CACHE_MS + RETRY_MS, value: cache.value, failed: true }; })
                 .finally(() => { running = null; });
@@ -111,6 +165,10 @@ function predictor({ load = hourlyDisk, clock = Date.now, waitMs = WAIT_MS } = {
         return running;
     }
     return async function current() {
+        const disk = await newest();
+        return disk && disk.left && disk.left.rise && await rise().catch(() => false) ? risen(disk) : disk;
+    };
+    async function newest() {
         const kept = clock() - cache.at;
         if (kept >= 0 && kept < CACHE_MS) return atNow(cache.value, clock(), cache.failed); // below 0: the clock was set back
         let timer;
@@ -121,10 +179,10 @@ function predictor({ load = hourlyDisk, clock = Date.now, waitMs = WAIT_MS } = {
         } finally {
             clearTimeout(timer);
         }
-    };
+    }
 }
 
 const current = predictor();
 
-module.exports = { current, predictor, slopeRange, diskOutlook, atNow, daysWithExtra, tOf, READY_DAYS, AHEAD_DAYS, CACHE_MS };
+module.exports = { current, predictor, slopeRange, diskOutlook, atNow, leftOf, risen, leftWith, timeWords, tOf, READY_DAYS, AHEAD_DAYS, CACHE_MS };
 // <Jun Kai end>

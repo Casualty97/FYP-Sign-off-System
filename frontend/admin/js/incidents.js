@@ -284,7 +284,8 @@ function incidentFacts(incident) {
             if (incidentIsNumber(e.value) && unit === 'GB') add('Used', `${incidentNumber(e.value)} GB`, incidentIsNumber(e.percent) && incidentIsNumber(e.totalGb) ? `${incidentNumber(e.percent)} % of ${incidentNumber(e.totalGb)} GB` : '');
             else if (incidentIsNumber(e.percent)) add('Used', `${incidentNumber(e.percent)} %`);
             if (incidentIsNumber(e.gbPerDay)) add('Growth', `${incidentNumber(e.gbPerDay)} GB a day`, incidentIsNumber(e.spanDays) ? `over ${incidentNumber(e.spanDays)} days` : '');
-            if (incidentIsNumber(e.daysUntilFull)) add('Full in', `about ${incidentShort(e.daysUntilFull * 86400)}`);
+            if (e.fullIn) add('Full in', String(e.fullIn)); // the words of the disk forecast, an incident from before 28 Dec 2026 has only the days
+            else if (incidentIsNumber(e.daysUntilFull)) add('Full in', `about ${incidentShort(e.daysUntilFull * 86400)}`);
             if (incidentIsNumber(e.totalGb) && incidentIsNumber(e.value) && unit === 'GB') add('Free', `${incidentNumber(e.totalGb - e.value)} GB`);
             break;
         case 'services': {

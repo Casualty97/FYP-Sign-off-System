@@ -8,7 +8,7 @@ const assert = require('node:assert/strict');
 const detectors = require('../../backend/features/aiops/detectors');
 const playbooks = require('../../backend/features/aiops/playbooks');
 const { memoryStore, createEngine } = require('../../backend/features/aiops/incidents');
-const { diskOutlook, atNow } = require('../../backend/features/maintenance/predict');
+const { diskOutlook, atNow, risen } = require('../../backend/features/maintenance/predict');
 const trend = require('../../backend/features/hardware/diskTrend');
 const { incidentRoutes, incidentPage } = require('./helpers/incidentPage');
 
@@ -28,7 +28,8 @@ function disk(used, { days = 30, on = () => true, total = 250, old = 0 } = {}) {
 const look = (world, sensitivity = 3) => detectors.detectDrift({ ...world, metric: 'disk', now: NOW, sensitivity });
 const alarms = (world) => LEVELS.filter((s) => (look(world, s) || {}).detector === 'drift');
 // what the Forecasts card says beside an open incident of the rise, or without one
-const card = (world, open = true) => { page.set({ given: atNow(diskOutlook(world.disk.points, world.disk.totalGb), NOW), open }); return words(page.run('mtlDisk(given, open)')); };
+const answer = (world, open = true) => (open ? risen : (d) => d)(atNow(diskOutlook(world.disk.points, world.disk.totalGb, NOW), NOW));
+const card = (world, open = true) => { page.set({ given: answer(world, open), open }); return words(page.run('mtlDisk(given, open)')); };
 
 test('a disk that fills up in months opens no incident at any level, and the card says why', () => {
     for (const gbPerDay of [0.1, 0.25, 0.5]) {
@@ -46,7 +47,7 @@ test('a disk that fills up in months opens no incident at any level, and the car
 });
 
 test('beside an open incident the card gives its days and the speed of now, and never says that the incident is no part of them', () => {
-    const tone = (world, open) => { page.set({ given: atNow(diskOutlook(world.disk.points, world.disk.totalGb), NOW), open }); return /data-s="(\w+)"/.exec(page.run('mtlDisk(given, open)'))[1]; };
+    const tone = (world, open) => { page.set({ given: answer(world, open), open }); return /data-s="(\w+)"/.exec(page.run('mtlDisk(given, open)'))[1]; };
     const flat = disk((h) => (h < 60 ? 82 : 78)), far = disk((h) => 80 - 0.2 * (h / 24)), last = 'An incident about the rise of disk use is open.';
     for (const [world, plain, open] of [[flat, 'The disk is not growing, apart from one jump.', 'Apart from the rise in the open incident, the disk is not growing.'], [far, 'Not expected to fill within 14 days.', 'The disk may be full in about 100 days.']]) {
         assert.ok(card(world, false).includes(plain) && !card(world, false).includes(last) && !card(world, false).includes('newest 24 hours'), card(world, false));
@@ -66,10 +67,10 @@ test('beside an open incident the card gives its days and the speed of now, and 
     assert.match(card(slow), /The disk may be full in about \d{3} days\./);
     assert.doesNotMatch(card(slow), /At that speed/);
     const weekly = disk((h) => 80 - 2 * ((h + 24) % 168) / 24);
-    assert.match(card(weekly), /At that speed the disk would be full in about \d+ days\./);
+    assert.match(card(weekly), /The disk may be full in about \d+ days\. \d+\.\d GB came in the newest 24 hours of readings, and this is that speed\. By whole days it is about \d+ days \(not before \d+ days\)\./);
     // the page finds the open incident itself
     page.set({ given: atNow(diskOutlook(far.disk.points, far.disk.totalGb), NOW) });
-    const found = (rows) => { page.set({ rows }); return page.run('incidentsList = rows; mtlDisk(given)').includes('may be full in about'); };
+    const found = (rows) => { page.set({ rows }); return page.run('incidentsList = rows; mtlDisk(given)').includes('may be full in'); };
     const row = { fingerprint: 'drift:rising:disk', status: 'open' };
     assert.deepEqual([[row], [{ ...row, status: 'acknowledged' }], [{ ...row, status: 'resolved' }], [{ ...row, fingerprint: 'drift:rising:memory' }], []].map(found), [true, true, false, false, false]);
 });
@@ -91,7 +92,7 @@ test('a log that runs away is found before there is a forecast', () => {
     assert.match(look(first, 1).explanation, / At the speed of the newest 3 hours of these readings the disk would be full in about 2 days\.$/);
     assert.deepEqual(alarms(disk(log(0.1, 40), { days: 3 })), [3, 4, 5], '2.4 % a day and 20 % free: 8 days');
     // a few hours of readings: their own speed
-    assert.match(look(disk((h) => 86 - 0.5 * h, { days: 13 / 24 })).explanation, / At the speed of the newest 13 hours of these readings the disk would be full in about 1 day\.$/);
+    assert.match(look(disk((h) => 86 - 0.5 * h, { days: 13 / 24 })).explanation, / At the speed of the newest 13 hours of these readings the disk would be full in about 28 hours\.$/);
     assert.deepEqual(alarms(disk((h) => 80 - 0.2 * (h / 24), { days: 4 })), [], 'a slow one is none');
     // a jump that is over, and since then a little is freed again: nothing fills the disk
     const done = disk((h) => (h > 40 ? 76 - h / 1000 : 86 + (h - 40) / 1000), { days: 4 });
@@ -103,13 +104,13 @@ test('with a forecast, a rise that it does not count yet is found by the speed o
     const run = disk((h) => 78 + 0.2 * Math.max(0, 20 - h));
     assert.deepEqual(alarms(run), [2, 3, 4, 5]);
     assert.match(look(run).explanation, / At the speed of the newest 24 hours of these readings the disk would be full in about 5 days\. The disk forecast goes by whole days, so it can still give a later date\.$/);
-    assert.match(card(run), /Apart from the rise in the open incident, the disk is not growing\. .* About 10 GB came in the newest 24 hours of readings\. At that speed the disk would be full in about 5 days\..*/);
+    assert.match(card(run), /The disk may be full in about 5 days\. 10\.0 GB came in the newest 24 hours of readings, and this is that speed\. By whole days it is not growing\./);
     assert.match(card(run, false), /The disk is not growing, apart from one jump\./);
     // so fast that the card says "right now"
     const now = disk((h) => 78 + 2 * Math.max(0, 6 - h));
     assert.deepEqual(alarms(now), LEVELS);
-    assert.match(look(now, 1).explanation, / At the speed of the newest 3 hours of these readings the disk would be full in less than a day\.$/);
-    assert.match(card(now), /The disk is filling up right now\./);
+    assert.match(look(now, 1).explanation, / At the speed of the newest 3 hours of these readings the disk would be full in about 4 hours\.$/);
+    assert.match(card(now), /The disk is filling up right now\. 15\.0 GB came in the newest 3 hours of readings\. At that speed the disk is full in about 4 hours\./);
     // a day later the days show it, and then the forecast is what counts
     const known = disk((h) => 60 + 2.5 * Math.max(0, 10 - h / 24));
     assert.match(look(known).explanation, / The disk forecast said then that the disk may be full in about 6 days\.$/);
@@ -121,7 +122,7 @@ test('an install that is over needs nobody a day later, and neither does a disk 
     const slow = (h) => 0.2 * (h / 24);
     const install = (since) => disk((h) => (h < since ? 82 : 78) - slow(h));
     assert.deepEqual([4, 20, 26, 60].map((since) => alarms(install(since)).includes(3)), [true, true, false, false]);
-    assert.match(card(install(20)), /^45\.0 GB free on the disk The disk may be full in about 90 days\. .* At that speed the disk would be full in about 4 days\./);
+    assert.match(card(install(20)), /^45\.0 GB free on the disk The disk may be full in about 4 days\. 10\.5 GB came in the newest 24 hours of readings, and this is that speed\. By whole days it is about 90 days\./);
     // the same files on a disk of half the size: the percent jumps, the GB do not
     const moved = disk((h) => 80 - slow(h));
     moved.series.forEach((p, i) => { if (i < 100) p.v /= 2; });
@@ -147,8 +148,9 @@ test('the PC is off for a weekend: what goes on is found on Monday, and an open 
     const since = (start) => { const sum = {}; for (let h = start, n = 0; h >= 0; h--) sum[h] = office(h) ? ++n : n; return (h) => (h > start ? 0 : sum[h]); };
     const at = (start, ago) => { const w = disk((h) => 76 + 0.8 * since(start)(h), { on: (h) => office(h) && h >= ago }); return { series: w.series, disk: w.disk }; };
     const look2 = (start, ago) => { const world = at(start, ago), was = NOW - ago * HOUR; const r = detectors.runAll({ now: was, disk: world.disk, driftSeries: { memory: [], disk: world.series } }, { detectors: { ...Object.fromEntries(detectors.DETECTOR_KEYS.map((key) => [key, { enabled: false }])), drift: { enabled: true, sensitivity: 3 } } }); return [r.anomalies.map((a) => a.fingerprint), r.still, r.held, r.calm]; };
-    // a log from Friday 9 am: open on Friday, still open on Monday at 8 and 9 am, and from then on Monday's own speed counts
-    assert.deepEqual([139, 76, 75, 74, 73].map((ago) => look2(147, ago)), [OPENS, STAYS, STAYS, OPENS, OPENS]);
+    // a log from Friday 9 am: open on Friday, still open on Monday at 8 am, and found again as soon as an hour of Monday shows
+    // that it goes on
+    assert.deepEqual([139, 76, 75, 74, 73].map((ago) => look2(147, ago)), [OPENS, STAYS, OPENS, OPENS, OPENS]);
     // a log from Monday 9 am is found the same day
     assert.deepEqual(look2(75, 71), OPENS);
 });

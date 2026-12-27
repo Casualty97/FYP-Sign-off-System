@@ -32,6 +32,8 @@ const FASTER = 1.5;           // the pages say "it fills faster now" from this m
 const SURE = 2;               // and when the ups and downs of the days explain less than half of the difference
 const NOW_HOURS = 3;          // the newest hours that show whether something is filling the disk at this moment
 const NOW_DAYS = 3;           // and it is only told when the disk would be full so soon: a slower one the days show in time
+const BREAK_HOURS = 2;        // readings further apart than this: the PC was off between them
+const BREAK_DAYS = 3;         // after a longer break the speed before it says nothing any more (forecast.UNUSABLE_MS)
 // t values for a range that would hold 8 in 10 times if the coming days were like the past ones, by degrees of
 // freedom; 1.282 past 30. How often it really held is in docs/features/disk-forecast.md
 const T80 = [NaN, 3.078, 1.886, 1.638, 1.533, 1.476, 1.44, 1.415, 1.397, 1.383, 1.372, 1.363, 1.356, 1.35, 1.345, 1.341,
@@ -120,14 +122,33 @@ function newestOf(list, fall = Infinity) {
     return { gb, sure: whole && start.t < whole.t ? Math.min(gb, whole.v - start.v) : gb, gbNow: last.v - from(NOW_HOURS).v, hours: Math.min(24, (last.t - from(24).t) / HOUR_MS), known: near(before(NOW_HOURS), NOW_HOURS) && freed <= before(NOW_HOURS) };
 }
 
-// what 24 hours changed at the end, when that is out of line: { gb, hours, gbNow (in the newest hours), days (until full at
+// What the newest hours with the PC on brought: { gb, hours, fresh }. The step over a night with the PC off is left out, so a log
+// that ran before it and runs on after it is seen at once, and one that stopped with the PC is gone as soon as any other one.
+// fresh: false while all of it is from before such a break, because then nobody knows yet whether it goes on
+function broughtIn(list, wanted) {
+    let gb = 0, hours = 0, fresh = true;
+    for (let i = list.length - 1; i > 0 && hours < wanted; i--) {
+        const step = (list[i].t - list[i - 1].t) / HOUR_MS;
+        if (step > BREAK_DAYS * 24) break;
+        if (step > BREAK_HOURS) { if (!hours) fresh = false; continue; }
+        gb += list[i].v - list[i - 1].v;
+        hours += step;
+    }
+    return { gb, hours: Math.max(wanted, hours), fresh };
+}
+
+// what 24 hours changed at the end, when that is out of line: { gb, hours, gbNow (in the newest hours), fresh, days (until full at
 // that pace, only while it goes on and when that is within NOW_DAYS) }. An install of today is in no daily value yet, and a log that runs away fills a disk
 // long before a forecast from whole days can see it
-function latelyOf(list, limit, growth, freeGb) {
-    const { gb, gbNow } = newestOf(list);
+// part: how much of the newest hour has passed. Its average is of that part only, so a steady speed would look slower at the start
+// of each hour. The average belongs to the middle of that part, and the days are counted from its start
+function latelyOf(list, limit, growth, freeGb, part = 1) {
+    const day = newestOf(list), now = broughtIn(list, NOW_HOURS);
+    // after a weekend there is no reading of 24 hours ago, so what came before it counts too
+    const gb = day.hours < 24 ? Math.max(day.gb, broughtIn(list, 24).gb) : day.gb;
     if (gb <= 0 || gb - growth <= limit) return null; // a disk that shrinks less than usual got nothing
-    const pace = gbNow * 24 / NOW_HOURS, goesOn = pace > limit && pace >= gb / 4 && freeGb / pace <= NOW_DAYS;
-    return { gb: round(gb, 1), hours: NOW_HOURS, gbNow: round(gbNow, 1), days: goesOn ? round(freeGb / pace, 2) : null };
+    const pace = now.gb * 24 / (now.hours - (now.fresh ? (1 - part) / 2 : 0)), goesOn = pace > limit && pace >= gb / 4 && freeGb / pace <= NOW_DAYS;
+    return { gb: round(gb, 1), hours: NOW_HOURS, gbNow: round(now.gb, 1), fresh: now.fresh, days: goesOn ? round(freeGb / pace + part / 48, 3) : null };
 }
 
 // The events as the pages tell them: how many GB more or less than a usual day (the middle step) and the hour of the
@@ -163,8 +184,9 @@ function rangeOf(freeGb, growth, spread, n, t) {
 
 // points: the hourly used GB of at most 30 days, oldest first. Null without readings or a disk size. Days are counted
 // from the newest reading, and are null while the disk is not growing. rateDays: the last days the growth was
-// measured over; spanDays: all the readings. faster: the last week against the days before it. ready: enough days for a date
-function diskForecast(points, totalGb) {
+// measured over; spanDays: all the readings. faster: the last week against the days before it. ready: enough days for a date.
+// now: the time of the question, for the hour that still runs
+function diskForecast(points, totalGb, now = NaN) {
     // to 0.1 GB, so a caller with unrounded averages gets the same date
     const read = (Array.isArray(points) ? points : []).filter((p) => p && Number.isFinite(p.t) && Number.isFinite(p.v)).map((p) => ({ t: p.t, v: round(p.v, 1) }));
     // whole days only: the hour of exactly 30 days ago would be a day of its own, there for 59 minutes of each hour
@@ -190,7 +212,7 @@ function diskForecast(points, totalGb) {
         ready: spanDays >= READY_DAYS && days.length >= READY_DAYS, recordedDays: Math.min(Math.floor(spanDays), days.length),
         totalGb, lastUsedGb: last.v, measuredAt: new Date(last.t).toISOString(),
         leftOut: told(leftOut, list, usual), files: files.map((f) => ({ gb: round(f.up.gb, 1), at: told([f.up], list, 0)[0].at, goneAt: told([f.down], list, 0)[0].at })),
-        jumps: told(jumps, list, usual), cleanUps, faster: null, lately: latelyOf(list, limit, growthOf(all), freeGb)
+        jumps: told(jumps, list, usual), cleanUps, faster: null, lately: latelyOf(list, limit, growthOf(all), freeGb, Number.isFinite(now) ? Math.min(1, Math.max(0, (now - last.t) / HOUR_MS)) : 1)
     };
     // the value of the newest day already shows a good part of it: then the growth or the one jump tells it, and not this too
     if (out.lately) out.lately.told = last.v - days[days.length - 1].v < (1 - FILE_SHARE) * out.lately.gb;

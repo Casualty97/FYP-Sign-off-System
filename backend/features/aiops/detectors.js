@@ -7,7 +7,7 @@ const crypto = require('crypto');
 const { clock } = require('../../core/clock');
 const forecast = require('../hardware/forecast');
 const { NOW_HOURS, NOW_DAYS, newestOf } = require('../hardware/diskTrend');
-const { diskOutlook, atNow } = require('../maintenance/predict');
+const { diskOutlook, atNow, timeWords } = require('../maintenance/predict');
 
 const K = { 1: 6, 2: 4.5, 3: 3.5, 4: 2.8, 5: 2.2 };          // robust z threshold
 const H = { 1: 8, 2: 6.5, 3: 5, 4: 4, 5: 3 };                // CUSUM limit, in sigmas
@@ -481,7 +481,7 @@ function diskRise({ disk, series, now, sensitivity }) {
     const [points, size] = used.length ? [used, total] : [clean(series || []), 100];
     const last = points[points.length - 1];
     if (!last) return { soon: false, calm: false };
-    const card = atNow(diskOutlook(points, size), nowMs);
+    const card = atNow(diskOutlook(points, size, nowMs), nowMs);
     if (card.stale) return { soon: false, calm: false, stale: true };
     const full = (gain, hours) => (gain > 0 ? (Math.max(0, size - last.v) / gain) * (hours / 24) : Infinity); // days
     const newest = newestOf(points), hours = Math.min(24, (last.t - points[0].t) / HOUR), day = full(newest.gb, hours), soon = full(newest.sure, hours) <= limit, now3 = full(newest.gbNow, NOW_HOURS);
@@ -490,16 +490,17 @@ function diskRise({ disk, series, now, sensitivity }) {
     const paces = points.flatMap((p, i) => (p.t > last.t - CALM_HOURS * HOUR ? [newestOf(points.slice(0, i + 1), size / 100)] : []));
     const lately = paces.some((p) => p.known && (full(p.gbNow, NOW_HOURS) <= NOW_DAYS || full(p.gb, p.hours) <= MARGIN * limit));
     const no = { soon: false, calm: paces[paces.length - 1].known && !lately && last.v < FULL_SHARE * size && forecastDays > MARGIN * limit };
-    const inDays = (days) => `in ${days < 1 ? 'less than a day' : `about ${daysText(Math.round(days))}`}`;
-    const bySpeed = (hours, days) => ({ soon: true, text: ` At the speed of the newest ${hoursText(hours)} of these readings the disk would be full ${inDays(days)}.` });
+    const inTime = (days) => timeWords(days * 24).text, { left } = card; // the words of every page
+    const bySpeed = (hours, time) => ({ soon: true, text: ` At the speed of the newest ${hoursText(hours)} of these readings the disk would be full in ${time}.` });
     if (card.state !== 'learning') {
-        if (card.lately && card.lately.days !== null) return bySpeed(card.lately.hours, card.lately.days);
-        if (forecastDays <= limit) return { soon: true, text: ` The disk forecast said then that the disk may be full ${inDays(forecastDays)}.` };
-        const found = bySpeed(24, day);
+        // from before the PC was off: nothing opens for it before a new hour says that it goes on, and nothing closes either
+        if (left.kind === 'now') return bySpeed(card.lately.hours, left.text);
+        if (forecastDays <= limit) return { soon: true, text: ` The disk forecast said then that the disk may be full in ${left.kind === 'days' ? left.text : inTime(forecastDays)}.` };
+        const found = bySpeed(24, left.rise ? left.rise.text : inTime(day));
         return soon ? { ...found, text: `${found.text} The disk forecast goes by whole days, so it can still give a later date.` } : no;
     }
-    if (soon) return bySpeed(hours, day);
-    return now3 <= NOW_DAYS ? bySpeed(NOW_HOURS, now3) : no;
+    if (soon) return bySpeed(hours, inTime(day));
+    return now3 <= NOW_DAYS ? bySpeed(NOW_HOURS, inTime(now3)) : no;
 }
 
 // series: evenly spaced means (memory: 10-minute means over 24 h; disk: hourly % over 7 days). CUSUM against the
@@ -552,10 +553,10 @@ function diskGrowthText(fit) {
     return faster + (jumps.length ? ` Big jumps are counted as growth: ${jumps.join(', ')}.` : '') + (left.length ? ` Left out of this: ${left.join(', ')}.` : '');
 }
 
-const diskRange = (fit) => (fit.daysHigh === null ? ` (not before ${daysText(fit.daysLow)})` : fit.daysLow === fit.daysHigh ? '' : ` (rough range ${fit.daysLow} to ${daysText(fit.daysHigh)})`);
+const diskRange = ({ range }) => (!range ? '' : range.startsWith('not') ? ` (${range})` : ` (rough range ${range})`);
 
-// points: 30 days of hourly used GB; percent: disk_percent now. The forecast is forecast.diskForecast, the same as on
-// every page, trusted once there are readings on forecast.DISK_READY_DAYS days (6; a day was enough before 16 Dec
+// points: 30 days of hourly used GB; percent: disk_percent now. The time until full is the one of every page
+// (predict.leftOf), trusted once there are readings on forecast.DISK_READY_DAYS days (6; a day was enough before 16 Dec
 // 2026); the percent rules need no history. readAt: when percent was read. When the newest
 // reading is too old for the pages that show a full date (forecast.ageOf, 26 hours), nothing is known about the disk now,
 // however full it was then. An open incident is held, or it would be closed as if the disk had recovered.
@@ -574,12 +575,14 @@ function detectDisk({ points, totalGb, percent, readAt, sensitivity, now }) {
     const ready = forecast.diskReady(fit);
     const usedGb = last ? last.v : total ? (percentNow / 100) * total : null;
     const usedText = usedGb !== null && total ? ` (${Math.round(usedGb)} of ${Math.round(total)} GB)` : '';
+    const left = ready ? atNow(diskOutlook(list, total, nowMs), Number.isFinite(nowMs) ? nowMs : last.t).left : null, fast = Boolean(left && ['now', 'before'].includes(left.kind));
     const growth = !ready ? ''
-        : fit.daysUntilFull !== null ? ` At the current growth of ${fit.gbPerDay} GB per day it will be full in about ${daysText(fit.daysUntilFull)}${diskRange(fit)}.${diskGrowthText(fit)}`
+        : fast ? ` It would be full in ${left.text} ${left.basis}.`
+            : fit.daysUntilFull !== null ? ` At the current growth of ${fit.gbPerDay} GB per day it will be full in ${left.text}${diskRange(left)}.${diskGrowthText(fit)}`
             : ` Disk use has not been growing over the last ${Math.round(fit.spanDays)} days.${diskGrowthText(fit)}`;
     const evidence = {
         metric: 'disk', value: usedGb === null ? null : round1(usedGb), unit: 'GB', percent: round1(percentNow), totalGb: total,
-        gbPerDay: ready ? fit.gbPerDay : null, daysUntilFull: ready ? fit.daysUntilFull : null, spanDays: fit ? (ready ? fit.rateDays : fit.spanDays) : 0,
+        gbPerDay: ready ? fit.gbPerDay : null, daysUntilFull: ready ? fit.daysUntilFull : null, fullIn: left && left.basis ? left.text : null, spanDays: fit ? (ready ? fit.rateDays : fit.spanDays) : 0,
         points: thin(list)
     };
     if (percentNow >= 90) {
@@ -593,8 +596,9 @@ function detectDisk({ points, totalGb, percent, readAt, sensitivity, now }) {
     }
     if (fit.daysUntilFull !== null && fit.daysUntilFull <= D[sens(sensitivity)]) {
         return anomaly('disk', 'filling', null, 'warn',
-            `Disk full in about ${daysText(fit.daysUntilFull)} at ${fit.gbPerDay} GB per day`,
-            `Disk use grew by about ${fit.gbPerDay} GB per day over the last ${daysText(fit.rateDays)}.${diskGrowthText(fit)} It is ${pct(percentNow)} full now${usedText}, so at that rate it will be full in about ${daysText(fit.daysUntilFull)}${diskRange(fit)}.`,
+            `Disk full in ${left.text} at ${left.gbPerDay} GB per day`,
+            fast ? `The disk is ${pct(percentNow)} full now${usedText}. It would be full in ${left.text} ${left.basis}, which is about ${left.gbPerDay} GB per day. Over the last ${daysText(fit.rateDays)} it was ${fit.gbPerDay} GB per day.${diskGrowthText(fit)}`
+                : `Disk use grew by about ${fit.gbPerDay} GB per day over the last ${daysText(fit.rateDays)}.${diskGrowthText(fit)} It is ${pct(percentNow)} full now${usedText}, so at that rate it will be full in ${left.text}${diskRange(left)}.`,
             evidence);
     }
     return null;
