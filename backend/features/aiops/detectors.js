@@ -468,11 +468,13 @@ function shapeOf(incident) {
 // for months. { soon, text, calm, stale }:
 // soon: the disk would be full within the days of this level (D, as in detectDisk) by the forecast of the Maintenance page or at
 //   the speed of the newest 24 hours, or within 3 days at the speed of the newest 3. text says which of them
-// calm: none of these is near, also with a margin and at the speed since the last clean up, so an open incident closes.
-//   Between soon and calm nothing opens and nothing closes. It is never calm on a disk that is 90 % full, right after a start
-//   or a clean up (newestOf), or without a new reading for 26 hours (stale)
+// calm: none of these at any hour of the last day, also with a margin and at the speed since the last clean up, so an open one closes.
+//   Between soon and calm nothing opens and nothing closes, or a disk that wobbles around the limit opens one after the other.
+//   It is never calm on a full disk, right after a start or a clean up (newestOf), or without a new reading for 26 hours (stale)
 // disk: what detectDisk reads. Without it the averages themselves are read, on a disk of 100 %
 const MARGIN = 1.25;
+const CALM_HOURS = 24;
+const FULL_SHARE = 0.99;
 function diskRise({ disk, series, now, sensitivity }) {
     const nowMs = toMs(now), limit = D[sens(sensitivity)], total = Number(disk && disk.totalGb);
     const used = total > 0 ? clean(disk.points || []).filter((p) => !(p.t > nowMs)) : [];
@@ -482,26 +484,29 @@ function diskRise({ disk, series, now, sensitivity }) {
     const card = atNow(diskOutlook(points, size), nowMs);
     if (card.stale) return { soon: false, calm: false, stale: true };
     const full = (gain, hours) => (gain > 0 ? (Math.max(0, size - last.v) / gain) * (hours / 24) : Infinity); // days
-    const newest = newestOf(points), hours = Math.min(24, (last.t - points[0].t) / HOUR), day = full(newest.gb, hours), now3 = full(newest.gbNow, NOW_HOURS);
-    const after = newestOf(points, size / 100); // since the last clean up, so freed space does not hide what goes on
+    const newest = newestOf(points), hours = Math.min(24, (last.t - points[0].t) / HOUR), day = full(newest.gb, hours), soon = full(newest.sure, hours) <= limit, now3 = full(newest.gbNow, NOW_HOURS);
     const forecastDays = card.state === 'filling' || card.state === 'far' ? card.days : Infinity;
-    const no = { soon: false, calm: after.known && last.v < 0.9 * size && full(after.gbNow, NOW_HOURS) > NOW_DAYS && Math.min(full(after.gb, after.hours), forecastDays) > MARGIN * limit };
+    // the speeds at each hour of the last day, since the clean up before it, so freed space does not hide what goes on
+    const paces = points.flatMap((p, i) => (p.t > last.t - CALM_HOURS * HOUR ? [newestOf(points.slice(0, i + 1), size / 100)] : []));
+    const lately = paces.some((p) => p.known && (full(p.gbNow, NOW_HOURS) <= NOW_DAYS || full(p.gb, p.hours) <= MARGIN * limit));
+    const no = { soon: false, calm: paces[paces.length - 1].known && !lately && last.v < FULL_SHARE * size && forecastDays > MARGIN * limit };
     const inDays = (days) => `in ${days < 1 ? 'less than a day' : `about ${daysText(Math.round(days))}`}`;
     const bySpeed = (hours, days) => ({ soon: true, text: ` At the speed of the newest ${hoursText(hours)} of these readings the disk would be full ${inDays(days)}.` });
     if (card.state !== 'learning') {
         if (card.lately && card.lately.days !== null) return bySpeed(card.lately.hours, card.lately.days);
         if (forecastDays <= limit) return { soon: true, text: ` The disk forecast said then that the disk may be full ${inDays(forecastDays)}.` };
         const found = bySpeed(24, day);
-        return day <= limit ? { ...found, text: `${found.text} The disk forecast goes by whole days, so it can still give a later date.` } : no;
+        return soon ? { ...found, text: `${found.text} The disk forecast goes by whole days, so it can still give a later date.` } : no;
     }
-    if (day <= limit) return bySpeed(hours, day);
+    if (soon) return bySpeed(hours, day);
     return now3 <= NOW_DAYS ? bySpeed(NOW_HOURS, now3) : no;
 }
 
 // series: evenly spaced means (memory: 10-minute means over 24 h; disk: hourly % over 7 days). CUSUM against the
 // mean of the first third; fires when the cumulative rise passes H sigmas, the fitted slope is up and the level
 // is over the floor. A sudden rise fires too, so riseOf decides what the incident says. A rise of the disk also has to
-// need somebody (diskRise). While nobody can tell, an open incident is held, as in detectDisk
+// need somebody (diskRise). While that is not over, an open incident stays (still), also when the sum falls under its limit for
+// an hour. Without a new reading it is held, as in detectDisk
 function detectDrift({ series, metric, now, sensitivity, disk }) {
     const points = clean(series || []);
     const need = metric === 'disk' ? diskRise({ disk, series: points, now, sensitivity }) : { soon: true };
@@ -525,8 +530,9 @@ function detectDrift({ series, metric, now, sensitivity, disk }) {
     const slopePerHour = fit ? fit.slope * HOUR : 0;
     const last = values[values.length - 1];
     const floor = DRIFT_FLOORS[metric] === undefined ? 70 : DRIFT_FLOORS[metric];
-    if (s <= h || slopePerHour <= 0 || last < floor) return null;
-    if (!need.soon) return need.calm ? null : { ...(need.stale ? noData('No disk sample for more than a day') : { state: 'ok' }), held: ['drift:rising:disk'] };
+    const stays = { state: 'ok', still: ['drift:rising:disk'] };
+    if (s <= h || slopePerHour <= 0 || last < floor) return metric === 'disk' && need.soon ? stays : null;
+    if (!need.soon) return need.calm ? null : need.stale ? { ...noData('No disk sample for more than a day'), held: stays.still } : stays;
     const rise = riseOf(points, start);
     const said = riseText(metric, rise, { points, start, now: toMs(now) });
     return anomaly('drift', 'rising', metric, 'warn', said.title, said.text + (need.text || ''), {
@@ -818,8 +824,8 @@ function combine(results, fault) {
     const state = states.includes('ok') ? 'ok' : states.includes('learning') ? 'learning' : 'no-data';
     const pending = results.find((r) => r.result && !isAnomaly(r.result) && r.result.state === state);
     const unread = fault ? results.filter((r) => r.result && !isAnomaly(r.result)).map((r) => fault + r.metric) : null;
-    const held = results.flatMap((r) => (r.result && r.result.held) || []);
-    return { anomalies, unread, held, state, note: state === 'ok' || !pending ? null : `${label(pending.metric)}: ${pending.result.note}` };
+    const [held, still] = ['held', 'still'].map((key) => results.flatMap((r) => (r.result && r.result[key]) || []));
+    return { anomalies, unread, held, still, state, note: state === 'ok' || !pending ? null : `${label(pending.metric)}: ${pending.result.note}` };
 }
 
 // input: see the Interfaces section of the design (now, intervalSeconds, samples, hourSeries, driftSeries, disk,

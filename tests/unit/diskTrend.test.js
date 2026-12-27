@@ -295,7 +295,10 @@ test('what is filling the disk now is known from the hours, long before a day of
     assert.equal(diskForecast(alone.map((p) => ({ ...p, v: p.t > END - 6 * HOUR ? 400 : 300 })), 700).lately, null, 'what came while nobody looked may be days old');
     // counted from the end of a clean up a log that goes on is seen, and the hour of the clean up is a mean of before and after
     const freed = disk(30, (d) => 300 + 20 * Math.max(0, d * 24 - 700) - (d * 24 > 708 ? 160 : d * 24 > 707 ? 80 : 0));
-    assert.deepEqual([trend.newestOf(freed, 7), trend.newestOf(freed)], [{ gb: 220, gbNow: 60, hours: 11, known: true }, { gb: 240, gbNow: 60, hours: 24, known: true }]);
+    assert.deepEqual([trend.newestOf(freed, 7), trend.newestOf(freed)], [{ gb: 220, sure: 200, gbNow: 60, hours: 11, known: true }, { gb: 240, sure: 220, gbNow: 60, hours: 24, known: true }]);
+    // the hour that is 24 hours old is missing: up to 2 hours before it are as good, and after a longer time it counts from the first reading
+    const hole = (...missing) => { const all = disk(30, (d) => 300 + d * 24); return trend.newestOf(all.filter((p) => !missing.some((h) => p.t === END - h * HOUR))); };
+    assert.deepEqual([hole().gb, hole(24).gb, hole(24, 25).gb, hole(3).gbNow, hole(3, 4).gbNow], [24, 25, 23, 4, 2]);
     assert.equal(trend.newestOf(disk(30, (d) => (d * 24 > 710 ? 300 : d * 24 > 709 ? 304 : 400)), 7).gb, 0, 'not 4 GB less');
     assert.deepEqual([2, 4].map((hours) => trend.newestOf(disk(30, (d) => (d * 24 > 720 - hours ? 300 : 400)), 7).known), [false, true], 'right after a clean up nobody knows');
     assert.deepEqual([2, 5].map((hours) => trend.newestOf(alone.filter((p) => p.t < END - DAY || p.t >= END - hours * HOUR), 7).known), [false, true], 'nor right after a start');

@@ -73,7 +73,7 @@ function evidenceOf(incident) {
 // last 24 hours. For disk use it goes on while the speed of the last 24 hours, or the disk forecast, says that the disk can
 // be full soon, and on a disk that is 90 % full while the rise is in the last 7 days (diskRise)
 const riseStays = (subject) => (subject === 'disk'
-    ? 'This incident can stay open for about a day after disk use stopped going up, and longer while the disk may be full soon or is 90 % full. **Hardware** in the sidebar shows the level now.'
+    ? 'This incident can stay open for about two days after disk use stopped going up, and longer while the disk may be full soon. **Hardware** in the sidebar shows the level now.'
     : 'This incident can stay open for hours after memory use stopped going up, because it looks at the whole rise. **Hardware** in the sidebar shows the level now.');
 
 // CPU, memory or GPU: find the programme in Task Manager, and close it only when it is known not to be needed

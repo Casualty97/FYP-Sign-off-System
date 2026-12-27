@@ -448,9 +448,9 @@ function mtlDiskNews(d, watched = false) {
     const list = (key) => (Array.isArray(d[key]) ? d[key] : []), out = [], left = list('leftOut'), f = d.faster, on = (iso) => mtlDay(Date.parse(iso)), size = (gb) => Math.round(Math.abs(gb)) + ' GB';
     if (f) out.push(`It fills faster now: ${mtlGb(f.gbPerDay)} a day in the last ${mtlDays(f.days)}, ${f.before > 0 ? mtlGb(f.before) + ' a day' : 'no growth'} before that.`);
     const late = !!d.lately && !d.lately.told && d.lately.days === null, came = watched ? mtlNum(d.newestGb) : null, days = came > 0 ? mtlNum(d.freeGb) / came : Infinity;
-    if (days <= 2 * (mtlNum(d.aheadDays) || 14) && !(d.state === 'filling' && d.days <= days)) out.push(`About ${size(came)} came in the newest 24 hours of readings. At that speed the disk would be full in ${days < 1 ? 'less than a day' : 'about ' + mtlDays(Math.round(days))}.${late ? ' That is not counted yet.' : ''}`);
+    if (days <= 2 * (mtlNum(d.aheadDays) || 14) && !(mtlNum(d.days) !== null && d.days <= Math.round(days))) out.push(`About ${size(came)} came in the newest 24 hours of readings. At that speed the disk would be full in ${days < 1 ? 'less than a day' : 'about ' + mtlDays(Math.round(days))}.${late ? ' That is not counted yet.' : ''}`);
     else if (late) out.push(`About ${size(d.lately.gb)} came in the newest 24 hours of readings. That is not counted yet.`);
-    if (watched && d.state !== 'filling') out.push('The incident about the rise of disk use is still open, so the disk can be full sooner than this.');
+    if (watched && d.state === 'far') out.push('An incident about the rise of disk use is open.');
     const jumps = list('jumps').slice(-3);
     if (jumps.length) out.push(`Big jumps are counted as growth here: ${jumps.map((e) => `${size(e.gb)} on ${on(e.at)}`).join(', ')}. If these were installs that are done, the disk fills more slowly than this.`);
     for (const e of list('files')) out.push(`About ${size(e.gb)} came on ${on(e.at)} and were gone again on ${on(e.goneAt)}. That is not counted.`);
@@ -463,7 +463,8 @@ function mtlDiskNews(d, watched = false) {
     return out;
 }
 
-// whether an incident about a rise of the disk is open. The card then never says just "not growing" or "not expected to fill"
+// whether an incident about a rise of the disk is open. The card then never says "not expected to fill" or just "not growing". It
+// says in how many days the disk may be full, because these days can be the rise of the incident
 const mtlDiskWatched = () => typeof incidentsList !== 'undefined' && Array.isArray(incidentsList) && incidentsList.some((i) => i.fingerprint === 'drift:rising:disk' && incidentIsOpen(i));
 
 // The disk at first sight: how much is free, when it may be full, the range of that, and from when an old estimate is.
@@ -519,12 +520,12 @@ function mtlDisk(disk, watched = mtlDiskWatched()) {
     if (old && d.passed) return part('The estimated full date has passed.', was + '.', warn);
     // an old estimate whose date is over while its range is not: nobody knows yet, so no "within a day"
     if (old && d.due) return part('The disk may be full by now.', was + (Number.isFinite(to) ? ', at the latest ' + mtlDay(to) : '') + '.', warn);
-    if (d.state === 'filling') {
+    if (d.state === 'filling' || watched) {
         const sub = low === null ? '' : high === null || high > 3650 ? `Not before <b>${mtlDays(low)}</b>, ${mtlDay(from)}. The growth is too uneven to give a latest day.`
             : low === high ? `Around <b>${mtlDay(from)}</b>.` : `Between <b>${low} and ${mtlDays(high)}</b>, ${mtlRange(from, to)}.`;
         return part(days < 1 ? 'The disk may be full within a day.' : `The disk may be full in about ${left}.`, sub, warn);
     }
-    return part(`${watched ? 'Apart from the rise in the open incident, it is n' : 'N'}ot expected to fill within ${mtlDays(num('aheadDays') || 14)}.`, `About <b>${left}</b> left${!range ? '' : range.startsWith('not') ? ', ' + range : ` (${range.replace(/ days$/, '')})`}.`, { tone: watched ? 'warn' : 'ok', facts, news });
+    return part(`Not expected to fill within ${mtlDays(num('aheadDays') || 14)}.`, `About <b>${left}</b> left${!range ? '' : range.startsWith('not') ? ', ' + range : ` (${range.replace(/ days$/, '')})`}.`, { facts, news });
 }
 
 // ---- the sign off time, sign offs at this hour and answer time outlook (backend/features/maintenance/outlook.js) ----
