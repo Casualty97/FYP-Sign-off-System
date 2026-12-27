@@ -42,9 +42,10 @@ async function loadOverlayOptions() {
                  // Thumbnail of the real frame image for this device (replaces the plain colour box) - zihan
                 const thumbnailPath = currentDevice === 'mobile' ? overlay.mobile_filename : overlay.desktop_filename;
 
+                // <Jun Kai/> staff type the name of a frame, so it is escaped (navigation.js)
                 themeOption.innerHTML = `
                     ${buildThemeThumbnail(overlay.theme_id, thumbnailPath)}
-                    <div class="theme-name">${overlay.display_name}</div>
+                    <div class="theme-name">${escapePassportHtml(overlay.display_name)}</div>
                 `;
                 
                 overlayOptions.appendChild(themeOption);

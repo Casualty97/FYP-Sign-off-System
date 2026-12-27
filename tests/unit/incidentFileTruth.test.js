@@ -3,6 +3,7 @@
 // runs over a stand in for the database, and the real page code (maintenanceIncidents.js) puts its answer into words.
 // Run: npm run test:unit
 // <Jun Kai start>
+process.env.TZ = 'Asia/Singapore'; // the page writes its times in the zone of the PC
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');

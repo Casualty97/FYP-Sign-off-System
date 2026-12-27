@@ -229,11 +229,14 @@ async function forStretch(incident, receipt, data, win, {
     }
     const health = Array.isArray(data.health) ? data.health.filter((h) => h.t >= win.from && h.t <= win.to) : [];
     let causes = table({ steps, archives, health, rows });
-    // the read stopped at its row limit, so only the first sign offs were timed: a usual time there rules nothing out
-    if (base.cut) {
-        causes = causes.map((c) => (c.verdict === 'ruled-out'
-            ? { ...c, verdict: 'not-checked', because: c.because + ' The read stopped at its row limit, so the later sign offs were not timed.' } : c));
-    }
+    // the read stopped at its row limit, some sign offs are not in the records, or rows that waited for the database can be
+    // lost, so not all of them were timed: a usual time of the others rules nothing out
+    const untimed = base.cut ? ' The read stopped at its row limit, so the later sign offs were not timed.'
+        : receipt.notRecorded || (receipt.both && receipt.both.alone) ? ' Some sign offs are not in the records, so they were not timed.'
+            : receipt.both === null || (receipt.both && receipt.both.cut) ? ' Not all saved feedback of this time could be read, so some sign offs may be missing here, and those were not timed.'
+            : receipt.databaseDown ? ' The database was down in this time, so some sign offs may be missing here, and those were not timed.' : '';
+    const unseen = { 'ruled-out': 'not-checked', 'not-widespread': 'not-widespread' };
+    if (untimed) causes = causes.map((c) => (unseen[c.verdict] ? { ...c, verdict: unseen[c.verdict], because: c.because + untimed } : c));
     return { ...base, state: 'judged', anySlow, anyTail, causes };
 }
 

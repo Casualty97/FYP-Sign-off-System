@@ -521,7 +521,7 @@ function rfNext(t, o) {
     const screen = soSecondTry(t) ? ['', 'The server first sent it an error. After a second tap it sent the answer that the feedback is saved.'] : rfLeft(t) ? ['is-wait', 'Its connection ended before the answer had gone out, so it probably did not show one.'] : {
         saved: ['', 'The server sent it the answer that the feedback is saved. Whether the visitor saw it is not recorded.'],
         daily_limit: ['is-wait', 'The server sent it the answer that this email address has reached the daily feedback limit.'],
-        error: ['is-bad', o.saved ? 'The server sent it an error after the save. The visitor may have sent the feedback again.' : 'The server sent it the answer that the save failed.'],
+        error: ['is-bad', o.saved ? 'The server sent it an error after the save. The visitor may have sent the feedback again.' : 'The server sent it an error: the save failed, or could not be checked at that moment.'],
         save_unknown: ['is-bad', 'The server sent it an error. If the feedback was saved after all, a second try may have saved it twice.']
     }[t.outcome] || ['is-none', 'Not recorded.'];
     return rfItem([screen[0], "Visitor's screen", screen[1]]);

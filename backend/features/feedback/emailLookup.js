@@ -66,9 +66,9 @@ async function sweep() {
     try {
         const conn = side();
         const fingerprint = auth.keyFingerprint();
-        // a cleared email also clears its hash
+        // a cleared email also clears its hash. last_visit = last_visit: else MySQL sets it to now, and a fill is no visit
         await conn.query(
-            `UPDATE users SET email_lookup = NULL, email_lookup_iv = NULL, email_lookup_key = NULL
+            `UPDATE users SET email_lookup = NULL, email_lookup_iv = NULL, email_lookup_key = NULL, last_visit = last_visit
              WHERE (email_encrypted IS NULL OR email_encrypted = '') AND email_lookup IS NOT NULL`
         );
         let lastId = 0;
@@ -86,7 +86,7 @@ async function sweep() {
                 const value = email ? auth.emailLookup(email) : UNDECRYPTABLE;
                 // only if email_encrypted is still the value just decrypted
                 const [result] = await conn.query(
-                    `UPDATE users SET email_lookup = ?, email_lookup_iv = LEFT(email_encrypted, 32), email_lookup_key = ?
+                    `UPDATE users SET email_lookup = ?, email_lookup_iv = LEFT(email_encrypted, 32), email_lookup_key = ?, last_visit = last_visit
                      WHERE id = ? AND email_encrypted = ?`,
                     [value, fingerprint, row.id, row.email_encrypted]
                 );

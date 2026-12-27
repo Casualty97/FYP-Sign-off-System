@@ -6,7 +6,7 @@
 // slopeRange, diskOutlook and predictor are unit-tested in tests/unit/maintenancePredict.test.js.
 // <Jun Kai start>
 const forecast = require('../hardware/forecast');
-const { tOf } = require('../hardware/diskTrend'); // the sign off time uses it with slopeRange
+const { newestOf, tOf } = require('../hardware/diskTrend'); // the sign off time uses tOf with slopeRange
 const { hourlyDisk } = require('../hardware/diskPoints');
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -61,7 +61,7 @@ function diskOutlook(points, totalGb) {
     const out = {
         ...base, gbPerDay: fit.gbPerDay, usedGb: fit.lastUsedGb, freeGb: round1(Math.max(0, total - fit.lastUsedGb)),
         netGb: round1(fit.lastUsedGb - list[0].v - fit.leftOut.reduce((s, e) => s + e.gb, 0) - (fit.lately && !fit.lately.told ? fit.lately.gb : 0)), rateDays: fit.rateDays, faster: fit.faster,
-        leftOut: fit.leftOut, files: fit.files, jumps: fit.jumps, lately: fit.lately, cleanUps: fit.cleanUps, days: fit.daysUntilFull, daysLow: fit.daysLow, daysHigh: fit.daysHigh,
+        leftOut: fit.leftOut, files: fit.files, jumps: fit.jumps, lately: fit.lately, newestGb: round1(newestOf(list).gb), cleanUps: fit.cleanUps, days: fit.daysUntilFull, daysLow: fit.daysLow, daysHigh: fit.daysHigh,
         fullAt: fit.fullAt, earliestAt: fit.earliestAt, latestAt: fit.latestAt
     };
     return { ...out, state: fit.daysUntilFull === null ? 'steady' : growing(out) };

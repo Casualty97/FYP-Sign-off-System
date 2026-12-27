@@ -718,10 +718,10 @@ const dashboardBoard = (function () {
         clearInterval(poll);
         poll = W.signedOut() ? 0 : setInterval(tick, EVERY);
     }
-    // No refresh in the last 30 seconds before the sign out after no activity (core.js). A request still running on
-    // the server at that moment would save the ended session again, so the server would keep the admin signed in.
+    // No refresh in the last 30 seconds before the sign out after no activity (core.js), so no request runs into it.
+    // With "Keep me signed in" that sign out waits until the 1 day is over, and the refresh goes on until then.
     function signOutSoon() {
-        return adminIdleMs > 0 && adminIdleMs - (Date.now() - adminLatestActivity()) < EVERY;
+        return adminIdleMs > 0 && Math.max(adminLatestActivity() + adminIdleMs, adminRememberedUntil() || 0) - Date.now() < EVERY;
     }
     function tick() {
         if (W.signedOut()) { clearInterval(poll); return; }

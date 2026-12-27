@@ -6,6 +6,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
+const vm = require('vm');
 
 const stub = (relative, exports) => {
     const file = require.resolve(relative);
@@ -40,5 +41,26 @@ test('validate takes never (0) or whole minutes from 5 to 480, and names the fie
     }
     assert.equal(idle.validate('30').field, '');
     assert.equal(idle.validate([]).field, '');
+});
+
+test('an open Dashboard refreshes until 30 seconds before core.js signs out, also with "Keep me signed in"', () => {
+    const js = (name) => fs.readFileSync(path.join(__dirname, '../../frontend/admin/js', name), 'utf8'), core = js('core.js'), board = js('dashboardBoard.js');
+    const take = (text, name) => new RegExp(`^( *)function ${name}\\([^]*?\\n\\1\\}`, 'm').exec(text)[0], EVERY = Number(/const EVERY = (\d+)/.exec(board)[1]);
+    const SEC = 1000, MIN = 60 * SEC, HOUR = 60 * MIN, NOW = Date.UTC(2027, 0, 1), stay = {}, nothing = () => {};
+    const page = vm.createContext({ EVERY, Date: { now: () => page.now, parse: Date.parse }, sessionStorage: { getItem: (key) => stay[key] || null }, localStorage: { getItem: () => null }, ADMIN_ACTIVITY_KEY: 'a', adminIdleLoadedAt: Infinity,
+        sessionWarningShown: false, adminIdleWarnMs: () => 2 * MIN, showSessionWarningModal: nothing, closeSessionWarningModal: nothing, handleSessionTimeout: () => { page.out = true; } });
+    vm.runInContext([take(core, 'adminLatestActivity'), take(core, 'adminRememberedUntil'), take(core, 'checkSessionTimeout'), take(board, 'signOutSoon')].join('\n'), page);
+    // [the 1 day of "Keep me signed in" ends in, the last touch was before, minutes without activity, no refresh now]
+    for (const [day, touch, minutes, held] of [
+        [null, 10 * MIN, 30, false], [null, 30 * MIN - 30 * SEC, 30, false], [null, 30 * MIN - 29 * SEC, 30, true], [null, 9 * HOUR, 30, true], [null, 9 * HOUR, 0, false],
+        [10 * HOUR, 9 * HOUR, 30, false], [30 * SEC, 9 * HOUR, 30, false], [29 * SEC, 9 * HOUR, 30, true], [-SEC, 9 * HOUR, 30, true], [29 * SEC, MIN, 30, false], [-SEC, MIN, 30, false]
+    ]) {
+        Object.assign(stay, { loggedUser: 'somebody', rememberedUntil: day === null ? '' : new Date(NOW + day).toISOString() });
+        Object.assign(page, { now: NOW, out: false, adminIdleMs: minutes * MIN, lastActivityTime: NOW - touch });
+        const soon = page.signOutSoon(), of = JSON.stringify([day, touch, minutes]);
+        page.now = NOW + EVERY - 1;
+        page.checkSessionTimeout();
+        assert.deepEqual([soon, page.out], [held, held], of);
+    }
 });
 // <Jun Kai end>

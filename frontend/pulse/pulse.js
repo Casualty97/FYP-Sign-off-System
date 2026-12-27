@@ -88,11 +88,16 @@ function formatTime(value) {
     });
 }
 
+// <Jun Kai start> also the quote signs, because a name stands in title="..." too
 function escapeHtml(value) {
-    const div = document.createElement('div');
-    div.textContent = value == null ? '' : String(value);
-    return div.innerHTML;
+    return String(value == null ? '' : value)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
 }
+// <Jun Kai end>
 
 function normalizeHexColor(value, fallback) {
     const color = String(value || '').trim();
