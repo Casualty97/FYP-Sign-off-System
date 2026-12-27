@@ -98,4 +98,75 @@ function slowSay(t, usual) {
     const n = rfMs(t.waited_behind), before = top.key !== 'line' || n === null ? [] : [n === 0 ? 'No other save was ahead of it.' : n === 1 ? '1 other form had its turn in that time.' : n + ' other forms had their turn in that time.'];
     return [rfDur(top.ms) + ' of the ' + rfDur(total) + ' was ' + NAMES[top.key] + usually(top) + '.', ...before, ...took(steps.slice(1))].join(' ');
 }
+
+// ---- "Find a sign off" (maintenanceFind.js) ----
+
+const soFormat = (options) => { const format = new Intl.DateTimeFormat('en-SG', { timeZone: 'Asia/Singapore', ...options }); return (ms) => format.format(ms); };
+const soDate = soFormat({ day: 'numeric', month: 'short' }), soTime = soFormat({ hour: 'numeric', minute: '2-digit', hour12: true });
+const soSeconds = soFormat({ hour: 'numeric', minute: '2-digit', second: '2-digit', hour12: true });
+// a time of the day that is looked at (ref) needs no date
+const soDateOf = (ms, ref) => (soDay(ms) === soDay(ref) ? '' : soDate(ms));
+const soWhen = (ms, ref) => (soDateOf(ms, ref) ? soDateOf(ms, ref) + ', ' : '') + soTime(ms);
+
+// the two fields of the search, in Singapore time wherever the browser is, and the moment they name (null while one is empty)
+function soFields(ms) { const [day, time] = new Date(ms + 8 * 3600000).toISOString().split('T'); return { day, time: time.slice(0, 5) }; }
+function soMoment(day, time) { return miMs(day + 'T' + time + ':00+08:00'); }
+
+// One row of the list: how it ended in the words of the card, what is missing, and how long it took. Amber when somebody should
+// look at it, also when it is saved. found: the answer it came with. For email_try_ms from its save on its email can be on its way
+function soRow(t, ref, found) {
+    const o = rfOutcome(t), total = rfTotal(t), at = miMs(t.received_at), wall = rfMs(t.wall2d_ms) !== null || rfMs(t.wall3d_ms) !== null;
+    const lost = !t.emailed_at && (t.email_state === 'failed' || (t.email_state === 'queued' && miMs(found.at) - miMs(t.committed_at) >= found.email_try_ms));
+    const failed = t.emailed_at === undefined ? 'the first email failed' : 'email failed'; // whether a later one went out was not read
+    const mail = t.emailed_at ? (t.email_state === 'failed' ? 'emailed later' : 'emailed') : { sent: 'emailed', failed, none: 'no email was due', queued: 'email not confirmed' }[t.email_state] || 'nothing recorded about the email';
+    return {
+        kind: o.kind === 'ok' && (lost || total >= SO_SLOW_MS) ? 'person' : o.kind, day: soDateOf(at, ref), time: soSeconds(at),
+        title: t.outcome === 'saved' ? 'Saved' : o.short, missing: o.saved ? (wall ? 'Loaded by the wall, ' : 'No wall load recorded, ') + mail : '', took: total === null ? '' : rfDur(total)
+    };
+}
+
+// A stretch in which a form can have left no record (holesOf in backend/features/trace/findSignOffs.js)
+const SO_HOLE = {
+    database: 'the database was away, so a form sent then may have left no record.', // most are written down once it is back (rowFor in traceStore.js)
+    restart: 'the kiosk was starting again, and the tablets could not reach it. A form sent from a tablet then did not arrive.',
+    update: 'an update ran and was put back. The kiosk was stopped for a part of it, and a form sent while it was stopped did not arrive.',
+    nothing: 'nothing was recorded. The kiosk may have been off or without its database, or its clock was changed. So a form sent then may have left no record.'
+};
+function holeText(hole, ref) {
+    const from = soWhen(hole.from, ref), to = soWhen(hole.to, ref);
+    return (from === to ? 'Around ' + from : from + ' to ' + to) + ': ' + SO_HOLE[hole.why];
+}
+
+// what is not known about the stretches without a record
+const soRecording = (recording) => (!recording ? 'Whether the kiosk was recording at that time could not be read just now.' : recording.known ? '' : 'Whether the kiosk was recording at that time is not known.');
+
+const SO_OFF = 'The steps of new sign offs are not written down now, because that is switched off on the server. The feedback itself is still saved.';
+// The row of a sign off is written when it is over, up to a minute after the screen of the visitor left
+const soSaving = ({ at, to, off }) => (!off && miMs(at) - to < 120000 ? 'A sign off that is still being saved is not listed yet. Search again in a minute.' : '');
+// The answer when no sign off is recorded between from and to, from the answer of the server (GET /api/admin/twin/find). It
+// tells what is recorded about that time, says what could not be read, and never that nobody came. moment: the time that was
+// asked for, or the end of a stretch
+function noneText({ at, kept_days: days, from, to, before, after, recording, around, off }, moment = to) {
+    const now = miMs(at), oldest = now - days * MI_DAY, near = [before, after].filter((ms) => typeof ms === 'number').map((ms) => (soDateOf(ms, from) ? 'on ' : 'at ') + soWhen(ms, from));
+    const nearest = near.length === 2 ? ['The nearest ones came ' + near.join(' and ') + '.'] : near.length ? ['The nearest one came ' + near[0] + '.'] : before === null ? ['None is recorded in the last ' + days + ' days.'] : [];
+    // older ones are only deleted every few hours, so the nearest one can be older than that too
+    const kept = from < oldest ? ['The steps of a sign off are kept for ' + days + ' days, so one from then may be deleted already.'] : [];
+    if (moment < oldest) return { title: 'This time is more than ' + days + ' days ago', lines: [...kept, ...nearest], todo: null };
+    const holes = recording ? recording.holes.filter((h) => h.from < to && h.to > from) : [], { closed, tablets } = around || {}, one = tablets && tablets.of === 1;
+    return {
+        title: 'No sign off is recorded between ' + soWhen(from, now) + ' and ' + soWhen(to, from),
+        // the feedback can be saved without a journey: its row is written after it, into the same database
+        todo: closed === true ? null : 'Look for the name on the Feedback page first. If it is not there, ask the visitor to sign off again.',
+        lines: [
+            soSaving({ at, to, off }), ...kept, ...nearest, ...holes.map((h) => holeText(h, from)),
+            soRecording(recording),
+            !around ? 'Whether the kiosk was open then could not be read just now.' : closed === null ? 'Whether the kiosk was open then is not recorded.'
+                : closed ? 'The kiosk was closed ' + (closed === 'part' ? 'for a part of' : 'at') + ' that time.' : '',
+            closed !== true && tablets && tablets.online === 0 && (tablets.named ? (one ? 'The named tablet was not' : 'None of the ' + tablets.of + ' named tablets was') + ' online'
+                : (one ? 'The only known device did not have' : 'None of the ' + tablets.of + ' known devices had') + ' the feedback page open') + ' at the checks in that time.',
+            off && SO_OFF,
+            !holes.length && 'A form leaves no record when it was never sent or did not reach the kiosk. It also leaves none when its photo could not be saved, when the kiosk refused it, or when writing down its steps was off.'
+        ].filter(Boolean)
+    };
+}
 // <Jun Kai end>
