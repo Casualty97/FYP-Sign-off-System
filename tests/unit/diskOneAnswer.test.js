@@ -135,6 +135,33 @@ test('every place says the same time until the disk is full', async () => {
     }
 });
 
+test('the growth and the 24 hours on the Hardware page go by the speed of the answer, and the card says what is not known yet', async () => {
+    const { answer, out } = await places(WORLDS['something fills it now']), facts = out['Hardware: the facts of the disk'];
+    assert.ok(answer.left.gbPerDay > 40 && answer.gbPerDay < 10, JSON.stringify([answer.left.gbPerDay, answer.gbPerDay]));
+    assert.ok(facts.includes(`Growth ${answer.left.gbPerDay} GB per day at the speed of the newest 3 hours of readings`), facts);
+    assert.match(facts, /^In 24 hours 9[78]% /); // from 88 %
+    const goesOn = /The next hours of readings show whether it goes on/;
+    assert.match((await places(WORLDS['the PC was off for a night'])).out['Maintenance: the card'], goesOn);
+    assert.doesNotMatch(out['Maintenance: the card'], goesOn);
+});
+
+test('a page that is newer than the server it asks has no time, and it does not break', async () => {
+    const { sent } = await places(WORLDS['something fills it now']), old = JSON.parse(JSON.stringify(sent));
+    delete old.forecast.disk.left;
+    const info = hardware.hardwareForecastInfo(old.forecast);
+    hardware.renderHardwareForecast(old.forecast, null);
+    assert.match(hardware.hardwareForecastFacts('disk', info, 88).join(' | '), /Disk full in,–/);
+    const widgets = vm.createContext({ window: { matchMedia: () => ({ matches: true }) }, console: quiet, setTimeout, performance, escapeHtmlSafe: String, uiIcon: () => '', fetch: async () => ({ ok: true, status: 200, json: async () => old }) });
+    vm.runInContext(read('frontend/admin/js/dashboardWidgets.js') + '\nthis.widgets = dashboardWidgets;', widgets);
+    const it = { type: 'forecast', size: 'M' };
+    await widgets.widgets.load(widgets.widgets.needsOf(it));
+    assert.doesNotMatch(plain(widgets.widgets.html(it, { w: 400, h: 170 }, 'Disk forecast')), /until the disk is full|undefined|NaN/);
+    const was = card.mtlRoomState.data;
+    card.mtlRoomState.data = { ...was, diskState: 'filling', diskKind: undefined, leftNow: undefined, leftAfter: undefined };
+    assert.match(plain(card.mtlRoom().more), /There is no recent disk forecast/);
+    card.mtlRoomState.data = was;
+});
+
 test('the places are all there in the worlds above, so none of them is passed over', async () => {
     const seen = new Set();
     for (const world of Object.values(WORLDS)) for (const [place, text] of Object.entries((await places(world)).out)) if (text) seen.add(place);

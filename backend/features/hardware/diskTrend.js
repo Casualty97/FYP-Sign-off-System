@@ -183,7 +183,7 @@ function latelyOf(list, limit, growth, freeGb, part = 1) {
     }
     const pace = now.gb * 24 / (now.hours - (fresh ? (1 - part) / 2 : 0));
     const goesOn = still !== 'no' && pace > limit && pace >= gb / 4 && freeGb / pace <= NOW_DAYS;
-    return { gb: round(gb, 1), hours: NOW_HOURS, gbNow: round(now.gb, 1), perDay: round(pace, 1), fresh, days: goesOn ? round(freeGb / pace + part / 48, 3) : null };
+    return { gb: round(gb, 1), hours: NOW_HOURS, gbNow: round(now.gb, 1), perDay: round(pace, 1), fresh, days: goesOn ? round(freeGb / pace + (fresh ? part / 48 : 0), 3) : null };
 }
 
 // The events as the pages tell them: how many GB more or less than a usual day (the middle step) and the hour of the

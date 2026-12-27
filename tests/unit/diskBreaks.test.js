@@ -97,6 +97,22 @@ test('an old speed never hides a date that is over, and its date does not lie in
     assert.equal(leftWith(old, 0, stop + 14 * HOUR).text, old.left.text);
 });
 
+test('a clock that was set back adds no time, and an archive gives no date before the newest reading', () => {
+    const stop = sgt('11T17:30'), log = (t) => 390 + 4 * (t - stop) / DAY + 6 * Math.max(0, (t - (stop - 5 * HOUR)) / HOUR);
+    const kept = diskOutlook(hourly(log, () => true, stop), 500, stop), now = atNow(kept, stop), back = atNow(kept, stop - 5 * HOUR);
+    assert.equal(back.left.text, atNow(kept, Date.parse(kept.measuredAt)).left.text);
+    const full = leftWith(now, -400, stop);
+    assert.deepEqual([full.text, Date.parse(full.at) >= stop], ['about 1 hour', true]);
+    assert.ok(Date.parse(leftWith(back, -400, stop - 5 * HOUR).at) >= Date.parse(kept.measuredAt));
+});
+
+test('the speed from before the break is the same at each minute of the first hour', () => {
+    const stop = sgt('10T18:00'), start = sgt('11T08:00'), on = (t) => t < stop || t >= start;
+    const log = (t) => 390 + 6 * Math.max(0, (Math.min(t, stop) - (stop - 5 * HOUR)) / HOUR);
+    const said = [2, 16, 30, 44, 58].map((m) => left(hourly(log, on, start + m * MINUTE), 500, start + m * MINUTE));
+    assert.deepEqual([...new Set(said.map((l) => `${l.kind} ${l.text} ${l.gbPerDay}`))], [`before ${said[0].text} ${said[0].gbPerDay}`]);
+});
+
 test('when the open incidents cannot be read, the last answer about them counts', async () => {
     const now = sgt('11T17:30'), used = (t) => 440 + 0.3 * (t - now) / DAY + 8 * Math.max(-1, Math.min(0, (t - now) / DAY));
     let open = async () => { throw new Error('down'); };
