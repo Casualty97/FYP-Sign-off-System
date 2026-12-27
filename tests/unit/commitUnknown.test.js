@@ -331,7 +331,6 @@ test('a connection that was closed or broke is not handed to the next one that w
     for (const [how, ends] of [['silent'], ['breaks'], ['reset at COMMIT'], ['reset at START', 'ECONNRESET'], ['reset at ROLLBACK', 'ER_DATA_TOO_LONG']]) {
         const taken = await Promise.all(Array.from({ length: 9 }, () => new Promise((resolve) => { db.pool.getConnection((error, connection) => resolve(connection)); })));
         const saving = save(how, 'here');
-        for (let turn = 0; turn < 5; turn++) await new Promise(setImmediate);
         const waiting = ask();
         assert.equal((await saving).error?.code, ends, how);
         assert.match(await waiting, /^[0-9]+$/, how);
