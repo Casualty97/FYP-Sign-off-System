@@ -307,8 +307,10 @@ const maintenancePlayback = (() => {
     // submissions, so the page never says "none" for something it does not know. sign: the sign off that the playback was opened
     // for, { row, at }. At its own stop it always plays (own), first of all, also when it came in before the stop before
     function journeysAt(data, points, t, max = 3, sign = null) {
-        const d = data || {}, known = Array.isArray(d.journeys), mine = (j) => String(j.id) === String(sign.row.id);
-        const own = sign && sign.at === t ? { own: (known && d.journeys.find(mine)) || sign.row } : null;
+        const d = data || {}, known = Array.isArray(d.journeys), row = sign && sign.row;
+        // a late save has a new number, and an old number can be given again, so the arrival has to be the same as well
+        const mine = (j) => j.t === Date.parse(row.received_at) && (String(j.id) === String(row.id) || (j.outcome === 'saved_late' && j.server === row.server));
+        const own = sign && sign.at === t ? { own: (known && d.journeys.find(mine)) || row } : null;
         const i = list(points).indexOf(t);
         if (!known || i < 0) return { known, items: [], more: 0, ...own };
         // past the last feedback a too busy stretch kept, the count would be short, so it is not known

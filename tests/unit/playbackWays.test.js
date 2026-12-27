@@ -202,6 +202,18 @@ test('its own dot also plays when the feedback of that time could not be read, w
     assert.deepEqual([alone.dot(), alone.text()], [[['41', 'Saved · 75 ms']], say + 'Nothing was saved in these 24 hours · 1 feedback since the start of this stretch · Whether fault alarms were on was not saved then']);
 });
 
+test('the row can be older than the stretch: a late save has another number, and a number can name another sign off by now', async () => {
+    const left = signOff(41, T + 2 * MIN, null, { outcome: 'client_gone', feedback_id: null, reply_ms: null, committed_at: null });
+    const late = { ...left, id: 77, feedback_id: 9, outcome: 'saved_late', save_ms: 160000, committed_at: iso(T + 5 * MIN) };
+    let p = await signed({ ...snaps(0, 8), journeys: came(late) }, left);
+    assert.deepEqual([p.dot(), p.text()], [[['77', 'No answer by then']], 'When this sign off arrived. 1 feedback since the moment before'], 'one dot, and it is counted once');
+    p = await signed({ ...snaps(0, 8), journeys: came({ ...late, server: 'kiosk' }) }, left);
+    assert.deepEqual(p.dot().map(([id]) => id), ['41', '77'], 'the same millisecond on the other server is another one');
+    const me = signOff(41, T + 2 * MIN);
+    p = await signed({ ...snaps(0, 8), journeys: came(signOff(41, T + 4 * MIN, 3000)) }, me);
+    assert.deepEqual([p.dot(), p.text().trim()], [[['41', 'Saved · 75 ms']], 'When the answer to this sign off went out.'], 'not the one that has its number now');
+});
+
 test('a sign off that cannot be played back answers false and changes nothing', () => {
     const p = pageAt(T + 9 * DAY, () => ({})), me = signOff(41, T);
     p.mt.play = { stops: [] };
