@@ -515,6 +515,13 @@ function mtPaintDot(v) {
     if (s === 'fault' && was && was !== 'fault') { dot.classList.remove('is-new'); void dot.offsetWidth; dot.classList.add('is-new'); }
 }
 
+// The same button on the other pages, painted again when the status or the list of open incidents there is new. The list tells
+// where the fix of a kiosk server that is down stands
+function mtPaintHeader() {
+    if (typeof miHeader === 'function' && miHeader() !== mt.header) return; // no status, or one that is too old
+    mtPaintDot(maintenanceVerdict.verdict(mt.header, { kiosk: typeof miHeaderKiosk === 'function' ? miHeaderKiosk(mt.header) : undefined }));
+}
+
 // land is 'sign-in' (also a kept sign-in in a new tab), or 'load' when the admin address is opened again in the same
 // tab while still signed in: then an open fault takes every role to this page instead of the Dashboard (mtShouldLand)
 async function refreshMaintenanceDot(force, land) {
@@ -530,7 +537,7 @@ async function refreshMaintenanceDot(force, land) {
         const data = await mtAsk('/api/admin/maintenance/status', 8000);
         if (!old()) {
             mt.header = { ...data.status, readAt: Date.now() }; // the number in the menu goes by it too (miHeader in maintenanceIncidents.js)
-            mtPaintDot(maintenanceVerdict.verdict(data.status, {}));
+            mtPaintHeader();
             // the page opens with the overview it kept: a click on a red button must not show the old green one first
             if (mt.overview) { mt.overview = Object.assign({}, mt.overview, data.status); mt.failed = false; mt.stateReadAt = Date.now(); }
         }

@@ -153,8 +153,8 @@ test('the minute timer reads the open incidents only while there are some', asyn
 
 test('on the other pages the number goes with the header button there', () => {
     const off = (inc, header, o) => { const p = pageOf([inc], o); p.page.parts['maintenance-page'].classList.toggle('active', false); p.page.set({ header }); p.page.run('mt.header = header && { readAt: Date.now() - 60000, ...header }'); return p.menu(); };
-    // the checks after a fix passed, and the newest look is from before: the header button still says fault
-    assert.equal(off(kiosk({ fix: FIXED }), { ...mark(false), ...health(true) }), '1 red');
+    // the checks after a fix passed, and the newest look is from before
+    assert.equal(off(kiosk({ fix: FIXED }), { ...mark(false), ...health(true) }), 'none');
     assert.equal(off(kiosk({ look: 'gone', fix: FIXED }), { ...mark(true), ...health(true) }), 'none');
     assert.equal(off(kiosk({ look: 'gone' }), { ...mark(false), ...health(false) }), '1 red', 'it went down again after that look');
     // the overview is from the last visit of the page. When the newest answer did not come, it does not count any more

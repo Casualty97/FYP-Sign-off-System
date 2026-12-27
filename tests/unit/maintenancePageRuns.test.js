@@ -18,7 +18,8 @@ const SCRIPTS = ['uiKit', 'incidents', 'maintenanceDependencies', 'maintenanceVe
     .map((file) => new vm.Script(fs.readFileSync(file, 'utf8'), { filename: path.basename(file) }));
 // showPage() of navigation.js
 const SHOW_PAGE = new vm.Script(/\nfunction showPage\([\s\S]*?\n\}/.exec(fs.readFileSync(path.join(ROOT, 'frontend', 'admin', 'js', 'navigation.js'), 'utf8').split('\r\n').join('\n'))[0], { filename: 'navigation.js' });
-const QUICK = { timeout: 20000 };
+const DASHBOARD = fs.readFileSync(path.join(ROOT, 'frontend', 'admin', 'js', 'dashboardWidgets.js'), 'utf8').replace('const dashboardWidgets =', () => 'var dashboardWidgets =');
+const QUICK = { timeout: 20000 }, MIN = 60000;
 const AT = Date.parse('2026-12-23T02:00:00.000Z');
 const OVERVIEW = '/maintenance/overview', LOCAL = '/maintenance/local', HEALTH = '/health?all=1', STATUS = '/maintenance/status', CHECK = '/check-now', LIST = '/aiops/incidents';
 
@@ -342,6 +343,48 @@ test('a hardware reading that comes while another page is open is painted when t
     assert.equal(cpu(), '12%');
     await p.open();
     assert.equal(cpu(), '55%');
+});
+
+// ---- the other admin pages ----
+
+const KIOSK_FIX = { key: 'start-kiosk', label: 'Start the kiosk server', mode: 'approve', state: 'offer' };
+const checked = (more) => ({ state: 'verified', action: true, service: true, wall: true, rounds: 3, wanted: 3, path: null, at: iso(AT - 5 * MIN), ...more });
+const FIX_AT = { state: 'started', at: iso(AT - 6 * MIN), minutes: 15 };
+const incident = (more) => ({ id: 7, detector: 'services', kind: 'down', subject: 'kiosk', severity: 'critical', status: 'open', title: 'Kiosk server down', occurrences: 2, opened_at: iso(AT - 25 * MIN), last_seen_at: iso(AT - MIN), evidence: {}, test: false, look: 'gone', signOff: false, ...more });
+const kioskFix = (more, inc) => incident({ fix: { ...KIOSK_FIX, ...FIX_AT, ...more }, ...inc });
+const questions = (more) => incident({ detector: 'path', kind: 'fault', subject: 'questions', title: 'The questions do not load', signOff: true, ...more });
+// the status of the checks with that incident open. answers: what the newest check of the kiosk server got
+const state = (inc, answers = true, more = {}) => ({ ...status(AT - 60000), kioskServer: { answers, open: true, checkedAt: iso(AT - MIN), stale: false }, kioskDown: inc.subject === 'kiosk' ? { id: inc.id, since: inc.opened_at, gone: answers && inc.look === 'gone' } : null, ...more });
+const counts = (inc) => ({ enabled: true, clearAfterMinutes: 10, counts: { open: inc.status === 'open' ? 1 : 0, critical: inc.status === 'open' && inc.severity === 'critical' ? 1 : 0 } });
+// what each place says while another page than Maintenance is open: the header button, the number in the menu, System Health, the Dashboard
+const number = (p) => { const badge = p.id('incidents-nav-badge'); return badge.hidden ? 'none' : badge.textContent + (badge.classList.contains('is-critical') ? ' red' : ' amber'); };
+async function elsewhere(inc, now) {
+    const p = await goodPage(), asked = [];
+    // its story, read on the Maintenance page before the fix ran
+    p.run(`incidentsDetail.set('7', { data: ${JSON.stringify({ incident: inc, fix: { ...KIOSK_FIX, status: { state: 'offer' } } })} })`);
+    p.leave();
+    p.run('escapeHtmlSafe = escapeHtml;' + DASHBOARD);
+    asked.push(p.run('refreshMaintenanceDot(true)'), p.run('refreshIncidentsBadge(true)'), p.run('loadIncidentsSummary()'), p.run("dashboardWidgets.load(['incidents', 'alerts'])"));
+    const table = [[STATUS, () => ({ success: true, status: now })], ['/aiops/status', () => ({ success: true, status: counts(inc) })], [LIST, () => ({ success: true, incidents: [inc] })], ['', () => ({ success: true, alerts: [] })]];
+    for (let i = 0; i < 4; i++) { await p.answers(table); await p.flush(); }
+    await Promise.all(asked);
+    return [p.id('mt-status-word').textContent, number(p), p.id('incidents-summary-chips').textContent, p.run('dashboardWidgets.needsCount()')];
+}
+const FAULT = 'Fault: kiosk server', IS_BACK = 'Kiosk server is back up', NEEDS = '1 needs a look', OVER = '1 not found any more', WELL = 'Visitors can sign off';
+
+test('on the other pages the header button, the number, System Health and the Dashboard say the same about an incident', QUICK, async () => {
+    const table = {
+        'there now': [incident({ look: 'found', fix: KIOSK_FIX }), false, [FAULT, '1 red', NEEDS, 1]],
+        'over': [incident({ fix: KIOSK_FIX }), true, [IS_BACK, 'none', OVER, 0]],
+        'its fix runs': [kioskFix({ state: 'running' }), true, [FAULT, '1 red', NEEDS, 1]],
+        'its fix is being checked': [kioskFix({ check: { state: 'checking' } }), true, [FAULT, '1 red', NEEDS, 1]],
+        'the wall page does not load after its fix': [kioskFix({ check: checked({ state: 'not-verified', wall: false }) }), true, [FAULT, '1 red', NEEDS, 1]],
+        'the checks after its fix passed, the look is older': [kioskFix({ check: checked() }, { look: 'found' }), true, [IS_BACK, 'none', OVER, 0]],
+        'down again after that': [kioskFix({ check: checked() }), false, [FAULT, '1 red', NEEDS, 1]],
+        'over, and a tablet needs a hand': [questions(), true, [WELL, '1 amber', NEEDS, 1]],
+        'questions there now': [questions({ look: 'found' }), true, [WELL, '1 red', NEEDS, 1]]
+    };
+    for (const [name, [inc, answers, expected]] of Object.entries(table)) assert.deepEqual(await elsewhere(inc, state(inc, answers)), expected, name);
 });
 
 test('a health request that hangs or fails takes the green off its boxes at once', QUICK, async () => {

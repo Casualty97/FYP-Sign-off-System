@@ -183,17 +183,18 @@ function miTabletRests(inc) {
 
 // The time of a System Health check that found the kiosk server down again after the checks of a fix had passed, or 0. The
 // incident's own "last seen" does not show that: it is the time of a look, which can still rest on a check from before the fix
-function miDownAgain(check) {
-    const ks = check && check.state === 'verified' && mt.overview && mt.overview.kioskServer, at = ks && ks.answers === false ? miMs(ks.checkedAt) || 0 : 0;
+function miDownAgain(check, o = mt.overview || {}) {
+    const ks = check && check.state === 'verified' && o.kioskServer, at = ks && ks.answers === false ? miMs(ks.checkedAt) || 0 : 0;
     return at > (miMs(check && check.at) || 0) ? at : 0;
 }
 
 // Why the page must not say that the fault of this open incident is there now, or '' when it is there: 'gone' and 'old' as in
 // miLook, or 'fixed' when the checks after its fix passed. While a fix runs or is checked, and when the wall page does not load
-// after it, the sentence of the band says so (mtKioskDown), so no other place calls the fault over
-function miOver(inc) {
-    const stage = miIsKiosk(inc) && !inc.test && !miDone(inc) ? miFixStage(inc) : null;
-    return stage && (stage[2] || stage[3]) ? (stage[3] !== 'back' ? '' : miServerUnread(inc, mt.overview || {}) ? 'old' : 'fixed') : miLook(inc);
+// after it, the sentence of the band says so (mtKioskDown), so no other place calls the fault over. o: only for the other
+// pages, what the header button there was told last (miHeader)
+function miOver(inc, o) {
+    const stage = miIsKiosk(inc) && !inc.test && !miDone(inc) ? miFixStage(inc, o) : null;
+    return stage && (stage[2] || stage[3]) ? (stage[3] !== 'back' ? '' : miServerUnread(inc, o || mt.overview || {}) ? 'old' : 'fixed') : miLook(inc, o);
 }
 const miIsOver = (inc) => ['gone', 'fixed'].includes(miOver(inc));
 
@@ -201,10 +202,10 @@ const miIsOver = (inc) => ['gone', 'fixed'].includes(miOver(inc));
 const miHeader = () => (mt.header && Date.now() - mt.header.readAt < MI_HEADER_MS ? mt.header : {});
 
 // What an open incident is for the number in the menu: '' it needs nobody, because its fault is over and it closes by itself, 'red'
-// a critical fault is there now, 'amber' every other one, also one that nobody has checked lately. The other pages go by the
-// newest look, like the header button there
+// a critical fault is there now, 'amber' every other one, also one that nobody has checked lately. System Health and the
+// Dashboard ask it too (incidentIsOver), so every page gives the same answer
 function miMenu(inc) {
-    const over = incidentsPageOpen() ? miOver(inc) : miLook(inc, miHeader());
+    const over = miOver(inc, incidentsPageOpen() ? undefined : miHeader());
     if (['gone', 'fixed'].includes(over) && !miAtTablets(inc)) return '';
     return inc.severity === 'critical' && !over ? 'red' : 'amber';
 }
@@ -1187,14 +1188,15 @@ function miRecentEnd() {
         .sort((a, b) => (miMs(b.resolved_at) || 0) - (miMs(a.resolved_at) || 0))[0] || null;
 }
 
-// where the fix of an open incident stands, for the band: [sentence, pill word or '', fixing]
-function miFixStage(inc) {
-    const fix = miFix(inc, miData(inc.id));
+// where the fix of an open incident stands, for the band: [sentence, pill word or '', fixing]. o as in miOver: the other pages
+// go by the row of the list, because nothing there keeps the story of an incident up to date
+function miFixStage(inc, o) {
+    const fix = miFix(inc, o ? null : miData(inc.id));
     if (!fix || fix.test) return null;
     const pill = fix.automatic ? 'Fixing by itself' : 'Fixing';
     if (fix.state === 'running') return [miTheFix(fix.label) + ' is running' + (fix.automatic ? ' by itself' : fix.by ? ', approved by ' + fix.by : '') + ', about 30 seconds.', pill, true];
     // a dry run started nothing, so the fix still waits
-    if (fix.state === 'started' && !fix.dryRun) return miCheckStage(fix, pill);
+    if (fix.state === 'started' && !fix.dryRun) return miCheckStage(fix, pill, o);
     if (fix.state === 'failed') return [miTheFix(fix.label) + (fix.found === 'start' ? ': the start is recorded as failed.' : ': no clear result is recorded.') + ' ' + miNextOr(fix, 'This one needs a person.'), '', false];
     if (miDone(inc) || !inc.fix) return null;
     return [miUpper(miNext(fix).say(miFixSays(fix.label))), '', false];
@@ -1204,12 +1206,12 @@ function miFixStage(inc) {
 // fourth item names the band's headline when the kiosk server answers again: 'back' (the checks passed, the incident
 // waits for the health checks to close it) or 'wall' (the server answers, the wall page or its data still does not load).
 const miDid = (fix) => (fix.found === 'nothing' ? 'The kiosk server was ' + miBusy(fix) + ', so ' + miNone(fix) : miTheFix(fix.label) + ' started');
-function miCheckStage(fix, pill) {
+function miCheckStage(fix, pill, o) {
     const check = fix.check, nothing = fix.found === 'nothing', did = nothing || fix.sure ? miDid(fix) : 'The checks after ' + miFixSays(fix.label) + ' failed';
     if (!check && nothing) return [miDid(fix) + '. The next checks show whether the kiosk server works.', '', false];
     if (!check) return [miTheFix(fix.label) + ' finished. The next checks show whether it worked.', pill, true];
     if (check.state === 'checking') return [miDid(fix) + '. Checking that the kiosk server answers and serves the wall page and its data, then a test sign off, up to 2 minutes.', nothing ? 'Checking' : pill, true];
-    const down = miDownAgain(check);
+    const down = miDownAgain(check, o);
     if (down) return ['The checks after ' + miFixSays(fix.label) + ' passed, but the check ' + miAt(new Date(down).toISOString()) + ' got no answer again. ' + miNextOr(fix, 'This one needs a person.'), '', false];
     if (check.state === 'verified') return [nothing || fix.sure ? (nothing ? 'The kiosk server was ' + miBusy(fix) + ': ' : miTheFix(fix.label) + ' worked: ') + maintenanceVerdict.fixProof(check) : 'The checks after ' + miFixSays(fix.label) + ' passed. ' + MI_START_LOST, 'Checks passed', true, 'back'];
     if (!check.service) return [did + '. The kiosk server did not answer every time. ' + miNextOr(fix, 'This one needs a person.'), '', false];
@@ -1224,11 +1226,19 @@ function mtKioskDown() {
     if (!incidentsLoadedAt) return undefined;
     const inc = miOpen().find((i) => miIsKiosk(i) && !i.test), mark = mt.overview && mt.overview.kioskDown;
     if (miListStale() && (!inc || (mt.overview && (!mark || mark.gone)))) return undefined;
-    if (!inc) return null;
+    return inc ? miKioskSays(inc) : null;
+}
+// the same for the header button on the other pages: the newest list there, and the status o that came with the button.
+// undefined without a list or the incident in it, so the mark in the status counts
+function miHeaderKiosk(o) {
+    const inc = ((incidentsSaid || {}).list || []).find((i) => miIsKiosk(i) && !i.test);
+    return inc ? miKioskSays(inc, o) : undefined;
+}
+function miKioskSays(inc, o) {
     // it works again without a fix that is being checked, for example after a start by hand. When nobody looks for it now
     // (quiet hours, detection off), the band says what it would say without this incident
-    const stage = miFixStage(inc);
-    if (miLook(inc) && !(stage && (stage[2] || stage[3]))) return miLook(inc) === inc.look && inc.look === 'gone' ? { id: inc.id, ...maintenanceVerdict.KIOSK_BACK } : null;
+    const stage = miFixStage(inc, o), look = miLook(inc, o);
+    if (look && !(stage && (stage[2] || stage[3]))) return look === 'gone' && inc.look === 'gone' ? { id: inc.id, ...maintenanceVerdict.KIOSK_BACK } : null;
     const sub = stage ? stage[0] : 'Found ' + miAt(inc.opened_at) + '. This one needs a person.';
     return { id: inc.id, sub, pill: stage ? stage[1] : '', fixing: !!(stage && stage[2]), head: (stage && stage[3]) || '' };
 }
