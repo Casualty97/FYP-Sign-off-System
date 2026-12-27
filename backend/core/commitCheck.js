@@ -1,6 +1,7 @@
 // Owner: Role 3, Jun Kai.
 // Finds out what became of a sign off whose COMMIT got no answer: the connection to MySQL broke at that moment, or MySQL said
-// nothing for 5 s and the server closed it (withTransaction in db.js, answerLimit.js). The id of the feedback is known before the COMMIT, so a new connection can look for it:
+// nothing for 5 s and the server closed it (withTransaction in db.js, answerLimit.js). The id of the feedback is known before
+// the COMMIT, so a new connection can look for it:
 // - the row is locked: MySQL has not ended the old transaction yet, so the question is asked again;
 // - the row is there, with the saveId of this save in its metadata: the COMMIT arrived, the sign off is saved;
 // - there is no such row: MySQL took the transaction back, nothing is saved. A row with another saveId says the same: after

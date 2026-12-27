@@ -231,7 +231,7 @@ function withTransaction(work, done) {
             // <Jun Kai start>
             // only a sign off can be looked for afterwards, because only it hands back a feedbackId and a saveId
             const canLook = Boolean(result?.feedbackId && result.saveId);
-            if (!err && canLook && hanging >= MOST_HANGING) err = new Error('MySQL still owes the answer to the COMMIT of too many sign offs');
+            if (canLook && hanging >= MOST_HANGING) err = new Error('MySQL still owes the answer to the COMMIT of too many sign offs');
             // returns nothing: a mysql2 query object handed back into a promise chain throws and stops the server
             if (err) {
                 connection.rollback(limited((rollbackErr) => { giveBack(rollbackErr); done(err); }));
