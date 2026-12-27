@@ -1,0 +1,181 @@
+// Owner: Role 3, Jun Kai.
+// The ways into the live twin's playback at one past moment: from an incident to its opening, and back to live. The real
+// scripts of the Maintenance page run here on a small stand in for the browser. Run: npm run test:unit
+// <Jun Kai start>
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const { memoryStore } = require('../../backend/features/aiops/incidents');
+const { incidentRoutes, incidentPage } = require('./helpers/incidentPage');
+
+const read = (name) => fs.readFileSync(path.join(__dirname, '..', '..', 'frontend', 'admin', 'js', `${name}.js`), 'utf8');
+const MIN = 60000, DAY = 1440 * MIN;
+const T = Date.parse('2026-12-18T02:30:00Z'); // 10:30 am in Singapore
+const iso = (t) => new Date(t).toISOString();
+const plain = (v) => JSON.parse(JSON.stringify(v));
+
+// The Maintenance page at the moment now. answer(from, to): the stretch that the server sends for it. log: what the page did
+function pageAt(now, answer) {
+    const log = [], waits = [];
+    const el = (name, more) => ({ name, hidden: true, disabled: false, textContent: '', innerHTML: '', dataset: {}, style: {}, classList: { toggle() {} }, on: {}, attr: {},
+        setAttribute(k, v) { this.attr[k] = v; }, addEventListener(k, f) { this.on[k] = f; }, appendChild() {}, scrollIntoView() { log.push(`to ${name}`); },
+        focus() { if (!this.disabled && !this.hidden) page.document.activeElement = this; }, querySelector: () => null, ...more });
+    const keys = Object.fromEntries(['before', 'worst', 'after'].map((k) => [k, el(k)]));
+    const page = vm.createContext({ console, matchMedia: () => ({ matches: true }), setInterval() {}, addEventListener() {}, clearTimeout() {}, setTimeout: (f) => waits.push(f),
+        maintenanceDependencies: require('../../backend/features/maintenance/dependencies'), miMs: (v) => Date.parse(v), incidentText: String, incidentFind: () => null, incidentsDetail: new Map(), incidentsPageOpen: () => false,
+        document: { activeElement: null, addEventListener() {}, createElement: () => el('tag'), getElementById: () => null, querySelector: () => null },
+        incidentsFetch: async (url) => { const [, from, to] = /from=(\d+)&to=(\d+)/.exec(url).map(Number); log.push('read'); return { playback: { from, to, ...answer(from, to) } }; } });
+    vm.runInContext(`Date = class extends Date { constructor(...given) { super(...(given.length ? given : [${now}])); } static now() { return ${now}; } };
+        ${['maintenanceVerdict', 'maintenanceTwinPlan', 'maintenanceLanes', 'maintenancePlayback', 'signOffWords', 'maintenanceSubmissions', 'maintenanceIncidents', 'maintenance'].map(read).join('\n;\n')}
+        ;Object.assign(globalThis, { mt, pb: maintenancePlayback, clock: mtPlayClock, can: mtPlayCan });`, page);
+    const part = (name, more) => el(name, { hidden: false, ...more }), { mt } = page;
+    const P = Object.fromEntries(['open', 'legend', 'when', 'gaps', 'marks', 'range', 'say', 'live', 'incName'].map((k) => [k, part(k)]));
+    P.box = el('box');
+    P.inc = el('inc', { querySelector: (s) => keys[/data-stop="(\w+)"/.exec(s)[1]] });
+    mt.el = { play: P, twin: el('twin', { querySelector: () => el('stage') }), turn: el('turn'), note: el('note'), views: el('views'), view: { map: part('map'), twin: part('twin button') } };
+    const dots = [];
+    mt.twin = { stopMotion() {}, setBars() {}, setAvoid() {}, isShown: () => true, dotsBusy: () => [], dotIds: () => [], pulse: (plans) => dots.push(plain(plans)) };
+    mt.twinLoad = Promise.resolve();
+    page.mtFitHead = page.mtTwinStep = () => {};
+    page.mtPlayWire();
+    return { page, mt, P, keys, log, dots, at: () => mt.play && mt.play.t, settle: () => waits.splice(0).forEach((f) => f()), focus: () => page.document.activeElement && page.document.activeElement.name };
+}
+
+// ---- the incident ----
+
+const snaps = (...minutes) => ({ snaps: minutes.map((m) => ({ t: T + m * MIN, alarms: 'on' })) });
+// opened and closed: minutes. title is the one of its opening, the row has the one of today
+const incident = (id, opened, closed, title, more) => { const from = T + opened * MIN, to = closed === null ? null : T + closed * MIN;
+    return { id, detector: 'services', kind: 'slow', subject: 'database', severity: 'critical', title: 'Database slow: 4200 ms', openedAt: from, closedAt: to, spans: [[from, to]], stretches: [{ from, to, title, severity: 'warn' }], ...more }; };
+async function opened(data, id = 12, minute = 1, now = T + 3 * DAY) {
+    const p = pageAt(now, () => data);
+    await p.page.mtPlayIncident(id, T + minute * MIN);
+    return p;
+}
+
+test('an incident opens the playback at the first saved moment after its opening, with the words and the stops of that time', async () => {
+    const p = await opened({ ...snaps(-10, -5, 0, 5, 10, 15, 20, 25, 30), health: [{ key: 'database', t: T + 10 * MIN, status: 'down' }], incidents: [incident(12, 1, 21, 'Database slow: 640 ms')] });
+    assert.equal((p.at() - T) / MIN, 5, 'the moment a minute before the opening is nearer and does not know the fault');
+    assert.equal(p.P.say.textContent, 'The first saved moment after the incident opened. Saved moment 4 of 9 · Feedback could not be read');
+    assert.equal(p.P.incName.textContent, 'When it opened: Database slow: 640 ms');
+    assert.deepEqual(Object.values(p.keys).map((k) => [k.textContent, k.disabled, k.attr['aria-pressed']]), [['5 min before', false, 'false'], ['Worst moment', false, 'false'], ['5 min after', false, 'false']]);
+    for (const [key, minute] of [['before', -5], ['worst', 10], ['after', 30]]) { p.page.mtPlayStop(key); assert.equal((p.at() - T) / MIN, minute, key); }
+    assert.equal(p.log.filter((x) => x === 'read').length, 1, 'one stretch is enough');
+    assert.equal(((await opened({ ...snaps(-5, 0, 5), incidents: [incident(12, 0, 21, 'x')] }, 12, 0)).at() - T) / MIN, 0, 'a moment saved in the same millisecond');
+});
+
+test('the chosen incident stays when it was over at that moment and another one was open', async () => {
+    const p = await opened({ ...snaps(0, 5, 10), incidents: [incident(9, -30, null, 'Tablet A01 offline'), incident(12, 1, 3, 'Database slow: 640 ms')] });
+    assert.equal(p.P.incName.textContent, 'Not open then: Database slow: 640 ms');
+    p.page.mtPlayGo(T + 10 * MIN);
+    assert.equal(p.P.incName.textContent, 'When it opened: Tablet A01 offline', 'the slider chooses what was open, as before');
+});
+
+test('an outage of one failed check opened and closed in the same moment, and it is still found', async () => {
+    const p = await opened({ ...snaps(0, 5), incidents: [incident(12, 1, 1, 'Database down')] });
+    assert.match(p.P.incName.textContent, /^Not open then: /);
+    assert.doesNotMatch(p.P.say.textContent, /does not hold/);
+    assert.deepEqual([T, T + MIN, T + MIN + 1].map((t) => p.page.pb.stateAt(p.mt.play.data, t).incidents.length), [0, 1, 0]);
+});
+
+test('an incident that came back is shown at its newest opening', async () => {
+    const twice = incident(12, -60, 40, 'First', { spans: [[T - 60 * MIN, T - 40 * MIN], [T + MIN, T + 40 * MIN]],
+        stretches: [{ from: T - 60 * MIN, to: T - 40 * MIN, title: 'First', severity: 'warn' }, { from: T + MIN, to: T + 40 * MIN, title: 'Second', severity: 'warn' }] });
+    const p = await opened({ ...snaps(-65, -55, -35, -5, 0, 5, 45), incidents: [twice] });
+    assert.deepEqual([(p.at() - T) / MIN, p.P.incName.textContent], [5, 'When it opened: Second']);
+    p.page.mtPlayStop('before');
+    assert.equal((p.at() - T) / MIN, -5);
+});
+
+test('a first saved moment long after the opening is named, and so is an opening with nothing saved after it', async () => {
+    const say = async (minutes, inc, now) => { const p = await opened({ ...snaps(...minutes), incidents: [inc] }, 12, 1, now); return [(p.at() - T) / MIN, p.P.say.textContent.replace(/[\u202f\u00a0]/g, ' ')]; };
+    const inc = incident(12, 1, null, 'x'), clock = pageAt(T + 3 * DAY, () => ({})).page.clock, when = (m) => clock(T + m * MIN).replace(/[\u202f\u00a0]/g, ' ');
+    assert.deepEqual(await say([-5, 0, 600], inc), [600, `The incident opened on ${when(1)}. The first saved moment after that is ${when(600)}.`]);
+    assert.match((await say([-5, 0, 16], inc))[1], /^The first saved moment after the incident opened\. Saved moment 3 of 3/, '15 minutes later is still that time');
+    assert.deepEqual(await say([-5, 0], inc), [0, `The incident opened on ${when(1)}. Nothing was saved from then to ${when(721)}. This is the last saved moment before it.`]);
+    assert.deepEqual(await say([-5, 0], inc, T + 2 * MIN), [0, `The incident opened on ${when(1)}. No moment after that is saved yet. This is the last saved moment before it.`]);
+    assert.deepEqual((await opened({ ...snaps(), incidents: [inc] })).P.say.textContent.slice(0, 40), 'Nothing was saved in the 24 hours around');
+});
+
+test('a stretch that does not hold the incident says so, chooses no other one, and shows the moment', async () => {
+    for (const incidents of [[], [incident(9, -30, null, 'Tablet A01 offline')], [incident(12, 60, 70, 'Database slow')]]) {
+        const p = await opened({ ...snaps(0, 5), incidents });
+        assert.equal((p.at() - T) / MIN, 5);
+        assert.match(p.P.say.textContent, /^What is saved of that time does not hold this incident\. The first saved moment after the incident opened\. Saved moment 2 of 2/);
+        assert.equal(p.P.inc.hidden, true);
+    }
+});
+
+test('a way that cannot be taken changes nothing, and a time the server wrote down has come', async () => {
+    const start = async (at, now, more) => { const p = pageAt(now, () => snaps(0, 5)); Object.assign(p.mt, more); p.mt.play = { stops: [] }; await p.page.mtPlayIncident(12, at); return [p.log, !!p.mt.play.stops.length]; };
+    assert.deepEqual(await start(T, T + 8 * DAY), [[], false], 'older than the 8 days');
+    assert.deepEqual(await start(T, T + DAY, { twinDead: true }), [[], false], 'a browser that cannot draw the twin');
+    assert.deepEqual(await start(NaN, T + DAY), [[], false]);
+    assert.deepEqual(await start(T, T - 200), [['to twin', 'read'], true], 'the clock of the page is 200 ms behind');
+});
+
+test('the twin comes into view, and the keyboard goes to the slider and after "Back to live" to a button that is there', async () => {
+    const p = pageAt(T + DAY, () => ({ ...snaps(0, 5), incidents: [] }));
+    const going = p.page.mtPlayIncident(12, T);
+    assert.deepEqual([p.log, p.focus()], [['to twin'], 'twin button'], 'the file with the button is closed by now');
+    await going;
+    assert.deepEqual([p.focus(), p.P.box.hidden, p.P.open.hidden], ['range', false, true]);
+    p.P.live.on.click();
+    assert.deepEqual([p.mt.play, p.focus(), p.P.box.hidden, p.P.open.hidden], [null, 'open', true, false]);
+    // no 3D graphics: the note that says so comes into view instead
+    const none = pageAt(T + DAY, () => ({}));
+    none.mt.twin = none.mt.twinLoad = null;
+    none.page.mtHasWebGL = () => false;
+    await none.page.mtPlayIncident(12, T);
+    assert.deepEqual([none.log, none.P.box.hidden, none.mt.el.note.hidden], [['to note'], true, false]);
+});
+
+// ---- its two buttons ----
+
+const routes = incidentRoutes();
+// the foot of the panel and of the file of one incident at the minute now. events: [minute, type]
+async function feet({ events = [[0, 'opened']], now = 60, closed = null, story = true, can = 'true', ...more } = {}) {
+    const store = memoryStore(), at = (m) => iso(T + m * MIN), clock = Date.now;
+    const id = await store.insert({ fingerprint: 'services:down:kiosk', detector: 'services', kind: 'down', subject: 'kiosk', severity: 'critical', title: 'Kiosk server down', explanation: '', evidence: {}, occurrences: 1,
+        status: closed === null ? 'open' : 'resolved', opened_at: at(0), last_seen_at: at(1), resolved_at: closed === null ? null : at(closed), resolved_by: closed === null ? null : 'auto', verdict: null, ...more });
+    for (const [minute, type] of events) await store.addEvent(id, type, {}, at(minute));
+    Date.now = () => T + now * MIN;
+    try {
+        const page = incidentPage(Date.now()), [row] = await routes.list(store);
+        page.set({ asked: [], went: [] });
+        page.run(`mtPlayCan = (at) => { asked.push(at); return ${can}; }; mtPlayIncident = (id, at) => went.push(['played', String(id), at, mi.fileId]);`);
+        page.show(row, await routes.card(store, id));
+        page.run(`${story ? '' : 'incidentsDetail.clear(); mi.seen.clear();'} mi.faultId = id; miFaultView(document.getElementById("mt-fault")); miPaintFile();`);
+        const has = (html) => (html.match(/<button[^>]*data-act="twin"[^>]*>[^<]*/) || [''])[0];
+        return { page, id, asked: page.run('asked'), panel: has(page.parts['mt-f-foot'].innerHTML), file: has(page.parts['mt-file'].innerHTML), feet: [page.parts['mt-f-foot'].innerHTML, page.parts['mt-file'].innerHTML] };
+    } finally { Date.now = clock; }
+}
+
+test('the panel and the file of an incident have the button, beside the ones of today and in their look', async () => {
+    const { panel, file, feet: [foot, sheet] } = await feet();
+    assert.match(panel, /^<button type="button" class="ui-link" .*>Show in the live twin$/);
+    assert.match(file, /^<button type="button" class="ui-btn ui-btn-secondary" .*>Show in the live twin$/);
+    assert.ok(foot.indexOf('data-act="file"') < foot.indexOf('data-act="twin"') && foot.indexOf('data-act="twin"') < foot.indexOf('data-act="false"'));
+    assert.ok(sheet.indexOf('data-act="to-incidents"') < sheet.indexOf('data-act="twin"'));
+});
+
+test('no button for a test incident, a time that is not kept, or a history that is not read yet', async () => {
+    assert.deepEqual([(await feet({ evidence: { test: true }, fingerprint: 'test:down:kiosk' })), await feet({ can: 'false' }), await feet({ story: false })].map((f) => [f.panel, f.file]), Array(3).fill(['', '']));
+});
+
+test('the buttons hand over the number of their own incident and its newest opening, and the file closes first', async () => {
+    const back = { events: [[0, 'opened'], [10, 'resolved'], [30, 'reopened'], [50, 'resolved']], closed: 50 };
+    const f = await feet(back);
+    assert.deepEqual([...new Set(plain(f.asked))], [T + 30 * MIN]);
+    const press = (html) => { const inc = (html.match(/data-inc="(\d+)"/) || [])[1]; f.page.set({ pressed: { target: { closest: () => ({ dataset: { act: 'twin', inc } }) } } }); f.page.run('miAct(pressed)'); };
+    f.page.run("mi.faultId = 'another'");
+    press(f.file);
+    press(f.panel);
+    assert.deepEqual(plain(f.page.run('went')), Array(2).fill(['played', String(f.id), T + 30 * MIN, null]));
+    f.page.run('mtPlayCan = () => false;');
+    press(f.panel);
+    assert.equal(f.page.run('went').length, 2, 'the 8 days ran out while the page was open');
+});
+// <Jun Kai end>

@@ -59,12 +59,13 @@ const maintenancePlayback = (() => {
     // was marked, so a later answer never changes how an earlier moment looked.
     // episodeAt gives the stretch it was open in at t, as { from, to } (to is null while it is still open), or null. A
     // reopened incident has one stretch for each time it was open (spans, from its events), so the hours between a
-    // resolve and the next reopening show it closed. Without spans the row's opening and closing times are used
+    // resolve and the next reopening show it closed. Without spans the row's opening and closing times are used. An outage of
+    // one failed check opened and closed in the same moment, and that moment counts
     function episodeAt(inc, t) {
         const spans = Array.isArray(inc.spans) && inc.spans.length ? inc.spans : [[inc.openedAt, inc.closedAt]];
         for (const s of spans) {
             const from = num(s && s[0]), to = num(s && s[1]);
-            if (Number.isFinite(from) && from <= t && !(Number.isFinite(to) && to <= t)) return { from, to: Number.isFinite(to) ? to : null };
+            if (Number.isFinite(from) && from <= t && (from === t || !(Number.isFinite(to) && to <= t))) return { from, to: Number.isFinite(to) ? to : null };
         }
         return null;
     }
@@ -94,6 +95,8 @@ const maintenancePlayback = (() => {
         const inc = stateAt(data, at).incidents.find((x) => x.id === pin.id && x.openedAt === pin.openedAt) || pin;
         return Object.assign({}, inc, { away: !stateAt(data, t).incidents.some((x) => x.id === pin.id) });
     }
+    // the incident with this number as it was at its opening at, out of the loaded stretch, or null when the stretch does not hold it
+    const openedAs = (data, id, at) => stateAt(data, at).incidents.find((inc) => String(inc.id) === String(id)) || null;
     const quietAt = (inc, t) => inc.verdict === 'false-alarm' && Number.isFinite(num(inc.verdictAt)) && num(inc.verdictAt) <= t;
 
     // The state at t, in the shapes the live page uses: o (the overview: the last walk, the faults on the visitor path
@@ -334,6 +337,6 @@ const maintenancePlayback = (() => {
             : alarms === 'detector-off' ? 'The Visitor path check alarm was off then'
                 : 'Whether fault alarms were on was not saved then';
 
-    return { stateAt, loadAt, stops, gaps, nearest, worst, incidentStops, model, faultName, pinAt, journeysAt, journeysSay, journeyTimes, alarmsSay, NOT_SAVED, LOAD_FOR_MS, HEALTH_FOR_MS, MAIL_FOR_MS, WALK_FOR_MS, GAP_MS };
+    return { stateAt, loadAt, stops, gaps, nearest, worst, incidentStops, model, faultName, pinAt, openedAs, journeysAt, journeysSay, journeyTimes, alarmsSay, NOT_SAVED, LOAD_FOR_MS, HEALTH_FOR_MS, MAIL_FOR_MS, WALK_FOR_MS, GAP_MS };
 })();
 // <Jun Kai end>

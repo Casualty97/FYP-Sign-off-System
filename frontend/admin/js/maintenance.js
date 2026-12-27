@@ -763,7 +763,7 @@ const mtPlayClock = (ms) => new Date(ms).toLocaleString('en-SG', { weekday: 'sho
 const MT_STOP_KEYS = ['before', 'worst', 'after'];
 const MT_STOP_WORDS = { before: '5 min before', worst: 'Worst moment', after: '5 min after' };
 const MT_STOP_WHY = { 'not-saved': 'not saved then', 'too-old': 'older than the 8 days kept', open: 'still open', 'not-yet': 'not reached yet' };
-const MT_STOP_SAY = { before: '5 minutes before the incident opened. ', worst: 'The worst saved moment while the incident was open. ' };
+const MT_STOP_SAY = { before: '5 minutes before the incident opened. ', worst: 'The worst saved moment while the incident was open. ', opened: 'The first saved moment after the incident opened. ' };
 const mtPlayNow = () => Math.floor(typeof rfNow === 'function' ? rfNow() : Date.now());
 
 function mtPlayWire() {
@@ -810,15 +810,16 @@ function mtPlayShow(on, text) {
 // at: a past moment to open at (a click on the Maintenance timeline), or nothing for the last 24 hours. block: the
 // timeline block that was clicked ({ from, to }) when it had a warning or a failure, so the slider lands on its worst
 // saved moment instead of the clicked spot. pin: { inc, stop } when an incident stop outside the loaded stretch asked
-// for the stretch around it, so the playback lands on that stop and keeps the incident chosen
+// for the stretch around it, so the playback lands on that stop and keeps the incident chosen. { id }: an incident that
+// opened at that moment (mtPlayIncident)
 async function mtPlayStart(at, block, pin) {
     if (mt.play || !mt.twin || mt.twinDead) return;
-    const now = Math.floor(typeof rfNow === 'function' ? rfNow() : Date.now());
+    const now = Math.max(mtPlayNow(), pin ? at : 0);
     const asked = Number.isFinite(at) ? maintenanceLanes.playWindow(Math.min(at, now), now) : null;
     if (Number.isFinite(at) && !asked) return;
     const to = asked ? asked.to : now, from = asked ? asked.from : to - MT_PLAY_SPAN_MS;
     const stretch = to < now ? 'the 24 hours around ' + mtPlayClock(at) : 'the last 24 hours';
-    const my = mt.play = { data: null, from, to, t: null, stops: [], pin: pin ? pin.inc : null };
+    const my = mt.play = { data: null, from, to, t: null, stops: [], pin: pin && pin.inc ? pin.inc : null };
     const P = mt.el.play;
     // the dots and lines in flight belong to now, so they stop, and a replay still waiting is dropped
     mt.twin.stopMotion();
@@ -846,7 +847,8 @@ async function mtPlayStart(at, block, pin) {
             .map((t) => '<i style="left:' + ((t - my.from) / span * 100).toFixed(2) + '%"></i>').join('');
         P.range.disabled = false;
         P.range.focus({ preventScroll: true });
-        if (pin) { mtPlayStop(pin.stop, true); return; }
+        if (pin && pin.stop) { mtPlayStop(pin.stop, true); return; }
+        if (pin) { mtPlayOpening(my, pin.id, at); return; }
         const worst = block ? maintenancePlayback.worst(my.data, block.from, block.to) : null;
         mtPlayGo(Number.isFinite(worst) ? worst : asked ? Math.min(at, now) : my.stops[my.stops.length - 1]);
         // the slider can only stop at saved moments, so a click on a stretch with nothing saved says where it landed
@@ -864,19 +866,41 @@ async function mtPlayStart(at, block, pin) {
 // a moment clicked on the Maintenance timeline: the live twin opens and plays back the saved stretch around it. Only
 // the newest click goes on, and a switch back to the map while the twin still loads drops it.
 let mtPlayAtTurn = 0;
-async function mtPlayAt(at, block) {
+async function mtPlayAt(at, block, pin) {
     if (!mtTwinCanReplay() || !Number.isFinite(at)) return;
     const turn = ++mtPlayAtTurn;
     mtPlayEnd();
     mt.twinReplay = null;
     mtSetView('twin');
-    if (mt.twinDead) return;
+    // the note says why this browser draws no twin
+    if (mt.twinDead) { mt.el.note.scrollIntoView({ block: 'nearest' }); return; }
     const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
     mt.el.twin.scrollIntoView({ block: 'center', behavior: calm ? 'auto' : 'smooth' });
+    // the button that asked can be gone with its file, so the keyboard waits at the view until the slider can take it
+    if (pin) mt.el.view.twin.focus({ preventScroll: true });
     try { await mt.twinLoad; } catch { return; }
     if (turn !== mtPlayAtTurn || !mt.twin || mt.twinDead || mt.el.twin.hidden) return;
     mtPlayEnd();
-    mtPlayStart(at, block);
+    await mtPlayStart(at, block, pin);
+}
+
+// Whether the playback can open at a time that the server wrote down: this browser draws the twin and the time is still kept.
+// Such a time has come, also when the clock of the page is a little behind
+const mtPlayCan = (at) => mtTwinCanReplay() && !!maintenanceLanes.playWindow(at, Math.max(at, mtPlayNow()));
+
+// "Show in the live twin" of an incident (maintenanceIncidents.js). Only its number and the time of its newest opening come
+// from the page of now. The incident itself is read out of the stretch, so its words are the ones of then
+async function mtPlayIncident(id, at) {
+    if (mtPlayCan(at)) await mtPlayAt(at, null, { id });
+}
+// the first saved moment at or after the opening, because the one before it does not know the fault yet
+function mtPlayOpening(p, id, at) {
+    const say = mt.el.play.say, t = p.stops.find((s) => s >= at), opened = 'The incident opened on ' + mtPlayClock(at) + '. ';
+    p.pin = maintenancePlayback.openedAs(p.data, id, at);
+    mtPlayGo(t || p.stops[p.stops.length - 1], 'opened');
+    if (!t) say.textContent = opened + (p.to - at > MT_PLAY_NEAR_MS ? 'Nothing was saved from then to ' + mtPlayClock(p.to) : 'No moment after that is saved yet') + '. This is the last saved moment before it.';
+    else if (t - at > MT_PLAY_NEAR_MS) say.textContent = opened + 'The first saved moment after that is ' + mtPlayClock(t) + '.';
+    if (!p.pin) say.textContent = 'What is saved of that time does not hold this incident. ' + say.textContent;
 }
 
 // stop: the incident stop that asked for this moment, so its button shows as pressed and the incident stays chosen
