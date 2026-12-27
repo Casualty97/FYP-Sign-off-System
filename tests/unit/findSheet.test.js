@@ -357,6 +357,28 @@ test('an email that was sent again from the journey is told in its row, and one 
     }
 });
 
+test('a link to a sign off that is opened meanwhile ends the search', async () => {
+    // before the first list is there, with a time that waits
+    const p = browser();
+    p.open();
+    p.type('2026-12-26', '09:00');
+    // from a list in which a row was opened and closed before: the journey of the link never comes into that list
+    const q = await searched(T(10, 30), near(T(10, 30), [T(10, 31)]));
+    await q.press('[data-trace="1"]');
+    await q.escape();
+    for (const s of [p, q]) {
+        const asked = s.asks.length;
+        s.run("openSignOff('1005', false)");
+        await s.journeys.at(-1).ok({ at: iso(NOW), trace: row(5, T(6, 15)), now: null });
+        await s.pass(500);
+        await s.asks[0].ok(near(NOW, [T(10, 40)]));
+        assert.match(words(s.inner.innerHTML), /^Feedback journey /, 'there is no list to go back to');
+        assert.deepEqual([s.asks.length, s.run('rf.find'), s.hash], [asked, null, '#signoff=1005']);
+        await s.escape();
+        assert.deepEqual([s.dialog.open, s.hash], [false, '#maintenance']);
+    }
+});
+
 test('closing the search stays on the page, also when a journey was opened from another page before', async () => {
     const p = browser();
     p.ctx.history.state = { signOffAway: true }; // the sidebar keeps it in the address

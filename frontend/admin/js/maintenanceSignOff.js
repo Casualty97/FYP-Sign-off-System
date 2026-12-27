@@ -20,6 +20,8 @@ function openSignOff(key, away) {
     if (!incidentsPageOpen()) return; // this role may not open the page, and showPage said so
     rfAddress(history.state || { signOffAway: !!away }, 'signoff=' + key); // showPage wrote the name of the page there
     if (typeof mtTwinSmaller === 'function') mtTwinSmaller();
+    if (rf.find) clearTimeout(rf.find.timer);
+    rf.find = null; // a search that is open ends, so closing the journey does not go back to its list
     rfAsk(key, 'link');
 }
 
