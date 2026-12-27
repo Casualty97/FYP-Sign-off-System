@@ -51,6 +51,9 @@ function isInside(child, parent) {
     return rel === '' || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
 }
 
+// The drive of a folder: a letter, or a share in the network. where: path.win32 in the tests
+const driveOf = (folder, where = path) => where.parse(where.resolve(folder)).root.toUpperCase();
+
 // Read when called (the unit tests point paths.UPLOADS at a temp folder)
 const servedFolders = () => [paths.FRONTEND, paths.ASSETS, paths.UPLOADS];
 
@@ -75,9 +78,18 @@ function folderTextProblem(folder) {
     return null;
 }
 
-// Path rules without touching the disk (settings validation): the text, then the place of the folder as written
+// Windows drops a dot or a space at the end of a name and keeps names like NUL for itself, so the archive would go somewhere else
+const badName = (name) => (/[. ]$/.test(name) && !/^\.\.?$/.test(name)) || /^(con|prn|aux|nul|(com|lpt)[1-9¹²³]) *(\.|$)/i.test(name);
+function nameProblem(folder, windows = IS_WINDOWS) {
+    const names = folder.split(/[\\/]+/).filter(Boolean);
+    if (names.some((name) => name.length > 255)) return 'A folder name in this path is too long (255 characters at most).';
+    return windows && names.some(badName) ? 'Windows allows no folder name that ends with a dot or a space, and no name like CON, NUL or COM1. Choose another name.' : null;
+}
+
+// Path rules without touching the disk (settings validation): the text, then the place of the folder as written. nameProblem is not
+// asked for a setting that is read: a folder that was saved before this rule stays on the page, which says what is wrong with it
 function folderProblem(folder) {
-    const problem = folderTextProblem(folder);
+    const problem = folderTextProblem(folder) || nameProblem(folder.trim());
     if (problem || !folder.trim()) return problem;
     return placeProblem(path.resolve(folder.trim()), servedFolders().map((dir) => path.resolve(dir)), path.resolve(paths.ROOT), path.resolve(paths.DATA));
 }
@@ -119,12 +131,15 @@ async function checkFolder(folder) {
     return report;
 }
 
-// Before a run: create the folder, prove a file can be written and removed, return the free bytes
+// Before a run: create the folder, prove a file can be written, seen, read and removed, return the free bytes
 async function prepareFolder(dir) {
     await fs.promises.mkdir(dir, { recursive: true });
     const probe = path.join(dir, `.write-test-${process.pid}-${Date.now()}.tmp`);
     await fs.promises.writeFile(probe, 'ok');
-    await fs.promises.rm(probe, { force: true, maxRetries: 5 });
+    try {
+        await fs.promises.readdir(dir);
+        await fs.promises.readFile(probe);
+    } finally { await fs.promises.rm(probe, { force: true, maxRetries: 5 }); }
     const stats = await fs.promises.statfs(dir);
     return stats.bavail * stats.bsize;
 }
@@ -193,6 +208,6 @@ function pickArchiveName(folder, now, taken = [], onDisk = null) {
 
 module.exports = {
     DEFAULT_FOLDER, isTemporary, resolveUploadPath, folderTextProblem, folderProblem, folderRealProblem, checkFolder, prepareFolder,
-    pathExists, isInside, photoEntryName, planPhotos, pickArchiveName, csvCell, toCsv
+    pathExists, realPath, isInside, driveOf, nameProblem, photoEntryName, planPhotos, pickArchiveName, csvCell, toCsv
 };
 // <Jun Kai end>

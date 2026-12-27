@@ -25,6 +25,9 @@ const archive = (name) => require(`../../backend/features/archive/${name}`);
 const router = archive('visitorRoutes'), runner = archive('visitorRunner'), files = archive('visitorFiles'), settings = archive('visitorSettings');
 const NOTE = at('data', 'visitor-archive-folder.json'), FILE = at('data', settings.FILE_NAME);
 const OLD = at('old'), NEW = at('new'), HUNG = at('hung'), PAST = at('past');
+// each of these folders stands for a drive of its own, so D: can hang while C: is well
+const { driveOf } = files;
+files.driveOf = (folder) => { const [first] = path.relative(DIR, folder).split(path.sep); return !first || first === '..' ? driveOf(folder) : at(first); };
 
 function send(method, url, body = {}) {
     return new Promise((resolve, reject) => {
@@ -59,7 +62,7 @@ const zip = (id, folder, there = true) => {
     if (there) fs.writeFileSync(path.join(folder, `${id}.zip`), 'zip');
     db.add('visitor_archives', { id, status: 'done', stage: 'finished', started_at: '2020-01-01 00:00:00', finished_at: '2020-01-01 00:00:00', folder, file_name: `${id}.zip`, file_size: 1000, file_state: 'present' });
 };
-const EVERY = ['stat', 'statfs', 'realpath', 'access', 'readdir', 'mkdir', 'writeFile', 'rm'];
+const EVERY = ['stat', 'statfs', 'realpath', 'readlink', 'access', 'readdir', 'mkdir', 'writeFile', 'readFile', 'rm'];
 // drives that hang: these questions about them wait until letGo(). held() is the number of threads they would hold
 let busy = 0; // real questions to the disk that are on their way
 function hang(t, folders, names = EVERY) {
@@ -154,7 +157,7 @@ test('a new folder that refuses is not saved: the settings, the old Ready and th
     zip(1, OLD);
     const { testedAt } = (await check({ saved: true })).body.folder;
     const bytes = fs.readFileSync(FILE);
-    const said = { EACCES: 'not allowed to write or delete', EPERM: 'not allowed to write or delete', EROFS: 'not allowed to write or delete', ENOSPC: 'is full', EEXIST: 'leads to a file', ENOTDIR: 'leads to a file', ENOENT: 'cannot be reached', ENODEV: 'cannot be reached', ENXIO: 'cannot be reached', EIO: 'cannot be reached', UNKNOWN: 'cannot be reached', EBUSY: 'something went wrong' };
+    const said = { EACCES: 'not allowed to write, read and delete', EPERM: 'not allowed to write, read and delete', EROFS: 'not allowed to write, read and delete', ENOSPC: 'is full', EEXIST: 'leads to a file', ENOTDIR: 'leads to a file', ENOENT: 'cannot be reached', ENODEV: 'cannot be reached', ENXIO: 'cannot be reached', EIO: 'cannot be reached', UNKNOWN: 'cannot be reached', EBUSY: 'something went wrong' };
     for (const [code, words] of Object.entries(said)) {
         refuse(t, NEW, code);
         const { status, body } = await save({ folder: NEW, leaves: 'remove', keepFiles: { amount: 1, unit: 'years' } });
@@ -191,7 +194,9 @@ test('a folder with archive files that was moved away is not made again, so its 
         const { status, body } = await save({ folder, keepFiles });
         if (folder === OLD) assert.deepEqual([status, body.folder.failed, words.test(body.folder.problem)], [200, true, true]);
         else assert.deepEqual([status, words.test(body.error)], [400, true]);
-        const archived = await send('POST', '/runs', { types: ['feedback'], feedbackBefore: '2021-01-01', deleteAfter: false, folder, password: 'made up' });
+        settings.write({ ...settings.read(), folder });
+        const archived = await send('POST', '/runs', { types: ['feedback'], feedbackBefore: '2021-01-01', deleteAfter: false, password: 'made up' });
+        settings.write({ ...settings.read(), folder: OLD });
         if (archived.status === 202) await idle();
         assert.deepEqual([archived.body.runId ? (await runner.getRunRow(archived.body.runId)).status : 'refused', String(archived.body.error).startsWith(`${OLD} is not there any more`)], ['refused', true], 'an archive does not make it either');
         await runner.expireFiles(keepFiles);
@@ -261,7 +266,7 @@ test('the saved folder itself refuses: the other settings are saved, and the pag
     assert.deepEqual([status, body.expired, body.folder.saved, body.folder.testedAt, body.folder.failed], [200, { count: 1, bytes: 1000 }, true, null, true], body.error);
     assert.deepEqual([settings.read().includePhotos, audits()[0]], [false, 'VISITOR_ARCHIVE_SETTINGS']);
     const later = await report();
-    assert.match(later.problem, /^On \d+ \w+ \d{4}, .*[ap]m the server could not use the folder .*not allowed to write or delete files there \(EACCES\)\..*Press Check folder to test it again\.$/);
+    assert.match(later.problem, /^On \d+ \w+ \d{4}, .*[ap]m the server could not use the folder .*not allowed to write, read and delete files there \(EACCES\)\..*Press Check folder to test it again\.$/);
     assert.deepEqual([later.testedAt, later.failed, later.problem.includes(OLD)], [null, true, true], 'the old Ready is over');
     fs.rmSync(OLD, { recursive: true });
     fs.writeFileSync(OLD, 'a file');
@@ -339,7 +344,7 @@ test('a run notes for the saved folder that it could write or not, and nothing f
     t.mock.restoreAll();
     refuse(t, OLD, 'EACCES');
     await assert.rejects(run(undefined), { status: 400, message: 'The archive folder cannot be used (EACCES).' });
-    assert.match((await report()).problem, /not allowed to write or delete files there \(EACCES\)/, 'the failed run at night is on the page');
+    assert.match((await report()).problem, /not allowed to write, read and delete files there \(EACCES\)/, 'the failed run at night is on the page');
 });
 
 test('a run that still waits for the old drive does not write over the note of the new folder', async (t) => {
@@ -468,7 +473,7 @@ test('a healthy saved folder answers while a typed folder and one of the history
     await Promise.all(both);
     assert.equal(isReady((await check({ saved: true })).body.folder), true);
     const { folder, totals } = await page();
-    assert.deepEqual([isReady(folder), totals], [true, { runs: 2, files: 0, bytes: 0, missing: 0, unchecked: 2 }], 'no old folder is asked after one that hangs');
+    assert.deepEqual([isReady(folder), totals], [true, { runs: 2, files: 1, bytes: 1000, missing: 0, unchecked: 1 }], 'only the files on the drive that hangs are not known');
     const looked = await send('POST', '/runs/1/verify');
     assert.deepEqual([looked.status, looked.body.ok, looked.body.run && looked.body.run.file.exists], [200, false, true], `a file in a healthy folder can still be checked: ${looked.body.error}`);
     assert.equal((await check({ folder: NEW })).body.folder.problem, null, 'another folder can be looked at');
@@ -570,13 +575,13 @@ test('no run is started on a drive that hangs, so the next one is not told that 
     await fresh();
     visitor();
     const drive = hang(t, [HUNG]), pass = clock(t);
-    const start = (folder) => send('POST', '/runs', { types: ['feedback'], feedbackBefore: '2021-01-01', deleteAfter: false, folder, password: 'made up' });
+    const start = (folder) => { settings.write({ ...settings.read(), folder }); return send('POST', '/runs', { types: ['feedback'], feedbackBefore: '2021-01-01', deleteAfter: false, password: 'made up' }); };
     const stuck = start(HUNG);
     await until(() => drive.held());
     await pass(5100);
     const { status, body } = await stuck;
     assert.deepEqual([status, body.field, SILENT.test(body.error), runner.isBusy()], [400, 'folder', true, false]);
-    const { status: works, body: said } = await start(undefined);
+    const { status: works, body: said } = await start(OLD);
     assert.equal(works, 202, said.error);
     await idle();
     assert.equal(fs.readdirSync(OLD).filter((name) => name.endsWith('.zip')).length, 1);
@@ -610,5 +615,144 @@ test('no timer is left, and an answer that came while the server stood still cou
     await check({ folder: NEW });
     assert.deepEqual([fs.readdirSync(OLD), made.mock.callCount(), cleared.mock.callCount()], [[], 2, 2]);
     assert.equal((await check({ folder: OLD })).body.folder.problem, null, 'the folder that answered late is no stuck one');
+});
+
+const { onProjectDrive } = require('../../backend/features/maintenance/archiveRoom');
+test('a dead drive holds one thread, whatever folder names are asked for on it, and the healthy drives go on', async (t) => {
+    await fresh(HUNG);
+    zip(1, path.join(HUNG, 'one'), false);
+    const drive = hang(t, [HUNG]), pass = clock(t);
+    const first = [page(), check({ folder: path.join(HUNG, 'two') }), check({ folder: path.join(HUNG, 'three') }), onProjectDrive(path.join(HUNG, 'four'))];
+    await until(() => drive.held());
+    await pass(5100);
+    const [{ totals }, two, three, room] = await Promise.all(first);
+    assert.deepEqual([totals.unchecked, SILENT.test(two.body.folder.problem), SILENT.test(three.body.folder.problem), room], [1, true, true, null]);
+    for (const name of ['five', 'six', 'seven']) assert.match((await check({ folder: path.join(HUNG, name) })).body.folder.problem, SILENT, 'at once');
+    assert.equal(await onProjectDrive(path.join(HUNG, 'eight')), null, 'the Maintenance page is told at once too');
+    assert.deepEqual([drive.asked.length, drive.held()], [1, 1]);
+    assert.equal(typeof await onProjectDrive(NEW), 'boolean');
+    const moved = await save({ folder: NEW });
+    assert.deepEqual([moved.status, isReady(moved.body.folder), drive.held()], [200, true, 1], moved.body.error);
+    await drive.end();
+});
+
+test('the Maintenance page gives up on a drive that hangs after 5 seconds', async (t) => {
+    await fresh();
+    const drive = hang(t, [HUNG]), pass = clock(t), room = onProjectDrive(HUNG);
+    await until(() => drive.held());
+    await pass(5100);
+    assert.equal(await stillWaits(room), false);
+    assert.equal(await room, null);
+    await drive.end();
+});
+
+test('one drive is one letter or one share, whatever the folder and the capitals', () => {
+    const on = (folder) => driveOf(folder, path.win32);
+    assert.equal(new Set(['D:\\Archives', 'd:\\other\\deep', 'D:/x', 'D:\\'].map(on)).size, 1);
+    assert.equal(new Set(['\\\\server\\share\\a', '\\\\SERVER\\Share\\b', '//server/share'].map(on)).size, 1);
+    assert.equal(new Set(['C:\\a', 'D:\\a', '\\\\server\\share\\a', '\\\\server\\more\\a', '\\\\other\\share\\a'].map(on)).size, 5);
+});
+
+test('a slow drive with many folders is not a dead one: each folder has its own 5 seconds', async (t) => {
+    await fresh();
+    const both = [path.join(PAST, 'a'), path.join(PAST, 'b')];
+    both.forEach((folder, id) => { fs.mkdirSync(folder); zip(id + 1, folder); });
+    const drive = hang(t, [PAST], ['readdir']), pass = clock(t), answer = send('GET', '/runs');
+    for (const folder of both) {
+        await until(() => drive.held());
+        assert.equal(drive.asked.at(-1), `readdir ${folder.replace(/[ab]$/, (name) => (name === 'a' ? 'b' : 'a'))}`, 'the newest run first');
+        await pass(4000);
+        drive.letGo();
+        await turns();
+    }
+    assert.deepEqual((await answer).body.runs.map((one) => one.file.exists), [true, true]);
+    await drive.end();
+});
+
+test('a folder that was moved away is not made again through a second name of it', async (t) => {
+    await fresh();
+    const real = at('real'), link = (target, name) => fs.symlinkSync(target, at(name), 'junction');
+    fs.mkdirSync(path.join(real, 'archives'), { recursive: true });
+    zip(1, path.join(real, 'archives'));
+    link(real, 'above');
+    link(path.join(real, 'archives'), 'itself');
+    fs.renameSync(path.join(real, 'archives'), at('away'));
+    visitor();
+    for (const folder of [path.join(at('above'), 'archives'), path.join(at('above'), 'archives', 'deep')]) {
+        const words = `${path.join(real, 'archives')} is not there any more, and it held archive files.`, { status, body } = await save({ folder });
+        assert.deepEqual([status, body.error.includes(words)], [400, true], `${folder}: ${body.error}`);
+        await assert.rejects(run(folder), (error) => error.status === 400 && error.message.startsWith(words));
+    }
+    assert.equal((await save({ folder: at('itself') })).status, 400, 'a link that leads to it');
+    assert.equal(fs.existsSync(path.join(real, 'archives')), false);
+    assert.equal((await save({ folder: path.join(at('above'), 'other') })).status, 200, 'another folder beside it');
+});
+
+test('a folder that cannot be listed, or whose files cannot be read, is not Ready and keeps no test file', async (t) => {
+    for (const name of ['readdir', 'readFile']) {
+        await fresh();
+        const real = fs.promises[name];
+        t.mock.method(fs.promises, name, async (target, ...rest) => { if (inside(NEW, target) || inside(OLD, target)) throw errorOf('EPERM'); return real(target, ...rest); });
+        const { status, body } = await save({ folder: NEW });
+        assert.deepEqual([status, /not allowed to write, read and delete files there \(EPERM\)/.test(body.error)], [400, true], `${name}: ${body.error}`);
+        assert.equal(isReady((await check({ saved: true })).body.folder), false, name);
+        t.mock.restoreAll();
+        assert.deepEqual([fs.readdirSync(NEW), fs.readdirSync(OLD)], [[], []], name);
+    }
+});
+
+test('a zip whose name has other capitals is there for Windows, and only for Windows', async (t) => {
+    await fresh();
+    zip(1, OLD, false);
+    fs.writeFileSync(path.join(OLD, '1.ZIP'), 'zip');
+    const { platform } = process;
+    t.after(() => Object.defineProperty(process, 'platform', { value: platform }));
+    for (const [value, there] of [['win32', true], ['linux', false]]) {
+        Object.defineProperty(process, 'platform', { value });
+        assert.equal((await send('GET', '/runs')).body.runs[0].file.exists, there, value);
+    }
+});
+
+test('when the server cannot write its own note, the words name that file and not the folder of staff', async (t) => {
+    await fresh();
+    const real = fs.renameSync;
+    t.mock.method(fs, 'renameSync', (from, to) => { if (to === NOTE) throw errorOf('EPERM'); return real(from, to); });
+    const { status, body } = await save({ folder: NEW });
+    assert.equal(status, 400);
+    for (const part of [NOTE, '(EPERM)', 'Ask the person who looks after the kiosk', 'Nothing was saved']) assert.ok(body.error.includes(part), body.error);
+    assert.deepEqual([settings.read().folder, fs.readdirSync(NEW)], [OLD, []]);
+});
+
+test('an archive takes no folder from the request, only the one that is saved', async () => {
+    await fresh();
+    visitor();
+    for (const folder of [NEW, at('not', 'there'), OLD, '', null]) {
+        const { status, body } = await send('POST', '/runs', { types: ['feedback'], feedbackBefore: '2021-01-01', deleteAfter: false, folder, password: 'made up' });
+        assert.deepEqual([status, body.field, /Save the folder there first/.test(body.error)], [400, 'folder', true], String(folder));
+    }
+    assert.deepEqual([runner.isBusy(), fs.readdirSync(NEW), fs.existsSync(at('not')), db.rows('SELECT id FROM visitor_archives')], [false, [], false, []]);
+});
+
+test('a save that still needs the password makes no folder', async () => {
+    await fresh();
+    zip(1, OLD);
+    const body = { folder: at('not', 'there'), keepFiles: { amount: 1, unit: 'years' } };
+    const none = await save({ ...body, password: undefined }), wrong = await save({ ...body, password: 'not it' });
+    assert.deepEqual([none.status, none.body.field, wrong.body.success, wrong.body.field], [409, 'password', false, 'password'], wrong.body.error);
+    assert.deepEqual([fs.existsSync(at('not')), fs.readdirSync(OLD), settings.read().folder], [false, ['1.zip'], OLD]);
+    assert.equal((await save(body)).status, 200);
+});
+
+test('folder names that Windows changes or keeps for itself, and names that are too long, are refused by their text', async () => {
+    await fresh();
+    for (const name of ['Archives.', 'Archives ', 'Archives /deep', 'NUL', 'nul.txt', 'con', 'COM1', 'lpt9', 'aux /deep']) assert.match(files.nameProblem(`D:\\${name}`, true) || '', /^Windows allows no folder name/, name);
+    for (const name of ['Archives.old', 'null', 'console', 'com', 'COM10', '..\\Archives', '.\\Archives', '.archives', 'My archives']) assert.equal(files.nameProblem(`D:\\${name}`, true), null, name);
+    assert.equal(files.nameProblem('/mnt/Archives.', false), null);
+    assert.equal(Boolean(files.folderProblem(at('NUL'))), process.platform === 'win32');
+    const long = at('x'.repeat(256)), words = 'A folder name in this path is too long (255 characters at most).';
+    assert.deepEqual([(await check({ folder: long })).body.folder.problem, (await save({ folder: long })).body.error], [words, words]);
+    assert.equal(files.folderProblem(at('x'.repeat(255))), null);
+    settings.write({ ...settings.read(), folder: long }); // from before this rule
+    assert.deepEqual([settings.forRun().problem, (await report()).problem], [null, words], 'the page still opens and says it');
 });
 // <Jun Kai end>

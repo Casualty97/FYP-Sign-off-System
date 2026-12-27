@@ -20,16 +20,16 @@ const tooFull = (folder, free) => (free !== null && free < MIN_FREE ? `Only ${fo
 const targetOf = (folder) => (folder ? path.resolve(folder) : files.DEFAULT_FOLDER);
 const savedTarget = () => targetOf(settingsStore.read().folder);
 
-// One job at a time for each folder, and 5 seconds. A job on a drive that hangs holds one of the 4 threads that the server has for all
-// its files. So everybody after it is told at once, and while 3 folders are stuck no other one is asked
-const lanes = new Map(); // folder: { last, stuck }
+// One job at a time for each drive, and 5 seconds. A job on a drive that hangs holds one of the 4 threads that the server has for all its
+// files, whatever folder it asks for. So everybody after it is told at once, and while 3 drives are stuck no other one is asked
+const lanes = new Map(); // drive: { last, stuck }
 async function inTime(folder, work) {
-    const lane = lanes.get(folder) || { last: Promise.resolve(), stuck: false }, job = { began: false, over: false };
-    const silent = () => Object.assign(new Error(`The folder ${folder} ${SILENT}`), { late: true, began: job.began });
+    const drive = files.driveOf(folder), lane = lanes.get(drive) || { last: Promise.resolve(), stuck: false }, job = { began: false, over: false };
+    const silent = () => Object.assign(new Error(`The drive of ${folder} ${SILENT}`), { late: true, began: job.began });
     if (lane.stuck) throw silent();
     const others = [...lanes].filter(([, one]) => one.stuck).map(([name]) => name);
     if (others.length > 2) throw Object.assign(new Error(`The server still waits for an answer from ${others.join(', ')}. Try again in a minute.`), { late: true, began: false });
-    lanes.set(folder, lane);
+    lanes.set(drive, lane);
     const turn = lane.last.then(() => { job.began = true; return job.over ? null : work(job); });
     lane.last = turn.catch(() => {}).then(() => { job.over = true; lane.stuck = false; });
     let timer;
@@ -38,10 +38,23 @@ async function inTime(folder, work) {
     return Promise.race([turn, limit]).finally(() => clearTimeout(timer));
 }
 
+// Many folders: the drives side by side, the folders of one drive one after the other, and none after one that did not answer.
+// Gives a Map of the answers, without the folders that nobody knows about
+async function askAll(folders, work) {
+    const answers = new Map(), drives = Map.groupBy(new Set(folders), (folder) => files.driveOf(folder));
+    await Promise.all([...drives.values()].map(async (same) => {
+        for (const folder of same) {
+            try { answers.set(folder, await inTime(folder, () => work(folder))); } catch (error) { if (error.late) break; }
+        }
+    }));
+    return answers;
+}
+const isGone = ({ code }) => ['ENOENT', 'ENOTDIR'].includes(code);
+
 // What the page shows about a folder. Writes nothing. A \\server\share is refused by its text and never asked
 async function look(folder) {
     const text = typeof folder === 'string' ? folder.trim() : '', target = targetOf(text);
-    if (files.folderTextProblem(text)) return files.checkFolder(text);
+    if (files.folderProblem(text)) return files.checkFolder(text);
     try {
         const report = await inTime(target, () => files.checkFolder(text));
         return { ...report, problem: report.problem || tooFull(target, report.freeBytes) };
@@ -56,31 +69,37 @@ function whyNot(folder, { code = 'no code', message, late, gone }) {
     if (code === 'ENOSPC') return `the drive is full (${code}). Make room on it, or choose a folder on another drive.`;
     if (['ENOENT', 'ENODEV', 'ENXIO', 'EIO', 'UNKNOWN'].includes(code)) return `the drive cannot be reached (${code}). Connect it and try again, or choose another folder.`;
     if (path.parse(folder).root === folder) return `this is the drive itself (${code}). Choose a folder on the drive, for example ${path.join(folder, 'Archives')}.`;
-    if (['EACCES', 'EPERM', 'EROFS'].includes(code)) return `it is not allowed to write or delete files there (${code}). Ask the person who looks after the kiosk to allow it, or choose another folder.`;
+    if (['EACCES', 'EPERM', 'EROFS'].includes(code)) return `it is not allowed to write, read and delete files there (${code}). Ask the person who looks after the kiosk to allow it, or choose another folder.`;
     return `something went wrong (${code}). Try again, or choose another folder.`;
 }
 
-// Before a run and for a test: makes the folder when it is not there, and writes a small file. An empty new folder in the place of one
-// that was moved away would make its archive files look deleted, and the timer would write that into the history
-const keptFolders = async () => (await db.pool.promise().query("SELECT DISTINCT folder FROM visitor_archives WHERE file_state = 'present' AND folder IS NOT NULL"))[0].map((row) => row.folder);
-async function prepare(target, kept) {
-    for (const folder of kept) if (files.isInside(target, folder) && !(await files.pathExists(folder))) {
-        throw Object.assign(new Error(`${folder} is not there any more, and it held archive files. Connect its drive or put the folder back, then try again. Or choose another folder.`), { gone: true });
-    }
-    return files.prepareFolder(target);
+// The folders that are gone and still hold archive files, as the history says. A drive that does not answer tells nothing
+async function goneFolders() {
+    const [rows] = await db.pool.promise().query("SELECT DISTINCT folder FROM visitor_archives WHERE file_state = 'present' AND folder IS NOT NULL");
+    const answers = await askAll(rows.map((row) => row.folder), async (folder) => (await fs.promises.stat(folder).then(() => false, isGone) ? { folder, real: await files.realPath(folder) } : null));
+    return [...answers.values()].filter(Boolean);
 }
 
-// Writes a small file into the folder and deletes it. Never for a path that comes straight from a request. problem is for staff or
+// Before a run and for a test: makes the folder when it is not there, and tries a small file. An empty new folder in the place of one
+// that was moved away would make its archive files look deleted, and the timer would write that into the history. Real paths are
+// compared, because a folder can have a second name: a junction, a letter of subst, a short name
+async function prepare(target, gone, job = {}) {
+    const real = gone.length && await files.realPath(target), away = gone.find((one) => files.isInside(real, one.real));
+    if (away) throw Object.assign(new Error(`${away.folder} is not there any more, and it held archive files. Connect its drive or put the folder back, then try again. Or choose another folder.`), { gone: true });
+    return job.over ? null : files.prepareFolder(target);
+}
+
+// Writes a small file into the folder, reads it and deletes it. Never for a path that comes straight from a request. problem is for staff or
 // null, place says that no archive may be there, folder and error are for note()
 async function tryFolder(folder) {
     const target = targetOf(folder);
     let place = null;
-    const kept = await keptFolders().catch(() => null);
-    if (!kept) return { problem: 'The folder could not be tested, because the database did not answer. Try again in a minute.' };
+    const gone = await goneFolders().catch(() => null);
+    if (!gone) return { problem: 'The folder could not be tested, because the database did not answer. Try again in a minute.' };
     try {
         const free = await inTime(target, async (job) => {
             place = await files.folderRealProblem(folder);
-            return place || job.over ? null : prepare(target, kept);
+            return place ? null : prepare(target, gone, job);
         });
         return place ? { problem: place, place: true } : { problem: tooFull(target, free), folder: target };
     } catch (error) {
@@ -95,12 +114,12 @@ let unwritten = null; // a try that could not be noted, so that an older note do
 
 // The folder of a save, before it is saved. The path goes through a file of the server, and only what is read back is written into
 async function testNew(folder) {
-    let next;
+    let next, code = 'no code';
     try {
         writeJsonAtomic(noteFile(), { ...readJson(noteFile(), {}), next: folder });
         ({ next } = readJson(noteFile(), {}));
-    } catch { /* next stays empty */ }
-    return next === folder ? tryFolder(next) : { problem: 'The folder could not be tested, because the server could not write into its own data folder. Try again in a minute.' };
+    } catch (error) { code = error.code || error.message; }
+    return next === folder ? tryFolder(next) : { problem: `The folder could not be tested, because the server cannot write its own file ${noteFile()} (${code}). Ask the person who looks after the kiosk to look at that file.` };
 }
 
 function note({ folder, error }) {
@@ -124,19 +143,13 @@ async function savedReport() {
     return { ...report, failed: true, problem: `On ${when} the server could not use the folder ${target}: ${last.problem} Press Check folder to test it again.` };
 }
 
-// For files of the history: true, false, or null when nobody knows. Each folder is read once, one after the other, and none after
-// one that did not answer: old folders are often on the same drive
+// For files of the history: true, false, or null when nobody knows. Each folder is read once. For Windows A.zip and a.zip are one name
 async function filesThere(list) {
-    const names = new Map(list.filter(Boolean).map((file) => [path.dirname(file), null]));
-    for (const folder of names.keys()) {
-        try { names.set(folder, new Set(await inTime(folder, () => fs.promises.readdir(folder)))); } catch ({ code, late }) {
-            if (late) break;
-            if (['ENOENT', 'ENOTDIR'].includes(code)) names.set(folder, new Set());
-        }
-    }
-    return list.map((file) => Boolean(file) && names.get(path.dirname(file)) && names.get(path.dirname(file)).has(path.basename(file)));
+    const plain = (name) => (process.platform === 'win32' ? name.toLowerCase() : name);
+    const names = await askAll(list.filter(Boolean).map((file) => path.dirname(file)), (folder) => fs.promises.readdir(folder).then((all) => new Set(all.map(plain)), (error) => { if (isGone(error)) return new Set(); throw error; }));
+    return list.map((file) => (file ? names.has(path.dirname(file)) ? names.get(path.dirname(file)).has(plain(path.basename(file))) : null : false));
 }
 const folderThere = (folder) => inTime(folder, () => files.pathExists(folder)).catch(() => false);
 
-module.exports = { MIN_FREE, formatSize, keptFolders, prepare, look, tryFolder, testNew, note, savedReport, filesThere, folderThere };
+module.exports = { MIN_FREE, formatSize, inTime, goneFolders, prepare, look, tryFolder, testNew, note, savedReport, filesThere, folderThere };
 // <Jun Kai end>

@@ -213,10 +213,10 @@ async function prepareTarget(requested, savedFolder, estimatedBytes) {
     const problem = await files.folderRealProblem(chosen || '');
     if (problem) throw httpError(400, problem, 'folder');
     const target = chosen ? path.resolve(chosen) : files.DEFAULT_FOLDER;
-    const kept = await folderTest.keptFolders();
+    const gone = await folderTest.goneFolders();
     let free;
     try {
-        free = await folderTest.prepare(target, kept);
+        free = await folderTest.prepare(target, gone);
         folderTest.note({ folder: target });
     } catch (error) {
         folderTest.note({ folder: target, error });

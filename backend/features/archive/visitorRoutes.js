@@ -264,12 +264,6 @@ router.put('/settings', auth.requireAuth, auth.requireAdmin, async (req, res) =>
         const older = (now) => !settingsStore.note().problem && changedMeanwhile(res, body, now); // a damaged file is written new
         if (older(previous)) return;
         const settings = result.settings;
-        // the same folder as before may fail: automatic archiving can be switched off while a drive is away
-        const tested = await folderTest.testNew(settings.folder);
-        if (tested.problem && (tested.place || settings.folder !== previous.folder)) {
-            const still = settingsStore.note().problem ? '' : `, so the archive folder is still ${previous.folder || `the default folder (${files.DEFAULT_FOLDER})`}`;
-            throw httpError(400, `${tested.problem} Nothing was saved${still}.`, 'folder');
-        }
         // a shorter "Keep archive files" deletes older zips for good, so it needs the admin's password
         const now = new Date();
         const alreadyDue = new Set((await runner.filesToExpire(previous.keepFiles, now)).map((row) => row.id));
@@ -286,6 +280,13 @@ router.put('/settings', auth.requireAuth, auth.requireAdmin, async (req, res) =>
                 });
             }
             await checkPassword(req, body.password, 'settings');
+        }
+        // after the password, because the test makes a new folder. The same folder as before may fail: automatic archiving can be
+        // switched off while a drive is away
+        const tested = await folderTest.testNew(settings.folder);
+        if (tested.problem && (tested.place || settings.folder !== previous.folder)) {
+            const still = settingsStore.note().problem ? '' : `, so the archive folder is still ${previous.folder || `the default folder (${files.DEFAULT_FOLDER})`}`;
+            throw httpError(400, `${tested.problem} Nothing was saved${still}.`, 'folder');
         }
         const { warnings } = settingsReview.review(previous, settings, { now, state: runner.readAutomationState() }); // <Jun Kai/>
         if (older(settingsStore.read())) return; // saved by somebody else while the folder and the password were checked
@@ -344,12 +345,13 @@ router.post('/runs', auth.requireAuth, auth.requireAdmin, async (req, res) => {
         if (problem) throw httpError(503, problem);
         const criteria = parseCriteria(body, settings);
         const deleteAfter = optionalBool(body.deleteAfter, settings.deleteAfterArchive, 'deleteAfter');
-        if (body.folder !== undefined && body.folder !== null && typeof body.folder !== 'string') throw httpError(400, 'Enter the folder as text.', 'folder');
+        // no path of a request is written into: only a save tests a folder and says why it is refused
+        if (body.folder !== undefined) throw httpError(400, 'An archive goes into the folder that is saved in the settings. Save the folder there first.', 'folder');
         await checkPassword(req, body.password, 'run');
         // a run waits for its folder as long as it takes, so none is started on a drive that hangs
-        const folder = await folderTest.look((body.folder || '').trim() || settings.folder);
+        const folder = await folderTest.look(settings.folder);
         if (folder.problem) throw httpError(400, folder.problem, 'folder');
-        const runId = await runner.startRun({ trigger: 'manual', startedBy: req.session.user.username, criteria, deleteAfter, folder: body.folder, req });
+        const runId = await runner.startRun({ trigger: 'manual', startedBy: req.session.user.username, criteria, deleteAfter, req });
         res.status(202).json({ success: true, runId });
     } catch (error) { fail(res, error, 'run'); }
 });
