@@ -3346,7 +3346,7 @@ router.put('/users/:id', auth.requireAuth, auth.requireAdmin, ensureEmailColumn,
 function ownPassword(req, res, next) {
     const password = req.body && req.body.password;
     const username = req.session.user.username;
-    if (!password) return res.status(400).json({ success: false, error: 'Password required' });
+    if (!password) return res.status(400).json({ success: false, error: 'Password required. If you typed one, load the page again and try once more.' });
 
     db.get('SELECT password_hash FROM admin_users WHERE username = ? AND is_active = 1', [username], async (err, row) => {
         if (err) return res.status(500).json({ success: false, error: 'Database error' });

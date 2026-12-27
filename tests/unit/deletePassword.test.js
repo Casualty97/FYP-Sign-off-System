@@ -34,7 +34,7 @@ async function asked(bodies, { role = 'IT_admin', hash = [{ password_hash: HASH 
 
 test('without the right password the server deletes nothing', async () => {
     for (const body of [undefined, {}, { password: '' }, { password: null }]) {
-        assert.deepEqual(await asked([body]), { status: [400], error: 'Password required', deletes: 0, audit: [] }, JSON.stringify(body));
+        assert.deepEqual(await asked([body]), { status: [400], error: 'Password required. If you typed one, load the page again and try once more.', deletes: 0, audit: [] }, JSON.stringify(body));
     }
     for (const password of ['wrong', 'made up ', HASH, ['made up'], { made: 'up' }, true, 12345]) {
         assert.deepEqual(await asked([{ password }]), { status: [403], error: 'Invalid password', deletes: 0, audit: ['PASSWORD_VERIFY_FAILED'] }, JSON.stringify(password));
