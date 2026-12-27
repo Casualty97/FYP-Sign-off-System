@@ -3,8 +3,8 @@
 The long run ([long-run.md](long-run.md)) showed that a visit gets a little slower with every saved sign off, and did not know why.
 This page says why, what was repaired on 27 December 2026, what was left alone, and how many sign offs this kiosk can expect.
 
-All numbers come from one Linux computer with 4 processors and MySQL 8.0, with made up sign offs over two years, outside the
-opening hours of anything else. They are not a promise for the PC at the centre, which runs Windows. Each number is the
+All numbers come from one Linux computer with 4 processors and MySQL 8.0, with made up sign offs over two years and
+nothing else running. They are not a promise for the PC at the centre, which runs Windows. Each number is the
 typical one (the median) of 30 tries or more, unless the text says another number. All AI features were off.
 
 ## How many sign offs are realistic
@@ -62,7 +62,8 @@ looked again, which it does once a minute (57 seconds in the try). The installer
 backup. Who loads one by hand stops the servers first and runs `npm run db:migrate` after it.
 
 **A visitor without an email.** When staff turn "email required" off, a sign off without an email still read and sent every visitor and then looked at
-none of them. MySQL is now told to read nobody.
+none of them. MySQL is now told to read nobody. Such a visit takes 45 ms at 10,000 sign offs and 51 ms at 100,000, before it was 55 and 182
+(median of 40).
 
 ## What held up everybody else
 
