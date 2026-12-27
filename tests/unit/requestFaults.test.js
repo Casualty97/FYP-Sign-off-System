@@ -85,17 +85,31 @@ test('an error in the middle of a transaction takes the transaction back', async
     assert.deepEqual(told.map(([line, error]) => [line, error.message]), [['❌ POST /api/admin/extra/quiet failed:', 'in the middle']]);
 });
 
-test('work that a request leaves behind is told under its route, and its answer stays', async () => {
-    let over;
-    const ended = new Promise((resolve) => { over = resolve; });
-    extra.post('/later', (req, res) => {
-        res.json({ success: true });
-        setTimeout(() => db.get('SELECT 1', [], () => { setImmediate(over); throw new Error('after the answer'); }), 20);
+test('work that a request leaves behind goes on as before once the answer is out, but not after a 500 of this file', () => {
+    const boom = () => { throw new Error('later'); };
+    const res = { headersSent: false, writableEnded: false, status() { return this; }, json() { this.headersSent = this.writableEnded = true; } };
+    faults.watch({ method: 'POST', baseUrl: '/api/admin' }, res, () => {
+        const later = faults.guard(boom);
+        res.json({});
+        assert.throws(later, /later/);
+        res.headersSent = res.writableEnded = false;
+        later();
+        later(); // a second question of the same request, with the same wrong value
     });
-    assert.deepEqual((await ask('POST', '/extra/later', {})).body, { success: true });
-    assert.deepEqual(told, []);
-    await ended;
-    assert.deepEqual(told.map(([line, error]) => [line, error.message]), [['❌ POST /api/admin/extra/later failed:', 'after the answer']]);
+    assert.deepEqual([res.writableEnded, told.length], [true, 2]);
+});
+
+test('sign ins that wait for each other keep their own request, and so does the sign off of a visitor', async () => {
+    const limit = require('../../backend/core/loginLimit'), { enqueueFeedbackSubmission } = require('../../backend/features/feedback/submissionQueue');
+    const seen = [], res = { writableEnded: false };
+    const look = (answer) => { seen.push(faults.current().req); setTimeout(() => answer(null, {}), 5); };
+    await Promise.all(Array.from({ length: 12 }, (_, i) => faults.watch(i, res, () => limit.signIn('waits', '10.9.9.9', look))));
+    assert.deepEqual(seen, Array.from({ length: 12 }, (_, i) => i));
+
+    let visitor = 'not run';
+    const first = faults.watch('an admin', res, () => enqueueFeedbackSubmission(() => new Promise((resolve) => { setTimeout(resolve, 5); })));
+    await Promise.all([first, enqueueFeedbackSubmission(async () => { visitor = faults.current(); })]);
+    assert.equal(visitor, undefined);
 });
 
 test('an error after the end of a transaction is told too, and the answer of the route stays', async () => {
@@ -168,8 +182,8 @@ test('a request is told once, whatever its other callbacks find out, and half an
     for (const [done, broken] of [[false, 1], [true, 0]]) {
         told.length = 0;
         let destroyed = 0;
-        const res = { headersSent: true, writableEnded: done, destroy: () => { destroyed += 1; } };
-        faults.watch({ method: 'GET', baseUrl: '/api/admin' }, res, () => faults.guard(() => { throw new Error('halfway'); })());
+        const res = { headersSent: false, writableEnded: false, destroy: () => { destroyed += 1; } };
+        faults.watch({ method: 'GET', baseUrl: '/api/admin' }, res, () => faults.guard(() => { Object.assign(res, { headersSent: true, writableEnded: done }); throw new Error('halfway'); })());
         assert.deepEqual([destroyed, told.length], [broken, 1]);
     }
 });

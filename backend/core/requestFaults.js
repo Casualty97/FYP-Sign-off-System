@@ -5,9 +5,10 @@
 // ended the server for everybody, for example after one value of the wrong kind in one request.
 // Nothing is hidden: the error is printed like every other error of the server, so it is in the log and the anomaly
 // detection (backend/features/aiops) makes an incident of it, "New error" for a kind it does not know or a burst.
-// Only requests that pass watch() are caught, the ones of the admin page (server.js), with everything they start, also what
-// goes on after the answer. The rest ends the server as before and startAll.js starts it again: the sign off of a visitor,
-// because the next ones wait for its end (features/feedback/submissionQueue.js), and work that the server starts by itself.
+// Only requests that pass watch() are caught, the ones of the admin page (server.js), and only until their answer is out. The
+// rest ends the server as before and startAll.js starts it again: the sign off of a visitor, because the next ones wait for
+// its end (features/feedback/submissionQueue.js), and work that nobody waits for. A timer that broke off would stay off
+// without a word, and only a restart brings it back.
 const { AsyncLocalStorage } = require('async_hooks');
 
 const requests = new AsyncLocalStorage(); // { req, res, failed } of the request that is handled now
@@ -35,7 +36,7 @@ function fail(request, error) {
 function guardFor(request, callback, onError = (error) => fail(request, error)) {
     return function (...args) {
         return requests.run(request, () => {
-            if (!request) return callback.apply(this, args);
+            if (!request || (request.res.writableEnded && !request.failed)) return callback.apply(this, args);
             try {
                 const result = callback.apply(this, args);
                 // only a real promise: a query of the driver has a then() too, and that one throws
