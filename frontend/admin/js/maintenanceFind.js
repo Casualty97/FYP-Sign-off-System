@@ -7,6 +7,7 @@
 // and the times are shown here, never a name, an address or an answer.
 
 const RF_TYPE_MS = 500; // the wait after a change of the day or the time, because an arrow key changes it step by step
+const RF_PAGE = 20;     // rows in one answer
 const RF_MOST = 200;    // rows that are listed at once
 const RF_SLOW_MS = 1000; // an answer that takes longer is worth a line
 
@@ -169,7 +170,8 @@ function rfFound({ asked, list, half }) {
     if (error) return head + (error.why ? says(error.why) + rfFindButton('retry', asked ? 'Reading again…' : 'Try again', !!asked) : '');
     const none = rfNone(list), to = rfNearest(data);
     if (none) return head + none.lines.map(says).join('') + (none.todo ? '<p class="ui-text"><b>' + miEsc(none.todo) + '</b></p>' : '') + (kind === 'near' && to ? rfFindButton('near', 'Show ' + soWhen(to, data.from)) : '');
-    const more = kind === 'near' ? (data.count > rows.length ? rfFindButton('all', 'Show all ' + rfNumber(data.count) + ' from ' + soWhen(data.from, data.to) + ' to ' + soWhen(data.to, data.to)) : '')
+    const all = data.count === null ? rows.length >= RF_PAGE && 'Show all in this time' : data.count > rfWithin(list) && 'Show all ' + rfNumber(data.count) + ' from ' + soWhen(data.from, data.to) + ' to ' + soWhen(data.to, data.to);
+    const more = kind === 'near' ? (all ? rfFindButton('all', all) : '')
         : !next ? '' : rows.length >= RF_MOST ? says('Only ' + RF_MOST + ' are listed at once. Choose a time above to see the ones around it.')
             : (late ? says('The next ones could not be read. ' + late) : '') + rfFindButton('more', busy ? 'Reading…' : late ? 'Try again' : 'Show 20 more', busy);
     return head + '<div class="rf-list">' + rfFoundRows(list, half) + '</div>' + more + [soSaving(data), data.off && SO_OFF, soRecording(data.recording)].filter(Boolean).map(says).join('');

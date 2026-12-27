@@ -286,6 +286,23 @@ test('while a new answer is on its way the old one is dimmed, and after a second
     assert.match(css, /\.rf-note \{ min-height: 22px; /, 'the line has its place already, so nothing moves under the pointer');
 });
 
+test('"Show all" is there while some of the 30 minutes are not in the list', async () => {
+    const at = T(10, 45), ahead = [...list(15, (i) => T(10, 31 + i)), ...list(12, (i) => T(10, 51, i * 10))].sort((a, b) => Math.abs(a - at) - Math.abs(b - at)).slice(0, 20), full = list(20, (i) => at - i * 1000), button = (p) => (/Show all[^.]*$/.exec(p.found().replace(' ' + SAVING, '')) || [''])[0];
+    const inside = ahead.filter((t) => t <= NOW).length;
+    assert.ok(inside < 15 && ahead.length === 20, 'the clock was set back: later ones take places in the list');
+    const p = await searched(at, near(at, ahead, { count: 15 }));
+    assert.match(p.found(), new RegExp(`^Nearest to 10:45 am ${inside} of 15 within 15 minutes`));
+    assert.equal(button(p), 'Show all 15 from 10:30 am to 10:50 am');
+    // the count could not be read: a list that is full may not be all of them
+    for (const [times, count, want] of [[full, null, 'Show all in this time'], [full.slice(1), null, ''], [full, 20, ''], [full, 21, 'Show all 21 from 10:30 am to 10:50 am']]) {
+        const q = await searched(at, near(at, times, { count }));
+        assert.equal(button(q), want, times.length + ' of ' + count);
+        if (!want) continue;
+        await q.press('[data-rf="all"]');
+        assert.equal(q.last().url, `/api/admin/twin/find?from=${T(10, 30)}&to=${NOW}`);
+    }
+});
+
 test('how many of them are shown is always said, up to 200 rows', async () => {
     const at = T(10, 30), step = (i) => at + (i % 2 ? -1 : 1) * Math.ceil(i / 2) * 1000;
     for (const [n, note, button] of [[1, '1 within 15 minutes'], [20, '20 within 15 minutes'], [21, '20 of 21 within 15 minutes', 'Show all 21 from 10:15 am to 10:45 am'], [2340, '20 of 2,340 within 15 minutes', 'Show all 2,340 from 10:15 am to 10:45 am']]) {
