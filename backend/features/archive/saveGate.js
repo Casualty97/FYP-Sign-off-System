@@ -19,7 +19,9 @@ const KIOSK_BUSY_MESSAGE = 'Visitors kept submitting at the kiosk while the arch
 // The gate has a small pool of its own: a delete step asks it while its transaction holds row locks, and main-pool
 // queries waiting on those locks must never leave it without a connection. Loaded on first use, so the logic below
 // can be tested without a database.
-const query = async (sql, params) => (await require('../../core/db').sidePool('visitor-save-gate', 3).promise().query(sql, params))[0];
+// A connection that MySQL does not greet in 3 s is an error, and a save goes on without the gate then
+const query = async (sql, params) => (await require('../../core/db').sidePool('visitor-save-gate', 3, { connectTimeout: 3000 }).promise().query(sql, params))[0];
+const { inTime } = require('../../core/answerLimit');
 // the live twin's trace of the feedback submission being saved (backend/features/trace/submissionTrace.js)
 const traceContext = require('../../core/traceContext');
 
@@ -69,19 +71,26 @@ function createGate(store, { sleep = sleeper, now = () => Date.now(), every = re
     }
 
     // Kiosk side: await it before the save, then call the returned function once the save is done or has failed.
-    // Never throws: when the gate is unavailable the save simply goes ahead.
+    // When the gate is unavailable the save simply goes ahead. It only throws when MySQL took a question and does not answer
+    // it: the row of the gate is a write, so nothing can be saved at this moment, and the visitor is told so.
     async function enterSave() {
         // the submission left the line of saves (it is saved here, one at a time) and now asks the gate
         const trace = traceContext.current();
         traceContext.note(trace, 'line_left');
         let id = null;
         let stopRenewing = () => {};
+        const adding = Promise.resolve().then(() => store.add('save', TTL_MS));
         try {
-            id = await store.add('save', TTL_MS);
+            id = await inTime(adding);
             stopRenewing = keepAlive(id, SAVE_MAX_MS);
             const giveUpAt = now() + SAVE_WAIT_MS;
-            while (now() < giveUpAt && await store.active('delete')) await sleep(SAVE_POLL_MS);
+            while (now() < giveUpAt && await inTime(store.active('delete'))) await sleep(SAVE_POLL_MS);
         } catch (error) {
+            if (error?.silent) {
+                stopRenewing();
+                adding.then((late) => store.remove(late)).catch(reportOnce); // the row can still come, and would hold a delete back
+                throw error;
+            }
             reportOnce(error);
         }
         traceContext.note(trace, 'gate_passed');

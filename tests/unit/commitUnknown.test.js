@@ -73,7 +73,7 @@ before(async () => {
 });
 beforeEach(() => {
     Object.assign(commitCheck.LIMITS, structuredClone(PATIENT));
-    Object.assign(answerLimit.LIMITS, { signOffCommitMs: 60000, otherCommitMs: 60000 }); // a test that needs the end of the time sets it
+    Object.assign(answerLimit.LIMITS, { signOffCommitMs: 60000, otherCommitMs: 60001, answerMs: 60002 }); // a test that needs the end of the time sets it
 });
 after(async () => {
     await new Promise((resolve) => db.pool.end(resolve));
@@ -298,7 +298,7 @@ test('an answer that has arrived counts, however busy the server was when the ti
 });
 
 test('the limits of the kiosk: 5 s for a sign off, 60 s for other work, and none ends early or while something still comes in', async (t) => {
-    assert.deepEqual(KIOSK_ANSWERS, { signOffCommitMs: 5000, otherCommitMs: 60000 });
+    assert.deepEqual(KIOSK_ANSWERS, { signOffCommitMs: 5000, otherCommitMs: 60000, answerMs: 10000, againMs: 2000 });
     const run = standingClock(t), wait = (ms) => run(new Promise((resolve) => { setTimeout(resolve, ms); }));
     let closed = null;
     const stream = { bytesRead: 10, destroy(error) { closed = [performance.now(), error.message, error.code]; } };
@@ -347,7 +347,7 @@ test('other work than a sign off cannot be looked for, and is told at once that 
     for (const gives of [1, { feedbackId: 7 }]) { // without its saveId a row cannot be told from the row of somebody else
         const { error, steps } = await save({ gives }, 'here');
         assert.deepEqual([error.commitUnknown, error.later, steps, looked.length], [true, null, ['commit_unknown'], 0]);
-        assert.equal(waits.callCount(), 1, 'the limit of the COMMIT itself, and none for a look');
+        assert.deepEqual(waits.calls.map((call) => call.arguments[1]), [60002, 60002, 60001], 'for the connection, BEGIN and COMMIT, and none for a look');
         waits.resetCalls();
     }
 });

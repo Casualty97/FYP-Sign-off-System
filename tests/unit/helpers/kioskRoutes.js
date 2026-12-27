@@ -57,7 +57,7 @@ function standInMysql(kiosk) {
             if (kiosk.onCommit) kiosk.onCommit(answer); else answer();
         },
         rollback(callback) { kiosk.rollbacks++; reply(callback); },
-        release() {}
+        release() {}, destroy() {}, stream: { bytesRead: 0, destroy() {} }
     });
     return {
         // a connection outside the pool only asks how a commit without an answer ended (core/commitCheck.js):

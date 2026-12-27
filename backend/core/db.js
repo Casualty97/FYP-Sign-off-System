@@ -211,8 +211,19 @@ const commitCheck = require('./commitCheck'); // <Jun Kai/> what became of a sig
 const answerLimit = require('./answerLimit'); // <Jun Kai/> how long a COMMIT may take
 function withTransaction(work, done) {
     const trace = traceContext.current(); // <Jun Kai/> read here: a pooled connection calls back in the context of another request
+    // <Jun Kai start>
+    // No connection in time: the work ends before anything was sent. The connection that comes later goes back unused
+    let answerMs = answerLimit.LIMITS.answerMs;
+    let late = false;
+    const noConnection = setTimeout(() => { late = true; done(answerLimit.noAnswer(answerMs)); }, answerMs);
+    // <Jun Kai end>
     pool.getConnection((connErr, connection) => {
+        // <Jun Kai start>
+        clearTimeout(noConnection);
+        if (late) return connection?.release();
+        // <Jun Kai end>
         if (connErr) return done(connErr);
+        const limited = (callback) => (answerMs ? answerLimit.closeAfter(connection, answerMs, callback) : callback); // <Jun Kai/>
         // <Jun Kai/> a connection that broke never goes back into the pool: it would be handed to the next one that waits
         const giveBack = (error) => { if (error?.fatal) connection.destroy(); else connection.release(); };
         let finished = false;
@@ -222,7 +233,7 @@ function withTransaction(work, done) {
             // <Jun Kai start>
             // returns nothing: a mysql2 query object handed back into a promise chain throws and stops the server
             if (err) {
-                connection.rollback((rollbackErr) => { giveBack(rollbackErr); done(err); });
+                connection.rollback(limited((rollbackErr) => { giveBack(rollbackErr); done(err); }));
                 return;
             }
             const sentAt = performance.now();
@@ -264,18 +275,24 @@ function withTransaction(work, done) {
             done(commitErr);
         };
         // <Jun Kai end>
+        // <Jun Kai start>
+        // answerWithin(ms): from now on each statement gets a limit too. A sign off sets it. Other work can wait long for a
+        // lock or delete many rows, so it has none
         const tx = {
-            run: (sql, params, callback) => connection.query(sql, params, function(error, results) {
+            answerWithin: (ms) => { answerMs = ms; },
+            run: (sql, params, callback) => connection.query(sql, params, limited((error, results) => {
                 if (error) return callback.call({ lastID: null, changes: 0 }, error);
                 callback.call({ lastID: results.insertId || null, changes: results.affectedRows || 0 }, null);
-            }),
-            get: (sql, params, callback) => connection.query(sql, params, (error, results) => callback(error, error ? null : (results[0] || null))),
-            all: (sql, params, callback) => connection.query(sql, params, (error, results) => callback(error, error ? null : results))
+            })),
+            get: (sql, params, callback) => connection.query(sql, params, limited((error, results) => callback(error, error ? null : (results[0] || null)))),
+            all: (sql, params, callback) => connection.query(sql, params, limited((error, results) => callback(error, error ? null : results)))
         };
-        connection.beginTransaction((txErr) => {
-            if (txErr) { giveBack(txErr); return done(txErr); } // <Jun Kai/>
+        connection.beginTransaction(limited((txErr) => {
+            if (txErr) { giveBack(txErr); return done(txErr); }
+            answerMs = 0;
             try { work(tx, finish); } catch (thrown) { finish(thrown); }
-        });
+        }));
+        // <Jun Kai end>
     });
 }
 

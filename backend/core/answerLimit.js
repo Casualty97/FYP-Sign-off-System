@@ -8,7 +8,12 @@ const LIMITS = {
     // the connection stops no COMMIT that MySQL has begun
     signOffCommitMs: 5 * 1000,
     // of an archive, a deletion or a change of the questions. Those are bigger, and no visitor stands there
-    otherCommitMs: 60 * 1000
+    otherCommitMs: 60 * 1000,
+    // of any other question. The COMMIT was not sent then, so nothing is saved
+    answerMs: 10 * 1000,
+    // the same while an earlier question is still out: MySQL answers in some ms when it works, and the people behind do not
+    // wait the whole time each
+    againMs: 2 * 1000
 };
 
 const noAnswer = (ms) => Object.assign(new Error(`MySQL gave no answer within ${ms / 1000} seconds`), { code: 'ETIMEDOUT' });
@@ -34,5 +39,29 @@ function closeAfter(connection, ms, callback) {
     };
 }
 
-module.exports = { LIMITS, noAnswer, closeAfter };
+// For a question to a pool before the save, as a promise. No answer in time: it fails with silent, and the sign off ends as
+// not saved. MySQL can still take the question later
+let out = 0; // questions that were given up and have no answer yet
+function inTime(question) {
+    return new Promise((resolve, reject) => {
+        const ms = out ? LIMITS.againMs : LIMITS.answerMs;
+        let over = false;
+        let late = false;
+        const timer = setTimeout(() => setImmediate(() => {
+            if (over) return;
+            late = true;
+            out += 1;
+            reject(Object.assign(noAnswer(ms), { silent: true }));
+        }), ms);
+        const end = (tell) => (value) => {
+            over = true;
+            clearTimeout(timer);
+            if (late) out -= 1;
+            tell(value);
+        };
+        question.then(end(resolve), end(reject));
+    });
+}
+
+module.exports = { LIMITS, noAnswer, closeAfter, inTime };
 // <Jun Kai end>

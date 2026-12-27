@@ -73,6 +73,7 @@ const emailService = require('../email/service');
 const auth = require('../../core/auth');
 const { forLog, emailForLog } = require('../../core/log'); // <Jun Kai/> no line breaks from requests, emails masked
 const requestLimit = require('../../core/requestLimit'); // <Jun Kai/> request limits per address
+const answerLimit = require('../../core/answerLimit'); // <Jun Kai/> how long a sign off waits for one answer of MySQL
 const { plainName, insideUploads, isPngOrJpeg, isPicture } = require('../../core/photoFiles'); // <Jun Kai/> photo names from the kiosk are plain file names only
 const parametersConfigStore = require('../parameters/store');
 const { validateFeedbackSubmission } = require('./validationRules');
@@ -1138,7 +1139,7 @@ function isValidEmail(email) {
 
 // Count active feedback rows to estimate the current visitor number - changes made by nick
 function getActiveFeedbackCountForVisitorNumber() {
-    return new Promise((resolve) => {
+    return answerLimit.inTime(new Promise((resolve) => { // <Jun Kai/> no answer: no number, as for an error
         // <Jun Kai start>
         // live feedback plus the feedback that archives and deletes removed, read in one statement (deletedCounts.js), so a
         // delete never hands a visitor number out twice; without the deleted_record_counts table it falls back to the count below
@@ -1167,8 +1168,8 @@ function getActiveFeedbackCountForVisitorNumber() {
         });
         // <Jun Kai start>
         });
-        // <Jun Kai end>
-    });
+    })).catch(() => null);
+    // <Jun Kai end>
 }
 
 function dbAllAsync(sql, params = []) {
@@ -1231,14 +1232,14 @@ async function checkDailySubmissionLimit(email, validationRules = {}) {
         return { allowed: true, limit, usedToday: 0 };
     }
 
-    const matchingUsers = await findUsersByEmail(normalizedEmail);
+    const matchingUsers = await answerLimit.inTime(findUsersByEmail(normalizedEmail)); // <Jun Kai/>
     if (matchingUsers.length === 0) {
         return { allowed: true, limit, usedToday: 0 };
     }
 
     const userIds = matchingUsers.map(user => user.id);
     const placeholders = userIds.map(() => '?').join(',');
-    const row = await dbGetAsync(
+    const row = await answerLimit.inTime(dbGetAsync( // <Jun Kai/>
         `
         SELECT COUNT(*) AS count
         FROM feedback
@@ -1248,7 +1249,7 @@ async function checkDailySubmissionLimit(email, validationRules = {}) {
           AND DATE(CONVERT_TZ(created_at, '+00:00', '+08:00')) = DATE(CONVERT_TZ(NOW(), '+00:00', '+08:00'))
         `,
         userIds
-    );
+    )); // <Jun Kai/>
     const usedToday = Number(row?.count || 0);
 
     return {
@@ -1266,6 +1267,7 @@ function saveFeedbackToDatabase(tx, userData, device, theme, retention, vipTable
         pledgeLength: userData.pledge ? userData.pledge.length : 0
     });
     
+    tx.answerWithin?.(answerLimit.LIMITS.answerMs); // <Jun Kai/> visitors stand in line behind this save
     // Find user by email
     const lookup = emailLookup.where(userData.email); // <Jun Kai/>
     tx.all(`SELECT * FROM users WHERE email_encrypted IS NOT NULL${lookup.sql}`, lookup.params, (err, allUsers) => {
