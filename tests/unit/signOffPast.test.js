@@ -284,7 +284,7 @@ for (const [name, rows, t, [during, good, began, more = {}]] of PLACED) test(`wh
 });
 
 // a start that was not kept: only a check of the same part that was fine after the sign off shows that the fault came later
-const noStart = (open, what, more) => fault([opened(at(open), 'x')], { ...what, ...more }), TWICE = fault([opened(at(10), 'x'), closed(at(12)), again(at(20), 'x')], { ...KIOSK, closed: null });
+const noStart = (open, what, more) => fault([opened(at(open), 'x', { severity: 'critical' })], { ...what, ...more }), TWICE = fault([opened(at(10), 'x'), closed(at(12)), again(at(20), 'x')], { ...KIOSK, closed: null }), START = { ...SAVE, subject: 'start' };
 // name, the rows, [during, the good check] of each opening
 const FINE = [
     ['a good check after it', { faults: [noStart(10, KIOSK)], health: looks('kiosk', [-5, 'ok'], [1, 'ok'], [2, 'warn'], [5], [10]) }, [[false, 2]]],
@@ -295,7 +295,14 @@ const FINE = [
     ['a check that did not look', { faults: [noStart(10, KIOSK)], health: looks('kiosk', [1, 'off']) }, [[null, null]]],
     ['the checks cannot be read', { faults: [noStart(10, KIOSK)], broken: ['FROM health_check'] }, [[null, null]]],
     ['a slow part: no check says that it was fast', { faults: [noStart(10, { subject: 'kiosk' })], health: looks('kiosk', [1, 'ok']) }, [[null, null]]],
-    ['a step of the visitor path', { faults: [noStart(10, SAVE)], walks: runs('save', [1, 'ok'], [5], [10]) }, [[false, 1]]],
+    ['a step of the visitor path', { faults: [noStart(10, START)], walks: runs('start', [1, 'ok'], [5], [10]) }, [[false, 1]]],
+    ['a save test that ran after it, and was used again', { faults: [noStart(10, SAVE)], walks: runs('save', [1, 'ok', 1], [4, 'ok', 1], [7], [10]) }, [[false, 1]]],
+    ['a save test from before it that was used again', { faults: [noStart(10, SAVE)], walks: runs('save', [-20, 'ok', -20], [1, 'ok', -20], [4, 'ok', -20], [10]) }, [[null, null]]],
+    ['a passed save step that does not say when it was tested', { faults: [noStart(10, SAVE)], walks: runs('save', [1, 'ok', null], [10]) }, [[null, null]]],
+    ['a photo fault: the folders are tried in every check', { faults: [fault([opened(at(10), 'x')], SAVE)], walks: runs('save', [1, 'ok', -20], [10, 'warn']) }, [[false, 1]]],
+    ['a mail answer that can be from before it', { faults: [noStart(10, MAILS)], health: looks('email', [4, 'ok'], [10]) }, [[null, null]]],
+    ['a mail answer that is surely from after it', { faults: [noStart(10, MAILS)], health: looks('email', [6, 'ok'], [10]) }, [[false, 6]]],
+    ['a good check whose round can have begun before it', { faults: [noStart(10, KIOSK)], health: looks('kiosk', [0.3, 'ok'], [10]) }, [[null, null]]],
     ['two openings, each with its own good check', { faults: [TWICE], health: looks('kiosk', [5, 'ok'], [10], [15, 'ok'], [20]) }, [[false, 5], [false, 15]]]
 ];
 for (const [name, rows, want] of FINE) test(`a later fault whose start was not kept: ${name}`, async () => {
@@ -507,7 +514,8 @@ const SAID = [
     ['nobody saw its end', away(-40, -10, {}, { endKnown: false, answeredBy: iso(at(15)) }), FAILED, PAST + 'It is recorded from 9:50 am to 10:20 am. The last check that failed ran at 10:20 am, and the database answered again by 10:45 am. So ' + NOBODY],
     ['an outage after it', { ...away(8, 12), health: looks('database', [-3, 'ok']) }, FAILED, PAST + 'It is recorded from 10:38 am to 10:42 am. It began between 10:27 am and 10:38 am, so ' + NOBODY],
     ['its start was not kept, and a check was still fine', { faults: [noStart(10, KIOSK, { closed: null })], health: looks('kiosk', [2, 'ok'], [5], [10]) }, {}, FOUND + 'Its check was still fine at 10:32 am, so it began after this sign off.'],
-    ['the same, and the starts cannot be read', { faults: [noStart(10, KIOSK, { closed: null })], health: looks('kiosk', [2, 'ok'], [5], [10]), broken: ['reliability_episodes'] }, {}, FOUND + 'Its check was still fine at 10:32 am, so it began after this sign off.']
+    ['the same, and the starts cannot be read', { faults: [noStart(10, KIOSK, { closed: null })], health: looks('kiosk', [2, 'ok'], [5], [10]), broken: ['reliability_episodes'] }, {}, FOUND + 'Its check was still fine at 10:32 am, so it began after this sign off.'],
+    ['the same for the mail login, whose answer can be older than its check', { faults: [noStart(10, MAILS, { closed: null })], health: looks('email', [6, 'ok'], [10]) }, {}, FOUND + 'Its check of 10:36 am was still fine, so it began after this sign off.']
 ];
 for (const [what, rows, t, want] of SAID) test(`in words, where a later fault stands: ${what}`, async () => {
     const row = rowOf(t), { after } = await words({ health: [], ...rows }, row), line = after.map((l) => l.split(' | ')[1]).find((l) => l && /^(A check found it|It was only found)/.test(l));

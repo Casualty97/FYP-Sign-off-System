@@ -205,7 +205,7 @@ const signOffPast = (() => {
     // Whether it was there at the sign off (during, from the server). began is the first check that failed, and the fault began at
     // any time after the last good check before it (good). Only the times say that, so it is never called the reason for anything
     function placeSays(s, T, data) {
-        if (s.began === null && s.during === false) return `Its check was still fine ${at(s.good, T)}, so it began after this sign off.`;
+        if (s.began === null && s.during === false) return `Its check ${s.old ? `of ${clock(s.good, T)} was still fine` : `was still fine ${at(s.good, T)}`}, so it began after this sign off.`;
         if (s.began === null) return `When it began ${data.starts === false ? 'could not be read' : 'is not recorded'}.`;
         const NOBODY = 'nobody knows whether it was there at this sign off.', began = clock(s.began, T), first = T >= s.began ? clock(s.by, T) : began;
         const known = s.past && s.to !== null ? `It is recorded from ${began} to ${clock(s.to, T)}` : s.past ? `It began ${at(s.began, T)}` : `It had begun by ${began}`;

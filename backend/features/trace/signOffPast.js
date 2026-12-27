@@ -133,11 +133,11 @@ function looksAt({ detector, kind, subject }, { health, walks }, s) {
     return walks.flatMap((w) => w.steps.filter((step) => step.key === subject).map((step) => { const t = ranAt(w, step); return { t: t ?? w.t, at: t ?? w.t, by: Math.max(w.known, w.t), bad: t === null ? null : bad(step) }; }));
 }
 
-// A start that was not kept: the last good check of the same part before a check found the fault. When that one ran after the
-// moment T, the fault came later. Anything else shows nothing
+// A start that was not kept: the last good check of the same part before a check found the fault. When its answer is surely from
+// after the moment T, the fault came later. Anything else shows nothing
 function withoutStart(s, inc, read, T) {
-    const good = (looksAt(inc, read) || []).filter((r) => r.bad === false && r.t < s.from - SEC).map((r) => r.t).pop();
-    return good - SEC > T ? { good, during: false } : { during: null };
+    const fine = (looksAt(inc, read, s) || []).filter((r) => r.bad === false && r.t < s.from - SEC).pop();
+    return fine && fine.at - SEC > T ? { good: fine.t, during: false } : { during: null };
 }
 
 // Whether a fault that was found or written down later was there at the moment T. began is the first check that failed, and the
