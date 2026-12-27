@@ -965,12 +965,14 @@ test('save gate: a save waits while a delete step runs, at most 30 seconds, and 
     assert.doesNotThrow(release);
 });
 
-test('save gate: after a silence the saves leave the gate out, until MySQL says that no commit hangs', async () => {
+test('save gate: after a silence the saves leave the gate out, until MySQL says that nothing hangs', async () => {
     const limit = require('../../backend/core/answerLimit');
-    let asked = 0;
+    let asked = 0, answer;
     const gate = saveGate.createGate({ add: async () => { asked++; return 1; }, renew: async () => {}, remove: async () => {}, active: async () => false });
     const enter = async () => { (await gate.enterSave())(); return asked; };
-    const says = (error, n) => limit.hanging((sql, callback) => callback(error, [{ n }]), () => {});
+    const connection = { stream: { bytesRead: 0, destroy() {} }, destroy() {}, release() {}, query: (sql, callback) => { answer = callback; } };
+    const askWhatHangs = () => limit.connectionOf({ getConnection: (callback) => callback(null, connection) }, 60000, () => {});
+    const says = (error, n) => { askWhatHangs(); answer(error, [{ n }]); };
     const silence = () => new Promise((resolve) => { limit.closeAfter({ stream: { bytesRead: 0, destroy: resolve } }, 10, () => {}); });
     assert.equal(await enter(), 1);
     await silence();
@@ -979,8 +981,7 @@ test('save gate: after a silence the saves leave the gate out, until MySQL says 
     assert.equal(await enter(), 1);
     says(new Error('Access denied'), 0);
     assert.equal(await enter(), 1);
-    let answer;
-    limit.hanging((sql, callback) => { answer = callback; }, () => {});
+    askWhatHangs();
     await silence(); // while that question is out, so its answer says nothing about this one
     answer(null, [{ n: 0 }]);
     assert.equal(await enter(), 1);

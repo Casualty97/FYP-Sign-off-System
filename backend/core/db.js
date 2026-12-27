@@ -209,7 +209,6 @@ function run(sql, params, callback) {
 const traceContext = require('./traceContext'); // <Jun Kai/> a feedback submission's trace (backend/features/trace/submissionTrace.js)
 const commitCheck = require('./commitCheck'); // <Jun Kai/> what became of a sign off whose COMMIT got no answer
 const answerLimit = require('./answerLimit'); // <Jun Kai/> how long a sign off waits for MySQL
-const MOST_HANGING = 10; // <Jun Kai/> with so many commits that hang in MySQL (it has 60 connections on the kiosk) a sign off sends none
 function withTransaction(work, done) {
     const trace = traceContext.current(); // <Jun Kai/> read here: a pooled connection calls back in the context of another request
     // <Jun Kai start>
@@ -226,17 +225,11 @@ function withTransaction(work, done) {
             // <Jun Kai start>
             // only a sign off can be looked for afterwards, because only it hands back a feedbackId and a saveId
             const canLook = Boolean(result?.feedbackId && result.saveId);
-            // these return nothing: a mysql2 query object handed back into a promise chain throws and stops the server
-            const takeBack = (error) => { connection.rollback(limited((rollbackErr) => { giveBack(rollbackErr); done(error); })); };
-            if (err) return takeBack(err);
-            if (!canLook) return commit(result, false);
-            answerLimit.hanging((sql, callback) => connection.query(sql, limited(callback)), (error, n) => {
-                if (error?.fatal) return takeBack(error);
-                if (n >= MOST_HANGING) return takeBack(new Error(`${n} commits hang in MySQL, so this sign off was not sent`));
-                commit(result, true);
-            });
-        };
-        const commit = (result, canLook) => {
+            // returns nothing: a mysql2 query object handed back into a promise chain throws and stops the server
+            if (err) {
+                connection.rollback(limited((rollbackErr) => { giveBack(rollbackErr); done(err); }));
+                return;
+            }
             const sentAt = performance.now();
             const { commitMs, otherCommitMs } = answerLimit.LIMITS;
             connection.commit(answerLimit.closeAfter(connection, canLook ? commitMs : otherCommitMs, (commitErr) => {

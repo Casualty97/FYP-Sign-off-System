@@ -34,7 +34,13 @@ function whenQuiet(ms, giveUp, bytes = () => 0) {
     return () => clearTimeout(timer);
 }
 
-let silences = 0; // since MySQL last said that nothing hangs (hanging)
+// Closing a connection does not end what MySQL has begun: a commit stays, with its connection, until MySQL can write again, and a
+// statement until its lock is free. MySQL has 60 connections on the kiosk. So after a silence MySQL is asked before each new
+// piece of work how many statements of this login still hang there. With ten of them nothing more is sent
+const HANGING_SQL = `SELECT COUNT(*) AS n FROM information_schema.PROCESSLIST
+    WHERE USER = SUBSTRING_INDEX(USER(), '@', 1) AND COMMAND = 'Query' AND TIME >= 3`;
+const MOST_HANGING = 10;
+let silences = 0; // since MySQL last said that nothing hangs
 const wasSilent = () => silences > 0;
 
 // The callback for one statement on this connection. When MySQL says nothing for ms the connection is closed, and the driver
@@ -45,19 +51,28 @@ function closeAfter(connection, ms, callback) {
     return (...answer) => { stop(); callback(...answer); };
 }
 
+// A connection that broke must not go back: the pool would hand it to the next one that waits
+function giveBack(connection, error) {
+    if (error?.fatal) connection.destroy(); else connection.release();
+}
+
 // A connection of this pool. One that comes too late goes back unused
 function connectionOf(pool, ms, callback) {
     let late = false;
     const stop = whenQuiet(ms, () => { late = true; silences += 1; callback(noAnswer(ms)); });
     pool.getConnection((error, connection) => {
         stop();
-        if (late) connection?.release(); else callback(error, connection);
+        if (late) return connection?.release();
+        if (error || !wasSilent()) return callback(error, connection);
+        const before = silences;
+        connection.query(HANGING_SQL, closeAfter(connection, ms, (failed, rows) => {
+            const n = Number(rows?.[0]?.n) || 0;
+            if (!failed && n === 0 && silences === before) silences = 0;
+            if (!failed?.fatal && n < MOST_HANGING) return callback(null, connection); // a question that MySQL refuses stops nobody
+            giveBack(connection, failed);
+            callback(failed || new Error(`${n} statements hang in MySQL, so nothing more was sent`));
+        }));
     });
-}
-
-// A connection that broke must not go back: the pool would hand it to the next one that waits
-function giveBack(connection, error) {
-    if (error?.fatal) connection.destroy(); else connection.release();
 }
 
 // One question with a limit, on a connection of its own from this pool
@@ -68,20 +83,5 @@ function ask(pool, sql, params, ms, callback) {
     });
 }
 
-// Closing a connection does not end a commit that MySQL has begun: it stays, with its connection, until MySQL can write again.
-// So after a silence MySQL is asked how many of ours are still there (a question to the save gate is a commit of its own).
-// query(sql, callback) sends the question. The callback gets (error, n), and 0 without a question while nothing was silent
-const HANGING_SQL = `SELECT COUNT(*) AS n FROM information_schema.PROCESSLIST WHERE USER = SUBSTRING_INDEX(USER(), '@', 1)
-    AND COMMAND = 'Query' AND TIME >= 3 AND (INFO = 'COMMIT' OR INFO LIKE '%visitor_save_gate%')`;
-function hanging(query, callback) {
-    if (silences === 0) return callback(null, 0);
-    const before = silences;
-    query(HANGING_SQL, (error, rows) => {
-        const n = Number(rows?.[0]?.n) || 0;
-        if (!error && n === 0 && silences === before) silences = 0;
-        callback(error, n);
-    });
-}
-
-module.exports = { LIMITS, noAnswer, closeAfter, connectionOf, giveBack, ask, hanging, wasSilent };
+module.exports = { LIMITS, noAnswer, closeAfter, connectionOf, giveBack, ask, wasSilent };
 // <Jun Kai end>

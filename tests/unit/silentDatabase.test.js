@@ -12,15 +12,15 @@ const kiosks = [];
 after(async () => { await settle(); kiosks.forEach((kiosk) => kiosk.remove()); });
 const wait = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
 
-// mute: the statement that gets no answer, times: how often; tells: gives a held answer later; hangs: how many commits MySQL says
-// still hang; slow(text): the answer comes so many ms later; users: the rows of the visitors; saved: whether the row of a sign
+// mute: the statement that gets no answer, times: how often; tells: gives a held answer later; hangs: how many statements MySQL
+// says still hang; slow(text): the answer comes so many ms later; users: the rows of the visitors; saved: whether the row of a sign
 // off is there ('locked': MySQL has not ended its COMMIT yet); asked: every statement
 function open(limits = {}) {
     const mysql = { mute: null, times: Infinity, tells: [], hangs: 0, asked: [], users: [], saved: true };
     const kiosk = create({ mysql: memoryMysql((sql, tell) => {
         const text = sql.replace(/\s+/g, ' ').trim();
         mysql.asked.push(text);
-        if (mysql.mute?.test(text) && mysql.times-- > 0) { mysql.tells.push(tell); if (/^COMMIT|visitor_save_gate/.test(text)) mysql.hangs++; return 'silent'; }
+        if (mysql.mute?.test(text) && mysql.times-- > 0) { mysql.tells.push(tell); mysql.hangs++; return 'silent'; }
         const ms = mysql.slow?.(text);
         if (ms) { setTimeout(() => tell(mysql.rows(text)), ms); return 'silent'; }
         return mysql.rows(text);
@@ -114,8 +114,9 @@ test('the gate gives no answer: while that question hangs in MySQL nobody else a
     assert.ok(taps[0].ms >= 500 && taps.slice(1).every((tap) => tap.ms < 500), taps.map((tap) => Math.round(tap.ms)).join(' '));
     assert.equal(kiosk.count(GATE), 1);
     Object.assign(kiosk.mysql, { mute: null, hangs: 0 }); // MySQL can write again
+    const before = kiosk.count(/PROCESSLIST/);
     for (let i = 0; i < 3; i++) await kiosk.signOff();
-    assert.deepEqual([kiosk.count(GATE), kiosk.count(/PROCESSLIST/)], [3, 6], 'the first of these three hears that nothing hangs, and the two after it ask the gate again');
+    assert.deepEqual([kiosk.count(GATE), kiosk.count(/PROCESSLIST/) - before], [3, 1], 'the first of these three hears that nothing hangs, and the two after it ask the gate again');
 });
 
 test('saves whose row of the gate cannot be taken out do not use up the three connections of the gate', async () => {
@@ -182,18 +183,25 @@ test('the count of visitors on the thank you page waits as long as before: nobod
     assert.deepEqual([body.success, body.nextVisitorNumber], [true, 1]);
 });
 
-test('ten COMMITs hang in MySQL: the next sign off sends none and is not saved, until MySQL has ended one of them', async () => {
+test('ten COMMITs hang in MySQL: the next sign off sends nothing and is not saved, until MySQL has ended one of them', async () => {
     const kiosk = open({ commitMs: 20 });
-    kiosk.mysql.mute = /^(COMMIT|SELECT metadata FROM feedback)/;
+    Object.assign(kiosk.mysql, { mute: COMMIT, saved: 'locked' });
     const taps = [];
     for (let i = 0; i < 11; i++) taps.push((await kiosk.signOff()).text);
     assert.deepEqual(taps.map((text) => (/could not check/.test(text) ? 'not known' : /Please try again/.test(text) ? 'not saved' : text)), [...Array(10).fill('not known'), 'not saved']);
-    assert.deepEqual([kiosk.count(COMMIT), kiosk.count(/^ROLLBACK/)], [10, 1]);
+    assert.deepEqual([kiosk.count(COMMIT), kiosk.count(/^START TRANSACTION/)], [10, 10]);
     Object.assign(kiosk.mysql, { mute: null, hangs: 9 });
     assert.equal((await kiosk.signOff()).status, 200);
 });
 
-test('MySQL does not say how many commits hang: a refusal stops nobody, and without an answer no COMMIT is sent', async () => {
+test('ten statements hang behind a lock: nothing more is sent, so MySQL keeps connections for everybody else', async () => {
+    const kiosk = open({ answerMs: 30 });
+    kiosk.mysql.mute = /^INSERT INTO users/;
+    for (let i = 0; i < 14; i++) assert.match((await kiosk.signOff()).text, /Please try again/);
+    assert.equal(kiosk.mysql.tells.length, 10);
+});
+
+test('MySQL does not say how many statements hang: a refusal stops nobody, and without an answer no COMMIT is sent', async () => {
     const kiosk = open();
     Object.assign(kiosk.mysql, { mute: COMMIT, times: 1 });
     await kiosk.signOff();

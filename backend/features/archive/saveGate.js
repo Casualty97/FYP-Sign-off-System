@@ -82,8 +82,8 @@ function createGate(store, { sleep = sleeper, now = () => Date.now(), every = re
         let id = null;
         let stopRenewing = () => {};
         try {
-            // after a silence the gate is left out until a sign off heard from MySQL that no commit hangs (withTransaction in
-            // db.js), because a row of the gate is a commit too, and one more visitor would wait for it
+            // after a silence the gate is left out until MySQL has said that nothing hangs (answerLimit.js): a row of the gate
+            // is a commit too, and one more visitor would wait for it
             if (!answerLimit.wasSilent()) {
                 id = await store.add('save', TTL_MS);
                 stopRenewing = keepAlive(id, SAVE_MAX_MS);

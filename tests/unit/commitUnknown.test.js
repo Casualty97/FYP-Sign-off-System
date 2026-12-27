@@ -345,6 +345,7 @@ test('other work whose COMMIT gets no answer ends too, and is not known', async 
 });
 
 test('other work than a sign off cannot be looked for, and is told at once that it is not known', async (t) => {
+    await save('ok'); // the test before this one had a silence, so this one asks MySQL what hangs
     const waits = t.mock.method(global, 'setTimeout').mock;
     for (const gives of [1, { feedbackId: 7 }]) { // without its saveId a row cannot be told from the row of somebody else
         const { error, steps } = await save({ gives }, 'here');
