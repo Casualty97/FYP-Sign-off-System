@@ -12,13 +12,16 @@ const kiosks = [];
 after(async () => { await settle(); kiosks.forEach((kiosk) => kiosk.remove()); });
 const wait = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
 
-// mute: the statement that gets no answer; tells: gives a held answer later; asked: every statement
+// mute: the statement that gets no answer; tells: gives a held answer later; slow(text): the answer comes so many ms later;
+// asked: every statement
 function open({ answerMs = 80, againMs = 30, signOffCommitMs = 80 } = {}) {
     const mysql = { mute: null, times: Infinity, tells: [], asked: [], users: [], saved: true };
     const kiosk = create({ mysql: memoryMysql((sql, tell) => {
         const text = sql.replace(/\s+/g, ' ').trim();
         mysql.asked.push(text);
         if (mysql.mute && mysql.mute.test(text) && mysql.times-- > 0) { mysql.tells.push(tell); return 'silent'; }
+        const ms = mysql.slow?.(text);
+        if (ms) { setTimeout(() => tell(mysql.rows(text)), ms); return 'silent'; }
         return mysql.rows(text);
     }) });
     mysql.rows = (text) => {
@@ -144,5 +147,15 @@ test('other work may take as long as it needs for a statement: an archive that d
     await wait(400);
     kiosk.mysql.tells[0]();
     assert.equal(await done, 1);
+});
+
+test('a MySQL that is only slow: one long wait does not make the time short for everybody after it', async () => {
+    const kiosk = open({ answerMs: 600, againMs: 60 });
+    let gates = 0;
+    kiosk.mysql.slow = (text) => /^INSERT INTO visitor_save_gate/.test(text) && gates++ === 0 ? 900 : /^(INSERT|UPDATE|DELETE)/.test(text) && 120; // longer than the short time
+    const taps = [];
+    for (let i = 0; i < 6; i++) taps.push((await kiosk.signOff()).status);
+    assert.equal(taps[0], 500);
+    assert.deepEqual(taps.slice(-2), [200, 200], taps.join(' '));
 });
 // <Jun Kai end>

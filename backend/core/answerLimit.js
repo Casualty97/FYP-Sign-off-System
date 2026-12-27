@@ -11,8 +11,8 @@ const LIMITS = {
     otherCommitMs: 60 * 1000,
     // of any other question. The COMMIT was not sent then, so nothing is saved
     answerMs: 10 * 1000,
-    // the same while an earlier question is still out: MySQL answers in some ms when it works, and the people behind do not
-    // wait the whole time each
+    // the same while a question that had this whole time is still out: MySQL answers in some ms when it works, and the people
+    // behind do not wait the whole time each
     againMs: 2 * 1000
 };
 
@@ -41,22 +41,25 @@ function closeAfter(connection, ms, callback) {
 
 // For a question to a pool before the save, as a promise. No answer in time: it fails with silent, and the sign off ends as
 // not saved. MySQL can still take the question later
-let out = 0; // questions that were given up and have no answer yet
+// Questions that had the whole time and still have no answer. One that had the short time does not count: it would keep the
+// time short for the next one, and with a MySQL that is only slow nobody would ever be saved again
+let hanging = 0;
 function inTime(question) {
     return new Promise((resolve, reject) => {
-        const ms = out ? LIMITS.againMs : LIMITS.answerMs;
+        const whole = hanging === 0;
+        const ms = whole ? LIMITS.answerMs : LIMITS.againMs;
         let over = false;
         let late = false;
         const timer = setTimeout(() => setImmediate(() => {
             if (over) return;
-            late = true;
-            out += 1;
+            late = whole;
+            if (late) hanging += 1;
             reject(Object.assign(noAnswer(ms), { silent: true }));
         }), ms);
         const end = (tell) => (value) => {
             over = true;
             clearTimeout(timer);
-            if (late) out -= 1;
+            if (late) hanging -= 1;
             tell(value);
         };
         question.then(end(resolve), end(reject));
