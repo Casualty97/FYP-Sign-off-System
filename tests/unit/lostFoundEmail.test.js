@@ -76,7 +76,7 @@ test('a report without a mail account is saved, and leaves no line in the log', 
     const capture = require('../../backend/core/log').captureEvents('unit', { dir: kiosk.folder });
     const { body } = await request(kiosk, 'POST', '/api/feedback/lost-found', { body: { report: REPORT } });
     await settle();
-    assert.equal((await service.sendLostFoundAlertEmail({ id: 1 })).error, 'No mail account is set up, so no email was sent. It is entered on the Mail Account page.');
+    assert.equal((await service.sendLostFoundAlertEmail({ id: 1 })).error, 'The kiosk has no mail account, so no email was sent. It is entered on the Mail Account page.');
     capture.stop();
     assert.deepEqual([body.success, kiosk.mails.length, fs.readFileSync(capture.file, 'utf8')], [true, 0, '']);
     fs.writeFileSync(file, saved);
