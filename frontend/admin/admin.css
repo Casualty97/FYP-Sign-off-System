@@ -11274,6 +11274,9 @@ dialog.rf-sheet.is-closing::backdrop { animation: rf-fade-out 0.15s ease-in forw
     .mt-step { gap: 11px; padding: 10px 11px; }
     .mt-step:not(:last-child)::after { right: -14px; }
     .mt-step-ic { width: 38px; height: 38px; }
+    /* the head has no room for this button without a line more, and the answer below would move down. The same link stands in
+       the card Recent feedback at every width */
+    #mt-find { display: none; }
 }
 /* a small tablet: the five steps take two lines, three and two */
 @media (max-width: 860px) {
