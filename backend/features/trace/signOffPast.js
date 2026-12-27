@@ -119,13 +119,16 @@ function withoutChecks(inc, walksFrom) {
 }
 
 // The checks that look at the same part as a fault, oldest first: [{ t, at, by, bad }], at: the earliest time that its answer can
-// be from, by: when it was surely there, bad: null when it did not look. null: no row says when this part was fine (a slow
-// database, a tablet, the hardware). None when its rows are gone or could not be read.
+// be from, by: when it was surely there, bad: null when it did not look. null: this kind of fault has no rows of its own (a wall, a
+// tablet, the hardware). None when its rows are gone or could not be read.
+// A slow database: its alarm counts the slow checks in a row, so every check from its start to its opening was slow. No row says
+// that a check was fast.
 // A save test that passed is used again for an hour (maintenance/saveCheck.js), so it only counts with the time when it ran
 // (testedAt), and without that time it says nothing. The photo folders are tried in every check. s: one opening of the fault
 function looksAt({ detector, kind, subject }, { health, walks }, s) {
     const late = ROUND_MS + (subject === MAIL ? mailAge() : 0);
-    if (detector === 'services' && kind === 'down') return (health || []).filter((r) => r.key === subject).map((r) => ({ t: r.t, at: r.t - late, by: r.t + ROUND_MS, bad: r.status === 'down' ? true : ['ok', 'warn'].includes(r.status) ? false : null }));
+    const slow = (r) => (r.status !== 'down' && s.began !== null && r.t >= s.began - SEC && r.t <= s.from + SEC ? true : null);
+    if (detector === 'services' && ['down', 'slow'].includes(kind)) return (health || []).filter((r) => r.key === subject).map((r) => ({ t: r.t, at: r.t - late, by: r.t + ROUND_MS, bad: kind === 'slow' ? slow(r) : r.status === 'down' ? true : ['ok', 'warn'].includes(r.status) ? false : null }));
     if (detector !== 'path' || kind !== 'fault' || subject === 'wall') return null;
     // a warning of the save step without a photo is about the check itself (saveCheck.js)
     const bad = (step) => (step.state === 'ok' ? false : step.state === 'down' || (step.state === 'warn' && (step.key !== 'save' || !!step.detail)) ? true : null);
@@ -141,8 +144,8 @@ function withoutStart(s, inc, read, T) {
 }
 
 // Whether a fault that was found or written down later was there at the moment T. began is the first check that failed, and the
-// fault itself began at any time after the last good check before it (good, null when no row has it). So it was there when a
-// check found it before T and another one after it, it came later when a check was fine after T, and in between nobody knows (null).
+// fault itself began at any time after the last good check before it (good, null when no row has it). So during is true when a
+// check found it before T and another one after it (found), it came later when a check was fine after T, and in between nobody knows.
 // saved: when this sign off was saved, which proves that the database and the save worked then
 function placeOf(s, inc, read, T, saved) {
     const outage = inc.detector === 'services' && inc.kind === 'down' && inc.subject === 'database', wall = inc.detector === 'path' && inc.subject === 'wall';
@@ -158,14 +161,18 @@ function placeOf(s, inc, read, T, saved) {
     if (T < by && fine && fine.at - SEC > T) return { began, good, by, during: false };
     // the last check of the same row that failed: the fault can have ended after it. The row of an outage has it for its newest one
     // only (null for the others), and an older one had a last failed check at most a pause before its end (engine.js gapMs)
-    const next = looks.find((r) => r.t > began && r.bad === false), row = looks.filter((r) => r.bad && r.t >= began - SEC && (!next || r.t < next.t)).pop();
+    const next = looks.find((r) => r.t > began && r.bad === false), failed = looks.filter((r) => r.bad && r.t >= began - SEC && (!next || r.t < next.t)), row = failed[failed.length - 1];
     const last = !s.past ? (row ? row.t : null) : s.answeredBy !== null ? s.to : inc.lastSeen >= began && inc.lastSeen <= s.to ? inc.lastSeen : null;
     // without its rows nobody knows when the last check before the opening failed
     const until = !s.past ? (row ? row.at : own ? -Infinity : Infinity) : last ?? s.to - Math.max(5 * MIN, 3 * SEC * (Number(settings.read().intervalSeconds) || 0));
     if (works && saved !== null && (began > T || (open && began <= saved))) return { began, good, by, last, during: false, saved: true };
     if (T < by) return { began, good, by, during: null };
     if (!open) return { began, good, by, last, during: s.answeredBy !== null && T < s.answeredBy && !(works && saved !== null) ? null : false };
-    return { began, good, by, last, during: (s.to === null && s.past) || T > until + SEC ? null : true };
+    if ((s.to === null && s.past) || T > until + SEC) return { began, good, by, last, during: null };
+    // the two checks nearest to T that show it. What was between them no row says, because a fault can go and come back. null: the
+    // time of the second one is not kept. A wall page has one time for all of it, when it last loaded the leaves
+    const found = s.past ? [began, last] : own && [(failed.filter((r) => r.by <= T).pop() || { t: began }).t, failed.find((r) => r.at >= T - SEC).t];
+    return { began, good, by, last, during: true, ...(found ? { found } : {}) };
 }
 
 // Whether a check had judged a fault before it closed without anybody: the last one before that was fine. A System Health fault and
