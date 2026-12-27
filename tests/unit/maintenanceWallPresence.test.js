@@ -165,6 +165,46 @@ function world() {
     return w;
 }
 
+test('a wall that was just opened is known within 5 seconds, whatever was known before', async () => {
+    const before = {
+        brief: async (w) => { w.last = NOW - 40 * MIN; w.began = w.last - 6 * MIN; await w.watch.look(); await w.go(20 * MIN); },
+        waiting: async (w) => { w.last = NOW - 40 * MIN; await w.watch.look(); await w.go(2 * MIN); },
+        closed: async (w) => { w.last = NOW - 40 * MIN; w.open = false; await w.watch.look(); await w.go(2 * MIN); },
+        'no-hours': async (w) => { w.last = NOW - 40 * MIN; w.hours = null; await w.watch.look(); await w.go(2 * MIN); },
+        // it stopped some minutes ago, which is too short to say so, but its last load is from before a new sign off
+        running: async (w) => { await w.watch.look(); await w.go(5 * MIN); }
+    };
+    for (const [state, make] of Object.entries(before)) {
+        const w = world();
+        await make(w);
+        assert.equal(w.state(), state);
+        w.last = w.t;
+        const { state: is, lastAt } = await w.watch.sure();
+        assert.deepEqual([is, lastAt], ['running', iso(w.t)], state);
+    }
+    // one that did not load since then becomes no look, or a kiosk server that is away for a moment costs what the looks proved
+    const w = world();
+    await w.watch.look(); await w.go(30 * MIN, true); await w.go(9 * MIN);
+    w.kiosk = false;
+    assert.equal((await w.watch.sure()).state, 'running');
+    w.kiosk = true;
+    await w.go(MIN);
+    assert.equal(w.state(), 'silent');
+});
+
+test('a server that has just started does not say that nobody uses a wall: the recording can have been off until then', async () => {
+    const w = world();
+    w.last = NOW - 9 * 24 * HOUR;
+    await w.watch.look();
+    const said = ({ state, why, lastAt }) => [state, why, lastAt];
+    assert.deepEqual(said(w.watch.state()), ['waiting', 'looks', null]);
+    await w.go(9 * MIN);
+    assert.equal(w.state(), 'waiting');
+    await w.go(MIN);
+    assert.equal(w.state(), 'unused');
+    assert.deepEqual([wall.judge(facts({ rows: [], upMs: 0 })).state, wall.judge(facts({ rows: [], upMs: 0, recording: false })).state], ['waiting', 'off']);
+});
+
 test('a wall that would be said to have stopped is looked at once more first', async () => {
     const w = world();
     await w.watch.look();

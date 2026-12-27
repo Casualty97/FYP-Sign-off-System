@@ -73,9 +73,10 @@ function createWallWatch(store = traceStore.store, { now = Date.now, tracingOn =
         }
         const at = now();
         const screen = screens[kind];
-        // the first load since the server started, or since the screen came back: what it has now is where it starts,
-        // apart from the fresh leaves. One that another load already showed keeps that first time (WALL_SEEN_SQL).
-        if (!screen || at - screen.askedAt > AWAY_MS) {
+        // the first load since the server started, since the screen came back, or since the clock of the PC was put back (else
+        // nothing was written until it caught up): what it has now is where it starts, apart from the fresh leaves. One that
+        // another load already showed keeps that first time (WALL_SEEN_SQL).
+        if (!screen || at < screen.askedAt - SLACK_MS || at - screen.askedAt > AWAY_MS) {
             screens[kind] = { shown, askedAt: at, writtenAt: at, lost: false };
             traceStore.safely(() => store.wallScreen(kind, true));
             for (const leaf of shown.values()) {
