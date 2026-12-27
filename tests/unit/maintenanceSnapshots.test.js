@@ -17,12 +17,13 @@ const device = (extra) => ({
     seconds_ago: 30, name: 'Front desk', online: true, ...extra
 });
 
-test('a tablet keeps only its name, online, last heartbeat and battery: no id, address, browser or page', () => {
+test('a tablet keeps only its name, whether staff gave it that name, online, last heartbeat and battery: no id, address, browser or page', () => {
     const { online, known, list } = tabletsOf(tabletCheck([device(), device({ name: null, label: null, online: false, charging: 0 })]));
     assert.equal(online, 1);
     assert.equal(known, 2);
-    assert.deepEqual(list[0], { name: 'Front desk', online: true, lastSeen: '2026-12-14T12:59:30.000Z', battery: 81, charging: true });
+    assert.deepEqual(list[0], { name: 'Front desk', named: true, online: true, lastSeen: '2026-12-14T12:59:30.000Z', battery: 81, charging: true });
     assert.equal(list[1].name, 'Tablet 2');
+    assert.deepEqual(tabletsOf(tabletCheck([device({ name: null })])).list.map((t) => [t.name, t.named]), [['Front desk', false]], 'a label of its own is no name');
     assert.equal(list[1].charging, false);
     const saved = JSON.stringify(list);
     for (const secret of ['abc-123', '10.0.0.9', 'Mozilla', '/feedback/']) assert.ok(!saved.includes(secret), secret);
