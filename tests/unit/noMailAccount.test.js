@@ -96,10 +96,15 @@ test('an email is only due with an account and with a switch that is on', async 
     }
 });
 
-test('"Send the email again" tells staff that no mail account is set up', async () => {
+test('"Send the email again" and "Send test" tell staff that no mail account is set up', async (t) => {
     const kiosk = kioskWith(SHIPPED, { answer: (sql) => (/email_encrypted FROM feedback f/.test(sql.replace(/\s+/g, ' ')) ? [{ id: 7, name: 'Ann', email_encrypted: kiosk.auth.encryptEmail('ann@example.com') }] : undefined) });
     const { body } = await request(kiosk, 'POST', '/api/feedback/feedback/7/retry-email', { session: { user: { id: 1, role: 'admin' } } });
     assert.deepEqual(body, { success: false, refused: true, error: 'No mail account is set up, so no email was sent. It is entered on the Mail Account page.' });
+    const errors = t.mock.method(console, 'error', () => {}), test = () => require('../../backend/features/email/service').testEmailService('ann@example.com');
+    assert.deepEqual([await test(), errors.mock.callCount()], [body, 0]);
+    fs.writeFileSync(kiosk.mailFile, ACCOUNT.slice(0, 50));
+    assert.equal((await test()).refused, undefined);
+    assert.ok(errors.mock.callCount() > 0, 'a damaged file is still an error');
 });
 
 test('GET /api/parameters of both servers says that emails are off, and the saved settings stay as they are', async () => {
