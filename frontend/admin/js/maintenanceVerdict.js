@@ -21,8 +21,7 @@ const maintenanceVerdict = (() => {
         [/reach/i, 'Not reached', 'the mail server cannot be reached'],
         [/later/i, 'Try later', 'the mail server asks to try again later'],
         [/certificate/i, 'Not trusted', 'the certificate of the mail server was not accepted'],
-        // the account itself (backend/features/email/state.js)
-        [/account is gone/i, 'Account gone', 'the saved mail account is gone'],
+        [/account is gone/i, 'Account gone', 'the saved mail account is gone'], // the account itself (backend/features/email/state.js)
         [/cannot be read/i, 'Not readable', 'the saved mail account cannot be read'],
         [/not complete/i, 'Not complete', 'the saved mail account is not complete']
     ];

@@ -77,7 +77,7 @@ test('in each of the eight states every page and the incident say the same', asy
         const help = real('aiops/playbooks').helpFor(incidents[0], null).steps.map((s) => s.text).join('\n'), advice = real('aiops/advisor').ruleAdvice(incidents[0]);
         assert.equal(/enter the account again and press \*\*Save\*\*/.test(help), code !== 'refused', name);
         assert.deepEqual([/copy of the damaged file/.test(help), /False alarm.*30 days at most/.test(help), /closes by itself later, about 15 minutes after/.test(help)], [code === 'unreadable', code === 'gone', true], name);
-        assert.equal(`${check.detail.error} ${check.detail.hint}`.split('Mail Account page').length, 2, `${name}: the card names the page once`);
+        assert.deepEqual([`${check.detail.error} ${check.detail.hint}`.split('Mail Account page').length, /^A System Admin has to/.test(check.detail.hint)], [2, ['gone', 'incomplete'].includes(code)], `${name}: the card names the page once`);
         if (code !== 'refused') assert.deepEqual([/could not reach/.test(incidents[0].explanation), advice.summary, advice.action], [false, `${title}.`, 'check-mail-login'], name);
     }
 });
@@ -93,17 +93,22 @@ test('a repair counts for every page at once, without the next check of the reco
     assert.equal(kiosk.maintenance().summary, 'Ready to send');
     kiosk.verify = refuse; // the next round takes in what a page saw, and does not ask again itself
     const round = async () => (await kiosk.recorder.runNow()).results.find((r) => r.key === 'email')?.status;
-    assert.deepEqual([await round(), await round()], ['ok', undefined], 'once');
-    await mailPage(kiosk, '?refresh=1');
-    assert.deepEqual([await round(), await round()], ['down', undefined], 'it fails again, so its incident does not close');
+    const still = () => real('aiops/detectors').runAll({ now: Date.now(), health: { runs: kiosk.recorder.runs(), before: [], everySeconds: 300 } }, { detectors: { services: { enabled: true, sensitivity: 3 } } }).still;
+    const pageSees = (verify) => { kiosk.verify = verify; return mailPage(kiosk, '?refresh=1'); };
+    assert.deepEqual([await round(), await round(), still()], ['ok', undefined, []], 'once');
+    kiosk.verify = null;
+    assert.deepEqual([t.mock.timers.tick(5 * MINUTE), await round()], [undefined, 'ok'], 'a login of its own, and the next one is due in 30 minutes');
+    assert.deepEqual([(await pageSees(refuse)).code, still(), await round(), await round(), still()], ['refused', ['services:down:email'], 'down', undefined, ['services:down:email']], 'it fails again, so its incident does not close');
+    await pageSees(() => Promise.reject(Object.assign(new Error('late'), { code: 'ETIMEDOUT' })));
+    assert.deepEqual([await round(), await round(), kiosk.recorder.latest('email').summary], ['down', undefined, 'Cannot reach the mail server'], 'another fault has other steps');
+    assert.deepEqual([t.mock.timers.tick(5 * MINUTE), await round()], [undefined, 'down'], 'and a login of its own soon after');
     kiosk.write(account('second'));
     kiosk.verify = null;
     assert.equal(kiosk.maintenance().summary, 'Not checked yet', 'a login of an older account never counts for a new one');
     kiosk.write(CUT);
     assert.equal(kiosk.maintenance().summary, `The saved mail account cannot be read${NEXT}`, 'at once, and not yet whether a login still works');
     assert.equal((await mailPage(kiosk, '?refresh=1')).next.split('. ')[0], ON.slice(2), '"Check again" asks for a damaged file too');
-    // a login is no proof for ever, and a clock that was set back does not make it younger
-    kiosk.write(account('third'));
+    kiosk.write(account('third')); // a login is no proof for ever, and a clock that was set back does not make it younger
     await real('health/checks').checkEmail();
     const { current } = real('email/state'), at = Date.now(), limit = 41 * MINUTE;
     t.mock.timers.tick(limit);
@@ -132,9 +137,7 @@ test('an account that changes while a login runs gets no answer of the old one, 
     kiosk.write(account('second'));
     end().resolve();
     const answer = await slow;
-    assert.deepEqual([answer.status, answer.summary, answer.detail.code, answer.detail.sender], ['unknown', 'Not checked yet', 'not-checked', undefined]);
-    assert.equal(current().code, 'not-checked');
-    // the same on the page: the address beside the state is the one of the new account
+    assert.deepEqual([answer.status, answer.summary, answer.detail.code, answer.detail.sender, current().code], ['unknown', 'Not checked yet', 'not-checked', undefined, 'not-checked']);
     kiosk.write(account('first'));
     end = held();
     const asked = mailPage(kiosk, '?refresh=1');
@@ -142,7 +145,7 @@ test('an account that changes while a login runs gets no answer of the old one, 
     kiosk.write(account('second'));
     end().resolve();
     const { line, status } = await asked;
-    assert.deepEqual([line, status.sender, status.login.status], ['Not checked yet', 'second', 'unknown'], 'login.status is for a page from before the update');
+    assert.deepEqual([line, status.sender, status.login.status], ['Not checked yet', 'second', 'unknown'], 'the address of the new account; login.status is for a page from before the update');
     end = held();
     const first = checkEmail(true);
     await settle(3);
@@ -150,12 +153,11 @@ test('an account that changes while a login runs gets no answer of the old one, 
     assert.equal((await checkEmail(true)).status, 'ok');
     end().reject(Object.assign(new Error('late'), { code: 'ETIMEDOUT' }));
     assert.deepEqual([(await first).status, (await first).cached, current().code], ['ok', true, 'ready'], 'the check that began last, on every page');
-    // while another program holds the file it cannot be read, and that ends without a new file
     const open = fs.readFileSync, hold = t.mock.method(fs, 'readFileSync', (file, ...rest) => { if (/emailConfig\.json$/.test(file)) throw Object.assign(new Error('busy'), { code: 'EBUSY' }); return open(file, ...rest); });
     kiosk.write(account('third'));
     assert.equal((await checkEmail(true)).detail.code, 'unreadable');
     hold.mock.restore();
-    assert.equal(current().code, 'not-checked');
+    assert.equal(current().code, 'not-checked', 'another program held the file, and that ends without a new one');
 });
 
 test('a mail server that says nothing for 15 seconds is a fault', async (t) => {
@@ -165,10 +167,9 @@ test('a mail server that says nothing for 15 seconds is a fault', async (t) => {
     assert.deepEqual([(await asked).status, kiosk.maintenance().summary], ['down', 'Not ready: Cannot reach the mail server']);
 });
 
-test('words that were saved before are read as what they said then', () => {
+test('words that were saved before are read as what they said then, and unknown with the words of a failed check was "not set up"', () => {
     const { ofRow, WORDS } = real('email/state');
     const rows = [['ok', 'gmail login works, 300 ms', 'ready'], ['ok', 'Ready to send', 'ready'],
-        // an account that was not set up was saved as unknown with the words of a failed check, and shown as "not set up"
         ['unknown', 'The mail check failed', 'not-set-up'], ['unknown', 'Cannot log in to the mail server', 'not-set-up'], ['unknown', '', 'not-set-up'], ['unknown', 'Mail is not set up', 'not-set-up'],
         ['unknown', 'Not checked recently', 'too-old'], ['unknown', 'Not checked yet', 'not-checked'],
         ['down', 'Could not log in', 'refused'], ['warn', 'Not ready: Cannot reach the mail server', 'unreachable'], ['down', undefined, 'other'], ['down', null, 'other']];

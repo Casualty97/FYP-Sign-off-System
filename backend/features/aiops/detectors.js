@@ -706,7 +706,7 @@ function detectServices({ runs, before, now, sensitivity, quiet, everySeconds })
 function stillBad(rounds, quiet) {
     const newest = (key, fits = () => true) => rounds.flatMap((run) => run.results.filter((r) => r && r.key === key && fits(r))).pop();
     const down = (r) => !!r && r.status === 'down', timed = (r) => r.latencyMs !== null && r.latencyMs !== undefined && Number.isFinite(Number(r.latencyMs));
-    const failing = Object.keys(SERVICES).filter((key) => !(key === 'kiosk' && quiet) && down(newest(key)));
+    const failing = Object.keys(SERVICES).filter((key) => !(key === 'kiosk' && quiet) && (down(newest(key)) || (key === 'email' && down(mailAccount.current())))); // a page can know it before the next round
     const last = newest('database', (r) => down(r) || timed(r));
     const slow = down(last) || (last && Number(last.latencyMs) >= LATENCY_FLOOR_MS);
     return [...failing.map((key) => `services:down:${key}`), ...(slow ? ['services:slow:database'] : [])];

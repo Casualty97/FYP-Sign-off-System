@@ -180,8 +180,7 @@ async function neverOrLost() {
     return error === undefined ? { status: 'off', summary: WORDS['not-set-up'], detail: { code: 'not-set-up' } } : notChecked('The database did not say whether a mail account got lost', error);
 }
 
-// file: what the settings file says (email/state.js), set or a fault. This server may still hold the login it read before
-// the file broke, and then nothing is failing here yet. The kiosk server has a login of its own, which nobody sees here
+// file: what ofFile() says. A server may still hold the login it read before the file broke, and then nothing fails here yet
 async function tryLogin(file) {
     const { value, ms } = await timed(() => withTimeout(emailService.checkEmailService(), 15000, 'SMTP check'))
         .catch((error) => ({ value: { fault: 'unreachable', sender: 'the saved account', error: error.message }, ms: null })); // no answer in 15 s

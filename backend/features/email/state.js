@@ -74,9 +74,8 @@ function current({ maxAgeMs = Infinity, now = Date.now() } = {}) {
     return FILE_FAULTS.includes(file) ? say(file, 'warn') : say('not-checked', 'unknown');
 }
 
-// The code of an answer that was saved as { status, summary } only: a row of health_check_results, a step of a visitor check
-// or the evidence of an incident. The one place that reads words. Before December 2026 an account that was not set up was
-// saved as unknown, whatever its words were
+// The code of an answer that was saved as { status, summary } only: a row of health_check_results, a step of a visitor check,
+// the evidence of an incident. Before December 2026 an account that was not set up was saved as unknown, whatever its words were
 const SAID = [[/log in/i, 'refused'], [/reach/i, 'unreachable'], [/later/i, 'later'], [/certificate/i, 'certificate']];
 function ofRow({ status, summary } = {}) {
     const said = String(summary || ''), named = Object.keys(WORDS).find((code) => code !== 'other' && said.includes(WORDS[code]));
