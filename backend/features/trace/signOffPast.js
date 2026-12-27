@@ -126,6 +126,13 @@ function looksAt({ detector, kind, subject }, { health, walks }) {
     return walks.flatMap((w) => w.steps.filter((s) => s.key === subject).map((s) => ({ t: w.t, by: Math.max(w.known, w.t), bad: bad(s) })));
 }
 
+// A start that was not kept: the last good check of the same part before a check found the fault. When that one ran after the
+// moment T, the fault came later. Anything else shows nothing
+function withoutStart(s, inc, read, T) {
+    const good = (looksAt(inc, read) || []).filter((r) => r.bad === false && r.t < s.from - SEC).map((r) => r.t).pop();
+    return good - SEC > T ? { good, during: false } : { during: null };
+}
+
 // Whether a fault that was found or written down later was there at the moment T. began is the first check that failed, and the
 // fault itself began at any time after the last good check before it (good, null when no row has it). So it was there when a
 // check found it before T and another one after it, it came later when a check was fine after T, and in between nobody knows (null).
@@ -162,7 +169,7 @@ async function addBegan(incidents, moment, saved, read, ask) {
         if (!s.past && s.from <= moment) return;
         const before = i ? all[i - 1].to : null, newest = i === all.length - 1 ? inc.since : null;
         s.began = s.past ? s.from : [starts && starts.get(s.id), newest].find((t) => Number.isFinite(t) && t <= s.from && (before === null || t >= before)) ?? null;
-        Object.assign(s, s.began === null ? { during: null } : placeOf(s, inc, read, moment, saved));
+        Object.assign(s, s.began === null ? withoutStart(s, inc, read, moment) : placeOf(s, inc, read, moment, saved));
     });
     return starts !== null;
 }

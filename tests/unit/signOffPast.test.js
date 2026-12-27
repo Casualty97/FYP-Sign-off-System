@@ -269,6 +269,26 @@ for (const [name, rows, t, [during, good, began, more = {}]] of PLACED) test(`wh
         [during, good, Math.round(began * 100) / 100, more.saved === true, 'last' in more ? more.last : undefined, more.answeredBy ?? null]);
 });
 
+// a start that was not kept: only a check of the same part that was fine after the sign off shows that the fault came later
+const noStart = (open, what, more) => fault([opened(at(open), 'x')], { ...what, ...more }), TWICE = fault([opened(at(10), 'x'), closed(at(12)), again(at(20), 'x')], { ...KIOSK, closed: null });
+// name, the rows, [during, the good check] of each opening
+const FINE = [
+    ['a good check after it', { faults: [noStart(10, KIOSK)], health: looks('kiosk', [-5, 'ok'], [1, 'ok'], [2, 'warn'], [5], [10]) }, [[false, 2]]],
+    ['only a good check before it', { faults: [noStart(10, KIOSK)], health: looks('kiosk', [-5, 'ok'], [5], [10]) }, [[null, null]]],
+    ['a good check of the same second', { faults: [noStart(10, KIOSK)], health: looks('kiosk', [0.01, 'ok'], [5], [10]) }, [[null, null]]],
+    ['a good check after it was found', { faults: [noStart(10, KIOSK)], health: looks('kiosk', [5], [10], [12, 'ok']) }, [[null, null]]],
+    ['the good check of another part', { faults: [noStart(10, KIOSK)], health: looks('database', [1, 'ok']) }, [[null, null]]],
+    ['a check that did not look', { faults: [noStart(10, KIOSK)], health: looks('kiosk', [1, 'off']) }, [[null, null]]],
+    ['the checks cannot be read', { faults: [noStart(10, KIOSK)], broken: ['FROM health_check'] }, [[null, null]]],
+    ['a slow part: no check says that it was fast', { faults: [noStart(10, { subject: 'kiosk' })], health: looks('kiosk', [1, 'ok']) }, [[null, null]]],
+    ['a step of the visitor path', { faults: [noStart(10, SAVE)], walks: runs('save', [1, 'ok'], [5], [10]) }, [[false, 1]]],
+    ['two openings, each with its own good check', { faults: [TWICE], health: looks('kiosk', [5, 'ok'], [10], [15, 'ok'], [20]) }, [[false, 5], [false, 15]]]
+];
+for (const [name, rows, want] of FINE) test(`a later fault whose start was not kept: ${name}`, async () => {
+    const { data } = await around({ ...rows, health: rows.health || [] });
+    assert.deepEqual(data.incidents[0].stretches.map((s) => [s.began, s.during, s.good === undefined ? null : Math.round(minutes(s.good))]), want.map((w) => [null, ...w]));
+});
+
 test('a save fault that became a photo fault: the words of then, and only the ones of its events when path checks are gone or unread', async () => {
     const { PHOTO_FAILED } = require('../../backend/features/maintenance/saveCheck'), failed = (m) => step(at(m), 'down', null);
     const only = (m) => ({ t: at(m), state: 'warn', steps: [['db', 'ok', 5], ['save', 'warn', 400, PHOTO_FAILED]] });
@@ -463,11 +483,21 @@ const SAID = [
     ['the mail login failed, and the email went out', { faults: [on(MAILS, 20, 15)], health: looks('email', [-15, 'ok'], [15], [20]) }, { email_state: 'sent', email_ms: 900 }, 'A check found it. It began between 10:15 am and 10:45 am, so ' + NOBODY],
     ['an outage over a sign off that was not saved', away(-5, 4), FAILED, PAST + 'It is recorded from 10:25 am to 10:34 am, so it was going on during this sign off.'],
     ['nobody saw its end', away(-40, -10, {}, { endKnown: false, answeredBy: iso(at(15)) }), FAILED, PAST + 'It is recorded from 9:50 am to 10:20 am. The last check that failed ran at 10:20 am, and the database answered again by 10:45 am. So ' + NOBODY],
-    ['an outage after it', { ...away(8, 12), health: looks('database', [-3, 'ok']) }, FAILED, PAST + 'It is recorded from 10:38 am to 10:42 am. It began between 10:27 am and 10:38 am, so ' + NOBODY]
+    ['an outage after it', { ...away(8, 12), health: looks('database', [-3, 'ok']) }, FAILED, PAST + 'It is recorded from 10:38 am to 10:42 am. It began between 10:27 am and 10:38 am, so ' + NOBODY],
+    ['its start was not kept, and a check was still fine', { faults: [noStart(10, KIOSK, { closed: null })], health: looks('kiosk', [2, 'ok'], [5], [10]) }, {}, FOUND + 'Its check was still fine at 10:32 am, so it began after this sign off.'],
+    ['the same, and the starts cannot be read', { faults: [noStart(10, KIOSK, { closed: null })], health: looks('kiosk', [2, 'ok'], [5], [10]), broken: ['reliability_episodes'] }, {}, FOUND + 'Its check was still fine at 10:32 am, so it began after this sign off.']
 ];
 for (const [what, rows, t, want] of SAID) test(`in words, where a later fault stands: ${what}`, async () => {
     const row = rowOf(t), { after } = await words({ health: [], ...rows }, row), line = after.map((l) => l.split(' | ')[1]).find((l) => l && /^(A check found it|It was only found)/.test(l));
     assert.equal(line.replace(' It is not closed.', ''), want);
+});
+
+test('a start that was not kept: the proof has the good check, and a fault of a later day that surely came later is not called unread', async () => {
+    const rows = (open, more) => ({ ...steady(), faults: [noStart(open, KIOSK, { closed: null })], health: looks('kiosk', [2, 'ok'], [5], [10]), ...more }), proof = async (r) => (await parts(r))[1].lines.find((l) => l.label === '10:40 am').proof;
+    assert.match(await proof(rows(10)), / The last good check before it ran .*10:32:00 am\.$/);
+    assert.ok(!/good check|first check/.test(await proof(rows(10, { health: [] }))));
+    const unread = async (more) => (await words(rows(2 * 24 * 60, { broken: ['reliability_episodes'], ...more }), rowOf(), { now: T + 3 * DAY })).after.some((l) => l.includes('Whether faults found later had begun by then could not be read.'));
+    assert.deepEqual([await unread(), await unread({ health: [] })], [false, true]);
 });
 
 // how a fault was closed: the closing event, what the second part says beside its time, and the first part when it was closed before

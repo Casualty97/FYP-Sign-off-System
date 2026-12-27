@@ -196,6 +196,7 @@ const signOffPast = (() => {
     // Whether it was there at the sign off (during, from the server). began is the first check that failed, and the fault began at
     // any time after the last good check before it (good). Only the times say that, so it is never called the reason for anything
     function placeSays(s, T, data) {
+        if (s.began === null && s.during === false) return `Its check was still fine ${at(s.good, T)}, so it began after this sign off.`;
         if (s.began === null) return `When it began ${data.starts === false ? 'could not be read' : 'is not recorded'}.`;
         const NOBODY = 'nobody knows whether it was there at this sign off.', began = clock(s.began, T), first = T >= s.began ? clock(s.by, T) : began;
         const known = s.past && s.to !== null ? `It is recorded from ${began} to ${clock(s.to, T)}` : s.past ? `It began ${at(s.began, T)}` : `It had begun by ${began}`;
@@ -238,7 +239,7 @@ const signOffPast = (() => {
                 told.push({ inc, from: (s.began ?? s.from - LOOK_MS) - 1000, to: s.to });
                 found = found || (!s.past && s.from <= until);
                 say(s.past ? s.foundAt ?? s.to ?? s.from : s.from, foundLater(s, T, data, inc, same), severe(s.severity || inc.severity),
-                    s.past ? 'was written down after it was over, so its times are older than its record.' : `was opened by a check ${exact(s.from, T)}.${s.began === null ? '' : ` The first check that failed ran ${exact(s.began, T)}${none(s.good) ? '' : `, the last good one before it ${exact(s.good, T)}`}.`}`);
+                    s.past ? 'was written down after it was over, so its times are older than its record.' : `was opened by a check ${exact(s.from, T)}.${s.began === null ? (none(s.good) ? '' : ` The last good check before it ran ${exact(s.good, T)}.`) : ` The first check that failed ran ${exact(s.began, T)}${none(s.good) ? '' : `, the last good one before it ${exact(s.good, T)}`}.`}`);
             } else {
                 const mark = markedLater(s, T), named = (ms) => (list(s.worse).filter((x) => x.title && x.at <= ms).pop() || s).title; // the title it had by then
                 if (mark) say(mark.at, 'Staff marked it as a false alarm.', '', `has an entry of ${of(mark.at, T)} that says so.`, named(mark.at));
@@ -282,7 +283,7 @@ const signOffPast = (() => {
         if (keptFrom.faults > T) return line(`The faults of that time are no longer kept, so ${lost}`, 'none', keptOnly(keptFrom.faults, T));
         const bare = list(data.incidents).filter((inc) => !list(inc.stretches).length && inc.openedAt <= to), some = told.lines > 0 || bare.length > 0;
         if (bare.length) out.push(bare.some((inc) => inc.history !== 'none') ? 'The history of some faults could not be read, so they are missing here.' : `${NO_HISTORY}.`);
-        if (data.starts === false && list(data.incidents).some((inc) => list(inc.stretches).some((s) => s.from > to && s.began === null))) out.push('Whether faults found later had begun by then could not be read.');
+        if (data.starts === false && list(data.incidents).some((inc) => list(inc.stretches).some((s) => s.from > to && s.began === null && s.during === null))) out.push('Whether faults found later had begun by then could not be read.');
         const times = [].concat(...rows.map(list)).map((r) => r.t).filter((ms) => ms > T && ms <= to).sort((a, b) => a - b), holes = maintenancePlayback.gaps(times, T, to);
         const open = holes.length && holes[holes.length - 1][1] === to ? holes.pop()[0] : to; // the checks stopped here
         // Not one check after it: is that so, or are they only not there to read? The oldest rows of all four parts tell
