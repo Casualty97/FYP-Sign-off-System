@@ -14,6 +14,8 @@ const WAIT_MS = 1500;
 const SECOND = 1000;
 // a time further ahead than this means that this PC's clock was set back
 const AHEAD_MS = 60 * SECOND;
+// a sign off that came in this long ago has its journey in the table, or the table did not take it
+const HELD_MS = 30 * SECOND;
 
 // a sign off over the daily limit was answered as it should be. A row that only a wall screen wrote has no received_at
 const NEWEST_SQL = `SELECT received_at, outcome, feedback_id, save_ms FROM submission_traces
@@ -22,9 +24,10 @@ const NEWEST_SQL = `SELECT received_at, outcome, feedback_id, save_ms FROM submi
 // The newest sign offs up to the last one that was saved. state:
 //   read    missed: the ones in a row without a save, newest first: [{ t, unknown }], at most 20. unknown: nobody saw the end, so
 //           it may be saved after all. failedAt: the newest one without a save in ms, also when a later one was saved, or null
-//   unread  not known: a time lies in the future, or there is too much saved feedback without a journey to read
-// run(sql, params) resolves to rows. savedAlone(from, to, run): the saved feedback that no journey belongs to (trace/bothSides.js)
-async function read({ run, savedAlone, now }) {
+//   unread  not known: a time lies in the future, there is too much saved feedback without a journey to read, or newer sign offs
+//           wait in memory, because the table did not take their journeys
+// held(from, to): how many wait there (unrecorded in trace/traceStore.js). run(sql, params) resolves to rows. savedAlone(from, to, run): the saved feedback that no journey belongs to (trace/bothSides.js)
+async function read({ run, savedAlone, now, held = () => 0 }) {
     const rows = (await run(NEWEST_SQL, [])).map((row) => ({ t: new Date(row.received_at).getTime(), save: saveState(row) })).filter((row) => Number.isFinite(row.t));
     if (rows.length && rows[0].t > now + AHEAD_MS) return { state: 'unread' };
     const saved = rows.findIndex((row) => row.save === 'saved'), newest = rows.find((row) => row.save !== 'saved');
@@ -38,6 +41,7 @@ async function read({ run, savedAlone, now }) {
         // the list was cut, and nothing in it says how it was before
         if (!alone.rows.length && alone.cut !== null && missed.length < UNSAVED_IN_A_ROW) return { state: 'unread' };
     }
+    if (missed.length < UNSAVED_IN_A_ROW && held(rows.length ? rows[0].t + 1 : 0, now - HELD_MS) > 0) return { state: 'unread' };
     return { state: 'read', missed, failedAt: newest ? newest.t : null };
 }
 
@@ -52,12 +56,12 @@ function count(got, faults = []) {
 }
 
 // recording(): false when nothing is recorded, state 'off' then
-function createRealSaves({ recording, run, savedAlone, clock = Date.now, waitMs = WAIT_MS }) {
+function createRealSaves({ recording, run, savedAlone, held, clock = Date.now, waitMs = WAIT_MS }) {
     const oneRead = createOneRead({ waitMs });
     let kept = null; // the newest answer that was read, with its time, also when it came too late for the page
 
     async function look() {
-        const at = clock(), got = await read({ run, savedAlone, now: at });
+        const at = clock(), got = await read({ run, savedAlone, held, now: at });
         if (got.state === 'read') kept = { ...got, readAt: at };
         return got;
     }
@@ -77,7 +81,8 @@ function createRealSaves({ recording, run, savedAlone, clock = Date.now, waitMs 
 const { now } = createRealSaves({
     recording: () => require('../trace/traceStore').tracingOn(),
     run: async (sql, params) => (await require('../../core/db').sidePool('twin-feed', 2).promise().query(sql, params))[0],
-    savedAlone: (...args) => require('../trace/bothSides').savedAlone(...args)
+    savedAlone: (...args) => require('../trace/bothSides').savedAlone(...args),
+    held: (from, to) => require('../trace/traceStore').unrecorded(from, to)
 });
 
 module.exports = { read, count, createRealSaves, now, NEWEST, NEWEST_SQL };

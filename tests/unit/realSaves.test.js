@@ -66,6 +66,17 @@ test('a list that was cut only proves the time it reaches back to', async () => 
     assert.deepEqual((({ state, n }) => [state, n])((await reading(Array(8).fill(ERROR), { cut: NOW - 7 * MIN, alone: [{ id: 9, t: NOW - 3 * MIN }] })).said), ['read', 0]);
 });
 
+test('newer sign offs whose journeys the table did not take are not known, and never "none"', async () => {
+    // waiting: when the sign offs came in that are only in memory (trace/traceStore.js unrecorded)
+    const said = async (kinds, waiting) => (({ state, n }) => [state, n])(count(await read({ run: async () => rowsOf(kinds), savedAlone: async () => ({ rows: [], cut: null }), now: NOW,
+        held: (from, to) => waiting.filter((t) => t >= from && t <= to).length })));
+    assert.deepEqual(await said([SAVED, SAVED], [NOW - 40000]), ['unread', 0]);
+    assert.deepEqual(await said([], [NOW - 40000]), ['unread', 0], 'also when nothing is in the table yet');
+    assert.deepEqual(await said([SAVED, SAVED], [NOW - 20000]), ['read', 0], 'one that is being saved right now');
+    assert.deepEqual(await said([SAVED, SAVED], [NOW - MIN, NOW - 5 * MIN]), ['read', 0], 'a newer one is in the table');
+    assert.deepEqual(await said([ERROR, ERROR, ERROR], [NOW - 40000]), ['read', 3], 'the warning stays');
+});
+
 test('a time in the future means that the clock was set back, so nothing is known', async () => {
     assert.equal((await reading([SAVED, SAVED, SAVED], { now: NOW - 10 * MIN })).said.state, 'unread');
     assert.equal((await reading([ERROR, ERROR, ERROR], { now: NOW - MIN - 30000 })).said.n, 3, 'half a minute is no clock change');
@@ -99,6 +110,21 @@ function page({ kinds = [ERROR, ERROR, ERROR], recording = () => true } = {}) {
     return { db, now: saves.now };
 }
 const brief = ({ state, n, readAt }) => [state, n, readAt];
+
+test('the page asks the server which journeys wait in memory', async () => {
+    const db = require.resolve('../../backend/core/db'), was = require.cache[db], off = process.env.SIGNOFF_TRACE;
+    require.cache[db] = { id: db, filename: db, loaded: true, exports: { sidePool: () => ({ promise: () => ({ query: async () => [[{ ...SAVED, received_at: new Date(Date.now() - 5 * MIN) }]] }) }) } };
+    delete process.env.SIGNOFF_TRACE;
+    try {
+        const { now } = require('../../backend/features/maintenance/realSaves');
+        assert.equal((await now()).state, 'read');
+        require('../../backend/features/trace/traceStore').rowFor(new Date(Date.now() - 2 * MIN)); // it never gets a row
+        assert.equal((await now()).state, 'unread');
+    } finally {
+        if (was) require.cache[db] = was; else delete require.cache[db];
+        if (off !== undefined) process.env.SIGNOFF_TRACE = off;
+    }
+});
 
 test('a read that fails or comes late is not known, and never looks like none', async () => {
     const { db, now } = page({ kinds: [SAVED] });
