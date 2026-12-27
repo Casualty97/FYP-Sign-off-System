@@ -287,10 +287,21 @@ test('what is filling the disk now is known from the hours, long before a day of
     assert.deepEqual([later(48).lately, later(48).leftOut.length], [null, 1]);
     // the same pace on a bigger disk leaves more than 3 days, and the days show it before that
     assert.equal(diskForecast(disk(30, run), 2300).lately.days, null);
-    // the usual growth, and a disk without readings from a day before, say nothing
+    // the usual growth says nothing
     assert.equal(diskForecast(disk(30, (d) => 300 + 5 * d), 700).lately, null);
+    // the PC was off for three days: what came since its first reading came in these hours for sure
     const alone = disk(30, run).filter((p) => p.t < END - 3 * DAY || p.t > END - 6 * HOUR);
-    assert.equal(diskForecast(alone, 700).lately, null);
+    assert.deepEqual([Math.round(diskForecast(alone, 700).lately.gb), diskForecast(alone, 700).lately.days], [100, 0.56]);
+    assert.equal(diskForecast(alone.map((p) => ({ ...p, v: p.t > END - 6 * HOUR ? 400 : 300 })), 700).lately, null, 'what came while nobody looked may be days old');
+    // counted from the end of a clean up a log that goes on is seen, and the hour of the clean up is a mean of before and after
+    const freed = disk(30, (d) => 300 + 20 * Math.max(0, d * 24 - 700) - (d * 24 > 708 ? 160 : d * 24 > 707 ? 80 : 0));
+    assert.deepEqual([trend.newestOf(freed, 7), trend.newestOf(freed)], [{ gb: 220, sure: 200, gbNow: 60, hours: 11, known: true }, { gb: 240, sure: 220, gbNow: 60, hours: 24, known: true }]);
+    // the hour that is 24 hours old is missing: up to 2 hours before it are as good, and after a longer time it counts from the first reading
+    const hole = (...missing) => { const all = disk(30, (d) => 300 + d * 24); return trend.newestOf(all.filter((p) => !missing.some((h) => p.t === END - h * HOUR))); };
+    assert.deepEqual([hole().gb, hole(24).gb, hole(24, 25).gb, hole(3).gbNow, hole(3, 4).gbNow], [24, 25, 23, 4, 2]);
+    assert.equal(trend.newestOf(disk(30, (d) => (d * 24 > 710 ? 300 : d * 24 > 709 ? 304 : 400)), 7).gb, 0, 'not 4 GB less');
+    assert.deepEqual([2, 4].map((hours) => trend.newestOf(disk(30, (d) => (d * 24 > 720 - hours ? 300 : 400)), 7).known), [false, true], 'right after a clean up nobody knows');
+    assert.deepEqual([2, 5].map((hours) => trend.newestOf(alone.filter((p) => p.t < END - DAY || p.t >= END - hours * HOUR), 7).known), [false, true], 'nor right after a start');
 });
 
 test('what came today is only called filling right now while the newest hours go on with it', () => {
@@ -322,6 +333,8 @@ test('the pages say that something is filling the disk, that a full disk is full
     const done = cardSays(disk(30, (d) => 300 + (d * 24 > 712 ? 80 : 0)), 700);
     assert.match(done, /The disk is not growing\. Used space stayed the same over the last 30 days\. About 80 GB came in the newest 24 hours of readings\. That is not counted yet\./);
     assert.match(pageSays(disk(30, (d) => 300 + (d * 24 > 712 ? 80 : 0)), 700), /Not counted: 80 GB of the last 24 hours\./);
+    // a disk that lost 10 GB every day and today none got nothing new
+    assert.equal(diskForecast(disk(30, (d) => 500 - 10 * Math.min(d, 28.9)), 700).lately, null);
     assert.match(cardSays(disk(30, () => 471), 475), /The disk is 99 % full\. It is not growing\. Used space stayed the same/);
     assert.match(card.mtlDisk(diskOutlook(disk(30, () => 471), 475)), /data-s="warn"/);
     assert.match(card.mtlDisk(diskOutlook(disk(30, () => 400), 475)), /data-s="ok"/);

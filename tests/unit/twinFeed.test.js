@@ -420,7 +420,9 @@ test('a journey number needs its arrival too, and finds the row of a late save t
 
 test('sheets that stay open on several PCs while MySQL is slow: each question is out only once', async (t) => {
     // a number of leaves that no test before this one asked for, or its answer would still be shared
-    const settings = { read: () => ({ treeStage: 4, leafFallThreshold: 14 }) }, pages = (of) => Promise.all([1, 2, 3, 4, 5].map(() => twinFeed.signOff(of, { settings, wall: () => ({ state: 'off' }) }).catch((error) => error.code)));
+    const settings = { read: () => ({ treeStage: 4, leafFallThreshold: 14 }) };
+    // two days after it, still in its year: from 1 January on its leaf stands on the tree of the year before, whatever else is known
+    const now = () => ARRIVED + 2 * 24 * 60 * 60 * 1000, pages = (of) => Promise.all([1, 2, 3, 4, 5].map(() => twinFeed.signOff(of, { now, settings, wall: () => ({ state: 'off' }) }).catch((error) => error.code)));
     const spin = async () => { for (let i = 0; i < 12; i += 1) await settle(); };
     const rounds = async (of) => { const said = []; for (let i = 0; i < 10; i += 1) { const all = pages(of); await spin(); t.mock.timers.tick(8000); said.push(await all); } return said; };
     let ends = [];
@@ -486,12 +488,15 @@ test('the lists of all pages come through while many sheets of different sign of
     t.mock.timers.enable({ apis: ['setTimeout'] });
     try {
         queries.length = 0;
-        answer = (sql, params, pool) => (pool === 'twin-sheet 2' ? new Promise((resolve) => { ends.push(resolve); }) : []);
+        answer = (sql, params, pool) => (/^twin-s/.test(pool) ? new Promise((resolve) => { ends.push(resolve); }) : []);
         const sheets = Array.from({ length: 60 }, (_, i) => twinFeed.signOff(String(9000 + i)).catch((error) => error.code));
         for (let i = 0; i < 12; i += 1) await settle();
         assert.equal(ends.length, 100, 'two questions each, and over 100 none is sent');
+        // the same while the feedback table is locked and an incident file waits for it
+        sheets.push(twinFeed.savedAlone(0, 1).catch((error) => error.code));
+        await settle();
         assert.deepEqual((await recent()).traces, []);
-        assert.deepEqual([...new Set(queries.map((q) => q.pool))], ['twin-sheet 2', 'twin-feed 2']);
+        assert.deepEqual([...new Set(queries.map((q) => q.pool))], ['twin-sheet 2', 'twin-saved 2', 'twin-feed 2']);
         t.mock.timers.tick(8000);
         assert.deepEqual([...new Set(await Promise.all(sheets))], ['ETIMEDOUT']);
     } finally {

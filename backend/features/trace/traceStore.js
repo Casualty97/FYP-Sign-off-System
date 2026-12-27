@@ -2,7 +2,8 @@
 // <Jun Kai start>
 // Writes the live twin's records to submission_traces and twin_wall_screens (database/migrations/017_submission_traces.sql).
 // It has a small pool of its own, so a trace never takes a connection that a save is waiting for. Every write is started
-// and left to finish: a failed write is reported once and the kiosk carries on without it.
+// and left to finish: a failed write is reported once and the kiosk carries on without it. The row of a sign off is kept
+// and written later (rowFor).
 const query = async (sql, params) => (await require('../../core/db').sidePool('submission-trace', 2).promise().query(sql, params))[0];
 
 // SIGNOFF_TRACE=off in backend/.env stops all recording
@@ -47,6 +48,11 @@ const WALL_SEEN_SQL = {
 const DROP_GONE_SQL = `DELETE FROM submission_traces
     WHERE feedback_id IS NULL AND outcome = 'client_gone' AND server = ? AND received_at = ? LIMIT 1`;
 
+// A write can go through although its answer was lost. A row with a feedback id is only replaced by a second write, and a
+// row without one is looked for before it is written again
+const HAS_ROW_SQL = `SELECT 1 FROM submission_traces
+    WHERE feedback_id IS NULL AND server = ? AND received_at = ? AND outcome = ? AND line_ms <=> ? LIMIT 1`;
+
 const WALL_SCREEN_SQL = `INSERT INTO twin_wall_screens (kind, watching_since, last_load_at) VALUES (?, NOW(3), NOW(3)) AS fresh
     ON DUPLICATE KEY UPDATE
     watching_since = IF(?, fresh.watching_since, twin_wall_screens.watching_since),
@@ -57,7 +63,8 @@ const CLEAN_UP_SQL = `DELETE FROM submission_traces
     WHERE COALESCE(received_at, wall2d_at, wall3d_at) < NOW(3) - INTERVAL ${KEEP_DAYS} DAY`;
 
 const store = {
-    addTrace(row) {
+    async addTrace(row, again = false) {
+        if (again && !row.feedbackId && (await query(HAS_ROW_SQL, [row.server, row.receivedAt, row.outcome, row.lineMs])).length) return undefined;
         return query(ADD_TRACE_SQL, [row.feedbackId, row.server, row.source, row.receivedAt, row.lineMs, row.gateMs,
             row.saveMs, row.replyMs, row.committedAt, row.outcome, row.waitedBehind, row.emailState, row.emailMs]);
     },
@@ -103,5 +110,56 @@ function safely(write) {
     }
 }
 
-module.exports = { store, safely, reportOnce, tracingOn, KEEP_DAYS };
+// The sign offs whose row is not in the table yet. The row goes to the same database as the sign off, so when that breaks,
+// the row waits here, in memory, and is tried again until it is in. It holds only what the table holds.
+const AGAIN_MS = 5000;
+const MAX_WAITING = 500;
+const waiting = new Set(); // { at, write, done, tries, busy, note }; write is null while the end of the save is still looked for
+const lost = [];           // when the sign offs came in whose row found no place here, the newest 1000
+let timer = null;
+
+// For one sign off. Gives write(fn, note): fn(again) writes the row, and the promise is true once it is in. A second write
+// takes the place of one that is not in yet. note: the row is in already, and this only adds to it
+function rowFor(receivedAt) {
+    const entry = { at: receivedAt.getTime(), write: null, done: null, tries: 0, busy: false, note: false };
+    waiting.add(entry);
+    return (write, note = false) => new Promise((done) => {
+        Object.assign(entry, { write, done, note });
+        waiting.add(entry);
+        tryRow(entry);
+    });
+}
+
+async function tryRow(entry) {
+    if (!entry.write || entry.busy) return true;
+    const { write, done } = entry;
+    entry.busy = true;
+    const ok = await safely(() => write(entry.tries++ > 0));
+    entry.busy = false;
+    if (entry.write !== write) return tryRow(entry); // there is a newer row to write
+    waiting.delete(entry);
+    if (!ok) {
+        timer = timer || setTimeout(tryAgain, AGAIN_MS);
+        timer.unref();
+        if (waiting.size < MAX_WAITING) {
+            waiting.add(entry); // behind the others, so a row that MySQL never takes does not hold them up
+            return false;
+        }
+        if (!entry.note) lost.push(entry.at);
+        if (lost.length > 1000) lost.shift();
+    }
+    done(ok);
+    return ok;
+}
+
+// every row that waits, up to the first one that fails again
+async function tryAgain() {
+    timer = null;
+    for (const entry of waiting) if (!await tryRow(entry)) return;
+}
+
+// how many sign offs came in from one time to another (ms) that are not in the table, as far as this server knows
+const unrecorded = (from, to) => [...waiting].filter((entry) => !entry.note).map((entry) => entry.at).concat(lost).filter((at) => at >= from && at <= to).length;
+
+module.exports = { store, safely, reportOnce, tracingOn, rowFor, tryAgain, unrecorded, KEEP_DAYS, MAX_WAITING };
 // <Jun Kai end>
