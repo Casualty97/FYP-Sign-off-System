@@ -19,6 +19,7 @@ const MI_PC = ['disk', 'spike', 'timeOfDay', 'drift'];
 const MI_FALSE_MS = 30 * 60000;
 const MI_BACK_MS = 10 * 60000;
 const MI_STILL_MS = 20000;
+const MI_HEADER_MS = 130000; // two rounds of the header button
 const MI_HIGH = 85;
 const MI_FEED_ROWS = 3; // of "Recent activity" before "See all"
 const MI_DAY = 86400000;
@@ -125,22 +126,18 @@ function miIncident(id) {
 // What the newest check says about the fault of an open incident: 'gone' it was not found any more, 'old' nobody has looked for
 // a while (detection is off, quiet hours, no reading), '' it is there. The server sends it as look, and nothing for a test or a
 // closed incident. Only with '' may the page say that the fault is there now
-function miLook(inc) {
+function miLook(inc, o = mt.overview || {}) {
     if (!['gone', 'old'].includes(inc.look)) return '';
     // System Health checks the kiosk server too, also in quiet hours when the detection does not look for it. Its newest
     // check wins: a kiosk server that did not answer it is down, whatever the look before it said
-    // (on the other pages the newest answer for the header button knows it)
-    const o = (mt.header && !incidentsPageOpen() ? mt.header : mt.overview) || {}, answers = miIsKiosk(inc) && o.kioskServer ? o.kioskServer.answers : null;
+    const answers = miIsKiosk(inc) && o.kioskServer ? o.kioskServer.answers : null;
     // the same for a step of the visitor path that failed in the newest check
     const run = inc.detector === 'path' ? o.lastRun : null, step = run && (run.steps || []).find((x) => x.key === inc.subject);
     if (answers === false || (step && ['down', 'warn'].includes(step.state))) return '';
-    return inc.look === 'old' && answers === true ? 'gone' : miServerUnread(inc) ? 'old' : inc.look;
+    return inc.look === 'old' && answers === true ? 'gone' : miServerUnread(inc, o) ? 'old' : inc.look;
 }
 // the newest check of the kiosk server is too old, so nobody knows how it is now
-function miServerUnread(inc) {
-    const o = (mt.header && !incidentsPageOpen() ? mt.header : mt.overview) || {};
-    return miIsKiosk(inc) && !!o.kioskServer && o.kioskServer.stale === true;
-}
+const miServerUnread = (inc, o) => miIsKiosk(inc) && !!o.kioskServer && o.kioskServer.stale === true;
 
 // Why nobody has looked for the fault of this open incident lately, and what helps: [why, what to do]. It only repeats what
 // the status of the server says (GET /api/admin/aiops/status). null when that names no reason: the page then gives the time
@@ -196,15 +193,18 @@ function miDownAgain(check) {
 // after it, the sentence of the band says so (mtKioskDown), so no other place calls the fault over
 function miOver(inc) {
     const stage = miIsKiosk(inc) && !inc.test && !miDone(inc) ? miFixStage(inc) : null;
-    return stage && (stage[2] || stage[3]) ? (stage[3] !== 'back' ? '' : miServerUnread(inc) ? 'old' : 'fixed') : miLook(inc);
+    return stage && (stage[2] || stage[3]) ? (stage[3] !== 'back' ? '' : miServerUnread(inc, mt.overview || {}) ? 'old' : 'fixed') : miLook(inc);
 }
 const miIsOver = (inc) => ['gone', 'fixed'].includes(miOver(inc));
+
+// what the header button was told last, or {} when that is too old
+const miHeader = () => (mt.header && Date.now() - mt.header.readAt < MI_HEADER_MS ? mt.header : {});
 
 // What an open incident is for the number in the menu: '' it needs nobody, because its fault is over and it closes by itself, 'red'
 // a critical fault is there now, 'amber' every other one, also one that nobody has checked lately. The other pages go by the
 // newest look, like the header button there
 function miMenu(inc) {
-    const over = incidentsPageOpen() ? miOver(inc) : miLook(inc);
+    const over = incidentsPageOpen() ? miOver(inc) : miLook(inc, miHeader());
     if (['gone', 'fixed'].includes(over) && !miAtTablets(inc)) return '';
     return inc.severity === 'critical' && !over ? 'red' : 'amber';
 }
@@ -719,7 +719,7 @@ function miFixHtml(inc, data) {
         // only a fix that ran gets the green box
         return '<div class="mt-do"' + (fix.found === 'nothing' || !fix.sure ? '' : ' data-s="done"') + '>' + badge() + text + '</div>';
     }
-    // the fault is not there any more, and nothing has to be started or tried on the server
+    // the fault is over, and somebody still has to go to the tablets: every other one that is over has no box (miFaultView)
     if (miLook(inc) === 'gone') {
         return '<div class="mt-do"><p class="mt-go-q">Look at each tablet</p><p class="mt-go-why">' + miAtTablets(inc) + ' The newest check did not find the fault any more.' + (inc.look === 'gone' ? ' When it stays that way, the incident closes by itself.' : '') + '</p></div>';
     }
@@ -804,15 +804,19 @@ function miFixTopic(inc, fix) {
     return fix.state === 'running' || (check && check.state === 'checking') ? 'Being fixed' : 'What happened';
 }
 
-// The panel of a fault that is over is small (.is-over). One that gets small while somebody is at the page keeps its height, so
-// nothing under it moves to where they are about to press. It gives the place back when nobody has moved, pressed or typed for a
-// while. now: { key, small, box }, or null for a panel about something else
-function miHoldPanel(fault, now) {
-    const was = mi.view, small = !!now && now.small;
-    const hold = small && !!was && was.key === now.key && !mi.pop && !fault.hidden && Date.now() - mi.moved < MI_STILL_MS;
-    fault.style.minHeight = !hold ? '' : was.small ? fault.style.minHeight : fault.offsetHeight + 'px';
-    fault.classList.toggle('is-over', small);
+// The panel of a fault that is over is small (.is-over). One that gets small while somebody is at the page keeps its height and its
+// links stay where they were, so nothing moves to where they are about to press. It takes its small form when nobody has moved,
+// pressed or typed for a while. now: { key, small, box }, or null for a panel about something else. paint writes the body
+function miHoldPanel(fault, now, paint) {
+    const was = mi.view, small = !!now && now.small, foot = miPanelParts().foot;
+    const hold = small && !!was && was.key === now.key && (!was.small || !!fault.style.minHeight) && !mi.pop && !fault.hidden && Date.now() - mi.moved < MI_STILL_MS;
+    const first = hold && !was.small, top = first ? foot.offsetTop : 0;
+    if (first) fault.style.minHeight = fault.offsetHeight + 'px';
+    if (!hold) fault.style.minHeight = foot.style.transform = '';
+    fault.classList.toggle('is-over', small && !hold);
     mi.view = now;
+    if (paint) paint();
+    if (first) foot.style.transform = 'translateY(' + (top - foot.offsetTop) + 'px)';
 }
 
 function miFaultView(fault) {
@@ -851,9 +855,10 @@ function miFaultView(fault) {
     // file. One that closes while it is shown like this stays small
     const was = mi.view && mi.view.key === key && !mi.pop ? mi.view : {}, small = done ? !!was.small : miIsOver(inc), box = done ? !!was.box : look === 'fixed' || !!miAtTablets(inc);
     const from = typeof keyboardHolder === 'function' ? keyboardHolder() : document.activeElement, inside = !!from && fault.contains(from);
-    miHoldPanel(fault, { key, small, box });
+    miHoldPanel(fault, { key, small, box }, () => {
+        if (small) miSet(P.body, box ? '<div class="mt-todo"><div class="mt-go"><p class="mt-go-k">' + miFixTopic(inc, fix) + '</p>' + miFixHtml(inc, data) + '</div></div>' : miEffectHtml([['ok', miOverSays(inc)]]));
+    });
     if (small) {
-        miSet(P.body, box ? '<div class="mt-todo"><div class="mt-go"><p class="mt-go-k">' + miFixTopic(inc, fix) + '</p>' + miFixHtml(inc, data) + '</div></div>' : miEffectHtml([['ok', miOverSays(inc)]]));
         if (inside && !fault.contains(document.activeElement)) miGoToPanel();
         return;
     }

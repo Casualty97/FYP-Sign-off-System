@@ -56,52 +56,57 @@ function pageOf(incidents, o = overview(), status = { enabled: true, clearAfterM
 function signs(inc, o) {
     const p = pageOf([inc], o), { page } = p, body = p.show(), v = plain(page.run('(() => { const v = mtVerdict(), said = mtBandExtra(v); return { text: said.text, sub: said.sub, pill: said.pill || v.pill, chip: v.dot || v.pill }; })()'));
     const part = (name) => (new RegExp(`<p class="mt-go-${name}">(.*?)</p>`).exec(body) || [])[1];
-    return { band: v.text + ' | ' + words(v.sub), pill: v.pill, header: v.chip, tag: words(page.parts['mt-f-tag'].innerHTML) + ' (' + p.fault.dataset.tone + ')', means: words(page.run('miEffectHtml(miEffectRows(incidentsList[0], false))')),
-        next: [part('k'), part('q'), part('why')].filter(Boolean).join(' | '), body: words(body), known: body.includes('mt-known'), activity: page.run('miFeedRows()[0].kind') + ': ' + words(page.run('miFeedWhen(miFeedRows()[0])')), menu: p.menu() };
+    return { band: v.text + ' | ' + words(v.sub), pill: v.pill, header: v.chip, tag: words(page.parts['mt-f-tag'].innerHTML) + ' (' + p.fault.dataset.tone + ')',
+        next: [part('k'), part('q'), part('why')].filter(Boolean).join(' | ') || words(body), body: words(body), known: body.includes('mt-known'), activity: page.run('miFeedRows().find((r) => String(r.id) === "7").kind') + ': ' + words(page.run('miFeedWhen(miFeedRows().find((r) => String(r.id) === "7"))')), menu: p.menu() };
 }
 const mark = (gone) => ({ kioskDown: { id: 7, since: iso(NOW - 25 * MIN), gone } });
+const LONG_AGO = health(null, { stale: true, checkedAt: iso(NOW - 20 * MIN) });
 const questions = (more) => row({ detector: 'path', kind: 'fault', subject: 'questions', severity: 'critical', title: 'The questions do not load', ...more });
 const GOES = 'Nothing to do: the newest check did not find the fault any more.', CLOSES = GOES + ' The incident closes by itself once it has stayed away for 10 min.';
+const CAN = 'Visitors can sign off. | ', DOWN = 'Visitors can sign off, but the kiosk server does not answer. | ', BACK = 'Visitors can sign off, and the kiosk server is back up. | ', SEEN = '2 tablets are online. Checked 2 min ago.';
+const MISSED = 'The newest check did not find the last fault any more. ', UNREAD = (at) => `The last fault was found at ${at} and has not been checked lately. `, SERVER = ' The kiosk server was last checked 20 min ago, so its state now is not known.';
+const ALL_WELL = 'Visitors can sign off', RED = 'Fault: kiosk server', IS_BACK = 'Kiosk server is back up', PERSON = 'Your next step | A person has to look at this one | No fix can run for this one, so a person has to do it.', START = 'Your next step | Start the kiosk server | Fixes need approval, so it waits for you.';
+const OVER = 'Fault is over (grey)', UNKNOWN = 'Not checked lately (grey)', NOW_THERE = 'Fault found (red)', AGAIN = 'Open the kiosk page again on each tablet where the questions are missing.';
 
-// one row for each state: the incident, what the server knows, and what each sign says then
+// every state an incident can be in: the incident, what the server knows, and then what each sign says:
+// the sentence of the band, its pill, the header button, the tag of the panel, its next step or its one sentence, the right
+// column ("What was found"), the row in Recent activity, and the number in the menu
 const STATES = {
-    'there now': [cpu(), {}, { pill: 'Fault open', tag: 'Fault found (amber)', known: true, activity: 'bad: Open since 9:35 am', menu: '1 amber' }],
-    'over': [cpu({ look: 'gone' }), {}, { pill: 'Fault is over', tag: 'Fault is over (grey)', body: CLOSES, known: false, activity: 'over: Found 9:35 am. The newest check did not find it any more', menu: 'none' }],
-    'not checked lately': [cpu(OLD), {}, { pill: 'Incident open', tag: 'Not checked lately (grey)', known: true, activity: 'look: Open since 9:35 am. Last found at 8:30 am, not checked lately', menu: '1 amber' }],
-    'closed': [cpu(CLOSED), {}, { pill: 'Ready', tag: 'Closed (green)', known: true, activity: 'ok: Ended 9:58 am, closed by itself after 23 min', menu: 'none' }],
-    'kiosk server there now': [kiosk(), { ...mark(false), ...health(false) }, { pill: 'Fault found', header: 'Fault: kiosk server', tag: 'Fault found (red)', known: true, activity: 'bad: Open since 9:35 am. The fix "Start the kiosk server" waits for approval', menu: '1 red' }],
-    'kiosk server over': [kiosk({ look: 'gone' }), { ...mark(true), ...health(true) }, { pill: 'Checks passed', header: 'Kiosk server is back up', tag: 'Fault is over (grey)', body: CLOSES, known: false, activity: 'over: Found 9:35 am. The newest check did not find it any more', menu: 'none' }],
-    'kiosk server fixed': [kiosk({ fix: FIXED }), { ...mark(false), ...health(true) }, { pill: 'Checks passed', header: 'Kiosk server is back up', tag: 'Fix ran, checks passed (grey)', next: 'What happened', known: false, activity: 'over: Found 9:35 am. The checks after the fix passed', menu: 'none' }],
-    'kiosk server not checked lately': [kiosk(OLD), health(null, { stale: true }), { pill: 'Incident open', tag: 'Not checked lately (grey)', known: true, menu: '1 amber' }],
+    'there now': [cpu(), {}, CAN + SEEN, 'Fault open', ALL_WELL, 'Fault found (amber)', PERSON, true, 'bad: Open since 9:35 am', '1 amber'],
+    'over': [cpu({ look: 'gone' }), {}, CAN + MISSED + SEEN, 'Fault is over', ALL_WELL, OVER, CLOSES, false, 'over: Found 9:35 am. The newest check did not find it any more', 'none'],
+    'not checked lately': [cpu(OLD), {}, CAN + UNREAD('8:30 am') + SEEN, 'Incident open', ALL_WELL, UNKNOWN, PERSON, true, 'look: Open since 9:35 am. Last found at 8:30 am, not checked lately', '1 amber'],
+    'closed': [cpu(CLOSED), {}, CAN + SEEN, 'Ready', ALL_WELL, 'Closed (green)', 'How it ended', true, 'ok: Ended 9:58 am, closed by itself after 23 min', 'none'],
+    'kiosk server there now': [kiosk(), { ...mark(false), ...health(false) }, DOWN + 'The fix "Start the kiosk server" waits for a System Admin to approve it.', 'Fault found', RED, NOW_THERE, START, true, 'bad: Open since 9:35 am. The fix "Start the kiosk server" waits for approval', '1 red'],
+    'kiosk server over': [kiosk({ look: 'gone' }), { ...mark(true), ...health(true) }, BACK + 'The newest check found it working. Its incident closes when it stays that way.', 'Checks passed', IS_BACK, OVER, CLOSES, false, 'over: Found 9:35 am. The newest check did not find it any more', 'none'],
+    'kiosk server fixed': [kiosk({ fix: FIXED }), { ...mark(false), ...health(true) }, BACK + 'The fix "Start the kiosk server" worked: the kiosk server answers and serves the wall page and its data (checked 3 times). Proof: level 3 of 5, no test sign off was tried after it.', 'Checks passed', IS_BACK, 'Fix ran, checks passed (grey)', 'What happened', false, 'over: Found 9:35 am. The checks after the fix passed', 'none'],
     // it was over, and then no check of the server came any more: not known, also after a fix whose checks passed
-    'kiosk server over, then not checked': [kiosk({ look: 'gone' }), { ...mark(true), ...health(null, { stale: true, checkedAt: iso(NOW - 20 * MIN) }) }, { pill: 'Incident open', tag: 'Not checked lately (grey)', known: true, menu: '1 amber' }],
-    'kiosk server fixed, then not checked': [kiosk({ fix: FIXED }), { ...mark(false), ...health(null, { stale: true, checkedAt: iso(NOW - 20 * MIN) }) }, { pill: 'Incident open', tag: 'Not checked lately (grey)', known: true, menu: '1 amber' }],
+    'kiosk server not checked lately': [kiosk(OLD), LONG_AGO, CAN + UNREAD('8:30 am') + SEEN + SERVER, 'Incident open', ALL_WELL, UNKNOWN, START, true, 'look: Open since 9:35 am. Last found at 8:30 am, not checked lately', '1 amber'],
+    'kiosk server over, then not checked': [kiosk({ look: 'gone', last_seen_at: iso(NOW - 24 * MIN) }), { ...mark(true), ...LONG_AGO }, CAN + UNREAD('9:36 am') + SEEN + SERVER, 'Incident open', ALL_WELL, UNKNOWN, START, true, 'look: Open since 9:35 am. Last found at 9:36 am, not checked lately', '1 amber'],
+    'kiosk server fixed, then not checked': [kiosk({ fix: FIXED, last_seen_at: iso(NOW - 24 * MIN) }), { ...mark(false), ...LONG_AGO }, CAN + UNREAD('9:36 am') + SEEN + SERVER, 'Incident open', ALL_WELL, UNKNOWN, 'What happened', true, 'look: Open since 9:35 am. Last found at 9:36 am, not checked lately', '1 amber'],
     // nobody looks for the fault, but System Health saw the server answer: over, and nothing says when it closes
-    'kiosk server answers, nobody looks': [kiosk(OLD), health(true), { pill: 'Fault is over', tag: 'Fault is over (grey)', body: GOES, known: false, menu: 'none' }],
+    'kiosk server answers, nobody looks': [kiosk(OLD), health(true), CAN + MISSED + SEEN, 'Fault is over', ALL_WELL, OVER, GOES, false, 'over: Found 9:35 am. The newest check did not find it any more', 'none'],
     // the look from before did not find it, and the newest check of System Health got no answer
-    'kiosk server down again': [kiosk({ look: 'gone' }), { ...mark(false), ...health(false) }, { pill: 'Fault found', header: 'Fault: kiosk server', tag: 'Fault found (red)', known: true, menu: '1 red' }],
-    'kiosk server, its fix runs': [kiosk({ look: 'gone', fix: { ...OFFER, state: 'running' } }), { ...mark(true), ...health(true) }, { pill: 'Fixing', header: 'Fault: kiosk server', tag: 'Fault found (red)', next: 'Being fixed', known: true, activity: 'bad: Open since 9:35 am. The fix "Start the kiosk server" is running', menu: '1 red' }],
+    'kiosk server down again': [kiosk({ look: 'gone' }), { ...mark(false), ...health(false) }, DOWN + 'The fix "Start the kiosk server" waits for a System Admin to approve it.', 'Fault found', RED, NOW_THERE, START, true, 'bad: Open since 9:35 am. The fix "Start the kiosk server" waits for approval', '1 red'],
+    'kiosk server, its fix runs': [kiosk({ look: 'gone', fix: { ...OFFER, state: 'running' } }), { ...mark(true), ...health(true) }, DOWN + 'The fix "Start the kiosk server" is running, about 30 seconds.', 'Fixing', RED, NOW_THERE, 'Being fixed', true, 'bad: Open since 9:35 am. The fix "Start the kiosk server" is running', '1 red'],
     // the server answers after the fix, but its wall page does not load: a person has to look
-    'kiosk server, no wall page': [kiosk({ look: 'gone', fix: { ...FIXED, check: { ...FIXED.check, state: 'not-verified', wall: false } } }), { ...mark(true), ...health(true) }, { header: 'Fault: kiosk server', tag: 'Fault found (red)', known: true, menu: '1 red' }],
+    'kiosk server, no wall page': [kiosk({ look: 'gone', fix: { ...FIXED, check: { ...FIXED.check, state: 'not-verified', wall: false } } }), { ...mark(true), ...health(true) }, 'Visitors can sign off, but the wall page does not load from the kiosk server. | The fix "Start the kiosk server" started. The kiosk server answers, but the wall page or its data does not load from it. This one needs a person.', 'Fault found', RED, NOW_THERE, 'What happened', true, 'bad: Open since 9:35 am', '1 red'],
     // a fix that failed, and then the server was started by hand
-    'kiosk server over after a fix that failed': [kiosk({ look: 'gone', fix: { ...FIXED, state: 'failed', found: 'start' } }), { ...mark(true), ...health(true) }, { pill: 'Checks passed', tag: 'Fault is over (grey)', body: CLOSES, known: false, menu: 'none' }],
+    'kiosk server over after a fix that failed': [kiosk({ look: 'gone', fix: { ...FIXED, state: 'failed', found: 'start' } }), { ...mark(true), ...health(true) }, BACK + 'The newest check found it working. Its incident closes when it stays that way.', 'Checks passed', IS_BACK, OVER, CLOSES, false, 'over: Found 9:35 am. The newest check did not find it any more', 'none'],
     // the questions load again, but a tablet that showed none keeps its empty page until somebody opens it again
-    'questions over': [questions({ look: 'gone' }), {}, { pill: 'Fault is over', tag: 'Fault is over (grey)', next: 'Your next step | Look at each tablet | Open the kiosk page again on each tablet where the questions are missing. The newest check did not find the fault any more. When it stays that way, the incident closes by itself.', known: false, menu: '1 amber' }],
-    'all tablets, one reports again': [row({ detector: 'tablets', kind: 'all-offline', title: 'All tablets offline', look: 'gone' }), {}, { tag: 'Fault is over (grey)', body: CLOSES + ' At least one tablet reports again. Each one that is still silent has an incident of its own.', known: false, menu: 'none' }],
-    'a test': [cpu({ test: true, look: null }), {}, { pill: 'Test incident', tag: 'Test incident (amber)', known: true, menu: '1 amber' }]
+    'questions over': [questions({ look: 'gone' }), {}, CAN + MISSED + AGAIN + ' ' + SEEN, 'Fault is over', ALL_WELL, OVER, `Your next step | Look at each tablet | ${AGAIN} The newest check did not find the fault any more. When it stays that way, the incident closes by itself.`, false, 'over: Found 9:35 am. The newest check did not find it any more', '1 amber'],
+    'all tablets, one reports again': [row({ detector: 'tablets', kind: 'all-offline', title: 'All tablets offline', look: 'gone' }), {}, CAN + MISSED + SEEN, 'Fault is over', ALL_WELL, OVER, CLOSES + ' At least one tablet reports again. Each one that is still silent has an incident of its own.', false, 'over: Found 9:35 am. The newest check did not find it any more', 'none'],
+    'a test': [cpu({ test: true, look: null }), {}, CAN + SEEN, 'Test incident', ALL_WELL, 'Test incident (amber)', PERSON, true, 'test: Open since 9:35 am', '1 amber']
 };
 
 test('every sign says the same in every state of an incident', () => {
-    for (const [name, [inc, o, wanted]] of Object.entries(STATES)) {
+    for (const [name, [inc, o, band, pill, header, tag, next, known, activity, menu]] of Object.entries(STATES)) {
         const said = signs(inc, overview(o));
-        assert.deepEqual(Object.fromEntries(Object.keys(wanted).map((k) => [k, said[k]])), wanted, name);
+        assert.deepEqual(said, { band, pill, header, tag, next, known, activity, menu, body: said.body }, name);
         // whatever the state: what needs nobody has no number and no old causes, and nothing over is called open
-        if (said.menu === 'none' && inc.status === 'open') assert.doesNotMatch([said.pill, said.activity, said.body].join(' '), /\bopen\b|Open since|Flagged|Possible|Approve|Try again/, name);
-        if (/Fault found|Not checked lately/.test(said.tag)) assert.notEqual(said.menu, 'none', name);
-        assert.equal(/ red$/.test(said.menu), /\(red\)/.test(said.tag), name + ': red in the menu is red in the panel');
+        if (menu === 'none' && inc.status === 'open') assert.doesNotMatch([pill, activity, said.body].join(' '), /\bopen\b|Open since|Flagged|Possible|Approve|Try again/, name);
+        if (/Fault found|Not checked lately/.test(tag)) assert.notEqual(menu, 'none', name);
+        assert.equal(/ red$/.test(menu), /\(red\)/.test(tag), name + ': red in the menu is red in the panel');
     }
-    const said = signs(questions({ look: 'gone' }), overview());
-    assert.match(said.band, /did not find the last fault any more\. Open the kiosk page again on each tablet where the questions are missing\. 2 tablets/);
 });
 
 test('beside another sentence the pill does not call a fault open that is over', () => {
@@ -138,39 +143,50 @@ test('the minute timer reads the open incidents only while there are some', asyn
     assert.deepEqual(await asked({ open: 0 }, []), [1, 'none']);
     assert.deepEqual(await asked({ open: 2, critical: 1 }, [cpu({ look: 'gone' }), cpu({ id: 8 })]), [2, '1']);
     assert.deepEqual(await asked({ open: 2, critical: 1 }, null), [2, '2']);
+    // the summary on System Health reads both: a list that is missing in the answer is not an empty one
+    const p = pageOf([]);
+    p.page.set({ answer: async (url) => (/status$/.test(url) ? { status: { enabled: true, counts: { open: 2, critical: 0 } } } : {}) });
+    p.page.run('incidentsFetch = answer;');
+    await p.page.run('incidentsQuick()');
+    assert.equal(p.badge.textContent, '2');
 });
 
 test('on the other pages the number goes with the header button there', () => {
-    const off = (inc, header, o) => { const p = pageOf([inc], o); p.page.parts['maintenance-page'].classList.toggle('active', false); p.page.set({ header }); p.page.run('mt.header = header'); return p.menu(); };
+    const off = (inc, header, o) => { const p = pageOf([inc], o); p.page.parts['maintenance-page'].classList.toggle('active', false); p.page.set({ header }); p.page.run('mt.header = header && { readAt: Date.now() - 60000, ...header }'); return p.menu(); };
     // the checks after a fix passed, and the newest look is from before: the header button still says fault
     assert.equal(off(kiosk({ fix: FIXED }), { ...mark(false), ...health(true) }), '1 red');
     assert.equal(off(kiosk({ look: 'gone', fix: FIXED }), { ...mark(true), ...health(true) }), 'none');
     assert.equal(off(kiosk({ look: 'gone' }), { ...mark(false), ...health(false) }), '1 red', 'it went down again after that look');
     // the overview is from the last visit of the page. When the newest answer did not come, it does not count any more
     const kept = overview(health(true));
-    assert.deepEqual([off(kiosk(OLD), {}, kept), off(kiosk(OLD), health(true), kept), off(kiosk(OLD), null, undefined)], ['1 amber', 'none', '1 amber']);
+    assert.deepEqual([off(kiosk(OLD), null, kept), off(kiosk(OLD), health(true), kept), off(kiosk(OLD), { ...health(true), readAt: NOW - 3 * MIN }, kept)], ['1 amber', 'none', '1 amber']);
 });
 
 test('a panel that gets small while somebody is there moves nothing, and gives the place back when nobody is', () => {
     const p = pageOf([kiosk()], overview(health(true))), { page, fault } = p, gone = kiosk({ look: 'gone' }), small = () => fault.classList.contains('is-over');
     let clock = NOW;
+    // the links stand under what was found, and higher without it
+    const foot = page.parts['mt-f-foot'];
+    Object.defineProperty(foot, 'offsetTop', { get: () => (page.parts['mt-f-body'].innerHTML.includes('mt-known') ? 330 : 150) });
+    const place = () => [fault.style.minHeight || '', foot.style.transform || '', small()];
     const wait = (ms) => { clock += ms; page.set({ clock: { now: clock } }); };
     Object.assign(fault, { offsetHeight: 420, hidden: false });
     page.run('mi.moved = Date.now()');
     assert.match(p.show(), /data-act="approve"/);
-    assert.deepEqual([fault.style.minHeight || '', small()], ['', false]);
+    assert.deepEqual(place(), ['', '', false]);
     const body = p.show(gone);
-    assert.deepEqual([fault.style.minHeight, small(), /<button/.test(body)], ['420px', true, false], 'nothing in it can be pressed by mistake');
+    assert.deepEqual(place(), ['420px', 'translateY(180px)', false], 'the links under it stay where they were');
+    assert.doesNotMatch(body, /<button|mt-known/, 'and nothing else in it can be pressed');
     fault.offsetHeight = 421;
     wait(19000);
     p.show(gone);
-    assert.equal(fault.style.minHeight, '420px');
+    assert.deepEqual(place(), ['420px', 'translateY(180px)', false]);
     wait(2000);
     p.show(gone);
-    assert.equal(fault.style.minHeight, '', 'nobody moved, pressed or typed for 20 seconds');
+    assert.deepEqual(place(), ['', '', true], 'nobody moved, pressed or typed for 20 seconds');
     page.run('mi.moved = Date.now()');
     p.show(gone);
-    assert.equal(fault.style.minHeight, '', 'and it does not grow again');
+    assert.deepEqual(place(), ['', '', true], 'and it does not grow again');
     // it closes while it is shown: still one sentence
     wait(5 * MIN);
     const closed = { ...gone, ...CLOSED, resolved_at: iso(clock) };

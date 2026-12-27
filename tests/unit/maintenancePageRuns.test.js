@@ -248,6 +248,32 @@ test('after an overview that failed, a good status opens the page with that stat
     assert.deepEqual([p.head(), p.button()[0]], [FINE, 'ok']);
 });
 
+test('on the other pages the number in the menu goes by the newest answer about the checks, and by none that is old', QUICK, async () => {
+    const p = await goodPage(), knows = () => JSON.stringify(p.run('(miHeader().kioskServer || {}).answers'));
+    const ask = async (answers) => { p.run('refreshMaintenanceDot(true)'); await p.last(STATUS).answer({ success: true, status: { ...status(p.t), kioskServer: { answers } } }); };
+    assert.equal(knows(), 'true');
+    p.leave();
+    assert.equal(knows(), 'true', 'the overview the page read last');
+    await ask(false);
+    assert.equal(knows(), 'false');
+    // one that was asked before the page read a newer overview does not count
+    p.run('refreshMaintenanceDot(true)');
+    const late = p.last(STATUS);
+    await p.pass(1000);
+    await p.open();
+    await p.last(OVERVIEW).answer({ success: true, overview: whole(p.t) });
+    p.leave();
+    await late.answer({ success: true, status: { ...status(p.t), kioskServer: { answers: false } } });
+    assert.equal(knows(), 'true');
+    // the newest question got no answer
+    p.run('refreshMaintenanceDot(true)');
+    await p.last(STATUS).fail();
+    assert.equal(knows(), undefined);
+    await ask(true);
+    p.t += 131000;
+    assert.equal(knows(), undefined, 'older than two rounds, for example after the PC slept');
+});
+
 test('a status that was asked before the newest overview changes nothing', QUICK, async () => {
     for (const end of [(p) => p.last(STATUS).answer({ success: true, status: status(p.t - 60000) }), (p) => p.last(STATUS).fail()]) {
         const p = await goodPage();

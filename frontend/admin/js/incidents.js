@@ -717,7 +717,7 @@ async function incidentsQuick() {
                 incidentsFetch('/api/admin/aiops/incidents?status=open&limit=100')
             ]);
             incidentsQuickData = { at: Date.now(), status: status.status || {}, open: Array.isArray(list.incidents) ? list.incidents : [], error: null };
-            renderIncidentsBadge(incidentsQuickData.status, incidentsQuickData.open);
+            renderIncidentsBadge(incidentsQuickData.status, list.incidents);
         } catch (error) {
             incidentsQuickData = { at: Date.now(), status: null, open: [], error: error.message };
         }

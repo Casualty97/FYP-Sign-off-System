@@ -427,6 +427,7 @@ async function mtLoad(source) {
         if (source === 'overview') {
             // overviewFrom: the database panel ends only on an overview asked after the database answered again
             mt.overview = data.overview; mt.failed = false; mt.overviewStale = false; mt.failStatus = null; mt.overviewFrom = from; mt.overviewReadAt = mt.stateReadAt = Date.now();
+            mt.header = { ...data.overview, readAt: mt.stateReadAt };
         } else if (source === 'health') {
             mt.health = data.health && data.health.checks;
             mt.healthAt = data.health ? data.health.checkedAt || null : null;
@@ -527,16 +528,16 @@ async function refreshMaintenanceDot(force, land) {
     const old = () => (incidentsPageOpen() && mt.loaded) || (mt.overviewFrom !== null && mt.overviewFrom > from);
     try {
         const data = await mtAsk('/api/admin/maintenance/status', 8000);
-        mt.header = data.status; // the number in the menu goes by the same answer (miLook in maintenanceIncidents.js)
         if (!old()) {
+            mt.header = { ...data.status, readAt: Date.now() }; // the number in the menu goes by it too (miHeader in maintenanceIncidents.js)
             mtPaintDot(maintenanceVerdict.verdict(data.status, {}));
             // the page opens with the overview it kept: a click on a red button must not show the old green one first
             if (mt.overview) { mt.overview = Object.assign({}, mt.overview, data.status); mt.failed = false; mt.stateReadAt = Date.now(); }
         }
         if (land && mtShouldLand(data.status, land)) openIncidentsPage();
     } catch (err) {
-        mt.header = {};
         if (err.status === 401 || old()) return;
+        mt.header = null;
         mtPaintDot(maintenanceVerdict.verdict(null, { failed: true }));
         mtLost(err);
     }
