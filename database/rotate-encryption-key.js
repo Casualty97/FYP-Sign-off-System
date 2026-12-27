@@ -28,7 +28,7 @@ const crypto = require('crypto');
 const ROOT = path.join(__dirname, '..');
 const DEV_KEY = crypto.createHash('sha256').update('rp-esg-kiosk-development-email-key').digest('hex'); // auth.js fallback
 const COLUMNS = [
-    { table: 'users', column: 'email_encrypted' },
+    { table: 'users', column: 'email_encrypted', keep: ', last_visit = last_visit' }, // else MySQL sets it to now for every visitor
     { table: 'lost_found_reports', column: 'contact_info_encrypted' },
 ];
 const REAL_DATABASE = 'dp_kiosk_db';
@@ -255,14 +255,14 @@ async function main(args) {
         let moved = 0;
         await conn.beginTransaction();
         try {
-            for (const { table, column } of columns) {
+            for (const { table, column, keep = '' } of columns) {
                 const [rows] = await conn.query(`SELECT id, ${column} AS value FROM ${table} WHERE ${column} IS NOT NULL AND ${column} <> '' ORDER BY id FOR UPDATE`);
                 for (const row of rows) {
                     const step = plan(row.value, oldKey, newKey);
                     if (step.action !== 'move') continue;
                     const value = encrypt(newKey, step.text);
                     if (decrypt(newKey, value) !== step.text) throw new Error(`${table} ${row.id}: the new value does not decrypt to the same text`);
-                    const [result] = await conn.query(`UPDATE ${table} SET ${column} = ? WHERE id = ? AND ${column} = ?`, [value, row.id, row.value]);
+                    const [result] = await conn.query(`UPDATE ${table} SET ${column} = ?${keep} WHERE id = ? AND ${column} = ?`, [value, row.id, row.value]);
                     if (result.affectedRows !== 1) throw new Error(`${table} ${row.id} changed during the rotation`);
                     moved++;
                 }

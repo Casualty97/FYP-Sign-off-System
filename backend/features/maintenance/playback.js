@@ -13,6 +13,7 @@ const { STEP_TIMEOUT_MS } = require('./probes');
 const { GUARD_MS, PHOTO_FAILED } = require('./saveCheck');
 const { RULES } = require('./detector');
 const twinFeed = require('../trace/twinFeed');
+const { onceEach } = require('../trace/bothSides');
 
 const MIN = 60000;
 const HOUR = 60 * MIN;
@@ -196,8 +197,12 @@ async function episodeEvents(ids) {
     return { byId, capped };
 }
 
-// journeys and readEpisodes are swapped in by the tests
-async function load(from, to, { journeys = twinFeed.between, readEpisodes = episodeEvents } = {}) {
+// saved: the reader of the saved feedback without a journey, which can wait 8 s when that table is locked. Only the incident file
+// hands it in (impact.js), because the playback page shows none of it. journeys and readEpisodes are swapped in by the tests
+async function load(from, to, { saved = null, journeys = twinFeed.between, readEpisodes = episodeEvents } = {}) {
+    // The saved feedback without a journey first and the journeys after it: one that is saved between the two reads is then in
+    // the journeys. The other way round it would be in neither. null when it cannot be read
+    const alone = saved ? Promise.resolve().then(() => saved(from, to)).catch(() => null) : Promise.resolve();
     const [health, walks, incidents, load, traces, snaps, reasons] = await Promise.all([
         all('SELECT check_key, UNIX_TIMESTAMP(checked_at) * 1000 AS t, status, summary FROM health_check_results WHERE checked_at >= ? AND checked_at <= ? ORDER BY checked_at LIMIT ?', [new Date(from - LEAD_MS), new Date(to), MAX_HEALTH]),
         all('SELECT UNIX_TIMESTAMP(checked_at) * 1000 AS t, state, run_trigger, steps FROM maintenance_checks WHERE checked_at >= ? AND checked_at <= ? ORDER BY checked_at LIMIT ?', [new Date(from - LEAD_MS), new Date(to), MAX_WALKS]),
@@ -207,7 +212,7 @@ async function load(from, to, { journeys = twinFeed.between, readEpisodes = epis
         all('SELECT FLOOR(UNIX_TIMESTAMP(sampled_at) / 60) AS m, UNIX_TIMESTAMP(MAX(sampled_at)) * 1000 AS last, AVG(cpu_percent) AS cpu, AVG(memory_percent) AS mem, AVG(gpu_percent) AS gpu, AVG(disk_percent) AS disk FROM hardware_samples WHERE sampled_at >= ? AND sampled_at <= ? GROUP BY m ORDER BY m LIMIT ?', [new Date(from - 11 * MIN), new Date(to), MAX_LOAD]).catch(() => null),
         // the feedback received in the stretch, read on the twin feed's own small pool; null when it cannot be read, so
         // the page can tell "none received" from "not known"
-        Promise.resolve().then(() => journeys(from, to)).catch(() => null),
+        alone.then(() => journeys(from, to)).catch(() => null),
         // the snapshots and the step reasons only exist after migration 018: before it, or when they cannot be read,
         // the page keeps saying "Not recorded then" for those parts and the rest still plays
         // (a database without migration 022 is read without the alarms column)
@@ -224,7 +229,7 @@ async function load(from, to, { journeys = twinFeed.between, readEpisodes = epis
     const shown = incidents.filter((r) => !isTest(r));
     // events that cannot be read leave every incident on its row's times, as before
     const episodes = await readEpisodes(shown.map((r) => r.id)).catch(() => null);
-    const fb = traces === null ? null : traces.map((r) => ({ ...r, t: r.received_at ? new Date(r.received_at).getTime() : null }))
+    const fb = traces === null ? null : onceEach(traces).map((r) => ({ ...r, t: r.received_at ? new Date(r.received_at).getTime() : null }))
         .filter((r) => Number.isFinite(r.t));
     // a stretch with more feedback than the read keeps is cut at the last one read, so the page can say so after it
     const cut = traces !== null && traces.length >= twinFeed.BETWEEN_MAX && fb.length ? fb[fb.length - 1].t : null;
@@ -247,6 +252,7 @@ async function load(from, to, { journeys = twinFeed.between, readEpisodes = epis
         }),
         load: load === null ? null : load.map((r) => ({ t: ms(r.last), cpu: pct(r.cpu), mem: pct(r.mem), gpu: pct(r.gpu), disk: pct(r.disk) })),
         journeys: fb,
+        ...(saved ? { saved: await alone } : {}),
         journeysCut: cut,
         capped: (traces !== null && traces.length >= twinFeed.BETWEEN_MAX) || health.length >= MAX_HEALTH || walks.length >= MAX_WALKS || incidents.length >= MAX_INCIDENTS || Boolean(episodes && episodes.capped)
     };

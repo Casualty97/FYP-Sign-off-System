@@ -92,19 +92,21 @@ function restAt(leaf, load, leaves, { holdMs, floatMs }) {
 
 // The line in the Recent feedback card: how far back the tree goes now, or what keeps all leaves away. It follows leafNow() and
 // placeOf(), and it is null, so not shown, when one of its parts is not known for sure
-// f: { now, max, bare, hidden, noTree, leaves: { list, until } (newestLeaves), wall }
-function treeText({ now, max, bare, hidden, noTree, leaves: { list, until }, wall }) {
+// f: { now, max, auto (the number of leaves gives the stage), bare, hidden, noTree, leaves: { list, until } (newestLeaves), wall }
+const NO_LEAF = 'The tree has no leaf of this year.';
+function treeText({ now, max, auto, bare, hidden, noTree, leaves: { list, until }, wall }) {
     const lastAt = wall.lastAt ? Date.parse(wall.lastAt) : null, sure = list.filter((l) => l.sure), last = list[max - 1];
     if (noTree || wall.state === 'no-tree') return 'The saved layout of the wall has no tree.';
     if (hidden) return 'The wall shows no leaves, because "Show a leaf for each feedback on the 3D tree" is switched off in the tree settings.';
-    if (bare) return 'The tree shows no leaves now, because its growth stage is 0.';
+    // on 1 January the stage is 0 in Auto because the year is new, and nobody has to look for a setting that was changed
+    if (bare) return auto && !list.length && !until ? NO_LEAF : 'The tree shows no leaves now, because its growth stage is 0.';
     if (bare === null || list.some((l) => l.createdAt > now + SLACK_MS)) return null; // or the clock of the server was put back
     if (wall.state === 'unused') return 'No wall page has loaded its leaves in the last 7 days.';
     if (wall.state === 'silent' || wall.state === 'not-seen') return `The wall has not loaded its leaves since ${time(lastAt, now)}, so its page may be closed or frozen.`;
     // whether a wall asks for them now is not known, for example while the kiosk server does not answer
     if (wall.state !== 'closed' && !(wall.state === 'running' && now - lastAt <= LATE_MS)) return null;
     if (max < 3) return null; // the 2D tree can keep 3 all the same (tree.js)
-    if (!last) return until ? null : list.length ? 'The tree still has room, so it keeps every leaf of this year.' : 'The tree has no leaf of this year.';
+    if (!last) return until ? null : list.length ? 'The tree still has room, so it keeps every leaf of this year.' : NO_LEAF;
     // a leaf that the tree may leave out stands before it, or newer ones than this were not read
     if (sure[max - 1] !== last || last.createdAt <= until) return null;
     return `The tree has room for the newest ${max} leaves. The oldest of them now is from ${time(last.createdAt, now)}.`;
@@ -309,9 +311,10 @@ const treeSettings = {
 // the times of the arrival as the walls read them: a setting that is missing or no number counts as its default
 const within = (value, fallback, least, most) => (value === undefined || value === null || value === '' || !Number.isFinite(Number(value)) ? fallback : Math.min(most, Math.max(least, Number(value))));
 const arrival = (tree) => ({ holdMs: within(tree.leafShowcaseSeconds, 12, 0, 30) * 1000, floatMs: within(tree.leafFloatMs, 7200, 2000, 20000) });
+const isAuto = (tree) => require('../parameters/treeStage').normalizeTreeStageMode(tree.treeStageMode) === 'auto';
 async function isBare(tree, newest, count) {
-    const { normalizeTreeStageMode, stageForLeafCount } = require('../parameters/treeStage');
-    if (normalizeTreeStageMode(tree.treeStageMode) !== 'auto') return Math.round(Number(tree.treeStage) || 0) <= 0;
+    const { stageForLeafCount } = require('../parameters/treeStage');
+    if (!isAuto(tree)) return Math.round(Number(tree.treeStage) || 0) <= 0;
     const known = await newest, bare = (leaves) => stageForLeafCount(leaves, tree.leafThresholds) <= 0;
     if (!known) return null; // its place is not known either then, and a database in trouble is not asked for all leaves
     return bare(known.live[0]) && (bare(known.live[1]) || bare(await count()));
@@ -322,7 +325,7 @@ const wallNow = () => require('../maintenance/wallPresence').sure();
 async function treeLine({ run, now: clockNow = Date.now, wall = wallNow, settings = treeSettings }) {
     const tree = await settings.read(), nowMs = clockNow(), max = leavesShown(tree), leaves = sharedLeaves(run, new Date(nowMs).getFullYear(), max);
     const bare = await isBare(tree, leaves, () => Promise.reject(new Error('not counted'))).catch(() => null);
-    return treeText({ now: nowMs, max, bare, hidden: tree.hidden, noTree: tree.noTree, leaves: await leaves, wall: await wall() });
+    return treeText({ now: nowMs, max, auto: isAuto(tree), bare, hidden: tree.hidden, noTree: tree.noTree, leaves: await leaves, wall: await wall() });
 }
 
 // { leaf, email } of a row of submission_traces, read now, and row, the record that was found. record: the same as a promise,

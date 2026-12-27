@@ -87,8 +87,8 @@ function writeAutomationState(next) {
 }
 
 // A visitor seen in the minute before the records were collected, or later, is never deleted (a kiosk save takes
-// seconds between its last_visit update and its feedback insert). Only that minute counts: other updates also move
-// last_visit (the consent clean-up does), and a wider window would keep those visitors past their keep period.
+// seconds between its last_visit update and its feedback insert). Only that minute counts: older versions also moved
+// last_visit at other updates (the consent clean-up did), and a wider window would keep those visitors past their keep period.
 function recentGuard(collectedAt) {
     return new Date(collectedAt.getTime() - RECENT_VISIT_MS);
 }

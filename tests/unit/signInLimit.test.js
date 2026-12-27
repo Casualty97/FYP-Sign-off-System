@@ -87,10 +87,10 @@ app.use('/api/admin', adminRoutes);
 app.use('/api/admin/data-export', require('../../backend/features/archive/exportRoutes'));
 app.use((err, req, res, next) => (res.headersSent ? next(err) : res.status(500).send('failed')));
 
-function post(url, typed, address = '10.0.0.9', signedIn = undefined) {
+function post(url, typed, address = '10.0.0.9', signedIn = undefined, method = 'POST') {
     return new Promise((resolve) => {
         const req = new http.IncomingMessage({ remoteAddress: address, readable: true });
-        Object.assign(req, { method: 'POST', url, headers: { host: 'kiosk' }, typed, signedIn });
+        Object.assign(req, { method, url, headers: { host: 'kiosk' }, typed, signedIn });
         const res = new http.ServerResponse(req);
         const parts = [];
         res.assignSocket(new Writable({ write(chunk, encoding, done) { parts.push(chunk); done(); } }));
@@ -266,10 +266,10 @@ test('every route that asks for the password again counts a wrong one', async ()
     const routes = [
         ['lost-found-reports/1/contact'], ['lost-found-reports/export.csv'], ['archive/delete-selected', { feedbackIds: [1] }],
         ['archive/delete-by-date', { beforeDate: '2026-01-01' }], ['verify-photo-access'], ['decrypt-email', { feedbackId: 1 }], ['verify-password'],
-        ['download-excel'], ['download-archive-excel'], ['download-photos'], ['data-export/unlock']
+        ['download-excel'], ['download-archive-excel'], ['download-photos'], ['data-export/unlock'], ['feedback/5', {}, 'DELETE']
     ];
-    for (const [i, [route, more]] of routes.entries()) {
-        const one = () => post(`/api/admin/${route}`, { ...more, password: 'wrong' }, `10.0.2.${i}`, ADMIN);
+    for (const [i, [route, more, method]] of routes.entries()) {
+        const one = () => post(`/api/admin/${route}`, { ...more, password: 'wrong' }, `10.0.2.${i}`, ADMIN, method);
         for (let n = 0; n < 20; n++) assert.ok([401, 403].includes((await one()).status), `${route}: a wrong password is refused as one`);
         assert.equal((await one()).status, 429, `${route}: the 21st waits`);
     }

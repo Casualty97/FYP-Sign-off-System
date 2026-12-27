@@ -1425,7 +1425,7 @@ router.put('/feedback/:id', auth.requireAuth, auth.requireAdmin, (req, res) => {
 });
 
 // Delete feedback - with photo deletion and proper cascade
-router.delete('/feedback/:id', auth.requireAuth, async (req, res) => {
+router.delete('/feedback/:id', auth.requireAuth, requestLimit.passwordChecks, async (req, res) => { // <Jun Kai/> the limit for wrong passwords
     const { id } = req.params;
     const username = req.session.user.username;
     
@@ -1470,6 +1470,8 @@ router.delete('/feedback/:id', auth.requireAuth, async (req, res) => {
             });
         }
         
+        // <Jun Kai/> the password is checked here too, not only by the window of the page
+        ownPassword(req, res, () => {
         console.debug('✅ Authorized deletion by:', username, '(', user.role, ')');
     
     try {
@@ -1539,6 +1541,7 @@ router.delete('/feedback/:id', auth.requireAuth, async (req, res) => {
         console.error('❌ Unexpected error:', error);
         res.status(500).json({ error: 'Unexpected error: ' + error.message });
     }
+        }); // <Jun Kai/> ownPassword
     }); // Close db.get callback
 });
 
@@ -3340,10 +3343,10 @@ router.put('/users/:id', auth.requireAuth, auth.requireAdmin, ensureEmailColumn,
 // POST /data-export/unlock lives in backend/features/archive/exportRoutes.js (mounted at /api/admin/data-export)
 
 // Re-check the logged-in admin's password before a destructive action (feedback delete).
-router.post('/verify-password', auth.requireAuth, requestLimit.passwordChecks, (req, res) => {
+function ownPassword(req, res, next) {
     const password = req.body && req.body.password;
     const username = req.session.user.username;
-    if (!password) return res.status(400).json({ success: false, error: 'Password required' });
+    if (!password) return res.status(400).json({ success: false, error: 'Password required. If you typed one, load the page again and try once more.' });
 
     db.get('SELECT password_hash FROM admin_users WHERE username = ? AND is_active = 1', [username], async (err, row) => {
         if (err) return res.status(500).json({ success: false, error: 'Database error' });
@@ -3353,9 +3356,11 @@ router.post('/verify-password', auth.requireAuth, requestLimit.passwordChecks, (
             logAudit('PASSWORD_VERIFY_FAILED', username, null, null, req);
             return res.status(403).json({ success: false, error: 'Invalid password' });
         }
-        res.json({ success: true });
+        next();
     });
-});
+}
+
+router.post('/verify-password', auth.requireAuth, requestLimit.passwordChecks, ownPassword, (req, res) => res.json({ success: true }));
 
 // ==================== 13. EXPORT/IMPORT ROUTES ====================
 
@@ -4454,6 +4459,21 @@ Backup includes all files in the uploads directory.`;
 
 // ==================== 18. SAVED THEMES ROUTES ====================
 
+// <Jun Kai start> A theme is an object of colours. The database gives a JSON column back already read, so a theme that was
+// saved as a text comes back as a text, and reading that text once more threw inside the callback and ended the server.
+const isThemeData = (data) => data !== null && typeof data === 'object' && !Array.isArray(data);
+// a damaged theme comes back without colours: the page opens and the theme can be deleted
+function readThemeData(stored) {
+    let data = stored;
+    if (typeof stored === 'string') { try { data = JSON.parse(stored); } catch { data = null; } }
+    return isThemeData(data) ? data : {};
+}
+// the text to save, or null for anything that is no theme. An object nested thousands of levels deep cannot be written
+function writeThemeData(data) {
+    if (!isThemeData(data)) return null;
+    try { return JSON.stringify(data); } catch { return null; }
+}
+// <Jun Kai end>
 
 // GET /api/admin/saved-themes
 // Get all saved themes for the current logged-in user
@@ -4483,12 +4503,7 @@ router.get('/saved-themes', auth.requireAuth, (req, res) => {
         }
         
         // Parse JSON theme_data for each theme
-        const themes = rows.map(row => ({
-            ...row,
-            theme_data: typeof row.theme_data === 'string' 
-                ? JSON.parse(row.theme_data) 
-                : row.theme_data
-        }));
+        const themes = rows.map(row => ({ ...row, theme_data: readThemeData(row.theme_data) })); // <Jun Kai/>
         
         console.debug(`✅ Loaded ${themes.length} saved themes for user ${adminUserId}`);
         res.json({ success: true, themes });
@@ -4511,6 +4526,10 @@ router.post('/saved-themes', auth.requireAuth, (req, res) => {
             error: 'Theme name and theme data are required' 
         });
     }
+    // <Jun Kai start>
+    const themeDataJson = writeThemeData(theme_data);
+    if (themeDataJson === null) return res.status(400).json({ success: false, error: 'The colours of this theme could not be read. Reload the page and save the theme again.' });
+    // <Jun Kai end>
     
     // Check current theme count for this user
     const countQuery = 'SELECT COUNT(*) as count FROM saved_themes WHERE admin_user_id = ?';
@@ -4538,7 +4557,6 @@ router.post('/saved-themes', auth.requireAuth, (req, res) => {
             INSERT INTO saved_themes (admin_user_id, theme_name, theme_data, is_active)
             VALUES (?, ?, ?, ?)
         `;
-        const themeDataJson = JSON.stringify(theme_data);
         const insertTheme = () => db.run(insertQuery, [adminUserId, theme_name, themeDataJson, is_active ? 1 : 0], function(insertErr) {
             if (insertErr) {
                 console.error('❌ Error saving theme:', insertErr);
@@ -4810,12 +4828,7 @@ router.get('/saved-themes/active', auth.requireAuth, (req, res) => {
         }
         
         // Parse JSON theme_data
-        const theme = {
-            ...row,
-            theme_data: typeof row.theme_data === 'string' 
-                ? JSON.parse(row.theme_data) 
-                : row.theme_data
-        };
+        const theme = { ...row, theme_data: readThemeData(row.theme_data) }; // <Jun Kai/>
         
         console.debug(`✅ Active theme loaded for user ${adminUserId}`);
         res.json({ success: true, theme });

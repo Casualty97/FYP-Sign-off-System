@@ -5,6 +5,7 @@
 // and sign off time ranges are called a rough spread, never "most likely".
 // Run: npm run test:unit
 // <Jun Kai start>
+process.env.TZ = 'Asia/Singapore'; // the page writes its times in the zone of the PC
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

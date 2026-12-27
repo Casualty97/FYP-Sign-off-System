@@ -668,6 +668,11 @@ test('the line about the newest leaves: each thing it can say, and nothing when 
     const auto = { settings: settings({ treeStageMode: 'auto', leafThresholds: { stage1: 10, stage2: 20, stage3: 30, stage4: 40 } }, () => { throw new Error('counted'); }) };
     assert.equal(await say(auto), NEWEST);
     assert.equal(await say(auto, { rows: rowsOf(120).map((r) => ({ ...r, comment: 'terrible', created_at: date(NOW - r.id * SEC) })) }), null);
+    // on 1 January the stage is 0 because the year has no leaf, and not because somebody changed it
+    const BARE = 'The tree shows no leaves now, because its growth stage is 0.', four = rowsOf(4), lastYear = four.map((r) => ({ ...r, created_at: date(Date.UTC(2025, 11, 31, 15, 59)) }));
+    for (const none of [[], lastYear, four.map((r) => ({ ...r, comment: 'terrible' }))]) assert.equal(await say(auto, { rows: none }), 'The tree has no leaf of this year.');
+    assert.deepEqual([await say(auto, { rows: four }), await say({ settings: settings({ treeStage: 0 }) }, { rows: [] })], [BARE, BARE], 'too few leaves, and a stage that was chosen');
+    assert.equal(await say({ ...auto, now: () => NOW - 2 * HOUR }), null, 'the clock of the server was put back');
     // 25 leaves are enough for the place of the newest 15, but not to know the stage
     const half = rowsOf(120).map((r) => ({ ...r, comment: r.id > 25 ? 'terrible' : LITTER, created_at: date(NOW - r.id * SEC) }));
     assert.equal(await say({ settings: { ...auto.settings, read: () => ({ ...auto.settings.read(), leafThresholds: { stage1: 30, stage2: 40, stage3: 50, stage4: 60 } }) } }, { rows: half }), null);
