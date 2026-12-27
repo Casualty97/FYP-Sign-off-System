@@ -51,14 +51,14 @@ test('first what happened, then what could explain it', () => {
 
 test('the list of changes is folded under a line that says what is in it', () => {
     const three = drawn();
-    assert.equal(three.line, 'In this list 3 admin actions');
+    assert.equal(three.line, 'In this list 3 recorded actions');
     assert.equal(three.fold.open('changes'), false);
     assert.match(words(three.inside), /Save theme by staff9.*Save theme by staff5.*Save theme by staff2$/);
     assert.doesNotMatch(three.inside, /Admin actions/, 'the line says it once for all of them');
     const mixed = drawn({ changes: [action(9), line(5), line(2)] });
-    assert.equal(mixed.line, 'In this list 1 admin action and 2 different lines of the server logs');
+    assert.equal(mixed.line, 'In this list 1 recorded action and 2 different lines of the server logs');
     assert.equal(mixed.inside.match(/<small>(Admin actions|Server logs)<\/small>/g).length, 3, 'each row says which of the two it is');
-    assert.equal(drawn({ changes: [action(3), action(2), line(1)] }).line, 'In this list 2 admin actions and 1 line of the server logs');
+    assert.equal(drawn({ changes: [action(3), action(2), line(1)] }).line, 'In this list 2 recorded actions and 1 line of the server logs');
     assert.equal(drawn({ changes: [line(2), line(1)] }).line, 'In this list 2 different lines of the server logs');
     // one row is as short as its line
     const one = drawn({ changes: [action(4)] });
@@ -68,7 +68,7 @@ test('the list of changes is folded under a line that says what is in it', () =>
 
 test('what could not be read or is not shown is said outside of the fold', () => {
     const part = drawn({ waiting: { readable: true, damaged: 2, unread: 0, only: false }, logs: { from: null, until: null, missing: [], unread: ['kiosk'] }, leftOut: { actions: 4, logs: 0 }, notKept: { logs: 14 } });
-    for (const said of [/2 entries of this time are damaged and cannot be shown\./, /The log file of the kiosk server could not be read,/, /Only the newest 3 rows are shown, admin actions first\. Not shown: 4 admin actions\./, /The server log lines are kept for 14 days/]) assert.match(part.outside, said);
+    for (const said of [/2 entries of this time are damaged and cannot be shown\./, /The log file of the kiosk server could not be read,/, /Only the newest 3 rows are shown, recorded actions first\. Not shown: 4 recorded actions\./, /The server log lines are kept for 14 days/]) assert.match(part.outside, said);
     const none = drawn({ changes: null });
     assert.equal(none.line, '');
     assert.match(none.outside, /What changed could not be read\./);
@@ -87,7 +87,15 @@ test('the list is open when the file itself sends the reader to it', () => {
     const causeOf = (key) => withHistory({ causes: [{ cause: 'The disk is busy', likelihood: 'low' }] }, historyOf({ state: 'findings', episodes: 12, factors: [{ ...FACTORS.find((f) => f.key === key), finding: true, more: true, here: true, all: COUNTS }] }));
     const cause = (key) => drawn({}, { advice: causeOf(key) });
     assert.match(words(cause('admin').changes), /Possible A setting was changed in the half hour before: seen more often before incidents like this \(9 of 12 episodes/);
-    assert.deepEqual(['admin', 'cpu'].map((key) => cause(key).fold.open('changes')), [true, false]);
+    assert.deepEqual(['admin', 'job', 'cpu'].map((key) => cause(key).fold.open('changes')), [true, true, false]);
+    // the same cause in other words: rules of an older version, or a model
+    for (const [text, want] of [['An admin changed a setting shortly before', true], ['Changed settings of the wall', true], ['An archive run kept the disk busy', true], ['The clean up of old rows', true], ['The disk is busy', false]]) assert.equal(drawn({}, { advice: { causes: [{ cause: text, likelihood: 'low' }] } }).fold.open('changes'), want, text);
+    // a job that came before, a thing to check that names the part, and the lines that are the incident itself
+    assert.equal(open(factor({ key: 'job' })), true);
+    const unread = guidanceFor({ used: true, group: 'requests', started: iso(T), from: iso(T - 10 * MIN), to: iso(T), readings: { admin: 0, kiosk: 0 }, complete: false, unknown: [], causes: [{ key: 'pool', verdict: 'not known', for: [], against: [], unknown: ['The readings are not kept.'] }] }).unknown.map((u) => u.check), named = unread.filter((text) => /in part 4 /.test(text));
+    assert.ok(named.length, 'the server still words such a check: ' + unread.join(' | '));
+    assert.deepEqual([named[0], 'Look at the log'].map((check) => open({ guidance: { state: 'read', seen: [], steps: [], unknown: [{ text: 'x', check }] } })), [true, false]);
+    assert.equal(drawn({ changes: [line(3), line(2)] }, { detector: 'logs', kind: 'errors', subject: 'admin' }).fold.open('changes'), true);
 });
 
 test('a fold stays the way the reader left it, also one that was open by itself', () => {

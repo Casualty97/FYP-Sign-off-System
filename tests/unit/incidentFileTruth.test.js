@@ -105,7 +105,7 @@ test('one list of prefixes decides what is left out, in the query and in the row
     }
     // a change is not left out because one of these words stands somewhere else in its name
     tables.audit = [audit('RESET_LOGIN_PAGE', 3), audit('PASSWORD_RESET_DONE', 2), audit('FAILED_IMPORT_REMOVED', 1)];
-    assert.match(await wholePart1([]), /^In this list 3 admin actions /);
+    assert.match(await wholePart1([]), /^In this list 3 recorded actions /);
 });
 
 test('a list that is cut keeps the admin actions and says how many older rows are not shown', async () => {
@@ -116,15 +116,15 @@ test('a list that is cut keeps the admin actions and says how many older rows ar
     const one = await part1(lines(12));
     assert.ok(one.startsWith('09:40 Detection settings were saved by staff1') && !one.includes('slow answer 1 '), one);
     // the line of the fold counts what is in the list, never what happened
-    assert.match(await wholePart1(lines(12)), /^In this list 1 admin action and 11 different lines of the server logs /);
-    assert.ok(one.endsWith('Only the newest 12 rows are shown, admin actions first. Not shown: 1 line of the server logs.'), one);
+    assert.match(await wholePart1(lines(12)), /^In this list 1 recorded action and 11 different lines of the server logs /);
+    assert.ok(one.endsWith('Only the newest 12 rows are shown, recorded actions first. Not shown: 1 line of the server logs.'), one);
     tables.audit = many(14, (i) => audit('SAVE_THEME', 14 - i));
     const full = await part1(lines(40));
-    assert.ok(full.endsWith('Only the newest 12 rows are shown, admin actions first. Not shown: 2 admin actions and 40 different lines of the server logs.'), full);
+    assert.ok(full.endsWith('Only the newest 12 rows are shown, recorded actions first. Not shown: 2 recorded actions and 40 different lines of the server logs.'), full);
     assert.equal(full.split('Save theme by staff1').length - 1, 12);
-    assert.match(await wholePart1(lines(40)), /^In this list 12 admin actions \d/);
+    assert.match(await wholePart1(lines(40)), /^In this list 12 recorded actions \d/);
     tables.audit = many(700, () => audit('SAVE_THEME', 5));
-    assert.ok((await part1()).endsWith('Not shown: at least 489 admin actions.'), await part1());
+    assert.ok((await part1()).endsWith('Not shown: at least 489 recorded actions.'), await part1());
 });
 
 test('records that no longer reach back to those minutes never read as "nothing changed"', async () => {
@@ -205,7 +205,7 @@ test('300 waiting changes give the newest 12 and say that there are more, and a 
     const text = await part1();
     assert.ok(opened.mock.calls.filter((c) => String(c.arguments[0]).startsWith(box.dir)).length <= 13, 'the files that are not shown stay closed');
     assert.equal(text.split('Save theme by staff1').length - 1, 12);
-    assert.ok(text.endsWith('Only the newest 12 rows are shown, admin actions first. Not shown: at least 1 admin action.'), text);
+    assert.ok(text.endsWith('Only the newest 12 rows are shown, recorded actions first. Not shown: at least 1 recorded action.'), text);
     clear();
     wait('CLOSE_KIOSK', 10);
     for (let n = 1; n <= 99; n++) wait('VIEW_LAYOUT_HEALTH', 9, { n });

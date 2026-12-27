@@ -1677,9 +1677,9 @@ function miFileSinceNote(file) {
 // the list never holds
 function miFileChangesNote(file) {
     const cut = file.leftOut || {}, kept = file.notKept || {}, some = (n, one, more) => (n ? [n + ' ' + (n === 1 ? one : more)] : []);
-    const left = [...some(cut.actions, 'admin action', 'admin actions'), ...some(cut.logs, 'line of the server logs', 'different lines of the server logs')];
+    const left = [...some(cut.actions, 'recorded action', 'recorded actions'), ...some(cut.logs, 'line of the server logs', 'different lines of the server logs')];
     return [[
-        left.length ? 'Only the newest ' + file.changes.length + ' rows are shown, admin actions first. Not shown: ' + (file.atLeast ? 'at least ' : '') + left.join(' and ') + '.' : '',
+        left.length ? 'Only the newest ' + file.changes.length + ' rows are shown, recorded actions first. Not shown: ' + (file.atLeast ? 'at least ' : '') + left.join(' and ') + '.' : '',
         miFileUnreadNote(file), miFileSinceNote(file),
         kept.actions ? 'The admin actions are kept for ' + kept.actions + ' days, so older ones may be missing here.' : '',
         kept.logs ? 'The server log lines are kept for ' + kept.logs + ' days, so warnings and errors of that time may be missing here.' : '',
@@ -1693,18 +1693,20 @@ const miFold = (name, title, inner, more, open) => '<details class="mt-fold" dat
 // "1 seen, 3 not seen"
 const miCounts = (words) => [...new Set(words)].map((w) => words.filter((x) => x === w).length + ' ' + w.charAt(0).toLowerCase() + w.slice(1)).join(', ');
 
-// "3 admin actions and 2 different lines of the server logs"
+// "3 recorded actions and 2 different lines of the server logs": the kiosk records its own ones too
 function miChangesSay(changes) {
     const actions = changes.filter((c) => c.tag === 'Admin actions').length, logs = changes.length - actions;
-    return [actions ? actions + ' admin action' + (actions === 1 ? '' : 's') : '', logs ? logs + (logs === 1 ? ' line' : ' different lines') + ' of the server logs' : ''].filter(Boolean).join(' and ');
+    return [actions ? actions + ' recorded action' + (actions === 1 ? '' : 's') : '', logs ? logs + (logs === 1 ? ' line' : ' different lines') + ' of the server logs' : ''].filter(Boolean).join(' and ');
 }
-// Whether the file itself sends the reader to the list of changes: a step of the advice does, or a changed setting came
-// before earlier incidents of this kind and before this one too. Part 6 says that, and a possible cause under the list can
-const MI_CHANGED = 'A setting was changed in the half hour before:'; // evidence.js counts it, advisor.js makes a cause of it
+// Whether the file itself sends the reader to the list of changes: the lines of the server logs are the incident, a step of the
+// advice or a thing to check does, or a changed setting or a job came before earlier incidents of this kind and before this one
+// too. Part 6 says that, and a possible cause under the list can. Its words are not always ours, so one word is enough
+const MI_CHANGED = /settings?|admin action|archive|clean ?up/i;
 function miChangesMarked(file, inc) {
-    const steps = file.guidance && file.guidance.steps, factors = file.investigation && file.investigation.factors;
-    return (Array.isArray(steps) && steps.some((s) => s && s.key === 'changes')) || (Array.isArray(factors) && factors.some((f) => f && f.key === 'admin' && f.finding && f.more !== false && f.here === true)) ||
-        miCauses(inc).some((c) => String(c.cause).startsWith(MI_CHANGED));
+    const { steps, unknown } = file.guidance || {}, factors = file.investigation && file.investigation.factors;
+    return inc.detector === 'logs' || (Array.isArray(steps) && steps.some((s) => s && s.key === 'changes')) || (Array.isArray(unknown) && unknown.some((u) => u && String(u.check).startsWith('Look in part 4 '))) ||
+        (Array.isArray(factors) && factors.some((f) => f && ['admin', 'job'].includes(f.key) && f.finding && f.more !== false && f.here === true)) ||
+        miCauses(inc).some((c) => MI_CHANGED.test(c.cause));
 }
 
 function miFileChanges(extra, inc) {
