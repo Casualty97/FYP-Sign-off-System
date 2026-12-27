@@ -305,6 +305,7 @@ function createEngine({ store, detect, now = () => new Date(), settings, load, a
     // id of an open incident -> when a check looked for its fault and did not find it any more (ms). The incident closes when
     // it stays that way for clearAfterMinutes
     let gone = new Map();
+    let unlooked = -Infinity; // the last check that held the incident of a rising disk, because there was no reading
     let lookKeptMs = LOOK_KEPT_MS;
     const quietSince = (current, at) => ms(at) - minutesToMs(current.clearAfterMinutes, 10)
         - 2 * 1000 * (Number(current.intervalSeconds) > 0 ? Number(current.intervalSeconds) : 60);
@@ -394,9 +395,11 @@ function createEngine({ store, detect, now = () => new Date(), settings, load, a
             }
             if (!test && startsWithAny(held, incident.fingerprint)) {
                 asBefore(incident);
+                if (incident.fingerprint === 'drift:rising:disk') unlooked = ms(at);
                 continue;
             }
-            const age = ms(at) - ms(test ? incident.opened_at : incident.last_seen_at);
+            // a rise of the disk that was held had no reading for a day: the quiet minutes only count from the first one after it
+            const age = ms(at) - Math.max(ms(test ? incident.opened_at : incident.last_seen_at), incident.fingerprint === 'drift:rising:disk' ? unlooked : -Infinity);
             if (age < (test ? TEST_RESOLVE_MS : clearMs)) {
                 if (startsWithAny(unread, incident.fingerprint)) asBefore(incident);
                 else notFound.set(incident.id, ms(at));

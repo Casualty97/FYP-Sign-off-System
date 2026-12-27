@@ -305,6 +305,22 @@ test('an incident that stays without an alarm counts as seen: the page says so, 
     assert.deepEqual([closes.indexOf(1), (await store.events(row.id)).at(-1).detail.reason], [9, 'not-soon'], 'the tenth quiet minute');
 });
 
+test('after a day without a reading the first new one does not close an incident at once, also when much space was freed', async () => {
+    // the disk was read until NOW and then not for 40 hours. The first reading after that is 66 %: far less than before
+    const world = (at) => { const back = NOW + 40 * HOUR, points = ended(4).disk.points.concat(at < back ? [] : [{ t: back, v: 165 }]); return { disk: { points, totalGb: 250, percent: null, readAt: points[points.length - 1].t }, series: points.map((p) => ({ t: p.t, v: p.v / 2.5 })) }; };
+    let at = NOW;
+    const store = memoryStore(), engine = createEngine({ store, now: () => new Date(at), settings: () => ({ enabled: true, intervalSeconds: 60, clearAfterMinutes: 10, cooldownMinutes: 30, detectors: {} }), load: async () => ({}), detect: () => {
+        const { disk: read, series } = world(at);
+        const found = detectors.runAll({ now: at, disk: read, driftSeries: { memory: [], disk: series.filter((p) => p.t > at - 7 * DAY) } }, { detectors: { ...off, drift: { enabled: true, sensitivity: 3 } } });
+        // memory is an alarm until 4 minutes before the reading comes, so the wait of the disk must not hold its incident
+        return at > NOW + 40 * HOUR - 4 * 60000 ? found : { ...found, anomalies: [...found.anomalies, { detector: 'drift', kind: 'rising', subject: 'memory', fingerprint: 'drift:rising:memory', severity: 'warn', title: 'Memory', explanation: 'x', evidence: {} }] };
+    } });
+    await engine.tick();
+    const open = [];
+    for (at = NOW + 40 * HOUR - 5 * 60000; at < NOW + 40 * HOUR + 15 * 60000; at += 60000) { await engine.tick(); open.push((await store.listOpen()).map((i) => i.fingerprint)); }
+    assert.deepEqual([RISE, 'drift:rising:memory'].map((id) => open.findIndex((ids) => !ids.includes(id)) - 5), [9, 6], 'the tenth check after the first new reading, and 10 minutes after the last alarm of memory');
+});
+
 test('the steps and the settings say when a rise of the disk counts', () => {
     const steps = playbooks.helpFor({ detector: 'drift', kind: 'rising', subject: 'disk', severity: 'warn', evidence: { shape: 'climb' } }, { action: 'free-disk-space' }).steps.map((s) => s.text).join('\n');
     assert.match(steps, /can stay open for about two days after disk use stopped going up, and longer while the disk may be full soon\./);
