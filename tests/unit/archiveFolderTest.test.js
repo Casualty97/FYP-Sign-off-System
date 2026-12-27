@@ -669,6 +669,18 @@ test('a slow drive with many folders is not a dead one: each folder has its own 
     await drive.end();
 });
 
+test('two dead drives in the history cost the page 5 seconds once, not one after the other', async (t) => {
+    await fresh();
+    zip(1, HUNG);
+    zip(2, PAST);
+    const drive = hang(t, [HUNG, PAST]), pass = clock(t), first = page();
+    await until(() => drive.held());
+    await pass(5100);
+    assert.equal(await stillWaits(first), false);
+    assert.deepEqual([isReady((await check({ saved: true })).body.folder), (await first).totals.unchecked], [true, 2]);
+    await drive.end();
+});
+
 test('a folder that was moved away is not made again through a second name of it', async (t) => {
     await fresh();
     const real = at('real'), link = (target, name) => fs.symlinkSync(target, at(name), 'junction');
@@ -684,6 +696,9 @@ test('a folder that was moved away is not made again through a second name of it
         await assert.rejects(run(folder), (error) => error.status === 400 && error.message.startsWith(words));
     }
     assert.equal((await save({ folder: at('itself') })).status, 400, 'a link that leads to it');
+    db.exec('DELETE FROM visitor_archives');
+    zip(2, path.join(at('above'), 'archives'), false);
+    assert.match((await save({ folder: path.join(real, 'archives') })).body.error, /is not there any more, and it held archive files/, 'the history has the second name');
     assert.equal(fs.existsSync(path.join(real, 'archives')), false);
     assert.equal((await save({ folder: path.join(at('above'), 'other') })).status, 200, 'another folder beside it');
 });

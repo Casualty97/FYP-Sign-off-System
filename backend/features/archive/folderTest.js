@@ -38,14 +38,12 @@ async function inTime(folder, work) {
     return Promise.race([turn, limit]).finally(() => clearTimeout(timer));
 }
 
-// Many folders: the drives side by side, the folders of one drive one after the other, and none after one that did not answer.
-// Gives a Map of the answers, without the folders that nobody knows about
+// Many folders: the drives side by side, the folders of one drive one after the other, so that each has its own
+// 5 seconds. Gives a Map of the answers, without the folders that nobody knows about
 async function askAll(folders, work) {
     const answers = new Map(), drives = Map.groupBy(new Set(folders), (folder) => files.driveOf(folder));
     await Promise.all([...drives.values()].map(async (same) => {
-        for (const folder of same) {
-            try { answers.set(folder, await inTime(folder, () => work(folder))); } catch (error) { if (error.late) break; }
-        }
+        for (const folder of same) await inTime(folder, () => work(folder)).then((answer) => answers.set(folder, answer), () => {});
     }));
     return answers;
 }
