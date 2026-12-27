@@ -7471,6 +7471,11 @@ input:checked + .slider:before {
     .policy-day-label { font-size: 12px; }
     .ui-segmented { grid-template-columns: 1fr; }
 }
+/* on a phone "midnight" and "6 am" would stand on each other, so 6 am and 6 pm get a row of their own */
+@media (max-width: 480px) {
+    .policy-axis { height: 36px; }
+    .policy-axis-track span:nth-child(even) { top: 18px; }
+}
 /* <Jun Kai end> */
 
 /* <Jun Kai start> */
