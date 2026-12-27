@@ -41,7 +41,9 @@ async function rfFindAsk(kind, query) {
     let data = null, error = null;
     try {
         data = await incidentsFetch('/api/admin/twin/find?' + new URLSearchParams(query), { cache: 'no-store', signal: stop.signal });
+        if (!Array.isArray(data.traces)) throw Object.assign(new Error('no list'), { status: 200 });
     } catch (err) {
+        data = null;
         error = err.status === 400 ? { title: err.message } : { title: 'The sign offs could not be read', why: rfWhy(err.status || 0, 'them') };
     }
     clearTimeout(timer);

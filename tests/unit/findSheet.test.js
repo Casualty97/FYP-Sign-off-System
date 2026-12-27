@@ -491,6 +491,15 @@ test('what could not be read is said, with another try where one can help', asyn
     await p.last().ok({ at: iso(NOW), traces: list(20, (i) => row(i + 21, T(10, 16) + i)), next: 'n40' });
     assert.match(p.found(), /^10:15 am to 10:45 am 40 sign offs .* Show 20 more$/);
     assert.doesNotMatch(p.found(), /could not be read/);
+    // an answer without a list, for the first question and for the next page
+    const half = browser(), BROKE = 'The answer of the server broke off. Try again';
+    await half.open().ok({ ...near(NOW, []), traces: undefined });
+    assert.deepEqual([half.found(), half.inner.inside.said['aria-busy']], ['The sign offs could not be read ' + BROKE, 'false']);
+    half.run(`rfFindAsk('all', { from: ${T(10, 15)}, to: ${T(10, 45)} })`);
+    await half.last().ok(some);
+    await half.press('[data-rf="more"]');
+    await half.last().ok({ at: iso(NOW), next: null });
+    assert.ok(half.found().endsWith('The next ones could not be read. ' + BROKE), half.found().slice(-120));
     // the count or the rounds could not be read, or are not kept any more
     const no = 'Whether the kiosk was recording at that time ';
     for (const [more, head, foot] of [[{ count: null }, 'How many there were could not be counted', /52 ms$/], [{ recording: null }, '1 within 15 minutes', new RegExp(no + 'could not be read just now\\.$')], [{ recording: { known: false, holes: [] } }, '1 within 15 minutes', new RegExp(no + 'is not known\\.$')]]) {
