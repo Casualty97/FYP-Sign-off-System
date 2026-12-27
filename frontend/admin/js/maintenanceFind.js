@@ -140,7 +140,7 @@ function rfFoundHead(list) {
     const { kind, query, data, error, rows } = list, none = error || rfNone(list), now = data && miMs(data.at);
     if (none) return [none.title, ''];
     if (kind === 'newest') return ['The newest sign offs', 'Read at ' + soTime(now)];
-    const n = kind === 'near' ? rfWithin(list) : rows.length, of = data.count === null ? null : Math.max(data.count, n), part = of > n ? rfNumber(n) + ' of ' + rfNumber(of) : rfNumber(n);
+    const n = kind === 'near' ? rfWithin(list) : rows.length, of = data.count, part = of > n ? rfNumber(n) + ' of ' + rfNumber(of) : rfNumber(n);
     if (kind === 'near') return ['Nearest to ' + soWhen(query.at, now), of === null ? 'How many there were could not be counted' : part + ' within 15 minutes'];
     return [soWhen(data.from, now) + ' to ' + soWhen(data.to, data.from), of > n || of === null ? part + (n === 1 ? ' is shown' : ' are shown') : part + (n === 1 ? ' sign off' : ' sign offs')];
 }
@@ -201,7 +201,7 @@ function rfFindDo(key) {
     const dialog = document.getElementById('mt-journey');
     if (!dialog) return;
     for (const id of ['mt-find', 'mt-sign-all']) document.getElementById(id)?.addEventListener('click', (event) => rfFindOpen(event.currentTarget));
-    dialog.addEventListener('input', (event) => { if (event.target.closest('.rf-find')) rfFindTyped(RF_TYPE_MS); });
+    dialog.addEventListener('input', () => rfFindTyped(RF_TYPE_MS)); // the sheet has no other fields
     // the last day that can be chosen, at the moment it is chosen: the sheet can stay open over midnight
     dialog.addEventListener('focusin', (event) => { const [day] = rfFindFields(); if (event.target === day) day.max = soFields(rfNow()).day; });
     dialog.addEventListener('keydown', (event) => { if (event.key === 'Enter' && event.target.closest('.rf-find')) rfFindTyped(0); });

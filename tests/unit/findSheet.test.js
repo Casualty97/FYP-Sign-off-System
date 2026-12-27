@@ -70,7 +70,7 @@ function browser() {
         incidentsFetch: (url, options) => new Promise((resolve, reject) => {
             if (url.includes('/usual')) return;
             options.signal.addEventListener('abort', () => reject(new Error('stopped')));
-            const ask = { url: decodeURIComponent(url), ok: async (data) => { resolve({ success: true, ...data }); await settle(); }, not: async (status, message = 'Request failed') => { reject(Object.assign(new Error(message), status && { status })); await settle(); } };
+            const ask = { url: decodeURIComponent(url), cache: options.cache, ok: async (data) => { resolve({ success: true, ...data }); await settle(); }, not: async (status, message = 'Request failed') => { reject(Object.assign(new Error(message), status && { status })); await settle(); } };
             (url.includes('/twin/find?') ? p.asks : (p.journeys ||= [])).push(ask);
         })
     });
@@ -88,7 +88,7 @@ function browser() {
     p.press = async (q) => { const target = inner.querySelector(q); assert.ok(target, 'there is no ' + q); target.focus(); heard.click.forEach((run) => run({ target })); await settle(); };
     p.type = (day, time) => { const [d, t] = p.fields(); d.value = day; t.value = time; t.focus(); heard.input.forEach((run) => run({ target: t })); };
     p.enter = (target) => heard.focusin.forEach((run) => run({ target }));
-    p.key = (key) => heard.keydown.forEach((run) => run({ key, target: p.fields()[1] }));
+    p.key = (key, target = p.fields()[1]) => heard.keydown.forEach((run) => run({ key, target }));
     p.escape = async () => { heard.cancel.forEach((run) => run({ preventDefault() {} })); await settle(); };
     p.pass = async (ms) => { p.now += ms; for (const timer of p.timers) if (timer.run && timer.at <= p.now) { const { run } = timer; timer.run = null; run(); } await settle(); };
     p.last = () => p.asks[p.asks.length - 1];
@@ -398,6 +398,33 @@ test('an email that was sent again from the journey is told in its row, and one 
         await p.escape();
         assert.equal(/data-kind="(\w+)"/.exec(p.html())[1] + /Loaded by the wall,( \D*) \d/.exec(p.found())[1], want);
     }
+});
+
+test('a stretch without a record around the chosen moment stands before every row', async () => {
+    const p = await searched(T(10, 30), near(T(10, 30), [T(10, 31), T(10, 18)], { recording: { known: true, holes: [{ from: T(10, 20), to: T(10, 40), why: 'check' }] } }));
+    assert.match(p.found(), / 10:20 am to 10:40 am: .* 10:31:00 am Saved .* 10:18:00 am Saved /);
+});
+
+test('small things: a page that is refused, an answer that is kept, Enter on a row, and a sheet that opens again at once', async () => {
+    const p = await searched(T(10, 30), near(T(10, 30), [T(10, 31)]));
+    assert.deepEqual(p.asks.map((ask) => ask.cache), ['no-store', 'no-store'], 'never an old answer of the browser');
+    p.type('2026-12-26', '09:00');
+    p.key('Enter', p.inner.querySelector('[data-trace="1"]'));
+    await p.pass(0);
+    assert.equal(p.asks.length, 2, 'Enter on a row opens that row, the typed time waits');
+    p.run(`rfFindAsk('all', { from: ${T(10, 15)}, to: ${T(10, 45)} })`);
+    await p.last().ok({ ...near(T(10, 30), list(20, (i) => T(10, 16, i))), count: 21, next: 'x' });
+    await p.press('[data-rf="more"]');
+    await p.last().not(400, 'This page is not there.');
+    assert.match(p.found(), / The next ones could not be read\. This page is not there\. Try again$/);
+    // the browser tells that the sheet closed only later, and it is open again by then
+    p.run("rfAloud('of before'); rfLeave()");
+    p.open();
+    assert.equal(p.say(), '', 'what was said before does not stay');
+    await settle();
+    await p.last().ok(near(NOW, [T(10, 40)]));
+    await p.escape();
+    assert.deepEqual([p.dialog.open, p.focused()], [false, 'mt-find'], 'the keyboard goes back to the button');
 });
 
 test('a sheet that stays open over midnight lets the new day be chosen', async () => {
