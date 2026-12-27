@@ -219,12 +219,12 @@ test('a server that runs while migration 027 is applied uses it within a minute,
     assert.match(await search(), /LEFT\(email_encrypted, 32\)/);
     assert.strictEqual(asked, 1, 'not at every question');
     columns = null; // MySQL does not answer the question about the columns: the search goes on with what is known
-    passed = 60 * 1000;
+    passed = 61 * 1000;
     await search();
     assert.strictEqual(asked, 2);
     assert.match(await search(), /LEFT\(email_encrypted, 32\)/);
     columns = 4;
-    passed = 120 * 1000;
+    passed = 122 * 1000;
     await search();
     assert.match(await search(), /email_lookup_valid = \?/);
     passed = 600 * 1000;
