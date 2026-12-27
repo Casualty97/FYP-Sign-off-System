@@ -64,7 +64,7 @@ test('a value of the wrong kind gets an answer, changes nothing, is told once, a
         assert.deepEqual(writes(), [], name);
         assert.equal(told.length, 1, name);
         const [line, error] = told[0];
-        assert.equal(line, `❌ ${method} /api/admin${url.replace('9', ':id')} was ended by an error in a database callback:`);
+        assert.equal(line, `❌ ${method} /api/admin${url.replace('9', ':id')} stopped:`);
         assert.ok(error instanceof TypeError && /backend/.test(error.stack), `${name}: the log says where it happened`);
         assert.equal((await ask('POST', '/verify-password', { password: WORD })).status, 200, 'the next request is answered');
     }
@@ -202,8 +202,8 @@ test('the anomaly detection makes an incident of such an error, without the name
         assert.ok(!/Ann|Tan/.test(JSON.stringify(events)), 'the name of a VIP stays out');
         const { anomalies } = detectLogs({ events, now: Date.now(), sensitivity: 'medium', known: [], historyHours: 48 });
         assert.equal(anomalies.length, 1);
-        assert.match(anomalies[0].title, /^New error: DELETE/);
-        assert.match(anomalies[0].explanation, /The admin server logged a kind of error not seen in the last 7 days.*ended by an error in a database callback: TypeError: it is not a function/);
+        assert.match(anomalies[0].title, /^New error: DELETE .* stopped: TypeError: it is not a function/);
+        assert.match(anomalies[0].explanation, /The admin server logged a kind of error not seen in the last 7 days.*stopped: TypeError: it is not a function/);
     } finally {
         console.error = kept;
         fs.rmSync(dir, { recursive: true, force: true });

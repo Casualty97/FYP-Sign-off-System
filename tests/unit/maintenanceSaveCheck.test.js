@@ -210,6 +210,7 @@ test('a fault in the code of the save is down and told to the log, an error of t
     assert.deepEqual(told.calls.map((call) => call.arguments[1].message), ['it is not a function']);
     await fakes({ saveError: Object.assign(new Error('Table is full'), { code: 'ER_RECORD_FILE_FULL', errno: 1114 }) }).check.run({ trigger: 'button' });
     await fakes().check.run({ trigger: 'button' });
+    await fakes({ commitAnyway: true }).check.run({ trigger: 'button' }); // saved, and not undone: no fault of the save
     assert.equal(told.calls.length, 1);
 });
 

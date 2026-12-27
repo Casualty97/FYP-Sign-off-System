@@ -56,6 +56,7 @@ test('a theme with a colour that is no #hex text is refused, for all pages and f
         }
     }
     assert.deepEqual(kiosk.queries.filter((q) => /saved_themes/.test(q.sql)), []);
+    assert.equal((await ask('POST', '', { body: { theme_name: 'Ours', theme_data: { ...COLOURS, 'users-page': null } } })).status, 200, 'nothing for a page is no colour');
     for (const value of ['#fff', '#FFFFFF', '#04785780']) assert.equal((await ask('POST', '', { body: { theme_name: 'Ours', theme_data: themeWith(value) } })).status, 200, value);
 });
 

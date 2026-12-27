@@ -21,8 +21,8 @@ function fail(request, error) {
     // another callback of a request that has its 500 already: it can only find that out
     if (request.failed && error?.code === 'ERR_HTTP_HEADERS_SENT') return;
     request.failed = true;
-    // the route as it is written, because an address can hold the name of a VIP
-    console.error(`❌ ${req.method} ${req.baseUrl}${req.route ? req.route.path : ''} was ended by an error in a database callback:`, error);
+    // the route as it is written, because an address can hold the name of a VIP. Short, because the title of the incident is cut
+    console.error(`❌ ${req.method} ${req.baseUrl}${req.route ? req.route.path : ''} stopped:`, error);
     if (!res.headersSent) res.status(500).json({ success: false, error: SORRY });
     else if (!res.writableEnded) res.destroy(); // half a file is a broken download, not one that never ends
 }
