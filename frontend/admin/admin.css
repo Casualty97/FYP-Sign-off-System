@@ -10547,11 +10547,12 @@ html[data-theme="dark"] .mt-band-ic, html[data-theme="dark"] .mt-step-ic i { col
 .mt-node[data-node="tablets"] { --w: var(--mt-wa); }
 .mt-node[data-node="admin"], .mt-node[data-node="kiosk"] { --w: var(--mt-wk); }
 .mt-node[data-node="ai"], .mt-node[data-node="database"], .mt-node[data-node="archive"] { --w: var(--mt-wd); }
-.mt-node[data-node="email"], .mt-node[data-node="tree"], .mt-node[data-node="pledge"] { --w: var(--mt-wo); }
+.mt-node[data-node="email"], .mt-node[data-node="tree"], .mt-node[data-node="pledge"] { --w: calc(var(--mt-wo) + 5px); }
 .mt-n-ic { position: relative; display: grid; place-items: center; grid-row: 1 / span 2; width: var(--mt-n-ic); height: var(--mt-n-ic); border-radius: calc(var(--mt-n-ic) / 3); background: color-mix(in srgb, var(--c) 15%, transparent); color: var(--c); transition: background 0.25s, color 0.25s; }
 .mt-n-ic svg { width: var(--mt-n-svg); height: var(--mt-n-svg); }
 .mt-node strong { align-self: end; min-width: 0; overflow: hidden; font-size: var(--mt-n-f); font-weight: 650; line-height: var(--mt-n-lh); white-space: nowrap; text-overflow: ellipsis; }
-.mt-n-line { align-self: start; min-width: 0; overflow: hidden; font-size: var(--mt-l-f); line-height: var(--mt-l-lh); white-space: nowrap; text-overflow: ellipsis; color: var(--wg-soft); font-variant-numeric: tabular-nums; }
+/* a long line may use half of the empty edge at its right, so "Pledges cannot load" is whole and the map keeps its room */
+.mt-n-line { align-self: start; min-width: 0; margin-right: -4px; overflow: hidden; font-size: var(--mt-l-f); line-height: var(--mt-l-lh); white-space: nowrap; text-overflow: ellipsis; color: var(--wg-soft); font-variant-numeric: tabular-nums; }
 .mt-node[data-s="ok"] { --c: var(--wg-green); }
 .mt-node[data-s="warn"] { --c: var(--wg-amber); border-color: color-mix(in srgb, var(--wg-amber) 60%, transparent); }
 .mt-node[data-s="fail"] { --c: var(--wg-red); border-color: var(--wg-red); box-shadow: 0 0 0 3px color-mix(in srgb, var(--wg-red) 16%, transparent); }
