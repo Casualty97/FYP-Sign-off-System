@@ -1,0 +1,148 @@
+// Owner: Role 3, Jun Kai.
+// Where the labels of the live twin stand, and how large the scene is drawn (frontend/admin/js/twin/maintenanceTwin.js).
+// The scene itself needs a browser, so the real functions that place the labels run here on outlines made by hand.
+// Run: npm run test:unit
+// <Jun Kai start>
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const read = (...name) => fs.readFileSync(path.join(__dirname, '..', '..', 'frontend', 'admin', ...name), 'utf8').split('\r\n').join('\n');
+const code = read('js', 'twin', 'maintenanceTwin.js'), css = read('admin.css');
+const fn = (name) => new RegExp(`function ${name}\\([\\s\\S]*?\\n\\}`).exec(code)[0];
+const row = (name) => new RegExp(`^const ${name} = .*;`, 'm').exec(code)[0];
+
+const box = (l, t, r, b, word = false) => ({ l, t, r, b, word, pts: [[l, t], [r, t], [r, b], [l, b]], area: (r - l) * (b - t) });
+const SIDES = ['N', 'S', 'W', 'E', 'NW', 'NE', 'SW', 'SE'];
+
+// a stage with the outlines given, and one label for each entry of labels: { key: { dirs, w, h } }
+function stageOf({ shapes, labels, notes = [], w = 900, h = 400 }) {
+    const page = vm.createContext({ W: w, H: h, GAP: 11, LABELS: new Map(), outlines: () => shapes, noteBoxes: () => notes, isCompact: () => false });
+    const names = ['areaOf', 'cutAt', 'covered', 'edgeOf', 'labelBox', 'lineOf', 'meetsBox', 'slides', 'waysOf', 'placeAt', 'clash', 'arrangeOnce', 'arrange'];
+    vm.runInContext([...['OUT', 'OUT_FAR', 'STEP', 'ORDER', 'BAD', 'TOUCH', 'CROSS', 'FINE', 'COVER'].map(row), ...names.map(fn)].join('\n'), page);
+    for (const [key, v] of Object.entries(labels)) {
+        const s = shapes[key], L = { key, on: true, w: v.w || 90, h: v.h || 24, x: (s.l + s.r) / 2, y: s.t, dirs: v.dirs || ['N', 'S', 'W', 'E'] };
+        L.ways = page.waysOf(L);
+        page.LABELS.set(key, L);
+    }
+    return page;
+}
+const place = (page) => { const got = page.arrange(); return { got, at: (key) => page.LABELS.get(key).box, line: (key) => page.LABELS.get(key).route }; };
+const over = (page, a, b) => page.covered(a, b, 0);
+
+test('a label stands beside its own part on every side, never on it', () => {
+    // a part that leans to the right, as the tablets and the walls do: its corners are not the corners of its box
+    const pts = [[300, 180], [380, 150], [420, 250], [330, 270]], own = { l: 300, t: 150, r: 420, b: 270, pts };
+    const page = stageOf({ shapes: { own }, labels: { own: {} } }), L = page.LABELS.get('own');
+    // the point the label hangs on lies inside the outline, as it does in the scene
+    L.x = 350; L.y = 175;
+    for (const dir of SIDES) for (const s of page.slides(L, dir)) {
+        assert.equal(over(page, page.labelBox(L, dir, s, own), own), 0, `${dir} ${s}`);
+    }
+});
+
+test('a label goes another way when its first side is on a part, a word on the floor, a note or another label', () => {
+    const own = box(400, 180, 460, 240), above = [410, 130, 450, 165];
+    const alone = place(stageOf({ shapes: { own }, labels: { own: {} } })).at('own');
+    assert.ok(alone.b < own.t && alone.t > 100, 'with nothing in the way it stands right above its part');
+    for (const [what, more] of Object.entries({
+        'a part': { shapes: { own, other: box(...above) } }, 'a word on the floor': { shapes: { own, word0: box(...above, true) } }, 'a note': { shapes: { own }, notes: [box(...above)] }
+    })) {
+        const page = stageOf({ labels: { own: {} }, ...more }), { got, at } = place(page);
+        assert.equal(over(page, at('own'), box(...above)), 0, what);
+        assert.equal(over(page, at('own'), own), 0, what);
+        assert.equal(got.ok, true, what);
+    }
+    // two parts at one spot, and two so far apart that only the ends of their labels meet
+    for (const x of [410, 470]) {
+        const two = stageOf({ shapes: { a: box(400, 180, 460, 240), b: box(x, 180, x + 60, 240) }, labels: { a: { dirs: ['N', 'S'] }, b: { dirs: ['N', 'S'] } } }), { at } = place(two), [a, b] = [at('a'), at('b')];
+        assert.ok(a.r <= b.l || b.r <= a.l || a.b <= b.t || b.b <= a.t, `parts ${x - 400} px apart`);
+    }
+});
+
+test('with no free place at all every label is still shown, inside the stage and where it covers least', () => {
+    // the part fills the stage except for a strip that is too low for the label
+    const own = box(0, 30, 200, 200), page = stageOf({ shapes: { own }, labels: { own: { w: 90, h: 24 } }, w: 200, h: 200 }), { got, at } = place(page), b = at('own');
+    assert.ok(b && b.r > b.l);
+    assert.ok(Number.isFinite(got.total));
+    const free = SIDES.slice(0, 4).map((dir) => { const L = page.LABELS.get('own'), p = page.labelBox(L, dir, 0, own); return Math.max(0, 2 - p.l) + Math.max(0, p.r - 198) + Math.max(0, 2 - p.t) + Math.max(0, p.b - 198); });
+    const out = Math.max(0, 2 - b.l) + Math.max(0, b.r - 198) + Math.max(0, 2 - b.t) + Math.max(0, b.b - 198);
+    assert.ok(out <= Math.min(...free) + 0.01, 'no other side leaves the stage less');
+});
+
+test('the thin line runs from the edge of the part to the label and not over the part', () => {
+    const own = box(400, 180, 460, 240), page = stageOf({ shapes: { own }, labels: { own: {} } }), L = page.LABELS.get('own');
+    for (const dir of SIDES) {
+        const b = page.labelBox(L, dir, 0, own), k = page.lineOf(L, dir, b, own);
+        // it starts at most 3 px inside the outline and ends just under the label
+        assert.ok(!page.meetsBox(k, { l: own.l + 4, t: own.t + 4, r: own.r - 4, b: own.b - 4 }), `${dir}: the line crosses its part`);
+        assert.ok(k.ex >= b.l && k.ex <= b.r && k.ey >= b.t && k.ey <= b.b, `${dir}: the line ends at the label`);
+    }
+});
+
+test('what a label keeps off can be one thing or a list', () => {
+    const page = vm.createContext({ avoidEls: [], queueLayout() {} });
+    vm.runInContext(fn('setAvoid'), page);
+    page.setAvoid('tag');
+    assert.deepEqual([...page.avoidEls], ['tag']);
+    page.setAvoid(['tag', 'title']);
+    assert.deepEqual([...page.avoidEls], ['tag', 'title']);
+    page.setAvoid(null);
+    assert.deepEqual([...page.avoidEls], []);
+});
+
+// the camera search with a fake scene: cost(n) is what the labels cost n steps back from the closest view
+function fitOf(cost, { compact = true, fits = () => true } = {}) {
+    let step = 0;
+    const page = vm.createContext({
+        LABELS: new Map(), CANDIDATES: [[-10, 48], [-14, 31]], CAM: null, measureSizes() {}, noteBoxes: () => [], isCompact: () => compact, placeOne() {}, place() {}, placeLabels() {}, invalidate() {},
+        solve: () => ({ d: 20, t: 'middle' }), aim: (az, el, d) => { step = Math.round(Math.log(d / 20) / Math.log(1.05)); return fits(step) ? 'aimed' : null; }, arrange: () => ({ total: cost(step) }),
+        controls: { target: { copy() {} }, update() {} }
+    });
+    vm.runInContext(`${row('BACK')}\n${fn('fit')}\nfit();`, page);
+    return page.CAM;
+}
+
+test('the scene is drawn as large as its labels allow', () => {
+    // the labels are fine at once: no step back
+    assert.equal(fitOf(() => 50).n, 0);
+    // two labels on top of each other until the third step back: it steps back exactly that far
+    assert.equal(fitOf((n) => (n < 3 ? 5000 : 60)).n, 3);
+    // a step back that saves next to nothing is not worth a smaller scene
+    assert.equal(fitOf((n) => (n < 1 ? 200 : 100)).n, 0);
+    // the scene itself is never cut off, whatever the labels cost
+    assert.equal(fitOf(() => 50, { fits: (n) => n >= 2 }).n, 2);
+    // and a stage with room for nothing still gets a view
+    assert.equal(fitOf(() => 50, { fits: () => false }).d, 20);
+});
+
+test('the scene has the whole card behind its title row, and the row keeps its buttons', () => {
+    const rule = (selector) => (new RegExp(`^${selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} \\{([^}]*)\\}`, 'm').exec(css) || [])[1] || '';
+    assert.match(/^\.mt-twin \{[^}]*position: absolute;[^}]*\}/m.exec(css)[0], /inset: 0;/);
+    assert.match(rule('.mt-views.is-twin > .mt-head'), /z-index: 3; pointer-events: none/);
+    assert.match(rule('.mt-views.is-twin > .mt-head > *'), /pointer-events: auto/);
+    // the button has no place on the map
+    assert.match(rule('.mt-views:not(.is-twin) .mt-twin-more'), /display: none/);
+    // the notes of the scene start under that row
+    assert.match(css, /\.mt-views > \.mt-twin :is\(\.mt-twin-turn, \.mt-play-tag\) \{ top: calc\(var\(--mt-head-b/);
+});
+
+// the chip is a little see-through, so the grey words must stay readable over the darkest thing (light) and the
+// lightest thing (dark) that can lie behind it
+test('the grey words on the labels have a contrast of 4.5 or more, whatever lies behind the label', () => {
+    const block = (selector, name) => { const all = [...css.matchAll(new RegExp(`(?:^|\\n)(?:[^\\n{}]*,\\s*)?${selector} \\{([^}]*)\\}`, 'g'))].map((m) => new RegExp(`${name}:\\s*([^;]+);`).exec(m[1])).filter(Boolean); return all.length ? all[0][1].trim() : null; };
+    const rgb = (v) => (v[0] === '#' ? [1, 3, 5].map((i) => parseInt(v.slice(i, i + 2), 16)) : v.match(/[\d.]+/g).map(Number));
+    const lum = ([r, g, b]) => [r, g, b].map((c) => c / 255).map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)).reduce((sum, c, i) => sum + c * [0.2126, 0.7152, 0.0722][i], 0);
+    const contrast = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
+    const over = (chip, back) => chip.slice(0, 3).map((c, i) => c * chip[3] + back[i] * (1 - chip[3]));
+    const word = /\.mt-twin \.lab \.sub \{[^}]*color: var\((--[\w-]+)\)/.exec(css)[1];
+    for (const part of [/\.mt-twin \.lab > b em \{[^}]*color: var\((--[\w-]+)\)/, /\.mt-twin \.lab \.hw \{[^}]*color: var\((--[\w-]+)\)/]) assert.equal(part.exec(css)[1], word);
+    for (const [theme, back] of [['', rgb(block('\\.mt-twin', '--tw-screen-body'))], ['html\\[data-theme="dark"\\] ', [255, 255, 255]]]) {
+        const find = (name) => block(`${theme}\\.mt-twin`, name) || (/^--wg/.test(name) ? new RegExp(theme ? 'data-theme="dark"[^{}]*\\{[^}]*--wg-soft: ([^;]+);' : `${name}: ([^;]+);`).exec(css)[1] : null);
+        const got = contrast(rgb(find(word)), over(rgb(find('--tw-chip')), back));
+        assert.ok(got >= 4.5, `${theme || 'light'}: ${got.toFixed(2)}`);
+    }
+});
+// <Jun Kai end>
