@@ -47,7 +47,7 @@ function world({ rows = [], rounds = every5(T(8, 0), NOW), extra = [], incidents
     } };
 }
 const ask = (query, w, more) => find(Object.fromEntries(Object.entries(query).map(([k, v]) => [k, String(v)])), { ...reads(w.run ? w : world(w)), now: () => NOW, every: () => 5 * MIN, recording: () => true, ...more });
-const reads = (w) => ({ run: w.run, saved: w.run });
+const reads = (w) => ({ run: w.run, saved: w.saved || w.run });
 const times = (found) => found.traces.map((t) => +t.received_at);
 // an incident as aiops/incidents.js writes it once it is over: every stretch opens and closes it in one go
 const past = (id, spans, fingerprint = 'services:down:database') => ({ incidents: [{ id, fingerprint, opened_at: spans[0][0], resolved_at: spans.at(-1)[1] }],
@@ -303,6 +303,16 @@ test('a part that hangs costs 3 seconds after the list, not the answer', async (
     t.mock.timers.tick(1);
     await asking;
     assert.deepEqual([said.traces.length, said.count, said.recording, said.around], [1, null, null, null]);
+    // the emails of the next page
+    const paging = ask({ from: T(10, 0), to: T(10, 40), after: `${T(10, 0)}-0` }, { run: world({ rows: [{ received_at: T(10, 31), outcome: 'saved', feedback_id: 1, email_state: 'failed' }] }).run, saved: () => new Promise(() => {}) }).then((found) => { said = found; });
+    said = null;
+    await spin();
+    t.mock.timers.tick(2999);
+    await spin();
+    assert.equal(said, null);
+    t.mock.timers.tick(1);
+    await paging;
+    assert.deepEqual([said.traces.length, 'emailed_at' in said.traces[0]], [1, false]);
 });
 
 test('damaged numbers, a time to come and a stretch of more than a day are refused before anything is read', async () => {
@@ -344,7 +354,7 @@ test('how far apart the rounds are comes from the settings, in seconds', async (
 
 test('the route: signed in only, never kept by the browser, and a list that cannot be read is an error', async (t) => {
     t.mock.method(console, 'warn', () => {});
-    const app = express(), site = http.createServer(app), w = world({ rows: [Date.now() - MIN] });
+    const app = express(), site = http.createServer(app), w = world({ rows: [{ received_at: Date.now() - MIN, outcome: 'saved', feedback_id: 1, email_state: 'failed' }] });
     app.use((req, res, next) => { res.set('Connection', 'close'); req.session = req.headers['x-test-user'] ? { user: { username: 'tester', role: 'staff' } } : {}; next(); });
     app.use('/twin', require('../../backend/features/trace/twinRoutes'));
     await new Promise((resolve) => site.listen(0, '127.0.0.1', resolve));
@@ -355,7 +365,7 @@ test('the route: signed in only, never kept by the browser, and a list that cann
         assert.deepEqual(await get('at=abc'), [400, 'no-store', { success: false, error: 'This is not a time that can be looked up.' }]);
         assert.equal(w.asked.length, 0);
         const [status, cache, body] = await get('at=' + Date.now());
-        assert.deepEqual([status, cache, body.success, body.traces.length, body.count, [...pools]], [200, 'no-store', true, 1, 1, ['twin-feed']], 'over the connections of the twin feed, never those of the saves');
+        assert.deepEqual([status, cache, body.success, body.traces.length, body.count, [...pools]], [200, 'no-store', true, 1, 1, ['twin-feed', 'twin-saved']], 'the emails over other connections than the list, and nothing over those of the saves');
         answer = async () => down();
         assert.deepEqual(await get('at=' + Date.now()), [500, 'no-store', { success: false, error: 'The sign offs could not be read. Try again.' }]);
     } finally {
