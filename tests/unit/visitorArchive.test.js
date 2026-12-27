@@ -870,8 +870,7 @@ function gateWithClock() {
         add: async (holder, ttlMs) => { const id = next++; rows.set(id, { holder, expiresAt: clock.now + ttlMs }); return id; },
         renew: async (id, ttlMs) => { if (rows.has(id)) rows.get(id).expiresAt = clock.now + ttlMs; },
         remove: async (id) => { rows.delete(id); },
-        active: async (holder) => [...rows.values()].some((row) => row.holder === holder && row.expiresAt > clock.now),
-        hangs: async () => false
+        active: async (holder) => [...rows.values()].some((row) => row.holder === holder && row.expiresAt > clock.now)
     };
     const every = (fn) => { const timer = { fn, stopped: false }; timers.push(timer); return () => { timer.stopped = true; }; };
     const gate = saveGate.createGate(store, { now: () => clock.now, sleep: async (ms) => { clock.now += ms; await clock.onSleep(); }, every });
@@ -961,22 +960,32 @@ test('save gate: a save waits while a delete step runs, at most 30 seconds, and 
     assert.ok(clock.now - before >= saveGate.SAVE_WAIT_MS && clock.now - before < saveGate.SAVE_WAIT_MS + 1000);
 
     t.mock.method(console, 'warn', () => {});
-    const broken = saveGate.createGate({ add: async () => { throw Object.assign(new Error('no table'), { code: 'ER_NO_SUCH_TABLE' }); }, renew: async () => {}, remove: async () => {}, active: async () => false, hangs: async () => false });
+    const broken = saveGate.createGate({ add: async () => { throw Object.assign(new Error('no table'), { code: 'ER_NO_SUCH_TABLE' }); }, renew: async () => {}, remove: async () => {}, active: async () => false });
     const release = await broken.enterSave();
     assert.doesNotThrow(release);
 });
 
-test('save gate: while a commit hangs in MySQL a save does not ask the gate, and when MySQL cannot even say that, it goes on too', async (t) => {
-    t.mock.method(console, 'warn', () => {});
-    let asked = 0, hangs = async () => true;
-    const add = async () => { asked++; return 1; };
-    const gate = saveGate.createGate({ add, renew: async () => {}, remove: async () => {}, active: async () => false, hangs: () => hangs() });
+test('save gate: after a silence the saves leave the gate out, until MySQL says that no commit hangs', async () => {
+    const limit = require('../../backend/core/answerLimit');
+    let asked = 0;
+    const gate = saveGate.createGate({ add: async () => { asked++; return 1; }, renew: async () => {}, remove: async () => {}, active: async () => false });
     const enter = async () => { (await gate.enterSave())(); return asked; };
-    assert.equal(await enter(), 0);
-    hangs = async () => { throw require('../../backend/core/answerLimit').noAnswer(5000); };
-    assert.equal(await enter(), 0);
-    hangs = async () => false;
+    const says = (error, n) => limit.hanging((sql, callback) => callback(error, [{ n }]), () => {});
+    const silence = () => new Promise((resolve) => { limit.closeAfter({ stream: { bytesRead: 0, destroy: resolve } }, 10, () => {}); });
     assert.equal(await enter(), 1);
+    await silence();
+    assert.equal(await enter(), 1);
+    says(null, 1);
+    assert.equal(await enter(), 1);
+    says(new Error('Access denied'), 0);
+    assert.equal(await enter(), 1);
+    let answer;
+    limit.hanging((sql, callback) => { answer = callback; }, () => {});
+    await silence(); // while that question is out, so its answer says nothing about this one
+    answer(null, [{ n: 0 }]);
+    assert.equal(await enter(), 1);
+    says(null, 0);
+    assert.equal(await enter(), 2);
 });
 
 test('save gate: a long save (a first model download) keeps its row by renewing it, and stops renewing after 15 minutes', async () => {

@@ -84,8 +84,7 @@ const openGate = (beforeAdd = async () => {}) => createGate({
     add: async () => { await beforeAdd(); return 1; },
     renew: async () => {},
     remove: async () => {},
-    active: async () => false,
-    hangs: async () => false
+    active: async () => false
 });
 const post = (url, body, signal) => fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal });
 

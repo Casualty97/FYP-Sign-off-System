@@ -34,7 +34,8 @@ function whenQuiet(ms, giveUp, bytes = () => 0) {
     return () => clearTimeout(timer);
 }
 
-let silences = 0; // since MySQL last said that nothing hangs
+let silences = 0; // since MySQL last said that nothing hangs (hanging)
+const wasSilent = () => silences > 0;
 
 // The callback for one statement on this connection. When MySQL says nothing for ms the connection is closed, and the driver
 // gives the error to every statement that is out
@@ -82,5 +83,5 @@ function hanging(query, callback) {
     });
 }
 
-module.exports = { LIMITS, noAnswer, closeAfter, connectionOf, giveBack, ask, hanging };
+module.exports = { LIMITS, noAnswer, closeAfter, connectionOf, giveBack, ask, hanging, wasSilent };
 // <Jun Kai end>

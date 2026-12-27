@@ -20,9 +20,9 @@ const KIOSK_BUSY_MESSAGE = 'Visitors kept submitting at the kiosk while the arch
 // queries waiting on those locks must never leave it without a connection. Loaded on first use, so the logic below
 // can be tested without a database.
 // Each question has a limit, or three without an answer keep these connections for ever. A visitor waits only for those of a save
-const ask = (sql, params, ms, callback) => answerLimit.ask(require('../../core/db').sidePool('visitor-save-gate', 3), sql, params, ms, callback);
 const query = (sql, params, ofSave = false) => new Promise((resolve, reject) => {
-    ask(sql, params, answerLimit.LIMITS[ofSave ? 'gateMs' : 'otherCommitMs'], (error, rows) => (error ? reject(error) : resolve(rows)));
+    const pool = require('../../core/db').sidePool('visitor-save-gate', 3);
+    answerLimit.ask(pool, sql, params, answerLimit.LIMITS[ofSave ? 'gateMs' : 'otherCommitMs'], (error, rows) => (error ? reject(error) : resolve(rows)));
 });
 const answerLimit = require('../../core/answerLimit');
 // the live twin's trace of the feedback submission being saved (backend/features/trace/submissionTrace.js)
@@ -39,10 +39,6 @@ const sqlStore = {
     async remove(id) {
         await query('DELETE FROM visitor_save_gate WHERE id = ? OR expires_at < UTC_TIMESTAMP(3) - INTERVAL 1 DAY', [id]);
     },
-    // whether a commit hangs in MySQL: then a question to the gate would hang too
-    hangs: () => new Promise((resolve, reject) => {
-        answerLimit.hanging((sql, callback) => ask(sql, [], answerLimit.LIMITS.gateMs, callback), (error, n) => (error?.fatal ? reject(error) : resolve(n > 0)));
-    }),
     async active(holder) {
         return (await query('SELECT 1 FROM visitor_save_gate WHERE holder = ? AND expires_at > UTC_TIMESTAMP(3) LIMIT 1', [holder], holder === 'delete')).length > 0;
     }
@@ -64,8 +60,8 @@ const repeater = (fn, ms) => {
 };
 const busyError = () => Object.assign(new Error(KIOSK_BUSY_MESSAGE), { kioskBusy: true });
 
-// store: { add(holder, ttlMs) -> id, renew(id, ttlMs), remove(id), active(holder) -> boolean, hangs() -> boolean }; sleep, now
-// and every are swapped in by the tests
+// store: { add(holder, ttlMs) -> id, renew(id, ttlMs), remove(id), active(holder) -> boolean }; sleep, now and every are
+// swapped in by the tests
 function createGate(store, { sleep = sleeper, now = () => Date.now(), every = repeater } = {}) {
     // keeps a row alive every RENEW_MS until the returned function is called (or until maxMs has passed)
     function keepAlive(id, maxMs = Infinity) {
@@ -86,7 +82,9 @@ function createGate(store, { sleep = sleeper, now = () => Date.now(), every = re
         let id = null;
         let stopRenewing = () => {};
         try {
-            if (!await store.hangs()) {
+            // after a silence the gate is left out until a sign off heard from MySQL that no commit hangs (withTransaction in
+            // db.js), because a row of the gate is a commit too, and one more visitor would wait for it
+            if (!answerLimit.wasSilent()) {
                 id = await store.add('save', TTL_MS);
                 stopRenewing = keepAlive(id, SAVE_MAX_MS);
                 const giveUpAt = now() + SAVE_WAIT_MS;

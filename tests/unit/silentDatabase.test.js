@@ -114,9 +114,8 @@ test('the gate gives no answer: while that question hangs in MySQL nobody else a
     assert.ok(taps[0].ms >= 500 && taps.slice(1).every((tap) => tap.ms < 500), taps.map((tap) => Math.round(tap.ms)).join(' '));
     assert.equal(kiosk.count(GATE), 1);
     Object.assign(kiosk.mysql, { mute: null, hangs: 0 }); // MySQL can write again
-    await kiosk.signOff();
-    await kiosk.signOff();
-    assert.deepEqual([kiosk.count(GATE), kiosk.count(/PROCESSLIST/)], [3, 10], 'the gate is asked again, and MySQL is not asked what hangs any more');
+    for (let i = 0; i < 3; i++) await kiosk.signOff();
+    assert.deepEqual([kiosk.count(GATE), kiosk.count(/PROCESSLIST/)], [3, 6], 'the first of these three hears that nothing hangs, and the two after it ask the gate again');
 });
 
 test('saves whose row of the gate cannot be taken out do not use up the three connections of the gate', async () => {
