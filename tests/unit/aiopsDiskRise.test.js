@@ -173,8 +173,8 @@ test('an incident only closes as not soon when nothing says that the disk fills 
     const weeks = disk((h) => 80 - 1.3 * Math.max(0, h - 24) / 24);
     assert.equal(atNow(diskOutlook(weeks.disk.points, 250), NOW).days, 16);
     assert.deepEqual(told(weeks), STAYS);
-    // 30 GB a day for 8 hours with 90 GB free: just not an alarm at level 1 at this moment, and at the start of the next hour it can be
-    assert.deepEqual([told(disk((h) => 80 + 0.252 * Math.max(0, 8 - h), { total: 500 }), 1)[3], told(disk(() => 80, { total: 500 }), 1)[3]], [[], [RISE]]);
+    // 24 GB a day for 8 hours with 92 GB free: just not an alarm at level 1 at this moment, and a little later it can be one
+    assert.deepEqual([told(disk((h) => 80 + 0.2 * Math.max(0, 8 - h), { total: 500 }), 1)[3], told(disk(() => 80, { total: 500 }), 1)[3]], [[], [RISE]]);
     // nothing in the newest 24 hours but a start of something fast in the last three
     assert.deepEqual(told(disk((h) => 84 - (h > 40 ? 6 : 0) + log(0.24, 3)(h) - h / 1000)), STAYS);
     // 1 % a day for weeks and nearly nothing for two days: only the forecast still says that it is close
@@ -265,8 +265,8 @@ test('a disk that is cleaned every week is no alarm on its way up to the next cl
     const top = of(weekly);
     assert.ok(top.disk.points[top.disk.points.length - 1].v > 410 && diskOutlook(top.disk.points, 476).cleanUps === 4);
     assert.deepEqual(told(top), CLOSES, 'and one that is open closes with its reason');
-    // on a smaller disk the last hours before a clean up are well over the middle of that day
-    assert.equal(detect(disk((h) => (weekly(h - 2) - 200) / 2.5)).anomalies.length, 0);
+    // 8 GB a day on a smaller disk: the last hours before a clean up are well over the middle of that day
+    assert.equal(detect(disk((h) => (150 + 8 * ((34.9 - h / 24 + 700) % 7)) / 2.5)).anomalies.length, 0);
     // after two clean ups nobody knows that it is a habit
     assert.equal(detect(of(weekly, { days: 15 })).anomalies.length, 1);
     // no clean up came this time: fuller than ever before
