@@ -317,16 +317,20 @@ test('False alarm asks first, because it closes the incident', async () => {
     assert.equal(page.run('JSON.stringify(did)'), '[[7,"verdict","false-alarm"]]');
 });
 
-test('Recent feedback shows the three newest, and an empty week is one line', () => {
-    const page = pageOf(), list = page.parts['mt-sign-list'];
+test('Recent feedback shows the three newest, See all the rest, and an empty week is one line', () => {
+    const page = pageOf(), list = page.parts['mt-sign-list'], all = page.parts['mt-sign-all'];
     page.run(fs.readFileSync(path.join(__dirname, '../../frontend/admin/js/maintenanceSubmissions.js'), 'utf8'));
     const load = (n) => page.run(`rf.loaded = true; rf.order = Array.from({ length: ${n} }, (_, i) => 't' + i); rf.order.forEach((id, i) => rf.traces.set(id, { id, received_at: new Date(${NOW} - i * 60000).toISOString(), outcome: i ? 'saved' : 'error', line_ms: 1, gate_ms: 0, save_ms: 40, reply_ms: 5 })); rfPaint();`);
     const rows = () => list.innerHTML.split('data-trace=').length - 1;
     load(0);
-    assert.equal(words(list.innerHTML), 'No feedback in the past 7 days yet.');
+    assert.deepEqual([words(list.innerHTML), all.hidden], ['No feedback in the past 7 days yet.', true]);
     load(5);
-    assert.equal(rows(), 3);
+    assert.deepEqual([rows(), all.hidden], [3, false]);
     assert.match(words(list.innerHTML), /^10:00 am Not saved because the server hit an error 46 ms 9:59 am Saved 46 ms 9:58 am Saved 46 ms$/);
+    page.run('rfAll()');
+    assert.deepEqual([rows(), all.hidden, list.tabIndex], [5, true, -1]);
+    load(3);
+    assert.equal(all.hidden, true);
 });
 
 test('a list that is painted again gives the focus back to the same row', () => {

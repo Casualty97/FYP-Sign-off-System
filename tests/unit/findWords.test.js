@@ -52,9 +52,12 @@ test('many short stretches are told once, and the longest one keeps its place', 
     const gap = (from, to, why = 'nothing') => ({ from, to, why }), four = [gap(T(7, 0), T(7, 12)), gap(T(7, 12), T(7, 25, 10)), gap(T(8, 0), T(8, 8)), gap(T(9, 0), T(9, 13, 10))], away = gap(T(8, 30), T(8, 32), 'database');
     const fold = (holes, ref = NOW) => own(soFold(holes, ref)), OF = (text) => text + '. ' + OFF.slice(OFF.indexOf('The kiosk'));
     assert.deepEqual(fold([...four.slice(0, 3), away]), ['', [...four.slice(0, 3), away]], 'three are listed as they are, and another reason does not count');
-    assert.deepEqual(fold([...four, away]), [OF('Between 7:00 am and 9:13 am nothing was recorded in 4 stretches of up to 14 min'), [four[1], away]], 'the first one of the two longest');
-    assert.equal(fold([...four, gap(T(-6, 0), T(6, 10))])[0], OF('Between 25 Dec, 6:00 pm and 9:13 am nothing was recorded in 5 stretches of up to 13 h'));
-    assert.match(fold(four, null)[0], /^Between 26 Dec, 7:00 am and 26 Dec, 9:13 am /);
+    assert.deepEqual(fold([...four, away]), [OF('4 stretches between 7:00 am and 9:13 am have no record, the longest of 14 min'), [four[1], away]], 'the first one of the two longest');
+    // and the one that was asked about: the moment is in it, or it is the nearest one within 15 minutes
+    const kept = (at) => own(soFold(four, NOW, at))[1].map((h) => four.findIndex((f) => f.from === h.from));
+    for (const [at, want] of [[T(8, 4), [1, 2]], [T(8, 23), [1, 2]], [T(8, 23) + 1, [1]], [T(8, 45), [1, 3]], [T(7, 12), [0, 1]], [T(7, 20), [1]], [NaN, [1]]]) assert.deepEqual(kept(at), want, new Date(at + 8 * 60 * MIN).toUTCString());
+    assert.equal(fold([...four, gap(T(-6, 0), T(6, 10))])[0], OF('5 stretches between 25 Dec, 6:00 pm and 9:13 am have no record, the longest of 13 h'));
+    assert.match(fold(four, null)[0], /^4 stretches between 26 Dec, 7:00 am and 26 Dec, 9:13 am /);
     said.push(fold(four)[0]);
 });
 
@@ -62,7 +65,7 @@ test('no sign off at that time: what is recorded about it, and never that nobody
     const base = { at: new Date(NOW).toISOString(), kept_days: 30, from: T(7, 15), to: T(7, 45), before: T(-6, -13), after: T(9, 12), recording: { holes: [], known: true }, around: { closed: false, tablets: { online: 1, of: 2, named: true } }, off: false };
     const GENERIC = 'A form leaves no record when it was never sent or did not reach the kiosk. It also leaves none when its photo could not be saved, when the kiosk refused it, or when writing down its steps was off.', NEAR = 'The nearest ones came on 25 Dec, 5:47 pm and at 9:12 am.', AGAIN = 'Look for the name on the Feedback page first. If it is not there, ask the visitor to sign off again.';
     const hole = (why, from = T(7, 10), to = T(7, 50)) => ({ recording: { known: true, holes: [{ from, to, why }] } }), title = 'No sign off is recorded between 7:15 am and 7:45 am', OFF_NOW = 'The steps of new sign offs are not written down now, because that is switched off on the server. The feedback itself is still saved.';
-    const SAVING = 'A sign off that is still being saved is not listed yet. Search again in a minute.';
+    const SAVING = 'A sign off is listed once it is saved. If the visitor has only just signed off, search again in a minute.';
     const KEPT = 'The steps of a sign off are kept for 30 days, so one from then may be deleted already.', OLD = NOW - 30 * 1440 * MIN, around = (ms) => ({ from: ms - 15 * MIN, to: ms + 15 * MIN, before: undefined, after: undefined });
     const cases = [
         ['nothing explains it', {}, title, [NEAR, GENERIC], AGAIN],

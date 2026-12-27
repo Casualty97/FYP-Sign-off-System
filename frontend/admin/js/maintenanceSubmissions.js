@@ -7,7 +7,7 @@
 // and its leaf, and folded under them each step on the server with its real time. Every time comes from the server clock.
 
 const RF_LIMIT = 20;
-const RF_ROWS = 3;               // rows of the card. "Find a sign off" lists the others (maintenanceFind.js)
+const RF_ROWS = 3;               // rows of the card before "See all"
 const RF_NOW_MS = 30000;         // an open journey asks this often where its leaf is and what became of its email
 const RF_SOON = ['wall-soon', 'landing', 'room-soon', 'on-its-way', 'not-yet']; // the answers to that which change by themselves in a moment
 const RF_LATE_WALL_MS = 3600000; // a wall that was off loads the leaf when it comes on again, hours or weeks later: then the day is told
@@ -24,7 +24,7 @@ const RF_STAGES = [
 const rf = {
     traces: new Map(), order: [], walls: {}, display: '', at: 0, atLocal: 0, seen: new Map(), fresh: [], loaded: false, failed: false,
     stageSeen: new Map(), stagePlays: [],
-    busy: false, again: false, lastFetch: 0, stream: null, streamFailedAt: 0,
+    all: false, busy: false, again: false, lastFetch: 0, stream: null, streamFailedAt: 0,
     openId: null, openTrace: null, replay: null, closeTimer: 0, leaving: false, downOut: false, html: new WeakMap(), bound: false,
     find: null, // "Find a sign off" while its list is in the sheet, also under a journey that was opened from it (maintenanceFind.js)
     asked: null, look: null, way: '', // the open journey: the question to the server, when its own answer was read, and how it was opened
@@ -225,8 +225,10 @@ function rfPaint() {
     } else if (!rf.order.length) {
         html = '<p class="mt-soft">No feedback in the past 7 days yet.</p>';
     } else {
-        html = rf.order.slice(0, RF_ROWS).map((id) => rfRow(rf.traces.get(id))).join('');
+        html = (rf.all ? rf.order : rf.order.slice(0, RF_ROWS)).map((id) => rfRow(rf.traces.get(id))).join('');
     }
+    const all = document.getElementById('mt-sign-all');
+    if (all) all.hidden = rf.all || rf.order.length <= RF_ROWS;
     rfSet(list, html);
     const tree = document.getElementById('mt-sign-tree');
     if (tree) { tree.hidden = !rf.tree || rf.failed; tree.textContent = tree.hidden ? '' : rfKeep(rf.tree); }
@@ -240,6 +242,14 @@ function rfPaint() {
     if (rf.stagePlays.length && typeof mtTwinStages === 'function') mtTwinStages(rf.stagePlays);
     rf.stagePlays = [];
     rfPaintSheet();
+}
+
+// "See all": the rest of the rows, and the keyboard goes on from the list, because the button leaves
+function rfAll() {
+    const list = document.getElementById('mt-sign-list');
+    rf.all = true;
+    rfPaint();
+    if (list) { list.tabIndex = -1; list.focus({ preventScroll: true }); }
 }
 
 function rfPaintLive() {
@@ -590,6 +600,8 @@ function rfBind() {
         const row = event.target.closest('[data-trace]');
         if (row) rfOpen(row.dataset.trace);
     });
+    const all = document.getElementById('mt-sign-all');
+    if (all) all.addEventListener('click', rfAll);
     dialog.addEventListener('cancel', (event) => {
         event.preventDefault();
         rfClose();

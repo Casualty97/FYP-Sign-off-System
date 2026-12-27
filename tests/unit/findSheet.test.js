@@ -54,8 +54,8 @@ function browser() {
         };
         return e;
     };
-    const heard = {}, inner = part('mt-journey-in'), say = part('mt-journey-say'), list = part('mt-sign-list'), openers = {};
-    for (const id of ['mt-find', 'mt-sign-all']) openers[id] = { id, focus() { doc.activeElement = this; }, addEventListener(type, run) { this.run = run; } };
+    const heard = p.hears, inner = part('mt-journey-in'), say = part('mt-journey-say'), list = part('mt-sign-list'), openers = {};
+    for (const id of ['mt-find', 'mt-sign-find']) openers[id] = { id, focus() { doc.activeElement = this; }, addEventListener(type, run) { this.run = run; } };
     const dialog = p.dialog = { open: false, classList: inner.classList, addEventListener: (type, run) => { (heard[type] ||= []).push(run); }, showModal() { this.open = true; }, close() { this.open = false; setImmediate(() => heard.close.forEach((run) => run())); }, getBoundingClientRect: () => ({ left: 0, right: 9, top: 0, bottom: 9 }) };
     const ids = { 'mt-journey': dialog, 'mt-journey-in': inner, 'mt-journey-say': say, 'mt-sign-list': list, ...openers };
     doc.getElementById = (id) => (id === 'mt-journey-title' ? { textContent: words(/<h3 id="mt-journey-title">(.*?)<\/h3>/.exec(inner.innerHTML)[1]) } : id === 'rf-found' ? inner.inside : id === 'rf-note' ? inner.note : ids[id] || null);
@@ -99,7 +99,7 @@ const row = (id, at, more) => ({ id, feedback_id: id + 1000, server: 'main', out
 const known = { recording: { known: true, holes: [] }, around: { closed: false, tablets: { online: 1, of: 2, named: true } }, kept_days: 30, off: false, email_try_ms: 150000 };
 const near = (at, times, more) => ({ ...known, at: iso(NOW), from: at - 15 * MIN, to: Math.min(NOW, at + 15 * MIN), traces: times.map((t, i) => row(i + 1, t)), count: times.filter((t) => Math.abs(t - at) <= 15 * MIN).length, before: times.filter((t) => t < at)[0] ?? null, after: times.filter((t) => t >= at)[0] ?? null, ...more });
 const list = (n, one) => Array.from({ length: n }, (_, i) => one(i));
-const SAVING = 'A sign off that is still being saved is not listed yet. Search again in a minute.';
+const SAVING = 'A sign off is listed once it is saved. If the visitor has only just signed off, search again in a minute.';
 async function searched(at, answer) { // the sheet, open, after a search for a time of 26 Dec
     const p = browser();
     await p.open().ok(near(NOW, [T(10, 40)]));
@@ -118,7 +118,7 @@ test('the newest ones and their days go by the clock of the server, also when th
 });
 
 test('it opens with the newest sign offs, and closing it gives the keyboard back to the button', async () => {
-    for (const button of ['mt-find', 'mt-sign-all']) {
+    for (const button of ['mt-find', 'mt-sign-find']) {
         const p = browser(), first = p.open(button);
         assert.equal(first.url, '/api/admin/twin/find?at=now', 'by the clock of the server');
         assert.deepEqual([p.dialog.open, p.found(), p.inner.inside.said['aria-busy'], p.focused()], [true, 'Looking for sign offs…', 'true', 'input time']);
@@ -240,6 +240,42 @@ test('half a time says what to do, and the list under it keeps its rows, each wi
     assert.notEqual(r.say(), HALF);
 });
 
+test('a time without AM or PM that is typed into the empty field is noticed by its keys, because its value does not change', async () => {
+    const p = browser();
+    await p.open().ok(near(NOW, [T(10, 40)]));
+    const time = p.fields()[1], keyup = () => p.hears.keyup.forEach((run) => run({ target: time }));
+    keyup();
+    await p.pass(500);
+    assert.deepEqual([p.note(), p.asks.length], ['', 1], 'a key in a field that is empty or whole says nothing');
+    time.validity.badInput = true;
+    keyup();
+    await p.pass(500);
+    assert.deepEqual([p.note(), p.asks.length], ['Choose the day and the whole time, with AM or PM.', 1]);
+});
+
+test('"search again" asks the same again and goes back to the top, where a new one comes', async () => {
+    const p = await searched(T(10, 45), near(T(10, 45), [T(10, 40)])), asked = p.last().url, n = p.asks.length;
+    p.inner.scrollTop = 300;
+    await p.press('[data-rf="fresh"]');
+    assert.deepEqual([p.asks.length, p.last().url, p.inner.scrollTop, p.focused()], [n + 1, asked, 0, 'h4']);
+    await p.last().ok(near(T(10, 45), [T(10, 46), T(10, 40)]));
+    assert.match(p.found(), /^Nearest to 10:45 am 2 within 15 minutes 10:46:00 am /);
+    assert.equal(p.focused(), 'h4');
+    // also when nothing is recorded yet
+    const none = browser();
+    await none.open().ok(near(NOW, []));
+    await none.press('[data-rf="fresh"]');
+    await none.press('[data-rf="fresh"]');
+    assert.deepEqual([none.asks.length, none.last().url], [2, '/api/admin/twin/find?at=now'], 'once while it is being read');
+});
+
+test('a button that is pressed again while its answer is on its way does not start the question over', async () => {
+    const p = await searched(T(10, 30), near(T(10, 30), list(20, (i) => T(10, 30) + i * 1000), { count: 40 })), n = p.asks.length;
+    await p.press('[data-rf="all"]');
+    await p.press('[data-rf="all"]');
+    assert.equal(p.asks.length, n + 1);
+});
+
 test('a button of the list never takes the place of a time that was typed', async () => {
     const at = T(10, 30), many = near(at, list(20, (i) => at + i * 1000), { count: 72 }), all = { ...many, next: 'n20' }, typed = '/api/admin/twin/find?at=' + T(9, 5);
     const start = { all: async () => searched(at, many), near: async () => searched(at, near(at, [], { before: T(7, 0) })), retry: async () => { const p = await searched(at); await p.last().not(500); return p; } };
@@ -292,10 +328,10 @@ test('"Show all" is there while some of the 30 minutes are not in the list', asy
     const inside = ahead.filter((t) => t <= NOW).length;
     assert.ok(inside < 15 && ahead.length === 20, 'the clock was set back: later ones take places in the list');
     const p = await searched(at, near(at, ahead, { count: 15 }));
-    assert.match(p.found(), new RegExp(`^Nearest to 10:45 am ${inside} of 15 within 15 minutes`));
+    assert.match(p.found(), new RegExp(`^Nearest to 10:45 am ${inside} of the 15 within 15 minutes are shown`));
     assert.equal(button(p), 'Show all 15 from 10:30 am to 10:50 am');
     // the count could not be read: a list that is full may not be all of them
-    for (const [times, count, want] of [[full, null, 'Show all in this time'], [full.slice(1), null, ''], [full, 20, ''], [full, 21, 'Show all 21 from 10:30 am to 10:50 am']]) {
+    for (const [times, count, want] of [[full, null, 'Show all from 10:30 am to 10:50 am'], [full.slice(1), null, ''], [full, 20, ''], [full, 21, 'Show all 21 from 10:30 am to 10:50 am']]) {
         const q = await searched(at, near(at, times, { count }));
         assert.equal(button(q), want, times.length + ' of ' + count);
         if (!want) continue;
@@ -306,7 +342,7 @@ test('"Show all" is there while some of the 30 minutes are not in the list', asy
 
 test('how many of them are shown is always said, up to 200 rows', async () => {
     const at = T(10, 30), step = (i) => at + (i % 2 ? -1 : 1) * Math.ceil(i / 2) * 1000;
-    for (const [n, note, button] of [[1, '1 within 15 minutes'], [20, '20 within 15 minutes'], [21, '20 of 21 within 15 minutes', 'Show all 21 from 10:15 am to 10:45 am'], [2340, '20 of 2,340 within 15 minutes', 'Show all 2,340 from 10:15 am to 10:45 am']]) {
+    for (const [n, note, button] of [[1, '1 within 15 minutes'], [20, '20 within 15 minutes'], [21, '20 of the 21 within 15 minutes are shown', 'Show all 21 from 10:15 am to 10:45 am'], [2340, '20 of the 2,340 within 15 minutes are shown', 'Show all 2,340 from 10:15 am to 10:45 am']]) {
         const p = await searched(at, near(at, list(Math.min(n, 20), step), { count: n }));
         assert.ok(p.found().startsWith('Nearest to 10:30 am ' + note + ' 10:30:00 am'), p.found().slice(0, 90));
         assert.equal(/Show .*$/.exec(p.found())?.[0], button);
@@ -374,7 +410,7 @@ test('closing a journey goes back to the same place in the list, and a second Es
     assert.match(words(p.inner.innerHTML), /^Back to the list /, 'the open journey stays');
     assert.equal(p.say(), '', 'and nothing is said about the list under it');
     await p.escape();
-    assert.deepEqual([p.focused(), p.found().slice(0, 18)], ['h4', 'Nearest to 9:00 am']);
+    assert.deepEqual([p.focused(), p.found().slice(0, 18), p.inner.scrollTop], ['h4', 'Nearest to 9:00 am', 0], 'another list begins at its top');
     await p.escape();
     assert.deepEqual([p.dialog.open, p.focused(), p.run('rf.find')], [false, 'mt-find', null]);
     // a journey that is opened from the card has no list to go back to
@@ -402,21 +438,21 @@ test('an email that was sent again from the journey is told in its row, and one 
 
 test('the checks were missing for hours while visitors came: that is told once above the list', async () => {
     const times = list(20, (i) => T(10, 48) - i * 12 * MIN), holes = [...list(19, (i) => ({ from: times[i + 1], to: times[i] + (i === 4 ? 1000 : 0), why: 'nothing' })), { from: T(9, 1), to: T(9, 3), why: 'database' }].sort((a, b) => a.from - b.from), more = { recording: { known: true, holes } };
-    const TOLD = (from, n) => `Between ${from} and 10:48 am nothing was recorded in ${n} stretches of up to 13 min. The kiosk may have been off`, drawn = (p) => p.html().split('class="rf-foot rf-hole">').slice(1).map((s) => words(s.split('</p>')[0]).split(':').slice(0, 3).join(':'));
+    const TOLD = (from, n) => `${n} stretches between ${from} and 10:48 am have no record, the longest of 13 min. The kiosk may have been off`, drawn = (p) => p.html().split('class="rf-foot rf-hole">').slice(1).map((s) => words(s.split('</p>')[0]).split(':').slice(0, 3).join(':'));
     const p = await searched(T(10, 48), near(T(10, 48), times, more));
     assert.ok(words(p.html().split('<div class="rf-list">')[0]).includes(TOLD('7:00 am', 19)), p.found().slice(0, 200));
-    assert.deepEqual(drawn(p), ['9:48 am to 10:00 am', '9:01 am to 9:03 am']);
+    assert.deepEqual(drawn(p), ['10:36 am to 10:48 am', '9:48 am to 10:00 am', '9:01 am to 9:03 am'], 'the one beside the moment, the longest one, and the one with its own reason');
     // only what is shown counts: the pages after it are not there yet
     p.run(`rfFindAsk('all', { from: ${T(7, 0)}, to: ${NOW} })`);
     const early = [...times].reverse().slice(0, 4).map((t, i) => row(i + 1, t));
     await p.last().ok({ ...known, ...more, at: iso(NOW), from: T(7, 0), to: NOW, count: 20, next: 'n4', traces: early.slice(0, 3) });
-    assert.deepEqual([p.found().includes('stretches of up to'), drawn(p).length], [false, 3]);
+    assert.deepEqual([p.found().includes('have no record'), drawn(p).length], [false, 3]);
     await p.press('[data-rf="more"]');
     await p.last().ok({ at: iso(NOW), next: 'n5', traces: early.slice(3) });
-    assert.deepEqual([/Between .*? min/.exec(p.found())[0], drawn(p).length], ['Between 7:00 am and 7:48 am nothing was recorded in 4 stretches of up to 12 min', 1]);
+    assert.deepEqual([/[0-9]+ stretches .*? min/.exec(p.found())[0], drawn(p).length], ['4 stretches between 7:00 am and 7:48 am have no record, the longest of 12 min', 1]);
     p.type('2026-12-24', '');
     await p.pass(500);
-    assert.ok(p.found().includes('Between 26 Dec, 7:00 am and 26 Dec, 7:48 am nothing'), 'half a time stands there, so it tells its day like the rows');
+    assert.ok(p.found().includes('4 stretches between 26 Dec, 7:00 am and 26 Dec, 7:48 am have'), 'half a time stands there, so it tells its day like the rows');
 });
 
 test('a stretch without a record around the chosen moment stands before every row', async () => {
@@ -752,7 +788,7 @@ test('nothing about the visitor is in the list, and the page has the two buttons
     await p.open().ok(near(NOW, [], { traces: [row(1, T(10, 40), { full_name: 'Jane Tan', email: 'jane@x.sg', comment: '<b>hello</b>' })], count: 1 }));
     assert.doesNotMatch(p.html(), /Jane|jane|hello/);
     const html = fs.readFileSync(path.join(ROOT, 'frontend/admin/admin.html'), 'utf8');
-    for (const id of ['mt-find', 'mt-sign-all']) assert.match(html, new RegExp(`<button type="button" class="[^"]+" id="${id}" aria-haspopup="dialog">Find a sign off</button>`));
+    for (const id of ['mt-find', 'mt-sign-find']) assert.match(html, new RegExp(`<button type="button" class="[^"]+" id="${id}" aria-haspopup="dialog">Find a sign off</button>`));
     const at = ['signOffWords', 'maintenanceSubmissions', 'maintenanceSignOff', 'maintenanceFind'].map((name) => html.indexOf(`/${name}.js"`));
     assert.ok(at.every((i) => i > 0) && at.join() === [...at].sort((a, b) => a - b).join(), 'in the order they need each other');
 });
