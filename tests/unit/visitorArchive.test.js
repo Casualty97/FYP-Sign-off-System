@@ -560,7 +560,7 @@ test('buildSelection: who stays in the database, what gets encrypted, what tempo
 
 // <Jun Kai start>
 test('the keyed email lookup hash is never written to an archive, also when the email is left out', async () => {
-    const lookup = { email_lookup: 'f'.repeat(64), email_lookup_iv: 'a'.repeat(32), email_lookup_key: 'b'.repeat(16) };
+    const lookup = { email_lookup: 'f'.repeat(64), email_lookup_iv: 'a'.repeat(32), email_lookup_key: 'b'.repeat(16), email_lookup_valid: 'b'.repeat(16) };
     const raw = {
         feedback: [{ id: 6, user_id: 10, comment: 'x', data_retention: 'temporary', created_at: CREATED },
             { id: 7, user_id: 12, comment: 'y', data_retention: 'longterm', created_at: CREATED }],
