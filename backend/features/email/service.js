@@ -1507,7 +1507,8 @@ async function testEmailService(testEmail = 'test@example.com') {
     try {
         console.debug('🧪 Testing email service...');
         
-        const { transporter, senderEmail } = currentAccount(); // <Jun Kai/> the test goes out with the login that is checked here
+        const { refusal, transporter, senderEmail } = loginOrRefusal(); // <Jun Kai/> the test goes out with the login that is checked here
+        if (refusal) return refusal; // <Jun Kai/> no error line, so three presses of "Send test" open no incident
 
         // Verify connection
         const verifyResult = await transporter.verify(); // <Jun Kai/>
