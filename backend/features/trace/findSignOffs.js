@@ -120,14 +120,14 @@ function aroundOf(rows, holes, from, to, holdMs) {
 
 // The row of a sign off only tells its first email. emailed_at: when the mail server took one after all, from the saved feedback, or
 // null. It is missing when that is not known: it could not be read, or the record is gone. A number that was given again is another
-// feedback. The record has whole seconds
+// feedback
 async function sentLater(rows, saved) {
     const open = rows.filter((t) => t.feedback_id && t.email_state !== 'sent');
     if (!open.length) return;
     const kept = await saved(`SELECT id, created_at, email_sent_at FROM feedback WHERE id IN (${open.map(() => '?')})`, open.map((t) => t.feedback_id));
     for (const t of open) {
         const own = kept.find((f) => f.id === t.feedback_id && sameSignOff(t, f));
-        if (own) t.emailed_at = +own.email_sent_at > +t.received_at - 1000 ? own.email_sent_at : null;
+        if (own) t.emailed_at = own.email_sent_at || null;
     }
 }
 
@@ -158,7 +158,7 @@ async function find(query, { run = twinFeed.pageQuery, saved = twinFeed.savedQue
     }
     const from = near ? q.at - WIDE_MS : q.from, to = near ? Math.min(nowMs, q.at + WIDE_MS) : q.to;
     // the stretches without a record stand between the rows of the list, so none is told that lies outside of it. A sign off that
-    // came in the middle of one, listed or not, proves that the kiosk was on: then only the check of the kiosk is missing
+    // came in the middle of one, listed or not, proves that it was on at that moment, so the gap only says that no check is recorded
     const recorded = async ({ rounds, ...seen }) => {
         const times = near ? (await shown()).map((row) => +row.received_at) : [];
         const holes = holesOf({ rounds, ...seen, now: nowMs }, Math.max(from, Math.min(q.from, ...times)), Math.min(to, Math.max(q.to, ...times)));
