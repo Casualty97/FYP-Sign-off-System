@@ -1,6 +1,6 @@
 # When will the disk be full?
 
-Owner: Role 3, Jun Kai. The code is `backend/features/hardware/diskTrend.js`. The comparison is `scripts/disk-forecast-replay.js`.
+Owner: Role 3, Jun Kai. The method is in `backend/features/hardware/diskTrend.js`, the one answer that every page shows in `backend/features/maintenance/predict.js`. The comparison is `scripts/disk-forecast-replay.js`.
 
 ## The question
 The server PC saves how full its disk is. Staff want to know on which day it is full, early enough to free space. The Maintenance page, the Hardware page, the dashboard, the maintenance window and the "Disk filling up" detector all use this one forecast. The alarm at 90 % full does not depend on it.
@@ -19,9 +19,32 @@ The same disk by hand: over all 30 days the average step is (26 x 1 + 4 x 30) / 
 
 The choices follow one idea: when in doubt, the sooner date. A second jump counts as growth, and the page names both, because staff know whether they were installs that are done. From the fourth clean up in 30 days on, clean ups are a habit of this disk (old logs that are deleted every week), so they stay in. More than 4 days without readings are left out when the disk grew less than usual in them, because the PC was off.
 
-Days are too slow for a log that runs away. When the newest 3 hours alone would fill the disk within 3 days, the Maintenance page says "The disk is filling up right now". The sentence itself opens no incident. The "Slow creep" alarm does when the disk is over 70 % full and the rise is clear of the usual swing, because a log that runs away cannot wait for the forecast. A big copy looks the same until it stops, so its incident closes by itself about two days later. The alarm goes by the speed of the newest 24 hours as well, so it can be on while the forecast still gives a late date. The card then gives both: the days of the forecast, and in how many days the disk would be full at the speed of the newest 24 hours, when that is sooner.
+Days are too slow for a log that runs away. When the newest 3 hours alone would fill the disk within 3 days, the Maintenance page says "The disk is filling up right now". Every other page says the same time (see the list below). The sentence itself opens no incident. The "Slow creep" alarm does when the disk is over 70 % full and the rise is clear of the usual swing, because a log that runs away cannot wait for the forecast. A big copy looks the same until it stops, so its incident closes by itself about two days later. The alarm goes by the speed of the newest 24 hours as well, so it can be on while the forecast still gives a late date. While its incident is open every page goes by that speed when it is sooner, and the card names the days of the forecast beside it.
 
-After a time without readings the newest hours count from the first reading after it.
+The newest hour still runs, so its average belongs to the middle of the part that has passed. A steady log would otherwise look slower at the start of every hour.
+
+**After a night or a weekend with the PC off** the newest hours are counted on both sides of the break, and what came while nobody measured is left out (breaks of up to 3 days). So the time is there at the first reading in the morning. Until the first hour after the start shows that the log goes on, the pages say "The disk was filling up before the break in the readings". That time is not counted down, because nobody knows whether the log still runs, and no alarm opens on it alone.
+
+## One answer, and every place that shows it
+Since 28 Dec 2026 the server works out the time until the disk is full once (`predict.current()`) and writes the words too (`left`: `text` such as "about 18 hours", `range` such as "5 to 7 days", `basis` such as "at the speed of the newest 3 hours of readings", and `at`, the date itself). The pages show these words and work nothing out. Before, the Hardware page and the dashboard counted by whole days only, so they could say 328 days while the Maintenance page said 34 hours.
+
+| Place | What it shows |
+| --- | --- |
+| Maintenance, Forecasts: the disk card | the time, its range or its speed, the details |
+| Maintenance: the sentence at the top | the time, when it is within 14 days |
+| Maintenance: the archive row | the time now and after an archive (`predict.leftWith`) |
+| Maintenance: the maintenance window | the first day of the answer as its limit (`left.firstAt`) |
+| Hardware: the line of the disk tile | the time |
+| Hardware, Forecast: the numbers under the graph and the facts of the disk | the time, its range or its speed, the growth |
+| Hardware, Forecast: the dashed line and the text under it | goes on at the speed of the answer |
+| Dashboard: the Disk forecast card | the time as a big number, its range or its speed |
+| Incident "Disk filling up" | the title, the text and "Full in", as they were at that check |
+| Incident "Slow creep" of the disk | the time at the speed it was found with |
+| The sample incident for a test | a fixed text, "about 6 days" |
+
+The Incident advisor gets the numbers of the incident and none of its own. Under 36 hours the time is in hours, from then on in days, and over 10 years it says "more than 10 years". An old estimate says from which day it is. `tests/unit/diskOneAnswer.test.js` asks every place in made up situations and fails when one says something else, or when another file starts to read the full date.
+
+The two incidents are written at the time of their check, so an open one can be some minutes behind the pages. "Disk filling up" always goes by whole days when nothing fills the disk at that moment, and it says so ("At the current growth of 5 GB per day").
 
 ## Why not another way
 The script makes up disks whose future is known: 28 kinds, 38 of each, eight times (seeds 8001 to 8008, used for nothing before). The limits it had to meet were written down before the run. It makes the forecast on every day from only what was known by then. The table is the average over the kinds, on days when the 90 % alarm is still silent.
@@ -47,6 +70,7 @@ A false warning is one given while the disk still had more than 28 days. The cho
 - Growth that has stopped still counts until those days are 30 days old, so a warning can stay too long.
 - Logs that are deleted every week or two, two installs in one month, and the first two weeks of a new PC can look like fast growth and give a false warning. The page names the jumps it counts.
 - A PC that is on only one day a week never gets a date.
+- "Filling up right now" needs a clear rise: far more in the newest 24 hours than usual. On a disk whose days differ a lot that takes longer, up to a day.
 - On a disk with a few very uneven days the days left move a lot. On the kiosk PC's own readings the answer went from 639 days on 15 Dec to 44 (26 to 122) on 18 Dec, after one day with 10 GB more, and to 98 on 24 Dec. All of them are far beyond the 14 days of a warning.
 
 Run it yourself: `node scripts/disk-forecast-replay.js` (about a minute, made up numbers only, nothing is saved). The table is the average of eight runs with `--seed=8001 --disks=38` up to 8008. A small fixed run of it is a unit test, `tests/unit/diskForecastReplay.test.js`. The rules are tested in `tests/unit/diskTrend.test.js`.
