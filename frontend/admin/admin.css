@@ -10918,7 +10918,7 @@ button.mt-row:focus-visible, .rf-row:focus-visible { outline: 2px solid var(--l3
 .mt-x { display: grid; place-items: center; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 50%; background: var(--wg-well); color: var(--wg-ink); cursor: pointer; }
 .mt-x:hover { background: color-mix(in srgb, var(--theme-text-color) 11%, transparent); }
 .mt-x:focus-visible { outline: 2px solid var(--l3-focus); outline-offset: 2px; }
-.mt-fault-head strong { font-size: 18px; font-weight: 700; line-height: 1.25; letter-spacing: -0.005em; }
+.mt-fault-head strong { overflow-wrap: anywhere; font-size: 18px; font-weight: 700; line-height: 1.25; letter-spacing: -0.005em; }
 .mt-fault .mt-x { position: absolute; top: 12px; right: 14px; }
 .mt-fault-sub { font-size: 13px; line-height: 1.3; color: var(--wg-soft); font-variant-numeric: tabular-nums; }
 .mt-path .mt-fault :is(.mt-todo, .mt-known, .mt-fault-foot) { grid-column: 1; grid-row: auto; }
@@ -11274,8 +11274,8 @@ dialog.rf-sheet.is-closing::backdrop { animation: rf-fade-out 0.15s ease-in forw
 }
 
 /* a wide window with a fault open (maintenance.js mtPlaceFault): the panel stands in a column of its own beside the map, and
-   the side goes under the map. The column is at least as wide as the side was, so the map keeps its width, and the map takes
-   the height that is free beside a long panel, as far as the first screen goes */
+   the side goes under the map. The column is about as wide as the side was, so the map keeps its width, or loses a tenth of it
+   in a very wide window. The map takes the height that is free beside a long panel, as far as the first screen goes */
 @media (min-width: 1341px) {
     #maintenance-page.mt-page.active.is-beside { display: grid; grid-template-columns: clamp(var(--mt-side-w), 30%, 460px) minmax(0, 1fr); }
     .mt-page.is-beside > * { grid-column: 1 / -1; }
@@ -11285,6 +11285,9 @@ dialog.rf-sheet.is-closing::backdrop { animation: rf-fade-out 0.15s ease-in forw
     .is-beside .mt-side { display: grid; grid-template-columns: 1fr 1fr; align-items: start; }
     .is-beside .mt-fault { grid-template-columns: minmax(0, 1fr); }
     .is-beside .mt-fault :is(.mt-todo, .mt-known, .mt-fault-foot) { grid-column: 1; grid-row: auto; }
+    /* the timeline has its height from the flex column of the page, which is a grid here */
+    .is-beside .mt-time { height: 246px; transition-property: height, padding; }
+    .is-beside .mt-time.is-shut { height: 60px; }
 }
 /* from 1421 px a title like "Kiosk server down (2 checks in a row)" fits on one line, when the panel is a little wider and the
    title may use the space under the close button. The map keeps its four columns */

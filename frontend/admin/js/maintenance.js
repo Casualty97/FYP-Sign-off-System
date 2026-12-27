@@ -38,8 +38,9 @@ const mt = { built: false, loaded: false, overview: null, failed: false, failTex
     // the number of the newest request of each source (mtLoad), whether the last overview request brought no answer, and
     // the PC's time of the last one that did
     asks: {}, overviewStale: false, overviewReadAt: null, stateReadAt: null,
-    // the open fault and the size of the window that mtPlaceFault decided for, and whether the panel stands beside the map
-    beside: { key: '', on: false } };
+    // the open fault and the size of the window that mtPlaceFault decided for, since when, whether it knew the next step by
+    // then, and whether the panel stands beside the map
+    beside: { key: '', on: false, since: 0, known: false } };
 let mtTimer = null, mtTick = 0, mtDotTimer = null;
 
 // a steady clock for the waits and ages of the database panel: a computer clock that is set back or forward moves
@@ -121,14 +122,33 @@ function mtPlaceFault() {
     const may = !!todo && !fault.hidden && fault.parentElement.id === 'mt-fault-slot' && !!mtQ('.mt-go', todo) && !mtQ('.mt-walk', fault) &&
         document.getElementById('mt-local').hidden && matchMedia('(min-width: 1341px)').matches;
     const key = may ? [mi.faultId, window.innerWidth, window.innerHeight].join('|') : '';
-    if (mt.beside.key !== key) mt.beside = { key, on: may };
-    const on = mt.beside.on, y = window.scrollY;
+    if (mt.beside.key !== key) mt.beside = { key, on: may, since: mtNow(), known: false };
+    if (mt.beside.on && !mt.beside.known) {
+        // the next step of most faults comes a moment after the panel, with the details of the incident. Until then the panel
+        // stands over the map, and when that takes longer than a second it stays there, so nothing moves under the reader
+        mt.beside.known = !mi.faultId || !!miData(mi.faultId) || !!miFix(miIncident(mi.faultId), null);
+        if (mtNow() - mt.beside.since > 1000) mt.beside.on = false;
+    }
+    const on = mt.beside.on && mt.beside.known, y = window.scrollY;
     page.classList.toggle('is-beside', on);
     if (!on || mtFaultFits(fault, todo)) return;
-    // it stays there until the panel closes, so it never goes to and fro while somebody reads it
+    // it stays over the map until the panel closes, so it never goes to and fro while somebody reads it
     mt.beside.on = false;
     page.classList.remove('is-beside');
     if (window.scrollY !== y) window.scrollTo(0, y);
+}
+// A panel that opens scrolls the page as far as it must to be seen whole (miPaintPanel). It is measured in its place over
+// the map, as before: in the narrow column it is longer, and the page would jump away from the step that was clicked
+function mtPanelOpens() {
+    if (typeof mi !== 'object' || !mi.pop) return null;
+    const y = window.scrollY;
+    document.getElementById('maintenance-page').classList.remove('is-beside');
+    return y;
+}
+// beside the map the whole next step is on the first screen, so a page that shows the head of the panel stays where it was
+function mtPanelStays(y) {
+    if (y === null || !document.getElementById('maintenance-page').classList.contains('is-beside')) return;
+    if (document.getElementById('mt-fault').getBoundingClientRect().top + window.scrollY >= y) window.scrollTo(0, y);
 }
 function mtFaultFits(fault, todo) {
     const step = mt.el.step[miPanelStep()], at = step && step.getBoundingClientRect();
@@ -382,6 +402,7 @@ function mtPaint() {
     // one short line under the title, unless the band just said when it was; who started the check is in the tip
     E.when.textContent = mt.checking ? 'Checking now' : run && !said.sub.includes('Checked ') ? 'Last checked ' + maintenanceVerdict.when(Date.parse(run.at), Date.now()) : '';
     E.when.title = !mt.checking && run && run.trigger === 'button' ? 'Started by Check now' : '';
+    const openedAt = mtPanelOpens();
     if (typeof miPaintAll === 'function') miPaintAll();
     if (typeof mtPaintTimeline === 'function') mtPaintTimeline(o, mt.overviewStale, mt.overviewReadAt);
     if (typeof mtPaintReliability === 'function') mtPaintReliability();
@@ -390,6 +411,7 @@ function mtPaint() {
     mtTwinRepaint();
     mtLocalPaint();
     mtPlaceFault();
+    mtPanelStays(openedAt);
     mt.band = { v, said, down };
     mtPaintBandAct();
     if (mt.loaded) mtPaintDot(down ? { ...v, s: down.s, base: down.s, dot: down.dot, pill: down.pill, text: down.text } : v);
