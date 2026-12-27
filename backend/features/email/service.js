@@ -1154,7 +1154,7 @@ function adminLink(page) {
 const SWITCHED_OFF = 'Both visitor emails are switched off in Kiosk Settings (step 8, Email), so this email was not sent';
 onPurpose.add(SWITCHED_OFF); // <Jun Kai/>
 // <Jun Kai start> no fault either: a kiosk without a mail account is a normal kiosk
-const NOT_SET_UP = 'No mail account is set up, so no email was sent. It is entered on the Mail Account page.';
+const NOT_SET_UP = 'The kiosk has no mail account, so no email was sent. It is entered on the Mail Account page.';
 onPurpose.add(NOT_SET_UP);
 // The login for one mail, or refusal: the answer when nobody set an account up. Every other trouble is an error, as before
 function loginOrRefusal() {

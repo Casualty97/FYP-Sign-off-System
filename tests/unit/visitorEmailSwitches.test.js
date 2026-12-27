@@ -94,7 +94,7 @@ test('without a mail account no email is tried, whatever the switches say, and t
     for (const flags of [ON, { ...ON, badgeEmailEnabled: false }]) {
         switches(flags);
         const answer = await send();
-        assert.deepEqual([answer, mails.length], [{ success: false, refused: true, error: 'No mail account is set up, so no email was sent. It is entered on the Mail Account page.' }, 0]);
+        assert.deepEqual([answer, mails.length], [{ success: false, refused: true, error: 'The kiosk has no mail account, so no email was sent. It is entered on the Mail Account page.' }, 0]);
         assert.ok(onPurpose.has(answer.error));
     }
     saved = ACCOUNT;
