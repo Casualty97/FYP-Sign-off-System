@@ -12,14 +12,14 @@ const kiosks = [];
 after(async () => { await settle(); kiosks.forEach((kiosk) => kiosk.remove()); });
 const wait = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
 
-// mute: the statement that gets no answer; tells: gives a held answer later; slow(text): the answer comes so many ms later;
-// asked: every statement
-function open({ answerMs = 80, againMs = 30, signOffCommitMs = 80 } = {}) {
+// mute: the statement that gets no answer, times: how often; tells: gives a held answer later; slow(text): the answer comes so
+// many ms later; users: the rows of the visitors; saved: whether the row of a sign off is there; asked: every statement
+function open(limits = {}) {
     const mysql = { mute: null, times: Infinity, tells: [], asked: [], users: [], saved: true };
     const kiosk = create({ mysql: memoryMysql((sql, tell) => {
         const text = sql.replace(/\s+/g, ' ').trim();
         mysql.asked.push(text);
-        if (mysql.mute && mysql.mute.test(text) && mysql.times-- > 0) { mysql.tells.push(tell); return 'silent'; }
+        if (mysql.mute?.test(text) && mysql.times-- > 0) { mysql.tells.push(tell); return 'silent'; }
         const ms = mysql.slow?.(text);
         if (ms) { setTimeout(() => tell(mysql.rows(text)), ms); return 'silent'; }
         return mysql.rows(text);
@@ -35,7 +35,7 @@ function open({ answerMs = 80, againMs = 30, signOffCommitMs = 80 } = {}) {
         return /^(SELECT|SHOW)/i.test(text) ? [] : null;
     };
     kiosks.push(kiosk);
-    Object.assign(require('../../backend/core/answerLimit').LIMITS, { answerMs, againMs, signOffCommitMs });
+    Object.assign(require('../../backend/core/answerLimit').LIMITS, { answerMs: 80, gateMs: 80, commitMs: 80, ...limits });
     let n = 0;
     kiosk.mysql = mysql;
     kiosk.signOff = async () => {
@@ -49,11 +49,10 @@ function open({ answerMs = 80, againMs = 30, signOffCommitMs = 80 } = {}) {
     return kiosk;
 }
 const COMMIT = /^COMMIT/i;
+const GATE = /^INSERT INTO visitor_save_gate/;
 
 test('no answer to one question of a sign off: this visitor is told to try again, nothing is committed, and the next one is saved', async () => {
     for (const [name, mute] of [
-        ['the row of the gate', /^INSERT INTO visitor_save_gate/],
-        ['whether a delete runs', /^SELECT 1 FROM visitor_save_gate/],
         ['the visitors with this email', /^SELECT id, name, email_encrypted/],
         ['the start of the transaction', /^START TRANSACTION/],
         ['the visitor', /^SELECT \* FROM users/],
@@ -66,17 +65,27 @@ test('no answer to one question of a sign off: this visitor is told to try again
         const { status, text, hung } = await kiosk.signOff();
         assert.deepEqual([hung, status, kiosk.count(COMMIT), kiosk.mysql.tells.length], [undefined, 500, 0, 1], name + ' ' + text);
         assert.match(text, /could not be submitted/, name);
+        // the answer comes after all: nothing more is sent on that connection, or a sign off that was told "try again" is saved
+        try { kiosk.mysql.tells[0](name === 'the start of the transaction' ? null : []); } catch { /* the connection is closed */ }
+        await settle();
+        assert.equal(kiosk.count(COMMIT), 0, name);
         assert.equal((await kiosk.signOff()).status, 200, name);
         await settle();
         assert.deepEqual([kiosk.count(COMMIT), kiosk.mails.length], [1, 1], name);
     }
 });
 
-test('no answer to the count for the visitor number: the sign off is saved without a number, as after an error', async () => {
-    const kiosk = open();
-    Object.assign(kiosk.mysql, { mute: /^SELECT .*COUNT\(.*deleted_record_counts/, times: 1 });
-    const { status, body } = await kiosk.signOff();
-    assert.deepEqual([status, body.data.visitorNumber, kiosk.count(COMMIT), kiosk.mysql.tells.length], [200, null, 1, 1]);
+test('no answer to what a sign off can do without: it is saved', async () => {
+    for (const [name, mute, number] of [
+        ['the row of the gate', GATE, 1],
+        ['whether a delete runs', /^SELECT 1 FROM visitor_save_gate/, 1],
+        ['the count for the visitor number', /^SELECT .*COUNT\(.*deleted_record_counts/, null]
+    ]) {
+        const kiosk = open();
+        Object.assign(kiosk.mysql, { mute, times: 1 });
+        const { status, body, text } = await kiosk.signOff();
+        assert.deepEqual([status, body.data?.visitorNumber, kiosk.count(COMMIT), kiosk.mysql.tells.length], [200, number, 1, 1], name + ' ' + text);
+    }
 });
 
 test('no answer to the COMMIT: the server looks, thanks the visitor whose row is there and tells the other one to try again', async () => {
@@ -91,24 +100,14 @@ test('no answer to the COMMIT: the server looks, thanks the visitor whose row is
     }
 });
 
-test('the people behind do not wait the whole time each, and the first answer that comes ends the short time', async () => {
-    const kiosk = open({ answerMs: 1000, againMs: 100 });
-    kiosk.mysql.mute = /^INSERT INTO visitor_save_gate/;
-    const taps = await Promise.all([kiosk.signOff(), kiosk.signOff(), kiosk.signOff()]);
-    assert.deepEqual(taps.map((tap) => tap.status), [500, 500, 500]);
-    assert.ok(taps[0].ms >= 1000 && taps[2].ms >= 1200 && taps[2].ms < 2000, taps.map((tap) => Math.round(tap.ms)).join(' ')); // three whole times are 3000
-    // the rows of the gate come late: each is taken out again, or a delete of staff would wait for a save that is over
-    kiosk.mysql.mute = null;
-    const before = kiosk.count(/^DELETE FROM visitor_save_gate/);
-    for (const tell of kiosk.mysql.tells) tell();
-    await settle();
-    assert.equal(kiosk.count(/^DELETE FROM visitor_save_gate/), before + 3);
-    // and MySQL that is slow again later gets the whole time
-    Object.assign(kiosk.mysql, { mute: /^SELECT id, name, email_encrypted/, times: 1, tells: [] });
-    const slow = kiosk.signOff();
-    await wait(400);
-    kiosk.mysql.tells[0]([]);
-    assert.equal((await slow).status, 200);
+test('the gate gives no answer: for a minute the saves do not ask it, so only one of them waits, and a dead gate stops nobody', async () => {
+    const kiosk = open({ gateMs: 500 });
+    kiosk.mysql.mute = GATE;
+    const taps = [];
+    for (let i = 0; i < 5; i++) taps.push(await kiosk.signOff());
+    assert.deepEqual(taps.map((tap) => tap.status), [200, 200, 200, 200, 200]);
+    assert.ok(taps[0].ms >= 500 && taps.slice(1).every((tap) => tap.ms < 500), taps.map((tap) => Math.round(tap.ms)).join(' '));
+    assert.equal(kiosk.count(GATE), 1);
 });
 
 test('no answer to the ROLLBACK after a write that failed: the visitor is told so, and the next one is saved', async () => {
@@ -116,23 +115,39 @@ test('no answer to the ROLLBACK after a write that failed: the visitor is told s
     const rows = kiosk.mysql.rows;
     kiosk.mysql.rows = (text) => (/^INSERT INTO feedback \(/.test(text) ? { code: 1406, message: 'Data too long' } : rows(text));
     kiosk.mysql.mute = /^ROLLBACK/;
-    assert.equal((await kiosk.signOff()).status, 500);
+    const { status, hung } = await kiosk.signOff();
+    assert.deepEqual([status, hung], [500, undefined]);
     Object.assign(kiosk.mysql, { mute: null, rows });
     assert.equal((await kiosk.signOff()).status, 200);
     assert.equal(kiosk.count(COMMIT), 1);
 });
 
+test('ten COMMITs without an answer: the next sign off ends before its own, as not saved, until one of them is known', async () => {
+    const kiosk = open({ commitMs: 20 });
+    Object.assign(kiosk.mysql, { mute: /^(COMMIT|SELECT metadata FROM feedback)/, times: Infinity });
+    const taps = [];
+    for (let i = 0; i < 11; i++) taps.push((await kiosk.signOff()).text);
+    assert.deepEqual(taps.map((text) => (/could not check/.test(text) ? 'not known' : /Please try again/.test(text) ? 'not saved' : text)), [...Array(10).fill('not known'), 'not saved']);
+    assert.deepEqual([kiosk.count(COMMIT), kiosk.count(/^ROLLBACK/)], [10, 1]);
+    Object.assign(kiosk.mysql, { mute: null, saved: false }); // MySQL answers again, and the server finds out what became of them
+    const from = performance.now();
+    let status = 0;
+    while (status !== 200 && performance.now() - from < 8000) status = (await kiosk.signOff()).status;
+    assert.equal(status, 200);
+});
+
 test('no free connection: the work ends before anything is sent, and the connection that comes later is free for others', async () => {
     const kiosk = open();
     const { withTransaction, pool } = require('../../backend/core/db');
-    const taken = await Promise.all(Array.from({ length: 10 }, () => new Promise((resolve) => { pool.getConnection((error, connection) => resolve(connection)); })));
+    const all = () => Promise.all(Array.from({ length: 10 }, () => new Promise((resolve) => { pool.getConnection((error, connection) => resolve(connection)); })));
+    const taken = await all();
     let ends = 0;
     const error = await new Promise((resolve) => { withTransaction(() => assert.fail('the work began'), (e) => { ends++; resolve(e); }); });
     assert.deepEqual([error.code, error.message], ['ETIMEDOUT', 'MySQL gave no answer within 0.08 seconds']);
     for (const connection of taken) connection.release();
     await settle();
     assert.equal(kiosk.count(/^START TRANSACTION/), 0);
-    const again = await Promise.all(Array.from({ length: 10 }, () => new Promise((resolve) => { pool.getConnection((e, connection) => resolve(connection)); })));
+    const again = await all();
     for (const connection of again) connection.release();
     assert.deepEqual([ends, again.filter(Boolean).length], [1, 10]);
 });
@@ -149,13 +164,16 @@ test('other work may take as long as it needs for a statement: an archive that d
     assert.equal(await done, 1);
 });
 
-test('a MySQL that is only slow: one long wait does not make the time short for everybody after it', async () => {
-    const kiosk = open({ answerMs: 600, againMs: 60 });
-    let gates = 0;
-    kiosk.mysql.slow = (text) => /^INSERT INTO visitor_save_gate/.test(text) && gates++ === 0 ? 900 : /^(INSERT|UPDATE|DELETE)/.test(text) && 120; // longer than the short time
-    const taps = [], from = performance.now();
-    while (taps.at(-1) !== 200 && performance.now() - from < 4000) taps.push((await kiosk.signOff()).status);
-    assert.deepEqual([taps[0], taps.at(-1)], [500, 200], taps.join(' '));
-    assert.equal((await kiosk.signOff()).status, 200);
+test('an archive that asks the gate waits as long as before: only the questions of a sign off have a limit', async () => {
+    const kiosk = open();
+    kiosk.mysql.slow = (text) => (/visitor_save_gate/.test(text) ? 300 : 0);
+    assert.equal(await require('../../backend/features/archive/saveGate').deleteStep(async (checkpoint) => { await checkpoint(); return 'deleted'; }), 'deleted');
+});
+
+test('a MySQL that is slow and answers: everybody is saved', async () => {
+    const kiosk = open({ answerMs: 1000, gateMs: 1000, commitMs: 1000 });
+    kiosk.mysql.slow = (text) => (/^(INSERT|UPDATE|DELETE|COMMIT)/.test(text) ? 200 : 0);
+    const taps = await Promise.all([kiosk.signOff(), kiosk.signOff(), kiosk.signOff()]);
+    assert.deepEqual(taps.map((tap) => tap.status), [200, 200, 200]);
 });
 // <Jun Kai end>

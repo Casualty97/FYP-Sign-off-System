@@ -965,6 +965,20 @@ test('save gate: a save waits while a delete step runs, at most 30 seconds, and 
     assert.doesNotThrow(release);
 });
 
+test('save gate: after a question without an answer the saves do not ask for a minute, also when the clock is set back meanwhile', async (t) => {
+    t.mock.method(console, 'warn', () => {});
+    let asked = 0, clock = 1e12, answers = false;
+    const add = async () => { asked++; if (!answers) throw require('../../backend/core/answerLimit').noAnswer(5000); return 1; };
+    const gate = saveGate.createGate({ add, renew: async () => {}, remove: async () => {}, active: async () => false }, { now: () => clock, every: () => () => {} });
+    const enter = async (after) => { clock += after; (await gate.enterSave())(); return asked; };
+    assert.deepEqual([await enter(0), await enter(1), await enter(59998)], [1, 1, 1]);
+    assert.equal(await enter(1), 2); // a minute later it asks again
+    assert.equal(await enter(-24 * 60 * 60 * 1000), 3, 'the clock was set back a day, and the gate is not left out for a day');
+    answers = true;
+    await enter(60000);
+    assert.deepEqual([await enter(1), await enter(1)], [5, 6]);
+});
+
 test('save gate: a long save (a first model download) keeps its row by renewing it, and stops renewing after 15 minutes', async () => {
     const { clock, gate, timers, held } = gateWithClock();
     const done = await gate.enterSave();
