@@ -50,8 +50,9 @@ const CASES = [
     ['the visitor left, not saved', [0, 14, 38000, null], LEFT, 'The try to save took 38 s.'],
     ['the visitor left, and nobody saw the end of the save', [3200, 1, null, null], LEFT, 'The wait in line took 3.2 s, usually 1 ms. How long the save took is not recorded.'],
     ['the same with a short wait: the save went on for a minute at least', [2, 1, null, null], LEFT, 'How long the save took is not recorded.'],
-    ['the visitor left while it waited at the gate', [2, null, null, null], LEFT, 'How long it waited at the save gate is not recorded.'],
-    ['the visitor left before it had a turn in the line', [null, null, null, null], LEFT, 'No turn in the line of saves is recorded.'],
+    ['the visitor left, and the record ends at the gate', [3200, null, null, null], LEFT, 'The wait in line took 3.2 s, usually 1 ms. How long it waited at the save gate is not recorded.'],
+    ['the same with a short wait: a gate that failed at once looks the same, so it is not called slow', [2, null, null, null], LEFT, ''],
+    ['the visitor left, and nothing was recorded', [null, null, null, null], LEFT, ''],
     ['saved, and one step has no time', [null, 1, 4000, 5], {}, 'The save took 4.0 s, usually 24 ms. No turn in the line of saves is recorded.'],
     ['the same and quick', [null, 1, 40, 5], {}, '']
 ];

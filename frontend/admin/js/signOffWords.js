@@ -84,8 +84,8 @@ function slowSay(t, usual) {
     const steps = all.filter((s) => s.ms !== null).sort((a, b) => b.ms - a.ms), total = steps.reduce((sum, s) => sum + s.ms, 0), top = steps[0];
     // who left has no reply. The first step without a time is where the record ends. A form that failed before the line has no turn either
     const lost = all.find((s) => s.ms === null && s.key !== 'reply'), unread = lost ? [SO_UNREAD[lost.key]] : [];
-    // the recorder waits a minute for the save of a visitor who has left (submissionTrace.js), so a row without that time can be a slow one
-    if (total < SO_SLOW_MS) return lost && t.outcome === 'client_gone' ? unread[0] : '';
+    // a save has no time only when the recorder gave up on it after a minute (submissionTrace.js), so that one was slow too
+    if (total < SO_SLOW_MS) return lost && lost.key === 'save' ? unread[0] : '';
     const NAMES = { line: 'the wait in line', gate: 'the save gate', reply: 'the reply', save: rfSaveState(t) === 'saved' ? 'the save' : t.outcome === 'daily_limit' ? 'the check of the daily limit' : 'the try to save' };
     const usually = ({ key, ms }) => { const j = rfJudged(key, t) && maintenanceTwinPlan.usual(ms, (data.steps || {})[key], Number.isFinite(data.min) ? data.min : 20); return j && Number.isFinite(j.median) ? ', usually ' + rfDur(j.median) : ''; };
     const took = (list) => list.filter((s) => s.ms >= 1000).map((s) => 'T' + NAMES[s.key].slice(1) + ' took ' + rfDur(s.ms) + usually(s) + '.');
