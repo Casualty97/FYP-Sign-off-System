@@ -813,7 +813,7 @@ function miFaultView(fault) {
     miSet(P.body, miEffectHtml(miEffectRows(inc, failed)) + '<div class="mt-todo">' + withItSupport(fixBlock + guide.next + guide.note, undefined, inc.test) + '</div>' +
         '<div class="mt-known">' + (guide.found || '<h4>What was found</h4>' + miFlagHtml(inc)) + miLinkedHtml(inc) + miAdviserHtml(inc) + '</div>' + guide.all);
     const canFalse = incidentsIsAdmin() && !inc.verdict && !done && !busy;
-    miSet(P.foot, '<div class="mt-foot-links"><button type="button" class="ui-link" data-act="file">Open the incident file</button>' +
+    miSet(P.foot, '<div class="mt-foot-links"><button type="button" class="ui-link" data-act="file">Open the incident file</button>' + miTwinButton(inc, 'ui-link') +
         (canFalse ? '<button type="button" class="ui-link mt-false" data-act="false" title="' + miEsc(miFalseHint(inc)) + '">False alarm</button>' : '') + '</div>');
 }
 
@@ -1464,6 +1464,14 @@ function miHistoryWhole({ incident, events }) {
 // the start of the newest opening the page knows, or null
 const miFileCur = (key) => { const data = miData(key); return data && miMs(data.started); };
 
+// "Show in the live twin" plays that opening back (maintenance.js). The button, or '' for a test incident, before the history is
+// read, and for a time that cannot be played back
+const miTwinAt = (inc) => { const at = inc.test || inc.detector === 'test' ? null : miFileCur(String(inc.id)); return typeof mtPlayCan === 'function' && mtPlayCan(at) ? at : null; };
+// The story of an incident is read after its row. Until it is the one of this row, it can end at an older opening, so the button
+// waits. It stays in its place, or the keyboard would be on nothing
+const miTwinOld = (inc) => { const data = miData(inc.id); return miRowMark(data.incident) !== miRowMark(inc) || !miHistoryWhole(data); };
+const miTwinButton = (inc, cls) => (miTwinAt(inc) === null ? '' : '<button type="button" class="' + cls + '" data-act="twin" data-inc="' + miEsc(inc.id) + '"' + (miTwinOld(inc) ? ' disabled title="Its newest history is not read yet">' : ' title="Shows how the parts looked when it opened">') + 'Show in the live twin</button>');
+
 // One entry per incident. file is the newest answer, at the time it came, ep the opening it is for and epAt when that
 // opening was first read. mark and cur are the list row and the opening the newest read was sent for, and flight its
 // number while it has no answer. Only the newest read counts, so a late answer never replaces a newer one.
@@ -2052,7 +2060,7 @@ function miPaintFile() {
     // one main button: the next step while there is one, printing after that
     const short = miFileShort(key, inc, extra, end);
     const foot = '<div class="mt-file-foot"><button type="button" class="ui-btn ui-btn-' + (short.includes('data-act="to-panel"') ? 'secondary' : 'primary') + '" data-act="print">Print the report</button>' +
-        '<button type="button" class="ui-btn ui-btn-secondary" data-act="to-incidents">Copy incident link</button><span>Kept with the incident on this page</span></div>';
+        '<button type="button" class="ui-btn ui-btn-secondary" data-act="to-incidents">Copy incident link</button>' + miTwinButton(inc, 'ui-btn ui-btn-secondary') + '<span>Kept with the incident on this page</span></div>';
     const html = head + short + who + '<div class="mt-file-body"><div>' + note + miFileChanges(extra, inc) + miFileReads(extra, data) + '</div><div>' + did + ended + miFileImpact(extra, inc) + '</div>' + miFileHistory(extra, inc) + checked + '</div>' + foot;
     if (miSet(file, html)) {
         file.querySelectorAll('.mt-read[data-v]').forEach((el) => {
@@ -2189,6 +2197,11 @@ function miAct(event) {
         case 'show-disk': mtlShowDisk(); break;
         case 'close-file': miCloseFile(); break;
         case 'to-panel': miCloseFile(); miShowFault(id); miGoToPanel(); break;
+        case 'twin': {
+            const inc = miIncident(id), at = inc && miTwinAt(inc);
+            if (at) { miCloseFile(); mtPlayIncident(id, at); }
+            break;
+        }
         case 'print': miPrint(); break;
         case 'to-incidents': miCopyLink(); break;
         case 'policy-undo': miPolicyDo('undo', el.dataset.id); break;
