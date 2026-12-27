@@ -30,7 +30,7 @@ function answer(sql, params) {
     const s = sql.trim();
     if (/^INSERT INTO audit_logs/.test(s)) audits.push(params.slice(0, 4).join());
     if (fails && fails.test(s)) return (fails.went && table.clear()) || fails.rows || fails.error || down();
-    if (/FROM admin_users/i.test(s)) return [{ id: 1, role: 'system_admin', is_active: 1 }];
+    if (/FROM admin_users/i.test(s)) return [{ id: 1, role: 'system_admin', is_active: 1, password_hash: HASH }];
     if (/^SELECT\s+f\.id,\s+f\.user_id,\s+f\.photo_path/.test(s)) return [...table.values()].filter((row) => /created_at <|AND f.created_at/.test(s) || has(row.id, params));
     if (/^SELECT id, (user_id|created_at, is_active, comment) FROM feedback WHERE/.test(s)) return [...table.values()].filter((row) => has(row.id, params));
     if (/^DELETE FROM feedback WHERE id IN/.test(s)) return { affectedRows: params.flat().filter((id) => table.delete(id)).length };
@@ -61,6 +61,7 @@ const later = async (t, work) => { // eleven minutes on: a younger note can belo
     const clock = t.mock.method(Date, 'now', () => performance.timeOrigin + performance.now() + 11 * 60 * 1000);
     try { return await work(); } finally { clock.mock.restore(); }
 };
+const HASH = require('bcrypt').hashSync('made up', 4);
 const ADMIN = { user: { id: 1, username: 'admin7', role: 'system_admin' } };
 // what was printed and kept since the last call; none of it may show the visitor
 function lines() {
@@ -160,7 +161,7 @@ test('an admin who sends, looks up or removes something of a visitor leaves no l
 });
 
 const ROUTES = {
-    'one sign off': () => ['DELETE', '/api/admin/feedback/7', undefined],
+    'one sign off': () => ['DELETE', '/api/admin/feedback/7', { password: 'made up' }],
     'the chosen archived ones': () => ['POST', '/api/admin/archive/delete-selected', { feedbackIds: [7, 8], password: 'made up' }],
     'the archived ones before a day': () => ['POST', '/api/admin/archive/delete-by-date', { beforeDate: '2026-12-01', password: 'made up' }]
 };
@@ -241,7 +242,7 @@ test('a sign off that another delete took a moment before: not found, and its ph
     fails = Object.assign(/^SELECT id, user_id FROM feedback WHERE/, { rows: [] });
     table.set(7, { id: 7, user_id: 3, photo_path: RAW, processed_photo_path: DONE, name: NAME });
     fs.writeFileSync(upload(RAW), 'photo');
-    const late = await request(kiosk, 'DELETE', '/api/admin/feedback/7', { session: structuredClone(ADMIN), waitMs: 8000 });
+    const late = await request(kiosk, 'DELETE', '/api/admin/feedback/7', { session: structuredClone(ADMIN), body: { password: 'made up' }, waitMs: 8000 });
     assert.deepEqual([late.status, notes(), fs.existsSync(upload(RAW))], [404, [], true]);
     lines();
 });

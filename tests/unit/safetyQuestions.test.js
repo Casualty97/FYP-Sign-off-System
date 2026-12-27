@@ -194,6 +194,7 @@ test('the right password deletes the one asked for, once, and only then the list
         assert.equal(await p.check('typed'), null);
         assert.equal(await p.check('typed'), null, 'a second Enter while the window closes');
         assert.deepEqual([p.fetched, p.moved], [[CHECK, DELETE], []]);
+        assert.deepEqual(p.bodies[1], { password: 'typed' }, 'the server checks it again before it deletes');
         p.close('typed');
         await settle();
         assert.deepEqual(p.moved, [[list, 5]]);
