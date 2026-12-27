@@ -104,7 +104,14 @@ for (const [what, rule] of [
     ['its parts stand under each other and never on top of each other', '.is-beside .mt-fault :is(.mt-todo, .mt-known, .mt-fault-foot) { grid-column: 1; grid-row: auto; }']
 ]) test('in the wide window ' + what, () => assert.ok(rules.split('\n').includes('    ' + rule), rule));
 
+const wider = /@media \(min-width: 1421px\) \{\n( {4}#maintenance-page\.mt-page\.active\.is-beside [\s\S]*?)\n\}/.exec(css)[1];
+for (const [what, rule] of [
+    ['the panel is 12 px wider, and the map still has room for its four columns', '#maintenance-page.mt-page.active.is-beside { grid-template-columns: clamp(calc(var(--mt-side-w) + 12px), 30%, 460px) minmax(0, 1fr); }'],
+    ['the title may use the whole width of the panel', '.is-beside .mt-fault-head { padding-right: 0; }'],
+    ['the words over the title have a line of their own beside the close button, and the title starts under it', '.is-beside .mt-fault-tag { flex-basis: 100%; margin-bottom: 6px; }']
+]) test('from 1421 px ' + what, () => assert.ok(wider.split('\n').includes('    ' + rule), rule));
+
 test('no text gets smaller and nothing is hidden beside the map', () => {
-    assert.doesNotMatch(rules, /font-size|display: none|overflow/);
+    assert.doesNotMatch(rules + wider, /font-size|display: none|overflow/);
 });
 // <Jun Kai end>
