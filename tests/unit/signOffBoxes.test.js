@@ -174,6 +174,53 @@ test('the proofs stay open or folded as somebody left them, and a new sheet star
     assert.deepEqual(open(), []);
 });
 
+// the stand in for the playback (maintenance.js, tests/unit/playbackWays.test.js): can: whether the moment is still kept
+const PLAYER = 'var can = true, played = [], looked = [], went = 0; function mtPlayCan(at) { return can && Number.isFinite(at); } function mtPlaySignOff(row, at) { played.push([row.id, at]); return can; }'
+    + 'function matchMedia() { return { matches: true }; } history.state = { signOffAway: true }; history.back = () => { went += 1; };';
+const withPlayer = () => { const p = sheet(); p.dialog.close = () => { p.dialog.open = false; }; p.run(PLAYER); p.button = () => [...p.html().matchAll(/<button[^>]*data-rf="twin"[^>]*>[^<]*<[/]button>/g)].map(String); p.told = () => JSON.parse(p.run('JSON.stringify([played, went])')); return p; };
+
+test('"Show in the live twin" stands in the line of the first heading, and only while that moment can be played back', async () => {
+    const p = withPlayer(), HEAD = '<h4>Known at 10:30 am</h4>', plain = () => p.past().replace(/\s/g, ' ');
+    p.show(row());
+    assert.deepEqual(p.button(), [], 'not before the part is there');
+    await p.asks[0].ok(answer());
+    assert.deepEqual(p.button(), ['<button type="button" class="ui-link" data-rf="twin" title="Shows how the parts looked when the answer went out">Show in the live twin</button>']);
+    assert.ok(plain().includes('<div class="mt-feed-top">' + HEAD + p.button()[0] + '</div>'));
+    p.run('can = false');
+    p.paint();
+    assert.deepEqual([p.button(), plain().includes('rf-past">' + HEAD), plain().includes('mt-feed-top')], [[], true, false]);
+    // one that got no answer: the moment is its arrival
+    const left = row({ id: 11, feedback_id: null, outcome: 'client_gone', reply_ms: null, committed_at: null }), at = Date.parse(left.received_at);
+    p.run('can = true');
+    p.show(left);
+    await p.asks[1].ok(answer(left, { moment: { at, kind: 'arrived' } }));
+    assert.match(p.button()[0], /title="Shows how the parts looked when it arrived"/);
+    p.click('twin');
+    assert.deepEqual(p.told(), [[[11, at]], 0]);
+});
+
+test('"Show in the live twin" closes the sheet and opens the playback at that moment, once, and never runs the dot of now', async () => {
+    const p = withPlayer(), at = T0 + 75, open = async (n) => { p.show(row()); await p.asks[n].ok(answer()); };
+    p.run('var ran = 0; function mtTwinCanReplay() { return true; } function mtTwinReplay() { ran += 1; }');
+    await open(0);
+    p.click('twin');
+    assert.deepEqual([p.dialog.open, p.told(), p.run('ran')], [false, [[[9, at]], 0], 0]);
+    // the next one that is closed goes back to where it was opened from, as before
+    await open(1);
+    p.run('rfClose()');
+    assert.deepEqual([p.told(), p.run('ran')], [[[[9, at]], 1], 0]);
+    // the moment is not kept any more by the time of the click: nothing opens, and the sheet closes like any other
+    await open(2);
+    p.run('can = false');
+    p.click('twin');
+    assert.deepEqual([p.dialog.open, p.told()], [false, [[[9, at], [9, at]], 2]]);
+    // another page was opened while the sheet closed: it stays there
+    p.run('can = true');
+    await open(3);
+    p.run('rf.play = rf.openTrace; rfLeave(); rfClosed()');
+    assert.deepEqual([p.told()[0].length, p.run('rf.play')], [2, null]);
+});
+
 test('the clock of this PC changes nothing in the two parts, and the page loads their words after the ones they need', async () => {
     const p = sheet();
     p.show(row());

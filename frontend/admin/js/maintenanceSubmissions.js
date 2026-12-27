@@ -28,6 +28,7 @@ const rf = {
     openId: null, openTrace: null, replay: null, closeTimer: 0, leaving: false, downOut: false, html: new WeakMap(), bound: false,
     asked: null, look: null, way: '', // the open journey: the question to the server, when its own answer was read, and how it was opened
     steps: false, // the four steps of the open journey are unfolded
+    play: null, // the row whose moment the playback opens at once the sheet has closed (rfPlayButton)
     past: null, // what was saved around the open journey: { data, done, again, folds } (rfPast)
     mails: new Map(), // feedback number: the email that was sent again from this page, { state: 'sending' | 'took' | 'not', text }
     tree: null, // the line about the newest leaves
@@ -365,17 +366,19 @@ function rfClosed() {
     rf.openId = null;
     rf.openTrace = null;
     rf.asked = null;
-    const replay = rf.replay;
-    rf.replay = null;
+    const { replay, play } = rf;
+    rf.replay = rf.play = null;
+    // "Show in the live twin" closed it: the playback has the page now. false: that moment is not kept any more
+    const plays = !!play && !rf.leaving && mtPlaySignOff(play, signOffPast.momentOf(play).at);
     // "Replay in the twin" closed the sheet: the page goes to the Live twin instead of back to the row
     if (replay && !rf.leaving && typeof mtTwinReplay === 'function') {
         mtTwinReplay(rfDotItem(replay), 'Replay · ' + miClock(replay.received_at));
-    } else if (!rf.leaving && id && rf.way !== 'link') {
+    } else if (!plays && !rf.leaving && id && rf.way !== 'link') {
         const row = document.querySelector(rf.way === 'past' ? '#maintenance-page .mt-play-range' : '#mt-sign-list [data-trace="' + CSS.escape(id) + '"]');
         if (row) row.focus();
     }
     // a link that was followed from another page goes back there (navigation.js)
-    if (!rf.leaving && !replay && history.state && history.state.signOffAway) history.back();
+    if (!rf.leaving && !replay && !plays && history.state && history.state.signOffAway) history.back();
     else if (!rf.leaving) rfAddress(null, 'maintenance');
     rf.leaving = false;
 }
@@ -631,10 +634,19 @@ function rfPast(t) {
         ? '<p class="mt-soft"><button type="button" class="mt-btn" data-rf="past-again"' + (p.done ? '>Try again' : ' aria-disabled="true">Reading again…') + '</button></p>' : ''));
     return signOffPast.parts(t, p.data).map((part, i) => {
         const fold = 'how-' + part.key;
-        return wrap('<h4>' + miEsc(part.title) + '</h4><p class="mt-soft">' + miEsc(part.sub) + '</p><ul class="mt-log is-steps rf-next">' + part.lines.map(rfPastLine).join('') + '</ul>'
+        const head = '<h4>' + miEsc(part.title) + '</h4>', play = part.key === 'then' ? rfPlayButton(t) : '';
+        return wrap((play ? '<div class="mt-feed-top">' + head + play + '</div>' : head) + '<p class="mt-soft">' + miEsc(part.sub) + '</p><ul class="mt-log is-steps rf-next">' + part.lines.map(rfPastLine).join('') + '</ul>'
             + '<details class="rf-steps"' + (p.folds[fold] ? ' open' : '') + '><summary data-rf="' + fold + '">How do you know that?</summary>'
             + (part.how ? '<p class="mt-soft">' + miEsc(part.how) + '</p>' : '') + part.lines.map((l) => '<p class="mt-soft"><b>' + miEsc(l.label) + '</b> ' + miEsc(l.proof) + '</p>').join('') + '</details>', i);
     }).join('');
+}
+
+// "Show in the live twin" in the line of the first heading: the playback at that moment (maintenance.js). "Replay in the twin" runs the
+// dot of this sign off again now. '' when the moment is not kept any more, or when this browser draws no twin
+function rfPlayButton(t) {
+    const m = signOffPast.momentOf(t);
+    if (typeof mtPlayCan !== 'function' || !mtPlayCan(m.at)) return '';
+    return '<button type="button" class="ui-link" data-rf="twin" title="Shows how the parts looked when ' + (m.kind === 'arrived' ? 'it arrived' : 'the answer went out') + '">Show in the live twin</button>';
 }
 
 // what is not known has a hollow grey dot and grey words
@@ -669,6 +681,7 @@ async function rfAskPast(t, again = false) {
 function rfPastClick(event) {
     const on = event.target.closest('[data-rf]'), key = on ? on.dataset.rf : '';
     if (key === 'past-again' && rf.past && rf.past.done) rfAskPast(rf.openTrace, true);
+    else if (key === 'twin') { rf.play = rf.openTrace; rfClose(); }
     else if (key.startsWith('how-')) rf.past.folds[key] = !on.closest('details').open;
 }
 

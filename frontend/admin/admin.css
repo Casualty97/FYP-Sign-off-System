@@ -11171,6 +11171,7 @@ dialog.rf-sheet.is-closing::backdrop { animation: rf-fade-out 0.15s ease-in forw
 .rf-past .mt-log { grid-template-columns: 13px 88px minmax(0, 1fr); }
 .rf-past .rf-steps[open] { padding-bottom: 9px; }
 .rf-past em { white-space: normal; }
+.rf-past .mt-feed-top h4 { margin: 0; }
 .rf-sheet-in { scrollbar-gutter: stable; }
 /* the readings at the moment of the incident, in the colours of the Hardware page: the name sits over the value, two boxes
    in a row, and four in a row once the section is wide enough to give each box 80px */
