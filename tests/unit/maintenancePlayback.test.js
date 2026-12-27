@@ -538,4 +538,22 @@ test('the playback route sends the stretches of a reopened incident from its eve
     }
 });
 
+
+test('the larger view of a past moment holds only what was saved then', () => {
+    const seen = T0 - 40000, load = T0 - 90 * MIN, clock = (t) => globalThis.maintenanceVerdict.when(t, T0);
+    const data = {
+        health: [row('database', T0 - 2 * MIN, 'ok', 'MySQL 8.0 answered in 21 ms'), row('database', T0 + MIN, 'ok', 'MySQL 8.0 answered in 99 ms'), row('kiosk', T0 - 2 * MIN, 'down', 'Not reachable'), row('disk', T0 - 2 * MIN, 'ok', '57.1 GB free of 252.0 GB (77% used)')],
+        walks: [okWalk(T0 - 3 * MIN)], incidents: [],
+        snaps: [{ t: T0 - MIN, tablets: { online: 1, known: 1, stands: [{ name: 'Tablet 1', online: true, battery: 80, charging: false, lastSeen: seen }] }, walls: { '2d': null, '3d': { watching_since: load, last_load_at: load } }, display: '3d' }]
+    };
+    const got = pb.details(data, T0);
+    assert.deepEqual(got.db, [['Answer', '21 ms'], ['Checked', clock(T0 - 2 * MIN)]], 'the row of then, not the one after it');
+    assert.deepEqual(got.kiosk, [['Checked', clock(T0 - 2 * MIN)]]);
+    assert.deepEqual(got.admin, [['Checked', clock(T0 - 3 * MIN)]], 'the time of a step is not saved');
+    assert.deepEqual(got.hw, [['Disk free', '57.1 GB']], 'the memory in GB is not saved');
+    assert.deepEqual(got.t1, [['Last heartbeat', clock(seen)]]);
+    assert.deepEqual(got.tree, [['Leaves loaded', clock(load)]]);
+    // nothing saved: nothing is said
+    assert.deepEqual(pb.details({ health: [], walks: [], incidents: [], snaps: [] }, T0), {});
+});
 // <Jun Kai end>

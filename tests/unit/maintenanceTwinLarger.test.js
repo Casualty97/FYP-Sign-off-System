@@ -19,15 +19,17 @@ function pageOf() {
     const page = vm.createContext({
         document: { getElementById: (id) => (id === 'mt-twin-large' ? box : null) }, mtQ: (sel, root) => (root === box && sel === '.va-dialog-inner' ? inner : null),
         mt: { twinDead: false, twinLoad: true, el: { twin, view: { map: view(), twin: view() }, views: { classList: { toggle() {} } } } },
-        mtPlayEnd: () => log.push('playback ended'), mtTwinStep() {}, mtFitHead() {}, mtTwinLoad() {}
+        mtPlayEnd: () => log.push('playback ended'), mtTwinStep() {}, mtFitHead() {}, mtTwinLoad() {},
+        maintenanceTwinPlan: { details: (v) => ({ live: v }) }, maintenancePlayback: { details: (data, t) => ({ then: [data, t] }) }, console
     });
-    vm.runInContext(['mtTwinLarger', 'mtTwinSmaller', 'mtSetView', 'mtTwinKeepOff'].map(part).join('\n'), page);
+    vm.runInContext(['mtTwinLarger', 'mtTwinSmaller', 'mtSetView', 'mtTwinMore', 'mtTwinKeepOff'].map(part).join('\n'), page);
     return { page, box, twin, log };
 }
-// the page with a loaded 3D view: avoid holds what its labels keep off
+// the page with a loaded 3D view: more holds what its labels were last given, avoid what they keep off
 function loadedPage() {
-    const p = pageOf(), mt = p.page.mt, got = { avoid: null };
-    mt.twin = { setAvoid: (v) => { got.avoid = [...v]; } };
+    const p = pageOf(), mt = p.page.mt, got = { more: 'nothing yet', avoid: null };
+    mt.twin = { setMore: (v) => { got.more = v; }, setAvoid: (v) => { got.avoid = [...v]; } };
+    Object.assign(mt, { twinIn: { o: 'the overview' }, health: 'the checks', healthAt: 'their time', live: 'the readings', play: null });
     Object.assign(mt.el, { play: { tag: { hidden: true } }, turn: 'turn note', title: 'title', more: 'button', switcher: 'switch' });
     return { ...p, mt, got };
 }
@@ -52,6 +54,31 @@ test('a 3D view that stops, or the Map button, closes the window too', () => {
     p.page.mtSetView('twin');
     assert.equal(p.box.open, false);
     assert.equal(p.twin.hidden, true);
+});
+
+test('the labels have their extra line only in the larger view, and in the playback only the values of that moment', () => {
+    const { page, box, mt, got } = loadedPage();
+    page.mtTwinMore();
+    assert.equal(got.more, null, 'none in the card');
+    page.mtTwinLarger();
+    const { o, health, healthAt, live } = got.more.live;
+    assert.deepEqual([o, health, healthAt, live], ['the overview', 'the checks', 'their time', 'the readings']);
+    // the server gives no answer: no old value stays, also not the ones that nobody emptied
+    mt.twinIn.silent = true;
+    page.mtTwinMore();
+    assert.equal(got.more, null, 'no old value');
+    // a playback that is still loading shows no value of now under its tag
+    mt.play = { data: null, t: null };
+    page.mtTwinMore();
+    assert.equal(got.more, null);
+    mt.play = { data: 'what was saved', t: 5 };
+    page.mtTwinMore();
+    assert.deepEqual([...got.more.then], ['what was saved', 5]);
+    box.open = false;
+    page.mtTwinMore();
+    assert.equal(got.more, null);
+    // and the window gives the line back when it closes, by whatever way
+    assert.match(code, /addEventListener\('close', \(\) => \{\n {8}E\.map\.after\(E\.twin\);\n {8}mtTwinKeepOff\(\);\n {8}mtTwinMore\(\);/);
 });
 
 test('the labels keep off the note in the corner, and in the card off the title row over the scene too', () => {
