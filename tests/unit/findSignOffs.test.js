@@ -294,7 +294,9 @@ test('a part that cannot be read is null and the list still comes, but without t
     assert.deepEqual(parts(await ask({ at: T(10, 30) }, { ...gap, fail: CAME })), [2, 2, null, null]);
     const quiet = world({ rows });
     await ask({ at: T(10, 30) }, quiet);
-    assert.ok(!quiet.asked.some((sql) => CAME.test(sql)), 'without a gap nothing is asked');
+    const away = world({ rows, ...past(1, [[T(10, 25), T(10, 33)]]) });
+    await ask({ at: T(10, 30) }, away);
+    for (const w of [quiet, away]) assert.ok(!w.asked.some((sql) => CAME.test(sql)), 'without a gap that has no reason nothing is asked');
     for (const tablets of ['[{', 'null', '{}', '[null]']) assert.deepEqual(parts(await ask({ at: T(10, 30) }, { rows, snaps: [{ taken_at: T(10, 20), tablets_online: 0, tablets_known: 1, tablets }] })), [2, 2, { holes: [], known: true }, null], 'a damaged snapshot: ' + tablets);
     for (const query of [{ at: T(10, 30) }, { from: T(10, 0), to: T(10, 40) }]) await assert.rejects(ask(query, { rows, fail: /ORDER BY t\.received_at/ }), { code: 'ECONNREFUSED' });
     await assert.rejects(ask({ at: T(10, 30) }, { rows, fail: /DESC, t\.id DESC/ }), { code: 'ECONNREFUSED' }, 'half a list is none');
