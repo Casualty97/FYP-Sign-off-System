@@ -475,9 +475,11 @@ CREATE TABLE `users` (
   `email_lookup` char(64) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
   `email_lookup_iv` char(32) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
   `email_lookup_key` char(16) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `email_lookup_valid` char(20) COLLATE utf8mb4_unicode_ci GENERATED ALWAYS AS ((case when (`email_encrypted` is null) then _utf8mb4'no email, no hash' when ((`email_lookup` is not null) and (`email_lookup_iv` = left(`email_encrypted`,32))) then `email_lookup_key` else NULL end)) VIRTUAL /*!80023 INVISIBLE */,
   PRIMARY KEY (`id`),
   KEY `idx_last_visit` (`last_visit`),
-  KEY `idx_users_email_lookup` (`email_lookup`)
+  KEY `idx_users_email_lookup` (`email_lookup`),
+  KEY `idx_users_email_lookup_valid` (`email_lookup_valid`,`email_lookup`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE `vip_management` (
