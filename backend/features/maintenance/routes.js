@@ -83,7 +83,7 @@ const tabletsNow = () => oneRead('tablets', () => require('../health/checks').ch
 
 // what this state of the path check may claim (readiness.js)
 async function withReadiness(status) {
-    const [tablets, saves] = await Promise.all([tabletsNow(), require('./realSaves').now()]), now = Date.now();
+    const [tablets, saves] = await Promise.all([tabletsNow(), require('./realSaves').now(runner.endedFaults())]), now = Date.now();
     let hours = null;
     try { hours = readiness.hoursOf(require('../serverControl/openState').policiesInForce(), now); } catch { /* no hours are known */ }
     return { ...status, readiness: readiness.decide({ status, open: openNow(), hours, tablets, saves, now }) };

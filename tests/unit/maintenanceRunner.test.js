@@ -151,6 +151,36 @@ test('runs older than 24 hours leave the memory, and the overview lists the step
     assert.equal('strip' in overview, false, 'the timeline reads the saved runs instead');
 });
 
+test('the times in which the check itself failed are kept, from the pass before to the pass after, also after 24 hours', async () => {
+    const answers = {}, { runner, tick } = fakes({ answers }), M = 60 * 1000;
+    const run = async (change = {}, minutes = 5) => { tick(minutes * M); for (const key of Object.keys(answers)) delete answers[key]; Object.assign(answers, change); await runner.runNow(); };
+    const down = { state: 'down', ms: 5, summary: 'x', detail: null }, seen = () => runner.endedFaults().map((f) => [(f.from - START) / M, (f.to - START) / M]);
+    await run();
+    assert.deepEqual(seen(), []);
+    await run({ save: down });
+    await run({ db: down });
+    assert.deepEqual(seen(), [], 'a fault that is still there has not ended');
+    await run({ save: { state: 'unknown', ms: null, summary: 'x', detail: null } });
+    assert.deepEqual(seen(), [], 'a check without an answer ends nothing');
+    await run({ save: { state: 'warn', ms: 5, summary: 'x', detail: null } });
+    assert.deepEqual(seen(), [[5, 25]], 'the sign off itself was saved');
+    await run({ mail: down });
+    await run();
+    assert.deepEqual(seen(), [[5, 25]], 'nobody needs the mail for a sign off');
+    tick(KEEP_RUNS_MS);
+    await run();
+    assert.equal(runner.overview().runCount, 1);
+    assert.deepEqual(seen(), [[5, 25]]);
+    // the first check after a start fails: nobody knows how it was before
+    const broken = { start: down }, fresh = fakes({ answers: broken });
+    fresh.tick(M);
+    await fresh.runner.runNow();
+    delete broken.start;
+    fresh.tick(M);
+    await fresh.runner.runNow();
+    assert.deepEqual(fresh.runner.endedFaults(), [{ from: START + M, to: START + 2 * M }]);
+});
+
 test('pathInput hands the anomaly detection only what the fault rules need, and status lists the faults from memory', async () => {
     const down = { state: 'down', ms: 5, summary: 'The database did not answer: ECONNREFUSED', detail: { secret: 'x' } };
     const { runner, tick } = fakes({ answers: { db: down }, settings: { detectors: { path: { sensitivity: 3 } } } });

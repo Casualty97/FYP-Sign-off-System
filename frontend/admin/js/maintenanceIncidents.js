@@ -888,7 +888,7 @@ function miPolicyView(fault) {
     miSet(P.tag, '<i></i>' + (back ? 'Settings restored' : kept ? 'Closed on purpose' : 'Closed in opening hours'));
     miText(P.title, back ? 'The kiosk is open again.' : kept ? 'The kiosk is closed by Operating Hours.' : 'The kiosk is closed in opening hours.');
     miText(P.sub, back ? 'Restored ' + miAt(back.at) + '.' : 'Found ' + miAt(c.at) + '.');
-    const last = mt.overview && !mt.failed && mt.overview.state === 'ok' ? mt.overview.readiness : null, checked = !!last && !last.noAnswer.some((m) => m.step !== 'mail');
+    const last = mt.overview && !mt.failed && mt.overview.state === 'ok' ? mt.overview.readiness : null, checked = !!last && !(last.saves && last.saves.n) && !last.noAnswer.some((m) => m.step !== 'mail');
     const rows = back ? [['ok', 'Visitors no longer see the closed screen.']]
         : kept ? [['off', 'Visitors see the closed screen until Operating Hours opens the kiosk again.']]
             : [['bad', 'Visitors see the closed screen.'], ['off', 'Nothing reopens it until Operating Hours changes.'], ...(checked ? [['ok', 'The latest sign off checks passed.']] : [])];
@@ -1227,7 +1227,7 @@ function mtBandExtra(v) {
     // The button belongs to the sentence. A fault of a step: its own incident counts, not another one (it may not be open yet, then
     // the button opens the step). A sentence with a next step of its own (the tablets, Operating Hours, the disk), or one that no
     // incident belongs to (v.alone), never gets the button of an incident it does not name: only the pill tells of that one
-    const own = v.alone || v.byAdmin || v.link === 'signoffs' || policy || disk;
+    const own = v.alone || v.byAdmin || (v.link === 'signoffs' && base !== 'meant') || policy || disk;
     const first = named && !miDone(named) ? named : miOpen().find((i) => (v.step ? !i.test && miStepOf(i) === v.step : v.link === 'tablets' ? known && !i.test && i.detector === 'tablets' && !miLook(i) : !own && (known || v.open)));
     const go = { first, step: v.step, back, disk: !!disk };
     if (policy) {
@@ -2180,7 +2180,14 @@ function miAct(event) {
         case 'hardware': showPage('hardware'); break;
         case 'hours': showPage('server-schedule'); break;
         case 'tablets': showHealthTablets(); break;
-        case 'signoffs': document.getElementById('mt-sign-title').scrollIntoView({ block: 'center' }); break;
+        case 'signoffs': {
+            // the keyboard goes there too
+            const title = document.getElementById('mt-sign-title');
+            title.scrollIntoView({ block: 'center' });
+            title.tabIndex = -1;
+            title.focus({ preventScroll: true });
+            break;
+        }
         case 'show-policy': miShowPolicy(); break;
         case 'show-step':
             // a second click on a step closes its panel, but this button only ever shows it

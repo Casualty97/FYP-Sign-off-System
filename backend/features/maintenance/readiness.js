@@ -2,8 +2,7 @@
 // What the Maintenance page and the button in the admin header may claim about the kiosk now. One place decides it, on
 // the server, and answers codes only; the page turns them into words (maintenanceVerdict.js). Pure: the route hands in
 // the state of the visitor path check, the opening state, the opening hours, the tablets as they are now, the newest real
-// sign offs (realSaves.js) and the time, so
-// nothing here reads the database.
+// sign offs (realSaves.js) and the time, so nothing here reads the database.
 // <Jun Kai start>
 const probes = require('./probes');
 const policies = require('../serverControl/policies');
@@ -86,16 +85,18 @@ function expected(seen, hours, now) {
 //   quiet             the steps passed, but no tablet reports any more (tablets.gone: one did today, or one is expected).
 //                     tablets.expected: one should, by Operating Hours
 //   passed            the steps passed, and that is all that is known
-//   ready             the steps passed, the kiosk is open and at least one tablet is online
-function decide({ status, open, hours = null, tablets, saves = null, now }) {
+//   ready             the steps passed, the kiosk is open, at least one tablet is online, and the newest real sign offs were read
+// saves: realSaves.now(), whatever the level is. state read, unread or off, and n above 0 when the newest ones were not saved
+function decide({ status, open, hours = null, tablets, saves, now }) {
     const run = (status && status.lastRun) || null;
     const missing = noAnswer(run), seen = tabletsOf(tablets, now), due = expected(seen, hours, now);
     const gone = seen.state === 'stopped' || (seen.state === 'none-today' && due);
     const isOpen = open && typeof open.open === 'boolean' ? open.open : null;
     const clockBack = !!run && !(Date.parse(run.at) - now <= AHEAD_MS);
     const fault = !!status && Array.isArray(status.faults) && status.faults.some((f) => f && !f.quiet);
+    const real = saves || { state: 'unread', n: 0 };
     // a test sign off that passes says nothing against real ones that fail
-    const notSaving = !!saves && saves.n > 0 && !!run && !clockBack && isOpen !== false;
+    const notSaving = real.n > 0 && !!run && !clockBack && isOpen !== false;
     const levelOf = () => {
         if (status && status.state === 'down') return 'fault';
         if (notSaving && status && ['ok', 'warn'].includes(status.state)) return 'not-saving';
@@ -104,10 +105,11 @@ function decide({ status, open, hours = null, tablets, saves = null, now }) {
         if (isOpen === false) return 'closed';
         if (missing.some((m) => NEEDED.includes(m.step))) return 'incomplete';
         if (gone) return 'quiet';
-        return seen.online && isOpen === true && !fault ? 'ready' : 'passed';
+        return seen.online && isOpen === true && !fault && real.state === 'read' ? 'ready' : 'passed';
     };
     return { level: levelOf(), runAt: run ? run.at : null, clockBack, open: isOpen, opensAt: (isOpen === false && open.opensAt) || null, byAdmin: isOpen === false && !!open.byAdmin,
-        noAnswer: run ? missing : [], tablets: { ...seen, gone, expected: due }, saves: notSaving ? { n: saves.n, unknown: saves.unknown, since: saves.since, last: saves.last } : null };
+        noAnswer: run ? missing : [], tablets: { ...seen, gone, expected: due },
+        saves: { state: real.state, n: real.n, unknown: real.unknown || 0, first: real.first || null, last: real.last || null, readAt: real.readAt || null } };
 }
 
 module.exports = { decide, tabletsOf, hoursOf, NEEDED, QUIET_SECONDS, SETTLE_MS, AHEAD_MS };

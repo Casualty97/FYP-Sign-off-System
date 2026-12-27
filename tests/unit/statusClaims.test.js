@@ -79,6 +79,26 @@ test('while no tablet reports, the button of the band opens the Tablets list, or
     assert.match(/function renderHealth\([\s\S]*?\n\}/.exec(read('health.js'))[0], /if \(healthToTablets\) showHealthTablets\(\);/);
 });
 
+test('while sign offs are not saved, the button of the band leads to them, and never to an incident the sentence does not name', () => {
+    const page = incidentsPart(), went = [];
+    page.incidentsDetail = new Map();
+    const act = (v) => { page.v = v; const got = vm.runInContext('mtBandAct(v, mtBandExtra(v))', page); return got && [got.act, got.inc, got.step]; };
+    const failing = { s: 'warn', base: 'warn', level: 'not-saving', mayNot: true, text: 'x', sub: 'y', link: 'signoffs' };
+    const closed = { s: 'meant', base: 'meant', text: 'Closed.', sub: 'y', link: 'signoffs' };
+    assert.deepEqual(act(failing), ['signoffs', '', '']);
+    assert.deepEqual(act(closed), ['signoffs', '', '']);
+    assert.deepEqual(act({ ...failing, step: 'save' }), ['show-step', '', 'save'], 'the step that needs a look can be the reason');
+    vm.runInContext('miOpen = () => [{ id: 3 }];', page);
+    assert.deepEqual(act(failing), ['signoffs', '', '']);
+    assert.equal(vm.runInContext('mtBandExtra(v).pill', page), 'Fault open', 'the pill tells of the other fault');
+    assert.deepEqual(act(closed).slice(0, 2), ['show-fault', '3'], 'a closed kiosk leads to the open fault first, as before');
+    // the press brings the list to the screen, and the keyboard with it
+    page.document.getElementById = (id) => ({ scrollIntoView: () => went.push('scroll ' + id), focus: (how) => went.push('focus ' + how.preventScroll) });
+    page.press = { target: { closest: () => ({ dataset: { act: 'signoffs' } }) } };
+    vm.runInContext('miAct(press)', page);
+    assert.deepEqual(went, ['scroll mt-sign-title', 'focus true']);
+});
+
 test('the card of a closed kiosk says that the checks passed only when each of them did', () => {
     const page = incidentsPart();
     const card = (overview) => {
@@ -92,6 +112,9 @@ test('the card of a closed kiosk says that the checks passed only when each of t
     assert.equal(card(status({}, { readiness: ready({ noAnswer: [{ step: 'mail', why: 'too-old' }] }) })), true);
     assert.equal(card(status({}, { readiness: ready({ noAnswer: [{ step: 'save', why: 'skipped' }] }) })), false);
     for (const overview of [null, status(), status({}, { state: 'down', readiness: ready() })]) assert.equal(card(overview), false);
+    // nor beside real sign offs that were not saved
+    assert.equal(card(status({}, { readiness: ready({ saves: { state: 'read', n: 0 } }) })), true);
+    assert.equal(card(status({}, { readiness: ready({ saves: { state: 'read', n: 3 } }) })), false);
 });
 
 // the status line of System Health for these check states; keys: the cards this admin shows

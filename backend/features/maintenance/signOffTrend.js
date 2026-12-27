@@ -213,5 +213,5 @@ function fitsBetterThanAStep(points, fit) {
     return points.slice(1).every((_, i) => line < off(points.slice(0, i + 1)) + off(points.slice(i + 1)));
 }
 
-module.exports = { signoffOutlook, unsavedNow, signoffMs, groupsOf, changeOf, signoffTrend, shuffled, TREND_DAYS };
+module.exports = { signoffOutlook, UNSAVED_IN_A_ROW, signoffMs, groupsOf, changeOf, signoffTrend, shuffled, TREND_DAYS };
 // <Jun Kai end>

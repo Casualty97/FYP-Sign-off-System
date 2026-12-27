@@ -15,6 +15,7 @@ const FIRST_RUN_DELAY_MS = 60 * 1000;
 const TIMER_MS = 30 * 1000;
 const KEEP_RUNS_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_EVERY_SECONDS = 300;
+const KEEP_FAULTS = 50;
 // a step that has not finished well after its own 5 s limit counts as no answer
 const STEP_GUARD_MS = probes.STEP_TIMEOUT_MS + 1000;
 
@@ -30,7 +31,7 @@ const worst = (states) => states.reduce((w, s) => ((RANK[s] || 0) > (RANK[w] || 
 // steps: { start, db, questions, save, mail }, each a function that answers a step result (probes.js); the tests hand in fakes
 // onRun gets every finished run (checksLog.save on the server); a failure there never stops the check
 function createRunner({ steps = null, now = () => Date.now(), getSettings = () => ({}), getQuiet = () => ({}), getWall = null, onRun = () => {}, firstRunDelayMs = FIRST_RUN_DELAY_MS, stepGuardMs = STEP_GUARD_MS } = {}) {
-    const state = { started: false, timer: null, steps, runs: [], inFlight: null, firstAt: null, lastStartAt: null };
+    const state = { started: false, timer: null, steps, runs: [], inFlight: null, firstAt: null, lastStartAt: null, passedAt: null, faultFrom: null, endedFaults: [] };
 
     const everySeconds = () => {
         let value;
@@ -74,6 +75,7 @@ function createRunner({ steps = null, now = () => Date.now(), getSettings = () =
         const totalMs = results.filter((r, i) => STEPS[i].timed && r.ms !== null).reduce((sum, r) => sum + r.ms, 0);
         const entry = { at, trigger, by: by || null, state: worst(results.map((r) => r.state)), totalMs, steps: results };
         state.runs.push(entry);
+        noteFault(entry);
         const cutoff = now() - KEEP_RUNS_MS;
         while (state.runs.length && Date.parse(state.runs[0].at) < cutoff) state.runs.shift();
         try { Promise.resolve(onRun(entry)).catch(() => {}); } catch { /* the run still counts */ }
@@ -157,6 +159,19 @@ function createRunner({ steps = null, now = () => Date.now(), getSettings = () =
         };
     }
 
+    // The times in which a check itself found that nobody can sign off, and that ended: [{ from, to }] in ms, from the pass before
+    // it (without one, the first failed check) to the first pass after it. realSaves.js uses it: a sign off that was not saved then
+    // is part of a fault that is over. Kept until the server stops, because these sign offs can stay the newest ones for days
+    function noteFault(run) {
+        const at = Date.parse(run.at), save = run.steps.find((step) => step.key === 'save');
+        if (run.steps.some((step) => step.state === 'down' && step.key !== 'mail')) state.faultFrom = state.faultFrom ?? state.passedAt ?? at;
+        else if (['ok', 'warn'].includes(save.state)) {
+            if (state.faultFrom !== null) state.endedFaults = [...state.endedFaults, { from: state.faultFrom, to: at }].slice(-KEEP_FAULTS);
+            state.faultFrom = null;
+            state.passedAt = at;
+        }
+    }
+
     // and with them what is known about the page on the wall (wallPresence.js). It rides along here only: a wall that stopped
     // is no fault of a step, so faults() below never counts it
     function pathInput() {
@@ -200,7 +215,7 @@ function createRunner({ steps = null, now = () => Date.now(), getSettings = () =
         };
     }
 
-    return { start, stop, runNow, status, overview, lastRun, pathInput, alarms, isStarted: () => state.started };
+    return { start, stop, runNow, status, overview, lastRun, pathInput, endedFaults: () => state.endedFaults, alarms, isStarted: () => state.started };
 }
 
 // with the level the detection learned from False alarm answers, the same one the incidents use (engine.js effective())
@@ -227,7 +242,7 @@ function startOnServer({ port, host, cert }) {
         readConfig: () => require('../parameters/store').readParametersConfig(),
         validate: require('../feedback/validationRules').validateFeedbackSubmission,
         score: require('../feedback/pledgeSentiment').detectPledgeSentimentRule,
-        failedAt: () => require('./realSaves').now().then((saves) => saves && saves.failedAt),
+        failedAt: () => require('./realSaves').now().then((saves) => saves.failedAt),
         photoFolders: ['photos', 'processed'].map((name) => require('path').join(require('../../core/paths').UPLOADS, name))
     });
     runner.start({
