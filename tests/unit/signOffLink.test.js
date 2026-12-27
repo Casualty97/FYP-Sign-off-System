@@ -11,19 +11,19 @@ const vm = require('vm');
 
 const ROOT = path.join(__dirname, '../..');
 const read = (name) => fs.readFileSync(path.join(ROOT, 'frontend/admin/js', name + '.js'), 'utf8').split('\r\n').join('\n');
-const SCRIPTS = ['navigation', 'submissionList', 'signOffWords', 'maintenanceSubmissions', 'maintenanceSignOff'];
+const SCRIPTS = ['navigation', 'submissionList', 'signOffWords', 'maintenancePlayback', 'signOffPast', 'maintenanceSubmissions', 'maintenanceSignOff'];
 const NOW = Date.parse('2026-12-26T02:00:00.000Z'), DAY = 86400000, MIN = 60000;
 const iso = (ms) => new Date(ms).toISOString();
 const words = (html) => html.replace(/<[^>]*>/g, ' ').replace(/&#39;/g, "'").replace(/\s+/g, ' ').trim();
 const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
 
 function browser(hash = '#feedback-data', role = 'admin') {
-    const p = { asks: [], windows: [], lateMs: 1, waitMs: 12000, user: 'staff', loaded: [], smaller: 0, lists: [], usual: [], entries: [{ hash, state: null }], at: 0, hears: {}, link: null, went: [] };
+    const p = { asks: [], windows: [], lateMs: 1, waitMs: 12000, user: 'staff', loaded: [], smaller: 0, lists: [], usual: [], around: [], entries: [{ hash, state: null }], at: 0, hears: {}, link: null, went: [] };
     const here = () => p.entries[p.at];
     const el = (more) => {
         const names = new Set(), hears = {};
         const e = { dataset: {}, style: {}, hidden: false, innerHTML: '', scrollTop: 0, hears, classList: { add: (n) => names.add(n), remove: (n) => names.delete(n), contains: (n) => names.has(n), toggle() {} },
-            addEventListener: (type, run) => { hears[type] = run; }, contains: () => false, querySelector: () => null, querySelectorAll: () => [], focus() { p.document.activeElement = e; }, ...more };
+            addEventListener: (type, run) => { const before = hears[type]; hears[type] = before ? (event) => { before(event); run(event); } : run; }, contains: () => false, querySelector: () => null, querySelectorAll: () => [], focus() { p.document.activeElement = e; }, ...more };
         return e;
     };
     const pages = Object.fromEntries(['dashboard', 'maintenance', 'feedback-data', 'users', 'server-schedule'].map((name) => [name + '-page', el({ id: name + '-page' })]));
@@ -45,7 +45,7 @@ function browser(hash = '#feedback-data', role = 'admin') {
         sessionStorage: { getItem: (k) => ({ loggedUser: p.user, userRole: role })[k] || null }, showNotification: (text) => { p.said = text; p.note = { text, on: 'page' }; },
         incidentsPageOpen: () => pages['maintenance-page'].classList.contains('active'),
         openAdminLinkTarget: () => { p.target = here().hash; }, mtTwinSmaller: () => { p.smaller += 1; }, mtTwinReplay: () => { p.replayed = true; },
-        incidentsFetch: (url, options) => (url.includes('/usual') ? (p.usual.push(url), new Promise(none)) : new Promise((resolve, reject) => { if (options && options.signal) options.signal.addEventListener('abort', () => reject(new Error('stopped'))); (url.includes('/traces') ? p.lists : p.asks).push({ url, ok: async (data) => { resolve({ success: true, at: iso(NOW), kept_days: 30, saved_at: null, now: NOWS, walls: { '2d': null, '3d': null }, display: '3d', ...data }); await settle(); }, no: async (status) => { reject(Object.assign(new Error('x'), { status })); await settle(); } }); })),
+        incidentsFetch: (url, options) => (url.includes('/usual') ? (p.usual.push(url), new Promise(none)) : new Promise((resolve, reject) => { if (options && options.signal) options.signal.addEventListener('abort', () => reject(new Error('stopped'))); (url.includes('/traces') ? p.lists : url.includes('/around') ? p.around : p.asks).push({ url, ok: async (data) => { resolve({ success: true, at: iso(NOW), kept_days: 30, saved_at: null, now: NOWS, walls: { '2d': null, '3d': null }, display: '3d', ...data }); await settle(); }, no: async (status) => { reject(Object.assign(new Error('x'), { status })); await settle(); } }); })),
         maintenanceTwinPlan: { usual: () => null, stages: () => ({ seen: new Map(), plays: [] }) }, uiIcon: () => '', miEsc: String, miMs: (v) => { const ms = Date.parse(v); return Number.isFinite(ms) ? ms : null; }, miClock: String, miStamp: (v) => iso(Date.parse(v)).slice(0, 16).replace('T', ' '), MI_DAY: DAY,
         escapeHtmlSafe: String, getFeedbackAnswerPreview: () => '', adminAiAllows: () => false
     });
@@ -79,7 +79,7 @@ test('from the link on the Feedback page to the journey, and closing it goes bac
     assert.deepEqual([p.on(), p.dialog.open, p.sheet()], ['maintenance-page', true, 'Feedback journey Reading this sign off…']);
     assert.deepEqual(p.asks.map((a) => a.url), ['/api/admin/twin/signoff?of=7341']);
     await p.asks[0].ok({ trace: row() });
-    assert.match(p.sheet(), /^Feedback journey Saved, on the tree and emailed .*Feedback 7341 Email .* How long each step took: 46 ms in all /);
+    assert.match(p.sheet(), /^Feedback journey Saved, on the tree and emailed .*Feedback 7341 True now Read at 2026-12-26T02:00:00\.000Z\. Email .* How long each step took: 46 ms in all /);
     assert.equal(p.hash(), '#signoff=7341', 'a refresh opens the same journey');
     p.run('rfClose()');
     await settle();

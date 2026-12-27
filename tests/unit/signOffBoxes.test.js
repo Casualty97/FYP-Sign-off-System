@@ -1,0 +1,189 @@
+// Owner: Role 3, Jun Kai.
+// The two past parts in the sheet of one sign off ("Known at ..." and "What happened after"): when the page asks for them, and
+// what the sheet does until the answer is there, when it comes late, when it fails and when another sheet was opened meanwhile.
+// Their words are in signOffPast.test.js. Run: npm run test:unit
+process.env.TZ = 'Asia/Singapore';
+// <Jun Kai start>
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const ROOT = path.join(__dirname, '../..');
+const read = (name) => fs.readFileSync(path.join(ROOT, 'frontend/admin/js', name + '.js'), 'utf8');
+const T0 = Date.parse('2026-12-18T02:30:00Z'), MIN = 60000, iso = (ms) => new Date(ms).toISOString();
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+const words = (html) => html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+
+function sheet() {
+    const p = { asks: [], timers: [], clicks: [], active: null };
+    const body = { html: '', scrollTop: 0, writes: 0, contains: (el) => !!el && el.home === body, get innerHTML() { return body.html; }, set innerHTML(html) { body.html = html; body.writes += 1; if (body.contains(p.active)) p.active = null; },
+        querySelector: (q) => { const key = /^\[data-rf="(.*)"\]$/.exec(q); return key && body.html.includes('data-rf="' + key[1] + '"') ? node(key[1]) : null; } };
+    const node = (key) => { const el = { home: body, dataset: key ? { rf: key } : {}, focus(options) { p.active = el; p.focused = options; }, closest: (q) => (q === '[data-rf]' || q === '[data-rf="' + key + '"]' ? el : q === 'details' ? { open: p.unfolded } : null) }; return el; };
+    const dialog = { open: false, classList: { remove() {} }, showModal() { dialog.open = true; }, addEventListener: (type, run) => { if (type === 'click') p.clicks.push(run); } };
+    const list = { addEventListener() {}, querySelectorAll: () => [] };
+    const ctx = vm.createContext({
+        console, AbortController, CSS: { escape: String }, setInterval() {}, clearTimeout: (id) => { p.timers[id - 1] = null; }, setTimeout: (run, ms) => p.timers.push({ run, ms }),
+        document: { get activeElement() { return p.active; }, visibilityState: 'visible', addEventListener() {}, getElementById: (id) => ({ 'mt-journey': dialog, 'mt-journey-in': body, 'mt-sign-list': list })[id] || null, querySelector: (q) => (q === '#mt-journey .rf-past' && body.html.includes('rf-past') ? (p.section = node()) : null) },
+        incidentsFetch: (url, { signal }) => new Promise((resolve, reject) => { if (url.includes('/usual')) return; signal.addEventListener('abort', () => reject(new Error('stopped'))); p.asks.push({ url, ok: async (data) => { resolve(data); await settle(); }, no: async () => { reject(new Error('500')); await settle(); } }); }),
+        window: {}, history: { replaceState() {} }, location: { pathname: '/admin', search: '', hash: '' }, sessionStorage: { getItem: () => 'admin' }, maintenanceTwinPlan: { usual: () => null, stages: () => ({ plays: [] }) }, maintenanceDependencies: require('../../backend/features/maintenance/dependencies'), uiIcon: () => '',
+        miEsc: (v) => String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'), miSentence: (t) => t.replace(/\.*$/, '.'), miStamp: String, miClock: String, miMs: (v) => (v ? Date.parse(v) : null)
+    });
+    for (const name of ['maintenanceVerdict', 'maintenancePlayback', 'signOffWords', 'signOffPast', 'maintenanceSubmissions', 'maintenanceSignOff']) vm.runInContext(read(name), ctx, { filename: name + '.js' });
+    Object.assign(p, { body, dialog, run: (code) => vm.runInContext(code, ctx), html: () => body.html });
+    // the sheet opens from the list, and is painted again as every second
+    p.show = (t) => { ctx.row = t; p.run('rfShow(String(row.id), row, "list", "x")'); };
+    p.paint = () => p.run('rfPaintSheet()');
+    p.click = (key) => p.clicks.forEach((run) => run({ target: node(key) }));
+    p.past = () => { const at = body.html.indexOf('<section class="mt-known rf-past">'); return at < 0 ? null : body.html.slice(at); };
+    p.above = () => body.html.slice(0, body.html.indexOf('<section class="mt-known rf-past">'));
+    p.focus = (key) => node(key).focus();
+    return p;
+}
+const row = (more) => ({ id: 9, feedback_id: 41, server: 'main', outcome: 'saved', received_at: iso(T0), committed_at: iso(T0 + 67), line_ms: 5, gate_ms: 2, save_ms: 60, reply_ms: 8, email_state: 'sent', email_ms: 3000, wall3d_at: null, ...more });
+const answer = (t = row(), more = {}) => {
+    const at = Date.parse(t.received_at) + 75;
+    return { success: true, at: at + 90 * MIN, id: t.id, moment: { at, kind: 'answered' }, data: { from: at - 75 * MIN, to: at + 60 * MIN, health: [{ key: 'database', t: at - 2 * MIN, status: 'ok', summary: 'Answered in 3 ms' }], walks: [], snaps: [], incidents: [], oldest: { database: 0, kiosk: 0, walk: 0, snap: 0 }, starts: {} }, ...more };
+};
+const READING = 'Reading what was known then and what happened after…', FAILED = 'What is saved about the time around this sign off could not be read.';
+
+test('asked once for each opened sheet, and nothing above the two parts changes when they arrive', async () => {
+    const p = sheet();
+    p.show(row());
+    assert.deepEqual([p.asks.map((a) => a.url), words(p.past()), p.timers.map((t) => t.ms)], [['/api/admin/twin/around?of=41'], READING, [12000]]);
+    const above = p.above();
+    assert.ok(words(above).includes('How long each step took'));
+    // painted again every second while the answer is on its way, 1.5 s or 8 s: nothing is written at all
+    p.body.scrollTop = 40;
+    p.focus('steps');
+    for (let second = 0; second < 8; second += 1) p.paint();
+    assert.deepEqual([p.body.writes, p.asks.length], [1, 1]);
+    await p.asks[0].ok(answer());
+    assert.deepEqual([p.above() === above, p.body.scrollTop, p.active.dataset.rf, p.timers[0]], [true, 40, 'steps', null], 'the lines, the place and the keyboard stay');
+    assert.match(words(p.past()), /^Known at 10:30 am What the kiosk had found out when the answer went out\. .* What happened after Until 11:30 am\. /);
+    for (let second = 0; second < 5; second += 1) p.paint();
+    assert.deepEqual([p.body.writes, p.asks.length], [2, 1]);
+    // opened a second time it is read again, because more can be known by then
+    p.show(row());
+    assert.deepEqual([p.asks.length, words(p.past())], [2, READING]);
+});
+
+test('the part of now has its heading from the start, and one line stands between it and the past parts', async () => {
+    const p = sheet(), heads = () => [...p.html().matchAll(/<section class="([^"]*)"><h4>([^<]*)<[/]h4>/g)].map((m) => [words(m[2]), m[1]]);
+    p.show(row());
+    assert.match(words(p.html()), / True now Not read yet[.] Email Reading… Leaf Reading… How long each step took/);
+    assert.deepEqual([heads(), p.html().includes('mt-next')], [[['True now', 'mt-known']], false]);
+    await p.asks[0].ok(answer());
+    assert.deepEqual(heads(), [['True now', 'mt-known'], ['Known at 10:30 am', 'mt-known rf-past'], ['What happened after', 'mt-known rf-past']], 'the fold of the steps has a line under it');
+    // with the button for the twin after that fold, the first past part brings its own
+    p.run('function mtTwinCanReplay() { return true; }');
+    p.paint();
+    assert.deepEqual(heads().slice(1), [['Known at 10:30 am', 'mt-known rf-past mt-next'], ['What happened after', 'mt-known rf-past']]);
+    p.show(row({ id: 10, feedback_id: 42 }));
+    assert.match(p.html(), /<section class="mt-known rf-past mt-next"><p class="mt-soft">Reading what was known then/, 'and it is there while the answer is on its way');
+});
+
+test('an answer that comes after another sheet was opened is dropped, and so is its failure', async () => {
+    const p = sheet(), other = row({ id: 10, feedback_id: 42, received_at: iso(T0 + 30 * MIN), committed_at: iso(T0 + 30 * MIN + 67) });
+    p.show(row());
+    p.show(other);
+    assert.deepEqual(p.asks.map((a) => a.url.split('=')[1]), ['41', '42']);
+    await p.asks[0].ok(answer());
+    assert.equal(words(p.past()), READING);
+    await p.asks[1].ok(answer(other));
+    assert.match(words(p.past()), /^Known at 11:00 am /);
+    p.show(row());
+    p.show(other);
+    await p.asks[3].ok(answer(other));
+    await p.asks[2].no();
+    assert.match(words(p.past()), /^Known at 11:00 am /);
+    // the server answers about another record than the one that is open: one line, no part and no button
+    p.show(row());
+    await p.asks[4].ok(answer(other));
+    assert.equal(words(p.past()), 'The server has another record under this link now. Open the sign off again to see this part.');
+});
+
+test('when it cannot be read: one line and "Try again", which keeps its place until the new answer is there', async () => {
+    const p = sheet();
+    p.show(row());
+    p.click('past-again');
+    assert.equal(p.asks.length, 1, 'nothing to try again while it is read');
+    p.timers[0].run(); // no answer within the limit
+    await settle();
+    assert.equal(words(p.past()), FAILED + ' Try again');
+    const above = p.above();
+    p.focus('past-again');
+    p.click('past-again');
+    p.click('past-again');
+    assert.deepEqual([p.asks.length, p.active.dataset.rf, p.above() === above], [2, 'past-again', true], 'a second press waits for the first one');
+    assert.match(p.past(), /aria-disabled="true">Reading again…</);
+    await p.asks[1].no();
+    assert.deepEqual([words(p.past()), p.active.dataset.rf], [FAILED + ' Try again', 'past-again']);
+    // the button is gone with the answer, so the keyboard goes on from what came in its place, without a jump of the page
+    p.click('past-again');
+    await p.asks[2].ok(answer());
+    assert.match(words(p.past()), /^Known at 10:30 am /);
+    assert.deepEqual([p.active === p.section, p.section.tabIndex, p.focused.preventScroll, p.above() === above], [true, -1, true, true]);
+    // but nobody is moved who was somewhere else
+    p.show(row());
+    await p.asks[3].no();
+    p.focus('past-again');
+    p.click('past-again');
+    p.focus('steps');
+    await p.asks[4].ok(answer());
+    assert.equal(p.active.dataset.rf, 'steps');
+});
+
+test('the two parts as they are drawn: a hollow grey dot only for what is not known, and a title is never read as HTML', async () => {
+    const t = row(), at = T0 + 75, p = sheet(), a = answer(t);
+    const fault = (id, more) => ({ id, detector: 'services', kind: 'slow', subject: 'database', openedAt: more.from, closedAt: more.to, lastSeen: null, stretches: [{ id, toldAt: more.from, endToldAt: more.to, answeredBy: null, how: null, marks: [], pauses: [], ...more }] });
+    a.data.incidents = [fault(1, { from: at - 20 * MIN, to: null, title: 'Wall quiet', severity: 'critical' }), fault(2, { from: at + 10 * MIN, to: at + 20 * MIN, title: 'Database slow <b>', severity: 'warn', how: 'gone', began: at - 2 * MIN, good: null, by: at - MIN, last: null, during: true })];
+    p.show(t);
+    await p.asks[0].ok(a);
+    const html = p.past().replace(/\s/g, ' '), first = html.indexOf('<h4>Known at 10:30 am</h4>'), cut = html.indexOf('<h4>What happened after</h4>');
+    assert.ok(first > 0 && cut > first);
+    assert.deepEqual([html.indexOf('Database slow') > cut, html.indexOf('10:40') > cut, html.includes('Database slow &lt;b&gt;.'), html.includes('slow <b>')], [true, true, true, false]);
+    for (const line of ['<li class="is-bad"><i></i><em>Fault</em><span><b>Wall quiet.</b> Open since 10:10 am.</span></li>', '<li><i></i><em>Database</em><span>Checked at 10:28 am. It was fine.</span></li>',
+        '<li class="is-none"><i></i><em>Kiosk server</em><span><small class="rf-usual">No check is recorded in the 15 minutes before.</small></span></li>']) assert.ok(html.includes(line), line);
+});
+
+test('a record that is gone is one line without headings and without "Try again"', async () => {
+    const p = sheet();
+    p.show(row());
+    await p.asks[0].ok({ ...answer(), moment: null });
+    assert.deepEqual([p.past().includes('<h4>'), p.past().includes('past-again'), words(p.past())], [false, false, 'The record of this sign off is not there any more, so this part cannot be shown.']);
+});
+
+test('the proofs stay open or folded as somebody left them, and a new sheet starts folded', async () => {
+    const p = sheet(), open = () => [...p.html().matchAll(/<details class="rf-steps"( open)?><summary data-rf="([\w-]+)"/g)].filter((m) => m[1]).map((m) => m[2]);
+    p.show(row());
+    await p.asks[0].ok(answer());
+    assert.deepEqual(open(), []);
+    p.unfolded = false; // the click comes before the browser opens it
+    p.click('how-after');
+    p.paint();
+    assert.deepEqual(open(), ['how-after']);
+    p.click('how-then');
+    p.unfolded = true;
+    p.click('how-after');
+    p.paint();
+    assert.deepEqual(open(), ['how-then']);
+    p.show(row());
+    await p.asks[1].ok(answer());
+    assert.deepEqual(open(), []);
+});
+
+test('the clock of this PC changes nothing in the two parts, and the page loads their words after the ones they need', async () => {
+    const p = sheet();
+    p.show(row());
+    await p.asks[0].ok(answer(row(), { at: T0 + 20 * MIN, data: { ...answer().data, to: T0 + 20 * MIN } }));
+    const before = p.past();
+    assert.match(words(before), / What happened after Until now, 10:50 am\. /);
+    p.run('Date.now = () => 0');
+    p.paint();
+    assert.equal(p.past(), before);
+    const page = fs.readFileSync(path.join(ROOT, 'frontend/admin/admin.html'), 'utf8'), place = (name) => page.indexOf('/admin/js/' + name + '.js');
+    assert.ok(place('maintenancePlayback') > 0 && place('signOffPast') > place('maintenancePlayback') && place('signOffPast') > place('maintenanceVerdict'));
+});
+// <Jun Kai end>

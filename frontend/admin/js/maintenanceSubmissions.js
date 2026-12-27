@@ -28,6 +28,7 @@ const rf = {
     openId: null, openTrace: null, replay: null, closeTimer: 0, leaving: false, downOut: false, html: new WeakMap(), bound: false,
     asked: null, look: null, way: '', // the open journey: the question to the server, when its own answer was read, and how it was opened
     steps: false, // the four steps of the open journey are unfolded
+    past: null, // what was saved around the open journey: { data, done, again, folds } (rfPast)
     mails: new Map(), // feedback number: the email that was sent again from this page, { state: 'sending' | 'took' | 'not', text }
     tree: null, // the line about the newest leaves
     now: null, // where its leaf is and what became of its email: { read, at, leaf, email }, and failed when the newest reading did not work
@@ -286,6 +287,7 @@ function rfShow(id, t, how, link) {
     rf.leaving = false;
     rf.replay = null;
     rf.steps = false;
+    rf.past = null;
     rfAloud(''); // it was about the sign off before this one
     if (t) rfLoadUsual(id, t);
     rfPaintSheet();
@@ -405,11 +407,12 @@ function rfPaintSheet() {
     if (!t) return;
     rf.openTrace = t;
     if (rf.look && rf.look.at <= rf.at && rf.traces.has(rf.openId)) rf.look = null;
-    rfSet(inner, rfKeep(rfSheet(t)));
+    rfSet(inner, rfKeep(rfSheet(t) + rfPast(t)));
+    rfAskPast(t);
 }
 
 function rfSheet(t) {
-    const o = rfOutcome(t), total = rfTotal(t), { leaf, failed } = rf.now || {}, mail = rfMail(t), overview = typeof mt === 'undefined' ? null : mt.overview;
+    const o = rfOutcome(t), total = rfTotal(t), { leaf, failed, at } = rf.now || {}, mail = rfMail(t), overview = typeof mt === 'undefined' ? null : mt.overview;
     const says = answerOf(t, { leaf, email: mail.email, failed, now: rfNow(), wallFault: overview && overview.wall && overview.wall.incidentId, noSignOffs: !!overview && overview.state === 'down', systemAdmin: sessionStorage.getItem('userRole') === 'system_admin' });
     const meta = [miStamp(t.received_at), o.saved && t.feedback_id ? 'Feedback ' + t.feedback_id : ''].filter(Boolean).map((text) => '<span>' + miEsc(text) + '</span>').join('');
     const act = says.act && (says.act.to === 'resend' ? rfMailButton('mt-btn is-main', says.act.label, mail)
@@ -418,9 +421,9 @@ function rfSheet(t) {
     const link = mail.email && mail.email.again && !(says.act && says.act.to === 'resend') ? rfMailButton('ui-link', mail.email.key === 'not-started' ? 'Send it' : 'Send it again', mail) : '';
     const took = leaf && leaf.took;
     return rfHead(says.title, meta) + (act || says.todo ? '<div class="rf-do">' + (act || '') + (says.todo || says.act.why ? '<p>' + miEsc(says.todo || says.act.why) + '</p>' : '') + '</div>' : '')
-        + '<ul class="mt-log is-steps rf-next">'
+        + '<section class="mt-known"><h4>True now</h4><p class="mt-soft">' + (at && (leaf || mail.email) ? 'Read at ' + miClock(new Date(at).toISOString()) + '.' : 'Not read yet.') + '</p><ul class="mt-log is-steps rf-next">'
         + rfItem(rfNowItem('Email', mail.email, 'is-bad', mail.email && mail.email.key === 'sent' ? rfUsual(rf.openId, t, 'email', rfMs(t.email_ms)) : null, mail.text), link)
-        + rfItem(rfNowItem('Leaf', leaf, 'is-wait', took ? rfUsual(rf.openId, t, 'wall' + took.kind, took.ms) : null)) + '</ul>'
+        + rfItem(rfNowItem('Leaf', leaf, 'is-wait', took ? rfUsual(rf.openId, t, 'wall' + took.kind, took.ms) : null)) + '</ul></section>'
         + (rf.failed && rfYoung(t) ? '<p class="rf-foot">Last read at ' + miClock(new Date((rf.look || rf).at).toISOString()) + ', newer readings could not be read.</p>' : '')
         + '<details class="rf-steps"' + (rf.steps ? ' open' : '') + '><summary data-rf="steps">How long each step took' + (total !== null ? ': ' + rfDur(total) + ' in all' : '') + '</summary>'
         + rfServer(t, total) + '<ul class="mt-log is-steps rf-next">' + rfNext(t, o) + '</ul>'
@@ -616,5 +619,59 @@ function rfBind() {
     setInterval(rfTick, 1000);
 }
 
+// the two past parts, last in the sheet: what the kiosk had found out when the answer went out, and what happened after. Their
+// words and times come from signOffPast.js. Nothing above them moves when they arrive
+
+function rfPast(t) {
+    const p = rf.past || {}, no = p.done ? signOffPast.notThis(t, p.data) : 'Reading what was known then and what happened after…';
+    // a thin line above it, as under the fold of the steps when the button for the twin does not stand between
+    const wrap = (inner, i = 0) => '<section class="mt-known rf-past' + (!i && rfReplayButton() ? ' mt-next' : '') + '">' + inner + '</section>';
+    // only a reading that failed can be tried again
+    if (no) return wrap('<p class="mt-soft">' + miEsc(no) + '</p>' + ((p.done && !p.data) || (p.again && !p.done)
+        ? '<p class="mt-soft"><button type="button" class="mt-btn" data-rf="past-again"' + (p.done ? '>Try again' : ' aria-disabled="true">Reading again…') + '</button></p>' : ''));
+    return signOffPast.parts(t, p.data).map((part, i) => {
+        const fold = 'how-' + part.key;
+        return wrap('<h4>' + miEsc(part.title) + '</h4><p class="mt-soft">' + miEsc(part.sub) + '</p><ul class="mt-log is-steps rf-next">' + part.lines.map(rfPastLine).join('') + '</ul>'
+            + '<details class="rf-steps"' + (p.folds[fold] ? ' open' : '') + '><summary data-rf="' + fold + '">How do you know that?</summary>'
+            + (part.how ? '<p class="mt-soft">' + miEsc(part.how) + '</p>' : '') + part.lines.map((l) => '<p class="mt-soft"><b>' + miEsc(l.label) + '</b> ' + miEsc(l.proof) + '</p>').join('') + '</details>', i);
+    }).join('');
+}
+
+// what is not known has a hollow grey dot and grey words
+function rfPastLine(l) {
+    const text = (l.name ? '<b>' + miEsc(miSentence(l.name)) + '</b> ' : '') + (l.tone === 'none' ? '<small class="rf-usual">' + miEsc(l.text) + '</small>' : miEsc(l.text));
+    return '<li' + (l.tone ? ' class="is-' + l.tone + '"' : '') + '><i></i><em>' + miEsc(l.label) + '</em><span>' + text + '</span></li>';
+}
+
+// Reads it once for each opened sheet, when the journey is on the screen. An answer that comes after another sheet was opened is
+// dropped. again: "Try again" was pressed
+async function rfAskPast(t, again = false) {
+    if (rf.past && !again) return;
+    const my = rf.past = { again, folds: {} }, stop = new AbortController(), timer = setTimeout(() => stop.abort(), RF_ASK_MS);
+    if (again) rfPaintSheet();
+    let data = null;
+    try {
+        data = await incidentsFetch('/api/admin/twin/around?of=' + encodeURIComponent(rfLink(t)), { cache: 'no-store', signal: stop.signal });
+    } catch { /* told in the sheet */ }
+    clearTimeout(timer);
+    if (rf.past !== my) return;
+    const held = document.activeElement?.dataset?.rf === 'past-again';
+    Object.assign(my, { data, done: true });
+    rfPaintSheet();
+    // the keyboard was on "Try again", which is gone now: it goes on from what came in its place
+    const next = held && data ? document.querySelector('#mt-journey .rf-past') : null;
+    if (next) {
+        next.tabIndex = -1;
+        next.focus({ preventScroll: true });
+    }
+}
+
+function rfPastClick(event) {
+    const on = event.target.closest('[data-rf]'), key = on ? on.dataset.rf : '';
+    if (key === 'past-again' && rf.past && rf.past.done) rfAskPast(rf.openTrace, true);
+    else if (key.startsWith('how-')) rf.past.folds[key] = !on.closest('details').open;
+}
+
 rfBind();
+document.getElementById('mt-journey')?.addEventListener('click', rfPastClick);
 // <Jun Kai end>
