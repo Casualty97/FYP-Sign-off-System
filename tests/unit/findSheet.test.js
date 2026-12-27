@@ -414,6 +414,9 @@ test('the checks were missing for hours while visitors came: that is told once a
     await p.press('[data-rf="more"]');
     await p.last().ok({ at: iso(NOW), next: 'n5', traces: early.slice(3) });
     assert.deepEqual([/Between .*? min/.exec(p.found())[0], drawn(p).length], ['Between 7:00 am and 7:48 am nothing was recorded in 4 stretches of up to 12 min', 1]);
+    p.type('2026-12-24', '');
+    await p.pass(500);
+    assert.ok(p.found().includes('Between 26 Dec, 7:00 am and 26 Dec, 7:48 am nothing'), 'half a time stands there, so it tells its day like the rows');
 });
 
 test('a stretch without a record around the chosen moment stands before every row', async () => {
