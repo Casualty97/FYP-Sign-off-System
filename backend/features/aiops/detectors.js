@@ -480,15 +480,17 @@ function diskRise({ disk, series, now, sensitivity }) {
     const used = total > 0 ? clean(disk.points || []).filter((p) => !(p.t > nowMs)) : [];
     const [points, size] = used.length ? [used, total] : [clean(series || []), 100];
     const last = points[points.length - 1];
-    if (!last) return { soon: false, calm: false };
+    if (!last) return { soon: false, calm: false, none: true };
     const card = atNow(diskOutlook(points, size, nowMs), nowMs);
     if (card.stale) return { soon: false, calm: false, stale: true };
     const full = (gain, hours) => (gain > 0 ? (Math.max(0, size - last.v) / gain) * (hours / 24) : Infinity); // days
-    const newest = newestOf(points), hours = Math.min(24, (last.t - points[0].t) / HOUR), day = full(newest.gb, hours), soon = full(newest.sure, hours) <= limit, now3 = full(newest.gbNow, NOW_HOURS);
+    // a disk that is cleaned as a habit is not soon full by the speed of one day while it is no fuller than at its usual clean up
+    const habit = card.cleanedAt > 0 && last.v <= card.cleanedAt + size / 100;
+    const newest = newestOf(points), hours = Math.min(24, (last.t - points[0].t) / HOUR), day = full(newest.gb, hours), soon = !habit && full(newest.sure, hours) <= limit, now3 = full(newest.gbNow, NOW_HOURS);
     const forecastDays = card.state === 'filling' || card.state === 'far' ? card.days : Infinity;
     // the speeds at each hour of the last day, since the clean up before it, so freed space does not hide what goes on
     const paces = points.flatMap((p, i) => (p.t > last.t - CALM_HOURS * HOUR ? [newestOf(points.slice(0, i + 1), size / 100)] : []));
-    const lately = paces.some((p) => p.known && (full(p.gbNow, NOW_HOURS) <= NOW_DAYS || full(p.gb, p.hours) <= MARGIN * limit));
+    const lately = paces.some((p) => p.known && (full(p.gbNow, NOW_HOURS) <= NOW_DAYS || (!habit && full(p.gb, p.hours) <= MARGIN * limit)));
     const no = { soon: false, calm: paces[paces.length - 1].known && !lately && last.v < FULL_SHARE * size && forecastDays > MARGIN * limit };
     const inTime = (days) => timeWords(days * 24).text, { left } = card; // the words of every page
     const bySpeed = (hours, time) => ({ soon: true, text: ` At the speed of the newest ${hoursText(hours)} of these readings the disk would be full in ${time}.` });
@@ -511,8 +513,10 @@ function diskRise({ disk, series, now, sensitivity }) {
 function detectDrift({ series, metric, now, sensitivity, disk }) {
     const points = clean(series || []);
     const need = metric === 'disk' ? diskRise({ disk, series: points, now, sensitivity }) : { soon: true };
-    if (!points.length) return noData(`No ${label(metric)} averages yet`);
-    if (points.length < MIN_DRIFT_POINTS) return learning(`Needs ${MIN_DRIFT_POINTS} averages to see a trend (has ${points.length})`);
+    // the first hours after a long time with the PC off: an open rise of the disk is only closed by what these hours show
+    const early = metric === 'disk' && !need.calm && !need.none ? { held: ['drift:rising:disk'] } : {};
+    if (!points.length) return { ...noData(`No ${label(metric)} averages yet`), ...early };
+    if (points.length < MIN_DRIFT_POINTS) return { ...learning(`Needs ${MIN_DRIFT_POINTS} averages to see a trend (has ${points.length})`), ...early };
     const values = points.map((p) => p.v);
     const third = values.slice(0, Math.max(2, Math.floor(values.length / 3)));
     const mu0 = mean(third);
@@ -532,7 +536,8 @@ function detectDrift({ series, metric, now, sensitivity, disk }) {
     const last = values[values.length - 1];
     const floor = DRIFT_FLOORS[metric] === undefined ? 70 : DRIFT_FLOORS[metric];
     const stays = { state: 'ok', still: ['drift:rising:disk'] };
-    if (s <= h || slopePerHour <= 0 || last < floor) return metric === 'disk' && need.soon ? stays : null;
+    // less than a day of averages is too short for this sum to show a slow rise
+    if (s <= h || slopePerHour <= 0 || last < floor) return metric === 'disk' && (need.soon || (!need.calm && points.length < 24)) ? stays : null;
     if (!need.soon) return need.calm ? null : need.stale ? { ...noData('No disk sample for more than a day'), held: stays.still } : stays;
     const rise = riseOf(points, start);
     const said = riseText(metric, rise, { points, start, now: toMs(now) });

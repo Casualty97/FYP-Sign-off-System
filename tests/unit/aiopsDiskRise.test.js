@@ -243,10 +243,32 @@ test('while the newest reading is too old nothing is known, so an open incident 
     assert.deepEqual(told(disk(run, { old: 27 })), HELD);
     assert.deepEqual([27, 25].map((old) => detect(disk(run, { old })).states.drift), ['no-data', 'ok']);
     assert.deepEqual(told(disk(run, { old: 25 })), OPENS);
-    // after a week without a reading there is no rise to go by any more. Nothing is said about the speed then
-    assert.deepEqual(told(disk(run, { old: 8 * 24 })), [[], [], [], []]);
+    // the same after more than a week, until there is no reading left at all
+    assert.deepEqual(told(disk(run, { old: 8 * 24 })), HELD);
     const none = detect({ series: [], disk: { points: [], totalGb: null } });
     assert.deepEqual([none.anomalies, none.still, none.held, none.calm, none.states.drift], [[], [], [], [], 'no-data']);
+});
+
+test('after 10 days with the PC off an open incident waits for what the first hours show, and closes with its reason', () => {
+    // 6 GB a day for the 4 days before the break, up to 400 of 476 GB. After it: over, or going on
+    const back = (hours, gbPerDay) => disk((h) => { const off = hours + 240; return (h > off ? 400 - 6 * Math.min(4, (h - off) / 24) : 400 + gbPerDay * (hours - h) / 24) / 4.76; }, { total: 476, on: (h) => h <= hours || h > hours + 240 });
+    assert.deepEqual([0, 1, 2].map((hours) => told(back(hours, 0))), [HELD, HELD, HELD], 'less than 3 hours show nothing yet');
+    assert.deepEqual(told(back(5, 0)), CLOSES);
+    assert.deepEqual([told(back(5, 12)), told(back(13, 12)), told(back(13, 6))], [HELD, STAYS, STAYS], 'it goes on, and the few new averages do not show a rise yet');
+});
+
+test('a disk that is cleaned every week is no alarm on its way up to the next clean up', () => {
+    // 5 GB a day and 35 GB freed every 7 days: between 380 and 415 of 476 GB, so the speed of one day alone says 12 days
+    const weekly = (h) => 380 + 5 * ((34.9 - h / 24 + 700) % 7), of = (gb, more) => disk((h) => gb(h) / 4.76, { total: 476, days: 30, ...more });
+    const top = of(weekly);
+    assert.ok(top.disk.points[top.disk.points.length - 1].v > 410 && diskOutlook(top.disk.points, 476).cleanUps === 4);
+    assert.equal(detect(top).anomalies.length, 0);
+    // after two clean ups nobody knows that it is a habit
+    assert.equal(detect(of(weekly, { days: 15 })).anomalies.length, 1);
+    // no clean up came this time: fuller than ever before
+    assert.equal(detect(of((h) => weekly(h) + (h < 48 ? 5 * (48 - h) / 24 : 0) + 5)).anomalies.length, 1);
+    // and what fills it within days is found at any height
+    assert.equal(detect(of((h) => weekly(h + 96) + 8 * Math.max(0, 5 - h))).anomalies.length, 1);
 });
 
 test('an incident of a healthy rise, also one that an older version opened, closes with a true sentence', async () => {

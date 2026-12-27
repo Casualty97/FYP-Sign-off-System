@@ -63,7 +63,7 @@ function diskOutlook(points, totalGb, now) {
     const out = {
         ...base, gbPerDay: fit.gbPerDay, usedGb: fit.lastUsedGb, freeGb: round1(Math.max(0, total - fit.lastUsedGb)),
         netGb: round1(fit.lastUsedGb - list[0].v - fit.leftOut.reduce((s, e) => s + e.gb, 0) - (fit.lately && !fit.lately.told ? fit.lately.gb : 0)), rateDays: fit.rateDays, faster: fit.faster,
-        leftOut: fit.leftOut, files: fit.files, jumps: fit.jumps, lately: fit.lately, newestGb: round1(newestOf(list).gb), cleanUps: fit.cleanUps, days: fit.daysUntilFull, daysLow: fit.daysLow, daysHigh: fit.daysHigh,
+        leftOut: fit.leftOut, files: fit.files, jumps: fit.jumps, lately: fit.lately, newestGb: round1(newestOf(list).gb), cleanUps: fit.cleanUps, cleanedAt: fit.cleanedAt, days: fit.daysUntilFull, daysLow: fit.daysLow, daysHigh: fit.daysHigh,
         fullAt: fit.fullAt, earliestAt: fit.earliestAt, latestAt: fit.latestAt
     };
     return { ...out, state: fit.daysUntilFull === null ? 'steady' : growing(out) };
