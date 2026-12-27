@@ -10281,6 +10281,9 @@ html[data-theme="dark"] .wg-list > .wg-item:first-child { border-top: 0; }
 /* a small or narrow tile has no room for the dot beside its name: a high or critical part also gets a coloured edge */
 .wg-hw-M, .wg-hw-L { container: wg-hw / inline-size; }
 @container wg-hw (max-width: 320px) { .wg-hw-dot { display: none; } .wg-hw-top { gap: 3px; } .wg-hw-pill { padding: 2px 5px; } }
+/* four tiles side by side: "Memory" is whole beside its dot, and "No reading" takes two lines where one is too short */
+@container wg-hw (max-width: 330px) { .wg-hw-M .wg-hw-tile { padding: 8px 6px; } }
+.wg-hw-M .wg-hw-none { white-space: normal; }
 .wg-hw:not(.wg-hw-L) .wg-hw-tile[data-s="warn"] { box-shadow: inset 0 0 0 1.5px var(--wg-amber); }
 .wg-hw:not(.wg-hw-L) .wg-hw-tile[data-s="down"] { box-shadow: inset 0 0 0 1.5px var(--wg-red); }
 .wg-hw-S .wg-hw-tile { padding: 6px 7px; border-radius: 12px; }
