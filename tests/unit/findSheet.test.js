@@ -214,7 +214,7 @@ test('how many of them are shown is always said, up to 200 rows', async () => {
 });
 
 test('closing a journey goes back to the same place in the list, and a second Escape closes the sheet', async () => {
-    const p = await searched(T(10, 30), near(T(10, 30), [T(10, 31), T(10, 28), T(10, 40)]));
+    const p = await searched(T(10, 30), near(T(10, 30), [], { traces: [row(1, T(10, 31)), row(2, T(10, 28), { email_state: 'queued', emailed_at: null }), row(3, T(10, 40))], count: 3 }));
     p.inner.scrollTop = 340;
     await p.press('[data-trace="2"]');
     assert.deepEqual([p.journeys[0].url, p.hash], ['/api/admin/twin/signoff?of=1002', '#signoff=1002']);
@@ -223,7 +223,7 @@ test('closing a journey goes back to the same place in the list, and a second Es
     p.inner.scrollTop = 0;
     await p.escape();
     assert.deepEqual([p.dialog.open, p.hash, p.inner.scrollTop, p.focused(), p.fields()[1].value], [true, '#maintenance', 340, '2', '10:30']);
-    assert.match(p.found(), /^Nearest to 10:30 am 3 within 15 minutes .* 10:28:00 am Saved Loaded by the wall, the first email failed /, 'with what was read meanwhile');
+    assert.match(p.found(), /^Nearest to 10:30 am 3 within 15 minutes .* 10:28:00 am Saved Loaded by the wall, email failed /, 'with what was read meanwhile');
     for (const way of ['[data-rf="back"]', '[data-rf="close"]']) {
         await p.press('[data-trace="3"]');
         await p.press(way);
@@ -257,6 +257,17 @@ test('closing a journey goes back to the same place in the list, and a second Es
     p.dialog.open = false;
     p.open();
     assert.match(words(p.inner.innerHTML), /^Recent feedback Find a sign off /);
+});
+
+test('an email that was sent again from the journey is told in its row, and one that went out later stays told', async () => {
+    const failed = { email_state: 'failed', emailed_at: null }, at = T(10, 31);
+    for (const [was, email, want] of [[failed, { key: 'later', ok: true, text: 'x' }, 'ok emailed later'], [failed, { key: 'failed', ok: false, text: 'x' }, 'person email failed'], [{ ...failed, emailed_at: iso(NOW) }, undefined, 'ok emailed later']]) {
+        const p = await searched(T(10, 30), near(T(10, 30), [], { traces: [row(1, at, was)], count: 1 }));
+        await p.press('[data-trace="1"]');
+        await p.journeys[0].ok({ at: iso(NOW), trace: row(1, at, { email_state: 'failed' }), now: email ? { email } : null });
+        await p.escape();
+        assert.equal(/data-kind="(\w+)"/.exec(p.html())[1] + /Loaded by the wall,( \D*) \d/.exec(p.found())[1], want);
+    }
 });
 
 test('a replay, and a link to another page, leave the sheet and the list behind', async () => {
@@ -343,8 +354,8 @@ test('a time without a sign off: what is known about it, and the way to the near
 });
 
 test('a time is only too old when the moment that was chosen is, and not the 15 minutes before it', async () => {
-    const old = NOW - 30 * 1440 * MIN, says = async (at) => (await searched(at, near(at, []))).found().slice(0, 73);
-    assert.deepEqual([await says(old), await says(old - MIN)], ['No sign off is recorded between 26 Nov, 10:35 am and 11:05 am The steps of', 'This time is more than 30 days ago The steps of a sign off are kept for 30']);
+    const old = NOW - 30 * 1440 * MIN, says = async (at) => (await searched(at, near(at, []))).found().split(' The steps of')[0];
+    assert.deepEqual([await says(old), await says(old - MIN)], ['No sign off is recorded between 26 Nov, 10:35 am and 11:05 am', 'This time is more than 30 days ago']);
 });
 
 test('a stretch without a record stands between the rows, at its place', async () => {

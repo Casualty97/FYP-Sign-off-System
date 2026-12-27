@@ -91,7 +91,9 @@ function rfPaintFind() {
 function rfFindBack() {
     const f = rf.find, inner = document.getElementById('mt-journey-in'), read = rf.openTrace;
     if (read) { // it was read again meanwhile
-        f.list.rows = f.list.rows.map((t) => (String(t.id) === f.row ? read : t));
+        // the journey does not hold when a later email went out, only that one did
+        const { email } = rfMail(read), later = email && email.key === 'later' ? { emailed_at: read.received_at } : {};
+        f.list.rows = f.list.rows.map((t) => (String(t.id) === f.row ? { ...t, ...read, ...later } : t));
         f.row = String(read.id);
     }
     rf.openId = null;
