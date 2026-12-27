@@ -413,6 +413,12 @@ test('the playback of the live twin opens all sign offs of its moment, with exac
     assert.equal(old.fields()[0].value, '2026-12-24');
 });
 
+test('the search only says where things stand, their look comes from the classes the admin has', () => {
+    const css = fs.readFileSync(path.join(ROOT, 'frontend/admin/admin.css'), 'utf8'), mine = css.split('\n').filter((line) => /^\s*(@media[^{]*\{\s*)?\.rf-(find|found|note|hole|back)/.test(line));
+    assert.ok(mine.length > 5, 'the rules are there: ' + mine.length);
+    for (const line of mine) assert.doesNotMatch(line, /color|font|background|shadow|radius|border(?!: 0)|outline/, line);
+});
+
 test('nothing about the visitor is in the list, and the page has the two buttons and the script once', async () => {
     const p = browser();
     await p.open().ok(near(NOW, [], { traces: [row(1, T(10, 40), { full_name: 'Jane Tan', email: 'jane@x.sg', comment: '<b>hello</b>' })], count: 1 }));

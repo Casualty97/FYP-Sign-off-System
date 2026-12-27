@@ -19,9 +19,9 @@ function rfFindOpen(opener, kind = 'newest', query = { at: 'now' }) {
     // asked: the question that is out. list: the last answer. row and scroll: the place in the list while a journey is open
     rf.find = {
         opener, asked: null, list: null, timer: 0, row: null, scroll: 0, day: soFields(query.from || now).day, time: '',
-        frame: rfHead('Find a sign off', '', 'Recent feedback', 'Close the search') + '<fieldset class="rf-find"><legend>When did the visitor sign off, about?</legend>'
+        frame: rfHead('Find a sign off', '', 'Recent feedback', 'Close the search') + '<fieldset class="rf-find"><legend class="ui-mode-label">When did the visitor sign off, about?</legend>'
             + '<input type="date" class="ui-input" aria-label="Day" min="' + soFields(now - 30 * MI_DAY).day + '" max="' + today + '"><input type="time" class="ui-input" aria-label="Time"></fieldset><div class="rf-found" id="rf-found"></div>'
-            + '<p class="rf-foot">No name is shown here. When the visitor gives a name, <button type="button" class="ui-link" data-rf="go" data-to="feedback-data">search for it on the Feedback page</button>.</p>'
+            + '<p class="rf-foot mt-soft">No name is shown here. When the visitor gives a name, <button type="button" class="ui-link" data-rf="go" data-to="feedback-data">search for it on the Feedback page</button>.</p>'
     };
     Object.assign(rf, { openId: null, openTrace: null, asked: null, leaving: false });
     rfAloud('');
@@ -131,7 +131,7 @@ function rfFoundHead(list) {
 function rfFoundRow(t, ref, data) {
     const row = soRow(t, ref, data);
     return '<button type="button" class="rf-row" data-kind="' + row.kind + '" data-trace="' + miEsc(t.id) + '" title="Open the journey of this feedback">'
-        + '<i></i><time>' + (row.day ? '<small>' + miEsc(row.day) + '</small> ' : '') + miEsc(row.time) + '</time><b>' + miEsc(row.title) + (row.missing ? ' <small>' + miEsc(row.missing) + '</small>' : '') + '</b>'
+        + '<i></i><time>' + (row.day ? miEsc(row.day) + '<br>' : '') + miEsc(row.time) + '</time><b>' + miEsc(row.title) + '</b><span class="rf-rest">' + miEsc(row.missing) + '</span>'
         + '<span>' + miEsc(row.took) + '</span></button>';
 }
 
@@ -142,17 +142,17 @@ function rfFoundRows({ kind, query, data, rows, next }) {
     const place = (from, to) => Math.max(from - ref, ref - to), holes = data.recording ? data.recording.holes : [];
     return [
         ...rows.map((t, i) => [place(times[i], times[i]), rfFoundRow(t, ref, data)]),
-        ...holes.filter((h) => h.from <= last).map((h) => [place(h.from, h.to), '<p class="rf-hole">' + miEsc(holeText(h, ref)) + '</p>'])
+        ...holes.filter((h) => h.from <= last).map((h) => [place(h.from, h.to), '<p class="rf-foot rf-hole">' + miEsc(holeText(h, ref)) + '</p>'])
     ].sort((a, b) => a[0] - b[0]).map(([, html]) => html).join('');
 }
 
 function rfFound({ asked, list }) {
     if (!list) return '<p class="mt-soft">Looking for sign offs…</p>';
-    const { kind, data, error, next, rows, late } = list, [title, note] = rfFoundHead(list), says = (text) => '<p>' + miEsc(text) + '</p>', busy = !!asked && asked.kind === 'more';
-    const head = '<h4 tabindex="-1">' + miEsc(title) + (note ? ' <small>' + miEsc(note) + '</small>' : '') + '</h4>';
+    const { kind, data, error, next, rows, late } = list, [title, note] = rfFoundHead(list), says = (text) => '<p class="ui-text">' + miEsc(text) + '</p>', busy = !!asked && asked.kind === 'more';
+    const head = '<h4 class="ui-mode-label" tabindex="-1">' + miEsc(title) + '</h4>' + (note ? '<p class="mt-file-meta">' + miEsc(note) + '</p>' : '');
     if (error) return head + (error.why ? says(error.why) + rfFindButton('retry', asked ? 'Reading again…' : 'Try again', !!asked) : '');
     const none = rfNone(list), to = rfNearest(data);
-    if (none) return head + none.lines.map(says).join('') + (none.todo ? '<p><b>' + miEsc(none.todo) + '</b></p>' : '') + (kind === 'near' && to ? rfFindButton('near', 'Show ' + soWhen(to, data.from)) : '');
+    if (none) return head + none.lines.map(says).join('') + (none.todo ? '<p class="ui-text"><b>' + miEsc(none.todo) + '</b></p>' : '') + (kind === 'near' && to ? rfFindButton('near', 'Show ' + soWhen(to, data.from)) : '');
     const more = kind === 'near' ? (data.count > rows.length ? rfFindButton('all', 'Show all ' + rfNumber(data.count) + ' from ' + soWhen(data.from, data.to) + ' to ' + soWhen(data.to, data.to)) : '')
         : !next ? '' : rows.length >= RF_MOST ? says('Only ' + RF_MOST + ' are listed at once. Choose a time above to see the ones around it.')
             : (late ? says('The next ones could not be read. ' + late) : '') + rfFindButton('more', busy ? 'Reading…' : late ? 'Try again' : 'Show 20 more', busy);

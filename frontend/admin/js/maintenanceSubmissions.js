@@ -435,7 +435,7 @@ function rfMail(t) {
 const rfMailButton = (cls, label, mail) => '<button type="button" class="' + cls + '" data-rf="resend"' + (mail.state === 'sending' ? ' aria-disabled="true">Sending…' : '>' + miEsc(label)) + '</button>';
 
 const rfHead = (title, meta, kicker = 'Feedback journey', close = 'Close the feedback journey') => '<div class="mt-file-head">'
-    + (rf.find && rf.openId ? '<button type="button" class="ui-link rf-back" data-rf="back">Back to the list</button>' : '<span class="mt-file-kicker">' + kicker + '</span>')
+    + (rf.find && rf.openId ? '<span class="mt-soft"><button type="button" class="ui-link" data-rf="back">Back to the list</button></span>' : '<span class="mt-file-kicker">' + kicker + '</span>')
     + '<button type="button" class="mt-x" data-rf="close" aria-label="' + close + '">' + uiIcon('close', 14) + '</button>'
     + '<h3 id="mt-journey-title">' + miEsc(title) + '</h3><div class="mt-file-meta">' + meta + '</div></div>';
 
