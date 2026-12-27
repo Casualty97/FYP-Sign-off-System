@@ -138,11 +138,11 @@ const maintenanceImpact = (() => {
     // The sign offs before the first proof that were neither proof nor a failed save, as one more sentence each. They also
     // stand behind "no sign off was saved ...", which only speaks of sign offs that were answered in time
     function between(a, first) {
-        const n = a.savedOnlyBefore || 0, u = a.unknownBefore || 0, failed = a.orFailed && a.failedBefore, one = first ? 'earlier sign off' : a.alone && !a.pairs ? 'other sign off' : 'sign off';
+        const n = a.savedOnlyBefore || 0, u = a.unknownBefore || 0, one = first ? 'earlier sign off' : a.alone && !a.pairs ? 'other sign off' : 'sign off';
         return (n ? ' ' + plural(n, one) + (n === 1 ? ' was' : ' were') + ' saved, but the visitor got an error or had left over a minute before.' : '')
             + (u ? ' For ' + plural(u, one) + ' it is not known whether ' + (u === 1 ? 'it was' : 'they were') + ' saved.' : '')
             + (first && a.alone ? ' ' + plural(a.alone, 'earlier sign off') + be(a.alone) + ' saved too, but how ' + (a.alone === 1 ? 'it' : 'they') + ' went is not on record.' : '')
-            + (a.pairs && (u || failed) ? ' A sign off that ' + (failed ? 'failed or ' : '') + 'is not known to be saved can be one of the saved ones.' : '');
+            + (a.pairs ? ' A sign off that ' + (a.orFailed ? 'failed or ' : '') + 'is not known to be saved can be one of the saved ones.' : '');
     }
 
     // section 4: the proof from visitors and the path check after the end, one sentence each; [] when there is none

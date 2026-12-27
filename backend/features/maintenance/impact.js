@@ -272,13 +272,13 @@ function receipt(incident, data, win, now = Date.now(), recordedFrom = null, { t
         const late = data && (data.savedAfter === undefined ? data.saved : data.savedAfter);
         const lone = journeys && late && !(late.cut > end) ? aloneOf(journeys, late.rows) : null;
         const alone = lone && lone.filter((f) => later(f.t) && !(firstSaved && f.t >= firstSaved.at)).sort((a, b) => a.t - b.t);
-        const both = alone ? stretch(journeys.filter((r) => later(r.t) && counted(r)), alone, end, win.afterTo) : { pairs: 0, orFailed: false };
         // an hour with more sign offs than one read keeps: without a proof in the part that was read, nothing is known.
         // The same when one that came before the proof is not in the records: it may be the first
         const signOffsKnown = readableAfter && Boolean(firstSaved || !data.afterCut) && !missing(end + 1, firstSaved ? firstSaved.at : win.afterTo);
         // how many of these came after the end and before the first proof, or null when they were not recorded
         const when = (r) => (savedRow(r) ? savedAt(r) : r.t);
         const before = (test) => (signOffsKnown ? journeys.filter((r) => later(when(r)) && counted(r) && test(r) && (!firstSaved || when(r) < firstSaved.at)).length : null);
+        const both = alone && signOffsKnown ? stretch(journeys.filter((r) => later(r.t) && counted(r) && (!firstSaved || r.t < firstSaved.at)), alone, end, win.afterTo) : { pairs: 0, orFailed: false };
         const walksKnown = now - end <= KEEP.walks;
         // a timer check reuses a passed save test from the last hour (saveCheck.js), so a pass only proves the kiosk
         // works again when its save test ran after the end; passes before that one are oldSave

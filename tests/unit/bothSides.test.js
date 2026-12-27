@@ -75,6 +75,8 @@ test('one saved in the hour after the end is named, and is not called the first 
     const closed = { incident: { resolved_at: new Date(END + 400).toISOString() } }, at = (t) => file([row(END + 5 * MIN)], [alone(t)], closed).after;
     assert.match(at(END + 900), /^A visitor sign off was saved 5 min after it ended/);
     assert.match(at(END - SEC), /^The first visitor sign off was saved 5 min after it ended/);
+    const own = row(END + 100), ended = file([own, row(END + 5 * MIN)], [alone(END + 146, { id: own.feedback_id })], closed).after;
+    assert.match(ended, /^The first visitor sign off was saved 5 min after it ended/, 'its own journey says that it was saved before the end');
     const failed = file([row(END + MIN, 'error'), row(END + 2 * MIN, 'save_unknown')], [alone(END + 12 * MIN)]).after;
     assert.match(failed, /whether the visitor got the answer\. 1 sign off failed in that time\. For 1 other sign off it is not known/);
 });
@@ -205,6 +207,8 @@ test('a save that nobody saw end and the feedback of that second are one sign of
     assert.deepEqual([pairsAt(day - 1, 'error').pairs, pairsAt(day, 'error').pairs, pairsAt(day, 'error').sent, pairsAt(day, 'save_unknown').pairs], [1, 0, 2, 1]);
     const mixed = both().stretch([row(day, 'error'), row(day + SEC, 'save_unknown')], [alone(day)], day - MIN, day + MIN);
     assert.deepEqual([mixed.pairs, mixed.orFailed, pairsAt(day - 1, 'error').orFailed], [1, false, true], 'a failed one is only named when it can be the one');
+    const far = both().stretch([row(day - 30 * MIN, 'error'), row(day + SEC, 'save_unknown')], [alone(day)], day - HOUR, day + MIN);
+    assert.deepEqual([far.pairs, far.orFailed], [1, false], 'the older failed one is half an hour away');
     // without its step times such a save can have ended up to 16 minutes later. Half an hour later it is another one
     const gone = { line_ms: null, gate_ms: null, save_ms: null };
     assert.equal(file([row(T0 + MIN, 'client_gone', gone)], [alone(T0 + 9 * MIN)]).r.both.pairs, 1);
@@ -221,8 +225,12 @@ test('a save that nobody saw end and the feedback of that second are one sign of
     const after = (t, outcome = 'save_unknown', more) => file([row(END + 5 * MIN, outcome)], [alone(t)], more).after;
     assert.match(after(END + 5 * MIN), /For 1 sign off it is not known whether it was saved\. A sign off that is not known to be saved can be one of the saved ones\./);
     assert.match(after(END + 5 * MIN, 'error'), /1 sign off failed in that time\. A sign off that failed or/);
-    assert.doesNotMatch(after(END + 5 * MIN, 'save_unknown', { incident: kiosk }), /A sign off that failed/, 'one of the main server is not named there');
-    assert.doesNotMatch(after(END + 5 * MIN, 'save_unknown', { waiting: [END + 7 * MIN] }), /A sign off that failed/, 'and nobody is named while some wait');
+    assert.doesNotMatch(after(END + 5 * MIN, 'save_unknown', { incident: kiosk }), /can be one of the saved ones/, 'one of the main server is not named there');
+    assert.doesNotMatch(after(END + 5 * MIN, 'save_unknown', { waiting: [END + 7 * MIN] }), /can be one of the saved ones/, 'and nobody is named while some wait');
+    // one that failed after the first proof is not in this list, so it is not named as a saved one either
+    const proof = END + 10 * MIN, past = file([row(proof), row(proof + SEC, 'error')], [alone(proof - SEC)]);
+    assert.equal(past.r.after.pairs, 0);
+    assert.doesNotMatch(past.after, /can be one of the saved ones/);
     assert.match(after(END + 7 * MIN), /For 1 other sign off it is not known whether it was saved\.(?! A sign)/);
     assert.match(file([row(T0 + MIN, 'client_gone', gone)], [alone(T0 + 31 * MIN)]).lead, /^At least 1 visitor .*, of at least 2 that were sent\.$/);
 });
