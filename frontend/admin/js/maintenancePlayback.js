@@ -59,12 +59,13 @@ const maintenancePlayback = (() => {
     // was marked, so a later answer never changes how an earlier moment looked.
     // episodeAt gives the stretch it was open in at t, as { from, to } (to is null while it is still open), or null. A
     // reopened incident has one stretch for each time it was open (spans, from its events), so the hours between a
-    // resolve and the next reopening show it closed. Without spans the row's opening and closing times are used
+    // resolve and the next reopening show it closed. Without spans the row's opening and closing times are used. An outage of
+    // one failed check opened and closed in the same moment, and that moment counts
     function episodeAt(inc, t) {
         const spans = Array.isArray(inc.spans) && inc.spans.length ? inc.spans : [[inc.openedAt, inc.closedAt]];
         for (const s of spans) {
             const from = num(s && s[0]), to = num(s && s[1]);
-            if (Number.isFinite(from) && from <= t && !(Number.isFinite(to) && to <= t)) return { from, to: Number.isFinite(to) ? to : null };
+            if (Number.isFinite(from) && from <= t && (from === t || !(Number.isFinite(to) && to <= t))) return { from, to: Number.isFinite(to) ? to : null };
         }
         return null;
     }
@@ -72,7 +73,7 @@ const maintenancePlayback = (() => {
     // from playback.js). Without them only the row is left, with the title and the severity of today (later). The state is
     // what miPartOf (maintenanceIncidents.js) reads to find the box of a sign off or a photo that is not saved
     function saidAt(inc, t) {
-        const s = list(inc.stretches).filter((x) => x && num(x.from) <= t && !(num(x.to) <= t)).pop();
+        const s = list(inc.stretches).filter((x) => x && num(x.from) <= t && (num(x.from) === t || !(num(x.to) <= t))).pop();
         if (!s || !s.title || !s.severity) return { later: true };
         const worse = list(s.worse).filter((w) => num(w.at) <= t), { severity, state } = worse[worse.length - 1] || s;
         const named = worse.filter((w) => w.title).pop(); // an older event has no title
@@ -94,6 +95,8 @@ const maintenancePlayback = (() => {
         const inc = stateAt(data, at).incidents.find((x) => x.id === pin.id && x.openedAt === pin.openedAt) || pin;
         return Object.assign({}, inc, { away: !stateAt(data, t).incidents.some((x) => x.id === pin.id) });
     }
+    // the incident with this number as it was at its opening at, out of the loaded stretch, or null when the stretch does not hold it
+    const openedAs = (data, id, at) => stateAt(data, at).incidents.find((inc) => String(inc.id) === String(id)) || null;
     const quietAt = (inc, t) => inc.verdict === 'false-alarm' && Number.isFinite(num(inc.verdictAt)) && num(inc.verdictAt) <= t;
 
     // The state at t, in the shapes the live page uses: o (the overview: the last walk, the faults on the visitor path
@@ -161,6 +164,9 @@ const maintenancePlayback = (() => {
         }
         return out;
     }
+
+    // the saved stops with one more moment that is not saved (mtPlaySignOff in maintenance.js), for the slider and the arrow keys only
+    const withStop = (points, t) => (points.includes(t) ? points : points.concat(t).sort((a, b) => a - b));
 
     // the stretches of [from, to] with no stop for longer than GAP_MS, as [start, end] pairs
     function gaps(points, from, to) {
@@ -298,27 +304,32 @@ const maintenancePlayback = (() => {
     // the start of the loaded stretch), up to t. from and to are these bounds, both included, as the server reads a stretch
     // (twinFeed.js BETWEEN_SQL). At most max play, the ones received last, and more counts the rest. later: how many came in
     // after the last stop, null when the read stopped at its limit. known is false when the server could not read the
-    // submissions, so the page never says "none" for something it does not know.
-    function journeysAt(data, points, t, max = 3) {
-        const d = data || {}, known = Array.isArray(d.journeys);
+    // submissions, so the page never says "none" for something it does not know. sign: the sign off that the playback was opened
+    // for, { row, at }. At its own stop it always plays (own), first of all, also when it came in before the stop before
+    function journeysAt(data, points, t, max = 3, sign = null) {
+        const d = data || {}, known = Array.isArray(d.journeys), row = sign && sign.row;
+        // a late save has a new number, and an old number can be given again, so the arrival has to be the same as well
+        const mine = (test) => d.journeys.find((j) => j.t === Date.parse(row.received_at) && test(j));
+        const own = sign && sign.at === t ? { own: (known && (mine((j) => String(j.id) === String(row.id)) || mine((j) => j.outcome === 'saved_late' && j.server === row.server))) || row } : null;
         const i = list(points).indexOf(t);
-        if (!known || i < 0) return { known, items: [], more: 0 };
+        if (!known || i < 0) return { known, items: [], more: 0, ...own };
         // past the last feedback a too busy stretch kept, the count would be short, so it is not known
-        if (Number.isFinite(d.journeysCut) && t > d.journeysCut) return { known: false, cut: true, items: [], more: 0 };
+        if (Number.isFinite(d.journeysCut) && t > d.journeysCut) return { known: false, cut: true, items: [], more: 0, ...own };
         const from = i === 0 ? num(d.from) : points[i - 1] + 1, last = i === points.length - 1;
         const all = d.journeys.filter((j) => { const at = num(j && j.t); return at >= from && at <= t; })
             .sort((a, b) => num(a.t) - num(b.t));
-        const items = all.slice(Math.max(0, all.length - max));
+        const rest = own ? all.filter((j) => j !== own.own) : all, last3 = rest.slice(Math.max(0, rest.length - (own ? max - 1 : max)));
+        const items = rest.length < all.length ? [own.own].concat(last3) : last3;
         const later = !last ? 0 : Number.isFinite(d.journeysCut) ? null : d.journeys.filter((j) => num(j && j.t) > t).length;
-        return { known, items, more: all.length - items.length, from, to: t, later };
+        return { known, items, more: all.length - items.length, from, to: t, later, ...own };
     }
 
     // the words for them in the line under the twin (fb: from journeysAt), '' when there is nothing to say
     function journeysSay(data, fb) {
-        if (!fb.known) return fb.cut ? 'Too much feedback in these 24 hours to show it from here on' : 'Feedback could not be read';
-        if (!list(data.journeys).length) return 'No feedback was recorded in this stretch';
-        const n = fb.items.length + fb.more;
-        const now = n ? n + ' feedback since the ' + (fb.from === num(data.from) ? 'start of this stretch' : 'moment before') + (fb.more ? ', the last ' + fb.items.length + ' play' : '') : '';
+        if (!fb.known) return fb.cut ? 'Too much ' + (fb.own ? 'other ' : '') + 'feedback in these 24 hours to show it from here on' : fb.own ? 'The other feedback could not be read' : 'Feedback could not be read';
+        if (!list(data.journeys).length) return 'No ' + (fb.own ? 'other ' : '') + 'feedback was recorded in this stretch';
+        const n = fb.items.length + fb.more, others = fb.items.filter((j) => j !== fb.own).length, apart = fb.own && others === fb.items.length;
+        const now = n ? n + (apart ? ' other' : '') + ' feedback since the ' + (fb.from === num(data.from) ? 'start of this stretch' : 'moment before') + (fb.more ? ', ' + (fb.own ? 'this one and ' : '') + 'the last ' + others + ' play' : '') : '';
         const after = fb.later === null ? 'what feedback came in after this moment was not counted' : fb.later ? fb.later + (n ? ' more' : ' feedback') + ' came in after this moment' : '';
         return [now, after].filter(Boolean).join(', ');
     }
@@ -334,6 +345,6 @@ const maintenancePlayback = (() => {
             : alarms === 'detector-off' ? 'The Visitor path check alarm was off then'
                 : 'Whether fault alarms were on was not saved then';
 
-    return { stateAt, loadAt, stops, gaps, nearest, worst, incidentStops, model, faultName, pinAt, journeysAt, journeysSay, journeyTimes, alarmsSay, NOT_SAVED, LOAD_FOR_MS, HEALTH_FOR_MS, MAIL_FOR_MS, WALK_FOR_MS, GAP_MS };
+    return { stateAt, loadAt, stops, withStop, gaps, nearest, worst, incidentStops, model, faultName, pinAt, openedAs, journeysAt, journeysSay, journeyTimes, alarmsSay, NOT_SAVED, LOAD_FOR_MS, HEALTH_FOR_MS, MAIL_FOR_MS, WALK_FOR_MS, GAP_MS };
 })();
 // <Jun Kai end>

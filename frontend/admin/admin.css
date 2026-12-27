@@ -11028,7 +11028,7 @@ html[data-theme="dark"] .mt-go-k { color: #8db8ff; }
 .mt-fault-foot { grid-column: 2; grid-row: 4; align-self: start; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--wg-line); }
 .mt-fault-foot:empty { display: none; }
 .mt-fault-foot > .ui-link { padding: 0; font-size: 13px; white-space: nowrap; }
-.mt-foot-links { display: flex; align-items: center; gap: 14px; width: 100%; }
+.mt-foot-links { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; width: 100%; }
 .mt-foot-links .ui-link { padding: 0; font-size: 13px; white-space: nowrap; }
 .mt-foot-links .mt-false, .mt-foot-links .mt-soft { margin-left: auto; font-size: 13px; color: var(--wg-soft); }
 .mt-foot-links .mt-false:hover { color: var(--wg-ink); }
