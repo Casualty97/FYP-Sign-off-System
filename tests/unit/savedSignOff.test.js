@@ -993,7 +993,7 @@ test('the journey says what the server sent, not what the visitor saw', async ()
     assert.match(await text({ outcome: 'saved', feedback_id: 43, email_state: 'failed' }), /Email Nothing confirmed that it was sent\. The try ended after 900 ms\./);
     assert.match(await text({ outcome: 'error', feedback_id: null, committed_at: null }), /Email None was due, because this sign off was not saved\. Leaf There is no leaf, because this sign off was not saved\./);
     const unknown = await text({ outcome: 'save_unknown', feedback_id: null, committed_at: null, email_state: null });
-    assert.match(unknown, /broke before it confirmed the save/);
+    assert.match(unknown, /The database did not confirm the save/);
     assert.match(unknown, /Leaf Not known, because it is not known whether this sign off was saved\./);
     assert.match(unknown, /It is not known whether this was saved .*Look on the Feedback page .*If the name is listed there with a time near today, it was saved\./);
     assert.match(unknown, /Email None was sent, because the visitor was not told/);
