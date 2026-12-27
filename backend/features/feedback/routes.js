@@ -925,7 +925,15 @@ router.post('/feedback/:id/retry-email', auth.requireAuth, async (req, res) => {
         }
         // <Jun Kai start>
         if (sendingAgain.has(feedback.id)) return res.status(409).json({ success: false, refused: true, error: 'Another try is running, or one went out in the last 2 minutes, so it was not sent a second time.' });
-        sendingAgain.add(feedback.id);
+        sendingAgain.add(feedback.id); // before the next wait, so a press at the same moment is refused
+        const stop = await require('../trace/signOffNow').noResend(feedback).catch((error) => {
+            console.error('❌ An email was not sent again, because the first try could not be read:', error.code || error.name);
+            return [500, 'Whether an email went out already could not be read'];
+        });
+        if (stop) {
+            sendingAgain.delete(feedback.id);
+            return refuse(...stop);
+        }
         let wentOut = false;
         // <Jun Kai end>
         

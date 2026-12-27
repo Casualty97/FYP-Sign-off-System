@@ -9,7 +9,8 @@ const fs = require('fs');
 const path = require('path');
 const { create, request, settle } = require('./helpers/kioskRoutes');
 const signOffNow = require('../../backend/features/trace/signOffNow');
-const { sameSignOff, recordNow, drawn, placeOf, roomSince, restAt, leafNow, emailNow, now } = signOffNow;
+const { EMAIL_TRY_MS } = require('../../backend/features/email/service');
+const { noResend, sameSignOff, recordNow, drawn, placeOf, roomSince, restAt, leafNow, emailNow, now } = signOffNow;
 
 const source = (file) => fs.readFileSync(path.join(__dirname, '../..', file), 'utf8');
 const NOW = Date.parse('2026-12-25T02:19:20.000Z'), SEC = 1000, MIN = 60 * SEC, HOUR = 60 * MIN, DAY = 24 * HOUR;
@@ -104,7 +105,8 @@ test('a word in answers that the tree reads only in part is never told as a fact
 
 // a sign off of 17 minutes ago whose leaf is on the wall
 const T = NOW - 17 * MIN;
-const facts = (more) => ({ now: NOW, saved: 'saved', outcome: 'saved', from: T, savedAt: T, record: { state: 'here', createdAt: T, page: 'Feedback' }, drawn: true, place: 'shown', year: 2026, treeYear: 2026, max: 15, bare: false,
+let rowId = 1000; // each one is another row
+const facts = (more) => ({ id: rowId += 1, now: NOW, saved: 'saved', outcome: 'saved', from: T, savedAt: T, record: { state: 'here', createdAt: T, page: 'Feedback' }, drawn: true, place: 'shown', year: 2026, treeYear: 2026, max: 15, bare: false,
     loaded: { kind: '3d', at: T + 6 * SEC }, wall: { state: 'running', lastAt: date(NOW - 40 * SEC).toISOString() }, email: { state: 'sent', ms: 4100, sentAt: T + 5 * SEC }, systemAdmin: true, ...more });
 const wall = (state, before) => ({ wall: { state, lastAt: before === null ? null : date(NOW - before * MIN).toISOString() } });
 const young = (before) => ({ wall: { ...wall('running', before).wall, young: true } });
@@ -166,6 +168,8 @@ test('the true reason why a leaf is not on the wall, each as it would happen', (
         [{ loaded: own, ...wall('unread', null), ...room }, 'made-room: Not on the tree now. The tree shows the newest 15 leaves, and newer ones came after this one. Whether a wall showed it is not known.'],
         [{ loaded: own, ...wall('waiting', null) }, 'wall-unread: It is ready. When a wall last loaded its leaves is not known yet.'],
         [{ loaded: own, from: NOW - 20 * SEC, savedAt: NOW - 20 * SEC, ...wall('running', 0.6) }, 'wall-soon: It is ready. The wall asks for new leaves every few minutes.'],
+        // whether newer ones have its place, or the tree shows any, is not known: then nobody can say that it comes
+        ...[[{ place: null }, 'could not be read'], [{ bare: null }, 'could not be read'], [{ place: 'unsure' }, 'is not known']].map(([more, why]) => [{ loaded: own, from: NOW - 20 * SEC, savedAt: NOW - 20 * SEC, ...wall('running', 0.6), ...more }, `place-unread: Whether it is on the tree now ${why}. The wall asks for new leaves every few minutes.`]),
         [{ loaded: own, from: NOW - 150 * SEC, savedAt: NOW - 150 * SEC, ...wall('running', 3) }, 'wall-soon: It is ready. The wall asks for new leaves every few minutes.'],
         [{ loaded: own, from: NOW - 255 * SEC, savedAt: NOW - 255 * SEC, ...wall('running', 4.3) }, 'wall-behind: It is ready for the wall, but no wall load of it is recorded. The wall last loaded its leaves at 10:15 am, before this sign off.'],
         // a sign off of 20 s ago waits for the next question of the wall only while one is due
@@ -232,7 +236,10 @@ test('what became of the email', () => {
         [{ state: 'failed', ms: 999 }, {}, 'failed: Nothing confirmed that it was sent. The try ended after 999 ms.' + quick],
         [{ state: 'failed', ms: 1000 }, {}, 'failed: Nothing confirmed that it was sent. The try ended after 1.0 s.'],
         [{ state: 'failed', ms: null }, {}, 'failed: Nothing confirmed that it was sent.'],
-        [{ state: 'queued' }, { savedAt: NOW + 55 * MIN }, 'queued: One was due, but whether it was sent is not recorded.'],
+        // the clock was put back since the save, by a little and by an hour: the try can still run
+        ...[1, 30, 55 * 60].map((s) => [{ state: 'queued' }, { savedAt: NOW + s * SEC }, 'on-its-way: On its way to the mail server.' + (s > 2 ? ' The end of the try is not recorded yet.' : '')]),
+        [{ state: 'failed', ms: 12000, tried: NOW - 2 * MIN }, gone, 'failed: Nothing confirmed that it was sent. The try ended after 12 s. Staff tried to send it at 10:17 am, but nothing confirmed that it went out. Whether one was sent later is not known.'],
+        [{ state: 'failed', ms: 12000, tried: null }, gone, 'failed: Nothing confirmed that it was sent. The try ended after 12 s. Whether staff sent it again could not be read.'],
         [{ state: 'sent', ms: 4100, sentAt: T + 9 * MIN }, {}, 'later: The mail server last took one at 10:11 am.' + check],
         [{ state: 'failed', ms: 12000, sentAt: T - 2 * DAY }, {}, 'later: The mail server last took one on 23 Dec, 10:02 am.' + check],
         [{ state: null, sentAt: T + SEC }, { outcome: 'error' }, 'later: The mail server last took one at 10:02 am.' + check],
@@ -240,10 +247,12 @@ test('what became of the email', () => {
         [{ state: 'failed', ms: 12000 }, unread, 'failed: Nothing confirmed that it was sent. The try ended after 12 s. Whether one was sent later could not be read.'],
         [{ state: 'failed', ms: 12000 }, gone, 'failed: Nothing confirmed that it was sent. The try ended after 12 s. Whether one was sent later is not known.'],
         [{ state: 'none' }, {}, 'none: None was due. The visitor gave no email address, the thank you email is switched off, or no mail account was set up.'],
-        [{ state: 'queued' }, {}, 'queued: One was due, but whether it was sent is not recorded.'],
+        [{ state: 'queued' }, { savedAt: NOW - 20 * MIN }, 'queued: One was due, but whether it was sent is not recorded.'],
         [{ state: 'queued' }, { savedAt: NOW - 29 * SEC }, 'on-its-way: On its way to the mail server.'],
-        ...[30, 149].map((s) => [{ state: 'queued' }, { savedAt: NOW - s * SEC }, 'on-its-way: On its way to the mail server. The end of the try is not recorded yet.']),
-        [{ state: 'queued' }, { savedAt: NOW - 150 * SEC }, 'queued: One was due, but whether it was sent is not recorded.'],
+        ...[30, 629].map((s) => [{ state: 'queued' }, { savedAt: NOW - s * SEC }, 'on-its-way: On its way to the mail server. The end of the try is not recorded yet.']),
+        // the server was started again since staff tried, so the wait after a second tap begins once more
+        [{ state: 'queued', tried: NOW - 2 * MIN }, { outcome: 'error', savedAt: NOW - 30 * MIN }, 'on-its-way: On its way to the mail server. The end of the try is not recorded yet. Staff tried to send it at 10:17 am, but nothing confirmed that it went out.'],
+        [{ state: 'queued' }, { savedAt: NOW - 630 * SEC }, 'queued: One was due, but whether it was sent is not recorded.'],
         [{ state: 'something new' }, { savedAt: NOW - 29 * SEC }, 'not-recorded: Nothing is recorded about it, so it is not known whether one was sent.'],
         [{}, { savedAt: NOW - 29 * SEC }, 'not-yet: Nothing is recorded about it yet.'],
         [{}, { savedAt: NOW + 5 * SEC }, 'not-recorded: Nothing is recorded about it, so it is not known whether one was sent.'],
@@ -534,6 +543,93 @@ test('what became of the email that staff sent again: from its record or the Aud
     for (const email_state of ['sent', 'none']) assert.equal((await email([press(2)], { email_state }))[3], false, 'nobody can send that one again from here');
     // a number that another sign off has now: its emails say nothing about this one
     assert.doesNotMatch((await email([press(2)], {}, {}, rows.map((r) => (r.id === 25 ? { ...r, created_at: date(NOW - 3 * MIN) } : r))))[1], /Staff/);
+});
+
+test('an email that staff sent again is still known after the record is gone, but not when another sign off has its number', async () => {
+    const again = (action) => ({ action, target_id: 25, created_at: date(NOW - 2 * MIN) }), sent = again('RESEND_VISITOR_EMAIL'), without = rowsOf(39).filter((r) => r.id !== 25);
+    const kept = [{ feedback_id: 25, created_at: date(T), archived_at: date(NOW - MIN) }], deleted = { action: 'DELETE_FEEDBACK', target_id: 25, created_at: date(NOW - MIN) }, run = [{ status: 'done', finished_at: date(NOW - MIN), feedback_before: date(NOW - 5 * MIN) }];
+    const email = async (tables, spoil) => { const { leaf, email: is } = await ask(answers({ rows: without, ...tables }, spoil), { trace: trace({ email_state: 'failed' }) }); return [leaf.key, is.key, is.text, !!is.again]; };
+    const TOOK = 'The mail server last took one at 10:17 am. If it did not arrive, the visitor can look in the spam folder.', FAILED = 'Nothing confirmed that it was sent. The try ended after 4.0 s.';
+    assert.deepEqual(await email({ audit: [sent], kept }), ['on-tree', 'later', TOOK, false], 'archived, with its leaf');
+    assert.deepEqual(await email({ audit: [sent], runs: run }), ['archived', 'later', TOOK, false], 'archived without it');
+    assert.deepEqual(await email({ audit: [sent, deleted] }), ['deleted', 'later', TOOK, false]);
+    assert.deepEqual(await email({ audit: [again('RESEND_VISITOR_EMAIL_FAILED')], runs: run }), ['archived', 'failed', FAILED + ' Staff tried to send it at 10:17 am, but nothing confirmed that it went out. Whether one was sent later is not known.', false]);
+    assert.deepEqual(await email({ audit: [sent], runs: run }, { resent: () => { throw new Error('down'); } }), ['archived', 'failed', FAILED + ' Whether staff sent it again could not be read.', false]);
+    const other = [...without, { ...without[0], id: 25, created_at: date(NOW - 3 * MIN) }];
+    assert.deepEqual((await email({ audit: [sent], rows: other })).slice(0, 3), ['gone', 'failed', FAILED + ' Whether one was sent later is not known.']);
+    assert.deepEqual((await email({ audit: [sent] }, { record: () => { throw new Error('down'); } })).slice(0, 3), ['unread', 'failed', FAILED + ' Whether one was sent later could not be read.']);
+});
+
+test('"Send the email again" is refused while the first try can run, and when one went out already', async (t) => {
+    const record = { id: 25, created_at: date(T), email_sent_at: null }, first = (email_state, savedMs, more) => ({ id: savedMs, outcome: 'saved', email_state, received_at: date(savedMs - SEC), committed_at: date(savedMs), ...more });
+    const says = async (trace, { audit = [], own = {}, ...more } = {}) => {
+        const asked = [], run = async (sql, params) => { asked.push(params); const columns = /SELECT (.*) FROM submission_traces WHERE feedback_id = \?/.exec(sql); return columns ? (trace ? [Object.fromEntries(columns[1].split(', ').map((name) => [name, trace[name]]))] : []) : audit.map(([action, ms]) => ({ action, created_at: date(ms) })); };
+        const stop = await noResend({ ...record, ...own }, { run, now: () => NOW, ...more });
+        assert.ok(asked.every((params) => params.at(-1) === 25), JSON.stringify(asked));
+        return stop && stop.join(' ');
+    };
+    const RUNS = '409 The first try may still be running', young = { own: { created_at: date(NOW - MIN) } };
+    assert.equal(await says(first('queued', NOW - MIN), young), RUNS);
+    const limit = (ms) => says(first('queued', NOW - ms), { own: { created_at: date(NOW - ms) } });
+    assert.deepEqual([await limit(EMAIL_TRY_MS - 1), await limit(EMAIL_TRY_MS)], [RUNS, null], 'a try whose end was lost does not keep the button away for ever');
+    assert.equal(await says(first('queued', NOW + 30 * SEC), { own: { created_at: date(NOW + 30 * SEC) } }), RUNS, 'the clock was put back');
+    // the clock was put back since: how old the save is cannot be told, so the time counts from the first look, by the timer of the program
+    const real = performance.now.bind(performance);
+    let later = 0;
+    t.mock.method(performance, 'now', () => real() + later);
+    for (const ahead of [3 * SEC, 10 * MIN, 24 * 60 * MIN]) {
+        later = 0;
+        assert.equal(await limit(-ahead), RUNS, 'it can have been saved just now');
+        later = EMAIL_TRY_MS - SEC;
+        assert.equal(await limit(-ahead), RUNS);
+        later = EMAIL_TRY_MS + SEC;
+        assert.equal(await limit(-ahead), null, 'nobody waits for the clock to catch up');
+    }
+    const row = { id: 5, email_state: 'queued', received_at: date(NOW + MIN), committed_at: date(NOW + MIN) }, own = { created_at: date(NOW + MIN) };
+    later = 0;
+    assert.equal(await says(row, { own }), RUNS);
+    later = EMAIL_TRY_MS + SEC;
+    assert.equal(await says(row, { own, now: () => NOW + 2 * MIN }), null, 'and not once more after it has caught up');
+    // the visitor was told that it is not known, and tapped again 25 minutes later: only then the email began
+    // after a refresh its screen counts as left, and the server can still find the save and send the email with the second tap
+    for (const outcome of ['error', 'save_unknown', 'client_gone', 'saved_late']) {
+        const tap = (min) => says(first('queued', NOW - min * MIN - later, { outcome }), { own: { created_at: date(NOW - min * MIN - later) } });
+        later = 0;
+        assert.deepEqual([await tap(25), await tap(50), await tap(51)], [RUNS, RUNS, null], outcome);
+        later = 0;
+        const row9 = first('queued', NOW - 25 * MIN, { outcome, id: outcome }), own9 = { created_at: date(NOW - 25 * MIN) };
+        assert.equal(await says(row9, { own: own9 }), RUNS);
+        later = EMAIL_TRY_MS + SEC;
+        assert.equal(await says(row9, { own: own9 }), null);
+    }
+    // the feedback table was emptied, its numbers start again, and the next sign off takes over the row that somebody had looked at
+    later = 0;
+    const taken = (min) => says(first('queued', NOW - min * MIN, { outcome: 'error', id: 12 }), { own: { created_at: date(NOW - min * MIN) } });
+    assert.equal(await taken(20), RUNS);
+    later = EMAIL_TRY_MS + SEC;
+    assert.deepEqual([await taken(20), await taken(1)], [null, RUNS], 'its own time counts from its own first look');
+    assert.equal(await limit(25 * MIN), null, 'one that was told goes by the time of its save');
+    const seen = (id) => emailNow(facts({ id: `${id} ${NOW + MIN}`, savedAt: NOW + MIN, email: { state: 'queued', ms: null, sentAt: null } })).key;
+    assert.deepEqual([seen(5), seen(6)], ['queued', 'on-its-way'], 'the page offers the button when the server would send it');
+    const tapped = (outcome) => emailNow(facts({ outcome, savedAt: NOW - 25 * MIN, email: { state: 'queued', ms: null, sentAt: null } })).key;
+    assert.deepEqual([tapped('error'), tapped('saved')], ['on-its-way', 'queued']);
+    const read = async (id) => (await ask(answers({ rows: rowsOf(39) }), { trace: trace({ ...row, id }) })).email.key;
+    assert.deepEqual([await read(5), await read(7)], ['queued', 'on-its-way'], 'each row has its own time');
+    assert.equal(await says(first('queued', NOW - 4 * MIN), young), null, 'a row of an older sign off with this number');
+    assert.equal(await says(first('queued', NOW - MIN, { committed_at: null }), young), RUNS, 'without the time of the save its arrival counts');
+    for (const state of ['failed', 'none', null]) assert.equal(await says(first(state, NOW - MIN), young), null, String(state));
+    assert.equal(await says(null), null, 'the recording was off, or the row is older than 30 days');
+    // the feedback table was emptied, and its numbers start again: what staff sent to an older visitor says nothing about this one
+    const since = (ms) => noResend({ id: 7, created_at: date(T), email_sent_at: null }, { now: () => T + 60 * MIN, run: async (sql, [from]) => (/audit_logs/.test(sql) ? [{ action: 'RESEND_VISITOR_EMAIL', created_at: date(ms) }].filter((r) => r.created_at >= from) : []) });
+    assert.deepEqual([await since(T - 3 * 24 * 60 * MIN), (await since(T + MIN))[0]], [null, 409]);
+    // any that went out by now was sent by somebody else, or the first one came late
+    const TOOK = '409 The mail server already took one at 10:16 am', went = NOW - 3 * MIN;
+    assert.deepEqual([await says(null), await says(null, { own: { email_sent_at: date(went) } })], [null, TOOK]);
+    assert.deepEqual([await says(null, { audit: [['RESEND_VISITOR_EMAIL', went]] }), await says(null, { audit: [['RESEND_VISITOR_EMAIL_FAILED', went]] })], [TOOK, null], 'its record could not be written, and a try that failed');
+    const ended = first('sent', NOW - MIN), took = 'The mail server already took one';
+    assert.deepEqual([await says(ended, young), await says(ended, { own: { created_at: date(went), email_sent_at: date(went) } }), await says(first('sent', NOW - 4 * MIN), young)],
+        ['409 ' + took, TOOK, null], 'the first try says that it was sent, and its time could not be written');
+    await assert.rejects(noResend(record, { run: async (sql) => { if (/audit_logs/.test(sql)) throw new Error('down'); return []; } }), /down/);
 });
 
 test('only a wall that is known to have stopped sends somebody to look at it', () => {
