@@ -21,8 +21,15 @@ function pageOf() {
         mt: { twinDead: false, twinLoad: true, el: { twin, view: { map: view(), twin: view() }, views: { classList: { toggle() {} } } } },
         mtPlayEnd: () => log.push('playback ended'), mtTwinStep() {}, mtFitHead() {}, mtTwinLoad() {}
     });
-    vm.runInContext(['mtTwinLarger', 'mtTwinSmaller', 'mtSetView'].map(part).join('\n'), page);
+    vm.runInContext(['mtTwinLarger', 'mtTwinSmaller', 'mtSetView', 'mtTwinKeepOff'].map(part).join('\n'), page);
     return { page, box, twin, log };
+}
+// the page with a loaded 3D view: avoid holds what its labels keep off
+function loadedPage() {
+    const p = pageOf(), mt = p.page.mt, got = { avoid: null };
+    mt.twin = { setAvoid: (v) => { got.avoid = [...v]; } };
+    Object.assign(mt.el, { play: { tag: { hidden: true } }, turn: 'turn note', title: 'title', more: 'button', switcher: 'switch' });
+    return { ...p, mt, got };
 }
 
 test('the twin moves into the window once, and only while it is shown', () => {
@@ -45,6 +52,19 @@ test('a 3D view that stops, or the Map button, closes the window too', () => {
     p.page.mtSetView('twin');
     assert.equal(p.box.open, false);
     assert.equal(p.twin.hidden, true);
+});
+
+test('the labels keep off the note in the corner, and in the card off the title row over the scene too', () => {
+    const { page, mt, got } = loadedPage();
+    page.mtTwinKeepOff();
+    assert.deepEqual(got.avoid, ['turn note', 'title', 'button', 'switch']);
+    mt.el.play.tag.hidden = false;
+    page.mtTwinKeepOff();
+    assert.deepEqual(got.avoid, [mt.el.play.tag, 'title', 'button', 'switch'], 'during the playback the tag with its time');
+    page.mtTwinLarger();
+    assert.deepEqual(got.avoid, [mt.el.play.tag], 'the window has its own title above the scene');
+    // Larger view moved up, so the playback button is the one in the strip
+    assert.match(code, /open: mtQ\('\.mt-twin-foot \.mt-play-open', pathEl\)/);
 });
 
 test('a click on a part or on a new feedback closes the window before its card opens on the page', () => {

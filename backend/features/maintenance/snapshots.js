@@ -44,6 +44,7 @@ function tabletsOf(result) {
         const battery = Number(d.battery_level);
         return {
             name: String(d.name || d.label || 'Tablet ' + (i + 1)).slice(0, 60),
+            named: !!d.name, // staff gave it this name, so it is no phone of a visitor
             online: !!d.online,
             lastSeen: iso(d.last_seen),
             battery: d.battery_level !== null && d.battery_level !== undefined && Number.isFinite(battery) ? Math.max(0, Math.min(100, Math.round(battery))) : null,
