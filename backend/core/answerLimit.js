@@ -7,7 +7,8 @@ const LIMITS = {
     // The COMMIT of a sign off. The question how it ended has 5 s more (commitCheck.js). Closing the connection does not stop a
     // COMMIT that MySQL has begun
     commitMs: 5 * 1000,
-    // of an archive, a deletion or a change of the questions. Those are bigger, and no visitor stands there
+    // of an archive, a deletion or a change of the questions, and of their questions to the save gate. Those are bigger, and no
+    // visitor stands there
     otherCommitMs: 60 * 1000,
     // of every other question of a sign off, and of the wait for a free connection. The COMMIT was not sent then
     answerMs: 10 * 1000,
@@ -33,10 +34,13 @@ function whenQuiet(ms, giveUp, bytes = () => 0) {
     return () => clearTimeout(timer);
 }
 
+let silences = 0; // since MySQL last said that nothing hangs
+
 // The callback for one statement on this connection. When MySQL says nothing for ms the connection is closed, and the driver
 // gives the error to every statement that is out
 function closeAfter(connection, ms, callback) {
-    const stop = whenQuiet(ms, () => connection.stream.destroy(noAnswer(ms)), () => connection.stream.bytesRead);
+    const giveUp = () => { silences += 1; connection.stream.destroy(noAnswer(ms)); };
+    const stop = whenQuiet(ms, giveUp, () => connection.stream.bytesRead);
     return (...answer) => { stop(); callback(...answer); };
 }
 
@@ -63,5 +67,20 @@ function ask(pool, sql, params, ms, callback) {
     });
 }
 
-module.exports = { LIMITS, noAnswer, closeAfter, connectionOf, giveBack, ask };
+// Closing a connection does not end a commit that MySQL has begun: it stays, with its connection, until MySQL can write again.
+// So after a silence MySQL is asked how many of ours are still there (a question to the save gate is a commit of its own).
+// query(sql, callback) sends the question. The callback gets (error, n), and 0 without a question while nothing was silent
+const HANGING_SQL = `SELECT COUNT(*) AS n FROM information_schema.PROCESSLIST WHERE USER = SUBSTRING_INDEX(USER(), '@', 1)
+    AND COMMAND = 'Query' AND TIME >= 3 AND (INFO = 'COMMIT' OR INFO LIKE '%visitor_save_gate%')`;
+function hanging(query, callback) {
+    if (silences === 0) return callback(null, 0);
+    const before = silences;
+    query(HANGING_SQL, (error, rows) => {
+        const n = Number(rows?.[0]?.n) || 0;
+        if (!error && n === 0 && silences === before) silences = 0;
+        callback(error, n);
+    });
+}
+
+module.exports = { LIMITS, noAnswer, closeAfter, connectionOf, giveBack, ask, hanging };
 // <Jun Kai end>

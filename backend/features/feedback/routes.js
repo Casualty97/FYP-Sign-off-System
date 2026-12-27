@@ -1148,9 +1148,9 @@ function getActiveFeedbackCountForVisitorNumber() {
             if (!totalErr && Number.isFinite(total)) return resolve(total + 1);
             if (totalErr && !['ER_NO_SUCH_TABLE', 'ER_BAD_FIELD_ERROR'].includes(totalErr.code)) return resolve(null);
         // <Jun Kai end>
-        db.get('SELECT COUNT(*) AS count FROM feedback WHERE is_active = 1', [], (err, row) => {
+        db.getInTime('SELECT COUNT(*) AS count FROM feedback WHERE is_active = 1', [], (err, row) => { // <Jun Kai/>
             if (err) {
-                db.get('SELECT COUNT(*) AS count FROM feedback', [], (fallbackErr, fallbackRow) => {
+                db.getInTime('SELECT COUNT(*) AS count FROM feedback', [], (fallbackErr, fallbackRow) => { // <Jun Kai/>
                     if (fallbackErr) {
                         console.warn('Visitor number count unavailable:', fallbackErr.message);
                         resolve(null);

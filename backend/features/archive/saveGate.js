@@ -13,19 +13,17 @@ const SAVE_WAIT_MS = 30 * 1000;                  // a save never waits longer th
 const DELETE_WAIT_MS = TTL_MS + 30 * 1000;       // a delete step waits this long for running saves, so an orphan row expires first
 const MAX_TRIES = 10;
 const SAVE_POLL_MS = 100;
-const SILENT_MS = 60 * 1000;                     // after a question without an answer the saves of this time do not ask the gate at all
 const DELETE_POLL_MS = 250;
 const KIOSK_BUSY_MESSAGE = 'Visitors kept submitting at the kiosk while the archive was deleting, so nothing was deleted. Run the archive again.';
 
 // The gate has a small pool of its own: a delete step asks it while its transaction holds row locks, and main-pool
 // queries waiting on those locks must never leave it without a connection. Loaded on first use, so the logic below
 // can be tested without a database.
-// ofSave: a question of a sign off, which has a limit. One of a delete step has none, no visitor waits for it
-const query = async (sql, params, ofSave = false) => {
-    const pool = require('../../core/db').sidePool('visitor-save-gate', 3);
-    if (!ofSave) return (await pool.promise().query(sql, params))[0];
-    return new Promise((resolve, reject) => answerLimit.ask(pool, sql, params, answerLimit.LIMITS.gateMs, (error, rows) => (error ? reject(error) : resolve(rows))));
-};
+// Each question has a limit, or three without an answer keep these connections for ever. A visitor waits only for those of a save
+const ask = (sql, params, ms, callback) => answerLimit.ask(require('../../core/db').sidePool('visitor-save-gate', 3), sql, params, ms, callback);
+const query = (sql, params, ofSave = false) => new Promise((resolve, reject) => {
+    ask(sql, params, answerLimit.LIMITS[ofSave ? 'gateMs' : 'otherCommitMs'], (error, rows) => (error ? reject(error) : resolve(rows)));
+});
 const answerLimit = require('../../core/answerLimit');
 // the live twin's trace of the feedback submission being saved (backend/features/trace/submissionTrace.js)
 const traceContext = require('../../core/traceContext');
@@ -41,6 +39,10 @@ const sqlStore = {
     async remove(id) {
         await query('DELETE FROM visitor_save_gate WHERE id = ? OR expires_at < UTC_TIMESTAMP(3) - INTERVAL 1 DAY', [id]);
     },
+    // whether a commit hangs in MySQL: then a question to the gate would hang too
+    hangs: () => new Promise((resolve, reject) => {
+        answerLimit.hanging((sql, callback) => ask(sql, [], answerLimit.LIMITS.gateMs, callback), (error, n) => (error?.fatal ? reject(error) : resolve(n > 0)));
+    }),
     async active(holder) {
         return (await query('SELECT 1 FROM visitor_save_gate WHERE holder = ? AND expires_at > UTC_TIMESTAMP(3) LIMIT 1', [holder], holder === 'delete')).length > 0;
     }
@@ -62,8 +64,8 @@ const repeater = (fn, ms) => {
 };
 const busyError = () => Object.assign(new Error(KIOSK_BUSY_MESSAGE), { kioskBusy: true });
 
-// store: { add(holder, ttlMs) -> id, renew(id, ttlMs), remove(id), active(holder) -> boolean }; sleep, now and every are
-// swapped in by the tests
+// store: { add(holder, ttlMs) -> id, renew(id, ttlMs), remove(id), active(holder) -> boolean, hangs() -> boolean }; sleep, now
+// and every are swapped in by the tests
 function createGate(store, { sleep = sleeper, now = () => Date.now(), every = repeater } = {}) {
     // keeps a row alive every RENEW_MS until the returned function is called (or until maxMs has passed)
     function keepAlive(id, maxMs = Infinity) {
@@ -75,8 +77,6 @@ function createGate(store, { sleep = sleeper, now = () => Date.now(), every = re
         return stop;
     }
 
-    let silentAt = -Infinity;
-    const isSilent = () => { const ms = now() - silentAt; return ms >= 0 && ms < SILENT_MS; }; // below 0: the clock was set back
     // Kiosk side: await it before the save, then call the returned function once the save is done or has failed.
     // Never throws: when the gate is unavailable the save simply goes ahead.
     async function enterSave() {
@@ -86,14 +86,13 @@ function createGate(store, { sleep = sleeper, now = () => Date.now(), every = re
         let id = null;
         let stopRenewing = () => {};
         try {
-            if (!isSilent()) {
+            if (!await store.hangs()) {
                 id = await store.add('save', TTL_MS);
                 stopRenewing = keepAlive(id, SAVE_MAX_MS);
                 const giveUpAt = now() + SAVE_WAIT_MS;
                 while (now() < giveUpAt && await store.active('delete')) await sleep(SAVE_POLL_MS);
             }
         } catch (error) {
-            if (error.silent) silentAt = now();
             reportOnce(error);
         }
         traceContext.note(trace, 'gate_passed');

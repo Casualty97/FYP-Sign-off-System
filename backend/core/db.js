@@ -209,12 +209,7 @@ function run(sql, params, callback) {
 const traceContext = require('./traceContext'); // <Jun Kai/> a feedback submission's trace (backend/features/trace/submissionTrace.js)
 const commitCheck = require('./commitCheck'); // <Jun Kai/> what became of a sign off whose COMMIT got no answer
 const answerLimit = require('./answerLimit'); // <Jun Kai/> how long a sign off waits for MySQL
-// <Jun Kai start>
-// The sign offs whose COMMIT got no answer and is not known yet. Each can keep a connection of MySQL busy, and MySQL has 60 on
-// the kiosk. With ten of them the next sign off ends before its COMMIT, as not saved
-let hanging = 0;
-const MOST_HANGING = 10;
-// <Jun Kai end>
+const MOST_HANGING = 10; // <Jun Kai/> with so many commits that hang in MySQL (it has 60 connections on the kiosk) a sign off sends none
 function withTransaction(work, done) {
     const trace = traceContext.current(); // <Jun Kai/> read here: a pooled connection calls back in the context of another request
     // <Jun Kai start>
@@ -231,12 +226,17 @@ function withTransaction(work, done) {
             // <Jun Kai start>
             // only a sign off can be looked for afterwards, because only it hands back a feedbackId and a saveId
             const canLook = Boolean(result?.feedbackId && result.saveId);
-            if (canLook && hanging >= MOST_HANGING) err = new Error('MySQL still owes the answer to the COMMIT of too many sign offs');
-            // returns nothing: a mysql2 query object handed back into a promise chain throws and stops the server
-            if (err) {
-                connection.rollback(limited((rollbackErr) => { giveBack(rollbackErr); done(err); }));
-                return;
-            }
+            // these return nothing: a mysql2 query object handed back into a promise chain throws and stops the server
+            const takeBack = (error) => { connection.rollback(limited((rollbackErr) => { giveBack(rollbackErr); done(error); })); };
+            if (err) return takeBack(err);
+            if (!canLook) return commit(result, false);
+            answerLimit.hanging((sql, callback) => connection.query(sql, limited(callback)), (error, n) => {
+                if (error?.fatal) return takeBack(error);
+                if (n >= MOST_HANGING) return takeBack(new Error(`${n} commits hang in MySQL, so this sign off was not sent`));
+                commit(result, true);
+            });
+        };
+        const commit = (result, canLook) => {
             const sentAt = performance.now();
             const { commitMs, otherCommitMs } = answerLimit.LIMITS;
             connection.commit(answerLimit.closeAfter(connection, canLook ? commitMs : otherCommitMs, (commitErr) => {
@@ -269,10 +269,6 @@ function withTransaction(work, done) {
                 commitErr.commitUnknown = true;
                 const later = canLook ? commitCheck.follow(connect, result) : null;
                 Object.defineProperty(commitErr, 'later', { value: later });
-                if (later && commitErr.silent) {
-                    hanging += 1;
-                    later.end.then(() => { hanging -= 1; });
-                }
                 traceContext.note(trace, 'commit_unknown', later && { feedbackId: later.feedbackId, end: later.end, waitedMs: performance.now() - sentAt });
             }
             done(commitErr);
