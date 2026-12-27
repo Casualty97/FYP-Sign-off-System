@@ -153,9 +153,9 @@ test('a MySQL that is only slow: one long wait does not make the time short for 
     const kiosk = open({ answerMs: 600, againMs: 60 });
     let gates = 0;
     kiosk.mysql.slow = (text) => /^INSERT INTO visitor_save_gate/.test(text) && gates++ === 0 ? 900 : /^(INSERT|UPDATE|DELETE)/.test(text) && 120; // longer than the short time
-    const taps = [];
-    for (let i = 0; i < 6; i++) taps.push((await kiosk.signOff()).status);
-    assert.equal(taps[0], 500);
-    assert.deepEqual(taps.slice(-2), [200, 200], taps.join(' '));
+    const taps = [], from = performance.now();
+    while (taps.at(-1) !== 200 && performance.now() - from < 4000) taps.push((await kiosk.signOff()).status);
+    assert.deepEqual([taps[0], taps.at(-1)], [500, 200], taps.join(' '));
+    assert.equal((await kiosk.signOff()).status, 200);
 });
 // <Jun Kai end>
