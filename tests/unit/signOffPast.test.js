@@ -1,0 +1,746 @@
+// Owner: Role 3, Jun Kai.
+// What was known when the answer to a sign off went out, and what happened after it: the rows go through the server's own
+// reads (trace/signOffPast.js) and the page's stateAt with known. Each case has a wrong answer that is easy to give.
+// Run: npm run test:unit
+process.env.TZ = 'Asia/Singapore'; // the page names the clock of the kiosk
+// <Jun Kai start>
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+// nothing here may ask a real database: each test hands its own rows over, and the pool is a stand in
+const DB = require.resolve('../../backend/core/db'), pools = [], onMain = [];
+let onPool = async () => [];
+require.cache[DB] = { id: DB, filename: DB, loaded: true, exports: {
+    all(sql, params, done) { onMain.push(sql); done(new Error('the main pool was asked')); },
+    sidePool: (...made) => { pools.push(made); return { promise: () => ({ query: async (sql, params) => [await onPool(sql, params)] }) }; }
+} };
+const past = require('../../backend/features/trace/signOffPast');
+const playback = require('../../backend/features/maintenance/playback');
+const twinFeed = require('../../backend/features/trace/twinFeed');
+
+const read = (name) => fs.readFileSync(path.join(__dirname, '..', '..', 'frontend', 'admin', 'js', `${name}.js`), 'utf8');
+const page = vm.createContext({ console, maintenanceTwinPlan: {}, document: { getElementById: () => null, querySelector: () => null }, window: {}, maintenanceDependencies: require('../../backend/features/maintenance/dependencies') });
+vm.runInContext(`${['maintenanceVerdict', 'maintenancePlayback', 'maintenanceSubmissions', 'signOffPast'].map(read).join('\n')}\n;globalThis.pb = maintenancePlayback; globalThis.past = signOffPast;`, page);
+
+const SEC = 1000, MIN = 60 * SEC, DAY = 24 * 60 * MIN;
+const T0 = Date.parse('2026-12-18T02:30:00Z'), T = T0 + 75; // it arrived at 10:30 am in Singapore and was answered 75 ms later
+const at = (min, sec = 0) => T0 + min * MIN + sec * SEC, iso = (t) => new Date(t).toISOString();
+const plain = (v) => JSON.parse(JSON.stringify(v)); // as the page gets it
+
+const SIGN_OFF = { id: 9, feedback_id: 41, received_at: new Date(T0), line_ms: 5, gate_ms: 2, save_ms: 60, reply_ms: 8, committed_at: new Date(T0 + 67), outcome: 'saved' };
+let nextId = 1;
+const ev = (t, type, detail) => ({ id: nextId++, t, type, detail });
+const opened = (t, title = 'Tablet quiet', more = {}) => ev(t, 'opened', { title, severity: 'warn', ...more }), again = (t, title, more = {}) => ev(t, 'reopened', { title, severity: 'warn', ...more });
+const closed = (t, reason) => ev(t, 'resolved', { auto: true, ...(reason ? { reason } : {}) }), marked = (t, verdict = 'false-alarm') => ev(t, 'verdict', { verdict });
+const fault = (events, more = {}) => ({ id: events[0].id, detector: 'services', kind: 'slow', subject: 'database', severity: 'critical', title: 'the title of today', since: null, events, ...more });
+const live = (t) => fault([opened(t)], { detector: 'tablets', subject: 'tablet-2' }); // any fault that a running check wrote down
+const check = (t, status = 'ok', key = 'database') => ({ key, t, status });
+const walk = (t, state, ...steps) => ({ t, state, steps }); // steps: [key, state, ms]
+const snap = (t, alarms = 'on') => ({ t, alarms });
+
+// the rows as MySQL gives them for each statement: by the stretch, the checks and the kinds of events that it names
+const database = ({ traces = [SIGN_OFF], health = [], walks = [], snaps = [], faults = [], episodes = [], oldest = {}, broken = [] }, asked = []) => async (sql, params = []) => {
+    asked.push([sql, params]);
+    if (params.some((p) => Array.isArray(p) && !p.length)) throw new Error('MySQL takes no IN ()');
+    if (broken.some((word) => sql.includes(word))) throw new Error(`no answer: ${sql.slice(0, 60)}`);
+    const times = params.filter((p) => p instanceof Date).map(Number), inside = (list) => list.filter((r) => r.t >= times[0] && r.t <= times[1]);
+    const first = (list, key) => [{ t: key in oldest ? oldest[key] : Math.min(at(-9000), ...list.map((r) => r.t)) }];
+    if (sql.includes('FROM submission_traces')) return traces.filter((r) => (r.received_at || !sql.includes('received_at IS NOT NULL')) && (times.length ? Number(r.received_at) === times[0] : r.feedback_id === params[0]));
+    if (sql.includes('MIN(')) return sql.includes('health') ? first(health.filter((r) => r.key === params[0]), params[0]) : sql.includes('checks') ? first(walks, 'walk') : first(snaps, 'snap');
+    if (sql.includes('FROM health_check_results')) return inside(health).filter((r) => !sql.includes('check_key IN') || params[0].includes(r.key)).map((r) => ({ check_key: r.key, t: r.t, status: r.status }));
+    if (sql.includes('step_detail IS NOT NULL')) return inside(walks).map((w) => ({ t: w.t, step_detail: JSON.stringify(w.steps.map(([key, , ms, summary]) => ({ key, ms, summary }))) }));
+    if (sql.includes('FROM maintenance_checks')) return inside(walks).map((w) => ({ t: w.t, state: w.state, steps: w.steps.map(([key, state]) => `${key}:${state}`).join() }));
+    if (sql.includes('FROM maintenance_snapshots')) return inside(snaps).map((s) => ({ t: s.t, alarms: s.alarms, tablets_online: 1, tablets_known: 2, tablets: '[]', meant_open: 1 }));
+    if (sql.includes('FROM reliability_episodes')) return episodes.filter((e) => params[0].includes(e.event_id));
+    if (sql.includes('FROM incident_events')) return faults.flatMap((f) => f.events.filter((e) => params[0].includes(f.id) && sql.includes(`'${e.type}'`)).map((e) => ({ ...e, incident_id: f.id })));
+    if (!sql.includes('FROM incidents')) throw new Error(`no stand in for: ${sql.slice(0, 80)}`);
+    return faults.map((f) => { const last = f.events.filter((e) => e.type !== 'verdict').pop(); return { ...f, opened: f.events[0].t, closed: 'closed' in f ? f.closed : last.type === 'resolved' ? last.t : null }; })
+        .filter((f) => f.opened <= times[0] && (f.closed === null || f.closed >= times[1] || (sql.includes('$.answeredBy') && f.answeredBy >= params.find((p) => typeof p === 'string'))));
+};
+const around = async (rows, { of = '41', now = T + 10 * DAY, keep = () => ({ database: 30, kiosk: 30, walk: 8, snap: 8, faults: 90 }) } = {}) => plain(await past.around(of, { ask: database(rows), now: () => now, ...(keep ? { keep } : {}) }));
+// the first part: what the page's own stateAt says had been found out by then
+async function known(rows, options) {
+    const { moment, data } = await around(rows, options);
+    return page.pb.stateAt(data, moment.at, { known: true });
+}
+const faultsOf = (st) => plain([st.open.map((f) => [f.title, f.severity, f.sure]), st.over.map((f) => f.title)]);
+
+// ---- the faults that were known ----
+
+const OUTAGE = [['opened', 'Database was away', { severity: 'critical', past: true }], 'database-back'];
+const outage = (from, to) => fault([opened(from, OUTAGE[0][1], OUTAGE[0][2]), closed(to, OUTAGE[1])], { kind: 'down' });
+const slow = 'Database slow: 640 ms';
+
+// name, the faults, what was open then as [title, severity, sure], what had just ended
+const FAULTS = [
+    ['found ten minutes later', () => [fault([opened(at(10))])], [], []],
+    ['got worse later: the title and the severity it had', () => [fault([opened(at(-4), slow), ev(at(8), 'severity', { to: 'critical' })])], [[slow, 'warn', true]], []],
+    ['had got worse before', () => [fault([opened(at(-9), slow), ev(at(-3), 'severity', { to: 'high' })])], [[slow, 'high', true]], []],
+    ['got worse in a check that began 10 s before', () => [fault([opened(at(-9), slow), ev(at(0, -10), 'severity', { to: 'critical' })])], [[slow, 'warn', false]], []],
+    ['came back later', () => [fault([opened(at(-60), 'first'), closed(at(-40)), again(at(10), 'second')])], [], []],
+    ['closed later and came back again', () => [fault([opened(at(-20), 'first'), closed(at(5)), again(at(20), 'second')])], [['first', 'warn', true]], []],
+    ['closed later', () => [fault([opened(at(-20), 'x'), closed(at(3))])], [['x', 'warn', true]], []],
+    ['closed 5 minutes before', () => [fault([opened(at(-20), 'x'), closed(at(-5))])], [], ['x']],
+    ['closed in a check that began 10 s before', () => [fault([opened(at(-20), 'x'), closed(at(0, -10))])], [['x', 'warn', false]], []],
+    // a check gives a fault the time it began, and has 90 s
+    ['found by a check that began 90 s before', () => [fault([opened(at(-1, -30), 'x')])], [['x', 'warn', true]], []],
+    ['found by a check that began 89 s before', () => [fault([opened(at(-1, -29), 'x')])], [['x', 'warn', false]], []],
+    ['closed in a check that began 90 s before', () => [fault([opened(at(-20), 'x'), closed(at(-1, -30))])], [], ['x']],
+    ['closed in a check that began 89 s before', () => [fault([opened(at(-20), 'x'), closed(at(-1, -29))])], [['x', 'warn', false]], []],
+    ['closed an hour before', () => [fault([opened(at(-90), 'x'), closed(at(-60))])], [], []],
+    ['closed more than 15 minutes before, still in the stretch that is read', () => [fault([opened(at(-90), 'x'), closed(at(-16))])], [], []],
+    ['found by a check that began 10 s before', () => [fault([opened(at(0, -10), 'x')])], [['x', 'warn', false]], []],
+    ['an outage that was written down 4 minutes later', () => [outage(at(-5), at(4)), live(at(6))], [], []],
+    ['an outage that had just ended, and a later check shows that it was written by then', () => [outage(at(-9), at(-2)), live(at(-2))], [['Tablet quiet', 'warn', true]], ['Database was away']],
+    ['an outage that had just ended, and nothing shows when it was written', () => [outage(at(-9), at(-2)), live(at(3))], [], []],
+    ['a check from before the end of an outage does not show that it was written', () => { const o = outage(at(-9), at(-2)); return [o, fault([opened(at(-9)), closed(at(-5))])]; }, [], ['Tablet quiet']],
+    ['an outage that was written after a later check', () => { const l = live(at(-2)); return [l, outage(at(-9), at(-2))]; }, [['Tablet quiet', 'warn', true]], []],
+    ['an outage does not show when the one before it was written', () => [outage(at(-9), at(-5)), outage(at(-4), at(-2)), live(at(3))], [], []],
+    ['an outage without its end that a check closed: that was known at once', () => [fault([opened(at(-20), 'away', { past: true }), closed(at(-5))]), live(at(3))], [], ['away']],
+    ['a restart without its end, and nothing shows when it was written', () => [fault([opened(at(-3), 'Server restarted', { past: true })], { closed: null }), live(at(3))], [], []],
+    ['a restart that was written down without its end', () => [fault([opened(at(-3), 'Server restarted', { past: true })], { closed: null }), live(at(-2))], [['Tablet quiet', 'warn', true]], ['Server restarted']],
+    ...['starter-restart', 'update-put-back'].map((reason) => [`an outage does not show itself when what was written after it is another one of the past: ${reason}`, () => [outage(at(-9), at(-7)), fault([opened(at(-5), 'back', { past: true }), closed(at(-4), reason)]), live(at(3))], [], []]),
+    ['closed twice: the first closing counts', () => [fault([opened(at(-20), 'x'), closed(at(-5)), closed(at(20))])], [], ['x']],
+    ['its closing is missing, and the row has the one from before it came back', () => [fault([opened(at(-5), 'x')], { closed: at(-12) })], [['x', 'warn', true]], []],
+    ['closed afterwards with an earlier time: nobody knew that it was over', () => [fault([opened(at(-20), 'Database down', { severity: 'critical' }), closed(at(-2), 'database-back')]), live(at(3))], [['Database down', 'critical', false]], []],
+    ['the closing is only on the row, and a later check shows it', () => [fault([opened(at(-20), 'x')], { closed: at(-5) }), live(at(-4))], [['Tablet quiet', 'warn', true]], ['x']],
+    ['the closing is only on the row, and nothing shows when it was known', () => [fault([opened(at(-20), 'x')], { closed: at(-5) }), live(at(3))], [['x', 'warn', false]], []],
+    ['an opening that holds no title: the one of today, and nothing about how bad it was', () => [fault([opened(at(-4), null)])], [['the title of today', null, true]], []],
+    ['its closing was never written, and it came back', () => [fault([opened(at(-60), 'first'), again(at(-20), 'second'), closed(at(-10))])], [], ['second']],
+    ['got worse with another title', () => [fault([opened(at(-9), slow), ev(at(-3), 'severity', { to: 'critical', title: 'Database slow: 4200 ms' })])], [['Database slow: 4200 ms', 'critical', true]], []]
+];
+for (const [name, faults, open, over] of FAULTS) {
+    test(`known at that moment, a fault: ${name}`, async () => assert.deepEqual(faultsOf(await known({ faults: faults() })), [open, over]));
+}
+
+test('a false alarm counts from the moment it was marked, for the time it was marked in, also when the answer was changed later', async () => {
+    const quiet = async (...events) => plain((await known({ faults: [fault([opened(at(-20)), ...events].map((e) => ({ ...e, id: nextId++ })))] })).open.map((f) => f.quiet));
+    assert.deepEqual([await quiet(marked(at(20))), await quiet(marked(at(-5))), await quiet(marked(at(-5)), marked(at(20), 'correct')), await quiet(marked(T0))], [[false], [true], [true], [false]]);
+    assert.deepEqual([await quiet(marked(at(-9)), marked(at(-5), 'correct')), await quiet(closed(at(-15)), again(at(-9), 'second'), marked(at(-5)))], [[false], [true]]);
+    assert.deepEqual(await quiet(closed(at(-15)), marked(at(-9, 55)), again(at(-9, 50), 'second')), [false]);
+    // a quiet one takes no part of the twin's rules, the same as in the playback
+    const st = await known({ faults: [fault([opened(at(-20)), marked(at(-5)), marked(at(20), 'correct')], { kind: 'down', subject: 'kiosk' })] });
+    assert.deepEqual([st.incidents.length, st.o.kioskDown], [0, null]);
+});
+
+test('the title of today is told as that, and faults without their history are never told as none', async () => {
+    assert.equal((await known({ faults: [fault([opened(at(-4), null)])] })).open[0].later, true);
+    assert.equal((await known({ faults: [fault([opened(at(-4))])] })).open[0].later, undefined);
+    const st = await known({ faults: [fault([opened(at(-4))])], broken: ['incident_events'] });
+    assert.deepEqual([st.open.length, st.reasons.faults], [0, 'unread']);
+    assert.equal((await known({ faults: [fault([opened(at(4))])], broken: ['incident_events'] })).reasons.faults, null, 'it had not opened yet');
+});
+
+// ---- the checks that were known ----
+
+const db = (...list) => ({ health: list.map(([t, status]) => check(t, status)) });
+const step = (t, state, ms) => walk(t, state, ['db', 'ok', 5], ['save', state === 'down' ? 'down' : 'ok', ms]);
+const said = (st) => plain([st.health.map((c) => [c.key, c.status])[0] || st.reasons.database, st.walk ? st.o.state : st.reasons.walk, st.snap ? st.o.alarms : st.reasons.snap]);
+// name, the rows, what was known of the database check, the visitor path check and the snapshot
+const none = 'not-recorded';
+const CHECKS = [
+    ['the newest check before the moment counts', db([at(-7), 'ok'], [at(-2), 'warn'], [at(3), 'down']), [['database', 'warn'], none, none]],
+    ['a check with the stamp of this second may be younger', { ...db([at(-5), 'ok'], [T0, 'down']), snaps: [snap(at(-5)), snap(T0, 'detection-off')] }, [['database', 'ok'], none, 'on']],
+    // a health round and its snapshot are written when the slowest check has answered, and that has 20 s
+    ['a round that began 20 s before', { ...db([at(-5), 'ok'], [at(0, -20), 'down']), snaps: [snap(at(-5)), snap(at(0, -20), 'detection-off')] }, [['database', 'down'], none, 'detection-off']],
+    ['a round that began 19 s before', { ...db([at(-5), 'ok'], [at(0, -19), 'down']), snaps: [snap(at(-5)), snap(at(0, -19), 'detection-off')] }, [['database', 'ok'], none, 'on']],
+    ['only checks that were still running', { ...db([at(0, -19), 'down']), walks: [step(at(0, -3), 'down', 5000)], snaps: [snap(at(0, -19))] }, Array(3).fill('running')],
+    ['nobody knows whether a newer path check had its answer', { walks: [step(at(-5), 'ok', 400), step(at(0, -20), 'down', 6000)], broken: ['step_detail'] }, [none, 'unread', none]],
+    ['the same, and the newer one began after it', { walks: [step(at(-5), 'ok', 400), step(at(1), 'down', 6000)], broken: ['step_detail'] }, [none, 'ok', none]],
+    ['a path check that was still running', { walks: [step(at(-5), 'ok', 400), step(at(0, -3), 'down', 2100)] }, [none, 'ok', none]],
+    ['a path check whose save had no answer took 15 s', { walks: [step(at(-5), 'ok', 400), step(at(0, -9), 'down', null)] }, [none, 'ok', none]],
+    ['nothing in the 15 minutes before', { ...db([at(-40), 'ok']), walks: [step(at(-40), 'ok', 400)], snaps: [snap(at(-40))] }, [none, none, none]],
+    // each part has its own oldest row: the path checks and the snapshots go after 8 days, the health checks after 30
+    ['only what is gone is no longer kept', { ...db([at(-2), 'ok']), oldest: { walk: at(600), snap: at(600) } }, [['database', 'ok'], 'no-longer-kept', 'no-longer-kept']],
+    ['the oldest row is from the quarter hour before, so an older one may be gone', { oldest: { database: at(-14), walk: at(-14), snap: at(-14) } }, ['not-there', 'no-longer-kept', 'no-longer-kept']],
+    ['a table with no rows', { oldest: { database: null, walk: null, snap: null } }, ['not-there', 'no-longer-kept', 'no-longer-kept']],
+    ['nothing can be read', { broken: ['FROM health_check_results', 'FROM maintenance_', 'FROM incidents'] }, Array(3).fill('unread')],
+    ['only the oldest rows cannot be read', { ...db([at(-2), 'ok']), broken: ['MIN('] }, [['database', 'ok'], 'unread', 'unread']],
+    ['with the anomaly check switched off nobody looked for faults', { snaps: [snap(at(-2), 'detection-off')] }, [none, none, 'detection-off']]
+];
+for (const [name, rows, want] of CHECKS) test(`known at that moment, the checks: ${name}`, async () => assert.deepEqual(said(await known(rows)), want));
+
+test('rows that are not there are only called deleted when they are older than their part keeps them', async (t) => {
+    const settings = require('../../backend/features/aiops/settings'), later = { oldest: { database: at(600), kiosk: at(600), walk: at(600), snap: at(600) } };
+    const said3 = async (now, keep) => said(await known(later, { now, keep }));
+    assert.deepEqual(await said3(T + DAY), Array(3).fill('not-there'), 'the recording began after it');
+    assert.deepEqual(await said3(T + 40 * DAY), Array(3).fill('no-longer-kept'));
+    t.mock.method(settings, 'read', () => ({ retentionDays: 3, keepIncidentsDays: 7 }));
+    assert.deepEqual(await said3(T + 4 * DAY, null), ['no-longer-kept', 'not-there', 'not-there'], 'the System Health checks have a setting');
+    const faults = async (now) => (await known({}, { now, keep: null })).reasons.faults;
+    assert.deepEqual([await faults(T + 7 * DAY), await faults(T + 7 * DAY + 1)], [null, 'no-longer-kept'], 'and so have the closed incidents');
+    const { all } = await words(later, rowOf(), { now: T + DAY });
+    assert.equal(all.filter((l) => l === 'No check of that time is recorded.').length, 4);
+});
+
+test('each part that cannot be read is told on its own, and the others stay', async () => {
+    const rows = { health: [check(at(-2)), check(at(-2), 'warn', 'kiosk')], walks: [step(at(-5), 'ok', 400)], snaps: [snap(at(-2))], faults: [fault([opened(at(-4))])] };
+    const without = async (...broken) => { const st = await known({ ...rows, broken }), r = st.reasons; return [r.database, r.kiosk, r.walk, r.snap, r.faults].map((x) => x === 'unread'); };
+    assert.deepEqual(await without(), [false, false, false, false, false]);
+    assert.deepEqual(await without('FROM health_check_results'), [true, true, false, false, false]);
+    assert.deepEqual(await without('FROM maintenance_checks'), [false, false, true, false, false]);
+    assert.deepEqual(await without('FROM maintenance_snapshots'), [false, false, false, true, false]);
+    assert.deepEqual(await without('FROM incidents'), [false, false, false, false, true]);
+});
+
+test('without known the twin draws what was there, and gets nothing of the first part', async () => {
+    const { data } = await around({ faults: [outage(at(-5), at(4))], health: [check(T0)] }), st = page.pb.stateAt(data, T);
+    assert.deepEqual([st.incidents.map((f) => f.title).join(), st.health.length, st.open, st.over, st.reasons], ['Database was away', 1, undefined, undefined, undefined]);
+});
+
+// ---- what was found out afterwards ----
+
+const since = (events, start) => fault(events, { since: iso(start) });
+const paused = (more) => fault([opened(at(-20), 'away', { past: true }), closed(at(-10), 'database-back'), again(at(12), 'away', { past: true, stillDown: { pauses: [[iso(at(-10)), iso(at(12))]] } }), closed(at(15), 'database-back')], more);
+const twice = (start) => since([opened(at(5), 'first'), closed(at(10)), again(at(20), 'second')], start);
+// name, the fault, [title, minutes to its start, whether it was going on at the moment] of each time it opened after it
+const LATER = [
+    ['found 10 minutes later, it had begun before', () => since([opened(at(10), 'x')], at(-2)), [['x', -2, true]]],
+    ['found on Monday, it had begun on Friday', () => since([opened(at(4 * 24 * 60 - 5), 'x')], at(-2)), [['x', -2, true]]],
+    ['found after more than 4 days', () => since([opened(at(4 * 24 * 60 + 5), 'x')], at(-2)), []],
+    ['it began after the sign off, or before it: no row says when it was fine', () => since([opened(at(95), 'x')], at(90)), [['x', 90, null]]],
+    ['open at the moment, so it stands in the first part', () => since([opened(at(-5), 'x')], at(-6)), []],
+    ['its start was not kept, so nobody can tell', () => fault([opened(at(10), 'x')]), [['x', null, null]]],
+    ['the start on the row belongs to the newest opening', () => twice(at(18)), [['first', null, null], ['second', 18, null]]],
+    ['a start before the time it was open earlier fits none', () => twice(at(-5)), [['first', null, null], ['second', null, null]]],
+    ['a start after its opening fits none', () => twice(at(25)), [['first', null, null], ['second', null, null]]],
+    ['an outage over the moment, but this sign off was saved', () => outage(at(-5), at(4)), [['Database was away', -5, false]]],
+    ['an outage that had ended before', () => outage(at(-9), at(-2)), [['Database was away', -9, false]]],
+    ['it is over and its end is not recorded', () => fault([opened(at(-3), 'x', { past: true })], { closed: null }), [['x', -3, null]]],
+    ['the same, and it began after the sign off', () => fault([opened(at(3), 'x', { past: true })], { closed: null }), [['x', 3, false]]],
+    ['the checks paused around the moment', () => paused({ kind: 'down' }), [['away', -20, false], ['away', 12, null]]]
+];
+const minutes = (t) => (t === null ? null : (t - T0) / MIN);
+const later = ({ data }) => data.incidents.flatMap((f) => f.stretches.filter((s) => 'during' in s).map((s) => [s.title, minutes(s.began), s.during]));
+for (const [name, one, want] of LATER) test(`found out afterwards: ${name}`, async () => assert.deepEqual(later(await around({ faults: [one()] })), want));
+
+test('the start that the reliability figures keep belongs to its own opening, and when they cannot be read that is said', async () => {
+    const f = twice(at(18)), first = f.events[0].id, asked = [];
+    const both = plain(await past.around('41', { ask: database({ faults: [f], episodes: [{ event_id: first, t: at(-1) }] }, asked), now: () => T + DAY }));
+    assert.deepEqual([later(both), both.data.starts], [[['first', -1, true], ['second', 18, null]], true]);
+    assert.deepEqual(asked.find(([sql]) => sql.includes('reliability_episodes'))[1], [[first, f.events[2].id]]);
+    const without = await around({ faults: [f], broken: ['reliability_episodes'] });
+    assert.deepEqual([later(without), without.data.starts], [[['first', null, null], ['second', 18, null]], false]);
+});
+
+// Whether a later fault was there at the sign off. The first check that failed is the latest time it can have begun, and the last
+// good one before it the earliest
+const FAILED = { outcome: 'error', feedback_id: null, committed_at: null };
+const looks = (key, ...list) => list.map(([m, status = 'down']) => check(at(m), status, key)), runs = (key, ...list) => list.map(([m, state = 'down']) => walk(at(m), state, [key, state, 400]));
+const on = (what, open, start, more) => ({ ...since([opened(at(open), 'x', { severity: 'critical' })], at(start)), ...what, ...more });
+const KIOSK = { kind: 'down', subject: 'kiosk' }, MAILS = { kind: 'down', subject: 'email' }, SAVE = { detector: 'path', kind: 'fault', subject: 'save', state: 'down' }, WALL = { detector: 'path', kind: 'fault', subject: 'wall' };
+const away = (from, to, more, end) => { const o = outage(at(from), at(to)); Object.assign(o.events[1].detail, end); return { faults: [{ ...o, ...more }] }; };
+// name, the rows, what the row of the sign off says, [during, the last good check, the first that failed] and what else is told
+const PLACED = [
+    ['between the last good check and the first failed one', { faults: [on(KIOSK, 10, 5)], health: looks('kiosk', [-5, 'ok'], [5], [10]) }, {}, [null, -5, 5]],
+    ['a good check after it', { faults: [on(KIOSK, 10, 5)], health: looks('kiosk', [-5], [1, 'ok'], [5], [10]) }, {}, [false, 1, 5]],
+    ['a slow answer is a good check too, and one that did not look is none', { faults: [on(KIOSK, 10, 5)], health: looks('kiosk', [1, 'warn'], [3, 'off'], [5], [10]) }, {}, [false, 1, 5]],
+    ['the checks of another part say nothing', { faults: [on(KIOSK, 10, 5)], health: [...looks('kiosk', [5], [10]), ...looks('database', [1, 'ok'])] }, {}, [null, null, 5]],
+    ['failed on both sides of it', { faults: [on(KIOSK, 2, -3)], health: looks('kiosk', [-8, 'ok'], [-3], [2]) }, {}, [true, -8, -3, { last: 2 }]],
+    ['the first check that failed ran at about the same moment', { faults: [on(KIOSK, 5, -0.2)], health: looks('kiosk', [-5, 'ok'], [-0.2], [5]) }, {}, [null, -5, -0.2]],
+    ['the last one that failed ran before it', { faults: [on(KIOSK, 0.5, -7)], health: looks('kiosk', [-12, 'ok'], [-7], [-2], [3, 'ok'], [8]) }, {}, [null, -12, -7, { last: -2 }]],
+    ['the checks cannot be read, and it had failed before', { faults: [on(KIOSK, 5, -3)], broken: ['FROM health_check'] }, {}, [true, null, -3, { last: null }]],
+    ['the mail login, half an hour apart', { faults: [on(MAILS, 20, 15)], health: looks('email', [-15, 'ok'], [15], [20]) }, {}, [null, -15, 15]],
+    ['an outage over a sign off that was not saved', away(-5, 4), FAILED, [true, null, -5, { last: 4 }]],
+    ['the same, and its last failed check ran before it', away(-5, 4, { seen: at(-1) }), FAILED, [null, null, -5, { last: -1 }]],
+    ['the same, and it ran after it', away(-5, 4, { seen: at(3) }), FAILED, [true, null, -5, { last: 3 }]],
+    ['an outage over a sign off that was saved', away(-5, 4), {}, [false, null, -5, { saved: true }]],
+    ['a save after the answer says nothing about the moment', away(-5, 4), { outcome: 'saved_late', reply_ms: null, committed_at: new Date(at(1)) }, [true, null, -5, { last: 4 }]],
+    ['nobody saw the end of an outage', away(-40, -10, {}, { endKnown: false, answeredBy: iso(at(15)) }), FAILED, [null, null, -40, { answeredBy: 15 }]],
+    ['the same, and the last failed check ran after it', away(-40, 5, {}, { endKnown: false, answeredBy: iso(at(15)) }), FAILED, [true, null, -40, { last: 5, answeredBy: 15 }]],
+    ['the same, and this sign off was saved', away(-40, -10, {}, { endKnown: false, answeredBy: iso(at(15)) }), {}, [false, null, -40, { answeredBy: 15 }]],
+    ['the same, and the database had answered before', away(-40, -10, {}, { endKnown: false, answeredBy: iso(at(-3)) }), FAILED, [false, null, -40, { answeredBy: -3 }]],
+    ['an outage after it, and the database was fine before', { ...away(8, 12), health: looks('database', [-3, 'ok']) }, FAILED, [null, -3, 8]],
+    ['a save fault, and the sign off failed', { faults: [on(SAVE, 10, 5)], walks: runs('save', [-5, 'ok'], [5], [10]) }, FAILED, [null, -5, 5]],
+    ['a save fault, and the sign off was saved', { faults: [on(SAVE, 10, 5)], walks: runs('save', [-5, 'ok'], [5], [10]) }, {}, [false, -5, 5, { saved: true }]],
+    ['photos that cannot be saved say nothing about this one', { faults: [fault([opened(at(10), 'x')], { ...SAVE, since: iso(at(5)) })], walks: runs('save', [-5, 'ok'], [5, 'warn'], [10, 'warn']) }, {}, [null, -5, 5]],
+    ['a save fault over a sign off that was saved all the same', { faults: [on(SAVE, 5, -5)], walks: runs('save', [-10, 'ok'], [-5], [5]) }, {}, [false, -10, -5, { saved: true }]],
+    ['a step that was skipped is no good check', { faults: [on(SAVE, 10, 5)], walks: runs('save', [1, 'skipped'], [5], [10]) }, FAILED, [null, null, 5]],
+    ['a wall that stopped loading before it', { faults: [on(WALL, 5, -6)] }, {}, [true, -6, -6 + 190 / 60, { last: null }]],
+    ['a wall that had just loaded its leaves', { faults: [on(WALL, 12, -1)] }, {}, [null, -1, -1 + 190 / 60]],
+    ['a wall that loaded them after it', { faults: [on(WALL, 14, 3)] }, {}, [false, 3, 3 + 190 / 60]]
+];
+for (const [name, rows, t, [during, good, began, more = {}]] of PLACED) test(`whether a later fault was there: ${name}`, async () => {
+    const { data } = await around({ traces: [{ ...SIGN_OFF, ...t }], ...rows, health: rows.health || [] }, { of: t === FAILED ? `t9-${T0}` : '41' }), [s] = data.incidents[0].stretches, near = (ms) => (ms === null || ms === undefined ? ms ?? null : Math.round(minutes(ms) * 100) / 100);
+    assert.deepEqual([s.during, near(s.good), near(s.began), s.saved === true, 'last' in s ? near(s.last) : undefined, near(s.answeredBy)],
+        [during, good, Math.round(began * 100) / 100, more.saved === true, 'last' in more ? more.last : undefined, more.answeredBy ?? null]);
+});
+
+test('a save fault that became a photo fault: the words of then, and only the ones of its events when path checks are gone or unread', async () => {
+    const { PHOTO_FAILED } = require('../../backend/features/maintenance/saveCheck'), failed = (m) => step(at(m), 'down', null);
+    const only = (m) => ({ t: at(m), state: 'warn', steps: [['db', 'ok', 5], ['save', 'warn', 400, PHOTO_FAILED]] });
+    const save = (m) => fault([opened(at(m), 'Sign offs are not saved', { severity: 'critical' })], { detector: 'path', subject: 'save', state: 'warn' });
+    const walks = [failed(-31), only(-20), only(-15), only(-10)], weaker = [['Sign offs are not saved', null, 'critical', null]];
+    const read = async (rows, m = -30) => plain((await known({ faults: [save(m)], walks, ...rows })).open.map((f) => [f.title, f.titleAt && Math.floor(minutes(f.titleAt)), f.severity, f.evidence.state]));
+    assert.deepEqual(await read({}), [['Photos cannot be saved', -15, 'critical', 'warn']]);
+    for (const walk of [at(600), null]) assert.deepEqual(await read({ walks: [], oldest: { walk } }), weaker, 'all are gone');
+    assert.deepEqual(await read({ oldest: { walk: at(-45) } }), weaker, 'the first ones that the alarm counted can be gone');
+    for (const table of ['FROM maintenance_checks', 'step_detail', 'MIN(']) assert.deepEqual(await read({ broken: [table] }), weaker, table);
+    assert.deepEqual(await read({}, -100), weaker, 'it opened before the stretch that is read');
+    assert.equal((await known({ faults: [fault([opened(at(-30), 'x')])], broken: ['FROM maintenance_checks'] })).open[0].evidence.state, undefined, 'another fault has no state');
+    // what its own events say stays: a photo fault that became a save fault
+    const grew = { ...save(-30), events: [opened(at(-30), 'Photos cannot be saved'), ev(at(-12), 'severity', { to: 'critical', title: 'Sign offs are not saved (3 checks in a row)' })] };
+    assert.deepEqual(await read({ faults: [grew], walks: [], oldest: { walk: at(600) } }), [['Sign offs are not saved (3 checks in a row)', -12, 'critical', null]]);
+});
+
+// ---- the reads ----
+
+test('the moment is when the answer went out, and the arrival when one of its steps has no time, also after a late save', () => {
+    assert.deepEqual(past.momentOf(SIGN_OFF), { at: T, kind: 'answered' });
+    for (const key of ['line_ms', 'gate_ms', 'save_ms', 'reply_ms']) assert.deepEqual(past.momentOf({ ...SIGN_OFF, [key]: null }), { at: T0, kind: 'arrived' }, key);
+    assert.deepEqual(past.momentOf({ ...SIGN_OFF, line_ms: 0, gate_ms: 0 }), { at: T0 + 68, kind: 'answered' });
+});
+
+test('it takes the links that the journey takes, and the same row', async () => {
+    const lateRow = { ...SIGN_OFF, id: 12, outcome: 'saved_late', reply_ms: null }, two = [{ ...SIGN_OFF, id: 3 }, lateRow];
+    const same = async (of, traces) => { const run = database({ traces }), theirs = await twinFeed.signOff(of, { run: async (sql, params) => (sql.includes('submission_traces') ? run(sql, params) : []) }).catch(() => 'found'); return [theirs, await past.around(of, { ask: run, now: () => T + DAY })]; };
+    for (const of of [undefined, '', '0', '41a', ' 41', '41\n', '12345678901', 't9', `t0-${T0}`, 't9-123', ['41', '42']]) assert.deepEqual(await same(of, two), [null, null], String(of));
+    for (const [of, traces, id] of [['41', [SIGN_OFF], 9], [`t3-${T0}`, two, 3], [`t5-${T0}`, two, 12], [`t5-${T0}`, [...two, { ...lateRow, id: 13 }], null], [`t9-${T0 + 1}`, two, null], ['42', [SIGN_OFF], null], ['44', [{ ...SIGN_OFF, feedback_id: 44, received_at: null }], null]]) {
+        const [theirs, own] = await same(of, traces);
+        assert.deepEqual([own.id ?? null, own.moment === null], [id, id === null], of);
+        if (theirs !== 'found') assert.equal(theirs.trace ? theirs.trace.id : null, id, of);
+    }
+});
+
+test('only the row can fail the answer, and every read goes over the own two connections with one limit for all', async (t) => {
+    await assert.rejects(around({ broken: ['submission_traces'] }), /no answer/);
+    const rows = { health: [check(at(-2))], walks: [step(at(-5), 'ok', 400)], snaps: [snap(at(-2))], faults: [since([opened(at(4))], at(-2))] }, asked = [], quick = database(rows, asked);
+    try {
+        onPool = quick; onMain.length = 0; // the other readers of the tests before ask it too
+        const all = plain(await past.around('41', { now: () => T + DAY })), open = page.pb.stateAt(all.data, T, { known: true });
+        assert.deepEqual([all.data.incidents.length, all.data.starts, open.health.length, open.walk, !!open.snap], [1, true, 1, true, true]);
+        assert.deepEqual([[...new Set(pools.map((p) => JSON.stringify(p)))], onMain], [['["twin-past",2,{"queueLimit":60}]'], []]);
+        assert.ok(asked.length > 10 && asked.length < 15, String(asked.length));
+        assert.deepEqual(asked.find(([sql]) => sql.includes('WHERE check_key IN (?) AND checked_at'))[1][0], ['database', 'kiosk', 'email']);
+        assert.ok(!asked.some(([sql]) => /hardware_samples|FROM submission_traces.*BETWEEN/.test(sql)), 'no PC readings and no journeys');
+        // the limit runs on a clock that only moves here, after everything that answers has answered
+        t.mock.timers.enable({ apis: ['setTimeout'] });
+        const cut = async (now) => { const answer = past.around('41', { now, limitMs: 60 }); answer.catch(() => {}); for (let i = 0; i < 200; i += 1) await new Promise(setImmediate); t.mock.timers.tick(60); return plain(await answer); };
+        onPool = (sql, params) => (sql.includes('FROM incidents') || sql.includes('MIN(') ? new Promise(() => {}) : quick(sql, params));
+        const slow = await cut(() => T + DAY);
+        assert.deepEqual([slow.data.incidents, slow.data.oldest, slow.data.health.length], [null, {}, 1]);
+        asked.length = 0; // after the limit nothing more is sent, so faults whose history was still to come are not read as none
+        onPool = (sql, params) => (sql.includes('health_check_results') ? new Promise(() => {}) : quick(sql, params));
+        const { data } = await cut(() => T + 5 * MIN);
+        assert.deepEqual([asked.some(([sql]) => sql.includes('incident_events')), data.health, data.incidents.map((f) => f.stretches || null)], [false, null, [null]]);
+        onPool = () => new Promise(() => {});
+        await assert.rejects(cut(), { code: 'ETIMEDOUT' });
+    } finally { t.mock.timers.reset(); onPool = async () => []; }
+});
+
+test('the stretch ends at the present, and a list that reached its limit is not read as whole', async () => {
+    const { data } = await around({}, { now: T + 10 * MIN });
+    assert.deepEqual([data.from, data.to], [T - 20 * MIN, T + 10 * MIN]);
+    const whole = (await around({})).data;
+    assert.deepEqual([whole.to, whole.starts], [T + 60 * MIN, true], 'and no start is asked for when no fault came later');
+    assert.equal((await around({ faults: Array.from({ length: 500 }, () => live(at(-3))) })).data.incidents, null);
+});
+
+test('the playback page still gets its own reads: all checks, the PC readings, no answers about false alarms, and an error when one fails', async () => {
+    const db = require('../../backend/core/db'), before = db.all, asked = [];
+    const run = (broken) => { const ask = database({ faults: [fault([opened(at(-4))])], broken }, asked); db.all = (sql, params, done) => (sql.includes('hardware_samples') ? (asked.push([sql, params]), done(null, [])) : ask(sql, params).then((r) => done(null, r), done)); return playback.load(at(-20), at(60), { journeys: async () => [] }); };
+    try {
+        const [fault1] = (await run([])).incidents;
+        assert.deepEqual([fault1.events, fault1.since, fault1.stretches[0].toldAt], [undefined, undefined, undefined]);
+        assert.ok(asked.some(([sql]) => sql.includes('hardware_samples')) && !asked.some(([sql]) => /check_key IN|'verdict'|answeredBy/.test(sql)));
+        for (const table of ['FROM health_check_results', 'FROM incidents']) await assert.rejects(run([table]), /no answer/);
+    } finally { db.all = before; }
+});
+
+// ---- the words of the two parts (frontend/admin/js/signOffPast.js) ----
+
+const rowOf = (more = {}) => ({ id: 9, feedback_id: 41, received_at: iso(T0), line_ms: 5, gate_ms: 2, save_ms: 60, reply_ms: 8, committed_at: iso(T0 + 67), outcome: 'saved', email_state: 'none', email_ms: null, wall2d_at: null, wall3d_at: null, ...more });
+const LEFT = { outcome: 'client_gone', reply_ms: null, feedback_id: null, committed_at: null }, LATE = { ...LEFT, outcome: 'saved_late', feedback_id: 41, committed_at: iso(at(1, 5)) };
+const sql = (t) => ({ ...SIGN_OFF, ...t, feedback_id: 41, received_at: new Date(t.received_at) });
+// a quiet kiosk: a check every 5 minutes, with the fault alarms on
+const steady = (from = -18, to = 90, alarms = () => 'on') => { const t = []; for (let m = from; m <= to; m += 5) t.push(m); return { health: t.map((m) => check(at(m))), snaps: t.map((m) => snap(at(m), alarms(m))) }; };
+const texts = [];
+const text = (lines) => plain(lines).map((l) => { texts.push(l.text, l.proof); return [l.name, l.text].filter(Boolean).join(' | '); });
+async function words(rows, t = rowOf(), options) {
+    const answer = JSON.parse(JSON.stringify(await around({ traces: [sql(t)], ...rows }, options))); // as the page gets it
+    const lines = plain(page.past.thenLines(t, answer)), said = Object.fromEntries(lines.map((l) => [l.label, l.text]));
+    return { said, faults: text(lines.filter((l) => /^Fault/.test(l.label))), all: text(lines), after: text(page.past.afterList(t, answer)), answer };
+}
+const QUIET = 'Until 11:30 am no fault was found.', MORE = 'Until 11:30 am no other fault was found.';
+
+test('the page takes the same moment as the server', () => {
+    for (const t of [{}, { line_ms: null }, { gate_ms: null }, { save_ms: null }, { reply_ms: null }, { line_ms: 0, gate_ms: 0 }, LEFT, LATE]) {
+        const row = sql(rowOf(t)); // as the database gives it: a Date with its ms and whole numbers, and the page gets it as JSON
+        row.received_at = new Date(T0 + 123);
+        assert.deepEqual(plain(page.past.momentOf(JSON.parse(JSON.stringify(row)))), past.momentOf(row), JSON.stringify(t));
+    }
+});
+
+const NOT_YET = 'The email had not gone out yet.', NO_LOAD = 'No wall is recorded as asking for this leaf by then.', NO_MAIL = 'No email had gone out for it.';
+const took = (rest) => `The answer went out on Fri, 18 Dec 10:30 am, 75 ms after the sign off arrived. ${rest}`, saved = (mail, leaf = NO_LOAD) => took(`It was saved. ${mail} ${leaf}`);
+const ARRIVED = 'No time is recorded for its answer. So this is how it was when it arrived, on Fri, 18 Dec 10:30 am. Nothing of it was saved or sent then.';
+const SAVED_ALL_THE_SAME = 'It was saved all the same. When that was found out is not recorded.';
+// name, the row, the first line of "Known at that moment", what "What happened after" says of the sign off itself
+const OWN = [
+    ['an email that ended 3 s later', { email_state: 'sent', email_ms: 3000 }, saved(NOT_YET), ['The mail server took its email.']],
+    ['one that failed 3 ms after it began: before or after the answer', { email_state: 'failed', email_ms: 3 }, saved('Whether its email had gone out by then is not known.'), ['Its email failed.']],
+    ['one that is still queued today', { email_state: 'queued' }, saved('Its email was on its way.'), ['Its email was on its way. What became of it is not recorded.']],
+    ['none was due', {}, saved(NO_MAIL), []],
+    ['nothing recorded about it', { email_state: null }, saved('Nothing is recorded about its email.'), []],
+    ['only a second tap was thanked: when is not known', { outcome: 'error', email_state: 'sent', email_ms: 3000 }, took('The answer was an error.'), [SAVED_ALL_THE_SAME, 'The mail server took its email. When is not recorded.']],
+    ['a wall that asked 50 s later', { wall3d_at: iso(at(0, 50)) }, saved(NO_MAIL), ['The 3D wall asked for its leaves, and this one was among them.']],
+    ['a wall that had asked before the answer went out', { wall3d_at: iso(T0 + 70) }, saved(NO_MAIL, 'The 3D wall had asked for its leaves by then, and this one was among them.'), []],
+    ['a row of the list, with the time after the save only', { wall2d_at: undefined, wall3d_at: undefined, wall2d_ms: 3, wall3d_ms: 50000 }, saved(NO_MAIL, 'The 2D wall had asked for its leaves by then, and this one was among them.'), ['The 3D wall asked for its leaves, and this one was among them.']],
+    ['not saved', { outcome: 'error', feedback_id: null, committed_at: null, email_state: null }, took('The answer was an error.'), ['It was not saved.']],
+    ['a full day', { outcome: 'daily_limit', feedback_id: null, committed_at: null, email_state: null }, took('It was not saved.'), []],
+    ['not known whether saved', { outcome: 'save_unknown', feedback_id: null, committed_at: null, email_state: null }, took('The answer was an error, and whether it was saved was not known.'), ['Whether it was saved is not known.']],
+    ['the visitor left', LEFT, ARRIVED, ['It was not saved.']],
+    ['the visitor left and nobody saw the end of the save', { ...LEFT, save_ms: null }, ARRIVED, ['Whether it was saved is not known.']],
+    ['the visitor left and it was saved after all', LATE, ARRIVED, ['It was saved, 1 min 5 s after it arrived.', 'No email went out for it.']],
+    ['an email of a late save can have gone out with a second tap: when is not known', { ...LATE, email_state: 'sent', email_ms: 900 }, ARRIVED, ['It was saved, 1 min 5 s after it arrived.', 'The mail server took its email. When is not recorded.']],
+    ['a late save without its time', { ...LATE, committed_at: null, email_state: null }, ARRIVED, ['It was saved. When is not recorded.', 'Nothing is recorded about its email.']]
+];
+for (const [name, more, first, own] of OWN) test(`in words, the sign off: ${name}`, async () => {
+    const { said, after } = await words(steady(), rowOf(more));
+    assert.deepEqual([said['Sign off'], after], [first, [...own, QUIET]]);
+});
+
+const name = (title) => title, OPEN = 'Open since 10:10 am.';
+// name, the faults, the lines about them in the first part, and in the second one
+const NOBODY = 'nobody knows whether it was there at this sign off.', NONE_KNOWN = 'No open fault was known by then.';
+const GONE = 'It was closed. The checks had not found it any more.', CLOSED = 'It was closed at 10:50 am. The checks had not found it any more.';
+const TOLD = [
+    ['none', [], ['No fault was open then.'], [QUIET]],
+    ['open and ended later', [fault([opened(at(-20), 'x'), closed(at(3))])], [`${name('x')} | ${OPEN}`], [`${name('x')} | ${GONE}`, MORE]],
+    ['ended before', [fault([opened(at(-20), 'x'), closed(at(-5))])], [`${name('x')} | It had been closed at 10:25 am. The checks had not found it any more.`], [QUIET]],
+    ['got worse before it, and again after more than an hour', [fault([opened(at(-20), 'x'), ev(at(-9), 'severity', { to: 'high', title: 'y' }), ev(at(70), 'severity', { to: 'critical' }), closed(at(80))])], [`y | ${OPEN}`], ['y | It was still open.', MORE]],
+    ['ended in a check that was running', [fault([opened(at(-20), 'x'), closed(at(0, -10))])], [`${name('x')} | ${OPEN} Whether it was still open is not certain.`], [`${name('x')} | ${GONE}`, MORE]],
+    ['a restart before it without its end, written down by then', [fault([opened(at(-3), 'Restarted', { past: true })], { closed: null }), live(at(-2))], [`${name('Tablet quiet')} | Open since 10:28 am.`, 'Restarted | It was already over.'], ['Tablet quiet | It is not closed.', MORE]],
+    ['found later, and only the title of today is left', [fault([opened(at(10), null), closed(at(20))])], ['No fault was open then.'], [`Title as it is today: the title of today | A check found it. When it began is not recorded. ${CLOSED}`, MORE]],
+    ['got worse later', [fault([opened(at(-20), 'x'), ev(at(8), 'severity', { to: 'critical', title: 'y' })])], [`${name('x')} | ${OPEN}`], ['y | It got worse.', 'y | It is not closed.', MORE]],
+    ['found by a check that was running', [fault([opened(at(0, -10), 'x')])], [`${name('x')} | Open since 10:29 am. It was found at about the same moment, so whether it was known by then is not certain.`], ['x | It is not closed.', MORE]],
+    ['got worse in a check that was running', [fault([opened(at(-20), 'x'), ev(at(0, -10), 'severity', { to: 'critical' })])], [`${name('x')} | ${OPEN} It got worse at about the same moment.`], [`${name('x')} | It got worse.`, 'x | It is not closed.', MORE]],
+    ['closed afterwards with an earlier time', [fault([opened(at(-20), 'x'), closed(at(-2), 'database-back')]), live(at(70))], [`${name('x')} | ${OPEN} Whether it was still open is not certain.`], [`${name('x')} | The database answered again. That was only known later.`, MORE]],
+    ['the same, and nothing shows when that was known', [fault([opened(at(-20), 'x'), closed(at(-2), 'database-back')])], [`${name('x')} | ${OPEN} Whether it was still open is not certain.`], [`${name('x')} | The database answered again. When that was known is not recorded.`, MORE]],
+    ['another title before it, and it ended later', [fault([opened(at(-20), 'x'), ev(at(-9), 'severity', { to: 'high', title: 'y' }), closed(at(3))])], [`y | ${OPEN}`], [`y | ${GONE}`, MORE]],
+    ['it ended after it, and that was written down later', [fault([opened(at(-20), 'x'), closed(at(3), 'database-back')]), live(at(70))], [`${name('x')} | ${OPEN}`], [`${name('x')} | The database answered again.`, MORE]],
+    ['it changed after the end that was written down later', [fault([opened(at(-20), 'x'), ev(at(5), 'severity', { to: 'critical', title: 'z' }), closed(at(-2), 'database-back')]), live(at(70))], [`${name('x')} | ${OPEN} Whether it was still open is not certain.`], [`${name('x')} | The database answered again. That was only known later.`, 'z | It got worse.', MORE]],
+    ['a false alarm, and the title of today', [fault([opened(at(-20), null), marked(at(-5))])], [`Title as it is today: the title of today | ${OPEN} It was marked as a false alarm.`], ['Title as it is today: the title of today | It is not closed.', MORE]],
+    ['found later, it was going on', [since([opened(at(10), 'x')], at(-2))], [NONE_KNOWN], [`${name('x')} | A check found it. It had begun by 10:28 am, so it was going on during this sign off. It is not closed.`, MORE]],
+    ['found on Monday, it was going on', [since([opened(at(3 * 24 * 60), 'x'), closed(at(3 * 24 * 60 + 9))], at(-2))], [NONE_KNOWN], [`${name('x')} | A check found it. It had begun by 10:28 am, so it was going on during this sign off. It was closed on Mon 10:39 am. The checks had not found it any more.`, MORE]],
+    ['found on Monday, its start is not recorded', [fault([opened(at(3 * 24 * 60), 'x')])], ['No fault was open then.'], [QUIET]],
+    ['found later, and no row says when it was fine', [since([opened(at(10), 'x'), closed(at(20))], at(9))], ['No fault was open then.'], [`${name('x')} | A check found it. It began at 10:39 am or before, so ${NOBODY} ${CLOSED}`, MORE]],
+    ['found later, its start is not recorded', [fault([opened(at(10), 'x'), closed(at(20))])], ['No fault was open then.'], [`${name('x')} | A check found it. When it began is not recorded. ${CLOSED}`, MORE]],
+    ['an outage over the moment', [outage(at(-5), at(4))], [NONE_KNOWN], ['Database was away | It was only found out then. It is recorded from 10:25 am to 10:34 am. The database answered again by the time this sign off was saved. The first check that reached it ran at 10:34 am.', MORE]],
+    ['an outage before it, and nothing shows when it was written', [outage(at(-9), at(-2)), live(at(70))], [NONE_KNOWN], ['Database was away | It was only found out then. It is recorded from 10:21 am to 10:28 am, so it was over before this sign off.', MORE]],
+    ['an outage after it', [outage(at(3), at(9))], ['No fault was open then.'], ['Database was away | It was only found out then. It is recorded from 10:33 am to 10:39 am, after this sign off.', MORE]],
+    ['one that ended more than a quarter of an hour before', [outage(at(-19), at(-16))], ['No fault was open then.'], ['Database was away | It was only found out then. It is recorded from 10:11 am to 10:14 am, so it was over before this sign off.', MORE]],
+    ['an old one in the same incident is not told', [fault([opened(at(-600), 'old', { past: true }), closed(at(-590), 'database-back'), again(at(3), 'new', { past: true }), closed(at(9), 'database-back')], { kind: 'down' })], ['No fault was open then.'], ['new | It was only found out then. It is recorded from 10:33 am to 10:39 am, after this sign off.', MORE]],
+    ['it changed in a check that was running, and did not get worse', [fault([opened(at(-20), 'x'), ev(at(0, -10), 'severity', { to: 'warn', title: 'z' }), closed(at(3))])], [`${name('x')} | ${OPEN} It changed at about the same moment.`], ['z | It changed.', `z | ${GONE}`, MORE]],
+    ['open, and its end was written back to an earlier time after it', [fault([opened(at(-60), 'x', { severity: 'critical' }), ev(at(-50), 'resolved', { auto: true, reason: 'database-back', endKnown: false, answeredBy: iso(at(0, 30)) })], { kind: 'down', answeredBy: iso(at(0, 30)) })], [`${name('x')} | Open since 9:30 am.`], ['x | The database answered again. The last check that failed ran at 9:40 am.', MORE]],
+    ['an outage before it that was known', [outage(at(-9), at(-2)), live(at(-2))], [`${name('Tablet quiet')} | Open since 10:28 am.`, 'Database was away | The database had answered again at 10:28 am.'], ['Tablet quiet | It is not closed.', MORE]],
+    ['a restart without its end', [fault([opened(at(-3), 'Restarted', { past: true })], { closed: null })], [NONE_KNOWN], ['Restarted | It was only found out later. When is not recorded. It began at 10:27 am. When it ended is not recorded, so nobody knows whether it was there at this sign off.', MORE]],
+    ['a restart after it without its end', [fault([opened(at(3), 'Restarted', { past: true })], { closed: null })], ['No fault was open then.'], ['Restarted | It was only found out later. When is not recorded. It began at 10:33 am, after this sign off. When it ended is not recorded.', MORE]],
+    ['the checks paused around it', [paused({ kind: 'down' })], [NONE_KNOWN], [null, `away | It was only found out then. It is recorded from 10:42 am to 10:45 am. The checks paused around this sign off, so ${NOBODY}`, MORE]]
+];
+for (const [what, faults, then, after] of TOLD) test(`in words, a fault: ${what}`, async () => {
+    const got = await words({ ...steady(), faults });
+    assert.deepEqual([got.faults, got.after.map((line, i) => (after[i] === null ? null : line))], [then, after]);
+});
+
+// where the sign off lies between the checks, and what it says itself
+const SAME = 'This sign off had the same trouble.', FOUND = 'A check found it. ', PAST = 'It was only found out then. ';
+const SAID = [
+    ['between two checks', { faults: [on(KIOSK, 10, 5)], health: looks('kiosk', [-5, 'ok'], [5], [10]) }, {}, FOUND + 'It began between 10:25 am and 10:35 am, so ' + NOBODY],
+    ['between two checks of the same minute', { faults: [on(KIOSK, 10, 0.5)], health: looks('kiosk', [-0.5, 'ok'], [0.5], [10]) }, {}, FOUND + 'It began between 10:29 am and 10:30 am, so ' + NOBODY],
+    ['a good check after it', { faults: [on(KIOSK, 10, 5)], health: looks('kiosk', [2, 'ok'], [5], [10]) }, {}, FOUND + 'It began between 10:32 am and 10:35 am, after this sign off.'],
+    ['two checks within one minute after it', { faults: [on(KIOSK, 10, 5.5)], health: looks('kiosk', [5.1, 'ok'], [5.5], [10]) }, {}, FOUND + 'It began at about 10:35 am, after this sign off.'],
+    ['no failed check after it', { faults: [on(KIOSK, 0.5, -7)], health: looks('kiosk', [-7], [-2], [3, 'ok']) }, {}, 'A check found it. It had begun by 10:23 am. The last check that failed ran at 10:28 am. So ' + NOBODY],
+    ['the save failed, and so did this sign off', { faults: [on(SAVE, 10, 5)], walks: runs('save', [-5, 'ok'], [5], [10]) }, FAILED, FOUND + 'It began between 10:25 am and 10:35 am, so ' + NOBODY + ' ' + SAME],
+    ['the same, found after the hour', { faults: [on(SAVE, 70, 65)], walks: runs('save', [-5, 'ok'], [65], [70]) }, FAILED, 'A check found it. It began between 10:25 am and 11:35 am, so ' + NOBODY + ' ' + SAME],
+    ['the save failed later, and this one was saved', { faults: [on(SAVE, 10, 5)], walks: runs('save', [-5, 'ok'], [5], [10]) }, {}, FOUND + 'This sign off was still saved, so the fault began after it. The first check that failed ran at 10:35 am.'],
+    ['the save failed around it, and this one was saved', { faults: [on(SAVE, 5, -5)], walks: runs('save', [-5], [5]) }, {}, 'A check found it. It had begun by 10:25 am, but this sign off was saved all the same.'],
+    ['the daily limit is no trouble of the save', { faults: [on(SAVE, 10, 5)], walks: runs('save', [-5, 'ok'], [5], [10]) }, { ...FAILED, outcome: 'daily_limit' }, FOUND + 'It began between 10:25 am and 10:35 am, so ' + NOBODY],
+    ['the mail login failed, and so did the email', { faults: [on(MAILS, 20, 15)], health: looks('email', [-15, 'ok'], [15], [20]) }, { email_state: 'failed', email_ms: 900 }, 'A check found it. It began between 10:15 am and 10:45 am, so ' + NOBODY + ' ' + SAME],
+    ['the mail login failed, and the email went out', { faults: [on(MAILS, 20, 15)], health: looks('email', [-15, 'ok'], [15], [20]) }, { email_state: 'sent', email_ms: 900 }, 'A check found it. It began between 10:15 am and 10:45 am, so ' + NOBODY],
+    ['an outage over a sign off that was not saved', away(-5, 4), FAILED, PAST + 'It is recorded from 10:25 am to 10:34 am, so it was going on during this sign off.'],
+    ['nobody saw its end', away(-40, -10, {}, { endKnown: false, answeredBy: iso(at(15)) }), FAILED, PAST + 'It is recorded from 9:50 am to 10:20 am. The last check that failed ran at 10:20 am, and the database answered again by 10:45 am. So ' + NOBODY],
+    ['an outage after it', { ...away(8, 12), health: looks('database', [-3, 'ok']) }, FAILED, PAST + 'It is recorded from 10:38 am to 10:42 am. It began between 10:27 am and 10:38 am, so ' + NOBODY]
+];
+for (const [what, rows, t, want] of SAID) test(`in words, where a later fault stands: ${what}`, async () => {
+    const row = rowOf(t), { after } = await words({ health: [], ...rows }, row), line = after.map((l) => l.split(' | ')[1]).find((l) => l && /^(A check found it|It was only found)/.test(l));
+    assert.equal(line.replace(' It is not closed.', ''), want);
+});
+
+// how a fault was closed: the closing event, what the second part says beside its time, and the first part when it was closed before
+const by = (t, detail) => ev(t, 'resolved', detail);
+const ENDED = [
+    ['the checks did not find it any more', { auto: true }, GONE, 'It had been closed at 10:25 am. The checks had not found it any more.'],
+    ['staff', {}, 'Staff closed it.', 'Staff had closed it at 10:25 am.'],
+    ['staff, as a false alarm', { reason: 'false-alarm' }, 'Staff closed it as a false alarm.', 'Staff had closed it at 10:25 am as a false alarm.'],
+    ['its alarm was switched off', { auto: true, reason: 'detector-off' }, 'It was closed when its alarm was switched off. That does not show that it was over.', 'It had been closed at 10:25 am, when its alarm was switched off. That does not show that it was over.'],
+    ['it needs nobody', { auto: true, reason: 'not-soon' }, 'It was closed. The disk was not filling up fast enough for this alarm any more.', 'It had been closed at 10:25 am. The disk was not filling up fast enough for this alarm any more.'],
+    ['the details of the closing are not there', null, 'It was over by then. How it was closed is not recorded.', 'It was over by 10:25 am. How it was closed is not recorded.']
+];
+for (const [how, detail, second, before] of ENDED) test(`in words, how it was closed: ${how}`, async () => {
+    const at0 = (m) => fault([opened(at(-20), 'x'), by(at(m), detail)]), last = (l) => l[0].split(' | ')[1];
+    assert.deepEqual([last((await words({ faults: [at0(3)] })).after), last((await words({ faults: [at0(-5)] })).faults)], [second, before]);
+    const later = (await words({ faults: [fault([opened(at(10), 'x'), by(at(20), detail)])] })).after[0]; // the same words with the time
+    assert.ok(later.endsWith(before.replace('It had been', 'It was').replace('Staff had', 'Staff').replace('10:25', '10:50')), later);
+});
+
+test('in words, the end of an outage, a restart and an update that was put back', async () => {
+    const end = async (o, extra = []) => (await words({ faults: [o, ...extra] })).faults.concat((await words({ faults: [o, ...extra] })).after).filter((l) => l.includes('Database was away') || l.includes('Restarted')).map((l) => l.split(' | ')[1]);
+    const past = (reason) => fault([opened(at(-9), 'Restarted', { past: true }), closed(at(-2), reason)]);
+    assert.deepEqual(await end(past('starter-restart'), [live(at(-2))]), ['The server was running again at 10:28 am.']);
+    assert.deepEqual(await end(past('update-put-back'), [live(at(-2))]), ['The previous version was back at 10:28 am.']);
+    assert.deepEqual(await end(away(-20, -10, {}, { endKnown: false, answeredBy: iso(at(-3)) }).faults[0], [live(at(-2))]), ['The database had answered again by 10:27 am. The last check that failed ran at 10:20 am.']);
+    const open = fault([opened(at(-20), 'Database was away'), by(at(3), { auto: true, reason: 'database-back', endKnown: false, answeredBy: iso(at(9)) })], { kind: 'down' });
+    assert.deepEqual(await end(open), [OPEN, 'The database answered again. The last check that failed ran at 10:33 am.']);
+});
+
+test('in words, a fault that is not closed was last found at the time of its row, and a lost closing is said', async () => {
+    const said = async (more) => (await words({ faults: [fault([opened(at(10), 'x')], { closed: null, ...more })] })).after[0].split('is not recorded. ')[1];
+    assert.deepEqual([await said({ seen: at(25) }), await said({}), await said({ closed: at(5) })], ['It was last found at 10:55 am and is not closed.', 'It is not closed.', 'When it was closed is not recorded.']);
+});
+
+test('in words, a false alarm that staff marked after the sign off is told, and only once', async () => {
+    const x = (...list) => ({ faults: [fault(list)] }), after = async (rows) => (await words(rows)).after.slice(0, -1).map((l) => l.split(' | ')[1]);
+    assert.deepEqual(await after(x(opened(at(-20), 'x'), closed(at(3)), marked(at(70)))), [GONE, 'Staff marked it as a false alarm.']);
+    assert.deepEqual(await after(x(opened(at(-20), 'x'), closed(at(-5)), marked(at(70)))), ['Staff marked it as a false alarm.'], 'it was over before');
+    assert.deepEqual(await after(x(opened(at(-20), 'x'), by(at(3), { reason: 'false-alarm' }), marked(at(3)))), ['Staff closed it as a false alarm.']);
+    assert.deepEqual(await after(x(opened(at(-20), 'x'), closed(at(3)), marked(at(70)), marked(at(80), 'correct'))), [GONE], 'the newest answer counts');
+    assert.deepEqual(await after(x(opened(at(-20), 'x'), marked(at(-10)))), ['It is not closed.'], 'the first part has it');
+    assert.match((await after(x(opened(at(10), 'x'), closed(at(20)), marked(at(70)))))[0], / Staff marked it as a false alarm later[.]$/);
+    assert.deepEqual((await words(x(opened(at(-20), 'x'), by(at(-5), { reason: 'false-alarm' }), marked(at(-5))))).faults[0], name('x') + ' | Staff had closed it at 10:25 am as a false alarm.');
+});
+
+test('a fault found after the hour is told when it was going on, or when nobody knows and the sign off itself failed there', async () => {
+    const told = async (rows, t) => (await words({ health: [], ...rows }, rowOf(t))).after.filter((l) => l.startsWith('x | ')).length, walks = runs('save', [-5, 'ok'], [65], [70]);
+    assert.deepEqual([await told({ faults: [on(SAVE, 70, 65)], walks }, FAILED), await told({ faults: [on(SAVE, 70, 65)], walks }), await told({ faults: [on(KIOSK, 70, 65)] }, FAILED)], [1, 0, 0]);
+    assert.equal(await told({ faults: [on(SAVE, 70, 65)], walks: [...walks, ...runs('save', [30, 'ok'])] }, FAILED), 0, 'a check was fine in between');
+});
+
+test('in words, a save fault whose path checks are gone: what it was later is not known, in both parts', async () => {
+    const save = (m) => fault([opened(at(m), 'x', { severity: 'critical' })], { detector: 'path', subject: 'save', state: 'warn' }), gone = { ...steady(), oldest: { walk: at(6000) } };
+    assert.deepEqual((await words({ ...gone, faults: [save(-20)] })).faults, [`${name('x')} | ${OPEN} Whether it changed after that is not known.`]);
+    assert.match((await words({ ...gone, faults: [save(5)] })).after[0], /Whether it changed later is not known\.$/);
+    assert.match((await words({ ...steady(), faults: [save(-20)], broken: ['run_trigger'] })).faults[0], /Whether it changed after that is not known\.$/, 'the checks cannot be read, and the oldest one can');
+    // the photo fault that it became is told as a change, because it is not worse
+    const { PHOTO_FAILED } = require('../../backend/features/maintenance/saveCheck'), only = (m) => ({ t: at(m), state: 'warn', steps: [['save', 'warn', 400, PHOTO_FAILED]] });
+    assert.match((await words({ ...steady(), walks: [step(at(-21), 'down', null), only(5), only(10)], faults: [save(-20)] })).after[0], /^Photos cannot be saved \| It changed\.$/);
+});
+
+const NOT_YET_CHECKED = 'No check has run since this sign off yet.', bare = (m) => ({ ...fault([ev(at(m), 'seen')]), closed: at(m + 9) });
+const LOST = 'so a fault may be missing here.', ALARMS = 'Whether fault alarms were on all the time is not known.';
+const upTo = (m) => steady(-18, m), week = 9 * DAY;
+// name, the rows, when it is read, the last line of the second part
+const LOOKED = [
+    ['5 minutes after it', upTo(2), at(5), 'Until now, 10:35 am, no fault was found.'],
+    ['the PC went to sleep', upTo(12), T + DAY, `Until 10:42 am no fault was found. No check is recorded after that, ${LOST}`],
+    ['it slept at once', upTo(-3), T + DAY, `No check is recorded after this sign off, ${LOST}`],
+    ['a hole in the middle', { health: [...upTo(12).health, ...steady(42, 90).health], snaps: [...upTo(12).snaps, ...steady(42, 90).snaps] }, T + DAY, `${QUIET} No check is recorded between 10:42 am and 11:12 am, ${LOST}`],
+    ['fault alarms were off', steady(-18, 90, (m) => (m >= 7 ? 'detection-off' : 'on')), T + DAY, `${QUIET} At 10:37 am fault alarms were off, ${LOST}`],
+    ['they were off before it already', steady(-18, 90, () => 'detection-off'), T + DAY, `${QUIET} At 10:27 am fault alarms were off, ${LOST}`],
+    ['one alarm was off', steady(-18, 90, (m) => (m === 7 ? 'detector-off' : 'on')), T + DAY, `${QUIET} At 10:37 am the alarm of the visitor path check was off, ${LOST}`],
+    ['nobody knows whether they were on', { health: steady().health, oldest: { snap: at(6000), walk: at(6000) } }, T + week, `${QUIET} ${ALARMS}`],
+    ['no check of that time is kept', { oldest: { database: at(6000), kiosk: at(6000), snap: at(6000), walk: at(6000) } }, T + 40 * DAY, `The checks of that time are no longer kept, ${LOST}`],
+    ['one kind of check would still be there', { oldest: { database: at(6000), kiosk: at(6000), snap: at(6000), walk: at(6000) } }, T + week, `No check is recorded after this sign off, ${LOST}`],
+    ['the checks cannot be read', { ...steady(), broken: ['FROM health_check', 'FROM maintenance_'] }, T + DAY, `The checks after it could not be read, ${LOST}`],
+    ['the checks cannot be read, a moment after it', { broken: ['FROM health_check', 'FROM maintenance_'] }, at(5), `The checks after it could not be read, ${LOST}`],
+    ['one kind of check cannot be read and the others are not there', { broken: ['FROM health_check_results WHERE check_key IN'] }, T + DAY, `The checks after it could not be read, ${LOST}`],
+    ['the oldest rows cannot be read, and no check is there', { broken: ['MIN('] }, T + DAY, `The checks after it could not be read, ${LOST}`],
+    ['the alarms were off only before the snapshot of the moment', steady(-18, 90, (m) => (m === -13 ? 'detection-off' : 'on')), T + DAY, QUIET],
+    ['the faults cannot be read', { ...steady(), broken: ['FROM incidents'] }, T + DAY, 'The faults after it could not be read.'],
+    ['their history cannot be read', { ...steady(), faults: [live(at(5))], broken: ['incident_events'] }, T + DAY, `The history of some faults could not be read, so they are missing here. ${MORE}`],
+    ['one has no history, because it was never written', { ...steady(), faults: [bare(5)] }, T + DAY, `Some faults have no history in the record, so they are missing here. ${MORE}`],
+    ['one without its history opened after the hour', { ...steady(), faults: [bare(70)] }, T + DAY, QUIET],
+    ['the sheet was opened before the next check', { health: [check(at(-2))] }, at(14), NOT_YET_CHECKED],
+    ['the same, and one kind of check cannot be read', { health: [check(at(-2))], broken: ['FROM maintenance_checks'] }, at(4), `The checks after it could not be read, ${LOST}`],
+    ['the same, and nothing ran for longer than two checks are apart', { health: [check(at(-2))] }, at(40), `No check is recorded after this sign off, ${LOST}`],
+    ['a fault was found days later, and its start cannot be read', { ...steady(), faults: [fault([opened(at(2 * 24 * 60), 'x')])], broken: ['reliability_episodes'] }, T + 3 * DAY, `Whether faults found later had begun by then could not be read. ${QUIET}`]
+];
+for (const [what, rows, now, last] of LOOKED) test(`in words, until when somebody looked: ${what}`, async () => assert.deepEqual((await words(rows, rowOf(), { now })).after, [last]));
+
+test('in words, incidents that the clean up deleted are never called none', async () => {
+    const rows = { ...steady(), health: [...steady().health, ...looks('kiosk', [-5], [5])] }, now = T + 8 * DAY, keep = () => ({ database: 30, kiosk: 30, walk: 8, snap: 8, faults: 7 }), GONE_NOW = 'The faults of that time are no longer kept';
+    const { faults, said, after } = await words(rows, rowOf(), { now, keep });
+    assert.deepEqual([faults[0], said['Kiosk server'], after], [GONE_NOW + '.', 'Checked at 10:25 am. It failed.', ['Kiosk server | A check failed.', `${GONE_NOW}, ${LOST}`]]);
+    const some = await words({ ...rows, faults: [live(at(-20))] }, rowOf(), { now, keep });
+    assert.deepEqual([some.faults[1], some.after.pop()], ['The other faults of that time are no longer kept.', `${GONE_NOW}, ${LOST}`], 'one that is not closed stays');
+    assert.equal((await words({ ...rows, broken: ['FROM incidents'] }, rowOf(), { now, keep })).faults[0], 'The faults of that time could not be read.');
+    const proofs = plain(page.past.parts(rowOf(), (await words(rows, rowOf(), { now, keep })).answer)).map((p) => p.lines.map((l) => l.proof).filter((x) => /^Closed incidents/.test(x)));
+    assert.deepEqual(proofs, Array(2).fill(['Closed incidents are only kept from Sat 10:30:00 am on.']));
+});
+
+test('in words, the checks and the parts without an answer', async () => {
+    const rows = { ...steady(), walks: [step(at(-5), 'down', 400)] }, one = async (more) => { const { said } = await words({ ...rows, ...more }); return [said.Database, said['Kiosk server'], said['Visitor path'], said.Tablets]; };
+    const NONE = 'No check is recorded in the 15 minutes before.', ROOM = 'Checked at 10:27 am. 1 of 2 tablets was online. The kiosk was meant to be open.', UNREAD = 'What it found then could not be read.';
+    assert.deepEqual(await one({}), ['Checked at 10:27 am. It was fine.', NONE, 'Checked at 10:25 am. It failed at "Saving a sign off". No fault was open for it then.', ROOM]);
+    assert.deepEqual(await one({ health: [check(at(-2), 'down'), check(at(-2), 'warn', 'kiosk')], walks: [step(at(-5), 'ok', 400)] }), ['Checked at 10:28 am. It failed. No fault was open for it then.', 'Checked at 10:28 am. It needed a look.', 'Checked at 10:25 am. It passed.', ROOM]);
+    assert.deepEqual(await one({ broken: ['FROM health_check', 'FROM maintenance_'] }), Array(4).fill(UNREAD));
+    assert.deepEqual((await one({ walks: [], snaps: [], oldest: { walk: at(6000), snap: at(6000) } })).slice(2), Array(2).fill('Its checks of that time are no longer kept.'));
+    // a snapshot and checks with a part that was not recorded, and two results that the page has no word for
+    const { answer } = await words(rows), data = answer.data, room = (more) => plain(page.past.thenLines(rowOf(), { ...answer, data: { ...data, snaps: [{ t: at(-2), alarms: 'on', tablets: null, open: null, ...more }] } })).pop().text;
+    assert.deepEqual([room({}), room({ tablets: { online: 0, known: 0 }, open: false }), room({ tablets: { online: 2, known: 2 }, open: true })], ['Checked at 10:28 am. How many tablets were online is not recorded. Whether the kiosk was meant to be open is not recorded.', 'Checked at 10:28 am. No tablet was known. The kiosk was meant to be closed.', 'Checked at 10:28 am. 2 of 2 tablets were online. The kiosk was meant to be open.']);
+    assert.deepEqual((await one({ health: [check(at(-2), 'off')], walks: [step(at(-5), 'odd', 400)] })).filter((x, i) => i !== 1), ['Checked at 10:28 am. Its result is not known.', 'Checked at 10:25 am. Its result is not known.', ROOM]);
+    const half = { ...answer, data: { ...data, incidents: [...(await words({ faults: [live(at(-4))] })).answer.data.incidents, { id: 5, openedAt: at(-3) }] } };
+    assert.deepEqual(text(page.past.thenLines(rowOf(), half)).slice(1, 3), [`${name('Tablet quiet')} | Open since 10:26 am.`, 'The other faults of that time could not be read.']);
+    const faults = async (more) => (await words({ ...rows, ...more })).faults, off = (alarms) => ({ snaps: [snap(at(-2), alarms)] });
+    assert.deepEqual(await faults({ broken: ['FROM incidents'] }), ['The faults of that time could not be read.']);
+    assert.deepEqual(await faults(off('detection-off')), ['No fault is recorded as open then.', 'At 10:28 am fault alarms were off, so a fault could have gone unnoticed.']);
+    assert.deepEqual(await faults(off(null)), ['No fault is recorded as open then.', 'Whether fault alarms were on then is not known.']);
+});
+
+// the checks that failed after the sign off: [the rows, the lines of them]
+const FAILS = [
+    ['checks of one part without a fault', { health: [...looks('kiosk', [-5], [5], [10], [15, 'ok'], [20]), ...looks('database', [5, 'ok'])] }, ['Kiosk server | 3 checks failed. The last one ran at 10:50 am. No fault was open for it then.']],
+    ['one check', { health: looks('email', [15]) }, ['Mail login | A check failed. No fault was open for it then.']],
+    ['two parts, and the step of the visitor path', { health: looks('database', [6]), walks: [...runs('save', [5]), ...runs('questions', [12])] }, ['Visitor path | 2 checks failed at "Saving a sign off" and "Questions". The last one ran at 10:42 am. No fault was open for it then.', 'Database | A check failed. No fault was open for it then.']],
+    ['the fault that was found by them', { faults: [on(KIOSK, 10, 5)], health: looks('kiosk', [5], [10], [15]) }, []],
+    ['checks before it began, and after staff closed it', { faults: [{ ...on(KIOSK, 10, 8), events: [opened(at(10), 'x'), ev(at(12), 'resolved', {})] }], health: looks('kiosk', [3], [8], [10], [15]) }, ['Kiosk server | 2 checks failed. The last one ran at 10:45 am. No fault was open for it then.']],
+    ['a fault that was open at the sign off', { faults: [fault([opened(at(-9), 'x')], KIOSK)], health: looks('kiosk', [5], [10]) }, []],
+    ['a fault of another part', { faults: [fault([opened(at(-9), 'x')], MAILS)], health: looks('kiosk', [5]) }, ['Kiosk server | A check failed. No fault was open for it then.']],
+    ['a fault of another step', { faults: [fault([opened(at(-9), 'x')], { ...SAVE, subject: 'questions' })], walks: runs('start', [5]) }, ['Visitor path | A check failed at "Start screen". No fault was open for it then.']],
+    ['the steps fail when the database is away', { faults: [fault([opened(at(-9), 'x')], { kind: 'down' })], walks: runs('save', [5]) }, []],
+    ['the first steps fail when the kiosk server is away, and saving does not', { faults: [fault([opened(at(-9), 'x')], KIOSK)], walks: [...runs('start', [5]), ...runs('save', [10])] }, ['Visitor path | A check failed at "Saving a sign off". No fault was open for it then.']],
+    ['a check without its steps', { walks: [{ t: at(5), state: 'down', steps: [] }] }, ['Visitor path | A check failed. No fault was open for it then.']],
+    ['a warning is no failure', { health: looks('kiosk', [5, 'warn']), walks: runs('save', [5, 'warn']) }, []],
+    ['the faults cannot be read', { health: looks('kiosk', [5]), broken: ['FROM incidents'] }, ['Kiosk server | A check failed.']],
+    ['a fault has no history', { health: looks('kiosk', [5]), faults: [bare(3)] }, ['Kiosk server | A check failed.']]
+];
+for (const [what, rows, want] of FAILS) test(`in words, the checks that failed after it: ${what}`, async () => {
+    const { after } = await words({ health: [], ...rows });
+    assert.deepEqual(after.filter((l) => /check(s)? failed/.test(l)), want);
+    assert.equal(/no fault was found/.test(after.at(-1)), !want.length && !rows.faults, after.at(-1));
+});
+
+test('in words, a failed check in the first part has no fault only when none was open for it', async () => {
+    const said = async (rows, label) => / No fault was open for it then[.]$/.test((await words({ health: [], ...rows })).said[label]), kiosk = looks('kiosk', [-3]), save = runs('save', [-3]);
+    assert.deepEqual([await said({ health: kiosk }, 'Kiosk server'), await said({ walks: save }, 'Visitor path')], [true, true]);
+    assert.deepEqual([await said({ health: kiosk, faults: [fault([opened(at(-3), 'x')], KIOSK)] }, 'Kiosk server'), await said({ walks: save, faults: [fault([opened(at(-3), 'x')], { ...SAVE, state: undefined })] }, 'Visitor path')], [false, false]);
+    assert.equal(await said({ health: kiosk, faults: [fault([opened(at(-3), 'x')], MAILS)] }, 'Kiosk server'), true, 'a fault of the mail');
+    assert.equal(await said({ health: kiosk, broken: ['FROM incidents'] }, 'Kiosk server'), false, 'nobody knows');
+    assert.equal(await said({ health: looks('kiosk', [-3, 'warn']) }, 'Kiosk server'), false);
+    assert.deepEqual((await words({ ...steady(), faults: [bare(-5)] })).faults, ['Some faults have no history in the record, so they are missing here.']);
+});
+
+test('in words, a fault that was still open at the end of the hour', async () => {
+    const last = async (events, more, now) => { const { after } = await words({ ...steady(), faults: [fault(events, more)] }, rowOf(), { now: now || T + DAY }); return after.slice(0, -1); };
+    assert.deepEqual(await last([opened(at(-20), 'x'), closed(at(75))]), ['x | It was still open.'], 'closed later');
+    assert.deepEqual(await last([opened(at(-20), 'x')], { seen: at(200) }), ['x | It was still open.'], 'found again later');
+    assert.deepEqual(await last([opened(at(-20), 'x')], { seen: at(25) }), ['x | It was last found at 10:55 am and is not closed.']);
+    assert.deepEqual(await last([opened(at(-20), 'x')], { seen: at(3) }, at(4)), ['x | It was last found at 10:33 am and is not closed.'], 'the hour is not over');
+    assert.deepEqual(await last([opened(at(-20), 'x'), ev(at(9), 'severity', { to: 'critical', title: 'y' }), ev(at(70), 'severity', { to: 'critical', title: 'z' }), closed(at(75))]), ['y | It got worse.', 'y | It was still open.'], 'its title of then');
+});
+
+test('an email that is queued was on its way, and an hour and a half later nobody knows what became of it', async () => {
+    const said = async (now) => (await words(steady(), rowOf({ email_state: 'queued' }), { now })).after.find((l) => /email/.test(l));
+    assert.deepEqual([await said(at(1)), await said(at(90)), await said(at(91))], ['Its email was on its way.', 'Its email was on its way.', 'Its email was on its way. What became of it is not recorded.']);
+});
+
+test('an answer that is not about the open journey is not shown, and one about the row of its late save fits it', async () => {
+    const t = rowOf({ email_state: 'sent', email_ms: 3000 }), { answer } = await words(steady(), t);
+    assert.equal(page.past.notThis(t, answer), '');
+    const back = 'The clock of the server was put back since this sign off, so what was known then cannot be shown.', read = async (now) => page.past.notThis(t, (await words(steady(), t, { now })).answer);
+    assert.deepEqual([await read(T), await read(T - 1), await read(at(-53))], ['', back, back]);
+    texts.push(back);
+    for (const [got, why] of [[null, 'What is saved about the time around this sign off could not be read.'], [{ at: T, moment: null }, 'The record of this sign off is not there any more, so this part cannot be shown.'],
+        [{ ...answer, id: 77, moment: { at: T - DAY, kind: 'answered' } }, 'The server has another record under this link now. Open the sign off again to see this part.']]) {
+        assert.equal(page.past.notThis(t, got), why);
+        texts.push(why);
+    }
+    // in the order of time, and what has no time last. A start that could not be read is not called "not recorded"
+    const many = await words({ ...steady(), faults: [fault([opened(at(2), 'x'), closed(at(9))])], broken: ['reliability_episodes'] }, rowOf({ email_state: 'queued', wall2d_at: iso(at(5)), wall3d_at: iso(at(1)) }));
+    assert.deepEqual(many.after, ['The 3D wall asked for its leaves, and this one was among them.', `${name('x')} | A check found it. When it began could not be read. It was closed at 10:39 am. The checks had not found it any more.`, 'The 2D wall asked for its leaves, and this one was among them.', 'Its email was on its way. What became of it is not recorded.', MORE]);
+    const late = rowOf({ ...LATE, id: 12 }), old = rowOf(LEFT), newer = (await words(steady(), late)).answer, older = (await words(steady(), old)).answer;
+    assert.deepEqual([newer.id, older.id, page.past.notThis(old, newer), text(page.past.thenLines(old, newer))], [12, 9, '', text(page.past.thenLines(old, older))]);
+    assert.deepEqual(text(page.past.afterList(old, newer)), ['Its record has changed since it was opened. Open it again to see what became of it.', QUIET]);
+    assert.deepEqual(text(page.past.afterList(late, older)), ['It was saved, 1 min 5 s after it arrived.', 'No email went out for it.', QUIET]);
+});
+
+const MAIL = { email_state: 'sent', email_ms: 3000 }, UNKNOWN = /not known|not recorded|not be read|no longer kept|No check is recorded|may be missing|unnoticed/;
+// both parts for these rows. What is not known never has the mark of what was fine
+async function parts(rows, t = rowOf(), now = T + DAY) {
+    const made = plain(page.past.parts(t, (await words(rows, t, { now })).answer));
+    for (const l of made.flatMap((p) => p.lines)) if (!l.name && UNKNOWN.test(l.text)) assert.equal(l.tone, 'none', l.text);
+    texts.push(...made.flatMap((p) => [p.how, ...p.lines.map((l) => l.proof)]));
+    return made;
+}
+
+test('the two parts: each has its own time, the first one stands first, and nothing later stands in it', async () => {
+    const faults = [fault([opened(at(-20), 'Wall quiet', { severity: 'critical' })]), since([opened(at(10), 'Database slow'), closed(at(20))], at(-2))];
+    const [then, after] = await parts({ ...steady(), faults }, rowOf(MAIL));
+    assert.deepEqual([then.title, then.sub, after.title, after.sub], ['Known at 10:30 am', 'What the kiosk had found out when the answer went out.', 'What happened after', 'Until 11:30 am.']);
+    assert.deepEqual([then.lines, after.lines].map((l) => l.map((x) => x.label)), [['Sign off', 'Fault', 'Database', 'Kiosk server', 'Visitor path', 'Tablets'], ['10:30 am', '10:40 am', '11:30 am', 'Checks']]);
+    assert.deepEqual([JSON.stringify(then).includes('Database slow'), JSON.stringify(after).includes('Database slow'), JSON.stringify(then).includes('10:40')], [false, true, false]);
+    assert.deepEqual([then.key, after.key, ...['label', 'name', 'text', 'tone'].map((k) => then.lines[1][k])], ['then', 'after', 'Fault', 'Wall quiet', 'Open since 10:10 am.', 'bad']);
+});
+
+test('the time of the second part: until now with its clock, and what came later than that is announced', async () => {
+    const sub = async (t, now) => (await parts(steady(), t, now))[1].sub;
+    assert.deepEqual([await sub(rowOf(), at(5)), await sub(rowOf(), at(60)), await sub(rowOf(), at(62))], ['Until now, 10:35 am.', 'Until now, 11:30 am.', 'Until 11:30 am.']);
+    assert.equal(await sub(rowOf({ wall3d_at: iso(at(90)) })), 'Until 11:30 am, and what came later about this sign off.');
+    const [then] = await parts(steady(), rowOf(LATE));
+    assert.deepEqual([then.sub, then.lines[0].tone, /the time the sign off arrived\. /.test(then.how)], ['What the kiosk had found out when the sign off arrived.', 'none', true]);
+});
+
+test('in words, a check of about the same moment is named in the first part and told in the second one', async () => {
+    const near = [...steady().health, ...looks('kiosk', [-5, 'ok'], [-0.2])], SAME_MOMENT = ' The next check ran at about the same moment.';
+    const { said, after } = await words({ ...steady(), health: near, walks: [step(at(-4), 'ok', 400), step(at(0, -3), 'down', 5000)] });
+    assert.deepEqual([said['Kiosk server'], said['Visitor path'], said.Database], ['Checked at 10:25 am. It was fine.' + SAME_MOMENT, 'Checked at 10:26 am. It passed.' + SAME_MOMENT, 'Checked at 10:27 am. It was fine.']);
+    assert.deepEqual(after.slice(0, -1), ['Kiosk server | A check failed. No fault was open for it then.', 'Visitor path | A check failed at "Saving a sign off". No fault was open for it then.']);
+    const alone = await words({ ...steady(), health: looks('kiosk', [-0.2]) });
+    assert.equal(alone.said['Kiosk server'], 'The only check of that time ran at about the same moment, so nobody knows whether its answer was there.');
+    const before = await words({ ...steady(), health: [...steady().health, ...looks('kiosk', [-5])], walks: [step(at(-4), 'down', 400)] });
+    assert.equal(before.after.length, 1, 'a check that was known stands in the first part only');
+    const skipped = await words({ ...steady(), walks: [walk(at(-4), 'down', ['db', 'down', 30], ['questions', 'skipped', null], ['save', 'skipped', null])] });
+    assert.equal(skipped.said['Visitor path'], 'Checked at 10:26 am. It failed at "Database". No fault was open for it then.');
+});
+
+test('the marks: red and amber for a fault, green for fine, grey for what is not known', async () => {
+    const tones = async (rows, t) => { const [then, after] = await parts(rows, t); return [Object.fromEntries(then.lines.map((l) => [l.label, l.tone])), after.lines.map((l) => l.tone)]; };
+    const fine = { 'Sign off': '', Faults: '', Database: '', 'Kiosk server': 'none', 'Visitor path': 'none', Tablets: '' }, other = { ...fine };
+    delete other.Faults;
+    assert.deepEqual(await tones({ ...steady(), walks: [step(at(-5), 'down', 400)] }), [{ ...fine, 'Visitor path': 'bad' }, ['']]);
+    assert.deepEqual((await tones({ ...steady(), walks: [step(at(5), 'down', 400)] }))[1], ['bad', ''], 'a check that failed after it');
+    assert.deepEqual(await tones({ ...steady(), health: [check(at(-2), 'down'), check(at(-2), 'warn', 'kiosk')], walks: [step(at(-5), 'odd', 400)] }), [{ ...fine, Database: 'bad', 'Kiosk server': 'wait' }, ['']]);
+    assert.deepEqual(await tones({ ...steady(), faults: [fault([opened(at(-20), 'x', { severity: 'critical' }), closed(at(-5))]), fault([opened(at(4), 'y'), closed(at(6))])] }, rowOf({ email_state: 'failed', email_ms: 90 })), [{ ...other, Fault: '' }, ['bad', 'wait', '']]);
+    assert.deepEqual(await tones({ ...steady(), faults: [fault([opened(at(-20), 'x'), ev(at(8), 'severity', { to: 'critical' }), closed(at(9))])] }), [{ ...other, Fault: 'wait' }, ['bad', '', '']]);
+    assert.deepEqual(await tones({ broken: ['FROM health_check', 'FROM maintenance_', 'FROM incidents', 'MIN('] }), [{ 'Sign off': '', Faults: 'none', 'Fault alarms': 'none', Database: 'none', 'Kiosk server': 'none', 'Visitor path': 'none', Tablets: 'none' }, ['none']]);
+    assert.deepEqual(await tones({ ...steady(-18, 90, () => 'detection-off') }), [{ ...fine, Faults: 'none', 'Fault alarms': 'none' }, ['none']]);
+    // what became of the sign off itself: a server error, a visitor who left, and nobody knows
+    const own = async (more) => (await parts(steady(), rowOf({ feedback_id: null, committed_at: null, ...more }), T + DAY))[0].lines[0].tone;
+    assert.deepEqual([await own({ outcome: 'error' }), await own({ outcome: 'daily_limit' })], ['bad', 'wait']);
+    // no tablet online while the kiosk was open needs a look, as on the Maintenance page. One of two does not
+    const { answer } = await words(steady()), room = (tablets, open) => page.past.thenLines(rowOf(), { ...answer, data: { ...answer.data, snaps: [{ t: at(-2), alarms: 'on', tablets, open }] } }).pop().tone, off = { online: 0, known: 2 };
+    assert.deepEqual([room(off, true), room({ online: 1, known: 2 }, true), room(off, false), room(off, null), room({ online: 0, known: 0 }, true), room(null, true)], ['wait', '', '', 'none', 'none', 'none']);
+});
+
+test('the proof names the record and its own time, or why there is none', async () => {
+    const proof = async (...of) => Object.fromEntries((await parts(...of)).flatMap((p) => p.lines).map((l) => [l.name || l.label, l.proof])), UNREAD = 'Reading this record from the database did not work.';
+    const said = await proof({ ...steady(), walks: [step(at(-5, 3), 'down', 400)], faults: [live(at(-4, 7))] }, rowOf({ ...MAIL, wall3d_at: iso(at(1, 9)) }));
+    assert.equal(said['Sign off'], 'The journey record says that it arrived at 10:30:00 am and that its four steps took 75 ms together. Sending the email took 3.0 s and began after the save.');
+    assert.match(said[name('Tablet quiet')], /^Incident \d+ has no closing in the record\.$/);
+    assert.deepEqual([said['Kiosk server'], said['Visitor path'], said.Tablets], ['This record has nothing between 10:15 am and 10:30 am.', 'The visitor path check of 10:25:03 am. Database: fine, Saving a sign off: failed.', 'The snapshot of 10:27:00 am.']);
+    assert.equal(said['10:31 am'], 'The journey record holds when a page with the 3D tree asked: 10:31:09 am. What its screen showed is not recorded.');
+    assert.match(said.Checks, /^\d+ readings were saved between 10:30 am and 11:30 am, the last one at 11:27:00 am\. Readings are /);
+    const first = async (...events) => (await parts({ ...steady(), faults: [fault(events)] }))[0].lines[1].proof.replace(/\d+/, 'N'), quiet = opened(at(-4, 7));
+    assert.deepEqual([await first(quiet), await first(quiet, ev(at(-2, 9), 'severity', { to: 'critical', title: 'z' })), await first(opened(at(-4, 7), null))], ['Incident N was opened by a check at 10:26:07 am. Its title is the one of that check.',
+        'Incident N was opened by a check at 10:26:07 am. Its title is the one of 10:28:09 am.', 'Incident N was opened by a check at 10:26:07 am.']);
+    const later = async (rows) => (await parts({ ...steady(), ...rows }))[1].lines[0].proof;
+    assert.equal(await later({ walks: [step(at(5, 3), 'down', 400)] }), 'The visitor path check of 10:35:03 am says so.');
+    assert.equal(await later({ health: [check(at(5), 'down'), check(at(10, 4), 'down')] }), 'The System Health checks between 10:35:00 am and 10:40:04 am say so.');
+    // not read, not kept, not there and not said by it are four answers
+    const gone = await proof({ oldest: { database: at(6000), kiosk: at(6000), snap: at(6000), walk: at(6000) } }, rowOf(), T + week), never = 'The oldest entry that is there is from Tue 2:30:00 pm.', lost = await proof({ health: steady().health, broken: ['FROM maintenance_'] });
+    assert.deepEqual([gone.Database, gone['Fault alarms']], [never, 'The oldest entry that is still kept is from Tue 2:30:00 pm.']);
+    assert.equal((await parts({ ...steady(), walks: [step(at(0, -3), 'down', 5000)] }))[0].lines.find((l) => l.label === 'Visitor path').proof, 'The record has when the check began, and not when its answer was there.');
+    assert.deepEqual([lost['Visitor path'], lost['Fault alarms'], / Not all of them could be read\. /.test(lost.Checks), /Not all/.test(said.Checks)], [UNREAD, UNREAD, true, false]);
+    assert.equal((await proof({ ...steady(), snaps: [snap(at(-2), null)] }))['Fault alarms'], 'The snapshot of 10:28:00 am does not say it.');
+    assert.equal((await proof({ ...steady(), snaps: [] }))['Fault alarms'], 'This record has nothing between 10:15 am and 10:30 am.');
+});
+
+test('no sentence of the two parts has more than 24 words, or says that somebody saw or got something', () => {
+    const sentences = [...new Set(texts.flatMap((t) => t.split(/(?<=\.) /)))];
+    assert.ok(sentences.length > 60, String(sentences.length));
+    for (const s of sentences) assert.ok(s.split(' ').length <= 24 && !/\b(seen|saw|received|told|shown on|because|caused|undefined|null|NaN|Invalid)\b|[-–—] /.test(s), s);
+});
+// <Jun Kai end>
