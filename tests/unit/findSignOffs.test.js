@@ -15,7 +15,7 @@ const pools = new Set(), dbPath = require.resolve('../../backend/core/db');
 require.cache[dbPath] = { id: dbPath, filename: dbPath, loaded: true, exports: { sidePool: (name) => ({ promise: () => ({ query: async (sql, params) => { pools.add(name); return [await answer(sql, params)]; } }) }) } };
 const { find, holesOf } = require('../../backend/features/trace/findSignOffs');
 const twinFeed = require('../../backend/features/trace/twinFeed');
-const { EMAIL_TRY_MS } = require('../../backend/features/trace/signOffNow');
+const { EMAIL_TRY_MS } = require('../../backend/features/email/service');
 
 const MIN = 60000, DAY = 1440 * MIN;
 const T = (h, m, s = 0) => Date.parse('2026-12-25T16:00:00Z') + (h * 3600 + m * 60 + s) * 1000; // a time of 26 Dec in Singapore

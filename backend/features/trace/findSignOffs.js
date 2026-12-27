@@ -6,7 +6,8 @@
 // parts is null when it could not be read. Only the list itself has to be there.
 const { OUTAGE_FINGERPRINT, PUTBACK_FINGERPRINT, RESTART_FINGERPRINT } = require('../aiops/incidents');
 const { episodesOf } = require('../aiops/reliability');
-const { EMAIL_TRY_MS, sameSignOff } = require('./signOffNow');
+const { EMAIL_TRY_MS } = require('../email/service');
+const { sameSignOff } = require('./signOffNow');
 const { KEEP_DAYS, tracingOn } = require('./traceStore');
 const twinFeed = require('./twinFeed');
 
