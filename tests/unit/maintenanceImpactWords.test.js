@@ -86,7 +86,7 @@ test('a kiosk server incident words its proof by the kiosk server or a wall scre
     assert.deepEqual(words.recovery(base({ server: 'kiosk', after: after({ at: new Date(T + 9 * MIN).toISOString(), afterMs: 9 * MIN, email: null, via: 'kiosk' }) }), ctx),
         ['The first sign off through the kiosk server was saved 9 min after it ended (16:19).']);
     assert.deepEqual(words.recovery(base({ server: 'kiosk', after: after(null) }), ctx),
-        ['The records show no sign off through the kiosk server and no new leaf on a wall screen in the hour after it ended.']);
+        ['The records show no sign off saved through the kiosk server and no new leaf on a wall screen in the hour after it ended.']);
 });
 
 test('sign offs that this server knows of and could not record are said with their number, never "no visitor"', () => {

@@ -165,8 +165,11 @@ test('after a kiosk server incident, and after an outage whose end nobody saw, a
     const server = (journeys, saved, more) => file(journeys, saved, { incident: kiosk, ...more }).after, unseen = (journeys, saved) => file(journeys, saved, { incident: outage, endKnown: false }).after;
     assert.match(server([], [alone(END + MIN)]), /^1 sign off was saved in the hour after it ended, but through which server is not on record\./);
     assert.match(server([], [alone(END + 5 * SEC)], { now: END + 30 * SEC }), /^1 sign off was saved since it ended, but through/);
-    assert.match(server([], []), /^The records show no sign off through the kiosk server and no new leaf on a wall screen in the hour after it ended\./);
-    assert.match(server([], null), /^The records that could be read show no sign off through the kiosk server .* so one can be missing here\./);
+    assert.match(server([], []), /^The records show no sign off saved through the kiosk server and no new leaf on a wall screen in the hour after it ended\./);
+    // a failed one went through it too, so the sentence before it only speaks of saved ones
+    assert.match(server([row(END + MIN, 'error', { server: 'kiosk' })], []), /^The records show no sign off saved through the kiosk server and .* ended\. 1 sign off through the kiosk server failed in that time\./);
+    assert.match(server([row(END + MIN, 'error', { server: 'kiosk' }), row(END + 2 * MIN, 'save_unknown', { server: 'kiosk' })], []), /^No sign off is known to be saved through the kiosk server or to have reached a wall screen .* ended\. 1 sign off through the kiosk server failed/);
+    assert.match(server([], null), /^The records that could be read show no sign off saved through the kiosk server .* so one can be missing here\./);
     // one that is saved, of a server nobody knows, is not told as the proof that the kiosk server works again
     assert.doesNotMatch(server([], [alone(END + MIN)], { waiting: [END + MIN] }), /sign off/);
     assert.match(unseen([], [alone(END + 7 * MIN)]), /^1 visitor sign off was saved in the hour after the last failed check \(03:00\)\./);

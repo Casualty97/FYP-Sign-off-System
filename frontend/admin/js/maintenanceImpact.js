@@ -160,7 +160,7 @@ const maintenanceImpact = (() => {
             if (f && f.via === 'wall') out.push('A visitor\'s leaf reached a wall screen ' + after(f) + '. The wall screens load their leaves from the kiosk server.' + failed + more);
             else if (f) out.push(The + ' sign off through the kiosk server was saved ' + after(f) + '.' + failed + more);
             // whether the leaf of such a sign off reached a wall screen is not looked up here, so nothing is said about it
-            else out.push((a.alone ? plural(a.alone, 'sign off') + be(a.alone) + ' saved' + time + ', but through which server is not on record.' : (a.unknownBefore && !clean ? 'No sign off is known to have gone through the kiosk server or reached a wall screen' : none(a.alone !== null, 'sign off through the kiosk server' + clean + ' and no new leaf on a wall screen')) + ends + missed(a)) + (a.failedBefore ? ' ' + plural(a.failedBefore, 'sign off') + ' through the kiosk server failed in that time.' : '') + more);
+            else out.push((a.alone ? plural(a.alone, 'sign off') + be(a.alone) + ' saved' + time + ', but through which server is not on record.' : (a.unknownBefore && !clean ? 'No sign off is known to be saved through the kiosk server or to have reached a wall screen' : none(a.alone !== null, 'sign off saved through the kiosk server' + clean + ' and no new leaf on a wall screen')) + ends + missed(a)) + (a.failedBefore ? ' ' + plural(a.failedBefore, 'sign off') + ' through the kiosk server failed in that time.' : '') + more);
         } else if (r.server !== 'kiosk' && (signOffsKnown || a.firstAlone)) {
             if (f) {
                 const mail = f.email === 'sent' ? ', and the thank you email was sent' : f.email === 'failed' ? ', but the thank you email failed' : '';
