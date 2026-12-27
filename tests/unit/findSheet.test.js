@@ -451,7 +451,8 @@ test('a journey from the list begins at its top with the way back, and its title
         assert.deepEqual([p.focused(), p.inner.scrollTop, p.say()], ['back', 90, card ? p.say() : 'Saved']);
         assert.match(p.say(), /^Saved/);
         // only once: what is said later is not talked over
-        p.run("rfAloud('The mail server took it.'); rfPaintSheet()");
+        p.run("rfAloud('The mail server took it.'); rfPaintSheet(); rfAsk('1002', 'quiet')");
+        await p.journeys[1].ok(answer);
         assert.equal(p.say(), 'The mail server took it.');
         await p.press('[data-rf="back"]');
         assert.deepEqual([p.focused(), p.inner.scrollTop, p.say()], ['2', 340, '']);
@@ -612,6 +613,14 @@ test('what could not be read is said, with another try where one can help', asyn
     await half.press('[data-rf="more"]');
     await half.last().ok({ at: iso(NOW), next: null });
     assert.ok(half.found().endsWith('The next ones could not be read. ' + BROKE), half.found().slice(-120));
+    // it comes while a journey is open: the way back is there
+    half.type('2026-12-26', '09:00');
+    await half.pass(500);
+    await half.press('[data-trace="1"]');
+    await half.last().ok({ at: iso(NOW) });
+    await half.journeys[0].ok({ at: iso(NOW), trace: some.traces.find((t) => String(t.id) === '1'), now: null });
+    await half.escape();
+    assert.deepEqual([half.found(), half.focused()], ['The sign offs could not be read ' + BROKE, 'h4']);
     // the count or the rounds could not be read, or are not kept any more
     const no = 'Whether the kiosk was recording at that time ';
     for (const [more, head, foot] of [[{ count: null }, 'How many there were could not be counted', /52 ms$/], [{ recording: null }, '1 within 15 minutes', new RegExp(no + 'could not be read just now\\.$')], [{ recording: { known: false, holes: [] } }, '1 within 15 minutes', new RegExp(no + 'is not known\\.$')]]) {
