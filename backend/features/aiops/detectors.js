@@ -497,9 +497,11 @@ function diskRise({ disk, series, now, sensitivity }) {
     if (card.state !== 'learning') {
         // from before the PC was off: nothing opens for it before a new hour says that it goes on, and nothing closes either
         if (left.kind === 'now') return bySpeed(card.lately.hours, left.text);
-        if (forecastDays <= limit) return { soon: true, text: ` The disk forecast said then that the disk may be full in ${left.kind === 'days' ? left.text : inTime(forecastDays)}.` };
-        const found = bySpeed(24, left.rise ? left.rise.text : inTime(day));
-        return soon ? { ...found, text: `${found.text} The disk forecast goes by whole days, so it can still give a later date.` } : no;
+        if (!soon && forecastDays > limit) return no;
+        // the time that the pages show while this incident is open
+        if (left.kind === 'before') return { soon: true, text: ` At the speed before the break in the readings the disk would be full in ${left.text}.` };
+        if (left.rise) return { soon: true, text: `${bySpeed(24, left.rise.text).text} The disk forecast goes by whole days, so it can still give a later date.` };
+        return { soon: true, text: ` The disk forecast said then that the disk may be full in ${left.text}.` };
     }
     if (soon) return bySpeed(hours, inTime(day));
     return now3 <= NOW_DAYS ? bySpeed(NOW_HOURS, inTime(now3)) : no;

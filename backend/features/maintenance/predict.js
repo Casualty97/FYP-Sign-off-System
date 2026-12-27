@@ -71,6 +71,7 @@ function diskOutlook(points, totalGb, now) {
 
 // "about 18 hours", "about 6 days": one way to say a time until full. n and unit are the same as a big number
 const YEARS = 3650;
+const RISE_DAYS = 30; // as far as the widest alarm of a slow rise looks (D in aiops/detectors.js)
 function timeWords(hours) {
     const word = (n, one) => ({ n, unit: n === 1 ? one : one + 's', text: `about ${n} ${n === 1 ? one : one + 's'}` });
     return hours < 36 ? word(Math.max(1, Math.round(hours)), 'hour') : daysWords(Math.round(hours / 24));
@@ -97,7 +98,7 @@ function leftOf(value, now) {
         return { kind: fresh ? 'now' : 'before', ...words, range: '', basis: fresh ? `at the speed of the newest ${lately.hours} hours of readings` : 'at the speed before the break in the readings', gbPerDay: round1(value.freeGb / lately.days), at: date, firstAt: date };
     }
     const base = { n: null, unit: '', range: '', basis: '', gbPerDay: 0, at: value.fullAt, firstAt: value.earliestAt || value.fullAt };
-    if (day <= 2 * AHEAD_DAYS * 24 && !(days !== null && days * 24 <= day)) {
+    if (day <= RISE_DAYS * 24 && !(days !== null && days * 24 <= day)) {
         const at = new Date(measured + day * 3600000).toISOString(), range = days === null ? '' : rangeWords(daysLow, value.daysHigh);
         base.rise = { ...base, kind: 'rise', ...timeWords(day), basis: 'at the speed of the newest 24 hours of readings', gbPerDay: value.newestGb, at, firstAt: at, byDays: days === null ? 'not growing' : daysWords(days).text + (range && ` (${range})`) };
     }
