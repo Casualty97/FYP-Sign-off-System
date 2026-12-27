@@ -228,6 +228,10 @@ test('the button in the header follows a kiosk server that answers again', () =>
     assert.equal(el.dataset.s, 'warn');
     page.run("mtPaintDot({ base: 'fixing', text: 'x', dot: 'y' })");
     assert.equal(el.dataset.s, 'fault', 'red while a fix runs');
+    // the Dashboard hears whether it is about real sign offs that are not saved, not a note about them
+    const heard = []; page.set({ dashboardWidgets: { signOff: (said) => heard.push(said.unsaved) } });
+    for (const more of ["link: 'signoffs', mayNot: true", "link: 'signoffs'", "link: 'tablets', mayNot: true"]) page.run('mtPaintDot({ s: "warn", text: "x", ' + more + ' })');
+    assert.deepEqual(heard, [true, false, false]);
 });
 
 test('while the detection does not look for the kiosk server, the newest System Health check decides', () => {

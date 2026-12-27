@@ -50,7 +50,7 @@ const dashboardWidgets = (function () {
     // name -> { status: 'loading' | 'ok' | 'error', value, pending, at: when it last came back, failed: the last try failed }
     const held = {};
     let changed = () => {};
-    let signOff = null; // the sentence of the header button about the sign off checks ({ s, text, sub }), null before its first answer
+    let signOff = null; // the sentence of the header button about the sign off checks ({ s, text, sub, unsaved }), null before its first answer
     let signedOut = false;
 
     async function request(name) {
@@ -238,11 +238,13 @@ const dashboardWidgets = (function () {
         const unread = inc !== 'error' ? (al === 'error' ? 'The alerts could not be read.' : '') : al === 'error' ? 'The incidents and the alerts could not be read.' : 'The incidents could not be read.';
         const since = oldSince(['incidents', 'alerts']), old = since ? ' These are from ' + clock(since) + ', newer ones could not be read.' : '';
         const incidents = needsIncidents().filter((i) => !i.calm), alerts = needsList(), p = signOff, bad = !!p && ['warn', 'fault', 'fixing'].includes(p.s);
-        const more = incidents.length + alerts.length - (incidents.length || !bad ? 1 : 0);
+        // real sign offs that are not saved come before any incident, like in the headline of Maintenance
+        const first = bad && (p.unsaved || !incidents.length);
+        const more = incidents.length + alerts.length - (first ? 0 : 1);
         const also = (more > 0 ? ' ' + more + ' more ' + (more === 1 ? 'thing needs' : 'things need') + ' you.' : '') + (unread ? ' ' + unread : '') + old;
         const can = p && p.s !== 'off' ? p.text + ' ' : ''; // whether visitors can sign off, when the checks know it
-        if (incidents.length) return { tone: incidents[0].rank ? 'warn' : 'fault', text: incidents[0].title, sub: can + incidents[0].sub + '.' + also, id: incidents[0].id };
-        if (bad) return { tone: p.s === 'fault' ? 'fault' : 'warn', text: p.text, sub: (p.sub + also).trim(), id: '' };
+        if (incidents.length && !first) return { tone: incidents[0].rank ? 'warn' : 'fault', text: incidents[0].title, sub: can + incidents[0].sub + '.' + also, id: incidents[0].id };
+        if (first) return { tone: p.s === 'fault' ? 'fault' : 'warn', text: p.text, sub: (p.sub + also).trim(), id: '' };
         if (alerts.length) return { tone: 'warn', text: alerts[0].title || 'Alert', sub: (alerts[0].message || '') + also };
         if (unread) return { tone: 'warn', text: unread, sub: can + 'Press Refresh to try again.' };
         const none = 'No open incident and no alert.' + (old || (needsIncidents().length ? ' What is still listed is being handled or was not found any more.' : ''));

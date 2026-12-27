@@ -117,6 +117,20 @@ test('the card of a closed kiosk says that the checks passed only when each of t
     assert.equal(card(status({}, { readiness: ready({ saves: { state: 'read', n: 3 } }) })), false);
 });
 
+test('the card of another fault does not say that the checks passed beside real sign offs that were not saved', () => {
+    const page = incidentsPart();
+    const rows = (inc, saves) => {
+        page.mt = { overview: status({}, { readiness: ready({ level: 'not-saving', saves }) }), failed: false };
+        page.inc = { id: 1, status: 'open', title: 'x', evidence: {}, ...inc };
+        return [...vm.runInContext('miOver = () => null; miEffectRows(inc)', page)].slice(1).map((row) => row.join(': '));
+    };
+    const [disk, kiosk] = [{ detector: 'disk', kind: 'filling' }, { detector: 'services', kind: 'down', subject: 'kiosk' }];
+    assert.deepEqual(rows(disk, { state: 'read', n: 0 }), ['ok: The latest sign off checks passed.']);
+    assert.deepEqual(rows(disk, { state: 'read', n: 3 }), ['bad: The newest 3 sign offs were not saved.']);
+    assert.deepEqual(rows(kiosk, { state: 'read', n: 0 }), ['ok: The latest sign off checks passed. The tablets use the main server, not the kiosk server.']);
+    assert.deepEqual(rows(kiosk, { state: 'read', n: 4, unknown: 1 }), ['bad: The newest 4 sign offs have no save on record. The tablets use the main server, not the kiosk server.']);
+});
+
 // the status line of System Health for these check states; keys: the cards this admin shows
 function health(states, { keys = Object.keys(states), files = [], readAt = NOW, now = NOW, warnings = {} } = {}) {
     const page = vm.createContext({ Date: class extends Date { static now() { return now; } }, healthError: null, document: { getElementById: () => null }, healthCardKeys: () => keys,

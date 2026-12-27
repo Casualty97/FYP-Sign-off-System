@@ -531,6 +531,7 @@ function miEffectRows(inc, short) {
     const run = mt.overview && !mt.failed ? mt.overview.lastRun : null;
     const steps = run && Array.isArray(run.steps) ? run.steps : [];
     if (!steps.length) return rows;
+    const missed = maintenanceVerdict.missed(mt.overview); // real sign offs that were not saved, although the checks passed
     if (inc.detector === 'path') {
         const mine = steps.find((x) => x.key === inc.subject);
         if (!mine || mine.state === 'ok') return rows;
@@ -539,9 +540,9 @@ function miEffectRows(inc, short) {
         if (off.length) rows.push(['off', miUpper(miJoin(off)) + ' cannot be checked while this step fails.']);
         else if (ok.length) rows.push(['ok', 'Still working: ' + miJoin(ok) + '.']);
     } else if (miIsKiosk(inc) && steps.every((x) => x.state === 'ok')) {
-        rows.push(['ok', 'The latest sign off checks passed. The tablets use the main server, not the kiosk server.']);
+        rows.push([missed ? 'bad' : 'ok', (missed || 'The latest sign off checks passed.') + ' The tablets use the main server, not the kiosk server.']);
     } else if ((MI_PC.includes(inc.detector) || inc.detector === 'logs' || inc.detector === 'test') && steps.every((x) => x.state === 'ok')) {
-        rows.push(['ok', 'The latest sign off checks passed.']);
+        rows.push(missed ? ['bad', missed] : ['ok', 'The latest sign off checks passed.']);
     }
     return rows;
 }

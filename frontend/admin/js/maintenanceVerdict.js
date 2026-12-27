@@ -93,6 +93,7 @@ const maintenanceVerdict = (() => {
     // The newest sign offs of real visitors, when they were not saved (readiness.saves). They do not depend on the last check
     const missedOf = (o) => { const s = o && o.readiness && o.readiness.saves; return s && s.n > 0 ? s : null; };
     const missedText = (s) => 'The newest ' + s.n + ' sign offs ' + (s.unknown ? 'have no save on record.' : 'were not saved.');
+    const missed = (o) => { const s = missedOf(o); return s ? missedText(s) : ''; };
 
     function checkedPart(o, now) {
         const at = toMs(o.lastRun.at), next = toMs(o.nextRunAt);
@@ -487,6 +488,6 @@ const maintenanceVerdict = (() => {
         return text + 'no test sign off was tried after it.';
     }
 
-    return { STEP, NAME, ABOUT, PART, stepsFor, KIOSK_DOWN, KIOSK_BACK, closedText, verdict, bandAct, chips, cards, nodes, msText, when, fixLevel, fixProof };
+    return { STEP, NAME, ABOUT, PART, stepsFor, KIOSK_DOWN, KIOSK_BACK, closedText, missed, verdict, bandAct, chips, cards, nodes, msText, when, fixLevel, fixProof };
 })();
 // <Jun Kai end>
