@@ -186,6 +186,18 @@ test('a far date that comes near without new readings is no longer called far', 
     assert.equal(near.state, 'filling');
 });
 
+test('the speed of the newest 24 hours is the answer only while an incident about that rise is open', async () => {
+    // 3 GB a day for a week and 5 GB in the last 24 hours, with 18 GB free
+    const points = readings().map((p) => ({ ...p, v: p.v - 2 + 2 * Math.max(0, 1 - (LAST - p.t) / DAY) }));
+    const ask = (rise) => predict.predictor({ clock: () => LAST, load: async () => ({ points, totalGb: TOTAL }), rise })().then((d) => [d.left.kind, d.left.text]);
+    assert.deepEqual(await ask(async () => true), ['rise', 'about 4 days']);
+    const days = await ask(async () => false);
+    assert.equal(days[0], 'days');
+    assert.deepEqual(await ask(async () => { throw new Error('the list could not be read'); }), days);
+    // a day without a reading: nobody knows the speed of now
+    assert.equal(predict.atNow(predict.diskOutlook(points, TOTAL, LAST), LAST + 27 * HOUR).left.rise, undefined);
+});
+
 test('a slow read gives the last answer with its own dates, and the late answer is used once it is there', async () => {
     const f = disk();
     const first = await f.at(0);

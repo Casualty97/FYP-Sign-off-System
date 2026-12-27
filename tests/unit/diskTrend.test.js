@@ -10,7 +10,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { diskForecast, diskReady } = require('../../backend/features/hardware/forecast');
 const trend = require('../../backend/features/hardware/diskTrend');
-const { diskOutlook, atNow } = require('../../backend/features/maintenance/predict');
+const { diskOutlook, atNow, leftOf } = require('../../backend/features/maintenance/predict');
 const { detectDisk } = require('../../backend/features/aiops/detectors');
 
 process.env.TZ = 'Asia/Singapore';
@@ -334,6 +334,13 @@ test('the pages say that something is filling the disk, that a full disk is full
     assert.deepEqual([at(3), at(4)], [0.582, null]);
     const left = (hours) => { const l = atNow(diskOutlook(run, 700), END + hours * HOUR).left; return [l.kind, l.text]; };
     assert.deepEqual([left(0), left(3), left(4), left(40)], [['now', 'about 14 hours'], ['now', 'about 11 hours'], ['before', 'about 14 hours'], ['before', 'about 14 hours']], 'nobody knows what the disk did since, so that is not counted down');
+    assert.equal(left(73)[0], 'days', 'after 3 days it says nothing about today');
+    // the PC was off so many hours after that, and this is the first reading: over a night and a weekend it counts, over 80 hours not
+    const back = (hours) => { const now = END + hours * HOUR; return atNow(diskOutlook([...run, { t: now, v: 401 }], 700, now), now).left.kind; };
+    assert.deepEqual([back(14), back(62), back(80)], ['before', 'before', 'days']);
+    // a forecast of less than a day by whole days still gives the hours
+    const both = leftOf({ days: 0, daysLow: 0, freeGb: 10, usable: true, measuredAt: new Date(END).toISOString(), lately: { days: 0.6, hours: 3, fresh: true } }, END);
+    assert.deepEqual([both.kind, both.text], ['now', 'about 14 hours']);
     // an install that is done, before any day of it is over
     const done = cardSays(disk(30, (d) => 300 + (d * 24 > 712 ? 80 : 0)), 700);
     assert.match(done, /The disk is not growing\. Used space stayed the same over the last 30 days\. About 80 GB came in the newest 24 hours of readings\. That is not counted yet\./);

@@ -117,6 +117,7 @@ test('every place says the same time until the disk is full', async () => {
             else if (place === 'Incident: disk filling up' && world.none) assert.match(text, /not been growing/, at(place));
             else if (place === 'Maintenance: the card' && (world.none || world.over)) assert.match(text, world.none ? /The disk is not growing/ : /The estimated full date has passed/, at(place));
             else assert.ok(text.toLowerCase().includes(world.text), at(place));
+            if (world.basis && !world.open && /^Incident: (disk|slow)/.test(place)) assert.ok(text.toLowerCase().includes(world.basis.slice(0, 36)), at(place));
         }
         // the rough range is the same one everywhere, and only beside whole days. The small places name the day of an old estimate instead
         const ranges = ['Maintenance: the card', 'Hardware: the numbers under the graph', 'Hardware: the facts of the disk', 'Dashboard: the disk card'].map((place) => (/(\d+ to \d+ days|not before \d+ days)/i.exec(out[place]) || [''])[0].toLowerCase());

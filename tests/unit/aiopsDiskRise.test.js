@@ -262,7 +262,9 @@ test('a disk that is cleaned every week is no alarm on its way up to the next cl
     const weekly = (h) => 380 + 5 * ((34.9 - h / 24 + 700) % 7), of = (gb, more) => disk((h) => gb(h) / 4.76, { total: 476, days: 30, ...more });
     const top = of(weekly);
     assert.ok(top.disk.points[top.disk.points.length - 1].v > 410 && diskOutlook(top.disk.points, 476).cleanUps === 4);
-    assert.equal(detect(top).anomalies.length, 0);
+    assert.deepEqual(told(top), CLOSES, 'and one that is open closes with its reason');
+    // on a smaller disk the last hours before a clean up are well over the middle of that day
+    assert.equal(detect(disk((h) => (weekly(h) - 200) / 2.5)).anomalies.length, 0);
     // after two clean ups nobody knows that it is a habit
     assert.equal(detect(of(weekly, { days: 15 })).anomalies.length, 1);
     // no clean up came this time: fuller than ever before
