@@ -101,6 +101,39 @@ test('the admin server is not answering when the page cannot read the check', ()
     assert.deepEqual(build({ failed: true }).parts.admin, { s: 'bad', sub: 'Not answering' });
 });
 
+test('while the server gives no answer the parts keep their names and places, and none says how it is now', () => {
+    const devices = [tablet('Tablet A', true, { battery_level: 80 }), tablet('Tablet B', false)];
+    // the last answers from before: a start screen that failed, and a kiosk server that was down
+    const chips = mv.chips(overview({ steps: withStep('start', { state: 'down', ms: null, summary: 'No answer from the start screen' }) }));
+    const nodes = mv.nodes(null, null, NOW);
+    for (const id of Object.keys(nodes)) nodes[id].line = 'Not known';
+    const silent = (devs, more) => plan.model(Object.assign({ nodes, chips, last: checks({ kiosk: 'down', devices: devs }), walls: { '3d': screen(20000) }, display: '3d', wallsLoaded: true, now: NOW, silent: true, kiosk: 'down' }, more));
+    const { parts, cut } = silent(devices);
+    assert.deepEqual([parts.t1, parts.t2], [{ s: 'off', title: 'Tablet A', em: '', sub: 'Not known', hidden: false }, { s: 'off', title: 'Tablet B', em: '', sub: 'Not known', hidden: false }]);
+    // a stand that never had a tablet stays faded and empty
+    assert.deepEqual(parts.t3, { s: 'off', title: 'Tablet 3', em: '', sub: '', hidden: true });
+    assert.deepEqual(parts.tree, { s: 'off', em: '/3dTree', sub: 'Not known' });
+    for (const id of PARTS) if (id !== 't3') assert.deepEqual([parts[id].s, parts[id].sub], ['off', 'Not known'], id);
+    assert.equal(cut, false);
+    // the count of the tablets without a stand is as old as the rest
+    assert.equal(silent([...devices, tablet('Tablet C', true), tablet('Tablet D', true)]).parts.t3.em, '');
+    // a request that failed still shows who does not answer
+    assert.deepEqual(silent(devices, { failed: true }).parts.admin, { s: 'bad', sub: 'Not answering' });
+});
+
+test('while only System Health has no answer its last one names the tablets and says nothing more', () => {
+    const last = checks({ kiosk: 'down', devices: [tablet('Tablet A', true), tablet('Tablet B', false)] });
+    const model = (o) => plan.model({ o, nodes: mv.nodes(o, null, NOW), chips: mv.chips(o), last, now: NOW }).parts;
+    const parts = model(overview());
+    assert.deepEqual([parts.t1.title, parts.t1.s, parts.t1.sub, parts.t2.title, parts.t2.sub, parts.t3.hidden], ['Tablet A', 'off', 'Not checked', 'Tablet B', 'Not checked', true]);
+    assert.deepEqual([parts.kiosk.s, parts.admin], ['off', { s: 'ok', sub: 'Answering' }]);
+    // the hours are known from the path check
+    const shut = model(overview({ steps: withStep('start', { detail: { open: false, opensAt: null } }) }));
+    assert.deepEqual([shut.t1.title, shut.t1.s, shut.t1.sub], ['Tablet A', 'off', 'Closed now']);
+    // a new answer counts and not the last one
+    assert.equal(plan.model({ nodes: mv.nodes(null, last, NOW), health: last, last: checks({ devices: [] }), now: NOW }).parts.t1.sub, 'Online');
+});
+
 test('the twin admin server always has the state of the map Admin server box, so step 1 is counted once', () => {
     const tone = { ok: 'ok', warn: 'warn', fail: 'bad', idle: 'off' };
     for (const start of ['ok', 'warn', 'down']) {

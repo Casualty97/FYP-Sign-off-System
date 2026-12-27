@@ -53,6 +53,7 @@ class El {
     append() {}
     remove() {}
     focus() {}
+    scrollIntoView() {}
     getBoundingClientRect() { return { top: 0, left: 0, bottom: 0, right: 0, width: 0, height: 0 }; }
     animate() { return { cancel() {}, finished: Promise.resolve() }; }
     getContext() { return null; }
@@ -494,5 +495,207 @@ test('a lane that was never read says that it could not be read, not that it is 
     await p.pass(8000);
     assert.match(p.lane()[1], /: Could not be read just now$/);
     assert.doesNotMatch(p.lane()[0], /read (at|on)/);
+});
+
+// ---- the server gives no answer at all ----
+
+const LIVE = '/hardware/live', WATCHED = ['tablets', 'admin', 'kiosk', 'database', 'email', 'tree'];
+// Every source of the page answers at once, until out(address) names how it does not: 'lost' (no connection), 'hangs' or an
+// error status. more: other answers, by the part of the address
+function serve(p, out = () => null, more = {}) {
+    const table = { [OVERVIEW]: () => ({ success: true, overview: whole(p.t - 60000) }), [HEALTH]: () => healthy(p.t), [LIVE]: () => ({ success: true, live: { cpu: 12 } }),
+        '/aiops/status': () => ({ success: true, status: {} }), [LIST]: () => ({ success: true, incidents: [] }), [STATUS]: () => ({ success: true, status: status(p.t - 60000) }), ...more };
+    p.server = async () => {
+        for (const ask of p.asked) {
+            if (ask.done || ask.seen) continue;
+            ask.seen = true;
+            const how = out(ask.url), part = Object.keys(table).find((x) => ask.url.includes(x));
+            if (how === 'lost') await ask.fail();
+            else if (Number(how)) await ask.answer({ error: 'x' }, how);
+            else if (!how && part) await ask.answer(table[part]());
+        }
+    };
+    return p.server();
+}
+async function servedPage(more) {
+    const p = browser();
+    await p.open();
+    await serve(p, undefined, more);
+    await p.pass(1000);
+    assert.deepEqual([p.head(), p.map('kiosk'), p.map('tablets')], [FINE, 'ok: Running', 'ok: Online']);
+    return p;
+}
+const boxes = (p) => WATCHED.map((id) => p.map(id));
+const NO_ANSWER = /: the server did not answer\.$/;
+
+test('when the server gives no answer, every box that a check watches is not known, from the same moment as the line at the top', QUICK, async () => {
+    for (const how of ['lost', 500, 'hangs']) {
+        // the answers stop at another moment between two rounds of the page
+        for (const wait of [0, 4000, 9000]) {
+            const p = await servedPage(), before = boxes(p), name = how + ' after ' + wait;
+            await p.pass(wait);
+            await serve(p, () => how);
+            let since = 0;
+            for (let s = 0; s < 90; s++) {
+                await p.pass(1000);
+                if (!NO_ANSWER.test(p.head())) { assert.deepEqual(boxes(p), before, name + ': nothing is emptied before'); continue; }
+                since += 1;
+                assert.deepEqual(boxes(p), WATCHED.map(() => 'idle: Not known'), name + ', second ' + s);
+                assert.deepEqual([p.map('archive'), p.map('pledge')], ['idle: Not monitored', 'idle: Not monitored'], 'nothing watches these two');
+                assert.equal(p.run('mt.el.node.pc.dataset.s'), 'idle');
+            }
+            assert.ok(since > 70, name + ': ' + since + ' seconds');
+        }
+    }
+});
+
+test('with the first answer after the silence the line at the top and the whole map are normal again, without waiting for their rounds', QUICK, async () => {
+    for (const how of ['lost', 500, 'hangs']) {
+        for (const wait of [19000, 61000, 78000]) {
+            const p = await servedPage(), before = boxes(p), name = how + ' for ' + wait;
+            await serve(p, () => how);
+            await p.pass(wait);
+            assert.match(p.head(), NO_ANSWER, name);
+            await serve(p);
+            let line = null, map = null;
+            for (let ms = 0; ms < 20000; ms += 100) {
+                await p.pass(100);
+                if (line === null && p.head() === FINE) line = ms;
+                if (map === null && boxes(p).join() === before.join()) map = ms;
+            }
+            assert.equal(map, line, name);
+            // a request that hangs holds its turn for up to 8 s
+            assert.ok(line <= (how === 'hangs' ? 10000 : 5000), name + ': ' + line + ' ms');
+        }
+    }
+});
+
+test('after a short silence the last System Health answer counts again while the new one is still out, and after a long one it does not', QUICK, async () => {
+    const p = await servedPage();
+    // the third time, the answer after the long silence is the one that counts
+    for (const [wait, said] of [[19000, 'ok: Online'], [70000, 'idle: Not checked'], [19000, 'ok: Online']]) {
+        await serve(p, () => 'lost');
+        await p.pass(wait);
+        assert.equal(p.map('tablets'), 'idle: Not known');
+        await serve(p, (url) => (url.includes(HEALTH) ? 'hangs' : null));
+        await p.pass(5000);
+        assert.deepEqual([p.head(), p.map('tablets')], [FINE, said], wait + ' ms');
+        await p.last(HEALTH).answer(healthy(p.t));
+        assert.equal(p.map('tablets'), 'ok: Online');
+    }
+});
+
+test('one lost request empties nothing on the map while the other sources answer', QUICK, async () => {
+    for (const [part, how] of [[OVERVIEW, 'lost'], [OVERVIEW, 500], [LIVE, 'lost'], [LIST, 'lost']]) {
+        const p = await servedPage();
+        await serve(p, (url) => (url.includes(part) ? how : null));
+        for (let s = 0; s < 45; s++) {
+            await p.pass(1000);
+            // System Health and the PC readings still answer
+            assert.deepEqual([p.map('tablets'), p.map('ai')], ['ok: Online', 'ok: Ready'], part + ', second ' + s);
+            assert.equal(p.map('kiosk'), 'ok: Running');
+        }
+        assert.equal(NO_ANSWER.test(p.head()), part === OVERVIEW);
+    }
+});
+
+test('the map does not wait for the next round when the overview fails before the PC readings do', QUICK, async () => {
+    const p = await servedPage();
+    await serve(p, () => 'hangs');
+    p.run("mtLoad('overview'); mtLoad('live')");
+    await p.last(OVERVIEW).fail();
+    assert.match(p.map('kiosk'), /^ok: /, 'the server may still answer the other question');
+    await p.last(LIVE).fail();
+    assert.equal(p.map('kiosk'), 'idle: Not known');
+});
+
+test('an old answer leaves no box green either, by the 3 minutes of the line at the top', QUICK, async () => {
+    const p = await servedPage(), at = p.run('mt.stateReadAt'), before = boxes(p);
+    for (const [ms, old] of [[179000, false], [181000, true], [-179000, false], [-181000, true]]) {
+        p.t = at + ms;
+        p.run('mtPaint()');
+        assert.equal(/^It is not known if visitors can sign off now: the last answer/.test(p.head()), old, ms + ' ms');
+        // the words of a box can name a time, so only "Not known" is compared
+        assert.deepEqual(boxes(p).map((b) => b === 'idle: Not known'), before.map(() => old), ms + ' ms');
+    }
+});
+
+test('while the server is silent an open incident colours no box, a part that is switched off stays away, and the panel of a box says nothing good', QUICK, async () => {
+    const off = (p) => { const h = healthy(p.t); h.health.checks.find((c) => c.key === 'ollama').status = 'off'; return h; };
+    const down = { id: 7, detector: 'services', kind: 'down', subject: 'kiosk', severity: 'critical', status: 'open', title: 'Kiosk server down', opened_at: iso(AT - 600000), last_seen_at: iso(AT) };
+    const p = browser();
+    await p.open();
+    await serve(p, undefined, { [HEALTH]: () => off(p), [LIST]: () => ({ success: true, incidents: [down] }) });
+    await p.pass(1000);
+    const gone = () => p.run("mt.el.node.ai.classList.contains('is-gone')");
+    assert.deepEqual([p.map('kiosk'), gone()], ['fail: Fault open', true]);
+    p.run("miShowPart('tablets')");
+    const tone = () => p.run("document.getElementById('mt-fault').dataset.tone");
+    assert.equal(tone(), 'green');
+    await serve(p, () => 'lost');
+    // also after System Health itself was asked and gave no answer
+    for (const ms of [15000, 60000]) {
+        await p.pass(ms);
+        assert.deepEqual([p.map('kiosk'), gone(), tone()], ['idle: Not known', true, 'grey'], ms + ' ms');
+        assert.doesNotMatch(p.id('mt-f-body').textContent, /Its last check passed/);
+    }
+    // the first answers are there and System Health is still out
+    await serve(p, (url) => (url.includes(HEALTH) ? 'hangs' : null), { [LIST]: () => ({ success: true, incidents: [down] }) });
+    await p.pass(5000);
+    assert.deepEqual([p.map('database'), p.map('tablets'), gone()], ['ok: Running', 'idle: Not checked', true]);
+});
+
+test('the database panel keeps its own words on the map while the server is silent', QUICK, async () => {
+    const p = await servedPage();
+    p.run("mt.local = { database: { answers: false, reason: 'ECONNREFUSED', kind: 'unreachable' } }; mt.localMode = 'down'");
+    await serve(p, () => 'lost');
+    await p.pass(15000);
+    assert.deepEqual([p.map('database'), p.map('kiosk')], ['warn: Not reachable', 'idle: Not known']);
+});
+
+test('the live twin follows the map while the server is silent, and a past moment of the playback stays', QUICK, async () => {
+    const devices = [{ device_id: 'a', name: 'Front desk', online: true, seconds_ago: 5, battery_level: 80 }, { device_id: 'b', name: 'Garden', online: false, seconds_ago: 900 }];
+    const named = (p) => { const h = healthy(p.t); Object.assign(h.health.checks.find((c) => c.key === 'tablets'), { detail: { devices } }); return h; };
+    const p = browser();
+    await p.open();
+    p.run("mt.twin = { paint: (m) => { mt.seen = m; }, setBars() {}, stopMotion() {}, play: (list) => { mt.lines = (mt.lines || 0) + list.length; }, dotsBusy: () => [], dotIds: () => [], setAvoid() {} }");
+    await serve(p, undefined, { [HEALTH]: () => named(p) });
+    await p.pass(1000);
+    const said = (id) => p.run(`[mt.seen.parts.${id}.s, mt.seen.parts.${id}.title || '', mt.seen.parts.${id}.sub].join(' | ')`);
+    assert.deepEqual([said('t1'), said('t2'), said('kiosk'), said('admin')], ['ok | Front desk | Online · 80%', 'warn | Garden | Last seen 15 min ago', 'ok |  | Running', 'ok |  | Answering']);
+    // only the overview has no answer: the admin server still answers the other questions
+    await serve(p, (url) => (url.includes(OVERVIEW) ? 500 : null), { [HEALTH]: () => named(p) });
+    await p.pass(15000);
+    assert.deepEqual([said('t1'), said('kiosk'), said('admin')], ['ok | Front desk | Online · 80%', 'ok |  | Running', 'ok |  | Running']);
+    await serve(p, () => 'lost');
+    for (const ms of [15000, 60000]) {
+        await p.pass(ms);
+        assert.deepEqual([said('t1'), said('t2'), said('kiosk'), said('db'), said('tree')], ['off | Front desk | Not known', 'off | Garden | Not known', 'off |  | Not known', 'off |  | Not known', 'off |  | Not known'], ms + ' ms');
+        assert.equal(said('admin'), 'bad |  | Not answering', 'the one that does not answer');
+        // a view that is opened now draws no coloured line for checks and heartbeats from before
+        p.run('mt.twinSeen = null; mt.lines = 0; mtTwinRepaint()');
+        assert.equal(p.run('mt.lines'), 0, ms + ' ms');
+    }
+    // the first answers are there and System Health is still out: the tablets keep their stands
+    await serve(p, (url) => (url.includes(HEALTH) ? 'hangs' : null));
+    await p.pass(5000);
+    assert.deepEqual([said('t1'), said('t2'), said('admin')], ['off | Front desk | Not checked', 'off | Garden | Not checked', 'ok |  | Answering']);
+    await p.last(HEALTH).answer(named(p));
+    assert.equal(said('t1'), 'ok | Front desk | Online · 80%');
+    // the playback shows how it was then
+    p.run("maintenancePlayback.model = () => ({ twin: 'then' }); mt.play = { data: {}, t: 1 }; mtTwinRepaint()");
+    await p.pass(15000);
+    assert.equal(p.run('mt.seen'), 'then');
+});
+
+test('a page that is opened after the status could not be read shows no green of before, although its PC readings are still there', QUICK, async () => {
+    const p = await servedPage();
+    p.leave();
+    await serve(p, () => 'hangs');
+    p.run('refreshMaintenanceDot(true)');
+    await p.pass(8000);
+    await p.open();
+    assert.match(p.head(), NO_ANSWER);
+    assert.deepEqual(boxes(p), WATCHED.map(() => 'idle: Not known'));
 });
 // <Jun Kai end>
