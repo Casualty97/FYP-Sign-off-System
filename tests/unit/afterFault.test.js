@@ -29,6 +29,7 @@ const cpu = (more) => row({ detector: 'spike', kind: 'high', subject: 'cpu', tit
 const kiosk = (more) => row({ detector: 'services', subject: 'kiosk', severity: 'critical', title: 'Kiosk server down (2 checks in a row)', fix: OFFER, ...more });
 const OFFER = { key: 'start-kiosk', label: 'Start the kiosk server', mode: 'approve', state: 'offer' };
 const FIXED = { ...OFFER, state: 'started', at: iso(NOW - 6 * MIN), minutes: 15, check: { state: 'verified', action: true, service: true, wall: true, rounds: 3, wanted: 3, path: null, at: iso(NOW - 5 * MIN) } };
+const UNPROVEN = { ...FIXED, check: { ...FIXED.check, state: 'not-verified', service: false, wall: false, at: iso(NOW - 30000) } };
 const OLD = { look: 'old', last_seen_at: iso(NOW - 90 * MIN) }, CLOSED = { status: 'resolved', look: null, resolved_at: iso(NOW - 2 * MIN), resolved_by: 'auto', closing: { reason: 'quiet' }, fix: null };
 const health = (answers, more) => ({ kioskServer: { answers, open: true, checkedAt: iso(NOW - MIN), stale: false, ...more } });
 
@@ -91,6 +92,9 @@ const STATES = {
     // the server answers after the fix, but its wall page does not load: a person has to look
     'kiosk server, no wall page': [kiosk({ look: 'gone', fix: { ...FIXED, check: { ...FIXED.check, state: 'not-verified', wall: false } } }), { ...mark(true), ...health(true) }, 'Visitors can sign off, but the wall page does not load from the kiosk server. | The fix "Start the kiosk server" started. The kiosk server answers, but the wall page or its data does not load from it. This one needs a person.', 'Fault found', RED, NOW_THERE, 'What happened', true, 'bad: Open since 9:35 am', '1 red'],
     // a fix that failed, and then the server was started by hand
+    // the checks after its fix failed later than the newest check of System Health. The next one that passes counts again
+    'kiosk server, the checks after its fix failed': [kiosk({ look: 'gone', fix: UNPROVEN }), { ...mark(true), ...health(true) }, DOWN + 'The fix "Start the kiosk server" started. The kiosk server did not answer every time. This one needs a person.', 'Fault found', RED, NOW_THERE, 'What happened', true, 'bad: Open since 9:35 am', '1 red'],
+    'kiosk server over after checks that failed': [kiosk({ look: 'gone', fix: UNPROVEN }), { ...mark(true), ...health(true, { checkedAt: iso(NOW - 10000) }) }, BACK + 'The newest check found it working. Its incident closes when it stays that way.', 'Checks passed', IS_BACK, OVER, CLOSES, false, 'over: Found 9:35 am. The newest check did not find it any more', 'none'],
     'kiosk server over after a fix that failed': [kiosk({ look: 'gone', fix: { ...FIXED, state: 'failed', found: 'start' } }), { ...mark(true), ...health(true) }, BACK + 'The newest check found it working. Its incident closes when it stays that way.', 'Checks passed', IS_BACK, OVER, CLOSES, false, 'over: Found 9:35 am. The newest check did not find it any more', 'none'],
     // the questions load again, but a tablet that showed none keeps its empty page until somebody opens it again
     'questions over': [questions({ look: 'gone' }), {}, CAN + MISSED + AGAIN + ' ' + SEEN, 'Fault is over', ALL_WELL, OVER, `Your next step | Look at each tablet | ${AGAIN} The newest check did not find the fault any more. When it stays that way, the incident closes by itself.`, false, 'over: Found 9:35 am. The newest check did not find it any more', '1 amber'],

@@ -134,6 +134,7 @@ function miLook(inc, o = mt.overview || {}) {
     // the same for a step of the visitor path that failed in the newest check
     const run = inc.detector === 'path' ? o.lastRun : null, step = run && (run.steps || []).find((x) => x.key === inc.subject);
     if (answers === false || (step && ['down', 'warn'].includes(step.state))) return '';
+    if (step && ['skipped', 'unknown'].includes(step.state)) return 'old'; // that check could not try the step
     return inc.look === 'old' && answers === true ? 'gone' : miServerUnread(inc, o) ? 'old' : inc.look;
 }
 // the newest check of the kiosk server is too old, so nobody knows how it is now
@@ -189,8 +190,8 @@ function miDownAgain(check, o = mt.overview || {}) {
 }
 
 // Why the page must not say that the fault of this open incident is there now, or '' when it is there: 'gone' and 'old' as in
-// miLook, or 'fixed' when the checks after its fix passed. While a fix runs or is checked, and when the wall page does not load
-// after it, the sentence of the band says so (mtKioskDown), so no other place calls the fault over. o: only for the other
+// miLook, or 'fixed' when the checks after its fix passed. While a fix runs or is checked, and when the checks after it failed
+// (miCheckStage), the sentence of the band says so (mtKioskDown), so no other place calls the fault over. o: only for the other
 // pages, what the header button there was told last (miHeader)
 function miOver(inc, o) {
     const stage = miIsKiosk(inc) && !inc.test && !miDone(inc) ? miFixStage(inc, o) : null;
@@ -556,6 +557,7 @@ function miEffectRows(inc, short) {
         rows.push(['off', 'It was last found ' + miAt(inc.last_seen_at) + ' and has not been checked lately, so whether it is still there is not known.' + (why ? ' ' + why[0] : '')]);
         if (why && why[1]) rows.push(['info', why[1]]);
     }
+    if (over === 'gone') rows.push(['ok', miOverSays(inc).replace('Nothing to do: the', 'The')]);
     if (done || over || short) return rows;
     const run = mt.overview && !mt.failed ? mt.overview.lastRun : null;
     const steps = run && Array.isArray(run.steps) ? run.steps : [];
@@ -853,8 +855,8 @@ function miFaultView(fault) {
     miSet(P.foot, '<div class="mt-foot-links"><button type="button" class="ui-link" data-act="file">Open the incident file</button>' +
         (canFalse ? '<button type="button" class="ui-link mt-false" data-act="false" title="' + miEsc(miFalseHint(inc)) + '">False alarm</button>' : '') + '</div>');
     // Over: one sentence, or the box when a fix ran or something is left to do at the tablets. The old causes are in the incident
-    // file. One that closes while it is shown like this stays small
-    const was = mi.view && mi.view.key === key && !mi.pop ? mi.view : {}, small = done ? !!was.small : miIsOver(inc), box = done ? !!was.box : look === 'fixed' || !!miAtTablets(inc);
+    // file. One that closes while it is shown like this stays small, and step by step help that has begun keeps the whole panel
+    const was = mi.view && mi.view.key === key && !mi.pop ? mi.view : {}, small = done ? !!was.small : miIsOver(inc) && !(typeof maintenanceGuide !== 'undefined' && maintenanceGuide.begun(key, data)), box = done ? !!was.box : look === 'fixed' || !!miAtTablets(inc);
     const from = typeof keyboardHolder === 'function' ? keyboardHolder() : document.activeElement, inside = !!from && fault.contains(from);
     miHoldPanel(fault, { key, small, box }, () => {
         if (small) miSet(P.body, box ? '<div class="mt-todo"><div class="mt-go"><p class="mt-go-k">' + miFixTopic(inc, fix) + '</p>' + miFixHtml(inc, data) + '</div></div>' : miEffectHtml([['ok', miOverSays(inc)]]));
@@ -867,7 +869,7 @@ function miFaultView(fault) {
     // (maintenanceGuide.js), which takes the place of "What to try" and of the flagged line. It is worked out first,
     // because it can put a newer guide into data
     const guide = typeof maintenanceGuide !== 'undefined' ? maintenanceGuide.parts(key, data) : { next: '', found: '', all: '', note: '' };
-    const fixBlock = guide.next && !done && !fix ? '' : '<div class="mt-go"><p class="mt-go-k">' + miFixTopic(inc, fix) + '</p>' + miFixHtml(inc, data) + '</div>';
+    const fixBlock = !done && !fix && (guide.next || miIsOver(inc)) ? '' : '<div class="mt-go"><p class="mt-go-k">' + miFixTopic(inc, fix) + '</p>' + miFixHtml(inc, data) + '</div>';
     miSet(P.body, miEffectHtml(miEffectRows(inc, failed)) + '<div class="mt-todo">' + withItSupport(fixBlock + guide.next + guide.note, undefined, inc.test) + '</div>' +
         '<div class="mt-known">' + (guide.found || '<h4>What was found</h4>' + miFlagHtml(inc)) + miLinkedHtml(inc) + miAdviserHtml(inc) + '</div>' + guide.all);
 }
@@ -1195,6 +1197,9 @@ function miFixStage(inc, o) {
     if (!fix || fix.test) return null;
     const pill = fix.automatic ? 'Fixing by itself' : 'Fixing';
     if (fix.state === 'running') return [miTheFix(fix.label) + ' is running' + (fix.automatic ? ' by itself' : fix.by ? ', approved by ' + fix.by : '') + ', about 30 seconds.', pill, true];
+    const checks = (o || mt.overview || {}).kioskServer || {};
+    // the checks after a start were lost, because the admin server started again meanwhile: a newer check that passed ends the wait
+    if (fix.state === 'started' && !fix.check && !fix.dryRun && inc.look === 'gone' && miMs(checks.checkedAt) > miMs(fix.at)) return null;
     // a dry run started nothing, so the fix still waits
     if (fix.state === 'started' && !fix.dryRun) return miCheckStage(fix, pill, o);
     if (fix.state === 'failed') return [miTheFix(fix.label) + (fix.found === 'start' ? ': the start is recorded as failed.' : ': no clear result is recorded.') + ' ' + miNextOr(fix, 'This one needs a person.'), '', false];
@@ -1204,9 +1209,10 @@ function miFixStage(inc, o) {
 
 // what the checks after a started fix found (verifyFix.js): still checking, passed, or which part is still broken. The
 // fourth item names the band's headline when the kiosk server answers again: 'back' (the checks passed, the incident
-// waits for the health checks to close it) or 'wall' (the server answers, the wall page or its data still does not load).
+// waits for the health checks to close it), 'wall' (the server answers, the wall page or its data still does not load) or
+// 'down' (it did not answer every time, and no check of System Health is newer).
 const miDid = (fix) => (fix.found === 'nothing' ? 'The kiosk server was ' + miBusy(fix) + ', so ' + miNone(fix) : miTheFix(fix.label) + ' started');
-function miCheckStage(fix, pill, o) {
+function miCheckStage(fix, pill, o = mt.overview || {}) {
     const check = fix.check, nothing = fix.found === 'nothing', did = nothing || fix.sure ? miDid(fix) : 'The checks after ' + miFixSays(fix.label) + ' failed';
     if (!check && nothing) return [miDid(fix) + '. The next checks show whether the kiosk server works.', '', false];
     if (!check) return [miTheFix(fix.label) + ' finished. The next checks show whether it worked.', pill, true];
@@ -1214,7 +1220,7 @@ function miCheckStage(fix, pill, o) {
     const down = miDownAgain(check, o);
     if (down) return ['The checks after ' + miFixSays(fix.label) + ' passed, but the check ' + miAt(new Date(down).toISOString()) + ' got no answer again. ' + miNextOr(fix, 'This one needs a person.'), '', false];
     if (check.state === 'verified') return [nothing || fix.sure ? (nothing ? 'The kiosk server was ' + miBusy(fix) + ': ' : miTheFix(fix.label) + ' worked: ') + maintenanceVerdict.fixProof(check) : 'The checks after ' + miFixSays(fix.label) + ' passed. ' + MI_START_LOST, 'Checks passed', true, 'back'];
-    if (!check.service) return [did + '. The kiosk server did not answer every time. ' + miNextOr(fix, 'This one needs a person.'), '', false];
+    if (!check.service) return [did + '. The kiosk server did not answer every time. ' + miNextOr(fix, 'This one needs a person.'), '', false, miMs(check.at) > miMs((o.kioskServer || {}).checkedAt) ? 'down' : ''];
     return [did + '. The kiosk server answers, but the wall page or its data does not load from it. This one needs a person.', '', false, 'wall'];
 }
 
@@ -1325,7 +1331,7 @@ function miGoToPanel() {
 function miBandFix(inc) {
     if (inc.test) return 'test';
     const fix = miFix(inc, miData(inc.id)), check = miFixCheck(fix);
-    const over = miLook(inc) === 'gone';
+    const over = miIsOver(inc);
     if (!fix || fix.test) return over ? 'over' : null;
     if (fix.state === 'running' || (fix.state === 'started' && !fix.dryRun && (!check || check.state === 'checking'))) return 'running';
     if ((check && check.state === 'verified' && !miDownAgain(check)) || over) return 'over';

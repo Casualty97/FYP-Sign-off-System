@@ -564,6 +564,25 @@ test('a fix of an incident keeps its block when the incident has the step by ste
     assert.ok(p.body().indexOf('<p class="mt-go-q">The fix</p>') > 0 && p.body().indexOf('<p class="mt-go-q">The fix</p>') < p.body().indexOf(BOX));
 });
 
+test('the panel keeps the whole help while it has begun, also when one check does not find the fault', async () => {
+    const w = await world(), p = await openPage(w), small = () => !p.body().includes('mt-known');
+    const look = (more) => { p.run('incidentsList = [{ ...incidentsList[0], look: "gone", ...' + JSON.stringify(more || {}) + ' }]; mi.moved = 0; mi.view = null;'); p.paint(); };
+    look();
+    assert.equal(small(), true, 'nobody has begun it');
+    // the first press is out: what it brings, or why it was refused, has its place
+    p.next.POST.push('late');
+    p.run('incidentsList = [{ ...incidentsList[0], look: "found" }]');
+    p.paint();
+    p.click('guide-checks');
+    look();
+    assert.equal(small(), false);
+    await p.release();
+    look();
+    assert.deepEqual([small(), p.acts()], [false, DISK]);
+    has(p.text(), 'The newest check did not find the fault any more.');
+    hasNot(p.text(), 'Nothing to do', 'A person has to look at this one');
+});
+
 test('no incident is loaded for a regular check while the box is not open', async () => {
     const w = await world(), p = await openPage(w);
     await p.go('guide-checks');

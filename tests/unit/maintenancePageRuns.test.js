@@ -379,12 +379,14 @@ test('on the other pages the header button, the number, System Health and the Da
         'its fix runs': [kioskFix({ state: 'running' }), true, [FAULT, '1 red', NEEDS, 1]],
         'its fix is being checked': [kioskFix({ check: { state: 'checking' } }), true, [FAULT, '1 red', NEEDS, 1]],
         'the wall page does not load after its fix': [kioskFix({ check: checked({ state: 'not-verified', wall: false }) }), true, [FAULT, '1 red', NEEDS, 1]],
+        'the checks after its fix failed later than the newest check': [kioskFix({ check: checked({ state: 'not-verified', service: false, wall: false, at: iso(AT - 30000) }) }), true, [FAULT, '1 red', NEEDS, 1]],
         'the checks after its fix passed, the look is older': [kioskFix({ check: checked() }, { look: 'found' }), true, [IS_BACK, 'none', OVER, 0]],
         'down again after that': [kioskFix({ check: checked() }), false, [FAULT, '1 red', NEEDS, 1]],
         'over, and a tablet needs a hand': [questions(), true, [WELL, '1 amber', NEEDS, 1]],
+        'the newest check skipped that step': [questions({ subject: 'save', title: 'A sign off is not saved' }), true, ['Not checked', '1 amber', NEEDS, 1], { lastRun: { ...status(AT).lastRun, steps: steps().map((x) => (x.key === 'save' ? { ...x, state: 'skipped' } : x)) } }],
         'questions there now': [questions({ look: 'found' }), true, [WELL, '1 red', NEEDS, 1]]
     };
-    for (const [name, [inc, answers, expected]] of Object.entries(table)) assert.deepEqual(await elsewhere(inc, state(inc, answers)), expected, name);
+    for (const [name, [inc, answers, expected, more]] of Object.entries(table)) assert.deepEqual(await elsewhere(inc, state(inc, answers, more)), expected, name);
 });
 
 test('the number is worked out again with every newer state of the server, and an older answer never replaces a newer one', QUICK, async () => {
