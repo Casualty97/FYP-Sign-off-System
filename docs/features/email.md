@@ -81,7 +81,26 @@ The email is an extra, so a kiosk that nobody gave a mail account is a normal ki
 - While the code is `not-set-up`, no email is due. The sign off is saved as always, the tablet promises no email and the log gets no error line. Every other code is tried, because a running server can still hold the login that worked last.
 - `GET /api/parameters` then says that both email switches are off, so the page of the visitors shows "Disabled" and "Visitor email disabled". The saved switches stay as they are. The page reads them once, when it is opened. **After a mail account is entered, load the page on every open tablet again.** The emails go out before that too, only the words on the tablet are old.
 - "Send the email again" and the email about a Lost & Found report answer that no mail account is set up.
-- A server that starts without the file makes a new one with nothing in it, so a lost account looks like none. The mail check then asks the database whether an email went out or a mail login worked in the last 30 days. When one did, the check fails with "The saved mail account is gone", and the second failed check opens an incident. When the database does not answer within 2 seconds, the check says that it is not known, and the next round asks again.
+- A server that starts without the file makes a new one with nothing in it, so a lost account looks like none. The mail check then asks the database whether an email went out or a mail login worked in the last 30 days. When one did, the check fails with "The saved mail account is gone", and the second failed check opens an incident. When the database does not answer within 2 seconds, the check says "Not checked yet", and the next round asks again.
+
+**One state for every page** (27 Dec 2026)
+
+`current()` in the same file gives the state that System Health, Maintenance & Diagnostics, the Mail Account page, the incidents and the password reset all use: the code, whether it is a fault, the status, the time and the words. It asks the file first and then the newest login, whoever made it. A login only counts for the account it was made with, so after a change the answer is "Not checked yet".
+
+| Code | Words on every page | Fault |
+|---|---|---|
+| `not-set-up` | Mail is not set up | no |
+| `gone` | The saved mail account is gone | yes |
+| `unreadable` | The saved mail account cannot be read | yes |
+| `incomplete` | The saved mail account is not complete | yes |
+| `not-checked` | Not checked yet | no |
+| `too-old` | Not checked recently (Maintenance only, after about 40 minutes without a login) | no |
+| `ready` | Ready to send | no |
+| `refused`, `unreachable`, `later`, `certificate`, `other` | the five sentences in mailFault.js | yes |
+
+- A fault is "down" on System Health, and the second failed check opens an incident. While this server still holds a login that works, a file that is gone or damaged only needs a look: "Emails still go out until this server starts again". No incident opens then.
+- The incident of a file that is gone, damaged or not complete has that as its title, and its steps say to enter the account again. When somebody took the account out on purpose, "False alarm" keeps it quiet while the PC runs.
+- `ofRow()` reads the words of rows, incidents and visitor checks that were saved before. A row says what it said then.
 
 **The two switches of the visitor email** (Kiosk Settings, step 8, 26 Dec 2026)
 

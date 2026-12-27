@@ -25,7 +25,7 @@ test('a passed path check without a tablet, and one whose email step gave no ans
     assert.deepEqual([none.text, none.dot], ['The sign off checks passed.', 'Checks passed']);
     const mail = mv.verdict(status({ mail: { state: 'unknown', summary: 'Mail is not set up' } }, { readiness: ready({ noAnswer: [{ step: 'mail', why: 'not-set-up' }] }) }), { now: NOW });
     assert.equal(mail.text, 'The sign off checks passed.');
-    assert.match(mail.sub, /^No tablet has reported today\. Email is not set up\. /);
+    assert.match(mail.sub, /^No tablet has reported today\. Mail is not set up\. /);
 });
 
 // the incident part of the page, with stand-ins for what it reads and draws

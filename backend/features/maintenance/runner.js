@@ -234,7 +234,7 @@ function startOnServer({ port, host, cert }) {
         db: () => probes.database({ pool: db.sidePool('maintenance', 1) }),
         questions: () => probes.questions({ request }),
         save: ({ trigger }) => save.run({ trigger }),
-        mail: () => probes.mail({ emailCheck: healthRecorder.latest('email'), maxAgeMs: healthRecorder.maxAgeMs('email') })
+        mail: () => probes.mail(require('../email/state').current({ maxAgeMs: healthRecorder.maxAgeMs('email') }))
     });
     require('./wallPresence').start();
     // the first overview after a start then finds its two database connections open

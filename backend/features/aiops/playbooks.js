@@ -11,6 +11,7 @@ const { MISSING_TABLE, NO_QUESTIONS } = require('../maintenance/probes');
 const { PHOTO_FAILED } = require('../maintenance/saveCheck');
 const { shapeOf, riseSpan } = require('./detectors');
 const { tabletSteps } = require('./tabletCard');
+const mailAccount = require('../email/state');
 const key = (name) => `[[${name}]]`;
 const step = (text, live = null) => (live ? { text, live } : { text });
 const OPEN_TASK_MANAGER = `Press ${key('Ctrl')} + ${key('Shift')} + ${key('Esc')} to open Task Manager.`;
@@ -253,18 +254,23 @@ const MAIL_TELL = 'You can sign off as usual, but the email may not arrive.';
 const MAIL_CLOSES = '**Mail Account** (System Admin only) shows at once whether it works again. This incident closes by itself later, up to 40 minutes after that. Emails that were not sent meanwhile are not sent again by themselves.';
 function mailSteps(incident) {
     // refused: a sign in was refused earlier in this incident (incidents.js), so the password is never called fine
-    const said = String(evidenceOf(incident).summary || ''), refused = evidenceOf(incident).refused === true;
+    const { code } = mailAccount.ofRow({ status: 'down', summary: evidenceOf(incident).summary }), refused = evidenceOf(incident).refused === true;
     const EARLIER = 'The login was refused earlier in this incident, so the password may be wrong too.';
-    if (/reach/i.test(said)) return { steps: [
+    if (mailAccount.FILE_FAULTS.includes(code)) return { steps: [
+        `Open **Mail Account** in the sidebar (System Admin only), enter the account again and press **Save**. The kiosk asks the mail server first and saves only a login that works.${code === 'unreadable' ? ' It keeps a copy of the damaged file.' : ''}`,
+        'If you do not know the password, call the person who looks after the email account of the kiosk. If you do not know who that is, ask IT.',
+        ...(code === 'gone' ? ['If somebody took the account out on purpose, nothing is broken. A System Admin then presses **False alarm** on this incident, and it stays quiet while the PC runs. After the PC was off it can open again, for 30 days at most.'] : [])
+    ] };
+    if (code === 'unreachable') return { steps: [
         'Open any website on the server PC. If none opens, the PC has no internet: check its network cable or Wi-Fi.',
         refused ? EARLIER : 'Leave the password as it is: the mail server was not reached, so nothing is known about the password.',
         `When websites open, ${MAIL_PAGE.replace('Open', () => 'open')}. If the mail server still cannot be reached, ask IT. What they need is under **For the technical team**.`
     ], team: ['Does the network let the server PC reach the mail server? Gmail uses port 465, Outlook port 587.'] };
-    if (/later/i.test(said)) return { steps: ['Wait an hour. The mail server answers and asks to try later, for example after many sign ins or emails in a short time.',
+    if (code === 'later') return { steps: ['Wait an hour. The mail server answers and asks to try later, for example after many sign ins or emails in a short time.',
         `${refused ? EARLIER : 'Do not make a new password for this.'} After the wait: ${MAIL_PAGE.replace('Open', () => 'open')} once.`, 'If it says the same the next day, ask IT.'] };
-    if (/certificate/i.test(said)) return { steps: ['Compare the date and the time of the server PC with your phone. With a wrong date the mail server cannot be trusted.',
+    if (code === 'certificate') return { steps: ['Compare the date and the time of the server PC with your phone. With a wrong date the mail server cannot be trusted.',
         'If they are wrong, ask IT to set the clock. If they are right, ask IT: something in the network may stand between this PC and the mail server.', `After that: ${MAIL_PAGE.replace('Open', () => 'open')}.`] };
-    if (/log in/i.test(said)) return { steps: [`${MAIL_PAGE}. If it now says that the mail server cannot be reached, ask IT to look at the internet of this PC first.`,
+    if (code === 'refused') return { steps: [`${MAIL_PAGE}. If it now says that the mail server cannot be reached, ask IT to look at the internet of this PC first.`,
         'If it still says that it cannot log in, call the person who looks after the email account of the kiosk. Only that person should make a new password.',
         'If you do not know who that is, ask IT.'],
         team: ['For a Gmail account, make a new **App Password** in the Google Account of the kiosk: **Security**, **2-Step Verification**, **App passwords**.',

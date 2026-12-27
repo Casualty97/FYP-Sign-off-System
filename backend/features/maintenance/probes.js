@@ -70,7 +70,7 @@ function tooOld(check, maxAgeMs, now) {
     const at = Date.parse(check.at);
     return !Number.isFinite(at) || (Number.isFinite(now) ? now : Date.now()) - at > maxAgeMs;
 }
-const NOT_RECENT = 'Not checked recently', NOT_YET = 'Not checked yet', MAIL_NOT_SET_UP = 'Mail is not set up';
+const NOT_RECENT = 'Not checked recently', NOT_YET = 'Not checked yet';
 
 // 1. The start screen: the kiosk page itself (/feedback, which the static files answer with a redirect to /feedback/). The detail says whether the schedule has the kiosk open now and what
 // the System Health check last saw of the kiosk server (:3003), with when it saw it
@@ -139,15 +139,13 @@ async function questions({ request }) {
     return result('ok', ms, `${list.length} question${list.length === 1 ? '' : 's'} load`, { count: list.length });
 }
 
-// 4. Mail: what the System Health mail check last saw (it logs in every 30 minutes). No time and no login of its own.
-// A result older than maxAgeMs (the 30 minutes plus two health rounds and a minute) is not shown as ready or failing.
-function mail({ emailCheck, maxAgeMs, now }) {
-    if (!emailCheck) return result('unknown', null, NOT_YET);
-    if (emailCheck.status === 'unknown') return result('unknown', null, MAIL_NOT_SET_UP);
-    if (tooOld(emailCheck, maxAgeMs, now)) return result('unknown', null, NOT_RECENT);
-    if (emailCheck.status === 'ok') return result('ok', null, 'Ready to send');
-    return result('warn', null, `Not ready: ${emailCheck.summary || 'the mail login failed'}`);
+// 4. Mail: how the mail account stands (current() in email/state.js), with the newest login that System Health, the Mail
+// Account page or the background checks made. No time and no login of its own. Without mail a sign off still works, so a
+// fault only needs a look
+function mail({ status, words }) {
+    if (status === 'down') return result('warn', null, `Not ready: ${words}`);
+    return result(['ok', 'warn'].includes(status) ? status : 'unknown', null, words);
 }
 
-module.exports = { makeRequester, selfHost, startScreen, database, questions, mail, STEP_TIMEOUT_MS, MISSING_TABLE, NO_QUESTIONS, NOT_RECENT, NOT_YET, MAIL_NOT_SET_UP };
+module.exports = { makeRequester, selfHost, startScreen, database, questions, mail, STEP_TIMEOUT_MS, MISSING_TABLE, NO_QUESTIONS, NOT_RECENT, NOT_YET };
 // <Jun Kai end>

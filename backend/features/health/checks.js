@@ -1,7 +1,7 @@
 // Owner: Role 3, Jun Kai.
 // Health checks behind the admin System Health page. Every check answers
 // { key, label, status: ok | warn | down | unknown | off, summary, detail, latencyMs } and never throws. off: switched
-// off on purpose (Ollama while the Local AI models switch is off), never a problem.
+// off on purpose (Ollama while the Local AI models switch is off) or a mail account that nobody set up, never a problem.
 const os = require('os');
 const fs = require('fs');
 const http = require('http');
@@ -169,38 +169,41 @@ function checkKiosk() {
 // archive deletes sign offs, so the first question alone is not enough
 const HAD_ACCOUNT = ['SELECT 1 AS found FROM feedback WHERE email_sent_at >= NOW() - INTERVAL 30 DAY LIMIT 1',
     "SELECT 1 AS found FROM health_check_results WHERE check_key = 'email' AND status = 'ok' AND checked_at >= UTC_TIMESTAMP() - INTERVAL 30 DAY LIMIT 1"];
-// The answer of the check when an account was there, or when nobody knows, and null when there was none
-async function lostAccount(base) {
+const { WORDS } = mailAccount;
+const notChecked = (hint, error) => ({ status: 'unknown', summary: WORDS['not-checked'], detail: { code: 'not-checked', hint, ...(error ? { error } : {}) } });
+const ENTER = 'Enter the account again on the Mail Account page';
+async function neverOrLost() {
     const answers = await Promise.all(HAD_ACCOUNT.map((sql) => withTimeout(query('all', sql, []), 2000, 'MySQL').then((rows) => rows.length > 0, (error) => error.message)));
-    if (answers.includes(true)) return { ...base, status: 'down', summary: 'The saved mail account is gone', detail: { state: 'gone', hint: 'Enter it again on the Mail Account page' }, latencyMs: null };
+    if (answers.includes(true)) return { status: 'down', summary: WORDS.gone, detail: { code: 'gone', hint: ENTER } };
     const error = answers.find((answer) => answer !== false);
-    return error === undefined ? null : { ...base, status: 'unknown', summary: 'Not known whether a saved mail account got lost, because the database did not say', detail: { state: 'not-known', error }, latencyMs: null };
+    return error === undefined ? { status: 'off', summary: WORDS['not-set-up'], detail: { code: 'not-set-up' } } : notChecked('The database did not say whether a mail account got lost', error);
+}
+
+// file: what the settings file says (email/state.js), set or a fault. This server may still hold the login it read before
+// the file broke. While that one works, emails go out and nothing is failing yet
+async function tryLogin(file) {
+    const { value, ms } = await timed(() => withTimeout(emailService.checkEmailService(), 15000, 'SMTP check'))
+        .catch((error) => ({ value: { fault: 'unreachable', sender: 'the saved account', error: error.message }, ms: null })); // no answer in 15 s
+    const works = value.available && value.verified, broken = file === 'set' ? null : file, { sender, service: provider } = value;
+    if (works && broken) return { status: 'warn', summary: `${WORDS[broken]}. Emails still go out until this server starts again`, detail: { code: broken, provider, sender, hint: ENTER }, latencyMs: ms };
+    if (works) return { status: 'ok', summary: `${WORDS.ready}: ${provider || 'SMTP'} login works, ${ms} ms`, detail: { code: 'ready', provider, sender }, latencyMs: ms };
+    const code = broken || (Object.hasOwn(FAULTS, value.fault) ? value.fault : 'other');
+    return { status: 'down', summary: WORDS[code], detail: { code, sender, error: value.error || 'verification failed', hint: broken ? ENTER : 'Check the Mail Account page' }, latencyMs: ms };
+}
+
+let started = 0;
+async function checkEmail(force = false) {
+    const kept = mailAccount.newestCheck();
+    if (!force && kept && Math.abs(Date.now() - kept.at) < EMAIL_CACHE_MS) return { ...kept.check, cached: true };
+    const mark = emailConfigMark(), file = mailAccount.ofFile(), at = Date.now(), nr = ++started;
+    let answer = file === 'not-set-up' ? await neverOrLost() : await tryLogin(file);
+    if (emailConfigMark() !== mark) answer = notChecked('The mail account was changed during this check, so press the button again');
+    const { status, summary, detail: { code } } = answer, check = { key: 'email', label: 'Email (SMTP)', latencyMs: null, ...answer };
+    // "not checked" is no answer: the next one who asks gets a new check
+    if (code !== 'not-checked') mailAccount.keep({ mark, file, nr, at, code, status, words: status === 'ok' ? WORDS.ready : summary, check });
+    return check;
 }
 // <Jun Kai end>
-
-async function tryLogin(base) {
-    try {
-        const { value, ms } = await timed(() => withTimeout(emailService.checkEmailService(), 15000, 'SMTP check'));
-        return value.available && value.verified
-            ? { ...base, status: 'ok', summary: `${value.service || 'SMTP'} login works, ${ms} ms`, detail: { provider: value.service, sender: value.sender }, latencyMs: ms }
-            : { ...base, status: 'down', summary: FAULTS[value.fault] || FAULTS.other, detail: { sender: value.sender, error: value.error || 'verification failed', hint: 'Check the Mail Account page' }, latencyMs: ms };
-    } catch (error) {
-        // no answer in 15 s. A check without a sender counts as a mail account that is not set up, but here one was tried
-        return { ...base, status: 'down', summary: FAULTS.unreachable, detail: { sender: 'the saved account', error: error.message }, latencyMs: null };
-    }
-}
-
-let emailCache = { at: 0, result: null, mark: null };
-async function checkEmail(force = false) {
-    const base = { key: 'email', label: 'Email (SMTP)' };
-    const mark = emailConfigMark(); // the answer about one mail account says nothing about the next one
-    if (!force && emailCache.result && emailCache.mark === mark && Date.now() - emailCache.at < EMAIL_CACHE_MS) return { ...emailCache.result, cached: true };
-    const lost = mailAccount.ofFile() === 'not-set-up' ? await lostAccount(base) : null;
-    if (lost?.status === 'unknown') return lost; // not kept: the next check asks again
-    const result = lost || await tryLogin(base);
-    emailCache = { at: Date.now(), result, mark };
-    return result;
-}
 
 function cpuTimes() {
     let idle = 0;

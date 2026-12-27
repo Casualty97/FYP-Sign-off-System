@@ -62,8 +62,8 @@ function createRecorder({ checks, db, now = () => Date.now(), getSettings = () =
         console.warn(code === 'ER_NO_SUCH_TABLE' ? MISSING_TABLE : `[aiops] health results ${what} failed: ${error.message}`);
     }
 
-    // a mail account that is not set up is 'unknown' (nothing to watch), not 'down'. One that got lost stays 'down'
-    const mailNotSetUp = (check) => check.detail?.state !== 'gone' && ((!!check.detail && !check.detail.sender) || /not set up/i.test(check.summary || ''));
+    // a mail account that nobody set up is saved as 'unknown' (nothing to watch): the strip of 24 hours has no 'off'
+    const mailNotSetUp = (check) => check.detail?.code === 'not-set-up';
     function toResult(check) {
         return {
             key: check.key,
@@ -155,8 +155,8 @@ function createRecorder({ checks, db, now = () => Date.now(), getSettings = () =
             if (email) {
                 results.push(toResult(email));
                 retryEmail(results[results.length - 1], startedAt);
-                // the database did not say whether an account got lost (health/checks.js): asked again in the next round
-                if (email.detail?.state === 'not-known') state.emailDueAt = 0;
+                // no answer, for example because the database did not say whether an account got lost: asked again in the next round
+                if (email.detail?.code === 'not-checked') state.emailDueAt = 0;
             }
             const at = Number.isNaN(Date.parse(all.checkedAt)) ? new Date(now()).toISOString() : all.checkedAt;
             const entry = { at, results };

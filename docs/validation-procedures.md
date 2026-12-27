@@ -167,11 +167,11 @@ Who and where: the owner, first on the mail provider's website, then on the admi
 3. On the admin page open "Mail Account" (System Admins only). Type the new app password and press "Save". The
    password goes in through this page only. Never put it into `backend/config/defaults/emailConfig.json`, because
    that file is tracked.
-4. Press "Check again". The status must read "Connected: the kiosk can send email".
+4. Press "Check again". The status must read "Ready to send".
 5. Press "Send test" and check that the test email arrives.
 6. Stop the kiosk and start it again, to see that it also starts with the new login. The change itself needs no
    restart: both servers use the new login from the next email on (`docs/features/email.md`).
-7. Open "Mail Account" again and check that the status still reads "Connected: the kiosk can send email".
+7. Open "Mail Account" again and check that the status still reads "Ready to send".
 
 Check without showing the value: the status text, the test email, and the time of the save. This prints a time and
 no content:
@@ -180,12 +180,12 @@ no content:
 (Get-Item backend\data\emailConfig.json).LastWriteTime
 ```
 
-- Pass: the status reads "Connected" after the restart, the test email arrived, and the old app password is gone
+- Pass: the status reads "Ready to send" after the restart, the test email arrived, and the old app password is gone
   from the provider's list.
-- Fail: the status reads "The kiosk cannot send email".
+- Fail: the status reads "Cannot log in to the mail server".
 - Undo: there is no way back to the old app password and none is wanted. If the new one does not work, create
   another one and save it again.
-- Stop when the status still reads "The kiosk cannot send email" after a second new app password.
+- Stop when the status still reads "Cannot log in to the mail server" after a second new app password.
 
 ### Step B: the database login of the kiosk
 

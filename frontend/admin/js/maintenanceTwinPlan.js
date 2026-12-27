@@ -314,6 +314,7 @@ const maintenanceTwinPlan = (() => {
     // at once. Heartbeats after a health check play at their real place inside the minute between the two checks.
     const BEAT_STEP_MS = 30000;
     const HEALTH_LEG = { database: 'adminDb', kiosk: 'adminKiosk', email: 'adminEmail' };
+    // off is not here: nobody set the mail account up, so there is nothing to watch and no line to it
     const RAN = { ok: 'graphite', warn: 'amber', down: 'red' };
     const STEP_KEY = { ok: 'violet', warn: 'amber', down: 'red' };
     function events(seen, { run = null, checkedAt = null, checks = null } = {}) {
@@ -336,9 +337,6 @@ const maintenanceTwinPlan = (() => {
             next.health = String(checkedAt);
             const byKey = {};
             (Array.isArray(checks) ? checks : []).forEach((c) => { if (c && c.key) byKey[c.key] = c; });
-            // a mail account that is not set up has nothing to watch (the same rule as healthRecorder.js): no red line to it
-            const mail = byKey.email;
-            if (mail && ((mail.detail && !mail.detail.sender) || /not set up/i.test(mail.summary || ''))) delete byKey.email;
             const legs = Object.keys(HEALTH_LEG).filter((k) => byKey[k] && RAN[byKey[k].status]).map((k) => ({ path: HEALTH_LEG[k], tone: RAN[byKey[k].status] }));
             if (legs.length) list.push({ kind: 'health', delay: t, legs });
             const tab = byKey.tablets;

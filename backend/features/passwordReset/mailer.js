@@ -94,6 +94,8 @@ async function ready() {
     if (outbox()) return true;
     return emailService.emailReady();
 }
+// "not set up" is only said when that is known (email/state.js). Every other reason is a fault
+const notSetUp = () => require('../email/state').current().code === 'not-set-up';
 
 async function send(to, mail, kind) {
     const file = outbox();
@@ -110,6 +112,7 @@ async function send(to, mail, kind) {
 
 module.exports = {
     ready,
+    notSetUp,
     sendReset: (to, details) => send(to, resetMail(details), 'reset'),
     sendChanged: (to, details) => send(to, changedMail(details), 'changed'),
     sendEmailChanged: (to, details) => send(to, emailChangedMail(details), 'email-changed'),

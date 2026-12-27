@@ -10,6 +10,7 @@ const db = require('../../core/db');
 const paths = require('../../core/paths');
 const { readJson, writeJsonAtomic } = require('../../core/jsonFile');
 const configStore = require('./configStore');
+const mailAccount = require('./state');
 const heldBack = require('./heldBack');
 const { ONE_ADDRESS } = require('./visitorLimit');
 
@@ -40,7 +41,7 @@ router.get('/status', auth.requireAuth, async (req, res) => {
         const provider = cfg.provider || 'gmail';
         const account = (cfg[provider] && cfg[provider].user) || '';
         const configured = !!account && (provider !== 'custom' || !!cfg.custom.host);
-        const login = configured ? await require('../health/checks').checkEmail(req.query.refresh === '1') : null;
+        const login = await require('../health/checks').checkEmail(req.query.refresh === '1');
         let sent = { n: null, last: null };
         try {
             sent = await one("SELECT COUNT(*) AS n, MAX(email_sent_at) AS last FROM feedback WHERE email_sent = 1 AND email_sent_at >= NOW() - INTERVAL 7 DAY");
@@ -55,7 +56,8 @@ router.get('/status', auth.requireAuth, async (req, res) => {
                 sender: cfg.senderEmail || account,
                 configured,
                 problem,
-                login: login && { status: login.status, summary: login.summary, latencyMs: login.latencyMs, cached: !!login.cached },
+                state: mailAccount.current(), // the code and the words that every page uses
+                login: { hint: login.detail.hint || null, latencyMs: login.latencyMs, cached: !!login.cached },
                 sent7d: sent.n === null || sent.n === undefined ? null : Number(sent.n),
                 lastSentAt: sent.last ? new Date(sent.last).toISOString() : null,
                 heldBack: { ...heldBack.lastDay(), oneDevice: ONE_ADDRESS },

@@ -19,7 +19,7 @@ let healthHistory = null;  // GET /api/admin/health/history: { from, slotMs, slo
 let healthHistoryAt = 0;
 let healthHistoryNote = '';
 
-// off: switched off on purpose (Ollama while Local AI models is off), never counted as a problem
+// off: switched off on purpose (Ollama while Local AI models is off) or never set up (the mail account), never counted as a problem
 const HEALTH_STATUS_LABEL = { ok: 'Healthy', warn: 'Needs a look', down: 'Down', unknown: 'Unknown', off: 'Off' };
 const HEALTH_STATUS_TONE = { ok: 'ok', warn: 'warn', down: 'down', unknown: 'muted', off: 'muted' };
 const HEALTH_ICON_NAME = { database: 'database', kiosk: 'monitor', disk: 'disk', server: 'server', ollama: 'brain', email: 'mail', tablets: 'tablet', automation: 'clock', incidents: 'alert' };
@@ -52,6 +52,7 @@ function healthDetailLines(check) {
         // <Jun Kai end>
         case 'kiosk': return [d.status ? `Probe: ${d.status}` : null, d.hint];
         case 'email': return [check.limited ? 'Check now was pressed 5 times in 5 minutes, so this is the kept result. Try again in a few minutes.' : null,
+            d.code !== 'not-set-up' ? null : healthIsSystemAdmin() ? { link: 'Enter an account on the Mail Account page', page: 'email-management' } : 'A System Admin can enter an account on the Mail Account page.', // <Jun Kai/>
             d.sender ? `Sender ${d.sender}` : null, d.error ? `Error: ${d.error}` : null, d.hint];
         // <Jun Kai start>
         // CPU and memory are the summary; the graphs and the forecast live on the Hardware page
@@ -101,7 +102,7 @@ const HEALTH_NOTES = {
     database: ['MySQL database', '<div>Sends the database one small question and times the answer. Slower than 1 second is amber. No answer within 5 seconds is red.</div>'],
     kiosk: ['Kiosk server', '<div>Asks for the kiosk\'s feedback page on port 3003. Any answer except a server error counts as running.</div><div>The kiosk server is the second program that npm start runs, beside the admin server. It gives the wall screen on this PC its pages. The tablets load theirs from the admin server, so they keep working while the kiosk server is down.</div>'],
     ollama: ['Local AI (Ollama)', '<div>Asks Ollama on this PC which AI models are installed. No model is amber, no answer within 4 seconds is red. When the features that use it are switched off on the AI Settings page, this card is grey and Ollama is not asked.</div><div>It has no 24 hour strip, because it is checked only while this page is open.</div>'],
-    email: ['Email', '<div>Tries the mail login. The result is kept for 5 minutes and marked "cached", because every try talks to the mail provider. Check now tries again at once, up to 5 times in 5 minutes; after that it shows the kept result.</div>'],
+    email: ['Email', '<div>Tries the mail login. The result is kept for 5 minutes and marked "cached", because every try talks to the mail provider. Check now tries again at once, up to 5 times in 5 minutes; after that it shows the kept result.</div><div>Grey when nobody entered a mail account: visitors sign off as usual and get no email.</div>'],
     disk: ['Disk space', '<div>The used share of the drive the project is on. It turns amber and red at the alert lines set on the Hardware page (85 % and 95 % unless changed).</div>'],
     server: ['Server PC', '<div>CPU use measured over 0.4 seconds and the memory in use. Amber and red follow the alert lines of the Hardware page, where the graphs and the forecast are.</div>'],
     tablets: ['Tablets', '<div>Counts the devices that have the feedback page open and reported in time. Once a tablet has a name, only the named ones decide: amber when none of them reported within Offline after. Grey when no device has reported yet.</div><div>Any browser with the feedback page open counts, also one on a PC, because the page cannot tell a tablet from another device. Give each real tablet a name in the table under the cards: it then stays in the list, however many phones of visitors come after it.</div>'],
@@ -115,6 +116,7 @@ const healthWarnings = (check) => (check && check.detail && Array.isArray(check.
 
 function renderHealthCard(check) {
     const tone = HEALTH_STATUS_TONE[check.status] || 'muted';
+    const word = check.key === 'email' && check.status === 'off' ? 'Not set up' : HEALTH_STATUS_LABEL[check.status] || check.status; // <Jun Kai/>
     const lines = healthDetailLines(check).filter(Boolean).map((line) => {
         if (typeof line === 'string') return `<div>${escapeHtmlSafe(line)}</div>`;
         if (line.link) return `<div><button type="button" class="health-card-link" data-page="${escapeHtmlSafe(line.page)}">${escapeHtmlSafe(line.link)}</button></div>`;
@@ -127,7 +129,7 @@ function renderHealthCard(check) {
                 <div class="health-card-icon">${uiIcon(HEALTH_ICON_NAME[check.key] || 'server', 18)}</div>
                 <div class="health-card-heading">
                     <div class="health-card-title">${label}${healthNote(check.key)}</div>
-                    <div class="health-card-side">${uiPill(tone, HEALTH_STATUS_LABEL[check.status] || check.status)}</div>
+                    <div class="health-card-side">${uiPill(tone, word)}</div>
                 </div>
             </div>
             <div class="health-card-summary">${escapeHtmlSafe(check.summary || '')}${check.cached ? '<span class="health-cached">cached</span>' : ''}</div>
@@ -212,7 +214,7 @@ function renderHealthCards() {
     } else {
         const byKey = new Map(((healthLast && healthLast.checks) || []).map((check) => [check.key, check]));
         // the checks that need a look come first, under their own heading (12 Nov 2026 design); the ones switched off
-        // on purpose go last, under theirs
+        // on purpose or never set up go last, under theirs
         const statusOf = (key) => (byKey.has(key) ? byKey.get(key).status : null);
         const look = visible.filter((key) => byKey.has(key) && !['ok', 'off'].includes(statusOf(key)));
         const off = visible.filter((key) => statusOf(key) === 'off');
@@ -224,7 +226,7 @@ function renderHealthCards() {
         cardsOf(look);
         if (look.length && rest.length) heading('#fine', 'Healthy');
         cardsOf(rest);
-        if (off.length && (look.length || rest.length)) heading('#off', 'Switched off');
+        if (off.length && (look.length || rest.length)) heading('#off', off.includes('email') ? 'Switched off or not set up' : 'Switched off');
         cardsOf(off);
         const keys = items.map((item) => item.key);
         const markup = items.map((item) => item.html);
@@ -286,9 +288,11 @@ function renderHealthSummary() {
     const counts = { ok: 0, warn: 0, down: 0, unknown: 0 };
     for (const check of checks) counts[check.status] = (counts[check.status] || 0) + 1;
     counts.unknown += Math.max(0, visible.length - checks.length); // a card that was switched on just now has no result either
+    // a mail account that nobody set up stands with the checks that are switched off
+    const offWords = checks.some((check) => check.key === 'email' && check.status === 'off') ? 'switched off or not set up' : 'switched off';
     // only a check that was healthy counts as healthy: one without a result or switched off never does
     const calm = counts.unknown ? (counts.ok ? `No faults found, ${counts.unknown === 1 ? '1 check' : `${counts.unknown} checks`} gave no result` : 'No check has a result yet')
-        : counts.ok ? 'All checks healthy' : 'Every check here is switched off';
+        : counts.ok ? 'All checks healthy' : `Every check here is ${offWords}`;
     const time = new Date(healthLast.checkedAt).toLocaleTimeString('en-SG', { hour: 'numeric', minute: '2-digit', second: '2-digit' });
     const old = Math.abs(Date.now() - healthLast.readAt) > 90000; // three rounds of this page (startHealthPolling)
     // settings files that need a look (backend/core/settingsFile.js) are told here, because a card can be hidden
@@ -299,12 +303,12 @@ function renderHealthSummary() {
     const state = counts.down ? 'down' : counts.warn || files.length || (notes && !old) ? 'warn' : counts.unknown || !counts.ok || old ? 'muted' : 'ok';
     const line = state === 'down' ? `${plural(counts.down, 'check is', 'checks are')} down`
         : counts.warn ? `${plural(counts.warn, 'check needs', 'checks need')} a look`
-            : files.length ? `${plural(files.length, 'settings file needs', 'settings files need')} a look` : old ? `Last checked at ${time}` : notes ? `${counts.unknown ? 'No faults found' : counts.ok ? 'All checks answer' : 'Every check here is switched off'}, ${plural(notes, 'warning', 'warnings')} to read` : calm;
+            : files.length ? `${plural(files.length, 'settings file needs', 'settings files need')} a look` : old ? `Last checked at ${time}` : notes ? `${counts.unknown ? 'No faults found' : counts.ok ? 'All checks answer' : `Every check here is ${offWords}`}, ${plural(notes, 'warning', 'warnings')} to read` : calm;
     const parts = [];
     if (counts.down) parts.push(`${counts.down} down`);
     if (counts.warn) parts.push(`${counts.warn} need${counts.warn === 1 ? 's' : ''} a look`);
     if (counts.unknown) parts.push(`${counts.unknown} unknown`);
-    if (counts.off) parts.push(`${counts.off} switched off`);
+    if (counts.off) parts.push(`${counts.off} ${offWords}`);
     const lookAt = counts.down || counts.warn || counts.unknown;
     const sub = parts.length ? `${counts.ok} healthy, ${parts.join(', ')}.${lookAt ? ' The ones to look at are listed first.' : ''}` : `All ${counts.ok} checks on this page are healthy.`;
     // the top of the page names the cards that carry the warnings
@@ -313,7 +317,7 @@ function renderHealthSummary() {
     if (counts.warn) shown.push([counts.warn, counts.warn === 1 ? 'needs a look' : 'need a look']);
     if (counts.down) shown.push([counts.down, 'down']);
     if (counts.unknown) shown.push([counts.unknown, 'unknown']);
-    if (counts.off) shown.push([counts.off, 'off']);
+    if (counts.off) shown.push([counts.off, offWords]);
     setHealthStatus(state, line, [...files.map((file) => file.text), old ? `These results are from ${time}, no newer ones came since.` : '', sub, ...warned].filter(Boolean).join(' '), shown);
     if (at) at.textContent = `Checked at ${time}`;
 }
