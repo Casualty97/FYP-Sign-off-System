@@ -18,6 +18,7 @@ const LIST_MAX = 200;
 
 const { createOneRead } = require('../maintenance/oneRead');
 const signOffNow = require('./signOffNow');
+const bothSides = require('./bothSides');
 
 // Every query here runs on a small pool of its own, so the feed never takes a connection that a save is waiting for. The open
 // sheets have another one, because one sheet asks up to nine questions and they would keep the lists of every page waiting
@@ -35,9 +36,9 @@ const sender = (ask, out = 0) => async (sql, params) => {
     out += 1;
     try { return await ask(sql, params); } finally { out -= 1; }
 };
-const send = sender(query), sendSheet = sender(on('twin-sheet'));
-async function pageQuery(sql, params) {
-    const answer = send(sql, params);
+const send = sender(query), sendSheet = sender(on('twin-sheet')), sendSaved = sender(on('twin-saved'));
+async function pageQuery(sql, params, ask = send) {
+    const answer = ask(sql, params);
     let timer;
     // when the PC slept, the answer can have come in as well: it is read first, and only then the wait ends
     const waited = new Promise((resolve, reject) => { timer = setTimeout(() => setImmediate(reject, noAnswer()), READ_MS); });
@@ -78,6 +79,9 @@ const BETWEEN_SQL = `SELECT ${COLUMNS} FROM submission_traces
     WHERE received_at >= ? AND received_at <= ? ORDER BY received_at, id LIMIT ?`;
 const BETWEEN_MAX = 2000;
 const between = (from, to, { run = pageQuery } = {}) => run(BETWEEN_SQL, [new Date(from), new Date(to), BETWEEN_MAX]);
+// the saved feedback of the same stretch that has no such row
+// (on a pool of its own: when the feedback table is locked, the reads of the journeys still get their answer)
+const savedAlone = (from, to) => bothSides.savedAlone(from, to, (sql, params) => pageQuery(sql, params, sendSaved));
 
 // One sign off, for a link to it: by its feedback number, or by the moment it arrived. With the time of each wall's load
 // itself, because a wall can have the leaf before the server hears that the save went through
@@ -141,7 +145,7 @@ function readDisplay(read) {
 // the tests.
 async function recent(asked, { run = pageQuery, now = Date.now, display = chosenTree } = {}) {
     const [traces, screens] = await Promise.all([run(LIST_SQL, [listLimit(asked)]), run(WALLS_SQL)]);
-    return { at: new Date(now()).toISOString(), traces, walls: wallsOf(screens), display: readDisplay(display) };
+    return { at: new Date(now()).toISOString(), traces: bothSides.onceEach(traces), walls: wallsOf(screens), display: readDisplay(display) };
 }
 
 function wallsOf(screens) {
@@ -292,7 +296,7 @@ function createTwinFeed({ read = readFingerprint, checkMs = CHECK_MS, heartbeatM
 }
 
 module.exports = {
-    createTwinFeed, recent, between, signOff, treeLine, pageQuery, listLimit, formatEvent, fingerprintKey, reportOnce,
+    createTwinFeed, recent, between, savedAlone, signOff, treeLine, pageQuery, listLimit, formatEvent, fingerprintKey, reportOnce,
     LIST_SQL, BETWEEN_SQL, BETWEEN_MAX, FINGERPRINT_SQL, CHECK_MS, LIFETIME_MS, MAX_CLIENTS, LIST_DEFAULT, LIST_MAX
 };
 // <Jun Kai end>

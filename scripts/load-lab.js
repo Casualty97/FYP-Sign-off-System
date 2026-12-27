@@ -19,26 +19,16 @@
 // <Jun Kai start>
 const fs = require('fs');
 const os = require('os');
-const net = require('net');
 const path = require('path');
 const http = require('http');
 const https = require('https');
 const crypto = require('crypto');
-const { spawn } = require('child_process');
 const lab = require('./load-lab/lab');
 const steady = require('./load-lab/steady');
+const { ROOT, COPY_PREFIX, sleep, readLines, portFree, waitFor, makeCopy, removeCopy, visitor, visitorKit, startServers, stopServers, labDb,
+    tracesOf, savedRows, cleanUp } = require('./load-lab/parts');
 
-const ROOT = path.resolve(__dirname, '..');
-const GUARD = path.join(__dirname, 'load-lab', 'guard.js');
-const { REQUEST_TIMEOUT_MS, LEAF_WAIT_MS } = lab;
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-// reads a file straight away; null while it is not there yet (or, for JSON, not fully written yet)
-const readOrNull = (file, asJson) => {
-    try {
-        const text = fs.readFileSync(file, asJson ? 'utf8' : undefined);
-        return asJson ? JSON.parse(text) : text;
-    } catch { return null; }
-};
+const { LEAF_WAIT_MS } = lab;
 
 const arg = (name) => {
     const found = process.argv.slice(2).find((a) => a === `--${name}` || a.startsWith(`--${name}=`));
@@ -56,71 +46,6 @@ process.on('SIGINT', () => {
     stopping = true;
     console.log('\nCtrl+C: finishing the requests that are on their way, then cleaning up...');
 });
-
-const portFree = (p) => new Promise((resolve) => {
-    const probe = net.createServer().once('error', () => resolve(false)).once('listening', () => probe.close(() => resolve(true)));
-    probe.listen(p, '127.0.0.1');
-});
-
-// --- the throwaway copy: backend (without its settings, certificates and cache), database and package.json.
-// Nothing is linked: the server finds its packages through NODE_PATH, and frontend and assets are empty folders
-// because the lab only calls the API.
-function makeCopy() {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kiosk-load-lab-'));
-    const skip = new Set(['data', 'cache', 'certs', '.env', 'node_modules'].map((n) => path.join(ROOT, 'backend', n)));
-    fs.cpSync(path.join(ROOT, 'backend'), path.join(dir, 'backend'), { recursive: true, filter: (src) => !skip.has(src) });
-    fs.cpSync(path.join(ROOT, 'database'), path.join(dir, 'database'), { recursive: true });
-    fs.copyFileSync(path.join(ROOT, 'package.json'), path.join(dir, 'package.json'));
-    for (const empty of ['frontend', 'assets', path.join('backend', 'data')]) fs.mkdirSync(path.join(dir, empty), { recursive: true });
-    // the anomaly checks would watch the lab's own load and ask a local model about it: off in the copy
-    fs.writeFileSync(path.join(dir, 'backend', 'data', 'aiops-settings.json'), JSON.stringify({ enabled: false }));
-    return dir;
-}
-
-// Removes the copy only when it is the lab's own folder in temp and holds no link that leads outside it
-function removeCopy(dir) {
-    if (!dir) return 'no copy was made';
-    const temp = fs.realpathSync(os.tmpdir());
-    if (path.dirname(fs.realpathSync(dir)) !== temp || !path.basename(dir).startsWith('kiosk-load-lab-')) return `kept ${dir}: it is not the lab's own temp folder`;
-    const links = [];
-    const walk = (folder) => {
-        for (const entry of fs.readdirSync(folder, { withFileTypes: true })) {
-            const full = path.join(folder, entry.name);
-            if (fs.lstatSync(full).isSymbolicLink()) links.push(full);
-            else if (entry.isDirectory()) walk(full);
-        }
-    };
-    walk(dir);
-    if (links.length) return `kept ${dir}: it holds a link (${links[0]}), so it was not deleted`;
-    fs.rmSync(dir, { recursive: true, force: true });
-    return 'removed';
-}
-
-// --- requests
-function caller(base, ca) {
-    const lib = base.startsWith('https:') ? https : http;
-    return (method, route, { body, localAddress, agent, timeoutMs = REQUEST_TIMEOUT_MS, raw = false } = {}) => new Promise((resolve) => {
-        const started = Date.now();
-        const data = body === undefined ? null : Buffer.from(JSON.stringify(body));
-        const req = lib.request(`${base}${route}`, {
-            method, agent, localAddress, ca, timeout: timeoutMs,
-            headers: Object.assign({ Accept: 'application/json' }, data ? { 'Content-Type': 'application/json', 'Content-Length': data.length } : {}),
-        }, (res) => {
-            const chunks = [];
-            res.on('data', (c) => chunks.push(c));
-            res.on('end', () => {
-                const text = Buffer.concat(chunks).toString('utf8');
-                let json = null;
-                if (!raw) { try { json = JSON.parse(text); } catch { /* not JSON */ } }
-                resolve({ status: res.statusCode, json, text, ms: Date.now() - started, message: json && (json.message || json.error) });
-            });
-        });
-        req.on('timeout', () => { req.destroy(Object.assign(new Error('timeout'), { code: 'LAB_TIMEOUT' })); });
-        req.on('error', (e) => resolve({ status: 0, ms: Date.now() - started, timedOut: e.code === 'LAB_TIMEOUT', networkError: e.code !== 'LAB_TIMEOUT', message: e.message }));
-        if (data) req.write(data);
-        req.end();
-    });
-}
 
 // One wall screen, as the real 2D and 3D walls do it: one live events connection to the kiosk server, and the leaves
 // fetched again whenever it says the tree changed. Reports when each expected visitor's name first shows up.
@@ -162,41 +87,6 @@ function wallWatcher(base, ca, call) {
     };
 }
 
-// --- one visitor: questions, photo, processed photo, sign off, as the kiosk sends them
-async function visitor(ctx, { name, email, localAddress, agent }) {
-    const ms = {};
-    const started = Date.now();
-    const fail = (at, r) => ({ ok: false, name, failedAt: at, kind: lab.failureKind(r), status: r.status, ms });
-    const q = await ctx.call('GET', '/api/feedback/questions', { localAddress, agent });
-    ms.questions = q.ms;
-    if (q.status !== 200) return fail('questions', q);
-    const photo = await ctx.call('POST', '/api/feedback/save-photo', { localAddress, agent, body: { photo: ctx.photo, userName: name, device: 'kiosk' } });
-    ms.photo = photo.ms;
-    if (photo.status !== 200) return fail('photo', photo);
-    const processed = await ctx.call('POST', '/api/feedback/save-processed-photo', { localAddress, agent, body: { photo: ctx.photo, userName: name, device: 'kiosk', theme: 'nature' } });
-    ms.processed = processed.ms;
-    if (processed.status !== 200) return fail('processed photo', processed);
-    ctx.wall.expect(name); // before sending: the wall may fetch the leaf before the reply gets back here
-    const submit = await ctx.call('POST', '/api/feedback/submit-feedback', {
-        localAddress, agent, body: {
-            userData: {
-                name, email, pledge: ctx.pledge.text, pledgeTopic: ctx.pledge.topic,
-                photoId: photo.json && photo.json.photoId, processedPhotoId: processed.json && processed.json.processedPhotoId,
-                answers: ctx.answers,
-            },
-            device: 'kiosk', theme: 'nature',
-        },
-    });
-    ms.submit = submit.ms;
-    if (submit.status !== 200 || !submit.json || !submit.json.success) {
-        ctx.wall.forget(name);
-        return fail('sign off', submit);
-    }
-    ms.total = Date.now() - started;
-    ctx.wall.replied(name, Date.now());
-    return { ok: true, name, ms, doneAt: Date.now() };
-}
-
 async function tablet(ctx, { seq, index, count }) {
     const agent = new ctx.lib.Agent({ keepAlive: true, maxSockets: 1, ca: ctx.ca });
     const out = [];
@@ -210,62 +100,6 @@ async function tablet(ctx, { seq, index, count }) {
         agent.destroy();
     }
     return out;
-}
-
-function readLines(file) {
-    try { return fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)); } catch { return []; }
-}
-
-// --- the lab database (test copy only): checks before, traces during, clean up after
-async function labDb(env) {
-    const mysql = require('mysql2/promise');
-    const conn = await mysql.createConnection({
-        host: env.DB_HOST || '127.0.0.1', port: Number(env.DB_PORT) || 3306, user: env.DB_USER, password: env.DB_PASSWORD, database: env.DB_NAME,
-    });
-    const [[{ db }]] = await conn.query('SELECT DATABASE() AS db');
-    if (db !== env.DB_NAME) { await conn.end(); throw new Error(`connected to ${db}, not ${env.DB_NAME}`); }
-    return conn;
-}
-const visitorsOf = async (conn, prefix) => {
-    const [rows] = await conn.query('SELECT u.id AS userId, u.name, f.id AS feedbackId FROM users u LEFT JOIN feedback f ON f.user_id = u.id WHERE u.name LIKE ?', [`${prefix}%`]);
-    return rows;
-};
-async function tracesOf(conn, prefix) {
-    const ids = (await visitorsOf(conn, prefix)).map((r) => r.feedbackId).filter(Boolean);
-    if (!ids.length) return [];
-    try {
-        const [rows] = await conn.query('SELECT feedback_id, line_ms, gate_ms, save_ms, reply_ms, waited_behind FROM submission_traces WHERE feedback_id IN (?)', [ids]);
-        return rows;
-    } catch { return []; }
-}
-// every feedback row of the run with its number of answers and whether both photos are named in it
-async function savedRows(conn, prefix) {
-    const [rows] = await conn.query('SELECT u.name, f.id AS feedbackId, (SELECT COUNT(*) FROM feedback_answers a WHERE a.feedback_id = f.id) AS answers, '
-        + '(f.photo_path IS NOT NULL AND f.processed_photo_path IS NOT NULL) AS photos FROM users u LEFT JOIN feedback f ON f.user_id = u.id WHERE u.name LIKE ?', [`${prefix}%`]);
-    return rows;
-}
-async function cleanUp(conn, prefix) {
-    const rows = await visitorsOf(conn, prefix);
-    const userIds = [...new Set(rows.map((r) => r.userId))];
-    const feedbackIds = rows.map((r) => r.feedbackId).filter(Boolean);
-    if (feedbackIds.length) {
-        try { await conn.query('DELETE FROM submission_traces WHERE feedback_id IN (?)', [feedbackIds]); } catch { /* no traces table */ }
-        await conn.query('DELETE FROM feedback_answers WHERE feedback_id IN (?)', [feedbackIds]);
-        await conn.query('DELETE FROM feedback WHERE id IN (?)', [feedbackIds]);
-    }
-    if (userIds.length) await conn.query('DELETE FROM users WHERE id IN (?)', [userIds]);
-    const left = await visitorsOf(conn, prefix);
-    return { users: userIds.length, signOffs: feedbackIds.length, left: left.length };
-}
-
-async function waitFor(check, ms, every = 300) {
-    const until = Date.now() + ms;
-    while (Date.now() < until) {
-        const value = await check();
-        if (value) return value;
-        await sleep(every);
-    }
-    return null;
 }
 
 const fmt = (s) => (s === null || s === undefined ? '-' : s >= 10000 ? `${Math.round(s / 1000)} s` : `${(s / 1000).toFixed(1)} s`);
@@ -302,7 +136,7 @@ const fmtP50 = (spread) => (spread.p50 === null && spread.n ? `n=${spread.n}` : 
         result.header = await lab.runHeader({ root: ROOT, conn });
         // a run that was stopped hard (closed window, killed process) could not clean up: its visitors and copy go now,
         // unless another lab is still running (its server writes a sample every 250 ms)
-        const copies = fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith('kiosk-load-lab-')).map((n) => {
+        const copies = fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith(COPY_PREFIX)).map((n) => {
             const dir = path.join(os.tmpdir(), n);
             const times = [dir, path.join(dir, 'samples.jsonl')].map((p) => { try { return fs.statSync(p).mtimeMs; } catch { return 0; } });
             return { dir, lastActiveMs: Math.max(...times) };
@@ -323,72 +157,22 @@ const fmtP50 = (spread) => (spread.p50 === null && spread.n ? `n=${spread.n}` : 
         result.visitorsAlreadyInDb = Number(known);
         if (!Number(questions)) throw new Error(`${env.DB_NAME} has no active questions, so a sign off cannot be made`);
 
-        copy = makeCopy();
+        // the anomaly checks would watch the lab's own load and ask a local model about it: off in the copy
+        copy = makeCopy({ settings: { 'aiops-settings.json': { enabled: false } } });
         // the main server and the kiosk server, both from the copy and both under the guard, with the same random
         // key and secret (the real two servers share theirs too)
         const plan = lab.serverPlan({ copy, port });
         const files = plan[0].files;
         const kioskFiles = plan[1].files;
         const secrets = { secret: crypto.randomBytes(32).toString('hex'), key: crypto.randomBytes(32).toString('hex') };
-        for (const one of plan) {
-            const log = fs.openSync(one.log, 'a');
-            const child = spawn(process.execPath, ['-r', GUARD, one.script], {
-                cwd: copy, stdio: ['ignore', log, log], windowsHide: true,
-                env: lab.serverEnv({ env, port, kioskPort: lab.kioskPortOf(port), nodePath: path.join(ROOT, 'node_modules'), files: one.files, ...secrets }),
-            });
-            fs.closeSync(log);
-            const entry = { ...one, child, exited: null };
-            child.on('exit', (code) => { entry.exited = code; });
-            servers.push(entry);
-        }
-
-        for (const one of servers) {
-            const guard = await waitFor(() => readOrNull(one.files.marker, true), 30000);
-            if (!guard) throw new Error(`the lab's ${one.name} server did not confirm that mail is recorded and outside connections are blocked`);
-            if (one.name === 'main') result.guard = { mail: guard.mail, network: guard.network };
-        }
-
-        // each server must answer and name the test database itself: its own answer decides, not the settings it got
-        const certFile = path.join(copy, 'backend', 'certs', 'selfsigned.pem');
-        let ctx = null;
-        let kioskCall = null;
-        for (const one of servers) {
-            let db = null;
-            const ready = await waitFor(async () => {
-                if (one.exited !== null) return 'exited';
-                const ca = one.name === 'main' ? readOrNull(certFile) || undefined : undefined; // the kiosk server is plain http
-                const base = `${ca ? 'https' : 'http'}://127.0.0.1:${one.port}`;
-                const call = caller(base, ca);
-                const r = await call('GET', '/api/test-db', { timeoutMs: 3000 });
-                if (r.status !== 200) return null;
-                db = r.json && r.json.database;
-                if (one.name === 'main') ctx = { base, ca, call, lib: ca ? https : http };
-                else kioskCall = { base, call };
-                return 'up';
-            }, 90000, 1000);
-            if (ready !== 'up') {
-                const tail = String(readOrNull(one.log) || '').split('\n').slice(-15).join('\n');
-                throw new Error(`the lab's ${one.name} server did not start${ready === 'exited' ? ` (it stopped with code ${one.exited})` : ''}.\n${tail}`);
-            }
-            if (db !== env.DB_NAME) throw new Error(`the lab's ${one.name} server uses the database ${db}, not ${env.DB_NAME}. Stopped before any visitor.`);
-        }
-
-        const sharp = require('sharp');
-        // the kiosk sends its camera photo as a PNG (frontend/feedback/js/photo.js); a smooth 1280 x 720 PNG is about as big
-        const noise = crypto.randomBytes(64 * 36 * 3);
-        const png = await sharp(noise, { raw: { width: 64, height: 36, channels: 3 } }).resize(1280, 720).png().toBuffer();
-        result.photoKb = Math.round(png.length / 1024);
-        const parameters = JSON.parse(fs.readFileSync(path.join(copy, 'backend', 'data', 'parametersConfig.json'), 'utf8'));
-        const preset = ((parameters.contentSettings || {}).pledgePresets || []).find((p) => p && p.text && p.topic);
-        const [qs] = await conn.query('SELECT id, question_type FROM questions WHERE is_active = 1');
-        const answers = {};
-        for (const row of qs) answers[row.id] = row.question_type === 'rating' ? '4' : row.question_type === 'text' ? 'Load lab visit' : 'Yes';
-        Object.assign(ctx, {
-            run,
-            photo: `data:image/png;base64,${png.toString('base64')}`,
-            pledge: preset ? { text: preset.text, topic: preset.topic } : { text: 'I pledge to save energy', topic: 'sustainable-living' },
-            answers,
-        });
+        const envOf = (one) => lab.serverEnv({ env, port, kioskPort: lab.kioskPortOf(port), nodePath: path.join(ROOT, 'node_modules'), files: one.files, ...secrets });
+        await startServers({ plan, copy, envOf, dbName: env.DB_NAME, servers });
+        const [mainServer, kioskCall] = servers;
+        result.guard = { mail: mainServer.guard.mail, network: mainServer.guard.network };
+        const kit = await visitorKit({ conn, copy });
+        const { photoKb, answers } = kit;
+        result.photoKb = photoKb;
+        const ctx = { base: mainServer.base, ca: mainServer.ca, call: mainServer.call, lib: mainServer.lib, run, ...kit };
         // the wall screens get the tree from the kiosk server, which checks the database for changes every 2 s
         ctx.wall = wall = wallWatcher(kioskCall.base, undefined, kioskCall.call);
         await sleep(5000); // the wall connects and the servers finish their start up work before the first visitor
@@ -462,11 +246,7 @@ const fmtP50 = (spread) => (spread.p50 === null && spread.n ? `n=${spread.n}` : 
             try { result.cleanUp = await cleanUp(conn, prefix); } catch (e) { result.cleanUp = { error: e.message }; exitCode = 1; }
             await conn.end().catch(() => {});
         }
-        for (const { child } of servers) {
-            if (child.exitCode !== null) continue;
-            child.kill();
-            await waitFor(() => child.exitCode !== null || child.signalCode !== null, 10000, 200);
-        }
+        await stopServers(servers);
         try { result.copy = removeCopy(copy); } catch (e) { result.copy = `not removed: ${e.message}`; }
         result.endedAt = new Date().toISOString();
         const outDir = path.join(ROOT, 'backend', 'data', 'load-lab');

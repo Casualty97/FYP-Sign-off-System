@@ -4454,6 +4454,21 @@ Backup includes all files in the uploads directory.`;
 
 // ==================== 18. SAVED THEMES ROUTES ====================
 
+// <Jun Kai start> A theme is an object of colours. The database gives a JSON column back already read, so a theme that was
+// saved as a text comes back as a text, and reading that text once more threw inside the callback and ended the server.
+const isThemeData = (data) => data !== null && typeof data === 'object' && !Array.isArray(data);
+// a damaged theme comes back without colours: the page opens and the theme can be deleted
+function readThemeData(stored) {
+    let data = stored;
+    if (typeof stored === 'string') { try { data = JSON.parse(stored); } catch { data = null; } }
+    return isThemeData(data) ? data : {};
+}
+// the text to save, or null for anything that is no theme. An object nested thousands of levels deep cannot be written
+function writeThemeData(data) {
+    if (!isThemeData(data)) return null;
+    try { return JSON.stringify(data); } catch { return null; }
+}
+// <Jun Kai end>
 
 // GET /api/admin/saved-themes
 // Get all saved themes for the current logged-in user
@@ -4483,12 +4498,7 @@ router.get('/saved-themes', auth.requireAuth, (req, res) => {
         }
         
         // Parse JSON theme_data for each theme
-        const themes = rows.map(row => ({
-            ...row,
-            theme_data: typeof row.theme_data === 'string' 
-                ? JSON.parse(row.theme_data) 
-                : row.theme_data
-        }));
+        const themes = rows.map(row => ({ ...row, theme_data: readThemeData(row.theme_data) })); // <Jun Kai/>
         
         console.debug(`✅ Loaded ${themes.length} saved themes for user ${adminUserId}`);
         res.json({ success: true, themes });
@@ -4511,6 +4521,10 @@ router.post('/saved-themes', auth.requireAuth, (req, res) => {
             error: 'Theme name and theme data are required' 
         });
     }
+    // <Jun Kai start>
+    const themeDataJson = writeThemeData(theme_data);
+    if (themeDataJson === null) return res.status(400).json({ success: false, error: 'The colours of this theme could not be read. Reload the page and save the theme again.' });
+    // <Jun Kai end>
     
     // Check current theme count for this user
     const countQuery = 'SELECT COUNT(*) as count FROM saved_themes WHERE admin_user_id = ?';
@@ -4538,7 +4552,6 @@ router.post('/saved-themes', auth.requireAuth, (req, res) => {
             INSERT INTO saved_themes (admin_user_id, theme_name, theme_data, is_active)
             VALUES (?, ?, ?, ?)
         `;
-        const themeDataJson = JSON.stringify(theme_data);
         const insertTheme = () => db.run(insertQuery, [adminUserId, theme_name, themeDataJson, is_active ? 1 : 0], function(insertErr) {
             if (insertErr) {
                 console.error('❌ Error saving theme:', insertErr);
@@ -4810,12 +4823,7 @@ router.get('/saved-themes/active', auth.requireAuth, (req, res) => {
         }
         
         // Parse JSON theme_data
-        const theme = {
-            ...row,
-            theme_data: typeof row.theme_data === 'string' 
-                ? JSON.parse(row.theme_data) 
-                : row.theme_data
-        };
+        const theme = { ...row, theme_data: readThemeData(row.theme_data) }; // <Jun Kai/>
         
         console.debug(`✅ Active theme loaded for user ${adminUserId}`);
         res.json({ success: true, theme });

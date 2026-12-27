@@ -249,7 +249,7 @@ test('what became of the email', () => {
         [{}, { savedAt: NOW + 5 * SEC }, 'not-recorded: Nothing is recorded about it, so it is not known whether one was sent.'],
         [{}, { savedAt: NOW - 30 * SEC }, 'not-recorded: Nothing is recorded about it, so it is not known whether one was sent.'],
         [{ state: 'something new' }, {}, 'not-recorded: Nothing is recorded about it, so it is not known whether one was sent.'],
-        [{}, { outcome: 'error' }, 'not-started: None was sent, because the server hit an error right after the save.'],
+        [{}, { outcome: 'error' }, 'not-started: None is recorded. The server answered this sign off with an error. After that an email goes out only when the visitor sends the same again or staff send it.'],
         [{}, { outcome: 'save_unknown', saved: 'unknown', ...unread }, 'not-started: None was sent, because the visitor was not told that the feedback is saved.'],
         [{}, { outcome: 'error', saved: 'not-saved' }, 'not-saved: None was due, because this sign off was not saved.'],
         [{}, { outcome: 'daily_limit', saved: 'not-saved' }, 'not-saved: None was due, because this sign off was not saved. Its email address had reached the daily limit.']
@@ -528,7 +528,8 @@ test('what became of the email that staff sent again: from its record or the Aud
     const written = rows.map((r) => (r.id === 25 ? { ...r, email_sent_at: date(NOW - MIN) } : r));
     assert.match((await email([press(5, 'RESEND_VISITOR_EMAIL')], {}, {}, written))[1], /^The mail server last took one at 10:18 am\./);
     assert.deepEqual(await email([], {}, { resent: () => { throw new Error('down'); } }), ['failed', FAILED + ' Whether staff sent it again could not be read.', undefined, true]);
-    assert.deepEqual(await email([press(2)], { email_state: null, outcome: 'error' }), ['not-started', 'None was sent, because the server hit an error right after the save.' + BACK, NOW - 2 * MIN, true]);
+    assert.deepEqual(await email([press(2)], { email_state: null, outcome: 'error' }), ['not-started', 'None is recorded. The server answered this sign off with an error. After that an email goes out only when the visitor sends the same again or staff send it.' + BACK, NOW - 2 * MIN, true]);
+    assert.deepEqual(await email([press(2)], { email_state: null, outcome: 'save_unknown' }), ['not-started', 'None was sent, because the visitor was not told that the feedback is saved.' + BACK, NOW - 2 * MIN, true]);
     assert.deepEqual(await email([], { email_state: null }), ['not-recorded', 'Nothing is recorded about it, so it is not known whether one was sent.', undefined, true]);
     for (const email_state of ['sent', 'none']) assert.equal((await email([press(2)], { email_state }))[3], false, 'nobody can send that one again from here');
     // a number that another sign off has now: its emails say nothing about this one

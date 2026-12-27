@@ -61,11 +61,14 @@ function createQuestionElement(question, questionNumber) {
     questionGroup.setAttribute('data-question-id', question.id);
     
     const requiredIndicator = question.is_required ? ' *' : '';
-    const translatedQuestionText = translateKnownDynamicText(question.question_text);
+    // <Jun Kai start> what staff typed stands in attributes too, so its quote signs are escaped as well (navigation.js)
+    const originalText = escapePassportHtml(question.question_text);
+    const translatedQuestionText = escapePassportHtml(translateKnownDynamicText(question.question_text));
+    // <Jun Kai end>
     const answerPlaceholder = getDynamicLanguageText().answerPlaceholder;
     
     let questionHTML = `
-        <label class="question-label" data-question-number="${questionNumber}" data-original-text="${question.question_text}" data-required="${question.is_required ? 'true' : 'false'}">${questionNumber}. ${translatedQuestionText}${requiredIndicator}</label>
+        <label class="question-label" data-question-number="${questionNumber}" data-original-text="${originalText}" data-required="${question.is_required ? 'true' : 'false'}">${questionNumber}. ${translatedQuestionText}${requiredIndicator}</label>
     `;
     
     // Generate appropriate input based on question type
@@ -150,11 +153,11 @@ function createQuestionElement(question, questionNumber) {
                                 <input 
                                     type="radio" 
                                     name="q${question.id}" 
-                                    value="${option.option_label}"
+                                    value="${escapePassportHtml(option.option_label)}"
                                     ${question.is_required ? 'required' : ''}
                                     onclick="resetInactivityTimer()"
                                 >
-                                <span data-dynamic-option data-original-text="${option.option_label}">${translateKnownDynamicText(option.option_label)}</span>
+                                <span data-dynamic-option data-original-text="${escapePassportHtml(option.option_label)}">${escapePassportHtml(translateKnownDynamicText(option.option_label))}</span>
                             </label>
                         `).join('')}
                     </div>

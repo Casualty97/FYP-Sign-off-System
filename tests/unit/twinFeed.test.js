@@ -488,12 +488,15 @@ test('the lists of all pages come through while many sheets of different sign of
     t.mock.timers.enable({ apis: ['setTimeout'] });
     try {
         queries.length = 0;
-        answer = (sql, params, pool) => (pool === 'twin-sheet 2' ? new Promise((resolve) => { ends.push(resolve); }) : []);
+        answer = (sql, params, pool) => (/^twin-s/.test(pool) ? new Promise((resolve) => { ends.push(resolve); }) : []);
         const sheets = Array.from({ length: 60 }, (_, i) => twinFeed.signOff(String(9000 + i)).catch((error) => error.code));
         for (let i = 0; i < 12; i += 1) await settle();
         assert.equal(ends.length, 100, 'two questions each, and over 100 none is sent');
+        // the same while the feedback table is locked and an incident file waits for it
+        sheets.push(twinFeed.savedAlone(0, 1).catch((error) => error.code));
+        await settle();
         assert.deepEqual((await recent()).traces, []);
-        assert.deepEqual([...new Set(queries.map((q) => q.pool))], ['twin-sheet 2', 'twin-feed 2']);
+        assert.deepEqual([...new Set(queries.map((q) => q.pool))], ['twin-sheet 2', 'twin-saved 2', 'twin-feed 2']);
         t.mock.timers.tick(8000);
         assert.deepEqual([...new Set(await Promise.all(sheets))], ['ETIMEDOUT']);
     } finally {
