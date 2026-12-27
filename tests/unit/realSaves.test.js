@@ -66,6 +66,12 @@ test('a list that was cut only proves the time it reaches back to', async () => 
     assert.deepEqual((({ state, n }) => [state, n])((await reading(Array(8).fill(ERROR), { cut: NOW - 7 * MIN, alone: [{ id: 9, t: NOW - 3 * MIN }] })).said), ['read', 0]);
 });
 
+test('a row whose time cannot be read is left out, and does not break the answer', async () => {
+    const run = async () => [{ ...ERROR, received_at: new Date(NaN) }, ...rowsOf([SAVED, ERROR, ERROR, ERROR])];
+    const said = count(await read({ run, savedAlone: async () => ({ rows: [], cut: null }), now: NOW }));
+    assert.deepEqual([said.state, said.n, said.last], ['read', 3, iso(NOW - MIN)]);
+});
+
 test('newer sign offs whose journeys the table did not take are not known, and never "none"', async () => {
     // waiting: when the sign offs came in that are only in memory (trace/traceStore.js unrecorded)
     const said = async (kinds, waiting) => (({ state, n }) => [state, n])(count(await read({ run: async () => rowsOf(kinds), savedAlone: async () => ({ rows: [], cut: null }), now: NOW,
