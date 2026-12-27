@@ -96,6 +96,7 @@ function mtBuild() {
     mtQ('#mt-twin-large').addEventListener('close', () => {
         E.map.after(E.twin);
         mtTwinKeepOff();
+        mtTwinMore();
         E.more.focus({ preventScroll: true });
     });
     pathEl.querySelectorAll('.mt-view button').forEach((b) => { E.view[b.dataset.view] = b; b.addEventListener('click', () => mtSetView(b.dataset.view)); });
@@ -449,6 +450,7 @@ function mtPaintLive() {
     // a past moment in the playback shows the readings saved then (mtPlayGo), so the live ones wait until it ends
     if (mt.twin && key !== mt.barsKey && !mt.play) mt.twin.setBars(v);
     mt.barsKey = key;
+    mtTwinMore();
     MT_READ.forEach(([k]) => {
         const el = mt.el.hw[k], x = Number.isFinite(v[k]) ? Math.round(mtClamp(v[k], 0, 100)) : null, text = x === null ? 'n/a' : x + '%';
         if (el.b.dataset.v === text) return;
@@ -655,6 +657,23 @@ function mtTwinLarger() {
     mtQ('.va-dialog-inner', box).append(mt.el.twin);
     box.showModal();
     mtTwinKeepOff();
+    mtTwinMore();
+}
+
+// the larger view has room for one more line of names and values on each label (maintenanceTwinPlan.details); in the card,
+// where the labels stay small, there is none. During the playback it holds the values of that moment only
+function mtTwinMore() {
+    if (!mt.twin || !mt.twinIn) return;
+    const p = mt.play, w = typeof rf === 'object' && rf ? rf : null;
+    // while the server gives no answer, what was read before is old, so no value stands there (a playback keeps its saved ones)
+    if (!document.getElementById('mt-twin-large').open || (!p && mt.twinIn.silent)) { mt.twin.setMore(null); return; }
+    try {
+        mt.twin.setMore(p ? (p.data && p.t !== null ? maintenancePlayback.details(p.data, p.t) : null) : maintenanceTwinPlan.details({ o: mt.twinIn.o, health: mt.health, healthAt: mt.healthAt, live: mt.live,
+            walls: w && w.walls, display: w ? w.display : '', now: typeof rfNow === 'function' ? rfNow() : Date.now() }));
+    } catch (err) {
+        // the line is extra: the twin keeps working without it
+        console.error('Live twin values:', err);
+    }
 }
 
 // what the labels of the 3D view keep off: the note in the corner (the time of the moment during a playback) and, in the
@@ -775,6 +794,7 @@ function mtTwinRepaint() {
         mtTwinFail('The live twin stopped because of an error. The map shows the same parts. Reload the page to open the live twin again.');
         return;
     }
+    mtTwinMore();
     mtTwinEvents();
 }
 

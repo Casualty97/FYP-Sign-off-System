@@ -352,7 +352,7 @@ const maintenancePlayback = (() => {
     function snapTablets(tab, t) {
         const devices = list(tab.stands).filter((d) => d && typeof d === 'object').map((d) => {
             const seen = Date.parse(d.lastSeen);
-            return { name: d.name, online: !!d.online, battery_level: d.battery, charging: d.charging, seconds_ago: Number.isFinite(seen) ? Math.max(0, Math.round((t - seen) / 1000)) : null };
+            return { name: d.name, online: !!d.online, battery_level: d.battery, charging: d.charging, last_seen: d.lastSeen, seconds_ago: Number.isFinite(seen) ? Math.max(0, Math.round((t - seen) / 1000)) : null };
         });
         const status = !tab.known ? 'unknown' : tab.online ? 'ok' : 'warn';
         return { key: 'tablets', status, summary: tab.online + ' online of ' + tab.known + ' known', detail: { devices } };
@@ -394,6 +394,14 @@ const maintenancePlayback = (() => {
             ['t1', 't2', 't3'].forEach((k, i) => { if (parts[k]) parts[k] = i ? { s: 'off', title: 'Tablet ' + (i + 1), em: '', sub: '', hidden: true } : { s: word[0], title: 'Tablets', em: '', sub: word[1], hidden: false }; });
         }
         return { state: st, nodes, chips, twin: out };
+    }
+
+    // the names and values of the larger view at t (maintenanceTwinPlan.details), only from what was saved then. The times of
+    // the steps and the memory in GB are not saved, so those names are left out
+    function details(data, t) {
+        const st = stateAt(data, t), snap = st.snap, walls = snap && snap.walls ? snap.walls : null;
+        const health = st.health.filter((c) => c.key !== 'tablets').concat(snap && snap.tablets ? [snapTablets(snap.tablets, t)] : []);
+        return maintenanceTwinPlan.details({ o: st.o, health, walls, display: walls ? snap.display : '', now: t });
     }
 
     // The feedback submissions that belong to the stop t: the ones received after the stop before it (at the first stop: from
@@ -441,6 +449,6 @@ const maintenancePlayback = (() => {
             : alarms === 'detector-off' ? 'The Visitor path check alarm was off then'
                 : 'Whether fault alarms were on was not saved then';
 
-    return { stateAt, loadAt, blank, stops, withStop, gaps, nearest, worst, incidentStops, model, faultName, pinAt, openedAs, journeysAt, journeysSay, journeyTimes, alarmsSay, NOT_SAVED, LOAD_FOR_MS, HEALTH_FOR_MS, MAIL_FOR_MS, WALK_FOR_MS, GAP_MS, WRITE_MS, LOOK_MS, changes };
+    return { stateAt, loadAt, blank, stops, withStop, gaps, nearest, worst, incidentStops, model, details, faultName, pinAt, openedAs, journeysAt, journeysSay, journeyTimes, alarmsSay, NOT_SAVED, LOAD_FOR_MS, HEALTH_FOR_MS, MAIL_FOR_MS, WALK_FOR_MS, GAP_MS, WRITE_MS, LOOK_MS, changes };
 })();
 // <Jun Kai end>

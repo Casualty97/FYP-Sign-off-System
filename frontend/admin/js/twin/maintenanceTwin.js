@@ -1186,7 +1186,7 @@ function mkLabel(key, anchor, dirs, title, em = '') {
     el.append(b, s);
     labelsEl.appendChild(el);
     const line = linesEl.appendChild(document.createElementNS(NS, 'line'));
-    const L = { key, el, t, e, s, line, anchor: new THREE.Vector3(anchor[0], anchor[1], anchor[2]), dirs: [...new Set([...dirs.split(' '), ...ANY])], x: 0, y: 0, on: false, w: 0, h: 0, fw: -1, fh: -1, box: null, route: null, ways: [] };
+    const L = { key, el, t, e, s, line, anchor: new THREE.Vector3(anchor[0], anchor[1], anchor[2]), dirs: [...new Set([...dirs.split(' '), ...ANY])], x: 0, y: 0, on: false, w: 0, h: 0, fw: -1, fh: -1, box: null, route: null, ways: [], m: null, more: '[]' };
     LABELS.set(key, L);
     placeOne(L);
     return L;
@@ -1204,6 +1204,24 @@ function setLabel(key, v) {
     put(L.s, v.sub);
     if (L.el.hidden !== !!v.hidden) { L.el.hidden = !!v.hidden; changed = true; }
     return changed;
+}
+// the line of names and values on each label in the larger view: { part: [[name, value]] }, or null for none
+function setMore(all) {
+    let changed = false;
+    for (const L of LABELS.values()) {
+        const list = (all && all[L.key]) || [], key = JSON.stringify(list);
+        if (key === L.more) continue;
+        changed = true;
+        L.more = key;
+        if (!L.m) { L.m = document.createElement('span'); L.m.className = 'more'; L.el.append(L.m); }
+        L.m.replaceChildren(...list.map(([name, value]) => {
+            const s = document.createElement('s'), b = document.createElement('b');
+            b.textContent = value;
+            s.append(name + ' ', b);
+            return s;
+        }));
+    }
+    if (changed) queueLayout();
 }
 const hwNums = {};
 function buildLabels() {
@@ -1896,5 +1914,5 @@ export function paint(model) {
     if (changed) queueLayout();
     invalidate();
 }
-export { setBars, refreshTheme, setAvoid, partRects };
+export { setBars, setMore, refreshTheme, setAvoid, partRects };
 // <Jun Kai end>
