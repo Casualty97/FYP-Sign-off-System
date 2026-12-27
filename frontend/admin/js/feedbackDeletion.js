@@ -60,14 +60,18 @@ async function verifyDeleteAccess(password, feedbackId = currentDeleteFeedbackId
     });
     const data = await response.json().catch(() => ({}));
     if (!data.success) return data.error || 'That password is not right. Try again.';
-    return performFeedbackDeletion(feedbackId);
+    return performFeedbackDeletion(feedbackId, password);
 }
 
 // Perform the actual feedback deletion: nothing when it worked, else the reason
-async function performFeedbackDeletion(feedbackId) {
+async function performFeedbackDeletion(feedbackId, password) {
     console.log('🗑️ Deleting feedback ID:', feedbackId);
     try {
-        const response = await fetch(`/api/admin/feedback/${feedbackId}`, { method: 'DELETE' });
+        const response = await fetch(`/api/admin/feedback/${feedbackId}`, {
+            method: 'DELETE',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ password }) // the server checks it again before it deletes
+        });
         const data = await response.json().catch(() => ({}));
         if (!response.ok || !data.success) return data.error || `The server answered with status ${response.status}. Load the page again to see whether the feedback is still there.`;
         deletePhotoNote = data.photoNote || '';

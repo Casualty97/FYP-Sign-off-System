@@ -1946,9 +1946,12 @@ Secrets:
 
 Installer:
 
-- After a hard stop during the database changes of an update, the next run puts the folders and the data back but
-  does not load the database backup. The backup that this next run makes can then already hold some of the new
-  changes (part D of check 3).
+- After a hard stop during the database changes of an update, the next run puts the older build back and loads the
+  database backup of that update again (`Repair-Leftovers` and `Undo-Update` in
+  `scripts/install/package/Install-Kiosk.ps1`, part D of check 3). It saves the present database first. When visitors
+  saved something after the backup was made, it does not load the backup and stops, because a person has to decide
+  which of the two counts. An older installer did not write the note `data\update-unfinished.json`. An update that it
+  began is not undone: the next run only says that its database changes may be half done and where the backup is.
 - The backup of an update is made before the database changes. The newer build is therefore not a valid reader of
   it, which is why part C of check 2 is only done right after a put back.
 - The offline package has its own Node.js but no npm. Every instruction that starts with `npm run` cannot be

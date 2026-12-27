@@ -17,10 +17,11 @@ for (const name of ['log', 'debug', 'warn', 'error']) console[name] = () => {};
 const { create, request, settle } = require('./helpers/kioskRoutes');
 const script = (name) => fs.readFileSync(path.join(__dirname, '..', '..', 'frontend', 'admin', 'js', name), 'utf8');
 
+const HASH = require('bcrypt').hashSync('made up', 4);
 const STAFF = { user: { id: 1, username: 'staff', role: 'system_admin' } };
 const UNKNOWN = 'It is not known whether the records were deleted, because the database did not answer. Load the page again to see whether they are still there.';
 const WAYS = {
-    DELETE_FEEDBACK: ['DELETE', '/api/admin/feedback/1'],
+    DELETE_FEEDBACK: ['DELETE', '/api/admin/feedback/1', { password: 'made up' }],
     DELETE_ARCHIVE_SELECTED: ['POST', '/api/admin/archive/delete-selected', { feedbackIds: [1], password: 'made up' }],
     DELETE_ARCHIVE_BY_DATE: ['POST', '/api/admin/archive/delete-by-date', { beforeDate: '2026-09-30', password: 'made up' }]
 };
@@ -37,6 +38,7 @@ async function deletion(action, { commit = null, look = () => [], fail = () => n
         if (/LIMIT 1 FOR SHARE NOWAIT$/.test(text)) { looks.push(text); return look(looks.length); }
         if (/visitor_save_gate/.test(text) && /^SELECT/.test(text)) return [];
         if (/^SELECT role FROM admin_users/.test(text)) return [{ role: 'system_admin' }];
+        if (/^SELECT password_hash FROM admin_users/.test(text)) return [{ password_hash: HASH }];
         if (/^SELECT \w+ AS path FROM/.test(text)) return []; // no other record shows the photo
         if (/^SELECT .* FROM feedback/.test(text) && !/COUNT/.test(text)) return [feedback];
         if (/^SELECT id FROM users WHERE id IN/.test(text)) return [{ id: 7 }];

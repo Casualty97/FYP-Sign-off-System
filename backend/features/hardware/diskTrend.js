@@ -103,16 +103,31 @@ function events(steps, totalGb, newest) {
     return { leftOut, files, gaps, cleanUps, jumps: growing ? jumps : [], usual, limit };
 }
 
+// What the newest 24 hours and the newest 3 brought: { gb, gbNow }. The newest average is of an hour that still runs, and the
+// hour a day before it is a whole one: on a disk that is cleaned at 3:30 am each night that one is half empty at 3:29. So the
+// fuller one of the hours 24 and 25 before it counts. sure: the smaller one of gb and the gain of the last whole hour over the
+// same hour a day before, so a file that is there for an hour each night is no growth. After a time without readings it counts
+// from the first one after it, so that much came in these hours for sure. With fall it also counts from the end of the last
+// clean up (fall GB or more at once). hours: how many of the 24 that leaves. known: there are readings of the 3 hours before
+// the newest one and no clean up in them. Right after a start nobody knows whether a rise goes on
+function newestOf(list, fall = Infinity) {
+    const last = list[list.length - 1];
+    let freed = Math.max(0, list.findLastIndex((x, i) => i > 0 && list[i - 1].v - x.v >= fall));
+    while (freed > 0 && freed < list.length - 1 && list[freed + 1].v < list[freed].v) freed++; // the hour of a clean up is a mean of before and after
+    const before = (hours, end = last) => list.findLastIndex((x) => x.t <= end.t - hours * HOUR_MS), near = (at, hours, end = last) => at >= 0 && list[at].t > end.t - (hours + 2) * HOUR_MS;
+    const from = (hours, end = last) => { const at = before(hours, end); return list[Math.max(freed, near(at, hours, end) ? at : at + 1)]; };
+    const whole = list[list.length - 2], start = whole && from(24, whole), gb = last.v - Math.max(from(24).v, from(25).v);
+    return { gb, sure: whole && start.t < whole.t ? Math.min(gb, whole.v - start.v) : gb, gbNow: last.v - from(NOW_HOURS).v, hours: Math.min(24, (last.t - from(24).t) / HOUR_MS), known: near(before(NOW_HOURS), NOW_HOURS) && freed <= before(NOW_HOURS) };
+}
+
 // what 24 hours changed at the end, when that is out of line: { gb, hours, gbNow (in the newest hours), days (until full at
 // that pace, only while it goes on and when that is within NOW_DAYS) }. An install of today is in no daily value yet, and a log that runs away fills a disk
 // long before a forecast from whole days can see it
 function latelyOf(list, limit, growth, freeGb) {
-    const last = list[list.length - 1];
-    const since = (hours) => { const p = list.findLast((x) => x.t <= last.t - hours * HOUR_MS); return p && p.t > last.t - (hours + 2) * HOUR_MS ? last.v - p.v : null; };
-    const gb = since(24), gbNow = since(NOW_HOURS);
-    if (gb === null || gb - growth <= limit) return null;
-    const pace = gbNow === null ? 0 : gbNow * 24 / NOW_HOURS, goesOn = pace > limit && pace >= gb / 4 && freeGb / pace <= NOW_DAYS;
-    return { gb: round(gb, 1), hours: NOW_HOURS, gbNow: gbNow === null ? null : round(gbNow, 1), days: goesOn ? round(freeGb / pace, 2) : null };
+    const { gb, gbNow } = newestOf(list);
+    if (gb <= 0 || gb - growth <= limit) return null; // a disk that shrinks less than usual got nothing
+    const pace = gbNow * 24 / NOW_HOURS, goesOn = pace > limit && pace >= gb / 4 && freeGb / pace <= NOW_DAYS;
+    return { gb: round(gb, 1), hours: NOW_HOURS, gbNow: round(gbNow, 1), days: goesOn ? round(freeGb / pace, 2) : null };
 }
 
 // The events as the pages tell them: how many GB more or less than a usual day (the middle step) and the hour of the
@@ -197,5 +212,5 @@ function diskForecast(points, totalGb) {
     return out;
 }
 
-module.exports = { diskForecast, dailyValues, stepsOf, growthOf, spreadOf, events, rangeOf, tOf, READY_DAYS, WEEK_DAYS, JUMPS_ARE_GROWTH, CLEAN_UPS_ARE_USUAL };
+module.exports = { diskForecast, dailyValues, stepsOf, growthOf, spreadOf, events, rangeOf, tOf, READY_DAYS, WEEK_DAYS, JUMPS_ARE_GROWTH, CLEAN_UPS_ARE_USUAL, NOW_HOURS, NOW_DAYS, newestOf };
 // <Jun Kai end>

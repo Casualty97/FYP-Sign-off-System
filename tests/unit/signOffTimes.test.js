@@ -139,6 +139,9 @@ test('sign offs that could not be recorded were not timed, so no cause is ruled 
     const verdicts = async (extra) => (await run(INC, data, archives, extra)).out.causes.map((c) => c.verdict);
     assert.ok((await verdicts({ notRecorded: 0 })).includes('ruled-out'));
     assert.ok(!(await verdicts({ notRecorded: 1 })).includes('ruled-out'));
+    assert.ok(!(await verdicts({ both: { alone: 1 } })).includes('ruled-out'), 'a saved one without a journey was not timed either');
+    assert.ok((await verdicts({ both: { alone: 0 } })).includes('ruled-out'));
+    for (const both of [null, { alone: 0, cut: true }]) assert.ok(!(await verdicts({ both })).includes('ruled-out'), 'nor one that nobody could read');
     const { out } = await run(INC, data, archives, { notRecorded: 1 });
     assert.match(out.causes.find((c) => c.cause === 'queue').because, /Some sign offs are not in the records, so they were not timed\.$/);
     // rows that waited for the database are lost when the server is started again meanwhile, and nobody can count those

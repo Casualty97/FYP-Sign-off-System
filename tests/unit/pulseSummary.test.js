@@ -71,6 +71,22 @@ test('only a visitor whose name may be kept is named among the badge earners', a
     assert.deepEqual(topBadgeEarners.map((one) => one.name).sort(), ['Visitor 1', 'Visitor 3']);
     assert.equal(badgeBreakdown.reduce((n, one) => n + one.count, 0), 4); // the badges themselves count for all
 });
+test('two people with one name are two badge earners, and one person on two days stays one', async () => {
+    const day = (n) => `2026-12-${n}T03:00:00.000Z`;
+    rows = [
+        row(1, 'I pledge to walk', { pledgeTopic: 'climate-change' }, { user_id: 7, name: 'Alex Tan', created_at: day(20) }),
+        row(2, 'I pledge to save water', { pledgeTopic: 'ocean-conservation' }, { user_id: 8, name: 'Alex Tan', created_at: day(19) }),
+        row(3, '', {}, { user_id: 8, name: 'Alex Tan', created_at: day(18) }),
+        row(4, 'I pledge to walk', { pledgeTopic: 'climate-change' }, { user_id: 9, name: 'Mei Lin', created_at: day(17) })
+    ];
+    const { topBadgeEarners } = await summary();
+    assert.deepEqual(topBadgeEarners, [
+        { name: 'Alex Tan', badgeCount: 3, latestBadge: 'Ocean Guardian', lastSeen: day(19) },
+        { name: 'Alex Tan', badgeCount: 2, latestBadge: 'Climate Champion', lastSeen: day(20) },
+        { name: 'Mei Lin', badgeCount: 2, latestBadge: 'Climate Champion', lastSeen: day(17) }
+    ]); // no number of a row, and nothing that tells the two apart in the database is sent
+    assert.ok(kiosk.queries.some(({ sql }) => sql.startsWith('SELECT f.user_id, u.name')));
+});
 test('one damaged record does not take the screen down', async () => {
     rows = [row(1, 'I pledge to walk', 'null'), row(2, 'I pledge to walk', '{"pledge'), row(3, 'I pledge to walk', '7'), row(4, 'I pledge to walk', null)];
     const answer = await summary();

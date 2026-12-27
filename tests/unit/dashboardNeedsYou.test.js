@@ -74,6 +74,25 @@ test('the Visitors widget says which number counts people and which count sign o
     assert.match(await said('S'), /1 who left feedback/);
 });
 
+test('a Dashboard left open over midnight draws its widgets once more, so no words of the day before stay', async () => {
+    let now = Date.UTC(2026, 11, 31, 15, 47), asked = 0, told = []; // 11:47 pm in Singapore
+    class Clock extends Date { constructor(...of) { super(...(of.length ? of : [now])); } static now() { return now; } }
+    const answer = { success: true, logs: [{ action: 'LOGIN', created_at: '2026-12-31T15:47:00Z' }], automatic: { enabled: true, nextDueAt: '2027-01-02T16:00:00Z' }, kiosk_running: true };
+    const page = vm.createContext({ Date: Clock, window: { matchMedia: () => ({ matches: true }) }, console, performance, escapeHtmlSafe: esc, uiIcon: () => '',
+        fetch: async () => { asked += 1; return { ok: true, status: 200, json: async () => answer }; } });
+    vm.runInContext(`${fs.readFileSync(FILE, 'utf8')}\nthis.widgets = dashboardWidgets;`, page);
+    page.widgets.onChange((name, quiet) => told.push(`${name} ${quiet}`));
+    const names = ['kiosk', 'audit', 'archive'], midnight = Date.UTC(2026, 11, 31, 16);
+    const quiet = async (at) => { now = at; told = []; await page.widgets.load(names, true, true); return told; };
+    await page.widgets.load(names);
+    assert.deepEqual(await quiet(midnight - 1), [], 'the same answer on the same day');
+    assert.deepEqual(await quiet(midnight), ['kiosk true', 'audit true', 'archive true'], 'the same answer on a new day, and quiet, so nothing counts up');
+    assert.match(words(page.widgets.html({ type: 'audit', size: 'M' }, { w: 400, h: 500 }, 'Audit log')), /31 Dec$/);
+    assert.deepEqual([...await quiet(midnight + 30000), ...await quiet(midnight + 9 * 3600000)], [], 'once a day');
+    assert.equal((await quiet(midnight - 60000)).length, names.length, 'the clock of the PC was set back to the day before');
+    assert.equal(asked, 6 * names.length);
+});
+
 test('the answer under the title names the worst thing, whatever is on the board, and never says all is well on half an answer', async () => {
     const quiet = [{ id: 'monitoring-normal', severity: 'low', title: 'All normal' }];
     const OK = { s: 'ok', text: 'Visitors can sign off.', sub: '2 tablets are online.' };

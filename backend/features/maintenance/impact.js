@@ -6,9 +6,12 @@
 // back (playback.js): the feedback submissions (submission_traces), the snapshots of the opening state and the tablets
 // (maintenance_snapshots) and the visitor path check walks (maintenance_checks). It never guesses how many visitors
 // would have come: a quiet stretch and a broken one both save nothing, so a "missed visitors" number would be a guess.
+// A saved feedback that has no such row is counted as well (trace/bothSides.js).
 // The page words the result (frontend/admin/js/maintenanceImpact.js).
 const playback = require('./playback');
 const { saveState } = require('../trace/saveState');
+const { savedAlone } = require('../trace/twinFeed');
+const { aloneOf, stretch, STILL_MS } = require('../trace/bothSides');
 const { latestStart } = require('../aiops/episodes');
 const { closingOf, inOrder } = require('../aiops/fixRuns');
 
@@ -19,8 +22,8 @@ const HOLD_MS = 2 * SNAP_EVERY_MS;
 // how long after the end the receipt looks for a visitor and a passed path check
 const AFTER_MS = 60 * MIN;
 // the rows are read by the time they came in, so the read starts this much earlier: a sign off that came in shortly
-// before and hung is saved after it
-const HUNG_MS = 10 * MIN;
+// before and hung is saved after it. The server follows a save for that long
+const HUNG_MS = STILL_MS;
 // the same day the playback can show at once; a longer incident is counted over its first day only
 const MAX_SPAN_MS = playback.MAX_SPAN_MS;
 // what each part keeps: feedback submissions 30 days (traceStore.js), snapshots 8 days (snapshots.js), path check
@@ -153,7 +156,7 @@ function firstBefore(list, from) {
 // kiosk that saved nothing since then has no rows at all); 'unread' when the table could not be read
 function visitorsState(journeys, recordedFrom, from, now) {
     if (now - from > KEEP.journeys) return 'old';
-    if (!journeys) return 'unread';
+    if (!journeys || recordedFrom === false) return 'unread';
     if (recordedFrom === null || recordedFrom === undefined || from < recordedFrom) return 'before';
     return 'ok';
 }
@@ -214,7 +217,9 @@ const savedAfter = (walk, end) => {
 // missing(from, to): how many sign offs of a stretch this server knows of that are not in the table (traceStore.js unrecorded).
 function receipt(incident, data, win, now = Date.now(), recordedFrom = null, { tracing = true, snapEveryMs = SNAP_EVERY_MS, endKnown = true, missing = () => 0 } = {}) {
     const inWindow = (t) => t >= win.from && t <= win.to;
-    const journeys = data && Array.isArray(data.journeys) ? data.journeys : null;
+    // a read that reached its limit before it got to this time says nothing about it. The saved side is read newest first
+    const journeys = data && Array.isArray(data.journeys) && !(data.journeysCut && data.journeysCut < win.from) ? data.journeys : null;
+    const kept = journeys && data.saved && !(data.saved.cut > win.to) ? data.saved : null;
     const walks = data && Array.isArray(data.walks) ? data.walks : [];
     const readable = visitorsState(journeys, recordedFrom, win.from, now);
     const noRows = (test) => !journeys.some((r) => test(r.t));
@@ -225,6 +230,7 @@ function receipt(incident, data, win, now = Date.now(), recordedFrom = null, { t
     const visitors = unrecordedWhy ? 'unrecorded' : readable;
     const known = visitors === 'ok';
     const kioskOnly = isKioskOutage(incident);
+    const { recorded = [], ...sides } = journeys ? stretch(journeys, kept ? kept.rows : [], win.from, win.to, { waiting: notRecorded, now: tracing ? now : null }) : {};
     const out = {
         from: new Date(win.from).toISOString(),
         to: new Date(win.to).toISOString(),
@@ -235,8 +241,12 @@ function receipt(incident, data, win, now = Date.now(), recordedFrom = null, { t
         visitors,
         // why the sign offs were not recorded when visitors is 'unrecorded': 'database' (it was down) or 'off'
         unrecordedWhy,
-        // null unless the visitors state is 'ok'
-        during: known ? countJourneys(journeys.filter((r) => inWindow(r.t))) : null,
+        // null unless the visitors state is 'ok'. early: came in before it and were saved in it, so they are in none of the other numbers
+        during: known ? { ...countJourneys(journeys.filter((r) => inWindow(r.t))), early: sides.early } : null,
+        // the same stretch counted from both tables (bothSides.stretch), whatever the visitors state is. null: one was not read.
+        // recorded: what the journeys say about the ones that were saved in it
+        both: kept && { ...sides, recorded: countJourneys(recorded),
+            cut: Boolean((data.journeysCut && data.journeysCut <= win.to) || (kept.cut && kept.cut >= win.from)) },
         // sign offs on top of these that could not be recorded, and whether there may be more of them
         notRecorded: known ? notRecorded : 0,
         databaseDown: known && databaseDown,
@@ -257,13 +267,18 @@ function receipt(incident, data, win, now = Date.now(), recordedFrom = null, { t
         const readableAfter = readable === 'ok' && !databaseDownIn(incident, data, end, win.afterTo, false) && (tracing || !noRows(later));
         const proofs = readableAfter ? journeys.map((r) => proofOf(r, kioskOnly, !endKnown)).filter((p) => p && later(p.at)) : [];
         const firstSaved = proofs.sort((a, b) => a.at - b.at)[0] || null;
+        const counted = (r) => !kioskOnly || r.server === 'kiosk';
+        // saved without a journey after the end and before the first proof, oldest first. null: it was not read
+        const late = data && (data.savedAfter === undefined ? data.saved : data.savedAfter);
+        const lone = journeys && late && !(late.cut > end) ? aloneOf(journeys, late.rows) : null;
+        const alone = lone && lone.filter((f) => later(f.t) && !(firstSaved && f.t >= firstSaved.at)).sort((a, b) => a.t - b.t);
         // an hour with more sign offs than one read keeps: without a proof in the part that was read, nothing is known.
         // The same when one that came before the proof is not in the records: it may be the first
         const signOffsKnown = readableAfter && Boolean(firstSaved || !data.afterCut) && !missing(end + 1, firstSaved ? firstSaved.at : win.afterTo);
-        const counted = (r) => !kioskOnly || r.server === 'kiosk';
         // how many of these came after the end and before the first proof, or null when they were not recorded
         const when = (r) => (savedRow(r) ? savedAt(r) : r.t);
         const before = (test) => (signOffsKnown ? journeys.filter((r) => later(when(r)) && counted(r) && test(r) && (!firstSaved || when(r) < firstSaved.at)).length : null);
+        const both = alone && signOffsKnown ? stretch(journeys.filter((r) => later(r.t) && counted(r) && (!firstSaved || r.t < firstSaved.at)), alone, end, win.afterTo) : { pairs: 0, orFailed: false };
         const walksKnown = now - end <= KEEP.walks;
         // a timer check reuses a passed save test from the last hour (saveCheck.js), so a pass only proves the kiosk
         // works again when its save test ran after the end; passes before that one are oldSave
@@ -285,6 +300,13 @@ function receipt(incident, data, win, now = Date.now(), recordedFrom = null, { t
             unknownBefore: before(unknownRow),
             // saved, but the visitor got an error or had left over a minute before: no proof, and no failed save either
             savedOnlyBefore: before((r) => savedOnly(r) && !(firstSaved && r === firstSaved.row)),
+            alone: alone && alone.length,
+            // of these, so many can be one of unknownBefore. orFailed: or of failedBefore (bothSides.js)
+            pairs: both.pairs,
+            orFailed: both.orFailed,
+            // one was saved in the second of the end, and its row has whole seconds: it may have been the first one after it
+            endSecond: Boolean(lone && lone.some((f) => f.t <= end && f.t + 1000 > end)),
+            firstAlone: alone && alone.length ? { at: new Date(alone[0].t).toISOString(), afterMs: alone[0].t - end } : null,
             // via: for a kiosk server incident, 'kiosk' (saved through it) or 'wall' (its leaf reached a wall screen)
             firstSignOff: firstSaved ? { at: new Date(firstSaved.at).toISOString(), afterMs: firstSaved.at - end, email: firstSaved.row.email_state || null, via: firstSaved.via } : null,
             firstPassedCheck: firstPass ? { at: new Date(firstPass.t).toISOString(), afterMs: firstPass.t - end } : null,
@@ -325,13 +347,16 @@ async function forIncident(incident, { load = playback.load, oldest = oldestRow,
         const closing = closingOf(incident, { resolved: last('resolved'), reopened: last('reopened') });
         // one read covers the incident and the hour after it. An incident cut at a day reads its last hour apart, and one
         // with more sign offs than a read keeps (journeysCut) too, so the row caps can never hide the visitors after it
-        const [data, recordedFrom] = await Promise.all([load(win.from - HUNG_MS, win.open || win.cut ? win.to : win.afterTo), oldest().catch(() => null)]);
+        const [data, recordedFrom] = await Promise.all([load(win.from - HUNG_MS, win.open || win.cut ? win.to : win.afterTo, { saved: savedAlone }), oldest().catch(() => false)]);
         if (!win.open && (win.cut || data.journeysCut)) {
-            const after = await load(win.cut ? Math.max(win.to + 1, win.realTo - HUNG_MS) : win.realTo - HUNG_MS, win.afterTo);
+            // the first read holds the saved feedback of that hour, unless the incident is cut at a day. When that read got none,
+            // this one does not wait for it again
+            const after = await load(win.cut ? Math.max(win.to + 1, win.realTo - HUNG_MS) : win.realTo - HUNG_MS, win.afterTo, win.cut && data.saved ? { saved: savedAlone } : {});
             // only what came or was saved after the end, and nothing twice
             const read = new Set((data.journeys || []).map((r) => r.id)), late = (r) => Math.max(r.t, savedAt(r)) > win.realTo && !read.has(r.id);
             data.journeys = data.journeys && after.journeys ? data.journeys.concat(after.journeys.filter(late)) : null;
             data.afterCut = after.journeysCut;
+            if (win.cut) data.savedAfter = after.saved || null;
             // the first read already holds the rest of that hour, unless the incident is cut at a day
             for (const part of win.cut ? ['walks', 'health', 'incidents'] : []) data[part] = (data[part] || []).concat(after[part] || []);
         }
