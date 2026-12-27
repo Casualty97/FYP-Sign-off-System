@@ -1466,7 +1466,7 @@ const miFileCur = (key) => { const data = miData(key); return data && miMs(data.
 
 // "Show in the live twin" plays that opening back (maintenance.js). The button, or '' for a test incident, before the history is
 // read, and for a time that cannot be played back
-const miTwinAt = (inc) => { const at = inc.test || inc.detector === 'test' ? null : miFileCur(String(inc.id)); return at !== null && typeof mtPlayCan === 'function' && mtPlayCan(at) ? at : null; };
+const miTwinAt = (inc) => { const at = inc.test || inc.detector === 'test' ? null : miFileCur(String(inc.id)); return typeof mtPlayCan === 'function' && mtPlayCan(at) ? at : null; };
 const miTwinButton = (inc, cls) => (miTwinAt(inc) === null ? '' : '<button type="button" class="' + cls + '" data-act="twin" data-inc="' + miEsc(inc.id) + '" title="Shows how the parts looked when it opened">Show in the live twin</button>');
 
 // One entry per incident. file is the newest answer, at the time it came, ep the opening it is for and epAt when that

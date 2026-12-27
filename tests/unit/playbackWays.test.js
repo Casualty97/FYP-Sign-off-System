@@ -49,7 +49,7 @@ const snaps = (...minutes) => ({ snaps: minutes.map((m) => ({ t: T + m * MIN, al
 // opened and closed: minutes. title is the one of its opening, the row has the one of today
 const incident = (id, opened, closed, title, more) => { const from = T + opened * MIN, to = closed === null ? null : T + closed * MIN;
     return { id, detector: 'services', kind: 'slow', subject: 'database', severity: 'critical', title: 'Database slow: 4200 ms', openedAt: from, closedAt: to, spans: [[from, to]], stretches: [{ from, to, title, severity: 'warn' }], ...more }; };
-async function opened(data, id = 12, minute = 1, now = T + 3 * DAY) {
+async function opened(data, id = '12', minute = 1, now = T + 3 * DAY) {
     const p = pageAt(now, () => data);
     await p.page.mtPlayIncident(id, T + minute * MIN);
     return p;
@@ -63,7 +63,7 @@ test('an incident opens the playback at the first saved moment after its opening
     assert.deepEqual(Object.values(p.keys).map((k) => [k.textContent, k.disabled, k.attr['aria-pressed']]), [['5 min before', false, 'false'], ['Worst moment', false, 'false'], ['5 min after', false, 'false']]);
     for (const [key, minute] of [['before', -5], ['worst', 10], ['after', 30]]) { p.page.mtPlayStop(key); assert.equal((p.at() - T) / MIN, minute, key); }
     assert.equal(p.log.filter((x) => x === 'read').length, 1, 'one stretch is enough');
-    assert.equal(((await opened({ ...snaps(-5, 0, 5), incidents: [incident(12, 0, 21, 'x')] }, 12, 0)).at() - T) / MIN, 0, 'a moment saved in the same millisecond');
+    assert.equal(((await opened({ ...snaps(-5, 0, 5), incidents: [incident(12, 0, 21, 'x')] }, '12', 0)).at() - T) / MIN, 0, 'a moment saved in the same millisecond');
 });
 
 test('the chosen incident stays when it was over at that moment and another one was open', async () => {
@@ -90,7 +90,7 @@ test('an incident that came back is shown at its newest opening', async () => {
 });
 
 test('a first saved moment long after the opening is named, and so is an opening with nothing saved after it', async () => {
-    const say = async (minutes, inc, now) => { const p = await opened({ ...snaps(...minutes), incidents: [inc] }, 12, 1, now); return [(p.at() - T) / MIN, p.P.say.textContent.replace(/[\u202f\u00a0]/g, ' ')]; };
+    const say = async (minutes, inc, now) => { const p = await opened({ ...snaps(...minutes), incidents: [inc] }, '12', 1, now); return [(p.at() - T) / MIN, p.P.say.textContent.replace(/[\u202f\u00a0]/g, ' ')]; };
     const inc = incident(12, 1, null, 'x'), clock = pageAt(T + 3 * DAY, () => ({})).page.clock, when = (m) => clock(T + m * MIN).replace(/[\u202f\u00a0]/g, ' ');
     assert.deepEqual(await say([-5, 0, 600], inc), [600, `The incident opened on ${when(1)}. The first saved moment after that is ${when(600)}.`]);
     assert.match((await say([-5, 0, 16], inc))[1], /^The first saved moment after the incident opened\. Saved moment 3 of 3/, '15 minutes later is still that time');
@@ -113,6 +113,8 @@ test('a way that cannot be taken changes nothing, and a time the server wrote do
     assert.deepEqual(await start(T, T + 8 * DAY), [[], false], 'older than the 8 days');
     assert.deepEqual(await start(T, T + DAY, { twinDead: true }), [[], false], 'a browser that cannot draw the twin');
     assert.deepEqual(await start(NaN, T + DAY), [[], false]);
+    const dead = pageAt(T + DAY, () => ({}));
+    assert.deepEqual([dead.page.can(T), (dead.mt.twinDead = true) && dead.page.can(T)], [true, false], 'then there is no button');
     assert.deepEqual(await start(T, T - 200), [['to twin', 'read'], true], 'the clock of the page is 200 ms behind');
 });
 
