@@ -181,7 +181,8 @@ function rfDotItems(ids) {
 }
 
 // at: when each part had ended, null when that was not recorded, so that a past moment leaves out what came after it
-// (maintenanceTwinPlan.past). The email starts after the answer, or after the save when nobody got one
+// (maintenanceTwinPlan.past). The email starts after the answer, or after the save when nobody
+// got one. When the visitor did not get the answer "saved", it can have gone out with a second tap, and when that came is not recorded
 function rfDotItem(t) {
     const o = rfOutcome(t), total = rfTotal(t), id = String(t.id), savedAt = miMs(t.committed_at), left = rfLeft(t);
     const after = (at, ms) => (at === null || ms === null ? null : at + ms);
@@ -194,7 +195,7 @@ function rfDotItem(t) {
         at = after(at, ms);
         return { ms, at, text: timed(name, ms), slow: slow(key, ms) };
     });
-    const from = at === null ? savedAt : at;
+    const from = t.outcome !== 'saved' ? null : at === null ? savedAt : at;
     const email = t.email_state === 'sent' ? { state: 'sent', text: timed('Email sent', emailMs), slow: slow('email', emailMs) }
         : t.email_state === 'failed' ? { state: 'failed', text: timed('Email failed', emailMs) } : { state: '', due: t.email_state === 'queued' };
     const walls = ['2d', '3d'].map((kind) => {
@@ -409,7 +410,7 @@ function rfPaintSheet() {
 
 function rfSheet(t) {
     const o = rfOutcome(t), total = rfTotal(t), { leaf, failed } = rf.now || {}, mail = rfMail(t), overview = typeof mt === 'undefined' ? null : mt.overview;
-    const says = answerOf(t, { leaf, email: mail.email, failed, now: rfNow(), wallFault: overview && overview.wall && overview.wall.incidentId, noSignOffs: !!overview && overview.state === 'down' });
+    const says = answerOf(t, { leaf, email: mail.email, failed, now: rfNow(), wallFault: overview && overview.wall && overview.wall.incidentId, noSignOffs: !!overview && overview.state === 'down', systemAdmin: sessionStorage.getItem('userRole') === 'system_admin' });
     const meta = [miStamp(t.received_at), o.saved && t.feedback_id ? 'Feedback ' + t.feedback_id : ''].filter(Boolean).map((text) => '<span>' + miEsc(text) + '</span>').join('');
     const act = says.act && (says.act.to === 'resend' ? rfMailButton('mt-btn is-main', says.act.label, mail)
         : '<button type="button" class="mt-btn is-main" data-rf="go" data-to="' + says.act.to + '"' + (says.act.id ? ' data-id="' + miEsc(says.act.id) + '"' : '') + '>' + miEsc(says.act.label) + '</button>');

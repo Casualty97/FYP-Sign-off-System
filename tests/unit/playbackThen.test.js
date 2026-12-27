@@ -71,7 +71,13 @@ test('a dot shows the email and the walls only when they had ended by the stop',
 test('a dot at a stop reads the same while the email is still going and a day later, and says less about one without a time', () => {
     const going = { email_state: 'queued', email_ms: null, wall3d_ms: null };
     assert.equal(chip(going), chip({ email_ms: 40 * SEC, wall3d_ms: null }));
-    assert.equal(chip(going, T + 5 * MIN), 'Saved · 75 ms', 'no try lasts that long, so its end was never recorded');
+    // it began 75 ms after the arrival at T - 20 s, and no try lasts longer than EMAIL_TRY_MS: then its end was never recorded
+    const over = T - 20 * SEC + 75 + require('../../backend/features/email/service').EMAIL_TRY_MS;
+    assert.deepEqual([chip(going, over - 1), chip(going, over)], ['Saved · 75 ms, Email on its way', 'Saved · 75 ms']);
+    // the visitor did not get the answer, and tapped again some minutes later: only then the email went out
+    for (const outcome of ['error', 'save_unknown', 'client_gone', 'saved_late']) for (const mail of [{}, { email_state: 'failed' }, going]) for (const until of [T, T + 60 * MIN]) {
+        assert.doesNotMatch(chip({ outcome, ...mail }, until), /Email/, 'when it began is not recorded');
+    }
     assert.equal(chip({ email_ms: null, wall3d_ms: null }), 'Saved · 75 ms');
     assert.equal(chip({ email_state: 'none', email_ms: null, wall3d_ms: null }), 'Saved · 75 ms');
     assert.equal(chip({ committed_at: null, email_state: null }), 'Saved · 75 ms', 'a wall time without the time of the save');
@@ -97,8 +103,7 @@ test('a visitor whose screen left, and a row without its times, say less and nev
     assert.equal(chip({ ...left, outcome: 'client_gone', committed_at: iso(T + SEC), save_ms: 21 * SEC }), 'No answer by then');
     assert.equal(chip({ ...left, outcome: 'daily_limit', feedback_id: null, committed_at: null }), 'Daily limit');
     assert.equal(chip({ ...left, outcome: 'error', feedback_id: null, line_ms: null, gate_ms: null, save_ms: null, committed_at: null }), 'When it ended is not recorded');
-    // the email of a visitor who left counts from the save, because no answer went out
-    assert.equal(chip({ ...left, outcome: 'client_gone', email_state: 'sent', email_ms: 4000 }), 'Saved, Email sent · 4.0 s');
+    assert.equal(chip({ ...left, email_state: 'sent', email_ms: 4000 }), 'Saved, Email sent · 4.0 s', 'without the time of the answer it counts from the save');
 });
 
 test('the dots of now keep all they know', () => {
