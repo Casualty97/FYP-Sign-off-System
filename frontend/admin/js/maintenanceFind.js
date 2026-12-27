@@ -16,9 +16,9 @@ function rfFindOpen(opener, kind = 'newest', query = { at: 'now' }) {
     const dialog = document.getElementById('mt-journey'), now = rfNow(), today = soFields(now).day;
     if (!dialog) return;
     rf.html.delete(document.getElementById('mt-journey-in')); // the fields start empty again
-    // asked: the question that is out. list: the last answer. row and scroll: the place in the list while a journey is open
+    // asked: the question that is out. typed: the time that waits to be asked. list: the last answer. row and scroll: the place in the list while a journey is open
     rf.find = {
-        opener, asked: null, list: null, timer: 0, row: null, scroll: 0, day: soFields(query.from || now).day, time: '',
+        opener, asked: null, typed: null, list: null, timer: 0, row: null, scroll: 0, day: soFields(query.from || now).day, time: '',
         frame: rfHead('Find a sign off', '', 'Recent feedback', 'Close the search') + '<fieldset class="rf-find"><legend class="ui-mode-label">When did the visitor sign off, about?</legend>'
             + '<input type="date" class="ui-input" aria-label="Day" min="' + soFields(now - 30 * MI_DAY).day + '" max="' + today + '"><input type="time" class="ui-input" aria-label="Time"></fieldset><div class="rf-found" id="rf-found"></div>'
             + '<p class="rf-foot mt-soft">No name is shown here. When the visitor gives a name, <button type="button" class="ui-link" data-rf="go" data-to="feedback-data">search for it on the Feedback page</button>.</p>'
@@ -34,7 +34,7 @@ function rfFindOpen(opener, kind = 'newest', query = { at: 'now' }) {
 // kind: 'newest' (nothing chosen yet), 'near' a moment, 'all' of a stretch, or 'more' for the next page of it
 async function rfFindAsk(kind, query) {
     const f = rf.find, my = f.asked = { kind, query };
-    clearTimeout(f.timer);
+    f.typed = null;
     rfPaintSheet();
     const stop = new AbortController(), timer = setTimeout(() => stop.abort(), RF_ASK_MS);
     let data = null, error = null;
@@ -66,8 +66,7 @@ async function rfFindAsk(kind, query) {
 // the day and the time that stand in the fields now. While one of them is empty nothing is asked
 function rfFindTyped(wait) {
     const f = rf.find, [day, time] = rfFindFields(), at = soMoment(day.value, time.value);
-    f.day = day.value;
-    f.time = time.value;
+    Object.assign(f, { day: day.value, time: time.value, typed: at });
     clearTimeout(f.timer);
     if (at !== null) f.timer = setTimeout(() => rfFindAsk('near', { at }), wait);
 }
@@ -162,9 +161,11 @@ function rfFound({ asked, list }) {
 // the nearest one on either side of a time without any
 const rfNearest = ({ before, after, from, to }) => (!before || !after ? before || after : after - to < from - before ? after : before);
 
-// what a button of the list does
+// What a button of the list does. A time that was typed after that list comes first: it is asked now, or it is out already
 function rfFindDo(key) {
     const f = rf.find, { kind, query, data, next } = f.list;
+    if (f.typed !== null) { rfFindTyped(0); return; }
+    if (f.asked && f.asked.kind === 'near') return;
     if (key === 'retry') rfFindAsk(kind, query);
     else if (key === 'more') rfFindAsk('more', { from: data.from, to: data.to, after: next });
     else if (key === 'all') rfFindAsk('all', { from: data.from, to: data.to });

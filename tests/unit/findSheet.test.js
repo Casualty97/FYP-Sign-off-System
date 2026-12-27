@@ -191,6 +191,28 @@ test('a chosen time is asked half a second after the last change or at once with
     assert.deepEqual([p.asks.length, p.dialog.open], [3, false]);
 });
 
+test('a button of the list never takes the place of a time that was typed', async () => {
+    const at = T(10, 30), many = near(at, list(20, (i) => at + i * 1000), { count: 72 }), all = { ...many, next: 'n20' }, typed = '/api/admin/twin/find?at=' + T(9, 5);
+    const start = { all: async () => searched(at, many), near: async () => searched(at, near(at, [], { before: T(7, 0) })), retry: async () => { const p = await searched(at); await p.last().not(500); return p; } };
+    start.more = async () => { const p = await start.all(); await p.press('[data-rf="all"]'); await p.last().ok(all); return p; };
+    for (const key of Object.keys(start)) {
+        // it still waits: the button asks for it at once, and only once
+        const p = await start[key](), before = p.asks.length, urls = () => p.asks.slice(before).map((a) => a.url);
+        p.type('2026-12-26', '09:05');
+        await p.pass(100);
+        await p.press(`[data-rf="${key}"]`);
+        await p.pass(0);
+        assert.deepEqual([urls(), p.fields()[1].value], [[typed], '09:05'], key + ' while it waits');
+        // it is out: another press asks nothing
+        await p.press(`[data-rf="${key}"]`);
+        await p.pass(500);
+        assert.deepEqual(urls(), [typed], key + ' while it is asked');
+        if (key === 'more') assert.match(p.html(), /data-rf="more">Show 20 more/, 'only the next page is read by that button');
+        await p.last().ok(near(T(9, 5), [T(9, 4)]));
+        assert.match(p.found(), /^Nearest to 9:05 am 1 within/, key);
+    }
+});
+
 test('how many of them are shown is always said, up to 200 rows', async () => {
     const at = T(10, 30), step = (i) => at + (i % 2 ? -1 : 1) * Math.ceil(i / 2) * 1000;
     for (const [n, note, button] of [[1, '1 within 15 minutes'], [20, '20 within 15 minutes'], [21, '20 of 21 within 15 minutes', 'Show all 21 from 10:15 am to 10:45 am'], [2340, '20 of 2,340 within 15 minutes', 'Show all 2,340 from 10:15 am to 10:45 am']]) {
@@ -352,12 +374,7 @@ test('a time without a sign off: what is known about it, and the way to the near
     const p = await searched(T(7, 30), near(T(7, 30), [T(7, 55, 20), T(7, 2)], hole));
     assert.equal(p.found(), 'No sign off is recorded between 7:15 am and 7:45 am The nearest ones came at 7:02 am and at 7:55 am. 7:10 am to 7:52 am: the database was away, so a form sent then may have left no record. Look for the name on the Feedback page first. If it is not there, ask the visitor to sign off again. Show 7:55 am');
     assert.equal(p.html().includes('data-trace'), false);
-    p.type('2026-12-26', '07:20');
-    await p.pass(300);
     await p.press('[data-rf="near"]');
-    const asked = p.asks.length;
-    await p.pass(500);
-    assert.equal(p.asks.length, asked, 'what was typed before it is not asked any more');
     assert.deepEqual([p.last().url, p.fields()[0].value, p.fields()[1].value], ['/api/admin/twin/find?at=' + T(7, 55, 20), '2026-12-26', '07:55']);
     await p.last().ok(near(T(7, 55, 20), [T(7, 55, 20)]));
     assert.match(p.found(), /^Nearest to 7:55 am 1 within 15 minutes 7:55:20 am /);
