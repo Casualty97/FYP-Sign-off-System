@@ -26,7 +26,7 @@ const LIMITS = {
 const pause = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
 const refused = new Set(); // the numbers of the errors that were told
 
-// One question on a connection of its own: 'saved', 'not-saved', or null when it cannot be told now
+// One question on a connection of its own: 'saved', 'not-saved', 'locked' or null when it cannot be told now
 function ask(connect, { feedbackId, saveId }, limitMs) {
     return new Promise((resolve) => {
         let connection = null;
@@ -46,7 +46,7 @@ function ask(connect, { feedbackId, saveId }, limitMs) {
                         refused.add(error.errno);
                         console.error('MySQL refuses the question whether a sign off was saved:', error.message);
                     }
-                    return end(null);
+                    return end(error.errno === LOCKED ? 'locked' : null);
                 }
                 end(rows.length && String(rows[0].metadata).includes(`"saveId":"${saveId}"`) ? 'saved' : 'not-saved');
             });
@@ -60,7 +60,8 @@ function ask(connect, { feedbackId, saveId }, limitMs) {
 async function find(connect, save, { forMs, everyMs, askMs } = LIMITS.visitor) {
     const until = performance.now() + forMs;
     for (;;) {
-        const answer = await ask(connect, save, Math.min(askMs, until - performance.now()));
+        let answer = await ask(connect, save, Math.min(askMs, until - performance.now()));
+        if (answer === 'locked') answer = null;
         if (answer || performance.now() + everyMs >= until) return answer;
         await pause(everyMs);
     }
@@ -74,9 +75,10 @@ let timer = null;
 // Gives { feedbackId, end, look, lookOnce }. look() is for a visitor who sends the sign off again. It looks for 5 s like the
 // first try, but one question may take all of that time: when MySQL is slow, a new connection alone can need 3 s, and then
 // questions of 2 s never get an answer. It gives the answer to its own questions. lookOnce() is one question of the rounds.
-// end is a promise of the first answer, whoever finds it, or of null when the time is over
+// end is a promise of the first answer, whoever finds it, or of null when the time is over. While the row is locked the COMMIT
+// can still arrive, so then the time is not over: otherwise the same sign off, sent again, would be saved twice
 function follow(connect, save) {
-    const until = performance.now() + LIMITS.later.forMs;
+    let until = performance.now() + LIMITS.later.forMs;
     let tell;
     const commit = { feedbackId: save.feedbackId, end: new Promise((resolve) => { tell = resolve; }) };
     const told = (answer) => {
@@ -87,7 +89,12 @@ function follow(connect, save) {
         return answer;
     };
     commit.look = async () => told(await find(connect, save, { ...LIMITS.visitor, askMs: LIMITS.visitor.forMs }));
-    commit.lookOnce = async () => told(await ask(connect, save, LIMITS.later.askMs));
+    commit.lookOnce = async () => {
+        const answer = await ask(connect, save, LIMITS.later.askMs);
+        if (answer !== 'locked') return told(answer);
+        until = Math.max(until, performance.now() + LIMITS.later.askMs); // one lost question does not end it
+        return null;
+    };
     followed.add(commit);
     if (!timer) nextRound();
     return commit;

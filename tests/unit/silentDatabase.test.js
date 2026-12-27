@@ -14,7 +14,7 @@ const wait = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
 
 // mute: the statement that gets no answer, times: how often; tells: gives a held answer later; hangs: how many commits MySQL says
 // still hang; slow(text): the answer comes so many ms later; users: the rows of the visitors; saved: whether the row of a sign
-// off is there; asked: every statement
+// off is there ('locked': MySQL has not ended its COMMIT yet); asked: every statement
 function open(limits = {}) {
     const mysql = { mute: null, times: Infinity, tells: [], hangs: 0, asked: [], users: [], saved: true };
     const kiosk = create({ mysql: memoryMysql((sql, tell) => {
@@ -27,6 +27,7 @@ function open(limits = {}) {
     }) });
     mysql.rows = (text) => {
         if (/^SELECT metadata FROM feedback/.test(text)) { // the question how a COMMIT ended
+            if (mysql.saved === 'locked') return { code: 3572, message: 'could not be acquired immediately and NOWAIT is set' };
             const insert = mysql.asked.findLast((asked) => asked.startsWith('INSERT INTO feedback ('));
             return mysql.saved ? [{ metadata: JSON.stringify({ saveId: insert.match(/saveId[^a-z0-9]+([a-z0-9-]+)/)[1] }) }] : [];
         }
@@ -40,10 +41,10 @@ function open(limits = {}) {
     Object.assign(require('../../backend/core/answerLimit').LIMITS, { answerMs: 80, gateMs: 80, commitMs: 80, otherCommitMs: 60000, ...limits });
     let n = 0;
     kiosk.mysql = mysql;
-    kiosk.signOff = async () => {
+    kiosk.signOff = async (who = n++) => {
         const from = performance.now();
         const [preset] = kiosk.config.contentSettings.pledgePresets;
-        const userData = { name: 'Siti', email: `siti${n++}@example.com`, pledge: preset.text, pledgeTopic: preset.topic, photoSkipped: true, answers: { 2: 'Good' } };
+        const userData = { name: 'Siti', email: `siti${who}@example.com`, pledge: preset.text, pledgeTopic: preset.topic, photoSkipped: true, answers: { 2: 'Good' } };
         const answer = await request(kiosk, 'POST', '/api/feedback/submit-feedback', { body: { userData } });
         return { ...answer, ms: performance.now() - from };
     };
@@ -148,6 +149,35 @@ test('no answer to the ROLLBACK after a write or a COMMIT that MySQL refused: th
         Object.assign(kiosk.mysql, { mute: null, rows });
         assert.equal((await kiosk.signOff()).status, 200, refused);
     }
+});
+
+test('a COMMIT that hangs longer than the 15 minutes of looking: the same sign off, sent again, is still not saved twice', async () => {
+    const kiosk = open();
+    require('../../backend/core/commitCheck').LIMITS.later.forMs = 100;
+    Object.assign(kiosk.mysql, { mute: COMMIT, times: 1, saved: 'locked' });
+    assert.match((await kiosk.signOff('a')).text, /could not check/);
+    await wait(600);
+    assert.match((await kiosk.signOff('a')).text, /could not check/);
+    assert.equal(kiosk.count(/^INSERT INTO feedback \(/), 1);
+    kiosk.mysql.saved = true;
+    assert.equal((await kiosk.signOff('a')).status, 200);
+    await settle();
+    assert.deepEqual([kiosk.count(/^INSERT INTO feedback \(/), kiosk.mails.length], [1, 1]);
+    // a MySQL that cannot be asked at all: then the looking ends, and the next tap is a sign off of its own
+    Object.assign(kiosk.mysql, { mute: COMMIT, times: 1, saved: 'locked' });
+    await kiosk.signOff('b');
+    Object.assign(kiosk.mysql, { mute: /^SELECT metadata/, times: Infinity });
+    await wait(900);
+    kiosk.mysql.mute = null;
+    assert.equal((await kiosk.signOff('b')).status, 200);
+    assert.equal(kiosk.count(/^INSERT INTO feedback \(/), 3);
+});
+
+test('the count of visitors on the thank you page waits as long as before: nobody stands behind it', async () => {
+    const kiosk = open();
+    kiosk.mysql.slow = (text) => (/COUNT\(/.test(text) ? 300 : 0);
+    const { body } = await request(kiosk, 'GET', '/api/feedback/visitor-count');
+    assert.deepEqual([body.success, body.nextVisitorNumber], [true, 1]);
 });
 
 test('ten COMMITs hang in MySQL: the next sign off sends none and is not saved, until MySQL has ended one of them', async () => {

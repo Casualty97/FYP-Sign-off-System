@@ -1138,19 +1138,20 @@ function isValidEmail(email) {
 }
 
 // Count active feedback rows to estimate the current visitor number - changes made by nick
-function getActiveFeedbackCountForVisitorNumber() {
+// <Jun Kai/> get: a sign off asks with a limit, because visitors stand in line behind it
+function getActiveFeedbackCountForVisitorNumber(get = db.getInTime) {
     return new Promise((resolve) => {
         // <Jun Kai start>
         // live feedback plus the feedback that archives and deletes removed, read in one statement (deletedCounts.js), so a
         // delete never hands a visitor number out twice; without the deleted_record_counts table it falls back to the count below
-        db.getInTime(deletedCounts.VISITOR_NUMBER_SQL, [], (totalErr, totalRow) => {
+        get(deletedCounts.VISITOR_NUMBER_SQL, [], (totalErr, totalRow) => {
             const total = Number(totalRow?.count);
             if (!totalErr && Number.isFinite(total)) return resolve(total + 1);
             if (totalErr && !['ER_NO_SUCH_TABLE', 'ER_BAD_FIELD_ERROR'].includes(totalErr.code)) return resolve(null);
         // <Jun Kai end>
-        db.getInTime('SELECT COUNT(*) AS count FROM feedback WHERE is_active = 1', [], (err, row) => { // <Jun Kai/>
+        get('SELECT COUNT(*) AS count FROM feedback WHERE is_active = 1', [], (err, row) => { // <Jun Kai/>
             if (err) {
-                db.getInTime('SELECT COUNT(*) AS count FROM feedback', [], (fallbackErr, fallbackRow) => { // <Jun Kai/>
+                get('SELECT COUNT(*) AS count FROM feedback', [], (fallbackErr, fallbackRow) => { // <Jun Kai/>
                     if (fallbackErr) {
                         console.warn('Visitor number count unavailable:', fallbackErr.message);
                         resolve(null);
@@ -1561,7 +1562,7 @@ router.get('/form-ui', (req, res) => {
 // Live visitor count for the feedback start screen (DONE BY NICK)
 router.get('/visitor-count', async (req, res) => {
     try {
-        const nextVisitorNumber = await getActiveFeedbackCountForVisitorNumber();
+        const nextVisitorNumber = await getActiveFeedbackCountForVisitorNumber(db.get); // <Jun Kai/> no limit, nobody waits behind this
         const totalVisitors = Number.isFinite(Number(nextVisitorNumber))
             ? Math.max(0, Number(nextVisitorNumber) - 1)
             : null;
