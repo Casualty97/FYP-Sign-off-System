@@ -874,8 +874,8 @@ async function mtPlayAt(at, block, pin) {
     mtPlayEnd();
     mt.twinReplay = null;
     mtSetView('twin');
-    // the note says why this browser draws no twin
-    if (mt.twinDead) { mt.el.note.scrollIntoView({ block: 'nearest' }); return; }
+    // the button can stand far below the note that says why this browser draws no twin
+    if (mt.twinDead) { if (pin) mt.el.note.scrollIntoView({ block: 'nearest' }); return; }
     const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
     mt.el.twin.scrollIntoView({ block: 'center', behavior: calm ? 'auto' : 'smooth' });
     // the button that asked can be gone with its file, so the keyboard waits at the view until the slider can take it

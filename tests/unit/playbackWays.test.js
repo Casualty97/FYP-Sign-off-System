@@ -128,11 +128,11 @@ test('the twin comes into view, and the keyboard goes to the slider and after "B
     p.P.live.on.click();
     assert.deepEqual([p.mt.play, p.focus(), p.P.box.hidden, p.P.open.hidden], [null, 'open', true, false]);
     // no 3D graphics: the note that says so comes into view instead
-    const none = pageAt(T + DAY, () => ({}));
-    none.mt.twin = none.mt.twinLoad = null;
-    none.page.mtHasWebGL = () => false;
+    const flat = () => { const p = pageAt(T + DAY, () => ({})); p.mt.twin = p.mt.twinLoad = null; p.page.mtHasWebGL = () => false; return p; }, none = flat(), line = flat();
     await none.page.mtPlayIncident(12, T);
     assert.deepEqual([none.log, none.P.box.hidden, none.mt.el.note.hidden], [['to note'], true, false]);
+    await line.page.mtPlayAt(T);
+    assert.deepEqual([line.log, line.mt.el.note.hidden], [[], false], 'a click on the timeline moves nothing, as before');
 });
 
 // ---- the sign off ----
@@ -243,6 +243,7 @@ test('100 random kiosks: the extra stop plays its sign off, changes no saved mom
         // the dots: this one first, then the last ones that came in since the stop before
         const from = i ? points[i - 1] : play.from - 1, others = data.journeys.filter((j) => j.t > from && j.t <= M && j.id !== me.id).slice(-2).map((j) => String(j.id));
         assert.deepEqual(p.dots[0].map((d) => d.id), [String(me.id), ...others], `kiosk ${k}`);
+        assert.equal(p.P.say.textContent.startsWith(me.reply_ms === null ? 'When this sign off arrived. ' : 'When the answer to this sign off went out. '), true);
         if (me.reply_ms !== null) assert.match(p.dots[0][0].end.text, /^Saved/, 'its answer had just gone out');
         // every feedback belongs to one stop, and the count under the twin holds all of a stop
         const all = points.flatMap((t) => { const fb = pb.journeysAt(play.data, play.points, t, 99, play.sign); return fb.items.map((j) => j.id); });
