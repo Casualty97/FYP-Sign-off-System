@@ -8073,6 +8073,7 @@ html:has(.inc-drawer[open]) { overflow: hidden; }
 .hw-key-icon svg { width: 15px; height: 15px; }
 .hw-key-value { font-size: 26px; font-weight: 600; line-height: 1.1; font-variant-numeric: tabular-nums; }
 .hw-key-value small { margin-left: 2px; font-size: 14px; font-weight: 500; color: var(--color-dark-gray); }
+.hw-key > .ui-pill { justify-self: end; }
 .hw-key-side { justify-self: end; font-size: 12px; color: var(--color-dark-gray); font-variant-numeric: tabular-nums; }
 .hw-key-hint { grid-column: 1 / -1; font-size: 12px; line-height: 1.4; color: var(--color-muted); }
 .hw-key-hint:empty { display: none; }

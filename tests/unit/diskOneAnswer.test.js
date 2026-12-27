@@ -38,6 +38,13 @@ const readings = (used, { days = 30, more = 0 } = {}) => Array.from({ length: da
 const slow = (perDay, now) => (h) => now - (perDay * h) / 24;
 const log = (h) => 470 - 2 * Math.min(h, 6) - 0.3 * h / 24; // 2 GB an hour for 6 hours, 30 GB free
 
+// what the small card of the dashboard says for it
+const BRIEF = {
+    'at the speed of the newest 3 hours of readings': 'until the disk is full, by the newest 3 hours',
+    'at the speed before the break in the readings': 'until the disk is full, by the hours before the break',
+    'at the speed of the newest 24 hours of readings': 'until the disk is full, by the newest 24 hours'
+};
+
 // text: the words of every place, worked out by hand
 const WORLDS = {
     'days with a range': { used: (h) => 440 - 5 * h / 24 - (Math.floor(h / 24) % 2 ? 1 : 0), text: 'about 12 days', range: true },
@@ -110,7 +117,7 @@ test('every place says the same time until the disk is full', async () => {
                 if (world.basis) assert.ok(text.includes(world.basis), at(place));
             } else if (place === 'Dashboard: the disk card') { // the number stands alone there
                 assert.ok(text.toLowerCase().includes(world.text.replace(/^about /, '')), at(place));
-                if (world.basis) assert.ok(text.includes(world.basis), at(place));
+                if (world.basis) assert.ok(text.includes(BRIEF[world.basis]), at(place));
             } else if (place === 'Incident: disk filling up' && world.open) { // the alarm goes by whole days and says so, like the card
                 assert.match(text, /At the current growth|has not been growing/, at(place));
             } else if (place === 'Incident: its facts' && (world.open || world.none)) continue;
