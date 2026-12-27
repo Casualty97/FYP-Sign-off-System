@@ -70,8 +70,7 @@ function evidenceOf(incident) {
 }
 
 // detectDrift looks at the whole rise, so its alarm goes on after the level went flat: for memory while the rise is in the
-// last 24 hours. For disk use it goes on while the speed of the last 24 hours, or the disk forecast, says that the disk can
-// be full soon, and on a disk that is 90 % full while the rise is in the last 7 days (diskRise)
+// last 24 hours. An incident of disk use stays until no hour of the last 24 says that the disk can be full soon (diskRise)
 const riseStays = (subject) => (subject === 'disk'
     ? 'This incident can stay open for about two days after disk use stopped going up, and longer while the disk may be full soon. **Hardware** in the sidebar shows the level now.'
     : 'This incident can stay open for hours after memory use stopped going up, because it looks at the whole rise. **Hardware** in the sidebar shows the level now.');
