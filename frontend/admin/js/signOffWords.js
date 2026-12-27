@@ -78,13 +78,13 @@ function answerOf(t, { leaf, email = {}, failed, now, wallFault, noSignOffs, sys
 
 // Under the title of a sign off that took 3 s or more: the step that held most of that time, from the numbers of its own row. usual:
 // the usual times that the page has read for it (rf.usual), and without them only that number is left out. It gives no reason
-const SO_UNREAD = { line: 'How long it waited in line is not recorded.', gate: 'How long it waited at the save gate is not recorded.', save: 'How long the save took is not recorded.' };
+const SO_UNREAD = { line: 'No turn in the line of saves is recorded.', gate: 'How long it waited at the save gate is not recorded.', save: 'How long the save took is not recorded.' };
 function slowSay(t, usual) {
     const data = (usual && usual.state === 'ok' && usual.data) || {}, all = RF_STAGES.map(([key, field]) => ({ key, ms: rfMs(t[field]) }));
     const steps = all.filter((s) => s.ms !== null).sort((a, b) => b.ms - a.ms), total = steps.reduce((sum, s) => sum + s.ms, 0), top = steps[0];
-    // who left has no reply. The first step without a time is where nobody saw the end
+    // who left has no reply. The first step without a time is where the record ends. A form that failed before the line has no turn either
     const lost = all.find((s) => s.ms === null && s.key !== 'reply'), unread = lost ? [SO_UNREAD[lost.key]] : [];
-    // the recorder waits a minute for the save of a visitor who has left (submissionTrace.js), so without its time it was slow too
+    // the recorder waits a minute for the save of a visitor who has left (submissionTrace.js), so a row without that time can be a slow one
     if (total < SO_SLOW_MS) return lost && t.outcome === 'client_gone' ? unread[0] : '';
     const NAMES = { line: 'the wait in line', gate: 'the save gate', reply: 'the reply', save: rfSaveState(t) === 'saved' ? 'the save' : t.outcome === 'daily_limit' ? 'the check of the daily limit' : 'the try to save' };
     const usually = ({ key, ms }) => { const j = rfJudged(key, t) && maintenanceTwinPlan.usual(ms, (data.steps || {})[key], Number.isFinite(data.min) ? data.min : 20); return j && Number.isFinite(j.median) ? ', usually ' + rfDur(j.median) : ''; };

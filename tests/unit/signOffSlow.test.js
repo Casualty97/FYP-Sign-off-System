@@ -51,8 +51,8 @@ const CASES = [
     ['the visitor left, and nobody saw the end of the save', [3200, 1, null, null], LEFT, 'The wait in line took 3.2 s, usually 1 ms. How long the save took is not recorded.'],
     ['the same with a short wait: the save went on for a minute at least', [2, 1, null, null], LEFT, 'How long the save took is not recorded.'],
     ['the visitor left while it waited at the gate', [2, null, null, null], LEFT, 'How long it waited at the save gate is not recorded.'],
-    ['the visitor left while it waited in line', [null, null, null, null], LEFT, 'How long it waited in line is not recorded.'],
-    ['saved, and one step has no time', [null, 1, 4000, 5], {}, 'The save took 4.0 s, usually 24 ms. How long it waited in line is not recorded.'],
+    ['the visitor left before it had a turn in the line', [null, null, null, null], LEFT, 'No turn in the line of saves is recorded.'],
+    ['saved, and one step has no time', [null, 1, 4000, 5], {}, 'The save took 4.0 s, usually 24 ms. No turn in the line of saves is recorded.'],
     ['the same and quick', [null, 1, 40, 5], {}, '']
 ];
 for (const [name, steps, more, want, usual = USUAL] of CASES) test(`a slow sign off: ${name}`, () => assert.equal(page.slowSay(rowOf(steps, more), usual), want));
