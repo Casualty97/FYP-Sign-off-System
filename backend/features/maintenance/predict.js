@@ -7,7 +7,7 @@
 // slopeRange, diskOutlook and predictor are unit-tested in tests/unit/maintenancePredict.test.js.
 // <Jun Kai start>
 const forecast = require('../hardware/forecast');
-const { newestOf, tOf } = require('../hardware/diskTrend'); // the sign off time uses tOf with slopeRange
+const { tOf } = require('../hardware/diskTrend'); // the sign off time uses it with slopeRange
 const { hourlyDisk } = require('../hardware/diskPoints');
 const { createOneRead } = require('./oneRead');
 
@@ -63,7 +63,7 @@ function diskOutlook(points, totalGb, now) {
     const out = {
         ...base, gbPerDay: fit.gbPerDay, usedGb: fit.lastUsedGb, freeGb: round1(Math.max(0, total - fit.lastUsedGb)),
         netGb: round1(fit.lastUsedGb - list[0].v - fit.leftOut.reduce((s, e) => s + e.gb, 0) - (fit.lately && !fit.lately.told ? fit.lately.gb : 0)), rateDays: fit.rateDays, faster: fit.faster,
-        leftOut: fit.leftOut, files: fit.files, jumps: fit.jumps, lately: fit.lately, newestGb: round1(newestOf(list).gb), cleanUps: fit.cleanUps, cleanedAt: fit.cleanedAt, days: fit.daysUntilFull, daysLow: fit.daysLow, daysHigh: fit.daysHigh,
+        leftOut: fit.leftOut, files: fit.files, jumps: fit.jumps, lately: fit.lately, newestGb: fit.newestGb, cleanUps: fit.cleanUps, cleanedAt: fit.cleanedAt, days: fit.daysUntilFull, daysLow: fit.daysLow, daysHigh: fit.daysHigh,
         fullAt: fit.fullAt, earliestAt: fit.earliestAt, latestAt: fit.latestAt
     };
     return { ...out, state: fit.daysUntilFull === null ? 'steady' : growing(out) };
@@ -91,11 +91,12 @@ function leftOf(value, now) {
     const { days, daysLow, lately } = value, measured = Date.parse(value.measuredAt);
     const by = `at the growth of the last ${value.rateDays} ${value.rateDays === 1 ? 'day' : 'days'}`;
     const day = value.newestGb > 0 && !value.stale ? (value.freeGb / value.newestGb) * 24 : Infinity;
-    if (lately && lately.days !== null && value.usable && (days === null || days < 1 || lately.days < days)) {
-        const at = measured + lately.days * DAY_MS, fresh = lately.fresh && now - measured <= lately.hours * 3600000;
-        const words = timeWords((fresh ? Math.max(0, at - Math.max(now, measured)) : lately.days * DAY_MS) / 3600000);
-        const date = new Date(at).toISOString();
-        return { kind: fresh ? 'now' : 'before', ...words, range: '', basis: fresh ? `at the speed of the newest ${lately.hours} hours of readings` : 'at the speed before the break in the readings', brief: fresh ? `by the newest ${lately.hours} hours` : 'by the hours before the break', gbPerDay: round1(value.freeGb / lately.days), at: date, firstAt: date };
+    const fresh = Boolean(lately && lately.fresh) && now - measured <= lately.hours * 3600000;
+    // whole days of 0 mean less than one. An old speed does not hide a date that is over
+    if (lately && lately.days !== null && value.usable && (days === null || lately.days < Math.max(1, days)) && (fresh || !(value.due || value.passed))) {
+        const start = Math.max(now, measured), at = (fresh ? measured : start) + lately.days * DAY_MS;
+        const words = timeWords(Math.max(0, at - start) / 3600000), date = new Date(Math.max(start, at)).toISOString();
+        return { kind: fresh ? 'now' : 'before', ...words, range: '', basis: fresh ? `at the speed of the newest ${lately.hours} hours of readings` : 'at the speed before the break in the readings', brief: fresh ? `by the newest ${lately.hours} hours` : 'by the hours before the break', gbPerDay: lately.perDay, at: date, firstAt: date };
     }
     const base = { n: null, unit: '', range: '', basis: '', gbPerDay: 0, at: value.fullAt, firstAt: value.earliestAt || value.fullAt };
     if (day <= RISE_DAYS * 24 && !(days !== null && days * 24 <= day)) {
@@ -138,14 +139,14 @@ function leftWith(disk, extraGb, now) {
         const at = extraGb ? date(Math.max(0, Math.round((disk.freeGb + extraGb) / disk.gbPerDay))) : disk.fullAt, days = forecast.daysUntil(at, disk.measuredAt, now);
         return { days, text: daysWords(days).text, at };
     }
-    const more = (extraGb / left.gbPerDay) * DAY_MS, at = Math.max(from, Date.parse(left.at) + more);
-    return { days: null, text: timeWords((left.kind === 'now' ? Math.max(0, at - Math.max(now, from)) : at - from) / 3600000).text, at: new Date(at).toISOString() };
+    const start = left.kind === 'rise' ? from : Math.max(now, from), at = Math.max(start, Date.parse(left.at) + (extraGb / left.gbPerDay) * DAY_MS);
+    return { days: null, text: timeWords((at - start) / 3600000).text, at: new Date(at).toISOString() };
 }
 
 // the answer while an incident about a rise of the disk is open: the newest 24 hours are that rise, so their speed counts
 const risen = (disk) => (disk && disk.left && disk.left.rise ? { ...disk, left: disk.left.rise } : disk);
 
-// whether such an incident is open ("Slow creep"). Not known in time counts as no
+// whether such an incident is open ("Slow creep"). When that cannot be read in time, the last answer counts
 const oneRead = createOneRead({ waitMs: WAIT_MS });
 const riseOpen = async () => Boolean(await oneRead('open rise of the disk', async () => (await require('../aiops/engine').store.listOpen()).some((i) => i.fingerprint === 'drift:rising:disk')));
 
@@ -153,7 +154,7 @@ const riseOpen = async () => Boolean(await oneRead('open rise of the disk', asyn
 // with the dates it had
 function predictor({ load = hourlyDisk, clock = () => Date.now(), waitMs = WAIT_MS, rise = riseOpen } = {}) {
     let cache = { at: -Infinity, value: null, failed: false };
-    let running = null;
+    let running = null, wasOpen = false;
     function refresh() {
         if (!running) {
             running = load()
@@ -167,7 +168,9 @@ function predictor({ load = hourlyDisk, clock = () => Date.now(), waitMs = WAIT_
     }
     return async function current() {
         const disk = await newest();
-        return disk && disk.left && disk.left.rise && await rise().catch(() => false) ? risen(disk) : disk;
+        if (!disk || !disk.left || !disk.left.rise) return disk;
+        wasOpen = await rise().catch(() => wasOpen);
+        return wasOpen ? risen(disk) : disk;
     };
     async function newest() {
         const kept = clock() - cache.at;

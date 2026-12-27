@@ -921,7 +921,7 @@ function mtlRoom() {
     const now = r.leftNow, after = r.leftAfter;
     let date;
     if (r.diskState === 'learning') date = 'The disk forecast is still learning, so no full date can move yet.';
-    else if (!r.diskState) date = 'There is no recent disk forecast, so no full date is shown.';
+    else if (!r.diskState || !r.diskKind) date = 'There is no recent disk forecast, so no full date is shown.';
     else if (r.diskKind === 'none') date = 'The disk is not filling up, so there is no full date to move.';
     else if (!now) date = 'The estimated full date has passed, so there is no date to move.';
     else if (!after) date = 'No full date is worked out without the zip file size on this drive.';

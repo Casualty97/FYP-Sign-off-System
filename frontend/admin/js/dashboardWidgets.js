@@ -603,7 +603,7 @@ const dashboardWidgets = (function () {
                 const state = waiting('hwSeries');
                 if (state) return instead(state, 'The disk forecast');
                 const series = got('hwSeries').value, forecast = series.forecast || {}, disk = forecast.disk;
-                if (!disk) {
+                if (!disk || !disk.left) {
                     // the same wait as the Hardware and Maintenance pages: a full date only once the readings span diskWait.readyDays
                     if (!forecast.diskWait) return say('The disk readings could not be read just now.');
                     const wait = forecast.diskWait, need = count(wait.readyDays) || 6;

@@ -490,7 +490,7 @@ function diskRise({ disk, series, now, sensitivity }) {
     const forecastDays = card.state === 'filling' || card.state === 'far' ? card.days : Infinity;
     // the speeds at each hour of the last day, since the clean up before it, so freed space does not hide what goes on
     const paces = points.flatMap((p, i) => (p.t > last.t - CALM_HOURS * HOUR ? [newestOf(points.slice(0, i + 1), size / 100)] : []));
-    const lately = paces.some((p) => p.known && (full(p.gbNow, NOW_HOURS) <= NOW_DAYS || (!habit && full(p.gb, p.hours) <= MARGIN * limit)));
+    const lately = paces.some((p) => p.known && (full(p.gbNow, NOW_HOURS) <= MARGIN * NOW_DAYS || (!habit && full(p.gb, p.hours) <= MARGIN * limit)));
     const no = { soon: false, calm: paces[paces.length - 1].known && !lately && (habit || !card.lately) && last.v < FULL_SHARE * size && forecastDays > MARGIN * limit };
     const inTime = (days) => timeWords(days * 24).text, { left } = card; // the words of every page
     const bySpeed = (hours, time) => ({ soon: true, text: ` At the speed of the newest ${hoursText(hours)} of these readings the disk would be full in ${time}.` });
@@ -538,8 +538,8 @@ function detectDrift({ series, metric, now, sensitivity, disk }) {
     const last = values[values.length - 1];
     const floor = DRIFT_FLOORS[metric] === undefined ? 70 : DRIFT_FLOORS[metric];
     const stays = { state: 'ok', still: ['drift:rising:disk'] };
-    // less than a day of averages is too short for this sum to show a slow rise
-    if (s <= h || slopePerHour <= 0 || last < floor) return metric === 'disk' && (need.soon || (!need.calm && points.length < 24)) ? stays : null;
+    // averages of less than a day are too short for this sum to show a slow rise
+    if (s <= h || slopePerHour <= 0 || last < floor) return metric === 'disk' && (need.soon || (!need.calm && points[points.length - 1].t - points[0].t < DAY)) ? stays : null;
     if (!need.soon) return need.calm ? null : need.stale ? { ...noData('No disk sample for more than a day'), held: stays.still } : stays;
     const rise = riseOf(points, start);
     const said = riseText(metric, rise, { points, start, now: toMs(now) });
