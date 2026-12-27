@@ -53,8 +53,8 @@ test('a stretch without a record names its times, and never claims more than wha
 
 test('no sign off at that time: what is recorded about it, and never that nobody came', () => {
     const base = { at: new Date(NOW).toISOString(), kept_days: 30, from: T(7, 15), to: T(7, 45), before: T(-6, -13), after: T(9, 12), recording: { holes: [], known: true }, around: { closed: false, tablets: { online: 1, of: 2, named: true } }, off: false };
-    const GENERIC = 'A form leaves no record when it was never sent or did not reach the kiosk. It also leaves none when its photo could not be saved, when the kiosk refused it, or when recording was off.', NEAR = 'The nearest ones came on 25 Dec, 5:47 pm and at 9:12 am.', AGAIN = 'Look for the name on the Feedback page first. If it is not there, ask the visitor to sign off again.';
-    const hole = (why, from = T(7, 10), to = T(7, 50)) => ({ recording: { known: true, holes: [{ from, to, why }] } }), title = 'No sign off is recorded between 7:15 am and 7:45 am', OFF_NOW = 'New sign offs are not recorded now, because that is switched off on the server.';
+    const GENERIC = 'A form leaves no record when it was never sent or did not reach the kiosk. It also leaves none when its photo could not be saved, when the kiosk refused it, or when writing down its steps was off.', NEAR = 'The nearest ones came on 25 Dec, 5:47 pm and at 9:12 am.', AGAIN = 'Look for the name on the Feedback page first. If it is not there, ask the visitor to sign off again.';
+    const hole = (why, from = T(7, 10), to = T(7, 50)) => ({ recording: { known: true, holes: [{ from, to, why }] } }), title = 'No sign off is recorded between 7:15 am and 7:45 am', OFF_NOW = 'The steps of new sign offs are not written down now, because that is switched off on the server. The feedback itself is still saved.';
     const SAVING = 'A sign off that is still being saved is not listed yet. Search again in a minute.';
     const KEPT = 'The steps of a sign off are kept for 30 days, so one from then may be deleted already.', OLD = NOW - 30 * 1440 * MIN, around = (ms) => ({ from: ms - 15 * MIN, to: ms + 15 * MIN, before: undefined, after: undefined });
     const cases = [
@@ -115,6 +115,7 @@ test('a row says when it came, how it ended, how long it took and what is missin
     assert.deepEqual(row({ received_at: iso(T(0, 0) - 1000) }), ['ok', '25 Dec', '11:59:59 pm', ...ok.slice(3)]);
     const not = { feedback_id: null, email_state: null, wall3d_ms: null };
     assert.deepEqual(row({ ...not, outcome: 'error' }).slice(3), ['Not saved because the server hit an error', '', '52 ms']);
+    assert.deepEqual([row({ ...not, outcome: 'error', save_ms: 46 })[0], row({ ...not, outcome: 'error', save_ms: 9000 })[0]], ['bad', 'bad'], 'one that was not saved stays red when it was slow too');
     assert.deepEqual(row({ ...not, outcome: 'daily_limit' }), ['person', '', '10:06:12 am', 'Not saved because this email reached the daily limit', '', '52 ms']);
     assert.deepEqual(row({ ...not, outcome: 'client_gone', save_ms: null, reply_ms: null }).slice(3), ["The visitor's screen left before the save finished", '', ''], 'a time that was not recorded is left out');
     assert.deepEqual(row({ outcome: 'saved_late', reply_ms: null }).slice(3), ["Saved late, over a minute after the visitor's screen left", 'Loaded by the wall, emailed', '']);

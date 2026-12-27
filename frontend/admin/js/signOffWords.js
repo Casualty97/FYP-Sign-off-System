@@ -115,7 +115,7 @@ function holeText(hole, ref) {
 // what is not known about the stretches without a record
 const soRecording = (recording) => (!recording ? 'Whether the kiosk was recording at that time could not be read just now.' : recording.known ? '' : 'Whether the kiosk was recording at that time is not known.');
 
-const SO_OFF = 'New sign offs are not recorded now, because that is switched off on the server.';
+const SO_OFF = 'The steps of new sign offs are not written down now, because that is switched off on the server. The feedback itself is still saved.';
 // The row of a sign off is written when it is over, up to a minute after the screen of the visitor left
 const soSaving = ({ at, to, off }) => (!off && miMs(at) - to < 120000 ? 'A sign off that is still being saved is not listed yet. Search again in a minute.' : '');
 // The answer when no sign off is recorded between from and to, from the answer of the server (GET /api/admin/twin/find). It
@@ -140,7 +140,7 @@ function noneText({ at, kept_days: days, from, to, before, after, recording, aro
             closed !== true && tablets && tablets.online === 0 && (tablets.named ? (one ? 'The named tablet was not' : 'None of the ' + tablets.of + ' named tablets was') + ' online'
                 : (one ? 'The only known device did not have' : 'None of the ' + tablets.of + ' known devices had') + ' the feedback page open') + ' at the checks in that time.',
             off && SO_OFF,
-            !holes.length && 'A form leaves no record when it was never sent or did not reach the kiosk. It also leaves none when its photo could not be saved, when the kiosk refused it, or when recording was off.'
+            !holes.length && 'A form leaves no record when it was never sent or did not reach the kiosk. It also leaves none when its photo could not be saved, when the kiosk refused it, or when writing down its steps was off.'
         ].filter(Boolean)
     };
 }
