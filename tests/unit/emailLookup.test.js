@@ -286,7 +286,7 @@ test('the search with migration 027 finds the same visitors in the same order as
 test('migration 027 does only what is missing, from every half state, so it can run twice', () => {
     const { DatabaseSync } = require('node:sqlite'), { readFileSync } = require('fs'), path = require('path');
     const migration = readFileSync(path.join(__dirname, '../../database/migrations/027_users_email_lookup_valid.sql'), 'utf8');
-    const parts = migration.match(/SET @parts := ([\s\S]*?);\nSET @statement := IF\(@parts = '', 'SELECT 1', CONCAT\('ALTER TABLE users ', @parts\)\);/)[1].replace(/\bIF\(/g, 'iif(');
+    const parts = migration.match(/SET @parts := ([\s\S]*?);\s+SET @statement := IF\(@parts = '', 'SELECT 1', CONCAT\('ALTER TABLE users ', @parts\)\);/)[1].replace(/\bIF\(/g, 'iif(');
     const db = new DatabaseSync(':memory:');
     db.function('DATABASE', () => 'kiosk');
     db.exec(`ATTACH ':memory:' AS information_schema;
