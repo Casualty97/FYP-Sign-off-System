@@ -2196,6 +2196,7 @@ function miPaintAll() {
     miAutoShow();
     miPaintPanel();
     mtPaintFeed();
+    incidentsBadgeAgain();
     mtPaintWeek();
     if (mi.fileId) {
         miPaintFile();

@@ -387,6 +387,36 @@ test('on the other pages the header button, the number, System Health and the Da
     for (const [name, [inc, answers, expected]] of Object.entries(table)) assert.deepEqual(await elsewhere(inc, state(inc, answers)), expected, name);
 });
 
+test('the number is worked out again with every newer state of the server, and an older answer never replaces a newer one', QUICK, async () => {
+    const p = await goodPage(), gone = incident({ fix: KIOSK_FIX }), said = {}, now = (answers) => ({ success: true, status: state(gone, answers) });
+    const ask = async (inc) => { p.run('refreshIncidentsBadge(true)'); await p.last('/aiops/status').answer({ success: true, status: counts(inc) }); return p.last(LIST); };
+    p.leave();
+    p.run('refreshMaintenanceDot(true)');
+    await p.last(STATUS).answer(now(true));
+    await (await ask(gone)).answer({ success: true, incidents: [gone] });
+    said.over = number(p);
+    p.run('refreshMaintenanceDot(true)');
+    await p.last(STATUS).answer(now(false));
+    said.header = number(p);
+    await p.open();
+    await p.last(OVERVIEW).answer({ success: true, overview: { ...whole(p.t), ...state(gone) } });
+    said.page = number(p);
+    p.run("mtLoad('overview')");
+    await p.last(OVERVIEW).answer({ success: true, overview: { ...whole(p.t), ...state(gone, false) } });
+    said.again = number(p);
+    assert.deepEqual(said, { over: 'none', header: '1 red', page: 'none', again: '1 red' });
+    // the list of the first question hangs, the second question is answered in between
+    p.leave();
+    const mail = (look) => incident({ subject: 'email', severity: 'warn', title: 'Mail login fails', look }), late = await ask(mail('gone'));
+    await (await ask(mail('found'))).answer({ success: true, incidents: [mail('found')] });
+    await late.answer({ success: true, incidents: [mail('gone')] });
+    assert.equal(number(p), '1 amber');
+    // a list that never comes: after 8 seconds the count of the status stands there
+    await ask(gone);
+    await p.pass(8000);
+    assert.equal(number(p), '1 red');
+});
+
 test('a health request that hangs or fails takes the green off its boxes at once', QUICK, async () => {
     for (const end of ['hangs', 'fails']) {
         const p = await goodPage();

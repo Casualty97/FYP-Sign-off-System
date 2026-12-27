@@ -571,6 +571,7 @@ async function loadIncidents(force) {
     }
     if (force !== true && Date.now() - incidentsLoadedAt < INCIDENT_FRESH_MS) return;
     incidentsLoading = true;
+    const ask = ++incidentsAsked;
     try {
         const [status, list] = await Promise.all([
             incidentsFetch('/api/admin/aiops/status').then(keepItContact),
@@ -598,7 +599,7 @@ async function loadIncidents(force) {
         incidentsLoadedAt = Date.now();
         incidentsLoading = false;
         renderIncidents();
-        if (!incidentsError) incidentsSay(incidentsStatus, incidentsList);
+        if (!incidentsError) incidentsSay(ask, incidentsStatus, incidentsList);
         if (incidentsSelected && (!incidentsDetail.has(incidentsSelected) || incidentsDetailStale.has(incidentsSelected))) loadIncidentDetail(incidentsSelected);
         if (incidentsList.some((i) => i.adviceBusy)) incidentsWatchAdvice();
         if (incidentsReloadQueued) {
@@ -672,14 +673,6 @@ function openIncidentsPage(id) {
 // Whether an open incident needs nobody any more, because its fault is over: the one answer of miMenu for every page
 const incidentIsOver = (incident) => (typeof miMenu === 'function' ? !miMenu(incident) : incident.look === 'gone');
 
-// The newest status and list of open incidents. The number in the menu goes by them, and the header button on the other pages
-let incidentsSaid = null; // { status, list }
-function incidentsSay(status, list) {
-    incidentsSaid = { status, list };
-    renderIncidentsBadge(status, list);
-    if (typeof mtPaintHeader === 'function' && !incidentsPageOpen()) mtPaintHeader();
-}
-
 // The count in the sidebar: the incidents that need a look (miMenu in maintenanceIncidents.js), red while a critical fault is there
 // now. Hidden while anomaly detection is off: nothing resolves itself then, so it would never go away.
 // list: the open incidents. Without it all the open ones of the status count
@@ -704,17 +697,34 @@ function renderIncidentsBadge(status, list) {
     badge.setAttribute('aria-label', `${open} incident${open === 1 ? ' needs' : 's need'} a look`);
 }
 
+// The newest status and list of open incidents. The number in the menu goes by them, and the header button on the other pages
+// ask: the number of the question (incidentsAsked), so an older one that is answered late replaces nothing
+let incidentsSaid = null, incidentsAsked = 0;
+function incidentsSay(ask, status, list) {
+    if (incidentsSaid && ask < incidentsSaid.ask) return;
+    incidentsSaid = { ask, status, list };
+    incidentsBadgeAgain();
+    if (typeof mtPaintHeader === 'function' && !incidentsPageOpen()) mtPaintHeader();
+}
+
+// The number once more. It also goes by the state of the server, which is read more often than the list
+function incidentsBadgeAgain() {
+    if (incidentsSaid) renderIncidentsBadge(incidentsSaid.status, incidentsSaid.list);
+}
+
 // On every page change (navigation.js) and every minute after the first: GET /status, and the open incidents while there are some
 async function refreshIncidentsBadge(force) {
     if (!sessionStorage.getItem('loggedUser')) return;
     if (!incidentsBadgeTimer) incidentsBadgeTimer = setInterval(() => refreshIncidentsBadge(true), INCIDENT_BADGE_MS);
     if (force !== true && Date.now() - incidentsBadgeAt < 15000) return;
     incidentsBadgeAt = Date.now();
+    const ask = ++incidentsAsked, open = '/api/admin/aiops/incidents?status=open&limit=100';
     try {
         const { status } = await incidentsFetch('/api/admin/aiops/status');
         const some = !!status && !!status.counts && Number(status.counts.open) > 0;
-        incidentsSay(status, some && (await incidentsFetch('/api/admin/aiops/incidents?status=open&limit=100').catch(() => ({}))).incidents);
-    } catch { incidentsSay(null); }
+        // a list that does not come in 8 seconds is one that could not be read, and the count of the status stands there
+        incidentsSay(ask, status, some && (await (typeof mtAsk === 'function' ? mtAsk(open, 8000) : incidentsFetch(open)).catch(() => ({}))).incidents);
+    } catch { incidentsSay(ask, null); }
 }
 
 // The status and the open incidents, asked once for the System Health summary and the Hardware notice together
@@ -722,13 +732,14 @@ async function incidentsQuick() {
     if (incidentsQuickData && Date.now() - incidentsQuickData.at < INCIDENT_FRESH_MS) return incidentsQuickData;
     if (incidentsQuickLoading) return incidentsQuickLoading;
     incidentsQuickLoading = (async () => {
+        const ask = ++incidentsAsked;
         try {
             const [status, list] = await Promise.all([
                 incidentsFetch('/api/admin/aiops/status'),
                 incidentsFetch('/api/admin/aiops/incidents?status=open&limit=100')
             ]);
             incidentsQuickData = { at: Date.now(), status: status.status || {}, open: Array.isArray(list.incidents) ? list.incidents : [], error: null };
-            incidentsSay(incidentsQuickData.status, list.incidents);
+            incidentsSay(ask, incidentsQuickData.status, list.incidents);
         } catch (error) {
             incidentsQuickData = { at: Date.now(), status: null, open: [], error: error.message };
         }
