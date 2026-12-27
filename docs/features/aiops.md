@@ -363,6 +363,23 @@ Limits:
 
 Tests: tests/unit/starterRestarts.test.js (the file: cleaning, held, oldest first, at most 10), tests/unit/aiopsIncidents.test.js (the incident, the wording, writing it twice, the cooldown and the false alarm) and tests/unit/aiopsEngine.test.js (when a restart is written, held or not held, the database not answering, the detection switched off, another error).
 
+## An error in a database callback ends its request, not the admin server, 28 Dec 2026
+
+Express answers an error of a route with status 500, but it never sees an error that is thrown in the callback of a database question. Such an error ended the admin server for everybody until startAll.js had started it again. One value of the wrong kind in one request of a system admin was enough, for example a number as the new password of an account.
+
+- `backend/core/requestFaults.js` remembers which request asks the database (`watch`, switched on in server.js for `/api/admin` and `/api/pledgeboard/admin`). `db.get`, `db.all`, `db.run`, `db.query` and `db.withTransaction` run the callback for that request. An error in it is printed, the request gets a 500 with a sentence that asks to reload the page, and the server goes on.
+- In a transaction the error takes the transaction back first, so nothing of it is kept and its connection is free again.
+- Nothing is hidden from the detection. The line in the log names the route and holds the error with the place in the code, so the "New error" and "errors in 5 minutes" rules see it like every other error of the server.
+
+Limits:
+
+- Such a fault used to be a restart, which is always written as an incident. Now it is a "New error" incident, which opens for a kind of error that was not seen in the last 7 days and only once the log is a day old, or a burst.
+- What the callback had changed before the error stays, unless it was in a transaction. The sentence in the answer says so.
+- Only errors in the callbacks of these five functions are caught. One in a timer or in an event of a file still ends the server.
+- The sign off of a visitor and background work are not caught. Sign offs are saved one after the other, and one that broke off in the middle would hold up all the next ones, while a restart clears the line.
+
+Tests: tests/unit/requestFaults.test.js, and tests/unit/savedThemes.test.js for the colours of a theme.
+
 ## A new install starts with every AI feature off, 16 Dec 2026
 - The AI Settings page keeps its switches in backend/data/ai-settings.json (backend/features/aiSettings/store.js). When
   that file does not exist yet (a new install, or a copy of the repo that never saved a switch), the store now writes it

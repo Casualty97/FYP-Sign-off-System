@@ -7,11 +7,14 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { AsyncResource } = require('async_hooks');
+const { Readable } = require('stream');
 const { create, request, settle } = require('./helpers/kioskRoutes');
 const { memoryMysql } = require('./helpers/memoryMysql');
 const { detectLogs } = require('../../backend/features/aiops/detectors');
 
 const BACKEND = path.join(__dirname, '..', '..', 'backend');
+const outside = AsyncResource.bind((fn) => setImmediate(fn)); // runs it later and for no request
 const told = [];
 for (const name of ['log', 'warn', 'debug']) console[name] = () => {};
 console.error = (...args) => told.push(args);
@@ -116,6 +119,19 @@ test('a callback still gets what db.run() says about the change', async () => {
     extra.post('/this', (req, res) => db.run('INSERT INTO questions (id) VALUES (1)', [], function () { res.json({ lastID: this.lastID, changes: this.changes }); }));
     const { body } = await ask('POST', '/extra/this', {});
     assert.ok(body.lastID > 0 && body.changes > 0, JSON.stringify(body));
+});
+
+test('a request that brings a file is covered too: reading the file does not lose the request', async () => {
+    const multer = require('multer')({ limits: { fileSize: 1000 } });
+    extra.post('/picture', (req, res, next) => {
+        const form = '--x\r\nContent-Disposition: form-data; name="picture"; filename="a.png"\r\nContent-Type: image/png\r\n\r\n12345\r\n--x--\r\n';
+        const file = Object.assign(new Readable({ read() {} }), { headers: { 'content-type': 'multipart/form-data; boundary=x', 'content-length': String(form.length) } });
+        outside(() => file.push(form)); // the bytes of a request arrive in the context of its connection
+        outside(() => file.push(null));
+        multer.single('picture')(file, res, (error) => { req.file = file.file; next(error); });
+    }, (req) => db.get('SELECT 1', [], () => { throw new Error(`${req.file.size} bytes`); }));
+    const { hung, status } = await ask('POST', '/extra/picture', {});
+    assert.deepEqual([hung, status, told.map(([, error]) => error.message)], [undefined, 500, ['5 bytes']]);
 });
 
 test('a request is told once, whatever its other callbacks find out, and half an answer is broken off', async () => {
