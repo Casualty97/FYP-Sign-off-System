@@ -359,8 +359,8 @@ const maintenancePlayback = (() => {
     function journeysAt(data, points, t, max = 3, sign = null) {
         const d = data || {}, known = Array.isArray(d.journeys), row = sign && sign.row;
         // a late save has a new number, and an old number can be given again, so the arrival has to be the same as well
-        const mine = (j) => j.t === Date.parse(row.received_at) && (String(j.id) === String(row.id) || (j.outcome === 'saved_late' && j.server === row.server));
-        const own = sign && sign.at === t ? { own: (known && d.journeys.find(mine)) || row } : null;
+        const mine = (test) => d.journeys.find((j) => j.t === Date.parse(row.received_at) && test(j));
+        const own = sign && sign.at === t ? { own: (known && (mine((j) => String(j.id) === String(row.id)) || mine((j) => j.outcome === 'saved_late' && j.server === row.server))) || row } : null;
         const i = list(points).indexOf(t);
         if (!known || i < 0) return { known, items: [], more: 0, ...own };
         // past the last feedback a too busy stretch kept, the count would be short, so it is not known

@@ -238,6 +238,8 @@ test('the row can be older than the stretch: a late save has another number, and
     p = await signed({ ...snaps(0, 8), journeys: came({ ...late, server: 'kiosk' }) }, left);
     assert.deepEqual(p.dot().map(([id]) => id), ['41', '77'], 'the same millisecond on the other server is another one');
     const me = signOff(41, T + 2 * MIN);
+    p = await signed({ ...snaps(0, 8), journeys: came({ ...late, id: 40 }, me) }, me);
+    assert.equal(p.dot()[0][0], '41', 'two in the same millisecond, the first one saved late: the number decides');
     p = await signed({ ...snaps(0, 8), journeys: came(signOff(41, T + 4 * MIN, 3000)) }, me);
     assert.deepEqual([p.dot(), p.text().trim()], [[['41', 'Saved · 75 ms']], 'When the answer to this sign off went out.'], 'not the one that has its number now');
 });
