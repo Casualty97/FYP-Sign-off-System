@@ -110,6 +110,8 @@ function mtLayout() {
     if (!W0 || !H0) return;
     G.W = W0;
     Object.keys(MT_NODES).forEach((id) => { G.w[id] = E.node[id].offsetWidth; G.h[id] = E.node[id].offsetHeight; });
+    // a readings box that stands into the edge of the frame (its margin in admin.css) needs no wider column
+    G.w.pc += parseFloat(getComputedStyle(E.node.pc).marginLeft) || 0;
     const most = (a) => Math.max.apply(null, a);
     const cw = {}; Object.keys(MT_COLS).forEach((c) => { cw[c] = most(MT_COLS[c].map((id) => G.w[id])); });
     const rh = MT_ROWS.map((r) => most(r.map((id) => G.h[id])));
