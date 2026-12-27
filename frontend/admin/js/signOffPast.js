@@ -298,7 +298,7 @@ const signOffPast = (() => {
         const unread = !gone && (rows.every((r) => r === null) || (!times.length && rows.includes(null)) || (empty && oldest.length < 4)), nobody = gone || unread || empty;
         // right after a sign off, before the next check
         const early = !nobody && !times.length && !told.found && to >= now;
-        if (early) return line(['No check has run since this sign off yet.', ...out].join(' '), 'none', `No reading after ${of(T, T)} could be found. Readings are the System Health checks, the visitor path checks and the snapshots.`);
+        if (early) return line(['No check is recorded since this sign off yet.', ...out].join(' '), 'none', `No reading after ${of(T, T)} could be found. Readings are the System Health checks, the visitor path checks and the snapshots.`);
         if (!nobody) out.push(`Until ${open >= now ? 'now, ' : ''}${clock(open, T)}${open >= now ? ',' : ''} no ${some ? 'other ' : ''}fault was found.`);
         // the path checks since then have used an older save test again
         const saves = list(data.walks).filter((w) => w.t > T && w.t <= to).flatMap((w) => list(w.steps).filter((s) => s.key === 'save'));

@@ -537,7 +537,7 @@ test('in words, a save fault whose path checks are gone: what it was later is no
     assert.match((await words({ ...steady(), walks: [step(at(-21), 'down', null), only(5), only(10)], faults: [save(-20)] })).after[0], /^Photos cannot be saved \| It changed\.$/);
 });
 
-const NOT_YET_CHECKED = 'No check has run since this sign off yet.', bare = (m) => ({ ...fault([ev(at(m), 'seen')]), closed: at(m + 9) });
+const NOT_YET_CHECKED = 'No check is recorded since this sign off yet.', bare = (m) => ({ ...fault([ev(at(m), 'seen')]), closed: at(m + 9) });
 const LOST = 'so a fault may be missing here.', ALARMS = 'Whether fault alarms were on all the time is not known.';
 const upTo = (m) => steady(-18, m), week = 9 * DAY;
 // name, the rows, when it is read, the last line of the second part
