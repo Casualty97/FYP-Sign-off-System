@@ -150,11 +150,11 @@ async function deletePhotoFile(feedback, { column, folder, inMetadata }, isOver,
 }
 
 // Clear encrypted email of a visitor whose sign offs are all expired. A long term one, or a temporary one that still has
-// days left, keeps it.
+// days left, keeps it. last_visit = last_visit: else MySQL sets it to now, and the archive would count this as a visit.
 async function clearEmail(feedback, isOver, result) {
     const signOffs = await ask('SELECT data_retention, created_at FROM feedback WHERE user_id = ? AND is_active = 1', [feedback.user_id]);
     if (!signOffs.every(isOver)) return;
-    result.emails += await change('UPDATE users SET email_encrypted = NULL WHERE id = ? AND email_encrypted IS NOT NULL', [feedback.user_id]);
+    result.emails += await change('UPDATE users SET email_encrypted = NULL, last_visit = last_visit WHERE id = ? AND email_encrypted IS NOT NULL', [feedback.user_id]);
 }
 
 const count = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
