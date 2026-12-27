@@ -293,7 +293,7 @@ router.put('/settings', auth.requireAuth, auth.requireAdmin, async (req, res) =>
         settingsStore.write(settings);
         logAudit('VISITOR_ARCHIVE_SETTINGS', req.session.user.username, 'visitor_archive', 'settings', req);
         folderTest.note(tested);
-        const report = await folderTest.savedReport(), folder = { ...report, problem: report.problem || tested.problem, testedNow: !tested.problem };
+        const report = await folderTest.savedReport(), folder = { ...report, testedNow: !tested.problem, notTested: report.problem ? null : tested.problem };
         if (!expiring.length) return res.json({ success: true, settings, warnings, folder });
         const expired = await runner.expireFiles(settings.keepFiles, now, req.session.user.username, req);
         viewCache = null;
@@ -349,7 +349,7 @@ router.post('/runs', auth.requireAuth, auth.requireAdmin, async (req, res) => {
         if (body.folder !== undefined) throw httpError(400, 'An archive goes into the folder that is saved in the settings. Save the folder there first.', 'folder');
         await checkPassword(req, body.password, 'run');
         // a run waits for its folder as long as it takes, so none is started on a drive that hangs
-        const folder = await folderTest.look(settings.folder);
+        const folder = await folderTest.look(settings.folder, true);
         if (folder.problem) throw httpError(400, folder.problem, 'folder');
         const runId = await runner.startRun({ trigger: 'manual', startedBy: req.session.user.username, criteria, deleteAfter, req });
         res.status(202).json({ success: true, runId });

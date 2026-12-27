@@ -438,7 +438,7 @@ test('a drive that hangs holds the page for 5 seconds once and then no longer. I
     for (let n = 0; n < 20; n++) assert.match((await report()).problem, SILENT, 'at once');
     assert.deepEqual([drive.asked.length, drive.held()], [1, 1], 'one thread of the server, and not one for each poll');
     const row = await runner.getRunRow(1);
-    await assert.rejects(runner.removeArchiveFile(row, 'deleted'), { status: 409 });
+    await assert.rejects(runner.removeArchiveFile(row, 'deleted'), { status: 409, message: SILENT }, 'the drive is connected, so the words are not to connect it');
     assert.deepEqual(await runner.expireFiles({ amount: 1, unit: 'years' }), { count: 2, bytes: 2000 }, 'the timer goes on with the other folders');
     const looked = await send('POST', '/runs/1/verify');
     assert.deepEqual([looked.status, looked.body.error, drive.held()], [503, `The server could not look into the folder ${HUNG}. An archive drive may not answer. Check the drives, then try again.`, 1]);
@@ -688,6 +688,8 @@ test('a folder that was moved away is not made again through a second name of it
     zip(1, path.join(real, 'archives'));
     link(real, 'above');
     link(path.join(real, 'archives'), 'itself');
+    link(at('round'), 'circle');
+    link(at('circle'), 'round');
     fs.renameSync(path.join(real, 'archives'), at('away'));
     visitor();
     for (const folder of [path.join(at('above'), 'archives'), path.join(at('above'), 'archives', 'deep')]) {
@@ -704,6 +706,8 @@ test('a folder that was moved away is not made again through a second name of it
     assert.match((await save({ folder: path.join(real, 'archives') })).body.error, /itself is not there any more, and it held archive files/, 'the history has a link that leads to nothing now');
     assert.equal(fs.existsSync(path.join(real, 'archives')), false);
     assert.equal((await save({ folder: path.join(at('above'), 'other') })).status, 200, 'another folder beside it');
+    const circle = await save({ folder: at('circle') });
+    assert.deepEqual([circle.status, SILENT.test(circle.body.error)], [400, false], 'links that lead in a circle end by themselves');
 });
 
 test('a folder that cannot be listed, or whose files cannot be read, is not Ready and keeps no test file', async (t) => {
@@ -742,7 +746,7 @@ test('when the server cannot write its own note, the words name that file and no
     for (const part of [NOTE, '(EPERM)', 'Ask the person who looks after the kiosk', 'Nothing was saved']) assert.ok(body.error.includes(part), body.error);
     assert.deepEqual([settings.read().folder, fs.readdirSync(NEW)], [OLD, []]);
     const same = await save({ includePhotos: false });
-    assert.deepEqual([same.status, settings.read().includePhotos, same.body.folder.testedNow, String(same.body.folder.problem).includes(NOTE)], [200, false, false, true], 'the other settings are kept, and the reason is told too');
+    assert.deepEqual([same.status, settings.read().includePhotos, same.body.folder.testedNow, String(same.body.folder.notTested).includes(NOTE)], [200, false, false, true], 'the other settings are kept, and the reason is told too');
 });
 
 test('an archive takes no folder from the request, only the one that is saved', async () => {
@@ -839,8 +843,29 @@ test('a folder with such a name that was saved before the rule stops neither the
     const { status, body } = await save({ includePhotos: false });
     assert.deepEqual([status, settings.read().includePhotos, body.folder && body.folder.testedNow, /^Windows allows no folder name/.test(body.folder && body.folder.problem)], [200, false, false, true], body.error);
     assert.match((await save({ folder: at('More.') })).body.error, /^Windows allows no folder name .* Nothing was saved/);
-    assert.ok(await run(undefined));
+    const now = await send('POST', '/runs', { types: ['feedback'], feedbackBefore: '2021-01-01', deleteAfter: false, password: 'made up' });
+    assert.equal(now.status, 202, now.body.error);
     await idle();
     assert.equal(db.rows('SELECT status FROM visitor_archives')[0].status, 'saved');
+});
+
+test('automatic archiving that is switched off while the timer waits for a drive does not run any more', async (t) => {
+    const scheduler = archive('visitorScheduler'), automatic = { ...settings.DEFAULTS.automatic, enabled: true, frequency: 'daily', enabledAt: '2026-01-01T00:00:00.000Z' };
+    for (const stays of [true, false]) {
+        await fresh();
+        visitor();
+        fs.rmSync(path.join(DIR, 'data'), { recursive: true });
+        fs.mkdirSync(path.join(DIR, 'data'));
+        settings.write({ ...settings.DEFAULTS, folder: OLD, keepFiles: { amount: 1, unit: 'years' }, automatic, lostFound: { ...settings.DEFAULTS.lostFound, enabled: false } });
+        zip(1, HUNG);
+        const drive = hang(t, [HUNG], ['stat']), work = scheduler.tick(new Date());
+        await until(() => drive.held());
+        if (!stays) settings.write({ ...settings.read(), automatic: { ...automatic, enabled: false } });
+        drive.letGo();
+        await work;
+        await idle();
+        assert.equal(db.rows("SELECT id FROM visitor_archives WHERE trigger_type = 'automatic'").length, stays ? 1 : 0, `still on: ${stays}`);
+        await drive.end();
+    }
 });
 // <Jun Kai end>

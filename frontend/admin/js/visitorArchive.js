@@ -907,10 +907,10 @@ async function vaPutSettings(settings, password) {
         vaFillForm(vaData.settings);
         vaData.folder = data.folder;
         vaRenderFolderStatus(data.folder);
-        const { problem, testedNow } = data.folder || {};
-        const tested = problem ? ' The archive folder has a problem, see Storage.' : testedNow ? ' A test file was written into the archive folder.' : '';
+        const { problem, testedNow, notTested } = data.folder || {};
+        const tested = notTested ? ` ${notTested}` : problem ? ' The archive folder has a problem, see Storage.' : testedNow ? ' A test file was written into the archive folder.' : '';
         const text = `Archive settings saved.${expired ? ` ${vaPlural(expired, 'archive file')} deleted.` : ''}${tested}`;
-        showNotification(text, problem ? 'warning' : 'success');
+        showNotification(text, problem || notTested ? 'warning' : 'success');
         vaAnnounce(text);
         vaLoad();
     } catch (error) {

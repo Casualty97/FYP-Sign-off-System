@@ -49,12 +49,13 @@ async function askAll(folders, work) {
 }
 const isGone = ({ code }) => ['ENOENT', 'ENOTDIR'].includes(code);
 
-// What the page shows about a folder. Writes nothing. A \\server\share is refused by its text and never asked
-async function look(folder) {
+// What the page shows about a folder. Writes nothing. A \\server\share is refused by its text and never asked. forRun: a folder that
+// was saved before the rule about names still gets its archives
+async function look(folder, forRun = false) {
     const text = typeof folder === 'string' ? folder.trim() : '', target = targetOf(text);
     const refused = (problem) => ({ path: text || target, isDefault: !text, exists: false, writable: false, willCreate: false, freeBytes: null, totalBytes: null, problem });
     if (files.folderProblem(text)) return files.checkFolder(text);
-    if (files.nameProblem(text)) return refused(files.nameProblem(text));
+    if (!forRun && files.nameProblem(text)) return refused(files.nameProblem(text));
     try {
         const report = await inTime(target, () => files.checkFolder(text));
         return { ...report, problem: report.problem || tooFull(target, report.freeBytes) };
@@ -162,7 +163,7 @@ async function filesThere(list) {
     const names = await askAll(list.filter(Boolean).map((file) => path.dirname(file)), (folder) => fs.promises.readdir(folder).then((all) => new Set(all.map(plain)), (error) => { if (isGone(error)) return new Set(); throw error; }));
     return list.map((file) => (file ? names.has(path.dirname(file)) ? names.get(path.dirname(file)).has(plain(path.basename(file))) : null : false));
 }
-const folderThere = (folder, limit) => inTime(folder, () => files.pathExists(folder), limit).catch(() => false);
+const folderThere = (folder, limit) => inTime(folder, () => files.pathExists(folder), limit);
 
 module.exports = { MIN_FREE, formatSize, inTime, goneFolders, prepare, look, tryFolder, testNew, note, savedReport, filesThere, folderThere };
 // <Jun Kai end>

@@ -254,6 +254,15 @@ test('settings that are kept while the same folder refuses the test file are no 
     }
 });
 
+test('settings that are kept while the server could not test the folder: the message says why, and the last test still counts', async () => {
+    const why = 'The folder could not be tested, because the database did not answer. Try again in a minute.', report = saved('D:\\Archives');
+    const page = await opened('D:\\Archives', { [SETTINGS]: { success: true, settings: settingsWith('D:\\Archives'), warnings: [], folder: { ...report, testedNow: false, notTested: why } }, [OVERVIEW]: [overview('D:\\Archives'), overview('D:\\Archives', report)] });
+    page.part('va-lostfound-resolved').checked = true;
+    await page.do('vaSaveSettings');
+    const text = `Archive settings saved. ${why}`;
+    assert.deepEqual([page.toasts, page.said.at(-1)], [[['warning', text]], text]);
+});
+
 test('a refused folder stays in the box with the reason, through every refresh', async () => {
     const page = await opened('C:\\Old', { [CHECK]: { success: true, folder: look('D:\\Archives') }, [SETTINGS]: { status: 400, success: false, field: 'folder', error: REFUSED } });
     page.type('D:\\Archives');

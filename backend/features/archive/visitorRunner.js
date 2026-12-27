@@ -627,7 +627,8 @@ function progressFor(runId) {
 async function removeArchiveFile(row, fileState, limit) {
     const file = archivePath(row);
     if (file) {
-        if (!(await folderTest.folderThere(row.folder, limit))) throw httpError(409, MISSING_FOLDER_MESSAGE);
+        const there = await folderTest.folderThere(row.folder, limit).catch((error) => { throw httpError(409, error.message); });
+        if (!there) throw httpError(409, MISSING_FOLDER_MESSAGE);
         await fs.promises.rm(file, { force: true, maxRetries: 5 });
         await fs.promises.rm(`${file}.sha256`, { force: true, maxRetries: 5 });
     }
