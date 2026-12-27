@@ -242,7 +242,9 @@ const PLACED = [
     ['failed on both sides of it', { faults: [on(KIOSK, 2, -3)], health: looks('kiosk', [-8, 'ok'], [-3], [2]) }, {}, [true, -8, -3, { last: 2 }]],
     ['the first check that failed ran at about the same moment', { faults: [on(KIOSK, 5, -0.2)], health: looks('kiosk', [-5, 'ok'], [-0.2], [5]) }, {}, [null, -5, -0.2]],
     ['the last one that failed ran before it', { faults: [on(KIOSK, 0.5, -7)], health: looks('kiosk', [-12, 'ok'], [-7], [-2], [3, 'ok'], [8]) }, {}, [null, -12, -7, { last: -2 }]],
-    ['the checks cannot be read, and it had failed before', { faults: [on(KIOSK, 5, -3)], broken: ['FROM health_check'] }, {}, [true, null, -3, { last: null }]],
+    ['the checks cannot be read, and it had failed before', { faults: [on(KIOSK, 5, -3)], broken: ['FROM health_check'] }, {}, [null, null, -3, { last: null }]],
+    ['its path checks are gone: nobody knows when the last one before the opening failed', { faults: [on({ ...SAVE, subject: 'start' }, 5, -3)] }, {}, [null, null, -3, { last: null }]],
+    ['a slow database has no check of its own, and its opening read it again', { faults: [on({ kind: 'slow', subject: 'database' }, 5, -3)] }, {}, [true, null, -3, { last: null }]],
     ['a save test that is used again was fine at its own time', { faults: [on(SAVE, 35, 30)], walks: runs('save', [-30, 'ok'], [0.7, 'ok', -30], [25, 'ok', -30], [30], [35]) }, FAILED, [null, -30, 30]],
     ['the same, and the sign off came before that test', { faults: [on(SAVE, 35, 30)], walks: runs('save', [1, 'ok'], [25, 'ok', 1], [30], [35]) }, FAILED, [false, 1, 30]],
     ['a pass of the save without the time of its test proves nothing', { faults: [on(SAVE, 10, 5)], walks: runs('save', [1, 'ok', null], [5], [10]) }, FAILED, [null, null, 5]],
@@ -801,6 +803,9 @@ test('in words, a check of about the same moment is named in the first part and 
     assert.deepEqual(after.slice(0, -1), ['Kiosk server | A check failed. No fault was open for it then.', 'Visitor path | A check failed at "Saving a sign off". No fault was open for it then.']);
     const alone = await words({ ...steady(), health: looks('kiosk', [-0.2]) });
     assert.equal(alone.said['Kiosk server'], 'The only check of that time ran at about the same moment, so nobody knows whether its answer was there.');
+    // a row has whole seconds, and the database rounds: half a second after the moment can be a check that began before it
+    const rounded = async (sec) => (await words({ ...steady(), walks: [step(at(-4), 'down', 400), step(at(0, sec), 'ok', 400)] })).said['Visitor path'].endsWith(SAME_MOMENT);
+    assert.deepEqual([await rounded(0.5), await rounded(0.6)], [true, false]);
     const before = await words({ ...steady(), health: [...steady().health, ...looks('kiosk', [-5])], walks: [step(at(-4), 'down', 400)] });
     assert.equal(before.after.length, 1, 'a check that was known stands in the first part only');
     const skipped = await words({ ...steady(), walks: [walk(at(-4), 'down', ['db', 'down', 30], ['questions', 'skipped', null], ['save', 'skipped', null])] });
