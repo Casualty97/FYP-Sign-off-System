@@ -1467,7 +1467,10 @@ const miFileCur = (key) => { const data = miData(key); return data && miMs(data.
 // "Show in the live twin" plays that opening back (maintenance.js). The button, or '' for a test incident, before the history is
 // read, and for a time that cannot be played back
 const miTwinAt = (inc) => { const at = inc.test || inc.detector === 'test' ? null : miFileCur(String(inc.id)); return typeof mtPlayCan === 'function' && mtPlayCan(at) ? at : null; };
-const miTwinButton = (inc, cls) => (miTwinAt(inc) === null ? '' : '<button type="button" class="' + cls + '" data-act="twin" data-inc="' + miEsc(inc.id) + '" title="Shows how the parts looked when it opened">Show in the live twin</button>');
+// The story of an incident is read after its row. Until it is the one of this row, it can end at an older opening, so the button
+// waits. It stays in its place, or the keyboard would be on nothing
+const miTwinOld = (inc) => { const data = miData(inc.id); return miRowMark(data.incident) !== miRowMark(inc) || !miHistoryWhole(data); };
+const miTwinButton = (inc, cls) => (miTwinAt(inc) === null ? '' : '<button type="button" class="' + cls + '" data-act="twin" data-inc="' + miEsc(inc.id) + '"' + (miTwinOld(inc) ? ' disabled title="Its newest history is not read yet">' : ' title="Shows how the parts looked when it opened">') + 'Show in the live twin</button>');
 
 // One entry per incident. file is the newest answer, at the time it came, ep the opening it is for and epAt when that
 // opening was first read. mark and cur are the list row and the opening the newest read was sent for, and flight its

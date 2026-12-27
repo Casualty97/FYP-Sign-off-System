@@ -73,7 +73,7 @@ const maintenancePlayback = (() => {
     // from playback.js). Without them only the row is left, with the title and the severity of today (later). The state is
     // what miPartOf (maintenanceIncidents.js) reads to find the box of a sign off or a photo that is not saved
     function saidAt(inc, t) {
-        const s = list(inc.stretches).filter((x) => x && num(x.from) <= t && !(num(x.to) <= t)).pop();
+        const s = list(inc.stretches).filter((x) => x && num(x.from) <= t && (num(x.from) === t || !(num(x.to) <= t))).pop();
         if (!s || !s.title || !s.severity) return { later: true };
         const worse = list(s.worse).filter((w) => num(w.at) <= t), { severity, state } = worse[worse.length - 1] || s;
         const named = worse.filter((w) => w.title).pop(); // an older event has no title

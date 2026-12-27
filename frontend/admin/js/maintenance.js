@@ -873,13 +873,14 @@ async function mtPlayAt(at, block, pin) {
     const turn = ++mtPlayAtTurn;
     mtPlayEnd();
     mt.twinReplay = null;
+    // the button that asked can be gone with its file, so the keyboard waits at the view until the slider can take it. Before the view
+    // is changed: a browser that draws no twin moves it on to the map (mtTwinFail)
+    if (pin) mt.el.view.twin.focus({ preventScroll: true });
     mtSetView('twin');
     // the button can stand far below the note that says why this browser draws no twin
     if (mt.twinDead) { if (pin) mt.el.note.scrollIntoView({ block: 'nearest' }); return; }
     const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
     mt.el.twin.scrollIntoView({ block: 'center', behavior: calm ? 'auto' : 'smooth' });
-    // the button that asked can be gone with its file, so the keyboard waits at the view until the slider can take it
-    if (pin) mt.el.view.twin.focus({ preventScroll: true });
     try { await mt.twinLoad; } catch { return; }
     if (turn !== mtPlayAtTurn || !mt.twin || mt.twinDead || mt.el.twin.hidden) return;
     mtPlayEnd();
@@ -900,7 +901,7 @@ function mtPlayOpening(p, id, at) {
     const say = mt.el.play.say, t = p.stops.find((s) => s >= at), opened = 'The incident opened on ' + mtPlayClock(at) + '. ';
     p.pin = maintenancePlayback.openedAs(p.data, id, at);
     mtPlayGo(t || p.stops[p.stops.length - 1], 'opened');
-    if (!t) say.textContent = opened + (p.to - at > MT_PLAY_NEAR_MS ? 'Nothing was saved from then to ' + mtPlayClock(p.to) : 'No moment after that is saved yet') + '. This is the last saved moment before it.';
+    if (!t) say.textContent = opened + (p.to - at > MT_PLAY_NEAR_MS ? 'Nothing was saved from then to ' + mtPlayClock(p.to) : 'No saved moment after that is read yet') + '. This is the last saved moment before it.';
     else if (t - at > MT_PLAY_NEAR_MS) say.textContent = opened + 'The first saved moment after that is ' + mtPlayClock(t) + '.';
     if (!p.pin) say.textContent = 'What is saved of that time does not hold this incident. ' + say.textContent;
 }
@@ -936,7 +937,7 @@ function mtPlayGo(want, stop) {
     if (!stop && st.incidents.length && !(p.pin && st.incidents.some((inc) => inc.id === p.pin.id && inc.openedAt === p.pin.openedAt))) p.pin = st.incidents[0];
     if (p.pin) p.pin = maintenancePlayback.pinAt(p.data, p.pin, t); // its title can change while it is open
     mtPlayStopsShow(p, stop);
-    const n = p.stops.indexOf(t) + 1, saved = n ? 'Saved moment ' + n + ' of ' + p.stops.length : p.stops.length ? '' : 'Nothing was saved in these 24 hours';
+    const n = p.stops.indexOf(t) + 1, saved = n ? 'Saved moment ' + n + ' of ' + p.stops.length : p.stops.length ? '' : 'No check was saved in these 24 hours';
     const sign = p.sign && p.sign.at === t ? (rfTotal(p.sign.row) === null ? 'When this sign off arrived. ' : 'When the answer to this sign off went out. ') : '';
     P.say.textContent = (stop === 'after' ? miStopAfter(p.pin) : stop ? MT_STOP_SAY[stop] : sign) + [saved, said, alarms].filter(Boolean).join(' · ');
     // the bars show the server PC readings of that minute, saved by the Hardware page sampler
@@ -957,6 +958,8 @@ const MT_PLAY_DOTS = 3;
 const MT_PLAY_SETTLE_MS = 350;
 function mtPlayDots(my, t) {
     if (mt.play !== my || my.t !== t || !mt.twin || !mt.twin.pulse || typeof rfDotItem !== 'function') return;
+    // the view can still be on its way into the window, and dots that nobody sees are lost
+    if (mt.twin.isShown && !mt.twin.isShown()) { my.settle = setTimeout(() => mtPlayDots(my, t), MT_PLAY_SETTLE_MS); return; }
     try {
         const fb = maintenancePlayback.journeysAt(my.data, my.points || my.stops, t, MT_PLAY_DOTS, my.sign);
         const rows = fb.own ? [fb.own].concat(fb.items.filter((j) => j !== fb.own)) : fb.items;

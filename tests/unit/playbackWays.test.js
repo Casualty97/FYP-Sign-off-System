@@ -74,9 +74,9 @@ test('the chosen incident stays when it was over at that moment and another one 
     assert.equal(p.P.incName.textContent, 'When it opened: Tablet A01 offline', 'the slider chooses what was open, as before');
 });
 
-test('an outage of one failed check opened and closed in the same moment, and it is still found', async () => {
+test('an incident that opened and closed in the same moment is still found, with its words of then', async () => {
     const p = await opened({ ...snaps(0, 5), incidents: [incident(12, 1, 1, 'Database down')] });
-    assert.match(p.P.incName.textContent, /^Not open then: /);
+    assert.equal(p.P.incName.textContent, 'Not open then: Database down');
     assert.doesNotMatch(p.P.say.textContent, /does not hold/);
     assert.deepEqual([T, T + MIN, T + MIN + 1].map((t) => p.page.pb.stateAt(p.mt.play.data, t).incidents.length), [0, 1, 0]);
 });
@@ -96,7 +96,7 @@ test('a first saved moment long after the opening is named, and so is an opening
     assert.deepEqual(await say([-5, 0, 600], inc), [600, `The incident opened on ${when(1)}. The first saved moment after that is ${when(600)}.`]);
     assert.match((await say([-5, 0, 16], inc))[1], /^The first saved moment after the incident opened\. Saved moment 3 of 3/, '15 minutes later is still that time');
     assert.deepEqual(await say([-5, 0], inc), [0, `The incident opened on ${when(1)}. Nothing was saved from then to ${when(721)}. This is the last saved moment before it.`]);
-    assert.deepEqual(await say([-5, 0], inc, T + 2 * MIN), [0, `The incident opened on ${when(1)}. No moment after that is saved yet. This is the last saved moment before it.`]);
+    assert.deepEqual(await say([-5, 0], inc, T + 2 * MIN), [0, `The incident opened on ${when(1)}. No saved moment after that is read yet. This is the last saved moment before it.`]);
     assert.deepEqual((await opened({ ...snaps(), incidents: [inc] })).P.say.textContent.slice(0, 40), 'Nothing was saved in the 24 hours around');
 });
 
@@ -129,10 +129,15 @@ test('the twin comes into view, and the keyboard goes to the slider and after "B
     assert.deepEqual([p.mt.play, p.focus(), p.P.box.hidden, p.P.open.hidden], [null, 'open', true, false]);
     // no 3D graphics: the note that says so comes into view instead
     const flat = () => { const p = pageAt(T + DAY, () => ({})); p.mt.twin = p.mt.twinLoad = null; p.page.mtHasWebGL = () => false; return p; }, none = flat(), line = flat();
+    const map = none.mt.el.view.map;
     await none.page.mtPlayIncident(12, T);
+    assert.equal(none.focus(), map.name, 'the button goes at the next repaint, so the keyboard is not left on it');
     assert.deepEqual([none.log, none.P.box.hidden, none.mt.el.note.hidden], [['to note'], true, false]);
     await line.page.mtPlayAt(T);
     assert.deepEqual([line.log, line.mt.el.note.hidden], [[], false], 'a click on the timeline moves nothing, as before');
+    const click = pageAt(T + DAY, () => snaps(0, 5));
+    click.page.mtPlayAt(T);
+    assert.equal(click.focus(), null, 'also not the keyboard, before the slider is there');
 });
 
 // ---- the sign off ----
@@ -162,6 +167,29 @@ test('a sign off opens the playback when its answer went out, plays there, and t
     assert.equal(p.at(), at(me), 'the slider reaches it as well');
     p.P.live.on.click();
     assert.deepEqual([p.mt.play, p.focus()], [null, 'open']);
+});
+
+test('its dot waits until the view is in the window, and a newer moment ends that wait', async () => {
+    const row = signOff(41, T), p = pageAt(T + DAY, () => ({ ...snaps(-5, 5), submissions: came(row) }));
+    let shown = false;
+    p.mt.twin.isShown = () => shown;
+    p.page.mtPlaySignOff(row, at(row));
+    await new Promise(setImmediate);
+    p.settle();
+    p.settle();
+    assert.equal(p.dots.length, 0);
+    shown = true;
+    p.settle();
+    assert.deepEqual(p.dots.map((plans) => plans.map((d) => d.id)), [['41']]);
+    p.settle();
+    assert.equal(p.dots.length, 1, 'once');
+    shown = false;
+    p.page.mtPlayGo(at(row));
+    p.settle();
+    p.P.live.on.click();
+    shown = true;
+    p.settle();
+    assert.equal(p.dots.length, 1, 'nothing plays after "Back to live"');
 });
 
 test('one that got no answer opens when it arrived', async () => {
@@ -199,7 +227,7 @@ test('its own dot also plays when the feedback of that time could not be read, w
         assert.deepEqual([p.dot(), p.text()], [[['41', 'Saved · 75 ms']], say + text]);
     }
     const alone = await signed({ snaps: [], journeys: came(me) }, me);
-    assert.deepEqual([alone.dot(), alone.text()], [[['41', 'Saved · 75 ms']], say + 'Nothing was saved in these 24 hours · 1 feedback since the start of this stretch · Whether fault alarms were on was not saved then']);
+    assert.deepEqual([alone.dot(), alone.text()], [[['41', 'Saved · 75 ms']], say + 'No check was saved in these 24 hours · 1 feedback since the start of this stretch · Whether fault alarms were on was not saved then']);
 });
 
 test('the row can be older than the stretch: a late save has another number, and a number can name another sign off by now', async () => {
@@ -287,6 +315,15 @@ test('the panel and the file of an incident have the button, beside the ones of 
 
 test('no button for a test incident, a time that is not kept, or a history that is not read yet', async () => {
     assert.deepEqual([(await feet({ evidence: { test: true }, fingerprint: 'test:down:kiosk' })), await feet({ can: 'false' }), await feet({ story: false })].map((f) => [f.panel, f.file]), Array(3).fill(['', '']));
+});
+
+test('while the story is older than its row the button waits in its place, because the story ends at an older opening', async () => {
+    const f = await feet({ events: [[0, 'opened'], [10, 'resolved'], [30, 'reopened']] }), foot = (how) => { f.page.run(how + ' miFaultView(document.getElementById("mt-fault")); miPaintFile();'); return ['mt-f-foot', 'mt-file'].map((part) => (/<button[^>]*data-act="twin"[^>]*>/.exec(f.page.parts[part].innerHTML) || [''])[0]); };
+    const off = (html) => / disabled title="Its newest history is not read yet"/.test(html), story = `const story = miData(${f.id});`;
+    assert.deepEqual([f.panel, f.file].map(off), [false, false]);
+    assert.deepEqual(foot(`{ ${story} story.incident = { ...story.incident, status: 'resolved', resolved_at: '${iso(T + 10 * MIN)}' }; }`).map(off), [true, true], 'read before it came back');
+    assert.deepEqual(foot(`{ ${story} story.incident = miIncident(${f.id}); }`).map(off), [false, false]);
+    assert.deepEqual(foot(`{ ${story} story.events = story.events.filter((e) => e.type !== 'reopened'); }`).map(off), [true, true], 'its last opening was never written down');
 });
 
 test('the buttons hand over the number of their own incident and its newest opening, and the file closes first', async () => {

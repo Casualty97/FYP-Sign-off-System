@@ -23,8 +23,8 @@ const MAX_SPAN_MS = 24 * HOUR;
 const MAX_AGE_MS = 8 * 24 * HOUR;
 // rows from before the stretch, so its first moment already has the newest mail login check (every 30 minutes)
 const LEAD_MS = 90 * MIN;
-// a day has about 3,000 health rows and 300 walks; the caps stop a broken table from filling the answer
-const MAX_HEALTH = 8000;
+// a day has about 3,000 health rows and 300 walks, and with a health check every minute about 9,200 rows; the caps stop a broken table from filling the answer
+const MAX_HEALTH = 12000;
 const MAX_WALKS = 2000;
 const MAX_INCIDENTS = 500;
 // an incident has an opened event plus a reopened and a resolved one for each time it came back (14 at most on the
