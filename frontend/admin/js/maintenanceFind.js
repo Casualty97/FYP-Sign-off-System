@@ -20,7 +20,7 @@ function rfFindOpen(opener, kind = 'newest', query = { at: 'now' }) {
     rf.find = {
         opener, asked: null, typed: null, list: null, timer: 0, row: null, scroll: 0, day: soFields(query.from || now).day, time: '',
         frame: rfHead('Find a sign off', '', 'Recent feedback', 'Close the search') + '<fieldset class="rf-find"><legend class="ui-mode-label">When did the visitor sign off, about?</legend>'
-            + '<input type="date" class="ui-input" aria-label="Day" min="' + soFields(now - 30 * MI_DAY).day + '" max="' + today + '"><input type="time" class="ui-input" aria-label="Time"></fieldset><div class="rf-found" id="rf-found"></div>'
+            + '<input type="date" class="ui-input" aria-label="Day" min="' + soFields(now - 30 * MI_DAY).day + '" max="' + today + '"><input type="time" class="ui-input" aria-label="Time"></fieldset><p class="ui-text rf-note" id="rf-note"></p><div class="rf-found" id="rf-found"></div>'
             + '<p class="rf-foot mt-soft">No name is shown here. When the visitor gives a name, <button type="button" class="ui-link" data-rf="go" data-to="feedback-data">search for it on the Feedback page</button>.</p>'
     };
     Object.assign(rf, { openId: null, openTrace: null, asked: null, leaving: false });
@@ -63,13 +63,23 @@ async function rfFindAsk(kind, query) {
     rfAloud(rfFoundHead(f.list).filter(Boolean).join('. '));
 }
 
-// the day and the time that stand in the fields now. While one of them is empty nothing is asked
+// The day and the time that stand in the fields now. While they are not whole nothing is asked, and a line under them says so
+// (half). The browser gives no value for a time without its AM or PM, only that something is there
 function rfFindTyped(wait) {
-    const f = rf.find, [day, time] = rfFindFields(), at = soMoment(day.value, time.value);
-    Object.assign(f, { day: day.value, time: time.value, typed: at });
+    const f = rf.find, fields = [...rfFindFields()], [day, time] = fields, at = soMoment(day.value, time.value);
+    Object.assign(f, { day: day.value, time: time.value, typed: at, half: f.half && at === null });
     clearTimeout(f.timer);
-    if (at !== null) f.timer = setTimeout(() => rfFindAsk('near', { at }), wait);
+    f.timer = setTimeout(() => {
+        if (at !== null) { rfFindAsk('near', { at }); return; }
+        if (rf.openId) return;
+        f.half = fields.some((field) => field.value || field.validity.badInput);
+        rfPaintSheet();
+        rfAloud(rfNote(f));
+    }, wait);
+    rfPaintSheet();
 }
+
+const rfNote = ({ half }) => (half ? 'Choose the day and the whole time, with AM or PM.' : '');
 
 function rfFindFill() {
     const [day, time] = rfFindFields();
@@ -81,6 +91,7 @@ function rfFindFill() {
 function rfPaintFind() {
     const f = rf.find, inner = document.getElementById('mt-journey-in');
     if (rfSet(inner, f.frame)) rfFindFill();
+    rfSet(document.getElementById('rf-note'), rfNote(f));
     const box = document.getElementById('rf-found');
     box.setAttribute('aria-busy', String(!!f.asked));
     rfSet(box, rfKeep(rfFound(f)));
@@ -135,17 +146,17 @@ function rfFoundRow(t, ref, data) {
 }
 
 // the rows, and between them each stretch in which the kiosk recorded nothing: the nearest first. All of a stretch come after its
-// beginning, so the nearest first is the order of the day there
-function rfFoundRows({ kind, query, data, rows, next }) {
-    const ref = kind === 'newest' ? miMs(data.at) : kind === 'near' ? query.at : data.from, times = rows.map((t) => miMs(t.received_at)), last = next ? times.at(-1) : Infinity;
+// beginning, so the nearest first is the order of the day there. While half a time stands in the fields each one tells its day
+function rfFoundRows({ kind, query, data, rows, next }, half) {
+    const ref = kind === 'newest' ? miMs(data.at) : kind === 'near' ? query.at : data.from, times = rows.map((t) => miMs(t.received_at)), last = next ? times.at(-1) : Infinity, day = half ? null : ref;
     const place = (from, to) => Math.max(from - ref, ref - to), holes = data.recording ? data.recording.holes : [];
     return [
-        ...rows.map((t, i) => [place(times[i], times[i]), rfFoundRow(t, ref, data)]),
-        ...holes.filter((h) => h.from <= last).map((h) => [place(h.from, h.to), '<p class="rf-foot rf-hole">' + miEsc(holeText(h, ref)) + '</p>'])
+        ...rows.map((t, i) => [place(times[i], times[i]), rfFoundRow(t, day, data)]),
+        ...holes.filter((h) => h.from <= last).map((h) => [place(h.from, h.to), '<p class="rf-foot rf-hole">' + miEsc(holeText(h, day)) + '</p>'])
     ].sort((a, b) => a[0] - b[0]).map(([, html]) => html).join('');
 }
 
-function rfFound({ asked, list }) {
+function rfFound({ asked, list, half }) {
     if (!list) return '<p class="mt-soft">Looking for sign offs…</p>';
     const { kind, data, error, next, rows, late } = list, [title, note] = rfFoundHead(list), says = (text) => '<p class="ui-text">' + miEsc(text) + '</p>', busy = !!asked && asked.kind === 'more';
     const head = '<h4 class="ui-mode-label" tabindex="-1">' + miEsc(title) + '</h4>' + (note ? '<p class="mt-file-meta">' + miEsc(note) + '</p>' : '');
@@ -155,7 +166,7 @@ function rfFound({ asked, list }) {
     const more = kind === 'near' ? (data.count > rows.length ? rfFindButton('all', 'Show all ' + rfNumber(data.count) + ' from ' + soWhen(data.from, data.to) + ' to ' + soWhen(data.to, data.to)) : '')
         : !next ? '' : rows.length >= RF_MOST ? says('Only ' + RF_MOST + ' are listed at once. Choose a time above to see the ones around it.')
             : (late ? says('The next ones could not be read. ' + late) : '') + rfFindButton('more', busy ? 'Reading…' : late ? 'Try again' : 'Show 20 more', busy);
-    return head + '<div class="rf-list">' + rfFoundRows(list) + '</div>' + more + [soSaving(data), data.off && SO_OFF, soRecording(data.recording)].filter(Boolean).map(says).join('');
+    return head + '<div class="rf-list">' + rfFoundRows(list, half) + '</div>' + more + [soSaving(data), data.off && SO_OFF, soRecording(data.recording)].filter(Boolean).map(says).join('');
 }
 
 // the nearest one on either side of a time without any
@@ -171,7 +182,8 @@ function rfFindDo(key) {
     else if (key === 'all') rfFindAsk('all', { from: data.from, to: data.to });
     else if (key === 'near') {
         const at = rfNearest(data);
-        Object.assign(f, soFields(at));
+        clearTimeout(f.timer);
+        Object.assign(f, soFields(at), { half: false });
         rfFindFill();
         rfFindAsk('near', { at });
     }

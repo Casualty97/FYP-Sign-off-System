@@ -23,7 +23,7 @@ function browser() {
     // a button or a heading in the HTML that is drawn now
     const child = (home, tag, key) => ({
         home, dataset: { ...(/data-trace="([^"]*)"/.exec(tag) && { trace: /data-trace="([^"]*)"/.exec(tag)[1] }), ...(/data-rf="([^"]*)"/.exec(tag) && { rf: /data-rf="([^"]*)"/.exec(tag)[1] }), ...(/data-to="([^"]*)"/.exec(tag) && { to: /data-to="([^"]*)"/.exec(tag)[1] }) },
-        key, value: '', focus() { doc.activeElement = this; }, getAttribute: (name) => (tag.includes(` ${name}="true"`) ? 'true' : null),
+        key, value: '', validity: { badInput: false }, focus() { doc.activeElement = this; }, getAttribute: (name) => (tag.includes(` ${name}="true"`) ? 'true' : null),
         closest(list) {
             return list.split(', ').some((one) => {
                 const [, inFound, name, value] = /^(#rf-found )?(?:\[data-(\w+)(?:="(.*)")?\]|.*)$/.exec(one);
@@ -41,7 +41,7 @@ function browser() {
             get innerHTML() { return html; },
             set innerHTML(v) {
                 if (e.contains(doc.activeElement)) doc.activeElement = null; // as in the browser: what is gone cannot have the keyboard
-                html = v; kids = new Map(); e.inside = v.includes('id="rf-found"') ? part('rf-found') : null;
+                html = v; kids = new Map(); [e.inside, e.note] = ['rf-found', 'rf-note'].map((name) => (v.includes(`id="${name}"`) ? part(name) : null));
             },
             contains: (x) => !!x && ([...kids.values()].includes(x) || !!(e.inside && e.inside.contains(x))),
             querySelector(q) {
@@ -58,7 +58,7 @@ function browser() {
     for (const id of ['mt-find', 'mt-sign-all']) openers[id] = { id, focus() { doc.activeElement = this; }, addEventListener(type, run) { this.run = run; } };
     const dialog = p.dialog = { open: false, classList: inner.classList, addEventListener: (type, run) => { (heard[type] ||= []).push(run); }, showModal() { this.open = true; }, close() { this.open = false; setImmediate(() => heard.close.forEach((run) => run())); }, getBoundingClientRect: () => ({ left: 0, right: 9, top: 0, bottom: 9 }) };
     const ids = { 'mt-journey': dialog, 'mt-journey-in': inner, 'mt-journey-say': say, 'mt-sign-list': list, ...openers };
-    doc.getElementById = (id) => (id === 'rf-found' ? inner.inside : ids[id] || null);
+    doc.getElementById = (id) => (id === 'rf-found' ? inner.inside : id === 'rf-note' ? inner.note : ids[id] || null);
     doc.querySelectorAll = (q) => (q === '#mt-journey-in .rf-find input' ? inner.querySelectorAll() : []);
     doc.querySelector = (q) => (q.startsWith('#mt-sign-list ') ? list.querySelector(q.slice(14)) : q === '#mt-journey .mt-x' ? inner.querySelector('.mt-x') : null);
     const ctx = vm.createContext({
@@ -81,6 +81,7 @@ function browser() {
     p.found = () => words(inner.inside.innerHTML);
     p.html = () => inner.inside.innerHTML;
     p.say = () => say.textContent;
+    p.note = () => words(inner.note.innerHTML);
     p.fields = () => inner.querySelectorAll();
     p.focused = () => { const a = doc.activeElement; return a && (a.id || a.dataset.trace || a.dataset.rf || a.key); };
     p.open = (id = 'mt-find') => { openers[id].run({ currentTarget: openers[id] }); return p.asks[0]; };
@@ -189,6 +190,53 @@ test('a chosen time is asked half a second after the last change or at once with
     await p.escape();
     await p.pass(500);
     assert.deepEqual([p.asks.length, p.dialog.open], [3, false]);
+});
+
+test('half a time says what to do, and the list under it keeps its rows, each with its day', async () => {
+    const HALF = 'Choose the day and the whole time, with AM or PM.', opened = async () => {
+        const p = browser();
+        await p.open().ok(near(NOW, [T(10, 40)], { recording: { known: true, holes: [{ from: T(10, 42), to: T(10, 46), why: 'database' }] } }));
+        return p;
+    };
+    const p = await opened(), was = p.found();
+    p.type('2026-12-24', '');
+    await p.pass(499);
+    assert.deepEqual([p.note(), p.found()], ['', was]);
+    await p.pass(1);
+    assert.deepEqual([p.note(), p.say()], [HALF, HALF]);
+    assert.match(p.found(), /^The newest sign offs Read at 10:50 am 26 Dec, 10:42 am to 26 Dec, 10:46 am: .* 26 Dec 10:40:00 am Saved /);
+    p.type('2026-12-23', '');
+    assert.equal(p.note(), HALF, 'it stays while the time is still not whole');
+    p.type('2026-12-26', '10:30');
+    assert.deepEqual([p.note(), p.found()], ['', was]);
+    await p.pass(500);
+    assert.equal(p.asks.length, 2, 'half a time is no question');
+    // at once with Enter: only a time, or a part of it that the browser gives no value for
+    for (const [day, time, bad, want] of [['', '10:30', false, HALF], ['2026-12-26', '', false, HALF], ['', '', true, HALF], ['', '', false, '']]) {
+        const q = await opened();
+        q.type(day, time);
+        q.fields()[1].validity.badInput = bad;
+        q.key('Enter');
+        await q.pass(0);
+        assert.deepEqual([q.note(), q.asks.length], [want, 1], day + time + bad);
+    }
+    // a button that chooses a time fills both fields
+    const q = await searched(T(7, 30), near(T(7, 30), [], { before: T(7, 0) }));
+    for (const wait of [0, 500]) {
+        q.type('2026-12-26', '');
+        await q.pass(wait);
+        await q.press('[data-rf="near"]');
+        await q.last().ok(near(T(7, 0), [], { before: T(6, 0) }));
+        const asked = q.asks.length;
+        await q.pass(500);
+        assert.deepEqual([q.note(), q.asks.length], ['', asked], String(wait));
+    }
+    // a journey that is opened before the half second is over is not talked over
+    const r = await opened();
+    r.type('2026-12-24', '');
+    await r.press('[data-trace="1"]');
+    await r.pass(500);
+    assert.notEqual(r.say(), HALF);
 });
 
 test('a button of the list never takes the place of a time that was typed', async () => {
