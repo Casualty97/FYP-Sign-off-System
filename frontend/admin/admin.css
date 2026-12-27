@@ -7877,7 +7877,8 @@ html:has(.inc-drawer[open]) { overflow: hidden; }
 #va-settings-title:focus { outline: none; }
 .va-code { padding: 1px 6px; border: 1px solid var(--theme-border-color); border-radius: 5px; background: var(--theme-card-bg); font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 12px; color: var(--theme-text-color); }
 /* the content column is a scroll container that never scrolls (the window does), which would stop the save bar from sticking */
-.page-content:has(> #visitor-archive-page.active) { overflow: visible; }
+/* min-width: without it the column grows with the History table and pushes "Archive now" out of the window */
+.page-content:has(> #visitor-archive-page.active) { min-width: 0; overflow: visible; }
 .va-savebar { position: sticky; bottom: 16px; z-index: 6; margin-top: 16px; padding: 10px 12px 10px 18px; border: 1px solid var(--theme-border-color); border-radius: 12px; background: var(--theme-card-bg); box-shadow: 0 12px 32px rgba(15, 23, 42, 0.14), 0 1px 2px rgba(15, 23, 42, 0.06); animation: vaRise 0.22s cubic-bezier(0.23, 1, 0.32, 1); }
 .va-savebar-main { display: flex; justify-content: space-between; align-items: center; gap: 16px; }
 .va-savebar-text { display: inline-flex; align-items: center; gap: 10px; font-size: 14px; font-weight: 600; color: var(--theme-text-color); }
