@@ -90,8 +90,9 @@ function soMoment(day, time) { return miMs(day + 'T' + time + ':00+08:00'); }
 // look at it, also when it is saved. found: the answer it came with. For email_try_ms from its save on its email can be on its way
 function soRow(t, ref, found) {
     const o = rfOutcome(t), total = rfTotal(t), at = miMs(t.received_at), wall = rfMs(t.wall2d_ms) !== null || rfMs(t.wall3d_ms) !== null;
-    const lost = t.email_state === 'failed' || (t.email_state === 'queued' && miMs(found.at) - miMs(t.committed_at) >= found.email_try_ms);
-    const mail = { sent: 'emailed', failed: 'email failed', none: 'no email was due', queued: 'email not confirmed' }[t.email_state] || 'nothing recorded about the email';
+    const lost = !t.emailed_at && (t.email_state === 'failed' || (t.email_state === 'queued' && miMs(found.at) - miMs(t.committed_at) >= found.email_try_ms));
+    const failed = t.emailed_at === undefined ? 'the first email failed' : 'email failed'; // whether a later one went out was not read
+    const mail = t.emailed_at ? (t.email_state === 'failed' ? 'emailed later' : 'emailed') : { sent: 'emailed', failed, none: 'no email was due', queued: 'email not confirmed' }[t.email_state] || 'nothing recorded about the email';
     return {
         kind: o.kind === 'ok' && (lost || total >= SO_SLOW_MS) ? 'person' : o.kind, day: soDateOf(at, ref), time: soSeconds(at),
         title: t.outcome === 'saved' ? 'Saved' : o.short, missing: o.saved ? (wall ? 'Loaded by the wall, ' : 'No wall load recorded, ') + mail : '', took: total === null ? '' : rfDur(total)

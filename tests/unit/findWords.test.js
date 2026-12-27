@@ -106,8 +106,12 @@ test('a row says when it came, how it ended, how long it took and what is missin
     assert.deepEqual(row(), ok);
     assert.deepEqual(row({ wall3d_ms: null, wall2d_ms: 0 }), ok);
     assert.deepEqual(row({ wall3d_ms: null }), [...ok.slice(0, 4), 'No wall load recorded, emailed', '52 ms'], 'a wall screen that is off is no fault of the sign off');
-    assert.deepEqual(row({ email_state: 'failed' }), but(4, 'Loaded by the wall, email failed'));
+    assert.deepEqual(row({ email_state: 'failed' }), but(4, 'Loaded by the wall, the first email failed'), 'whether another one went out could not be read');
     for (const [state, text] of [['none', 'no email was due'], [null, 'nothing recorded about the email']]) assert.deepEqual(row({ email_state: state }), [...ok.slice(0, 4), 'Loaded by the wall, ' + text, '52 ms']);
+    // a later email went out, none did, or that could not be read
+    const later = { emailed_at: iso(T(10, 40)) };
+    assert.deepEqual([row({ email_state: 'failed', ...later }), row({ email_state: 'failed', emailed_at: null })], [[...ok.slice(0, 4), 'Loaded by the wall, emailed later', '52 ms'], but(4, 'Loaded by the wall, email failed')]);
+    for (const state of ['queued', 'none', null]) assert.deepEqual(row({ email_state: state, committed_at: iso(T(10, 6, 13)), ...later }), ok, String(state));
     // on its way until the try must be over, counted from the save like the email line of the journey
     const queued = (ms) => row({ email_state: 'queued', committed_at: iso(T(10, 6, 13)) }, T(10, 6, 13) + ms);
     assert.deepEqual([queued(149999), queued(150000)], [[...ok.slice(0, 4), 'Loaded by the wall, email not confirmed', '52 ms'], but(4, 'Loaded by the wall, email not confirmed')]);

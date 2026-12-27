@@ -6,7 +6,7 @@
 // parts is null when it could not be read. Only the list itself has to be there.
 const { OUTAGE_FINGERPRINT, PUTBACK_FINGERPRINT, RESTART_FINGERPRINT } = require('../aiops/incidents');
 const { episodesOf } = require('../aiops/reliability');
-const { EMAIL_TRY_MS } = require('./signOffNow');
+const { EMAIL_TRY_MS, sameSignOff } = require('./signOffNow');
 const { KEEP_DAYS, tracingOn } = require('./traceStore');
 const twinFeed = require('./twinFeed');
 
@@ -118,6 +118,15 @@ function aroundOf(rows, holes, from, to, holdMs) {
     return { closed: whole(sum.closed) || (sum.closed ? 'part' : whole(sum.open) ? false : null), tablets: of ? { online: Math.max(...list.map((c) => c.online)), of, named } : null };
 }
 
+// The row of a sign off only tells its first email. emailed_at: when the mail server took one after all, from the saved feedback, or
+// null. It is missing when that could not be read. A number that was given again is another feedback
+async function sentLater(rows, saved) {
+    const open = rows.filter((t) => t.feedback_id && t.email_state !== 'sent');
+    if (!open.length) return;
+    const kept = await saved(`SELECT id, created_at, email_sent_at FROM feedback WHERE email_sent_at IS NOT NULL AND id IN (${open.map(() => '?')})`, open.map((t) => t.feedback_id));
+    for (const t of open) t.emailed_at = kept.filter((f) => f.id === t.feedback_id && f.email_sent_at >= t.received_at && sameSignOff(t, f)).map((f) => f.email_sent_at)[0] || null;
+}
+
 // each part as it comes, and null for one that takes longer than PART_MS from now
 async function inTime(parts) {
     let timer;
@@ -128,22 +137,26 @@ async function inTime(parts) {
 // The answer for the page, or { error }. traces: the rows. count: how many there are between from and to. before, after: when the
 // nearest ones around the moment came. next: where the next page begins, null at the end. recording: { holes, known }, known
 // being false when no round from before that time is kept. off: new sign offs are not recorded now
-async function find(query, { run = twinFeed.pageQuery, now = Date.now, every = roundsEvery, recording = tracingOn } = {}) {
+async function find(query, { run = twinFeed.pageQuery, saved = twinFeed.savedQuery, now = Date.now, every = roundsEvery, recording = tracingOn } = {}) {
     const nowMs = now(), q = askedFor(query, nowMs), at = new Date(nowMs).toISOString(), near = q.at !== undefined, read = (sql, ...params) => run(sql, params);
     if (q.error) return q;
     const date = (ms) => new Date(ms), start = near ? q.at : q.last ? q.last.at : q.from;
     // a clock that was put back leaves rows that are later than now
     const list = Promise.all([read(ONWARDS_SQL, date(start), date(near ? nowMs + DAY_MS : q.to), date(start), q.last ? q.last.id : 0, PAGE + 1), near ? read(BACK_SQL, date(q.at), PAGE + 1) : []]);
     const pageOf = (rows) => ({ at, email_try_ms: EMAIL_TRY_MS, traces: rows.slice(0, PAGE), next: rows.length > PAGE ? `${+rows[PAGE - 1].received_at}-${rows[PAGE - 1].id}` : null });
-    if (q.last) return pageOf((await list)[0]);
-
     const apart = (row) => Math.abs(row.received_at - q.at), nearest = (later, earlier) => [...later, ...earlier].sort((a, b) => apart(a) - apart(b)).slice(0, PAGE);
-    const part = (work) => work().catch((error) => { twinFeed.reportOnce(error); return null; });
+    const shown = async () => { const [later, earlier] = await list; return near ? nearest(later, earlier) : later.slice(0, PAGE); };
+    const part = (work) => work().catch((error) => { twinFeed.reportOnce(error); return null; }), emails = () => part(async () => sentLater(await shown(), saved));
+    if (q.last) {
+        const [rows] = await list;
+        await inTime([emails()]);
+        return pageOf(rows);
+    }
     const from = near ? q.at - WIDE_MS : q.from, to = near ? Math.min(nowMs, q.at + WIDE_MS) : q.to;
     // the stretches without a record stand between the rows of the list, so none is told that lies outside of it. A sign off that
     // came in the middle of one, listed or not, proves that the kiosk was on: then only the check of the kiosk is missing
     const recorded = async ({ rounds, ...seen }) => {
-        const [later, earlier] = await list, times = near ? nearest(later, earlier).map((row) => +row.received_at) : [];
+        const times = near ? (await shown()).map((row) => +row.received_at) : [];
         const holes = holesOf({ rounds, ...seen, now: nowMs }, Math.max(from, Math.min(q.from, ...times)), Math.min(to, Math.max(q.to, ...times)));
         const bare = holes.filter((h) => h.why === 'nothing');
         const came = bare.length ? Object.values((await read(`SELECT ${bare.map((_, i) => `${INSIDE} AS h${i}`).join(', ')}`, ...bare.flatMap((h) => [date(h.from), date(h.to)])))[0]) : [];
@@ -160,7 +173,8 @@ async function find(query, { run = twinFeed.pageQuery, now = Date.now, every = r
         part(async () => {
             const holdMs = 2 * Math.max(every(), 5 * MIN); // as long as one snapshot counts in the impact of an incident
             return { holdMs, rows: await read(SNAPS_SQL, date(q.from - holdMs), date(q.to)) };
-        })
+        }),
+        emails()
     ];
     const [later, earlier] = await list, [count, seen, snaps] = await inTime(parts);
     const time = (row) => (row ? +row.received_at : null);

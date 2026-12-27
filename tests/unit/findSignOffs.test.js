@@ -24,9 +24,10 @@ const list = (n, one) => Array.from({ length: n }, (_, i) => one(i));
 const every5 = (from, to, not = []) => list(Math.floor((to - from) / (5 * MIN)) + 1, (i) => from + i * 5 * MIN).filter((t) => !not.includes(t));
 
 // rows: arrivals in ms, or whole rows. json: a JSON column comes as an object, as from MySQL, or as text. fail: the tables that cannot be read. run() is what the server hands its questions to
-function world({ rows = [], rounds = every5(T(8, 0), NOW), extra = [], incidents = [], events = [], snaps = [], fail = null, json = true } = {}) {
+function world({ rows = [], rounds = every5(T(8, 0), NOW), extra = [], incidents = [], events = [], snaps = [], feedback = [], fail = null, json = true } = {}) {
     const lite = new DatabaseSync(':memory:'), asked = [];
     lite.exec(`CREATE TABLE submission_traces (id INTEGER PRIMARY KEY, feedback_id INTEGER, server TEXT, source TEXT, received_at INTEGER, line_ms INTEGER, gate_ms INTEGER, save_ms INTEGER, reply_ms INTEGER, committed_at INTEGER, outcome TEXT, waited_behind INTEGER, email_state TEXT, email_ms INTEGER, wall2d_at INTEGER, wall3d_at INTEGER);
+        CREATE TABLE feedback (id INTEGER PRIMARY KEY, created_at INTEGER, email_sent_at INTEGER);
         CREATE TABLE health_check_results (id INTEGER PRIMARY KEY, checked_at INTEGER, check_key TEXT);
         CREATE TABLE incidents (id INTEGER PRIMARY KEY, fingerprint TEXT, opened_at INTEGER, resolved_at INTEGER, evidence TEXT);
         CREATE TABLE incident_events (id INTEGER PRIMARY KEY, incident_id INTEGER, at INTEGER, type TEXT, detail TEXT);
@@ -37,6 +38,7 @@ function world({ rows = [], rounds = every5(T(8, 0), NOW), extra = [], incidents
     put('incidents', incidents.map((i) => ({ fingerprint: 'services:down:database', ...i })));
     put('incident_events', events);
     put('maintenance_snapshots', snaps);
+    put('feedback', feedback);
     return { asked, run: async (sql, params) => {
         asked.push(sql);
         if (fail && fail.test(sql)) down();
@@ -44,7 +46,8 @@ function world({ rows = [], rounds = every5(T(8, 0), NOW), extra = [], incidents
         return lines.map((line) => Object.fromEntries(Object.entries(line).map(([k, v]) => [k, v === null ? v : /(^|_)at$/.test(k) ? new Date(v) : json && ['detail', 'evidence'].includes(k) ? JSON.parse(v) : v])));
     } };
 }
-const ask = (query, w, more) => find(Object.fromEntries(Object.entries(query).map(([k, v]) => [k, String(v)])), { run: (w.run ? w : world(w)).run, now: () => NOW, every: () => 5 * MIN, recording: () => true, ...more });
+const ask = (query, w, more) => find(Object.fromEntries(Object.entries(query).map(([k, v]) => [k, String(v)])), { ...reads(w.run ? w : world(w)), now: () => NOW, every: () => 5 * MIN, recording: () => true, ...more });
+const reads = (w) => ({ run: w.run, saved: w.run });
 const times = (found) => found.traces.map((t) => +t.received_at);
 // an incident as aiops/incidents.js writes it once it is over: every stretch opens and closes it in one go
 const past = (id, spans, fingerprint = 'services:down:database') => ({ incidents: [{ id, fingerprint, opened_at: spans[0][0], resolved_at: spans.at(-1)[1] }],
@@ -231,6 +234,28 @@ test('closed, or no device online: only when the snapshots say it for the whole 
     // an hourly check holds until the next one, also the one from before the time
     const hours = { rounds: list(9, (i) => T(2, 50) + i * 60 * MIN) }, hour = { taken_at: T(9, 40), meant_open: 0, tablets_online: 0, tablets_known: 2 };
     assert.deepEqual(await around([hour], T(10, 10), { rounds: [...hours.rounds.slice(0, 6), T(8, 40), T(9, 40), T(10, 40)] }, hourly), { closed: true, tablets: { online: 0, of: 2, named: false } });
+});
+
+test('an email that went out after the first try is told, and only the one of this sign off counts', async () => {
+    const one = (id, at, email_state, more) => ({ received_at: at, committed_at: at + 50, outcome: 'saved', feedback_id: id, email_state, ...more }), kept = (id, at, sent) => ({ id, created_at: Math.floor(at / 1000) * 1000, email_sent_at: sent });
+    const rows = [one(1, T(10, 1), 'failed'), one(2, T(10, 2), 'failed'), one(3, T(10, 3), 'failed'), one(4, T(10, 4), 'failed'), one(5, T(10, 5), 'queued'), one(6, T(10, 6), null, { outcome: 'error' }), one(7, T(10, 7), 'sent'), { received_at: T(10, 8), outcome: 'error' }];
+    const feedback = [
+        kept(1, T(10, 1), T(10, 30)), kept(2, T(10, 2), null),
+        kept(3, T(10, 20), T(10, 21)),                      // its number was given again
+        kept(4, T(10, 4), T(9, 0)),                         // a time from before it came is of another email
+        kept(5, T(10, 5), T(10, 5, 9)), kept(6, T(10, 6), T(10, 40)), kept(7, T(10, 7), T(10, 45))
+    ], want = [T(10, 30), null, null, null, T(10, 5, 9), T(10, 40), undefined, undefined];
+    const told = (found) => [...found.traces].sort((a, b) => a.received_at - b.received_at).map((t) => (t.emailed_at ? +t.emailed_at : t.emailed_at));
+    for (const query of [{ at: T(10, 4) }, { from: T(10, 0), to: T(10, 40) }]) assert.deepEqual(told(await ask(query, { rows, feedback })), want);
+    assert.deepEqual(told(await ask({ from: T(10, 0), to: T(10, 40), after: `${T(10, 0)}-0` }, { rows, feedback })), want, 'the next pages too');
+    // not read is not "none": the field is missing then
+    for (const query of [{ at: T(10, 4) }, { from: T(10, 0), to: T(10, 40), after: `${T(10, 0)}-0` }]) {
+        const found = await ask(query, { rows, feedback, fail: /FROM feedback/ });
+        assert.deepEqual([found.traces.length, told(found).filter((t) => t !== undefined)], [8, []]);
+    }
+    const w = world({ rows: rows.slice(6) });
+    await ask({ at: T(10, 4) }, w);
+    assert.ok(!w.asked.some((sql) => /FROM feedback/.test(sql)), 'without such a row nothing is asked');
 });
 
 test('a part that cannot be read is null and the list still comes, but without the list there is no answer', async () => {
