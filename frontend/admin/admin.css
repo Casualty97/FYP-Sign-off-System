@@ -11266,19 +11266,6 @@ dialog.rf-sheet.is-closing::backdrop { animation: rf-fade-out 0.15s ease-in forw
     .mt-views.is-twin > .mt-map { min-height: 420px; }
 }
 
-/* a wide window with a fault open (maintenance.js mtPlaceFault): the panel stands in a column of its own beside the map, and
-   the side goes under the map. The column is at least as wide as the side was, so the map keeps its width, and the map takes
-   the height that is free beside a long panel, as far as the first screen goes */
-@media (min-width: 1341px) {
-    #maintenance-page.mt-page.active.is-beside { display: grid; grid-template-columns: clamp(var(--mt-side-w), 30%, 460px) minmax(0, 1fr); }
-    .mt-page.is-beside > * { grid-column: 1 / -1; }
-    .mt-page.is-beside > #mt-fault-slot { grid-column: 1; }
-    .mt-page.is-beside > .mt-grid { display: flex; flex-direction: column; grid-column: 2; }
-    .is-beside .mt-path { flex-grow: 1; min-height: min-content; max-height: calc(100vh - 375px); }
-    .is-beside .mt-side { display: grid; grid-template-columns: 1fr 1fr; align-items: start; }
-    .is-beside .mt-fault { grid-template-columns: minmax(0, 1fr); }
-    .is-beside .mt-fault :is(.mt-todo, .mt-known, .mt-fault-foot) { grid-column: 1; grid-row: auto; }
-}
 /* a narrow window: the side goes under the map, so the boxes of the map never run into each other */
 @media (max-width: 1340px) {
     .mt-grid { grid-template-columns: minmax(0, 1fr); }
