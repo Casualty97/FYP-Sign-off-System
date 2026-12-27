@@ -8007,7 +8007,7 @@ html:has(.inc-drawer[open]) { overflow: hidden; }
 .va-pledge { display: -webkit-box; max-width: 380px; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-height: 1.45; overflow-wrap: break-word; }
 .va-encrypted { display: inline-block; padding: 1px 8px; border: 1px solid var(--theme-border-color); border-radius: 999px; background: var(--theme-bg-color); font-size: 12px; font-weight: 600; color: var(--color-dark-gray); white-space: nowrap; }
 .va-secret { color: var(--theme-text-color); overflow-wrap: anywhere; }
-.va-answers summary { display: inline-block; border-radius: 3px; font-size: 13px; font-weight: 600; color: var(--theme-btn-primary-bg); list-style: none; cursor: pointer; }
+.va-answers summary { display: inline-block; border-radius: 3px; font-size: 13px; font-weight: 600; color: var(--l3-link, var(--theme-btn-primary-bg)); list-style: none; cursor: pointer; }
 .va-answers summary::-webkit-details-marker { display: none; }
 .va-answers summary:focus-visible { outline: 2px solid var(--theme-btn-primary-bg); outline-offset: 2px; }
 .va-answers dl { max-width: 340px; margin: 6px 0 0; font-size: 12px; line-height: 1.45; }
