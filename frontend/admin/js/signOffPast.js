@@ -79,13 +79,21 @@ const signOffPast = (() => {
         return none(oldest) ? 'This record is empty.' : `The oldest entry that ${reason === 'not-there' ? 'is there' : 'is still kept'} is from ${of(oldest, T)}.`;
     }
     const STEP_IS = { ok: 'fine', warn: 'needed a look', down: 'failed' };
-    const pathProof = (run, T) => `The visitor path check of ${of(time(run.at), T)}. ${list(run.steps).map((s) => `${stepName(s.key)}: ${STEP_IS[s.state] || 'not known'}`).join(', ')}.`;
+    // A save test that passed is used again for an hour, and the mail step gives what the last mail check found. So their results
+    // can be older than the path check that names them. oldSave: when saving was tested, null when that is not recorded
+    const oldSave = (run) => list(run.steps).filter((s) => s.key === 'save' && s.state === 'ok' && !(time(s.testedAt) > time(run.at) - 1000)).map((s) => ({ at: s.testedAt ? time(s.testedAt) : null }))[0];
+    function stepSays(s, run, T) {
+        const old = s.key === 'save' && oldSave(run), is = STEP_IS[s.state] || 'not known';
+        return `${stepName(s.key)}: ${is}${old ? (old.at === null ? ', and when that was tested is not recorded' : ` in the test of ${of(old.at, T)}`) : s.key === 'mail' && STEP_IS[s.state] ? ' in the last mail check' : ''}`;
+    }
+    const pathProof = (run, T) => `The visitor path check of ${of(time(run.at), T)}. ${list(run.steps).map((s) => stepSays(s, run, T)).join(', ')}.`;
     const stepName = (key) => (maintenanceVerdict.STEP[key] || { label: key }).label;
     const atSteps = (keys) => (keys.length ? ` at ${keys.map((key) => `"${stepName(key)}"`).join(' and ')}` : ''); // one is called "Saving a sign off"
     const checkedAt = (ms, T) => `Checked ${at(ms, T)}. `;
     function pathThen(run, T) {
-        const bad = atSteps(list(run.steps).filter((s) => s.state === run.state).map((s) => s.key));
-        return checkedAt(time(run.at), T) + (run.state === 'ok' ? 'It passed.' : FOUND[run.state] ? `${run.state === 'down' ? 'It failed' : 'It needed a look'}${bad}.` : 'Its result is not known.');
+        const bad = atSteps(list(run.steps).filter((s) => s.state === run.state).map((s) => s.key)), old = oldSave(run);
+        return checkedAt(time(run.at), T) + (run.state === 'ok' ? 'It passed.' : FOUND[run.state] ? `${run.state === 'down' ? 'It failed' : 'It needed a look'}${bad}.` : 'Its result is not known.')
+            + (!old ? '' : old.at === null ? ' When saving was last tested is not recorded.' : ` Saving was last tested ${at(old.at, T)}.`);
     }
     // no tablet online while the kiosk was meant to be open is something to look at, as on the Maintenance page. It takes both to know it
     const roomTone = ({ tablets, open }) => (!tablets || !tablets.known || open === null ? 'none' : open && !tablets.online ? 'wait' : '');
@@ -292,6 +300,9 @@ const signOffPast = (() => {
         const early = !nobody && !times.length && !told.found && to >= now;
         if (early) return line(['No check has run since this sign off yet.', ...out].join(' '), 'none', `No reading after ${of(T, T)} could be found. Readings are the System Health checks, the visitor path checks and the snapshots.`);
         if (!nobody) out.push(`Until ${open >= now ? 'now, ' : ''}${clock(open, T)}${open >= now ? ',' : ''} no ${some ? 'other ' : ''}fault was found.`);
+        // the path checks since then have used an older save test again
+        const saves = list(data.walks).filter((w) => w.t > T && w.t <= to).flatMap((w) => list(w.steps).filter((s) => s.key === 'save'));
+        if (!nobody && told.failed && saves.length && saves.every((s) => s.state === 'ok' && !(time(s.testedAt) > T))) out.push('Saving was not tested again in that time.');
         if (nobody) out.push(unread ? `The checks after it could not be read, so ${lost}` : gone ? `The checks of that time are no longer kept, so ${lost}` : `No check is recorded after this sign off, so ${lost}`);
         else if (open < to) out.push(`No check is recorded after that, so ${lost}`);
         if (!nobody) for (const [a, b] of holes) out.push(`No check is recorded between ${clock(a, T)} and ${clock(b, T)}, so ${lost}`);
@@ -308,7 +319,7 @@ const signOffPast = (() => {
     // says until when somebody looked. Lines without a time stand before it
     function afterList(t, around) {
         const m = momentOf(t), faults = faultsAfter(t, around.data, m.at), lines = faults.lines.concat(failedAfter(around.data, m.at, faults.told));
-        return ownAfter(t, m, around.id, around.at).concat(lines).sort((a, b) => (a.at ?? Infinity) - (b.at ?? Infinity) || 0).concat(lookedUntil(around.data, m.at, around.at, { lines: lines.length, found: faults.found }));
+        return ownAfter(t, m, around.id, around.at).concat(lines).sort((a, b) => (a.at ?? Infinity) - (b.at ?? Infinity) || 0).concat(lookedUntil(around.data, m.at, around.at, { lines: lines.length, found: faults.found, failed: failedAnswer(t) }));
     }
 
     // Both parts with their headings, for an answer that is about the open journey (notThis). The times are the ones of the row and

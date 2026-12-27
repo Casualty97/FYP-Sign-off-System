@@ -117,13 +117,16 @@ function withoutChecks(inc, walksFrom) {
 }
 
 // The checks that look at the same part as a fault, oldest first: [{ t, by, bad }], by: when its answer was surely there, bad: null
-// when it did not look. null: no row says when this part was fine (a slow database, a tablet, the hardware), or it cannot be read
-function looksAt({ detector, kind, subject }, { health, walks }) {
+// when it did not look. null: no row says when this part was fine (a slow database, a tablet, the hardware), or it cannot be read.
+// A save test that passed is used again for an hour (maintenance/saveCheck.js), so it only counts with the time when it ran
+// (testedAt), and without that time it says nothing. The photo folders are tried in every check. s: one opening of the fault
+function looksAt({ detector, kind, subject }, { health, walks }, s) {
     if (detector === 'services' && kind === 'down') return health && health.filter((r) => r.key === subject).map((r) => ({ t: r.t, by: r.t + ROUND_MS, bad: r.status === 'down' ? true : ['ok', 'warn'].includes(r.status) ? false : null }));
     if (detector !== 'path' || kind !== 'fault' || subject === 'wall' || !walks) return null;
     // a warning of the save step without a photo is about the check itself (saveCheck.js)
-    const bad = (s) => (s.state === 'ok' ? false : s.state === 'down' || (s.state === 'warn' && (s.key !== 'save' || !!s.detail)) ? true : null);
-    return walks.flatMap((w) => w.steps.filter((s) => s.key === subject).map((s) => ({ t: w.t, by: Math.max(w.known, w.t), bad: bad(s) })));
+    const bad = (step) => (step.state === 'ok' ? false : step.state === 'down' || (step.state === 'warn' && (step.key !== 'save' || !!step.detail)) ? true : null);
+    const photo = s.state === 'warn' || s.severity === 'warn', ranAt = (w, step) => (step.key === 'save' && step.state === 'ok' && !photo ? timeOf(step.testedAt) : w.t);
+    return walks.flatMap((w) => w.steps.filter((step) => step.key === subject).map((step) => { const t = ranAt(w, step); return { t: t ?? w.t, by: Math.max(w.known, w.t), bad: t === null ? null : bad(step) }; }));
 }
 
 // Whether a fault that was found or written down later was there at the moment T. began is the first check that failed, and the
@@ -136,7 +139,7 @@ function placeOf(s, inc, read, T, saved) {
     const began = wall ? s.began + WALL_MS : s.began;
     // a restart and an update that was put back have the times of the server itself, and an end that was never written tells nothing
     if (s.past && !outage) return { during: s.to === null && began <= T ? null : began <= T && T < s.to };
-    const looks = looksAt(inc, read) || [], first = looks.find((r) => r.bad && Math.abs(r.t - began) <= SEC), by = wall ? began : first ? first.by : began + ROUND_MS;
+    const looks = looksAt(inc, read, s) || [], first = looks.find((r) => r.bad && Math.abs(r.t - began) <= SEC), by = wall ? began : first ? first.by : began + ROUND_MS;
     const good = wall ? s.began : looks.filter((r) => r.bad === false && r.t < began - SEC).map((r) => r.t).pop() ?? null, open = s.to === null || T < s.to;
     // while the checks paused nobody looked whether the outage went on
     if (s.pauses.some(([from, to]) => timeOf(from) <= T && T < timeOf(to))) return { began, good, by, during: null, paused: true };

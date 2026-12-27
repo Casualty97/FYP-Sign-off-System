@@ -163,6 +163,7 @@ const maintenancePlayback = (() => {
         const stepOf = (s) => {
             const out = { key: s.key, state: s.state, summary: s.summary || '' };
             if (s.detail) out.detail = s.detail;
+            if (known && s.testedAt) out.testedAt = s.testedAt; // a save test that passed is used again for an hour
             if (s.key === 'start' && openKnown) out.detail = { open: snap.open, opensAt: Number.isFinite(num(snap.opensAt)) ? new Date(num(snap.opensAt)).toISOString() : null,
                 byAdmin: snap.closedBy === 'admin' && !snap.opensAt }; // snapshots.js: 'admin', or the name of the policy
             return out;
