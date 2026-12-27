@@ -64,7 +64,8 @@ function where(email) {
     const hash = auth.emailLookup(email);
     if (!hash) return { sql: '', params: [] };
     const fingerprint = auth.keyFingerprint();
-    if (indexed) return { sql: ` AND (${NOT_FILLED_INDEXED} OR (email_lookup_valid = ? AND email_lookup = ?))`, params: [fingerprint, fingerprint, hash] };
+    // The oldest visitor first, as when every row was read: the save takes the first one with the same email and name
+    if (indexed) return { sql: ` AND (${NOT_FILLED_INDEXED} OR (email_lookup_valid = ? AND email_lookup = ?)) ORDER BY id`, params: [fingerprint, fingerprint, hash] };
     checkColumns();
     return { sql: ` AND (${NOT_FILLED} OR email_lookup = ?)`, params: [fingerprint, hash] };
 }

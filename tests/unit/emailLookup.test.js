@@ -199,7 +199,7 @@ test('with migration 027 a search names the ranges of its index and never compar
     const mod = loadWith(fakeDb([], { columns: 4 }));
     await mod.checkColumns();
     const { sql, params } = mod.where('A@b.co');
-    assert.strictEqual(sql, ` AND (${mod.NOT_FILLED_INDEXED} OR (email_lookup_valid = ? AND email_lookup = ?))`);
+    assert.strictEqual(sql, ` AND (${mod.NOT_FILLED_INDEXED} OR (email_lookup_valid = ? AND email_lookup = ?)) ORDER BY id`);
     assert.doesNotMatch(sql, /LEFT\(|email_lookup_iv|email_lookup_key|email_encrypted/, 'these make MySQL read every visitor');
     assert.deepStrictEqual(params, [auth.keyFingerprint(), auth.keyFingerprint(), auth.emailLookup('a@b.co')]);
     assert.strictEqual((sql.match(/\?/g) || []).length, params.length);
@@ -232,7 +232,7 @@ test('a server that runs while migration 027 is applied uses it within a minute,
     assert.strictEqual(asked, 3, 'nobody asks any more');
 });
 
-test('the search with migration 027 finds the same visitors as the one before, in every state a row can be in', async () => {
+test('the search with migration 027 finds the same visitors in the same order as the one before, in every state a row can be in', async () => {
     const { DatabaseSync } = require('node:sqlite'), { readFileSync } = require('fs'), path = require('path');
     const migration = readFileSync(path.join(__dirname, '../../database/migrations/027_users_email_lookup_valid.sql'), 'utf8');
     const rule = migration.match(/GENERATED ALWAYS AS (\(CASE[\s\S]*?END\)) VIRTUAL INVISIBLE/)[1].replace(/''/g, "'");
@@ -255,7 +255,10 @@ test('the search with migration 027 finds the same visitors as the one before, i
     }
     const find = (mod, email, more = '') => {
         const { sql, params } = mod.where(email);
-        return db.prepare(lite(`SELECT id FROM users WHERE email_encrypted IS NOT NULL${more}${sql} ORDER BY id`)).all(...params).map((row) => row.id);
+        // not sorted here: the save takes the first visitor that fits. SQLite walks through the table backwards on purpose, so
+        // only a search that sorts by itself gives the oldest first
+        db.exec(`PRAGMA reverse_unordered_selects = ${mod === after ? 'ON' : 'OFF'}`);
+        return db.prepare(lite(`SELECT id FROM users WHERE email_encrypted IS NOT NULL${more}${sql}`)).all(...params).map((row) => row.id);
     };
     for (const email of ['me@b.co', 'ME@b.co', 'other@b.co', 'nobody@b.co']) for (const more of ['', " AND email_encrypted != ''"]) {
         const old = find(before, email, more);
