@@ -55,7 +55,7 @@ const words = (html) => html.split('<').map((piece) => piece.slice(piece.indexOf
 const WHOLE = { from: null, to: T + 20 * MIN, missing: [], unread: [] };
 // folded under its own line, and the same with every list
 const NOT_LISTED = ' What this list never holds This list does not hold sign ins, views, downloads and exports, starts and stops by the operating hours, or an archive run that has not ended yet.';
-const FOLD_LINE = /^\d+ (admin action|line|different lines)[^\d]*(\d+ (line|different lines) of the server logs )?(?=\d\d:\d\d )/; // what is in the list, tested in incidentFileOrder.test.js
+const FOLD_LINE = /^In this list .*?(?=\d\d:\d\d )/; // see incidentFileOrder.test.js
 const wholePart1 = async (logs, now, reach) => words(filePage(now).miFileChanges({ file: await fileFor(iso(T), Object.assign([...logs], { reach }), now) }, {})).split('10:00 ')[1];
 const part1 = async (logs = [], now = T + 20 * MIN, reach = WHOLE) => (await wholePart1(logs, now, reach)).replace(NOT_LISTED, '').replace(FOLD_LINE, '');
 const NOTHING = 'No changed setting and no logged error was found in these 30 minutes.';
@@ -105,7 +105,7 @@ test('one list of prefixes decides what is left out, in the query and in the row
     }
     // a change is not left out because one of these words stands somewhere else in its name
     tables.audit = [audit('RESET_LOGIN_PAGE', 3), audit('PASSWORD_RESET_DONE', 2), audit('FAILED_IMPORT_REMOVED', 1)];
-    assert.match(await wholePart1([]), /^3 admin actions /);
+    assert.match(await wholePart1([]), /^In this list 3 admin actions /);
 });
 
 test('a list that is cut keeps the admin actions and says how many older rows are not shown', async () => {
@@ -115,11 +115,14 @@ test('a list that is cut keeps the admin actions and says how many older rows ar
     assert.ok(whole.startsWith('09:40 Detection settings were saved by staff1') && !whole.includes('not shown'), whole);
     const one = await part1(lines(12));
     assert.ok(one.startsWith('09:40 Detection settings were saved by staff1') && !one.includes('slow answer 1 '), one);
+    // the line of the fold counts what is in the list, never what happened
+    assert.match(await wholePart1(lines(12)), /^In this list 1 admin action and 11 different lines of the server logs /);
     assert.ok(one.endsWith('Only the newest 12 rows are shown, admin actions first. Not shown: 1 line of the server logs.'), one);
     tables.audit = many(14, (i) => audit('SAVE_THEME', 14 - i));
     const full = await part1(lines(40));
     assert.ok(full.endsWith('Only the newest 12 rows are shown, admin actions first. Not shown: 2 admin actions and 40 different lines of the server logs.'), full);
     assert.equal(full.split('Save theme by staff1').length - 1, 12);
+    assert.match(await wholePart1(lines(40)), /^In this list 12 admin actions \d/);
     tables.audit = many(700, () => audit('SAVE_THEME', 5));
     assert.ok((await part1()).endsWith('Not shown: at least 489 admin actions.'), await part1());
 });

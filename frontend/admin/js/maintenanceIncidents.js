@@ -1698,11 +1698,13 @@ function miChangesSay(changes) {
     const actions = changes.filter((c) => c.tag === 'Admin actions').length, logs = changes.length - actions;
     return [actions ? actions + ' admin action' + (actions === 1 ? '' : 's') : '', logs ? logs + (logs === 1 ? ' line' : ' different lines') + ' of the server logs' : ''].filter(Boolean).join(' and ');
 }
-// Whether the file itself sends the reader to the list of changes: a step of the advice does, or admin actions came before
-// earlier incidents of this kind (part 6) and one came before this one too
-function miChangesMarked(file) {
+// Whether the file itself sends the reader to the list of changes: a step of the advice does, or a changed setting came
+// before earlier incidents of this kind and before this one too. Part 6 says that, and a possible cause under the list can
+const MI_CHANGED = 'A setting was changed in the half hour before:'; // evidence.js counts it, advisor.js makes a cause of it
+function miChangesMarked(file, inc) {
     const steps = file.guidance && file.guidance.steps, factors = file.investigation && file.investigation.factors;
-    return (Array.isArray(steps) && steps.some((s) => s && s.key === 'changes')) || (Array.isArray(factors) && factors.some((f) => f && f.key === 'admin' && f.finding && f.more !== false && f.here === true));
+    return (Array.isArray(steps) && steps.some((s) => s && s.key === 'changes')) || (Array.isArray(factors) && factors.some((f) => f && f.key === 'admin' && f.finding && f.more !== false && f.here === true)) ||
+        miCauses(inc).some((c) => String(c.cause).startsWith(MI_CHANGED));
 }
 
 function miFileChanges(extra, inc) {
@@ -1719,7 +1721,7 @@ function miFileChanges(extra, inc) {
             // the line of the fold says it once when every row is of the same kind
             const fold = changes.length > 1, tags = !fold || changes.some((c) => c.tag !== changes[0].tag);
             const list = '<ul class="mt-log">' + changes.map((c) => '<li><time>' + miEsc(miClock(c.at)) + '</time><span>' + miT(c.text) + (c.tag && tags ? '<small>' + miEsc(c.tag) + '</small>' : '') + '</span></li>').join('') + '</ul>';
-            body = (fold ? miFold('changes', miChangesSay(changes), list, '', miChangesMarked(extra.file)) : list) + (note ? '<p class="mt-soft mt-gap">' + miEsc(note) + '</p>' : '');
+            body = (fold ? miFold('changes', 'In this list', list, miChangesSay(changes), miChangesMarked(extra.file, inc)) : list) + (note ? '<p class="mt-soft mt-gap">' + miEsc(note) + '</p>' : '');
         }
         body += miFold('never', 'What this list never holds', '<p class="mt-soft">' + miEsc(never) + '</p>');
     }

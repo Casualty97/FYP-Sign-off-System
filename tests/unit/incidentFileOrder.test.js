@@ -5,6 +5,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { incidentPage } = require('./helpers/incidentPage');
+const { historyOf, withHistory } = require('../../backend/features/aiops/advisor');
+const { FACTORS } = require('../../backend/features/maintenance/evidence');
 const { guidanceFor } = require('../../backend/features/maintenance/staffGuidance');
 const LOOK = incidentPage(0).run('maintenanceInvestigation.LOOK');
 
@@ -32,7 +34,7 @@ function drawn(file = {}, inc = {}) {
     const html = paint(), [, left, right] = html.split('<div class="mt-file-body">')[1].split(/<div>(?=<section|<p class="mt-soft mt-file-ep">)/);
     const parts = (piece) => [...piece.matchAll(/<h4><i>(\d)<\/i>(.*?)<\/h4>/g)].map(([, n, name]) => n + ' ' + name.replace(/ (before|at) \d.*$/, ''));
     const changes = html.split('<section class="mt-fsec">').find((s) => s.includes('</i>What changed'));
-    return { html, fold, paint, left: parts(left), right: parts(right), changes, line: words((/<details class="mt-fold" data-k="7:changes".*?<summary[^>]*>(.*?)<\/summary>/.exec(changes) || ['', ''])[1]),
+    return { page, el, html, fold, paint, left: parts(left), right: parts(right), changes, line: words((/<details class="mt-fold" data-k="7:changes".*?<summary[^>]*>(.*?)<\/summary>/.exec(changes) || ['', ''])[1]),
         inside: (/data-k="7:changes".*?<\/summary>(.*?)<\/details>/.exec(changes) || [])[1] || '', outside: words(changes.replace(/<details.*?<\/details>/g, '')) };
 }
 
@@ -44,21 +46,20 @@ test('first what happened, then what could explain it', () => {
     // the short answer stays on top
     assert.ok(html.indexOf('class="mt-short"') < html.indexOf('<i>1</i>'));
     // a test incident met no visitors: no number is missing
-    const made = drawn({}, { test: true });
-    assert.deepEqual([...made.left, ...made.right], ['1 What the kiosk did', '2 How it ended', '3 What changed in the 30 minutes', '4 The readings']);
+    for (const made of [drawn({}, { test: true }), drawn({}, { detector: 'test' })]) assert.deepEqual([...made.left, ...made.right], ['1 What the kiosk did', '2 How it ended', '3 What changed in the 30 minutes', '4 The readings']);
 });
 
 test('the list of changes is folded under a line that says what is in it', () => {
     const three = drawn();
-    assert.equal(three.line, '3 admin actions');
+    assert.equal(three.line, 'In this list 3 admin actions');
     assert.equal(three.fold.open('changes'), false);
     assert.match(words(three.inside), /Save theme by staff9.*Save theme by staff5.*Save theme by staff2$/);
     assert.doesNotMatch(three.inside, /Admin actions/, 'the line says it once for all of them');
     const mixed = drawn({ changes: [action(9), line(5), line(2)] });
-    assert.equal(mixed.line, '1 admin action and 2 different lines of the server logs');
+    assert.equal(mixed.line, 'In this list 1 admin action and 2 different lines of the server logs');
     assert.equal(mixed.inside.match(/<small>(Admin actions|Server logs)<\/small>/g).length, 3, 'each row says which of the two it is');
-    assert.equal(drawn({ changes: [action(3), action(2), line(1)] }).line, '2 admin actions and 1 line of the server logs');
-    assert.equal(drawn({ changes: [line(2), line(1)] }).line, '2 different lines of the server logs');
+    assert.equal(drawn({ changes: [action(3), action(2), line(1)] }).line, 'In this list 2 admin actions and 1 line of the server logs');
+    assert.equal(drawn({ changes: [line(2), line(1)] }).line, 'In this list 2 different lines of the server logs');
     // one row is as short as its line
     const one = drawn({ changes: [action(4)] });
     assert.deepEqual([one.line, one.inside], ['', '']);
@@ -82,6 +83,11 @@ test('the list is open when the file itself sends the reader to it', () => {
     assert.deepEqual([open(steps('changes')), open(steps('log')), open(factor())], [true, false, true]);
     // not a pattern, a pattern of the quiet moments, or nothing of it at this incident
     assert.deepEqual([{ finding: false }, { more: false }, { here: false }, { here: null }, { key: 'cpu' }].map((more) => open(factor(more))), [false, false, false, false, false]);
+    // the possible cause right under the list, in the words the adviser gives a pattern of the history
+    const causeOf = (key) => withHistory({ causes: [{ cause: 'The disk is busy', likelihood: 'low' }] }, historyOf({ state: 'findings', episodes: 12, factors: [{ ...FACTORS.find((f) => f.key === key), finding: true, more: true, here: true, all: COUNTS }] }));
+    const cause = (key) => drawn({}, { advice: causeOf(key) });
+    assert.match(words(cause('admin').changes), /Possible A setting was changed in the half hour before: seen more often before incidents like this \(9 of 12 episodes/);
+    assert.deepEqual(['admin', 'cpu'].map((key) => cause(key).fold.open('changes')), [true, false]);
 });
 
 test('a fold stays the way the reader left it, also one that was open by itself', () => {
@@ -95,6 +101,17 @@ test('a fold stays the way the reader left it, also one that was open by itself'
     two.fold.turn('changes');
     two.paint();
     assert.equal(two.fold.open('changes'), true);
+});
+
+test('the paper has the whole list, and the screen is as before after it', () => {
+    const { page, el, fold } = drawn(), asked = [];
+    let done = null, open = null;
+    Object.assign(page.run('document'), { documentElement: { classList: { add() {}, remove() {} } }, querySelectorAll: (what) => { asked.push(what); return el.querySelectorAll('details[data-k]').filter((f) => !f.open); } });
+    Object.assign(page.run('window'), { addEventListener: (name, fn) => { done = fn; }, removeEventListener() {}, print() { open = fold.open('changes'); } });
+    page.run('miPrint()');
+    assert.deepEqual([asked, open], [['#mt-file details:not([open])'], true]);
+    done();
+    assert.equal(fold.open('changes'), false);
 });
 
 test('every sentence that names a part names the right one', () => {
