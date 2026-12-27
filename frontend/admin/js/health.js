@@ -19,7 +19,7 @@ let healthHistory = null;  // GET /api/admin/health/history: { from, slotMs, slo
 let healthHistoryAt = 0;
 let healthHistoryNote = '';
 
-// off: switched off on purpose (Ollama while Local AI models is off) or never set up (the mail account), never counted as a problem
+// off: switched off on purpose (Ollama while Local AI models is off), never counted as a problem
 const HEALTH_STATUS_LABEL = { ok: 'Healthy', warn: 'Needs a look', down: 'Down', unknown: 'Unknown', off: 'Off' };
 const HEALTH_STATUS_TONE = { ok: 'ok', warn: 'warn', down: 'down', unknown: 'muted', off: 'muted' };
 const HEALTH_ICON_NAME = { database: 'database', kiosk: 'monitor', disk: 'disk', server: 'server', ollama: 'brain', email: 'mail', tablets: 'tablet', automation: 'clock', incidents: 'alert' };
@@ -102,7 +102,7 @@ const HEALTH_NOTES = {
     database: ['MySQL database', '<div>Sends the database one small question and times the answer. Slower than 1 second is amber. No answer within 5 seconds is red.</div>'],
     kiosk: ['Kiosk server', '<div>Asks for the kiosk\'s feedback page on port 3003. Any answer except a server error counts as running.</div><div>The kiosk server is the second program that npm start runs, beside the admin server. It gives the wall screen on this PC its pages. The tablets load theirs from the admin server, so they keep working while the kiosk server is down.</div>'],
     ollama: ['Local AI (Ollama)', '<div>Asks Ollama on this PC which AI models are installed. No model is amber, no answer within 4 seconds is red. When the features that use it are switched off on the AI Settings page, this card is grey and Ollama is not asked.</div><div>It has no 24 hour strip, because it is checked only while this page is open.</div>'],
-    email: ['Email', '<div>Tries the mail login. The result is kept for 5 minutes and marked "cached", because every try talks to the mail provider. Check now tries again at once, up to 5 times in 5 minutes; after that it shows the kept result.</div><div>Grey when nobody entered a mail account: visitors sign off as usual and get no email.</div>'],
+    email: ['Email', '<div>Tries the mail login. The result is kept for 5 minutes and marked "cached", because every try talks to the mail provider. Check now tries again at once, up to 5 times in 5 minutes; after that it shows the kept result.</div>'],
     disk: ['Disk space', '<div>The used share of the drive the project is on. It turns amber and red at the alert lines set on the Hardware page (85 % and 95 % unless changed).</div>'],
     server: ['Server PC', '<div>CPU use measured over 0.4 seconds and the memory in use. Amber and red follow the alert lines of the Hardware page, where the graphs and the forecast are.</div>'],
     tablets: ['Tablets', '<div>Counts the devices that have the feedback page open and reported in time. Once a tablet has a name, only the named ones decide: amber when none of them reported within Offline after. Grey when no device has reported yet.</div><div>Any browser with the feedback page open counts, also one on a PC, because the page cannot tell a tablet from another device. Give each real tablet a name in the table under the cards: it then stays in the list, however many phones of visitors come after it.</div>'],
@@ -214,7 +214,7 @@ function renderHealthCards() {
     } else {
         const byKey = new Map(((healthLast && healthLast.checks) || []).map((check) => [check.key, check]));
         // the checks that need a look come first, under their own heading (12 Nov 2026 design); the ones switched off
-        // on purpose or never set up go last, under theirs
+        // on purpose go last, under theirs
         const statusOf = (key) => (byKey.has(key) ? byKey.get(key).status : null);
         const look = visible.filter((key) => byKey.has(key) && !['ok', 'off'].includes(statusOf(key)));
         const off = visible.filter((key) => statusOf(key) === 'off');

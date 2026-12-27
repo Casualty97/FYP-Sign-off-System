@@ -147,9 +147,11 @@ function createRecorder({ checks, db, now = () => Date.now(), getSettings = () =
                 state.emailDueAt = startedAt + EMAIL_EVERY_MS;
                 state.emailFresh = false;
             }
+            // a page saw it work again after the last answer here failed: taken in, so a repair does not wait for the next login
+            const paged = latest('email')?.status === 'down' && checks().newestEmail?.();
             const [all, email] = await Promise.all([
                 checks().runAll({ skip: SKIP }),
-                emailDue ? Promise.resolve().then(() => checks().checkEmail(fresh)).catch(() => null) : null
+                emailDue ? Promise.resolve().then(() => checks().checkEmail(fresh)).catch(() => null) : paged && paged.status !== 'down' ? paged : null
             ]);
             const results = (all.checks || []).map(toResult);
             if (email) {

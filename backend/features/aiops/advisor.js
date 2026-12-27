@@ -313,8 +313,7 @@ function ruleAdvice(incident) {
             const FILE = {
                 gone: [['The settings file of the mail account was deleted, or replaced by a new one'], ['Somebody took the account out on purpose']],
                 unreadable: [['The PC lost power or its disk was full while the account was saved'], ['The settings file was changed by hand']],
-                incomplete: [['The settings file was changed by hand, and a part of the login is missing']]
-            };
+                incomplete: [['The settings file was changed by hand, and a part of the login is missing']] };
             if (FILE[code]) return advice('check-mail-login', `${words}.`, FILE[code], 'Thank-you emails are not sent until the account is entered again.');
             if (code === 'refused') return advice('check-mail-login', 'The mail account cannot log in.', [['The password or app password changed'], ['The mail provider blocked or locked the account']], 'Thank-you emails are not sent while the login fails.');
             if (code === 'unreachable') return advice('check-mail-login', 'The mail server cannot be reached.', [['No internet connection on the server PC'], ['The mail server address or port is wrong or blocked']], 'Thank-you emails are not sent while the mail server cannot be reached.');

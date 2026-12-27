@@ -251,7 +251,7 @@ const LOOK_AT_DRIVE = 'Open **This PC** and look at how much space is free on th
 // the check told them apart says "Cannot log in" for all of them, so its steps begin with a new check
 const MAIL_PAGE = 'Open **Mail Account** in the sidebar (System Admin only) and press **Check again**';
 const MAIL_TELL = 'You can sign off as usual, but the email may not arrive.';
-const MAIL_CLOSES = '**Mail Account** (System Admin only) shows at once whether it works again. This incident closes by itself later, up to 40 minutes after that. Emails that were not sent meanwhile are not sent again by themselves.';
+const MAIL_CLOSES = '**Mail Account** (System Admin only) shows at once whether it works again. This incident closes by itself later, about 15 minutes after that. Emails that were not sent meanwhile are not sent again by themselves.';
 function mailSteps(incident) {
     // refused: a sign in was refused earlier in this incident (incidents.js), so the password is never called fine
     const { code } = mailAccount.ofRow({ status: 'down', summary: evidenceOf(incident).summary }), refused = evidenceOf(incident).refused === true;
@@ -259,7 +259,7 @@ function mailSteps(incident) {
     if (mailAccount.FILE_FAULTS.includes(code)) return { steps: [
         `Open **Mail Account** in the sidebar (System Admin only), enter the account again and press **Save**. The kiosk asks the mail server first and saves only a login that works.${code === 'unreadable' ? ' It keeps a copy of the damaged file.' : ''}`,
         'If you do not know the password, call the person who looks after the email account of the kiosk. If you do not know who that is, ask IT.',
-        ...(code === 'gone' ? ['If somebody took the account out on purpose, nothing is broken. A System Admin then presses **False alarm** on this incident, and it stays quiet while the PC runs. After the PC was off it can open again, for 30 days at most.'] : [])
+        ...(code === 'gone' ? ['If somebody took the account out on purpose, nothing is broken. A System Admin then presses **False alarm** on this incident, and it stays quiet while the PC runs. For 30 days at most the pages still say that the account is gone, and the incident can open again after the PC was off.'] : [])
     ] };
     if (code === 'unreachable') return { steps: [
         'Open any website on the server PC. If none opens, the PC has no internet: check its network cable or Wi-Fi.',

@@ -92,10 +92,9 @@ function emailChangedMail({ username, newEmail, by, when }) {
 
 async function ready() {
     if (outbox()) return true;
-    return emailService.emailReady();
+    return (await emailService.emailReady()) && require('../email/state').current().status !== 'down';
 }
-// "not set up" is only said when that is known (email/state.js). Every other reason is a fault
-const notSetUp = () => require('../email/state').current().code === 'not-set-up';
+const notSetUp = () => require('../email/state').current().code === 'not-set-up'; // every other reason is a fault
 
 async function send(to, mail, kind) {
     const file = outbox();

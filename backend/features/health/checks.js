@@ -1,7 +1,7 @@
 // Owner: Role 3, Jun Kai.
 // Health checks behind the admin System Health page. Every check answers
 // { key, label, status: ok | warn | down | unknown | off, summary, detail, latencyMs } and never throws. off: switched
-// off on purpose (Ollama while the Local AI models switch is off) or a mail account that nobody set up, never a problem.
+// off on purpose (Ollama while the Local AI models switch is off), never a problem.
 const os = require('os');
 const fs = require('fs');
 const http = require('http');
@@ -171,7 +171,7 @@ const HAD_ACCOUNT = ['SELECT 1 AS found FROM feedback WHERE email_sent_at >= NOW
     "SELECT 1 AS found FROM health_check_results WHERE check_key = 'email' AND status = 'ok' AND checked_at >= UTC_TIMESTAMP() - INTERVAL 30 DAY LIMIT 1"];
 const { WORDS } = mailAccount;
 const notChecked = (hint, error) => ({ status: 'unknown', summary: WORDS['not-checked'], detail: { code: 'not-checked', hint, ...(error ? { error } : {}) } });
-const ENTER = 'Enter the account again on the Mail Account page';
+const ENTER = 'A System Admin has to enter the account again on the Mail Account page';
 async function neverOrLost() {
     const answers = await Promise.all(HAD_ACCOUNT.map((sql) => withTimeout(query('all', sql, []), 2000, 'MySQL').then((rows) => rows.length > 0, (error) => error.message)));
     if (answers.includes(true)) return { status: 'down', summary: WORDS.gone, detail: { code: 'gone', hint: ENTER } };
@@ -180,8 +180,7 @@ async function neverOrLost() {
 }
 
 // file: what the settings file says (email/state.js), set or a fault. This server may still hold the login it read before
-// the file broke. While that one works, nothing is failing here yet. The kiosk server has a login of its own, which this one
-// cannot see, so the words speak of the admin server alone
+// the file broke, and then nothing is failing here yet. The kiosk server has a login of its own, which nobody sees here
 async function tryLogin(file) {
     const { value, ms } = await timed(() => withTimeout(emailService.checkEmailService(), 15000, 'SMTP check'))
         .catch((error) => ({ value: { fault: 'unreachable', sender: 'the saved account', error: error.message }, ms: null })); // no answer in 15 s
@@ -347,4 +346,4 @@ async function runAll({ refreshEmail = false, skip = [] } = {}) {
     };
 }
 
-module.exports = { runAll, checkDatabase, checkOllama, checkDisk, checkKiosk, checkEmail, checkServer, checkTablets, checkAutomation, OLLAMA_URL };
+module.exports = { runAll, checkDatabase, checkOllama, checkDisk, checkKiosk, checkEmail, newestEmail: () => mailAccount.newestCheck()?.check, checkServer, checkTablets, checkAutomation, OLLAMA_URL };

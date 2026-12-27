@@ -100,6 +100,7 @@ The email is an extra, so a kiosk that nobody gave a mail account is a normal ki
 
 - A fault is "down" on System Health, and the second failed check opens an incident. While the admin server still holds a login that works, a file that is gone or damaged only needs a look: "The admin server can still send until it starts again". No incident opens then. The kiosk server holds a login of its own, and the admin server cannot see whether it still has one.
 - The incident of a file that is gone, damaged or not complete has that as its title, and its steps say to enter the account again. When somebody took the account out on purpose, "False alarm" keeps it quiet while the PC runs.
+- When a page sees that the mail works again, the next round of the background check takes that in, so the incident closes about 15 minutes later and not after the next login of its own.
 - `ofRow()` reads the words of rows, incidents and visitor checks that were saved before. A row says what it said then.
 
 **The two switches of the visitor email** (Kiosk Settings, step 8, 26 Dec 2026)

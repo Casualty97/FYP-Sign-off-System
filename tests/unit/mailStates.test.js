@@ -20,7 +20,6 @@ const SHIPPED = read('backend/config/defaults/emailConfig.json'); // what a new 
 const account = (user) => JSON.stringify({ provider: 'custom', custom: { host: 'mail.example.test', port: 587, user, pass: 'made up' } });
 const ACCOUNT = account('first'), CUT = ACCOUNT.slice(0, 50);
 const refuse = async () => { throw Object.assign(new Error('Invalid login'), { code: 'EAUTH', responseCode: 535 }); };
-const silent = () => new Promise(() => {});
 const MINUTE = 60 * 1000, MORNING = Date.parse('2026-12-28T01:00:00Z');
 const wentOut = (sql) => (/FROM feedback WHERE email_sent_at/.test(sql) ? [{ found: 1 }] : undefined);
 
@@ -37,7 +36,7 @@ function start(t, { file, verify, sent }) {
     real('email/service').initEmailService();
     kiosk.app.use('/api/admin/email', real('email/adminRoutes'));
     const db = require('../../backend/core/db'); // without its round(), which needs a real connection
-    kiosk.recorder = real('aiops/healthRecorder').createRecorder({ checks: () => ({ runAll: async () => ({ checkedAt: new Date().toISOString(), checks: [] }), checkEmail: real('health/checks').checkEmail }), db: () => ({ run: db.run, all: db.all }) });
+    kiosk.recorder = real('aiops/healthRecorder').createRecorder({ checks: () => ({ ...real('health/checks'), runAll: async () => ({ checkedAt: new Date().toISOString(), checks: [] }) }), db: () => ({ run: db.run, all: db.all }) });
     kiosk.maintenance = () => real('maintenance/runner').mail();
     return kiosk;
 }
@@ -48,15 +47,14 @@ async function mailPage(kiosk, query = '') {
     return { status, code: status.state.code, tone: page.said[0], line: page.said[1], next: page.said[2] };
 }
 
-const ON = '. The admin server can still send until it starts again';
-// each state: how the server came to it, then the code, the status and words of System Health, the words of the visitor path
-// check, the colour of the Mail Account page and the incident after half an hour
+const ON = '. The admin server can still send until it starts again', NEXT = '. A System Admin has to enter the account again on the Mail Account page';
+// how the server came to it, the code, the status and words of System Health, the step on Maintenance, the colour of the Mail Account page, the incident
 const STATES = {
     'never entered': [{ file: SHIPPED }, 'not-set-up', 'off', 'Mail is not set up', 'Mail is not set up', 'muted', null],
     'the file holds nothing': [{ file: '{}' }, 'not-set-up', 'off', 'Mail is not set up', 'Mail is not set up', 'muted', null],
     'a user and no password': [{ file: '{"provider":"gmail","gmail":{"user":"made-up"}}' }, 'incomplete', 'down', 'The saved mail account is not complete', 'Not ready: The saved mail account is not complete', 'down', 'The saved mail account is not complete'],
     'damaged before the start': [{ file: CUT }, 'unreadable', 'down', 'The saved mail account cannot be read', 'Not ready: The saved mail account cannot be read', 'down', 'The saved mail account cannot be read'],
-    'damaged while the server runs': [{ file: ACCOUNT, then: CUT }, 'unreadable', 'warn', `The saved mail account cannot be read${ON}`, `The saved mail account cannot be read${ON}`, 'warn', null],
+    'damaged while the server runs': [{ file: ACCOUNT, then: CUT }, 'unreadable', 'warn', `The saved mail account cannot be read${ON}`, `The saved mail account cannot be read${ON}${NEXT}`, 'warn', null],
     'the login works': [{ file: ACCOUNT }, 'ready', 'ok', 'Ready to send', 'Ready to send', 'ok', null],
     'the login is refused': [{ file: ACCOUNT, verify: refuse }, 'refused', 'down', 'Cannot log in to the mail server', 'Not ready: Cannot log in to the mail server', 'down', 'Mail login failing (3 checks in a row)'],
     'the account got lost': [{ file: SHIPPED, sent: true }, 'gone', 'down', 'The saved mail account is gone', 'Not ready: The saved mail account is gone', 'down', 'The saved mail account is gone']
@@ -73,7 +71,7 @@ test('in each of the eight states every page and the incident say the same', asy
         assert.deepEqual([check.status, check.summary.replace(/: custom login works, \d+ ms$/, ''), kiosk.maintenance().summary, page.line, page.tone], [status, words, step, words, tone], name);
         assert.deepEqual([recorded.status, recorded.summary], [status === 'off' ? 'unknown' : status, check.summary.replace(/\d+ ms$/, recorded.summary.match(/\d+ ms$/)?.[0])], `${name}: the row that is saved`);
         assert.equal(real('email/state').ofRow(recorded).code, code, `${name}: and it is read back as the same`);
-        assert.equal(real('passwordReset/mailer').notSetUp(), code === 'not-set-up', name);
+        assert.deepEqual([real('passwordReset/mailer').notSetUp(), await real('passwordReset/mailer').ready()], [code === 'not-set-up', ['ok', 'warn'].includes(status)], `${name}: a new password by email`);
         assert.deepEqual(incidents.map((i) => i.title), title ? [title] : [], name);
         assert.equal(/not set up|undefined|null/i.test(page.next + (title ? incidents[0].explanation : '')), false, name);
         if (!title) continue;
@@ -96,10 +94,13 @@ test('a repair counts for every page at once, without the next check of the reco
     assert.equal((await mailPage(kiosk)).line, 'Cannot log in to the mail server', 'the answer of the last 5 minutes');
     assert.equal((await mailPage(kiosk, '?refresh=1')).line, 'Ready to send');
     assert.equal(kiosk.maintenance().summary, 'Ready to send');
+    kiosk.verify = refuse; // the round after a repair takes in what the page saw, and does not ask again itself
+    assert.equal((await kiosk.recorder.runNow()).results.find((r) => r.key === 'email').status, 'ok');
     kiosk.write(account('second'));
+    kiosk.verify = null;
     assert.equal(kiosk.maintenance().summary, 'Not checked yet', 'a login of an older account never counts for a new one');
     kiosk.write(CUT);
-    assert.equal(kiosk.maintenance().summary, 'The saved mail account cannot be read', 'at once, and not yet whether a login still works');
+    assert.equal(kiosk.maintenance().summary, `The saved mail account cannot be read${NEXT}`, 'at once, and not yet whether a login still works');
     assert.equal((await mailPage(kiosk, '?refresh=1')).line, `The saved mail account cannot be read${ON}`, '"Check again" asks for a damaged file too');
     // a login is no proof for ever, and a clock that was set back does not make it younger
     kiosk.write(account('third'));
@@ -158,7 +159,7 @@ test('an account that changes while a login runs gets no answer of the old one, 
 });
 
 test('a mail server that says nothing for 15 seconds is a fault', async (t) => {
-    const kiosk = start(t, { file: ACCOUNT, verify: silent }), asked = real('health/checks').checkEmail();
+    const kiosk = start(t, { file: ACCOUNT, verify: () => new Promise(() => {}) }), asked = real('health/checks').checkEmail();
     await settle(3);
     t.mock.timers.tick(15000);
     assert.deepEqual([(await asked).status, kiosk.maintenance().summary], ['down', 'Not ready: Cannot reach the mail server']);
@@ -190,8 +191,7 @@ test('"not set up" is only said in the one list, and in places that have a reaso
     const walk = (dir) => fs.readdirSync(path.join(ROOT, dir), { withFileTypes: true }).forEach((entry) => {
         const file = `${dir}/${entry.name}`;
         if (entry.isDirectory()) return ['data', 'cache', 'certs', 'node_modules'].includes(entry.name) ? null : walk(file);
-        // lines of code: a comment is not on any page
-        if (/\.(js|html)$/.test(file) && read(file).split('\n').some((line) => !/^\s*(\/\/|\*)/.test(line) && /mail[^.]*\bnot set up|\bnot set up\b.*mail|No mail account/i.test(line))) found.add(file);
+        if (/\.(js|html)$/.test(file) && read(file).split('\n').some((line) => !/^\s*(\/\/|\*)/.test(line) && /mail[^.]*\bnot set up|\bnot set up\b.*mail|No mail account/i.test(line))) found.add(file); // a comment is not on any page
     });
     ['backend', 'frontend/admin'].forEach(walk);
     assert.deepEqual([...found].sort(), Object.keys(OWN).sort());

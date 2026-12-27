@@ -144,7 +144,8 @@ async function questions({ request }) {
 // fault only needs a look
 function mail({ status, words }) {
     if (status === 'down') return result('warn', null, `Not ready: ${words}`);
-    return result(['ok', 'warn'].includes(status) ? status : 'unknown', null, words);
+    if (status === 'warn') return result('warn', null, `${words}. A System Admin has to enter the account again on the Mail Account page`); // no incident says it
+    return result(status === 'ok' ? 'ok' : 'unknown', null, words);
 }
 
 module.exports = { makeRequester, selfHost, startScreen, database, questions, mail, STEP_TIMEOUT_MS, MISSING_TABLE, NO_QUESTIONS, NOT_RECENT, NOT_YET };

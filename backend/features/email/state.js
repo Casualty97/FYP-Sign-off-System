@@ -54,8 +54,7 @@ const FILE_FAULTS = ['gone', 'unreadable', 'incomplete'];
 const isFault = (code) => FILE_FAULTS.includes(code) || Object.hasOwn(FAULTS, code);
 
 // The newest answer of the mail check (health/checks.js), whoever asked for it: { mark, file, nr, at, code, status, words, check }.
-// It only counts for the file it was about, so a login of one account says nothing about the next one. nr: the checks in the
-// order they began, because a slow one can end after a newer one
+// It only counts for the file it was about. nr: the checks in the order they began, because a slow one can end after a newer one
 let newest = null;
 function keep(answer) {
     if (!newest || newest.mark !== answer.mark || answer.nr > newest.nr) newest = answer;
@@ -65,9 +64,8 @@ function newestCheck() {
     return newest && newest.file === file && newest.mark === store().emailConfigMark() ? newest : null;
 }
 
-// How the mail account stands now, for every page: { code, fault, status, at, words }. The file is asked first, then the
-// newest check. status is the one of System Health: ok, warn, down, off or unknown. maxAgeMs: a login older than this
-// does not show the state now
+// How the mail account stands now, for every page: { code, fault, status, at, words }, the status as on System Health. The
+// file is asked first, then the newest check. A login that is older than maxAgeMs does not show the state now
 function current({ maxAgeMs = Infinity, now = Date.now() } = {}) {
     const file = ofFile(), check = newestCheck();
     const say = (code, status, words = WORDS[code]) => ({ code, fault: isFault(code), status, at: check ? new Date(check.at).toISOString() : null, words });
