@@ -121,8 +121,8 @@ test('the full core step says only what a reading measured: one server, one core
     }
 });
 
-const CHANGES = 'Look in part 1 of this incident file, "What changed in the 30 minutes before", for an admin action (a changed setting, an archive run, an upload) or an error from the server logs. ' +
-    'Part 1 is a short list of the 30 minutes before this incident last opened, and it leaves out data exports and some downloads: the Audit Logs page, which a System Admin can open, lists those.';
+const CHANGES = 'Look in part 4 of this incident file, "What changed in the 30 minutes before", for an admin action (a changed setting, an archive run, an upload) or an error from the server logs. ' +
+    'Part 4 is a short list of the 30 minutes before this incident last opened, and it leaves out data exports and some downloads: the Audit Logs page, which a System Admin can open, lists those.';
 const LOG = 'Check the server log (logs folder) around that time for a restart, a stop or an error. The History on the Operating Hours page says when the kiosk stopped and started, and why.';
 const ADVICE = 'For what to do next, read the advice box in the panel of this incident on the Maintenance & Diagnostics page. ' +
     'If the incident is still open and the box has no advice yet, press the button in it.';
@@ -140,32 +140,32 @@ test('where to look is a step of its own, given once however many causes share i
     assert.equal(all.filter((s) => s.text === CHANGES).length, 1);
     assert.equal(all.filter((s) => s.text === LOG).length, 1);
     // no step of a cause repeats where to look
-    for (const s of all.filter((x) => !['log', 'changes'].includes(x.key))) assert.doesNotMatch(s.text, /part 1|Part 1|logs folder|Audit Logs|Operating Hours/, s.key);
+    for (const s of all.filter((x) => !['log', 'changes'].includes(x.key))) assert.doesNotMatch(s.text, /part 4|Part 4|logs folder|Audit Logs|Operating Hours/, s.key);
 });
 
-test('part 1 of the incident file is only named for what it holds: exports and downloads are sent to the Audit Logs page', () => {
-    // part 1 leaves these out (NOISE in incidentFile.js), so no sentence may send the staff there for them
+test('part 4 of the incident file is only named for what it holds: exports and downloads are sent to the Audit Logs page', () => {
+    // part 4 leaves these out (NOISE in incidentFile.js), so no sentence may send the staff there for them
     const noise = sourceOf('backend/features/maintenance/incidentFile.js').match(/const NOISE = \[(.+)\];/)[1];
     assert.match(noise, /'DOWNLOAD_', 'DATA_EXPORT_'/);
     for (const out of everyAnswer()) for (const text of ownText(out)) for (const s of text.split(/(?<=[.?!])\s+/)) {
-        if (!/part 1/i.test(s)) continue;
-        // the only sentence with both says that part 1 leaves them out
-        if (/export|download/.test(s)) assert.match(s, /^Part 1 is a short list of the 30 minutes before this incident last opened, and it leaves out data exports and some downloads: the Audit Logs page/, s);
+        if (!/part 4/i.test(s)) continue;
+        // the only sentence with both says that part 4 leaves them out
+        if (/export|download/.test(s)) assert.match(s, /^Part 4 is a short list of the 30 minutes before this incident last opened, and it leaves out data exports and some downloads: the Audit Logs page/, s);
     }
     assert.equal(CHANGES.includes('for an admin action (a changed setting, an archive run, an upload) or an error from the server logs'), true);
     // the names are the ones the admin page shows, and its Audit Logs link is one only a System Admin gets
     const html = sourceOf('frontend/admin/admin.html');
     assert.match(html, /<a href="#" onclick="showPage\('audit'\)" class="nav-item" data-admin-only>(?:(?!<\/a>)[\s\S])*<span class="nav-label">Audit Logs<\/span>/);
-    assert.ok(sourceOf('frontend/admin/js/maintenanceIncidents.js').includes('<h4><i>1</i>What changed in the 30 minutes before'));
+    assert.ok(sourceOf('frontend/admin/js/maintenanceIncidents.js').includes("</i>What changed in the 30 minutes before'"));
 });
 
-test('part 1 and the findings are both about the last time the incident opened, so an incident that opened again gets the same step', () => {
+test('part 4 and the findings are both about the last time the incident opened, so an incident that opened again gets the same step', () => {
     for (const reopened of [true, false, undefined, null, 'true', 1, {}]) {
         const out = guidanceFor(found('requests', { blocked: 'seen', pool: 'not known' }, { reopened }));
         assert.equal(stepFor(out, 'changes'), CHANGES, String(reopened));
         assert.equal(out.unknown.find((u) => u.key === 'pool').check, CHANGES, String(reopened));
     }
-    // the route gives part 1 the latest start, the one the findings are read around (tests/unit/incidentStart.test.js runs it)
+    // the route gives part 4 the latest start, the one the findings are read around (tests/unit/incidentStart.test.js runs it)
     assert.match(sourceOf('backend/features/maintenance/incidentFile.js'), /const BEFORE_MS = 30 \* 60 \* 1000;/);
 });
 
@@ -758,7 +758,7 @@ test('no sentence says there was no fault, gives a chance as a number, or ranks 
     for (const text of sentences) {
         assert.equal(/no fault|nothing (is|was) wrong|all clear|working normally|no problem/i.test(text.replace(/That is not a sign that nothing was wrong|That does not mean nothing was wrong/g, '')), false, text);
         assert.equal(text.includes('%'), false, text);
-        assert.equal(/\d/.test(text.replace(/part 1|Part 1|30 minutes/g, '')), false, text);
+        assert.equal(/\d/.test(text.replace(/part 4|Part 4|30 minutes/g, '')), false, text);
         assert.equal(/likel|probab|chance|risk|odds|percent|confiden|most of|mainly|certainly|caused by|(is|was) the cause/i.test(text), false, text);
         assert.equal([8211, 8212].some((code) => text.includes(String.fromCharCode(code))), false, text);
     }

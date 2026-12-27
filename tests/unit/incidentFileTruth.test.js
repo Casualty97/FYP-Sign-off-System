@@ -16,7 +16,7 @@ const DAY = 24 * 60 * MIN;
 const T = Date.parse('2026-12-23T02:00:00.000Z'); // 10:00 am in Singapore
 const iso = (ms) => new Date(ms).toISOString();
 
-// the two tables behind parts 1 and 2 of the file. The statement is followed as MySQL would: its times, its pattern of
+// the two tables behind parts 4 and 5 of the file. The statement is followed as MySQL would: its times, its pattern of
 // actions to leave out and its limit
 const tables = { audit: [], hardware: [], failed: null, land: null };
 const file = require.resolve('../../backend/core/db');
@@ -55,11 +55,12 @@ const words = (html) => html.split('<').map((piece) => piece.slice(piece.indexOf
 const WHOLE = { from: null, to: T + 20 * MIN, missing: [], unread: [] };
 // folded under its own line, and the same with every list
 const NOT_LISTED = ' What this list never holds This list does not hold sign ins, views, downloads and exports, starts and stops by the operating hours, or an archive run that has not ended yet.';
+const FOLD_LINE = /^\d+ (admin action|line|different lines)[^\d]*(\d+ (line|different lines) of the server logs )?(?=\d\d:\d\d )/; // what is in the list, tested in incidentFileOrder.test.js
 const wholePart1 = async (logs, now, reach) => words(filePage(now).miFileChanges({ file: await fileFor(iso(T), Object.assign([...logs], { reach }), now) }, {})).split('10:00 ')[1];
-const part1 = async (logs = [], now = T + 20 * MIN, reach = WHOLE) => (await wholePart1(logs, now, reach)).replace(NOT_LISTED, '');
+const part1 = async (logs = [], now = T + 20 * MIN, reach = WHOLE) => (await wholePart1(logs, now, reach)).replace(NOT_LISTED, '').replace(FOLD_LINE, '');
 const NOTHING = 'No changed setting and no logged error was found in these 30 minutes.';
 
-test('a change of a setting stays in part 1 whatever number of sign ins, forgotten passwords and views follows it', async () => {
+test('a change of a setting stays in part 4 whatever number of sign ins, forgotten passwords and views follows it', async () => {
     for (const [action, n] of [['VIEW_ENCRYPTED_EMAIL', 59], ['VIEW_ENCRYPTED_EMAIL', 60], ['LOGIN_FAILED', 600], ['PASSWORD_RESET_REQUESTED', 600], ['DOWNLOAD_EXCEL', 60], ['DECRYPT_EMAIL_DENIED', 60]]) {
         tables.audit = [audit('AIOPS_SETTINGS_UPDATE', 20), ...many(n, (i) => audit(action, 19 - (i * 18) / n))];
         assert.equal(await part1(), '09:40 Detection settings were saved by staff1 Admin actions', `${n} of ${action}`);
@@ -68,7 +69,7 @@ test('a change of a setting stays in part 1 whatever number of sign ins, forgott
     assert.equal(await part1(), NOTHING);
 });
 
-test('part 1 says what its list does not hold and which log lines it could not read, with and without a row', async () => {
+test('part 4 says what its list does not hold and which log lines it could not read, with and without a row', async () => {
     const NO_CHANGE = 'No changed setting was found in these 30 minutes.', ROW = '09:40 Save theme by staff1 Admin actions';
     const from = (before) => ({ ...WHOLE, from: T - before * MIN });
     const unsure = [
@@ -104,7 +105,7 @@ test('one list of prefixes decides what is left out, in the query and in the row
     }
     // a change is not left out because one of these words stands somewhere else in its name
     tables.audit = [audit('RESET_LOGIN_PAGE', 3), audit('PASSWORD_RESET_DONE', 2), audit('FAILED_IMPORT_REMOVED', 1)];
-    assert.equal((await part1()).split('Admin actions').length - 1, 3);
+    assert.match(await wholePart1([]), /^3 admin actions /);
 });
 
 test('a list that is cut keeps the admin actions and says how many older rows are not shown', async () => {
@@ -149,7 +150,7 @@ function empty(t) {
 const CLOSED = '09:50 The kiosk page was closed by staff1 Admin actions', PART = 'No changed setting was found in the part that could be read.';
 const ONLY = 'Only changes that are not saved in the database yet are shown.', LOCKED = 'Changes that are not saved yet could not be read.';
 
-test('a change that still waits to be saved is in part 1, also while the table does not answer', async (t) => {
+test('a change that still waits to be saved is in part 4, also while the table does not answer', async (t) => {
     const clear = empty(t);
     wait('CLOSE_KIOSK', 10);
     wait('LOGIN_FAILED', 9, { n: 1 });
