@@ -10460,8 +10460,11 @@ html[data-theme="dark"] { --mt-box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3); --mt-hw
 /* the rules of this page set display, which would beat the hidden attribute */
 .mt-page [hidden], .mt-file[hidden], .mt-shade[hidden] { display: none !important; }
 
-.mt-header { align-items: center; gap: 18px; margin-bottom: 0; }
-@media (max-width: 720px) { .mt-header { align-items: flex-start; gap: 12px; } }
+/* the buttons stay beside the title as long as its two lines leave them the room, so on a zoomed screen they take no row of
+   their own and the answer is whole on the first screen. A low window also gets less empty space above the title */
+.mt-header { flex-direction: row; align-items: center; gap: 18px; margin-bottom: 0; }
+@media (max-width: 619px) { .mt-header { flex-direction: column; align-items: flex-start; gap: 12px; } }
+@media (max-height: 520px) { #maintenance-page.mt-page.active { padding-top: 14px; } }
 .mt-title { min-width: 0; }
 .mt-header .mt-tagline { max-width: none; margin: 0 0 3px; font-size: 13px; font-weight: 700; line-height: 1.2; letter-spacing: 0.03em; color: var(--wg-blue); }
 .mt-header h2 { margin: 0; font-size: 24px; line-height: 1.2; letter-spacing: -0.015em; text-wrap: balance; }
