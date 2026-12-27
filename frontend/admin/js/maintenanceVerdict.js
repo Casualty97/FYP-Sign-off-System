@@ -90,7 +90,7 @@ const maintenanceVerdict = (() => {
         if (!info) return NOT_KNOWN + ': the last check found something to look at.';
         if (step.key === 'questions') return MAY_NOT + later + ': ' + lower(info.warn);
         if (noPhoto(step)) return 'Visitors with a photo may not be able to sign off' + later + ': the photo cannot be saved. Without one it works.';
-        if (works(o, step)) return works(o, step) + (step.key === 'mail' ? (/still go out/.test(step.summary) ? ', but emails stop when the server starts again: ' : ', but emails may not be sent: ') + mailFault(step).text + '.' : ', but the database check cannot run: a table is missing.');
+        if (works(o, step)) return works(o, step) + (step.key === 'mail' ? ', but emails may not be sent: ' + mailFault(step).text + '.' : ', but the database check cannot run: a table is missing.');
         return NOT_KNOWN + ': ' + (['mail', 'db'].includes(step.key) ? 'some checks gave no answer, and ' : '') + (step.key === 'mail' ? mailFault(step).text + '.' : lower(info.warn));
     }
     // "can" needs a tablet that reports and an open kiosk (readiness.js, level ready). The checks alone only show that they passed

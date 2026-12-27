@@ -154,6 +154,7 @@ function createRecorder({ checks, db, now = () => Date.now(), getSettings = () =
             const results = (all.checks || []).map(toResult);
             if (email) {
                 results.push(toResult(email));
+                if (email.cached) state.emailDueAt -= 5 * 60 * 1000; // a page asked up to 5 minutes ago, so that answer gets too old earlier
                 retryEmail(results[results.length - 1], startedAt);
                 // no answer, for example because the database did not say whether an account got lost: asked again in the next round
                 if (email.detail?.code === 'not-checked') state.emailDueAt = 0;

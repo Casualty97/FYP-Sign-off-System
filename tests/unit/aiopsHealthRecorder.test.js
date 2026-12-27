@@ -395,6 +395,12 @@ test('a mail account that got lost stays down, and an answer that is not known i
     advance(60 * 1000);
     await recorder.runNow();
     assert.equal(calls.email, 9, 'then every 30 minutes again');
+    mail = { ...EMAIL_OK, cached: true }; // a page asked up to 5 minutes before
+    advance(EMAIL_EVERY_MS);
+    await recorder.runNow();
+    advance(EMAIL_EVERY_MS - 5 * 60 * 1000);
+    await recorder.runNow();
+    assert.equal(calls.email, 11);
 });
 
 test('a mail retry that was waiting when the PC slept runs on the wake round, then once more', async () => {

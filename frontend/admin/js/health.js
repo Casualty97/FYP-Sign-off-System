@@ -317,7 +317,7 @@ function renderHealthSummary() {
     if (counts.warn) shown.push([counts.warn, counts.warn === 1 ? 'needs a look' : 'need a look']);
     if (counts.down) shown.push([counts.down, 'down']);
     if (counts.unknown) shown.push([counts.unknown, 'unknown']);
-    if (counts.off) shown.push([counts.off, offWords]);
+    if (counts.off) shown.push([counts.off, 'off']);
     setHealthStatus(state, line, [...files.map((file) => file.text), old ? `These results are from ${time}, no newer ones came since.` : '', sub, ...warned].filter(Boolean).join(' '), shown);
     if (at) at.textContent = `Checked at ${time}`;
 }

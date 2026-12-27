@@ -34,7 +34,10 @@ let letGo = () => {}; // service.js drops the login it holds once the file holds
 const whenEmpty = (run) => { letGo = run; };
 function ofFile() {
     const mark = store().emailConfigMark(); // before the read, so a save during it counts the next time
-    if (mark === null || last.mark !== mark || last.code === 'unreadable') last = { mark, code: look() };
+    if (mark !== null && last.mark === mark && last.code !== 'unreadable') return last.code;
+    const code = look();
+    if (code === 'not-set-up') letGo();
+    last = { mark, code: code === 'gone' && last.code === 'not-set-up' ? last.code : code }; // a file without an account is no loss
     return last.code;
 }
 

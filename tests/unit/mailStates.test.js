@@ -38,17 +38,17 @@ function start(t, { file, verify, sent }) {
     kiosk.app.use('/api/admin/email', real('email/adminRoutes'));
     const db = require('../../backend/core/db'); // without its round(), which needs a real connection
     kiosk.recorder = real('aiops/healthRecorder').createRecorder({ checks: () => ({ runAll: async () => ({ checkedAt: new Date().toISOString(), checks: [] }), checkEmail: real('health/checks').checkEmail }), db: () => ({ run: db.run, all: db.all }) });
-    kiosk.maintenance = () => real('maintenance/probes').mail(real('email/state').current({ maxAgeMs: kiosk.recorder.maxAgeMs('email') }));
+    kiosk.maintenance = () => real('maintenance/runner').mail();
     return kiosk;
 }
 async function mailPage(kiosk, query = '') {
     const { status } = (await request(kiosk, 'GET', `/api/admin/email/status${query}`, { session: { user: { id: 1, role: 'system_admin' } } })).body;
     const page = vm.createContext({ console, document: { getElementById: () => null }, emailAgo: () => 'today', setEmailHeld() {}, setEmailHealth: (...args) => { page.said = args; }, fetch: async () => ({ ok: true, json: async () => ({ success: true, status }) }) });
     await vm.runInContext(`${/async function loadEmailHealth[\s\S]*?\n\}/.exec(read('frontend/admin/js/email.js'))[0]}\nloadEmailHealth();`, page);
-    return { code: status.state.code, tone: page.said[0], line: page.said[1], next: page.said[2] };
+    return { status, code: status.state.code, tone: page.said[0], line: page.said[1], next: page.said[2] };
 }
 
-const ON = '. Emails still go out until this server starts again';
+const ON = '. The admin server can still send until it starts again';
 // each state: how the server came to it, then the code, the status and words of System Health, the words of the visitor path
 // check, the colour of the Mail Account page and the incident after half an hour
 const STATES = {
@@ -73,6 +73,7 @@ test('in each of the eight states every page and the incident say the same', asy
         assert.deepEqual([check.status, check.summary.replace(/: custom login works, \d+ ms$/, ''), kiosk.maintenance().summary, page.line, page.tone], [status, words, step, words, tone], name);
         assert.deepEqual([recorded.status, recorded.summary], [status === 'off' ? 'unknown' : status, check.summary.replace(/\d+ ms$/, recorded.summary.match(/\d+ ms$/)?.[0])], `${name}: the row that is saved`);
         assert.equal(real('email/state').ofRow(recorded).code, code, `${name}: and it is read back as the same`);
+        assert.equal(real('passwordReset/mailer').notSetUp(), code === 'not-set-up', name);
         assert.deepEqual(incidents.map((i) => i.title), title ? [title] : [], name);
         assert.equal(/not set up|undefined|null/i.test(page.next + (title ? incidents[0].explanation : '')), false, name);
         if (!title) continue;
@@ -97,11 +98,20 @@ test('a repair counts for every page at once, without the next check of the reco
     kiosk.write(account('second'));
     assert.equal(kiosk.maintenance().summary, 'Not checked yet', 'a login of an older account never counts for a new one');
     kiosk.write(CUT);
-    assert.equal(kiosk.maintenance().summary, 'The saved mail account cannot be read', 'at once, and not yet whether emails still go out');
+    assert.equal(kiosk.maintenance().summary, 'The saved mail account cannot be read', 'at once, and not yet whether a login still works');
+    assert.equal((await mailPage(kiosk, '?refresh=1')).line, `The saved mail account cannot be read${ON}`, '"Check again" asks for a damaged file too');
     // a login is no proof for ever, and a clock that was set back does not make it younger
     kiosk.write(account('third'));
     await real('health/checks').checkEmail();
     const { current } = real('email/state'), at = Date.now(), limit = 41 * MINUTE;
+    t.mock.timers.tick(limit);
+    assert.equal(kiosk.maintenance().summary, 'Ready to send');
+    t.mock.timers.tick(1000);
+    assert.equal(kiosk.maintenance().summary, 'Not checked recently');
+    t.mock.timers.setTime(at - 60 * MINUTE);
+    assert.equal((await real('health/checks').checkEmail()).cached, undefined, 'an answer from later than now is not kept');
+    t.mock.timers.setTime(at);
+    await real('health/checks').checkEmail(true);
     assert.deepEqual([limit, limit + 1000, -limit - 1000].map((ms) => current({ maxAgeMs: limit, now: at + ms }).code), ['ready', 'too-old', 'too-old']);
     kiosk.verify = refuse;
     await real('health/checks').checkEmail(true);
@@ -122,14 +132,28 @@ test('an account that changes while a login runs gets no answer of the old one, 
     const answer = await slow;
     assert.deepEqual([answer.status, answer.summary, answer.detail.code, answer.detail.sender], ['unknown', 'Not checked yet', 'not-checked', undefined]);
     assert.equal(current().code, 'not-checked');
+    // the same on the page: the address beside the state is the one of the new account
+    kiosk.write(account('first'));
+    end = held();
+    const asked = mailPage(kiosk, '?refresh=1');
+    await settle(3);
+    kiosk.write(account('second'));
+    end().resolve();
+    const { line, status } = await asked;
+    assert.deepEqual([line, status.sender], ['Not checked yet', 'second']);
     end = held();
     const first = checkEmail(true);
     await settle(3);
     kiosk.verify = null;
     assert.equal((await checkEmail(true)).status, 'ok');
     end().reject(Object.assign(new Error('late'), { code: 'ETIMEDOUT' }));
-    assert.equal((await first).detail.code, 'unreachable');
-    assert.equal(current().code, 'ready', 'the check that began last');
+    assert.deepEqual([(await first).status, current().code], ['ok', 'ready'], 'the check that began last, on every page');
+    // while another program holds the file it cannot be read, and that ends without a new file
+    const open = fs.readFileSync, hold = t.mock.method(fs, 'readFileSync', (file, ...rest) => { if (/emailConfig\.json$/.test(file)) throw Object.assign(new Error('busy'), { code: 'EBUSY' }); return open(file, ...rest); });
+    kiosk.write(account('third'));
+    assert.equal((await checkEmail(true)).detail.code, 'unreadable');
+    hold.mock.restore();
+    assert.equal(current().code, 'not-checked');
 });
 
 test('a mail server that says nothing for 15 seconds is a fault', async (t) => {

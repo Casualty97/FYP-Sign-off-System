@@ -36,12 +36,14 @@ const one = (sql) => new Promise((resolve, reject) => db.all(sql, [], (err, rows
 
 router.get('/status', auth.requireAuth, async (req, res) => {
     try {
-        const cfg = configStore.getSafeEmailConfig();
-        const problem = configStore.emailConfigProblem(); // a file that cannot be read is not "no account set up"
+        const read = () => ({ mark: configStore.emailConfigMark(), cfg: configStore.getSafeEmailConfig(), problem: configStore.emailConfigProblem() });
+        let saved = read();
+        const login = await require('../health/checks').checkEmail(req.query.refresh === '1');
+        if (configStore.emailConfigMark() !== saved.mark) saved = read(); // another account was saved during the login
+        const { cfg, problem } = saved; // a file that cannot be read is not "no account set up"
         const provider = cfg.provider || 'gmail';
         const account = (cfg[provider] && cfg[provider].user) || '';
         const configured = !!account && (provider !== 'custom' || !!cfg.custom.host);
-        const login = await require('../health/checks').checkEmail(req.query.refresh === '1');
         let sent = { n: null, last: null };
         try {
             sent = await one("SELECT COUNT(*) AS n, MAX(email_sent_at) AS last FROM feedback WHERE email_sent = 1 AND email_sent_at >= NOW() - INTERVAL 7 DAY");
@@ -57,7 +59,7 @@ router.get('/status', auth.requireAuth, async (req, res) => {
                 configured,
                 problem,
                 state: mailAccount.current(), // the code and the words that every page uses
-                login: { hint: login.detail.hint || null, latencyMs: login.latencyMs, cached: !!login.cached },
+                login: { status: login.status, summary: login.summary, hint: login.detail.hint || null, latencyMs: login.latencyMs, cached: !!login.cached },
                 sent7d: sent.n === null || sent.n === undefined ? null : Number(sent.n),
                 lastSentAt: sent.last ? new Date(sent.last).toISOString() : null,
                 heldBack: { ...heldBack.lastDay(), oneDevice: ONE_ADDRESS },
