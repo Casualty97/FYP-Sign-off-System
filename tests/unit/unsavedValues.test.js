@@ -71,16 +71,15 @@ test('the keyboard goes back to the field after Stay when the page search had it
     assert.equal(p.focused.id, 'link', 'a link of the menu keeps the keyboard');
 });
 
-test('Stay brings the field back into view when the menu stands above the page', async () => {
-    for (const wide of [false, true]) {
-        const p = await texts();
-        let seen = 0;
-        p.get('fm-title').scrollIntoView = () => { seen += 1; };
-        p.ctx.navMenuButton = () => ({ getClientRects: () => (wide ? [] : [1]), focus() {} });
-        p.fire('pointerdown', {});
-        await p.show('audit');
-        assert.deepEqual([p.focused.id, seen], ['fm-title', wide ? 0 : 1]);
-    }
+test('Stay keeps the place of the page, also when the links of the narrow menu above it were scrolled to', async () => {
+    const p = await texts(), at = (id) => ({ target: { closest: (selector) => (selector === id || (id === '#nav-menu-btn' && selector === '#admin-sidebar') ? {} : null) } });
+    const places = [];
+    p.ctx.scrollTo = (x, y) => places.push(y);
+    const stay = async (...steps) => { for (const [id, top] of steps) { p.ctx.scrollY = top; p.fire('pointerdown', at(id)); } await p.show('audit'); };
+    await stay(['#nav-menu-btn', 40], ['#admin-sidebar', 700]);
+    await stay(['#admin-sidebar', 300]);
+    await stay(['#nav-menu-btn', 40], ['.page', 90]);
+    assert.deepEqual(places, [40, 300, 90]);
 });
 
 test('nothing is asked when the values are the same as before', async () => {

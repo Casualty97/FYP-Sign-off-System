@@ -102,14 +102,14 @@ function unsavedOpened(page) {
     unsavedBase = unsavedValues();
     window.closeIncidentSettings?.(); // the link to AI Settings in that drawer
 }
-// the mouse or the keyboard, the field of the page that had the keyboard last, and the place in it
-let unsavedPointer = false, unsavedField = null, unsavedCaret = 0;
+// the mouse or the keyboard, the last field with the keyboard, the place in it, and where the page stood when the narrow menu above it was opened
+let unsavedPointer = false, unsavedField = null, unsavedCaret = 0, unsavedTop = null;
 async function unsavedAsk(names, what = 'Leave') {
-    const field = (unsavedPointer || document.activeElement === document.body) && unsavedField, top = window.scrollY; // body: the page search has closed
+    const field = (unsavedPointer || document.activeElement === document.body) && unsavedField, top = unsavedTop ?? window.scrollY; // body: the page search has closed
     const list = names.length > 6 ? [...names.slice(0, 5), `${names.length - 5} more`] : names;
     if (await uiConfirm({ title: `${what} without saving?`, message: `Not saved yet: ${list.join(', ')}. Press Stay to go back and save.`, confirmText: `${what} without saving`, cancelText: 'Stay', danger: true })) return true;
-    window.scrollTo(0, top);
-    if (field && field.isConnected) { field.focus({ preventScroll: true }); if (navMenuButton()?.getClientRects().length) field.scrollIntoView({ block: 'nearest' }); } // the click on the menu had taken the keyboard along, and the narrow menu the place
+    window.scrollTo(0, top); unsavedTop = null;
+    if (field && field.isConnected) field.focus({ preventScroll: true }); // the click on the menu had taken the keyboard along
     else if (document.activeElement === document.body) navMenuButton()?.focus({ preventScroll: true }); // the link went away with the narrow menu
     return false;
 }
@@ -163,7 +163,7 @@ window.addEventListener('beforeunload', (event) => {
     if (!sessionStorage.getItem('loggedUser') || !(unsavedNames().length || unsavedInWindow())) return;
     event.preventDefault(); event.returnValue = '';
 });
-for (const type of ['pointerdown', 'keydown']) document.addEventListener(type, () => { unsavedPointer = type === 'pointerdown'; }, true);
+for (const type of ['pointerdown', 'keydown']) document.addEventListener(type, ({ target }) => { unsavedPointer = type === 'pointerdown'; if (target.closest?.('#nav-menu-btn')) unsavedTop = window.scrollY; else if (!target.closest?.('#admin-sidebar')) unsavedTop = null; }, true);
 // a click too: the quick picks and the colour samples fill a field without a word
 for (const type of ['input', 'change', 'click']) window.addEventListener(type, ({ target }) => {
     for (const field of unsavedFields()) unsavedSeen.set(parameterControlKey(field), unsavedValue(field));

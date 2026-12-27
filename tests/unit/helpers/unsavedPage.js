@@ -19,7 +19,7 @@ function open(saved = {}, more = {}) {
     // an event runs through the listeners of the document and then of the window, until one of them stops it. own: the onclick of the button between them
     const fire = (type, event, own) => {
         let stopped = false;
-        const all = { type, isTrusted: true, stopped: false, prevented: false, preventDefault() { all.prevented = true; }, stopImmediatePropagation() { stopped = all.stopped = true; }, ...event };
+        const all = { type, target: document.body, isTrusted: true, stopped: false, prevented: false, preventDefault() { all.prevented = true; }, stopImmediatePropagation() { stopped = all.stopped = true; }, ...event };
         for (const run of [...(hears.document[type] || []), ...(own ? [own] : []), ...(hears.window[type] || [])]) if (!stopped) run(all);
         return all;
     };
