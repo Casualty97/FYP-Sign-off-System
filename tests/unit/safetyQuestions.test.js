@@ -107,6 +107,20 @@ test('a click, a key or another admin tab starts the count again, also while the
     assert.deepEqual([two.shown(), two.outs], [false, 0]);
 });
 
+test('the end comes to the second, and also when the browser cannot show the notice', async () => {
+    const p = await signedIn();
+    p.wait(10 * 1000);
+    p.press('click'); // the end is now between two of the looks that come once a minute
+    p.wait(30 * MIN - 1000);
+    assert.deepEqual([p.shown(), p.outs], [true, 0]);
+    p.wait(1000);
+    assert.equal(p.outs, 1);
+    const old = await signedIn();
+    old.parts['idle-dialog'].showModal = null;
+    old.wait(30 * MIN);
+    assert.deepEqual([old.shown(), old.outs], [false, 1]);
+});
+
 test('a press inside the notice is no activity by itself: only Stay signed in and Esc go on, and they renew the session', async () => {
     const p = await signedIn();
     p.wait(29 * MIN);
@@ -247,10 +261,23 @@ test('Cancel and Esc in the hibernate window send nothing, and the window starts
         assert.deepEqual([p.dialog.open, p.dialog.querySelector('h3').textContent, p.fetched], [true, 'Hibernate the server PC?', []]);
         assert.deepEqual([p.dialog.querySelector('[data-ui-cancel]').focused, p.dialog.querySelector('[data-ui-ok]').focused], [true, undefined]);
         end(p.dialog);
-        p.dialog.querySelector('form').hears.submit({ preventDefault() {} }); // a late press on the other button
         await settle();
         assert.deepEqual([p.dialog.open, p.dialog.gone, p.fetched, p.notes], [false, true, [], []]);
     }
+});
+
+test('a press on the red button while the window fades out after Cancel sends nothing', async () => {
+    const p = page(['serverControl.js']), later = [];
+    Object.assign(p.context, { matchMedia: () => ({ matches: false }), setTimeout: (work) => later.push(work) });
+    p.parts['auto-mode-toggle'] = { checked: false };
+    p.context.stopServer();
+    const dialog = p.made.find((one) => one.hears.cancel);
+    dialog.querySelector('[data-ui-cancel]').hears.click();
+    assert.deepEqual([dialog.open, later.length], [true, 1], 'it is still on the screen');
+    dialog.querySelector('form').hears.submit({ preventDefault() {} });
+    later.forEach((work) => work());
+    await settle();
+    assert.deepEqual([dialog.open, p.fetched], [false, []]);
 });
 
 test('only the confirm button hibernates the PC, "Close kiosk instead" does not, and Automatic mode does not even ask', async () => {
