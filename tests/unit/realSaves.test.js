@@ -90,6 +90,7 @@ test('sign offs that failed while the check failed as well belong to a fault tha
     assert.equal(count(got(20, 21, 25, 30), fault).n, 0, 'one after it');
     assert.equal(count(got(5, 10, 20, 25), fault).n, 4, 'three after it, and the page then tells how many were not saved in all');
     assert.equal(count(got(25, 31, 40, 50), fault).n, 4, 'three before it, which the check did not see');
+    assert.equal(count(got(5, 10, 30), fault).n, 0, 'one in the moment of the last pass belongs to it');
     assert.equal(count(got(21, 25, 30), fault).failedAt, NOW - 21 * MIN);
 });
 

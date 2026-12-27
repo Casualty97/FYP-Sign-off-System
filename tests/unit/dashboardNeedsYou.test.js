@@ -115,6 +115,7 @@ test('the answer under the title names the worst thing, whatever is on the board
     const UNSAVED = { s: 'warn', text: 'Visitors may not be able to sign off: the newest 3 sign offs were not saved.', sub: 'They came from 1:50 pm to 1:55 pm.', unsaved: true };
     assert.deepEqual(await said({ incidents: [incident({ id: 9 })], alerts: [ALERT] }, UNSAVED), ['warn', UNSAVED.text, UNSAVED.sub + ' 2 more things need you.', '']);
     assert.deepEqual((await said({ incidents: [incident({ id: 9 })], alerts: quiet }, { ...UNSAVED, unsaved: false })).slice(1), ['Kiosk server down', UNSAVED.text + ' Open incident, opened 5 min ago.', 9]);
+    assert.equal((await said({ incidents: [incident({ id: 9 })], alerts: quiet }, { ...UNSAVED, s: 'meant' }))[1], 'Kiosk server down', 'a closed kiosk is no fault');
     assert.equal((await said({ incidents: [incident()], alerts: quiet }, { s: 'off', text: 'Some checks gave no answer.', sub: '' }))[2], 'Open incident, opened 5 min ago.');
     assert.equal((await said({ alerts: quiet }, OK))[2], 'Visitors can sign off. Press Refresh to try again.');
     assert.deepEqual((await said({ alerts: quiet })).slice(0, 2), ['warn', 'The incidents could not be read.']);

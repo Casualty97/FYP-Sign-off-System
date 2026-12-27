@@ -28,7 +28,7 @@ const NEWEST_SQL = `SELECT received_at, outcome, feedback_id, save_ms FROM submi
 //           wait in memory, because the table did not take their journeys
 // held(from, to): how many wait there (unrecorded in trace/traceStore.js). run(sql, params) resolves to rows. savedAlone(from, to, run): the saved feedback that no journey belongs to (trace/bothSides.js)
 async function read({ run, savedAlone, now, held = () => 0 }) {
-    const rows = (await run(NEWEST_SQL, [])).map((row) => ({ t: new Date(row.received_at).getTime(), save: saveState(row) })).filter((row) => Number.isFinite(row.t));
+    const rows = (await run(NEWEST_SQL, [])).map((row) => ({ t: new Date(row.received_at).getTime(), save: saveState(row) }));
     if (rows.length && rows[0].t > now + AHEAD_MS) return { state: 'unread' };
     const saved = rows.findIndex((row) => row.save === 'saved'), newest = rows.find((row) => row.save !== 'saved');
     let missed = (saved < 0 ? rows : rows.slice(0, saved)).map((row) => ({ t: row.t, unknown: row.save === 'unknown' }));

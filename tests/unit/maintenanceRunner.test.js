@@ -175,10 +175,12 @@ test('the times in which the check itself failed are kept, from the pass before 
     const broken = { start: down }, fresh = fakes({ answers: broken });
     fresh.tick(M);
     await fresh.runner.runNow();
+    fresh.tick(M);
+    await fresh.runner.runNow();
     delete broken.start;
     fresh.tick(M);
     await fresh.runner.runNow();
-    assert.deepEqual(fresh.runner.endedFaults(), [{ from: START + M, to: START + 2 * M }]);
+    assert.deepEqual(fresh.runner.endedFaults(), [{ from: START + M, to: START + 3 * M }], 'from the first of the two that failed');
 });
 
 test('pathInput hands the anomaly detection only what the fault rules need, and status lists the faults from memory', async () => {
