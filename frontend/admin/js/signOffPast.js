@@ -305,7 +305,9 @@ const signOffPast = (() => {
         if (!nobody) out.push(`Until ${open >= now ? 'now, ' : ''}${clock(open, T)}${open >= now ? ',' : ''} no ${some ? 'other ' : ''}fault was found.`);
         // the path checks since then have used an older save test again
         const saves = list(data.walks).filter((w) => w.t > T && w.t <= to).flatMap((w) => list(w.steps).filter((s) => s.key === 'save'));
-        if (!nobody && told.failed && saves.length && saves.every((s) => s.state === 'ok' && !(time(s.testedAt) > T))) out.push('Saving was not tested again in that time.');
+        if (!nobody && told.failed && saves.length && saves.every((s) => s.state === 'ok' && !(time(s.testedAt) > T))) {
+            out.push(saves.every((s) => s.testedAt) ? 'Saving was not tested again in that time.' : 'Whether saving was tested again in that time is not recorded.');
+        }
         if (nobody) out.push(unread ? `The checks after it could not be read, so ${lost}` : gone ? `The checks of that time are no longer kept, so ${lost}` : `No check is recorded after this sign off, so ${lost}`);
         else if (open < to) out.push(`No check is recorded after that, so ${lost}`);
         if (!nobody) for (const [a, b] of holes) out.push(`No check is recorded between ${clock(a, T)} and ${clock(b, T)}, so ${lost}`);

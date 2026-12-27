@@ -650,7 +650,8 @@ test('in words, saving that was not tested again after a sign off that failed is
     assert.equal(await last(again), UNTIL + NOT);
     assert.equal(await last(again, { outcome: 'error' }), UNTIL + NOT, 'a save that was only found later');
     assert.equal(await last([...again, ...runs('save', [11, 'ok'])]), UNTIL);
-    assert.equal(await last(runs('save', [-30, 'ok'], [2, 'ok', null])), UNTIL + NOT, 'nobody knows when it was tested');
+    assert.equal(await last(runs('save', [-30, 'ok'], [2, 'ok', -30], [7, 'ok', null])), UNTIL + ' Whether saving was tested again in that time is not recorded.');
+    assert.equal(await last(runs('save', [2, 'ok', null], [7, 'ok'])), UNTIL, 'one test is known');
     assert.equal(await last(again, {}), UNTIL, 'this sign off was saved itself');
     assert.equal(await last([]), UNTIL, 'no path check at all');
 });
