@@ -11039,6 +11039,8 @@ html[data-theme="dark"] .mt-go-k { color: #8db8ff; }
 .mt-cause + .mt-cause { margin-top: 6px; }
 .mt-fault .mt-cause + .mt-cause { margin-top: 4px; }
 .mt-likely { margin-top: 1px; padding: 1px 7px; border-radius: 999px; background: color-mix(in srgb, var(--wg-amber) 17%, transparent); color: var(--wg-amber); font-size: 12px; font-weight: 700; line-height: 1.45; white-space: nowrap; }
+/* on the light page the plain amber was too pale to read on its own tint */
+html:not([data-theme="dark"]) .mt-likely:not(.is-low) { color: color-mix(in srgb, var(--wg-amber) 58%, var(--wg-ink)); }
 .mt-likely.is-low { background: var(--wg-well); color: var(--wg-soft); }
 .mt-cause small { grid-column: 2; font-size: 13px; line-height: 1.32; color: var(--wg-soft); font-variant-numeric: tabular-nums; }
 .mt-fault.is-failed .mt-cause small { display: none; }
