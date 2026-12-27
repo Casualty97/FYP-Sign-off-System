@@ -113,7 +113,7 @@ const rfWithin = ({ rows, data }) => rows.filter((t) => miMs(t.received_at) >= d
 // nothing was found: near a moment that is so when even the nearest one came more than 15 minutes from it
 function rfNone(list) {
     if (list.kind === 'newest') return list.rows.length ? null : { title: 'No sign off is recorded in the last ' + list.data.kept_days + ' days', lines: list.data.off ? [SO_OFF] : [] };
-    return rfWithin(list) ? null : noneText(list.data);
+    return rfWithin(list) ? null : noneText(list.data, list.query.at);
 }
 
 // what the list is, and how much of it is shown
@@ -140,7 +140,7 @@ function rfFoundRows({ kind, query, data, rows, next }) {
     const place = (from, to) => Math.max(from - ref, ref - to), holes = data.recording ? data.recording.holes : [];
     return [
         ...rows.map((t, i) => [place(times[i], times[i]), rfFoundRow(t, ref, data)]),
-        ...holes.filter((h) => h.from <= last).map((h) => [place(h.from, h.to), '<p class="rf-hole">' + miEsc(holeText(h, ref, times)) + '</p>'])
+        ...holes.filter((h) => h.from <= last).map((h) => [place(h.from, h.to), '<p class="rf-hole">' + miEsc(holeText(h, ref)) + '</p>'])
     ].sort((a, b) => a[0] - b[0]).map(([, html]) => html).join('');
 }
 

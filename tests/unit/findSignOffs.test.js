@@ -24,9 +24,10 @@ const list = (n, one) => Array.from({ length: n }, (_, i) => one(i));
 const every5 = (from, to, not = []) => list(Math.floor((to - from) / (5 * MIN)) + 1, (i) => from + i * 5 * MIN).filter((t) => !not.includes(t));
 
 // rows: arrivals in ms, or whole rows. json: a JSON column comes as an object, as from MySQL, or as text. fail: the tables that cannot be read. run() is what the server hands its questions to
-function world({ rows = [], rounds = every5(T(8, 0), NOW), extra = [], incidents = [], events = [], snaps = [], fail = null, json = true } = {}) {
+function world({ rows = [], rounds = every5(T(8, 0), NOW), extra = [], incidents = [], events = [], snaps = [], feedback = [], fail = null, json = true } = {}) {
     const lite = new DatabaseSync(':memory:'), asked = [];
     lite.exec(`CREATE TABLE submission_traces (id INTEGER PRIMARY KEY, feedback_id INTEGER, server TEXT, source TEXT, received_at INTEGER, line_ms INTEGER, gate_ms INTEGER, save_ms INTEGER, reply_ms INTEGER, committed_at INTEGER, outcome TEXT, waited_behind INTEGER, email_state TEXT, email_ms INTEGER, wall2d_at INTEGER, wall3d_at INTEGER);
+        CREATE TABLE feedback (id INTEGER PRIMARY KEY, created_at INTEGER, email_sent_at INTEGER);
         CREATE TABLE health_check_results (id INTEGER PRIMARY KEY, checked_at INTEGER, check_key TEXT);
         CREATE TABLE incidents (id INTEGER PRIMARY KEY, fingerprint TEXT, opened_at INTEGER, resolved_at INTEGER, evidence TEXT);
         CREATE TABLE incident_events (id INTEGER PRIMARY KEY, incident_id INTEGER, at INTEGER, type TEXT, detail TEXT);
@@ -37,6 +38,7 @@ function world({ rows = [], rounds = every5(T(8, 0), NOW), extra = [], incidents
     put('incidents', incidents.map((i) => ({ fingerprint: 'services:down:database', ...i })));
     put('incident_events', events);
     put('maintenance_snapshots', snaps);
+    put('feedback', feedback);
     return { asked, run: async (sql, params) => {
         asked.push(sql);
         if (fail && fail.test(sql)) down();
@@ -44,7 +46,8 @@ function world({ rows = [], rounds = every5(T(8, 0), NOW), extra = [], incidents
         return lines.map((line) => Object.fromEntries(Object.entries(line).map(([k, v]) => [k, v === null ? v : /(^|_)at$/.test(k) ? new Date(v) : json && ['detail', 'evidence'].includes(k) ? JSON.parse(v) : v])));
     } };
 }
-const ask = (query, w, more) => find(Object.fromEntries(Object.entries(query).map(([k, v]) => [k, String(v)])), { run: (w.run ? w : world(w)).run, now: () => NOW, every: () => 5 * MIN, recording: () => true, ...more });
+const ask = (query, w, more) => find(Object.fromEntries(Object.entries(query).map(([k, v]) => [k, String(v)])), { ...reads(w.run ? w : world(w)), now: () => NOW, every: () => 5 * MIN, recording: () => true, ...more });
+const reads = (w) => ({ run: w.run, saved: w.saved || w.run });
 const times = (found) => found.traces.map((t) => +t.received_at);
 // an incident as aiops/incidents.js writes it once it is over: every stretch opens and closes it in one go
 const past = (id, spans, fingerprint = 'services:down:database') => ({ incidents: [{ id, fingerprint, opened_at: spans[0][0], resolved_at: spans.at(-1)[1] }],
@@ -66,6 +69,17 @@ test('the nearest sign offs come first, however many there are, and the count is
     const none = await ask({ at: T(10, 40) }, { rows: [T(10, 0), T(-30, 0)] });
     assert.equal(none.email_try_ms, EMAIL_TRY_MS);
     assert.deepEqual([none.count, none.before, none.after, none.from, none.to, times(none)], [0, T(10, 0), null, T(10, 25), NOW, [T(10, 0), T(-30, 0)]]);
+});
+
+test('rows that are later than now are found too, up to a day, because the clock of the PC can have been put back', async () => {
+    assert.deepEqual(times(await ask({ at: T(10, 48) }, { rows: [T(10, 40), T(10, 55), NOW + DAY, NOW + DAY + 1] })), [T(10, 55), T(10, 40), NOW + DAY]);
+});
+
+test('sign offs of the same moment have one order in both questions, or the next page could repeat one or leave one out', async () => {
+    const w = world({ rows: [T(10, 20)] });
+    await ask({ at: T(10, 30) }, w);
+    const orders = w.asked.filter((sql) => /ORDER BY t\./.test(sql)).map((sql) => /ORDER BY (.*) LIMIT/.exec(sql)[1]);
+    assert.deepEqual(orders, ['t.received_at, t.id', 't.received_at DESC, t.id DESC'], 'MySQL promises no other one');
 });
 
 test('a stretch comes oldest first in pages of 20, each sign off once', async () => {
@@ -168,6 +182,13 @@ test('the stretches come from the tables: the rounds of one check, and each time
     // its end is not written down yet: nobody can tell until when
     const half = past(1, [[T(9, 0), T(9, 6)]]);
     assert.deepEqual((await at({ from: T(8, 30), to: NOW }, { ...half, events: half.events.slice(0, 1) })).recording.holes, []);
+    // a sign off in the middle of a gap proves that the kiosk was on, also one that is not in the list: more came nearer, or it
+    // came before the stretch. One at the edge of the gap proves nothing, and a gap with a reason keeps it
+    const odd = { rounds: every5(T(8, 0), NOW, [T(9, 0), T(9, 40), T(10, 20)]) }, many = list(30, (i) => T(10, 30) + i), whys = async (query, more) => (await at(query, { ...odd, ...more })).recording.holes.map((h) => [h.from, h.why]);
+    assert.deepEqual(await whys({ at: T(10, 30) }, { rows: [T(9, 10), T(10, 17), ...many] }), [[T(10, 15), 'check']]);
+    assert.deepEqual(await whys({ from: T(10, 21), to: T(10, 40) }, { rows: [T(10, 17), ...many] }), [[T(10, 15), 'check']]);
+    assert.deepEqual(await whys({ from: T(8, 30), to: NOW }, { rows: [T(8, 55), T(9, 5), { received_at: T(9, 40), outcome: 'error' }, T(10, 15), T(10, 25)] }), [[T(8, 55), 'nothing'], [T(9, 35), 'check'], [T(10, 15), 'nothing']]);
+    assert.deepEqual((await at({ from: T(10, 0), to: T(10, 40) }, { rows: [T(10, 27)], ...past(1, [[T(10, 25), T(10, 33)]]) })).recording.holes, [{ from: T(10, 25), to: T(10, 33), why: 'database' }]);
     // off from 6 pm to 8:10 am: the rounds on both sides are needed, also when they are more than 12 hours away
     const night = { rounds: [...every5(T(-8, 0), T(-6, 0)), ...every5(T(8, 10), NOW)] };
     for (const query of [{ at: T(7, 30) }, { from: T(7, 15), to: T(7, 45) }]) assert.deepEqual((await at(query, night)).recording, { holes: [{ from: T(-6, 0), to: T(8, 10), why: 'nothing' }], known: true });
@@ -226,6 +247,28 @@ test('closed, or no device online: only when the snapshots say it for the whole 
     assert.deepEqual(await around([hour], T(10, 10), { rounds: [...hours.rounds.slice(0, 6), T(8, 40), T(9, 40), T(10, 40)] }, hourly), { closed: true, tablets: { online: 0, of: 2, named: false } });
 });
 
+test('an email that went out after the first try is told, and only the one of this sign off counts', async () => {
+    const one = (id, at, email_state, more) => ({ received_at: at, committed_at: at + 50, outcome: 'saved', feedback_id: id, email_state, ...more }), kept = (id, at, sent) => ({ id, created_at: Math.floor(at / 1000) * 1000, email_sent_at: sent });
+    const rows = [one(1, T(10, 1), 'failed'), one(2, T(10, 2), 'failed'), one(3, T(10, 3), 'failed'), one(4, T(10, 4), 'failed'), one(5, T(10, 5), 'queued'), one(6, T(10, 6), null, { outcome: 'error' }), one(7, T(10, 7), 'sent'), { received_at: T(10, 8), outcome: 'error' }];
+    const feedback = [
+        kept(1, T(10, 1), T(10, 30)), kept(2, T(10, 2), null),
+        kept(3, T(10, 20), T(10, 21)),                      // its number was given again
+        kept(4, T(10, 4), T(9, 0)),                         // a time from before it came is of another email
+        kept(5, T(10, 5), T(10, 5, 9)), kept(6, T(10, 6), T(10, 40)), kept(7, T(10, 7), T(10, 45))
+    ], want = [T(10, 30), null, null, null, T(10, 5, 9), T(10, 40), undefined, undefined];
+    const told = (found) => [...found.traces].sort((a, b) => a.received_at - b.received_at).map((t) => (t.emailed_at ? +t.emailed_at : t.emailed_at));
+    for (const query of [{ at: T(10, 4) }, { from: T(10, 0), to: T(10, 40) }]) assert.deepEqual(told(await ask(query, { rows, feedback })), want);
+    assert.deepEqual(told(await ask({ from: T(10, 0), to: T(10, 40), after: `${T(10, 0)}-0` }, { rows, feedback })), want, 'the next pages too');
+    // not read is not "none": the field is missing then
+    for (const query of [{ at: T(10, 4) }, { from: T(10, 0), to: T(10, 40), after: `${T(10, 0)}-0` }]) {
+        const found = await ask(query, { rows, feedback, fail: /FROM feedback/ });
+        assert.deepEqual([found.traces.length, told(found).filter((t) => t !== undefined)], [8, []]);
+    }
+    const w = world({ rows: rows.slice(6) });
+    await ask({ at: T(10, 4) }, w);
+    assert.ok(!w.asked.some((sql) => /FROM feedback/.test(sql)), 'without such a row nothing is asked');
+});
+
 test('a part that cannot be read is null and the list still comes, but without the list there is no answer', async () => {
     const rows = [T(10, 20), T(10, 40)], parts = (found) => [found.traces.length, found.count, found.recording, found.around];
     const whole = parts(await ask({ at: T(10, 30) }, { rows }));
@@ -234,6 +277,13 @@ test('a part that cannot be read is null and the list still comes, but without t
         // without the rounds nobody knows how long a snapshot holds
         assert.deepEqual(parts(await ask({ at: T(10, 30) }, { rows, fail: table })), whole.map((part, i) => (i === at || (at === 2 && i === 3) ? null : part)), String(table));
     }
+    // whether a sign off came in the middle of a gap could not be read, so nobody knows what the gap means
+    const gap = { rows, rounds: every5(T(8, 0), NOW, [T(10, 30)]) }, INSIDE = /EXISTS\(SELECT 1 FROM submission_traces WHERE/;
+    assert.deepEqual(parts(await ask({ at: T(10, 30) }, gap))[2].holes, [{ from: T(10, 25), to: T(10, 35), why: 'nothing' }]);
+    assert.deepEqual(parts(await ask({ at: T(10, 30) }, { ...gap, fail: INSIDE })), [2, 2, null, null]);
+    const quiet = world({ rows });
+    await ask({ at: T(10, 30) }, quiet);
+    assert.ok(!quiet.asked.some((sql) => INSIDE.test(sql)), 'without a gap nothing is asked');
     for (const tablets of ['[{', 'null', '{}', '[null]']) assert.deepEqual(parts(await ask({ at: T(10, 30) }, { rows, snaps: [{ taken_at: T(10, 20), tablets_online: 0, tablets_known: 1, tablets }] })), [2, 2, { holes: [], known: true }, null], 'a damaged snapshot: ' + tablets);
     for (const query of [{ at: T(10, 30) }, { from: T(10, 0), to: T(10, 40) }]) await assert.rejects(ask(query, { rows, fail: /ORDER BY t\.received_at/ }), { code: 'ECONNREFUSED' });
     await assert.rejects(ask({ at: T(10, 30) }, { rows, fail: /DESC, t\.id DESC/ }), { code: 'ECONNREFUSED' }, 'half a list is none');
@@ -253,6 +303,16 @@ test('a part that hangs costs 3 seconds after the list, not the answer', async (
     t.mock.timers.tick(1);
     await asking;
     assert.deepEqual([said.traces.length, said.count, said.recording, said.around], [1, null, null, null]);
+    // the emails of the next page
+    const paging = ask({ from: T(10, 0), to: T(10, 40), after: `${T(10, 0)}-0` }, { run: world({ rows: [{ received_at: T(10, 31), outcome: 'saved', feedback_id: 1, email_state: 'failed' }] }).run, saved: () => new Promise(() => {}) }).then((found) => { said = found; });
+    said = null;
+    await spin();
+    t.mock.timers.tick(2999);
+    await spin();
+    assert.equal(said, null);
+    t.mock.timers.tick(1);
+    await paging;
+    assert.deepEqual([said.traces.length, 'emailed_at' in said.traces[0]], [1, false]);
 });
 
 test('damaged numbers, a time to come and a stretch of more than a day are refused before anything is read', async () => {
@@ -298,7 +358,7 @@ test('how far apart the rounds are comes from the settings, in seconds', async (
 
 test('the route: signed in only, never kept by the browser, and a list that cannot be read is an error', async (t) => {
     t.mock.method(console, 'warn', () => {});
-    const app = express(), site = http.createServer(app), w = world({ rows: [Date.now() - MIN] });
+    const app = express(), site = http.createServer(app), w = world({ rows: [{ received_at: Date.now() - MIN, outcome: 'saved', feedback_id: 1, email_state: 'failed' }] });
     app.use((req, res, next) => { res.set('Connection', 'close'); req.session = req.headers['x-test-user'] ? { user: { username: 'tester', role: 'staff' } } : {}; next(); });
     app.use('/twin', require('../../backend/features/trace/twinRoutes'));
     await new Promise((resolve) => site.listen(0, '127.0.0.1', resolve));
@@ -309,7 +369,7 @@ test('the route: signed in only, never kept by the browser, and a list that cann
         assert.deepEqual(await get('at=abc'), [400, 'no-store', { success: false, error: 'This is not a time that can be looked up.' }]);
         assert.equal(w.asked.length, 0);
         const [status, cache, body] = await get('at=' + Date.now());
-        assert.deepEqual([status, cache, body.success, body.traces.length, body.count, [...pools]], [200, 'no-store', true, 1, 1, ['twin-feed']], 'over the connections of the twin feed, never those of the saves');
+        assert.deepEqual([status, cache, body.success, body.traces.length, body.count, [...pools]], [200, 'no-store', true, 1, 1, ['twin-feed', 'twin-saved']], 'the emails over other connections than the list, and nothing over those of the saves');
         answer = async () => down();
         assert.deepEqual(await get('at=' + Date.now()), [500, 'no-store', { success: false, error: 'The sign offs could not be read. Try again.' }]);
     } finally {

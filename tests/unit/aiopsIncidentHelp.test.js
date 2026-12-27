@@ -206,8 +206,10 @@ const wob = (i) => (i % 3 === 0 ? 0.4 : i % 3 === 1 ? -0.4 : 0);
 const flat = (n, level) => Array.from({ length: n }, (_, i) => level + wob(i));
 const ramp = (n, from, to) => Array.from({ length: n }, (_, i) => from + ((to - from) * (i + 1)) / n);
 const series = (values, every) => values.map((v, i) => ({ t: NOW - (values.length - 1 - i) * every, v }));
+// a rise of the disk is only an incident while it could fill the disk soon (aiopsDiskRise.test.js), so this disk does
+const FILLING = { totalGb: 100, points: [{ t: NOW - 12 * HOUR, v: 60 }, { t: NOW, v: 95 }] };
 function drift(metric, points) {
-    const found = detectors.detectDrift({ series: points, metric, now: NOW, sensitivity: 3 });
+    const found = detectors.detectDrift({ series: points, metric, now: NOW, sensitivity: 3, disk: FILLING });
     assert.ok(found && found.detector === 'drift', 'the detector opens an incident');
     assert.equal(found.fingerprint, `drift:rising:${metric}`, 'one incident for memory and one for disk, whatever the shape');
     assert.ok(found.title.length <= 90 && !found.title.endsWith('...'), found.title);
@@ -326,7 +328,7 @@ test('a rise of disk use that was no climb sends nobody to the archive, but to w
     for (const kind of ['full', 'filling']) {
         const own = texts(playbooks.helpFor({ detector: 'disk', kind, subject: null, severity: 'warn', evidence: {} }, { action: 'free-disk-space' }));
         assert.match(own, /Disk Cleanup[\s\S]*Archive old visitor records[\s\S]*large files nobody needs/, kind);
-        assert.doesNotMatch(own, /while disk use went up|can stay open for days/, kind);
+        assert.doesNotMatch(own, /while disk use went up|can stay open for/, kind);
     }
 });
 
@@ -362,7 +364,7 @@ test('a climb never gets "Nothing to do yet", and nor does a rise that may be on
         for (const evidence of [{ shape: 'climb', value: 97 }, { shape: 'climb' }, { shape: 'unsure' }, {}]) {
             for (const answer of ANSWERS) assert.doesNotMatch(texts(playbooks.helpFor(inc(evidence), answer)), IDLE, `${metric} ${JSON.stringify(evidence)} ${answer && answer.action}`);
         }
-        for (const shape of ['step', 'jumps', 'level']) assert.match(texts(playbooks.helpFor(inc({ shape }), { action: 'none' })), /Nothing to do yet/, `${metric} ${shape}`);
+        for (const shape of ['step', 'jumps', 'level']) assert.match(texts(playbooks.helpFor(inc({ shape }), { action: 'none' })), metric === 'disk' ? /^(?![\s\S]*Nothing to do yet)/ : /Nothing to do yet/, `${metric} ${shape}`);
     }
 });
 
@@ -490,7 +492,7 @@ test('one sentence says what the last 6 hours did, from the averages of those ho
     const climb = series([...flat(72, 60), ...ramp(72, 60, 84)], 10 * MINUTE);
     const at = (points) => detectors.detectDrift({ series: points, metric: 'memory', now: NOW, sensitivity: 3 });
     assert.equal(last(at(climb)), ' In the 6 hours before 12:00 pm on 17 Dec it went from 72 % to 84 %.');
-    assert.equal(last(disk([...flat(100, 60).map((v) => 60 + (v - 60) / 4), 75, ...Array(27).fill(75.2)]).found), ' In the 6 hours before 12:00 pm on 17 Dec it stayed at about 75 %.');
+    assert.equal(last(disk([...flat(100, 60).map((v) => 60 + (v - 60) / 4), 75, ...Array(27).fill(75.2)]).found), ' In the 6 hours before 12:00 pm on 17 Dec it stayed at about 75 %. At the speed of the newest 12 hours of these readings the disk would be full in less than a day.');
     // both ends are the same, and it was higher in between
     assert.equal(last(memory([...Array(90).fill(60), 86, ...Array.from({ length: 53 }, (_, i) => (i > 30 && i < 40 ? 92 : 86 + i * 0.01))]).found), ' In the 6 hours before 12:00 pm on 17 Dec it was between 86 % and 92 %.');
     // no sentence when an average of those hours is missing, the first one too, and one from before them does not matter
@@ -583,13 +585,13 @@ test('the alarm goes on long after the level went flat, and the steps say so', (
     const memoryOpen = lastAlarm('memory', 10 * MINUTE, 144, [...Array(143).fill(80), ...ramp(12, 80, 90), ...Array(200).fill(90)], 155);
     const diskOpen = lastAlarm('disk', HOUR, 168, [...Array(167).fill(70), ...ramp(6, 70, 78), ...Array(240).fill(78)], 173);
     assert.ok(memoryOpen >= 12 * HOUR && memoryOpen <= 24 * HOUR, `memory: ${memoryOpen / HOUR} hours after the rise ended`);
-    assert.ok(diskOpen >= 3 * 24 * HOUR && diskOpen <= 7 * 24 * HOUR, `disk: ${diskOpen / HOUR} hours after the rise ended`);
+    assert.ok(diskOpen >= 18 * HOUR && diskOpen <= 24 * HOUR, `disk: ${diskOpen / HOUR} hours after the rise ended`);
     for (const evidence of [{ shape: 'step' }, { shape: 'climb', hours: 3 }, { shape: 'level' }, { shape: 'unsure' }, {}]) {
         for (const subject of ['memory', 'disk']) {
             for (const action of Object.keys(advisor.ACTIONS)) {
                 const all = texts(playbooks.helpFor({ detector: 'drift', kind: 'rising', subject, severity: 'warn', evidence }, { action }));
                 assert.doesNotMatch(all, /back to normal|readings are normal again|closes by itself once|closes once/, `${subject}, ${action}`);
-                assert.ok(all.includes(subject === 'disk' ? 'This incident can stay open for days after disk use stopped going up' : 'This incident can stay open for hours after memory use stopped going up'), `${subject}, ${JSON.stringify(evidence)}, ${action}`);
+                assert.ok(all.includes(subject === 'disk' ? 'This incident can stay open for about two days after disk use stopped going up, and longer while the disk may be full soon' : 'This incident can stay open for hours after memory use stopped going up'), `${subject}, ${JSON.stringify(evidence)}, ${action}`);
                 assert.match(all, /\*\*Hardware\*\* in the sidebar shows the level now/);
             }
         }
@@ -703,6 +705,6 @@ test('the alarm rule itself did not change: the same series fire and stay quiet 
     assert.equal(fires([...flat(143, 50), 86]), true);
     assert.equal(fires([...flat(141, 50), 86, 86, 86]), false, 'a level that no longer rises');
     assert.match(detectors.levels().drift.sentence, /sudden rise/, 'the settings say that a sudden rise alarms too');
-    assert.match(settings.DETECTORS.find((d) => d.key === 'drift').description, /climbs for hours, or jumps up/);
+    assert.match(settings.DETECTORS.find((d) => d.key === 'drift').description, /^Memory use that climbs for hours, or jumps up, and disk use that does so and could fill the disk soon$/);
 });
 // <Jun Kai end>

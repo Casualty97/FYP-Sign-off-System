@@ -111,7 +111,7 @@ test('the newest ones and their days go by the clock of the server, also when th
     const p = browser();
     p.now = NOW - 3 * 1440 * MIN;
     await p.open().ok(near(NOW, [T(10, 40), T(-1, 0)], { recording: { known: true, holes: [{ from: T(10, 42), to: T(10, 46), why: 'database' }] } }));
-    assert.match(p.found(), /^The newest sign offs Read at 10:50 am 10:42 am to 10:46 am: the database was away\. .* 10:40:00 am Saved .* 25 Dec 11:00:00 pm Saved /);
+    assert.match(p.found(), /^The newest sign offs Read at 10:50 am 10:42 am to 10:46 am: the database was away, so .* 10:40:00 am Saved .* 25 Dec 11:00:00 pm Saved /);
 });
 
 test('it opens with the newest sign offs, and closing it gives the keyboard back to the button', async () => {
@@ -139,7 +139,7 @@ test('it opens with the newest sign offs, and closing it gives the keyboard back
     }
     const none = browser();
     await none.open().ok(near(NOW, [], { off: true }));
-    assert.equal(none.found(), 'No sign off is recorded in the last 30 days New sign offs are not recorded now, because that is switched off on the server.');
+    assert.equal(none.found(), 'No sign off is recorded in the last 30 days The steps of new sign offs are not written down now, because that is switched off on the server. The feedback itself is still saved.');
 });
 
 test('a chosen time is asked half a second after the last change or at once with Enter, and only the newest question counts', async () => {
@@ -223,7 +223,7 @@ test('closing a journey goes back to the same place in the list, and a second Es
     p.inner.scrollTop = 0;
     await p.escape();
     assert.deepEqual([p.dialog.open, p.hash, p.inner.scrollTop, p.focused(), p.fields()[1].value], [true, '#maintenance', 340, '2', '10:30']);
-    assert.match(p.found(), /^Nearest to 10:30 am 3 within 15 minutes .* 10:28:00 am Saved Loaded by the wall, email failed /, 'with what was read meanwhile');
+    assert.match(p.found(), /^Nearest to 10:30 am 3 within 15 minutes .* 10:28:00 am Saved Loaded by the wall, the first email failed /, 'with what was read meanwhile');
     for (const way of ['[data-rf="back"]', '[data-rf="close"]']) {
         await p.press('[data-trace="3"]');
         await p.press(way);
@@ -322,7 +322,7 @@ test('what could not be read is said, with another try where one can help', asyn
 test('a time without a sign off: what is known about it, and the way to the nearest one', async () => {
     const hole = { recording: { known: true, holes: [{ from: T(7, 10), to: T(7, 52), why: 'database' }] } };
     const p = await searched(T(7, 30), near(T(7, 30), [T(7, 55, 20), T(7, 2)], hole));
-    assert.equal(p.found(), 'No sign off is recorded between 7:15 am and 7:45 am The nearest ones came at 7:02 am and at 7:55 am. 7:10 am to 7:52 am: the database was away. A form that could not be saved then left no record. Look for the name on the Feedback page first. If it is not there, ask the visitor to sign off again. Show 7:55 am');
+    assert.equal(p.found(), 'No sign off is recorded between 7:15 am and 7:45 am The nearest ones came at 7:02 am and at 7:55 am. 7:10 am to 7:52 am: the database was away, so a form sent then may have left no record. Look for the name on the Feedback page first. If it is not there, ask the visitor to sign off again. Show 7:55 am');
     assert.equal(p.html().includes('data-trace'), false);
     p.type('2026-12-26', '07:20');
     await p.pass(300);
@@ -339,7 +339,12 @@ test('a time without a sign off: what is known about it, and the way to the near
     for (const [at, from] of [[T(7, 45), 'Nearest'], [T(7, 15), 'Nearest'], [T(7, 45) + 1, 'No sign'], [T(7, 15) - 1, 'No sign']]) assert.ok((await searched(T(7, 30), near(T(7, 30), [at]))).found().startsWith(from), iso(at));
     p.run(`rfFindAsk('all', { from: ${T(7, 15)}, to: ${T(7, 45)} })`);
     await p.last().ok({ ...known, at: iso(NOW), from: T(7, 15), to: T(7, 45), count: 0, traces: [], next: null });
-    assert.match(p.found(), /^No sign off is recorded between 7:15 am and 7:45 am A form leaves no record when .* recording was off\. Look for the name .* sign off again\.$/);
+    assert.match(p.found(), /^No sign off is recorded between 7:15 am and 7:45 am A form leaves no record when .* its steps was off\. Look for the name .* sign off again\.$/);
+});
+
+test('a time is only too old when the moment that was chosen is, and not the 15 minutes before it', async () => {
+    const old = NOW - 30 * 1440 * MIN, says = async (at) => (await searched(at, near(at, []))).found().slice(0, 73);
+    assert.deepEqual([await says(old), await says(old - MIN)], ['No sign off is recorded between 26 Nov, 10:35 am and 11:05 am The steps of', 'This time is more than 30 days ago The steps of a sign off are kept for 30']);
 });
 
 test('a stretch without a record stands between the rows, at its place', async () => {
@@ -354,9 +359,9 @@ test('a stretch without a record stands between the rows, at its place', async (
         await p.last().ok(all(next));
         assert.deepEqual(order(p), want);
     }
-    // a sign off that came in the middle of it proves that the kiosk was on. One at its edge does not
-    const said = async (times) => /9:50 am to 10:05 am: (\S+ \S+)/.exec((await searched(T(10, 0), near(T(10, 0), times, more))).found())[1];
-    assert.deepEqual([await said([T(9, 55)]), await said([T(9, 50), T(10, 5)])], ['a regular', 'nothing was']);
+    // the server knows whether a sign off came in the middle of it, also one that is not listed
+    const said = async (why) => /9:50 am to 10:05 am: (\S+ \S+)/.exec((await searched(T(10, 0), near(T(10, 0), [T(9, 55)], { recording: { known: true, holes: [{ ...holes[0], why }] } }))).found())[1];
+    assert.deepEqual([await said('check'), await said('nothing')], ['no check', 'nothing was']);
 });
 
 test('a row whose late save comes with the next page is there once', async () => {

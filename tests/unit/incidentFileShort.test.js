@@ -27,6 +27,10 @@ test('an open incident: what happened, that it is still open, what visitors met 
     const said = short(row(), { file: { guidance, impact: null } });
     assert.equal(said['What happened'], 'Saving feedback is slower than usual. The readings show: Requests waited for a free database connection. That does not prove the cause.');
     assert.equal(said['Is it over'], 'Still open. The kiosk keeps checking, and what it finds is added to this file.');
+    // the first sentence of part 5 stands here alone
+    const impact = { open: true, visitors: 'ok', during: { received: 0, saved: 0 }, both: { saved: 1, sent: 1, alone: 1, fresh: 0, pairs: 0, early: 0, cut: false } }, met = short(row(), { file: { guidance, impact } });
+    assert.equal(met['What visitors met'], '1 visitor sign off was saved since this incident opened.');
+    assert.ok(met.page.run('miFileImpact(extra, inc)').includes('<b>' + met['What visitors met'] + '</b>'));
     assert.equal(said['What to do'], 'Show the next step');
     assert.match(said.html, /ui-btn-primary" data-act="to-panel" data-inc="7"/);
     const none = (state) => short(row(), { file: { guidance: { state, seen: [], steps: [] }, impact: null } })['What happened'];
