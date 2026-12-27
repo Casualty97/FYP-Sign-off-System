@@ -1114,6 +1114,8 @@ function currentAccount() {
     return account;
 }
 
+accountState.whenEmpty(() => { account = null; });
+
 // At the start of a server: is there a login to send with? Whether the mail server takes it is for System Health to say
 function initEmailService() {
     try { return Boolean(currentAccount()); } catch (error) {

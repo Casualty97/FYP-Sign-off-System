@@ -73,7 +73,7 @@ The email is an extra, so a kiosk that nobody gave a mail account is a normal ki
 | Code | When |
 |---|---|
 | `not-set-up` | there is no file, or it holds no user, no password and no server address under any provider |
-| `gone` | this server read the file before, and now it is not there |
+| `gone` | this server read the file before, and now it is not there. A file that held no account stays `not-set-up` |
 | `unreadable` | the file is there and cannot be opened, is cut off, or names a provider the kiosk does not know |
 | `incomplete` | something is typed in, but not all that the chosen provider needs |
 | `set` | everything a login needs is there |
