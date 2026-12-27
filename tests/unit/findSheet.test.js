@@ -357,6 +357,24 @@ test('an email that was sent again from the journey is told in its row, and one 
     }
 });
 
+test('an older copy of the card never takes the place of a row of the list', async () => {
+    const p = browser(), then = row(1, T(10, 45), { email_state: 'queued', wall3d_ms: null });
+    p.run(`rf.traces.set('1', ${JSON.stringify(then)})`);
+    await p.open().ok(near(NOW, [], { traces: [row(1, T(10, 45), { emailed_at: null })] }));
+    const was = p.found();
+    for (const read of [() => {}, () => p.journeys.at(-1).not(500)]) {
+        await p.press('[data-trace="1"]');
+        await read();
+        await p.escape();
+        assert.deepEqual([p.found(), p.focused()], [was, '1']);
+    }
+    // what the server answers does
+    await p.press('[data-trace="1"]');
+    await p.journeys.at(-1).ok({ at: iso(NOW), trace: row(1, T(10, 45), { email_state: 'failed' }), now: null });
+    await p.escape();
+    assert.match(p.found(), / 10:45:00 am Saved Loaded by the wall, email failed /);
+});
+
 test('a link to a sign off that is opened meanwhile ends the search', async () => {
     // before the first list is there, with a time that waits
     const p = browser();

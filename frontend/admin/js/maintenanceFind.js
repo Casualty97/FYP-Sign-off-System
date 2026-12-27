@@ -100,8 +100,8 @@ function rfPaintFind() {
 
 // closing a journey that was opened from the list: back to the same place in it
 function rfFindBack() {
-    const f = rf.find, inner = document.getElementById('mt-journey-in'), read = rf.openTrace;
-    if (read) { // it was read again meanwhile
+    const f = rf.find, inner = document.getElementById('mt-journey-in'), read = rf.now && rf.now.at ? rf.openTrace : null;
+    if (read) { // the server answered for it meanwhile. Before that it can be an older copy, from the card
         // the journey does not hold when a later email went out, only that one did
         const { email } = rfMail(read), later = email && email.key === 'later' ? { emailed_at: read.received_at } : {};
         f.list.rows = f.list.rows.map((t) => (String(t.id) === f.row ? { ...t, ...read, ...later } : t));
