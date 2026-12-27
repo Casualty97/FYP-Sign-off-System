@@ -175,11 +175,11 @@ test('a slow sign off plays first when more than three came in while it waited, 
     let p = await signed({ ...snaps(-5, 0, 5), journeys: came(me, ...late) }, me);
     assert.deepEqual(p.dot(), [['41', 'Saved · 3 min 0 s'], ['44', 'Saved · 75 ms'], ['45', 'Saved · 75 ms']]);
     assert.equal(p.text(), 'When the answer to this sign off went out. 4 other feedback since the moment before, this one and the last 2 play');
-    p = await signed({ ...snaps(-5, 5), journeys: came(me, ...late) }, me);
-    assert.deepEqual([p.dot().map(([id]) => id), p.text()], [['41', '44', '45'], 'When the answer to this sign off went out. 5 feedback since the moment before, this one and the last 2 play']);
     p.page.rfOpen = (id, row) => p.log.push([id, row && row.id]);
     p.page.click('41');
     assert.deepEqual(p.log.pop(), ['41', 41], 'a click on its chip opens it');
+    p = await signed({ ...snaps(-5, 5), journeys: came(me, ...late) }, me);
+    assert.deepEqual([p.dot().map(([id]) => id), p.text()], [['41', '44', '45'], 'When the answer to this sign off went out. 5 feedback since the moment before, this one and the last 2 play']);
     p.key('ArrowLeft');
     p.settle();
     assert.equal(p.dots.length, 1, 'only at its own stop');
