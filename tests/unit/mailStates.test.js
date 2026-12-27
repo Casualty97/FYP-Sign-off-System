@@ -82,6 +82,7 @@ test('in each of the eight states every page and the incident say the same', asy
         const help = real('aiops/playbooks').helpFor(incidents[0], null).steps.map((s) => s.text).join('\n'), advice = real('aiops/advisor').ruleAdvice(incidents[0]);
         assert.equal(/enter the account again and press \*\*Save\*\*/.test(help), code !== 'refused', name);
         assert.deepEqual([/copy of the damaged file/.test(help), /False alarm/.test(help)], [code === 'unreadable', code === 'gone'], name);
+        assert.equal(`${check.detail.error} ${check.detail.hint}`.split('Mail Account page').length, 2, `${name}: the card names the page once`);
         if (code !== 'refused') assert.deepEqual([/could not reach/.test(incidents[0].explanation), advice.summary, advice.action], [false, `${title}.`, 'check-mail-login'], name);
     }
 });
@@ -140,7 +141,7 @@ test('an account that changes while a login runs gets no answer of the old one, 
     kiosk.write(account('second'));
     end().resolve();
     const { line, status } = await asked;
-    assert.deepEqual([line, status.sender], ['Not checked yet', 'second']);
+    assert.deepEqual([line, status.sender, status.login.status], ['Not checked yet', 'second', 'unknown'], 'login.status is for a page from before the update');
     end = held();
     const first = checkEmail(true);
     await settle(3);
