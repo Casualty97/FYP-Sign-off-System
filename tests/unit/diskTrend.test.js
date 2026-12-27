@@ -336,8 +336,12 @@ test('the pages say that something is filling the disk, that a full disk is full
     assert.deepEqual([left(0), left(3), left(4), left(40)], [['now', 'about 14 hours'], ['now', 'about 11 hours'], ['before', 'about 14 hours'], ['before', 'about 14 hours']], 'nobody knows what the disk did since, so that is not counted down');
     assert.equal(left(73)[0], 'days', 'after 3 days it says nothing about today');
     // the PC was off so many hours after that, and this is the first reading: over a night and a weekend it counts, over 80 hours not
-    const back = (hours) => { const now = END + hours * HOUR; return atNow(diskOutlook([...run, { t: now, v: 401 }], 700, now), now).left.kind; };
-    assert.deepEqual([back(14), back(62), back(80)], ['before', 'before', 'days']);
+    const back = (hours, minutes, ...gb) => { const now = END + (hours + gb.length - 1) * HOUR + minutes * 60000; return atNow(diskOutlook([...run, ...gb.map((v, i) => ({ t: END + (hours + i) * HOUR, v }))], 700, now), now).left.kind; };
+    assert.deepEqual([back(14, 0, 430), back(62, 0, 430), back(80, 0, 430)], ['before', 'before', 'days']);
+    // what went away while it was off fills nothing any more, and neither does what is over: that is known in the second hour
+    assert.deepEqual([back(14, 0, 370), back(62, 0, 370)], ['days', 'days'], 'cleared at the shutdown');
+    assert.deepEqual([back(14, 10, 430, 430), back(14, 40, 430, 430), back(14, 10, 430, 430, 430)], ['before', 'days', 'days'], 'over');
+    assert.deepEqual([back(14, 10, 430, 442), back(14, 40, 430, 447), back(14, 10, 430, 450, 462)], ['now', 'now', 'now'], 'goes on');
     // a forecast of less than a day by whole days still gives the hours
     const both = leftOf({ days: 0, daysLow: 0, freeGb: 10, usable: true, measuredAt: new Date(END).toISOString(), lately: { days: 0.6, hours: 3, fresh: true } }, END);
     assert.deepEqual([both.kind, both.text], ['now', 'about 14 hours']);

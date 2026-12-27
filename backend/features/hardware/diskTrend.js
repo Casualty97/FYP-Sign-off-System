@@ -123,19 +123,30 @@ function newestOf(list, fall = Infinity) {
     return { gb, sure: whole && start.t < whole.t ? Math.min(gb, whole.v - start.v) : gb, gbNow: last.v - from(NOW_HOURS).v, hours: Math.min(24, (last.t - from(24).t) / HOUR_MS), known: near(before(NOW_HOURS), NOW_HOURS) && freed <= before(NOW_HOURS) };
 }
 
-// What the newest hours with the PC on brought: { gb, hours, fresh }. The step over a night with the PC off is left out, so a log
-// that ran before it and runs on after it is seen at once, and one that stopped with the PC is gone as soon as any other one.
-// fresh: false while all of it is from before such a break, because then nobody knows yet whether it goes on
+// What the newest hours with the PC on brought: { gb, hours, since }. The step over a night with the PC off is left out, so a log
+// that ran before it and runs on after it is seen at once. Only what went away meanwhile counts: files that were cleared at the
+// shutdown fill nothing any more. since: the part of it after the newest break, null without one
 function broughtIn(list, wanted) {
-    let gb = 0, hours = 0, fresh = true;
+    let gb = 0, hours = 0, since = null;
     for (let i = list.length - 1; i > 0 && hours < wanted; i--) {
-        const step = (list[i].t - list[i - 1].t) / HOUR_MS;
+        const step = (list[i].t - list[i - 1].t) / HOUR_MS, more = list[i].v - list[i - 1].v;
         if (step > BREAK_DAYS * 24) break;
-        if (step > BREAK_HOURS) { if (!hours) fresh = false; continue; }
-        gb += list[i].v - list[i - 1].v;
+        if (step > BREAK_HOURS) {
+            since = since || { gb, hours };
+            gb += Math.min(0, more);
+            continue;
+        }
+        gb += more;
         hours += step;
     }
-    return { gb, hours: Math.max(wanted, hours), fresh };
+    return { gb, hours: Math.max(wanted, hours), since };
+}
+
+// Does a rise from before a break go on after it: 'yes' (also without a break), 'no', or null while nobody knows. The hour of the
+// start and the one that still runs are averages of a part of an hour, so half of the second one has to be there for a no
+function goesOnAfter({ gb, hours, since }, part) {
+    if (!since || (since.hours && since.gb / since.hours >= (gb - since.gb) / (hours - since.hours) / 4)) return 'yes';
+    return since.hours + part < 1.5 ? null : 'no';
 }
 
 // what 24 hours changed at the end, when that is out of line: { gb, hours, gbNow (in the newest hours), fresh, days (until full at
@@ -148,8 +159,9 @@ function latelyOf(list, limit, growth, freeGb, part = 1) {
     // after a weekend there is no reading of 24 hours ago, so what came before it counts too
     const gb = day.hours < 24 ? Math.max(day.gb, broughtIn(list, 24).gb) : day.gb;
     if (gb <= 0 || gb - growth <= limit) return null; // a disk that shrinks less than usual got nothing
-    const pace = now.gb * 24 / (now.hours - (now.fresh ? (1 - part) / 2 : 0)), goesOn = pace > limit && pace >= gb / 4 && freeGb / pace <= NOW_DAYS;
-    return { gb: round(gb, 1), hours: NOW_HOURS, gbNow: round(now.gb, 1), fresh: now.fresh, days: goesOn ? round(freeGb / pace + part / 48, 3) : null };
+    const still = goesOnAfter(now, part), fresh = still === 'yes', pace = now.gb * 24 / (now.hours - (fresh ? (1 - part) / 2 : 0));
+    const goesOn = still !== 'no' && pace > limit && pace >= gb / 4 && freeGb / pace <= NOW_DAYS;
+    return { gb: round(gb, 1), hours: NOW_HOURS, gbNow: round(now.gb, 1), fresh, days: goesOn ? round(freeGb / pace + part / 48, 3) : null };
 }
 
 // The events as the pages tell them: how many GB more or less than a usual day (the middle step) and the hour of the
