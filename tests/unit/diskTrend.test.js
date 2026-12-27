@@ -157,9 +157,11 @@ const read = (name) => fs.readFileSync(path.join(__dirname, '../../frontend/admi
 const card = vm.runInNewContext(read('maintenanceTimeline.js') + '\n;({ mtlDisk });', { mtClamp: (v, lo, hi) => Math.max(lo, Math.min(hi, v)), uiIcon: () => '', INCIDENTS_LIST_LIMIT: 500, miEsc: String, sessionStorage: { getItem: () => 'system_admin' } });
 const page = vm.runInNewContext(read('hardware.js') + '\n;({ hardwareForecastInfo, hardwareForecastFacts, hardwareDiskLeftOut });',
     { document: { addEventListener: () => {}, getElementById: () => null }, window: { addEventListener: () => {} }, localStorage: { getItem: () => null }, console });
-const cardSays = (points, total) => card.mtlDisk(diskOutlook(points, total)).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+// the answer as the server gives it out right after the newest reading
+const given = (points, total) => atNow(diskOutlook(points, total), points[points.length - 1].t);
+const cardSays = (points, total) => card.mtlDisk(given(points, total)).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
 function pageSays(points, total) {
-    const fit = diskForecast(points, total);
+    const answer = given(points, total), fit = { ...answer, daysUntilFull: answer.days, lastUsedGb: answer.usedGb }; // as hardware/routes.js gives it out
     return page.hardwareForecastFacts('disk', page.hardwareForecastInfo({ disk: fit, horizonHours: 24 }, null), 50).map((f) => f.join(' ')).join(' | ') + page.hardwareDiskLeftOut(fit);
 }
 
@@ -279,7 +281,7 @@ test('what is filling the disk now is known from the hours, long before a day of
     // 1 GB a day, and for 5 hours 20 GB an hour
     const run = (d) => 300 + d + 20 * Math.max(0, d * 24 - 715);
     const fit = diskForecast(disk(30, run), 700);
-    assert.deepEqual([fit.lately.hours, Math.round(fit.lately.gbNow), Math.round(fit.lately.gb), fit.lately.days, fit.lately.told], [3, 60, 101, 0.56, false], '270 GB left at 20 GB an hour is 13.5 hours');
+    assert.deepEqual([fit.lately.hours, Math.round(fit.lately.gbNow), Math.round(fit.lately.gb), fit.lately.days, fit.lately.told], [3, 60, 101, 0.582, false], '270 GB left at 20 GB an hour is 13.5 hours, counted from the start of the newest hour');
     // it stopped: a day later it is only what came, and after two days it is the one jump
     const later = (hours) => diskForecast(disk(30 + hours / 24, (d) => run(Math.min(d, 30)) + Math.max(0, d - 30)), 700);
     assert.deepEqual([later(4).lately.days, Math.round(later(4).lately.gb), later(4).lately.told], [null, 101, false]);
@@ -291,7 +293,7 @@ test('what is filling the disk now is known from the hours, long before a day of
     assert.equal(diskForecast(disk(30, (d) => 300 + 5 * d), 700).lately, null);
     // the PC was off for three days: what came since its first reading came in these hours for sure
     const alone = disk(30, run).filter((p) => p.t < END - 3 * DAY || p.t > END - 6 * HOUR);
-    assert.deepEqual([Math.round(diskForecast(alone, 700).lately.gb), diskForecast(alone, 700).lately.days], [100, 0.56]);
+    assert.deepEqual([Math.round(diskForecast(alone, 700).lately.gb), diskForecast(alone, 700).lately.days], [101, 0.582], 'and the 1 GB of the day before the break');
     assert.equal(diskForecast(alone.map((p) => ({ ...p, v: p.t > END - 6 * HOUR ? 400 : 300 })), 700).lately, null, 'what came while nobody looked may be days old');
     // counted from the end of a clean up a log that goes on is seen, and the hour of the clean up is a mean of before and after
     const freed = disk(30, (d) => 300 + 20 * Math.max(0, d * 24 - 700) - (d * 24 > 708 ? 160 : d * 24 > 707 ? 80 : 0));
@@ -309,26 +311,29 @@ test('what came today is only called filling right now while the newest hours go
     const day = (level, first, now) => (d) => { const h = Math.max(0, (d - 29) * 24); return level(d) + first * Math.min(1, h / 12) + now * Math.max(0, h - 21) / 3; };
     const lately = (of, total) => diskForecast(disk(30, of), total).lately;
     // 200 GB came and only 5 in the newest hours: at that pace 100 GB would last 2.5 days, but the copy is over
-    assert.deepEqual([lately(day(() => 700, 195, 5), 1000).days, lately(day(() => 700, 140, 60), 1000).days], [null, 0.21]);
+    assert.deepEqual([lately(day(() => 700, 195, 5), 1000).days, lately(day(() => 700, 140, 60), 1000).days], [null, 0.229]);
     // 4 GB a day is an ordinary day on a disk of 500 GB, also when only 10 GB are left
     assert.deepEqual([lately(day(() => 478, 11.5, 0.5), 500).gb, lately(day(() => 478, 11.5, 0.5), 500).days], [12, null]);
     // the forecast from the days is as soon as that: one date, the one with a range
-    const both = diskOutlook(disk(30, day((d) => 300 + 40 * Math.min(29, d), 76.9, 3.1)), 1600);
-    assert.ok(both.daysLow <= both.lately.days, JSON.stringify(both));
+    const both = given(disk(30, day((d) => 300 + 40 * Math.min(29, d), 76.9, 3.1)), 1600);
+    assert.ok(both.days >= 1 && !(both.lately && both.lately.days < both.days), JSON.stringify(both));
+    assert.equal(both.left.kind, 'days');
     assert.ok(!/right now/.test(card.mtlDisk(both)));
     // and an old answer knows nothing of now
-    const run = diskOutlook(disk(30, (d) => 300 + d + 20 * Math.max(0, d * 24 - 715)), 700);
-    assert.deepEqual([{}, { stale: true }].map((more) => /right now/.test(card.mtlDisk({ ...run, ...more }))), [true, false]);
+    const run = disk(30, (d) => 300 + d + 20 * Math.max(0, d * 24 - 715));
+    assert.deepEqual([0, 27].map((hours) => /right now/.test(card.mtlDisk(atNow(diskOutlook(run, 700), END + hours * HOUR)))), [true, false]);
 });
 
 test('the pages say that something is filling the disk, that a full disk is full, and which jumps count', () => {
     const run = disk(30, (d) => 300 + d + 20 * Math.max(0, d * 24 - 715));
-    assert.match(card.mtlDisk(diskOutlook(run, 700)), /data-s="warn"/);
-    assert.match(cardSays(run, 700), /The disk is filling up right now\. 60\.\d GB came in the last 3 hours and 101 GB in the last 24\. At this pace the disk is full in about 13 hours ?\. A big copy or an install stops by itself\. If nobody is doing one, find out what writes to this disk\./);
+    assert.match(card.mtlDisk(given(run, 700)), /data-s="warn"/);
+    assert.match(cardSays(run, 700), /The disk is filling up right now\. 60\.\d GB came in the newest 3 hours of readings\. At that speed the disk is full in about 14 hours ?\. A big copy or an install stops by itself\. If nobody is doing one, find out what writes to this disk\./);
     assert.ok(!/went up by only|not counted/.test(cardSays(run, 700)), 'one answer, not two');
     // four hours after the newest reading nobody knows whether it goes on
     const at = (hours) => atNow(diskOutlook(run, 700), END + hours * HOUR).lately.days;
-    assert.deepEqual([at(3), at(4)], [0.56, null]);
+    assert.deepEqual([at(3), at(4)], [0.582, null]);
+    const left = (hours) => { const l = atNow(diskOutlook(run, 700), END + hours * HOUR).left; return [l.kind, l.text]; };
+    assert.deepEqual([left(0), left(3), left(4), left(40)], [['now', 'about 14 hours'], ['now', 'about 11 hours'], ['before', 'about 14 hours'], ['before', 'about 14 hours']], 'nobody knows what the disk did since, so that is not counted down');
     // an install that is done, before any day of it is over
     const done = cardSays(disk(30, (d) => 300 + (d * 24 > 712 ? 80 : 0)), 700);
     assert.match(done, /The disk is not growing\. Used space stayed the same over the last 30 days\. About 80 GB came in the newest 24 hours of readings\. That is not counted yet\./);
@@ -336,8 +341,8 @@ test('the pages say that something is filling the disk, that a full disk is full
     // a disk that lost 10 GB every day and today none got nothing new
     assert.equal(diskForecast(disk(30, (d) => 500 - 10 * Math.min(d, 28.9)), 700).lately, null);
     assert.match(cardSays(disk(30, () => 471), 475), /The disk is 99 % full\. It is not growing\. Used space stayed the same/);
-    assert.match(card.mtlDisk(diskOutlook(disk(30, () => 471), 475)), /data-s="warn"/);
-    assert.match(card.mtlDisk(diskOutlook(disk(30, () => 400), 475)), /data-s="ok"/);
+    assert.match(card.mtlDisk(given(disk(30, () => 471), 475)), /data-s="warn"/);
+    assert.match(card.mtlDisk(given(disk(30, () => 400), 475)), /data-s="ok"/);
     const two = disk(30, (d) => 300 + (d >= 10.2 ? 60 : 0) + (d >= 20.2 ? 60 : 0));
     assert.match(cardSays(two, 500), /Big jumps are counted as growth here: 60 GB on Sun 6 Dec, 60 GB on Wed 16 Dec\. If these were installs that are done, the disk fills more slowly than this\./);
     assert.match(pageSays(two, 500), /Counted as growth: big jumps of 60 GB on 6 Dec, 60 GB on 16 Dec\./);
@@ -364,7 +369,7 @@ test('faster is not said for the ups and downs of the days', () => {
 
 test('the pages say that the disk fills faster, with both rates', () => {
     const points = disk(30, (d) => 300 + Math.min(d, 26) + 30 * Math.max(0, d - 26));
-    assert.match(cardSays(points, 660), /The disk may be full in about 14 days\. Between 9 and 21 days , Mon 4 to Sat 16 Jan\. Show details It fills faster now: 15\.5 GB a day in the last 7 days, 1\.0 GB a day before that\./);
+    assert.match(cardSays(points, 660), /The disk may be full in about 14 days\. Rough range 9 to 21 days , Mon 4 to Sat 16 Jan\. Show details It fills faster now: 15\.5 GB a day in the last 7 days, 1\.0 GB a day before that\./);
     assert.ok(!/not counted yet/.test(cardSays(points, 660)), 'the new speed is counted');
     assert.match(cardSays(points, 660), /Daily growth 15\.5 GB \(last 7 days\) Readings used the last 30 days/);
     assert.match(pageSays(points, 660), /Growth 15\.5 GB per day over the last 7 days, 1 GB before that/);

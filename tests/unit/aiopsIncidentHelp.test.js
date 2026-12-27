@@ -492,7 +492,7 @@ test('one sentence says what the last 6 hours did, from the averages of those ho
     const climb = series([...flat(72, 60), ...ramp(72, 60, 84)], 10 * MINUTE);
     const at = (points) => detectors.detectDrift({ series: points, metric: 'memory', now: NOW, sensitivity: 3 });
     assert.equal(last(at(climb)), ' In the 6 hours before 12:00 pm on 17 Dec it went from 72 % to 84 %.');
-    assert.equal(last(disk([...flat(100, 60).map((v) => 60 + (v - 60) / 4), 75, ...Array(27).fill(75.2)]).found), ' In the 6 hours before 12:00 pm on 17 Dec it stayed at about 75 %. At the speed of the newest 12 hours of these readings the disk would be full in less than a day.');
+    assert.equal(last(disk([...flat(100, 60).map((v) => 60 + (v - 60) / 4), 75, ...Array(27).fill(75.2)]).found), ' In the 6 hours before 12:00 pm on 17 Dec it stayed at about 75 %. At the speed of the newest 12 hours of these readings the disk would be full in about 2 hours.');
     // both ends are the same, and it was higher in between
     assert.equal(last(memory([...Array(90).fill(60), 86, ...Array.from({ length: 53 }, (_, i) => (i > 30 && i < 40 ? 92 : 86 + i * 0.01))]).found), ' In the 6 hours before 12:00 pm on 17 Dec it was between 86 % and 92 %.');
     // no sentence when an average of those hours is missing, the first one too, and one from before them does not matter

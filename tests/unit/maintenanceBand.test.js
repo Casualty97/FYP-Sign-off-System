@@ -9,6 +9,7 @@ const path = require('node:path');
 const { touchesSignOff } = require('../../backend/features/aiops/incidents');
 const { incidentPage } = require('./helpers/incidentPage');
 const { withReadiness } = require('./helpers/readiness');
+const diskAnswer = require('./helpers/diskAnswer');
 
 process.env.TZ = 'Asia/Singapore'; // the page writes its times in the zone of the PC
 
@@ -32,7 +33,8 @@ const slow = (more) => open({ detector: 'services', kind: 'slow', subject: 'data
 const cpu = (more) => open({ detector: 'spike', kind: 'high', subject: 'cpu', title: 'CPU higher than usual: 84%', evidence: { metric: 'cpu', value: 84 }, ...more });
 const tablet = (more) => open({ detector: 'tablets', kind: 'offline', subject: 'tab-1', title: 'Tablet 2 offline for 25 minutes', evidence: { name: 'Tablet 2' }, ...more });
 const kiosk = (more) => open({ detector: 'services', subject: 'kiosk', severity: 'critical', title: 'Kiosk server down (2 checks in a row)', ...more });
-const FILLING = { state: 'filling', days: 8.6, daysLow: 8, daysHigh: 10, earliestAt: iso(NOW + 8 * 86400000), latestAt: iso(NOW + 10 * 86400000) };
+const filling = (more) => diskAnswer({ state: 'filling', days: 9, daysLow: 8, daysHigh: 10, freeGb: 36, gbPerDay: 4, fullAt: iso(NOW + 9 * 86400000), earliestAt: iso(NOW + 8 * 86400000), latestAt: iso(NOW + 10 * 86400000), ...more }, NOW);
+const FILLING = filling();
 
 function pageOf({ o = overview(), incidents = [], role = 'system_admin' } = {}) {
     const page = incidentPage(NOW);
@@ -430,21 +432,24 @@ test('a disk that may be full soon is told with its range, unless something is w
     const with_ = (disk, more = {}) => band({ o: overview({ disk }), ...more });
     const said = with_(FILLING);
     assert.deepEqual([said.s, said.text, said.act.act], ['warn', 'Visitors can sign off, but the disk may be full in about 9 days.', 'show-disk']);
-    assert.match(said.sub, /^Between 8 and 10 days\. 2 tablets are online\./);
-    assert.match(with_({ ...FILLING, days: 0.4, daysLow: 0, daysHigh: 1 }).text, /the disk may be full within a day\.$/);
-    assert.match(with_({ ...FILLING, daysHigh: null }).sub, /^Not before 8 days\. The growth is too uneven to give a latest day\./);
-    assert.match(with_({ ...FILLING, daysHigh: 8 }).sub, /^Around Wed 30 Dec\./);
+    assert.match(said.sub, /^Rough range 8 to 10 days\. 2 tablets are online\./);
+    assert.match(with_(filling({ days: 0, daysLow: 0, daysHigh: 1 })).text, /the disk may be full in less than a day\.$/);
+    assert.match(with_(filling({ daysHigh: null })).sub, /^Not before 8 days\. The growth is too uneven to give a latest day\./);
+    assert.match(with_(filling({ daysHigh: 8 })).sub, /^Around Wed 30 Dec\./);
     // no words from an old estimate, from one without its range, or from a disk with time left
-    for (const disk of [null, { ...FILLING, stale: true }, { ...FILLING, daysLow: null }, { ...FILLING, days: null }, { ...FILLING, state: 'ok', days: 80 }, { state: 'steady' }, { state: 'learning' }]) {
+    for (const disk of [null, filling({ stale: true }), filling({ daysLow: null }), filling({ days: null }), filling({ state: 'far', days: 80 }), { state: 'steady' }, { state: 'learning' }]) {
         const calm = with_(disk);
         assert.deepEqual([calm.s, calm.text, calm.act], ['ok', 'Visitors can sign off.', null], JSON.stringify(disk));
     }
     assert.equal(with_(FILLING, { incidents: [slow()] }).text, 'Visitors can sign off, but the database is slow.');
     // "soon" goes by the middle estimate, and the card under the map tells of the earliest day before that
-    assert.match(with_({ ...FILLING, days: 14, daysLow: 6, daysHigh: 40 }).text, /in about 14 days\.$/);
-    assert.equal(with_({ ...FILLING, days: 14.1, daysLow: 6, daysHigh: 40 }).text, 'Visitors can sign off.');
-    // the state of the forecast decides first: a disk it does not call filling is never named, whatever the days say
-    for (const state of ['steady', 'learning', 'ok']) assert.equal(with_({ ...FILLING, state }).text, 'Visitors can sign off.', state);
+    assert.match(with_(filling({ days: 14, daysLow: 6, daysHigh: 40 })).text, /in about 14 days\.$/);
+    assert.equal(with_(filling({ days: 15, daysLow: 6, daysHigh: 40 })).text, 'Visitors can sign off.');
+    // a disk that grows no longer or is not known yet is never named, and one that something fills now is, at the speed of now
+    for (const state of ['steady', 'learning']) assert.equal(with_(filling({ state, days: null })).text, 'Visitors can sign off.', state);
+    const now = with_(filling({ state: 'steady', days: null, lately: { gb: 9, hours: 3, gbNow: 6, fresh: true, days: 0.75 } }));
+    assert.deepEqual([now.text, now.act.act], ['Visitors can sign off, but the disk may be full in about 18 hours.', 'show-disk']);
+    assert.match(now.sub, /^At the speed of the newest 3 hours of readings\. /);
     // the sentence stays while a check runs
     const checking = pageOf({ o: overview({ disk: FILLING }) });
     checking.run('mt.checking = true;');

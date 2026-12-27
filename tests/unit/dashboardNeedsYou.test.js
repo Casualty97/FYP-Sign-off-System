@@ -9,6 +9,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
+const diskAnswer = require('./helpers/diskAnswer');
 
 const FILE = path.join(__dirname, '../../frontend/admin/js/dashboardWidgets.js');
 const esc = (value) => String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
@@ -175,17 +176,15 @@ test('a planned closing is told beside a kiosk server that does not answer', asy
     assert.match(words(page.html('kiosk')), /the kiosk server is not answering Kiosk server/);
 });
 
-test('the disk date has the rough range of the Maintenance page, and only for the same estimate', async () => {
-    const series = { points: [], forecast: { disk: { daysUntilFull: 187, totalGb: 475, lastUsedGb: 260 } } };
-    const text = async (overview, disk) => {
-        const page = await dashboard({ series: { ...series, forecast: { disk: { ...series.forecast.disk, ...disk } } }, overview });
+test('the disk date has the rough range of the same answer, and asks nobody else for it', async () => {
+    const far = { days: 187, daysLow: 176, daysHigh: 264, totalGb: 475, lastUsedGb: 260, freeGb: 215, gbPerDay: 1.1 };
+    const text = async (disk) => {
+        const page = await dashboard({ series: { points: [], forecast: { disk: diskAnswer({ ...far, ...disk }) } }, overview: { disk: { days: 90, daysLow: 80, daysHigh: 100 } } });
         await page.load('forecast');
         return words(page.html('forecast', 'S'));
     };
-    assert.match(await text({ disk: { days: 187, daysLow: 176, daysHigh: 264 } }), /187 days until the disk is full \(176 to 264\)/);
-    assert.match(await text({ disk: { days: 187, daysLow: 176, daysHigh: null } }), /until the disk is full \(not before 176\)/);
-    assert.doesNotMatch(await text({ disk: { days: 90, daysLow: 80, daysHigh: 100 } }), /until the disk is full \(/, 'another estimate');
-    assert.doesNotMatch(await text({ disk: { days: 187, daysLow: 176, daysHigh: 264 } }, { stale: true, measuredAt: '2026-12-01T00:00:00Z' }), /until the disk is full \(/);
-    assert.match(await text(null), /187 days until the disk is full/);
+    assert.match(await text({}), /187 days until the disk is full \(176 to 264 days\)/);
+    assert.match(await text({ daysHigh: null }), /187 days until the disk is full \(not before 176 days\)/);
+    assert.match(await text({ stale: true, measuredAt: '2026-12-01T00:00:00Z' }), /187 days until the disk is full, last estimate from/);
 });
 // <Jun Kai end>

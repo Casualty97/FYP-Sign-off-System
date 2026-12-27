@@ -11,6 +11,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const diskAnswer = require('./helpers/diskAnswer');
 
 const src = fs.readFileSync(path.join(__dirname, '..', '..', 'frontend', 'admin', 'js', 'maintenanceTimeline.js'), 'utf8');
 // the page loads incidents.js before this file, and the timeline reads its INCIDENTS_LIST_LIMIT
@@ -136,25 +137,27 @@ test('newest sign offs without a save come first in every state, and nothing bes
 test('disk and sign off time ranges are a rough spread, never "most likely"', () => {
     const dates = { fullAt: '2026-12-26T04:00:00Z', earliestAt: '2026-12-24T04:00:00Z', latestAt: '2026-12-29T04:00:00Z' };
     const base = { ...dates, spanDays: 8, totalGb: 240, freeGb: 40, usedGb: 200, gbPerDay: 4, readyDays: 6, aheadDays: 14 };
-    const filling = words.mtlDisk({ ...base, state: 'filling', days: 10, daysLow: 8, daysHigh: 13 });
-    assert.match(filling, /Between <b>8 and 13 days<\/b>/);
+    const disk = (d) => words.mtlDisk(diskAnswer({ ...base, ...d }));
+    const filling = disk({ state: 'filling', days: 10, daysLow: 8, daysHigh: 13 });
+    assert.match(filling, /Rough range <b>8 to 13 days<\/b>/);
     assert.match(filling, /This estimate has not been checked against what the disk did later\./);
     assert.match(filling, /The range is a rough spread, .* It is not a probability\./);
-    const open = words.mtlDisk({ ...base, state: 'filling', days: 10, daysLow: 8, daysHigh: null });
-    assert.match(open, /Not before <b>8 days<\/b>, .* too uneven to give a latest day\./);
+    const open = disk({ state: 'filling', days: 10, daysLow: 8, daysHigh: null });
+    assert.match(open, /<b>Not before 8 days<\/b>, .* too uneven to give a latest day\./);
     assert.match(open, /not a probability/);
-    const far = words.mtlDisk({ ...base, state: 'far', days: 40, daysLow: 30, daysHigh: 60 });
-    assert.match(far, /Not expected to fill within 14 days\..*About <b>40 days<\/b> left \(30 to 60\)\./);
+    const far = disk({ state: 'far', days: 40, daysLow: 30, daysHigh: 60 });
+    assert.match(far, /Not expected to fill within 14 days\..*<b>About 40 days<\/b> left \(30 to 60 days\)\./);
     assert.match(far, /not a probability/);
-    const exact = words.mtlDisk({ ...base, state: 'far', days: 40, daysLow: 40, daysHigh: 40 });
-    assert.match(exact, /About <b>40 days<\/b> left\./);
+    const exact = disk({ state: 'far', days: 40, daysLow: 40, daysHigh: 40 });
+    assert.match(exact, /<b>About 40 days<\/b> left\./);
     assert.ok(!/Rough range/.test(exact), 'no range, so none is named');
     const rising = words.mtlSignoff({ state: 'rising', n: 40, msPerDay: 30, lowPerDay: 10, highPerDay: 50, aheadDays: 14, inAhead: 900, tried: 5, lineMiss: 20, flatMiss: 40 });
     assert.match(rising.more, /10 ms to 50 ms a day \(a rough spread, not a probability\)/);
     for (const html of [filling, open, far, exact, rising.more]) assert.ok(!/most likely/i.test(html), html);
 });
 
-const FILLING = { state: 'filling', days: 10, daysLow: 8, daysHigh: 13, fullAt: '2026-12-26T04:00:00Z', earliestAt: '2026-12-24T04:00:00Z', latestAt: '2026-12-29T04:00:00Z', spanDays: 8, totalGb: 240, freeGb: 40, usedGb: 200, gbPerDay: 4, aheadDays: 14 };
+const filling = (more) => diskAnswer({ state: 'filling', days: 10, daysLow: 8, daysHigh: 13, fullAt: '2026-12-26T04:00:00Z', earliestAt: '2026-12-24T04:00:00Z', latestAt: '2026-12-29T04:00:00Z', spanDays: 8, totalGb: 240, freeGb: 40, usedGb: 200, gbPerDay: 4, aheadDays: 14, ...more });
+const FILLING = filling();
 
 test('a disk that fills up soon names the step that really helps', () => {
     const next = (role, data) => { box.role = role; words.mtlRoomState.data = data; const html = words.mtlDisk(FILLING); box.role = 'system_admin'; words.mtlRoomState.data = null; return html; };
@@ -187,15 +190,15 @@ test('the disk card shows its figure and bar only when both are known, and its d
     words.mtlOpenRows.delete('disk');
     for (const less of [{ state: 'learning', readyDays: 6, recorded: 2 }, { ...FILLING, totalGb: null }, { ...FILLING, state: 'gone' }, null]) assert.ok(!/mt-fc-big|mt-fc-bar/.test(words.mtlDisk(less)), JSON.stringify(less));
     assert.match(words.mtlDisk({ ...FILLING, state: 'gone' }), /The disk forecast is not available\./, 'a state the page does not know is no forecast');
-    assert.match(words.mtlDisk({ ...FILLING, days: 0.4, daysLow: 0, daysHigh: 1 }), /The disk may be full within a day\./);
-    assert.match(words.mtlDisk({ ...FILLING, daysLow: 10, daysHigh: 10 }), /<span>Around <b>Thu 24 Dec<\/b>\.<\/span>/, 'a range of one day is one day');
+    assert.match(words.mtlDisk(filling({ days: 0, daysLow: 0, daysHigh: 1 })), /The disk may be full in less than a day\./);
+    assert.match(words.mtlDisk(filling({ daysLow: 10, daysHigh: 10 })), /<span>Around <b>Thu 24 Dec<\/b>\.<\/span>/, 'a range of one day is one day');
     // an answer with holes: no made-up figure stands in for the missing one
-    for (const state of ['filling', 'far', 'old']) assert.match(words.mtlDisk({ ...FILLING, state, days: null }), /The disk forecast is not available\./, state);
+    for (const state of ['filling', 'far', 'steady']) assert.match(words.mtlDisk({ ...FILLING, state, left: null }), /The disk forecast is not available\./, state);
     const holes = words.mtlDisk({ ...FILLING, usedGb: null, gbPerDay: null, spanDays: null });
     assert.deepEqual(holes.match(/<dt>.*?<\/dt>/g), ['<dt>Time left</dt>', '<dt>Rough range</dt>']);
     assert.ok(!/0 GB/.test(holes), holes);
-    assert.match(words.mtlDisk({ ...FILLING, state: 'steady', netGb: null }), /The disk is not growing\.<\/p><\/div>/, 'no reason is made up');
-    assert.match(words.mtlDisk({ ...FILLING, state: 'steady', netGb: 0, spanDays: null }), /Used space stayed the same\./);
+    assert.match(words.mtlDisk(filling({ state: 'steady', days: null, netGb: null })), /The disk is not growing\.<\/p><\/div>/, 'no reason is made up');
+    assert.match(words.mtlDisk(filling({ state: 'steady', days: null, netGb: 0, spanDays: null })), /Used space stayed the same\./);
 });
 
 // the answers of the server for the maintenance window, read by the loader of the page itself

@@ -499,9 +499,9 @@ function mtlDisk(disk, watched = mtlDiskWatched()) {
     const full = used !== null && total && used / total >= 0.9 ? Math.floor((used / total) * 100) : 0;
     if (d.state === 'steady' && left.kind === 'none') {
         const net = num('netGb'), over = !span ? '.' : old ? ` over the ${span} before that.` : ` over the last ${span}.`;
-        const left = Array.isArray(d.leftOut) ? d.leftOut : [], jump = left.some((e) => e.gb > 0);
+        const events = Array.isArray(d.leftOut) ? d.leftOut : [], jump = events.some((e) => e.gb > 0);
         const flat = (it) => (watched ? `Apart from the rise in the open incident, ${it} is not growing.` : `${it[0].toUpperCase() + it.slice(1)} is not growing${jump ? ', apart from one jump' : ''}.`);
-        const apart = [jump && 'the jump', left.some((e) => e.gb < 0) && 'the clean up'].filter(Boolean).join(' and ');
+        const apart = [jump && 'the jump', events.some((e) => e.gb < 0) && 'the clean up'].filter(Boolean).join(' and ');
         return part(full ? `The disk is ${full} % full. ${flat('it')}` : flat('the disk'), net === null ? '' : (net < 0 ? 'Used space went down by ' + mtlGb(-net) : net > 0 ? 'Used space went up by only ' + mtlGb(net) : 'Used space stayed the same') + (apart ? over.replace(/\.$/, `, apart from ${apart}.`) : over), { tone: full || watched ? 'warn' : 'ok', news: mtlDiskNews(d) });
     }
     // the range comes from how much the daily steps differ. No latest day: the slowest likely growth is none
