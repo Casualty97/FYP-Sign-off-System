@@ -10212,6 +10212,9 @@ html[data-theme="dark"] {
 .wg-rings-mid { pointer-events: none; position: absolute; inset: 0; display: grid; place-content: center; text-align: center; }
 .wg-rings-mid strong { font-size: 22px; font-weight: 750; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
 .wg-rings-mid span { font-size: 12px; color: var(--wg-soft); }
+/* a small ring has no room for the word "submissions", it ran onto the ring: there it is the first line of the list beside it */
+.wg-row:has(> .wg-rings + .wg-legend) { container: wg-rings / size; }
+@container wg-rings (max-height: 104px) { .wg-rings-mid span { position: absolute; left: calc(100% + 16px); top: calc(50% - 33px); font-size: 12.5px; line-height: 17px; } .wg-rings + .wg-legend { padding-top: 24px; } }
 .wg-legend { display: grid; align-content: center; gap: 7px; flex: 1; min-width: 0; font-size: 12.5px; }
 .wg-legend div { display: flex; align-items: center; gap: 8px; min-width: 0; line-height: 17px; }
 .wg-legend i { flex: 0 0 auto; width: 9px; height: 9px; border-radius: 50%; background: var(--wg-soft); }
