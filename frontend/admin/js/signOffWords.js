@@ -36,8 +36,8 @@ const soSecondTry = (t) => (t.outcome === 'error' || t.outcome === 'save_unknown
 
 // t: the row of the sign off. leaf, email: the two lines, undefined while they are still being read. failed: they could not
 // be read. now: the server's clock. wallFault: the open fault about the wall. noSignOffs: the last check found that visitors
-// cannot sign off. Gives { title, act: { label, to, id, why } or null, todo: a sentence or '' }
-function answerOf(t, { leaf, email = {}, failed, now, wallFault, noSignOffs }) {
+// cannot sign off. systemAdmin: only this role can save the tree settings. Gives { title, act: { label, to, id, why } or null, todo: a sentence or '' }
+function answerOf(t, { leaf, email = {}, failed, now, wallFault, noSignOffs, systemAdmin }) {
     const say = (title, act = null) => ({ title, act: typeof act === 'string' ? null : act, todo: typeof act === 'string' ? act : '' });
     const today = soDay(miMs(t.received_at)) === soDay(now), near = 'near ' + (today ? miClock : miStamp)(t.received_at); // a name alone can be another sign off
     const key = leaf ? leaf.key : { 'not-saved': 'not-saved', unknown: 'not-known' }[rfSaveState(t)] || '';
@@ -56,12 +56,15 @@ function answerOf(t, { leaf, email = {}, failed, now, wallFault, noSignOffs }) {
     if (leaf.ok === false) {
         const [text, act] = SO_AWAY[key] || ['its leaf is not on the tree'];
         const help = act === 'word' ? leaf.listed && { label: 'Open Feedback Reports', to: 'feedback-report', why: 'Its row ' + near + ' shows which word was found. Older rows are under "Show all".' }
-            : act === 'wall' ? (wallFault ? { label: 'See how to fix the wall', to: 'fault', id: wallFault } : leaf.look && SO_LOOK) : act;
+            : act === 'wall' ? (wallFault ? { label: 'See how to fix the wall', to: 'fault', id: wallFault } : leaf.look && SO_LOOK) : act === SO_TREE && !systemAdmin ? 'Ask a system admin to change the tree settings.' : act;
         return say('Saved, but ' + text + (lost ? ', and the email failed' : ''), help || (lost ? again : null)); // a lost email is never hidden
     }
-    const tell = 'Tell the visitor that the sign off is saved.', waited = t.committed_at ? miMs(t.committed_at) - miMs(t.received_at) : 0;
-    if (t.outcome === 'saved_late') return say("Saved late, after the visitor's screen had left", tell);
-    if (SO_FIRST[t.outcome] && !soSecondTry(t)) return say('Saved' + (t.outcome === 'client_gone' && waited >= SO_SLOW_MS ? ' after ' + rfDur(waited) : '') + ', but ' + SO_FIRST[t.outcome], t.outcome === 'error' && again ? { ...again, label: 'Send the email', why: 'So the visitor knows that the sign off is saved.' } : tell);
+    // who has left can only be reached by email. One that went out told the visitor, so nobody has to do it any more
+    const tell = 'Tell the visitor that the sign off is saved.', later = email.key === 'later', told = later || email.key === 'sent', why = 'So the visitor knows that the sign off is saved.', gone = t.outcome === 'client_gone' || t.outcome === 'saved_late';
+    const sent = lost || email.key === 'queued', left = told ? null : again && (sent || gone) ? { ...again, ...(sent ? {} : { label: 'Send the email' }), why } : tell;
+    const end = later ? ', and an email went out later' : told ? ', and the email went out' : lost ? ', and the email failed' : '', waited = t.committed_at ? miMs(t.committed_at) - miMs(t.received_at) : 0;
+    if (t.outcome === 'saved_late') return say("Saved late, after the visitor's screen had left" + end, left);
+    if (SO_FIRST[t.outcome] && !soSecondTry(t)) return say('Saved' + (t.outcome === 'client_gone' && waited >= SO_SLOW_MS ? ' after ' + rfDur(waited) : '') + ', but ' + SO_FIRST[t.outcome] + end, t.outcome === 'error' && again ? { ...again, label: 'Send the email', why } : left);
     const on = leaf.ok ? 'Saved and on the tree' : 'Saved', total = rfTotal(t);
     if (lost) return say(on + ', but the email failed', again);
     if (email.key === 'queued') return say(on + ', but the email may not have gone out', again);
