@@ -182,7 +182,7 @@ function rfDotItems(ids) {
 
 // at: when each part had ended, null when that was not recorded, so that a past moment leaves out what came after it
 // (maintenanceTwinPlan.past). The email starts after the answer, or after the save when nobody
-// got one. After an error or "not known" it went out with a second tap, and when that came is not recorded
+// got one. When the visitor did not get the answer "saved", it can have gone out with a second tap, and when that came is not recorded
 function rfDotItem(t) {
     const o = rfOutcome(t), total = rfTotal(t), id = String(t.id), savedAt = miMs(t.committed_at), left = rfLeft(t);
     const after = (at, ms) => (at === null || ms === null ? null : at + ms);
@@ -195,7 +195,7 @@ function rfDotItem(t) {
         at = after(at, ms);
         return { ms, at, text: timed(name, ms), slow: slow(key, ms) };
     });
-    const from = ['error', 'save_unknown'].includes(t.outcome) ? null : at === null ? savedAt : at;
+    const from = t.outcome !== 'saved' ? null : at === null ? savedAt : at;
     const email = t.email_state === 'sent' ? { state: 'sent', text: timed('Email sent', emailMs), slow: slow('email', emailMs) }
         : t.email_state === 'failed' ? { state: 'failed', text: timed('Email failed', emailMs) } : { state: '', due: t.email_state === 'queued' };
     const walls = ['2d', '3d'].map((kind) => {

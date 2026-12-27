@@ -559,7 +559,7 @@ test('an email that staff sent again is still known after the record is gone, bu
 });
 
 test('"Send the email again" is refused while the first try can run, and when one went out already', async (t) => {
-    const record = { id: 25, created_at: date(T), email_sent_at: null }, first = (email_state, savedMs, more) => ({ id: savedMs, email_state, received_at: date(savedMs - SEC), committed_at: date(savedMs), ...more });
+    const record = { id: 25, created_at: date(T), email_sent_at: null }, first = (email_state, savedMs, more) => ({ id: savedMs, outcome: 'saved', email_state, received_at: date(savedMs - SEC), committed_at: date(savedMs), ...more });
     const says = async (trace, { audit = [], own = {}, ...more } = {}) => {
         const asked = [], run = async (sql, params) => { asked.push(params); const columns = /SELECT (.*) FROM submission_traces WHERE feedback_id = \?/.exec(sql); return columns ? (trace ? [Object.fromEntries(columns[1].split(', ').map((name) => [name, trace[name]]))] : []) : audit.map(([action, ms]) => ({ action, created_at: date(ms) })); };
         const stop = await noResend({ ...record, ...own }, { run, now: () => NOW, ...more });
@@ -589,18 +589,25 @@ test('"Send the email again" is refused while the first try can run, and when on
     later = EMAIL_TRY_MS + SEC;
     assert.equal(await says(row, { own, now: () => NOW + 2 * MIN }), null, 'and not once more after it has caught up');
     // the visitor was told that it is not known, and tapped again 25 minutes later: only then the email began
-    for (const outcome of ['error', 'save_unknown']) {
+    // after a refresh its screen counts as left, and the server can still find the save and send the email with the second tap
+    for (const outcome of ['error', 'save_unknown', 'client_gone', 'saved_late']) {
         const tap = (min) => says(first('queued', NOW - min * MIN - later, { outcome }), { own: { created_at: date(NOW - min * MIN - later) } });
         later = 0;
-        assert.deepEqual([await tap(25), await tap(40), await tap(41)], [RUNS, RUNS, null], outcome);
+        assert.deepEqual([await tap(25), await tap(50), await tap(51)], [RUNS, RUNS, null], outcome);
         later = 0;
         const row9 = first('queued', NOW - 25 * MIN, { outcome, id: outcome }), own9 = { created_at: date(NOW - 25 * MIN) };
         assert.equal(await says(row9, { own: own9 }), RUNS);
         later = EMAIL_TRY_MS + SEC;
         assert.equal(await says(row9, { own: own9 }), null);
     }
+    // the feedback table was emptied, its numbers start again, and the next sign off takes over the row that somebody had looked at
+    later = 0;
+    const taken = (min) => says(first('queued', NOW - min * MIN, { outcome: 'error', id: 12 }), { own: { created_at: date(NOW - min * MIN) } });
+    assert.equal(await taken(20), RUNS);
+    later = EMAIL_TRY_MS + SEC;
+    assert.deepEqual([await taken(20), await taken(1)], [null, RUNS], 'its own time counts from its own first look');
     assert.equal(await limit(25 * MIN), null, 'one that was told goes by the time of its save');
-    const seen = (id) => emailNow(facts({ id, savedAt: NOW + MIN, email: { state: 'queued', ms: null, sentAt: null } })).key;
+    const seen = (id) => emailNow(facts({ id: `${id} ${NOW + MIN}`, savedAt: NOW + MIN, email: { state: 'queued', ms: null, sentAt: null } })).key;
     assert.deepEqual([seen(5), seen(6)], ['queued', 'on-its-way'], 'the page offers the button when the server would send it');
     const tapped = (outcome) => emailNow(facts({ outcome, savedAt: NOW - 25 * MIN, email: { state: 'queued', ms: null, sentAt: null } })).key;
     assert.deepEqual([tapped('error'), tapped('saved')], ['on-its-way', 'queued']);

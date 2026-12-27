@@ -188,13 +188,14 @@ function leafNow(f) {
 
 // The first email can still be on its way: its end is not written down yet, and a try can take that long. The time of the save does
 // not tell when it began when that lies ahead of the clock (it was put back since), or when the visitor was not told that it is
-// saved: then the email goes out with a second tap, up to half an hour later (feedback/openSignOffs.js). In both cases the time
-// counts from the first look, by a timer that the clock does not change. id: of the row in submission_traces
-const lookedAt = new Map();
-const SECOND_TAP_MS = 30 * 60 * 1000;
+// saved: then the email goes out with a second tap, half an hour later or a little more (feedback/openSignOffs.js). In both cases
+// the time counts from the first look, by a timer that the clock does not change. id: of the row in submission_traces and its
+// arrival, because a feedback number that is given again takes the row over
+const lookedAt = new Map(), triedOf = (row) => `${row.id} ${+row.received_at}`;
+const SECOND_TAP_MS = 40 * 60 * 1000;
 function firstTryRuns(state, age, id, outcome) {
     if (state !== 'queued') return false;
-    const second = ['error', 'save_unknown'].includes(outcome) && age < SECOND_TAP_MS + EMAIL_TRY_MS;
+    const second = outcome !== 'saved' && age < SECOND_TAP_MS + EMAIL_TRY_MS;
     if (age >= -SLACK_MS && !second && !lookedAt.has(id)) return age < EMAIL_TRY_MS;
     if (!lookedAt.has(id)) lookedAt.set(id, performance.now());
     return performance.now() - lookedAt.get(id) < EMAIL_TRY_MS;
@@ -238,7 +239,7 @@ function emailNow(f) {
 async function noResend(record, { run = (...ask) => require('./twinFeed').pageQuery(...ask), now: clockNow = Date.now } = {}) {
     const [[trace], audit] = await Promise.all([run(FIRST_SQL, [record.id]), run(RESENT_SQL, [new Date(+record.created_at - SLACK_MS), record.id])]);
     const nowMs = clockNow(), sentAt = lastOf(audit, 'RESEND_VISITOR_EMAIL', +record.email_sent_at), own = !!trace && sameSignOff(trace, record);
-    if (own && firstTryRuns(trace.email_state, nowMs - (trace.committed_at || trace.received_at), trace.id, trace.outcome)) return [409, 'The first try may still be running'];
+    if (own && firstTryRuns(trace.email_state, nowMs - (trace.committed_at || trace.received_at), triedOf(trace), trace.outcome)) return [409, 'The first try may still be running'];
     return sentAt || (own && trace.email_state === 'sent') ? [409, `The mail server already took one${sentAt ? ` ${at(sentAt, nowMs)}` : ''}`] : null;
 }
 
@@ -332,7 +333,7 @@ async function treeLine({ run, now: clockNow = Date.now, wall = wallNow, setting
 // when it was asked for already
 async function now(trace, { run, record, now: clockNow = Date.now, wall = wallNow, settings = treeSettings, systemAdmin = false, failed = () => {} }) {
     const saved = saveState(trace), nowMs = clockNow(), arrived = +trace.received_at, savedAt = trace.committed_at ? +trace.committed_at : arrived;
-    const facts = { id: trace.id, now: nowMs, saved, outcome: trace.outcome, savedAt, from: arrived, systemAdmin, record: { state: 'unread' }, email: { state: trace.email_state, ms: trace.email_ms ?? null, sentAt: null, stored: false } };
+    const facts = { id: triedOf(trace), now: nowMs, saved, outcome: trace.outcome, savedAt, from: arrived, systemAdmin, record: { state: 'unread' }, email: { state: trace.email_state, ms: trace.email_ms ?? null, sentAt: null, stored: false } };
     if (saved !== 'saved') return { leaf: leafNow(facts), email: emailNow(facts) };
 
     let timer;
