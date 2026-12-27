@@ -455,6 +455,13 @@ test('after a kiosk server that is back, the wall is named only with a load from
     assert.equal(back({ state: 'silent' }).text, 'Visitors can sign off, but the wall screen has not loaded its leaves for 12 minutes.', 'good news never covers a problem');
 });
 
+test('beside every button of the admin page that opens the tree stands the address of the wall', () => {
+    const html = fs.readFileSync(path.join(__dirname, '../../frontend/admin/admin.html'), 'utf8');
+    const buttons = [...html.matchAll(/data-tree-tab="rpx-tree"/g)].map((found) => found.index);
+    assert.equal(buttons.length, 2);
+    for (const at of buttons) assert.ok(html.slice(at, html.indexOf('ui-help', at) + 260).includes('opens http://localhost:3003/tree on the server PC'));
+});
+
 test('the Tree wall box says what a wall page showed, and not that the screen is on', () => {
     const box = (w, more, health = [{ key: 'kiosk', status: 'ok' }]) => mv.nodes(page(w, more), health, NOW).tree;
     const runs = box({ state: 'running', lastAt: iso(NOW - MIN) });
@@ -467,7 +474,10 @@ test('the Tree wall box says what a wall page showed, and not that the screen is
     assert.match(box({ state: 'waiting', why: 'kiosk' }).title, /waits until the kiosk server is known to work/);
     assert.doesNotMatch(box({ state: 'waiting', why: 'start', lastAt: null }).title, /10 minutes/, 'nothing was read yet');
     assert.match(box({ state: 'not-seen', opened: iso(OPENED) }).title, /since the kiosk opened\./);
-    assert.match(box({ state: 'not-seen', opened: null, quiet: { id: 3 } }).title, /in the last 24 hours\..* It was marked as a false alarm\.$/);
+    assert.match(box({ state: 'not-seen', opened: null, quiet: { id: 3 } }).title, /in the last 24 hours\..* It was marked as a false alarm\. Only a page/);
+    // a page that was opened at the address of the admin server is never seen, so the right address stands with every "not there"
+    for (const state of ['silent', 'not-seen', 'unused']) assert.match(box({ state }).title, /localhost:3003\/tree on the server PC counts\.$/, state);
+    for (const state of ['running', 'waiting', 'brief', 'closed', 'no-tree', 'unread']) assert.doesNotMatch(box({ state }).title, /3003/, state);
     assert.equal(box({ state: 'unread' }).line, 'Could not be read');
     // marked as a false alarm: out of the sentence, but the box still shows what is so
     assert.equal(box({ state: 'silent', quiet: { id: 3 } }).s, 'warn');

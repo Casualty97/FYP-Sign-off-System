@@ -287,19 +287,19 @@ const maintenanceVerdict = (() => {
     }
     function wallSaid(o, now) {
         const w = o && o.wall, at = w ? toMs(w.lastAt) : NaN, last = Number.isFinite(at) ? ' The last one was at ' + wallWhen(at, now) + '.' : '';
-        const falseMark = w && w.quiet ? ' It was marked as a false alarm.' : '';
-        const idle = (line, title) => ({ s: 'idle', k: 'unknown', line, title: title + last });
+        const falseMark = w && w.quiet ? ' It was marked as a false alarm.' : '', counts = ' Only a page that was opened at localhost:3003/tree on the server PC counts.';
+        const idle = (line, title, more = '') => ({ s: 'idle', k: 'unknown', line, title: title + last + more });
         if (!w || w.state === 'off') return null;
         if (w.state === 'running') return { s: 'ok', line: 'Loaded ' + wallWhen(at, now), title: 'A wall page last loaded its leaves at ' + wallWhen(at, now) + '. After 10 minutes without a load it counts as stopped. It shows the page, not that the screen is on.' };
-        if (w.state === 'silent') return { s: 'warn', line: 'Leaves stopped', title: 'No wall page has loaded its leaves since ' + wallWhen(at, now) + '.' + falseMark };
-        if (w.state === 'not-seen') return { s: 'warn', line: 'Not seen yet', title: 'No wall page has loaded its leaves ' + (w.opened ? 'since the kiosk opened.' : 'in the last 24 hours.') + last + falseMark };
+        if (w.state === 'silent') return { s: 'warn', line: 'Leaves stopped', title: 'No wall page has loaded its leaves since ' + wallWhen(at, now) + '.' + falseMark + counts };
+        if (w.state === 'not-seen') return { s: 'warn', line: 'Not seen yet', title: 'No wall page has loaded its leaves ' + (w.opened ? 'since the kiosk opened.' : 'in the last 24 hours.') + last + falseMark + counts };
         if (w.state === 'unread') return idle('Could not be read', 'It could not be read when a wall page last loaded its leaves.');
         if (w.state === 'waiting') return idle('Not known yet', w.why === 'start' ? 'The first look has not been made yet.' : 'No wall page loaded its leaves in the last 10 minutes. ' + (WALL_WHY[w.why] || 'It is too early to say more.'));
         if (w.state === 'brief') return idle('Ran only briefly', 'The last wall page ran for less than 10 minutes, so it can be somebody who only looked.');
         if (w.state === 'closed') return idle('Not checked now', 'The wall is only checked while the kiosk is open.');
         if (w.state === 'no-hours') return idle('Not checked now', 'The wall is only checked while Operating Hours say that the kiosk is open.');
         if (w.state === 'no-tree') return idle('Not checked', 'The saved layout of the wall shows no tree, so its page loads no leaves.');
-        return idle('No wall seen', 'No wall page has loaded its leaves in the last 7 days.');
+        return idle('No wall seen', 'No wall page has loaded its leaves in the last 7 days.', counts);
     }
 
     // The one button at the end of the band: the way to the first thing that needs somebody. f holds what the page knows.
