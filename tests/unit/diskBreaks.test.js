@@ -68,6 +68,9 @@ test('while only the kiosk app was closed, what came meanwhile counts at the fir
     const log = (t) => 400 + 8 * Math.max(0, (t - closed[0]) / HOUR), points = hourly(log, on, now), said = left(points, 500, now);
     assert.equal(said.kind, 'now');
     assert.ok(said.unit === 'hours' && said.n >= 6 && said.n <= 9, said.text);
+    // when nothing came meanwhile, the log stopped or the PC was off: that is not known yet
+    const wait = hourly((t) => log(Math.min(t, closed[0])) - 6 * Math.max(0, Math.min(6, (closed[0] - t) / HOUR)), on, now);
+    assert.equal(left(wait, 500, now).kind, 'before');
     // over a night such a step says nothing about this moment
     const night = [sgt('10T18:00'), sgt('11T08:00')], woke = night[1] + 2 * MINUTE;
     assert.equal(left(hourly((t) => 400 + (t >= night[1] ? 32 : 0), (t) => t < night[0] || t >= night[1], woke), 500, woke).kind, 'none');
@@ -106,10 +109,10 @@ test('a clock that was set back adds no time, and an archive gives no date befor
     assert.ok(Date.parse(leftWith(back, -400, stop - 5 * HOUR).at) >= Date.parse(kept.measuredAt));
 });
 
-test('the speed from before the break is the same at each minute of the first hour', () => {
+test('the speed from before the break is the same until it is known whether the log goes on', () => {
     const stop = sgt('10T18:00'), start = sgt('11T08:00'), on = (t) => t < stop || t >= start;
     const log = (t) => 390 + 6 * Math.max(0, (Math.min(t, stop) - (stop - 5 * HOUR)) / HOUR);
-    const said = [2, 16, 30, 44, 58].map((m) => left(hourly(log, on, start + m * MINUTE), 500, start + m * MINUTE));
+    const said = [2, 16, 30, 44, 58, 66, 80].map((m) => left(hourly(log, on, start + m * MINUTE), 500, start + m * MINUTE));
     assert.deepEqual([...new Set(said.map((l) => `${l.kind} ${l.text} ${l.gbPerDay}`))], [`before ${said[0].text} ${said[0].gbPerDay}`]);
 });
 

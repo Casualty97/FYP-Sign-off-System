@@ -642,8 +642,8 @@ function renderHardwareSeries(data) {
         const lastValue = history.length ? history[history.length - 1].y : null;
         // <Jun Kai start>
         const known = lastValue !== null && lastValue !== undefined;
-        const disk = forecast.disk;
-        if (forecastMode && key === 'disk' && known && disk && disk.left && disk.gbPerDay !== null && disk.totalGb) {
+        const disk = info.parts.disk.disk;
+        if (forecastMode && key === 'disk' && known && disk && disk.gbPerDay !== null && disk.totalGb) {
             // a disk that is not growing stays level: space freed by a clean-up is not a trend to continue
             const perDay = disk.left.gbPerDay;
             const perMs = ((perDay / disk.totalGb) * 100) / 86400000;
@@ -995,7 +995,7 @@ function hardwareForecastInfo(forecast, latest) {
     // the server sends a full date only once there are readings on diskWait.readyDays days, the same wait and the same date
     // as on the Maintenance page, however far ahead this page looks
     const disk = f.disk && f.disk.left ? f.disk : null; // a server that was not started again after an update sends no left
-    parts.disk = { ready: !!disk, disk, reason: disk ? '' : hardwareDiskWait(f.diskWait) };
+    parts.disk = { ready: !!disk, disk, reason: disk ? '' : hardwareDiskWait(f.disk ? null : f.diskWait) };
     return { hours, words: hardwareHorizonWords(hours), daily, parts, basedOn: f.basedOnPoints || 0, method: f.method || '', check: f.check || null };
 }
 

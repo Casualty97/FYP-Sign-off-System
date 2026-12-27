@@ -150,12 +150,12 @@ test('a page that is newer than the server it asks has no time, and it does not 
     delete old.forecast.disk.left;
     const info = hardware.hardwareForecastInfo(old.forecast);
     hardware.renderHardwareForecast(old.forecast, null);
-    assert.match(hardware.hardwareForecastFacts('disk', info, 88).join(' | '), /Disk full in,–/);
+    assert.match(hardware.hardwareForecastFacts('disk', info, 88).join(' | ').replace(/,\s*/g, ' '), /could not be read just now \| Disk full in –/);
     const widgets = vm.createContext({ window: { matchMedia: () => ({ matches: true }) }, console: quiet, setTimeout, performance, escapeHtmlSafe: String, uiIcon: () => '', fetch: async () => ({ ok: true, status: 200, json: async () => old }) });
     vm.runInContext(read('frontend/admin/js/dashboardWidgets.js') + '\nthis.widgets = dashboardWidgets;', widgets);
     const it = { type: 'forecast', size: 'M' };
     await widgets.widgets.load(widgets.widgets.needsOf(it));
-    assert.doesNotMatch(plain(widgets.widgets.html(it, { w: 400, h: 170 }, 'Disk forecast')), /until the disk is full|undefined|NaN/);
+    assert.match(plain(widgets.widgets.html(it, { w: 400, h: 170 }, 'Disk forecast')), /The disk readings could not be read just now/);
     const was = card.mtlRoomState.data;
     card.mtlRoomState.data = { ...was, diskState: 'filling', diskKind: undefined, leftNow: undefined, leftAfter: undefined };
     assert.match(plain(card.mtlRoom().more), /There is no recent disk forecast/);
