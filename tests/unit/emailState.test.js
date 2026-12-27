@@ -59,10 +59,10 @@ test('each kind of file gives its own code, and a login is there for the code "s
     assert.equal(said.some((line) => /made-up/.test(line)), false, 'no line holds a part of a login');
 });
 
-test('a change counts at once, and a file that went away is gone only for a server that read it', () => {
+test('a change counts at once, and a file that went away is gone only for a server that read an account in it', () => {
     put('{}');
     const { ofFile } = newServer();
-    for (const [content, code] of [['{}', 'not-set-up'], [{ gmail: login }, 'set'], [null, 'gone'], ['{"provider":', 'unreadable'], [null, 'gone'], [{ gmail: { user: 'x' } }, 'incomplete'], ['{}', 'not-set-up'], [{ custom: server, provider: 'custom' }, 'set']]) {
+    for (const [content, code] of [['{}', 'not-set-up'], [null, 'not-set-up'], [{ gmail: login }, 'set'], [null, 'gone'], ['{"provider":', 'unreadable'], [null, 'gone'], [{ gmail: { user: 'x' } }, 'incomplete'], ['{}', 'not-set-up'], [{ custom: server, provider: 'custom' }, 'set']]) {
         put(content);
         assert.equal(ofFile(), code, JSON.stringify(content));
     }

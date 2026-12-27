@@ -84,6 +84,8 @@ test('an account that is entered, damaged or deleted between two sign offs count
     assert.deepEqual(await next(() => fs.writeFileSync(kiosk.mailFile, ACCOUNT.slice(0, 50))), [true, 1], 'this server still holds the login');
     assert.deepEqual(await next(() => fs.unlinkSync(kiosk.mailFile)), [true, 1]);
     assert.deepEqual(await next(() => fs.writeFileSync(kiosk.mailFile, SHIPPED)), [false, 0]);
+    assert.deepEqual(await next(() => fs.unlinkSync(kiosk.mailFile)), [false, 0], 'a file without an account is no loss');
+    assert.deepEqual(await next(() => fs.writeFileSync(kiosk.mailFile, ACCOUNT.slice(0, 50))), [true, 0], 'an account that was taken out never sends again');
     assert.deepEqual(await next(() => fs.writeFileSync(kiosk.mailFile, '{"provider":"gmail","gmail":{"user":"made-up"}}')), [true, 0], 'half an account is tried, and it is an error');
 });
 

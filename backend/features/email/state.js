@@ -30,6 +30,8 @@ function look() {
 // not-set-up, gone, unreadable, incomplete or set. The file is only read again when it is another one now. A file that is
 // not there or cannot be read is tried again each time, because it can be fine again without a change
 let last = { mark: null, code: null };
+let letGo = () => {}; // service.js drops the login it holds once the file holds none, also when no email asks for one
+const whenEmpty = (run) => { letGo = run; };
 function ofFile() {
     const mark = store().emailConfigMark(); // before the read, so a save during it counts the next time
     if (mark === null || last.mark !== mark || last.code === 'unreadable') last = { mark, code: look() };
@@ -82,5 +84,5 @@ function ofRow({ status, summary } = {}) {
     return { code, fault: isFault(code), words: WORDS[code] };
 }
 
-module.exports = { ofFile, flagsForVisitors, missingIn, providerOf, NEEDS, WORDS, FILE_FAULTS, keep, newestCheck, current, ofRow };
+module.exports = { ofFile, whenEmpty, flagsForVisitors, missingIn, providerOf, NEEDS, WORDS, FILE_FAULTS, keep, newestCheck, current, ofRow };
 // <Jun Kai end>
