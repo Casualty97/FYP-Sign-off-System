@@ -6388,7 +6388,12 @@ input:checked + .slider:before {
     font-size: 20px;
     cursor: pointer;
     color: inherit;
-    opacity: 0.7;
+    /* <Jun Kai start> wide enough to hit, and dark enough to read */
+    min-width: 24px;
+    min-height: 24px;
+    padding: 0;
+    opacity: 0.85;
+    /* <Jun Kai end> */
     transition: opacity 0.2s ease;
 }
 
@@ -8867,8 +8872,8 @@ html[data-theme="dark"] .ui-pager-status.is-error { color: #fca5a5; }
 
 /* <Jun Kai start> the rebuilt list pages and AI Settings use the same darker greys as Health and Hardware: their table
    headings were 4.3:1 on the heading tint (the dark mode values stay the same as the rest of the page) */
-#feedback-data-page, #archive-page, #audit-page, #lost-found-page, #ai-settings-page { --color-dark-gray: #475569; --color-muted: #5c6a80; }
-html[data-theme="dark"] :is(#feedback-data-page, #archive-page, #audit-page, #lost-found-page, #ai-settings-page) { --color-dark-gray: #a7b4c4; --color-muted: #94a3b8; }
+#feedback-data-page, #archive-page, #audit-page, #lost-found-page, #ai-settings-page, .users-dialog, .kit-viewer { --color-dark-gray: #475569; --color-muted: #5c6a80; }
+html[data-theme="dark"] :is(#feedback-data-page, #archive-page, #audit-page, #lost-found-page, #ai-settings-page, .users-dialog, .kit-viewer) { --color-dark-gray: #a7b4c4; --color-muted: #94a3b8; }
 /* <Jun Kai end> */
 
 /* <Jun Kai start> tabs (kit): a row of tab buttons under a card's top edge, each with an optional count */
