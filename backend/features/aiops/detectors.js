@@ -158,8 +158,7 @@ function listText(names) {
 const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
 // old console messages start with an emoji; incident texts quote the words only
 const EMOJI = /[\p{Extended_Pictographic}\u{FE0F}\u{200D}]+\s*/gu;
-// A value can hold the sign that ends it ("Mary O'Brien", a comment of a visitor): the quote goes on over a sign with a letter on both sides, or
-// when the next one can only be an end. MySQL writes known words behind a value. One that never ends was cut off: it goes on to the end of the line
+// A value can hold the sign that ends it ("Mary O'Brien", a comment of a visitor): the quote goes on over a sign with a letter on both sides, or when the next one can only be an end. MySQL writes known words behind a value. One that never ends was cut off: it goes on to the end of the line
 const inside = (sign, or = '') => `(?:[^${sign}\\n]|${sign}(?=[^"${sign}\\n]*[^\\s"'([{=:,@]${sign}(?!\\w)${or})){0,300}`, MYSQL = "'(?<=(?:Duplicate entry|value:|near) ').*";
 const QUOTED = new RegExp(`(?:${MYSQL}'(?= for (?:key|column|function)\\b| at line\\b|(?<=value: '.*)(?:\\n|$))|"${inside('"')}"|'(?<!\\w')${inside("'", "|(?<=\\w')\\w")}'(?!\\w))(?:(?:[^"'\\n]|(?<=\\w)'(?=\\w)){0,100} …$)?|${MYSQL}|["'](?<=^(?:.*\\W)?.)(?:.{100,}|.* …)$`, 'g');
 const MAY_NAME = /^(?=[^]*(?:@|%40|uploads|\.(?:png|jpe?g|gif|webp)\b))[^]*$/i; // the whole text, when it can hold an email address or a photo. Most have none, and the search takes long
