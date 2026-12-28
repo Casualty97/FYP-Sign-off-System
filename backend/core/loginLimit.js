@@ -10,6 +10,8 @@
 // never go over the two numbers above. A try without a place waits for one and is not refused, so many right sign-ins
 // at once from one shared address all work, and only passwords that were really wrong lock anything.
 // Kept in memory: a restart of the server clears it.
+const { AsyncResource } = require('async_hooks');
+
 const MAX_PER_NAME = 5;
 const MAX_PER_ADDRESS = 20;
 const WINDOW_MS = 15 * 60 * 1000;
@@ -81,6 +83,7 @@ const isWrongPassword = (err) => !err.code && !err.fatal && err.message !== 'Aut
 //   { late: true }                    no answer within ANSWER_MS. A wrong one that is found out later still counts
 //   { err, user, locked }             what look answered; locked is true when this wrong password started a lock
 function signIn(username, address, look) {
+    look = AsyncResource.bind(look); // a try that waited is started by the end of another one, but it belongs to its own request
     return new Promise((resolve, reject) => {
         const turn = { limits: limitsOf(username, address), waiting: true };
         let holdsPlace = false;
