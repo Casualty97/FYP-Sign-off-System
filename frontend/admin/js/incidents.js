@@ -515,7 +515,7 @@ async function loadIncidentDetail(id) {
         // a refresh that fails keeps the story already shown
         const before = incidentsDetail.get(key);
         if (!before || before.error) incidentsDetail.set(key, { error: error.message });
-        else incidentsDetail.set(key, { ...before, lateAt: performance.now() }); // <Jun Kai/> maintenanceBurst.js says that it is old
+        else incidentsDetail.set(key, { ...before, late: (before.late || 0) + 1, lateAt: performance.now() }); // <Jun Kai/> maintenanceBurst.js says that it is old
     } finally {
         incidentsDetailLoading.delete(key);
         incidentsDetailStale.delete(key);

@@ -38,7 +38,7 @@ for (const [row, burst, step, button, found, worked] of [
     [1, answer([mail(38, 1)], { free: GB / 5 }), 'Free some space on this drive with the steps below.', 'data-act="hardware">Open Hardware', 'The drive of the kiosk is full: 204 MB free.', `${WORKED} the card "Disk space"`],
     [1, answer([kind('room', 3, 4)]), 'Look whether a drive of the server PC is still full, with the steps below.', null, 'An error of 1:56 pm says that a drive has no space. The drive of the kiosk has 212.0 GB free.', 'The kiosk cannot check by itself'],
     [2, answer([mail(38, 1), OTHER], { mail: 'refused', open: { mail: 7 } }), 'Open the incident of the email.', 'data-act="open-inc" data-inc="7">Open that incident', '38 of 41 errors are about the email: Cannot log in to the mail server.', `${WORKED} a visitor email goes out.`],
-    [2, answer([mail(38, 1)], { mail: 'unreachable' }), 'Look whether the server PC has internet, with the steps below.', null, 'All 38 errors are about the email: Cannot reach the mail server.', WORKED],
+    [2, answer([mail(38, 1)], { mail: 'unreachable' }), 'Look whether the server PC has internet. | The steps are below.', null, 'All 38 errors are about the email: Cannot reach the mail server.', WORKED],
     [3, answer([mail(9, 4)], { half: 'email', ...FAILED, ...out(15, 3), tries: [{ id: 812, at: NOW - 4 * MIN, half: 'email' }] }), TEAM, FILE, 'Some emails go out, others do not: 4 did not go out.', WORKED],
     [4, answer([mail(9, 4)], { ...FAILED, ...out(2) }), SEND, SIGN_OFF, 'An email went out again at 1:58 pm. 4 visitor emails did not go out.', `${WORKED} no failed visitor email is left.`],
     [5, answer([mail(9, 4)], { login: 20, checking: true }), 'Wait a moment.', null, 'The email is checked again in about a minute.', 'The answer comes here by itself.'],
@@ -64,10 +64,10 @@ for (const [row, burst, step, button, found, worked] of [
 
 test('what follows a step, the newest line and the lists of steps stand in the panel too', () => {
     const { draw, html } = pageOf(), has = (burst, ...parts) => { const text = draw(burst); for (const part of parts) assert.ok(text.includes(part), `${part}: ${text}`); };
-    has(answer([mail(9, 4)], { ...FAILED, ...out(2) }), 'press "Send the email again". | Then do the same for the other 3: this panel names them one by one. | Why: ', 'The error lines9 errors, all the same |', 'Ruled out The drive of the kiosk is full 212.0 GB free');
-    has(answer([OTHER, db(9, 3)]), 'The newest line: A line about nothing known |', 'The error lines12 errors, 2 different texts |', 'in 12 ms at 2:00 pm. Nothing to repair. |');
+    has(answer([mail(9, 4)], { ...FAILED, ...out(2) }), 'press "Send the email again". | Then do the same for the other 3: this panel names them one by one. | Why: ', 'The error linesall the same |', 'Ruled out The drive of the kiosk is full 212.0 GB free');
+    has(answer([OTHER, db(9, 3)]), 'The newest line: A line about nothing known |', 'The error lines2 different texts |', 'in 12 ms at 2:00 pm. Nothing to repair. |');
     has(answer([mail(38, 1), OTHER, db(2, 1)], { mail: 'refused' }), 'Not known: what 3 of the errors mean. A technician has to read them. After your next step: give the error lines to the technical team. They are in the incident file, which you can print.', 'its errors go on. After your next step: give the error lines');
-    const both = pageOf(); both.draw(answer([db(38, 1), OTHER])); assert.deepEqual(['technical team', 'data-act="file"'].map((part) => both.html().split('<details')[0].split(part).length), [3, 3], 'the step of the unknown lines stands at the first of the two that are not known'); // and once on the left
+    const both = pageOf(); assert.match(both.draw(answer([db(38, 1), OTHER])), /Not known: what 3 of the errors mean\. A technician has to read them\. Your next step is the right one for this too\. \| Not known/); assert.deepEqual(['technical team', 'data-act="file"'].map((part) => both.html().split('<details')[0].split(part).length), [2, 2], 'the same step is not said twice');
     has(answer([kind(null, 1, 1)]), 'The error lines1 error |');
     const once = pageOf(); assert.ok(!once.draw(answer([mail(38, 1), OTHER], { mail: 'refused' })).includes('The kiosk does not know'), 'the lines of no part are named once');
     assert.match(once.html(), /which you can print\.<\/small><button[^>]*data-act="file"/);
@@ -98,8 +98,8 @@ test('a fact that could not be read is named with its reason, and what only fits
 
 test('the rules have answered already, so only the local AI adds a box, and it changes no step', () => {
     const burst = answer([OTHER]), off = pageOf().draw(burst), on = pageOf({ ai: true }).draw(burst);
-    const rules = (more) => ({ ...ROW, ...more, advice: { source: 'rules', summary: 'x', causes: [{ cause: 'The database was away' }], ...more } }), asks = (row) => /AI adviser(?!.*The database was away).*?(has not looked|gave no answer).*Ask the AI adviser/.exec(pageOf({ ai: true }).draw(burst, row))?.[1];
-    assert.deepEqual([asks(rules()), asks(rules({ fallbackReason: 'x' }))], ['has not looked', 'gave no answer'], 'the general causes of the rules stay hidden with the AI on too');
+    const rules = (more) => ({ ...ROW, ...more, advice: { source: 'rules', summary: 'x', causes: [{ cause: 'The database was away' }], ...more } }), asks = (row) => /AI adviser(?!.*The database was away).*?(There is no answer).*Ask the AI adviser/.exec(pageOf({ ai: true }).draw(burst, row))?.[1];
+    assert.deepEqual([asks(rules()), asks(rules({ fallbackReason: 'x' }))], ['There is no answer', 'There is no answer'], 'the general causes of the rules stay hidden with the AI on too');
     assert.doesNotMatch(pageOf({ ai: true }).draw(answer([OTHER], { closed: true }), rules({ status: 'resolved', resolved_at: iso(NOW - MIN) })), /adviser|away/);
     assert.match(pageOf().draw(burst, { ...ROW, advice: { source: 'llm', summary: 'words', causes: [] } }), /AI/, 'an advice that was saved stays');
     assert.deepEqual([/Get advice from the rules|Advice from rules/.test(off), /AI adviser/.test(on), on.startsWith(off.split(' | For the')[0])], [false, true, true]);
@@ -140,7 +140,7 @@ test('a line stays text, also with HTML in it', () => {
     // the incident file has the same lines, each with its part, and no list when there are none
     const file = (burst) => { page.set({ data: { burst } }); return page.run('maintenanceBurst.file(data)'); };
     assert.equal(words(file(answer([kind(null, 3, 1, { line: '<b>x</b>' }), mail(9, 1, { code: 'EAUTH 535' })]))), 'The error lines | 1:59 pm&lt;b&gt;x&lt;/b&gt; 3 times, of no part that the kiosk knows | 1:59 pmA line about email 9 times, about the email, code EAUTH 535 |');
-    assert.match(words(file(answer(Array.from({ length: 32 }, () => OTHER)))), /\| And 2 more different texts\. \|$/); assert.match(draw(answer(Array.from({ length: 31 }, () => OTHER))), /The error lines93 errors, 31 different texts \|.*And 1 more different text\. \|/);
+    assert.match(words(file(answer(Array.from({ length: 32 }, () => OTHER)))), /\| And 2 more different texts\. \|$/); assert.match(draw(answer(Array.from({ length: 31 }, () => OTHER))), /The error lines31 different texts \|.*And 1 more different text\. \|/);
     assert.deepEqual([file(undefined), file(answer([], { free: 1 }))], ['', '']);
     page.set({ row: ROW, data: { burst: answer([mail(9, 1)]) } });
     assert.match(words(page.run('miFileChanges({}, row, data)')), /The error lines \| 1:59 pmA line about email 9 times, about the email/);
@@ -166,18 +166,19 @@ test('while the email is checked again the panel keeps its row and asks every 3 
 });
 
 test('an answer that cannot be read again says so, gives no old step, and is asked for every 10 seconds', async () => {
-    const { page, draw, asked, at, html } = pageOf(), burst = answer([db(38, 3)]), real = incidentPage(NOW), ends = [], late = (ms) => page.run(`incidentsDetail.set('12', { ...incidentsDetail.get('12'), lateAt: ${ms} })`);
+    const { page, draw, asked, at, html } = pageOf(), burst = answer([db(38, 3), mail(1, 4)], out(2)), real = incidentPage(NOW), ends = [], late = (ms, times) => page.run(`incidentsDetail.set('12', { ...incidentsDetail.get('12'), late: ${times}, lateAt: ${ms} }); miFaultView(document.getElementById('mt-fault'))`);
     assert.match(draw(burst), /Your next step \| Nothing to repair/);
-    late(at.now += 4000); at.now += 3000; asked.length = 0; page.run("miFaultView(document.getElementById('mt-fault'))");
+    const good = html(); late(at.now, 1); assert.deepEqual([html() === good, asked.at(-1)], [true, 10000], 'one failed read changes nothing for the reader');
+    asked.length = 0; at.now += 7000; late(at.now - 3000, 2);
     assert.match(words(html()), /Your next step \| Wait a moment\. \| If the top.*Why: This incident could not be read again since [^|]*pm, so its step.*What was found \| The database answers again/);
     assert.deepEqual([/Nothing to repair/.test(html()), /mt-flag is-past/.test(html()), asked.filter(Number).at(-1)], [false, true, 7000]);
     assert.match(draw({ ...burst }), /Your next step \| Nothing to repair/, 'a new answer ends it');
-    draw(answer([OTHER])); late(at.now); page.run("miFaultView(document.getElementById('mt-fault'))"); assert.match(html(), /mt-flag is-past/, 'an old answer has no red mark');
+    draw(answer([mail(38, 1), OTHER], { mail: 'refused' })); late(at.now, 2); assert.ok(/mt-flag is-past/.test(html()) && !/After your next step|burst-mail/.test(html()), 'an old answer has no red mark and no step at all');
     // the page itself: a request that hangs is given up, and the story that was read before stays
     real.set({ performance: { now: () => 5 }, AbortSignal: Object.assign(function () {}, { timeout: (ms) => ms }), incidentsFetch: (url, { signal }) => new Promise((done, stop) => { ends.push([() => stop(new Error('No answer in time')), signal]); }) });
     real.run("incidentsDetail.set('12', { data: 1 })"); const [again, first] = [real.run("loadIncidentDetail('12')"), real.run("loadIncidentDetail('13')")];
     assert.deepEqual(ends.map(([, ms]) => ms), [30000, 30000]); ends.forEach(([run]) => run()); await Promise.all([again, first]);
-    assert.equal(real.run("JSON.stringify([incidentsDetail.get('12'), incidentsDetail.get('13'), incidentsDetailLoading.size])"), '[{"data":1,"lateAt":5},{"error":"No answer in time"},0]');
+    assert.equal(real.run("JSON.stringify([incidentsDetail.get('12'), incidentsDetail.get('13'), incidentsDetailLoading.size])"), '[{"data":1,"late":1,"lateAt":5},{"error":"No answer in time"},0]'); real.run("loadIncidentDetail('12')"); ends.at(-1)[0](); await new Promise(setImmediate); assert.equal(real.run("incidentsDetail.get('12').late"), 2);
 });
 
 test('"Check again" runs the check of the visitor path, asks the mail server when the email has errors, and reads the incident again', async () => {

@@ -5,7 +5,7 @@
 // and with the look of the step by step help (maintenanceGuide.js), and asks for them again when something can have changed.
 const maintenanceBurst = (() => {
     const AGAIN_MS = 3000, AGAIN_FOR_MS = 20000; // while the email is being checked the panel asks every 3 seconds, for at most 20
-    const LATE_MS = 10000, OLD_MS = 60000; // after a read that failed the panel asks again in 10 seconds, else after a minute: the entry in the list can stay the same while the email or the database works again
+    const LATE_MS = 10000, OLD_MS = 60000; // after a read that failed the panel asks again in 10 seconds (one failed read changes nothing on the page), else after a minute: the entry in the list can stay the same while the email or the database works again
     const st = new Map(); // of each incident: { data, at and time (when it came), since (the check that runs), shown (the answer on the page and its steps), painted, timer }
     const TAGS = { shown: ['shown', 'Shown'], points: ['supported', 'Points to it'], out: ['ruled-out', 'Ruled out'], unknown: ['not-checked', 'Not known'] };
     // the buttons of the answer: data-act of maintenanceIncidents.js, or of press() below
@@ -48,13 +48,14 @@ const maintenanceBurst = (() => {
 
     // burst: the answer of the server. view: { admin, steps (the drawn steps of the server), check (the button "Check again"), again (a line while it is checked), late (the time of an answer that could not be read again), flag }
     function panel(burst, view) {
-        const kinds = list(burst.lines && burst.lines.kinds), more = (burst.lines && burst.lines.more) || 0, folded = kinds.length ? fold('lines', 'The error lines', burst.lines.total + (burst.lines.total === 1 ? ' error' : ' errors, ' + (kinds.length === 1 ? 'all the same' : kinds.length + more + ' different texts')), linesHtml(kinds, false, more)) : '';
+        const kinds = list(burst.lines && burst.lines.kinds), more = (burst.lines && burst.lines.more) || 0, folded = kinds.length ? fold('lines', 'The error lines', kinds.length > 1 ? kinds.length + more + ' different texts' : burst.lines.total === 1 ? '1 error' : 'all the same', linesHtml(kinds, false, more)) : '';
         const parts = (some) => ({ next: '', found: '', all: '', note: '', ...some });
         if (!burst.step) return parts({ found: '<h4>What was found</h4>' + view.flag + (kinds.length ? '<h5>The error lines</h5>' + linesHtml(kinds, false, more) : '') });
         // the lines of no part stand first in notKnown. Their step goes there, so that the panel names them once
-        const unknown = list(burst.others).find((o) => o.part === null), after = (o) => (o.button ? 'After your next step: ' + lower(says(o.step, o.admin, view.admin)) : o.step);
-        const rows = [...list(burst.others).filter((o) => o !== unknown).map((o) => ['clock', 'lead', o.found, after(o), o.button]),
-            ...list(burst.notKnown).map((n, i) => ['minus', 'unknown', 'Not known: ' + lower(n.what) + '.', miUpper(n.why) + '.' + (unknown && !i ? ' ' + after(unknown) : ''), unknown && !i ? unknown.button : null])];
+        const unknown = list(burst.others).find((o) => o.part === null), same = (o) => (o.button || {}).kind === 'file' && (burst.step.button || {}).kind === 'file', link = (o) => (view.late || same(o) ? null : o.button);
+        const after = (o) => (view.late ? '' : same(o) ? 'Your next step is the right one for this too.' : o.button ? 'After your next step: ' + lower(says(o.step, o.admin, view.admin)) : o.step);
+        const rows = [...list(burst.others).filter((o) => o !== unknown).map((o) => ['clock', 'lead', o.found, after(o), link(o)]),
+            ...list(burst.notKnown).map((n, i) => ['minus', 'unknown', 'Not known: ' + lower(n.what) + '.', miUpper(n.why) + '.' + (unknown && !i ? ' ' + after(unknown) : ''), unknown && !i ? link(unknown) : null])];
         return parts({
             next: nextHtml(burst, view),
             found: '<h4>What was found</h4><div class="mt-flag' + (burst.step.done || view.late ? ' is-past' : '') + '"><span>' + miEsc(burst.found) + (burst.readAt && burst.row !== 5 ? ' <small class="mt-soft">Checked at ' + miEsc(miClock(burst.readAt)) + '</small>' : '') + '</span>' + view.check + '</div>' + (burst.line ? p('The newest line: ' + burst.line, 'mt-soft') : '') +
@@ -85,7 +86,7 @@ const maintenanceBurst = (() => {
         if (!burst.closed) plan(s, key, entry.lateAt ? LATE_MS - (now - entry.lateAt) : waits ? AGAIN_MS : OLD_MS - (now - s.at));
         const draw = kept || { burst, steps };
         return panel(draw.burst, {
-            admin: incidentsIsAdmin(), late: entry.lateAt ? s.time : '', again: waits && burst.row !== 5 || kept ? 'The email is being checked again.' : '', flag: miFlagHtml(data.incident), steps: draw.steps,
+            admin: incidentsIsAdmin(), late: entry.late > 1 ? s.time : '', again: waits && burst.row !== 5 || kept ? 'The email is being checked again.' : '', flag: miFlagHtml(data.incident), steps: draw.steps,
             check: '<button type="button" class="mt-btn" data-act="again"' + (mt.checking || busy ? ' aria-disabled="true">Checking' : '>Check again') + '</button>'
         });
     }

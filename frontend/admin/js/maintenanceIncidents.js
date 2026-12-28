@@ -663,7 +663,7 @@ function miAdviserHtml(inc) {
     else if (done) inner = '<p class="mt-soft">No advice was given for this one.</p>';
     // AI off or not running: the built in rules still answer
     else if (!on) inner = '<p class="mt-soft">Fixed rules look at the readings and at earlier incidents like this one.</p><div class="mt-btns"><button type="button" class="mt-btn" data-act="ask">Get advice from the rules</button></div>';
-    else inner = '<p class="mt-soft">The AI adviser ' + (answered && inc.advice && inc.advice.fallbackReason ? 'gave no answer' : 'has not looked at this one yet') + '.</p><div class="mt-btns"><button type="button" class="mt-btn" data-act="ask">Ask the AI adviser</button></div>';
+    else inner = '<p class="mt-soft">' + (answered ? 'There is no answer from the AI adviser yet.' : 'The AI adviser has not looked at this one yet.') + '</p><div class="mt-btns"><button type="button" class="mt-btn" data-act="ask">Ask the AI adviser</button></div>';
     const again = advice && !done && on && !inc.adviceBusy ? '<button type="button" class="ui-link" data-act="ask">' + (advice.source === 'llm' ? 'Ask again' : 'Ask the AI adviser') + '</button>' : '';
     // the box is titled by where its advice came from, not by the feature
     const fromAi = advice ? advice.source === 'llm' : on;
