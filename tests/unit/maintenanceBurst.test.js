@@ -59,10 +59,22 @@ for (const [row, burst, step, button, found, worked] of [
     assert.equal(/Notepad/.test(text), row === 12); // the log files are only for the technical team
 });
 
+test('what follows a step, the newest line and the lists of steps stand in the panel too', () => {
+    const { draw, html } = pageOf(), has = (burst, ...parts) => { const text = draw(burst); for (const part of parts) assert.ok(text.includes(part), `${part}: ${text}`); };
+    has(answer([mail(9, 4)], { ...FAILED, ...out(2) }), 'press "Send the email again". | Then do the same for the other 3. | Why: ', 'The error lines1 kind |', 'Ruled out The drive of the kiosk is full 212.0 GB free');
+    has(answer([OTHER, db(9, 3)]), 'The newest line: A line about nothing known |', 'The error lines2 kinds |');
+    has(answer([kind('room', 3, 1)]), 'look for a drive that is nearly full');
+    has(answer([mail(38, 1)], { mail: 'refused' }), 'Only that person should make a new password.');
+    has(answer([mail(9, 1, { code: 'EMESSAGE 552' })], { half: 'email', ...FAILED }), 'After their answer, open sign off 812 and press "Send the email again". | Open sign off 812 |');
+    has(answer([mail(9, 1, { code: 'EMESSAGE 552' })], { half: 'email' }), 'After their answer, a System Admin presses "Send test" on the Mail Account page. | You see');
+    assert.doesNotMatch(html(), /burst-signoff/);
+});
+
 test('a step for a System Admin says so to everybody else, and they get no button that they cannot use', () => {
     const [send, mailSteps] = [answer([mail(9, 4)]), answer([mail(38, 1), OTHER], { mail: 'refused' })];
     for (const [role, text] of [['system_admin', 'Your next step | Press "Send test" on the Mail Account page.'], ['admin', 'Your next step | Ask a System Admin to press "Send test" on the Mail Account page.']]) {
         const { draw, html } = pageOf({ role });
+        assert.equal(draw(answer([OTHER, mail(1, 4)])).includes('Ask a System Admin to press "Send test"'), role === 'admin', 'the same for the other parts');
         assert.deepEqual([draw(send).includes(text), html().includes('burst-mail'), draw(mailSteps).includes(role === 'admin' ? 'Ask a System Admin to open the Mail Account page.' : 'Open the Mail Account page.'), html().includes('burst-mail')], [true, role !== 'admin', true, role !== 'admin'], role);
     }
 });
@@ -78,6 +90,7 @@ test('a fact that could not be read is named with its reason, and what only fits
 
 test('the rules have answered already, so only the local AI adds a box, and it changes no step', () => {
     const burst = answer([OTHER]), off = pageOf().draw(burst), on = pageOf({ ai: true }).draw(burst);
+    assert.match(pageOf().draw(burst, { ...ROW, advice: { source: 'llm', summary: 'words', causes: [] } }), /AI/, 'an advice that was saved stays');
     assert.deepEqual([/Get advice from the rules|Advice from rules/.test(off), /AI adviser/.test(on), on.startsWith(off.split(' | For the')[0])], [false, true, true]);
 });
 
@@ -85,6 +98,9 @@ test('a closed incident shows its error lines and no next step, and an older ser
     const closed = { ...ROW, status: 'resolved', resolved_at: iso(NOW - MIN), resolved_by: 'auto' }, text = pageOf().draw(answer([mail(38, 1)], { closed: true }), closed);
     assert.match(text, /How it ended.*The error lines \| 1:59 pm ?A line about email ?38 times/);
     assert.doesNotMatch(text, /Your next step|Check again|Ruled out/);
+    const { page, draw, asked } = pageOf(); // it does not ask again, and while it is read it promises no step
+    draw(answer([mail(38, 1)], { closed: true }), closed);
+    assert.deepEqual([asked.filter(Number), page.run("incidentsDetail.clear(); mi.seen.clear(); maintenanceBurst.parts('12', null)")], [[], null]);
     assert.match(pageOf().draw(undefined), /Your next step.*Notepad.*Flagged/);
 });
 
@@ -102,6 +118,7 @@ test('the errors can stop while a step is left, and then nobody reads "Nothing t
     assert.match(page.run("maintenanceBurst.parts('12', null).next"), /could not be read\. Reload the page/);
     page.run("mi.faultId = '13'");
     assert.equal(page.run('miIsOver(row)'), true, 'only the panel that is open');
+    for (const more of [{ test: true }, { detector: 'cpu' }, { kind: 'new' }]) { page.set({ row: { ...gone, ...more } }); assert.equal(page.run("mi.faultId = '12'; maintenanceBurst.left(row, null)"), false); }
 });
 
 test('a line stays text, also with HTML in it', () => {
@@ -112,6 +129,8 @@ test('a line stays text, also with HTML in it', () => {
     const file = (burst) => { page.set({ data: { burst } }); return page.run('maintenanceBurst.file(data)'); };
     assert.equal(words(file(answer([kind(null, 3, 1, { line: '<b>x</b>' }), mail(9, 1, { code: 'EAUTH 535' })]))), 'The error lines | 1:59 pm&lt;b&gt;x&lt;/b&gt; 3 times, of no part that the kiosk knows | 1:59 pmA line about email 9 times, about the email, code EAUTH 535 |');
     assert.deepEqual([file(undefined), file(answer([], { free: 1 }))], ['', '']);
+    page.set({ row: ROW, data: { burst: answer([mail(9, 1)]) } });
+    assert.match(words(page.run('miFileChanges({}, row, data)')), /The error lines \| 1:59 pmA line about email 9 times, about the email/);
 });
 
 test('while the email is checked again the panel keeps its row and asks every 3 seconds, for 20 at most', () => {
@@ -121,17 +140,30 @@ test('while the email is checked again the panel keeps its row and asks every 3 
     assert.deepEqual(seen, [['Open', false, 60000], ['Open', true, 3000], ['Open', true, 3000], ['Wait', false, 60000], ['Open', false, 60000], ['Open', false, 20000]]);
     const opened = pageOf();
     assert.match(opened.draw(during), /Your next step \| Wait a moment/, 'a panel that was just opened has no row to keep');
+    at.now += 3000;
+    assert.doesNotMatch(opened.draw({ ...during }), /checked again\. \|/, 'and shows its own words while it waits');
+    const refused = answer([mail(9, 4)], { mail: 'refused' }), all = pageOf(), first = all.draw(refused); // the list of steps stays too
+    assert.equal(all.draw({ ...during }).replace(`${AGAIN} | `, ''), first);
+    assert.match(all.draw(answer([db(38, 1), mail(9, 4)], { login: 20, checking: true })), /Your next step \| Give the error lines.*being checked again/, 'a new row is shown at once');
     draw(before); at.now += 50000;
     assert.match(draw({ ...during }), /Your next step \| Wait a moment/, 'nor has one that was closed for a while');
 });
 
 test('"Check again" runs the check of the visitor path, asks the mail server when the email has errors, and reads the incident again', async () => {
-    const { draw, press, page } = pageOf();
+    const { draw, press, page, asked } = pageOf();
     draw(answer([mail(9, 4), OTHER], FAILED));
     assert.deepEqual(await press('again'), [true, 'path', '/api/admin/email/status?refresh=1', 'list', 'incident 12']);
     draw(answer([OTHER, db(9, 1)]));
     assert.deepEqual([await press('again'), await press('burst-health'), await press('burst-mail'), await press('file')], [[true, 'path', 'list', 'incident 12'], [true, 'health'], [true, 'email-management'], [false]]);
     assert.deepEqual([await press('burst-signoff', '812'), page.run('location.hash')], [[true], '#signoff=812']);
+    // the page calls it for every press, and when it is time it asks only for a panel that is open
+    page.run("mi.faultId = '12'; el.dataset.act = 'burst-health'; miAct({ target: { closest: () => el } })");
+    const timer = []; page.set({ setTimeout: (run, ms) => ms === 60000 && timer.push(run), mtOpen: true }); page.run("document.getElementById = ((was) => (id) => (id === 'maintenance-page' ? { classList: { contains: () => mtOpen } } : was(id)))(document.getElementById)"); draw(answer([OTHER], { free: 5e12 })); page.run("mi.faultId = '12'"); asked.length = 0;
+    timer.at(-1)(); page.set({ mtOpen: false }); timer.at(-1)(); page.set({ mtOpen: true }); page.run("mi.faultId = '13'"); timer.at(-1)();
+    assert.deepEqual(asked, ['incident 12']); page.set({ mtOpen: false });
+    draw(answer([OTHER, mail(1, 4)])); assert.ok((await press('again')).includes('/api/admin/email/status?refresh=1'), 'also when the email is not the biggest part');
+    draw(answer([OTHER])); page.run('mt.checking = true');
+    assert.deepEqual([await press('again'), /\| Checking \|/.test(draw(answer([OTHER])))], [[true], true], 'the check of the visitor path runs already'); page.run('mt.checking = false');
     // when the sheet of the sign off closes, the keyboard goes back into the panel
     const later = [], went = [], sheet = { addEventListener: (name, run) => later.push(name, run) };
     page.set({ sheet, went, setTimeout: (run) => run() });
@@ -149,5 +181,7 @@ test('"Check again" runs the check of the visitor path, asks the mail server whe
     assert.match(draw(answer([mail(9, 4)], FAILED)), /\| Check again \|/);
     draw(undefined);
     assert.deepEqual(await press('again'), [false], 'an older server: as before');
+    asked.length = 0; for (const burst of [undefined, answer([OTHER])]) { draw(burst); page.run("mi.faultId = '12'; maintenanceBurst.ask()"); }
+    assert.deepEqual(asked.filter((one) => !Number(one)), ['incident 12'], 'and nothing is asked for it');
 });
 // <Jun Kai end>

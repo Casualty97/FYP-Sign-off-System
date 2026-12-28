@@ -6,7 +6,7 @@
 const maintenanceBurst = (() => {
     const AGAIN_MS = 3000, AGAIN_FOR_MS = 20000; // while the email is being checked the panel asks every 3 seconds, for at most 20
     const OLD_MS = 60000; // the entry in the list can stay the same while the email or the database works again
-    const st = new Map(); // of each incident: { data, at, since (the check that runs), shown (the answer on the page), painted, timer }
+    const st = new Map(); // of each incident: { data, at, since (the check that runs), shown (the answer on the page and its steps), painted, timer }
     const TAGS = { shown: ['shown', 'Shown'], points: ['supported', 'Points to it'], out: ['ruled-out', 'Ruled out'], unknown: ['not-checked', 'Not known'] };
     // the buttons of the answer: data-act of maintenanceIncidents.js, or of press() below
     const ACTS = { incident: 'open-inc', file: 'file', disk: 'hardware', health: 'burst-health', mail: 'burst-mail', signoff: 'burst-signoff' };
@@ -48,7 +48,7 @@ const maintenanceBurst = (() => {
     function panel(burst, view) {
         const kinds = list(burst.lines && burst.lines.kinds), folded = kinds.length ? fold('lines', 'The error lines', kinds.length + (kinds.length === 1 ? ' kind' : ' kinds'), linesHtml(kinds)) : '';
         const parts = (more) => ({ next: '', found: '', all: '', note: '', ...more });
-        if (burst.closed || !burst.step) return parts({ found: '<h4>What was found</h4>' + view.flag + (kinds.length ? '<h5>The error lines</h5>' + linesHtml(kinds) : '') });
+        if (!burst.step) return parts({ found: '<h4>What was found</h4>' + view.flag + (kinds.length ? '<h5>The error lines</h5>' + linesHtml(kinds) : '') });
         const rows = [...list(burst.others).map((o) => ['clock', 'lead', o.found, says(o.step, o.admin, view.admin), o.button]), ...list(burst.notKnown).map((n) => ['minus', 'unknown', 'Not known: ' + lower(n.what) + '.', miUpper(n.why) + '.', null])];
         return parts({
             next: nextHtml(burst, view),
@@ -74,13 +74,13 @@ const maintenanceBurst = (() => {
         if (now - (s.painted || 0) > 45000) s.shown = null; // the panel was closed meanwhile (an open one is drawn every 30 seconds)
         s.painted = now;
         if (s.data !== data) Object.assign(s, { data, at: now, since: burst.checking ? s.since || now : 0 });
-        const waits = burst.checking && now - s.since < AGAIN_FOR_MS, kept = waits && burst.row === 5 && s.shown;
-        if (!kept) s.shown = burst.row === 5 ? s.shown : burst;
+        const team = list(data.help && data.help.steps).filter((step) => step.team), waits = burst.checking && now - s.since < AGAIN_FOR_MS, kept = waits && burst.row === 5 && s.shown;
+        const steps = burst.step && burst.step.steps ? miStepsOf(data, false) : team.length ? fold('team', 'For the technical team', '', '<ol class="inc-steps">' + team.map((step) => '<li>' + incidentStepHtml(step.text) + '</li>').join('') + '</ol>') : '';
+        if (!kept && burst.row !== 5) s.shown = { burst, steps };
         if (!burst.closed) plan(s, key, waits ? AGAIN_MS : OLD_MS - (now - s.at));
-        const steps = list(data.help && data.help.steps), team = steps.filter((step) => step.team), draw = kept || burst;
-        return panel(draw, {
-            admin: incidentsIsAdmin(), again: waits && burst.row !== 5 || kept ? 'The email is being checked again.' : '', flag: miFlagHtml(data.incident),
-            steps: draw !== burst || !burst.step ? '' : burst.step.steps ? miStepsOf(data, false) : team.length ? fold('team', 'For the technical team', '', '<ol class="inc-steps">' + team.map((step) => '<li>' + incidentStepHtml(step.text) + '</li>').join('') + '</ol>') : '',
+        const draw = kept || { burst, steps };
+        return panel(draw.burst, {
+            admin: incidentsIsAdmin(), again: waits && burst.row !== 5 || kept ? 'The email is being checked again.' : '', flag: miFlagHtml(data.incident), steps: draw.steps,
             check: '<button type="button" class="mt-btn" data-act="again"' + (mt.checking || busy ? ' aria-disabled="true">Checking' : '>Check again') + '</button>'
         });
     }
