@@ -13,6 +13,7 @@ const scheduler = require('../serverControl/scheduler');
 const emailService = require('../email/service');
 const { FAULTS } = require('../email/mailFault'); // <Jun Kai/>
 const { emailConfigMark } = require('../email/configStore'); // <Jun Kai/>
+const mailAccount = require('../email/state'); // <Jun Kai/>
 // <Jun Kai start>
 const tabletNames = require('./tabletNames');
 const keyCheck = require('../../core/keyCheck');
@@ -162,24 +163,61 @@ function checkKiosk() {
     });
 }
 
-let emailCache = { at: 0, result: null, mark: null };
-async function checkEmail(force = false) {
-    const base = { key: 'email', label: 'Email (SMTP)' };
-    const mark = emailConfigMark(); // the answer about one mail account says nothing about the next one
-    if (!force && emailCache.result && emailCache.mark === mark && Date.now() - emailCache.at < EMAIL_CACHE_MS) return { ...emailCache.result, cached: true };
-    let result;
-    try {
-        const { value, ms } = await timed(() => withTimeout(emailService.checkEmailService(), 15000, 'SMTP check'));
-        result = value.available && value.verified
-            ? { ...base, status: 'ok', summary: `${value.service || 'SMTP'} login works, ${ms} ms`, detail: { provider: value.service, sender: value.sender }, latencyMs: ms }
-            : { ...base, status: 'down', summary: FAULTS[value.fault] || FAULTS.other, detail: { sender: value.sender, error: value.error || 'verification failed', hint: 'Check the Mail Account page' }, latencyMs: ms };
-    } catch (error) {
-        // no answer in 15 s. A check without a sender counts as a mail account that is not set up, but here one was tried
-        result = { ...base, status: 'down', summary: FAULTS.unreachable, detail: { sender: 'the saved account', error: error.message }, latencyMs: null };
-    }
-    emailCache = { at: Date.now(), result, mark };
-    return result;
+// <Jun Kai start>
+// A server that starts without the mail account file gets a new one with nothing in it (core/paths.js), so only the database
+// can tell a lost account from one that was never entered: an email went out in the last 30 days, or a login worked. An
+// archive deletes sign offs, so the first question alone is not enough
+// MySQL ends a question after 2 seconds itself: while a table is locked they would pile up and take every connection
+const HAD_ACCOUNT = ['SELECT /*+ MAX_EXECUTION_TIME(2000) */ 1 AS found FROM feedback WHERE email_sent_at >= NOW() - INTERVAL 30 DAY LIMIT 1',
+    "SELECT /*+ MAX_EXECUTION_TIME(2000) */ 1 AS found FROM health_check_results WHERE check_key = 'email' AND status = 'ok' AND checked_at >= UTC_TIMESTAMP() - INTERVAL 30 DAY LIMIT 1"];
+const { WORDS } = mailAccount;
+const notChecked = (hint, error) => ({ status: 'unknown', summary: WORDS['not-checked'], detail: { code: 'not-checked', hint, ...(error ? { error } : {}) } });
+const ENTER = 'A System Admin has to enter the account again on the Mail Account page';
+async function neverOrLost() {
+    const answers = await Promise.all(HAD_ACCOUNT.map((sql) => withTimeout(query('all', sql, []), 2000, 'MySQL').then((rows) => rows.length > 0, (error) => error.message)));
+    if (answers.includes(true)) return { status: 'down', summary: WORDS.gone, detail: { code: 'gone', hint: ENTER } };
+    const error = answers.find((answer) => answer !== false);
+    return error === undefined ? { status: 'off', summary: WORDS['not-set-up'], detail: { code: 'not-set-up' } } : notChecked('The database did not say whether a mail account got lost', error);
 }
+
+// file: what ofFile() says. A server may still hold the login it read before the file broke, and then nothing fails here yet
+async function tryLogin(file) {
+    const { value, ms } = await timed(() => withTimeout(emailService.checkEmailService(), 15000, 'SMTP check'))
+        .catch((error) => ({ value: { fault: 'unreachable', sender: 'the saved account', error: error.message }, ms: null })); // no answer in 15 s
+    const works = value.available && value.verified, broken = file === 'set' ? null : file, { sender, service: provider } = value;
+    if (works && broken) return { status: 'warn', summary: `${WORDS[broken]}. The admin server can still send for now`, detail: { code: broken, provider, sender, hint: ENTER }, latencyMs: ms };
+    if (works) return { status: 'ok', summary: `${WORDS.ready}: ${provider || 'SMTP'} login works, ${ms} ms`, detail: { code: 'ready', provider, sender }, latencyMs: ms };
+    const code = broken || (Object.hasOwn(FAULTS, value.fault) ? value.fault : 'other');
+    return { status: 'down', summary: WORDS[code], detail: { code, sender, error: value.error || 'verification failed', hint: /Mail Account page/.test(value.error) ? null : broken ? ENTER : 'Check the Mail Account page' }, latencyMs: ms };
+}
+
+// A login that works does not prove that emails go out. Only one that went out does, to a visitor or as the last test
+const NEWEST_EMAILS = `SELECT /*+ MAX_EXECUTION_TIME(2000) */ t.email_state = 'failed' AND f.email_sent_at IS NULL AS lost FROM submission_traces t
+    LEFT JOIN feedback f ON f.id = t.feedback_id WHERE t.email_state IN ('sent', 'failed') AND t.email_ms > 0 AND t.received_at BETWEEN ? AND ? ORDER BY t.received_at DESC, t.id DESC LIMIT 3`; // 0 ms: the kiosk held it back itself
+async function sendsToo(answer, before) {
+    const now = Date.now(), test = require('../email/adminRoutes').lastTest(), went = Date.parse(test?.ok ? test.at : test?.sentAt), tested = went <= now ? went : 0;
+    const rows = await withTimeout(query('all', NEWEST_EMAILS, [new Date(Math.max(tested, now - 30 * 24 * 60 * 60 * 1000)), new Date(now)]), 2000, 'MySQL').catch(() => null);
+    const lost = rows ? rows.length === 3 && rows.every((row) => row.lost) : before?.code === 'not-sent';
+    if (lost) return { ...answer, status: 'warn', summary: WORDS['not-sent'], detail: { ...answer.detail, code: 'not-sent', hint: 'A System Admin can press "Send test" on the Mail Account page to see whether the mail server takes an email' } };
+    const hint = !rows ? 'Whether the newest visitor emails went out could not be read' : rows[0]?.lost ? 'The newest visitor email was not sent' : null;
+    return hint ? { ...answer, detail: { ...answer.detail, hint } } : answer;
+}
+
+let started = 0;
+async function checkEmail(force = false) {
+    const kept = mailAccount.newestCheck();
+    if (!force && kept && Math.abs(Date.now() - kept.at) < EMAIL_CACHE_MS) return { ...kept.check, cached: true };
+    const mark = emailConfigMark(), file = mailAccount.ofFile(), at = Date.now(), nr = ++started;
+    let answer = file === 'not-set-up' ? await neverOrLost() : await tryLogin(file);
+    if (answer.status === 'ok') answer = await sendsToo(answer, kept);
+    if (emailConfigMark() !== mark) answer = notChecked('The mail account was changed during this check, so press the button again');
+    const { status, summary, detail: { code } } = answer, check = { key: 'email', label: 'Email (SMTP)', latencyMs: null, ...answer };
+    // "not checked" is no answer: the next one who asks gets a new check
+    if (code !== 'not-checked') mailAccount.keep({ mark, file, nr, at, code, status, words: status === 'ok' ? WORDS.ready : summary, check });
+    const newer = mailAccount.newestCheck(); // a check that began after this one has ended first
+    return newer && newer.nr > nr ? { ...newer.check, cached: true } : check;
+}
+// <Jun Kai end>
 
 function cpuTimes() {
     let idle = 0;
@@ -321,4 +359,4 @@ async function runAll({ refreshEmail = false, skip = [] } = {}) {
     };
 }
 
-module.exports = { runAll, checkDatabase, checkOllama, checkDisk, checkKiosk, checkEmail, checkServer, checkTablets, checkAutomation, OLLAMA_URL };
+module.exports = { runAll, checkDatabase, checkOllama, checkDisk, checkKiosk, checkEmail, newestEmail: () => mailAccount.newestCheck()?.check, checkServer, checkTablets, checkAutomation, OLLAMA_URL };

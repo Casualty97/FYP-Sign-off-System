@@ -167,7 +167,7 @@ function rfTake(data) {
 }
 
 function rfRow(t) {
-    const o = rfOutcome(t), total = rfTotal(t);
+    const end = rfOutcome(t), total = rfTotal(t), o = end.kind === 'ok' && t.email_state === 'failed' ? { kind: 'person', short: end.pill + ', but the first email failed' } : end;
     return '<button type="button" class="rf-row" data-kind="' + o.kind + '" data-trace="' + miEsc(t.id) + '" aria-haspopup="dialog" title="Open the journey of this feedback">'
         + '<i></i><time>' + miEsc(miClock(t.received_at)) + '</time><b>' + miEsc(o.short) + '</b>'
         + '<span>' + (total !== null ? miEsc(rfDur(total)) : '') + '</span></button>';
@@ -355,6 +355,7 @@ function rfLeave() {
     if (!dialog || !dialog.open) return;
     rf.leaving = true;
     dialog.close();
+    if (typeof uiDropQuestions === 'function') uiDropQuestions(); // a question about it goes with it
 }
 
 // The browser sends its close event only with the next picture it draws, and by then another journey can be open: that
@@ -438,9 +439,12 @@ function rfSheet(t) {
         + ' "The wall" is any open page with the tree of this year at the address of the kiosk server. What its screen shows is not recorded.</p></details>' + rfReplayButton();
 }
 
+// what the page knows about an email belongs to one sign off. Its number can be given again after the table was emptied
+const rfMailKey = (t) => t.feedback_id + ' ' + miMs(t.received_at);
+
 // the line of the email, with what this page knows and the server's line does not say yet: an email that was sent again
 function rfMail(t) {
-    const { email } = rf.now || {}, mail = rf.mails.get(String(t.feedback_id));
+    const { email } = rf.now || {}, mail = rf.mails.get(rfMailKey(t));
     // what the server says by now comes first: it went out, or the failed try is written down. Why nothing was sent stays, also
     // when it cannot be sent again now
     if (!mail || !email || email.ok || (mail.had !== undefined && (email.tried || null) !== mail.had)) return { email };

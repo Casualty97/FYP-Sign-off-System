@@ -85,21 +85,28 @@ function rfGo({ to, id }) {
 // "Send the email again". It asks first, because a real email goes out. The row of the sign off only tells the first email. What
 // became of this one is told here, by the feedback number, until the server has it: from the record, or from the Audit Logs
 async function rfResend() {
-    const t = rf.openTrace, id = String(t.feedback_id), link = rfLink(t);
-    if (rf.asksFirst || rf.mails.get(id)?.state === 'sending') return;
+    const t = rf.openTrace, id = String(t.feedback_id), key = rfMailKey(t), link = rfLink(t), sheet = document.getElementById('mt-journey');
+    const mine = () => !!rf.openTrace && rfMailKey(rf.openTrace) === key;
+    // whether the sheet still shows this sign off, and not one that is still being read
+    const still = () => sheet.open && !sheet.classList.contains('is-closing') && mine() && !(rf.asked && !rf.asked.quiet);
+    if (rf.asksFirst || rf.mails.get(key)?.state === 'sending' || !still()) return;
     rf.asksFirst = true;
     const go = await uiConfirm({
-        title: 'Send the thank you email now?', confirmText: 'Send it',
-        message: 'It goes to the address that is stored for this sign off. The visitor may get it twice. '
+        title: 'Send the thank you email now?', confirmText: 'Send it', still,
+        message: 'It goes to the address that is stored for the sign off of ' + miStamp(t.received_at) + '. The visitor may get it twice. '
             + (sessionStorage.getItem('userRole') === 'system_admin' ? 'Check the address first, on the Feedback or the Archived Feedback page.' : 'Ask a system admin to check the address first.')
     });
     rf.asksFirst = false;
     rfHoldFocus();
-    const mine = () => !!rf.openTrace && String(rf.openTrace.feedback_id) === id;
     if (!go || (mine() && rf.now?.email?.ok)) return; // somebody else sent it while the question was open, and the sheet says so
+    if (!still()) {
+        showNotification('Nothing was sent, because the page does not show this sign off any more.', 'warning');
+        if (sheet.open) sheet.append(document.querySelector('.notification')); // under a window nobody sees it
+        return;
+    }
     const had = rf.now?.email?.tried || null; // the failed try before this one
     const put = (state, text, more) => {
-        rf.mails.set(id, { state, text, ...more });
+        rf.mails.set(key, { state, text, ...more });
         rfPaintSheet();
         if (mine()) rfAloud(text);
     };
@@ -112,11 +119,12 @@ async function rfResend() {
     } catch { /* told below */ }
     const at = miClock(new Date(rfNow()).toISOString());
     // signed out, or signed in as somebody else: nothing was sent, and the page itself says why
-    if (status === 401 || status === 412) { rf.mails.delete(id); rfPaintSheet(); if (mine()) rfAloud(''); }
+    if (status === 401 || status === 412) { rf.mails.delete(key); rfPaintSheet(); if (mine()) rfAloud(''); }
     else if (!answer) put('not', 'The answer of the server did not arrive, so it is not known whether it was sent. Look here again in a few minutes.', { had });
     else if (answer.success) put('took', 'The mail server took it at ' + at + '.' + (answer.flagUpdated ? '' : ' That could not be written into its record.'));
     else if (answer.refused) put('not', 'At ' + at + ': ' + answer.error, { had });
     else put('not', 'The try at ' + at + ' did not work. Nothing confirmed that it was sent.', { had });
+    if (typeof mi !== 'undefined' && mi.fileId) miLoadFile(mi.fileId); // the incident file under the sheet counts this email
     rfHoldFocus();
     if (rf.openTrace && !rf.asked && rfLink(rf.openTrace) === link) rfAsk(link, 'quiet');
 }
