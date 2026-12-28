@@ -251,6 +251,38 @@ test('a very long outage keeps the newest checks, and a disk that cannot be writ
     fs.rmdirSync(FILE);
 });
 
+test('a check passed when a visitor could sign off: mail is counted on its own, and a step that is not known is no pass', async () => {
+    const f = database(), log = start(f);
+    const add = (n, state, steps) => { for (let i = 0; i < n; i++) f.add(ago(60 + i), state, steps); };
+    add(4, 'ok', 'start:ok,db:ok,questions:ok,save:ok,mail:ok');
+    add(3, 'warn', 'start:ok,db:ok,questions:ok,save:ok,mail:warn');
+    add(2, 'ok', 'start:ok,db:ok,questions:ok,save:ok,mail:unknown');
+    add(1, 'down', 'start:ok,db:ok,questions:ok,save:ok,mail:down');
+    const week = () => log.week(NOW).then(({ passed, checks, mail }) => [passed, checks, mail]);
+    assert.deepEqual(await week(), [10, 10, 4]);
+    // the photo folder fails, there are no questions, the database is away, a check from before the test sign off, no steps
+    add(1, 'warn', 'start:ok,db:ok,questions:ok,save:warn,mail:ok');
+    add(1, 'warn', 'start:ok,db:ok,questions:warn,save:skipped,mail:ok');
+    add(1, 'down', 'start:ok,db:down,questions:skipped,save:skipped,mail:warn');
+    add(1, 'ok', 'start:ok,db:ok,questions:ok,mail:ok');
+    add(1, 'ok', '');
+    assert.deepEqual(await week(), [10, 15, 5]);
+    f.is = 'away';
+    await log.save(run(ago(4), ['ok', 'ok', 'ok', 'ok', 'warn']));
+    await log.save(run(ago(3), ['ok', 'ok', 'ok', 'down']));
+    f.is = 'up';
+    assert.deepEqual(await week(), [11, 17, 6], 'also for the ones that wait');
+});
+
+test('one check says one of four things about signing off', () => {
+    const { signOffOf, NEEDED } = require('../../backend/features/maintenance/dependencies');
+    const of = (states, state = 'ok') => signOffOf({ steps: NEEDED.map((key, i) => `${key}:${states[i] || 'ok'}`).join(','), state });
+    assert.equal(of([]), 'passed');
+    for (let i = 0; i < 4; i++) for (const [state, says] of [['down', 'down'], ['warn', 'warn'], ['skipped', 'unknown'], ['unknown', 'unknown']]) assert.equal(of(Object.assign([], { [i]: state })), says, NEEDED[i] + ' ' + state);
+    assert.equal(of(['warn', 'down', 'skipped', 'skipped'], 'down'), 'down', 'the worst one counts');
+    assert.deepEqual(['down', 'ok', 'warn'].map((state) => signOffOf({ steps: '', state })), ['down', 'unknown', 'unknown']);
+});
+
 test('a check on a day without trouble is one statement and no file, and old checks go once an hour', async () => {
     const f = database(), log = start(f);
     f.add(NOW - 9 * DAY, 'ok', 'start:ok');

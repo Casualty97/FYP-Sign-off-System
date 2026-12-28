@@ -9,8 +9,9 @@ const assert = require('node:assert/strict');
 const DB = require.resolve('../../backend/core/db');
 const LOG = require.resolve('../../backend/features/maintenance/checksLog');
 const NOW = Date.parse('2026-12-23T02:00:00.000Z');
-const kindOf = (sql) => (/GROUP BY/.test(sql) ? 'line' : 'week');
-const ROWS = { week: [{ checks: 6, passed: '5' }], line: [{ b: 55, w: 1, first: new Date('2026-12-23T01:10:00.000Z') }] };
+const kindOf = (sql) => (/GROUP BY b/.test(sql) ? 'line' : 'week');
+const OK = 'start:ok,db:ok,questions:ok,save:ok,mail:ok';
+const ROWS = { week: [{ steps: OK, state: 'ok', n: '5' }, { steps: 'start:ok,db:down,questions:skipped,save:skipped,mail:ok', state: 'down', n: 1 }], line: [{ b: 55, w: 1, first: new Date('2026-12-23T01:10:00.000Z') }] };
 const lost = () => Object.assign(new Error('Connection lost'), { code: 'PROTOCOL_CONNECTION_LOST' });
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -70,7 +71,7 @@ test('many overview reads against a database that never answers leave at most on
     f.answering = true;
     await f.end();
     const [week, line] = await within([log.week(NOW), log.line(NOW)], 1000);
-    assert.deepEqual(week, { from: '2026-12-16T02:00:00.000Z', passed: 5, checks: 6 });
+    assert.deepEqual(week, { from: '2026-12-16T02:00:00.000Z', passed: 5, checks: 6, mail: 0 });
     assert.equal(line.blocks.length, log.BLOCKS);
     assert.equal(line.blocks[55], 'w');
     assert.equal([...line.blocks].filter((b) => b === '-').length, log.BLOCKS - 1, 'no check ran in the other blocks');
@@ -104,7 +105,7 @@ test('the late rows of a read that ran out of time are given to nobody, and a ca
     f.answering = true;
     await f.end();
     assert.equal(await late, null, 'the old rows are not the answer of a newer call');
-    assert.deepEqual(await reads.week(NOW + 120000), { from: '2026-12-16T02:02:00.000Z', passed: 5, checks: 6 }, 'counted from the time of its own call');
+    assert.deepEqual(await reads.week(NOW + 120000), { from: '2026-12-16T02:02:00.000Z', passed: 5, checks: 6, mail: 0 }, 'counted from the time of its own call');
     assert.deepEqual(f.started, { week: 2, line: 1 });
 });
 
@@ -125,13 +126,12 @@ test('a query that fails answers null at once, and a query whose connection is l
 
 test('no check at all is an empty week, and an answer that holds no rows is a week that could not be read', { timeout: 5000 }, async () => {
     const reads = (rows) => load(database()).createReads({ pool: () => ({ query: (sql, params, cb) => setImmediate(cb, null, rows[kindOf(sql)]) }), waitMs: 1000 });
-    const empty = reads({ week: [{ checks: 0, passed: '0' }], line: [] });
-    assert.deepEqual(await empty.week(NOW), { from: '2026-12-16T02:00:00.000Z', passed: 0, checks: 0 });
+    const empty = reads({ week: [], line: [] });
+    assert.deepEqual(await empty.week(NOW), { from: '2026-12-16T02:00:00.000Z', passed: 0, checks: 0, mail: 0 });
     const line = await empty.line(NOW);
     assert.deepEqual([/^-+$/.test(line.blocks), line.since], [true, null]);
     const odd = reads({ week: { affectedRows: 0 }, line: { affectedRows: 0 } });
     assert.deepEqual([await odd.week(), await odd.line()], [null, null]);
-    assert.equal(await reads({ week: [], line: [] }).week(), null, 'a count always has a row');
 });
 
 test('a pool that cannot be asked answers null at once, and the next call asks it again', { timeout: 5000 }, async () => {

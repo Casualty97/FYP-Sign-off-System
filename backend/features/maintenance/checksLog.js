@@ -10,6 +10,7 @@ const { slotsOf } = require('../health/history');
 const { cleanReason } = require('./snapshots');
 const { createOneRead } = require('./oneRead');
 const { createWaiting } = require('./waitingChecks');
+const { signOffOf } = require('./dependencies');
 const clockCheck = require('../../core/clockCheck');
 const paths = require('../../core/paths');
 // loaded on first use, so the unit tests run without a database
@@ -149,13 +150,14 @@ function createReads(given) {
     // the checks that wait to be saved count too, or the page says "all passed" right after an outage of the database
     const late = (from) => d.waiting().filter(([at]) => new Date(at) >= from);
 
-    // { from, passed, checks }: the checks of the past 7 days, and how many of them passed every step; null when they
-    // could not be read, never a week with no checks
+    // { from, passed, checks, mail }: the checks of the past 7 days, how many of them showed that a visitor could sign off
+    // (signOffOf), and in how many the mail step had a problem; null when they could not be read, never a week with no checks
     out.week = (now = Date.now()) => {
         const from = weekFrom(now);
-        return once('week', 'SELECT COUNT(*) AS checks, COALESCE(SUM(state = \'ok\'), 0) AS passed FROM maintenance_checks WHERE checked_at >= ?', [new Date(from)], ([row]) => {
-            const more = late(from), passed = more.filter(([, state]) => state === 'ok').length;
-            return row ? { from: new Date(from).toISOString(), passed: (Number(row.passed) || 0) + passed, checks: (Number(row.checks) || 0) + more.length } : null;
+        return once('week', 'SELECT steps, state, COUNT(*) AS n FROM maintenance_checks WHERE checked_at >= ? GROUP BY steps, state', [new Date(from)], (saved) => {
+            const rows = [...saved, ...late(from).map(([, state, , steps]) => ({ steps, state, n: 1 }))];
+            const count = (test) => rows.filter(test).reduce((sum, row) => sum + Number(row.n), 0);
+            return { from: new Date(from).toISOString(), passed: count((row) => signOffOf(row) === 'passed'), checks: count(() => true), mail: count((row) => /mail:(warn|down)/.test(row.steps)) };
         });
     };
 
