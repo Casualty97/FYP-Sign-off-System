@@ -656,12 +656,14 @@ function rfBind() {
         return event.clientX < r.left || event.clientX > r.right || event.clientY < r.top || event.clientY > r.bottom;
     };
     dialog.addEventListener('pointerdown', (event) => { rf.downOut = outside(event); });
+    // The X of the sheet lies under the X of the incident file, and the dimmed page under its way back. So the second press of a double
+    // click there does nothing: it would close the sheet too, or take the keyboard away from the fault
+    const second = () => rfSince(rf.cameAt) < RF_TWICE_MS;
+    dialog.addEventListener('mousedown', (event) => { if (second()) event.preventDefault(); });
     // somebody goes on in the sheet while its past parts are still read, so nothing moves it to the place of before any more
-    ['pointerdown', 'keydown', 'wheel'].forEach((kind) => dialog.addEventListener(kind, () => { if (rf.past && !rf.past.done && !rf.past.again) rf.place = null; }, { passive: true }));
+    ['pointerdown', 'keydown', 'wheel'].forEach((kind) => dialog.addEventListener(kind, () => { if (rf.past && !rf.past.done && !rf.past.again && !(kind === 'pointerdown' && second())) rf.place = null; }, { passive: true }));
     dialog.addEventListener('click', (event) => {
-        // the X of the sheet lies under the X of the incident file, and the dimmed page under its way back, so the second press of a
-        // double click there would close the sheet too. detail: 0 for a press with the keyboard
-        const twice = event.detail > 0 && rfSince(rf.cameAt) < RF_TWICE_MS;
+        const twice = event.detail > 0 && second(); // 0: pressed with the keyboard
         if (event.target.closest('[data-rf="close"], [data-rf="back"]')) { if (!twice) rfClose(); }
         else if (event.target.closest('[data-rf="again"]')) { if (rf.asked && !rf.asked.again) rfAsk(rf.asked.key, rf.way); }
         else if (event.target.closest('[data-rf="steps"]')) rf.steps = !event.target.closest('details').open;

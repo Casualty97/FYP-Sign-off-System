@@ -198,7 +198,7 @@ test('every way back leads to the same fault at the same place, also the second 
             p.run('rfPaintSheet()'); // the paint of every second goes on under the file
             await back(p);
             assert.deepEqual([way, p.seen(), p.hash(), p.key(), p.inner.scrollTop, p.open()], [way, 'sheet', '#signoff=41', key, 480, ['part-then', 'part-after']]);
-            assert.deepEqual([p.inner.inert, p.file.hidden, p.file.parentNode.id, p.state().place, p.doc.activeElement.how.preventScroll, p.moved.at(-1)], [false, true, 'maintenance-page', undefined, true, 'nearest']);
+            assert.deepEqual([p.inner.inert, p.file.hidden, p.file.parentNode.id, p.doc.activeElement.how.preventScroll, p.moved.at(-1)], [false, true, 'maintenance-page', true, 'nearest']);
         }
         assert.equal(p.entries.length - entries, 1, 'the history does not grow with every look');
         await p.escape();
@@ -348,6 +348,11 @@ test('"See how to fix the wall" is a step of its own, and leads back to that but
     assert.deepEqual([p.seen(), p.hash(), p.at - at, p.entries[at].hash], ['panel 2', '#incident=2', 1, '#signoff=41']);
     await p.press('[data-act="to-signoff"]');
     assert.deepEqual([p.seen(), p.hash(), p.key(), p.inner.scrollTop], ['sheet', '#signoff=41', 'go', 480]);
+    // Forward to the panel, and back once more
+    await p.move(1);
+    assert.equal(p.seen(), 'panel 2');
+    await p.move(-1);
+    assert.deepEqual([p.seen(), p.key(), p.inner.scrollTop, p.open()], ['sheet', 'go', 480, ['part-then', 'part-after']]);
     // one part folded, and an answer about the parts that takes longer than the journey
     await p.press('[data-rf="part-after"]');
     p.inner.scrollTop = 120;
@@ -443,10 +448,30 @@ test('a double click on a way back closes only the file, and a held Escape too',
         await click(p, ...second(p), 2);
         await click(p, ...second(p), 1);
         assert.deepEqual([act, p.seen(), p.key()], [act, 'sheet', keyOf(p, KEYS.then)]);
+        const taken = () => { let no = false; p.dialog.hears.mousedown.forEach((f) => f({ target: p.dialog, preventDefault() { no = true; } })); return no; };
+        assert.equal(taken(), true, 'the browser does not take the keyboard to where the second press was');
         p.run('clock.now += 600');
+        assert.equal(taken(), false);
         await click(p, ...second(p), 1);
         assert.deepEqual([act, p.seen()], [act, 'page'], 'a click of its own closes the sheet as before');
     }
+    // the panel: the second press comes while the sheet is still being read, and the place is not forgotten for it
+    const f = await sheet(), key = keyOf(f, KEYS.after);
+    await f.press(`[data-rf="${key}"]`);
+    await f.press('[data-act="to-panel"]');
+    f.hold = /around/;
+    await f.press('[data-act="to-signoff"]');
+    await click(f, f.dialog, 800, 2);
+    await f.asks.filter((a) => /around/.test(a.url)).at(-1).send(f.around);
+    assert.deepEqual([f.seen(), f.key(), f.inner.scrollTop], ['sheet', key, 480]);
+    // an address that was opened directly goes back without a step in the history
+    const w = await world(), d = Object.assign(browser(w.cards, { hash: '#signoff=41&after=2' }), { trace: w.trace, around: w.around });
+    d.run('reopenAdminPageFromAddress()');
+    await settle();
+    d.run('clock.now += 600');
+    await d.press('[data-act="back-file"]');
+    await click(d, d.dialog, 800, 2);
+    assert.equal(d.seen(), 'sheet');
     // the X pressed with the keyboard has no second press
     const p = await sheet();
     await p.press(`[data-rf="${keyOf(p, KEYS.then)}"]`);
@@ -496,6 +521,7 @@ test('somebody who goes on in the sheet before its lines are there is not moved'
     const slow = async () => { const q = browser((await world()).cards); Object.assign(q, { entries: p.entries.map((e) => ({ ...e })), at: p.at, trace: p.trace, around: p.around, hold: /around/ }); q.run('reopenAdminPageFromAddress()'); await settle(); await q.escape(); return q; };
     const waits = await slow(), goes = await slow(), next = await slow();
     assert.deepEqual([waits.key(), goes.key()], ['close', 'close'], 'until then the keyboard is on the X of the sheet');
+    goes.run('clock.now += 600');
     await goes.press('[data-rf="steps"]');
     for (const q of [waits, goes]) await q.asks.filter((a) => /around/.test(a.url)).at(-1).send(p.around);
     assert.deepEqual([waits.key(), waits.inner.scrollTop], [keyOf(waits, KEYS.after), 480]);

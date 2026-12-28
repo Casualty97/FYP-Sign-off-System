@@ -170,7 +170,7 @@ function rfStepOn(to, incident) {
 
 const rfCameFrom = (incident) => (history.state?.incident === String(incident) && history.state.signOff) || '';
 
-// where somebody was in the sheet, kept with the step of the sign off, so it is there after a refresh too. at: the data-rf of what was pressed
+// where somebody was in the sheet, kept with the step of the sign off, so it is there after a refresh and after Forward too. at: the data-rf of what was pressed
 function rfKeepPlace(at) {
     const place = { at, top: document.getElementById('mt-journey-in').scrollTop, folds: { ...rf.past?.folds }, steps: rf.steps };
     history.replaceState({ ...history.state, place }, '');
@@ -191,17 +191,14 @@ function rfPutBack() {
     const el = find();
     el?.focus({ preventScroll: true });
     el?.scrollIntoView({ block: place.top === undefined ? 'center' : 'nearest' }); // nearest: only moves when the lines have changed since then
-    const state = { ...history.state };
-    delete state.place;
-    history.replaceState(state, '');
 }
 
 // The browser closes a dialog by itself when nobody pressed anything on the page since it opened, so Escape is answered before it hears
 // it. A key that is held down counts once, so it does not close the sheet after the file
 function rfEscape(event) {
-    if (event.key !== 'Escape' || !(rf.over || event.repeat) || event.defaultPrevented || document.querySelectorAll('dialog[open]').length !== 1) return;
+    if (event.key !== 'Escape' || !(rf.over || event.repeat) || event.defaultPrevented || document.querySelectorAll('dialog[open]').length > 1) return;
     event.preventDefault();
-    if (!event.repeat) rfOverClose();
+    if (rf.over) rfOverClose();
 }
 
 // "Send the email again". It asks first, because a real email goes out. The row of the sign off only tells the first email. What
