@@ -369,6 +369,20 @@ test('the records in the zip cannot be read: its manifest still says whose it is
     assert.deepEqual([(await remove(id, { there: 0 })).status, fs.existsSync(zip)], [200, false]);
 });
 
+test('the program that reads a zip cannot start, or says nothing: the zip stays and the server goes on', async (t) => {
+    const node = process.execPath;
+    t.after(() => { process.execPath = node; });
+    for (const program of ['not\0possible', path.join(folder, 'not there'), ...(process.platform === 'win32' ? [] : ['/bin/true'])]) {
+        fresh();
+        const id = await run(ZIPS, { deleteAfter: false }), zip = path.join(ZIPS, row(id).file_name);
+        process.execPath = program;
+        const refused = await remove(id, { there: 0 });
+        process.execPath = node;
+        assert.deepEqual([refused.status, fs.existsSync(zip)], [409, true], program);
+        assert.match(refused.body.error, /cannot be read/);
+    }
+});
+
 // reading a pipe that nobody fills never ends, like reading from a broken stick. Windows has no such files
 test('files that hang when they are read: every delete is refused in time, and the server still reads its other files', { skip: process.platform === 'win32' }, async () => {
     fresh();

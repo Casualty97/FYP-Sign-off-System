@@ -23,9 +23,9 @@ const placeOf = (folder) => fs.promises.stat(folder).then((stat) => `${stat.dev}
 
 // What zipOwner.js reads, or {} when it has no answer after 20 seconds. Nobody waits for a program that cannot be stopped either
 const ownerOf = (file) => new Promise((resolve) => {
-    let timer;
-    const done = (error, text) => { timers.clearTimeout(timer); resolve(error ? {} : JSON.parse(text)); };
-    const child = execFile(process.execPath, [path.join(__dirname, 'zipOwner.js'), file], { windowsHide: true }, done);
+    let timer, child;
+    const done = (error, text) => { timers.clearTimeout(timer); try { resolve(error ? {} : JSON.parse(text)); } catch { resolve({}); } };
+    try { child = execFile(process.execPath, [path.join(__dirname, 'zipOwner.js'), file], { windowsHide: true }, done); } catch { return resolve({}); } // too little memory
     timer = timers.setTimeout(() => { child.kill('SIGKILL'); child.unref(); done(true); }, LIMITS.ownMs);
 });
 
