@@ -376,6 +376,7 @@ const addressNow = () => {
 const readGuard = db.guardReads();
 app.use(['/api/admin', '/api/pledgeboard/admin'], readGuard);
 app.use(['/api/tree', '/api/parameters'], (req, res, next) => (req.session.user ? readGuard(req, res, next) : next()));
+app.use(['/api/admin', '/api/pledgeboard/admin'], require('./core/requestFaults').watch); // an error in a database callback ends its request only
 app.use(adminSessions.dropEnded);
 app.use('/api/admin', rememberRestore);
 app.use('/api/pledgeboard/admin', rememberRestore); // the admin page's pledge routes ask for a sign-in too
