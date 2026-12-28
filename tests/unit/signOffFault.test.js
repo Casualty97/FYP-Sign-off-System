@@ -259,6 +259,13 @@ test('the address opened directly shows the file over its sheet, and the way bac
     await q.escape();
     await q.escape();
     assert.deepEqual([q.at, q.dialog.open], [0, false]);
+    await q.follow('#signoff=41');
+    if (!q.open().includes('part-then')) await q.press('[data-rf="part-then"]');
+    q.run('rfPaintSheet()');
+    await q.press(`[data-rf="${keyOf(q, KEYS.then)}"]`);
+    await q.escape();
+    await q.escape();
+    assert.deepEqual([q.at, q.hash(), q.dialog.open], [0, '', false], 'the dashboard, also after a look at a fault');
     // what is no incident is no address of one
     for (const link of ['41&then=', '41&then=x', '41&since=1', '41&then=12345678901']) assert.deepEqual(JSON.parse(JSON.stringify(q.run(`rfParts(${JSON.stringify(link)})`))), { key: link });
 });
@@ -346,11 +353,14 @@ test('"See how to fix the wall" is a step of its own, and leads back to that but
 
 test('the way back holds when the sheet was read anew: another time in the line, parts that failed first, and another sheet in between', async () => {
     const p = await sheet(), key = keyOf(p, KEYS.after);
+    await p.press('[data-rf="steps"]');
+    p.run('rfPaintSheet()');
+    p.inner.scrollTop = 480;
     await p.press(`[data-rf="${key}"]`);
     p.entries[p.at - 1].state.place.at = key.replace(/\d+$/, '1');
     const q = await p.reload();
     await q.escape();
-    assert.deepEqual([q.key(), q.inner.scrollTop, q.open()], [key, 480, ['part-then', 'part-after']], 'the line of the fault has another time by now');
+    assert.deepEqual([q.key(), q.inner.scrollTop, q.open()], [key, 480, ['steps', 'part-then', 'part-after']], 'the line of the fault has another time by now');
     // the parts could not be read: nothing is lost while somebody presses "Try again"
     const r = browser((await world()).cards);
     Object.assign(r, { entries: p.entries.map((e) => ({ ...e })), at: p.at, trace: p.trace, around: p.around, hold: /around/ });
@@ -362,7 +372,7 @@ test('the way back holds when the sheet was read anew: another time in the line,
     assert.deepEqual([r.seen(), r.key()], ['sheet', 'close']);
     await r.press('[data-rf="past-again"]');
     await last().send(p.around);
-    assert.deepEqual([r.key(), r.inner.scrollTop, r.open()], [key, 480, ['part-then', 'part-after']]);
+    assert.deepEqual([r.key(), r.inner.scrollTop, r.open()], [key, 480, ['steps', 'part-then', 'part-after']]);
     // the panel was drawn with the way back, and then another sign off was looked at
     await r.press(`[data-rf="${key}"]`);
     await r.press('[data-act="to-panel"]');

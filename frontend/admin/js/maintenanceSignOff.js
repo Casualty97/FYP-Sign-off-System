@@ -183,7 +183,7 @@ function rfPutBack() {
     const { place } = rf, inner = document.getElementById('mt-journey-in');
     const name = place.part ? 'fault-' + place.part + '-' + place.id + '-' : place.at.replace(/\d+$/, ''), named = () => [...inner.querySelectorAll('[data-rf]')];
     const find = () => named().find(({ dataset }) => dataset.rf === place.at) || named().find(({ dataset }) => dataset.rf.startsWith(name));
-    if (rf.over || !rf.past?.data) return;
+    if (!rf.past?.data) return;
     rf.place = null;
     if (place.folds || find()) Object.assign(rf.past.folds, place.folds || { ['part-' + place.part]: true });
     rf.steps = !!place.steps;
