@@ -199,6 +199,7 @@ test('every place says the same about the newest sign offs, whatever else is goi
                 const own1 = /^(The sign off checks passed|It is not known if visitors can sign off.*|The kiosk is closed by .*)\.$/.test(said.band.head);
                 if (times(said.band.line)) tally(own1 ? 'first in the line' : 'last in the line'), assert.ok(own1 ? said.band.line.startsWith(a.text) : said.band.line.endsWith(a.text), `${at}: the band says: ${sees(said.band)}`);
                 if (['warn', 'fault', 'fixing'].includes(run('dashboardWidgets.answer() && maintenanceVerdict.verdict(status, {}).s')) && !incidents.length && !alerts.length && times(said.dashboard.line)) assert.ok(said.dashboard.line.endsWith(a.text), `${at}: the Dashboard says: ${sees(said.dashboard)}`);
+                if (said.dashboard.head === 'Few pledges' && times(said.dashboard.line)) tally('after the words of an alert'), assert.ok(said.dashboard.line.startsWith('Only 2 today. ' + a.text), at);
                 if (!inHead) for (const tip of [said.header.line, away.tip]) assert.equal(times(tip), unknown ? 0 : 1, `${at}: the header says: ${tip}`);
                 if (speaks || own === 'warn' || (warns && !own)) assert.equal(times(said.step.line), 1, `${at}: the step says: ${said.step.line}`);
                 // the cards of the kiosk server, of the CPU, of a tablet, of a slow database and of the step that fails. The one of the database says that the save is not checked
@@ -250,7 +251,7 @@ test('every place says the same about the newest sign offs, whatever else is goi
     // a test incident stands beside any of these answers, so it does not say that nothing is wrong
     assert.equal(run('miEffect({ test: true })[0]'), 'This is a test incident. It reports no fault.');
     t.diagnostic(`${mixes} mixes: ${Object.entries(seen).map(([name, n]) => `${n} ${name}`).join(', ')}`);
-    assert.equal(Object.keys(seen).length, 10);
+    assert.equal(Object.keys(seen).length, 11);
 });
 
 test('a database that does not answer now is told first, and the sign offs beside it', async () => {

@@ -246,7 +246,7 @@ const dashboardWidgets = (function () {
         const can = (p && (p.s !== 'off' || p.grey) ? p.text + ' ' : '') + real; // whether visitors can sign off, when the checks know it
         if (incidents.length && !first) return { tone: incidents[0].rank ? 'warn' : 'fault', text: incidents[0].title, sub: (real ? can.trim() : can + incidents[0].sub + '.') + also, id: incidents[0].id };
         if (first) return { tone: p.s === 'fault' ? 'fault' : 'warn', text: p.text, sub: ([p.sub, p.real].filter(Boolean).join(' ') + also).trim(), id: '' };
-        if (alerts.length) return { tone: 'warn', text: alerts[0].title || 'Alert', sub: real + (alerts[0].message || '') + also };
+        if (alerts.length) return { tone: 'warn', text: alerts[0].title || 'Alert', sub: [alerts[0].message, p && p.real].filter(Boolean).join(' ') + also };
         if (unread) return { tone: 'warn', text: unread, sub: can + 'Press Refresh to try again.' };
         const none = 'No open incident and no alert.' + (old || (needsIncidents().length ? ' What is still listed is being handled or was not found any more.' : ''));
         if (!p) return { tone: 'calm', text: none, sub: 'Reading the last sign off check.' };
