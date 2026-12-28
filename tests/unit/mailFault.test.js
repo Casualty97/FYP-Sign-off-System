@@ -69,6 +69,7 @@ test('a mail server that stays silent is a fault, not an account that is not set
     const dbPath = require.resolve('../../backend/core/db');
     require.cache[dbPath] = { id: dbPath, filename: dbPath, loaded: true, exports: {} };
     const service = require('../../backend/features/email/service'), checks = require('../../backend/features/health/checks');
+    t.mock.method(require('../../backend/features/email/state'), 'ofFile', () => 'set'); // an account is entered
     t.mock.method(service, 'checkEmailService', () => new Promise(() => {}));
     t.mock.timers.enable({ apis: ['setTimeout'] });
     const asked = checks.checkEmail(true);

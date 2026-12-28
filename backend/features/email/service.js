@@ -33,6 +33,7 @@ const { plainName } = require('../../core/photoFiles'); // <Jun Kai/>
 const { forLog, emailForLog, onPurpose } = require('../../core/log'); // <Jun Kai/> no line breaks from requests, emails masked
 const { getEmailConfig, emailConfigProblem, emailConfigMark } = require('./configStore');
 const { mailFault } = require('./mailFault'); // <Jun Kai/>
+const accountState = require('./state'); // <Jun Kai/>
 const { getBadgeEmailTemplates } = require('./templateStore');
 const parametersConfigStore = require('../parameters/store');
 
@@ -1003,7 +1004,10 @@ const EMAIL_TRY_MS = SENDING_MS + 30 * 1000; // from the save until the end of i
 
 // <Jun Kai/> the transporter and the sender of these settings, nothing is switched yet. limits: extra settings of the library
 function buildTransport(cfg, limits = {}) {
-    const provider = (cfg.provider || '').toLowerCase();
+    // <Jun Kai start> the same list says whether an account is complete (state.js)
+    const provider = accountState.providerOf(cfg);
+    if (accountState.missingIn(cfg)?.length) throw new Error(`${provider[0].toUpperCase()}${provider.slice(1)} config missing ${accountState.NEEDS[provider].join('/')}`);
+    // <Jun Kai end>
 
     let transporter;
     let senderEmail;
@@ -1011,7 +1015,6 @@ function buildTransport(cfg, limits = {}) {
     if (provider === 'gmail') {
         const user = cfg.gmail?.user;
         const pass = cfg.gmail?.pass;
-        if (!user || !pass) throw new Error('Gmail config missing user/pass');
 
         transporter = nodemailer.createTransport({
             ...limits, // <Jun Kai/>
@@ -1025,7 +1028,6 @@ function buildTransport(cfg, limits = {}) {
     else if (provider === 'outlook') {
         const user = cfg.outlook?.user;
         const pass = cfg.outlook?.pass;
-        if (!user || !pass) throw new Error('Outlook config missing user/pass');
 
         transporter = nodemailer.createTransport({
             ...limits, // <Jun Kai/>
@@ -1044,10 +1046,6 @@ function buildTransport(cfg, limits = {}) {
         const secure = !!cfg.custom?.secure;
         const user = cfg.custom?.user;
         const pass = cfg.custom?.pass;
-
-        if (!host || !port || !user || !pass) {
-            throw new Error('Custom config missing host/port/user/pass');
-        }
 
         transporter = nodemailer.createTransport({
             ...limits, // <Jun Kai/>
@@ -1124,10 +1122,12 @@ function currentAccount() {
     return account;
 }
 
+accountState.whenEmpty(() => { account = null; });
+
 // At the start of a server: is there a login to send with? Whether the mail server takes it is for System Health to say
 function initEmailService() {
     try { return Boolean(currentAccount()); } catch (error) {
-        console.error('❌ Failed to init email service:', error.message);
+        if (accountState.ofFile() !== 'not-set-up') console.error('❌ Failed to init email service:', error.message);
         return false;
     }
 }
@@ -1153,6 +1153,17 @@ function adminLink(page) {
 // <Jun Kai/> no fault: somebody switched both parts of the visitor email off, so this is no error in the log
 const SWITCHED_OFF = 'Both visitor emails are switched off in Kiosk Settings (step 8, Email), so this email was not sent';
 onPurpose.add(SWITCHED_OFF); // <Jun Kai/>
+// <Jun Kai start> no fault either: a kiosk without a mail account is a normal kiosk
+const NOT_SET_UP = 'The kiosk has no mail account, so no email was sent. It is entered on the Mail Account page.';
+onPurpose.add(NOT_SET_UP);
+// The login for one mail, or refusal: the answer when nobody set an account up. Every other trouble is an error, as before
+function loginOrRefusal() {
+    try { return currentAccount(); } catch (error) {
+        if (accountState.ofFile() !== 'not-set-up') throw error;
+        return { refusal: { success: false, refused: true, error: NOT_SET_UP } };
+    }
+}
+// <Jun Kai end>
 
 // Send thank you email with photo attachment
 async function sendThankYouEmail(name, email, photoFilename, pledgeText, visitOptions = {}) {
@@ -1216,7 +1227,8 @@ async function sendThankYouEmail(name, email, photoFilename, pledgeText, visitOp
         let login = { transporter: visitOptions.previewTransport };
         if (!login.transporter) {
             try {
-                login = currentAccount();
+                login = loginOrRefusal();
+                if (login.refusal) return login.refusal;
         // <Jun Kai end>
             } catch (e) {
                 console.error('❌ Email transporter not initialized and reload failed:', e.message);
@@ -1503,7 +1515,8 @@ async function testEmailService(testEmail = 'test@example.com') {
     try {
         console.debug('🧪 Testing email service...');
         
-        const { transporter, senderEmail } = currentAccount(); // <Jun Kai/> the test goes out with the login that is checked here
+        const { refusal, transporter, senderEmail } = loginOrRefusal(); // <Jun Kai/> the test goes out with the login that is checked here
+        if (refusal) return refusal; // <Jun Kai/> no error line, so three presses of "Send test" open no incident
 
         // Verify connection
         const verifyResult = await transporter.verify(); // <Jun Kai/>
@@ -1582,7 +1595,10 @@ async function checkEmailService() {
 
 async function sendLostFoundAlertEmail(report = {}) { // Staff Lost & Found alert email (DONE BY NICK)
     try {
-        const { transporter, senderEmail } = currentAccount(); // <Jun Kai/>
+        // <Jun Kai start>
+        const { transporter, senderEmail, refusal } = loginOrRefusal();
+        if (refusal) return refusal;
+        // <Jun Kai end>
 
         const trackingCode = report.tracking_code || report.trackingCode || `LF-${String(report.id || 0).padStart(5, '0')}`;
         const type = String(report.report_type || report.type || 'lost').toUpperCase();

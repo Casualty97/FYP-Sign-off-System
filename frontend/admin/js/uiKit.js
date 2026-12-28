@@ -275,6 +275,25 @@ window.addEventListener('scroll', () => { if (uiInfoOpenButton) placeUiInfo(); }
 window.addEventListener('resize', () => { if (uiInfoOpenButton) placeUiInfo(); });
 // <Jun Kai end>
 
+// <Jun Kai start>
+// A window that asks about something open on the page belongs to it. still() tells whether the page still shows that thing. After
+// Back, Forward or another address it may show another one: then drop() takes the window away, and nothing is done
+const uiAskedAbout = new Map();
+function uiAskAbout(dialog, still, drop) {
+    uiAskedAbout.set(dialog, { still, drop });
+    dialog.addEventListener('close', () => uiAskedAbout.delete(dialog), { once: true });
+}
+function uiDropQuestions() {
+    for (const { still, drop } of [...uiAskedAbout.values()]) if (!still()) drop();
+}
+window.addEventListener('hashchange', () => setTimeout(uiDropQuestions)); // after the page has opened what the address names
+
+// A key that is held down repeats. The press that opened a window must not press the button in it as well
+document.addEventListener('keydown', (event) => {
+    if (event.repeat && event.key === 'Enter' && event.target.closest?.('dialog, .modal') && !event.target.closest('textarea')) event.preventDefault();
+}, true);
+// <Jun Kai end>
+
 // <Jun Kai start> Kit dialogs instead of the browser's alert, confirm and prompt boxes (26 Nov 2026: every pop-up of the
 // admin page in the kit look). A native <dialog> with the va-dialog styles: the browser keeps the focus inside, Escape
 // cancels, and the focus goes back to where it was. Each one returns a Promise, so a caller awaits it:
@@ -285,8 +304,9 @@ window.addEventListener('resize', () => { if (uiInfoOpenButton) placeUiInfo(); }
 //       check: async (value) => (await passwordIsRight(value)) ? null : 'That password is not right. Try again.' });
 //   await uiAlert({ title: 'Could not save', message: 'The server did not answer.' }); // only when it must be read; else showNotification
 // Texts are set as plain text (line breaks kept), never as HTML.
+// still: for a question about something that is open on the page, for example one sign off (uiAskAbout above)
 function uiDialog(options, input) {
-    const { title = '', message = '', confirmText = 'OK', cancelText = 'Cancel', danger = false, cancel = true, byItself = false, content = null } = options || {};
+    const { title = '', message = '', confirmText = 'OK', cancelText = 'Cancel', danger = false, cancel = true, byItself = false, content = null, still = null } = options || {};
     return new Promise((resolve) => {
         const opener = document.activeElement;
         const id = `ui-dialog-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
@@ -328,6 +348,11 @@ function uiDialog(options, input) {
             else { dialog.classList.add('is-closing'); setTimeout(close, 150); }
         };
         let busy = false;
+        if (still) uiAskAbout(dialog, still, () => {
+            if (busy) return;
+            if (!done) [done, answer] = [true, cancelled];
+            dialog.close();
+        });
         const showError = (text) => {
             const error = dialog.querySelector('.ui-dialog-error');
             error.textContent = text;
