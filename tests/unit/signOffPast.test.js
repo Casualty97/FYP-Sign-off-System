@@ -604,7 +604,7 @@ test('in words, a save fault whose path checks are gone: what it was later is no
     const save = (m) => fault([opened(at(m), 'x', { severity: 'critical' })], { detector: 'path', subject: 'save', state: 'warn' }), gone = { ...steady(), oldest: { walk: at(6000) } };
     assert.deepEqual((await words({ ...gone, faults: [save(-20)] })).faults, [`${name('x')} | ${OPEN} Whether it changed after that is not known.`]);
     assert.match((await words({ ...gone, faults: [save(5)] })).after[0], /Whether it changed later is not known\.$/);
-    assert.match((await words({ ...steady(), faults: [save(-20)], broken: ['run_trigger'] })).faults[0], /Whether it changed after that is not known\.$/, 'the checks cannot be read, and the oldest one can');
+    assert.match((await words({ ...steady(), faults: [save(-20)], broken: ['run_trigger'] })).faults[0], /Whether it changed after that could not be read\.$/, 'the checks cannot be read, and the oldest one can');
     // the photo fault that it became is told as a change, because it is not worse
     const { PHOTO_FAILED } = require('../../backend/features/maintenance/saveCheck'), only = (m) => ({ t: at(m), state: 'warn', steps: [['save', 'warn', 400, PHOTO_FAILED]] });
     assert.match((await words({ ...steady(), walks: [step(at(-21), 'down', null), only(5), only(10)], faults: [save(-20)] })).after[0], /^Photos cannot be saved \| It changed\.$/);
@@ -927,6 +927,46 @@ test('in words, a night without a check before this sign off', async () => {
     assert.ok(line.includes(`A check found it. It was found on Thu 6:30 pm and next at 10:32 am. No check of it is recorded in between, so ${NOBODY}`), line);
     const { s } = await askedFor({ faults: [on(KIOSK, 7, -30)], health: looks('kiosk', [-40, 'ok'], [-30], [-8], [-3], [2], [7]) }, rowOf());
     assert.equal(s.first, undefined, 'one failed before the hole');
+});
+
+test('a read that failed is said before "nobody knows" and "not recorded"', async () => {
+    const line = async (rows, t = rowOf(), more) => { const { after } = await words({ health: [], ...rows }, t, more), l = after.find((x) => x.includes('A check found it. ')); return l && l.split('A check found it. ')[1].replace(/( This sign off had the same trouble\.)? It (is not closed|was closed .*)\.$/, ''); };
+    const BEFORE = (clock) => `It had begun by ${clock}. Its checks before that could not be read, so ${NOBODY}`, LAST = (clock) => `It had begun by ${clock}. Which check failed last could not be read. So ${NOBODY}`;
+    // it began after the sign off, and the checks before that did not come
+    assert.equal(await line({ faults: [on(KIOSK, 10, 5)], broken: ['FROM health_check_results'] }), BEFORE('10:35 am'));
+    assert.equal(await line({ faults: [on(START, 10, 5)], broken: ['run_trigger'] }), BEFORE('10:35 am'));
+    assert.equal(await line({ faults: [on(KIOSK, 10, 5)] }), `It began at 10:35 am or before, so ${NOBODY}`, 'they came, and there are none');
+    // only the times of the save tests did not come. The other steps do not need them
+    const both = (what, key) => ({ faults: [on(what, 10, 5)], walks: runs(key, [-5, 'ok'], [1, 'ok'], [5], [10]), broken: ['step_detail'] });
+    assert.deepEqual([await line(both(SAVE, 'save'), rowOf(FAILED)), await line(both(START, 'start'))], [BEFORE('10:35 am'), 'It began between 10:31 am and 10:35 am, after this sign off.']);
+    assert.equal(await line({ faults: [on(SAVE, 4, -5)], walks: runs('save', [-5], [-1, 'ok'], [4]), broken: ['step_detail'] }, rowOf(FAILED)), LAST('10:25 am'));
+    // a kind without rows of its own needs the rounds, and an outage can have a failed round
+    const tablet = { faults: [on({ detector: 'tablets', kind: 'offline', subject: 'tablet-2' }, 60, -5)], broken: ['FROM health_check_results'] };
+    assert.equal(await line(tablet), LAST('10:25 am'));
+    const out = async (more) => (await words({ ...away(-5, 4, { seen: at(30) }), health: [], ...more }, rowOf(FAILED))).after.find((l) => l.includes('It is recorded from'));
+    assert.match(await out({ broken: ['FROM health_check_results'] }), /Which check failed last could not be read\. So/);
+    assert.match(await out({}), /Which check failed last is not recorded\. So/);
+    // whether alarms were on comes with the snapshots
+    const alarms = async (broken) => { const { all, after } = await words({ ...steady(), broken }); return [all.some((l) => l.includes('Whether fault alarms were on then could not be read.')), after.at(-1).endsWith(' Whether fault alarms were on all the time could not be read.')]; };
+    assert.deepEqual([await alarms(['FROM maintenance_snapshots']), await alarms([])], [[true, true], [false, false]]);
+    const none = await words({ health: [] });
+    assert.ok(none.all.some((l) => l.includes('Whether fault alarms were on then is not known.')), 'read, and there is no snapshot');
+});
+
+test('the path checks after the hour that did not come are said where they matter', async () => {
+    const same = rowOf({ ...FAILED, outcome: 'error' }), says = async (rows, what) => (await askedFor(rows, same, { fail: (text) => text.includes(what) })).after.filter((l) => l.includes('A check found it.')).join();
+    const later = { faults: [on(SAVE, 200, 195)], walks: runs('save', [-5, 'ok', -65], [64, 'ok', 64], [195], [200]) }, BEFORE = `It had begun by 1:45 pm. Its checks before that could not be read, so ${NOBODY}`;
+    assert.ok((await says(later, 'run_trigger')).includes(BEFORE), await says(later, 'run_trigger'));
+    assert.ok((await says(later, 'IS NOT NULL')).includes(BEFORE), 'only the times of the save tests did not come');
+    // opened in the hour and closed after it
+    const over = { faults: [shut(on(SAVE, 5, -5), 100)], walks: runs('save', [-5], [-1, 'ok', null], [5], [100, 'ok', 100]) };
+    assert.ok((await says(over, 'run_trigger')).includes('Which check failed last could not be read.'));
+    // one that is still open is not read any further, and the read of another fault that did not come says nothing about it
+    const open = { faults: [on(SAVE, 5, -5), shut(on(START, 5, 4), 100)], walks: runs('save', [-5], [-1, 'ok', null], [5]) };
+    assert.ok(!(await says(open, 'run_trigger')).includes('could not be read'), await says(open, 'run_trigger'));
+    // and one that began in the hour has all its checks before that
+    const began = { faults: [shut(on(SAVE, 9, 5), 100)], walks: runs('save', [-5, 'ok'], [5], [9]) };
+    assert.ok((await says(began, 'run_trigger')).includes('It began between 10:25 am and 10:35 am'), await says(began, 'run_trigger'));
 });
 
 test('an outage whose end nobody saw, and a saved check that failed after its last look: that one was the last', async () => {

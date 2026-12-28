@@ -179,17 +179,21 @@ function placeOf(s, inc, read, T, saved, closed = null) {
     if (s.pauses.some(([from, to]) => timeOf(from) <= T && T < timeOf(to))) return { began, good, by, during: null, paused: true };
     const works = outage || (path && ['save', 'db'].includes(inc.subject) && s.state !== 'warn' && s.severity !== 'warn');
     if (T < by && fine && fine.at - SEC > T) return { began, good, by, ...sure, during: false };
-    const seen = s.answeredBy !== null ? s.to : inc.lastSeen >= began && inc.lastSeen <= s.to ? inc.lastSeen : null, last = !s.past ? (row && !cut ? row.t : null) : seen === null ? null : Math.max(seen, row ? row.t : seen);
+    // unread: the rows of its checks did not come (blind: none of them), which is not the same as no row. An "ok" of the save says
+    // nothing without the time of its test, and that comes with a read of its own
+    const blind = own !== null && ((path ? read.walks : read.health) === null || (path && inc.subject === 'save' && read.stepTimes === false));
+    const unread = (yes) => (yes ? { unread: true } : {});
+    const seen = s.answeredBy !== null ? s.to : inc.lastSeen >= began && inc.lastSeen <= s.to ? inc.lastSeen : null, last = !s.past ? (row ? row.t : null) : seen === null ? null : Math.max(seen, row ? row.t : seen);
     if (works && saved !== null && (began > T || (open && began <= saved))) {
         // the first check that reached the database again: a round of System Health can be before the one that the record has
         const back = outage && looks.find((r) => r.bad === false && r.t > (last ?? began) && r.t < s.to);
         return { began, good, by, last, ...sure, during: false, saved: true, ...(outage ? { reached: back ? back.t : read.health && s.to <= read.to ? s.to : null } : {}) };
     }
-    if (T < by) return { began, good, by, ...sure, during: null };
+    if (T < by) return { began, good, by, ...sure, during: null, ...unread(blind || (path && !wall && began > read.walksTo)) };
     if (!open) return { began, good, by, last, ...sure, during: s.answeredBy !== null && T < s.answeredBy && !(works && saved !== null) ? null : false };
     if (s.past) {
         const until = Math.max(seen ?? s.to - Math.max(5 * MIN, 3 * SEC * (Number(settings.read().intervalSeconds) || 0)), row ? row.at : -Infinity);
-        return { began, good, by, last, during: s.to === null || T > until + SEC ? null : true };
+        return { began, good, by, last, during: s.to === null || T > until + SEC ? null : true, ...unread(blind && last === null) };
     }
     // Without rows of its own the opening is the check after T, and the rounds of System Health show when the kiosk looked at all. A
     // wall page has one time for all of it, when it last loaded the leaves. An "ok" of the save without the time of its test can be a
@@ -197,15 +201,14 @@ function placeOf(s, inc, read, T, saved, closed = null) {
     const rounds = own ? [] : (read.health || []).map((r) => r.t).filter((t) => t > began && t < s.from);
     const a = own ? (before ? before.t : began) : Math.max(began, ...rounds.filter((t) => t <= T)), b = own ? after && after.t : Math.min(s.from, ...rounds.filter((t) => t > T));
     const hole = !wall && b - a > HOLE_MS, untold = looks.some((r) => r.bad === null && r.state === 'ok' && r.t > a && r.t < b);
-    // unread: the rows of its checks did not come, which is not the same as no row
-    const unread = own && (cut || (path ? read.walks : read.health) === null) ? { unread: true } : {};
-    if (b && !hole && !untold) return { began, good, by, last, ...sure, during: true, ...unread };
+    if (b && !hole && !untold) return { began, good, by, last, ...sure, during: true };
+    if (blind || cut || (read.lost && s.to > read.to) || (!own && read.health === null)) return { began, good, by, last: null, ...sure, during: null, unread: true };
     // The last check that failed is only named when every check of the fault was read, up to its end or up to now, and none is missing
     // after that one: System Health is only read for the hour, and an older time would be a wrong one. No row says that a check after
     // the opening was slow
     const close = s.to ?? read.at, then = row && looks.find((r) => r.t > row.t), tail = looks.filter((r) => r.bad && r.t <= close + SEC).pop();
     const whole = inc.kind !== 'slow' && close <= readTo + SEC && (!row || (row === tail && (then ? then.t : close) - row.t <= HOLE_MS));
-    return { began, good, by, ...(own && !unread.unread && !whole ? {} : { last }), ...sure, during: null, ...(own && hole ? { gap: [a, b] } : {}), ...unread };
+    return { began, good, by, ...(own && !whole ? {} : { last }), ...sure, during: null, ...(own && hole ? { gap: [a, b] } : {}) };
 }
 
 // Whether a check had judged a fault before it closed without anybody: the last one before that was fine. A System Health fault and
@@ -219,11 +222,11 @@ function judged(inc, read, s) {
 
 // The visitor path checks after the hour, up to the last opening or closing of a path fault there. They show when it had not begun
 // yet, because the save is only tested once an hour, and whether a check had judged it before it closed. The page does not get
-// them. walksTo: until when the path checks are here
+// them. walksTo: until when the path checks are here. lost: they were asked for and did not come
 async function withLaterWalks(read, incidents, until, ask) {
     const times = (incidents || []).filter((inc) => inc.detector === 'path' && inc.subject !== 'wall').flatMap((inc) => (inc.stretches || []).flatMap((s) => [s.from, s.to])).filter((t) => t > read.to && t <= until);
     const more = times.length && read.walks ? await playback.walksBetween(read.to + 1, Math.max(...times) + SEC, ask).catch(() => null) : null;
-    return more ? { ...read, walks: read.walks.concat(more.walks), walksTo: more.to } : { ...read, walksTo: read.to };
+    return more ? { ...read, walks: read.walks.concat(more.walks), walksTo: more.to, stepTimes: read.stepTimes && more.stepTimes } : { ...read, walksTo: read.to, lost: times.length > 0 };
 }
 
 // Adds to each fault that was found after the moment when it had begun, and whether it was going on at the moment (placeOf). The

@@ -152,11 +152,12 @@ function walksOf(walks, reasons) {
         return { t, known: walkKnownAt(t, steps, detail), state: r.state, trigger: r.run_trigger, steps: withReasons(steps, detail) };
     });
 }
-// Only the path checks of a stretch. to: until when all of them are here, because the list has a limit
+// Only the path checks of a stretch. to: until when all of them are here, because the list has a limit. stepTimes: whether the
+// reasons of their steps are here too
 async function walksBetween(from, to, ask) {
     const params = [new Date(from), new Date(to), MAX_WALKS], [rows, reasons] = await Promise.all([ask(WALKS_SQL, params), ask(REASONS_SQL, params).catch(() => null)]);
     const walks = walksOf(rows, reasons);
-    return { walks, to: walks.length < MAX_WALKS ? to : walks[walks.length - 1].t };
+    return { walks, to: walks.length < MAX_WALKS ? to : walks[walks.length - 1].t, stepTimes: reasons !== null };
 }
 
 // A sign off that is not saved ('down', the database) and a photo that is not ('warn', the server PC) are one incident, and

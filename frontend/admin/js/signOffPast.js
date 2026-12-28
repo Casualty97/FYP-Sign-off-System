@@ -131,31 +131,33 @@ const signOffPast = (() => {
         && (inc.subject === key || (step !== null && (inc.subject === 'database' || (inc.subject === 'kiosk' && ['start', 'questions'].includes(step))))));
     const failedSteps = (run) => list(run.steps).filter((s) => s.state === 'down').map((s) => s.key), NO_FAULT = 'No fault was open for it then.';
     // a fault that was known then. Not certain: what happened to it at about the same moment, as weak as the rows are
-    function faultThen(f, T) {
+    function faultThen(f, T, data) {
         const out = [f.over ? (f.closedAt === null ? 'It was already over.' : endSays(f, f.closedAt, T, { was: 'had been' })) : `Open since ${clock(f.openedAt, T)}.`];
         if (!f.over && !f.sure) out.push(f.openedAt + LOOK_MS > T ? 'It was found at about the same moment, so whether it was known by then is not certain.' : known(f.closedAt, T) ? 'Whether it was still open is not certain.' : `It ${f.change === 'worse' ? 'got worse' : 'changed'} at about the same moment.`);
         if (f.quiet && !(f.over && f.how === 'false-alarm')) out.push('It was marked as a false alarm.');
-        if (stateLost(f.evidence)) out.push('Whether it changed after that is not known.');
+        if (stateLost(f.evidence)) out.push(`Whether it changed after that ${stateWhy(data)}.`);
         return {
             label: 'Fault', name: titled(!f.later && f.title, f.title), text: out.join(' '), id: f.id, tone: f.over || f.quiet ? '' : severe(f.severity),
             proof: f.past ? `Incident ${f.id} was written down after it was over. The entries after it in the record show that this was before the sign off.` : `Incident ${f.id} was opened by a check ${exact(f.openedAt, T)}.${f.later ? '' : ` Its title is the one of ${none(f.titleAt) ? 'that check' : of(f.titleAt, T)}.`}`
         };
     }
     const stateLost = (e) => !!e && e.state === null; // a save fault whose path checks are not all there (trace/signOffPast.js)
+    const stateWhy = (data) => (data.walks === null || data.stepTimes === false || (data.oldest || {}).walk === undefined ? 'could not be read' : 'is not known');
 
     const NO_HISTORY = 'Some faults have no history in the record, so they are missing here';
     // Whether anybody could find a fault: a snapshot only knows how it was at its own check, so never "from then on"
     const offText = (snap, T, end) => `${first(at(snap.t, T))} ${snap.alarms === 'detector-off' ? 'the alarm of the visitor path check was off' : 'fault alarms were off'}, so ${end}`;
     const keptOnly = (from, T) => `Closed incidents are only kept from ${of(from, T)} on.`;
-    function faultsThen(st, T, oldest, keptFrom) {
-        const lines = st.open.concat(st.over).map((f) => faultThen(f, T)), say = (label, text, proof, tone = 'none') => lines.push({ label, text, tone, proof });
+    function faultsThen(st, T, oldest, data) {
+        const { keptFrom } = data;
+        const lines = st.open.concat(st.over).map((f) => faultThen(f, T, data)), say = (label, text, proof, tone = 'none') => lines.push({ label, text, tone, proof });
         const alarms = st.snap ? st.snap.alarms : null, open = 'No incident is recorded as open then', unread = 'Reading the incidents from the database did not work.';
         if (st.reasons.faults === 'not-recorded') say('Faults', `${NO_HISTORY}.`, 'An incident of that time has no entries about when it opened and closed.');
         else if (st.reasons.faults === 'no-longer-kept') say('Faults', `The ${lines.length ? 'other ' : ''}faults of that time are no longer kept.`, keptOnly(keptFrom.faults, T));
         else if (st.reasons.faults) say('Faults', lines.length ? 'The other faults of that time could not be read.' : 'The faults of that time could not be read.', unread);
         else if (!lines.length && alarms === 'on') say('Faults', st.untoldYet ? 'No open fault was known by then.' : 'No fault was open then.', `${open}, and the snapshot of ${of(st.snap.t, T)} says that fault alarms were on.`, '');
         else if (!lines.length) say('Faults', st.untoldYet ? 'No open fault was known by then.' : 'No fault is recorded as open then.', `${open}.`);
-        if (alarms === null) say('Fault alarms', 'Whether fault alarms were on then is not known.', st.snap ? `The snapshot of ${of(st.snap.t, T)} does not say it.` : noProof(st.reasons.snap, oldest, T));
+        if (alarms === null) say('Fault alarms', `Whether fault alarms were on then ${st.reasons.snap === 'unread' ? 'could not be read' : 'is not known'}.`, st.snap ? `The snapshot of ${of(st.snap.t, T)} does not say it.` : noProof(st.reasons.snap, oldest, T));
         else if (alarms !== 'on') say('Fault alarms', offText(st.snap, T, 'a fault could have gone unnoticed.'), `The snapshot of ${of(st.snap.t, T)} says so.`);
         return lines;
     }
@@ -168,7 +170,7 @@ const signOffPast = (() => {
         const health = (label, key) => line(label, key, st.health.find((c) => c.key === key), (r) => checkedAt(time(r.checkedAt), T) + (FOUND[r.status] || 'Its result is not known.') + (r.status === 'down' ? alone(key) : ''), (r) => toneOf(r.status),
             (r) => `The System Health check of ${of(time(r.checkedAt), T)}${r.summary ? ` says: "${r.summary}"` : '.'}`);
         const own = { label: 'Sign off', text: signOffThen(t, m, around.at), tone: m.kind === 'arrived' ? 'none' : failedAnswer(t) ? 'bad' : saveTone(t, rfSaveState(t)), proof: signOffProof(t, m) };
-        return [own].concat(faultsThen(st, T, oldest.snap, around.data.keptFrom), health('Database', 'database'), health('Kiosk server', 'kiosk'),
+        return [own].concat(faultsThen(st, T, oldest.snap, around.data), health('Database', 'database'), health('Kiosk server', 'kiosk'),
             line('Visitor path', 'walk', st.walk && st.o.lastRun, (run) => pathThen(run, T, around.data) + (run.state === 'down' && failedSteps(run).every((step) => alone('walk', step)) ? alone('walk') : ''), (run) => toneOf(run.state), (run) => pathProof(run, T, around.data)),
             line('Tablets', 'snap', st.snap, roomThen, roomTone, (snap) => `The snapshot of ${of(snap.t, T)}.`));
     }
@@ -219,6 +221,8 @@ const signOffPast = (() => {
         if (s.during === false) return s.past ? `${known}, after this sign off.${s.to === null ? ' When it ended is not recorded.' : ''}` : `It began ${between}, after this sign off.`;
         if (s.paused) return `${known}. The checks paused around this sign off, so ${NOBODY}`;
         if (s.past && s.to === null) return `${known}. When it ended is not recorded, so ${NOBODY}`;
+        // a read that failed is said before anything else, because then the rows may well know it
+        if (T < s.by && s.unread) return `${known}. Its checks before that could not be read, so ${NOBODY}`;
         if (T < s.by) return `${s.past ? `${known}. ` : ''}It began ${between}, so ${NOBODY}`;
         // nobody looked for longer than the page calls a gap, for example over a night
         if (s.gap) return `It was found ${at(s.gap[0], T)} and next ${at(s.gap[1], T)}. No check of it is recorded in between, so ${NOBODY}`;
@@ -242,7 +246,7 @@ const signOffPast = (() => {
         let found = false; // by a check of this hour
         for (const inc of list(data.incidents)) for (const s of list(inc.stretches)) {
             const say = (ms, text, tone, proof, title = s.title) => {
-                out.push({ label: 'Fault', at: ms, name: titled(title, inc.title), text: text + (s.state === null ? ' Whether it changed later is not known.' : ''), id: inc.id, tone, proof: `Incident ${inc.id} ${proof}` });
+                out.push({ label: 'Fault', at: ms, name: titled(title, inc.title), text: text + (s.state === null ? ` Whether it changed later ${stateWhy(data)}.` : ''), id: inc.id, tone, proof: `Incident ${inc.id} ${proof}` });
             };
             if (s.past || s.from > T) {
                 const same = sameTrouble(t, inc, s);
@@ -321,7 +325,7 @@ const signOffPast = (() => {
         const snaps = list(data.snaps).filter((s) => s.t > T - 15 * MIN), at0 = snaps.filter((s) => s.t <= T).slice(-1), seen = at0.concat(snaps.filter((s) => s.t > T));
         const off = seen.find((s) => s.alarms !== null && s.alarms !== 'on');
         if (off) out.push(offText(off, T, lost));
-        else if (!nobody && (!seen.length || seen.some((s) => s.alarms === null))) out.push('Whether fault alarms were on all the time is not known.');
+        else if (!nobody && (!seen.length || seen.some((s) => s.alarms === null))) out.push(`Whether fault alarms were on all the time ${data.snaps === null ? 'could not be read' : 'is not known'}.`);
         const saved = times.length ? `${times.length} ${times.length === 1 ? 'reading was' : 'readings were'} saved between ${clock(T, T)} and ${clock(to, T)}, the last one ${exact(times[times.length - 1], T)}.` : `No reading between ${clock(T, T)} and ${clock(to, T)} could be found.`;
         return line(out.join(' '), out.length > 1 || nobody ? 'none' : '', `${saved}${rows.includes(null) ? ' Not all of them could be read.' : ''} Readings are the System Health checks, the visitor path checks and the snapshots.`);
     }
