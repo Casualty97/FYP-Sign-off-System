@@ -1176,7 +1176,7 @@ function vaRunRow(run) {
     const action = (name, icon, label, danger) => `<button type="button" class="ui-btn ui-btn-icon${danger ? ' ui-danger' : ''}" data-va-action="${name}" data-run="${escapeHtmlSafe(run.id)}" aria-label="${escapeHtmlSafe(`${label}, archive of ${when}`)}" title="${label}"${present || (danger && vaIsLeft(run)) ? '' : ' disabled'}>${vaIcon(icon)}</button>`;
     return `<tr data-run="${escapeHtmlSafe(run.id)}">`
         + `<td class="ui-time">${escapeHtmlSafe(vaWhole(when))}</td>`
-        + `<td class="va-who">${escapeHtmlSafe(run.trigger === 'automatic' ? 'Automatic' : run.startedBy || '–').replace(/[._@-]/g, '$&<wbr>')}</td>`
+        + `<td class="va-who">${escapeHtmlSafe(run.trigger === 'automatic' ? 'Automatic' : run.startedBy || '\u2013').replace(/[._@-]/g, '$&<wbr>')}</td>`
         + `<td title="${escapeHtmlSafe(vaCountsText(c))}">${escapeHtmlSafe(vaWhole(vaRecordsText(c)))}${leaves ? `<div class="ui-muted va-row-note">${escapeHtmlSafe(leaves)}</div>` : ''}</td>`
         + `<td class="va-num">${file.size ? escapeHtmlSafe(vaBytes(file.size)) : '<span class="ui-muted">–</span>'}</td>`
         + `<td>${uiPill(tone, word)}${fileNote ? `<div class="ui-muted va-row-note">${fileNote}</div>` : ''}${note}</td>`
