@@ -864,14 +864,14 @@ function hourLevel(series, windowMs, now, { before = now, weekdayOnly = false } 
     const days = new Map(), start = now - (now % HOUR), begin = Math.min(start, now - windowMs);
     const ago = (t) => Math.floor((start + HOUR - 1 - t) / DAY);
     let from = 0, sum = 0;
-    const list = clean(series || []).filter((p) => ago(p.t) > 0 && p.t >= begin - ago(p.t) * DAY && sgtDayKey(p.t) < sgtDayKey(before));
+    const list = clean(series || []).filter((p) => p.t >= begin - ago(p.t) * DAY && sgtDayKey(p.t) < sgtDayKey(before));
     list.forEach((p, i) => {
         sum += p.v;
         while (list[from].t <= p.t - windowMs) sum -= list[from++].v;
         const day = ago(p.t);
         if (!days.has(day)) days.set(day, { day, first: p.t, top: -Infinity });
         const one = days.get(day);
-        if (p.t >= start - day * DAY && p.t - one.first >= 0.7 * windowMs) one.top = Math.max(one.top, sum / (i - from + 1));
+        if (p.t - one.first >= 0.7 * windowMs) one.top = Math.max(one.top, sum / (i - from + 1));
     });
     const tops = [...days.values()].filter((one) => Number.isFinite(one.top)).sort((a, b) => b.top - a.top);
     const reached = (some, n) => (some.length < n ? -Infinity : some[n - 1].top);

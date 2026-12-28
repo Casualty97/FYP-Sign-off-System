@@ -49,7 +49,7 @@ test('a level that this hour reaches on many days is usual, also when the day be
     const monday = Date.parse('2026-12-14T14:50:00+08:00'), day = (t) => (work(t, 14 * 60 + 20) ? 88 : 74) + swing(t);
     assert.deepEqual(found('memory', day, monday), []);
     // calm at this hour, but the day around it is that high: above the hour, and no sudden rise
-    const lunch = (t) => (new Date(t + 8 * HOUR).getUTCHours() === 14 && t < NOW - HOUR ? 66 : 81) + swing(t);
+    const lunch = (t) => (new Date(t + 8 * HOUR).getUTCHours() === 14 ? (t < NOW - HOUR ? 66 : 84) : 81) + swing(t);
     assert.deepEqual(found('memory', lunch), ['timeOfDay']);
     // the same rise on a Sunday is not
     const sunday = Date.parse('2026-12-13T14:50:00+08:00');
