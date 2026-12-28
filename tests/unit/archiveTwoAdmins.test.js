@@ -56,6 +56,8 @@ function fresh() {
 let visits = 0;
 const ask = (method, url, body) => { visits++; return request({ app }, method, `/api${url}`, { body, session: { user: { id: 1, username: 'staff', role: 'system_admin' }, visits }, waitMs: 6000000 }); };
 const ended = async () => { for (const end = Date.now() + 8000; runner.isBusy(); await wait(5)) if (Date.now() > end) throw new Error('the run did not end'); };
+// a busy PC needs longer than a few milliseconds, so a test waits for the thing itself
+const until = async (came) => { for (const end = Date.now() + 20000; !came(); await wait(1)) if (Date.now() > end) throw new Error('it did not come'); };
 const START = { password: PASSWORD, types: ['feedback'], feedbackBefore: '2021-01-01', deleteAfter: true };
 const archives = () => db.rows('SELECT id FROM visitor_archives').length;
 const zips = () => fs.readdirSync(ZIPS).filter((name) => name.endsWith('.zip')).length;
@@ -412,9 +414,15 @@ test('how long each deletion waits for its turn', async (t) => {
     const start = performance.now();
     let seconds = 0;
     t.mock.method(performance, 'now', () => start + seconds * 1000);
-    const zip = removeFile(id, { there: 3 }), records = deleteRecords(), run = oneDeletion.ofRun(async () => 'ran').catch((error) => error.message);
+    // the time of each of them counts from the moment it asks for the turn, so all three ask before the clock goes on
+    const asked = (sql) => until(() => db.asked.some((question) => question.sql.includes(sql)));
+    db.asked.length = 0;
+    const zip = removeFile(id, { there: 3 });
+    await asked('GET_LOCK');
+    const records = deleteRecords();
+    await asked('AS pressed_at'); // the question right before it
+    const run = oneDeletion.ofRun(async () => 'ran').catch((error) => error.message);
     const says = (answer, ms) => Promise.race([answer.then((value) => value.status || value), wait(ms).then(() => 'waits')]);
-    await wait(50); // all three ask for the turn
     for (const [at, ...wanted] of [[4.9, 'waits', 'waits', 'waits'], [5.1, 409, 'waits', 'waits'], [59.9, 409, 'waits', 'waits'], [60.1, 409, 409, 'waits'], [299.9, 409, 409, 'waits'], [300.1, 409, 409, 'Another deletion did not end.']]) {
         seconds = at;
         const said = [];
@@ -517,9 +525,8 @@ test('a page that does not tell what its window said only deletes a file whose r
 test('a run that ended asks for its name no more', async () => {
     fresh();
     const { hold } = require('../../backend/features/archive/runLock');
-    const until = async (came) => { for (const end = Date.now() + 5000; !came(); await wait(1)) if (Date.now() > end) throw new Error('it did not come'); };
     const end = hold(7);
-    await until(() => db.names.has(7)); // a busy PC needs longer than a few milliseconds for it
+    await until(() => db.names.has(7));
     end();
     assert.equal(db.names.size, 0, 'the name is free');
     db.asked.length = 0;
