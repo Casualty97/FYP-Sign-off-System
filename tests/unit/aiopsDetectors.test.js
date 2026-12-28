@@ -193,21 +193,21 @@ test('timeOfDay fires when this hour is far above its usual level', () => {
     assert.equal(d.detectTimeOfDay({ series: quiet, metric: 'cpu', now: NOW, sensitivity: 5, intervalSeconds: 60 }), null, 'floor');
 });
 
-test('timeOfDay switches to the same-weekday baseline at 14 days', () => {
-    // Wednesdays (7 and 14 days ago) run at 70 %, other days at 10 %; today is 72 %
+test('timeOfDay switches to the same-weekday baseline with three earlier days of it', () => {
+    // Wednesdays (7, 14 and 21 days ago) run at 70 %, other days at 10 %; today is 72 %
     const valueAt = (day, m) => (day === 0 && m >= 25 ? 72 : day === 0 ? 70 : day % 7 === 0 ? 70 : 10);
-    const thirteen = d.detectTimeOfDay({ series: hourSeries(13, valueAt), metric: 'cpu', now: NOW, sensitivity: 3, intervalSeconds: 60 });
-    assert.ok(thirteen && thirteen.detector === 'timeOfDay', 'with 13 days the hour baseline (10 %) makes 72 % unusual');
-    assert.equal(thirteen.evidence.baselineKind, 'hour');
-    const fourteen = d.detectTimeOfDay({ series: hourSeries(14, valueAt), metric: 'cpu', now: NOW, sensitivity: 3, intervalSeconds: 60 });
-    assert.equal(fourteen, null, 'with 14 days the Wednesday baseline (70 %) makes 72 % normal');
+    const twenty = d.detectTimeOfDay({ series: hourSeries(20, valueAt), metric: 'cpu', now: NOW, sensitivity: 3, intervalSeconds: 60 });
+    assert.ok(twenty && twenty.detector === 'timeOfDay', 'with two earlier Wednesdays the hour baseline (10 %) makes 72 % unusual');
+    assert.equal(twenty.evidence.baselineKind, 'hour');
+    const three = d.detectTimeOfDay({ series: hourSeries(21, valueAt), metric: 'cpu', now: NOW, sensitivity: 3, intervalSeconds: 60 });
+    assert.equal(three, null, 'with three of them the Wednesday baseline (70 %) makes 72 % normal');
     const busyWednesday = (day, m) => (day === 0 && m >= 25 ? 95 : day % 7 === 0 ? 70 : 10);
-    const a = d.detectTimeOfDay({ series: hourSeries(14, busyWednesday), metric: 'cpu', now: NOW, sensitivity: 3, intervalSeconds: 60 });
+    const a = d.detectTimeOfDay({ series: hourSeries(21, busyWednesday), metric: 'cpu', now: NOW, sensitivity: 3, intervalSeconds: 60 });
     checkShape(a);
     assert.equal(a.evidence.baselineKind, 'weekday');
-    assert.equal(a.evidence.baselineDays, 2);
+    assert.equal(a.evidence.baselineDays, 3);
     assert.equal(a.title, 'CPU at 95 %, usually 70 % on Wednesdays at 2:00 pm');
-    assert.match(a.explanation, /On the 2 earlier Wednesdays with samples/);
+    assert.match(a.explanation, /On the 3 earlier Wednesdays with samples/);
 });
 
 const tenMinuteMeans = (valueAt) => Array.from({ length: 144 }, (_, i) => ({ t: NOW - (143 - i) * 10 * MINUTE, v: valueAt(i) }));
@@ -849,6 +849,7 @@ test('levels() gives the settings page the real number behind each of the 5 sens
     assert.equal(levels.tablets.long[2], `${d.M[3]} minutes`);
     assert.equal(levels.logs.long[4], `${d.B[5]} errors`);
     assert.match(levels.spike.sentence, new RegExp(`CPU or GPU over ${d.FLOORS.cpu} %`));
+    for (const key of ['spike', 'timeOfDay', 'drift']) assert.match(levels[key].sentence + (levels[key].long || [''])[0], /a quarter of the way to 100 % or at 95 %/, key);
     assert.deepEqual(levels.path.short, ['4 in 3 min', '3 in 2 min', '2 in 1 min', '2 in a row', '1 check']);
     assert.equal(levels.path.long[2], '2 checks in a row over at least 1 minute');
     assert.equal(levels.path.long[3], '2 checks in a row, even when Check again runs the second one at once');
