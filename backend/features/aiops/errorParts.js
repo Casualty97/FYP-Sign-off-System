@@ -15,7 +15,7 @@ const SIGN_OFF_LINES = ['❌ Error in submit-feedback:', 'Error fetching users:'
 // event: as core/log.js keeps it. An older line has no code of its own, but its text can begin with one ("ER_NO_SUCH_TABLE: ...")
 const read = (event) => { const text = String(event.message || '').replace(/^[^A-Za-z]+/, ''); return { text, code: event.code || /^(?:Error: )?([A-Z][A-Z0-9_]{2,60}):/.exec(text)?.[1] || '' }; };
 // Whether a saved sign off shows that this error of the database is over: one of a sign off, or one that stops every question. A locked table of another feature stays locked
-const endsWithSave = (event) => { const { text, code } = read(event); return SIGN_OFF_LINES.some((start) => String(event.message).startsWith(start)) || !(WAITS.includes(code) || /(?:^|: )MySQL gave no answer/.test(text)); };
+const ofSignOff = (event) => SIGN_OFF_LINES.some((start) => String(event.message).startsWith(start)), endsWithSave = (event) => { const { text, code } = read(event); return ofSignOff(event) || !(WAITS.includes(code) || /(?:^|: )MySQL gave no answer/.test(text)); };
 function partOf(event) {
     const { text, code } = read(event);
     if (ROOM.includes(code) || (/ENOSPC|full|space|28/i.test(text) && FULL.test(text))) return 'room'; // also while an email is sent: the full drive is the cause
@@ -34,5 +34,5 @@ function kindsOf(events) {
     }
     return [...kinds.values()].sort((a, b) => b.count - a.count);
 }
-module.exports = { partOf, kindsOf, endsWithSave, EMAIL_LINES, SIGN_OFF_LINES };
+module.exports = { partOf, kindsOf, endsWithSave, ofSignOff, EMAIL_LINES, SIGN_OFF_LINES };
 // <Jun Kai end>
