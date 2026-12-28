@@ -841,6 +841,8 @@ test('a save fault that began hours later: the save test after the hour shows th
 test('the path checks after the hour are only read for a path fault that opened or closed there', async () => {
     const none = [{ faults: [on(START, 9, -5), fault([opened(at(20), 'x'), closed(at(30))], START)] }, { faults: [on(KIOSK, 200, 195)] }, { faults: [on(WALL, 200, 195)] }];
     for (const rows of none) assert.deepEqual((await askedFor({ walks: runs('start', [-5], [9]), ...rows }, rowOf(FAILED))).asked, []);
+    const two = await askedFor({ faults: [on(START, 200, 195), { ...on(SAVE, 300, 295), id: 78 }], walks: runs('start', [195], [200]) }, rowOf(FAILED));
+    assert.deepEqual(two.asked.map((q) => q[1]), [at(300) + SEC, at(300) + SEC], 'up to the last of them');
     // not further than the faults are told, and not at all when the first ones could not be read
     const long = { faults: [fault([opened(at(50), 'x'), closed(at(6 * 24 * 60))], START)], walks: runs('start', [50], [100, 'ok']) };
     assert.deepEqual((await askedFor(long, rowOf(FAILED), { now: T + 9 * DAY })).asked, []);
@@ -850,6 +852,7 @@ test('the path checks after the hour are only read for a path fault that opened 
 test('how a path fault closed after the hour goes by the last check before that', async () => {
     const closing = async (list, options) => (await askedFor({ faults: [fault([opened(at(50), 'x'), closed(at(100))], START)], walks: runs('start', [45], [50], ...list) }, rowOf(), options)).s.how;
     assert.equal(await closing([[90, 'ok'], [95, 'ok']]), 'gone');
+    assert.equal(await closing([[90, 'ok'], [95, 'ok']], { fail: (text) => text.includes('IS NOT NULL') }), 'gone', 'only the reasons of the steps could not be read');
     assert.equal(await closing([[55, 'ok'], [95]]), 'by-itself', 'the last one failed');
     assert.equal(await closing([[55, 'ok'], [101, 'ok']], { fail: () => true }), 'by-itself', 'the later ones could not be read');
 });
@@ -860,6 +863,12 @@ test('a failed path check after the hour does not show that a fault was there: t
     const known = await askedFor({ faults: [on({ ...SAVE }, 600, -5)], walks: runs('save', [-10, 'ok', -10], [-5], [600]) }, same);
     assert.equal(known.s.during, null);
     assert.deepEqual(says(known.after).map((l) => l.includes(`It had begun by 10:25 am. The last check that failed ran at 8:30 pm. So ${NOBODY}`)), [true]);
+    // the mail login: its checks after the hour are not read, so nothing is said about the last one that failed
+    const mails = { faults: [on(MAILS, 600, -5)], health: looks('email', [-10, 'ok'], [-5]) }, LATE_MAIL = rowOf({ email_state: 'failed' }), mail = await askedFor(mails, LATE_MAIL);
+    assert.deepEqual([mail.s.during, 'last' in mail.s, 'unread' in mail.s], [null, false, false]);
+    assert.deepEqual(says(mail.after).map((l) => l.includes(`It had begun by 10:25 am, and ${NOBODY}`)), [true]);
+    const gone = await askedFor({ ...mails, broken: ['FROM health_check_results'] }, LATE_MAIL);
+    assert.deepEqual(says(gone.after).map((l) => l.includes(`Which check failed last could not be read. So ${NOBODY}`)), [true]);
     // one in the hour does, also when the fault was only found later
     assert.equal((await askedFor({ ...night, walks: runs('start', [-10, 'ok'], [-5], [59], [600]) }, rowOf())).s.during, true);
 });
