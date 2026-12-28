@@ -1057,6 +1057,8 @@ test('the two parts: each has its own time, the first one stands first, and noth
 test('the time of the second part: until now with its clock, and what came later than that is announced', async () => {
     const sub = async (t, now) => (await parts(steady(), t, now))[1].sub;
     assert.deepEqual([await sub(rowOf(), at(5)), await sub(rowOf(), at(60)), await sub(rowOf(), at(62))], ['Until now, 10:35 am.', 'Until now, 11:30 am.', 'Until 11:30 am.']);
+    const open = async (now) => (await parts({ ...steady(), faults: [fault([opened(at(-20), 'Wall quiet')])] }, rowOf(), now))[1].sub;
+    assert.deepEqual([await open(at(5)), await open(at(62))], ['Until now, 10:35 am.', 'Until 11:30 am. Read at 11:32 am.'], 'with a fault that is open its time stands there once');
     assert.equal(await sub(rowOf({ wall3d_at: iso(at(90)) })), 'Until 11:30 am, and what came later about this sign off.');
     const [then] = await parts(steady(), rowOf(LATE));
     const CAUSE = 'Whether a fault was there at this sign off comes from its times. It does not say that one led to the other.';

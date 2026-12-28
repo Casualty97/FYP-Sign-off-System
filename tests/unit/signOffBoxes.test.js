@@ -162,6 +162,16 @@ test('an open sheet asks again every 5 minutes until the hour after the sign off
     assert.deepEqual([p.asks.length, p.told()], [4, 'Until 11:30 am.']);
 });
 
+test('a PC that slept between a question and its answer: the new answer stands there, with its own time', async () => {
+    const p = aging();
+    p.show(row());
+    await p.asks[0].ok(readAt(6));
+    p.later(5);
+    p.later(8);
+    await p.asks[1].ok(readAt(11));
+    assert.equal(p.told(), 'Until 10:41 am, when this was read.');
+});
+
 test('while a fault in the answer is still open the sheet asks again too, and tells when it was read', async () => {
     const p = aging();
     p.show(row());
