@@ -650,7 +650,10 @@ function miCauses(inc) {
 // whether the page may offer the AI adviser: it is switched on, and System Health does not say that its model is not running
 const miAiHere = () => incidentsAdvisorOn && !(mt.health || []).some((c) => c && c.key === 'ollama' && c.status === 'down');
 
+// The rules have answered a burst of errors already (maintenanceBurst.js), and their general causes can say something else than that answer
+const miAnswered = (inc, data) => (data ? !!data.burst : inc.kind === 'burst') && !(inc.advice && inc.advice.source === 'llm');
 function miAdviserHtml(inc) {
+    if (!miAiHere() && miAnswered(inc, miData(inc.id))) return '';
     const advice = inc.advice, done = miDone(inc), on = miAiHere(), causes = miCauses(inc);
     let inner;
     if (inc.adviceBusy) inner = '<div class="mt-looking"><i></i>' + (advice ? 'Asking again' : 'Looking at the readings and earlier incidents like this one') + '</div>';
@@ -888,7 +891,7 @@ function miFaultView(fault) {
     const guide = burst || (typeof maintenanceGuide !== 'undefined' ? maintenanceGuide.parts(key, data) : { next: '', found: '', all: '', note: '' });
     const fixBlock = !done && !fix && (guide.next || look === 'gone') ? '' : '<div class="mt-go"><p class="mt-go-k">' + miFixTopic(inc, fix) + '</p>' + miFixHtml(inc, data) + '</div>';
     miSet(P.body, miEffectHtml(miEffectRows(inc, failed)) + '<div class="mt-todo">' + withItSupport(fixBlock + guide.next + guide.note, undefined, inc.test) + '</div>' +
-        '<div class="mt-known">' + (guide.found || '<h4>What was found</h4>' + miFlagHtml(inc)) + miLinkedHtml(inc) + (burst && !miAiHere() && !(inc.advice && inc.advice.source === 'llm') ? '' : miAdviserHtml(inc)) + '</div>' + guide.all); // the rules have answered a burst already
+        '<div class="mt-known">' + (guide.found || '<h4>What was found</h4>' + miFlagHtml(inc)) + miLinkedHtml(inc) + miAdviserHtml(inc) + '</div>' + guide.all);
 }
 
 // the panel of something with no open incident: what it is, what its check says and its last fault
@@ -1822,9 +1825,7 @@ function miFileChanges(extra, inc, data) {
         }
         body += miFold('never', 'What this list never holds', '<p class="mt-soft">' + miEsc(never) + '</p>');
     }
-    // a burst has its own answer, and the general causes of the rules can say something else
-    const answered = !!(data && data.burst) && !(inc.advice && inc.advice.source === 'llm');
-    const causes = answered ? [] : miCauses(inc), when = extra.file ? miClock(extra.file.to) : '';
+    const answered = miAnswered(inc, data), causes = answered ? [] : miCauses(inc), when = extra.file ? miClock(extra.file.to) : '';
     const likely = causes.length ? '<div class="mt-gap">' + causes.map(miCauseHtml).join('') + incidentAiNote(inc.advice) + '</div>' : inc.advice && !answered ? '<p class="mt-soft mt-gap">No likely cause found.</p>' : '';
     return '<section class="mt-fsec"><h4><i>' + miFileNo(inc).changes + '</i>What changed in the 30 minutes before' + miEsc(when && ' ' + when) + '</h4>' + body + (typeof maintenanceBurst !== 'undefined' ? maintenanceBurst.file(data) : '') + likely + '</section>';
 }
