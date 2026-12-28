@@ -48,7 +48,7 @@ for (const [row, burst, step, button, found, worked] of [
     [8, answer([db(38, 1)], { db: { ms: 900, at: NOW } }), 'Open System Health and look at the card "MySQL database".', 'data-act="burst-health">Open System Health', 'it answered in 900 ms at 2:00 pm.', 'It is over when the database answers in less than 500 ms again.'],
     [9, answer([db(38, 3)]), NOTHING, null, 'The database answers again, in 12 ms at 2:00 pm.', 'The newest is from 1:57 pm, and no new one came. | The incident closes by itself when no new errors come.'],
     [10, answer([db(38, 1)]), TEAM, FILE, 'The database answers, but its errors go on.', 'The kiosk cannot check by itself whether it is repaired.'],
-    [11, answer([kind('update', 38, 1)]), TEAM, FILE, 'All 38 errors are about a missing table or column.', 'The kiosk cannot check by itself'],
+    [11, answer([kind('update', 38, 1)]), TEAM, FILE, 'All 38 errors are about a missing table or column in the database.', 'The kiosk cannot check by itself'],
     [12, answer([OTHER]), TEAM, FILE, 'The kiosk does not know what these 3 errors are about.', 'The kiosk cannot check by itself']
 ]) test(`row ${row}: ${found}`, () => {
     const { draw, html } = pageOf(), text = draw(burst), todo = html().split('<div class="mt-known">')[0], main = todo.match(/<button[^>]* is-main"[^>]*>[^<]*/g) || [];
