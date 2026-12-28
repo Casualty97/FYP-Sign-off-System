@@ -179,9 +179,7 @@ function dayGain(list, limit, now) {
 // the fullest 24 hours among them
 function dayGoesOn(list, gb, limit) {
     const day = (to) => broughtIn(list.slice(0, to + 1), 24, limit).gb, { from } = broughtIn(list, 24, limit), now = broughtIn(list, NOW_HOURS, limit);
-    if (now.gb * 24 / now.hours >= gb / 2) return true;
-    const before = day(from);
-    return before >= gb / 2 && before + gb >= 1.5 * Math.max(gb, ...list.slice(from).map((_, i) => day(from + i)));
+    return now.gb * 24 / now.hours >= gb / 2 || day(from) + gb >= 1.5 * Math.max(gb, ...list.slice(from).map((_, i) => day(from + i)));
 }
 
 // what 24 hours changed at the end, when that is out of line: { gb, hours, gbNow (in the newest hours), perDay (that pace), fresh, days (until full at
