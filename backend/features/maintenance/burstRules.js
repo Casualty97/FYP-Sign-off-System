@@ -13,7 +13,7 @@ const share = (g) => (!g.count ? 'Earlier errors are' : g.count < g.total ? some
 const amount = (g) => (!g.count ? 'earlier errors are' : g.count === g.total ? 'all errors are' : g.count >= 0.9 * g.total ? 'nearly all errors are' : g.count > g.total / 2 ? 'most errors are' : some(g));
 const SAID = { refused: 'The mail server refused the login', unreachable: 'The mail server could not be reached', later: 'The mail server asked to try again later', certificate: 'The certificate of the mail server was not accepted' };
 const seen = (what) => `You see that it worked when ${what}.`, EMAIL_OUT = seen('a visitor email goes out'), USUAL = seen('the database answers in its usual time');
-const NO_PART = 'they are about no part that the kiosk knows', NO_CHECK = 'No check of the kiosk can show that it is repaired. The errors stop when it is.', ONLY_LINES = 'the kiosk only has the error lines';
+const NO_PART = 'a technician has to read them', NO_CHECK = 'The kiosk cannot check by itself whether it is repaired. You see it when no new errors come.', ONLY_LINES = 'the kiosk only has the error lines';
 // ---- the steps. admin: only a System Admin can do it, so the page asks everybody else to "Ask a System Admin to ..."
 const step = (text, button = null, more = {}) => ({ text, button, admin: false, steps: null, done: false, after: null, ...more }), button = (kind, label, id = null) => ({ kind, id, label });
 const NOTHING = step('Nothing to repair.', null, { done: true }), HEALTH = step('Open System Health and look at the card "MySQL database".', button('health', 'Open System Health'));
@@ -36,7 +36,7 @@ function emailRow(f, g) {
     const said = broken ? WORDS[mail.code] : `${SAID[mail.code] || 'The mail check failed'} at ${at(mail.at)}`;
     // a broken settings file is a fault also after an email went out: the other server may hold no login
     if (broken || (mail.fault && !lost && !old && went <= Math.max(mail.at, line.at))) return row(2, `${about}: ${mail.words}.`, f.open.mail ? openIncident('email', f.open.mail)
-        : step('Open the Mail Account page. It shows what is wrong.', MAIL_PAGE, { steps: 'mail', admin: true }), `${said}, and ${amount(g)} about the email.`, EMAIL_OUT, { readAt, shown: [said, about, true] });
+        : step('Open the Mail Account page.', MAIL_PAGE, { steps: 'mail', admin: true }), `${said}, and ${amount(g)} about the email.`, EMAIL_OUT, { readAt, shown: [said, about, true] });
     // a try that failed at the login says nothing once the login works. Row 3 waits for a check that runs, because it can end in row 2
     const tries = Array.isArray(f.tries) ? f.tries.filter((t) => t.half !== 'login') : [], odd = tries.find((t) => sent.first && t.at > sent.first), waiting = left - new Set((Array.isArray(f.tries) ? f.tries : []).map((t) => t.id)).size;
     if (odd && !old) return row(3, `Some emails go out, others do not${left ? `: ${left} did not go out` : ''}.`, thenSend(odd.id, waiting > 0 ? `Send the other ${waiting === 1 ? 'one' : waiting} again now, if nobody has done that yet. ` : ''), `One went out at ${at(sent.first)}. The email of sign off ${odd.id} was sent again and failed at ${at(odd.at)}.`, EMAIL_OUT,
@@ -76,11 +76,11 @@ function roomRow({ now, free }, g) {
     const act = (text, found, worked, ...shown) => row(1, found, step(text, low ? button('disk', 'Open Hardware') : null, { steps: low ? 'disk' : 'drive' }), 'A full drive can stop the database, the photos and the emails, so this comes first.', worked, { shown: [...shown, true], unknown: low ? null : ['Which drive is full', 'the error lines do not name it'] });
     if (low) return act('Free some space on this drive with the steps below.', `The drive of the kiosk is full: ${size(free)} free.`, seen('the card "Disk space" in System Health shows more free space'), 'The drive of the kiosk is full', `${size(free)} free at ${stamp(now, now)}`);
     // no such error for 2 minutes does not show that the other drive has room again: nothing may have been written to it
-    return g ? act(mysql || free.why || fresh(g.at, now) ? 'Free some space on the drive that is full with the steps below. Ask IT if you do not know which drive that is.' : 'Look whether a drive of this PC is still full, with the steps below.',
+    return g ? act(mysql || free.why || fresh(g.at, now) ? 'Find the drive of the server PC that is full, and free some space on it with the steps below. Ask IT if you do not know which drive that is.' : 'Look whether a drive of the server PC is still full, with the steps below.',
         `${mysql ? `The database said at ${when} that it has no space.` : `An error of ${when} says that a drive has no space.`} ${left}`, NO_CHECK, mysql ? 'The database had no space' : 'A drive had no space', `The error of ${when}`) : null;
 }
 const updateRow = (f, g, about = `${share(g)} about a missing table or column`) => row(11, `${about}.`, toTeam(), 'An update of the database that was not finished gives such errors.', NO_CHECK, { shown: ['An update of the database is not complete', about, false], unknown: ['Whether an update is the cause', 'other mistakes look the same'] });
-const otherRow = (f, g) => row(12, `${share(g)} about no part that the kiosk knows.`, toTeam(), 'The kiosk does not know what these lines mean, so a technician has to read them.', NO_CHECK, { unknown: ['What went wrong', NO_PART] });
+const otherRow = (f, g) => row(12, `The kiosk does not know what ${g.count < g.total ? `${g.count} of ${g.total} errors are` : g.total === 1 ? 'the newest error is' : `these ${g.total} errors are`} about.`, toTeam(), 'A technician has to read the lines of these errors.', NO_CHECK, { unknown: ['What went wrong', ONLY_LINES] });
 const ROWS = [['room', roomRow], ['email', emailRow], ['database', databaseRow], ['update', updateRow], [null, otherRow]]; // in this order when they have the same number of lines
 const UNREAD = { lines: 'When the newest errors came', free: 'How much is free on the drive of the kiosk', db: 'Whether the database answers in its usual time', open: 'Which other incidents are open',
     email: 'How the mail account stands', sent: 'Whether an email went out', failed: 'How many visitor emails did not go out', tries: 'Whether an email was sent again' };
@@ -105,7 +105,7 @@ function answerFor(f) {
         lines.email && works(f.email) && !needsCheck(lines, f.email, now) && ['The mail server refuses the login now', `A login worked at ${at(f.email.at)}`]]);
     return { ...answer, row: main.row, main: main.part, step: next, found: main.found, line: next.button && next.button.kind === 'file' ? main.line : null, readAt: iso(main.readAt || now), reason: main.reason, works: main.works, checking: f.checking, lines: { ...answer.lines, kinds: timed(lines.kinds.concat(rows.some((r) => r.part === 'email') && lines.earlier || [])) }, // earlier: of the emails that still wait
         others: rest.map((r) => ({ part: r.part, count: r.count, row: r.row, found: r.found, step: r.step.text, admin: r.step.admin, button: r.step.button })), shown: facts([main, ...rest].map((r) => r.shown)), ruledOut,
-        notKnown: [other && [other.count === 1 ? 'What the other line means' : `What the other ${other.count} lines mean`, NO_PART], main.unknown, ...unread.map((key) => [UNREAD[key], f[key].why])].filter(Boolean).map(([what, why]) => ({ what, why })) };
+        notKnown: [other && [`What ${other.count} of the errors ${other.count === 1 ? 'means' : 'mean'}`, NO_PART], main.unknown, ...unread.map((key) => [UNREAD[key], f[key].why])].filter(Boolean).map(([what, why]) => ({ what, why })) };
 }
 module.exports = { answerFor, needsCheck };
 // <Jun Kai end>

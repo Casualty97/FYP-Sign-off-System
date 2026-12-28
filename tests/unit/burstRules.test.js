@@ -54,7 +54,7 @@ async function follow(causes, options) {
             'a part is not named': a.lines.kinds.some((x) => !parts.includes(x.part)) || (unsent.length && !parts.includes('email')), 'a wrong "nothing to repair"': done && (causes.some((c) => active([c.kind])) || unsent.length), 'no email went out': a.row === 4 && since && (unsent.length || !(w.test?.ok && w.test.at > w.last.at)),
             words: /undefined|null|NaN|Infinity|[–—]/.test(JSON.stringify([a.found, a.reason, done || a.works, a.step.text, a.shown, a.ruledOut, a.notKnown, a.others.map((o) => [o.found, o.step])])), 'waits for ever': waits > 6, 'a second try': sends && own && w.last.person,
             'a test email while a visitor waits': isTest && unsent.length, 'this email went out': kind === 'signoff' && !unsent.some((v) => v.id === button.id), 'sent while the login fails': sends && active(LOGIN) && k.coded, 'the login works': a.row === 2 && (!refused || (kind === 'incident' && button.id !== 6)),
-            'no drive is full': /^Free/.test(a.step.text) && !active(DRIVES), 'the database is not slow': a.row === 8 && !k.slow(), 'nothing for the technical team': kind === 'file' && !active(kinds) && !(a.main === 'email' && itself)
+            'no drive is full': /^(?:Free|Find)/.test(a.step.text) && !active(DRIVES), 'the database is not slow': a.row === 8 && !k.slow(), 'nothing for the technical team': kind === 'file' && !active(kinds) && !(a.main === 'email' && itself)
         }).find(([, is]) => is);
         if (wrong || done) return wrong ? `${wrong[0]}: rows ${went.join(' > ')}` : null;
         if (sends) for (const visitor of isTest ? [null] : unsent.reverse()) if (!k.send(w.t, { person: true, visitor }) || a.row === 7) break;

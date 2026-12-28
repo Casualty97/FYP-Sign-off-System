@@ -337,7 +337,7 @@ const STEPS = {
         if (evidence.test) return [step('This is a test, so there is no error to look for. For a real one the part that fails and one next step stand here.')];
         if (burst && !main) return []; // closed: nothing is left to do
         if (main && main.steps === 'disk') return STEPS['free-disk-space']({ detector: 'disk' });
-        if (main && main.steps === 'drive') return [step('Open **This PC** and look for a drive that is nearly full: its bar is red. If there is none, ask IT.'), ...STEPS['free-disk-space']({ detector: 'disk' }).slice(1).filter((s) => !s.text.includes('Archive')).map((s) => ({ ...s, text: s.text.replace('the drive the kiosk is on', 'that drive') }))];
+        if (main && main.steps === 'drive') return [step('On the server PC, open **This PC** and look for a drive that is nearly full: its bar is red. If there is none, ask IT.'), ...STEPS['free-disk-space']({ detector: 'disk' }).slice(1).filter((s) => !s.text.includes('Archive')).map((s) => ({ ...s, text: s.text.replace('the drive the kiosk is on', 'that drive') }))];
         if (main && main.steps === 'mail') { const { steps, team = [] } = mailSteps({ evidence: { summary: burst.found } }); return marked({ tell: MAIL_TELL, steps, team }); }
         const next = main && [step(main.text + (main.admin ? ' (System Admin only)' : '')), ...(main.after ? [step(main.after.text)] : [])];
         if (next && burst.row !== 12) return next;
