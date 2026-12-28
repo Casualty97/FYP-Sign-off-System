@@ -122,7 +122,7 @@ const maintenancePlayback = (() => {
             const mark = list(s.marks).filter((m) => had(m.at, SURE_MS)).pop();
             const near = changes(s).filter((w) => had(w.at) && !had(w.at, LOOK_MS)), change = !near.length ? null : near.some((w) => w.grew) ? 'worse' : 'other';
             const sure = had(s.from, LOOK_MS) && !had(s.answeredBy ?? s.to) && !change; // the end of an outage was written at answeredBy
-            out.push(Object.assign({}, inc, { openedAt: num(s.from), closedAt, how: s.how, answeredBy: s.answeredBy, over, sure, change, quiet: !!(mark && mark.falseAlarm), severity: null }, wordsAt(s, t - LOOK_MS)));
+            out.push(Object.assign({}, inc, { openedAt: num(s.from), closedAt, how: s.how, answeredBy: s.answeredBy, failedAt: s.failedAt, over, sure, change, quiet: !!(mark && mark.falseAlarm), severity: null }, wordsAt(s, t - LOOK_MS)));
         }
         return out;
     }
