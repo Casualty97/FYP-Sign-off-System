@@ -333,7 +333,7 @@ const maintenanceVerdict = (() => {
         if (f.fault) return to(f.fault, 'show-fault', FIX_ACT[f.fault.fix] || 'Show the next step');
         if (f.step) return to(f.step, 'show-step', 'Show the next step');
         if (f.change) return to(f.change, 'show-policy', 'Look at the change');
-        if (f.ended) return to(f.ended, 'show-fault', 'See how it ended');
+        if (f.ended && !f.signoffs) return to(f.ended, 'show-fault', 'See how it ended');
         if (f.byAdmin) return to({}, 'hours', 'Open Operating Hours');
         if (f.tablets) return to({}, 'tablets', 'View tablets');
         if (f.signoffs) return to({}, 'signoffs', 'View the sign offs');

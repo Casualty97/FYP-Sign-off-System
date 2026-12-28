@@ -91,7 +91,8 @@ const SERVER = {
     'the kiosk server works': { answers: true }, 'the kiosk server is down': { answers: false, incident: KIOSK }, 'it is down without an incident': { answers: false },
     'it is back up': { answers: true, incident: { ...KIOSK, look: 'gone' } }, 'its check is too old': { answers: null }
 };
-const OTHERS = { 'nothing else': [[], []], 'the wall screen stopped': [[], []], 'an alert': [[], [{ id: 'x', severity: 'high', title: 'Few pledges', message: 'Only 2 today.' }]], 'the CPU is high': [[CPU], []], 'the disk fills up': [[DISK], []] };
+const OTHERS = { 'nothing else': [[], []], 'the wall screen stopped': [[], []], 'an alert': [[], [{ id: 'x', severity: 'high', title: 'Few pledges', message: 'Only 2 today.' }]], 'the CPU is high': [[CPU], []], 'the disk fills up': [[DISK], []],
+    'a fault that just ended': [[], [], [{ ...stepFault('save'), id: 5, status: 'resolved', look: null, resolved_at: iso(NOW - 3 * MIN), closing: { reason: 'quiet' } }]] };
 
 function statusOf({ change, open, ages, saves, server: { answers, incident: down }, wall, incidents }) {
     const steps = ['start', 'db', 'questions', 'save', 'mail'].map((key) => ({ key, label: key, state: 'ok', ms: 5, summary: 'fine', detail: key === 'start' ? { opensAt: null, byAdmin: false, ...open } : null, ...change[key] }));
@@ -107,11 +108,11 @@ test('every place says the same about the newest sign offs, whatever else is goi
     await answers();
     const { context, run, byId } = pageWith(), seen = {}, tally = (name) => { seen[name] = (seen[name] || 0) + 1; };
     let mixes = 0;
-    for (const [other, [more, alerts]] of Object.entries(OTHERS)) for (const server of Object.keys(SERVER)) {
+    for (const [other, [more, alerts, ended = []]] of Object.entries(OTHERS)) for (const server of Object.keys(SERVER)) {
         const incidents = [SERVER[server].incident, ...more].filter(Boolean), alone = other === 'nothing else' && server === 'the kiosk server works';
         const wall = other === 'the wall screen stopped' ? { state: 'silent', lastAt: iso(NOW - 12 * MIN) } : { state: 'off' };
-        context.answers = { incidents, alerts };
-        context.incidents = incidents;
+        context.incidents = [...incidents, ...ended];
+        context.answers = { incidents: context.incidents, alerts };
         run('incidentsList = incidents; incidentsLoadedAt = clock.now; incidentsError = null;');
         await run('dashboardWidgets.load(["incidents", "alerts"], true)');
         for (const [checked, change] of Object.entries(PATHS)) for (const [opening, open] of Object.entries(OPEN)) for (const [tabs, ages] of Object.entries(TABLETS)) {
@@ -151,7 +152,7 @@ test('every place says the same about the newest sign offs, whatever else is goi
                     assert.doesNotMatch(all, /newest (\d+ )?sign off|not saved|no record|not on record|last 30 days/i, at);
                     if (name === 'no sign off at all') assert.deepEqual(said, fine, at + ': the check alone speaks');
                     fine = said;
-                    if (checked === 'the check passed' && open.open && tabs === 'online' && !incidents.length && server === 'the kiosk server works' && wall.state === 'off') {
+                    if (checked === 'the check passed' && open.open && tabs === 'online' && !incidents.length && server === 'the kiosk server works' && wall.state === 'off' && !ended.length) {
                         assert.deepEqual([said.band.tone, said.header.tone, said.step.tone, said.map.tone, said.band.head], ['ok', 'ok', 'ok', 'ok', 'Visitors can sign off.'], at);
                         if (!alerts.length) assert.equal(said.dashboard.tone, 'ok', at);
                         tally('green everywhere');
