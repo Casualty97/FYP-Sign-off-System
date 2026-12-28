@@ -1346,6 +1346,7 @@ test('beside sign offs that were not saved a title still fits in two lines, and 
     const second = async (rows, n, t = rowOf(), now) => (await titles(rows, t, now, none, heavy(n)))[1].short;
     assert.deepEqual([await second({ ...steady(-18, -3), faults: [OPEN_1(-20, 'a'), ...NEW(1)] }, 3), await second({ ...steady(-18, -3), faults: [OPEN_1(-20, 'a'), ...NEW(1)] }, 3, UNSAVED), await second({ ...steady(), faults: NEW(1) }, 3, UNSAVED)],
         ['1 more fault was found, 3 sign offs were not saved, and no check is recorded', '1 more fault was found, 3 sign offs were not saved, and no check is recorded', '1 fault was found, and 3 sign offs were not saved']);
+    assert.equal(await second({ ...steady(), broken: ['FROM health_check_results'], faults: NEW(3) }, 34), '3 faults were found, and 34 sign offs were not saved');
     const first = async (rows, n) => (await titles({ ...GOOD, ...rows }, rowOf(), undefined, heavy(n), none))[0].short, SURE = [-20, -21, -22].map((m) => OPEN_1(m, 'a' + m)), NOT_SURE = OPEN_1(-0.1, 'b');
     assert.deepEqual([await first({ faults: [...SURE, NOT_SURE] }, 34), await first({ faults: [NOT_SURE] }, 7), await first({ faults: [SURE[0], NOT_SURE] }, 2), await first({ faults: SURE }, 34)],
         ['3 faults were open, maybe 1 more, and 34 sign offs were not saved', 'maybe 1 fault was open, and 7 sign offs were not saved', '1 fault was open, maybe 1 more, and 2 sign offs were not saved', '3 faults were open, and the 34 sign offs before it were not saved']);

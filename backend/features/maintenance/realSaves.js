@@ -150,8 +150,9 @@ async function others({ run, own, at, until, now, savedAlone = here.savedAlone, 
 
         async function afterIt(all) {
             const missed = all.filter((r) => r.save !== 'saved' && !(r.t <= at && endOf(r) <= at)), came = all.filter((r) => r.t > at || missed.includes(r));
-            // one whose end nobody saw can be a saved feedback without a journey. Asked for from the first one that can stand in the row
-            const since = Math.min(...missed.map((r) => r.t), ...inRow, ...mine.map((r) => r.t)) - NEAR_MS;
+            // one whose end nobody saw can be a saved feedback without a journey. Asked for from this
+            // sign off on, because the ones that the first part counts have none after them
+            const since = Math.min(...missed.map((r) => r.t), msOf(own.received_at)) - NEAR_MS;
             const alone = missed.length ? await savedAlone(since, to + STILL_MS, run) : { rows: [], cut: null };
             if (alone.cut !== null) return unread('read');
             const both = pairsOf(came, alone.rows, missed.length ? since : at, to + STILL_MS), late = new Set(both.found.slice(0, both.pairs).map((u) => u.r)), left = missed.filter((r) => !late.has(r));

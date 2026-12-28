@@ -106,7 +106,7 @@ test('this sign off counts in the row for the warning when it was not saved eith
     assert.deepEqual(await warns([-4, 1], { ...failed(), alone: [at(-3)] }), [0, false, 1, false], 'a saved one without a journey ended the row before this one');
     assert.deepEqual(await warns([10, 20], { ...failed(), alone: [at(4)] }), [0, false, 2, false], 'and the same after it');
     assert.deepEqual([await warns([-1, 1], { ...failed(), alone: [at(-3)] }), await warns([-1, 1], { ...failed(), alone: [at(0, 30)] })], [[1, false, 1, true], [1, false, 1, false]]);
-    assert.deepEqual([await warns([-2, -1, 1], failed({ outcome: 'daily_limit' })), await warns([-2, 1], failed({ outcome: 'daily_limit' }))], [[2, false, 1, true], [1, false, 1, false]]);
+    assert.deepEqual([await warns([-2, -1, 1], failed({ outcome: 'daily_limit' })), await warns([-2, 1], failed({ outcome: 'daily_limit' })), await warns([-2, -1, 10], { ...failed({ outcome: 'daily_limit' }), alone: [at(4)] })], [[2, false, 1, true], [1, false, 1, false], [2, false, 1, false]]);
     assert.deepEqual(await warns([-5, -4, -3, 9], undefined), [3, true, 1, false], 'this one was saved');
     // its screen had left: nobody knew then that it was not saved
     const gone = { own: left(T0, { id: 1 }), at: T0 };
