@@ -5,11 +5,10 @@
 // sign offs (realSaves.js) and the time, so nothing here reads the database.
 // <Jun Kai start>
 const probes = require('./probes');
+const { NEEDED } = require('./dependencies');
 const policies = require('../serverControl/policies');
 const { WORDS } = require('../email/state');
 
-// what a visitor needs to sign off. Mail goes out after the visitor left, so without it a sign off still works
-const NEEDED = ['start', 'db', 'questions', 'save'];
 const STEPS = [...NEEDED, 'mail'];
 // a tablet reports once a minute, so a shorter gap is a tablet that sleeps or changes its page
 const QUIET_SECONDS = 10 * 60;

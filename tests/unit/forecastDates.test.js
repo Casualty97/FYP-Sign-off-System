@@ -18,6 +18,7 @@ const windows = require(feature('maintenance/windows'));
 const outlook = require(feature('maintenance/outlook'));
 const archiveRoom = require(feature('maintenance/archiveRoom'));
 const forecast = require(feature('hardware/forecast'));
+const diskAnswer = require('./helpers/diskAnswer');
 
 const HOUR = 3600000;
 const DAY = 24 * HOUR;
@@ -50,12 +51,12 @@ test('a disk forecast that could not be read again keeps its dates, and one day 
     const f = disk();
     const first = await f.at(0);
     assert.deepEqual([first.days, first.daysLow, first.daysHigh], [6, 5, 7]);
-    assert.match(f.card(first), /Between 5 and 7 days , Wed 30 Dec to Fri 1 Jan/);
+    assert.match(f.card(first), /Rough range 5 to 7 days , Wed 30 Dec to Fri 1 Jan/);
     const deadline = windowFor(first, f.now).fullAt;
     f.down = true;
     const later = await f.at(DAY);
     assert.deepEqual([later.days, later.daysLow, later.daysHigh], [5, 4, 6]);
-    assert.match(f.card(later), /Between 4 and 6 days , Wed 30 Dec to Fri 1 Jan/);
+    assert.match(f.card(later), /Rough range 4 to 6 days , Wed 30 Dec to Fri 1 Jan/);
     assert.equal(windowFor(later, f.now).fullAt, deadline, 'the maintenance window keeps its deadline too');
 });
 
@@ -114,7 +115,7 @@ test('without new readings the dates never move; an old estimate says so and aft
         [96, 2, 1, 3, true, false, 'unknown', null, null]
     ]);
     const old = await f.at(96 * HOUR);
-    assert.match(f.card(old), /^18\.0 GB was free on Fri 25 Dec The disk may be full in about 2 days\. Last estimate from Fri 25 Dec, newer readings could not be read\. Between 1 and 3 days , Wed 30 Dec to Fri 1 Jan\. Show details/);
+    assert.match(f.card(old), /^18\.0 GB was free on Fri 25 Dec The disk may be full in about 2 days\. Last estimate from Fri 25 Dec, newer readings could not be read\. Rough range 1 to 3 days , Wed 30 Dec to Fri 1 Jan\. Show details/);
     assert.match(f.card(old), /Used 124 GB of 142 GB Daily growth 3\.1 GB \(last 7 days\) Readings used 8 days up to Fri 25 Dec Time left about 2 days Rough range 1 to 3 days Actual use can change\./);
     // the reads work again: new readings, new dates
     f.down = false;
@@ -185,6 +186,18 @@ test('a far date that comes near without new readings is no longer called far', 
     assert.equal(near.state, 'filling');
 });
 
+test('the speed of the newest 24 hours is the answer only while an incident about that rise is open', async () => {
+    // 3 GB a day for a week and 5 GB in the last 24 hours, with 18 GB free
+    const points = readings().map((p) => ({ ...p, v: p.v - 2 + 2 * Math.max(0, 1 - (LAST - p.t) / DAY) }));
+    const ask = (rise) => predict.predictor({ clock: () => LAST, load: async () => ({ points, totalGb: TOTAL }), rise })().then((d) => [d.left.kind, d.left.text]);
+    assert.deepEqual(await ask(async () => true), ['rise', 'about 4 days']);
+    const days = await ask(async () => false);
+    assert.equal(days[0], 'days');
+    assert.deepEqual(await ask(async () => { throw new Error('the list could not be read'); }), days);
+    // a day without a reading: nobody knows the speed of now
+    assert.equal(predict.atNow(predict.diskOutlook(points, TOTAL, LAST), LAST + 27 * HOUR).left.rise, undefined);
+});
+
 test('a slow read gives the last answer with its own dates, and the late answer is used once it is there', async () => {
     const f = disk();
     const first = await f.at(0);
@@ -229,7 +242,7 @@ test('the archive room keeps its two full dates and drops them after 3 days', as
         f.now = LAST + ms;
         const r = await current();
         Object.assign(words.mtlRoomState, { data: r, failed: false, denied: false });
-        return [r.daysNow, r.daysAfter, plain(words.mtlRoom().more)];
+        return [r.leftNow && r.leftNow.days, r.leftAfter && r.leftAfter.days, plain(words.mtlRoom().more)];
     };
     const first = await row(0);
     assert.deepEqual(first.slice(0, 2), [6, 8]);
@@ -246,8 +259,8 @@ test('the archive room keeps its two full dates and drops them after 3 days', as
     down = false;
     assert.ok(!/Last estimate/.test((await row(26 * HOUR - 60000))[2]));
     assert.match((await row(26 * HOUR + 60000))[2], /Last estimate from Fri 25 Dec/);
-    const learning = { diskState: 'learning', diskMeasuredAt: new Date(LAST).toISOString() };
-    assert.equal(archiveRoom.atNow(learning, LAST + 9 * DAY).diskState, 'learning');
+    const learning = { state: 'learning', measuredAt: new Date(LAST).toISOString() };
+    assert.equal(archiveRoom.withDisk({ state: 'off' }, learning, LAST + 9 * DAY).diskState, 'learning');
 });
 
 test('the maintenance window row says from when an old forecast is, and that a too old one was not checked', async () => {
@@ -347,12 +360,12 @@ test('the answer that the overview asks for changes with the hour', async (t) =>
     assert.equal(reads, 2 * once);
 });
 
-// a module loaded again with this database in the place of the real one
-function fresh(t, name, exports) {
-    const db = require.resolve(root('backend/core/db')), file = require.resolve(feature(name));
-    const kept = [db, file].map((f) => [f, require.cache[f]]);
+// a module loaded again with this database in the place of the real one, and the modules it asks (more) with it
+function fresh(t, name, exports, more = []) {
+    const db = require.resolve(root('backend/core/db')), file = require.resolve(feature(name)), again = [file, ...more.map((m) => require.resolve(feature(m)))];
+    const kept = [db, ...again].map((f) => [f, require.cache[f]]);
     require.cache[db] = { id: db, filename: db, loaded: true, exports };
-    delete require.cache[file];
+    for (const f of again) delete require.cache[f];
     t.after(() => { for (const [f, was] of kept) if (was) require.cache[f] = was; else delete require.cache[f]; });
     return require(file);
 }
@@ -374,7 +387,7 @@ function series(t, points) {
         }
         return [{ next: null, days: 0, oldest: null, newest: null }];
     };
-    const router = fresh(t, 'hardware/routes', { all: (sql, p, done) => done(null, rows(sql, p)), get: () => {}, run: () => {} });
+    const router = fresh(t, 'hardware/routes', { all: (sql, p, done) => done(null, rows(sql, p)), get: () => {}, run: () => {} }, ['maintenance/predict', 'hardware/diskPoints']);
     const handler = router.stack.find((layer) => layer.route && layer.route.path === '/series').route.stack.slice(-1)[0].handle;
     return async (ms, horizon) => {
         now = LAST + ms;
@@ -436,17 +449,17 @@ test('the Hardware page and the dashboard card say from when an old estimate is,
         return plain(context.widgets.html(it, { w: 400, h: 170 }, 'Disk forecast'));
     };
     const fact = (disk) => page.hardwareForecastFacts('disk', page.hardwareForecastInfo({ disk, horizonHours: 24 }), 87)[1].join(' | ');
-    const base = { gbPerDay: 3, daysUntilFull: 6, spanDays: 8, totalGb: 141.5, lastUsedGb: 123.5, measuredAt: new Date(LAST).toISOString(), stale: false, usable: true, passed: false };
-    assert.equal(fact(base), 'Disk full in | 6 days | 18 of 142 GB free');
+    const at = (more) => diskAnswer({ gbPerDay: 3, days: 6, spanDays: 8, totalGb: 141.5, lastUsedGb: 123.5, freeGb: 18, passed: false, ...more }, LAST), base = at({});
+    assert.equal(fact(base), 'Disk full in | About 6 days | 18 of 142 GB free');
     assert.match(await card(base), /6 days until the disk is full 18 of 142 GB free/);
-    const old = { ...base, daysUntilFull: 4, stale: true };
-    assert.equal(fact(old), 'Disk full in | 4 days | Last estimate from Fri 25 Dec, newer readings are not available');
-    assert.match(await card(old), /4 days until the disk is full, last estimate from 25 Dec 2026/);
-    assert.deepEqual([null, base, old, { ...old, daysUntilFull: null }].map(page.hardwareDiskNext), ['forecast not ready', 'full in 6 days', 'last estimate: full in 4 days', 'last estimate: not growing']);
-    const over = { ...old, daysUntilFull: 0, passed: true };
+    const old = at({ days: 4, stale: true });
+    assert.equal(fact(old), 'Disk full in | About 4 days | Last estimate from Fri 25 Dec, newer readings are not available');
+    assert.match(await card(old), /4 days until the disk is full, last read 25 Dec 2026/);
+    assert.deepEqual([null, base, old, at({ days: null, stale: true })].map(page.hardwareDiskNext), ['forecast not ready', 'full in about 6 days', 'last estimate: full in about 4 days', 'last estimate: not growing']);
+    const over = at({ days: 0, stale: true, passed: true });
     assert.equal(page.hardwareDiskNext(over), 'last estimate: date has passed');
     assert.match(fact(over), /\| Date has passed \| Last estimate from/);
-    assert.match(await card(over), /Date passed the estimated full date is over, last estimate from 25 Dec 2026/);
+    assert.match(await card(over), /Date has passed the estimated full date is over, last read 25 Dec 2026/);
 });
 
 test('the Hardware page: with the first samples of a day on a larger disk, the size is the one of that disk', async (t) => {

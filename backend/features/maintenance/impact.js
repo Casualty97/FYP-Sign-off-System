@@ -9,6 +9,7 @@
 // A saved feedback that has no such row is counted as well (trace/bothSides.js).
 // The page words the result (frontend/admin/js/maintenanceImpact.js).
 const playback = require('./playback');
+const { signOffOf } = require('./dependencies');
 const { saveState } = require('../trace/saveState');
 const { savedAlone, savedQuery } = require('../trace/twinFeed');
 const { aloneOf, stretch, STILL_MS } = require('../trace/bothSides');
@@ -292,7 +293,11 @@ function receipt(incident, data, win, now = Date.now(), recordedFrom = null, { t
         // works again when its save test ran after the end; passes before that one are oldSave
         // for an outage nobody saw end, only a check that reached the database counts. A save test it reuses is no proof
         const reached = (w) => endKnown || savedAfter(w, end) || (w.steps || []).some((s) => s && s.key === 'db' && s.state === 'ok');
-        const passes = walksKnown ? walks.filter((w) => later(w.t) && w.state === 'ok' && reached(w)).sort((a, b) => a.t - b.t) : [];
+        // passed as the line of the Timeline counts it: a mail login that needs a look stops no sign off. After a problem with email
+        // itself the mail step counts too, or a check that still found it would say that it is over
+        const ofMail = incident.detector === 'services' && incident.subject === 'email';
+        const good = (w) => w.state === 'ok' || (!ofMail && signOffOf({ state: w.state, steps: (w.steps || []).map((s) => `${s.key}:${s.state}`).join(',') }) === 'passed');
+        const passes = walksKnown ? walks.filter((w) => later(w.t) && good(w) && reached(w)).sort((a, b) => a.t - b.t) : [];
         const firstPass = walksKnown ? passes.find((w) => savedAfter(w, end)) || null : null;
         const oldSave = passes.find((w) => !savedAfter(w, end) && (!firstPass || w.t < firstPass.t)) || null;
         const saved = firstSaved ? msOf(firstSaved.row.committed_at) : null;
