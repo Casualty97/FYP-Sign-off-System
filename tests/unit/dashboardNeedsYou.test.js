@@ -22,7 +22,7 @@ async function dashboard(answers) {
         window: { matchMedia: () => ({ matches: true }) }, console: { error() {}, debug() {} }, setTimeout, performance,
         escapeHtmlSafe: esc, uiIcon: () => '', incidentAgoText: () => '5 min ago',
         // a stand in for the letters of a browser: 6.3 px each in a title, 6.8 in the word on the right, a Chinese one 13 px
-        document: { body: {}, createElement: () => ({ getContext: () => ({ measureText(text) { const px = { '600 13px Inter': 6.3, '650 12px Inter': 6.8 }[this.font]; return { width: [...text].reduce((sum, c) => sum + (c > '\u2e80' ? 13 : px), 0) }; } }) }) },
+        document: { body: {}, createElement: () => ({ getContext: () => answers.canvas === false ? null : ({ measureText(text) { const px = { '600 13px Inter': 6.3, '650 12px Inter': 6.8 }[this.font]; return { width: [...text].reduce((sum, c) => sum + (c > '\u2e80' ? 13 : px), 0) }; } }) }) },
         getComputedStyle: () => ({ fontFamily: 'Inter' }),
         fetch: async (url) => {
             const key = url.includes('/aiops/incidents') ? 'incidents' : url.includes('intervention') ? 'alerts' : url.includes('server/status') ? 'kiosk' : url.includes('maintenance/overview') ? 'overview' : 'series';
@@ -211,10 +211,10 @@ const card = (page, w, size = 'L', h = size === 'L' ? w : 137) => { const html =
 test('the rows and the last line of a large Needs you add up to its count in every window', async () => {
     const page = await dashboard({ incidents: FIVE, alerts: ALERTS });
     await page.load('needs');
-    assert.deepEqual(card(page, 289), { rows: 4, count: 5, said: '1 more is not shown here' }, 'at 960 px');
+    assert.deepEqual(card(page, 289), { rows: 4, count: 5, said: '1 more needs you, not shown here' }, 'at 960 px');
     for (const w of [311, 337, 362, 407, 522]) assert.deepEqual(card(page, w), { rows: 5, count: 5, said: undefined }, 'a card of ' + w + ' px');
     // a low card has room for one row and the line. A little higher it has room for two rows, and keeps them
-    assert.deepEqual(card(page, 289, 'M'), { rows: 1, count: 5, said: '4 more are not shown here' });
+    assert.deepEqual(card(page, 289, 'M'), { rows: 1, count: 5, said: '4 more need you, not shown here' });
     assert.deepEqual(card(page, 250, 'M', 120), { rows: 1, count: 5, said: undefined }, 'no room for the line, so it is not cut');
     assert.equal(card(page, 250, 'M', 100).rows, 1, 'the worst one always shows');
     assert.deepEqual(card(page, 362, 'M', 173), { rows: 2, count: 5, said: undefined });
@@ -228,10 +228,10 @@ test('titles of two lines never push a row out of the card, and what is handled 
     const page = await dashboard({ incidents: [1, 2, 3, 4, 5].map((id) => long({ id })), alerts: [] });
     await page.load('needs');
     // three rows of 66 px and the line of 24 px in 227 px
-    assert.deepEqual(card(page, 289), { rows: 3, count: 5, said: '2 more are not shown here' });
+    assert.deepEqual(card(page, 289), { rows: 3, count: 5, said: '2 more need you, not shown here' });
     // a fourth row fits here only without the line, and then the count would say five beside four rows
-    assert.deepEqual(card(page, 337), { rows: 3, count: 5, said: '2 more are not shown here' });
-    assert.deepEqual(card(page, 362), { rows: 4, count: 5, said: '1 more is not shown here' });
+    assert.deepEqual(card(page, 337), { rows: 3, count: 5, said: '2 more need you, not shown here' });
+    assert.deepEqual(card(page, 362), { rows: 4, count: 5, said: '1 more needs you, not shown here' });
     assert.deepEqual(card(page, 362, 'M', 173), { rows: 2, count: 5, said: undefined }, 'in a medium card every title stays on one line');
     // the longer the word on the right, the less room for the title: one line or two
     for (const [severity, w, rows] of [['none', 260, 4], ['high', 260, 3], ['high', 283, 4], ['medium', 283, 3]]) {
@@ -251,7 +251,18 @@ test('a title takes as many lines as its letters need, so no row is left out tha
     assert.deepEqual(card(page, 340), { rows: 5, count: 5, said: undefined }, 'a letter counted too wide made two lines of each');
     page.answers.incidents = [1, 2, 3, 4, 5].map((id) => incident({ id, title: '前台平板电脑一号前台平板电脑一号前台平板' })); // 20 wide letters
     await page.load('needs', true);
-    assert.deepEqual(card(page, 340), { rows: 3, count: 5, said: '2 more are not shown here' }, 'wide letters counted too narrow cut the last row');
+    assert.deepEqual(card(page, 340), { rows: 3, count: 5, said: '2 more need you, not shown here' }, 'wide letters counted too narrow cut the last row');
+    // to the pixel: a title of 189 px beside "Open" of 25, and five rows of 49 px
+    page.answers.incidents = [1, 2, 3, 4, 5].map((id) => incident({ id, title: 'x'.repeat(30) }));
+    await page.load('needs', true);
+    for (const [w, h, rows] of [[277, 306, 5], [276, 306, 3], [277, 305, 4]]) assert.equal(card(page, w, 'L', h).rows, rows, w + ' x ' + h);
+});
+
+test('a browser that gives no canvas still shows what needs somebody', async () => {
+    const page = await dashboard({ canvas: false, incidents: FIVE, alerts: ALERTS });
+    await page.load('needs');
+    assert.deepEqual(card(page, 522), { rows: 5, count: 5, said: undefined });
+    assert.deepEqual(card(page, 289), { rows: 3, count: 5, said: '2 more need you, not shown here' });
 });
 
 test('the free space of the Disk forecast stands under its line where the card is too low for three texts', async () => {

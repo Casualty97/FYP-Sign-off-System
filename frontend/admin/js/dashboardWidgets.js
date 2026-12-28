@@ -189,6 +189,7 @@ const dashboardWidgets = (function () {
     let pen = null;
     function textWidth(text, font) {
         if (!pen) pen = document.createElement('canvas').getContext('2d');
+        if (!pen) return text.length * 7.2; // a browser can refuse the canvas: too wide is better than cut
         pen.font = font + ' ' + getComputedStyle(document.body).fontFamily;
         return pen.measureText(text).width;
     }
@@ -201,7 +202,7 @@ const dashboardWidgets = (function () {
         const fit = (space) => { let n = 0; while (n < rows.length && (space -= high[n]) >= 0) n++; return n; };
         const most = Math.max(1, fit(room)), beside = fit(room - 24), waiting = (from) => rows.slice(from).filter((r) => !r.calm).length;
         const told = waiting(most) > 0 && (roomy || beside === most), shown = told ? beside : most, rest = told ? waiting(shown) : 0;
-        return rows.slice(0, shown).map((r) => r.html).join('') + (rest ? '<div class="wg-note">' + rest + ' more ' + (rest === 1 ? 'is' : 'are') + ' not shown here</div>' : '');
+        return rows.slice(0, shown).map((r) => r.html).join('') + (rest ? '<div class="wg-note">' + rest + ' more ' + (rest === 1 ? 'needs' : 'need') + ' you, not shown here</div>' : '');
     }
 
     // ---------- reading the answers ----------
