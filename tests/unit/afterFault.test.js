@@ -172,6 +172,14 @@ test('on the other pages the number goes with the header button there', () => {
     // the overview is from the last visit of the page. When the newest answer did not come, it does not count any more
     const kept = overview(health(true));
     assert.deepEqual([off(kiosk(OLD), null, kept), off(kiosk(OLD), health(true), kept), off(kiosk(OLD), { ...health(true), readAt: NOW - 3 * MIN }, kept)], ['1 amber', 'none', '1 amber']);
+    // a step that failed again goes by the check the header button knows, not by the one of the last visit
+    const run = (state) => ({ lastRun: { at: iso(NOW - MIN), steps: [{ key: 'save', state }] } }), save = questions({ subject: 'save', title: 'Sign offs may not be saved', look: 'gone' });
+    assert.deepEqual([off(save, run('down'), overview(run('ok'))), off(save, run('ok'), overview(run('down')))], ['1 red', 'none']);
+});
+
+test('a kiosk server that was not checked lately says nothing about another fault', () => {
+    const s = signs(cpu({ look: 'gone' }), overview(LONG_AGO));
+    assert.deepEqual([s.tag, s.menu, signs(kiosk({ look: 'gone' }), overview(LONG_AGO)).tag], [OVER, 'none', UNKNOWN]);
 });
 
 test('a panel that gets small while somebody is there moves nothing, and gives the place back when nobody is', () => {
@@ -229,6 +237,48 @@ test('nobody there, another incident or a panel that just opened: no place is ke
         return p.fault.style.minHeight;
     };
     assert.deepEqual([after(''), after('mi.moved = 0'), after('mi.pop = true'), after('document.getElementById("mt-fault").hidden = true'), after('mi.view.key = "8"')], ['420px', '', '', '', '']);
+});
+
+test('a small panel that closes keeps what it showed, and only its own', () => {
+    const p = pageOf([kiosk()], overview(health(true))), { page, fault } = p, small = () => fault.classList.contains('is-over');
+    page.run('mi.moved = 0');
+    assert.match(p.show(kiosk({ look: 'gone', fix: FIXED })), /mt-go-k/, 'a fix ran, so its box stands there');
+    assert.match(p.show(kiosk({ ...CLOSED, fix: FIXED })), /mt-go-k/);
+    assert.equal(small(), true);
+    page.run('mi.view.key = "8"');
+    assert.match(p.show(kiosk({ ...CLOSED, fix: FIXED })), /mt-known/, 'the small one was of another incident');
+    assert.equal(small(), false);
+});
+
+test('a panel about something else gives the kept place back', () => {
+    const held = () => {
+        const p = pageOf([kiosk()], overview(health(true)));
+        Object.assign(p.fault, { offsetHeight: 420, hidden: false });
+        p.page.run('mi.moved = Date.now()');
+        p.show();
+        p.show(kiosk({ look: 'gone' }));
+        assert.equal(p.fault.style.minHeight, '420px');
+        return p;
+    };
+    let p = held();
+    p.page.run("mi.faultId = '99'; miFaultView(document.getElementById('mt-fault'))");
+    assert.equal(p.fault.style.minHeight, '', 'an incident that is not in the list');
+    p = held();
+    p.page.run("document.querySelectorAll = () => []; miShell = () => document.getElementById('mt-fault'); miHoldMap = miStepView = miPlaceArrow = () => {}; mi.faultId = null; mi.step = 'save'; miPaintPanel()");
+    assert.equal(p.fault.style.minHeight, '', 'a step');
+});
+
+test('somebody is there who moves, presses, turns the wheel or types', () => {
+    const { page } = pageOf([kiosk()]), heard = {};
+    for (const id of ['mt-side', 'mt-band', 'mt-shade', 'mt-path', 'mt-steps']) page.parts[id] = page.parts['mt-fault'];
+    page.set({ heard });
+    page.run('document.addEventListener = (kind, act, how) => { if (how && how.passive) (heard[kind] = heard[kind] || []).push(act); }; window.addEventListener = () => {}; mi.bound = false; miBind();');
+    assert.deepEqual(Object.keys(heard).sort(), ['keydown', 'pointerdown', 'pointermove', 'wheel']);
+    for (const [kind, acts] of Object.entries(heard)) {
+        page.run('mi.moved = 0');
+        acts.forEach((act) => act({}));
+        assert.equal(page.run('mi.moved'), NOW, kind);
+    }
 });
 
 test('the keyboard stays in a panel whose button is gone', () => {
