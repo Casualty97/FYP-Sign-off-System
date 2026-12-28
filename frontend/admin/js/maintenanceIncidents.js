@@ -183,10 +183,10 @@ function miTabletRests(inc) {
     return why === MI_NO_READING.tablets || /^Nothing to do now/.test(why[1]);
 }
 
-// The time of a System Health check that found the kiosk server down again after the checks of a fix had passed, or 0. The
+// The time of a System Health check that found the kiosk server down again after it had answered the checks of a fix, or 0. The
 // incident's own "last seen" does not show that: it is the time of a look, which can still rest on a check from before the fix
 function miDownAgain(check, o = mt.overview || {}) {
-    const ks = check && check.state === 'verified' && o.kioskServer, at = ks && ks.answers === false ? miMs(ks.checkedAt) || 0 : 0;
+    const ks = check && (check.state === 'verified' || (check.service && !check.wall)) && o.kioskServer, at = ks && ks.answers === false ? miMs(ks.checkedAt) || 0 : 0;
     return at > (miMs(check && check.at) || 0) ? at : 0;
 }
 
@@ -216,9 +216,9 @@ function miMenu(inc) {
 }
 
 // The open incidents, the first one to look at first: what concerns the sign off, then the rest, then what the newest check
-// did not find or look for any more, then tests. The worst and then the newest one comes first in each of these
+// did not find or look for any more, then what needs nobody, then tests. The worst and then the newest one comes first in each of these
 function miOpen() {
-    const rank = (i) => (INCIDENT_RANK[i.severity] === undefined ? 3 : INCIDENT_RANK[i.severity]), part = (i) => (i.test ? 3 : miOver(i) ? 2 : i.signOff ? 0 : 1);
+    const rank = (i) => (INCIDENT_RANK[i.severity] === undefined ? 3 : INCIDENT_RANK[i.severity]), part = (i) => (i.test ? 4 : !miMenu(i) ? 3 : miOver(i) ? 2 : i.signOff ? 0 : 1);
     return incidentsList.filter(incidentIsOpen).sort((a, b) => part(a) - part(b) || rank(a) - rank(b) || (miMs(b.opened_at) || 0) - (miMs(a.opened_at) || 0));
 }
 
@@ -708,7 +708,7 @@ function miFixHtml(inc, data) {
         const steps = miStepsOf(data, true);
         const again = admin && inc.fix ? '<div class="mt-btns"><button type="button" class="mt-btn" data-act="approve">Try again</button></div>' : '';
         const what = down ? 'The check ' + miEsc(miAt(new Date(down).toISOString())) + ' got no answer from it.' : check.service ? 'The kiosk server answers, but the wall page or its data does not load from it.' : 'The kiosk server did not answer every time.';
-        return '<div class="mt-do" data-s="bad">' + badge() + (down ? '<p><b>The kiosk server stopped answering again.</b> The checks after ' + miEsc(miFixSays(fix.label)) + ' had passed ' + miEsc(miAt(check.at)) + '. ' : fix.found === 'nothing' ? '<p><b>' + miUpper(miNone(fix)) + ', and the checks after that failed.</b> The kiosk server was ' + miBusy(fix) + ' ' + miEsc(miAt(fix.at)) + '. ' : fix.sure ? '<p><b>Fix ran, but the checks after it failed.</b> ' + miEsc(miTheFix(fix.label)) + ' ran ' + miEsc(miAt(fix.at)) + '. ' : '<p><b>The checks after it failed.</b> ' + MI_START_LOST + ' ') + what + '</p>' +
+        return '<div class="mt-do" data-s="bad">' + badge() + (down ? '<p><b>The kiosk server stopped answering again.</b> ' + (check.state === 'verified' ? 'The checks after ' + miEsc(miFixSays(fix.label)) + ' had passed ' : 'It answered the checks after ' + miEsc(miFixSays(fix.label)) + ' ') + miEsc(miAt(check.at)) + '. ' : fix.found === 'nothing' ? '<p><b>' + miUpper(miNone(fix)) + ', and the checks after that failed.</b> The kiosk server was ' + miBusy(fix) + ' ' + miEsc(miAt(fix.at)) + '. ' : fix.sure ? '<p><b>Fix ran, but the checks after it failed.</b> ' + miEsc(miTheFix(fix.label)) + ' ran ' + miEsc(miAt(fix.at)) + '. ' : '<p><b>The checks after it failed.</b> ' + MI_START_LOST + ' ') + what + '</p>' +
             miNextHtml(steps, check.service && !down ? null : fix) + again + miProcedureHtml(fix) + '</div>';
     }
     if (check && check.state === 'checking') {
@@ -1167,8 +1167,8 @@ function mtOpenFault() {
     if (!incidentsLoadedAt || miListStale()) return undefined;
     const open = miOpen().filter((i) => !i.test), inc = open.find((i) => i.signOff && !miLook(i) && !miIsKiosk(i));
     if (!inc) return null;
-    const more = open.length - 1;
-    return { id: inc.id, text: miBandWords(inc), sub: miSentence(incidentText(String(inc.title || 'Something needs a look'))) + (more ? ' ' + (more === 1 ? '1 more incident is' : more + ' more incidents are') + ' open.' : '') };
+    const more = open.filter((i) => i !== inc && miMenu(i)).length; // as many as the number in the menu says
+    return { id: inc.id, text: miBandWords(inc), sub: miSentence(incidentText(String(inc.title || 'Something needs a look'))) + (more ? ' ' + (more === 1 ? '1 more incident needs' : more + ' more incidents need') + ' a look.' : '') };
 }
 
 // what such a fault is called after "Visitors can sign off, but". '' when it has no words of its own
@@ -1219,7 +1219,7 @@ function miCheckStage(fix, pill, o = mt.overview || {}) {
     if (!check) return [miTheFix(fix.label) + ' finished. The next checks show whether it worked.', pill, true];
     if (check.state === 'checking') return [miDid(fix) + '. Checking that the kiosk server answers and serves the wall page and its data, then a test sign off, up to 2 minutes.', nothing ? 'Checking' : pill, true];
     const down = miDownAgain(check, o);
-    if (down) return ['The checks after ' + miFixSays(fix.label) + ' passed, but the check ' + miAt(new Date(down).toISOString()) + ' got no answer again. ' + miNextOr(fix, 'This one needs a person.'), '', false];
+    if (down) return [(check.state === 'verified' ? 'The checks after ' + miFixSays(fix.label) + ' passed' : 'The kiosk server answered the checks after ' + miFixSays(fix.label)) + ', but the check ' + miAt(new Date(down).toISOString()) + ' got no answer again. ' + miNextOr(fix, 'This one needs a person.'), '', false];
     if (check.state === 'verified') return [nothing || fix.sure ? (nothing ? 'The kiosk server was ' + miBusy(fix) + ': ' : miTheFix(fix.label) + ' worked: ') + maintenanceVerdict.fixProof(check) : 'The checks after ' + miFixSays(fix.label) + ' passed. ' + MI_START_LOST, 'Checks passed', true, 'back'];
     if (!check.service) return [did + '. The kiosk server did not answer every time. ' + miNextOr(fix, 'This one needs a person.'), '', false, miMs(check.at) > miMs((o.kioskServer || {}).checkedAt) ? 'down' : ''];
     return [did + '. The kiosk server answers, but the wall page or its data does not load from it. This one needs a person.', '', false, 'wall'];

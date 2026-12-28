@@ -113,6 +113,27 @@ test('every sign says the same in every state of an incident', () => {
     }
 });
 
+test('a server that answered the checks after its fix without its wall page, and then stopped again', () => {
+    const wall = { ...FIXED, check: { ...FIXED.check, state: 'not-verified', wall: false } }, it = (answers) => signs(kiosk({ fix: wall }), { ...mark(false), ...health(answers) });
+    const down = it(false), up = it(true);
+    assert.match(down.band, /The kiosk server answered the checks after the fix "Start the kiosk server", but the check at 9:59 am got no answer again\./);
+    assert.match(down.body, /The kiosk server stopped answering again\. It answered the checks after the fix "Start the kiosk server" at 9:55 am\. The check at 9:59 am got no answer from it\./);
+    assert.doesNotMatch(down.band + down.body, /the wall page or its data does not load|passed/);
+    assert.match(up.band + up.body, /The kiosk server answers, but the wall page or its data does not load from it\./);
+    const passed = signs(kiosk({ fix: FIXED }), { ...mark(false), ...health(false) });
+    assert.match(passed.band, /The checks after the fix "Start the kiosk server" passed, but the check at 9:59 am got no answer again\./);
+    assert.match(passed.body, /The checks after the fix "Start the kiosk server" had passed at 9:55 am\./);
+});
+
+test('of the faults that are over, the one that still needs somebody comes first, and the sentence counts only those', () => {
+    const tablets = questions({ id: 7, look: 'gone', opened_at: iso(NOW - 30 * MIN) }), save = row({ id: 8, detector: 'path', kind: 'fault', subject: 'save', severity: 'critical', title: 'Sign offs cannot be saved', look: 'gone', opened_at: iso(NOW - 20 * MIN) });
+    const order = (...list) => plain(pageOf(list).page.run('miOpen().map((i) => i.id)'));
+    assert.deepEqual([order(save, tablets), order(tablets, save)], [[7, 8], [7, 8]]);
+    assert.deepEqual(order(save, tablets, cpu({ id: 9, test: true }), cpu({ id: 10 })), [10, 7, 8, 9]);
+    const slow = (id, more) => row({ id, detector: 'tablets', kind: 'offline', subject: 't' + id, title: 'Tablet ' + id + ' is offline', ...more }), more = (...list) => (/\d+ more incidents? .*?\./.exec(plain(pageOf([slow(7), ...list]).page.run('mtOpenFault()')).sub) || [''])[0];
+    assert.deepEqual([more(slow(8), slow(9), slow(10), save), more(slow(8), save), more(save), more({ ...tablets, id: 11 })], ['3 more incidents need a look.', '1 more incident needs a look.', '', '1 more incident needs a look.']);
+});
+
 test('beside another sentence the pill does not call a fault open that is over', () => {
     const silent = { ...overview(), readiness: withReadiness(overview(), { now: NOW, ages: [4560, 4580] }).readiness };
     const pill = (...list) => pageOf(list, silent).page.run('mtBandExtra(mtVerdict()).pill');

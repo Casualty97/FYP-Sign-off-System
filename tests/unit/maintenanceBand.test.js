@@ -78,7 +78,8 @@ test('a fault that the newest check no longer found is not told as there now', (
     // one of two is still there
     const two = band({ incidents: [slow({ look: 'gone' }), tablet()] });
     assert.equal(two.text, 'Visitors can sign off, but Tablet 2 is offline.');
-    assert.match(two.sub, /1 more incident is open\./);
+    assert.doesNotMatch(two.sub, /more incident/, 'the one that is over needs nobody');
+    assert.match(band({ incidents: [cpu(), tablet()] }).sub, /1 more incident needs a look\./);
     assert.equal(band({ incidents: [slow({ look: 'gone' }), cpu()] }).pill, 'Fault open');
     // an answer this page does not know is no reason to say that the fault is over
     assert.equal(band({ incidents: [slow({ look: 'something new' })] }).text, 'Visitors can sign off, but the database is slow.');
