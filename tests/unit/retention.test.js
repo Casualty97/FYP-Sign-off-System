@@ -103,6 +103,11 @@ test('an expired sign off loses the number it shares with its earlier tries, the
     keepDays(7);
     await clean();
     assert.deepEqual(numbers(), [null, null, 'a-2', 'a-2', 'a-3']);
+    // with nothing expired nothing is asked about the numbers
+    db.clear();
+    signOff(2, { created_at: daysAgo(6) });
+    await clean();
+    assert.deepEqual(db.asked.filter(({ sql }) => /submission_traces/.test(sql)), []);
 });
 
 test('a database without the numbers of the tries is cleaned as before', async () => {
