@@ -624,10 +624,10 @@ function progressFor(runId) {
 async function removeArchiveFile(row, fileState) {
     const file = archivePath(row);
     // <Jun Kai start> on another drive with the same letter, the file with this name can be the only copy of another archive
-    const there = !!file && await files.pathExists(file), own = there ? await leftFiles.isOwn(row) : null;
+    const { gone, own } = file ? await leftFiles.whose(row) : { gone: true };
     if (own === false) throw httpError(409, `The file with this name in the folder ${row.folder} belongs to another archive, so it was not deleted. Connect the drive that holds the file of this archive, then open this window again.`);
     if (row.file_state === leftFiles.LEFT && !own) throw httpError(409, `The file of this archive is not in the folder ${row.folder} any more, or it cannot be read now. Nothing was deleted now. Close this window and look at the history.`);
-    if (there && !own) throw httpError(409, `The file ${row.file_name} in the folder ${row.folder} cannot be read now, so it is not known to which archive it belongs. It was not deleted. Try again later, or delete it by hand when you know what it is.`);
+    if (!gone && !own) throw httpError(409, `The file ${row.file_name} in the folder ${row.folder} cannot be read now, so it is not known to which archive it belongs. It was not deleted. Try again later, or delete it by hand when you know what it is.`);
     // <Jun Kai end>
     if (file) {
         if (!(await files.pathExists(row.folder))) throw httpError(409, MISSING_FOLDER_MESSAGE);

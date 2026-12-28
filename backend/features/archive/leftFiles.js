@@ -29,12 +29,13 @@ const ownerOf = (file) => new Promise((resolve) => {
     timer = timers.setTimeout(() => { child.kill('SIGKILL'); child.unref(); done(true); }, LIMITS.ownMs);
 });
 
-// Whether the finished zip with this name is the one of this run. null: it cannot be read, so nobody knows
-async function isOwn(row) {
-    const { archiveId, createdAt, sum } = await ownerOf(zipOf(row));
-    if (!createdAt) return !!(sum && row.file_sha256 && sum.startsWith(row.file_sha256)) || null; // damaged: its checksum file can tell it
-    return archiveId === row.id && Math.abs(new Date(createdAt) - new Date(row.started_at)) <= 1000; // the row has no milliseconds
+// own: whether the finished zip with this name is the one of this run. null: it cannot be read, so nobody knows. gone: no such file
+async function whose(row) {
+    const { archiveId, createdAt, sum, gone = false } = await ownerOf(zipOf(row));
+    if (!createdAt) return { gone, own: !!(sum && row.file_sha256 && sum.startsWith(row.file_sha256)) || null }; // damaged: its checksum file can tell it
+    return { gone, own: archiveId === row.id && Math.abs(new Date(createdAt) - new Date(row.started_at)) <= 1000 }; // the row has no milliseconds
 }
+const isOwn = async (row) => (await whose(row)).own;
 
 // What is in the folder of a run that did not finish: 'whole' (its zip was finished after all), 'unfinished', 'unknown' (a zip
 // that cannot be read), 'other' (only the zip of another archive), 'missing', 'unreadable' (the folder is there, but nobody can
@@ -116,5 +117,5 @@ async function findForgotten() {
     } finally { looking = false; }
 }
 
-module.exports = { LEFT, LIMITS, isOwn, placeOf, clear, inDataFolder, look, remove, findForgotten };
+module.exports = { LEFT, LIMITS, whose, placeOf, clear, inDataFolder, look, remove, findForgotten };
 // <Jun Kai end>

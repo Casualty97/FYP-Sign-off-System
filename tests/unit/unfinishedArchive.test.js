@@ -391,6 +391,21 @@ test('files that hang when they are read: every delete is refused in time, and t
     } finally { leftFiles.LIMITS.ownMs = 20 * 1000; }
 });
 
+// every question to the disk about the folder waits for ever, as with a stick that hangs
+test('the server asks nothing about the file itself before it knows whose it is', async (t) => {
+    fresh();
+    const id = await run(ZIPS, { deleteAfter: false });
+    db.exec(`UPDATE visitor_archives SET started_at = '${WHEN}' WHERE id = ${id}`);
+    const asked = [];
+    for (const name of ['stat', 'readFile', 'open', 'readdir', 'access', 'rm']) {
+        const real = fs.promises[name];
+        t.mock.method(fs.promises, name, (file, ...more) => { if (!String(file).startsWith(ZIPS)) return real(file, ...more); asked.push(name); return new Promise(() => {}); });
+    }
+    const refused = await Promise.race([runner.removeArchiveFile(row(id), 'deleted').catch((error) => error.message), wait(8000)]);
+    assert.match(String(refused), /belongs to another archive/);
+    assert.deepEqual(asked, []);
+});
+
 test('a drive that hangs: the delete answers after a while, and nothing is called deleted', async () => {
     fresh();
     const id = await run(ZIPS, { deleteAfter: false });
