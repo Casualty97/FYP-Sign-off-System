@@ -61,6 +61,14 @@ test('outages come from past outage episodes and from an open outage resolved as
     assert.deepEqual(rel.outagesOf([outage, slow], events).map((o) => [(o.from - T0) / MIN, (o.to - T0) / MIN]), [[0, 10], [40, 70]]);
 });
 
+test('a database that came and went is down only in the times it did not answer', () => {
+    const row = { id: 5, fingerprint: 'services:down:database', detector: 'services', evidence: { since: at(20).toISOString() } }, away = [[+at(20), +at(21)], [+at(23), +at(25)]];
+    for (const past of [true, false]) {
+        const events = new Map([[5, [{ id: 1, at: at(past ? 20 : 22), type: 'opened', detail: { past } }, { id: 2, at: at(30), type: 'resolved', detail: { auto: true, reason: 'database-back', stretches: away } }]]]);
+        assert.deepEqual(rel.outagesOf([row], events).map((o) => [(o.from - T0) / MIN, (o.to - T0) / MIN]), [[20, 21], [23, 25]]);
+    }
+});
+
 test('episodes run from opened or reopened to the next resolved, and the evidence start goes to the last one only', () => {
     const incident = { id: 1, detector: 'services', evidence: { since: at(100).toISOString() } };
     const events = [
