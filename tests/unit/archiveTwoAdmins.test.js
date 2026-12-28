@@ -177,9 +177,9 @@ test('the choice about the leaves is only asked where the window shows it', asyn
 });
 
 test('the page sends what its two windows showed', async () => {
-    const parts = {}, sent = [];
+    const parts = {}, sent = [], seen = [];
     const part = (id) => (parts[id] ||= { id, value: '', textContent: '', innerHTML: '', hidden: false, disabled: false, checked: true, className: '', dataset: {}, open: true, listeners: {},
-        classList: { toggle() {}, add() {}, remove() {}, contains: (name) => name === 'active' }, setAttribute() {}, removeAttribute() {}, focus() {}, select() {}, addEventListener() {}, querySelectorAll: () => [], getClientRects: () => [{}] });
+        classList: { toggle() {}, add() {}, remove() {}, contains: (name) => name === 'active' }, setAttribute() {}, removeAttribute() {}, focus() {}, select() {}, addEventListener() {}, querySelectorAll: () => [], getClientRects: () => [{}], scrollIntoView() { seen.push([id, parts['va-sum-leaves'].textContent]); } });
     const answers = { copies: { there: 2, total: 3 }, preview: { counts: { feedback: 3, visitors: 3, leaves: 3 }, estimatedBytes: 1, freeBytes: 9e9, leaves: 'keep' } };
     const page = vm.createContext({ window: { matchMedia: () => ({ matches: true }) }, console, setTimeout: () => 0, clearTimeout() {}, escapeHtmlSafe: String, showNotification() {}, uiFileProblem() {}, sessionStorage: { getItem: () => 'staff' },
         document: { getElementById: part, querySelector: () => null, querySelectorAll: () => [], activeElement: null },
@@ -216,6 +216,7 @@ test('the page sends what its two windows showed', async () => {
     assert.equal(last('POST /runs').leaves, 'keep');
     assert.match(part('va-run-error').textContent, /Somebody else changed the setting/);
     assert.match(part('va-sum-leaves').textContent, /^3 leaves leave the tree/, 'the window was counted again and says the new choice');
+    assert.deepEqual(seen, [['va-run-error', part('va-sum-leaves').textContent]], 'the reason is brought into view, after the window has its last height');
     await page.vaStartRun({ preventDefault() {} });
     assert.equal(last('POST /runs').leaves, 'remove');
 });

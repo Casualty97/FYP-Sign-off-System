@@ -1708,6 +1708,7 @@ async function vaStartRun(event) {
             if (!vaArchiveDialogShown()) showNotification(errorBox.textContent, 'error');
             vaLoad();
             if (vaArchiveDialogShown()) await vaRunPreview(); // the window says what the new choice does
+            errorBox.scrollIntoView({ block: 'nearest' }); // it stands below the part of the window that small screens show
         } else if (!vaArchiveDialogShown()) {
             showNotification(error.status === 409 ? 'An archive is already running.' : `The archive did not start: ${vaSentence(error.message)}`, error.status === 409 ? 'info' : 'error');
             if (error.status === 409) vaLoad();
