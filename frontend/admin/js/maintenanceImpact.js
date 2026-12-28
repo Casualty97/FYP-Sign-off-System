@@ -1,6 +1,6 @@
 // Owner: Role 3, Jun Kai.
 // <Jun Kai start>
-// Section 5 of the incident file, "What visitors met", and the proof from visitors in section 4, "How it ended". The
+// Section 3 of the incident file, "What visitors met", and the proof from visitors in section 2, "How it ended". The
 // server counts both (backend/features/maintenance/impact.js, sent as file.impact by
 // GET /api/admin/maintenance/incident-file/:id) and this file only words the result. It never guesses how many
 // visitors would have come: a quiet time and a broken kiosk both save nothing.
@@ -40,7 +40,7 @@ const maintenanceImpact = (() => {
         return text;
     }
 
-    // section 5: { lead, lines, soft } or null for a test incident
+    // section 3: { lead, lines, soft } or null for a test incident
     function during(r, ctx) {
         if (ctx.test) return null;
         if (!r) return { lead: 'What visitors met could not be read.', lines: [], soft: [] };
@@ -145,7 +145,7 @@ const maintenanceImpact = (() => {
             + (a.pairs ? ' A sign off that ' + (a.orFailed ? 'failed or ' : '') + 'is not known to be saved can be one of the saved ones.' : '');
     }
 
-    // section 4: the proof from visitors and the path check after the end, one sentence each; [] when there is none
+    // section 2: the proof from visitors and the path check after the end, one sentence each; [] when there is none
     function recovery(r, ctx) {
         if (ctx.test || !r || !r.after) return [];
         const a = r.after, out = [];
