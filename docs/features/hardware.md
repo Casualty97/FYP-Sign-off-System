@@ -122,6 +122,10 @@ Hand-written on 2026-11-03. Update this page when you change the feature.
   `forecast.disk` as null and `forecast.diskWait` ({ readyDays, recordedDays }), and the page and the dashboard's Disk
   forecast card say "Needs 4 more days of disk readings (2 of 6 recorded)". The Maintenance page and the "Disk filling
   up" detector use the same 6 days, so no page gives a date while another still waits.
+- The time until the disk is full is the one answer of the product (28 Dec 2026). `/series` asks `predict.current()` in
+  backend/features/maintenance/predict.js, as the Maintenance page does, and the page shows its words (`forecast.disk.left`).
+  The list of all places is in [disk-forecast.md](disk-forecast.md). `forecast.diskWait` is null when the readings could
+  not be read.
 - The full date stays the same until a new reading comes (25 Dec 2026). `forecast.disk` carries `measuredAt` (the hour of
   the newest reading) and `fullAt`, and `daysUntilFull` is counted from now to `fullAt` at each request. When the newest
   reading is 26 hours old or older, `stale` is true and the page and the dashboard card say from which day the estimate

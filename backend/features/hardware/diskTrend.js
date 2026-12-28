@@ -32,6 +32,8 @@ const FASTER = 1.5;           // the pages say "it fills faster now" from this m
 const SURE = 2;               // and when the ups and downs of the days explain less than half of the difference
 const NOW_HOURS = 3;          // the newest hours that show whether something is filling the disk at this moment
 const NOW_DAYS = 3;           // and it is only told when the disk would be full so soon: a slower one the days show in time
+const BREAK_HOURS = 2;        // readings further apart than this: the PC was off between them
+const BREAK_DAYS = 3;         // after a longer break the speed before it says nothing any more (forecast.UNUSABLE_MS)
 // t values for a range that would hold 8 in 10 times if the coming days were like the past ones, by degrees of
 // freedom; 1.282 past 30. How often it really held is in docs/features/disk-forecast.md
 const T80 = [NaN, 3.078, 1.886, 1.638, 1.533, 1.476, 1.44, 1.415, 1.397, 1.383, 1.372, 1.363, 1.356, 1.35, 1.345, 1.341,
@@ -74,7 +76,7 @@ function spreadOf(steps, growth) {
 // The steps far out of line. leftOut: the ones that are events and no growth. files: pairs of a jump and the fall that took
 // it back, left out too. gaps: the PC was off, so little growth over many days does not say that the disk fills slower. They
 // are left out as well. jumps: the ones that count as growth. cleanUps: how many clean ups there were (two big drops on
-// neighbouring days are one). Two big jumps on neighbouring days are one as well, a copy that took hours, but only once a
+// neighbouring days are one), and cleanedAt how full the disk usually is at one, once they are a habit. Two big jumps on neighbouring days are one as well, a copy that took hours, but only once a
 // usual day came after them or the newest reading shows that it has stopped: until then it can be growth that has just sped up
 function events(steps, totalGb, newest) {
     const perDay = steps.map((s) => s.gb / s.days);
@@ -83,14 +85,15 @@ function events(steps, totalGb, newest) {
     const over = (s) => (s.gb - usual * s.days) / Math.sqrt(s.days);
     let jumps = steps.filter((s) => s.gb > 0 && over(s) > limit);
     let drops = steps.filter((s) => s.gb < -OUT_OF_LINE_SHARE * totalGb && over(s) < -limit); // a slow day on a fast disk is no clean up
-    const files = [];
+    const files = [], more = (s) => s.gb - usual * s.days; // the disk grew as usual beside the file
     for (const up of jumps) {
-        const down = drops.find((s) => s.to.t > up.to.t && (s.to.t - up.to.t) / DAY_MS <= FILE_DAYS && Math.abs(s.gb + up.gb) <= FILE_SHARE * up.gb && !files.some((f) => f.down === s));
+        const down = drops.find((s) => s.to.t > up.to.t && (s.to.t - up.to.t) / DAY_MS <= FILE_DAYS && Math.abs(more(s) + more(up)) <= FILE_SHARE * more(up) && !files.some((f) => f.down === s));
         if (down) files.push({ up, down });
     }
     jumps = jumps.filter((s) => !files.some((f) => f.up === s));
     drops = drops.filter((s) => !files.some((f) => f.down === s));
-    const cleanUps = drops.filter((s) => !drops.includes(steps[steps.indexOf(s) - 1])).length;
+    const cleaned = drops.filter((s) => !drops.includes(steps[steps.indexOf(s) - 1])), cleanUps = cleaned.length;
+    const cleanedAt = cleanUps < CLEAN_UPS_ARE_USUAL ? null : round(middle(cleaned.map((s) => s.from.v)) + Math.max(0, usual), 1); // the value of a day is its middle, so one step more
     const at = jumps.map((s) => steps.indexOf(s));
     const end = steps[steps.length - 1], stopped = newest - end.to.v < FILE_SHARE * end.gb;
     const isPair = (i) => !at.includes(i - 1) && at.includes(i + 1) && (i + 2 < steps.length || stopped);
@@ -99,8 +102,8 @@ function events(steps, totalGb, newest) {
     const wait = Math.max(GAP_DAYS, 2 * middle(steps.map((s) => s.days)));
     const gaps = steps.filter((s) => s.days > wait && s.gb < usual * s.days && !leftOut.includes(s) && !files.some((f) => f.down === s));
     // nothing is left out when hardly a step would remain
-    if (steps.length - leftOut.length - 2 * files.length - gaps.length < WEEK_MIN_STEPS) return { leftOut: [], files: [], gaps: [], cleanUps, jumps: [], usual, limit };
-    return { leftOut, files, gaps, cleanUps, jumps: growing ? jumps : [], usual, limit };
+    if (steps.length - leftOut.length - 2 * files.length - gaps.length < WEEK_MIN_STEPS) return { leftOut: [], files: [], gaps: [], cleanUps, cleanedAt, jumps: [], usual, limit };
+    return { leftOut, files, gaps, cleanUps, cleanedAt, jumps: growing ? jumps : [], usual, limit };
 }
 
 // What the newest 24 hours and the newest 3 brought: { gb, gbNow }. The newest average is of an hour that still runs, and the
@@ -120,14 +123,85 @@ function newestOf(list, fall = Infinity) {
     return { gb, sure: whole && start.t < whole.t ? Math.min(gb, whole.v - start.v) : gb, gbNow: last.v - from(NOW_HOURS).v, hours: Math.min(24, (last.t - from(24).t) / HOUR_MS), known: near(before(NOW_HOURS), NOW_HOURS) && freed <= before(NOW_HOURS) };
 }
 
-// what 24 hours changed at the end, when that is out of line: { gb, hours, gbNow (in the newest hours), days (until full at
+// What the newest hours with the PC on brought: { gb, hours, since }. The step over a night with the PC off is left out, so a log
+// that ran before it and runs on after it is seen at once. Only what went away meanwhile counts: files that were cleared at the
+// shutdown fill nothing any more. A few hours that brought more than limit are no break: only the kiosk app was closed.
+// since: the part of it after the newest break and the place of its first reading, null without one. days: how many days of the
+// calendar these hours take. from: the place of the reading they begin with. end: the time of the question
+function broughtIn(list, wanted, limit, end = list[list.length - 1].t) {
+    let gb = 0, hours = 0, since = null, from = list.length - 1;
+    for (let i = from; i > 0 && hours < wanted; i--) {
+        const step = (list[i].t - list[i - 1].t) / HOUR_MS, more = list[i].v - list[i - 1].v;
+        if (step > BREAK_DAYS * 24 || end - list[i - 1].t > (BREAK_DAYS * 24 + wanted) * HOUR_MS) break;
+        if (step > BREAK_HOURS && !(step <= NOW_HOURS + BREAK_HOURS && more > limit)) {
+            since = since || { gb, hours, at: i };
+            gb += Math.min(0, more);
+            continue;
+        }
+        gb += more;
+        hours += step;
+        from = i - 1;
+    }
+    return { gb, hours: Math.max(wanted, hours), since, days: Math.max(1, (end - list[from].t) / DAY_MS), from };
+}
+
+// Does a rise from before a break go on after it: 'yes' (also without a break), 'no', or null while nobody knows. The hour of the
+// start and the one that still runs are averages of a part of an hour, so half of the second one has to be there for a no
+const paceBefore = ({ gb, hours, since }) => (gb - since.gb) / (hours - since.hours);
+function goesOnAfter(now, part) {
+    const { since } = now;
+    if (!since || (since.hours && since.gb / since.hours >= paceBefore(now) / 4)) return 'yes';
+    return since.hours + part < 1.5 ? null : 'no';
+}
+
+// What the newest 24 hours with the PC on brought. After a weekend there is no reading of 24 hours ago, so what came before it
+// counts too, but only while it goes on: from the third hour on the newest two averages have to be over the first two. A copy
+// that ended on Friday is no rise of Monday, and averages that swing a little are none either.
+// days: on a PC with office hours these 24 hours are two or three working days, and that is no more than usual. perDay: the same as
+// a speed per day of the calendar, by the part of the time that this PC was on
+function dayGain(list, limit, now) {
+    const day = newestOf(list), alone = { gb: day.gb, days: 1, perDay: day.gb };
+    if (day.hours >= 24) return alone;
+    const all = broughtIn(list, 24, limit);
+    if (all.since && !now.since) {
+        const run = list.slice(all.since.at), [first, second] = run, [older, last] = run.slice(-2);
+        const gain = Math.min(older.v, last.v) - Math.max(first.v, second.v), hours = (last.t - first.t) / HOUR_MS - 1;
+        if (gain / hours < paceBefore(all) / 4) return alone;
+    }
+    if (day.gb >= all.gb) return alone;
+    const on = list.length / ((list[list.length - 1].t - list[0].t) / HOUR_MS + 1);
+    return { gb: all.gb, days: all.days, perDay: Math.max(day.gb, all.gb * on) };
+}
+
+// Whether the speed of the newest 24 hours goes on: the newest 3 still bring at least half of it, or the 24 hours before them
+// brought half of it too. A copy that is over does neither, and a job that only writes at night or by day does the second.
+// A day later a copy that is over lies on the border and counts in both days, so together they have to bring clearly more than
+// the fullest 24 hours among them
+function dayGoesOn(list, gb, limit) {
+    const day = (to) => broughtIn(list.slice(0, to + 1), 24, limit).gb, { from } = broughtIn(list, 24, limit), now = broughtIn(list, NOW_HOURS, limit);
+    return now.gb * 24 / now.hours >= gb / 2 || day(from) + gb >= 1.5 * Math.max(gb, ...list.slice(from).map((_, i) => day(from + i)));
+}
+
+// what 24 hours changed at the end, when that is out of line: { gb, hours, gbNow (in the newest hours), perDay (that pace), fresh, days (until full at
 // that pace, only while it goes on and when that is within NOW_DAYS) }. An install of today is in no daily value yet, and a log that runs away fills a disk
 // long before a forecast from whole days can see it
-function latelyOf(list, limit, growth, freeGb) {
-    const { gb, gbNow } = newestOf(list);
-    if (gb <= 0 || gb - growth <= limit) return null; // a disk that shrinks less than usual got nothing
-    const pace = gbNow * 24 / NOW_HOURS, goesOn = pace > limit && pace >= gb / 4 && freeGb / pace <= NOW_DAYS;
-    return { gb: round(gb, 1), hours: NOW_HOURS, gbNow: round(gbNow, 1), days: goesOn ? round(freeGb / pace, 2) : null };
+// part: how much of the newest hour has passed. Its average is of that part only, so a steady speed would look slower at the start
+// of each hour. The average belongs to the middle of that part, and the days are counted from its start
+function latelyOf(list, limit, growth, freeGb, part = 1) {
+    let now = broughtIn(list, NOW_HOURS, limit);
+    const last = list[list.length - 1], { gb, days } = dayGain(list, limit, now), still = goesOnAfter(now, part), fresh = still === 'yes';
+    if (gb <= 0 || gb - growth * days <= limit) return null; // a disk that shrinks less than usual got nothing
+    // while nobody knows, it is the speed of the hours before the break, less what went away since. It may have stopped after an
+    // older break already
+    let over = still === 'no';
+    if (!still) {
+        const old = list.slice(0, now.since.at), was = broughtIn(old, NOW_HOURS, limit, last.t);
+        over = goesOnAfter(was, 0.5) === 'no'; // of its last hour nobody knows how much was measured
+        now = { ...was, gb: was.gb + Math.min(0, last.v - old[old.length - 1].v) };
+    }
+    const pace = now.gb * 24 / (now.hours - (fresh ? (1 - part) / 2 : 0));
+    const goesOn = !over && pace > limit && pace >= gb / 4 && freeGb / pace <= NOW_DAYS;
+    return { gb: round(gb, 1), inDays: round(days, 1), hours: NOW_HOURS, gbNow: round(now.gb, 1), perDay: round(pace, 1), fresh, days: goesOn ? round(freeGb / pace + (fresh ? part / 48 : 0), 3) : null };
 }
 
 // The events as the pages tell them: how many GB more or less than a usual day (the middle step) and the hour of the
@@ -163,8 +237,9 @@ function rangeOf(freeGb, growth, spread, n, t) {
 
 // points: the hourly used GB of at most 30 days, oldest first. Null without readings or a disk size. Days are counted
 // from the newest reading, and are null while the disk is not growing. rateDays: the last days the growth was
-// measured over; spanDays: all the readings. faster: the last week against the days before it. ready: enough days for a date
-function diskForecast(points, totalGb) {
+// measured over; spanDays: all the readings. faster: the last week against the days before it. ready: enough days for a date.
+// now: the time of the question, for the hour that still runs
+function diskForecast(points, totalGb, now = NaN) {
     // to 0.1 GB, so a caller with unrounded averages gets the same date
     const read = (Array.isArray(points) ? points : []).filter((p) => p && Number.isFinite(p.t) && Number.isFinite(p.v)).map((p) => ({ t: p.t, v: round(p.v, 1) }));
     // whole days only: the hour of exactly 30 days ago would be a day of its own, there for 59 minutes of each hour
@@ -175,7 +250,7 @@ function diskForecast(points, totalGb) {
     const steps = stepsOf(days);
     if (!steps.length) return null;
     const spanDays = round((last.t - list[0].t) / DAY_MS, 1);
-    const { leftOut, files, gaps, cleanUps, jumps, usual, limit } = events(steps, totalGb, last.v);
+    const { leftOut, files, gaps, cleanUps, cleanedAt, jumps, usual, limit } = events(steps, totalGb, last.v);
     const all = steps.filter((s) => !leftOut.includes(s) && !gaps.includes(s) && !files.some((f) => f.up === s || f.down === s));
     const inWeek = (s) => s.from.back <= WEEK_DAYS;
     const week = all.filter(inWeek);
@@ -184,13 +259,14 @@ function diskForecast(points, totalGb) {
     const useWeek = cleanUps < CLEAN_UPS_ARE_USUAL && before.length > 0 && week.length >= WEEK_MIN_STEPS && round(growthOf(week), 2) > round(growthOf(all), 2);
     const used = useWeek ? week : all;
     const gbPerDay = round(growthOf(used), 2);
-    const freeGb = Math.max(0, totalGb - last.v);
+    const freeGb = Math.max(0, totalGb - last.v), newest = dayGain(list, limit, broughtIn(list, NOW_HOURS, limit));
     const out = {
         gbPerDay, daysUntilFull: null, daysLow: null, daysHigh: null, spanDays, rateDays: useWeek ? WEEK_DAYS : Math.max(1, Math.round(spanDays)),
+        newestGb: round(newest.perDay, 1), newestOn: dayGoesOn(list, newest.gb, limit),
         ready: spanDays >= READY_DAYS && days.length >= READY_DAYS, recordedDays: Math.min(Math.floor(spanDays), days.length),
         totalGb, lastUsedGb: last.v, measuredAt: new Date(last.t).toISOString(),
         leftOut: told(leftOut, list, usual), files: files.map((f) => ({ gb: round(f.up.gb, 1), at: told([f.up], list, 0)[0].at, goneAt: told([f.down], list, 0)[0].at })),
-        jumps: told(jumps, list, usual), cleanUps, faster: null, lately: latelyOf(list, limit, growthOf(all), freeGb)
+        jumps: told(jumps, list, usual), cleanUps, cleanedAt, faster: null, lately: latelyOf(list, limit, growthOf(all), freeGb, Number.isFinite(now) ? Math.min(1, Math.max(0, (now - last.t) / HOUR_MS)) : 1)
     };
     // the value of the newest day already shows a good part of it: then the growth or the one jump tells it, and not this too
     if (out.lately) out.lately.told = last.v - days[days.length - 1].v < (1 - FILE_SHARE) * out.lately.gb;

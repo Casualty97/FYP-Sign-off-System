@@ -64,8 +64,8 @@ function recommend({ now, hours, list, hoursKnown = true, evidence, archiveRuns,
     next.setMinutes(0, 0, 0); // whole hours on this machine's clock, as the policies are written
     const firstStart = next.getTime() + HOUR_MS;
     const lastStart = firstStart + AHEAD_DAYS * DAY_MS - size * HOUR_MS;
-    // the date the forecast gave, never days counted from now
-    const soonest = disk ? Date.parse(disk.earliestAt || disk.fullAt) : NaN;
+    // the date the forecast gave, never days counted from now: the first day of its range, or the hour at the speed of now (predict.leftOf)
+    const soonest = disk ? Date.parse((disk.left && disk.left.firstAt) || disk.earliestAt || disk.fullAt) : NaN;
     const known = ageOf(disk, now).usable && (disk.state === 'steady' || Number.isFinite(soonest));
     const checks = {
         archive: archiveRuns === null || archiveRuns === undefined ? 'unknown' : archiveOn ? 'checked' : 'off',
