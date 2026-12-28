@@ -160,7 +160,7 @@ test('the save of the settings got no answer: the page does not call it not save
     }
     assert.deepEqual(await saves({ status: 500, data: { success: false, error: 'The settings file could not be written.' } }), ['error: Could not save the settings: The settings file could not be written.']);
     assert.deepEqual(await saves({ status: 200, data: { success: true, settings: {}, expired: { count: 2, bytes: 5, left: 0 } } }), ['success: Archive settings saved. 2 archive files deleted.']);
-    assert.deepEqual(await saves({ status: 200, data: { success: true, settings: {}, expired: { count: 2, bytes: 5, left: 1 } } }), ['success: Archive settings saved. 2 archive files deleted.', 'warning: 1 archive file is not deleted yet. The server tries it again by itself.']);
+    assert.deepEqual(await saves({ status: 200, data: { success: true, settings: {}, expired: { count: 2, bytes: 5, left: 1 } } }), ['success: Archive settings saved. 2 archive files deleted.', 'warning: Archive settings saved, but 1 archive file is not deleted yet. The server tries it again by itself.']);
 });
 
 test('the line under the keep time, the question and the button name the same files', () => {

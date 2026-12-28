@@ -910,7 +910,8 @@ async function vaPutSettings(settings, password) {
         vaAnnounce(text);
         vaLoad();
         const left = data.expired ? Number(data.expired.left) || 0 : 0;
-        if (left) showNotification(`${vaPlural(left, 'archive file')} ${left === 1 ? 'is' : 'are'} not deleted yet. The server tries it again by itself.`, 'warning');
+        // it takes the place of the notice above, so it says both
+        if (left) showNotification(`Archive settings saved, but ${vaPlural(left, 'archive file')} ${left === 1 ? 'is' : 'are'} not deleted yet. The server tries it again by itself.`, 'warning');
     } catch (error) {
         const target = vaFieldTarget(error.field);
         if (error.status === 409 && error.body && error.body.expiring) {
