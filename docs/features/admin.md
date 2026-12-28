@@ -101,7 +101,7 @@ Now a save sends, next to the new values, a list called `seen`: what each settin
 
 | Page | What a save sends | When somebody else changed it in between |
 |---|---|---|
-| Kiosk Settings, and the cards of Tree Settings that share its save | only the settings that were changed on the page | another setting: both stay. The same setting: a window shows what it was, what it is now and what this admin chose, and asks which one to keep |
+| Kiosk Settings, and the cards of Tree Settings that share its save | only the settings that were changed on the page. A time and its unit count as one setting, and so do Screen size, its width and its height | another setting: both stay. The same setting: a window shows what it was, what it is now and what this admin chose, and asks which one to keep |
 | Users | only the changed fields | the same field: refused with a sentence in the window |
 | Lost & Found | the new status and the status that the page showed | refused. The page says what the report is now, who marked it and when, and loads the list again |
 | Pledgeboard | the decision and the one that the page showed | another decision: refused with a sentence |
@@ -142,7 +142,7 @@ How a typed value is told apart from a loaded one: the page keeps a list of what
 - A save of Kiosk Settings that finds no change puts the fields back, and then nothing is asked. That is the case after a space at the end of a text, or after a number was emptied.
 - The page that is open already just stays when its menu link is clicked again. Before, that loaded it again and dropped what was typed.
 - After a save the fields of Tree Settings show what the server kept: 500 for 600 leaves, 10000 for a fall time of 20007, and 30 for each later stage that was lower than a new 30 for stage 1. What was typed after the click on Save stays and counts as not saved. While an older load of the 3D settings is still on its way, the typed value stays too, because nobody can tell its answer from the one of the save. A value that is set back to the old one while the save runs is a change again.
-- A time and its unit count as one setting. 60 minutes come back as 1 hour, so the page takes both or keeps both. Else "1 minutes" would stand there, and the next save would send it.
+- A time and its unit count as one setting (`parameterSettingKey` in parameters.js), and so do Screen size, its width and its height. 60 minutes come back as 1 hour, so the page takes both or keeps both. Else "1 minutes" would stand there, and the next save would send it. The window that asks after somebody else saved the same time shows both halves too, "60 minutes" and "2 hours", and the answer goes for both.
 - What is put back is put back letter by letter, with the marked text. So 0.0 can still become 0.05, and a new word replaces a marked title, also when an answer comes in between.
 - Two times go to the server as it rounds them: "A leaf stays light for" and "Time at the bottom middle". Else the Save bar would name them for ever after they were saved.
 - "Maximum Visible Leaves" is saved by the 2D form and then again by the 3D form, which allows 500 at most. The page remembers the last of the two, so the next save does not say that somebody else changed it.

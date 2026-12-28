@@ -49,14 +49,13 @@ function unsavedPut(key, value, quiet) { // by its key and not by the field, bec
     field.dispatchEvent(new Event(unsavedTick(field) || field.options ? 'change' : 'input', { bubbles: true })); // the previews follow
 }
 const UNSAVED_SECOND = ['tree3d-maxVisibleLeaves', 'tree3d-leafShowcaseSeconds', 'param-leafFallThreshold', 'param-leafShowcaseSeconds']; // a second step of the save sends these, so its first answer does not count for them
-const unsavedPair = (field) => parameterControlKey(field).replace(/(Time|Hours|Unit)$/, ''); // a number and its unit are one setting: 60 minutes come back as 1 hour
 // A function that writes loaded settings into the fields at once. What was typed in the meantime is set aside, so the page writes over its own values only, and is put back afterwards letter by letter, with its place: 0.0 and a lone minus are the start of a number
 // sent: what a save read from the form. Its answer then shows what the server kept, 10000 for 20007. A number and a choice are emptied first: when they stay empty, the answer does not hold them. What differs from sent was typed since the click
 function unsavedFill(inner, args, sent) {
     if (!['parameter-adjustment', 'tree-adjustment'].includes(unsavedOpen)) return inner(...args);
     const older = unsavedBase, at = document.activeElement, place = [at?.selectionStart, at?.selectionEnd], fields = unsavedDropped ? [] : unsavedFields();
-    const differs = (from) => new Set(fields.filter((field) => unsavedValue(field) !== from(field)).map(unsavedPair)), changed = differs(unsavedWas), later = sent ? differs((field) => sent.get(parameterControlKey(field))) : changed;
-    const typed = fields.filter((field) => changed.has(unsavedPair(field)) || later.has(unsavedPair(field))).map((field) => { const mine = later.has(unsavedPair(field)), was = unsavedWas(field); return { key: parameterControlKey(field), value: unsavedTick(field) ? field.checked : field.value, was, mine, empty: field.validity?.badInput || (!mine && (field.type === 'number' || field.options)) ? '' : was }; });
+    const differs = (from) => new Set(fields.filter((field) => unsavedValue(field) !== from(field)).map(parameterSettingKey)), changed = differs(unsavedWas), later = sent ? differs((field) => sent.get(parameterControlKey(field))) : changed;
+    const typed = fields.filter((field) => changed.has(parameterSettingKey(field)) || later.has(parameterSettingKey(field))).map((field) => { const mine = later.has(parameterSettingKey(field)), was = unsavedWas(field); return { key: parameterControlKey(field), value: unsavedTick(field) ? field.checked : field.value, was, mine, empty: field.validity?.badInput || (!mine && (field.type === 'number' || field.options)) ? '' : was }; });
     typed.forEach(({ key, empty }) => unsavedPut(key, empty, true));
     try { return inner(...args); } finally {
         unsavedBase = unsavedValues(); unsavedSeen.clear();
