@@ -187,7 +187,7 @@ function createInput(world) {
         for (const metric of ['cpu', 'memory', 'gpu']) {
             const list = world.byHour[hour][metric];
             let k = 0;
-            while (k < list.length && list[k].t < t - 14 * DAY) k++;
+            while (k < list.length && list[k].t < t - detectors.HOUR_DAYS * DAY) k++;
             hourSeries[metric] = list.slice(k);
         }
         const memory = world.memory.slice(from, m + 1);
