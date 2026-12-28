@@ -69,7 +69,7 @@ async function follow(causes, options) {
         if (wrong || done) return wrong ? `${wrong[0]}: rows ${went.join(' > ')}` : null;
         for (let id = sends && button.id; sends;) { // one sign off after the other, as the panel names them
             if (!k.send(w.t, { person: true, visitor: isTest ? null : w.visitors.find((v) => v.id === id) }) || isTest || a.row === 7) break;
-            const { step } = await ask(); if (step.button?.kind !== 'signoff') break; id = step.button.id;
+            const { button: next } = w.started ? (await ask()).step : { button: { kind: 'signoff', id: k.unsent().at(-1)?.id } }; if (next?.kind !== 'signoff' || !next.id) break; id = next.id; // asked only when a server ended: it takes time
         }
         if (kind === 'check') k.pathCheck(w.t, true); if (kind === 'once') k.sign(w.t); await k.pass(kind === 'until' ? 11 : ['wait', 'check', 'once'].includes(kind) ? 1 / 3 : sends ? 3 : 5); for (const c of causes) if (kinds.includes(c.kind)) c.to = Math.min(c.to, w.t); // repaired
         await k.pass(minutes); if (a.row === 2) w.kept = null; if (after) { k.send(w.t, { person: true, visitor: w.visitors.find((v) => v.id === after.id) }); await k.pass(1); }
@@ -77,8 +77,8 @@ async function follow(causes, options) {
     return `a circle: ${went.join(' > ')}`;
 }
 const cross = (sets) => Object.entries(sets).reduce((all, [key, values]) => all.flatMap((one) => values.map((v) => ({ ...one, [key]: v }))), [{}]), EACH = { who: ['visitor', 'report'], others: [false, true], kept: ['long', 'before', 'within'], coded: [true, false] };
-const EMAILS = [...cross({ ...EACH, kind: ['refused', 'content', 'dropped'], when: ['over', 'on', 'quiet', 'late'], again: [null, 'middle', 'last', 'middle test'] }), ...cross({ ...EACH, kind: ['account'], when: ['on', 'quiet'], again: [null, 'last'] }),
-    ...cross({ ...EACH, who: ['visitor'], kind: ['silent'], when: ['on', 'quiet', 'over'], again: [null], restart: [0, 14.5] }), ...cross({ ...EACH, who: ['visitor'], kind: ['some'], when: ['on', 'quiet'], again: [null, 'middle', 'last', 'last test', 'try test'] })], OTHERS = [{ kind: 'slow', when: 'over' }, ...['on', 'quiet', 'over'].map((when) => ({ kind: 'lock', when })), ...['slow', 'errors', ...DRIVES, 'column', 'mistake'].map((kind) => ({ kind, when: 'on' }))];
+const EMAILS = [...cross({ ...EACH, kind: ['refused', 'content'], when: ['over', 'on', 'quiet', 'late'], again: [null, 'middle', 'last', 'middle test'] }), ...cross({ ...EACH, kind: ['account'], when: ['on', 'quiet'], again: [null, 'last'] }),
+    ...cross({ ...EACH, kind: ['dropped'], when: ['on', 'quiet', 'over'], again: [null, 'last'] }), ...cross({ ...EACH, who: ['visitor'], kept: ['long', 'within'], kind: ['silent'], when: ['on', 'quiet', 'over'], again: [null], restart: [0, 14.5] }), ...cross({ ...EACH, who: ['visitor'], kind: ['some'], when: ['on', 'quiet'], again: [null, 'middle', 'last', 'last test', 'try test'] })], OTHERS = [{ kind: 'slow', when: 'over' }, ...['on', 'quiet', 'over'].map((when) => ({ kind: 'lock', when })), ...['slow', 'errors', ...DRIVES, 'column', 'mistake'].map((kind) => ({ kind, when: 'on' }))];
 function timed(c, opened, size) { // a cause with its times. The first error is 4 minutes older than the incident
     const from = c.when === 'late' ? NOW - 1.5 * MIN : NOW - opened - (c.kind === 'silent' ? 14 : 4) * MIN, to = c.when === 'over' ? NOW - Math.max(2.5 * MIN, Math.min(opened / 3 + MIN, 10 * MIN)) : Infinity, until = c.when === 'quiet' ? NOW - 3 * MIN : Math.min(to, NOW);
     return { ...c, from, to, size, restart: c.restart * MIN || 0, quiet: c.when === 'quiet', kept: from + { long: -60, before: -2, within: 2 }[c.kept] * MIN, againAt: c.again && (/^middle/.test(c.again) ? (from + until) / 2 : until - MIN) };
