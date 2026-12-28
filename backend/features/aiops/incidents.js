@@ -237,12 +237,6 @@ function createEngine({ store, detect, now = () => new Date(), settings, load, a
 
     const valueOf = (evidence) => (evidence && typeof evidence.value === 'number' ? evidence.value : null);
 
-    // what a later find says about an incident that is there already: a CPU or memory level goes on with the usual level from its opening
-    const toldAgain = (incident, anomaly) => {
-        const { title, explanation, evidence } = require('./detectors').asOpened(incident, anomaly);
-        return { title, explanation, evidence };
-    };
-
     // A disk gets emptier again, so its open incident is told anew at every check: the title, the text and the numbers are the ones
     // of now, as on the pages. most: the fullest level so far. The words of its first find stay in its 'opened' event, and the
     // severity never goes down. Nothing is written when nothing changed. value without evidence: the level of the words, and the
@@ -254,7 +248,9 @@ function createEngine({ store, detect, now = () => new Date(), settings, load, a
         return { title, explanation, evidence: { ...evidence, most: Math.max(...[old && old.most, valueOf(old), valueOf(evidence)].filter(Number.isFinite)) } };
     };
 
-    const mergeIncident = async (incident, anomaly, at) => {
+    // a CPU or memory level goes on with the usual level from its opening, also when the incident comes back (asOpened)
+    const mergeIncident = async (incident, found, at) => {
+        const anomaly = require('./detectors').asOpened(incident, found);
         const fields = { last_seen_at: at, occurrences: (Number(incident.occurrences) || 1) + 1 };
         const worse = rank(anomaly.severity) > rank(incident.severity);
         const higher = valueOf(anomaly.evidence) !== null && (valueOf(incident.evidence) === null || valueOf(anomaly.evidence) > valueOf(incident.evidence));
@@ -266,7 +262,7 @@ function createEngine({ store, detect, now = () => new Date(), settings, load, a
         // once a sign in was refused, a later answer about the network does not make the password right again
         const refused = otherFault && ((incident.evidence && incident.evidence.refused === true) || summaryOf(incident.evidence) === FAULTS.refused);
         if (isDisk(anomaly)) Object.assign(fields, toldNow(incident, anomaly));
-        else if (worse || higher || otherFault) Object.assign(fields, refused ? { title: anomaly.title, explanation: anomaly.explanation, evidence: { ...anomaly.evidence, refused: true } } : toldAgain(incident, anomaly));
+        else if (worse || higher || otherFault) Object.assign(fields, { title: anomaly.title, explanation: anomaly.explanation, evidence: refused ? { ...anomaly.evidence, refused: true } : anomaly.evidence });
         if (worse) {
             fields.severity = anomaly.severity;
             await store.addEvent(incident.id, 'severity', { from: incident.severity, to: anomaly.severity, title: anomaly.title }, at);
@@ -287,11 +283,12 @@ function createEngine({ store, detect, now = () => new Date(), settings, load, a
     };
 
     // the same problem came back within the cooldown: the incident describes the new episode; the verdict stays
-    const reopenIncident = async (incident, anomaly, at) => {
+    const reopenIncident = async (incident, found, at) => {
+        const anomaly = require('./detectors').asOpened(incident, found);
         await finishHistory(incident);
         const fields = {
             status: 'open', last_seen_at: at, occurrences: (Number(incident.occurrences) || 1) + 1,
-            severity: anomaly.severity, ...toldAgain(incident, anomaly),
+            severity: anomaly.severity, title: anomaly.title, explanation: anomaly.explanation, evidence: anomaly.evidence,
             acknowledged_at: null, acknowledged_by: null, resolved_at: null, resolved_by: null, resolve_note: null
         };
         await store.update(incident.id, fields);

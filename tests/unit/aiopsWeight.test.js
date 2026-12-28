@@ -7,6 +7,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const detectors = require('../../backend/features/aiops/detectors');
 const { createEngine, memoryStore } = require('../../backend/features/aiops/incidents');
+const playbooks = require('../../backend/features/aiops/playbooks'), advisor = require('../../backend/features/aiops/advisor');
 const { incidentFacts } = require('node:vm').runInNewContext(require('node:fs').readFileSync(require('node:path').join(__dirname, '../../frontend/admin/js/incidents.js'), 'utf8') + '\n;({ incidentFacts })', { document: { addEventListener() {} }, window: { addEventListener() {} }, localStorage: { getItem: () => null }, console });
 const tile = (one) => { const { label, value } = incidentFacts({ status: 'open', ...one })[1]; return `${label}: ${value}`; };
 
@@ -201,8 +202,10 @@ test('the page names the usual level from the opening, also when a later find is
     const later = { title: 'CPU at 90 %, far above the usual 20 %', explanation: 'x', evidence: { metric: 'cpu', value: 90, usual: 20, baseline: 20, z: 50, windowSeconds: 300 } };
     assert.equal(detectors.asOpened({ title: 'CPU at 80 %, far above the usual 40 %', evidence: { usual: 40, z: 30 } }, later), later);
     // a climb still says since when, and it goes on as a climb
-    const climbs = detectors.asOpened({ title: 'Memory at 86 %, up from about 71 % on 25 Nov', evidence: { usual: 71, spread: 0.5, z: 30, baselineKind: 'climb' } }, { title: 'x', evidence: { metric: 'memory', value: 90, usual: 80, z: 9, windowSeconds: 900, baselineKind: 'weekday' } });
-    assert.deepEqual([climbs.title, climbs.evidence.baselineKind, climbs.evidence.baseline, climbs.evidence.z], ['Memory at 90 %, up from about 71 % on 25 Nov', 'climb', 71, 38]);
+    const climbs = (value) => detectors.asOpened({ title: 'x', evidence: { usual: 71, spread: 0.5, z: 30, baselineKind: 'climb', since: '25 Nov' } }, { title: 'x', severity: 'critical', evidence: { metric: 'memory', value, usual: 80, z: 9, windowSeconds: 900, baselineKind: 'weekday' } });
+    assert.deepEqual([climbs(90).title, climbs(90).evidence.baselineKind, climbs(90).evidence.baseline, climbs(90).evidence.z], ['Memory at 90 %, up from about 71 % on 25 Nov', 'climb', 71, 38]);
+    assert.equal(climbs(90).explanation, 'Memory use averaged 90 % over the last 15 minutes. It was about 71 % on 25 Nov and has climbed since.');
+    assert.deepEqual([climbs(90).evidence.since, climbs(94.9).severity, climbs(95).severity], ['25 Nov', 'warn', 'critical']);
     // never fewer times its usual swing than at the opening, because the saved swing is rounded
     assert.equal(detectors.asOpened({ title: 'x', evidence: { usual: 18, spread: 0, z: 400 } }, later).evidence.z, 400);
 });
@@ -249,6 +252,29 @@ test('a slow leak of weeks is told before 90 % and stays, because weeks that cli
     const hour = look('memory', (t) => 98 - 0.7 * (NOW - t) / DAY + swing(t)).anomalies.find((a) => a.detector === 'timeOfDay');
     assert.equal(hour.title, 'Memory at 98 %, up from about 83 % on 25 Nov');
     assert.equal(tile(hour), `Before the climb: about ${hour.evidence.baseline} %`);
-    assert.match(hour.explanation, /This hour \(2:00 pm to 3:00 pm Singapore time\) has climbed for weeks: about 83 % on 25 Nov, 88 % on 2 Dec, 93 % on 9 Dec\.$/);
+    assert.match(hour.explanation, /At this hour \(2:00 pm to 3:00 pm Singapore time\) it was about 83 % on 25 Nov, 88 % on 2 Dec and 93 % on 9 Dec\.$/);
+    // processor time does not climb like that: levels that happen to rise are no leak
+    assert.deepEqual([found('cpu', (t) => 98 - 0.7 * (NOW - t) / DAY + swing(t)), found('gpu', (t) => 98 - 0.7 * (NOW - t) / DAY + swing(t))], [[], []]);
+});
+
+test('a leak is amber first and red from 95 % on, says since when it climbs, and its help does not say to wait', async () => {
+    const leak = (t) => Math.min(97, 97 - 0.7 * (NOW - 2 * DAY - t) / DAY) + swing(t), from = NOW - 20 * DAY, store = memoryStore(), seen = [];
+    let now = from;
+    const engine = createEngine({ store, detect: detectors.runAll, load: async () => readings('memory', leak, now), settings: () => ({ enabled: true, intervalSeconds: 60, clearAfterMinutes: 10, cooldownMinutes: 30, detectors: ONLY }), now: () => new Date(now) });
+    for (; now <= NOW; now += HOUR) { await engine.tick(); const one = (await store.listOpen()).find((row) => row.detector === 'timeOfDay'); if (one) seen.push({ ...one, at: leak(now) }); }
+    assert.ok(seen.length > 200 && new Set(seen.map((one) => one.id)).size === 1, `one incident, open at ${seen.length} checks`);
+    assert.deepEqual(['warn', 'critical'].map((severity) => { const some = seen.filter((one) => one.severity === severity).map((one) => one.at); return [Math.round(Math.min(...some)), Math.round(Math.max(...some))]; }), [[85, 95], [95, 97]]);
+    for (const { title, explanation } of seen) {
+        const [, was, since] = title.match(/^Memory at \d\d %, up from about (\d\d %) on (\d+ (?:Nov|Dec))$/);
+        assert.ok(explanation.includes(`about ${was} on ${since}`), `${title}: ${explanation}`);
+        assert.doesNotMatch(explanation, /usual|for weeks/);
+    }
+    const last = seen[seen.length - 1], help = playbooks.helpFor(last, null).steps.map((one) => one.text).join('\n');
+    assert.match(last.explanation, / and has climbed since\.$/);
+    assert.match(help, /Do not wait for this to go away.*Restart the programme that grew, or the server PC at a quiet time.*\*\*False alarm\*\*/);
+    assert.doesNotMatch(help, /Nothing else to do|closes by itself/);
+    // an amber one could say "nothing to do yet": not for a climb
+    assert.deepEqual([playbooks.allowedFor(seen[0]), playbooks.allowedFor({ ...seen[0], evidence: {} })], [['close-heavy-apps'], ['close-heavy-apps', 'none']]);
+    assert.match(advisor.ruleAdvice(seen[0]).summary, /^Memory use has climbed since \d+ (Nov|Dec)\.$/);
 });
 // <Jun Kai end>

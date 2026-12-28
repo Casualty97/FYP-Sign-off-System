@@ -254,7 +254,7 @@ function detectSpike({ series, metric, now, sensitivity, intervalSeconds }) {
         });
 }
 
-// Earlier days that climb all the way up to now are no usual level: the middle one climbs with them, so a slow leak would never be
+// Memory: earlier days that climb all the way up to now are no usual level: the middle one climbs with them, so a slow leak would never be
 // far above it. From CLIMB_FROM % on the oldest third of them counts then. Each third has to bring a part of the rise, so one busy
 // week is no climb. Gives the samples of the oldest third and the level of each third with its middle day, or null. least: days that are needed
 function climbOf(list, value, least) {
@@ -287,7 +287,7 @@ function detectTimeOfDay({ series, metric, now, sensitivity, intervalSeconds }) 
     const windowSeconds = Math.max(900, 3 * (Number(intervalSeconds) || 60));
     const recent = points.filter((p) => p.t >= nowMs - windowSeconds * 1000 && p.t <= nowMs);
     if (!recent.length) return noData(`No new ${label(metric)} samples for this hour`);
-    const climb = climbOf(baseline, mean(recent.map((p) => p.v)), useWeekday ? MIN_BASELINE_DAYS : 2 * MIN_BASELINE_DAYS);
+    const climb = metric === 'memory' && climbOf(baseline, mean(recent.map((p) => p.v)), useWeekday ? MIN_BASELINE_DAYS : 2 * MIN_BASELINE_DAYS);
     const result = compare(recent, (climb ? climb[0].points : baseline).map((p) => p.v), metric, sensitivity);
     if (!result.fires) return null;
     const { value, stats } = result;
@@ -303,17 +303,25 @@ function detectTimeOfDay({ series, metric, now, sensitivity, intervalSeconds }) 
         byDay.set(sgtDayKey(p.t), b);
     }
     const dayPoints = [...byDay.values()].map((b) => ({ t: b.t, v: b.sum / b.n })).concat([{ t: recent[0].t, v: value }]);
+    const numbers = {
+        metric, value: round1(value), baseline: round1(stats.median), spread: round1(stats.mad), z: round1(stats.z), unit: '%',
+        windowSeconds, samples: recent.length, above: result.above, hour, baselineKind: useWeekday ? 'weekday' : 'hour',
+        baselineDays, usual: round1(stats.median), points: thin(dayPoints)
+    };
+    // a climb is red from FULL % on, so a level that stays under it is not red for good, and a leak gives a second sign
+    if (climb) {
+        const [first, second, third] = climb.map((one) => `${pct(one.level)} on ${dayText(one.t)}`);
+        return anomaly('timeOfDay', 'unusual', metric, value < FULL ? 'warn' : result.severity,
+            `${label(metric)} at ${pct(value)}, up from about ${first}`,
+            `${label(metric)} use averaged ${pct(value)} over the last ${minutesText(windowSeconds)}. At this hour (${hourText} to ${clock(hourStart + HOUR)} Singapore time) it was about ${first}, ${second} and ${third}.`,
+            { ...numbers, baselineKind: 'climb', since: dayText(climb[0].t) });
+    }
     return anomaly('timeOfDay', 'unusual', metric, result.severity,
-        climb ? `${label(metric)} at ${pct(value)}, up from about ${pct(stats.median)} on ${dayText(climb[0].t)}` : useWeekday
+        useWeekday
             ? `${label(metric)} at ${pct(value)}, usually ${pct(stats.median)} on ${WEEKDAYS[weekday]}s at ${hourText}`
             : `${label(metric)} at ${pct(value)}, usually ${pct(stats.median)} at ${hourText}`,
-        climb ? `${label(metric)} use averaged ${pct(value)} over the last ${minutesText(windowSeconds)}. This hour (${hourText} to ${clock(hourStart + HOUR)} Singapore time) has climbed for weeks: about ${climb.map((one) => `${pct(one.level)} on ${dayText(one.t)}`).join(', ')}.`
-            : `${label(metric)} use averaged ${pct(value)} over the last ${minutesText(windowSeconds)}. ${when} with samples, this hour (${hourText} to ${clock(hourStart + HOUR)} Singapore time) usually ran at ${pct(stats.median)} ${spreadText(stats)}.`,
-        {
-            metric, value: round1(value), baseline: round1(stats.median), spread: round1(stats.mad), z: round1(stats.z), unit: '%',
-            windowSeconds, samples: recent.length, above: result.above, hour, baselineKind: climb ? 'climb' : useWeekday ? 'weekday' : 'hour',
-            baselineDays, usual: round1(stats.median), points: thin(dayPoints)
-        });
+        `${label(metric)} use averaged ${pct(value)} over the last ${minutesText(windowSeconds)}. ${when} with samples, this hour (${hourText} to ${clock(hourStart + HOUR)} Singapore time) usually ran at ${pct(stats.median)} ${spreadText(stats)}.`,
+        numbers);
 }
 
 // How a level rose, from its averages (start: the first one above its usual level), so the words fit what was measured:
@@ -928,17 +936,20 @@ function weigh(result, data, now, sensitivity) {
 const usualOf = (evidence) => (evidence ? [evidence.usual, evidence.baseline, evidence.before].find(Number.isFinite) : undefined);
 
 // After half a day a fault is a part of its own readings, so a later find names the fault as the usual level. The incident goes on
-// with the level from its opening then: in its title, in its text and in its numbers. A rise in memory names its own two levels
-function asOpened({ title, evidence: old }, found) {
+// with the level from its opening then: in its title, in its text and in its numbers. A climb goes on as a climb, with the day of
+// that level. A rise in memory within a day names its own two levels
+function asOpened({ evidence: old }, found) {
     const was = usualOf(old), { metric, value, usual, windowSeconds, z } = found.evidence || {};
     if (was === undefined || !Number.isFinite(usual) || usual <= was) return found;
     if (!Number.isFinite(z)) return { ...found, evidence: { ...found.evidence, usual: was } };
-    const { spread = 0, baselineKind } = old, far = round1(Math.max(old.z || 0, (value - was) / (spread || 1)));
+    const { spread = 0, baselineKind, since } = old, climb = baselineKind === 'climb', far = round1(Math.max(old.z || 0, (value - was) / (spread || 1)));
     return {
         ...found,
-        title: `${label(metric)} at ${pct(value)}${baselineKind === 'climb' ? title.slice(title.indexOf(', ')) : `, far above the usual ${pct(was)}`}`,
-        explanation: `${label(metric)} use averaged ${pct(value)} over the last ${minutesText(windowSeconds)}. When this incident opened, the usual level was ${pct(was)} ${spreadText({ mad: spread, z: far })}.`,
-        evidence: { ...found.evidence, baseline: was, spread, z: far, usual: was, baselineKind, sinceOpening: true }
+        severity: climb && value < FULL ? 'warn' : found.severity,
+        title: `${label(metric)} at ${pct(value)}, ${climb ? `up from about ${pct(was)} on ${since}` : `far above the usual ${pct(was)}`}`,
+        explanation: `${label(metric)} use averaged ${pct(value)} over the last ${minutesText(windowSeconds)}. ${climb ? `It was about ${pct(was)} on ${since} and has climbed since.`
+            : `When this incident opened, the usual level was ${pct(was)} ${spreadText({ mad: spread, z: far })}.`}`,
+        evidence: { ...found.evidence, baseline: was, spread, z: far, usual: was, baselineKind, since, sinceOpening: true }
     };
 }
 
