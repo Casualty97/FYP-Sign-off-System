@@ -194,7 +194,7 @@ exit 0
     function Get-Date([string]$Format) { if ($Format) { return $clock.now.ToString($Format) }; return $clock.now }
     function Test-TcpOpen([int]$Port, [string]$Address = '127.0.0.1') { return ($Port -eq $script:open -and $Address -eq $script:openAt) }
     function Move-File([string]$From, [string]$To) { $script:steps += 'named '; if ($script:renameFails -eq 'and the older file is lost') { [IO.File]::Delete($To) }; if ($script:renameFails) { throw 'the file could not get its name' }; & $real['Move-File'] $From $To }
-    function Save-ToDisk([string]$Path) { $script:steps += $(if ($Path -ceq $out) { 'saved ' } else { 'half saved ' }); & $real['Save-ToDisk'] $Path }
+    function Save-ToDisk([string]$Path) { $script:steps += $(if ($Path -like '*.part') { 'half saved ' } else { 'saved ' }); & $real['Save-ToDisk'] $Path }
     function Remove-Tree([string]$Path) { if ($script:treeStays) { return $false }; return (& $real['Remove-Tree'] $Path) }
     function Confirm-Choice($Question, $Default) { if ($NonInteractive) { return $Default }; $script:asked++; if ($script:answer -eq 'enter') { return $Default }; return ($script:answer -eq 'yes') }
     function Invoke-Native([string]$Exe, [string[]]$Arguments, [switch]$Quiet) {
