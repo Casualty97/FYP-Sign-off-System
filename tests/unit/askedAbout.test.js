@@ -14,7 +14,7 @@ const settle = async () => { for (let i = 0; i < 9; i++) await new Promise((reso
 
 function browser() {
     const heard = {}, on = (where) => (kind, act) => { (heard[where + kind] = heard[where + kind] || []).push(act); }, made = [];
-    const part = () => ({ textContent: '', dataset: {}, style: {}, own: {}, focus() {}, setAttribute() {}, before() {}, addEventListener(kind, act) { this.own[kind] = act; } });
+    const part = () => ({ textContent: '', dataset: {}, style: {}, own: {}, focus() {}, select() {}, setAttribute() {}, before() {}, addEventListener(kind, act) { this.own[kind] = act; } });
     // a dialog tells that it was closed a moment later, as in a browser
     const dialog = () => {
         const parts = {}, closed = [];
@@ -62,6 +62,22 @@ test('a question about something on the page goes away when the page shows somet
     assert.equal(b.made.at(-1).open, false);
     await settle();
     assert.equal(late.answer, true);
+    // the server is asked for the answer: the window waits for it, because it still has to say what came of it
+    shown = true;
+    let checked;
+    const box = {};
+    b.page.uiPrompt({ title: 'Your password', value: 'x', still: () => shown, check: () => new Promise((done) => { checked = done; }) }).then((answer) => { box.answer = answer; });
+    b.press();
+    await settle();
+    shown = false;
+    b.page.uiDropQuestions();
+    await settle();
+    assert.deepEqual([b.made.at(-1).open, box.answer], [true, undefined]);
+    checked('That password is not right.');
+    await settle();
+    b.page.uiDropQuestions();
+    await settle();
+    assert.deepEqual([b.made.at(-1).open, box.answer], [false, null]);
 });
 
 test('Approve a fix goes away with the panel of its incident', async () => {
