@@ -23,6 +23,7 @@ let vaUnlockedUntil = 0;
 let vaUnlockedAt = 0;         // when the last password was accepted; an overview asked for before that is out of date
 let vaUnlockNext = null;      // { action: 'view' | 'download' | 'reload', runId } once the password is accepted
 let vaDeleteRunId = null;
+let vaDeleteGone = false;      // the unfinished file was not in its folder when the window looked
 let vaUnused = null;          // the last answer about the photos that belong to no submission
 let vaUnusedAskedAt = 0;      // when it was asked for; 0 asks again with the next load of the page
 let vaUnusedAsking = false;
@@ -1102,6 +1103,10 @@ function vaUseDefaultFolder() {
 
 // ---- history ----
 
+// An archive that was cut off can leave a file with visitor data behind
+const vaIsLeft = (run) => VA_END_STATES.includes(run.status) && (run.file || {}).state === 'partial';
+const vaLeftText = (run) => `An unfinished file with visitor data may still be in the folder ${run.file.folder}. Its name starts with ${run.file.name}. Connect the drive of this folder if it is not there, then press Delete file.`;
+
 function vaRunRow(run) {
     const c = run.counts || {};
     const file = run.file || {};
@@ -1114,10 +1119,10 @@ function vaRunRow(run) {
     else if (file.state === 'present' && file.exists === false) fileNote = 'File missing';
     // a run that left leaves on the digital tree says how many under its records
     const leaves = vaLeavesText(c.leavesKept, c.leavesWithInitials);
-    let note = '';
-    if (run.error) note = `<div class="va-row-note" title="${escapeHtmlSafe(run.error)}">${escapeHtmlSafe(run.status === 'done' ? `With a warning: ${run.error}` : run.error)}</div>`;
+    let note = vaIsLeft(run) ? `<div class="va-row-note va-warn-text">${escapeHtmlSafe(vaLeftText(run))}</div>` : '';
+    if (run.error) note += `<div class="va-row-note" title="${escapeHtmlSafe(run.error)}">${escapeHtmlSafe(run.status === 'done' ? `With a warning: ${run.error}` : run.error)}</div>`;
     const when = vaDateTime(run.startedAt);
-    const action = (name, icon, label, danger) => `<button type="button" class="ui-btn ui-btn-icon${danger ? ' ui-danger' : ''}" data-va-action="${name}" data-run="${escapeHtmlSafe(run.id)}" aria-label="${escapeHtmlSafe(`${label}, archive of ${when}`)}" title="${label}"${present ? '' : ' disabled'}>${vaIcon(icon)}</button>`;
+    const action = (name, icon, label, danger) => `<button type="button" class="ui-btn ui-btn-icon${danger ? ' ui-danger' : ''}" data-va-action="${name}" data-run="${escapeHtmlSafe(run.id)}" aria-label="${escapeHtmlSafe(`${label}, archive of ${when}`)}" title="${label}"${present || (danger && vaIsLeft(run)) ? '' : ' disabled'}>${vaIcon(icon)}</button>`;
     return `<tr data-run="${escapeHtmlSafe(run.id)}">`
         + `<td class="ui-time va-nowrap">${escapeHtmlSafe(when)}</td>`
         + `<td>${escapeHtmlSafe(run.trigger === 'automatic' ? 'Automatic' : run.startedBy || '–')}</td>`
@@ -1143,6 +1148,8 @@ function vaRenderHistory(failed) {
     const totals = (vaData && vaData.totals) || {};
     const runs = Number(totals.runs || 0);
     vaSetText('va-history-totals', vaHistoryTotals(totals));
+    const unfinished = Number((vaData && vaData.unfinishedFiles) || 0);
+    if (unfinished) vaSetText('va-history-totals', `${vaHistoryTotals(totals)} · ${vaPlural(unfinished, 'unfinished file')} may be left`);
     if (failed && !vaRuns.length) {
         const text = failed === 'overview' ? 'History not loaded yet.' : 'The history could not be loaded. The page tries again every 30 seconds.';
         body.innerHTML = `<tr><td colspan="6" class="ui-empty">${escapeHtmlSafe(text)}</td></tr>`;
@@ -1804,9 +1811,10 @@ function vaShowResult(run) {
     if (run.status === 'done' || run.status === 'saved') rows.push(['Records', vaCountsText(c)]);
     if (run.status === 'done' && Number(c.leavesKept)) rows.push(['Tree', vaLeavesText(c.leavesKept, c.leavesWithInitials)]);
     const note = run.error ? `<div class="ui-note ${run.status === 'failed' ? 'va-note-error' : 'ui-note-warn'}">${escapeHtmlSafe(vaSentence(run.error))}</div>` : '';
+    const left = vaIsLeft(run) ? `<div class="ui-note ui-note-warn">${escapeHtmlSafe(vaLeftText(run))}</div>` : '';
     document.getElementById('va-run-result').innerHTML = `<div class="va-result-head">${uiPill(tone, word)}<span class="va-result-lead">${escapeHtmlSafe(lead)}</span></div>`
         + (rows.length ? `<dl class="ui-kv va-result-kv">${rows.map(([k, v]) => `<dt>${escapeHtmlSafe(k)}</dt><dd>${escapeHtmlSafe(v)}</dd>`).join('')}</dl>` : '')
-        + note;
+        + note + left;
     // a checked file can be opened straight away, to see that the records are safe
     vaResultRun = (run.status === 'done' || run.status === 'saved') && file.state === 'present' && file.exists !== false ? run : null;
     vaSetArchiveMode('result');
@@ -2126,6 +2134,7 @@ function vaOpenDelete(runId) {
     if (!run) return;
     const file = run.file || {};
     vaDeleteRunId = runId;
+    vaDeleteGone = false;
     vaSetText('va-delete-name', file.name || 'Archive file');
     vaSetText('va-delete-detail', [file.size ? vaBytes(file.size) : '', file.folder || ''].filter(Boolean).join(' · '));
     vaShowCopies(runId);
@@ -2143,12 +2152,15 @@ async function vaShowCopies(runId) {
     button.disabled = true;
     note.className = 'ui-note';
     note.textContent = 'Checking whether the records in this file are still in the database. One moment.';
-    const { there, total } = await vaRequest(`/api/admin/visitor-archive/runs/${runId}/copies`).catch(() => ({}));
+    const { there, total, left } = await vaRequest(`/api/admin/visitor-archive/runs/${runId}/copies`).catch(() => ({}));
     if (runId !== vaDeleteRunId) return; // the window shows another file by now
-    if (total === undefined) note.textContent = 'It could not be checked whether the records in this file are still in the database. This file may be the only copy left.';
+    vaDeleteGone = left === 'missing';
+    if (vaDeleteGone) note.textContent = 'The unfinished file is not in this folder now. When it is on another drive, connect that drive and open this window again. Press Delete file only when you know that the file is gone already.';
+    else if (left) note.textContent = 'This file was never finished, so it cannot be opened, but it can hold names, pledges and photos. This archive deleted no records from the database.';
+    else if (total === undefined) note.textContent = 'It could not be checked whether the records in this file are still in the database. This file may be the only copy left.';
     else if (there === total) note.textContent = 'The records in this file are still in the database. Photos and emails were not checked.';
     else note.textContent = there ? `Only ${there} of the ${total} records in this file ${there === 1 ? 'is' : 'are'} still in the database, so this file may be the only copy of the rest.` : 'The records in this file are not in the database any more, so this file may be the only copy left.';
-    note.classList.toggle('ui-note-warn', total === undefined || there !== total);
+    note.classList.toggle('ui-note-warn', left ? vaDeleteGone : total === undefined || there !== total);
     button.disabled = false;
 }
 
@@ -2163,15 +2175,17 @@ async function vaSubmitDelete(event) {
     }
     const button = document.getElementById('va-delete-submit');
     const runId = vaDeleteRunId;
+    const gone = vaDeleteGone;
     button.disabled = true;
     try {
-        const data = await vaRequest(`/api/admin/visitor-archive/runs/${runId}/file`, 'DELETE', { password: input.value });
+        const data = await vaRequest(`/api/admin/visitor-archive/runs/${runId}/file`, 'DELETE', { password: input.value, ...(gone && { gone }) });
         input.value = '';
         // the row is redrawn first, so the focus lands on the history heading instead of a button that is gone
         vaReplaceRun(data.run);
         vaCloseDialog('va-delete-dialog', () => {
-            showNotification('The archive file was deleted', 'success');
-            vaAnnounce('The archive file was deleted.');
+            const text = gone ? 'The history now says that this file is gone' : 'The archive file was deleted';
+            showNotification(text, 'success');
+            vaAnnounce(`${text}.`);
             vaLoad();
         });
     } catch (error) {
