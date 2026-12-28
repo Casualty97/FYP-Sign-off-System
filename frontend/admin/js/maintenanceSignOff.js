@@ -118,7 +118,10 @@ async function rfResend() {
     // signed out, or signed in as somebody else: nothing was sent, and the page itself says why
     if (status === 401 || status === 412) { rf.mails.delete(id); rfPaintSheet(); if (mine()) rfAloud(''); }
     else if (!answer) put('not', 'The answer of the server did not arrive, so it is not known whether it was sent. Look here again in a few minutes.', { had });
-    else if (answer.success) put('took', 'The mail server took it at ' + at + '.' + (answer.flagUpdated ? '' : ' That could not be written into its record.'));
+    else if (answer.success) {
+        put('took', 'The mail server took it at ' + at + '.' + (answer.flagUpdated ? '' : ' That could not be written into its record.'));
+        if (typeof mi !== 'undefined') mi.files.forEach((file) => { file.retry = true; }); // an incident file counts this email, so each is read again
+    }
     else if (answer.refused) put('not', 'At ' + at + ': ' + answer.error, { had });
     else put('not', 'The try at ' + at + ' did not work. Nothing confirmed that it was sent.', { had });
     rfHoldFocus();

@@ -176,7 +176,12 @@ test('"Send the email again": one question, one email, and what became of it', a
     await settle();
     assert.deepEqual([sheet(), other, parts['mt-journey-say'].textContent, quiet], [LEFT, LEFT, '', []]);
     assert.deepEqual([told(mine), told({ email: { ...failed, sentAt: NOW } })], ['Saved, on the tree and emailed', 'Saved, on the tree and emailed'], 'before and after the server knows it');
+    page.mi = { files: new Map([['412', { retry: false }]]) };
+    await press(200, { success: false });
+    assert.equal(page.mi.files.get('412').retry, false);
+    quiet.length = 0;
     await press(200, { success: true, flagUpdated: true });
+    assert.equal(page.mi.files.get('412').retry, true, 'an incident file that is kept on the page counts this email, so it is read again');
     assert.deepEqual([sheet(), line(), quiet, parts['mt-journey-say'].textContent], ['Saved, on the tree and emailed', 'The mail server took it at now.', ['7'], 'The mail server took it at now.']);
     await press(200, { success: true, flagUpdated: false });
     assert.deepEqual([sheet(), line()], ['Saved, on the tree and emailed', 'The mail server took it at now. That could not be written into its record.'], 'no button for a second one');
