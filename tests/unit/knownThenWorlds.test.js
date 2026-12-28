@@ -118,6 +118,9 @@ function kiosk(seed) {
     return { truth, health, walks, snaps, faults, events: events.map((e, i) => ({ ...e, id: i + 1 })), signOffs };
 }
 
+// false for half an hour in every n of them, so no column has one value all the time
+const turn = (t, n) => Math.floor(t / (30 * MIN)) % n !== 0;
+
 // The rows as MySQL gives them for each statement. until: only what had been begun by then, and a check that began within half a
 // second of it can have a row with an earlier time. broken: words of the reads that fail
 function database(w, sign, { until = Infinity, broken = null } = {}) {
@@ -128,16 +131,18 @@ function database(w, sign, { until = Infinity, broken = null } = {}) {
         const [from, to] = params.filter((p) => p instanceof Date).map(Number), between = (rows) => rows.filter((r) => r.t >= from && r.t <= to), first = (rows) => [{ t: rows.length ? Math.min(...rows.map((r) => r.t)) : null }];
         if (sql.includes('FROM submission_traces')) return [sign];
         if (sql.includes('MIN(')) return first(sql.includes('health_check') ? health.filter((r) => r.key === params[0]) : sql.includes('maintenance_checks') ? walks : snaps);
-        if (sql.includes('FROM health_check_results')) return between(health).filter((r) => params[0].includes(r.key)).map((r) => ({ check_key: r.key, t: r.t, status: r.status, summary: null }));
+        if (sql.includes('FROM health_check_results')) return between(health).filter((r) => params[0].includes(r.key)).map((r) => ({ check_key: r.key, t: r.t, status: r.status, summary: `as it was at ${iso(r.t)}` }));
         if (sql.includes('step_detail IS NOT NULL')) return between(walks).map((r) => ({ t: r.t, step_detail: JSON.stringify(r.steps) }));
         if (sql.includes('FROM maintenance_checks')) return between(walks).map((r) => ({ t: r.t, state: r.steps.some((s) => s.state === 'down') ? 'down' : 'ok', steps: r.steps.map((s) => `${s.key}:${s.state}`).join() }));
-        if (sql.includes('FROM maintenance_snapshots')) return between(snaps).map((r) => ({ t: r.t, alarms: 'on', tablets_online: r.online, tablets_known: 2, tablets: '[]', meant_open: 1 }));
+        if (sql.includes('FROM maintenance_snapshots')) return between(snaps).map((r) => ({ t: r.t, alarms: turn(r.t, 5) ? 'on' : 'detection-off', tablets_online: r.online, tablets_known: turn(r.t, 3) ? 2 : 3, tablets: '[]', meant_open: turn(r.t, 4) ? 1 : 0 }));
         if (sql.includes('FROM reliability_episodes')) return events.filter((e) => params[0].includes(e.id)).map((e) => ({ event_id: e.id, started_at: iso((e.fault.starts.find((s) => s.look === e.look) || {}).began ?? e.t) })).map((r) => ({ event_id: r.event_id, t: Date.parse(r.started_at) }));
         if (sql.includes('FROM incident_events')) return events.filter((e) => params[0].includes(e.fault.id)).map((e) => ({ id: e.id, incident_id: e.fault.id, t: e.t, type: e.type, detail: JSON.stringify(e.detail) }));
         if (!sql.includes('FROM incidents')) throw new Error(`no stand in for: ${sql.slice(0, 80)}`);
         return faults.map((f) => {
             const own = eventsOf(f).filter((e) => e.type !== 'verdict'), end = own[own.length - 1], start = f.starts.filter((s) => s.look <= until).pop();
-            return { id: f.id, detector: f.detector, kind: f.kind, subject: f.subject, severity: f.severity, title: f.title, state: null, since: start ? iso(start.began) : null, opened: own[0].t, closed: end.type === 'resolved' ? end.t : null, verdict: null, verdict_t: null, seen: f.lastSeen ?? end.t };
+            // the row has the title and the severity of its newest entry, and the newest answer of staff
+            const newest = own.filter((e) => e.detail.title).pop().detail, mark = eventsOf(f).filter((e) => e.type === 'verdict').pop();
+            return { id: f.id, detector: f.detector, kind: f.kind, subject: f.subject, severity: newest.to || newest.severity, title: newest.title, state: null, since: start ? iso(start.began) : null, opened: own[0].t, closed: end.type === 'resolved' ? end.t : null, verdict: mark ? mark.detail.verdict : null, verdict_t: mark ? mark.t : null, seen: f.lastSeen ?? end.t };
         });
     };
 }
@@ -159,7 +164,11 @@ test('what the sheet calls known then does not change with anything that came la
     let faults = 0, later = 0, weaker = 0;
     for (const { w, sign, name } of all) {
         const T = sign.received_at.getTime() + 75, full = linesOf(sign, await withAll(w, sign)), then = linesOf(sign, await answer(w, sign, { until: T }));
-        full.forEach((l, i) => { if (l.text === NONE_KNOWN && [NONE_OPEN, NONE_RECORDED].includes((then[i] || {}).text)) { weaker++; l.text = then[i].text; } });
+        // the weaker sentence has one reason: a fault that was written down later and had begun by then. An outage that was over for 15 minutes is none
+        const long = (e) => w.events.some((x) => x.fault === e.fault && x.detail.reason === 'database-back' && x.t <= T - 15 * MIN), found = w.events.filter((e) => ['opened', 'reopened'].includes(e.type) && rounded(e.look) > T && !long(e));
+        const begun = found.some((e) => (e.fault.starts.find((s) => s.look === e.look) || { began: e.t }).began <= T);
+        assert.ok(!begun || !full.some((l) => [NONE_OPEN, NONE_RECORDED].includes(l.text)), `${name}: a fault had begun and was found later, but the sheet says that none was open`);
+        full.forEach((l, i) => { if (begun && l.text === NONE_KNOWN && [NONE_OPEN, NONE_RECORDED].includes((then[i] || {}).text)) { weaker++; l.text = then[i].text; } });
         assert.deepEqual(full, then, name);
         faults += then.filter((l) => l.id).length;
         later += w.events.filter((e) => e.look > T).length;
@@ -194,7 +203,7 @@ test('a read that fails is told, and never becomes a sentence that is not so', a
                 const own = usual.filter((k) => k.label === l.label && k.id === l.id).flatMap(sentences);
                 if (/could not be read/.test(text)) { told++; continue; }
                 // weaker, and still so: that none was known, and who closed a fault without what its checks had found
-                const weaker = (none && [NONE_KNOWN, NONE_RECORDED].includes(text)) || (own.includes(CLOSED) && own.includes(text.replace(' by the kiosk itself.', '.')));
+                const weaker = (none && (text === NONE_KNOWN || (text === NONE_RECORDED && !own.includes(NONE_KNOWN)))) || (own.includes(CLOSED) && own.includes(text.replace(' by the kiosk itself.', '.')));
                 assert.ok(own.includes(text) || weaker, `${name}, without ${broken}: ${l.label}: ${text}`);
             }
             const gone = usual.filter((l) => l.id && !lines.some((k) => k.id === l.id));
