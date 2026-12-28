@@ -60,14 +60,23 @@ test('without a name or an email the photo decides, and without it there is no n
     assert.equal(quick.visit(), `${RUN}-2`);
     assert.equal((await of({ photoId: id(2) })).visit(), `${RUN}-3`);
     for (const userData of [null, undefined, {}, { name: 'Ann Lee' }, { email: 'ann@example.com' }, { name: ' ', email: 'ann@example.com' }, { name: ['Ann'], email: { a: 1 } }]) assert.deepEqual([visits.tap(userData).visit(), visits.tap(userData).ready], [null, null], JSON.stringify(userData));
+    // two without a name have nothing in common by that
+    assert.deepEqual([(await of({ email: 'x@example.com', photoId: id(0) })).visit(), (await of({ email: 'y@example.com', photoId: id(2) })).visit()], [`${RUN}-1`, `${RUN}-3`]);
+    const empty = make(), two = [empty.tap({ email: 'x@example.com', photoId: id(0) }), empty.tap({ email: 'y@example.com', photoId: id(2) })];
+    await two[0].ready; await two[1].ready;
+    assert.ok(two.every((tap) => /-\d$/.test(tap.visit())), two.map((tap) => tap.visit()).join());
     // a photo that is not there, and a name that leads out of the folder
     const faults = [];
-    for (const photoId of ['not-there.png', '../../server.js', {}]) { const tap = visits.tap({ photoId }, (error) => faults.push(error.code || error.message)); await tap.ready; assert.equal(tap.visit(), null); }
+    fs.writeFileSync(path.join(home, 'outside.png'), 'x');
+    for (const photoId of ['not-there.png', '../outside.png', {}]) { const tap = visits.tap({ photoId }, (error) => faults.push(error.code || error.message)); await tap.ready; assert.equal(tap.visit(), null); }
     assert.equal(faults[0], 'ENOENT');
 });
 
 test('what is kept to know a visitor again ends after a day, holds 500 at most, and is no name, email or lasting mark', (t) => {
     assert.deepEqual([KEPT_MS, MAX_OPEN], [24 * 60 * 60 * 1000, 500]);
+    // a saved one leaves nothing behind that waits for the end of the day
+    const cleared = t.mock.method(globalThis, 'clearTimeout'), once = make().tap(ann); once.saved();
+    assert.equal(cleared.mock.callCount(), 1);
     t.mock.timers.enable({ apis: ['setTimeout'] });
     const visits = make({ max: 2 });
     numbers(visits, ann);
