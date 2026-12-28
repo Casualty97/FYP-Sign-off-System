@@ -153,23 +153,25 @@ async function answer(w, sign, options) {
     return plain(await past.around(`t${sign.id}-${sign.received_at.getTime()}`, { ask: database(w, sign, options), now: () => START + 3 * DAY, keep: () => ({ database: 30, kiosk: 30, walk: 8, snap: 8, faults: 90 }) }));
 }
 const whole = new Map(), withAll = async (w, sign) => { if (!whole.has(sign)) whole.set(sign, await answer(w, sign)); return whole.get(sign); }; // read once for all three rules
-const linesOf = (sign, around) => plain(page.past.thenLines(rowOf(sign), around));
+const partOf = (sign, around) => plain(page.past.parts(rowOf(sign), around)[0]), linesOf = (sign, around) => partOf(sign, around).lines; // the first part
 
 const worlds = Array.from({ length: KIOSKS }, (_, i) => kiosk(i + 1)), all = worlds.flatMap((w, i) => w.signOffs.map((sign) => ({ w, sign, name: `kiosk ${i + 1}, sign off ${sign.id} at ${iso(sign.received_at)}` })));
 // "No fault was open then." is told weaker when one was found later that had begun by then. That is all that later rows may change.
 // Without the snapshot nobody knows whether fault alarms were on, and then it is only that none is recorded
-const NONE_OPEN = 'No fault was open then.', NONE_KNOWN = 'No open fault was known by then.', NONE_RECORDED = 'No fault is recorded as open then.';
+const NONE_OPEN = 'No fault was open then.', NONE_KNOWN = 'No open fault was known by then.', NONE_RECORDED = 'No fault is recorded as open then.', NONE_SHORT = /^no fault (was open( any more)?|is recorded as (still )?open)/;
 
 test('what the sheet calls known then does not change with anything that came later', async () => {
     let faults = 0, later = 0, weaker = 0;
     for (const { w, sign, name } of all) {
-        const T = sign.received_at.getTime() + 75, full = linesOf(sign, await withAll(w, sign)), then = linesOf(sign, await answer(w, sign, { until: T }));
+        const T = sign.received_at.getTime() + 75, whole = partOf(sign, await withAll(w, sign)), early = partOf(sign, await answer(w, sign, { until: T })), full = whole.lines, then = early.lines;
         // the weaker sentence has one reason: a fault that was written down later and had begun by then. An outage that was over for 15 minutes is none
         const long = (e) => w.events.some((x) => x.fault === e.fault && x.detail.reason === 'database-back' && x.t <= T - 15 * MIN), found = w.events.filter((e) => ['opened', 'reopened'].includes(e.type) && rounded(e.look) > T && !long(e));
         const begun = found.some((e) => (e.fault.starts.find((s) => s.look === e.look) || { began: e.t }).began <= T);
         assert.ok(!begun || !full.some((l) => [NONE_OPEN, NONE_RECORDED].includes(l.text)), `${name}: a fault had begun and was found later, but the sheet says that none was open`);
         full.forEach((l, i) => { if (begun && l.text === NONE_KNOWN && [NONE_OPEN, NONE_RECORDED].includes((then[i] || {}).text)) { weaker++; l.text = then[i].text; } });
-        assert.deepEqual(full, then, name);
+        // its title in one line has the same one change
+        if (begun && NONE_SHORT.test(early.short)) early.short = early.short.replace(NONE_SHORT, 'no open fault was known');
+        assert.deepEqual(whole, early, name);
         faults += then.filter((l) => l.id).length;
         later += w.events.filter((e) => e.look > T).length;
     }
