@@ -46,7 +46,7 @@ function browser(hash = '#feedback-data', role = 'admin') {
         incidentsPageOpen: () => pages['maintenance-page'].classList.contains('active'),
         openAdminLinkTarget: () => { p.target = here().hash; }, mtTwinSmaller: () => { p.smaller += 1; }, mtTwinReplay: () => { p.replayed = true; },
         incidentsFetch: (url, options) => (url.includes('/usual') ? (p.usual.push(url), new Promise(none)) : new Promise((resolve, reject) => { if (options && options.signal) options.signal.addEventListener('abort', () => reject(new Error('stopped'))); (url.includes('/traces') ? p.lists : url.includes('/around') ? p.around : p.asks).push({ url, ok: async (data) => { resolve({ success: true, at: iso(NOW), kept_days: 30, saved_at: null, now: NOWS, walls: { '2d': null, '3d': null }, display: '3d', ...data }); await settle(); }, no: async (status) => { reject(Object.assign(new Error('x'), { status })); await settle(); } }); })),
-        maintenanceTwinPlan: { usual: () => null, stages: () => ({ seen: new Map(), plays: [] }) }, uiIcon: () => '', miEsc: String, miMs: (v) => { const ms = Date.parse(v); return Number.isFinite(ms) ? ms : null; }, miClock: String, miStamp: (v) => iso(Date.parse(v)).slice(0, 16).replace('T', ' '), MI_DAY: DAY,
+        maintenanceTwinPlan: { usual: () => null, stages: () => ({ seen: new Map(), plays: [] }) }, uiIcon: () => '', miEsc: String, miMs: (v) => { const ms = Date.parse(v); return Number.isFinite(ms) ? ms : null; }, miClock: String, maintenanceVerdict: { when: iso }, miStamp: (v) => iso(Date.parse(v)).slice(0, 16).replace('T', ' '), MI_DAY: DAY,
         escapeHtmlSafe: String, getFeedbackAnswerPreview: () => '', adminAiAllows: () => false
     });
     ctx.window = ctx;
@@ -79,7 +79,7 @@ test('from the link on the Feedback page to the journey, and closing it goes bac
     assert.deepEqual([p.on(), p.dialog.open, p.sheet()], ['maintenance-page', true, 'Feedback journey Reading this sign off…']);
     assert.deepEqual(p.asks.map((a) => a.url), ['/api/admin/twin/signoff?of=7341']);
     await p.asks[0].ok({ trace: row() });
-    assert.match(p.sheet(), /^Feedback journey Saved, on the tree and emailed .*Feedback 7341 True now , read at 2026-12-26T02:00:00\.000Z Email .* How long each step took: 46 ms in all /);
+    assert.match(p.sheet(), /^Feedback journey Saved, on the tree and emailed .*Feedback 7341 True now , read 26 Dec, 2026-12-26T02:00:00\.000Z Email .* How long each step took: 46 ms in all /);
     assert.equal(p.hash(), '#signoff=7341', 'a refresh opens the same journey');
     p.run('rfClose()');
     await settle();
@@ -443,17 +443,17 @@ test('the time beside "True now": "not read yet" only while nothing was read, an
     assert.equal(said(), ', not read yet');
     next(MIN);
     await p.asks[1].ok({ at: iso(NOW + MIN), trace: t });
-    assert.equal(said(), ', read at 2026-12-26T02:01:00.000Z');
+    assert.equal(said(), ', read 26 Dec, 2026-12-26T02:01:00.000Z');
     // the next answer has the row without the two lines, and the one after that does not come at all
     next(2 * MIN);
     await p.asks[2].ok({ at: iso(NOW + 2 * MIN), trace: t, now: null });
-    assert.deepEqual([said(), lines(p)[0]], [', last read at 2026-12-26T02:01:00.000Z', 'Could not be read. It tries again by itself.']);
+    assert.deepEqual([said(), lines(p)[0]], [', last read 26 Dec, 2026-12-26T02:01:00.000Z', 'Could not be read. It tries again by itself.']);
     p.run('rfFollow()');
     await p.asks[3].no(500);
-    assert.equal(said(), ', last read at 2026-12-26T02:01:00.000Z');
+    assert.equal(said(), ', last read 26 Dec, 2026-12-26T02:01:00.000Z');
     p.run('rfFollow()');
     await p.asks[4].ok({ at: iso(NOW + 3 * MIN), trace: t });
-    assert.equal(said(), ', read at 2026-12-26T02:03:00.000Z');
+    assert.equal(said(), ', read 26 Dec, 2026-12-26T02:03:00.000Z');
     // deleted before it was read, and an answer without its own time: there is nothing true to say
     p.run('rf.now = null; rfFollow()');
     await p.asks[5].ok({ trace: null });
