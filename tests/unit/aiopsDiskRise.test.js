@@ -353,7 +353,7 @@ test('the steps and the settings say when a rise of the disk counts', () => {
     const steps = playbooks.helpFor({ detector: 'drift', kind: 'rising', subject: 'disk', severity: 'warn', evidence: { shape: 'climb' } }, { action: 'free-disk-space' }).steps.map((s) => s.text).join('\n');
     assert.match(steps, /can stay open for about two days after disk use stopped going up, and longer while the disk may be full soon\./);
     const { long, sentence } = detectors.levels().drift;
-    assert.equal(sentence.replace('{v}', long[2]), 'Alarms when memory or disk use stays above its usual level after a slow climb or a sudden rise: 5× its usual swing, added up over the averages (memory over 80 %, disk over 70 %). A rise of the memory only counts when it is at least a quarter of what was left up to 100 %, and one of the disk while it could fill the disk within 14 days.');
+    assert.equal(sentence.replace('{v}', long[2]), 'Alarms when memory or disk use stays above its usual level after a slow climb or a sudden rise: 5× its usual swing, added up over the averages (memory over 80 %, disk over 70 %). A rise of the memory only counts when it is at least a quarter of what was left up to 100 % or reaches 95 %, and one of the disk while it could fill the disk within 14 days.');
     assert.deepEqual(long.map((text) => Number(/within (\d+) days/.exec(text)[1])), LEVELS.map((s) => detectors.D[s]));
 });
 
