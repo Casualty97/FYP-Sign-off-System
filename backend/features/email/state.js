@@ -72,10 +72,10 @@ function newestCheck() {
 }
 
 // How the mail account stands now, for every page: { code, fault, enter (the account has to be entered again), status (as on
-// System Health), at, words, nextAt (nextLogin) }. The file is asked first, then the newest check. A login older than maxAgeMs shows nothing now
+// System Health), at, words, nextAt (nextLogin), seenAt (when the database last said how the newest emails ended) }. The file is asked first, then the newest check. A login older than maxAgeMs shows nothing now
 function current({ maxAgeMs = Infinity, now = Date.now() } = {}) {
     const file = ofFile(), check = newestCheck();
-    const say = (code, status, words = WORDS[code]) => ({ code, fault: isFault(code), enter: FILE_FAULTS.includes(code), status, at: check ? new Date(check.at).toISOString() : null, words, nextAt: nextLogin(check, now) });
+    const say = (code, status, words = WORDS[code]) => ({ code, fault: isFault(code), enter: FILE_FAULTS.includes(code), status, at: check ? new Date(check.at).toISOString() : null, words, nextAt: nextLogin(check, now), seenAt: check?.seenAt ? new Date(check.seenAt).toISOString() : null });
     if (check) return file === 'set' && Math.abs(now - check.at) > maxAgeMs ? say('too-old', 'unknown') : say(check.code, check.status, check.words);
     return FILE_FAULTS.includes(file) ? say(file, 'warn') : say('not-checked', 'unknown'); // warn: this server may still hold a login that works
 }

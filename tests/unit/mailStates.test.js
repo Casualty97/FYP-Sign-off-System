@@ -22,13 +22,13 @@ const MINUTE = 60 * 1000, MORNING = Date.parse('2026-12-28T01:00:00Z'), LOST = [
 const wentOut = (sql) => (/FROM feedback WHERE email_sent_at/.test(sql) ? [{ found: 1 }] : undefined);
 
 // a server that starts with this mail account file. sent: an email went out in the last 30 days. emails: how the newest ones ended
-function start(t, { file, verify, sent, emails = [] }) {
+function start(t, { file, verify, sent, emails = [], went = null }) {
     t.mock.timers.reset();
     t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: MORNING });
-    const kiosk = create({ answer: (sql, params) => (/FROM submission_traces t/.test(sql) ? (Object.assign(kiosk, { sql, asked: params }).emails) : sent ? wentOut(sql) : undefined) });
+    const kiosk = create({ answer: (sql, params) => (/FROM submission_traces t/.test(sql) ? (Object.assign(kiosk, { sql, asked: params }).emails) : /AS went$/.test(sql) ? (kiosk.went instanceof Error ? kiosk.went : [{ went: kiosk.went >= +params[0] && kiosk.went <= +params[1] ? 1 : 0 }]) : sent ? wentOut(sql) : undefined) });
     t.after(() => kiosk.remove());
     const at = path.join(kiosk.folder, 'data', 'emailConfig.json');
-    Object.assign(kiosk, { verify, emails });
+    Object.assign(kiosk, { verify, emails, went });
     kiosk.write = (text) => (text === null ? fs.rmSync(at) : fs.writeFileSync(at, text));
     kiosk.write(file);
     real('email/service').initEmailService();
@@ -141,7 +141,20 @@ test('a login that works does not prove that emails go out, only an email that w
     assert.deepEqual([recordTest(true), current().code, t.mock.timers.tick(MINUTE)], [undefined, 'not-checked', undefined], 'the page asks again');
     for (const later of [0, 1, 2]) assert.deepEqual([(await page([]))[2], recordTest(false)], [(16 * later + 17) * MINUTE, undefined], `only what came after the test that went out, also with ${later} that failed since`);
     assert.deepEqual([t.mock.timers.setTime(MORNING - MINUTE), (await page([]))[2]], [undefined, DAYS], 'a test from a clock that was ahead');
-    assert.equal(kiosk.sql.replace(/\s+/g, ' '), "SELECT /*+ MAX_EXECUTION_TIME(2000) */ t.email_state = 'failed' AND f.email_sent_at IS NULL AS lost FROM submission_traces t LEFT JOIN feedback f ON f.id = t.feedback_id WHERE t.email_state IN ('sent', 'failed') AND t.email_ms > 0 AND t.received_at BETWEEN ? AND ? ORDER BY t.received_at DESC, t.id DESC LIMIT 3");
+    assert.equal(kiosk.sql.replace(/\s+/g, ' '), "SELECT /*+ MAX_EXECUTION_TIME(2000) */ t.email_state = 'failed' AND f.email_sent_at IS NULL AS lost, COALESCE(t.committed_at, t.received_at) + INTERVAL t.email_ms * 1000 MICROSECOND AS ended FROM submission_traces t LEFT JOIN feedback f ON f.id = t.feedback_id WHERE t.email_state IN ('sent', 'failed') AND t.email_ms > 0 AND t.received_at BETWEEN ? AND ? ORDER BY t.received_at DESC, t.id DESC LIMIT 3");
+});
+
+// the newest three failed, and staff sent an older one again: it went out, so the mail server takes emails
+test('an email that went out after the newest failed one ends "not sent" for every page, without a new login', async (t) => {
+    let logins = 0; const ended = new Date(MORNING - 5 * MINUTE), emails = LOST.map((row, i) => ({ ...row, ended: new Date(+ended - i * MINUTE) })), kiosk = start(t, { file: ACCOUNT, emails, went: +ended - MINUTE, verify: async () => { logins++; } }), { checkEmail, lookAgain } = real('health/checks'), { current } = real('email/state');
+    const minutes = (iso) => (Date.parse(iso) - MORNING) / MINUTE, now = () => { const { code, at, seenAt } = current(); return [code, minutes(at), minutes(seenAt), logins]; }, { mailStep } = real('maintenance/runner');
+    assert.deepEqual([(await checkEmail(true)).detail.code, now()], ['not-sent', ['not-sent', 0, 0, 1]], 'the one before the newest failed one proves nothing');
+    kiosk.went = MORNING + MINUTE / 2; t.mock.timers.tick(MINUTE / 4); await lookAgain(); assert.deepEqual(now(), ['not-sent', 0, 0.25, 1], 'a time still to come');
+    t.mock.timers.tick(MINUTE / 2); kiosk.went = new Error('Table is locked'); await lookAgain(); assert.deepEqual(now(), ['not-sent', 0, 0.25, 1], 'a database without an answer takes no fault away, and nobody has looked then');
+    kiosk.went = MORNING + MINUTE / 2; assert.deepEqual([(await mailStep()).summary, now(), kiosk.maintenance().state], ['Ready to send', ['ready', 0, 0.75, 1], 'ok'], 'the visitor path check asks the database itself');
+    assert.deepEqual([(await mailPage(kiosk, '?refresh=1')).line, (await checkEmail(true)).summary.replace(/\d+ ms/, 'x'), logins], ['Ready to send', 'Ready to send: custom login works, x', 1]);
+    Object.assign(kiosk, { went: null }); assert.deepEqual([(await mailPage(kiosk)).code, now()], ['not-sent', ['not-sent', 0, 0.75, 1]], 'and the other way round: three that failed since');
+    kiosk.verify = refuse; t.mock.timers.tick(MINUTE); await checkEmail(true); await lookAgain(); assert.equal(current().code, 'refused', 'a login that fails is no question for the database');
 });
 
 test('an account that changes while a login runs gets no answer of the old one, and a slow login does not hide a newer one', async (t) => {
@@ -193,7 +206,7 @@ test('many checks make few logins: calls at the same moment share one, and a for
 // one sign off every 30 s, an open incident that asks every 5 s, and a mail server that takes the login and drops every email: 59 logins in an hour, and "Wait a moment." all the time
 test('with the same answer again the next login waits 1, 5 and then 15 minutes, and an incident never waits for one that does not come', async (t) => {
     const at = [], kiosk = start(t, { file: ACCOUNT, verify: async () => { at.push((Date.now() - MORNING) / MINUTE); } }), { checkEmail } = real('health/checks'), { current, forget } = real('email/state'), lines = [], step = 5000;
-    const burst = real('maintenance/burst').createBurst({ opened: () => new Date(MORNING - MINUTE), events: () => lines, open: async () => [], test: () => null, traced: () => true, ping: async () => 9, free: async () => 1e12, rows: async () => [{}] });
+    const burst = real('maintenance/burst').createBurst({ opened: () => new Date(MORNING - MINUTE), events: () => lines, open: async () => [], test: () => null, traced: () => true, ping: async () => 9, free: async () => 1e12, rows: async (sql) => (/AS first/.test(sql) ? [{}] : []) });
     let waits = 0, longest = 0;
     for (const end = MORNING + 60 * MINUTE; Date.now() < end; t.mock.timers.tick(step)) {
         if ((Date.now() - MORNING) % 30000 === 0) lines.push({ at: new Date().toISOString(), level: 'error', message: 'Error details: x', code: 'ECONNECTION' });

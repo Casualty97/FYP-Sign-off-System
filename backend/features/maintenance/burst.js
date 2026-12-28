@@ -52,7 +52,7 @@ function createBurst(given = {}) { // it can replace every reader, the clock and
     const oneRead = createOneRead({ waitMs: d.readMs }), whyOf = (error) => ({ why: /^[A-Z][A-Z0-9_]+$/.test(error && error.code) ? `the read failed with ${error.code}` : 'the read failed' }); // never its text
     // one read of a kind at a time, for all the panels that ask. late: what it is when no answer came in time
     const part = async (kind, read, late = { why: `no answer came within ${Math.round(d.readMs / 1000)} seconds` }) => (await oneRead(kind, async () => { try { return await read(); } catch (error) { return whyOf(error); } })) ?? late;
-    const mailNow = () => { try { const mail = d.mail(); return { ...mail, at: ms(mail.at), nextAt: ms(mail.nextAt) }; } catch (error) { return whyOf(error); } };
+    const mailNow = () => { try { const mail = d.mail(); return { ...mail, at: ms(mail.at), nextAt: ms(mail.nextAt), seenAt: ms(mail.seenAt) }; } catch (error) { return whyOf(error); } };
     let login = null; const running = new Map(), shared = (key, make) => running.get(key) || running.set(key, make().finally(() => running.delete(key))).get(key); // login: started here and still running. shared: a flood has 50,000 lines
     async function work(incident, timeline) { // when it opened again, the emails of the first time can still wait. That others went out or were tried counts only since then (again)
         const began = d.now(), from = ms(d.opened(incident)), opened = from > began ? began - BEFORE_MS : from, closed = incident.status === 'resolved', again = Math.max(opened, ms(latestStart(timeline)));

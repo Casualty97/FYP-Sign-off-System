@@ -19,7 +19,10 @@ function kiosk(causes, { opened, alarm, known }) {
         log(t + 1, [LINES[half][0], coded && LINES[half][1]]); if (half === 'login') w.refusedAt = t; if (!person) log(t + 2, ['❌ Thank-you email failed: x']);
         if (visitor) { visitor.failed = true; if (person) w.tries.push({ visitor, at: t, own }); } if (!(w.last?.at > t)) w.last = { at: t, own, person }; return false;
     }
-    const check = (t) => { const newest = w.visitors.slice(-3), before = w.kept; w.kept = { at: t, code: active(LOGIN, t) ? 'refused' : newest.length === 3 && newest.every(lost) ? 'not-sent' : 'ready' }; w.kept.again = before && (before.code === 'refused') === (w.kept.code === 'refused') && t - before.at < 16 * MIN ? before.again + 1 : 0; };
+    const check = (t) => { const before = w.kept; w.kept = { at: t, code: active(LOGIN, t) ? 'refused' : 'ready' }; lookAgain(t); w.kept.again = before && (before.code === 'refused') === (w.kept.code === 'refused') && t - before.at < 16 * MIN ? before.again + 1 : 0; };
+    function lookAgain(t) { // health/checks.js asks the database again, without a login
+        const newest = w.visitors.filter((v) => v.out || v.failed).slice(-3); if (w.kept && w.kept.code !== 'refused') Object.assign(w.kept, { seenAt: t, code: newest.length === 3 && newest.every(lost) && !w.visitors.some((v) => v.out > Math.max(...newest.map((one) => one.ends || one.at))) ? 'not-sent' : 'ready' });
+    }
     function minute(t) {
         for (const v of w.visitors) if (v.ends && !v.cut && !v.failed && v.ends <= t) send(v.ends, { visitor: v, big: false });
         for (const c of mails) if (c.restart && c.from + c.restart <= t) { c.restart = 0; w.started = t; for (const v of w.visitors) v.cut = v.cut || v.ends > t; } // the server started again, and nobody knows the end of these
@@ -29,11 +32,12 @@ function kiosk(causes, { opened, alarm, known }) {
             if (c.again && c.againAt <= t) { send(t + 30000, { person: true, visitor: visitor && !c.again.includes('test') && w.visitors.find(lost) }); if (c.again === 'try test') send(t + 35000, { person: true }); c.again = null; }
         }
         for (const c of causes) if (LINES[c.kind] && active([c.kind], t) && !(c.quiet && t > NOW - 3 * MIN)) for (let i = 0; i < c.size; i++) { log(t + 40000 + i, LINES[c.kind]); if (NO_SAVE.includes(c.kind)) sign(t + 40000 + i); }
-        if (t % (5 * MIN) === 0) pathCheck(t);
+        if (t % (5 * MIN) === 4 * MIN) pathCheck(t);
     }
     // a sign off of a visitor, and the path check with its test sign off: the timer uses a pass of the last hour again (saveCheck.js)
     const sign = (t) => w.signs.push({ received_at: t, feedback_id: 1, outcome: saves(t) ? 'saved' : 'error' });
     function pathCheck(t, pressed) {
+        lookAgain(t);
         const { testedAt } = w.run?.steps[0].detail || {}, again = testedAt && !pressed && t - testedAt < 60 * MIN && !w.signs.some((s) => s.outcome === 'error' && s.received_at >= testedAt), fails = !again && !saves(t);
         if (fails) log(t + 1000, LINES.lock); w.run = { at: t, steps: [{ key: 'save', state: fails ? 'down' : 'ok', detail: fails ? null : { testedAt: again ? testedAt : t } }] };
     }
@@ -44,7 +48,7 @@ function kiosk(causes, { opened, alarm, known }) {
     const open = (kinds, after, stays) => known && causes.some((c) => kinds.includes(c.kind) && w.t - c.from > after * MIN && w.t < c.to + stays * MIN), slow = () => active(['slow']) || open(['slow'], 5, 10);
     return { w, active, runs, send, sign, pathCheck, unsent, pass, state, slow, coded, outs, burst: createBurst({
         now: () => w.t, opened: () => NOW - opened, events: () => w.lines, traced: () => true, test: () => w.test, run: () => w.run, starts: async () => ({ main: w.started }), shut: () => false, saves: async () => count(await read({ run: async () => w.signs.slice(-200).reverse(), savedAlone: async () => ({ rows: [], cut: null }), now: w.t })), ping: async () => (active(['slow']) ? 900 : 12), free: async () => (active(['drive', 'quietDrive']) ? 0.1 : alarm ? 24 : 212) * 1024 ** 3,
-        mail: () => ({ ...ofRow({ status: 'warn', summary: WORDS[state()] }), at: w.kept && w.kept.at, nextAt: nextLogin(w.kept, w.t) }), login: () => new Promise((done) => { if (nextLogin(w.kept, w.t)) done(); else w.ends = () => { check(w.t); done(); }; }),
+        mail: () => ({ ...ofRow({ status: 'warn', summary: WORDS[state()] }), at: w.kept && w.kept.at, nextAt: nextLogin(w.kept, w.t), seenAt: w.kept?.seenAt }), login: () => new Promise((done) => { if (nextLogin(w.kept, w.t)) done(); else w.ends = () => { check(w.t); done(); }; }),
         open: async () => [open(['slow'], 5, 10) && { id: 5, fingerprint: 'services:slow:database' }, open(LOGIN, 8, 0) && { id: 6, fingerprint: 'services:down:email' }, alarm && { id: 7, fingerprint: 'disk:full:-' }].filter(Boolean),
         rows: async (sql, [first, last, ended]) => (sql === SENT_SQL ? [{ first: outs()[0], last: outs().at(-1) }] : sql === FAILED_SQL ? w.visitors.filter((v) => !v.out && v.at >= first && v.at <= last && (v.ends > w.t || v.cut || (v.failed && (v.ends || v.at) >= ended))).map((v) => ({ id: v.id, feedback_id: v.id, server: 'main', outcome: 'saved', email_state: v.failed ? 'failed' : 'queued', received_at: new Date(v.at) })).reverse() : w.tries.map((t) => ({ id: t.visitor.id, at: t.at, settled: t.visitor.out ? 1 : 0 })).reverse())
     }) };
@@ -62,7 +66,7 @@ async function follow(causes, options) {
         const itself = w.tries.some((t) => t.own && !t.visitor.out && k.outs()[0] < t.at) || (own && (w.last.person || w.t - w.last.at < 2 * MIN || k.state() === 'not-sent')), refused = active(['account']) || (active(['refused']) && w.refusedAt > w.kept?.at) || (k.state() === 'refused' && w.t - w.kept.at <= 5 * MIN && (lastOut <= w.kept.at || since));
         const wrong = Object.entries({ // a fault of the emails that no email has met yet (w.last) cannot be known
             'a part is not named': a.lines.kinds.some((x) => !parts.includes(x.part)) || (unsent.length && w.last && !parts.includes('email')), 'a wrong "nothing to repair"': done && (causes.some((c) => active([c.kind]) && (LINES[c.kind] || w.last)) || unsent.length || w.visitors.some((v) => k.runs(v) && !v.cut && w.t - v.at > MIN / 2)), 'no email went out': a.row === 4 && since && (unsent.length || !(w.test?.ok && w.test.at > w.last.at)),
-            words: /undefined|null|NaN|Infinity|[–—]/.test(JSON.stringify([a.found, a.reason, done || a.works, a.step.text, a.shown, a.ruledOut, a.notKnown, a.others.map((o) => [o.found, o.step])])), 'waits for ever': waits > 6 || checks > 2, 'a second try': sends && own && w.last.person,
+            words: /undefined|null|NaN|Infinity|[–—]/.test(JSON.stringify([a.found, a.reason, done || a.works, a.step.text, a.shown, a.ruledOut, a.notKnown, a.others.map((o) => [o.found, o.step])])), 'waits for ever': waits > 6 || checks > 2, 'a second try': sends && own && w.last.person, 'the band says that emails are not sent': done && k.state() === 'not-sent',
             'a test email while a visitor waits': isTest && unsent.length, 'this email went out': kind === 'signoff' && !unsent.some((v) => v.id === button.id && !(k.runs(v) && v.cut)), 'sent while the login fails': sends && active(LOGIN) && k.coded, 'the login works': a.row === 2 && (!refused || (kind === 'incident' && button.id !== 6)),
             'no drive is full': /^(?:Free|Find)/.test(a.step.text) && !active(DRIVES), 'the database is not slow': a.row === 8 && !k.slow(), 'nothing for the technical team': kind === 'file' && !active(kinds) && !(a.main === 'email' && itself)
         }).find(([, is]) => is);

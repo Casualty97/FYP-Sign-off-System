@@ -192,23 +192,32 @@ async function tryLogin(file) {
 }
 
 // A login that works does not prove that emails go out. Only one that went out does, to a visitor or as the last test
-const NEWEST_EMAILS = `SELECT /*+ MAX_EXECUTION_TIME(2000) */ t.email_state = 'failed' AND f.email_sent_at IS NULL AS lost FROM submission_traces t
+const NEWEST_EMAILS = `SELECT /*+ MAX_EXECUTION_TIME(2000) */ t.email_state = 'failed' AND f.email_sent_at IS NULL AS lost, COALESCE(t.committed_at, t.received_at) + INTERVAL t.email_ms * 1000 MICROSECOND AS ended FROM submission_traces t
     LEFT JOIN feedback f ON f.id = t.feedback_id WHERE t.email_state IN ('sent', 'failed') AND t.email_ms > 0 AND t.received_at BETWEEN ? AND ? ORDER BY t.received_at DESC, t.id DESC LIMIT 3`; // 0 ms: the kiosk held it back itself
-async function sendsToo(answer, before) {
+// staff can send an older one again: any email that went out after the newest failed one shows that the mail server takes them
+const WENT_SINCE = 'SELECT /*+ MAX_EXECUTION_TIME(2000) */ EXISTS (SELECT 1 FROM feedback WHERE email_sent_at > ? AND email_sent_at <= ?) AS went';
+// login: the answer of a login that worked. Gives the whole answer, and whether the database said all of it (seen)
+async function sendsToo(login, before) {
     const now = Date.now(), test = require('../email/adminRoutes').lastTest(), went = Date.parse(test?.ok ? test.at : test?.sentAt), tested = went <= now ? went : 0;
-    const rows = await withTimeout(query('all', NEWEST_EMAILS, [new Date(Math.max(tested, now - 30 * 24 * 60 * 60 * 1000)), new Date(now)]), 2000, 'MySQL').catch(() => null);
-    const lost = rows ? rows.length === 3 && rows.every((row) => row.lost) : before?.code === 'not-sent';
-    if (lost) return { ...answer, status: 'warn', summary: WORDS['not-sent'], detail: { ...answer.detail, code: 'not-sent', hint: 'A System Admin can press "Send test" on the Mail Account page to see whether the mail server takes an email' } };
+    const ask = (sql, from) => withTimeout(query('all', sql, [new Date(from), new Date(now)]), 2000, 'MySQL').catch(() => null), rows = await ask(NEWEST_EMAILS, Math.max(tested, now - 30 * 24 * 60 * 60 * 1000));
+    const failed = rows?.length === 3 && rows.every((row) => row.lost), since = failed && await ask(WENT_SINCE, Math.max(...rows.map((row) => new Date(row.ended).getTime()))), seen = Boolean(rows && since !== null);
+    if (failed ? !since?.[0]?.went : !rows && before?.code === 'not-sent') return { seen, ...login, status: 'warn', summary: WORDS['not-sent'], detail: { ...login.detail, code: 'not-sent', hint: 'A System Admin can press "Send test" on the Mail Account page to see whether the mail server takes an email' } };
     const hint = !rows ? 'Whether the newest visitor emails went out could not be read' : rows[0]?.lost ? 'The newest visitor email was not sent' : null;
-    return hint ? { ...answer, detail: { ...answer.detail, hint } } : answer;
+    return { seen, ...login, detail: { ...login.detail, ...(hint && { hint }) } };
 }
 
+// What is kept of an answer. The emails end "not sent", or begin it, without a login: lookAgain asks the database alone, for every page that gets a kept answer and for the visitor path check
+const keptOf = ({ seen, ...answer }, at) => ({ code: answer.detail.code, status: answer.status, words: answer.status === 'ok' ? WORDS.ready : answer.summary, check: { key: 'email', label: 'Email (SMTP)', latencyMs: null, ...answer }, ...(seen && { seenAt: at }) });
+async function lookAgain(kept = mailAccount.newestCheck()) {
+    const at = Date.now();
+    return kept?.login ? Object.assign(kept, keptOf(await sendsToo(kept.login, kept), at)) : kept;
+}
 let started = 0, running = null;
 async function checkEmail(force = false, background = false) {
     const kept = mailAccount.newestCheck(), nextAt = mailAccount.nextLogin(kept);
     // nextAt: while it waits (nextLogin in email/state.js) also a forced call gets the last answer. Calls at the same moment share one login.
     // An account that changed, or a test email that went out, asks for a new one
-    if (nextAt || (!force && kept && Math.abs(Date.now() - kept.at) < EMAIL_CACHE_MS)) return { ...kept.check, cached: true, nextAt };
+    if (nextAt || (!force && kept && Math.abs(Date.now() - kept.at) < EMAIL_CACHE_MS)) return { ...(await lookAgain(kept)).check, cached: true, nextAt };
     const test = require('../email/adminRoutes').lastTest(), about = [emailConfigMark(), test?.ok ? test.at : test?.sentAt].join(' ');
     if (running?.about === about && running.kept === kept) return running.answer;
     const own = running = { about, kept, answer: newCheck(kept, background) };
@@ -216,12 +225,12 @@ async function checkEmail(force = false, background = false) {
 }
 async function newCheck(kept, background) {
     const mark = emailConfigMark(), file = mailAccount.ofFile(), at = Date.now(), nr = ++started;
-    let answer = file === 'not-set-up' ? await neverOrLost() : await tryLogin(file);
-    if (answer.status === 'ok') answer = await sendsToo(answer, kept);
+    let answer = file === 'not-set-up' ? await neverOrLost() : await tryLogin(file); const login = answer.status === 'ok' ? answer : null;
+    if (login) answer = await sendsToo(login, kept);
     if (emailConfigMark() !== mark) answer = notChecked('The mail account was changed during this check, so press the button again');
-    const { status, summary, detail: { code } } = answer, check = { key: 'email', label: 'Email (SMTP)', latencyMs: null, ...answer };
+    const own = keptOf(answer, at), { code, check } = own;
     // "not checked" is no answer: the next one who asks gets a new check
-    if (code !== 'not-checked') mailAccount.keep({ mark, file, nr, at, code, status, words: status === 'ok' ? WORDS.ready : summary, check, background });
+    if (code !== 'not-checked') mailAccount.keep({ mark, file, nr, at, login, background, ...own });
     const newer = mailAccount.newestCheck(); // a check that began after this one has ended first
     return newer && newer.nr > nr ? { ...newer.check, cached: true } : check;
 }
@@ -367,4 +376,4 @@ async function runAll({ refreshEmail = false, skip = [] } = {}) {
     };
 }
 
-module.exports = { runAll, checkDatabase, checkOllama, checkDisk, checkKiosk, checkEmail, newestEmail: () => mailAccount.newestCheck()?.check, checkServer, checkTablets, checkAutomation, OLLAMA_URL, EMAIL_CACHE_MS };
+module.exports = { runAll, checkDatabase, checkOllama, checkDisk, checkKiosk, checkEmail, lookAgain, newestEmail: () => mailAccount.newestCheck()?.check, checkServer, checkTablets, checkAutomation, OLLAMA_URL, EMAIL_CACHE_MS };
