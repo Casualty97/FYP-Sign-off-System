@@ -75,14 +75,14 @@ test('the history and the file of an incident name the same start, and the parts
     assert.equal((await store.get(id)).opened_at, iso(T0));
     now = await said(id);
     assert.equal(now.started, iso(T0 + 20 * MIN));
-    assert.deepEqual([now.file.from, now.file.to], [iso(T0 - 10 * MIN), iso(T0 + 20 * MIN)], 'part 1 covers the 30 minutes before the newest opening');
+    assert.deepEqual([now.file.from, now.file.to], [iso(T0 - 10 * MIN), iso(T0 + 20 * MIN)], 'part 4 covers the 30 minutes before the newest opening');
     assert.equal(now.file.servers.started, now.file.to);
     assert.equal(now.file.impact.from, now.file.to);
     // the admin actions and the hardware reading are looked up for that opening too
     const span = (table) => asked.find((q) => q.sql.includes(table)).params.filter((p) => p instanceof Date).map((d) => d.getTime() - T0);
     assert.deepEqual(span('FROM audit_logs'), [-10 * MIN, 20 * MIN]);
     assert.deepEqual(span('FROM hardware_samples'), [5 * MIN, 21 * MIN]);
-    assert.ok(Date.now() - logHours * 60 * MIN < T0 - 10 * MIN, 'the server log reaches back to the start of part 1');
+    assert.ok(Date.now() - logHours * 60 * MIN < T0 - 10 * MIN, 'the server log reaches back to the start of part 4');
 });
 
 test('an opening written between two reads of the history never splits a file: it is read once for all its parts', async () => {
