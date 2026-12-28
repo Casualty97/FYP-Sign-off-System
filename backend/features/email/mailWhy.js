@@ -44,8 +44,7 @@ function whyOf(error, { begun = false, whole = false } = {}) {
     if (whole && !error.responseCode) return 'unsure';
     if (error.code === 'EABORT') return 'slow';
     const fault = mailFault(error);
-    if (holdOf(error) === 'day') return 'day';
-    if (fault === 'later') return fault;
+    if (holdOf(error) === 'day') return 'day'; // also after a 4xx, so before "later"
     const address = addressOf(error.message);
     if (address) return address;
     if (fault === 'unreachable') return !begun ? fault : error.code === 'ETIMEDOUT' ? 'slow' : 'lost';
