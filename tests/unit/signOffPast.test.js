@@ -328,6 +328,8 @@ const warnings = (key, ...list) => list.map(([m, tested = m]) => walk(at(m), 'wa
 const stepFault = (subject, severity, open, start) => on({ ...SAVE, subject, severity }, open, start, { events: [opened(at(open), 'x', { severity })] });
 const mixed = (subject, severity, failed, warned, more) => ({ faults: [stepFault(subject, severity, 11, 6)], walks: [...runs(subject, ...failed.map((m) => [m])), ...warnings(subject, ...warned)].sort((a, b) => a.t - b.t), ...more });
 PLACED.push(
+    ['the email of this sign off went out some time after it, so it only shows that the login worked by then', { faults: [on(MAILS, 9, -2)], health: looks('email', [-2], [3], [9]) }, { email_state: 'sent' }, [null, null, -2, { old: 5, took: true }]],
+    ['the kiosk server that took this sign off was there', { faults: [on(KIOSK, 3, -2)], health: looks('kiosk', [-2], [3]) }, { server: 'kiosk' }, [false, null, -2, { took: true }]],
     ['the mail login fails, two quick tries, and then a pause that begins after the sign off', { faults: [on(MAILS, 0.75, -4.83)], health: looks('email', [-4.83], [0.17], [5.17], [35.25]) }, {}, [null, null, -4.83, { old: 5 }]],
     ['the kiosk server failed right after the sign off, and then the PC slept', { faults: [on(KIOSK, 26, -4.83)], health: looks('kiosk', [-4.83], [0.17], [25.33], [30.33]) }, {}, [null, null, -4.83]],
     ['the same, and it was closed: the last check that failed ran after the sign off and explains nothing', { faults: [shut(on(KIOSK, 26, -4.83), 36)], health: looks('kiosk', [-4.83], [0.17], [25.33], [30.33], [35.33, 'ok']) }, {}, [null, null, -4.83]],
@@ -356,8 +358,8 @@ PLACED.push(
 );
 for (const [name, rows, t, [during, good, began, more = {}]] of PLACED) test(`whether a later fault was there: ${name}`, async () => {
     const { data } = await around({ traces: [{ ...SIGN_OFF, ...t }], ...rows, health: rows.health || [] }, { of: t === FAILED ? `t9-${T0}` : '41' }), [s] = data.incidents[0].stretches, near = (ms) => (ms === null || ms === undefined ? ms ?? null : Math.round(minutes(ms) * 100) / 100);
-    assert.deepEqual([s.during, near(s.good), near(s.began), s.saved === true, 'last' in s ? near(s.last) : undefined, near(s.answeredBy), s.old && s.old / MIN, s.gap && s.gap.map(near)],
-        [during, good, Math.round(began * 100) / 100, more.saved === true, 'last' in more ? more.last : undefined, more.answeredBy ?? null, more.old, more.gap]);
+    assert.deepEqual([s.during, near(s.good), near(s.began), s.saved === true, 'last' in s ? near(s.last) : undefined, near(s.answeredBy), s.old && s.old / MIN, s.gap && s.gap.map(near), s.took],
+        [during, good, Math.round(began * 100) / 100, more.saved === true, 'last' in more ? more.last : undefined, more.answeredBy ?? null, more.old, more.gap, more.took]);
 });
 
 test('a save fault that became a photo fault: the words of then, and only the ones of its events when path checks are gone or unread', async () => {
@@ -553,6 +555,13 @@ const SAID = [
     ['the save failed, and so did this sign off', { faults: [on(SAVE, 10, 5)], walks: runs('save', [-5, 'ok'], [5], [10]) }, FAILED, FOUND + 'It began between 10:25 am and 10:35 am, so ' + NOBODY + ' ' + SAME],
     ['the same, found after the hour', { faults: [on(SAVE, 70, 65)], walks: runs('save', [-5, 'ok'], [65], [70]) }, FAILED, 'A check found it. It began between 10:25 am and 11:35 am, so ' + NOBODY + ' ' + SAME],
     ['the save failed later, and this one was saved', { faults: [on(SAVE, 10, 5)], walks: runs('save', [-5, 'ok'], [5], [10]) }, {}, FOUND + 'This sign off was still saved, so the fault began after it. The first check that failed ran at 10:35 am.'],
+    ['the mail login was fine long before and failed later, and the email of this sign off went out', { faults: [on(MAILS, 8, 3)], health: looks('email', [-27, 'ok'], [3], [8]) }, { email_state: 'sent', email_ms: 1900 }, FOUND + 'It began between 9:58 am and 10:33 am, but the mail server took the email of this sign off.'],
+    ['the mail login failed around it, and the email of this sign off went out', { faults: [on(MAILS, 9, -2)], health: looks('email', [-2], [3], [9]) }, { email_state: 'sent', email_ms: 1900 }, 'A check found it. It had begun by 10:28 am, but the mail server took the email of this sign off.'],
+    ['the same, and no email was due', { faults: [on(MAILS, 9, -2)], health: looks('email', [-2], [3], [9]) }, {}, 'A check found it. It had begun by 10:28 am, so it was going on during this sign off.'],
+    ['the kiosk server failed around it, and it took this sign off', { faults: [on(KIOSK, 3, -2)], health: looks('kiosk', [-2], [3]) }, { server: 'kiosk' }, 'A check found it. It had begun by 10:28 am, but the kiosk server took this sign off.'],
+    ['the same, and its checks could not be read', { faults: [on(KIOSK, 8, 3)], broken: ['FROM health_check'] }, { server: 'kiosk' }, FOUND + 'It had begun by 10:33 am. Its checks before that could not be read, but the kiosk server took this sign off.'],
+    ['the same, and the admin server took it', { faults: [on(KIOSK, 3, -2)], health: looks('kiosk', [-2], [3]) }, { server: 'main' }, 'A check found it. It had begun by 10:28 am, so it was going on during this sign off.'],
+    ['the kiosk server was fine again after it, and it took this sign off', { faults: [on(KIOSK, 8, 3)], health: looks('kiosk', [1, 'ok'], [3], [8]) }, { server: 'kiosk' }, FOUND + 'It began between 10:31 am and 10:33 am, after this sign off.'],
     ['the save failed around it, and this one was saved', { faults: [on(SAVE, 5, -5)], walks: runs('save', [-5], [5]) }, {}, 'A check found it. It had begun by 10:25 am, but this sign off was saved all the same.'],
     ['the daily limit is no trouble of the save', { faults: [on(SAVE, 10, 5)], walks: runs('save', [-5, 'ok'], [5], [10]) }, { ...FAILED, outcome: 'daily_limit' }, FOUND + 'It began between 10:25 am and 10:35 am, so ' + NOBODY],
     ['the save test was used again', { faults: [on(SAVE, 35, 30)], walks: runs('save', [-30, 'ok'], [0.7, 'ok', -30], [25, 'ok', -30], [30], [35]) }, FAILED, FOUND + 'It began between 10:00 am and 11:00 am, so ' + NOBODY + ' ' + SAME],
@@ -566,7 +575,8 @@ const SAID = [
     ['the same, and it failed after it', away(-40, 5, {}, { endKnown: false, answeredBy: iso(at(15)) }), {}, PAST + 'It is recorded from 9:50 am to 10:35 am, but this sign off was saved all the same.'],
     ['an outage that came again', away(-5, 4, { seen: at(30) }), FAILED, PAST + 'It is recorded from 10:25 am to 10:34 am. Which check failed last is not recorded. So ' + NOBODY],
     ['the mail login failed, and so did the email', { faults: [on(MAILS, 20, 15)], health: looks('email', [-15, 'ok'], [15], [20]) }, { email_state: 'failed', email_ms: 900 }, 'A check found it. It began between 10:10 am and 10:45 am, so ' + NOBODY + ' ' + SAME],
-    ['the mail login failed, and the email went out', { faults: [on(MAILS, 20, 15)], health: looks('email', [-15, 'ok'], [15], [20]) }, { email_state: 'sent', email_ms: 900 }, 'A check found it. It began between 10:10 am and 10:45 am, so ' + NOBODY],
+    ['the mail login failed, and the email went out', { faults: [on(MAILS, 20, 15)], health: looks('email', [-15, 'ok'], [15], [20]) }, { email_state: 'sent', email_ms: 900 }, 'A check found it. It began between 10:10 am and 10:45 am, but the mail server took the email of this sign off.'],
+    ['the same, and nothing is recorded about the email', { faults: [on(MAILS, 20, 15)], health: looks('email', [-15, 'ok'], [15], [20]) }, { email_state: 'queued' }, 'A check found it. It began between 10:10 am and 10:45 am, so ' + NOBODY],
     ['an outage over a sign off that was not saved', away(-5, 4, { seen: at(3) }), FAILED, PAST + 'It is recorded from 10:25 am to 10:34 am, so it was going on during this sign off.'],
     ['nobody saw its end', away(-40, -10, {}, { endKnown: false, answeredBy: iso(at(15)) }), FAILED, PAST + 'It is recorded from 9:50 am to 10:20 am. The last check that failed ran at 10:20 am, and the database answered again by 10:45 am. So ' + NOBODY],
     ['an outage after it', { ...away(8, 12), health: looks('database', [-3, 'ok']) }, FAILED, PAST + 'It is recorded from 10:38 am to 10:42 am. It began between 10:27 am and 10:38 am, so ' + NOBODY]

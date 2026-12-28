@@ -207,13 +207,18 @@ const signOffPast = (() => {
         : inc.detector === 'services' && inc.subject === 'email' && t.email_state === 'failed');
     // Whether it was there at the sign off (during, from the server). began is the first check that failed, and the fault began at
     // any time after the last good check before it (good). Only the times say that, so it is never called the reason for anything
-    function placeSays(s, T, data) {
+    function placeSays(s, T, data, inc) {
         if (s.began === null) return `When it began ${data.starts === false ? 'could not be read' : 'is not recorded'}.`;
         const NOBODY = 'nobody knows whether it was there at this sign off.', began = clock(s.began, T), first = T >= s.began ? clock(s.by, T) : began;
         const known = s.past && s.to !== null ? `It is recorded from ${began} to ${clock(s.to, T)}` : s.past && none(s.by) ? `It began ${at(s.began, T)}` : `It had begun by ${began}`;
         // old: how much older than its check an answer about the mail login can be
         const from = none(s.good) ? null : clock(s.good - (s.old || 0), T), OLD = s.old ? ` Its answer can be up to ${s.old / MIN} minutes old.` : '';
         const between = from === null ? `at ${first} or before` : from === first ? `at about ${first}` : `between ${from} and ${first}`;
+        // the row of the sign off itself knows it before any check does
+        if (s.took) {
+            const TOOK = `but ${inc.subject === 'email' ? 'the mail server took the email of this sign off' : 'the kiosk server took this sign off'}.`;
+            return T >= s.by ? `${known}, ${TOOK}` : s.unread ? `${known}. Its checks before that could not be read, ${TOOK}` : `It began ${between}, ${TOOK}`;
+        }
         if (s.during) return `${known}, so it was going on during this sign off.`;
         if (s.saved && s.began > T) return `This sign off was still saved, so the fault began after it. ${s.first ? `The first check that failed ran ${at(s.began, T)}` : known}.`;
         if (s.saved) return s.past && !none(s.last) && s.last <= T ? `${known}. The database answered again by the time this sign off was saved.${none(s.answeredBy) && !none(s.reached) ? ` The first check that reached it ran ${at(s.reached, T)}.` : ''}` : `${known}, but this sign off was saved all the same.`;
@@ -234,7 +239,7 @@ const signOffPast = (() => {
     // not closed: the row only has when a check found it last, and after that nobody may have looked
     const stillOpen = (inc, T) => (!none(inc.closedAt) ? 'When it was closed is not recorded.' : none(inc.lastSeen) ? 'It is not closed.' : `It was last found ${at(inc.lastSeen, T)} and is not closed.`);
     function foundLater(s, T, data, inc, same) {
-        const out = [!s.past ? 'A check found it.' : none(s.foundAt) ? 'It was only found out later. When is not recorded.' : 'It was only found out then.', placeSays(s, T, data)];
+        const out = [!s.past ? 'A check found it.' : none(s.foundAt) ? 'It was only found out later. When is not recorded.' : 'It was only found out then.', placeSays(s, T, data, inc)];
         if (same) out.push('This sign off had the same trouble.');
         if (!s.past) out.push(s.to === null ? stillOpen(inc, T) : endSays(s, s.to, T));
         if (markedLater(s, T)) out.push('Staff marked it as a false alarm later.');
