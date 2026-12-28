@@ -8,11 +8,11 @@ const maintenanceInvestigation = (() => {
     // where to look next for each condition that passed; fixed rules, the same for every incident
     const LOOK = {
         wake: 'Check what the server does in the first minutes after the PC wakes up or the server starts: System Health right after a wake up shows whether the database and services are ready yet.',
-        cpu: 'Look at the busiest programmes in section 2 and at what else runs on the server PC at those times.',
-        memory: 'Look at the busiest programmes in section 2 by memory, and whether one of them keeps growing during the day.',
+        cpu: 'Look at the busiest programmes in section 5 and at what else runs on the server PC at those times.',
+        memory: 'Look at the busiest programmes in section 5 by memory, and whether one of them keeps growing during the day.',
         database: 'Look at the Database line on System Health and at what else uses MySQL at those times.',
         other: 'Look at the other incident that was open. Sorting that one out may stop this one coming back.',
-        admin: 'Look at the admin actions in section 1 and at which setting was changed.',
+        admin: 'Look at the admin actions in section 4 and at which setting was changed.',
         job: 'Look at when the visitor archive and the clean up of old records run, and whether they can run at a quieter time.'
     };
     const HERE_WORD = { true: 'yes', false: 'no', null: 'not recorded' };
@@ -122,7 +122,7 @@ const maintenanceInvestigation = (() => {
                 ', and reading the history would add to its load. Open this incident again once the database is quick.' };
         }
         const out = { state: inv.state, lead: '', findings: [], preliminary: [], conflicting: [], timeOnly: [], tested: [], context: [], notes: [], quality: '', measured: measured(inv.details, clock) };
-        if (ctx.newestAt > ctx.openedAt) out.notes.push('Incidents are compared by their first opening, so this part is about ' + clock(ctx.openedAt) + '. Parts 1 and 2 are about the newest opening, at ' + clock(ctx.newestAt) + '.');
+        if (ctx.newestAt > ctx.openedAt) out.notes.push('Incidents are compared by their first opening, so this part is about ' + clock(ctx.openedAt) + '. Parts 4 and 5 are about the newest opening, at ' + clock(ctx.newestAt) + '.');
         if (inv.falseAlarm) out.notes.push('An admin marked this incident as a false alarm, so it is not one of the incidents counted.');
         else if (!inv.inHistory) out.notes.push('This incident opened before the stored history began, so it is not one of the incidents counted.');
         else if (Number.isFinite(inv.at) && inv.inRun) {

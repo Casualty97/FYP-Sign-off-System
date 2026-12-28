@@ -834,12 +834,12 @@ test('a visitor who left while waiting in the line of saves still gets a row, an
 });
 
 test('an open journey goes on with the row of the late save', () => {
-    const rf = vm.runInContext('rf', page), row = (id, outcome, more) => ({ id, outcome, server: 'main', received_at: 'x', ...more });
+    const rf = vm.runInContext('rf', page), row = (id, outcome, more) => ({ id, outcome, server: 'main', received_at: '2026-12-01T02:00:00.000Z', ...more });
     const list = (...rows) => { rf.traces = new Map(rows.map((t) => [String(t.id), t])); };
     try {
         rf.openId = '7';
         rf.openTrace = row(7, 'client_gone');
-        list(row(9, 'saved_late', { server: 'kiosk' }), row(10, 'saved_late', { received_at: 'y' }), row(11, 'saved'));
+        list(row(9, 'saved_late', { server: 'kiosk' }), row(10, 'saved_late', { received_at: '2026-12-01T02:00:01.000Z' }), row(11, 'saved'));
         assert.equal(page.rfOpenRow().id, 7, 'another sign off is never shown in its place');
         list(row(12, 'saved_late'));
         assert.deepEqual([page.rfOpenRow().id, rf.openId], [12, '12']);
