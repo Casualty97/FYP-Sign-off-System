@@ -5,7 +5,7 @@
 const test = require('node:test'), assert = require('node:assert/strict'), fs = require('fs'), path = require('path');
 const { answerFor } = require('../../backend/features/maintenance/burstRules'), { helpFor } = require('../../backend/features/aiops/playbooks');
 const { ofRow, WORDS } = require('../../backend/features/email/state'), { incidentPage } = require('./helpers/incidentPage');
-const read = (name) => fs.readFileSync(path.join(__dirname, `../../frontend/admin/js/${name}.js`), 'utf8'), ASK = /function mtAsk[^]*?\n}/.exec(read('maintenance'))[0];
+const read = (name) => fs.readFileSync(path.join(__dirname, `../../frontend/admin/js/${name}.js`), 'utf8'), [ASK, CHECK_NOW] = ['function mtAsk', 'async function mtCheckNow'].map((name) => new RegExp(`${name}[^]*?\\n}`).exec(read('maintenance'))[0]);
 process.env.TZ = 'Asia/Singapore'; // the page writes its times in the zone of the PC
 const NOW = Date.parse('2026-12-28T06:00:00Z'), MIN = 60000, iso = (t) => new Date(t).toISOString(); // 2:00 pm in Singapore
 const ROW = { id: 12, detector: 'logs', kind: 'burst', status: 'open', severity: 'critical', title: '41 server errors in 5 minutes', opened_at: iso(NOW - 20 * MIN), last_seen_at: iso(NOW), evidence: {}, occurrences: 1, look: '' };
@@ -225,5 +225,8 @@ test('"Check again" runs the check of the visitor path, asks the mail server whe
     asked.length = 0; for (const burst of [undefined, answer([OTHER])]) { draw(burst); page.run("mi.faultId = '12'; maintenanceBurst.sent(); maintenanceBurst.sent()"); await new Promise(setImmediate); }
     assert.deepEqual(asked.filter((one) => !Number(one)), ['path', 'list', 'incident 12'], 'an email that was sent again: the same check, once, and nothing for an older server');
     draw(answer([mail(9, 4)], { closed: true })); asked.length = 0; page.run('maintenanceBurst.sent()'); await new Promise(setImmediate); assert.deepEqual(asked, [], 'nor for a closed incident');
+    // "Check now" at the top: an answer from before it can say "Begin with the fault at the top of this page." when that fault is over
+    page.run(`${CHECK_NOW}; MT_NODES = {}; mt.busy = {}; mtLoad = refreshMaintenanceDot = () => {}; mtAsk = async () => ({ status: {} });`); draw(UNSAVED); asked.length = 0; await page.run('mtCheckNow()');
+    assert.deepEqual(asked, ['list', 'incident 12'], 'the panel follows the band'); await press('again'); assert.deepEqual(asked.filter((one) => /incident/.test(one)), ['incident 12'], 'once');
 });
 // <Jun Kai end>

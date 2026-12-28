@@ -114,15 +114,16 @@ const maintenanceBurst = (() => {
         } else return false;
         return true;
     }
+    const follow = () => { if (busy) return; loadIncidents(true); if (mi.faultId && (miData(mi.faultId) || {}).burst) loadIncidentDetail(mi.faultId); }; // after a check, also one of the button at the top: its answer can change the step
     // The mail login comes first, so that the check of the visitor path knows its answer: the band above and this panel then say the same
     function check(burst) {
         const mail = [burst.main, ...list(burst.others).map((o) => o.part)].includes('email');
         busy = true; mtPaint();
-        (mail ? mtAsk('/api/admin/email/status?refresh=1', 30000).catch(() => null) : Promise.resolve()).then(mtCheckNow).finally(() => { busy = false; mtPaint(); loadIncidents(true); if (mi.faultId && (miData(mi.faultId) || {}).burst) loadIncidentDetail(mi.faultId); });
+        (mail ? mtAsk('/api/admin/email/status?refresh=1', 30000).catch(() => null) : Promise.resolve()).then(mtCheckNow).finally(() => { busy = false; mtPaint(); follow(); });
     }
     // an email was sent again on the sheet above the panel: the same as "Check again"
     const sent = () => { const { burst } = (mi.faultId && miData(mi.faultId)) || {}; if (burst && !burst.closed && !busy) check(burst); };
 
-    return { panel, parts, left, press, sent, file };
+    return { panel, parts, left, press, sent, follow, file };
 })();
 // <Jun Kai end>
