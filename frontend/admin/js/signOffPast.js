@@ -457,9 +457,9 @@ const signOffPast = (() => {
     const canChange = ({ at: read, moment, data }) => !!moment && (read - moment.at < AFTER_MS || isOpen(data));
 
     // A usual day needs one line and not two: no fault was open, none was found, and nothing is missing, so every check of the first
-    // part has a good result, and the last line of the second one has nothing beside "no fault was found". '' for any other day
-    function oneShort(T, was, then, short, after, until) {
-        const fine = was === 'no fault was open' && then.every((l) => !l.tone) && short === `no fault was found${until === 'now' ? ' yet' : until}` && !after[after.length - 1].tone;
+    // part has a good result, and the title of the second one has nothing beside "no fault was found". '' for any other day
+    function oneShort(T, was, then, short, until) {
+        const fine = was === 'no fault was open' && then.every((l) => !l.tone) && short === `no fault was found${until === 'now' ? ' yet' : until}`;
         return fine ? `Known at ${clock(T, T)} and ${until === '' ? 'in the hour after' : until === 'now' ? 'until now' : `until${until.slice(3)}`}: no fault` : '';
     }
 
@@ -471,7 +471,7 @@ const signOffPast = (() => {
         const end = `Until ${read && !old ? 'now, ' : ''}${clock(to, T)}${read && old ? ', when this was read' : ''}`, since = !read && isOpen(around.data) ? ` Read ${at(around.at, T)}.` : '', later = after.some((l) => l.at > to), went = m.kind === 'answered' ? 'the answer went out' : 'the sign off arrived';
         const how = [`Only what the kiosk had found out by ${of(T, T)} counts here, the time ${went}. What was written down later stands under "What happened after".`,
             after.some((l) => l.id) ? 'Whether a fault was there at this sign off comes from its times. It does not say that one led to the other.' : ''];
-        return [{ key: 'then', title: `Known at ${clock(T, T)}`, short: was, one: oneShort(T, was, then, short, after, until), sub: 'What the kiosk had found out by then.', lines: then, ask: 'How do you know what was known then?', how: how[0] },
+        return [{ key: 'then', title: `Known at ${clock(T, T)}`, short: was, one: oneShort(T, was, then, short, until), sub: 'What the kiosk had found out by then.', lines: then, ask: 'How do you know what was known then?', how: how[0] },
             { key: 'after', title: 'What happened after', short, sub: `${end}${later ? ', and what came later about this sign off' : ''}.${since}`, lines: after.map((l) => ({ ...l, label: l.at === null ? l.label : clock(l.at, T) })), ask: 'How do you know what happened after?', how: how[1] }];
     }
 
