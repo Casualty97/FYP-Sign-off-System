@@ -5,12 +5,14 @@
 // <Jun Kai start>
 const fs = require('fs');
 const path = require('path');
+const { setTimeout: sleep } = require('timers/promises');
 const db = require('../../core/db');
 const paths = require('../../core/paths');
 const writer = require('./visitorWriter');
 const { patient } = require('./runLock');
 
 const LEFT = 'partial';
+const LIMITS = { ownMs: 20 * 1000 }; // the tests wait shorter
 const query = async (sql, params) => (await db.pool.promise().query(sql, params))[0];
 const zipOf = (row) => path.join(row.folder, row.file_name);
 const refusal = (message, status = 409) => Object.assign(new Error(message), { status });
@@ -31,8 +33,8 @@ async function isOwn(row) {
 
 // The same for a drive that hangs: after 20 seconds nobody knows
 function ownInTime(row) {
-    let timer;
-    return Promise.race([isOwn(row), new Promise((resolve) => { timer = setTimeout(resolve, 20 * 1000, null); })]).finally(() => clearTimeout(timer));
+    const done = new AbortController();
+    return Promise.race([isOwn(row), sleep(LIMITS.ownMs, null, { signal: done.signal })]).finally(() => done.abort());
 }
 
 // What is in the folder of a run that did not finish: 'whole' (its zip was finished after all), 'unfinished', 'unknown' (a zip
@@ -115,5 +117,5 @@ async function findForgotten() {
     } finally { looking = false; }
 }
 
-module.exports = { LEFT, ownInTime, placeOf, clear, inDataFolder, look, remove, findForgotten };
+module.exports = { LEFT, LIMITS, ownInTime, placeOf, clear, inDataFolder, look, remove, findForgotten };
 // <Jun Kai end>

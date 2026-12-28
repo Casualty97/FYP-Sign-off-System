@@ -345,7 +345,9 @@ test('a drive that hangs: the delete answers after a while, and nothing is calle
     let asked = 0;
     const read = writer.readArchiveData;
     t.mock.method(writer, 'readArchiveData', (file) => (++asked === 2 ? new Promise(() => {}) : read(file))); // the second look, after the password
+    leftFiles.LIMITS.ownMs = 30;
     const refused = await remove(id, { there: 0 });
+    leftFiles.LIMITS.ownMs = 20 * 1000;
     assert.deepEqual([refused.status, how(id), fs.existsSync(path.join(ZIPS, row(id).file_name)), asked], [409, ['failed', 'partial'], true, 2]);
 });
 
