@@ -255,6 +255,7 @@ test('a missing heartbeat table means no tablets, not a failed check', async () 
         const status = s.runner.getStatus();
         assert.equal(status.lastError, null);
         assert.equal(status.detectors.length, 8);
+        assert.equal(status.clearAfterMinutes, 10, 'the page says when an incident closes');
         assert.equal(status.detectors.find((d) => d.key === 'tablets').state, 'no-data');
     } finally { s.cleanup(); }
 });

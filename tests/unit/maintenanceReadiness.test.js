@@ -58,7 +58,7 @@ test('every mix of steps, tablets and opening state gives the level it proves, a
         assert.equal(v.s === 'meant', level === 'closed', at);
         if (level === 'incomplete') assert.doesNotMatch(all, /pass/i, at);
         assert.equal(/\d tablets? (is|are) online/.test(all), name === 'online' && ['ready', 'incomplete'].includes(level), at);
-        assert.equal(/Email (could not be checked|is not set up)[.,]/.test(all), ['mailUnknown', 'mailOld'].includes(steps) && open, at);
+        assert.equal(/(Email could not be checked|Mail is not set up)[.,]/.test(all), ['mailUnknown', 'mailOld'].includes(steps) && open, at);
         assert.equal(v.link === 'tablets', open && gone && (PASSED.includes(steps) || NONE.includes(steps)), at);
         assert.doesNotMatch(all, /undefined|NaN|null|Invalid|broken/, at);
         count += 1;
@@ -75,8 +75,8 @@ test('the lines staff read, word for word', () => {
     // the check called no tablet online (3 minutes), and a gap this short is no warning
     assert.deepEqual(said({}, 'gap9'), ['The sign off checks passed.', `A tablet last reported at ${clock(NOW - 540000)}.`, 'Checks passed']);
     assert.deepEqual(said({}, 'gap11'), ['The sign off checks passed, but no tablet is reporting.', `The last one reported at ${last}.`, 'No tablet is reporting']);
-    assert.deepEqual(said(PATHS.mailUnknown, 'gap11')[1], `The last one reported at ${last}. Email is not set up.`);
-    assert.deepEqual(said(PATHS.mailUnknown, 'gap11', HOURS.open), [`Visitors may not be able to sign off: no tablet is reporting.`, `The last one reported at ${last}. Email is not set up, the rest passed.`, 'No tablet is reporting']);
+    assert.deepEqual(said(PATHS.mailUnknown, 'gap11')[1], `The last one reported at ${last}. Mail is not set up.`);
+    assert.deepEqual(said(PATHS.mailUnknown, 'gap11', HOURS.open), [`Visitors may not be able to sign off: no tablet is reporting.`, `The last one reported at ${last}. Mail is not set up, the rest passed.`, 'No tablet is reporting']);
     assert.equal(said({ ...PATHS.dbUnknown, ...PATHS.mailOld }, 'online')[1], 'The database and email could not be checked. 2 tablets are online.');
     for (const name of ['today0', 'never']) assert.deepEqual(said({}, name), ['The sign off checks passed.', 'No tablet has reported today.', 'Checks passed']);
     // with Operating Hours that say open, a day without a report is a warning too
@@ -90,7 +90,7 @@ test('the lines staff read, word for word', () => {
         assert.ok(sub.length + (link ? ' View tablets'.length : 0) <= 96, `${sub.length}: ${sub}`);
         assert.equal(sub.includes('Fault alarms are off.'), alarms !== 'on');
     }
-    assert.deepEqual(said({ ...PATHS.dbUnknown, ...PATHS.saveSkipped, ...PATHS.mailUnknown }, 'gap11'), ['It is not known if visitors can sign off: some checks gave no answer.', 'The database and saving a sign off could not be checked. No tablet is reporting. Email is not set up.', 'Some checks gave no answer']);
+    assert.deepEqual(said({ ...PATHS.dbUnknown, ...PATHS.saveSkipped, ...PATHS.mailUnknown }, 'gap11'), ['It is not known if visitors can sign off: some checks gave no answer.', 'The database and saving a sign off could not be checked. No tablet is reporting. Mail is not set up.', 'Some checks gave no answer']);
     assert.equal(mv.verdict(answer(statusOf(), { tablets: tabletsCheck([5]) }), { now: NOW }).sub.startsWith('1 tablet is online.'), true);
 });
 

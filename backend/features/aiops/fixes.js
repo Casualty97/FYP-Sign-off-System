@@ -349,7 +349,10 @@ function fixStatus({ running = false, lastFix = null, lastDone = null, lastVerif
     const done = lastDone.detail || {};
     const result = { at: lastDone.at, ...who, message: String(done.message || ''), test: !!done.test, dryRun: !!done.dryRun };
     if (!done.ok) return { state: 'failed', ...result };
-    if (nowMs - ms(lastDone) < confirmMs) { const c = check(); return c ? { state: 'started', ...result, check: c } : { state: 'started', ...result }; }
+    // the last thing that is known about the wall page is that it does not load. Nothing looks at it again while the kiosk is closed,
+    // so this stays the result, however long ago the start was
+    const c = check(), wallBroken = !!c && c.state === 'not-verified' && c.service;
+    if (nowMs - ms(lastDone) < confirmMs || wallBroken) return c ? { state: 'started', ...result, check: c } : { state: 'started', ...result };
     // a test or a dry run started nothing, so there is no start that "did not bring it back"
     return result.test || result.dryRun ? { state: 'offer' } : { state: 'offer', last: result };
 }
