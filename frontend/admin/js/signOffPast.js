@@ -133,9 +133,10 @@ const signOffPast = (() => {
         && (inc.subject === key || (step !== null && (inc.subject === 'database' || (inc.subject === 'kiosk' && ['start', 'questions'].includes(step))))));
     const failedSteps = (run) => list(run.steps).filter((s) => s.state === 'down').map((s) => s.key), NO_FAULT = 'No fault was open for it then.';
     // a fault that was known then. Not certain: what happened to it at about the same moment, as weak as the rows are
+    const doubt = (f, T) => (f.over || f.sure ? '' : f.openedAt + LOOK_MS > T ? 'found' : known(f.closedAt, T) ? 'closed' : ''); // whether it was open at all
     function faultThen(f, T, data) {
-        const out = [f.over ? (f.closedAt === null ? 'It was already over.' : endSays(f, f.closedAt, T, { was: 'had been' })) : `Open since ${clock(f.openedAt, T)}.`];
-        if (!f.over && !f.sure) out.push(f.openedAt + LOOK_MS > T ? 'It was found at about the same moment, so whether it was known by then is not certain.' : known(f.closedAt, T) ? 'Whether it was still open is not certain.' : `It ${f.change === 'worse' ? 'got worse' : 'changed'} at about the same moment.`);
+        const out = [f.over ? (f.closedAt === null ? 'It was already over.' : endSays(f, f.closedAt, T, { was: 'had been' })) : `Open since ${clock(f.openedAt, T)}.`], unsure = doubt(f, T);
+        if (!f.over && !f.sure) out.push(unsure === 'found' ? 'It was found at about the same moment, so whether it was known by then is not certain.' : unsure ? 'Whether it was still open is not certain.' : `It ${f.change === 'worse' ? 'got worse' : 'changed'} at about the same moment.`);
         if (f.quiet && !(f.over && f.how === 'false-alarm')) out.push('It was marked as a false alarm.');
         if (stateLost(f.evidence)) out.push(`Whether it changed after that ${stateWhy(data)}.`);
         return {
@@ -164,9 +165,45 @@ const signOffPast = (() => {
         return lines;
     }
 
+    // The title of a part says the part in one line, because the part is folded (short in parts). It is made from what the lines are made
+    // from, and never says more than they do. parts: [text, drop]. Too long for the line: the ones with the highest drop are left
+    // out, and one without drop never is, because without it the rest would mislead
+    const SHORT = 60, many = (n, one, more) => (n === 1 ? one : more);
+    function inShort(all, last = 'and') {
+        const left = all.filter((p) => p && p[0]), said = () => { const [end, ...rest] = left.map((p) => p[0]).reverse(); return rest.length ? `${rest.reverse().join(', ')}, ${last} ${end}` : end || ''; };
+        while (said().length > SHORT && left.some((p) => p[1])) {
+            const worst = Math.max(...left.map((p) => p[1] || 0));
+            if (left.find((p) => p[1] === worst)[2]) last = 'and'; // "but" stands against "no fault"
+            left.splice(left.findIndex((p) => p[1] === worst), 1);
+        }
+        return said();
+    }
+    const stepFaults = (st, key) => (step) => st.open.some((f) => about(f, key, step)), CHECKED = ['database', 'kiosk'], NO_WORD = 'no-word'; // a result that this page has no word for
+    // What the checks of the first part leave open when no fault was: [the check that needs somebody, the checks that say nothing]
+    function checksShort(st) {
+        const health = st.health.filter((c) => CHECKED.includes(c.key)), run = st.walk && st.o.lastRun, bad = run && run.state === 'down' ? failedSteps(run) : [];
+        const failed = health.some((c) => c.status === 'down' && !stepFaults(st, c.key)(null)) || (!!run && run.state === 'down' && (!bad.length || !bad.every(stepFaults(st, 'walk'))));
+        const looks = health.some((c) => c.status === 'warn') || (!!run && run.state === 'warn'), found = { walk: run && run.state };
+        for (const c of health) found[c.key] = c.status;
+        const silent = [...CHECKED, 'walk'].filter((key) => !STEP_IS[found[key]]).map((key) => (found[key] ? NO_WORD : st.reasons[key])), all = silent.length === 3;
+        return [failed ? 'a check had failed' : looks ? 'a check needed a look' : st.snap && roomTone(st.snap) === 'wait' ? 'no tablet was online' : '',
+            silent.includes('unread') ? `${all ? 'the' : 'some'} checks could not be read` : !all ? '' : silent.includes('running') ? 'no check had finished for certain' : silent.includes('no-longer-kept') ? 'the checks are no longer kept' : silent.includes(NO_WORD) ? 'no result of a check is known' : 'no check is recorded'];
+    }
+    function thenShort(st, T) {
+        const real = st.open.filter((f) => !f.quiet), unsure = real.filter((f) => doubt(f, T)).length, n = real.length - unsure, quiet = st.open.length - real.length, over = st.over.length ? 'still ' : '', alarms = st.snap ? st.snap.alarms : null;
+        const open = n ? [[`${n} ${many(n, 'fault was', 'faults were')} open`], unsure && [`for ${unsure} more it is not certain`]] : unsure ? [[`whether ${many(unsure, '1 fault was', `${unsure} faults were`)} open is not certain`]] : [];
+        const some = open.length > 0, why = { unread: some ? 'some could not be read' : 'the faults could not be read', 'no-longer-kept': some ? 'others are no longer kept' : 'the faults of that time are no longer kept', 'not-recorded': some ? 'some have no history' : 'some faults have no history in the record' }[st.reasons.faults];
+        if (some || why) return inShort([...open, why && [why]]);
+        const [needs, silent] = checksShort(st), off = alarms === 'detection-off' ? 'fault alarms were off' : alarms === 'detector-off' ? 'one fault alarm was off' : '';
+        if (quiet) return inShort([[many(quiet, '1 open fault was marked as a false alarm', `${quiet} open faults were marked as false alarms`)], [needs, 1], [silent, silent.includes('read') ? 0 : 2]]);
+        const none = st.untoldYet ? 'no open fault was known' : alarms === 'on' ? `no fault was ${over}open` : `no fault is recorded as ${over}open`;
+        return inShort([[none, 1, true], [needs], [silent, silent.includes('read') ? 0 : 2], [off, 3]], 'but');
+    }
+
     // "Known at 10:24 am": [{ label, text, tone, proof }], a fault also with name and id
-    function thenLines(t, around) {
-        const m = momentOf(t), T = m.at, oldest = around.data.oldest || {}, st = maintenancePlayback.stateAt(around.data, T, { known: true });
+    const knownThen = (t, around) => maintenancePlayback.stateAt(around.data, momentOf(t).at, { known: true });
+    function thenLines(t, around, st = knownThen(t, around)) {
+        const m = momentOf(t), T = m.at, oldest = around.data.oldest || {};
         const alone = (key, step) => (st.reasons.faults || st.open.some((f) => about(f, key, step)) ? '' : ` ${NO_FAULT}`); // for a check that failed
         const line = (label, key, r, text, tone, proof) => (r ? { label, text: text(r, T) + (st.next[key] ? NEXT : ''), tone: tone(r), proof: proof(r, T) } : { label, text: NO_CHECK[st.reasons[key]], tone: 'none', proof: noProof(st.reasons[key], oldest[key], T) });
         const health = (label, key) => line(label, key, st.health.find((c) => c.key === key), (r) => checkedAt(time(r.checkedAt), T) + (FOUND[r.status] || 'Its result is not known.') + (r.status === 'down' ? alone(key) : ''), (r) => toneOf(r.status),
@@ -373,12 +410,12 @@ const signOffPast = (() => {
     // Both parts with their headings, for an answer that is about the open journey (notThis). The times are the ones of the row and
     // of the answer, because the clock of this PC can be wrong. old: the answer was read a while ago, so nothing in it is "now"
     function parts(t, around, old = false) {
-        const m = momentOf(t), T = m.at, then = thenLines(t, around), after = afterList(t, around, old), { to } = around.data, read = to >= around.at;
+        const m = momentOf(t), T = m.at, st = knownThen(t, around), then = thenLines(t, around, st), after = afterList(t, around, old), { to } = around.data, read = to >= around.at;
         const end = `Until ${read && !old ? 'now, ' : ''}${clock(to, T)}${read && old ? ', when this was read' : ''}`, since = !read && isOpen(around.data) ? ` Read ${at(around.at, T)}.` : '', later = after.some((l) => l.at > to), went = m.kind === 'answered' ? 'the answer went out' : 'the sign off arrived';
         const how = [`Only what the kiosk had found out by ${of(T, T)} counts here, the time ${went}. What was written down later stands under "What happened after".`,
             after.some((l) => l.id) ? 'Whether a fault was there at this sign off comes from its times. It does not say that one led to the other.' : ''];
-        return [{ key: 'then', title: `Known at ${clock(T, T)}`, sub: `What the kiosk had found out when ${went}.`, lines: then, ask: 'How do you know what was known then?', how: how[0] },
-            { key: 'after', title: 'What happened after', sub: `${end}${later ? ', and what came later about this sign off' : ''}.${since}`, lines: after.map((l) => ({ ...l, label: l.at === null ? l.label : clock(l.at, T) })), ask: 'How do you know what happened after?', how: how[1] }];
+        return [{ key: 'then', title: `Known at ${clock(T, T)}`, short: thenShort(st, T), sub: `What the kiosk had found out when ${went}.`, lines: then, ask: 'How do you know what was known then?', how: how[0] },
+            { key: 'after', title: 'What happened after', short: '', sub: `${end}${later ? ', and what came later about this sign off' : ''}.${since}`, lines: after.map((l) => ({ ...l, label: l.at === null ? l.label : clock(l.at, T) })), ask: 'How do you know what happened after?', how: how[1] }];
     }
 
     return { momentOf, notThis, canChange, thenLines, afterList, parts };

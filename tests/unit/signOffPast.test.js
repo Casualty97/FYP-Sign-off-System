@@ -586,8 +586,35 @@ const sql = (t) => ({ ...SIGN_OFF, ...t, feedback_id: 41, received_at: new Date(
 const steady = (from = -18, to = 90, alarms = () => 'on') => { const t = []; for (let m = from; m <= to; m += 5) t.push(m); return { health: t.map((m) => check(at(m))), snaps: t.map((m) => snap(at(m), alarms(m))) }; };
 const texts = [];
 const text = (lines) => plain(lines).map((l) => { texts.push(l.text, l.proof); return [l.name, l.text].filter(Boolean).join(' | '); });
+// The title of a part says it in one line while it is folded (short). It never says more than the lines under it: this reads both as
+// somebody at the sheet does, for every made up record of this file
+const shorts = new Set(), some = (lines, re) => lines.some((l) => re.test(l.text));
+function honestThen({ lines, short }) {
+    const named = lines.filter((l) => l.label === 'Fault'), quiet = named.filter((l) => /^Open since/.test(l.text) && /marked as a false alarm/.test(l.text)), live = named.filter((l) => !quiet.includes(l));
+    const doubt = live.filter((l) => /not certain/.test(l.text)).length, open = live.filter((l) => /^Open since/.test(l.text)).length - doubt, says = Number((/^(\d+) faults? (?:was|were) open/.exec(short) || [])[1] || 0);
+    assert.equal(says, open, 'the number of open faults: ' + short);
+    assert.equal(/not certain/.test(short), doubt > 0, 'what is not certain: ' + short);
+    const record = lines.filter((l) => l.label === 'Faults'), checks = lines.filter((l) => ['Database', 'Kiosk server', 'Visitor path'].includes(l.label)), none = !open && !doubt;
+    for (const why of ['could not be read', 'no longer kept', 'no history']) if (record.some((l) => l.text.includes(why))) assert.ok(short.includes(why), why + ': ' + short);
+    // "no fault was open" is only said by a snapshot with the alarms on, and never beside a line that says less
+    if (/no fault was (?:still )?open/.test(short)) assert.ok(!named.some((l) => /^Open since/.test(l.text)) && !lines.some((l) => l.label === 'Fault alarms') && !record.some((l) => l.text !== 'No fault was open then.'), short);
+    if (some(record, /No open fault was known/)) assert.match(short, /no open fault was known|failed|look|be read/);
+    // whoever only reads the title must not think that all was well
+    if (none && some(checks, /It failed.* No fault was open for it then/)) assert.match(short, /a check had failed/);
+    else if (none && !quiet.length && some(checks, /needed a look/)) assert.match(short, /a check needed a look/);
+    if (none && some(checks, /^What it found then could not be read/)) assert.match(short, /could not be read/);
+    if (none && !record.some((l) => l.tone === 'none') && checks.every((l) => l.tone === 'none')) assert.match(short, /check|be read|a false alarm/);
+}
+function honest(made) {
+    for (const { short } of made) {
+        assert.ok(short.length <= 78 && !/[.\u2013\u2014]|-|undefined|null|NaN|, ?$|^[A-Z]/.test(short) && !/\b(seen|saw|received|told|because|caused)\b/.test(short), short);
+        if (short) shorts.add(short.replace(/\d+/g, 'n'));
+    }
+    honestThen(made[0]);
+}
 async function words(rows, t = rowOf(), options) {
     const answer = JSON.parse(JSON.stringify(await around({ traces: [sql(t)], ...rows }, options))); // as the page gets it
+    if (!page.past.notThis(t, answer)) honest(plain(page.past.parts(t, answer)));
     const lines = plain(page.past.thenLines(t, answer)), said = Object.fromEntries(lines.map((l) => [l.label, l.text]));
     return { said, faults: text(lines.filter((l) => /^Fault/.test(l.label))), all: text(lines), after: text(page.past.afterList(t, answer)), answer };
 }
@@ -1056,6 +1083,57 @@ async function parts(rows, t = rowOf(), now = T + DAY) {
     texts.push(...made.flatMap((p) => [p.how, ...p.lines.map((l) => l.proof)]));
     return made;
 }
+
+// name, the rows, the title of the first part after "Known at 10:30 am: "
+const OPEN_1 = (min, title, more = {}, ...events) => fault([opened(at(min), title), ...events.map((e) => ({ ...e, id: nextId++ }))], { closed: null, ...more }), ALL = ['database', 'kiosk'].flatMap((key) => looks(key, [-2, 'ok'])), GOOD = { health: ALL, walks: runs('save', [-3, 'ok']), snaps: [snap(at(-2))] };
+const SHORT_THEN = [
+    ['nothing at all', GOOD, 'no fault was open'],
+    ['one fault', { ...GOOD, faults: [OPEN_1(-20, 'a')] }, '1 fault was open'],
+    ['two, one of them got worse at about the same moment', { ...GOOD, faults: [OPEN_1(-20, 'a'), OPEN_1(-30, 'b', {}, ev(at(0, -5), 'severity', { to: 'critical' }))] }, '2 faults were open'],
+    ['two open ones and a failed check', { ...GOOD, health: [...looks('database', [-2]), ...looks('kiosk', [-2, 'ok'])], faults: [OPEN_1(-20, 'a'), OPEN_1(-30, 'b')] }, '2 faults were open'],
+    ['one that was found at about the same moment', { ...GOOD, faults: [OPEN_1(-0.1, 'a')] }, 'whether 1 fault was open is not certain'],
+    ['two that were closed at about the same moment', { ...GOOD, faults: [-20, -30].map((m) => fault([opened(at(m), 'a'), closed(at(0, -5))])) }, 'whether 2 faults were open is not certain'],
+    ['one for certain and one not', { ...GOOD, faults: [OPEN_1(-20, 'a'), OPEN_1(-0.1, 'b')] }, '1 fault was open, and for 1 more it is not certain'],
+    ['one that staff had marked as a false alarm', { ...GOOD, faults: [OPEN_1(-20, 'a', {}, marked(at(-10)))] }, '1 open fault was marked as a false alarm'],
+    ['two of them', { ...GOOD, faults: [-20, -30].map((m) => OPEN_1(m, 'a', {}, marked(at(-10)))) }, '2 open faults were marked as false alarms'],
+    ['a false alarm beside a fault', { ...GOOD, faults: [OPEN_1(-20, 'a', {}, marked(at(-10))), OPEN_1(-30, 'b')] }, '1 fault was open'],
+    ['one that had just been closed', { ...GOOD, faults: [fault([opened(at(-20), 'a'), closed(at(-5))])] }, 'no fault was still open'],
+    ['the same without a snapshot', { ...GOOD, snaps: [], faults: [fault([opened(at(-20), 'a'), closed(at(-5))])] }, 'no fault is recorded as still open'],
+    ['the alarms are not known', { ...GOOD, snaps: [] }, 'no fault is recorded as open'],
+    ['the alarms were off', { ...GOOD, snaps: [snap(at(-2), 'detection-off')] }, 'no fault is recorded as open, but fault alarms were off'],
+    ['one alarm was off', { ...GOOD, snaps: [snap(at(-2), 'detector-off')] }, 'no fault is recorded as open, but one fault alarm was off'],
+    ['a fault had begun, and nothing shows that anybody knew it', { ...GOOD, faults: [on(KIOSK, 10, -5)] }, 'no open fault was known'],
+    ['a check had failed', { ...GOOD, health: [...looks('database', [-2, 'ok']), ...looks('kiosk', [-2])] }, 'no fault was open, but a check had failed'],
+    ['a path check had failed', { ...GOOD, walks: runs('save', [-3]) }, 'no fault was open, but a check had failed'],
+    ['a check needed a look', { ...GOOD, health: [...looks('database', [-2, 'warn']), ...looks('kiosk', [-2, 'ok'])] }, 'no fault was open, but a check needed a look'],
+    ['a path check needed a look', { ...GOOD, walks: runs('questions', [-3, 'warn']) }, 'no fault was open, but a check needed a look'],
+    ['one failed and another one needed a look', { ...GOOD, health: [...looks('database', [-2, 'warn']), ...looks('kiosk', [-2])] }, 'no fault was open, but a check had failed'],
+    ['a check had failed, and the alarms were off', { ...GOOD, health: [...looks('database', [-2, 'ok']), ...looks('kiosk', [-2])], snaps: [snap(at(-2), 'detection-off')] }, 'no fault is recorded as open, but a check had failed'],
+    ['the failed check belongs to a false alarm', { ...GOOD, health: [...looks('database', [-2, 'ok']), ...looks('kiosk', [-2])], faults: [OPEN_1(-20, 'a', KIOSK, marked(at(-10)))] }, '1 open fault was marked as a false alarm'],
+    ['nobody looked', { snaps: [snap(at(-2))] }, 'no fault was open, but no check is recorded'],
+    ['no check and no snapshot', {}, 'no fault is recorded as open, but no check is recorded'],
+    ['the only checks ran at about the same moment', { ...GOOD, health: ['database', 'kiosk'].flatMap((key) => looks(key, [-0.02, 'ok'])), walks: [walk(at(-0.02), 'ok', ['save', 'ok', 9000])] }, 'no fault was open, but no check had finished for certain'],
+    ['two results that the page has no word for, and one that was not recorded', { ...GOOD, health: looks('database', [-2, 'off']), walks: [walk(at(-3), 'odd', ['save', 'odd', 400])] }, 'no fault was open, but no result of a check is known'],
+    ['one result that it has no word for', { ...GOOD, walks: [walk(at(-3), 'odd', ['save', 'odd', 400])] }, 'no fault was open'],
+    ['a false alarm, and nobody looked', { snaps: [snap(at(-2))], faults: [OPEN_1(-20, 'a', {}, marked(at(-10)))] }, '1 open fault was marked as a false alarm'],
+    ['a false alarm, and the checks could not be read', { ...GOOD, faults: [OPEN_1(-20, 'a', {}, marked(at(-10)))], broken: ['FROM maintenance_checks'] }, '1 open fault was marked as a false alarm, and some checks could not be read'],
+    ['the faults could not be read', { ...GOOD, broken: ['FROM incidents'] }, 'the faults could not be read'],
+    ['the checks could not be read', { ...GOOD, broken: ['FROM health_check_results', 'FROM maintenance_checks'] }, 'no fault was open, but the checks could not be read'],
+    ['some of them', { ...GOOD, broken: ['FROM maintenance_checks'] }, 'no fault was open, but some checks could not be read'],
+    ['one had failed, and others could not be read', { ...GOOD, health: [...looks('database', [-2, 'ok']), ...looks('kiosk', [-2])], broken: ['FROM maintenance_checks'] }, 'a check had failed, and some checks could not be read']
+];
+test('the title of the first part says in one line what its lines say, and never more', async () => {
+    for (const [what, rows, short] of SHORT_THEN) assert.equal((await parts(rows))[0].short, short, what);
+    // no tablet was online while the kiosk was meant to be open
+    const { answer } = await words(GOOD), room = (more) => plain(page.past.parts(rowOf(), { ...answer, data: { ...answer.data, snaps: answer.data.snaps.map((s) => ({ ...s, ...more })) } }))[0].short;
+    assert.deepEqual([room({ tablets: { online: 0, known: 2 }, open: true }), room({ tablets: { online: 0, known: 2 }, open: false }), room({ tablets: { online: 0, known: 0 }, open: true })], ['no fault was open, but no tablet was online', 'no fault was open', 'no fault was open']);
+    // why faults of that time are missing: without a history, or with one that could not be read
+    const bare = (history, open = []) => plain(page.past.parts(rowOf(), { ...answer, data: { ...answer.data, incidents: [...open, { id: 7, title: 'x', openedAt: at(-9), closedAt: null, stretches: [], history }] } }))[0].short, live = answer.data.incidents, with1 = (await words({ ...GOOD, faults: [OPEN_1(-20, 'a')] })).answer.data.incidents;
+    assert.deepEqual([live, bare('none'), bare('unread'), bare('none', with1), bare('unread', with1)], [[], 'some faults have no history in the record', 'the faults could not be read', '1 fault was open, and some have no history', '1 fault was open, and some could not be read']);
+    // the rows of that time are deleted by now
+    const late = { now: T + 200 * DAY }, gone = async (rows) => plain(page.past.parts(rowOf(), (await words(rows, rowOf(), late)).answer))[0].short, OLD = { oldest: { database: at(100000), kiosk: at(100000), walk: at(100000), snap: at(100000) } };
+    assert.deepEqual([await gone(OLD), await gone({ ...OLD, faults: [OPEN_1(-20, 'a')] })], ['the faults of that time are no longer kept', '1 fault was open, and others are no longer kept']);
+});
 
 test('the two parts: each has its own time, the first one stands first, and nothing later stands in it', async () => {
     const faults = [fault([opened(at(-20), 'Wall quiet', { severity: 'critical' })]), since([opened(at(10), 'Database slow'), closed(at(20))], at(-2))];

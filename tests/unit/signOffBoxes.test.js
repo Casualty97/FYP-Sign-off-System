@@ -64,7 +64,7 @@ test('asked once for each opened sheet, and nothing above the two parts changes 
     assert.deepEqual([p.body.writes, p.asks.length], [1, 1]);
     await p.asks[0].ok(answer());
     assert.deepEqual([p.above() === above, p.body.scrollTop, p.active.dataset.rf, p.timers[0]], [true, 40, 'steps', null], 'the lines, the place and the keyboard stay');
-    assert.match(words(p.past()), /^Known at 10:30 am What the kiosk had found out when the answer went out\. .* What happened after Until 11:30 am\. /);
+    assert.match(words(p.past()), /^Known at 10:30 am: no fault is recorded as open What the kiosk had found out when the answer went out\. .* What happened after\b[^.]* Until 11:30 am\. /);
     for (let second = 0; second < 5; second += 1) p.paint();
     assert.deepEqual([p.body.writes, p.asks.length], [2, 1]);
     // opened a second time it is read again, because more can be known by then
@@ -286,7 +286,7 @@ test('when it cannot be read: one line and "Try again", which keeps its place un
     // the button is gone with the answer, so the keyboard goes on from what came in its place, without a jump of the page
     p.click('past-again');
     await p.asks[2].ok(answer());
-    assert.match(words(p.past()), /^Known at 10:30 am /);
+    assert.match(words(p.past()), /^Known at 10:30 am: /);
     assert.deepEqual([p.active.dataset.rf, p.active.tabIndex, p.focused.preventScroll, p.above() === above], ['part-then', undefined, true, true], 'the title of the first part, which can be opened from there');
     // but nobody is moved who was somewhere else
     p.show(row());
@@ -405,6 +405,17 @@ test('the folds of the two parts stand under each other with one thin line, and 
     // "Read at" goes to the right end, and "Show in the live twin" keeps the place that a link has in such a line
     assert.ok(at('.mt-known .mt-feed-top h4 + p { margin-left: auto; }') > at('.mt-known .mt-feed-top :is(h4, p) { margin: 0; }') && at('.mt-known .mt-feed-top :is(h4, p) { margin: 0; }') > 0);
     assert.match(css, /\n\.mt-feed-top \.ui-link \{[^}]*margin-left: auto;/);
+});
+
+test('a folded part says in its title what is in it, as text, and a part without such a line has only its title', async () => {
+    const p = sheet(), titles = () => p.folds().filter(([key]) => key.startsWith('part-')).map(([, , title]) => title);
+    p.show(row());
+    await p.asks[0].ok(answer());
+    assert.equal(titles()[0], 'Known at 10:30 am: no fault is recorded as open');
+    p.run('const real = signOffPast.parts; signOffPast.parts = (...of) => real(...of).map((part, i) => ({ ...part, short: i ? "" : "a <b> & c" }))');
+    p.show(row({ id: 10, feedback_id: 42 }));
+    await p.asks[1].ok(answer(row({ id: 10, feedback_id: 42 })));
+    assert.deepEqual(titles(), ['Known at 10:30 am: a &lt;b&gt; &amp; c', 'What happened after']);
 });
 
 test('a record that is gone is one line without headings and without "Try again"', async () => {

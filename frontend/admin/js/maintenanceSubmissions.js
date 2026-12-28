@@ -664,7 +664,7 @@ function rfPast(t) {
     const old = rfSince(p.read) >= RF_OLD_MS, of = JSON.stringify(t);
     if (!p.kept || p.kept.data !== p.data || p.kept.old !== old || p.kept.of !== of) p.kept = { data: p.data, old, of, parts: signOffPast.parts(t, p.data, old) };
     const fold = (key, title, inner) => '<details class="rf-steps"' + (p.folds[key] ? ' open' : '') + '><summary data-rf="' + key + '">' + miEsc(title) + '</summary>' + inner + '</details>';
-    return p.kept.parts.map((part) => fold('part-' + part.key, part.title,
+    return p.kept.parts.map((part) => fold('part-' + part.key, part.title + (part.short ? ': ' + part.short : ''),
         '<section class="mt-known rf-past"><div class="mt-feed-top"><p class="mt-soft">' + miEsc(part.sub) + '</p>' + (part.key === 'then' ? rfPlayButton(t) : '') + '</div>'
         + '<ul class="mt-log is-steps rf-next">' + part.lines.map(rfPastLine).join('') + '</ul>'
         + fold('how-' + part.key, part.ask, (part.how ? '<p class="mt-soft">' + miEsc(part.how) + '</p>' : '') + part.lines.map((l) => '<p class="mt-soft"><b>' + miEsc(l.label) + '</b> ' + miEsc(l.proof) + '</p>').join('')) + '</section>')).join('');
