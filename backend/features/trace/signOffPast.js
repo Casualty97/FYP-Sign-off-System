@@ -159,7 +159,7 @@ function looksAt({ detector, kind, subject }, { health, walks }, s) {
     if (detector === 'services' && ['down', 'slow'].includes(kind)) return (health || []).filter((r) => r.key === subject).map((r) => [r, ages(r.t)]).map(([r, old]) => ({ t: r.t, ran: r.t, at: r.t - ROUND_MS - old, by: r.t + (mail ? ROUND_MS : ROUNDED_MS), old, bad: kind === 'slow' ? slow(r) : r.status === 'down' ? true : ['ok', 'warn'].includes(r.status) ? false : null, state: r.status }));
     if (detector !== 'path' || kind !== 'fault' || subject === 'wall') return null;
     const warned = isWarning(s), ranAt = (w, step, bad) => (step.key === 'save' && bad === false && !warned ? timeOf(step.testedAt) : w.t);
-    return (walks || []).flatMap((w) => w.steps.filter((step) => step.key === subject).map((step) => { const bad = foundBy(step, warned), t = ranAt(w, step, bad); return { t: t ?? w.t, ran: w.t, at: t ?? w.t, by: Math.max(w.known, w.t), bad: t === null ? null : bad, untimed: t === null, state: step.state }; }));
+    return (walks || []).flatMap((w) => w.steps.filter((step) => step.key === subject).map((step) => { const bad = foundBy(step, warned), t = ranAt(w, step, bad); return { t: t ?? w.t, ran: w.t, at: t ?? w.t, by: Math.max(w.known, w.t) + ROUNDED_MS, bad: t === null ? null : bad, untimed: t === null, state: step.state }; }));
 }
 
 // A start that was not kept: the last good check of the same part before a check found the fault. When its answer is surely from

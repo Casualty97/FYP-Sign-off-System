@@ -243,6 +243,8 @@ const PLACED = [
     ['between the last good check and the first failed one', { faults: [on(KIOSK, 10, 5)], health: looks('kiosk', [-5, 'ok'], [5], [10]) }, {}, [null, -5, 5]],
     ['a good check after it', { faults: [on(KIOSK, 10, 5)], health: looks('kiosk', [-5], [1, 'ok'], [5], [10]) }, {}, [false, 1, 5]],
     ['a path check that still ran at the sign off', { faults: [on({ ...SAVE, subject: 'start' }, 31, -0.05)], walks: [walk(at(-0.05), 'down', ['start', 'down', 10000]), ...runs('start', [31])] }, {}, [null, null, -0.05]],
+    ['a path check that ended within half a second of the sign off, because a row has whole seconds', { faults: [on({ ...SAVE, subject: 'start' }, 5.5, -0.2)], walks: [walk(at(-0.2), 'down', ['start', 'down', 11800]), ...runs('start', [5])] }, {}, [null, null, -0.2]],
+    ['one that ended a second before it', { faults: [on({ ...SAVE, subject: 'start' }, 5.5, -0.2)], walks: [walk(at(-0.2), 'down', ['start', 'down', 11000]), ...runs('start', [5])] }, {}, [true, null, -0.2, { last: 5 }]],
     ['a round that still ran at the sign off, and its row is not there', { faults: [on(KIOSK, 9, -0.1)], health: looks('kiosk', [9]) }, {}, [null, null, -0.1]],
     ['a path check of the same second that was fine', { faults: [on({ ...SAVE, subject: 'start' }, 10, 5)], walks: runs('start', [0.01, 'ok'], [5], [10]) }, {}, [null, 0.01, 5]],
     ['it was saved, and nobody knows when its answer went out', away(-5, 4, { seen: at(3) }), { reply_ms: null }, [true, null, -5, { last: 3 }]],
