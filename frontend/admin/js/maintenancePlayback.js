@@ -35,12 +35,21 @@ const maintenancePlayback = (() => {
     // when a saved row was known: a visitor path check when its last step had ended (known, from playback.js), others at their time
     const knownOf = (r) => (Number.isFinite(num(r && r.known)) ? num(r.known) : num(r && r.t));
 
-    // the newest item known at t that is still fresh enough, or null
-    function latest(items, t, maxMs) {
+    // What the kiosk had found out by t (stateAt with known) leaves out what only came in at about that moment: a time is kept
+    // in whole seconds and its row is written a moment later. A health round and its snapshot have the time the round began, and are
+    // written when its slowest check has answered. A fault has the time its check began, which can take LOOK_MS (trace/signOffPast.js)
+    const SURE_MS = 1000;
+    const WRITE_MS = 20000;
+    const LOOK_MS = 90000;
+    // a fault that ended this shortly before is still told
+    const RECENT_MS = 15 * MIN;
+
+    // the newest item known at t that is still fresh enough, or null. sure: it was known that long before
+    function latest(items, t, maxMs, sure = 0) {
         let best = null;
         for (const it of items) {
             const at = num(it.t);
-            if (!Number.isFinite(at) || knownOf(it) > t || t - at > maxMs) continue;
+            if (!Number.isFinite(at) || knownOf(it) + sure > t || t - at > maxMs) continue;
             if (!best || at > best.t) best = it;
         }
         return best;
@@ -72,8 +81,8 @@ const maintenancePlayback = (() => {
     // what the events said about an incident open at t: the title of its opening and how bad it had become by then (stretches,
     // from playback.js). Without them only the row is left, with the title and the severity of today (later). The state is
     // what miPartOf (maintenanceIncidents.js) reads to find the box of a sign off or a photo that is not saved
-    function saidAt(inc, t) {
-        const s = list(inc.stretches).filter((x) => x && num(x.from) <= t && (num(x.from) === t || !(num(x.to) <= t))).pop();
+    const saidAt = (inc, t) => wordsAt(list(inc.stretches).filter((x) => x && num(x.from) <= t && (num(x.from) === t || !(num(x.to) <= t))).pop(), t);
+    function wordsAt(s, t) {
         if (!s || !s.title || !s.severity) return { later: true };
         const worse = list(s.worse).filter((w) => num(w.at) <= t), { severity, state } = worse[worse.length - 1] || s;
         const named = worse.filter((w) => w.title).pop(); // an older event has no title
@@ -114,40 +123,67 @@ const maintenancePlayback = (() => {
     }
     const quietAt = (inc, t) => inc.verdict === 'false-alarm' && Number.isFinite(num(inc.verdictAt)) && num(inc.verdictAt) <= t;
 
+    // the changes of a fault while it was open. grew: it got worse, and did not only turn into another fault of the same weight
+    const changes = (s) => list(s.worse).map((w, i, all) => Object.assign({}, w, { grew: w.severity !== (i ? all[i - 1] : s).severity }));
+    // What the kiosk had found out about an incident by t: one entry for each time it was open then or had just ended (over), with
+    // the words of then. When its beginning and its end were known, and the answers about a false alarm (marks), come from the
+    // server (trace/signOffPast.js). An outage or a restart is written down after it was over, so it is never told as open.
+    // sure is false when it was found, changed (change: 'worse' or 'other') or ended at about the same moment
+    function knownFaults(inc, t) {
+        const had = (at, late = 0) => num(at) + late <= t, out = [];
+        for (const s of list(inc.stretches)) {
+            const closedAt = Number.isFinite(num(s.to)) ? num(s.to) : null, over = !!s.past || had(s.endToldAt);
+            if (!had(s.toldAt) || (over && t - (closedAt === null ? num(s.from) : closedAt) > RECENT_MS)) continue;
+            const mark = list(s.marks).filter((m) => had(m.at, SURE_MS)).pop();
+            const near = changes(s).filter((w) => had(w.at) && !had(w.at, LOOK_MS)), change = !near.length ? null : near.some((w) => w.grew) ? 'worse' : 'other';
+            const sure = had(s.from, LOOK_MS) && !had(s.answeredBy ?? s.to) && !change; // the end of an outage was written at answeredBy
+            out.push(Object.assign({}, inc, { openedAt: num(s.from), closedAt, how: s.how, answeredBy: s.answeredBy, failedAt: s.failedAt, over, sure, change, quiet: !!(mark && mark.falseAlarm), severity: null }, wordsAt(s, t - LOOK_MS)));
+        }
+        return out;
+    }
+
     // The state at t, in the shapes the live page uses: o (the overview: the last walk, the faults on the visitor path
     // and the "Kiosk server down" mark), health (the System Health checks) and incidents (the ones open then, for the
     // colours of their parts). missing names the System Health checks with no row then.
-    function stateAt(data, t) {
-        const d = data || {};
+    // With known it is what the kiosk had found out by t, for the sheet of one sign off, and not what was there. open then holds
+    // the faults known to be open, over the ones that had just ended, and reasons says why a part has no answer
+    function stateAt(data, t, { known = false } = {}) {
+        const d = data || {}, sure = known ? SURE_MS : 0, round = known ? WRITE_MS : 0;
+        // a check that had begun by t, and nobody knows whether its answer was there. A row has whole seconds, rounded
+        const running = (items, late) => items.some((it) => num(it.t) <= t + 500 && knownOf(it) + late > t);
         const byKey = {};
         list(d.health).forEach((r) => { if (r && r.key) (byKey[r.key] = byKey[r.key] || []).push(r); });
         const health = [], missing = [];
         Object.keys(byKey).sort().forEach((key) => {
-            const r = latest(byKey[key], t, forMs(key));
+            const r = latest(byKey[key], t, forMs(key), round);
             if (r) health.push({ key, status: r.status, summary: r.summary || '', checkedAt: new Date(num(r.t)).toISOString() });
             else missing.push(key);
         });
-        const walk = latest(list(d.walks).filter(Boolean), t, WALK_FOR_MS);
+        // without the times of the steps nobody knows which path check was the newest one with an answer
+        const walks = list(d.walks).filter(Boolean), untimed = known && d.stepTimes === false && running(walks, sure);
+        const walk = untimed ? null : latest(walks, t, WALK_FOR_MS, sure);
         // each open incident as it was in that stretch: openedAt and closedAt are the stretch's own times, so "since"
         // and the three stops follow the time it was open then, not its first opening
-        const open = [];
+        const open = [], over = [], quiet = (inc) => (known ? inc.quiet : quietAt(inc, t));
         list(d.incidents).forEach((inc) => {
+            if (known) return knownFaults(inc, t).forEach((f) => (f.over ? over : open).push(f));
             const ep = inc && episodeAt(inc, t);
             if (ep) open.push(Object.assign({}, inc, { openedAt: ep.from, closedAt: ep.to }, saidAt(inc, t)));
         });
-        open.forEach((inc) => { inc.over = overAt(inc, health, walk); });
+        if (!known) open.forEach((inc) => { inc.over = overAt(inc, health, walk); }); // what was known has its own rule for that (knownFaults)
         // the same rules as the live faults (runner.js faults()): path incidents that the newest check found, one for each step
         const faults = open.filter((inc) => inc.detector === 'path' && inc.kind === 'fault' && inc.subject !== 'wall' && !inc.over)
-            .map((inc) => ({ step: inc.subject, severity: inc.severity, title: inc.title, since: new Date(num(inc.openedAt)).toISOString(), quiet: quietAt(inc, t) }));
-        const kiosk = open.find((inc) => inc.detector === 'services' && inc.kind === 'down' && inc.subject === 'kiosk' && !quietAt(inc, t));
+            .map((inc) => ({ step: inc.subject, severity: inc.severity, title: inc.title, since: new Date(num(inc.openedAt)).toISOString(), quiet: quiet(inc) }));
+        const kiosk = open.find((inc) => inc.detector === 'services' && inc.kind === 'down' && inc.subject === 'kiosk' && !quiet(inc));
         const kioskDown = kiosk ? { id: kiosk.id, since: new Date(num(kiosk.openedAt)).toISOString(), gone: kiosk.over } : null;
         // the snapshot of the health round then: the tablets, the wall screens and whether the kiosk was meant to be open
-        const snap = latest(list(d.snaps).filter(Boolean), t, HEALTH_FOR_MS);
+        const snaps = list(d.snaps).filter(Boolean), snap = latest(snaps, t, HEALTH_FOR_MS, round);
         const openKnown = !!(snap && (snap.open === true || snap.open === false));
         // step 1 carries whether the kiosk was meant to be open, the same shape as the live walk (probes.js)
         const stepOf = (s) => {
             const out = { key: s.key, state: s.state, summary: s.summary || '' };
             if (s.detail) out.detail = s.detail;
+            if (known && s.testedAt) out.testedAt = s.testedAt; // a save test that passed is used again for an hour
             if (s.key === 'start' && openKnown) out.detail = { open: snap.open, opensAt: Number.isFinite(num(snap.opensAt)) ? new Date(num(snap.opensAt)).toISOString() : null,
                 byAdmin: snap.closedBy === 'admin' && !snap.opensAt }; // snapshots.js: 'admin', or the name of the policy
             return out;
@@ -161,7 +197,23 @@ const maintenancePlayback = (() => {
             lastRun: { at: new Date(num(walk.t)).toISOString(), trigger: walk.trigger, state: walk.state, steps: list(walk.steps).map(stepOf) },
             faults, kioskDown, alarms
         } : { state: 'unknown', lastRun: null, faults, kioskDown, alarms };
-        return { at: t, o, health, missing, walk: !!walk, snap, openKnown, incidents: open.filter((inc) => !quietAt(inc, t)) };
+        const state = { at: t, o, health, missing, walk: !!walk, snap, openKnown, incidents: open.filter((inc) => !quiet(inc)) };
+        if (!known) return state;
+        // No answer: it could not be read, nothing was recorded then, or its rows of that time may be gone by now. oldest has the
+        // oldest row that each part still holds, null for none, and nothing for one that could not be read. keptFrom has from when
+        // on nothing is deleted, so a part whose rows only begin later never had one
+        const next = { database: running(byKey.database || [], round), kiosk: running(byKey.kiosk || [], round), walk: running(walks, sure), snap: running(snaps, round) };
+        const kept = (key, from) => !!d.keptFrom && num(d.keptFrom[key]) <= from;
+        const why = (rows, key, forMs) => (rows === null || !d.oldest || d.oldest[key] === undefined ? 'unread' : next[key] ? 'running' : num(d.oldest[key]) <= t - forMs ? 'not-recorded' : kept(key, t - forMs) ? 'not-there' : 'no-longer-kept');
+        // a fault without its history can have been written down later, so it is not told, and never as none. One that was closed
+        // before keptFrom is deleted
+        const untold = list(d.incidents).filter((inc) => !list(inc.stretches).length && num(inc.openedAt) <= t);
+        const faultsWhy = d.incidents === null || untold.some((inc) => inc.history !== 'none') ? 'unread' : d.keptFrom && num(d.keptFrom.faults) > t ? 'no-longer-kept' : untold.length ? 'not-recorded' : null;
+        const reasons = { database: why(d.health, 'database', HEALTH_FOR_MS), kiosk: why(d.health, 'kiosk', HEALTH_FOR_MS), walk: untimed ? 'unread' : why(d.walks, 'walk', WALK_FOR_MS), snap: why(d.snaps, 'snap', HEALTH_FOR_MS), faults: faultsWhy };
+        // a fault that had begun by then, and nothing shows that anybody knew it. One that opened later without a start (null) or
+        // without its history can have begun by then too
+        const untoldYet = list(d.incidents).some((inc) => (!list(inc.stretches).length && num(inc.openedAt) > t) || list(inc.stretches).some((s) => (s.began === null || num(s.began ?? s.from) <= t) && !(num(s.toldAt) <= t) && !(num(s.to) <= t - RECENT_MS)));
+        return Object.assign(state, { open, over, reasons, next, untoldYet });
     }
 
     // The moments the slider stops at: every round of System Health and every walk, oldest first. A free slider would
@@ -389,6 +441,6 @@ const maintenancePlayback = (() => {
             : alarms === 'detector-off' ? 'The Visitor path check alarm was off then'
                 : 'Whether fault alarms were on was not saved then';
 
-    return { stateAt, loadAt, blank, stops, withStop, gaps, nearest, worst, incidentStops, model, faultName, pinAt, openedAs, journeysAt, journeysSay, journeyTimes, alarmsSay, NOT_SAVED, LOAD_FOR_MS, HEALTH_FOR_MS, MAIL_FOR_MS, WALK_FOR_MS, GAP_MS };
+    return { stateAt, loadAt, blank, stops, withStop, gaps, nearest, worst, incidentStops, model, faultName, pinAt, openedAs, journeysAt, journeysSay, journeyTimes, alarmsSay, NOT_SAVED, LOAD_FOR_MS, HEALTH_FOR_MS, MAIL_FOR_MS, WALK_FOR_MS, GAP_MS, WRITE_MS, LOOK_MS, changes };
 })();
 // <Jun Kai end>
