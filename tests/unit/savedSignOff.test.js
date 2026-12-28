@@ -568,7 +568,7 @@ test('a second tap while staff are sending the email waits for the end of that: 
     const before = { ...WAITS };
     WAITS.staff = 5;
     for (const [sent, due] of [[1, false], [0, true]]) {
-        const record = { email_sent: 0, photo_path: null, processed_photo_path: null }, sending = new Set([7, 8]);
+        const record = { email_sent: 0, photo_path: null, processed_photo_path: null }, sending = new Map([[7, false], [8, true]]);
         let end;
         const answer = emailIsDue(7, {}, (sql, [id], callback) => callback(null, id === 7 ? record : null), sending).then((is) => { end = is; });
         await new Promise((resolve) => setTimeout(resolve, 40));
@@ -578,7 +578,8 @@ test('a second tap while staff are sending the email waits for the end of that: 
         await answer;
         assert.deepEqual([end, sending.has(7)], [due, due]);
     }
-    assert.equal(await emailIsDue(7, {}, (sql, values, callback) => callback(null, null), new Set()), false, 'the record is gone');
+    assert.equal(await emailIsDue(7, {}, (sql, values, callback) => callback(null, null), new Map()), false, 'the record is gone');
+    assert.equal(await emailIsDue(7, {}, (sql, values, callback) => callback(null, { email_sent: 0 }), new Map([[7, true]])), false, 'theirs went out, and MySQL could not write that down');
     Object.assign(WAITS, before);
 });
 
@@ -628,6 +629,15 @@ test('the email of a second tap is waited for as long as it takes, and 2 minutes
     assert.equal(await status(), 200);
 });
 
+test('staff sent the email and MySQL could not write that down: the second tap right after it sends none', async () => {
+    const kiosk = await secondTap(async (k) => {
+        k.answer = (sql) => (/SET email_sent = 1/.test(sql) ? new Error('Connection lost') : k.record(sql));
+        assert.deepEqual([(await k.press()).status, k.mails.length], [200, 1]);
+    });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.deepEqual([kiosk.mails.length, kiosk.queries.filter(({ sql }) => /^SELECT email_sent, photo_path/.test(sql)).length], [1, 1], 'and it does not wait to send one later');
+});
+
 test('the first email of a normal sign off fails while staff are sending one: a second press is still refused', async () => {
     const kiosk = open();
     const ends = [];
@@ -656,31 +666,44 @@ test('a second tap while the emails are switched off: nothing is asked, and staf
     assert.deepEqual([(await kiosk.press()).status, kiosk.mails.length], [200, 1]);
 });
 
-test('no name or no email, and a framed photo: the same photo is the same visitor, another photo is somebody else, and everybody who is thanked has a row', async () => {
-    const files = ['photos/raw1.png', 'photos/raw2.png', 'photos/raw3.png', 'processed/mine.png', 'processed/other.png'];
-    const first = { photoId: 'raw1.png', processedPhotoId: 'mine.png' };
+test('no name or no email, and a photo: the same picture is the same visitor, another one is somebody else, and everybody who is thanked has a row', async () => {
+    // the page saves the raw photo again at every tap, and the framed one too when the visitor went back and forward
+    const files = { 'photos/raw1.png': 'mine', 'photos/raw2.png': 'mine', 'photos/raw3.png': 'other', 'processed/frame1.png': 'framed', 'processed/frame2.png': 'framed', 'processed/frame3.png': 'framed other' };
+    const [first, again, other] = [1, 2, 3].map((n) => ({ photoId: `raw${n}.png`, processedPhotoId: `frame${n}.png` }));
     for (const who of [{ name: '' }, { email: '' }, { name: ' ', email: ' ' }]) {
         const kiosk = open({ settings: (config) => { config.validationRules = { ...config.validationRules, emailRequired: false, nameRequired: false }; } });
-        for (const file of files) {
+        for (const [file, text] of Object.entries(files)) {
             fs.mkdirSync(path.join(kiosk.uploads, path.dirname(file)), { recursive: true });
-            fs.writeFileSync(path.join(kiosk.uploads, file), 'a picture');
+            fs.writeFileSync(path.join(kiosk.uploads, file), text);
         }
-        const tap = (photo) => signOff(kiosk, { session: { ownUploads: files }, photoSkipped: false, ...who, ...photo });
+        const tap = (photo) => signOff(kiosk, { session: { ownUploads: Object.keys(files) }, photoSkipped: false, ...who, ...photo });
         cut(kiosk);
         assert.match((await tap(first)).body.message, GONE);
-        assert.match((await tap({ ...first, photoId: 'raw2.png' })).body.message, GONE, 'the page saved the raw photo again');
+        assert.match((await tap(again)).body.message, GONE);
         assert.equal(kiosk.commits, 1);
-        const other = { photoId: 'raw3.png', processedPhotoId: 'other.png' };
         assert.equal((await tap(other)).status, 200, 'somebody else does not wait for the first one');
         assert.equal(kiosk.commits, 2);
         kiosk.look = HERE;
         await until(() => kiosk.table.length === 2);
-        const again = await tap({ ...first, photoId: 'raw2.png' });
-        assert.deepEqual([again.status, again.body.success, kiosk.commits], [200, true, 2], 'thanked, and not saved again');
+        const thanked = await tap(again);
+        assert.deepEqual([thanked.status, thanked.body.success, kiosk.commits], [200, true, 2], 'thanked, and not saved again');
         assert.equal((await tap(other)).status, 200);
         assert.equal(kiosk.commits, 3, 'that one was never unknown, so nothing is remembered of it');
         assert.equal(kiosk.mails.length, 'email' in who ? 0 : 3);
     }
+});
+
+test('no name, and the photo is gone from the disk: nobody is thanked for somebody else. A normal sign off reads no photo', async (t) => {
+    const kiosk = open({ settings: (config) => { config.validationRules = { ...config.validationRules, nameRequired: false }; } });
+    const reads = t.mock.method(fs, 'readFileSync');
+    assert.equal((await signOff(kiosk, { name: '', email: 'mei@example.com', session: { ownUploads: ['photos/raw1.png'] }, photoSkipped: false, photoId: 'raw1.png' })).status, 200);
+    assert.equal(reads.mock.calls.filter(({ arguments: [file] }) => /raw1\.png/.test(String(file))).length, 0);
+    const tap = () => signOff(kiosk, { name: '', session: { ownUploads: ['photos/raw1.png'] }, photoSkipped: false, photoId: 'raw1.png' });
+    cut(kiosk);
+    assert.match((await tap()).body.message, GONE);
+    kiosk.look = HERE;
+    await until(() => kiosk.table.length);
+    assert.deepEqual([(await tap()).status, kiosk.commits], [409, 2]);
 });
 
 test('without an email nobody is taken for an earlier visitor, or the next one with the same choices is thanked and not saved', async () => {

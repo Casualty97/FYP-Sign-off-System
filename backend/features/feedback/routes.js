@@ -908,12 +908,13 @@ router.post('/send-email', auth.requireAuth, async (req, res) => { // <Jun Kai/>
 // <Jun Kai start> signed-in admins only. "Send the email again" on the journey sheet (frontend/admin/js/maintenanceSignOff.js)
 // refused: nothing was sent, and error is a sentence for staff. Without it nobody knows whether it was sent, and error is what
 // the mail server said, which can hold the address of the visitor
-const sendingAgain = new Set(); // the records whose email is on its way or went out in the last 2 minutes, so a second press or a second PC does not send another one
+const sendingAgain = new Map(); // the records whose email is on its way (false) or went out in the last 2 minutes (true), so a second press or a second PC does not send another one
 const AGAIN_MS = 2 * 60 * 1000;
 // the email of this record has ended: one that failed can be sent again at once
 function againIn(id, wentOut) {
-    if (wentOut) setTimeout(() => sendingAgain.delete(id), AGAIN_MS).unref();
-    else sendingAgain.delete(id);
+    if (!wentOut) return sendingAgain.delete(id);
+    sendingAgain.set(id, true);
+    return setTimeout(() => sendingAgain.delete(id), AGAIN_MS).unref();
 }
 router.post('/feedback/:id/retry-email', auth.requireAuth, async (req, res) => {
     const refuse = (status, why) => res.status(status).json({ success: false, refused: true, error: `${why}, so nothing was sent.` });
@@ -944,7 +945,7 @@ router.post('/feedback/:id/retry-email', auth.requireAuth, async (req, res) => {
         }
         // <Jun Kai start>
         if (sendingAgain.has(feedback.id)) return res.status(409).json({ success: false, refused: true, error: 'Another try is running, or one went out in the last 2 minutes, so it was not sent a second time.' });
-        sendingAgain.add(feedback.id); // before the next wait, so a press at the same moment is refused
+        sendingAgain.set(feedback.id, false); // before the next wait, so a press at the same moment is refused
         const stop = await require('../trace/signOffNow').noResend(feedback).catch((error) => {
             console.error('❌ An email was not sent again, because the first try could not be read:', error.code || error.name);
             return [500, 'Whether an email went out already could not be read'];
