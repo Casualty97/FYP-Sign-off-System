@@ -204,7 +204,7 @@ const signOffPast = (() => {
 
     // Whether the sign off itself failed in the part that the fault is about. Two things that happened, and no cause
     const sameTrouble = (t, inc, s) => (inc.detector === 'path' ? ['save', 'db'].includes(inc.subject) && s.severity !== 'warn' && t.outcome === 'error' && rfSaveState(t) === 'not-saved'
-        : inc.detector === 'services' && inc.subject === 'email' && t.email_state === 'failed');
+        : inc.detector === 'services' && inc.subject === 'email' && t.email_state === 'failed' && t.email_ms !== 0); // 0: the kiosk held it back itself
     // Whether it was there at the sign off (during, from the server). began is the first check that failed, and the fault began at
     // any time after the last good check before it (good). Only the times say that, so it is never called the reason for anything
     function placeSays(s, T, data, inc) {
