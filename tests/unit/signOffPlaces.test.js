@@ -1,0 +1,197 @@
+// Owner: Role 3, Jun Kai.
+// The newest sign offs of visitors in every place of the admin pages that speaks of them: the band of Maintenance, the button
+// in the header, the top of the Dashboard, the card of the Sign off step, the Database box, the cards of other faults and the
+// card of an Operating Hours change. Every answer the server can give (realSaves.js) goes through every mix of opening state,
+// tablets, mail, kiosk server and open incidents. The real rows, codes and page scripts run here, with stand ins for the browser.
+// What is expected stands in this file as words and colours, never as a call to the code that makes them.
+// Run: npm run test:unit
+// <Jun Kai start>
+process.env.TZ = 'Asia/Singapore';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const { read, count } = require('../../backend/features/maintenance/realSaves');
+const { decide } = require('../../backend/features/maintenance/readiness');
+const { tabletsCheck } = require('./helpers/readiness');
+
+const MIN = 60000, HOUR = 60 * MIN, DAY = 24 * HOUR, NOW = Date.parse('2026-12-15T06:00:00Z'); // 2 pm in Singapore
+const iso = (ms) => new Date(ms).toISOString();
+const PAGE = path.join(__dirname, '../../frontend/admin/js');
+const script = (name) => fs.readFileSync(path.join(PAGE, `${name}.js`), 'utf8').split('\r\n').join('\n');
+
+// ---- the answers, made from rows of the table by the real read. text: what every place has to say, warns: a warning while the kiosk is open
+const row = (outcome, ago) => ({ outcome, feedback_id: outcome === 'saved' ? 7 : null, save_ms: 12, received_at: new Date(NOW - ago * MIN) });
+const SAVED = row('saved', 90), failed = (n, outcome = 'error') => [...Array.from({ length: n }, (_, i) => row(outcome, 5 * (i + 1))), SAVED];
+const ANSWERS = {
+    'the newest one is saved': { rows: [row('saved', 5), ...failed(3)] },
+    'no sign off at all': { rows: [] },
+    'one was not saved': { rows: failed(1), n: 1, text: 'The newest sign off at 1:55 pm was not saved.' },
+    'two were not saved': { rows: failed(2), n: 2, text: 'The newest 2 sign offs were not saved, the last one at 1:55 pm.' },
+    'four in an outage that the check saw': { rows: failed(4), n: 4, faults: [{ from: NOW - HOUR, to: NOW }], text: 'The newest 4 sign offs were not saved, the last one at 1:55 pm.' },
+    'three were not saved': { rows: failed(3), n: 3, warns: 'the newest 3 sign offs were not saved', text: 'The newest 3 sign offs were not saved, the last one at 1:55 pm.' },
+    'nobody saw the end of three': { rows: failed(3, 'save_unknown'), n: 3, warns: 'the newest 3 sign offs have no save on record', text: 'The newest 3 sign offs have no save on record, the last one at 1:55 pm.' },
+    'an earlier read of three': { rows: failed(3), n: 3, readAt: iso(NOW - 4 * MIN), warns: 'the newest 3 sign offs were not saved', text: 'The newest 3 sign offs were not saved, the last one at 1:55 pm. This was last read at 1:56 pm.' },
+    'not read': { got: { state: 'unread', why: 'read' }, text: 'The newest sign offs could not be read.' },
+    'one waits in memory': { rows: failed(0), held: 1, text: 'It is not on record yet if the newest sign off was saved.' },
+    'the clock was set back': { rows: [row('saved', -20)], text: 'The clock of the server PC was set back, so the newest sign offs are not known.' },
+    'the clean up took them': { rows: [], alone: 40, text: 'No sign off was saved in the last 30 days.' },
+    'recording is off': { got: { state: 'off' }, text: 'The server keeps no record of sign offs.' }
+};
+async function answers() {
+    for (const a of Object.values(ANSWERS)) {
+        const got = a.got || await read({ run: async () => a.rows, savedAlone: async () => ({ rows: a.alone ? [{ id: 1, t: NOW - a.alone * DAY }] : [], cut: null }), held: () => a.held || 0, now: NOW });
+        a.saves = { ...count(got, a.faults), ...(a.readAt ? { readAt: a.readAt } : {}) };
+    }
+}
+
+// ---- the page
+function pageWith() {
+    const made = {};
+    const element = () => ({ innerHTML: '', textContent: '', hidden: false, title: '', dataset: {}, style: { setProperty() {} }, attrs: {}, classList: { add() {}, remove() {}, toggle() {}, contains: (c) => c === 'active' },
+        matches: () => false, contains: () => false, addEventListener() {}, append() {}, focus() {}, setAttribute(k, v) { this.attrs[k] = v; }, getAttribute() { return null; }, querySelector() { return (this.inner = this.inner || element()); }, querySelectorAll: () => [], getBoundingClientRect: () => ({ left: 0, top: 0, bottom: 0, width: 0 }) });
+    const byId = (id) => (made[id] = made[id] || element()), any = () => new Proxy({}, { get: (all, key) => (all[key] = all[key] || element()) });
+    const context = vm.createContext({
+        console, AbortController, performance, URL, clock: { now: NOW }, setTimeout: () => 0, clearTimeout() {}, setInterval: () => 0, clearInterval() {}, uiIcon: (name) => name, location: { hash: '' }, answers: {},
+        window: { innerWidth: 1600, innerHeight: 900, matchMedia: () => ({ matches: false, addEventListener() {} }), addEventListener() {} },
+        sessionStorage: { getItem: () => 'system_admin' }, localStorage: { getItem: () => null, setItem() {} },
+        document: { activeElement: null, body: { appendChild() {} }, addEventListener() {}, createElement: element, getElementById: (id) => byId(id), querySelector: () => null, querySelectorAll: () => [] },
+        fetch: async (url) => ({ ok: true, status: 200, json: async () => (url.includes('incidents') ? { success: true, incidents: context.answers.incidents } : { success: true, alerts: context.answers.alerts }) }),
+        maintenanceDependencies: require('../../backend/features/maintenance/dependencies')
+    });
+    const run = (code) => vm.runInContext(code, context);
+    run('Date = class extends Date { constructor(...given) { super(...(given.length ? given : [clock.now])); } static now() { return clock.now; } };');
+    run(script('analysis').slice(script('analysis').indexOf('function escapeHtml')).split('\n}')[0] + '\n} escapeHtmlSafe = escapeHtml;');
+    for (const name of ['dashboardWidgets', 'incidents', 'maintenanceVerdict', 'maintenanceLocal', 'maintenance', 'maintenanceImpact', 'maintenanceInvestigation', 'maintenanceIncidents', 'maintenanceTimeline']) vm.runInContext(script(name), context, { filename: `${name}.js` });
+    // what the page paints beside these places, and the loading
+    run(`incidentsFetch = () => new Promise(() => {}); incidentsStatus = {};
+        miPaintAll = mtPaintTimeline = mtPaintReliability = mtPaintLive = mtTwinRepaint = mtLocalPaint = miPolicyLoad = miAutoShow = miPolicyAutoShow = mtLayout = () => {}; mt.built = mt.loaded = true;`);
+    Object.assign(context, { any, element });
+    // the card of an Operating Hours change: its parts are only listed, and the page gets its own writers back
+    run(`mi.policy.change = { id: 1, who: 'a', summary: 'b', at: '2026-12-15T05:00:00Z' };
+        policyCard = () => { const was = [miPanelParts, miText, miSet]; let html = ''; miPanelParts = () => ({}); miText = () => {}; miSet = (el, text) => { html += text; };
+            miPolicyView({ dataset: {}, classList: { remove() {} } }); [miPanelParts, miText, miSet] = was; return html; };`);
+    run(`mt.el = { band: element(), when: element(), step: any(), stepLine: any(), node: any(), line: any(), edge: any() };`);
+    return { context, run, byId };
+}
+const plain = (html) => String(html).replace(/<[^>]*>/g, ' ').replace(/ +/g, ' ').replace(/&#39;/g, "'").trim();
+
+const PATHS = { 'the check passed': {}, 'the mail login fails': { mail: { state: 'warn', summary: 'Could not log in' } }, 'photos fail': { save: { state: 'warn', summary: 'A photo could not be saved', detail: { photo: 'EACCES' } } } };
+const OPEN = { open: { open: true }, 'closed by the hours': { open: false, opensAt: iso(NOW + 19 * HOUR) }, 'closed by an admin': { open: false, byAdmin: true }, 'opening not known': { open: null } };
+const TABLETS = { online: [20], none: [2 * DAY / 1000] };
+const incident = (id, more) => ({ id, severity: 'critical', status: 'open', look: 'found', opened_at: iso(NOW - HOUR), last_seen_at: iso(NOW - MIN), signOff: false, evidence: {}, ...more });
+const KIOSK = incident(1, { detector: 'services', kind: 'down', subject: 'kiosk', title: 'Kiosk server down (2 checks in a row)' });
+const CPU = incident(2, { detector: 'spike', kind: 'high', subject: 'cpu', severity: 'warn', title: 'CPU at 97 %' }), DISK = incident(3, { detector: 'disk', kind: 'filling', severity: 'warn', signOff: true, title: 'Disk full in 14 days' });
+const stepFault = (subject) => incident(4, { detector: 'path', kind: 'fault', subject, title: subject + ' (3 checks in a row)' });
+const FAULT_OF = { 'the check passed': [], 'the mail login fails': [stepFault('mail')], 'photos fail': [stepFault('save')] };
+const SERVER = {
+    'the kiosk server works': [], 'the kiosk server is down': [KIOSK], 'it is down without an incident': []
+};
+const OTHERS = { 'nothing else': [[], []], 'an alert': [[], [{ id: 'x', severity: 'high', title: 'Few pledges', message: 'Only 2 today.' }]], 'the CPU is high': [[CPU], []], 'the disk fills up': [[DISK], []] };
+
+function statusOf({ change, open, ages, saves, server, incidents }) {
+    const steps = ['start', 'db', 'questions', 'save', 'mail'].map((key) => ({ key, label: key, state: 'ok', ms: 5, summary: 'fine', detail: key === 'start' ? { opensAt: null, byAdmin: false, ...open } : null, ...change[key] }));
+    const state = steps.some((step) => step.state === 'warn') ? 'warn' : 'ok', down = server !== 'the kiosk server works';
+    const status = { state, note: null, checking: false, alarms: 'on', faults: [], everySeconds: 300, nextRunAt: iso(NOW + 3 * MIN), lastRun: { at: iso(NOW - 2 * MIN), trigger: 'timer', state, steps } };
+    const hours = open.open ? { since: NOW - 5 * HOUR, opened: true } : null;
+    return { ...status, readiness: JSON.parse(JSON.stringify(decide({ status, open, hours, tablets: tabletsCheck(ages), saves, now: NOW }))),
+        kioskDown: server === 'the kiosk server is down' ? { id: 1, since: iso(NOW - HOUR), gone: false } : null, openFaults: incidents.filter((i) => i.signOff).length, wall: { state: 'off' }, kioskQuiet: null,
+        kioskServer: { answers: !down, open: open.open, checkedAt: iso(NOW - MIN), stale: false } };
+}
+
+test('every place says the same about the newest sign offs, whatever else is going on', async (t) => {
+    await answers();
+    const { context, run, byId } = pageWith(), seen = {}, tally = (name) => { seen[name] = (seen[name] || 0) + 1; };
+    let mixes = 0;
+    for (const [other, [more, alerts]] of Object.entries(OTHERS)) for (const [server, own] of Object.entries(SERVER)) {
+        const incidents = [...own, ...more];
+        context.answers = { incidents, alerts };
+        context.incidents = incidents;
+        run('incidentsList = incidents; incidentsLoadedAt = clock.now; incidentsError = null;');
+        await run('dashboardWidgets.load(["incidents", "alerts"], true)');
+        for (const [checked, change] of Object.entries(PATHS)) for (const [opening, open] of Object.entries(OPEN)) for (const [tabs, ages] of Object.entries(TABLETS)) {
+            let fine = null;
+            for (const [name, a] of Object.entries(ANSWERS)) {
+                mixes += 1;
+                context.status = statusOf({ change, open, ages, saves: a.saves, server, incidents });
+                run('mt.overview = status; mt.failed = false; mt.checking = false; mt.stateReadAt = clock.now; mt.health = []; mt.subHtml = null; mtPaint();');
+                const at = [name, checked, opening, tabs, server, other].join(', '), box = run('mt.el.node.database'), button = byId('mt-band-act');
+                const said = {
+                    band: { tone: run('mt.el.band.dataset.s'), head: byId('mt-verdict').textContent, line: plain(byId('mt-verdict-sub').innerHTML) },
+                    header: { tone: byId('mt-status').dataset.s, head: byId('mt-status-word').textContent, line: byId('mt-status-tip').textContent },
+                    dashboard: (({ tone, text, sub }) => ({ tone, head: text, line: sub }))(run('dashboardWidgets.answer()')),
+                    step: { tone: run('mt.el.step.save.dataset.s'), head: run('mt.el.stepLine.save.textContent'), line: run('mtStepCards().find((c) => c.key === "save").title') },
+                    map: { tone: box.dataset.s, head: run('mt.el.line.database.textContent'), line: box.title }
+                };
+                // the Dashboard and the header on another page, where only the status was read
+                run('mtPaintDot(maintenanceVerdict.verdict(status, {}))');
+                const away = { dashboard: run('dashboardWidgets.answer()'), tip: byId('mt-status-tip').textContent };
+                // the cards of faults: the lines after what the fault itself means
+                const cards = [KIOSK, CPU, ...FAULT_OF[checked]].map((inc) => { context.inc = inc; return run('miEffectRows(inc)').slice(1).map(([tone, text]) => ({ tone, text })); }).flat();
+                const hours = [...run('policyCard()').matchAll(/<li class="is-(\w+)">.*?<span>(.*?)<\/span>/g)].map((m) => ({ tone: m[1], text: plain(m[2]) })).filter((c) => /sign off/i.test(c.text));
+                cards.push(...hours);
+                const all = Object.values(said).flatMap((p) => [p.head, p.line]).concat(away.dashboard.text, away.dashboard.sub, away.tip, cards.map((c) => c.text)).join(' | ');
+                assert.doesNotMatch(all, /undefined|null|NaN|Invalid|\. \.|\.\./, at);
+                const sees = (p) => p.head + ' ' + p.line, isOpen = open.open !== false, warns = !!a.warns && isOpen, times = (text) => text.split(a.text).length - 1;
+
+                if (!a.text) {
+                    // saved, or nothing on record: no word about it, and green is green
+                    assert.doesNotMatch(all, /newest|not saved|no record|not on record|last 30 days/i, at);
+                    if (name === 'no sign off at all') assert.deepEqual(said, fine, at + ': the check alone speaks');
+                    fine = said;
+                    if (checked === 'the check passed' && open.open && tabs === 'online' && !incidents.length && server === 'the kiosk server works') {
+                        assert.deepEqual([said.band.tone, said.header.tone, said.step.tone, said.map.tone, said.band.head], ['ok', 'ok', 'ok', 'ok', 'Visitors can sign off.'], at);
+                        if (!alerts.length) assert.equal(said.dashboard.tone, 'ok', at);
+                        tally('green everywhere');
+                    }
+                    continue;
+                }
+                // the sentence that it works is never there, and nothing that speaks of it is green
+                assert.doesNotMatch(all, /Visitors can sign off/, at);
+                for (const place of ['band', 'header', 'dashboard']) assert.notEqual(said[place].tone, 'ok', `${at}: the ${place} is green`);
+                if (checked !== 'photos fail') assert.notEqual(said.step.tone, 'ok', at + ': the card of the step is green');
+                for (const card of cards) assert.ok(card.tone !== 'ok' || !/passed|saving a sign off/.test(card.text), `${at}: ${card.text}`);
+                // every place names it once
+                const inHead = a.warns && isOpen;
+                for (const [place, text] of [['band', sees(said.band)], ['Dashboard', sees(said.dashboard)], ['Dashboard on another page', away.dashboard.text + ' ' + away.dashboard.sub]]) {
+                    if (!inHead) assert.equal(times(text), 1, `${at}: the ${place} says: ${text}`);
+                    else assert.equal(text.toLowerCase().split(a.warns).length - 1, 1, `${at}: the ${place} says: ${text}`);
+                }
+                if (!inHead) for (const tip of [said.header.line, away.tip]) assert.equal(times(tip), 1, `${at}: the header says: ${tip}`);
+                if (checked !== 'photos fail') assert.equal(times(said.step.line), 1, `${at}: the step says: ${said.step.line}`);
+                if (checked === 'the check passed') assert.deepEqual([hours.length, times(cards.map((c) => c.text).join(' '))], [1, 3], at + ': the cards of the kiosk server, of the CPU and of the Operating Hours change');
+                else assert.equal(times(cards.map((c) => c.text).join(' ')), 1, at + ': the card of the step that needs a look');
+
+                if (warns) {
+                    tally('a warning');
+                    assert.match(said.band.head, new RegExp('^Visitors may not be able to sign off: ' + a.warns), at);
+                    assert.equal(said.dashboard.head, said.band.head, at);
+                    // what ends it, in the band unless the kiosk server takes that line, and always in the card of the step
+                    for (const place of server === 'the kiosk server works' ? ['band', 'dashboard'] : []) assert.match(said[place].line, /Sign off once on a tablet: a saved one ends this warning\./, at);
+                    if (checked !== 'photos fail') assert.match(said.step.line, /Sign off once on a tablet: a saved one ends this warning\./, at);
+                    for (const place of ['band', 'header', 'dashboard']) assert.ok(['warn', 'fault'].includes(said[place].tone), `${at}: ${place} ${said[place].tone}`);
+                    assert.match(said.header.head, /^(Newest 3 sign offs not saved|No save on record)$/, at);
+                    if (checked !== 'photos fail') assert.deepEqual([said.step.tone, said.map.tone, said.map.head], ['warn', 'warn', 'Sign offs not saved'], at);
+                    if (checked !== 'photos fail') assert.equal(button.textContent, 'View the sign offs', at);
+                    assert.ok(cards.every((c) => c.tone !== 'off'), at);
+                } else {
+                    // told, and no alarm: the colours are the ones of a kiosk that is fine, only green is grey
+                    tally(a.n ? 'told without a warning' : 'not known');
+                    const calm = (tone, grey) => (tone === 'ok' ? grey : tone);
+                    assert.equal(said.band.tone, calm(fine.band.tone, 'off'), at);
+                    assert.equal(said.header.tone, calm(fine.header.tone, 'off'), at);
+                    assert.equal(said.dashboard.tone, calm(fine.dashboard.tone, 'calm'), at);
+                    if (checked !== 'photos fail') assert.equal(said.step.tone, calm(fine.step.tone, 'idle'), at);
+                    assert.deepEqual([said.map.tone, said.map.head], [fine.map.tone, fine.map.head], at + ': the box speaks of the database only');
+                    assert.ok(cards.every((c) => c.tone !== 'bad'), at);
+                    if (said.band.tone === 'off' && a.n && !incidents.length) assert.deepEqual([button.hidden, button.textContent], [false, 'View the sign offs'], at);
+                }
+                if (!isOpen && a.n) tally('told while the kiosk is closed');
+            }
+        }
+    }
+    t.diagnostic(`${mixes} mixes: ${Object.entries(seen).map(([name, n]) => `${n} ${name}`).join(', ')}`);
+    assert.equal(Object.keys(seen).length, 5);
+});
+// <Jun Kai end>

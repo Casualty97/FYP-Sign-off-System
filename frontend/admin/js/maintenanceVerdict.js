@@ -95,14 +95,14 @@ const maintenanceVerdict = (() => {
     // and the Database box. The answer does not depend on the last check.
     //   text   the sentence, '' when the newest one was saved, when there is none on record, or when the answer has none of it
     //   short, card   the same for the header button and for the card of the Sign off step
-    //   n      how many were not saved. warns: 3 or more, and the kiosk is not closed. head: the sentence of that warning
+    //   n      how many were not saved. warns: 3 or more, and the kiosk is not closed. head: the sentence of that warning, end: what ends it
     //   link   'signoffs' while the list of sign offs still holds the last of them: it goes back 7 days (maintenanceSubmissions.js)
     const UNREAD = {
         read: 'The newest sign offs could not be read.', waiting: 'It is not on record yet if the newest sign off was saved.',
         clock: 'The clock of the server PC was set back, so the newest sign offs are not known.', old: 'No sign off was saved in the last 30 days.'
     };
     function signOffs(o, now) {
-        const s = (o && o.readiness && o.readiness.saves) || {}, out = { text: '', short: '', card: '', n: 0, warns: false, head: '', read: '', link: undefined };
+        const s = (o && o.readiness && o.readiness.saves) || {}, out = { text: '', short: '', card: '', n: 0, warns: false, head: '', end: '', read: '', link: undefined };
         if (s.state === 'off') return { ...out, text: 'The server keeps no record of sign offs.', short: 'Sign offs not recorded', card: 'Not recorded' };
         if (s.state === 'unread') return { ...out, text: UNREAD[s.why] || UNREAD.read, short: 'Sign offs not known', card: 'Newest not known' };
         if (s.state !== 'unsaved') return out;
@@ -110,7 +110,7 @@ const maintenanceVerdict = (() => {
         // the newest read gave nothing, so an earlier one is told
         const read = s.readAt ? 'This was last read at ' + when(toMs(s.readAt), now) + '.' : '';
         return { text: (many ? the + not + ', the last one at ' + last : the + ' at ' + last + not) + '.' + (read && ' ' + read), short: s.unknown ? 'No save on record' : 'Newest ' + (many ? s.n + ' sign offs' : 'sign off') + ' not saved',
-            card: s.unknown ? 'No save on record' : 'Newest ' + (many ? s.n + ' ' : '') + 'not saved', n: s.n, warns: s.warns === true, head: the + not + '.', read, link: now - toMs(s.last) < 7 * 86400000 ? 'signoffs' : undefined };
+            card: s.unknown ? 'No save on record' : 'Newest ' + (many ? s.n + ' ' : '') + 'not saved', n: s.n, warns: s.warns === true, head: the + not + '.', end: s.warns === true ? 'Sign off once on a tablet: a saved one ends this warning.' : '', read, link: now - toMs(s.last) < 7 * 86400000 ? 'signoffs' : undefined };
     }
 
     function checkedPart(o, now) {
@@ -149,7 +149,7 @@ const maintenanceVerdict = (() => {
             const step = ['start', 'questions', 'save'].map((key) => stepOf(o, key)).find((x) => x && x.state === 'warn');
             return say({ s: 'warn', mayNot: true, warns: true, pill: 'Needs a look', icon: 'alert', text: MAY_NOT + ': ' + lower(real.head), dot: real.short, link: real.link, step: step && step.key, read: real.read },
                 step ? (noPhoto(step) ? 'The check could not save a photo.' : STEP[step.key].warn) : '',
-                'They came ' + (first === last ? 'at ' + last : 'from ' + first + ' to ' + last) + '.', real.read, 'Sign off once on a tablet: a saved one ends this warning.');
+                'They came ' + (first === last ? 'at ' + last : 'from ' + first + ' to ' + last) + '.', real.read, real.end);
         }
         if (r.level === 'incomplete') {
             const names = list(missing.filter((m) => m.why !== 'not-set-up').map((m) => SUBJECT[m.step]));
@@ -486,7 +486,7 @@ const maintenanceVerdict = (() => {
                 const count = key === 'questions' && st.detail ? Number(st.detail.count) : NaN, checked = st.summary + (Number.isFinite(st.ms) ? ', ' + msText(st.ms) : '');
                 // the test was saved. That is not green while the sign offs of visitors were not, or are not known
                 const real = key === 'save' ? signOffs(o, now) : { text: '' };
-                if (real.text) say(real.warns ? 'warn' : 'idle', real.card, real.text + ' ' + checked).passed = true;
+                if (real.text) say(real.warns ? 'warn' : 'idle', real.card, [real.text, real.end, checked].filter(Boolean).join(' ')).passed = true;
                 else say('ok', count > 0 ? count + (count === 1 ? ' question loads' : ' questions load') : fine, checked);
             }
             const fault = reached && opts && opts.faults ? opts.faults[key] : null;
