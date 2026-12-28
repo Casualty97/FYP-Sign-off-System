@@ -775,12 +775,21 @@ test('after an email of a sign off each file from before is read again, the open
     assert.equal(await again(), was + 3);
     // the email can still go out for three minutes: until then no answer is kept, also when another email is answered meanwhile
     page.run('miFilesOld(Date.now() + 180000); miFilesOld(Date.now());');
+    page.clock.now += SEC;
     await page.answer(page.lastFile(), full());
     const then = page.files().length;
     assert.equal(await again(), then + 1);
     page.clock.now += 181 * SEC;
     await page.answer(page.lastFile(), full());
     assert.equal(await again(), then + 1);
+    // closed while its answer was on its way: that answer is from before too
+    page.run('miLoadFile(7)');
+    page.close();
+    page.run('miFilesOld(Date.now())');
+    page.clock.now += SEC;
+    await page.answer(page.lastFile(), full());
+    await page.open();
+    assert.equal(page.files().length, then + 3);
 });
 
 test('a closed file is read again at once when the history already names a newer opening than the list', async () => {
