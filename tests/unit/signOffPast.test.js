@@ -311,6 +311,7 @@ const PLACED = [
     ['an outage over a sign off that was saved', away(-5, 4, { seen: at(3) }), {}, [false, null, -5, { saved: true, last: 3 }]],
     ['the same, and it had failed for the last time before', away(-5, 4, { seen: at(-1) }), {}, [false, null, -5, { saved: true, last: -1 }]],
     ['a save after the answer says nothing about the moment', away(-5, 4, { seen: at(3) }), { outcome: 'saved_late', reply_ms: null, committed_at: new Date(at(1)) }, [true, null, -5, { last: 3 }]],
+    ['an outage without its end on record, and a round after the sign off failed too', { faults: [{ ...outage(at(-5), at(4)), events: outage(at(-5), at(4)).events.slice(0, 1) }], health: looks('database', [-5], [3]) }, FAILED, [null, null, -5, { last: null }]],
     ['nobody saw the end of an outage', away(-40, -10, {}, { endKnown: false, answeredBy: iso(at(15)) }), FAILED, [null, null, -40, { last: -10, answeredBy: 15 }]],
     ['the same, and the last failed check ran after it', away(-40, 5, {}, { endKnown: false, answeredBy: iso(at(15)) }), FAILED, [true, null, -40, { last: 5, answeredBy: 15 }]],
     ['the same, and this sign off was saved', away(-40, -10, {}, { endKnown: false, answeredBy: iso(at(15)) }), {}, [false, null, -40, { last: -10, answeredBy: 15 }]],
