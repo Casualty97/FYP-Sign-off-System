@@ -173,13 +173,14 @@ const POSIX_PATH = /(?<![\w.:/\\])\/(?:[\w.@%+-]+\/)+[\w.@%+-]*/g;
 // The lines of the kiosk that print a login name or a whole path, each up to the end that its kind has. Windows has the name of a person in a path, also with a blank in it, so any other path goes on up to its last \
 const LOGIN = /^(\W*(?:(?:User not found or inactive|IT_staff user attempted to delete feedback|Non-admin user attempted to decrypt email):|Could not keep(?=.* signed in: )) ).+?(?= signed in: | \( \S* \)|[\r\n]|$)/;
 const PLACE = /^(\W*(?:Could not (?:read|write)|Uploads directory not found at:|Error deleting file:|[\w ]+ does not exist:) )(?:[A-Za-z]:)?[\\/].*?(?=: | \w*Error: |[\r\n]|$)/;
+const ANSWER = /(\bInvalid login: \d{3}(?:[ -]\d\.\d+\.\d+)?|\brecipients were rejected: 5\d\d[ -]5\.1\.\d+|^\W*Invalid email address:) .*/; // the words of a mail server behind a refused login or address can hold a name. The code says enough
 const SIGN = '[^"<>|:*?\\r\\n\\\\/]', FOLDERS = `(?:(?<![A-Za-z])[A-Za-z]:(?:\\\\(?:${SIGN}*\\\\)*|/(?:Users/(?:${SIGN}*/)?)?)|(?<![\\w.:\\\\/])/(?:home|Users)/(?:${SIGN}*/)?)`;
 const PATH = new RegExp(`(?<=(["']))${FOLDERS}${SIGN}*?(?=\\1(?!\\w))|${FOLDERS}(?:${SIGN}{0,100} …$|(?:(?!\\.\\w{2,5}\\s)${SIGN}){1,255}?\\.(?:png|jpe?g|gif|webp)\\b|[^\\s"'\`<>|()[\\]{},;:]*)`, 'g');
 // Takes them out, and the email addresses and photo names of visitors. A line longer than core/log.js keeps (400 signs) is cut first, because the rules take time. The mark behind a line that was cut, here or there, says that its last value can be cut in two
 const cutOf = (text) => (text.length > 600 ? `${text.slice(0, 600).replace(/\S{0,254}$/, '')} …` : text.length >= 390 && text.length <= 400 ? `${text} …` : text);
 const withoutPerson = (text) => cutOf(text).replace(MAY_NAME, (all) => {
     const clean = /uploads|\.(?:png|jpe?g|gif|webp)\b/i.test(all) ? withoutVisitor(all).replace(/(?<=photo-of-a-visitor)[^"<>|:*?\r\n\\/]{1,100} …$/, ' …') : withoutEmails(all); return clean.includes('@') ? clean.replace(EMAIL, '<email>') : clean;
-}).replace(LOGIN, '$1<name>').replace(PLACE, '$1<path>').replace(PATH, '<path>');
+}).replace(ANSWER, '$1').replace(LOGIN, '$1<name>').replace(PLACE, '$1<path>').replace(PATH, '<path>');
 const UUID = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi;
 const HEX_ID = /\b(?:0x[0-9a-f]+|(?=[0-9a-f]*[a-f])[0-9a-f]{8,})\b/gi;
 const ISO_TIME = /\b\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?\b|\b\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?\b/g;

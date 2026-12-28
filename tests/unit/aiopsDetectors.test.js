@@ -110,7 +110,6 @@ test('templateOf lets no value of a visitor through, also one with a quote in it
         const [kept, long] = ['', `'${'z '.repeat(95)}' `].map((more) => `Error: '${'z '.repeat(145)}' ${more}${'and so on it goes '.repeat(7).slice(0, n)} ${text}${' more words'.repeat(150)}`); // cut by core/log.js, and by the detectors. The long value in front brings the end among the 160 signs that are shown
         for (const shown of [d.templateOf(long), d.templateOf(d.firstLine(long)), d.templateOf(d.firstLine(require('../../backend/core/log').withoutVisitor(kept).slice(0, 400)))]) assert.doesNotMatch(shown, /mary|lim|brien|kids|trees|mimi|été/i, `${n} ${text}`); assert.equal(d.templateOf(long), d.templateOf(long.slice(0, 601))); }
     assert.equal(d.templateOf("Access denied for user 'kiosk'@'%' (using 'x','y' and/or 'z', it doesn't work)"), 'Access denied for user "..."@"..." (using "...","..." and/or "...", it doesn\'t work)'); });
-
 test('spike fires critical on a 90 % plateau over a quiet 10 % baseline', () => {
     const series = minuteSeries(24 * 60, (ago) => (ago <= 5 ? 90 : 10));
     const a = d.detectSpike({ series, metric: 'cpu', now: NOW, sensitivity: 3, intervalSeconds: 60 });
