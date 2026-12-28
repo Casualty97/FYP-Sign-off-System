@@ -953,6 +953,10 @@ test('an error as the answer to the PC readings is an answer, so one lost overvi
     await p.pass(12000);
     assert.equal(p.map('admin'), 'idle: Not known');
     assert.equal(p.run('mt.twinIn.lost'), false);
+    // the other way round too: the overview answers with an error and the readings are lost
+    await serve(p, (url) => (url.includes(LIVE) ? 'lost' : url.includes(OVERVIEW) ? 500 : null));
+    await p.pass(12000);
+    assert.deepEqual([p.map('admin'), p.run('mt.twinIn.lost')], ['idle: Not known', false]);
 });
 
 test('a list of faults that needs 12 seconds is still read, and in a silence it is asked again soon', QUICK, async () => {

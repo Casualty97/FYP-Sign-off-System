@@ -17,7 +17,7 @@ const GOOD = { 'server/status': { kiosk_running: true, kiosk: { open: true } }, 
 // how: '' the server answers, 'lost' the request ends without an answer, 'hangs' it never ends by itself, or a status like 500.
 // It can be one word for every address or an object with a word for a part of the address
 function board() {
-    const p = { how: '', drawn: [], header: 0, waits: [], limits: [], asked: 0 };
+    const p = { how: '', drawn: [], header: 0, waits: [], limits: [], unlimited: [], asked: 0 };
     class Signal { constructor() { this.aborted = false; this.ends = []; } end() { this.aborted = true; this.ends.forEach((f) => f()); } }
     const context = vm.createContext({
         window: { matchMedia: () => ({ matches: true }) }, console: { error() {}, debug() {} }, setTimeout, performance, uiIcon: () => '', formatPlannedTime: String,
@@ -27,6 +27,7 @@ function board() {
             p.asked += 1;
             const how = typeof p.how === 'string' || typeof p.how === 'number' ? p.how : p.how[Object.keys(p.how).find((k) => url.includes(k))] || '';
             if (how === 'lost') return Promise.reject(new TypeError('Failed to fetch'));
+            if (!signal) p.unlimited.push(url);
             if (how === 'hangs') return new Promise((resolve, reject) => signal.ends.push(() => reject(new Error('timed out'))));
             // the head of the answer comes and the rest of it does not
             if (how === 'half') return Promise.resolve({ ok: true, status: 200, json: () => new Promise((resolve, reject) => signal.ends.push(() => reject(new Error('timed out')))) });
@@ -93,6 +94,7 @@ test('a request that hangs is given up, so the old numbers of every card say fro
     await p.again('');
     assert.equal(p.asked, asked + 6);
     assert.doesNotMatch(p.html('today', 'M'), /From \d/);
+    assert.deepEqual(p.unlimited, [], 'a request without a limit would hang for ever');
     // the state of the kiosk is given up as fast as on the Maintenance page
     assert.deepEqual([...new Set(p.waits)].sort((a, b) => a - b), [8000, 20000]);
 });
