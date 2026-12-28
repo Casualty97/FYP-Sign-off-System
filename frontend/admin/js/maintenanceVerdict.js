@@ -108,12 +108,14 @@ const maintenanceVerdict = (() => {
         read: 'The newest sign offs could not be read.', waiting: 'It is not on record yet if the newest sign off was saved.',
         clock: 'The clock of the server PC was set back, so the newest sign offs are not known.', old: 'No sign off was saved in the last 30 days.'
     };
+    // how n sign offs without a save are told. unknown: some of them can have been saved
+    const notSaved = (n, unknown) => (unknown ? (n > 1 ? 'have' : 'has') + ' no save on record' : (n > 1 ? 'were' : 'was') + ' not saved');
     function signOffs(o, now) {
         const s = (o && o.readiness && o.readiness.saves) || {}, out = { text: '', short: '', card: '', n: 0, warns: false, head: '', came: '', end: '', read: '', link: undefined };
         if (s.state === 'off') return { ...out, text: 'The server keeps no record of sign offs.', short: 'Sign offs not recorded', card: 'Not recorded' };
         if (s.state === 'unread') return { ...out, text: UNREAD[s.why] || UNREAD.read, short: 'Sign offs not known', card: 'Newest not known' };
         if (s.state !== 'unsaved') return out;
-        const last = when(toMs(s.last), now), many = s.n > 1, the = 'The newest ' + (many ? s.n + ' sign offs' : 'sign off'), not = s.unknown ? (many ? ' have' : ' has') + ' no save on record' : many ? ' were not saved' : ' was not saved';
+        const last = when(toMs(s.last), now), many = s.n > 1, the = 'The newest ' + (many ? s.n + ' sign offs' : 'sign off'), not = ' ' + notSaved(s.n, s.unknown);
         // the newest read gave nothing, so an earlier one is told
         const read = s.readAt ? 'This was last read at ' + when(toMs(s.readAt), now) + '.' : '';
         return { text: (many ? the + not + ', the last one at ' + last : the + ' at ' + last + not) + '.' + (read && ' ' + read), short: s.unknown ? 'No save on record' : 'Newest ' + (many ? s.n + ' sign offs' : 'sign off') + ' not saved',
@@ -534,6 +536,6 @@ const maintenanceVerdict = (() => {
         return text + 'no test sign off was tried after it.';
     }
 
-    return { STEP, NAME, ABOUT, PART, stepsFor, KIOSK_DOWN, KIOSK_BACK, closedText, signOffs, verdict, lineOf, bandAct, chips, cards, nodes, msText, when, fixLevel, fixProof };
+    return { STEP, NAME, ABOUT, PART, stepsFor, KIOSK_DOWN, KIOSK_BACK, closedText, signOffs, notSaved, verdict, lineOf, bandAct, chips, cards, nodes, msText, when, fixLevel, fixProof };
 })();
 // <Jun Kai end>
