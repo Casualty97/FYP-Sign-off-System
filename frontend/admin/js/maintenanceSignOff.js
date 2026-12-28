@@ -150,7 +150,6 @@ function rfOverClose() {
 function rfBackTo(key) {
     const link = '#signoff=' + key, place = rf.over ? { part: rf.over.part, id: rf.over.id } : rf.from?.place;
     const open = () => { location.hash = link; if (place) history.replaceState({ place }, ''); };
-    rf.from = null;
     if (!history.state?.overSheet) { open(); return; }
     window.addEventListener('hashchange', () => { if (location.hash !== link) open(); }, { once: true });
     history.back();

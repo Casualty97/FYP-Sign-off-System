@@ -417,6 +417,19 @@ test('the way back holds when the sheet was read anew: parts that failed first, 
     r.run('miShowFault(2)');
     await settle();
     assert.equal(r.ids['mt-f-foot'].innerHTML.includes('Back to the sign off'), false);
+    // another sign off that is opened by its address over the panel leaves the way back alone, the same one ends it
+    const after = async (other) => {
+        r.run('location.hash = "#signoff=41&after=2"');
+        await settle();
+        await r.press('[data-act="to-panel"]');
+        r.run(`location.hash = '#signoff=${other}'`);
+        await settle();
+        const on = r.run('rf.key');
+        await r.escape();
+        r.run('mtIncidentsRepaint()');
+        return [on, r.seen(), r.ids['mt-f-foot'].innerHTML.includes('Back to the sign off')];
+    };
+    assert.deepEqual([await after(42), await after(41)], [['42', 'panel 2', true], ['41', 'panel 2', false]]);
     // the button about the wall needs no past part: it has the keyboard also when they could not be read, and "Try again" opens the same folds
     const w = await sheet({ leaf: { key: 'wall-away', ok: false, text: 'No wall is asking for its leaves now.' } });
     w.run('mt.overview.wall = { incidentId: 2 }; rfPaintSheet()');
