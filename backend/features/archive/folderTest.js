@@ -22,15 +22,23 @@ const savedTarget = () => targetOf(settingsStore.read().folder);
 
 // One job at a time for each drive, and 5 seconds. A job on a drive that hangs holds one of the 4 threads that the server has for all its
 // files, whatever folder it asks for. So everybody after it is told at once, and while 3 drives are stuck no other one is asked
-const lanes = new Map(); // drive: { last, stuck }
+const lanes = new Map(); // drive: { last, stuck, at }, at: the folder that is asked just now
+// A junction on the drive of the server can lead to a dead drive. So its other folders have a second lane meanwhile, but not the ones
+// beside the stuck folder: C:\Link\a and C:\Link\b are behind the same junction
+function laneOf(folder) {
+    const drive = files.driveOf(folder), lane = lanes.get(drive);
+    if (!lane || !lane.stuck || drive !== files.driveOf(paths.ROOT)) return drive;
+    const above = path.dirname(lane.at);
+    return files.isInside(folder, path.dirname(above) === above ? lane.at : above) ? drive : `${drive} 2`;
+}
 async function inTime(folder, work, limit = LIMIT_MS) {
-    const drive = files.driveOf(folder), lane = lanes.get(drive) || { last: Promise.resolve(), stuck: false }, job = { began: false, over: false };
+    const name = laneOf(folder), lane = lanes.get(name) || { last: Promise.resolve(), stuck: false }, job = { began: false, over: false };
     const silent = () => Object.assign(new Error(`The drive of ${folder} ${SILENT}`), { late: true, began: job.began });
     if (lane.stuck) throw silent();
-    const others = [...lanes].filter(([, one]) => one.stuck).map(([name]) => name);
+    const others = [...lanes].filter(([, one]) => one.stuck).map(([, one]) => one.at);
     if (others.length > 2) throw Object.assign(new Error(`The server still waits for an answer from ${others.join(', ')}. Try again in a minute.`), { late: true, began: false });
-    lanes.set(drive, lane);
-    const turn = lane.last.then(() => { job.began = true; return job.over ? null : work(job); });
+    lanes.set(name, lane);
+    const turn = lane.last.then(() => { job.began = true; lane.at = folder; return job.over ? null : work(job); });
     lane.last = turn.catch(() => {}).then(() => { job.over = true; lane.stuck = false; });
     let timer;
     // setImmediate: when the server itself stood still, an answer that is there by now still counts

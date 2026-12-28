@@ -623,12 +623,14 @@ function progressFor(runId) {
 }
 
 // Deletes the zip and its sidecar and records why (deleted by an admin, or expired). An unplugged drive looks like a
-// missing file, so the folder must be there first: otherwise a 409 and nothing is recorded (the file is still there)
-async function removeArchiveFile(row, fileState, limit) {
+// missing file, so the folder must be there first: otherwise a 409 and nothing is recorded (the file is still there).
+// stillDue: asked after the wait for the drive, right before the file is deleted
+async function removeArchiveFile(row, fileState, limit, stillDue = () => true) {
     const file = archivePath(row);
     if (file) {
         const there = await folderTest.folderThere(row.folder, limit).catch((error) => { throw httpError(409, error.message); });
         if (!there) throw httpError(409, MISSING_FOLDER_MESSAGE);
+        if (!stillDue()) throw httpError(409, 'The keep time was made longer in the meantime.');
         await fs.promises.rm(file, { force: true, maxRetries: 5 });
         await fs.promises.rm(`${file}.sha256`, { force: true, maxRetries: 5 });
     }
@@ -647,9 +649,11 @@ async function filesToExpire(keepFiles, now = new Date()) {
 async function expireFiles(keepFiles, now = new Date(), by = 'system', req = null) {
     let count = 0;
     let bytes = 0;
+    // staff can save a longer keep time while a drive is waited for, and what is deleted is gone for good
+    const stillDue = (row) => { const { settings, problem } = settingsStore.forRun(); return !problem && schedule.filesExpired(settings.keepFiles, row.finished_at, now); };
     for (const row of await filesToExpire(keepFiles, now)) {
         try {
-            await removeArchiveFile(row, 'expired', by === 'system' ? 60000 : undefined); // nobody waits for the timer, and a USB drive that sleeps needs up to 10 seconds
+            await removeArchiveFile(row, 'expired', by === 'system' ? 60000 : undefined, () => stillDue(row)); // nobody waits for the timer, and a USB drive that sleeps needs up to 10 seconds
             logAudit('VISITOR_ARCHIVE_EXPIRE', by, 'visitor_archive', row.id, req);
             count++;
             bytes += Number(row.file_size) || 0;

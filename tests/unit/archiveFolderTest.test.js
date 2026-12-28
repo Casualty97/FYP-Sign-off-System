@@ -439,6 +439,7 @@ test('a drive that hangs holds the page for 5 seconds once and then no longer. I
     assert.deepEqual([drive.asked.length, drive.held()], [1, 1], 'one thread of the server, and not one for each poll');
     const row = await runner.getRunRow(1);
     await assert.rejects(runner.removeArchiveFile(row, 'deleted'), { status: 409, message: SILENT }, 'the drive is connected, so the words are not to connect it');
+    settings.write({ ...settings.read(), keepFiles: { amount: 1, unit: 'years' } });
     assert.deepEqual(await runner.expireFiles({ amount: 1, unit: 'years' }), { count: 2, bytes: 2000 }, 'the timer goes on with the other folders');
     const looked = await send('POST', '/runs/1/verify');
     assert.deepEqual([looked.status, looked.body.error, drive.held()], [503, `The server could not look into the folder ${HUNG}. An archive drive may not answer. Check the drives, then try again.`, 1]);
@@ -804,6 +805,7 @@ test('the timer gives a drive that sleeps the time to wake up, and a request doe
     const keep = { amount: 1, unit: 'years' };
     for (const [by, count] of [['ben', 0], ['system', 1]]) {
         await fresh();
+        settings.write({ ...settings.read(), keepFiles: keep });
         zip(1, HUNG);
         const drive = hang(t, [HUNG], ['stat']), pass = clock(t), work = runner.expireFiles(keep, new Date(), by);
         await until(() => drive.held());
@@ -849,23 +851,100 @@ test('a folder with such a name that was saved before the rule stops neither the
     assert.equal(db.rows('SELECT status FROM visitor_archives')[0].status, 'saved');
 });
 
+const automatic = { ...settings.DEFAULTS.automatic, enabled: true, frequency: 'daily', enabledAt: '2026-01-01T00:00:00.000Z' };
+const YEAR = { amount: 1, unit: 'years' };
+// one look of the timer with an old file on a drive that sleeps and one in a healthy folder. Meanwhile staff do something
+async function tickWhile(t, meanwhile, more = {}) {
+    await fresh();
+    visitor();
+    settings.write({ ...settings.DEFAULTS, folder: OLD, keepFiles: YEAR, lostFound: { ...settings.DEFAULTS.lostFound, enabled: false }, ...more });
+    zip(1, HUNG);
+    zip(2, OLD);
+    const drive = hang(t, [HUNG], ['stat']), work = archive('visitorScheduler').tick(new Date());
+    await until(() => drive.held());
+    await meanwhile();
+    drive.letGo();
+    await work;
+    await idle();
+    await drive.end();
+    const rows = db.rows('SELECT trigger_type, file_state FROM visitor_archives WHERE id < 3 ORDER BY id');
+    return { files: [fs.existsSync(path.join(HUNG, '1.zip')), fs.existsSync(path.join(OLD, '2.zip'))], states: rows.map((row) => row.file_state), runs: db.rows("SELECT id FROM visitor_archives WHERE trigger_type = 'automatic'").length, audits: audits().filter((one) => one === 'VISITOR_ARCHIVE_EXPIRE').length };
+}
+const damage = () => fs.writeFileSync(FILE, fs.readFileSync(FILE, 'utf8').slice(0, -20));
+
+test('a keep time that is made longer while the timer waits for a drive saves the old files, also in a healthy folder', async (t) => {
+    const gone = { files: [false, false], states: ['expired', 'expired'], runs: 0, audits: 2 }, kept = { files: [true, true], states: ['present', 'present'], runs: 0, audits: 0 };
+    const keep = (keepFiles) => () => settings.write({ ...settings.read(), keepFiles });
+    assert.deepEqual(await tickWhile(t, () => {}), gone, 'nothing was changed');
+    assert.deepEqual(await tickWhile(t, keep({ amount: 2, unit: 'years' })), gone, 'longer, and the files are still older');
+    assert.deepEqual(await tickWhile(t, keep({ amount: 10, unit: 'years' })), kept, '10 years');
+    assert.deepEqual(await tickWhile(t, keep({ amount: 0, unit: 'years' })), kept, 'for ever');
+    assert.deepEqual(await tickWhile(t, damage), kept, 'a settings file that nobody can read');
+});
+
+test('a second save with a longer keep time stops the deletion of the first one too', async (t) => {
+    await fresh();
+    zip(1, HUNG);
+    const drive = hang(t, [HUNG], ['stat']);
+    const first = save({ keepFiles: YEAR });
+    while (settings.read().keepFiles.amount !== 1) { drive.letGo(); await turns(1); } // the test of the folder looks at that drive too
+    await until(() => drive.held());
+    settings.write({ ...settings.read(), keepFiles: { amount: 0, unit: 'years' } });
+    drive.letGo();
+    assert.deepEqual([(await first).body.expired, fs.readdirSync(HUNG)], [{ count: 0, bytes: 0 }, ['1.zip']]);
+    await drive.end();
+});
+
 test('automatic archiving that is switched off while the timer waits for a drive does not run any more', async (t) => {
-    const scheduler = archive('visitorScheduler'), automatic = { ...settings.DEFAULTS.automatic, enabled: true, frequency: 'daily', enabledAt: '2026-01-01T00:00:00.000Z' };
-    for (const stays of [true, false]) {
-        await fresh();
-        visitor();
-        fs.rmSync(path.join(DIR, 'data'), { recursive: true });
-        fs.mkdirSync(path.join(DIR, 'data'));
-        settings.write({ ...settings.DEFAULTS, folder: OLD, keepFiles: { amount: 1, unit: 'years' }, automatic, lostFound: { ...settings.DEFAULTS.lostFound, enabled: false } });
-        zip(1, HUNG);
-        const drive = hang(t, [HUNG], ['stat']), work = scheduler.tick(new Date());
-        await until(() => drive.held());
-        if (!stays) settings.write({ ...settings.read(), automatic: { ...automatic, enabled: false } });
-        drive.letGo();
-        await work;
-        await idle();
-        assert.equal(db.rows("SELECT id FROM visitor_archives WHERE trigger_type = 'automatic'").length, stays ? 1 : 0, `still on: ${stays}`);
-        await drive.end();
-    }
+    assert.equal((await tickWhile(t, () => {}, { automatic })).runs, 1, 'still on');
+    assert.equal((await tickWhile(t, () => settings.write({ ...settings.read(), automatic: { ...automatic, enabled: false } }), { automatic })).runs, 0, 'off');
+    assert.equal((await tickWhile(t, damage, { automatic })).runs, 0, 'a settings file that nobody can read');
+    assert.equal(runner.readAutomationState().lastAutomaticResult || null, null, 'and that is no failed attempt of the archive');
+});
+
+test('a junction on the drive of the server that leads to a dead drive does not lock its other folders', async (t) => {
+    const second = at('second'), third = at('third');
+    await fresh();
+    visitor();
+    zip(1, OLD);
+    t.mock.method(files, 'driveOf', (folder) => (inside(PAST, folder) ? 'D:' : 'C:')); // the server runs from C: too
+    const drive = hang(t, [HUNG, second, third, PAST]), pass = clock(t);
+    const late = async (...folders) => { const all = []; for (const folder of folders) { all.push(check({ folder })); await turns(); } await pass(5100); for (const one of all) assert.match((await one).body.folder.problem, SILENT); };
+    const atOnce = async (folder) => { const { problem } = (await check({ folder })).body.folder; assert.match(String(problem), SILENT, folder); };
+    await late(path.join(HUNG, 'a'), NEW); // the second one waits behind the first one
+    assert.equal(drive.held(), 1);
+    assert.equal((await check({ folder: NEW })).body.folder.problem, null);
+    const looked = await send('POST', '/runs/1/verify');
+    assert.equal(looked.status, 200, looked.body.error);
+    const moved = await save({ folder: NEW });
+    assert.deepEqual([moved.status, isReady(moved.body.folder)], [200, true], moved.body.error);
+    const started = await send('POST', '/runs', { types: ['feedback'], feedbackBefore: '2021-01-01', deleteAfter: false, password: 'made up' });
+    assert.equal(started.status, 202, started.body.error);
+    await idle();
+    await atOnce(path.join(HUNG, 'b'));
+    assert.equal(drive.held(), 1, 'no second thread for the dead drive');
+    await atOnce(path.join(HUNG, 'b', 'deep'));
+    await late(second);
+    await atOnce(third);
+    assert.equal(drive.held(), 2, 'a second junction holds one more, and a third one none');
+    await late(path.join(PAST, 'a', 'deep'));
+    await atOnce(path.join(PAST, 'b'));
+    assert.equal(drive.held(), 3, 'another drive has one lane');
+    await drive.end();
+});
+
+test('a dead junction directly on the drive of the server is stuck alone', async (t) => {
+    await fresh();
+    const link = path.resolve('/dead-junction');
+    t.mock.method(files, 'driveOf', () => 'C:');
+    const drive = hang(t, [link]), pass = clock(t), first = check({ folder: link });
+    await until(() => drive.held());
+    await pass(5100);
+    await first;
+    const { status, body } = await save({ folder: NEW });
+    assert.deepEqual([status, isReady(body.folder)], [200, true], body.error);
+    assert.match((await check({ folder: path.join(link, 'a') })).body.folder.problem, SILENT);
+    assert.equal(drive.held(), 1);
+    await drive.end();
 });
 // <Jun Kai end>
