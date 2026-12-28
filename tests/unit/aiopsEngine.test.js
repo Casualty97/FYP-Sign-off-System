@@ -471,10 +471,13 @@ test('when only new connections go on failing, the outage ended at the first che
         back.outage = sawOutage(t2, 3600, null);
         await back.s.minutes(3);
         assert.deepEqual(await told(back.s), []);
+        back.outage = sawOutage(t2, 3600, 3665);
+        await back.s.minutes(1);
+        assert.deepEqual(await told(back.s), [['services:down:database', 'resolved', 'Database down for 1 minute']]);
         back.s.cleanup();
         // the same for one that came and went: its last stretch ends there too
         const went = withOutage(), t1 = await went.s.minutes(6).then(() => went.s.now());
-        went.outage = sawOutage(t1, 1, null, { times: 2, awayMs: 60000, stretches: [[t1 + 1000, t1 + 20000], [t1 + 30000, null]] });
+        went.outage = sawOutage(t1, 1, null, { times: 3, awayMs: 60000, stretches: [[t1 + 1000, t1 + 20000], [t1 + 30000, t1 + 65000], [t1 + 90000, null]] });
         await went.s.minutes(2);
         const [gone] = await went.s.store.list({ status: 'all' });
         assert.deepEqual([gone.title, gone.evidence.stretches], ['Database came and went for less than a minute', [[t1 + 1000, t1 + 20000], [t1 + 30000, t1 + 60000]]]);

@@ -76,7 +76,7 @@ function createDatabaseWatch({ ask, onDown, onBack, now = () => performance.now(
     async function look() {
         const at = now();
         if (state.askedAt !== null && at - state.askedAt > PAUSE_MS) {
-            Object.assign(state, { failedAt: null, good: 0, failing: null, chain: null });
+            Object.assign(state, { failedAt: null, good: 0, chain: null });
             if (state.down) state.outage = null; // nobody saw when it ended
         }
         state.askedAt = at;
