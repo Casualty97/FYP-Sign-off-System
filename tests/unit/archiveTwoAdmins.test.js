@@ -10,7 +10,7 @@ const os = require('node:os');
 const path = require('node:path');
 const vm = require('node:vm');
 
-const { archiveDb, fasterClock } = require('./helpers/archiveDb');
+const { archiveDb, errorOf, fasterClock } = require('./helpers/archiveDb');
 const { request } = require('./helpers/kioskRoutes');
 const wait = fasterClock(100); // half a second of the code is 5 ms here
 const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'two-admins-'));
@@ -218,6 +218,15 @@ test('the server stops right after the file went: the time is there already, so 
     assert.deepEqual([(await deleteRecords()).status, signOffs()], [409, 3]);
 });
 
+test('the time of the file cannot be written: the file stays, and the answer says it in words', async () => {
+    const id = await saved();
+    db.before = (sql) => (/^UPDATE visitor_archives SET file_deleted_at/.test(sql) ? errorOf('ER_LOCK_WAIT_TIMEOUT') : null);
+    const answer = await removeFile(id, { there: 3 });
+    assert.deepEqual([answer.status, answer.body.error, zips()], [409, 'The database did not answer, so the file was not deleted. Try again.', 1]);
+    db.before = () => null;
+    assert.deepEqual([(await removeFile(id, { there: 3 })).status, zips()], [200, 0]);
+});
+
 test('the connection that keeps the turn breaks: nothing is deleted without a turn', async () => {
     const id = await saved();
     const cut = (wanted) => { db.before = (sql) => { if (wanted.test(sql)) { db.before = () => null; db.names.get('deletion')?.destroy(); db.names.clear(); } return null; }; };
@@ -244,25 +253,19 @@ test('a drive hangs while its file is read: the other deletions go on', async (t
 test('how long each deletion waits for its turn', async (t) => {
     const id = await saved();
     const turn = await takeTurn(oneDeletion.ofRun);
-    const now = performance.now.bind(performance);
-    let ahead = 0;
-    t.mock.method(performance, 'now', () => now() + ahead);
+    // the clock of the code stands still, and goes on only when the test says so
+    const start = performance.now();
+    let seconds = 0;
+    t.mock.method(performance, 'now', () => start + seconds * 1000);
     const zip = removeFile(id, { there: 3 }), records = deleteRecords(), run = oneDeletion.ofRun(async () => 'ran').catch((error) => error.message);
-    const open = async (answer) => { await wait(8); return Promise.race([answer.then(() => false), wait(8).then(() => true)]); };
-    await wait(8);
-    const pass = (seconds) => { ahead += seconds * 1000; };
-    pass(1);
-    assert.deepEqual([await open(zip), await open(records), await open(run)], [true, true, true]);
-    pass(4);
-    assert.deepEqual([(await zip).status, await open(records), await open(run)], [409, true, true], '5 seconds');
-    pass(40);
-    assert.deepEqual([await open(records), await open(run)], [true, true]);
-    pass(15);
-    assert.deepEqual([(await records).status, await open(run)], [409, true], 'a minute');
-    pass(200);
-    assert.equal(await open(run), true);
-    pass(60);
-    assert.deepEqual([await open(run), await run], [false, 'Another deletion did not end.'], '5 minutes');
+    const says = (answer, ms) => Promise.race([answer.then((value) => value.status || value), wait(ms).then(() => 'waits')]);
+    await wait(50); // all three ask for the turn
+    for (const [at, ...wanted] of [[4.9, 'waits', 'waits', 'waits'], [5.1, 409, 'waits', 'waits'], [59.9, 409, 'waits', 'waits'], [60.1, 409, 409, 'waits'], [299.9, 409, 409, 'waits'], [300.1, 409, 409, 'Another deletion did not end.']]) {
+        seconds = at;
+        const said = [];
+        for (const [n, answer] of [zip, records, run].entries()) said.push(await says(answer, wanted[n] === 'waits' ? 50 : 5000));
+        assert.deepEqual(said, wanted, `${at} seconds`);
+    }
     turn.end();
 });
 

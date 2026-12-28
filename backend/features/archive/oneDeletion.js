@@ -32,7 +32,7 @@ async function ofFile(id, work, isThere) {
     const note = () => query('UPDATE visitor_archives SET file_deleted_at = UTC_TIMESTAMP() WHERE id = ?', [id]);
     return inTurn(async (still) => {
         const [before] = await query('SELECT file_deleted_at FROM visitor_archives WHERE id = ?', [id]);
-        await note();
+        await note().catch(() => { throw refusal('The database did not answer, so the file was not deleted. Try again.'); });
         try { await work(still); } catch (error) {
             if (error.status === 409 || await isThere()) await query('UPDATE visitor_archives SET file_deleted_at = ? WHERE id = ?', [before.file_deleted_at, id]).catch(() => {}); // the file stays
             throw error;
