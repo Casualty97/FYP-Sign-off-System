@@ -98,7 +98,7 @@ test('a run keeps the results in memory and writes one row per result', async ()
 });
 
 test('the mail login is checked every 30 minutes, and an account that is not set up is unknown', async () => {
-    const notSetUp = { key: 'email', status: 'down', summary: 'Cannot log in to the mail server', detail: { sender: undefined, error: 'Gmail config missing user/pass' }, latencyMs: 3 };
+    const notSetUp = { key: 'email', status: 'off', summary: 'Mail is not set up', detail: { code: 'not-set-up' }, latencyMs: null };
     const { recorder, calls, advance } = fakes({ email: notSetUp });
     const first = await recorder.runNow();
     assert.equal(first.results.find((r) => r.key === 'email').status, 'unknown');
@@ -123,7 +123,7 @@ test('the mail login is checked every 30 minutes, and an account that is not set
 
     const timedOut = { key: 'email', status: 'down', summary: 'Cannot reach the mail server', detail: { error: 'SMTP check timed out after 15000 ms' }, latencyMs: null };
     const other = fakes({ email: timedOut });
-    assert.equal((await other.recorder.runNow()).results.find((r) => r.key === 'email').status, 'unknown', 'no sender in the detail counts as not set up');
+    assert.equal((await other.recorder.runNow()).results.find((r) => r.key === 'email').status, 'down', 'a check that names no sender is a fault too, for example one of a damaged file');
     const loginFailed = { ...timedOut, detail: { sender: 'kiosk@example.com', error: 'Invalid login' } };
     const failing = fakes({ email: loginFailed });
     assert.equal((await failing.recorder.runNow()).results.find((r) => r.key === 'email').status, 'down');
@@ -395,6 +395,9 @@ test('a mail account that got lost stays down, and an answer that is not known i
     advance(60 * 1000);
     await recorder.runNow();
     assert.equal(calls.email, 9, 'then every 30 minutes again');
+    mail = { ...EMAIL_OK, cached: true }; // a page asked up to 5 minutes before
+    for (const wait of [EMAIL_EVERY_MS, EMAIL_EVERY_MS - 5 * 60 * 1000]) { advance(wait); await recorder.runNow(); }
+    assert.equal(calls.email, 11);
 });
 
 test('a mail retry that was waiting when the PC slept runs on the wake round, then once more', async () => {
