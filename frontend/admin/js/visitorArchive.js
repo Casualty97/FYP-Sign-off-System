@@ -932,7 +932,7 @@ async function vaPutSettings(settings, password) {
             if (vaSaveConfirm) vaEndConfirm();
             vaShowError(target, vaSentence(error.message));
         } else if (!error.status) {
-            uiAlert({ title: 'It is not known what is saved', message: 'The server did not answer, so your changes can be saved or not. When it runs again, load the page (F5) and look at the settings.' });
+            uiAlert({ title: 'It is not known what is saved', message: 'The server did not answer, so your changes may or may not be saved. When it runs again, load the page (F5) and look at the settings.' });
         } else if (error.body && error.body.changed) {
             uiAlert({ title: 'Nothing was saved', message: error.message });
         } else {
