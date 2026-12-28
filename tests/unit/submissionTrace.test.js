@@ -143,6 +143,15 @@ test('the outcome kept for each kind of reply, and no row for a submission turne
     assert.equal(outcomeFor(400, true, false), null);
 });
 
+test('the route gives the tries of one visitor the same number (visitNumbers.js)', async (t) => {
+    const store = rowsStore(), app = await startApp(createTracer(store, { tracingOn: () => true }), openGate());
+    t.after(app.close);
+    const send = (name, more) => post(app.url, { ...more, userData: { name, email: `${name}@example.com` } });
+    for (const [name, more] of [['ann', { fail: true }], ['ben', { fail: true }], ['ann', {}], ['ann', { fail: true }]]) { await (await send(name, more)).text(); await settle(); }
+    await waitFor(() => store.rows.length === 4);
+    assert.deepEqual(store.rows.map((row) => [row.outcome, row.visit && row.visit.split('-')[1]]), [['error', '1'], ['error', '2'], ['saved', '1'], ['error', '3']]);
+});
+
 test('each step keeps its first time, only a real feedback id counts, and the row is written once', async () => {
     const store = rowsStore();
     const { clock, tracer } = clockTracer(store);
