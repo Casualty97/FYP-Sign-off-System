@@ -414,12 +414,19 @@ test('somebody who goes on in the sheet before its lines are there is not moved'
     const p = await sheet();
     await p.press(`[data-rf="${keyOf(p, KEYS.after)}"]`);
     const slow = async () => { const q = browser((await world()).cards); Object.assign(q, { entries: p.entries.map((e) => ({ ...e })), at: p.at, trace: p.trace, around: p.around, hold: /around/ }); q.run('reopenAdminPageFromAddress()'); await settle(); await q.escape(); return q; };
-    const waits = await slow(), goes = await slow();
+    const waits = await slow(), goes = await slow(), next = await slow();
     assert.deepEqual([waits.key(), goes.key()], ['close', 'close'], 'until then the keyboard is on the X of the sheet');
     await goes.press('[data-rf="steps"]');
     for (const q of [waits, goes]) await q.asks.filter((a) => /around/.test(a.url)).at(-1).send(p.around);
     assert.deepEqual([waits.key(), waits.inner.scrollTop], [keyOf(waits, KEYS.after), 480]);
     assert.deepEqual([goes.key(), goes.inner.scrollTop], ['steps', 0]);
+    // and the sheet that is opened next, from its row, starts at its top with its folds closed
+    await next.escape();
+    next.trace = p.trace;
+    next.run(`rfShow('9', ${JSON.stringify(p.trace)}, 'row', '41')`);
+    await settle();
+    await next.asks.filter((a) => /around/.test(a.url)).at(-1).send(p.around);
+    assert.deepEqual([next.seen(), next.key(), next.inner.scrollTop, next.open()], ['sheet', 'close', 0, []]);
 });
 
 test('another address, another page and the end of the session close the file with its sheet', async () => {
@@ -431,6 +438,11 @@ test('another address, another page and the end of the session close the file wi
     }
     const p = await sheet();
     await p.press(`[data-rf="${keyOf(p, KEYS.then)}"]`);
+    const q = await sheet();
+    await q.press(`[data-rf="${keyOf(q, KEYS.then)}"]`);
+    q.run('rfLeave(); miOpenFile(2)');
+    await settle();
+    assert.deepEqual([q.seen(), q.run('mi.fileId')], ['file', '2'], 'a file that is opened on the page at the same moment stays');
     p.trace = { ...p.trace, id: 10, feedback_id: 42 };
     await p.follow('#signoff=42');
     assert.deepEqual([p.seen(), p.run('rf.key'), p.inner.inert, p.file.parentNode.id], ['sheet', '42', false, 'maintenance-page']);
