@@ -157,6 +157,7 @@ test('a disk that hangs is a photo fault, never a sign off that is down, and its
         const answer = await check.run({ trigger: 'button' });
         assert.deepEqual([answer.state, answer.summary, answer.detail.photo, calls.save, writes < 2], ['warn', PHOTO_FAILED, 'no answer in 0.3 s', i, true]);
     }
+    for (let i = 0; i < 400 && !goOn; i++) await new Promise((resolve) => { setTimeout(resolve, 25); }); // its folder can still be on the way
     assert.equal(writes, 1);
     goOn();
     // the folder is a real one, so on a busy PC a check can still say that it got no answer. It is asked again, never timed
