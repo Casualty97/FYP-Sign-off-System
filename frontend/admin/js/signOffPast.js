@@ -220,6 +220,8 @@ const signOffPast = (() => {
         if (s.paused) return `${known}. The checks paused around this sign off, so ${NOBODY}`;
         if (s.past && s.to === null) return `${known}. When it ended is not recorded, so ${NOBODY}`;
         if (T < s.by) return `${s.past ? `${known}. ` : ''}It began ${between}, so ${NOBODY}`;
+        // nobody looked for longer than the page calls a gap, for example over a night
+        if (s.gap) return `It was found ${at(s.gap[0], T)} and next ${at(s.gap[1], T)}. No check of it is recorded in between, so ${NOBODY}`;
         if (s.last === undefined) return `${known}, and ${NOBODY}`;
         return `${known}. ${none(s.last) ? `Which check failed last ${s.unread ? 'could not be read' : 'is not recorded'}` : `The last check that failed ran ${at(s.last, T)}`}${none(s.answeredBy) ? '' : `, and the database answered again by ${clock(s.answeredBy, T)}`}.${none(s.last) ? '' : OLD} So ${NOBODY}`;
     }
