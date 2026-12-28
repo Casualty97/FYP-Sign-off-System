@@ -208,24 +208,26 @@ function placeOf(s, inc, read, T, saved, closed = null) {
     // good one
     const rounds = own ? [] : (read.health || []).map((r) => r.t).filter((t) => t > began && t < s.from);
     const a = own ? (before ? before.t : began) : Math.max(began, ...rounds.filter((t) => t <= T)), b = own ? after && after.t : Math.min(s.from, ...rounds.filter((t) => t > T));
-    const hole = !wall && b - a > HOLE_MS, untold = looks.some((r) => untoldOk(r) && r.t > a && r.t < b);
-    if (b && !hole && !untold) return { began, good, by, last, ...sure, during: true };
+    const untold = (from, to) => looks.some((r) => untoldOk(r) && r.t > from && r.t < to), all = [a, ...failed.map((r) => r.t).filter((t) => t > a && t < b), b];
+    const hole = wall || !b ? -1 : all.findIndex((t, i) => all[i + 1] - t > HOLE_MS), pause = own && hole >= 0 ? all.slice(hole, hole + 2) : null;
+    if (b && hole < 0 && !untold(a, b)) return { began, good, by, last, ...sure, during: true };
     if (blind || cut || ((path ? read.walksLost : mail && read.mailLost) && s.to > read.to) || (!own && read.health === null)) return { began, good, by, last: null, ...sure, during: null, unread: true };
     // The last check that failed is only named when every check of the fault was read, up to its end or up to now, and none is missing
     // after that one, because an older time would be a wrong one. Without a failed row it is only "not recorded" when they were read
     // from began on. No row says that a check after the opening was slow
     const close = s.to ?? read.at, then = row && looks.find((r) => r.t > row.t), tail = looks.filter((r) => r.bad && r.t <= close + SEC).pop();
     const whole = inc.kind !== 'slow' && close <= readTo + SEC && (row ? row === tail && (then ? then.t : close) - row.t <= HOLE_MS : began >= read.from - playback.LEAD_MS);
-    return { began, good, by, ...(own && !whole ? {} : { last }), ...sure, during: null, ...(own && hole ? { gap: [a, b] } : {}) };
+    return { began, good, by, ...(own && !whole ? {} : { last }), ...sure, during: null, ...(pause && !untold(...pause) ? { gap: pause } : {}) };
 }
 
-// Whether a check had judged a fault before it closed without anybody: the last one before that was fine. A System Health fault and
-// one of the disk stay open until a check has looked. The others can also close when nobody looks at their part any more
+// Whether a check had judged a fault before it closed without anybody: the last one before that was fine, and it ran shortly
+// before. A System Health fault and one of the disk stay open until a check has looked. The others can also close when nobody
+// looks at their part any more
 function judged(inc, read, s) {
     if (['services', 'disk'].includes(inc.detector)) return true;
     if (s.to > read.walksTo) return false;
     const own = (looksAt(inc, read, s) || []).filter((r) => r.bad !== null && r.t <= s.to + SEC).pop();
-    return !!own && !own.bad && own.t > s.from;
+    return !!own && !own.bad && own.t > s.from && s.to - own.ran <= HOLE_MS;
 }
 
 // The checks after the hour, up to the last opening or closing there of a fault that can belong to the sign off by its own words:

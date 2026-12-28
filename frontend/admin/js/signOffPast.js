@@ -210,12 +210,12 @@ const signOffPast = (() => {
     function placeSays(s, T, data) {
         if (s.began === null) return `When it began ${data.starts === false ? 'could not be read' : 'is not recorded'}.`;
         const NOBODY = 'nobody knows whether it was there at this sign off.', began = clock(s.began, T), first = T >= s.began ? clock(s.by, T) : began;
-        const known = s.past && s.to !== null ? `It is recorded from ${began} to ${clock(s.to, T)}` : s.past ? `It began ${at(s.began, T)}` : `It had begun by ${began}`;
+        const known = s.past && s.to !== null ? `It is recorded from ${began} to ${clock(s.to, T)}` : s.past && none(s.by) ? `It began ${at(s.began, T)}` : `It had begun by ${began}`;
         // old: how much older than its check an answer about the mail login can be
         const from = none(s.good) ? null : clock(s.good - (s.old || 0), T), OLD = s.old ? ` Its answer can be up to ${s.old / MIN} minutes old.` : '';
         const between = from === null ? `at ${first} or before` : from === first ? `at about ${first}` : `between ${from} and ${first}`;
         if (s.during) return `${known}, so it was going on during this sign off.`;
-        if (s.saved && s.began > T) return `This sign off was still saved, so the fault began after it. ${s.past || s.first ? `The first check that failed ran ${at(s.began, T)}` : `It had begun by ${began}`}.`;
+        if (s.saved && s.began > T) return `This sign off was still saved, so the fault began after it. ${s.first ? `The first check that failed ran ${at(s.began, T)}` : known}.`;
         if (s.saved) return s.past && !none(s.last) && s.last <= T ? `${known}. The database answered again by the time this sign off was saved.${none(s.answeredBy) && !none(s.reached) ? ` The first check that reached it ran ${at(s.reached, T)}.` : ''}` : `${known}, but this sign off was saved all the same.`;
         if (s.during === false && s.began <= T) return `${known}, so it was over before this sign off.`;
         if (s.during === false) return s.past ? `${known}, after this sign off.${s.to === null ? ' When it ended is not recorded.' : ''}` : `It began ${between}, after this sign off.`;
@@ -287,8 +287,8 @@ const signOffPast = (() => {
         return Object.keys(FAILS).flatMap((key) => {
             const own = rows.filter((r) => r.key === key).sort((a, b) => a.t - b.t), n = own.length, end = n && own[n - 1].t, steps = atSteps([...new Set(own.flatMap((r) => r.steps))]);
             if (!n) return [];
-            // the last one of the hour is only the last one when a check after it is there
-            const ended = data.to >= now || list(key === 'walk' ? data.walks : data.health).some((r) => (key === 'walk' || r.key === key) && r.t > end);
+            // the last one of the hour is only the last one when the next check, or now, came shortly after it
+            const next = Math.min(...list(key === 'walk' ? data.walks : data.health).filter((r) => (key === 'walk' || r.key === key) && r.t > end).map((r) => r.t), data.to >= now ? now : Infinity), ended = next - end <= 15 * MIN;
             const kind = `${key === 'walk' ? 'visitor path' : 'System Health'} check`;
             return [{ label: 'Checks', at: own[0].t, name: FAILS[key], tone: 'bad', text: `${n === 1 ? 'A check failed' : `${n} checks failed`}${steps}.${n === 1 || !ended ? '' : ` The last one ran ${at(end, T)}.`}${whole ? ` ${NO_FAULT}` : ''}`,
                 proof: n === 1 ? `The ${kind} of ${of(end, T)} says so.` : `The ${kind}s between ${of(own[0].t, T)} and ${of(end, T)} say so.` }];
@@ -319,7 +319,9 @@ const signOffPast = (() => {
         // the path checks since then have used an older save test again
         const saves = list(data.walks).filter((w) => w.t > T && w.t <= to).flatMap((w) => list(w.steps).filter((s) => s.key === 'save'));
         if (!nobody && told.failed && saves.length && saves.every((s) => s.state === 'ok' && !(time(s.testedAt) > T))) {
-            out.push(saves.every((s) => s.testedAt) ? 'Saving was not tested again in that time.' : `Whether saving was tested again in that time ${untested(data)}.`);
+            // the path checks can have stopped before the others
+            const newest = Math.max(...list(data.walks).filter((w) => w.t <= to).map((w) => w.t));
+            out.push(saves.every((s) => s.testedAt) ? `Saving was not tested again ${open - newest > 15 * MIN ? `by ${clock(newest, T)}` : 'in that time'}.` : `Whether saving was tested again in that time ${untested(data)}.`);
         }
         if (nobody) out.push(unread ? `The checks after it could not be read, so ${lost}` : gone ? `The checks of that time are no longer kept, so ${lost}` : `No check is recorded after this sign off, so ${lost}`);
         else if (open < to) out.push(`${NONE} is recorded after that, so ${lost}`);
