@@ -14,15 +14,13 @@ function kiosk(causes, { opened, alarm, known }) {
     const active = (kinds, t = w.t) => causes.some((c) => kinds.includes(c.kind) && t >= c.from && t < c.to), log = (t, [message, more]) => w.lines.push({ at: new Date(t).toISOString(), level: 'error', message, ...more });
     function send(t, { visitor, person, big = true }) { // no visitor: a test email of a person, or a Lost and Found report
         const half = active(LOGIN, t) ? 'login' : active(['content'], t) || (visitor && big && active(['some'], t)) ? 'email' : null, own = half === 'email' || !coded;
-        if (person && !visitor) w.test = { ok: !half, at: t + 9 }; if (!half) { if (visitor) visitor.out = t; else if (person) w.kept = null; return true; }
-        log(t, [`${visitor ? 'Failed to send email' : person ? 'Email service test failed' : 'Error sending Lost & Found alert email'}: x`]);
+        if (person && !visitor) w.test = { ok: !half, at: t + 9 }; if (!half) { if (visitor) visitor.out = t; else if (person) w.kept = null; return true; } log(t, [`${visitor ? 'Failed to send email' : person ? 'Email service test failed' : 'Error sending Lost & Found alert email'}: x`]);
         log(t + 1, [LINES[half][0], coded && LINES[half][1]]); if (!person) log(t + 2, ['❌ Thank-you email failed: x']);
         if (visitor) { visitor.failed = true; if (person) w.tries.push({ visitor, at: t, own }); } if (!(w.last?.at > t)) w.last = { at: t, own, person }; return false;
     }
     const check = (t) => { const newest = w.visitors.slice(-3); w.kept = { at: t, code: active(LOGIN, t) ? 'refused' : newest.length === 3 && newest.every(lost) ? 'not-sent' : 'ready' }; };
     function minute(t) {
-        for (const c of mails) {
-            const still = c.quiet && t > NOW - 3 * MIN, on = active([c.kind], t), visitor = c.who === 'visitor';
+        for (const c of mails) { const still = c.quiet && t > NOW - 3 * MIN, on = active([c.kind], t), visitor = c.who === 'visitor';
             if (c.kept && t >= c.kept) c.kept = check(c.kept);
             if (!still && on) send(t, { visitor: visitor && newVisitor(t) }); if (!still && c.others && (c.kind === 'some' || !on)) send(t + 20000, { visitor: newVisitor(t + 20000), big: false });
             if (c.again && c.againAt <= t) { send(t + 30000, { person: true, visitor: visitor && !c.again.includes('test') && w.visitors.find(lost) }); if (c.again === 'try test') send(t + 35000, { person: true }); c.again = null; }
@@ -76,8 +74,7 @@ test('a person who follows the main step repairs every cause and every pair of c
     const wrong = [], pairs = OTHERS.flatMap((one, i) => [[one], ...OTHERS.slice(i + 1).map((two) => [one, two])]), turn = { n: 0 }, email = (times = 1) => EMAILS[((turn.n += 7) * times) % EMAILS.length]; // the emails in turn, so all of them come
     const runs = cross({ opened: [3 * MIN, 7 * MIN, 30 * MIN], alarm: [true, false], known: [true, false] }).flatMap((flags, f) => [...EMAILS.filter((mail, i) => Math.floor(i / 5) % 4 === f % 4).map((mail) => [mail]), ...pairs, ...pairs,
         ...OTHERS.flatMap((one) => Array.from({ length: 18 }, () => [email(), one])), ...Array.from({ length: 40 }, () => [email(), email(13)])].filter(([a, b]) => a.kind !== b?.kind).map((list, i) => [list, i % 2 ? [1, 5] : [4, 1], flags]));
-    for (const [list, sizes, flags] of runs) {
-        const said = await follow(list.map((c, i) => timed(c, flags.opened, sizes[i])), flags); if (said) wrong.push(`${said} | ${JSON.stringify([list, sizes, flags])}`);
+    for (const [list, sizes, flags] of runs) { const said = await follow(list.map((c, i) => timed(c, flags.opened, sizes[i])), flags); if (said) wrong.push(`${said} | ${JSON.stringify([list, sizes, flags])}`);
     }
     assert.deepEqual(wrong.slice(0, 5), [], `${wrong.length} of ${runs.length} wrong`);
 });

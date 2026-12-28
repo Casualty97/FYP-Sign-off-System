@@ -41,7 +41,7 @@ function start(t, { file, verify, sent, emails = [] }) {
 async function mailPage(kiosk, query = '') {
     const { status } = (await request(kiosk, 'GET', `/api/admin/email/status${query}`, { session: { user: { id: 1, role: 'system_admin' } } })).body;
     const page = vm.createContext({ console, document: { getElementById: () => null }, emailAgo: () => 'today', setEmailHeld() {}, setEmailHealth: (...args) => { page.said = args; }, fetch: async () => ({ ok: true, json: async () => ({ success: true, status }) }) });
-    await vm.runInContext(`${/async function loadEmailHealth[\s\S]*?\n\}/.exec(read('frontend/admin/js/email.js'))[0]}\nloadEmailHealth();`, page);
+    await vm.runInContext(`${/async function loadEmailHealth[\s\S]*?\n\}/.exec(read('frontend/admin/js/email.js'))[0]}\nloadEmailHealth(${query.length > 0});`, page);
     return { status, code: status.state.code, tone: page.said[0], line: page.said[1], next: page.said[2] };
 }
 
@@ -183,6 +183,7 @@ test('many checks make few logins: calls at the same moment share one, and a for
     const ask = async (...forced) => { logins = 0; return [(await Promise.all(forced.map((force) => checkEmail(force)))).map((check) => Boolean(check.cached)), logins]; };
     assert.deepEqual([await ask(true, true, false), t.mock.timers.tick(MINUTE - 1), await ask(true, true), t.mock.timers.tick(1), await ask(true, true)], [[[false, false, false], 1], undefined, [[true, true], 0], undefined, [[false, false], 1]]);
     assert.deepEqual([kiosk.write(account('second')), await ask(true), real('email/state').forget(), await ask(true), await ask(true)], [undefined, [[false], 1], undefined, [[false], 1], [[true], 0]], 'another account, and a test email that went out');
+    assert.match((await mailPage(kiosk, '?refresh=1')).next, /That login is less than a minute old, so no new one was made\. Press Check again in a minute\.$/);
     kiosk.verify = () => new Promise((resolve) => { ends.push(resolve); });
     const asked = [t.mock.timers.tick(MINUTE), checkEmail(true), checkEmail(true), real('email/state').forget(), checkEmail(true), kiosk.write(account('third')), checkEmail(true)];
     await settle(3).then(() => ends.forEach((end) => end()));

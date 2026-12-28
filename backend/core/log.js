@@ -129,7 +129,7 @@ function captureEvents(processName, { dir = LOG_DIR, maxBytes = 5 * 1024 * 1024 
         if (typeof args[0] === 'string' && args[0].startsWith(SKIP_PREFIX)) return;
         try {
             const message = withoutVisitor(util.format(...args)).slice(0, MAX_MESSAGE_CHARS);
-            const line = `${JSON.stringify({ at: new Date().toISOString(), process: processName, level, message, ...codesOf(args.find((arg) => arg instanceof Error || typeof arg?.code === 'string') || { code: args.find(isCode) }) })}\n`;
+            const line = `${JSON.stringify({ at: new Date().toISOString(), process: processName, level, message, ...codesOf(args.find((arg) => arg instanceof Error || typeof arg?.code === 'string') || { code: args.find((arg) => isCode(arg) && (Object.hasOwn(require('os').constants.errno, arg) || /^(?:ER|PROTOCOL)_/.test(arg))) }) })}\n`;
             if (size >= maxBytes) {
                 // one older file is kept; when the rename fails the file just grows and the rename is tried again next time
                 try { fs.renameSync(file, `${file}.1`); size = 0; } catch { /* ignore */ }

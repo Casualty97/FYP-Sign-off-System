@@ -40,12 +40,12 @@ test('a refused login, a refused email and a database that is not there keep the
     const errors = [await refused('535 5.7.8 Username and Password not accepted'), await refused('235 2.7.0 Accepted'), await new Promise((resolve) => require('mysql2').createConnection({ host: '127.0.0.1', port: 1 }).on('error', resolve))];
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'error-parts-')), printed = t.mock.method(console, 'error', () => {}), capture = require('../../backend/core/log').captureEvents('server', { dir });
     t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-    const LINES = [['Error details:', errors[0]], ['Error details:', errors[1]], ['❌ Error fetching users:', errors[2]], ['❌ The email could not be sent again:', 'ENOENT'], ['Thank-you email failed:', errors[1].message], ['Made up:', { code: 'lower', responseCode: 99, fatal: 1 }]];
+    const LINES = [['Error details:', errors[0]], ['Error details:', errors[1]], ['❌ Error fetching users:', errors[2]], ['❌ The email could not be sent again:', 'ENOENT'], ['Thank-you email failed:', errors[1].message], ['No admin:', 'MARY'], ['Made up:', { code: 'lower', responseCode: 99, fatal: 1 }]];
     try { LINES.forEach((args) => console.error(...args)); } finally { capture.stop(); }
     assert.deepEqual(printed.mock.calls.map((call) => call.arguments), LINES, 'what the terminal shows stays as it is');
     const kept = fs.readFileSync(capture.file, 'utf8').trim().split('\n').map((line) => JSON.parse(line)), reader = require('../../backend/features/aiops/logReader').createLogReader([capture.file]); reader.load();
-    for (const events of [kept, reader.events(1)]) assert.deepEqual(events.map(({ at, process, level, message, ...rest }) => (at && process && level && message ? rest : null)), [{ code: 'EAUTH', responseCode: 535 }, { code: 'EMESSAGE', responseCode: 552 }, { code: 'ECONNREFUSED', fatal: true }, { code: 'ENOENT' }, {}, {}]);
-    assert.deepEqual(kindsOf(kept).map((kind) => [kind.part, kind.code]), [['email', 'EAUTH 535'], ['email', 'EMESSAGE 552'], ['database', 'ECONNREFUSED'], ['email', 'ENOENT'], ['email', null], [null, null]]);
+    for (const events of [kept, reader.events(1)]) assert.deepEqual(events.map(({ at, process, level, message, ...rest }) => (at && process && level && message ? rest : null)), [{ code: 'EAUTH', responseCode: 535 }, { code: 'EMESSAGE', responseCode: 552 }, { code: 'ECONNREFUSED', fatal: true }, { code: 'ENOENT' }, {}, {}, {}]);
+    assert.deepEqual(kindsOf(kept).map((kind) => [kind.part, kind.code]), [['email', 'EAUTH 535'], ['email', 'EMESSAGE 552'], ['database', 'ECONNREFUSED'], ['email', 'ENOENT'], ['email', null], [null, null], [null, null]]);
 });
 test('lines are counted by their text without its values and by their part, and an incident keeps five kinds', () => {
     const now = Date.parse('2026-12-28T04:00:00Z'), event = (ago, message, code, more) => ({ at: new Date(now - ago * 1000).toISOString(), level: 'error', message, code, ...more });

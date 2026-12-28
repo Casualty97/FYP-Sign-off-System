@@ -208,7 +208,7 @@ async function loadEmailHealth(refresh) {
       incomplete: 'A part of the login is missing. Enter the account again below and save.',
       refused: 'The kiosk cannot send email. Check the account below, save, then Check again.'
     }[s.state.code] || 'The kiosk cannot send email just now. The login itself may be fine, so leave it as it is. If this goes on, the Maintenance & Diagnostics page says what to do.';
-    setEmailHealth({ ok: 'ok', warn: 'warn', down: 'down' }[s.state.status] || 'muted', headline, [...more, next].join('. '), counts, time);
+    setEmailHealth({ ok: 'ok', warn: 'warn', down: 'down' }[s.state.status] || 'muted', headline, [...more, next + (refresh && s.login.cached ? ' That login is less than a minute old, so no new one was made. Press Check again in a minute.' : '')].join('. '), counts, time);
   } catch (err) {
     console.error(err);
     setEmailHeld(null);

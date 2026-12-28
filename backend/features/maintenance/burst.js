@@ -19,11 +19,11 @@ const TRIES_SQL = `SELECT /*+ MAX_EXECUTION_TIME(2000) */ a.target_id AS id, a.c
 function linesOf({ incident, events, opened, now }) {
     const { top = [], value = 0 } = incident.evidence || {};
     const own = events.filter((e) => e.level === 'error').map((e) => ({ ...e, t: ms(e.at) })).filter((e) => e.t >= opened - BEFORE_MS && e.t <= now).sort((a, b) => b.t - a.t);
-    const to = own.length ? own[0].t : null, window = own.filter((e) => e.t > to - BEFORE_MS), mails = own.filter((e) => partOf(e) === 'email');
+    const to = own.length ? own[0].t : null, window = own.filter((e) => e.t > to - BEFORE_MS), mails = own.filter((e) => partOf(e) === 'email'), earlier = mails[0]?.t <= to - BEFORE_MS ? kindsOf(mails.filter((e) => e.t > mails[0].t - BEFORE_MS)) : [];
     const kinds = own.length ? kindsOf(window) : top.map(({ template, count, part }) => ({ line: template, count, part: part === undefined ? partOf({ message: template }) : part, at: null, code: null }));
     const newest = own.length ? kindsOf(mails.slice(0, 1))[0] : kinds.find((k) => k.part === 'email'), coded = mails.find((e) => DETAILS.test(e.message)) || mails.find((e) => e.code), login = mails.find((e) => e.code && failedHalf(e) === 'login'), staff = mails.find((e) => TO_STAFF.test(e.message));
     const email = newest ? { at: newest.at, line: newest.line, half: failedHalf(coded), code: coded ? kindsOf([coded])[0].code : null, staffAt: staff && failedHalf(detailsAt(mails, staff.t)) === 'email' ? staff.t : 0 } : null;
-    return { own, total: own.length ? window.length : value, from: own.length ? window.at(-1).t : null, to, kinds, email, failedLoginAt: login ? login.t : null, ...(!own.length && { why: 'the log has no lines of this incident' }) };
+    return { own, total: own.length ? window.length : value, from: own.length ? window.at(-1).t : null, to, kinds, earlier, email, failedLoginAt: login ? login.t : null, ...(!own.length && { why: 'the log has no lines of this incident' }) };
 }
 function createBurst(given = {}) { // it can replace every reader, the clock and the time limit (the unit tests)
     const db = () => require('../../core/db'), engine = () => require('../aiops/engine'), d = {

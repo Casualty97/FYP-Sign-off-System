@@ -14,8 +14,7 @@ const DATABASE = ['ER_ACCESS_DENIED_ERROR', 'ER_DBACCESS_DENIED_ERROR', 'ER_NOT_
 function partOf(event) {
     const text = String(event.message || '').replace(/^[^A-Za-z]+/, ''), code = event.code || /^(?:Error: )?([A-Z][A-Z0-9_]{2,60}):/.exec(text)?.[1] || '';
     if (ROOM.includes(code)) return 'room'; // also while an email is sent: the full drive is the cause
-    if (EMAIL_LINES.some((start) => text.startsWith(start))) return 'email';
-    if (UPDATE.includes(code)) return 'update';
+    if (EMAIL_LINES.some((start) => text.startsWith(start))) return 'email'; if (UPDATE.includes(code)) return 'update';
     // the kiosk's own words for it (core/readGuard.js and answerLimit.js). The mail server and others have the same code
     if (code === 'ETIMEDOUT' && /(?:^|: )(?:The database (?:does not answer|did not answer|has not yet answered)|MySQL gave no answer)/.test(text)) return 'database';
     if (/: (?:\d+ statements hang in MySQL, |Connection lost: The server closed the connection|Can't add new command when connection is in closed state)/.test(text)) return 'database';
@@ -28,11 +27,9 @@ function kindsOf(events) {
     for (const event of [...events].sort((a, b) => (a.at > b.at) - (a.at < b.at))) {
         const first = firstLine(event.message), key = `${first.replace(/\d/g, '0')}\n${event.code} ${event.fatal}`; // a flood has 50,000 lines: those that differ only in their digits are cleaned once
         if (!seen.has(key)) {
-            const kind = { line: templateOf(first), count: 0, part: partOf(event), at: 0, code: null }, name = `${kind.part} ${kind.line}`;
-            seen.set(key, kinds.get(name) || kinds.set(name, kind).get(name));
+            const kind = { line: templateOf(first), count: 0, part: partOf(event), at: 0, code: null }, name = `${kind.part} ${kind.line}`; seen.set(key, kinds.get(name) || kinds.set(name, kind).get(name));
         }
-        const kind = Object.assign(seen.get(key), { at: new Date(event.at).getTime() });
-        kind.count++; if (event.code) kind.code = [event.code, event.responseCode].filter(Boolean).join(' ');
+        const kind = Object.assign(seen.get(key), { at: new Date(event.at).getTime() }); kind.count++; if (event.code) kind.code = [event.code, event.responseCode].filter(Boolean).join(' ');
     }
     return [...kinds.values()].sort((a, b) => b.count - a.count);
 }
