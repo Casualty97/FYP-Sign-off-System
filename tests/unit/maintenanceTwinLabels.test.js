@@ -21,7 +21,7 @@ const SIDES = ['N', 'S', 'W', 'E', 'NW', 'NE', 'SW', 'SE'];
 function stageOf({ shapes, labels, notes = [], w = 900, h = 400, compact = false }) {
     const page = vm.createContext({ W: w, H: h, GAP: 11, LABELS: new Map(), outlines: () => shapes, noteBoxes: () => notes, isCompact: () => compact });
     const names = ['areaOf', 'cutAt', 'covered', 'edgeOf', 'labelBox', 'lineOf', 'meetsBox', 'slides', 'waysOf', 'placeAt', 'clash', 'arrangeOnce', 'arrange'];
-    vm.runInContext([...['OUT', 'OUT_FAR', 'STEP', 'ORDER', 'BAD', 'TOUCH', 'CROSS', 'FINE', 'COVER', 'KIND', 'NEARER'].map(row), ...names.map(fn)].join('\n'), page);
+    vm.runInContext([...['OUT', 'OUT_FAR', 'STEP', 'ORDER', 'BAD', 'TOUCH', 'CROSS', 'FINE', 'COVER', 'KIND', 'NEARER', 'STAY'].map(row), ...names.map(fn)].join('\n'), page);
     for (const [key, v] of Object.entries(labels)) {
         const s = shapes[key], L = { key, on: true, w: v.w || 90, h: v.h || 24, x: (s.l + s.r) / 2, y: s.t, dirs: v.dirs || ['N', 'S', 'W', 'E'] };
         L.ways = page.waysOf(L);
@@ -129,16 +129,20 @@ test('what a label keeps off can be one thing or a list', () => {
     assert.deepEqual([...page.avoidEls], []);
 });
 
-// the camera search with a fake scene: cost(n) is what the labels cost n steps back from the closest view
-function fitOf(cost, { compact = true, fits = () => true, wrong = () => 0 } = {}) {
+// the camera search with a fake scene: cost(n, lean) is what the labels cost n steps back from the closest view, good(n, lean)
+// whether each found a good place. more: the labels have the extra line of the larger view, lean is set while it is left out
+function fitOf(cost, { compact = true, fits = () => true, wrong = () => 0, good = () => true, more = '[]' } = {}) {
     let step = 0;
+    const on = new Set(), lean = () => on.has('is-lean'), label = { on: true, more, w: 0, h: 0, stood: 'an old place' };
     const page = vm.createContext({
-        LABELS: new Map(), CANDIDATES: [[-10, 48], [-14, 31]], CAM: null, measureSizes() {}, noteBoxes: () => [], isCompact: () => compact, placeOne() {}, place() {}, placeLabels() {}, invalidate() {},
-        solve: () => ({ d: 20, t: 'middle' }), aim: (az, el, d) => { step = Math.round(Math.log(d / 20) / Math.log(1.05)); return fits(step) ? 'aimed' : null; }, arrange: (notes, kinds = { t1: 'tablet' }) => ({ total: cost(step) + (kinds.t1 ? wrong(step) : 0) }),
+        LABELS: new Map([['db', label]]), CANDIDATES: [[-10, 48], [-14, 31]], CAM: null, measureSizes() { label.w = lean() ? 100 : 160; label.h = lean() ? 40 : 60; }, noteBoxes: () => [], isCompact: () => compact, placeOne() {}, place() {}, placeLabels() {}, invalidate() {},
+        stage: { classList: { add: (c) => on.add(c), remove: (c) => on.delete(c) } },
+        solve: () => ({ d: 20, t: 'middle' }), aim: (az, el, d) => { step = Math.round(Math.log(d / 20) / Math.log(1.05)); return fits(step) ? 'aimed' : null; },
+        arrange: (notes, kinds = { t1: 'tablet' }) => ({ total: cost(step, lean()) + (kinds.t1 ? wrong(step) : 0) + (label.stood ? 7000 : 0), ok: good(step, lean()) }),
         controls: { target: { copy() {} }, update() {} }
     });
-    vm.runInContext(`${row('BACK')}\n${fn('fit')}\nfit();`, page);
-    return page.CAM;
+    vm.runInContext(`${row('BACK')}\n${row('ROOM')}\n${fn('search')}\n${fn('fit')}\nfit();`, page);
+    return Object.assign(page.CAM, { lean: lean(), label });
 }
 
 test('the scene is drawn as large as its labels allow', () => {
@@ -148,12 +152,97 @@ test('the scene is drawn as large as its labels allow', () => {
     assert.equal(fitOf((n) => (n < 3 ? 5000 : 60)).n, 3);
     // a step back that saves next to nothing is not worth a smaller scene
     assert.equal(fitOf((n) => (n < 1 ? 200 : 100)).n, 0);
+    // in a large stage the labels are small beside the parts, so there a step back has to save more
+    assert.deepEqual([true, false].map((compact) => fitOf((n) => (n < 1 ? 200 : 20), { compact }).n), [1, 0]);
     // a label that seems to name another part is no reason to draw the scene smaller
     assert.equal(fitOf(() => 50, { wrong: (n) => (n < 3 ? 900 : 0) }).n, 0);
     // the scene itself is never cut off, whatever the labels cost
     assert.equal(fitOf(() => 50, { fits: (n) => n >= 2 }).n, 2);
     // and a stage with room for nothing still gets a view
     assert.equal(fitOf(() => 50, { fits: () => false }).d, 20);
+});
+
+test('the labels leave their extra line out where there is no room for it, so the scene stays large and nothing is covered', () => {
+    const more = '[["Answer","9 ms"]]', all = (cost, o) => fitOf(cost, { compact: false, more, ...o });
+    const roomy = all(() => 50);
+    assert.deepEqual([roomy.lean, roomy.n, roomy.label.fw, roomy.label.fh], [false, 0, 160, 60], 'room for all');
+    // with the line a label only finds a place on another part
+    const low = all((n, lean) => (lean ? 50 : 900), { good: (n, lean) => lean });
+    assert.deepEqual([low.lean, low.n, low.label.fw, low.label.fh], [true, 0, 100, 40]);
+    // or the scene would be drawn much smaller; a little smaller is worth the values
+    const far = (steps) => all((n, lean) => (lean || n >= steps ? 50 : 5000));
+    assert.deepEqual([far(3).lean, far(3).n, far(4).lean, far(4).n], [false, 3, true, 0]);
+    // without the line, and in a small stage that never shows it, there is nothing to leave out
+    assert.equal(all(() => 50, { more: '[]', good: () => false }).lean, false);
+    assert.equal(all(() => 50, { compact: true, good: () => false }).lean, false);
+    assert.match(css, /\.mt-twin-stage\.is-lean \.lab \.more \{ display: none; \}/);
+    assert.match(css, /\.mt-twin-stage\.compact \.lab :is\(\.sub, \.more\) \{ display: none; \}/);
+});
+
+test('a label that gets a lot longer or shorter fits the scene again, a small change does not', () => {
+    const fits = (w, h, fw = 100, fh = 40) => {
+        const L = { on: true, w, h, fw, fh }, late = [];
+        const page = vm.createContext({
+            labelsEl: { getClientRects: () => [1] }, sizesDirty: true, measureSizes() {}, CAM: {}, LABELS: new Map(), rq: 0, fitW: 500, setTimeout: (f) => late.push(f), refit() { page.asked = page.fitW; },
+            arrange: () => ({ at: new Map() }), placeDots() {}, asked: null
+        });
+        page.LABELS.set('db', L);
+        L.on = true; L.box = null; L.line = { style: {} };
+        vm.runInContext(fn('layout'), page);
+        page.LABELS.values().next().value.box = { l: 0, t: 0, r: 1, b: 1 };
+        Object.assign(L, { el: { style: {} }, route: { x: 0, y: 0, ex: 0, ey: 0 }, line: { style: {}, setAttribute() {} } });
+        page.layout();
+        late.forEach((f) => f());
+        return page.asked === 0;
+    };
+    assert.equal(fits(110, 40), false, 'one more digit');
+    assert.equal(fits(130, 40), true, 'longer');
+    assert.equal(fits(70, 40), true, 'shorter');
+    assert.equal(fits(100, 58), true, 'one more line');
+    assert.equal(fits(100, 22), true, 'one line less');
+    assert.equal(fits(100, 40, -1, -1), true, 'a tablet that came back');
+});
+
+test('a label stays where it stood until another place is a lot better', () => {
+    const own = box(400, 180, 460, 240), stood = (more, notes) => {
+        const page = stageOf({ shapes: { own, ...more }, labels: { own: { dirs: ['N', 'S'] } }, notes });
+        return { page, L: page.LABELS.get('own') };
+    };
+    // its best place is above the part. It stands below since the view was turned, which costs only a little more
+    const a = stood();
+    a.L.stood = a.L.ways.find((way) => way.dir === 'S' && !way.s && !way.out);
+    assert.ok(place(a.page).at('own').t > own.b, 'it stays below');
+    // the next look starts from there too
+    a.L.stood = null;
+    assert.ok(place(a.page).at('own').b < own.t, 'with no place before it, above');
+    // something comes under it there: it goes
+    const b = stood({ other: box(400, 250, 460, 280) });
+    b.L.stood = b.L.ways.find((way) => way.dir === 'S' && !way.s && !way.out);
+    assert.ok(place(b.page).at('own').b < own.t, 'it leaves a part it would cover');
+    // each layout keeps the places for the next one, and a view that is fitted or eased back starts without them
+    assert.match(fn('layout'), /L\.stood = p\.way;/);
+    assert.equal(code.match(/L\.stood = null/g).length, 3);
+});
+
+test('a line does not run under another label, and a label over a third of another part is no good place', () => {
+    // the only free room for a's label is above b's label, so its line would cross that label
+    const page = stageOf({ shapes: {}, labels: {} }), way = { from: 0, out: 0, cost: 0 };
+    const L = (key, ways) => ({ key, ways });
+    const p = (b, line, more) => ({ box: b, line, cost: 0, cover: 0, side: null, way, ...more });
+    const far = { l: 0, t: 0, r: 40, b: 20 }, mid = { l: 0, t: 50, r: 40, b: 70 }, right = { l: 80, t: 50, r: 120, b: 70 };
+    const A = L('a', [way, { ...way, from: 1, cost: 30 }]), B = L('b', [way]);
+    const at = { a: [p(far, { x: 20, y: 100, ex: 20, ey: 19 }), p(right, { x: 60, y: 60, ex: 81, ey: 60 }, { cost: 30 })], b: [p(mid, { x: 20, y: 90, ex: 20, ey: 69 })] };
+    assert.equal(page.arrangeOnce([B, A], (K, i) => at[K.key][i]).at.get(A).p, at.a[1]);
+    // the first to choose looks again when the others stand
+    assert.equal(page.arrangeOnce([A, B], (K, i) => at[K.key][i]).at.get(A).p, at.a[1]);
+    for (const [cover, ok] of [[0.3, true], [0.4, false]]) assert.equal(page.arrangeOnce([B], () => p(mid, at.b[0].line, { cover })).ok, ok, `${cover} of a part`);
+    // the ring at the foot of a part shows its state, so it belongs to the outline
+    assert.match(fn('readBodies'), /PARTS\[id\]\.ring \? \[PARTS\[id\]\.ring\]/);
+});
+
+test('a finger that moves up or down over the scene scrolls the page', () => {
+    // set after the mouse controls, which take every touch for themselves
+    assert.ok(code.indexOf("canvas.style.touchAction = 'pan-y';") > code.indexOf('new OrbitControls(camera, canvas)'));
 });
 
 test('the scene has the whole card behind its title row, and the row keeps its buttons', () => {

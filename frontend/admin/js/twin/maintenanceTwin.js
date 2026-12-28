@@ -1045,6 +1045,9 @@ const COVER = 1 / 3;
 // The labels of the tablets are also easier to read when all stand on the same side
 const KIND = { t1: 'tablet', t2: 'tablet', t3: 'tablet', admin: 'server', kiosk: 'server', tree: 'wall', pledge: 'wall' };
 const NEARER = 300, SIDE = 60;
+// a label that stands somewhere stays there until another place is better by more than this, so a new value or a small turn
+// does not send the labels around. Each fit of the camera starts without it
+const STAY = 120;
 // every place a label may take, cheapest first: a side further down its list, a slide along that side and a longer line
 // cost a little each. The list only changes with the size of the label, so it is kept between two frames
 function waysOf(L) {
@@ -1077,7 +1080,7 @@ function placeAt(L, way, near, notes, shapes, kinds) {
         // covering another part hides its state, so the share of that part under the label costs too
         if (other) { const share = px / o.area; c += 600 * share; cover = Math.max(cover, share); }
     }
-    return { box: b, line, cost: c, cover, side: kind === 'tablet' ? way.dir[0] : null };
+    return { box: b, line, cost: c, cover, side: kind === 'tablet' ? way.dir[0] : null, way };
 }
 // what two boxes on top of each other cost
 function clash(a, b) {
@@ -1099,6 +1102,7 @@ function arrangeOnce(vis, placeOf) {
                 if (M !== L) c += clash(p.box, o.p.box) + (meetsBox(p.line, o.p.box) ? CROSS : 0) + (meetsBox(o.p.line, p.box) ? CROSS : 0);
                 if (p.side !== null && o.p.side !== null && p.side !== o.p.side) c += SIDE;
             }
+            if (L.stood && (p.way.from !== L.stood.from || p.way.out !== L.stood.out)) c += STAY;
             if (c < cost) { cost = c; best = p; }
         }
         const moved = !at.has(L) || at.get(L).p !== best;
@@ -1148,12 +1152,12 @@ function layout() {
     if (!labelsEl.getClientRects().length) { sizesDirty = true; return; }
     if (sizesDirty) {
         measureSizes();
-        // a label that grew a lot since the fit (a longer state, a tablet that came back) fits the scene again
-        if (CAM && [...LABELS.values()].some((L) => L.on && (L.fw < 0 || L.w > L.fw + 24 || L.h > L.fh + 4)) && !rq) {
+        // a label that is a lot longer or shorter than at the fit (another state, a tablet that came back) fits the scene again
+        if (CAM && [...LABELS.values()].some((L) => L.on && (L.fw < 0 || Math.abs(L.w - L.fw) > 24 || Math.abs(L.h - L.fh) > 4)) && !rq) {
             rq = setTimeout(() => { rq = 0; fitW = 0; refit(); }, 0);
         }
     }
-    arrange();
+    for (const [L, { p }] of arrange().at) L.stood = p.way;
     for (const L of LABELS.values()) {
         const b = L.on ? L.box : null;
         L.line.style.display = b ? '' : 'none';
@@ -1193,7 +1197,7 @@ function mkLabel(key, anchor, dirs, title, em = '') {
     el.append(b, s);
     labelsEl.appendChild(el);
     const line = linesEl.appendChild(document.createElementNS(NS, 'line'));
-    const L = { key, el, t, e, s, line, anchor: new THREE.Vector3(anchor[0], anchor[1], anchor[2]), dirs: [...new Set([...dirs.split(' '), ...ANY])], x: 0, y: 0, on: false, w: 0, h: 0, fw: -1, fh: -1, box: null, route: null, ways: [], m: null, more: '[]' };
+    const L = { key, el, t, e, s, line, anchor: new THREE.Vector3(anchor[0], anchor[1], anchor[2]), dirs: [...new Set([...dirs.split(' '), ...ANY])], x: 0, y: 0, on: false, w: 0, h: 0, fw: -1, fh: -1, box: null, route: null, ways: [], stood: null, m: null, more: '[]' };
     LABELS.set(key, L);
     placeOne(L);
     return L;
@@ -1222,7 +1226,7 @@ function setMore(all) {
         L.more = key;
         if (!L.m) { L.m = document.createElement('span'); L.m.className = 'more'; L.el.append(L.m); }
         L.m.replaceChildren(...list.map(([name, value]) => {
-            const s = document.createElement('s'), b = document.createElement('b');
+            const s = document.createElement('span'), b = document.createElement('b');
             b.textContent = value;
             s.append(name + ' ', b);
             return s;
@@ -1697,8 +1701,8 @@ function solve(az, el) {
     }
     return { d, t };
 }
-// a narrow stage, and a short one (1280 x 650, 1024 x 700), uses the smaller labels without the grey note, because the full
-// size labels of the back parts (Database, Email) found no place inside a stage about 250 px tall
+// a narrow stage, and a short one, uses the smaller labels without the grey note, because the full size labels of the back
+// parts (Database, Email) found no place inside a stage about 250 px tall
 const isCompact = () => W < 820 || H < 270;
 function sizeStage() {
     const r = stage.getBoundingClientRect();
@@ -1731,9 +1735,9 @@ function aim(az, el, d, from) {
 // has a good place. A step back makes the scene smaller, so it has to save more than this in the cost of the labels: less
 // on a small stage, where the labels are large beside the parts
 const BACK = 1.05, SMALLER = { compact: 130, full: 220 };
-function fit() {
+function search() {
     measureSizes();
-    for (const L of LABELS.values()) { L.fw = L.on ? L.w : -1; L.fh = L.on ? L.h : -1; }
+    for (const L of LABELS.values()) L.stood = null;
     const notes = noteBoxes(), views = CANDIDATES.map(([az, el]) => ({ az, el, ...solve(az, el) }));
     const near = Math.min(...views.map((v) => v.d)), smaller = isCompact() ? SMALLER.compact : SMALLER.full;
     let best = null;
@@ -1745,12 +1749,25 @@ function fit() {
             if (!t) continue;
             for (const L of LABELS.values()) placeOne(L);
             // which part a label seems to name is left to the labels: it never makes the scene smaller
-            const score = n * smaller + arrange(notes, {}).total;
-            if (!best || score < best.score) best = { az: v.az, el: v.el, d, t, score, n };
+            const got = arrange(notes, {}), score = n * smaller + got.total;
+            if (!best || score < best.score) best = { az: v.az, el: v.el, d, t, score, n, ok: got.ok };
         }
     }
     // a stage of a few px, while the window is being pulled small, has room for no view at all
-    if (!best) best = views[0];
+    return best || { ...views[0], n: 0, ok: true };
+}
+// The extra line of the larger view is a gain only where there is room for it. In a low window it pushed labels over other
+// parts or the scene far back, so there the labels go without it (is-lean) and the scene stays large
+const ROOM = 3;
+function fit() {
+    stage.classList.remove('is-lean');
+    let best = search();
+    if (!isCompact() && [...LABELS.values()].some((L) => L.on && L.more !== '[]')) {
+        stage.classList.add('is-lean');
+        const lean = search();
+        if (best.ok && best.n <= lean.n + ROOM) { stage.classList.remove('is-lean'); measureSizes(); } else best = lean;
+    }
+    for (const L of LABELS.values()) { L.fw = L.on ? L.w : -1; L.fh = L.on ? L.h : -1; }
     CAM = best;
     place(best.az, best.el, best.d, best.t);
     controls.target.copy(best.t);
@@ -1768,6 +1785,8 @@ controls.enableDamping = false;
 controls.enableZoom = false;
 controls.enablePan = false;
 controls.rotateSpeed = 0.45;
+// a finger that moves up or down scrolls the page, because on a phone the scene fills most of the screen; sideways it turns the scene
+canvas.style.touchAction = 'pan-y';
 // the camera's matrix is only brought up to date when the scene is drawn, so it is updated here first, or the labels
 // and chips are placed from the view one drag step back and a chip can land on its own dot while the view turns.
 // A fast mouse sends several steps for one drawn frame, so the labels are placed once, just before that frame
@@ -1788,6 +1807,7 @@ function easeBack() {
     if (Math.abs(from.az - CAM.az) < 0.05 && Math.abs(from.el - CAM.el) < 0.05 && Math.abs(from.d - CAM.d) < 0.01) return;
     if (calm()) {
         place(CAM.az, CAM.el, CAM.d, CAM.t);
+        for (const L of LABELS.values()) L.stood = null;
         placeLabels();
         invalidate();
         return;
@@ -1795,6 +1815,8 @@ function easeBack() {
     const step = (now) => {
         const p = Math.min(1, (now - t0) / 650), e = ease(p);
         place(from.az + (CAM.az - from.az) * e, from.el + (CAM.el - from.el) * e, from.d + (CAM.d - from.d) * e, CAM.t);
+        // back in the fitted view the labels take the places they had there
+        if (p === 1) for (const L of LABELS.values()) L.stood = null;
         placeLabels();
         invalidate();
         easeRaf = p < 1 ? requestAnimationFrame(step) : 0;
@@ -1855,7 +1877,7 @@ readBodies();
 applyLights();
 for (const id of STATUS_IDS) setStatus(id, 'off');
 
-// the camera is fitted to the labels as they read now; a label that later grows a lot fits it again (see layout)
+// the camera is fitted to the labels as they read now; a label that gets a lot longer or shorter fits it again (see layout)
 function fitAll() {
     sizeStage();
     if (!CAM) place(CANDIDATES[0][0], CANDIDATES[0][1], 40, BASE_T);

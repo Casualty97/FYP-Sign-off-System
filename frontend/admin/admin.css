@@ -10685,9 +10685,9 @@ html[data-theme="dark"] .mt-twin {
 .mt-twin .lab .hw s b { font-weight: 650; color: var(--tw-ink); font-variant-numeric: tabular-nums; }
 /* the larger view: one more line of names and values on each label (maintenanceTwinPlan.details), in the look of the line above */
 .mt-twin .lab .more { display: flex; gap: 10px; margin-top: 2px; font-size: 12px; color: var(--wg-soft); }
-.mt-twin .lab .more:empty { display: none; }
-.mt-twin .lab .more s { display: inline-flex; gap: 4px; text-decoration: none; }
-.mt-twin .lab .more s b { font-weight: 650; color: var(--tw-ink); font-variant-numeric: tabular-nums; }
+.mt-twin .lab .more:empty, .mt-twin-stage.is-lean .lab .more { display: none; }
+.mt-twin .lab .more span { display: inline-flex; gap: 4px; }
+.mt-twin .lab .more b { font-weight: 650; color: var(--tw-ink); font-variant-numeric: tabular-nums; }
 /* a small stage: smaller labels, and only the colour says how each part is (the map shows the second lines) */
 .mt-twin-stage.compact .lab { --g: 8px; padding: 3px 6px 4px; font-size: 12px; }
 .mt-twin-stage.compact .lab .hw { font-size: 12px; }

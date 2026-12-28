@@ -663,5 +663,10 @@ test('the larger view of a past moment holds only what was saved then', () => {
     assert.deepEqual(got.tree, [['Leaves loaded', clock(load)]]);
     // nothing saved: nothing is said
     assert.deepEqual(pb.details({ health: [], walks: [], incidents: [], snaps: [] }, T0), {});
+    // a label that says its state was not saved has no answer time of a check beside it: with checks but no walk the database is not known
+    const bare = { ...data, walks: [] }, parts = pb.model(bare, T0).twin.parts, said = pb.details(bare, T0);
+    assert.equal(parts.db.sub, pb.NOT_SAVED);
+    for (const id in parts) if (parts[id].sub === pb.NOT_SAVED) assert.equal(said[id], undefined, id);
+    assert.ok(said.hw, 'the others keep theirs');
 });
 // <Jun Kai end>

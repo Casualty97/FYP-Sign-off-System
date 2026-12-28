@@ -671,7 +671,7 @@ function mtTwinMore() {
     if (!mt.twin || !mt.twinIn) return;
     const p = mt.play, w = typeof rf === 'object' && rf ? rf : null;
     // while the server gives no answer, what was read before is old, so no value stands there (a playback keeps its saved ones)
-    if (!mtTwinIsLarge() || (!p && mt.twinIn.silent)) { mt.twin.setMore(null); return; }
+    if (!mtTwinIsLarge() || (!p && (mt.failed || mt.twinIn.silent))) { mt.twin.setMore(null); return; }
     try {
         mt.twin.setMore(p ? (p.data && p.t !== null ? maintenancePlayback.details(p.data, p.t) : null) : maintenanceTwinPlan.details({ o: mt.twinIn.o, health: mt.health, healthAt: mt.healthAt, live: mt.live,
             walls: w && w.walls, display: w ? w.display : '', now: typeof rfNow === 'function' ? rfNow() : Date.now() }));
@@ -954,6 +954,7 @@ async function mtPlayStart(at, block, pin) {
     mt.twin.stopMotion();
     mt.twinReplay = null;
     mt.twin.setBars(null, 0, '');
+    mtTwinMore();
     P.range.disabled = true;
     P.box.setAttribute('aria-label', 'Playback of ' + stretch);
     mtPlayShow(true, 'Loading ' + stretch + '...');

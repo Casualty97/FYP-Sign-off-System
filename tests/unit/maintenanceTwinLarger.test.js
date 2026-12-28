@@ -64,9 +64,15 @@ test('the labels have their extra line only in the larger view, and in the playb
     const { o, health, healthAt, live } = got.more.live;
     assert.deepEqual([o, health, healthAt, live], ['the overview', 'the checks', 'their time', 'the readings']);
     // the server gives no answer: no old value stays, also not the ones that nobody emptied
-    mt.twinIn.silent = true;
-    page.mtTwinMore();
-    assert.equal(got.more, null, 'no old value');
+    for (const [where, key] of [[mt, 'failed'], [mt.twinIn, 'silent']]) {
+        where[key] = true;
+        page.mtTwinMore();
+        assert.equal(got.more, null, 'no old value');
+        where[key] = false;
+        page.mtTwinMore();
+        assert.ok(got.more.live);
+    }
+    mt.failed = true;
     // a playback that is still loading shows no value of now under its tag
     mt.play = { data: null, t: null };
     page.mtTwinMore();
@@ -77,6 +83,10 @@ test('the labels have their extra line only in the larger view, and in the playb
     box.open = false;
     page.mtTwinMore();
     assert.equal(got.more, null);
+    // new values come with each reading of the server PC, each painted state (the slider of the playback too) and the start of a playback
+    assert.match(part('mtPaintLive'), /mt\.barsKey = key;\n {4}mtTwinMore\(\);/);
+    assert.match(part('mtTwinRepaint'), /\n {4}mtTwinMore\(\);\n {4}mtTwinEvents\(\);/);
+    assert.match(part('mtPlayStart'), /setBars\(null, 0, ''\);\n {4}mtTwinMore\(\);/);
     // and the window gives the line back when it closes, by whatever way
     assert.match(code, /addEventListener\('close', \(\) => \{\n {8}E\.map\.after\(E\.twin\);\n {8}mtTwinKeepOff\(\);\n {8}mtTwinMore\(\);/);
 });
@@ -94,12 +104,18 @@ test('the labels keep off the note in the corner, and in the card off the title 
     assert.match(code, /open: mtQ\('\.mt-twin-foot \.mt-play-open', pathEl\)/);
 });
 
+test('the notes of the scene start under the title row, whatever its height is', () => {
+    const set = {}, page = vm.createContext({ mt: { el: { head: { offsetTop: 12, offsetHeight: 61.2 }, views: { style: { setProperty: (k, v) => { set[k] = v; } } } } } });
+    vm.runInContext(part('mtFitHead') + '\nmtFitHead();', page);
+    assert.equal(set['--mt-head-b'], '82px');
+});
+
 test('a click on a part or on a new feedback closes the window before its card opens on the page', () => {
     assert.match(code, /mtTwinSmaller\(\); miShowPart\(node\);/);
     const opens = code.match(/rfOpen\(id\b/g).length;
     assert.ok(opens >= 3, `${opens} places open a journey`);
     assert.equal(code.match(/mtTwinSmaller\(\); rfOpen\(id\b/g).length, opens);
-    // Escape closes a dialog without a click, so the way back hangs on its close event
-    assert.match(code, /addEventListener\('close', \(\) => \{\n {8}E\.map\.after\(E\.twin\);/);
+    // Escape closes a dialog without a click, so the way back hangs on its close event, and so does the keyboard
+    assert.match(code, /addEventListener\('close', \(\) => \{\n {8}E\.map\.after\(E\.twin\);[^}]*E\.more\.focus\(/);
 });
 // <Jun Kai end>

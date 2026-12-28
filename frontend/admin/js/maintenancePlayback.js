@@ -401,7 +401,10 @@ const maintenancePlayback = (() => {
     function details(data, t) {
         const st = stateAt(data, t), snap = st.snap, walls = snap && snap.walls ? snap.walls : null;
         const health = st.health.filter((c) => c.key !== 'tablets').concat(snap && snap.tablets ? [snapTablets(snap.tablets, t)] : []);
-        return maintenanceTwinPlan.details({ o: st.o, health, walls, display: walls ? snap.display : '', now: t });
+        const out = maintenanceTwinPlan.details({ o: st.o, health, walls, display: walls ? snap.display : '', now: t }), parts = model(data, t).twin.parts;
+        // a label that says its state was not saved shows no values of an older check beside it
+        Object.keys(out).forEach((id) => { if (parts[id] && parts[id].sub === NOT_SAVED) delete out[id]; });
+        return out;
     }
 
     // The feedback submissions that belong to the stop t: the ones received after the stop before it (at the first stop: from
