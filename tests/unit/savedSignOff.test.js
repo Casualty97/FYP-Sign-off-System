@@ -628,6 +628,27 @@ test('the email of a second tap is waited for as long as it takes, and 2 minutes
     assert.equal(await status(), 200);
 });
 
+test('the first email of a normal sign off fails while staff are sending one: a second press is still refused', async () => {
+    const kiosk = open();
+    const ends = [];
+    kiosk.mailing = () => new Promise((resolve, reject) => { ends.push(() => reject(new Error('421 busy'))); });
+    assert.equal((await signOff(kiosk)).status, 200);
+    await until(() => ends.length === 1);
+    kiosk.table[0].email_state = null; // a kiosk whose rows cannot be written
+    const id = kiosk.table[0].feedback_id;
+    kiosk.answer = (sql) => (/^\s*SELECT f\.\*, u\.name/.test(sql) ? [{ id, name: 'Siti', email_encrypted: kiosk.auth.encryptEmail(EMAIL), created_at: new Date(), metadata: '{}' }] : undefined);
+    const press = () => request(kiosk, 'POST', `/api/feedback/feedback/${id}/retry-email`, { body: {}, session: { user: { id: 1, username: 'staff', role: 'IT_staff' } } });
+    const first = press();
+    await until(() => ends.length === 2);
+    ends[0]();
+    await settle();
+    kiosk.table[0].email_state = null;
+    assert.equal((await press()).status, 409);
+    ends[1]();
+    await first;
+    assert.equal(kiosk.mails.length, 2);
+});
+
 test('a second tap while the emails are switched off: nothing is asked, and staff can send one as soon as they are switched on', async () => {
     const kiosk = await secondTap(() => {}, { settings: (config) => { config.featureFlags = { ...config.featureFlags, thankYouEmailEnabled: false, badgeEmailEnabled: false }; } });
     assert.deepEqual([kiosk.told, kiosk.mails.length, kiosk.queries.filter(({ sql }) => /^SELECT email_sent, photo_path/.test(sql)).length], [1, 0, 0]);
