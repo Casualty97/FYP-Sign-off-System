@@ -828,6 +828,9 @@ test('the words about a folder that stayed are gone when it works', async (t) =>
     await save({ folder: NEW });
     t.mock.restoreAll();
     assert.equal((await report()).problem, STAYS);
+    settings.write({ ...settings.read(), folder: PAST });
+    assert.equal((await report()).problem, null, 'and they are only about that folder');
+    settings.write({ ...settings.read(), folder: NEW });
     assert.equal(isReady((await check({ saved: true })).body.folder), true);
     assert.equal(isReady(await afterRestart()), true);
 });
@@ -900,7 +903,8 @@ test('the words of a refused folder are true: a link whose folder is gone, and a
 test('a test that breaks off keeps nothing, and the next save works', async (t) => {
     await fresh();
     const bytes = fs.readFileSync(FILE);
-    t.mock.method(files, 'nameProblem', () => { throw new Error('broken'); });
+    let asked = 0;
+    t.mock.method(files, 'nameProblem', () => { if (asked++) throw new Error('broken'); return null; }); // the first question comes before the write
     const { status, body } = await save({ folder: NEW });
     assert.deepEqual([status, body.error, fs.readFileSync(FILE).equals(bytes), audits()], [500, 'Visitor archive settings save failed: broken', true, []]);
     t.mock.restoreAll();
