@@ -541,7 +541,7 @@ const dashboardWidgets = (function () {
                     rows = legend([['Kiosk server', running ? 'green' : 'red', running ? 'Online' : 'Offline'], ['Kiosk page', open ? 'green' : 'soft', open ? 'Open' : 'Closed']]);
                 }
                 if (silent('kiosk')) {
-                    note = 'the server gave no answer' + (entry.good ? ', the kiosk was ' + word.toLowerCase() + ' at ' + clock(entry.good) : '');
+                    note = 'the server gave no answer' + (entry.good ? ', the kiosk was ' + word.toLowerCase() + ' at ' + clock(entry.good).replace(' ', '\u00a0') : ''); // the time stays on one line
                     word = 'Not known';
                     dot = 'off';
                     rows = '';

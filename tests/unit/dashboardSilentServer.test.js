@@ -64,6 +64,7 @@ test('the Kiosk card and the System status card are not known while the server g
             await p.again(how);
             for (const size of ['S', 'M']) {
                 assert.match(p.said('kiosk', size), NOT_KNOWN, how);
+                assert.match(p.html('kiosk', size), /at \d+:\d\d\u00a0[ap]m</, 'a time is never split over two lines');
                 assert.equal(p.said('status', size), 'The server gave no answer Kiosk server Not known Database Not known', how);
                 assert.doesNotMatch(p.html('kiosk', size) + p.html('status', size), /is-on|green|Online|Connected/, how);
             }
