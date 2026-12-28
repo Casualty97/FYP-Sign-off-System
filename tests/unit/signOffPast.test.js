@@ -1140,6 +1140,7 @@ const SHORT_THEN = [
     ['a failed check of another part beside a false alarm', { ...GOOD, health: [...looks('database', [-2]), ...looks('kiosk', [-2, 'ok'])], faults: [OPEN_1(-20, 'a', KIOSK, marked(at(-10)))] }, '1 fault was marked as a false alarm, and a check had failed'],
     ['a failed path check without its steps', { ...GOOD, walks: [walk(at(-3), 'down')] }, 'no fault was open, but a check had failed'],
     ['nobody looked', { snaps: [snap(at(-2))] }, 'no fault was open, but no check is recorded'],
+    ['a failed check of the mail login, which has no line in this part', { ...GOOD, health: [...ALL, ...looks('email', [-2])] }, 'no fault was open'],
     ['no check and no snapshot', {}, 'no fault is recorded as open, but no check is recorded'],
     ['the only checks ran at about the same moment', { ...GOOD, health: ['database', 'kiosk'].flatMap((key) => looks(key, [-0.02, 'ok'])), walks: [walk(at(-0.02), 'ok', ['save', 'ok', 9000])] }, 'no fault was open, but no check had finished for certain'],
     ['two results that the page has no word for, and one that was not recorded', { ...GOOD, health: looks('database', [-2, 'off']), walks: [walk(at(-3), 'odd', ['save', 'odd', 400])] }, 'no fault was open, but no result of a check is known'],
@@ -1162,6 +1163,8 @@ test('the title of the first part says in one line what its lines say, and never
     // the rows of that time are deleted by now
     const late = { now: T + 200 * DAY }, gone = async (rows) => plain(page.past.parts(rowOf(), (await words(rows, rowOf(), late)).answer))[0].short, OLD = { oldest: { database: at(100000), kiosk: at(100000), walk: at(100000), snap: at(100000) } };
     assert.deepEqual([await gone(OLD), await gone({ ...OLD, faults: [OPEN_1(-20, 'a')] })], ['the faults of that time are no longer kept', '1 fault was open, and others are no longer kept']);
+    late.now = T + 40 * DAY; // the checks are deleted earlier than the faults
+    assert.equal(await gone({ oldest: { ...OLD.oldest } }), 'the checks are no longer kept');
 });
 
 // name, the rows, the title of the second part after "What happened after: ", the row, when it was read
@@ -1176,10 +1179,13 @@ const SHORT_AFTER = [
     ['two of them', { ...steady(), faults: [1, 2].map(() => fault([opened(at(-20), 'a'), closed(at(5)), again(at(20), 'a')])) }, '2 faults came back'],
     ['one got worse', { ...steady(), faults: [OPEN_1(-20, 'a', {}, ev(at(9), 'severity', { to: 'critical' }))] }, 'a fault got worse'],
     ['two of them', { ...steady(), faults: [1, 2].map(() => OPEN_1(-20, 'a', {}, ev(at(9), 'severity', { to: 'critical' }), ev(at(20), 'severity', { to: 'high' }))) }, '2 faults got worse'],
+    ['one got worse twice', { ...steady(), faults: [OPEN_1(-20, 'a', {}, ev(at(9), 'severity', { to: 'high' }), ev(at(20), 'severity', { to: 'critical' }))] }, 'a fault got worse'],
+    ['one turned into another one of the same weight', { ...steady(), faults: [OPEN_1(-20, 'a', {}, ev(at(9), 'severity', { to: 'warn', title: 'b' }))] }, 'no other fault was found'],
     ['one got worse and another one was found', { ...steady(), faults: [OPEN_1(-20, 'a', {}, ev(at(9), 'severity', { to: 'critical' })), ...NEW(1)] }, '1 more fault was found'],
     ['an outage that was over before it, and nothing shows when it was written down', { ...steady(), faults: [outage(at(-9), at(-5))] }, '1 fault was over before this sign off'],
     ['two of them', { ...steady(), faults: [outage(at(-9), at(-7)), outage(at(-6), at(-5))] }, '2 faults were over before this sign off'],
     ['the same, and one that was found', { ...steady(), faults: [outage(at(-9), at(-5)), ...NEW(1)] }, '1 fault was found, and 1 more was over before this sign off'],
+    ['an outage that was over, of a fault that the first part has', { ...steady(), faults: [fault([opened(at(-9), OUTAGE[0][1], OUTAGE[0][2]), closed(at(-5), OUTAGE[1]), again(at(-3), 'a')])] }, 'no other fault was found'],
     ['the same, and the hour is not over', { ...steady(-18, 12), faults: [outage(at(-9), at(-5))] }, '1 fault was over before this sign off', {}, 14],
     ['an outage after it', { ...steady(), faults: [outage(at(3), at(9))] }, '1 fault was found'],
     ['one that was there at the sign off', THERE, '1 fault was found, and it had begun before this sign off'],
@@ -1189,6 +1195,7 @@ const SHORT_AFTER = [
     ['one that staff marked as a false alarm later', { ...steady(), faults: [OPEN_1(10, 'a', {}, marked(at(20)))] }, '1 fault was found, and staff marked it as a false alarm'],
     ['one that staff closed as a false alarm', { ...steady(), faults: [fault([opened(at(10), 'a'), ev(at(20), 'resolved', { by: 'staff' }), marked(at(20))])] }, '1 fault was found, and staff marked it as a false alarm'],
     ['a false alarm says nothing about the sign off', { ...THERE, faults: THERE.faults.map((f) => ({ ...f, events: [...f.events, marked(at(20))] })) }, '1 fault was found, and staff marked it as a false alarm'],
+    ['the same with the reason on the closing', { ...steady(), faults: [fault([opened(at(10), 'a'), ev(at(20), 'resolved', { by: 'staff', reason: 'false-alarm' }), marked(at(20))])] }, '1 fault was found, and staff marked it as a false alarm'],
     ['one of two', { ...steady(), faults: [OPEN_1(10, 'a', {}, marked(at(20))), ...NEW(1)] }, '2 faults were found, and 1 was marked as a false alarm'],
     ['both', { ...steady(), faults: [1, 2].map(() => OPEN_1(10, 'a', {}, marked(at(20)))) }, '2 faults were found, and staff marked them as false alarms'],
     ['a check failed and opened nothing', { ...steady(), health: [...steady().health, ...looks('kiosk', [5], [10, 'ok'])] }, 'no fault was found, but a check failed'],
