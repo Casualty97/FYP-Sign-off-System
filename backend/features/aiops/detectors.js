@@ -170,8 +170,9 @@ const LOGIN = /^(\W*(?:(?:User not found or inactive|IT_staff user attempted to 
 const PLACE = /^(\W*(?:Could not (?:read|write)|Uploads directory not found at:|Error deleting file:|[\w ]+ does not exist:) )(?:[A-Za-z]:)?[\\/].*?(?=: | \w*Error: |[\r\n]|$)/;
 const SIGN = '[^"<>|:*?\\r\\n\\\\/]', FOLDERS = `(?:(?<![A-Za-z])[A-Za-z]:(?:\\\\(?:${SIGN}*\\\\)*|/(?:Users/(?:${SIGN}*/)?)?)|(?<![\\w.:\\\\/])/(?:home|Users)/(?:${SIGN}*/)?)`;
 const PATH = new RegExp(`(?<=(["']))${FOLDERS}${SIGN}*?(?=\\1(?!\\w))|${FOLDERS}(?:${SIGN}{0,100} …$|(?:(?!\\.\\w{2,5}\\s)${SIGN}){1,255}?\\.(?:png|jpe?g|gif|webp)\\b|[^\\s"'\`<>|()[\\]{},;:]*)`, 'g');
-// Takes them out, and what a visitor typed. A long line (core/log.js keeps 400 signs) is cut between two words first, because the rules take time, and the mark says that its last value can be cut in two
-const withoutPerson = (text) => (text.length < 390 ? text : text.replace(/^([^]{135,388}(?=\s)|[^]{388})[^]+$/, '$1 …')).replace(MAY_NAME, (all) => {
+// Takes them out, and what a visitor typed. Longer lines than core/log.js keeps (400 signs) are cut first, because the rules take time. The mark behind a line that was cut, here or there, says that its last value can be cut in two
+const cutOf = (text) => (text.length > 600 ? `${text.slice(0, 600).replace(/\S{0,254}$/, '')} …` : text.length >= 390 && text.length <= 400 ? `${text} …` : text);
+const withoutPerson = (text) => cutOf(text).replace(MAY_NAME, (all) => {
     const clean = /uploads|\.(?:png|jpe?g|gif|webp)\b/i.test(all) ? withoutVisitor(all).replace(/(?<=photo-of-a-visitor)[^"<>|:*?\r\n\\/]{1,100} …$/, ' …') : withoutEmails(all); return clean.includes('@') ? clean.replace(EMAIL, '<email>') : clean;
 }).replace(LOGIN, '$1<name>').replace(PLACE, '$1<path>').replace(PATH, '<path>');
 const UUID = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi;
