@@ -401,6 +401,7 @@ function kioskWith(rows) {
     own.DATA = path.join(kiosk.folder, 'data');
     own.CACHE = path.join(kiosk.folder, 'cache');
     kiosk.auth.loginUser = (username, typed, done) => done(null, { id: 1, username, role: 'system_admin' });
+    kiosk.app.use('/api/admin', require('../../backend/features/archive/oneDeletion').watch, (req, res, next) => { kiosk.cameAt = req.cameAt; next(); });
     kiosk.app.use('/api/admin', require('../../backend/features/admin/routes'));
     kiosk.store = require('../../backend/features/analysis/cacheStore');
     return kiosk;
@@ -416,8 +417,12 @@ test('all three deletions of the page clear the words, and say it when their fil
             const kiosk = kioskWith([]);
             const asked = [];
             kiosk.store.purgeTexts = async (texts) => { asked.push(...texts); if (code) throw Object.assign(new Error('held'), { code, cacheFile: true }); return 1; };
+            let cameAt;
+            const counts = require('../../backend/features/archive/deletedCounts'), { deleteWhere } = counts;
+            counts.deleteWhere = (...all) => { cameAt = all[5]; return deleteWhere(...all); };
             const answer = await request(kiosk, method, url, { session: structuredClone(STAFF), body });
             await settle();
+            assert.ok(cameAt > 0 && cameAt === kiosk.cameAt, `${url}: when the request came in`);
             assert.deepEqual([answer.status, answer.body.success, answer.body.photoNote], [200, true, kiosk.store.notClearedText(code)], `${url} ${code}`);
             assert.ok(asked.includes(RUDE), url);
             if (code) assert.ok(answer.body.message.includes(kiosk.store.notClearedText(code)), answer.body.message);

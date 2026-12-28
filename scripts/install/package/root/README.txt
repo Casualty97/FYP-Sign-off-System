@@ -60,10 +60,17 @@ BLUETOOTH ASSET SCANNER (the Assets page of the admin page)
   The PC needs Bluetooth switched on. Without it the kiosk still runs, and the Assets page says that the scan failed.
 
 MOVE TO A NEW PC
-  Old PC:  export-data.cmd              (an older copy of the project folder: export-data.cmd -Source <folder>)
+  Old PC:  close the kiosk first (click into its window on the taskbar and press Ctrl+C), then run
+           export-data.cmd              (an older copy of the project folder: export-data.cmd -Source <folder>)
   New PC:  install.cmd -ImportData <file>
+  Sign offs that are made on the old PC after the export are not in the file. The last lines of the export name the time.
+  Archive files in another folder (a USB stick) are not in the file. The export says where they are: copy them by hand.
+  While an archive of visitor data runs, or when somebody deletes a sign off or an archive file
+  meanwhile, export-data.cmd makes no file. Run it again when that has finished.
   The file is locked with a passphrase you choose. It holds the database, the encryption key, settings, archives,
   visitor photos and uploaded pictures, so keep it private and delete it when the new PC works.
+  From a script: put the passphrase into the KIOSK_DATA_PASSPHRASE variable and add -NonInteractive. Then nobody is asked,
+  and the export goes on while the kiosk is open. With the variable and without -NonInteractive nothing is exported.
 
 OPTIONS OF install.cmd
   -Role Laptop|WallPC      Laptop: nothing starts by itself. Wall PC: starts at sign in, desktop link, firewall rule.
