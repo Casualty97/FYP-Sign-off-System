@@ -302,9 +302,8 @@ router.put('/settings', auth.requireAuth, auth.requireAdmin, async (req, res) =>
         if (!stays) throw httpError(400, `${why}Nothing was saved${known ? `, so the archive folder is still ${before.folder || `the default folder (${files.DEFAULT_FOLDER})`}` : ''}.`, 'folder');
         logAudit('VISITOR_ARCHIVE_SETTINGS', req.session.user.username, 'visitor_archive', 'settings', req);
         folderTest.note(tested);
-        if (stuck) throw httpError(500, `${why}${stuck}`);
-        const report = await folderTest.savedReport(), folder = { ...report, testedNow: !tested.problem, made: Boolean(tested.made), notTested: report.problem ? null : tested.problem };
-        if (!expiring.length) return res.json({ success: true, settings, warnings, folder });
+        const report = await folderTest.savedReport(), folder = { ...report, testedNow: !tested.problem, made: Boolean(tested.made), notTested: stuck ? `${why}${stuck}` : report.problem ? null : tested.problem };
+        if (stuck || !expiring.length) return res.json({ success: true, settings, warnings, folder });
         const expired = await runner.expireFiles(settings.keepFiles, now, req.session.user.username, req);
         viewCache = null;
         res.json({ success: true, settings, expired, warnings, folder });

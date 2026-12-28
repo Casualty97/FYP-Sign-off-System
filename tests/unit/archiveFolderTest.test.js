@@ -1,6 +1,6 @@
 // Owner: Role 3, Jun Kai.
 // Unit tests for the test of the archive folder (backend/features/archive/folderTest.js and its routes): Ready only after a real
-// write, no write for a typed path, a refused folder is never saved, and a drive that hangs holds nobody up. The real routes and
+// write, no write for a typed path, a refused folder does not stay saved, and a drive that hangs holds nobody up. The real routes and
 // files in a temp folder, the SQL runs on a small SQLite file. Run: npm run test:unit
 // <Jun Kai start>
 const test = require('node:test');
@@ -365,7 +365,7 @@ test('while the database is away the same folder does not stop the other setting
     await fresh();
     const { testedAt } = (await check({ saved: true })).body.folder;
     const real = db.pool.promise;
-    t.mock.method(db.pool, 'promise', () => { const pool = real.call(db.pool); return { ...pool, query: async (sql, ...rest) => { if (/DISTINCT folder/.test(sql)) throw errorOf('ECONNREFUSED'); return pool.query(sql, ...rest); } }; });
+    t.mock.method(db.pool, 'promise', () => { const pool = real.call(db.pool); return { ...pool, query: async (sql, ...rest) => { if (/DISTINCT folder/.test(sql.sql || sql)) throw errorOf('ECONNREFUSED'); return pool.query(sql, ...rest); } }; });
     const words = 'The folder could not be tested, because the database did not answer. Try again in a minute.';
     assert.equal((await check({ saved: true })).body.folder.problem, words);
     const { status, body } = await save({ includePhotos: false });
@@ -545,10 +545,10 @@ test('settings that are refused are never in force, not even while the folder is
     const refused = save({ folder: HUNG, keepFiles: { amount: 1, unit: 'years' }, leaves: 'remove' }).then((got) => { answer = got; });
     await until(() => drive.held());
     const tick = pass(5100); // the 15 minute timer looks at every moment meanwhile
-    const look = async () => { const now = settings.forRun(); seen.add(now.problem || JSON.stringify(now.settings)); await runner.expireFiles(now.settings.keepFiles); await archive('visitorScheduler').tick(); };
+    const look = async () => { const now = settings.forRun(); for (const one of [now.problem, JSON.stringify(now.settings), JSON.stringify(settings.read()), JSON.stringify((await page()).settings)]) seen.add(one); await runner.expireFiles(now.settings.keepFiles); await archive('visitorScheduler').tick(); };
     for (let n = 0; n < 200 && !answer; n++) await look().then(() => turns(1));
     await Promise.all([refused, tick]);
-    assert.deepEqual([answer.status, answer.body.field, [...seen].filter((one) => one !== was), fs.readFileSync(FILE).equals(bytes), fs.readdirSync(OLD), audits()], [400, 'folder', [SAVING], true, ['1.zip'], []]);
+    assert.deepEqual([answer.status, answer.body.field, [...seen].sort(), fs.readFileSync(FILE).equals(bytes), fs.readdirSync(OLD), audits()], [400, 'folder', [SAVING, was].sort(), true, ['1.zip'], []]);
     assert.deepEqual([settings.forRun().problem, JSON.stringify(settings.read())], [null, was]);
     assert.match(answer.body.error, SILENT);
     assert.ok(answer.body.error.includes(HUNG) && answer.body.error.endsWith(`Nothing was saved, so the archive folder is still ${OLD}.`), answer.body.error);
@@ -577,6 +577,56 @@ test('while a save is tested nothing starts and nobody else saves. After that ev
     await drive.end();
 });
 
+test('while a save is tested the page, the notes and the automatic archive go by the settings from before', async (t) => {
+    await fresh();
+    settings.write({ ...settings.read(), automatic: DAILY });
+    const { testedAt } = (await check({ saved: true })).body.folder, state = at('data', 'visitor-archive-state.json'), since = '2026-01-02T00:00:00.000Z';
+    fs.writeFileSync(state, JSON.stringify({ failingSince: since }));
+    const drive = hang(t, [HUNG]), pass = clock(t), first = save({ folder: HUNG, leaves: 'remove', automatic: { ...DAILY, enabled: false } });
+    await until(() => drive.held());
+    const now = await page();
+    assert.deepEqual([now.settings.folder, now.settings.leaves, now.folder.path, now.folder.testedAt, now.problem, runner.readAutomationState().failingSince], [OLD, 'keep', OLD, testedAt, null, since]);
+    archive('folderTest').note({ folder: OLD, error: errorOf('EACCES') }); // an archive that began before the save and fails now
+    await pass(5100);
+    assert.equal((await first).status, 400);
+    assert.match((await report()).problem, /not allowed to write/, 'no Ready from before the failure');
+    await drive.end();
+});
+
+test('the folder that is tested comes from the file and not from the request', async (t) => {
+    await fresh();
+    const real = fs.renameSync, asked = [];
+    t.mock.method(fs, 'renameSync', (from, to) => { real(from, to); if (to === FILE) fs.writeFileSync(FILE, JSON.stringify({ ...settings.DEFAULTS, folder: PAST })); });
+    t.mock.method(files, 'prepareFolder', async (dir) => { asked.push(dir); return 1e12; });
+    assert.deepEqual([(await save({ folder: NEW })).status, asked, audits(), settings.read().folder], [409, [PAST], [], PAST]);
+});
+
+test('what was written is compared as it stands in the file', async () => {
+    await fresh();
+    assert.deepEqual(await settings.writeTested({ ...settings.DEFAULTS, automatic: { ...settings.DEFAULTS.automatic, weekday: -0 } }, async () => true), { stays: true });
+});
+
+test('a database that never answers does not hold a save up: 5 seconds, and the settings from before are back. An archive waits', async (t) => {
+    await fresh();
+    visitor();
+    const bytes = fs.readFileSync(FILE), real = db.pool.promise, limits = [], pass = clock(t);
+    let answers = false;
+    t.mock.method(db.pool, 'promise', () => { const pool = real.call(db.pool); return { ...pool, query: (sql, ...rest) => {
+        if (!/DISTINCT folder/.test(sql.sql || sql)) return pool.query(sql, ...rest);
+        limits.push(sql.timeout);
+        return answers ? pool.query(sql.sql || sql, ...rest) : new Promise((_, reject) => { if (sql.timeout) setTimeout(() => reject(errorOf('PROTOCOL_SEQUENCE_TIMEOUT')), sql.timeout); });
+    } }; });
+    const first = save({ folder: NEW });
+    await until(() => limits.length);
+    await pass(5100);
+    assert.equal(await stillWaits(first), false);
+    const { status, body } = await first;
+    assert.deepEqual([status, body.error, fs.readFileSync(FILE).equals(bytes)], [400, `The folder could not be tested, because the database did not answer. Try again in a minute. Nothing was saved, so the archive folder is still ${OLD}.`, true]);
+    answers = true;
+    await run(undefined);
+    assert.deepEqual(limits, [5000, undefined], 'nobody waits for the timer at night');
+});
+
 test('two saves that began together: the one that waited for the database does not write into the test of the other', async (t) => {
     await fresh();
     const real = runner.filesToExpire, drive = hang(t, [HUNG], ['mkdir']);
@@ -588,7 +638,7 @@ test('two saves that began together: the one that waited for the database does n
     await until(() => drive.held());
     go();
     const { status, body } = await second;
-    assert.deepEqual([status, body.error, settings.read().folder, settings.read().leaves], [409, ANOTHER, HUNG, 'keep']);
+    assert.deepEqual([status, body.error, JSON.parse(fs.readFileSync(FILE)).folder, JSON.parse(fs.readFileSync(FILE)).leaves], [409, ANOTHER, HUNG, 'keep']);
     drive.letGo();
     assert.deepEqual([(await first).status, audits()], [200, ['VISITOR_ARCHIVE_SETTINGS']]);
     await drive.end();
@@ -644,6 +694,7 @@ test('a file that somebody else changed while the folder was tested stays as it 
         assert.deepEqual([status, body.changed, body.error.endsWith('Somebody else changed the archive settings while the folder was tested. Those are kept, and nothing of yours was saved. Load the page again (F5) to see them.')], [409, [], true], body.error);
         assert.equal(body.error.startsWith('The server could not use the folder'), refuses, body.error);
         assert.deepEqual([theirs ? fs.readFileSync(FILE, 'utf8') : fs.existsSync(FILE), audits(), fs.readdirSync(OLD), noted()], [theirs ? theirs(settings.DEFAULTS) : false, [], ['1.zip'], null]);
+        assert.notEqual(settings.read().folder, NEW, 'the settings read last are not the refused ones');
         t.mock.restoreAll();
     }
 });
@@ -662,20 +713,30 @@ test('a refused save puts back exactly what was there: a file with other spaces,
     }
 });
 
-test('a refused save that cannot be put back says so, and then it is in the audit log and on the page', async (t) => {
+test('a refused save that cannot be put back within a second stays, and the page, the answer and the audit log say so', async (t) => {
     const real = fs.renameSync, read = fs.readFileSync;
-    for (const [way, words] of [['rename', 'The archive settings file could not be put back to the one from before, because another program has it open. Try again in a minute. The new settings stay saved.'], ['read', 'The archive settings file could not be opened just now, so the settings from before could not be put back. Load the page again (F5) and check the archive folder.']]) {
+    const HELD = [['rename', 'The archive settings file could not be put back to the one from before, because another program has it open. Try again in a minute. The new settings stay saved.'], ['read', 'The archive settings file could not be opened just now, so the settings from before could not be put back. The new settings stay saved.']];
+    for (const [way, words] of HELD) for (const lets of [false, true]) {
         await fresh();
+        zip(1, OLD);
+        const bytes = read(FILE);
+        let freeAt = Infinity;
+        const held = () => Date.now() < freeAt;
         t.mock.method(files, 'prepareFolder', async () => {
-            if (way === 'rename') t.mock.method(fs, 'renameSync', (from, to) => { if (to === FILE) throw Object.assign(errorOf('EPERM'), { syscall: 'rename' }); return real(from, to); });
-            else t.mock.method(fs, 'readFileSync', (file, ...rest) => { if (file === FILE) throw errorOf('EBUSY'); return read(file, ...rest); });
+            if (lets) freeAt = Date.now() + 500; // a virus scanner that looks at the new file
+            if (way === 'rename') t.mock.method(fs, 'renameSync', (from, to) => { if (to === FILE && held()) throw Object.assign(errorOf('EPERM'), { syscall: 'rename' }); return real(from, to); });
+            else t.mock.method(fs, 'readFileSync', (file, ...rest) => { if (file === FILE && held()) throw errorOf('EBUSY'); return read(file, ...rest); });
             throw errorOf('EACCES');
         });
-        const { status, body } = await save({ folder: NEW });
-        assert.deepEqual([status, body.error.endsWith(` ${words}`), body.error.includes('not allowed to write')], [500, true, true], body.error);
+        const { status, body } = await save({ folder: NEW, keepFiles: YEAR });
         if (way === 'rename') fs.renameSync.mock.restore(); else fs.readFileSync.mock.restore();
-        const now = await report();
-        assert.deepEqual([settings.read().folder, audits(), isReady(now), /not allowed to write/.test(now.problem)], [NEW, ['VISITOR_ARCHIVE_SETTINGS'], false, true], now.problem);
+        assert.deepEqual(fs.readdirSync(OLD), ['1.zip'], 'this save deletes nothing, whatever stays');
+        if (lets) assert.deepEqual([status, body.error.endsWith(`Nothing was saved, so the archive folder is still ${OLD}.`), read(FILE).equals(bytes), audits()], [400, true, true, []], body.error);
+        else {
+            const now = await report();
+            assert.deepEqual([status, body.settings.folder, body.folder.path, body.folder.notTested.endsWith(` ${words}`), body.folder.notTested.includes('not allowed to write')], [200, NEW, NEW, true, true], JSON.stringify(body));
+            assert.deepEqual([settings.read().folder, audits(), isReady(now), /not allowed to write/.test(now.problem)], [NEW, ['VISITOR_ARCHIVE_SETTINGS'], false, true], now.problem);
+        }
         t.mock.restoreAll();
     }
 });

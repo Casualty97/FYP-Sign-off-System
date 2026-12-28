@@ -113,8 +113,9 @@ async function realWay(folder, turns = 100) {
 }
 
 // The folders that are gone and still hold archive files, as the history says. unsure: its drive did not answer in time
-async function goneFolders() {
-    const [rows] = await db.pool.promise().query("SELECT DISTINCT folder FROM visitor_archives WHERE file_state = 'present' AND folder IS NOT NULL");
+// limit: how long somebody waits for the database. An archive waits as long as it takes
+async function goneFolders(limit) {
+    const [rows] = await db.pool.promise().query({ sql: "SELECT DISTINCT folder FROM visitor_archives WHERE file_state = 'present' AND folder IS NOT NULL", timeout: limit });
     const answers = await askAll(rows.map((row) => row.folder), async (folder) => (await fs.promises.stat(folder).then(() => false, isGone) ? { folder, real: await realWay(folder) } : null));
     return rows.map(({ folder }) => (answers.has(folder) ? answers.get(folder) : { folder, real: path.resolve(folder), unsure: true })).filter(Boolean);
 }
@@ -138,7 +139,7 @@ async function tryFolder(folder) {
     const target = targetOf(folder), name = files.nameProblem(folder);
     let place = null, made = false;
     if (name) return { problem: name };
-    const gone = await goneFolders().catch(() => null);
+    const gone = await goneFolders(LIMIT_MS).catch(() => null);
     if (!gone) return { problem: 'The folder could not be tested, because the database did not answer. Try again in a minute.' };
     try {
         const free = await inTime(target, async (job) => {

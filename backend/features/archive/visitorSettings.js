@@ -60,6 +60,11 @@ const wrongIn = (stored) => [...new Set(checksOf({ leaves: DEFAULTS.leaves, ...s
 // The saved settings with every key repaired, so a hand-edited file can never break the page. While the file cannot be
 // used: the settings read last, or the built in ones. note() says so on the page, and no archive runs with them (forRun)
 function read() {
+    return trial ? structuredClone(trial.settings) : readFile();
+}
+const note = () => (trial ? trial.note : file.note());
+
+function readFile() {
     const stored = file.lastGood() || {};
     const fb = isObject(stored.feedback) ? stored.feedback : {};
     const lf = isObject(stored.lostFound) ? stored.lostFound : {};
@@ -90,16 +95,17 @@ function read() {
     };
 }
 
-// The file holds a save whose folder is being tested. It may still be taken back, so nothing is archived or deleted by it, and nobody else saves
-let testing = false;
+// While the folder of a save is tested: the settings from before and their note. The file holds the new ones, which may still be taken back.
+// So everybody else goes on with those from before, no archive starts, no old archive file is deleted, and nobody else saves
+let trial = null;
 function onlyOneSave() {
-    if (testing) throw Object.assign(new Error('Another save of the archive settings is being tested just now, so this one was not saved. Try again in a few seconds.'), { status: 409 });
+    if (trial) throw Object.assign(new Error('Another save of the archive settings is being tested just now, so this one was not saved. Try again in a few seconds.'), { status: 409 });
 }
 
 // The settings for a run, or why no archive may be made and no archive file deleted now, in words for staff
 function forRun() {
     const settings = read();
-    if (testing) return { settings, status: 409, problem: 'The archive settings are being saved just now, so no archive was started and nothing was deleted. Try again in a few seconds.' };
+    if (trial) return { settings, status: 409, problem: 'The archive settings are being saved just now, so no archive was started and nothing was deleted. Try again in a few seconds.' };
     const state = file.state();
     if (state === 'ok') return { settings, problem: null };
     const why = state === 'unreadable' ? 'could not be opened just now' : state === 'wrong' ? 'holds a value that cannot be used' : 'could not be read';
@@ -212,25 +218,34 @@ function write(settings) {
     return settings;
 }
 
-// Saves the settings and then asks test() about them as they are read back: true when they stay. If not, the file from before is put back,
-// but only while it still holds exactly these settings. One save at a time, or a refused one could be the settings from before of the next.
-// Gives { stays }, { theirs } when somebody else changed the file meanwhile, or { stays, stuck } with the reason why they had to stay
+// Saves the settings and then asks test() about them as they are read back from the file: true when they stay. If not, the file from before
+// is put back, but only while it still holds exactly these settings. One save at a time, or a refused one could be the settings from before
+// of the next. Gives { stays }, { theirs } when somebody else changed the file meanwhile, or { stays, stuck } with the reason why they had to stay
 async function writeTested(settings, test) {
     onlyOneSave();
+    const before = { settings: read(), note: file.note() }, { kept } = file.entry, ours = JSON.parse(JSON.stringify(settings));
     const undo = file.save(settings);
-    testing = true;
+    trial = before;
     try {
-        let broken = null;
-        const stays = await test(read()).catch((error) => { broken = error; return false; });
-        const now = file.lastGood(), held = file.state() === 'unreadable';
-        if (!held && !(file.state() === 'ok' && isDeepStrictEqual(now, settings))) return { theirs: true };
-        if (stays) return { stays };
-        if (held) return { stays: true, stuck: 'The archive settings file could not be opened just now, so the settings from before could not be put back. Load the page again (F5) and check the archive folder.' };
-        try { undo(); } catch (error) { return { stays: true, stuck: error.message }; }
+        let broken = null, stuck = null;
+        const stays = await test(readFile()).catch((error) => { broken = error; return false; });
+        for (let tries = 5; ; tries--) {
+            const now = file.lastGood(), state = file.state();
+            if (state !== 'unreadable' && !(state === 'ok' && isDeepStrictEqual(now, ours))) {
+                if (state !== 'ok') file.entry.kept = kept; // or the refused ones would count as the settings read last
+                return { theirs: true };
+            }
+            if (stays) return { stays };
+            stuck = state === 'unreadable' ? 'The archive settings file could not be opened just now, so the settings from before could not be put back. The new settings stay saved.' : null;
+            try { if (!stuck) undo(); } catch (error) { stuck = error.message; }
+            if (!stuck || !tries) break;
+            await new Promise((resolve) => setTimeout(resolve, 200)); // a virus scanner can hold a new file for a moment
+        }
+        if (stuck) return { stays: true, stuck };
         if (broken) throw broken;
         return { stays };
-    } finally { testing = false; }
+    } finally { trial = null; }
 }
 
-module.exports = { read, forRun, onlyOneSave, note: file.note, validate, write, writeTested, DEFAULTS, LIMITS, FILE_NAME, EXPORT_ONLY_AUTOMATIC };
+module.exports = { read, forRun, onlyOneSave, note, validate, write, writeTested, DEFAULTS, LIMITS, FILE_NAME, EXPORT_ONLY_AUTOMATIC };
 // <Jun Kai end>
