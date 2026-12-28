@@ -46,7 +46,7 @@ const maintenanceBurst = (() => {
 
     // burst: the answer of the server. view: { admin, steps (the drawn steps of the server), check (the button "Check again"), again (a line while it is checked), flag }
     function panel(burst, view) {
-        const kinds = list(burst.lines && burst.lines.kinds), folded = kinds.length ? fold('lines', 'The error lines', kinds.length + (kinds.length === 1 ? ' kind' : ' kinds'), linesHtml(kinds)) : '';
+        const kinds = list(burst.lines && burst.lines.kinds), folded = kinds.length ? fold('lines', 'The error lines', kinds.length === 1 ? 'all the same' : kinds.length + ' different errors', linesHtml(kinds)) : '';
         const parts = (more) => ({ next: '', found: '', all: '', note: '', ...more });
         if (!burst.step) return parts({ found: '<h4>What was found</h4>' + view.flag + (kinds.length ? '<h5>The error lines</h5>' + linesHtml(kinds) : '') });
         const rows = [...list(burst.others).map((o) => ['clock', 'lead', o.found, says(o.step, o.admin, view.admin), o.button]), ...list(burst.notKnown).map((n) => ['minus', 'unknown', 'Not known: ' + lower(n.what) + '.', miUpper(n.why) + '.', null])];

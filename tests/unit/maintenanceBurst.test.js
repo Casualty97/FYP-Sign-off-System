@@ -61,8 +61,8 @@ for (const [row, burst, step, button, found, worked] of [
 
 test('what follows a step, the newest line and the lists of steps stand in the panel too', () => {
     const { draw, html } = pageOf(), has = (burst, ...parts) => { const text = draw(burst); for (const part of parts) assert.ok(text.includes(part), `${part}: ${text}`); };
-    has(answer([mail(9, 4)], { ...FAILED, ...out(2) }), 'press "Send the email again". | Then do the same for the other 3. | Why: ', 'The error lines1 kind |', 'Ruled out The drive of the kiosk is full 212.0 GB free');
-    has(answer([OTHER, db(9, 3)]), 'The newest line: A line about nothing known |', 'The error lines2 kinds |');
+    has(answer([mail(9, 4)], { ...FAILED, ...out(2) }), 'press "Send the email again". | Then do the same for the other 3. | Why: ', 'The error linesall the same |', 'Ruled out The drive of the kiosk is full 212.0 GB free');
+    has(answer([OTHER, db(9, 3)]), 'The newest line: A line about nothing known |', 'The error lines2 different errors |');
     has(answer([kind('room', 3, 1)]), 'look for a drive that is nearly full');
     has(answer([mail(38, 1)], { mail: 'refused' }), 'Only that person should make a new password.');
     has(answer([mail(9, 1, { code: 'EMESSAGE 552' })], { half: 'email', ...FAILED }), 'After their answer, open sign off 812 and press "Send the email again". | Open sign off 812 |');
