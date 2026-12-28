@@ -1479,6 +1479,6 @@ test('path checks after the hour that did not come: what they would tell is not 
 test('no sentence of the two parts has more than 24 words, or says that somebody saw or got something', () => {
     const sentences = [...new Set(texts.flatMap((t) => t.split(/(?<=\.) /)))];
     assert.ok(sentences.length > 60, String(sentences.length));
-    for (const s of sentences) assert.ok(s.split(' ').length <= 24 && !/\b(seen|saw|received|told|shown on|because|caused|undefined|null|NaN|Invalid)\b|[-–—] /.test(s), s);
+    for (const s of sentences) assert.ok(s.split(' ').length <= 24 && !/\b(seen|saw|received|told|shown on|because|caused|undefined|null|NaN|Invalid)\b|[-\u2013\u2014] /.test(s), s);
 });
 // <Jun Kai end>
