@@ -545,6 +545,7 @@ function createRunner(overrides = {}) {
         return {
             enabled: conf.enabled,
             intervalSeconds: state.intervalSeconds,
+            clearAfterMinutes: conf.clearAfterMinutes, // the panel says when the incident of a fault that is over closes
             learnFromVerdicts: conf.learnFromVerdicts !== false,
             lastTickAt: state.lastTickAt,
             nextTickAt: state.nextTickAt,
