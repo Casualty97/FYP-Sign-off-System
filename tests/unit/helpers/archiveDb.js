@@ -123,7 +123,9 @@ function archiveDb(folder) {
             return [[{ 1: 1 }]];
         });
     }
-    db.sidePool = (poolName) => ({ promise: () => (poolName === 'visitor-archive' ? {
+    // the save gate takes a connection for each question (backend/core/answerLimit.js)
+    const connection = { stream: {}, release() {}, destroy() {}, query: (sql, params, done) => { query(sql, params).then(([rows]) => done(null, rows), done); } };
+    db.sidePool = (poolName) => ({ getConnection: (done) => setImmediate(done, null, connection), promise: () => (poolName === 'visitor-archive' ? {
         query: (sql, params) => nameQuery(null, sql, params),
         getConnection: () => later(() => {
             if (db.away) throw errorOf('ECONNREFUSED', { fatal: true });

@@ -30,7 +30,7 @@ const SO_FIRST = {
 };
 const soDay = (ms) => new Intl.DateTimeFormat('en-SG', { timeZone: 'Asia/Singapore', dateStyle: 'short' }).format(ms);
 
-// A second tap that belongs to this sign off got the thank you page: only that answer writes something about the email into
+// A second tap that belongs to this sign off got the thank you page, or read that it is saved already: only that answer writes something about the email into
 // a row whose first answer was an error. The row does not say more about it
 const soSecondTry = (t) => (t.outcome === 'error' || t.outcome === 'save_unknown') && !!t.email_state && rfSaveState(t) === 'saved';
 
@@ -41,7 +41,7 @@ function answerOf(t, { leaf, email = {}, failed, now, wallFault, noSignOffs, sys
     const say = (title, act = null) => ({ title, act: typeof act === 'string' ? null : act, todo: typeof act === 'string' ? act : '' });
     const today = soDay(miMs(t.received_at)) === soDay(now), near = 'near ' + (today ? miClock : miStamp)(t.received_at); // a name alone can be another sign off
     const key = leaf ? leaf.key : { 'not-saved': 'not-saved', unknown: 'not-known' }[rfSaveState(t)] || '';
-    if (key === 'not-saved' && t.outcome === 'daily_limit') return say('Not saved, because this email had already signed off ' + (today ? 'today' : 'that day'), soSearch('Look there for the sign off before this one, under the name of the visitor.'));
+    if (key === 'not-saved' && t.outcome === 'daily_limit') return say('Not saved, because this email had already signed off ' + (today ? 'today' : 'that day'), soSearch('Look there for the sign off before this one. It has the same email, and the name can be another one.'));
     if (key === 'not-saved') {
         return say(t.outcome === 'client_gone' ? "Not saved, and the visitor's screen left first" : 'Not saved, because the server hit an error',
             noSignOffs && today ? { label: 'See why visitors may not be able to sign off', to: 'band' } : 'Ask the visitor to sign off again, unless the name is on the Feedback page with a time ' + near + '.');

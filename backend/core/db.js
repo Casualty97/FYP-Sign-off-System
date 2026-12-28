@@ -212,47 +212,51 @@ function run(sql, params, callback) {
 // tx.run/get/all behave like db.run/get/all; finish(err, result) commits, or rolls back when err is set.
 const traceContext = require('./traceContext'); // <Jun Kai/> a feedback submission's trace (backend/features/trace/submissionTrace.js)
 const commitCheck = require('./commitCheck'); // <Jun Kai/> what became of a sign off whose COMMIT got no answer
+const answerLimit = require('./answerLimit'); // <Jun Kai/> how long a sign off waits for MySQL
 function withTransaction(work, done) {
     const trace = traceContext.current(); // <Jun Kai/> read here: a pooled connection calls back in the context of another request
-    const request = requestFaults.current(); // <Jun Kai/> read here too
-    done = requestFaults.guard(done); // <Jun Kai/>
-    pool.getConnection((connErr, connection) => {
+    // <Jun Kai start>
+    const request = requestFaults.current(); // read here too
+    done = requestFaults.guard(done);
+    let answerMs = answerLimit.LIMITS.answerMs;
+    answerLimit.connectionOf(pool, answerMs, (connErr, connection) => {
         if (connErr) return done(connErr);
+        const limited = (callback) => (answerMs ? answerLimit.closeAfter(connection, answerMs, callback) : callback);
+        const giveBack = (error) => answerLimit.giveBack(connection, error);
+        // returns nothing: a mysql2 query object handed back into a promise chain throws and stops the server. The ROLLBACK
+        // always has a limit: when the connection is closed instead, MySQL takes the work back too
+        const takeBack = (then) => {
+            connection.rollback(answerLimit.closeAfter(connection, answerMs || answerLimit.LIMITS.otherCommitMs, (error) => { giveBack(error); then(); }));
+        };
+        // <Jun Kai end>
         let finished = false;
         const finish = (err, result) => {
             if (finished) return;
             finished = true;
             // <Jun Kai start>
-            // returns nothing: a mysql2 query object handed back into a promise chain throws and stops the server
-            if (err) {
-                connection.rollback(() => { connection.release(); done(err); });
-                return;
-            }
+            // only a sign off can be looked for afterwards, because only it hands back a feedbackId and a saveId
+            const canLook = Boolean(result?.feedbackId && result.saveId);
+            if (err) return takeBack(() => done(err));
             const sentAt = performance.now();
-            // <Jun Kai end>
-            connection.commit((commitErr) => {
-                // <Jun Kai start>
+            const { commitMs, otherCommitMs } = answerLimit.LIMITS;
+            connection.commit(answerLimit.closeAfter(connection, canLook ? commitMs : otherCommitMs, (commitErr) => {
                 if (commitErr) {
                     // An error that MySQL sent (it has an sqlState) says that nothing was saved. When the connection broke
                     // before an answer came, the work may be saved or not
                     const noAnswer = commitErr.fatal || !commitErr.sqlState;
-                    return connection.rollback(() => {
-                        connection.release();
-                        if (noAnswer) findOut(commitErr, result, sentAt); else done(commitErr);
-                    });
+                    return takeBack(() => { if (noAnswer) findOut(commitErr, result, sentAt, canLook); else done(commitErr); });
                 }
                 // <Jun Kai end>
                 connection.release();
                 traceContext.note(trace, 'committed', result); // <Jun Kai/> result.feedbackId is the saved feedback's id
                 done(null, result);
-            });
+            })); // <Jun Kai/>
         };
         // <Jun Kai start>
-        // Only a sign off can be looked for, because only it hands back a feedbackId and a saveId. Found: it goes on as after
-        // any other commit, or ends as not saved. Otherwise the error says commitUnknown, and its later is what follow() of
-        // commitCheck.js gives: the server goes on looking for the end. It is not printed with the error
-        const findOut = async (commitErr, result, sentAt) => {
-            const canLook = Boolean(result?.feedbackId && result.saveId);
+        // A sign off is looked for. Found: it goes on as after any other commit, or ends as not saved. Otherwise the error says
+        // commitUnknown, and its later is what follow() of commitCheck.js gives: the server goes on looking for the end. It is
+        // not printed with the error
+        const findOut = async (commitErr, result, sentAt, canLook) => {
             const answer = canLook ? await commitCheck.find(connect, result) : null;
             if (answer === 'saved') {
                 traceContext.note(trace, 'committed', result);
@@ -275,19 +279,23 @@ function withTransaction(work, done) {
             requestFaults.tell(request, thrown);
             finish(thrown);
         });
-        // <Jun Kai end>
+        // answerWithin(ms): from now on each statement has a limit too. A sign off sets it. Other work can wait long for a lock
+        // or delete many rows, so it has none
         const tx = {
-            run: (sql, params, callback) => connection.query(sql, params, function(error, results) {
+            answerWithin: (ms) => { answerMs = ms; },
+            run: (sql, params, callback) => connection.query(sql, params, limited((error, results) => {
                 if (error) return own(callback).call({ lastID: null, changes: 0 }, error);
                 own(callback).call({ lastID: results.insertId || null, changes: results.affectedRows || 0 }, null);
-            }),
-            get: (sql, params, callback) => connection.query(sql, params, (error, results) => own(callback)(error, error ? null : (results[0] || null))),
-            all: (sql, params, callback) => connection.query(sql, params, (error, results) => own(callback)(error, error ? null : results))
+            })),
+            get: (sql, params, callback) => connection.query(sql, params, limited((error, results) => own(callback)(error, error ? null : (results[0] || null)))),
+            all: (sql, params, callback) => connection.query(sql, params, limited((error, results) => own(callback)(error, error ? null : results)))
         };
-        connection.beginTransaction((txErr) => {
-            if (txErr) { connection.release(); return done(txErr); }
-            try { own(work)(tx, finish); } catch (thrown) { finish(requestFaults.asError(thrown)); } // <Jun Kai/>
-        });
+        connection.beginTransaction(limited((txErr) => {
+            if (txErr) { giveBack(txErr); return done(txErr); }
+            answerMs = 0;
+            try { own(work)(tx, finish); } catch (thrown) { finish(requestFaults.asError(thrown)); }
+        }));
+        // <Jun Kai end>
     });
 }
 
@@ -310,6 +318,9 @@ module.exports = {
     guardReads,
     round,
     late,
-    answers
+    answers,
+    // the same questions as all() and get(), with the limit of a sign off (answerLimit.js)
+    allInTime: (sql, params, callback) => answerLimit.ask(pool, sql, params, answerLimit.LIMITS.answerMs, requestFaults.guard(callback)),
+    getInTime: (sql, params, callback) => answerLimit.ask(pool, sql, params, answerLimit.LIMITS.answerMs, requestFaults.guard((error, rows) => callback(error, error ? null : (rows[0] || null))))
     // <Jun Kai end>
 };
