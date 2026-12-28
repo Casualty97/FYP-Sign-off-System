@@ -26,7 +26,7 @@ const LEFT = { outcome: 'client_gone', feedback_id: null, save_ms: null }, UNSUR
 const rowsOf = (kinds, now = NOW) => kinds.map((kind, i) => ({ ...kind, received_at: new Date(now - (kinds.length - i) * MIN) })).reverse();
 const reading = (kinds, { alone = [], cut = null, now = NOW } = {}) => {
     const asked = [];
-    return read({ run: async () => rowsOf(kinds).slice(0, NEWEST), savedAlone: async (from, to) => { asked.push([from, to]); return { rows: alone, cut }; }, now }).then((got) => { const { savedAt, ...said } = count(got); return { got, asked, said, savedAt }; });
+    return read({ run: async () => rowsOf(kinds).slice(0, NEWEST), savedAlone: async (from, to) => { asked.push([from, to]); return { rows: alone, cut }; }, now }).then((got) => { const { savedAt, failedFrom, mixed, ...said } = count(got); return { got, asked, said, savedAt, mixed: [failedFrom, mixed] }; });
 };
 const minutesAgo = (got) => got.missed.map((row) => (NOW - row.t) / MIN);
 
@@ -60,7 +60,8 @@ test('the one answer: saved, none on record, or how many of the newest have no s
     assert.deepEqual((await reading([])).said, { ...saved, state: 'none', failedAt: null });
     // when the newest saved one came: by its journey, or by feedback without one. Never the moment where a list was cut
     const times = [[[SAVED, ERROR, ERROR]], [[ERROR, SAVED]], [[SAVED, ERROR], { alone: [{ id: 9, t: NOW - 30000 }] }], [[ERROR, ERROR, ERROR], { cut: NOW - 7 * MIN }], [[]]];
-    assert.deepEqual(await Promise.all(times.map(async (given) => (await reading(...given)).savedAt)), [NOW - 3 * MIN, NOW - MIN, NOW - 30000, null, null]);
+    assert.deepEqual(await Promise.all(times.map(async (given) => (await reading(...given)).savedAt)), [NOW - 3 * MIN, NOW - MIN, NOW - 30000, null, null]); // and whether one was saved between two that were not, in 5 minutes
+    assert.deepEqual(await Promise.all([[ERROR, SAVED, ERROR], [SAVED, ERROR, ERROR], [ERROR, ERROR, SAVED], [ERROR, SAVED, SAVED, SAVED, SAVED, ERROR, SAVED], [SAVED, SAVED, ERROR, SAVED, SAVED, ERROR, SAVED], [SAVED]].map(async (kinds) => (await reading(kinds)).mixed.map((x) => (x > 1 ? (NOW - x) / MIN : x)))), [[3, true], [2, false], [3, false], [2, false], [5, true], [null, false]]);
     // nobody was ever saved: the same by the number that failed
     assert.deepEqual([(await reading([ERROR])).said, (await reading([ERROR, ERROR, ERROR])).said].map((said) => [said.state, said.n, said.warns]), [['unsaved', 1, false], ['unsaved', 3, true]]);
     assert.equal((await reading(Array(NEWEST).fill(ERROR))).said.n, NEWEST);
