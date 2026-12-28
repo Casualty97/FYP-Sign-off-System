@@ -54,12 +54,12 @@ const isFault = (code) => code === 'not-sent' || FILE_FAULTS.includes(code) || O
 
 // The newest answer of the mail check (health/checks.js), for the file it was about. nr: the order they began in, a slow one can end last
 // Many logins can make the mail server lock the account. So with the same answer again (again: how often) the next login waits 1, 5 and then 15
-// minutes, for every page. Another answer, another account, a test email that went out and a quiet time start with a minute again. The checks in the background do not count
+// minutes, for every page. Another answer, another account, a test email that went out and a quiet time start with a minute again. The checks in the background do not count. early: an email that went out ended a pause (lookAgain in health/checks.js), and the login failed all the same
 const PAUSES = [1, 5, 15].map((minutes) => minutes * 60 * 1000), QUIET_MS = 16 * 60 * 1000, loginOf = ({ code }) => (code === 'not-sent' ? 'ready' : code); // a minute more than the longest pause, else an open page that asks all the time would look quiet
 let newest = null;
 function keep(answer) {
     const same = newest && newest.mark === answer.mark && loginOf(newest) === loginOf(answer) && answer.at >= newest.at && answer.at - newest.at < QUIET_MS;
-    if (!newest || newest.mark !== answer.mark || answer.nr > newest.nr) newest = { ...answer, again: same ? newest.again + (answer.background ? 0 : 1) : 0 };
+    if (!newest || newest.mark !== answer.mark || answer.nr > newest.nr) newest = { ...answer, again: same ? newest.again + (answer.background ? 0 : 1) : 0, early: Boolean(answer.early || (same && newest.early)) };
 }
 // From when a new login can be made, or null: now. An answer from later than now says nothing, because the clock was set back
 function nextLogin(check, now = Date.now()) {
