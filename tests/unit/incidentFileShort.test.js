@@ -27,7 +27,7 @@ test('an open incident: what happened, that it is still open, what visitors met 
     const said = short(row(), { file: { guidance, impact: null } });
     assert.equal(said['What happened'], 'Saving feedback is slower than usual. The readings show: Requests waited for a free database connection. That does not prove the cause.');
     assert.equal(said['Is it over'], 'Still open. The kiosk keeps checking, and what it finds is added to this file.');
-    // the first sentence of part 5 stands here alone
+    // the first sentence of part 3 stands here alone
     const impact = { open: true, visitors: 'ok', during: { received: 0, saved: 0 }, both: { saved: 1, sent: 1, alone: 1, fresh: 0, pairs: 0, early: 0, cut: false } }, met = short(row(), { file: { guidance, impact } });
     assert.equal(met['What visitors met'], '1 visitor sign off was saved since this incident opened.');
     assert.ok(met.page.run('miFileImpact(extra, inc)').includes('<b>' + met['What visitors met'] + '</b>'));
@@ -58,7 +58,7 @@ test('a closed incident, a false alarm and a test incident', () => {
     const done = { status: 'resolved', resolved_at: iso(NOW - 30 * MIN), resolved_by: 'auto', look: null, closing: { reason: 'quiet' } };
     const closed = short(row(done), { file: { guidance, impact: null } });
     assert.match(closed['Is it over'], /^Closed/);
-    assert.equal(closed['What to do'], 'Nothing now. To find the cause, see "What you can do" in part 2.');
+    assert.equal(closed['What to do'], 'Nothing now. To find the cause, see "What you can do" in part 5.');
     assert.equal(short(row(done))['What to do'], 'Nothing now.');
     const no = short(row({ ...done, verdict: 'false-alarm', verdict_by: 'jane', verdict_at: iso(NOW - 20 * MIN) }), { file: { guidance, impact: null } });
     assert.match(no['Is it over'], /^False alarm\./);

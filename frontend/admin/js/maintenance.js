@@ -19,6 +19,8 @@ const MT_NODES = {
 };
 const MT_COLS = { a: ['tablets'], k: ['kiosk', 'admin', 'pc'], d: ['ai', 'database', 'archive'], o: ['email', 'tree', 'pledge'] };
 const MT_ROWS = [['kiosk', 'ai', 'email'], ['tablets', 'admin', 'database', 'tree'], ['pc', 'archive', 'pledge']];
+// the same parts from top to bottom for a narrow card, [left, right]. The first and the last pair stand outside the frame
+const MT_TALL = [['tablets', 'email'], ['admin', 'ai'], ['database', 'archive'], ['', 'pc'], ['', 'kiosk'], ['pledge', 'tree']];
 // the lines between the boxes come from the same table, in the order they are painted
 const MT_EDGES = maintenanceDependencies.drawnEdges();
 // the line each step travels, to the box the step tries: a line is dashed when every step on it could not be checked
@@ -26,7 +28,7 @@ const MT_EDGE_STEPS = Object.fromEntries(maintenanceDependencies.EDGES.filter((e
 const MT_READ = [['cpu', 'CPU'], ['mem', 'Memory'], ['gpu', 'GPU'], ['disk', 'Disk']];
 const MT_TWIN_KEYS = [['blue', 'Sign off as the server saw it'], ['green', 'Tablet heartbeat'], ['violet', 'Path check'], ['graphite', 'Health check'], ['cut', 'Cut off']];
 
-const mt = { built: false, loaded: false, overview: null, failed: false, failText: '', health: null, live: null, checking: false, busy: {}, el: {}, G: { x: {}, y: {}, w: {}, h: {}, W: 0 },
+const mt = { built: false, loaded: false, overview: null, failed: false, failText: '', health: null, live: null, checking: false, busy: {}, el: {}, G: { x: {}, y: {}, w: {}, h: {}, W: 0 }, snug: false,
     twin: null, twinIn: null, twinLoad: null, twinDead: false, twinStop: null, bars: null, barsKey: '',
     // the answer of GET /maintenance/local while the database is in doubt, when it was asked and the last question (on
     // mtNow's clock), the answers that decide the panel, its state and the timer of a question asked at once
@@ -75,7 +77,7 @@ function mtBuild() {
         '<button type="button" class="mt-play-open mt-twin-more" title="Show the live twin in a large window">Larger view</button>' +
         '<div class="mt-play" hidden role="group" aria-label="Playback of the last 24 hours"><span class="mt-play-when"></span>' +
         '<span class="mt-play-track"><span class="mt-play-gaps" aria-hidden="true"></span><span class="mt-play-marks" aria-hidden="true"></span><input type="range" class="mt-play-range" step="any" aria-label="Moment to show"></span>' +
-        '<span class="mt-play-say" role="status"></span><button type="button" class="mt-play-live">Back to live</button>' +
+        '<span class="mt-play-say" role="status"></span><button type="button" class="mt-play-open mt-play-all" aria-haspopup="dialog" hidden></button><button type="button" class="mt-play-live">Back to live</button>' +
         '<span class="mt-play-inc" role="group" aria-label="Before, during and after the incident" hidden><span class="mt-play-inc-name"></span>' +
         MT_STOP_KEYS.map((k) => '<button type="button" data-stop="' + k + '" aria-pressed="false">' + MT_STOP_WORDS[k] + '</button>').join('') + '</span></div></div></div>' +
         // the larger view holds the same twin, moved into it while it is open, so there is only one 3D scene
@@ -85,7 +87,7 @@ function mtBuild() {
     const map = mtQ('#mt-map'), E = mt.el;
     Object.assign(E, { band, map, svg: mtQ('.mt-lines', map), frame: mtQ('.mt-frame', map), pcLabel: mtQ('.mt-pc-label', map), head: mtQ('.mt-head', pathEl), title: mtQ('.mt-map-title', pathEl), step: {}, stepLine: {}, switcher: mtQ('.mt-view', pathEl), turn: mtQ('.mt-twin-turn', pathEl), when: mtQ('#mt-path-when'), views: mtQ('#mt-views'), twin: mtQ('#mt-twin'), note: mtQ('#mt-twin-note'), view: {}, node: {}, line: {}, edge: {}, hw: {} });
     const pb = mtQ('.mt-play', pathEl);
-    E.play = { open: mtQ('.mt-play-open', pathEl), box: pb, legend: mtQ('.mt-twin-legend', pathEl), when: mtQ('.mt-play-when', pb), gaps: mtQ('.mt-play-gaps', pb), marks: mtQ('.mt-play-marks', pb), range: mtQ('.mt-play-range', pb), say: mtQ('.mt-play-say', pb), live: mtQ('.mt-play-live', pb), inc: mtQ('.mt-play-inc', pb), incName: mtQ('.mt-play-inc-name', pb) };
+    E.play = { open: mtQ('.mt-play-open', pathEl), box: pb, legend: mtQ('.mt-twin-legend', pathEl), when: mtQ('.mt-play-when', pb), gaps: mtQ('.mt-play-gaps', pb), marks: mtQ('.mt-play-marks', pb), range: mtQ('.mt-play-range', pb), say: mtQ('.mt-play-say', pb), all: mtQ('.mt-play-all', pb), live: mtQ('.mt-play-live', pb), inc: mtQ('.mt-play-inc', pb), incName: mtQ('.mt-play-inc-name', pb) };
     mtPlayWire();
     mtQ('.mt-twin-more', pathEl).addEventListener('click', mtTwinLarger);
     mtQ('#mt-twin-large-close').addEventListener('click', mtTwinSmaller);
@@ -104,22 +106,43 @@ function mtBuild() {
     if (window.ResizeObserver) new ResizeObserver(mtLayout).observe(map);
 }
 
+function mtMeasure() {
+    const E = mt.el, G = mt.G;
+    Object.keys(MT_NODES).forEach((id) => { G.w[id] = E.node[id].offsetWidth; G.h[id] = E.node[id].offsetHeight; });
+    // a readings box that stands into the edge of the frame (its margin in admin.css) needs no wider column
+    G.w.pc += parseFloat(getComputedStyle(E.node.pc).marginLeft) || 0;
+}
 // where everything goes: measured from the boxes, so the map fits its card at any size
 function mtLayout() {
-    const E = mt.el, G = mt.G, W0 = E.map.clientWidth, H0 = E.map.clientHeight;
-    if (!W0 || !H0) return;
-    G.W = W0;
-    Object.keys(MT_NODES).forEach((id) => { G.w[id] = E.node[id].offsetWidth; G.h[id] = E.node[id].offsetHeight; });
-    const most = (a) => Math.max.apply(null, a);
-    const cw = {}; Object.keys(MT_COLS).forEach((c) => { cw[c] = most(MT_COLS[c].map((id) => G.w[id])); });
-    const rh = MT_ROWS.map((r) => most(r.map((id) => G.h[id])));
-    const lab = Math.ceil(E.pcLabel.offsetHeight / 2), fx = 12, e0 = 1, boxes = 2 * e0 + cw.a + cw.k + cw.d + cw.o + 2 * fx;
-    // on a phone the four columns do not fit, so the map keeps the width it needs and scrolls sideways inside the card
-    // instead of pushing the whole page wider than the screen
-    const W = Math.max(W0, boxes + 24), spare = W - boxes;
+    const E = mt.el, G = mt.G, ids = Object.keys(MT_NODES);
+    E.map.classList.remove('is-tight', 'is-tall');
+    const W = E.map.clientWidth;
+    if (!W) return;
     G.W = W;
-    E.map.classList.toggle('is-wide', W > W0);
-    E.svg.style.width = W > W0 ? W + 'px' : '';
+    ids.forEach((id) => { E.node[id].style.minWidth = ''; });
+    const most = (a) => Math.max.apply(null, a), cw = {}, fx = 12, e0 = 1;
+    // the width the four columns leave for the lines between them
+    const room = () => {
+        mtMeasure();
+        Object.keys(MT_COLS).forEach((c) => { cw[c] = most(MT_COLS[c].map((id) => G.w[id])); });
+        return W - (2 * e0 + cw.a + cw.k + cw.d + cw.o + 2 * fx);
+    };
+    let spare = room();
+    // a card a little too narrow gets boxes as wide as their words, alike in each column. Below that the map runs from top
+    // to bottom, so no part is ever cut off or out of sight
+    mt.snug = spare < 14;
+    if (mt.snug) {
+        E.map.classList.add('is-tight');
+        spare = room();
+        if (spare < 14) return mtLayoutTall(W);
+        Object.values(MT_COLS).forEach((col) => {
+            const words = col.filter((id) => id !== 'pc'), wide = most(words.map((id) => G.w[id]));
+            words.forEach((id) => { G.w[id] = wide; E.node[id].style.minWidth = wide + 'px'; });
+        });
+    }
+    // the height of the narrow map goes only here: without it for a moment a page scrolled to its end would jump
+    E.map.style.removeProperty('--mt-tall-h');
+    const H0 = E.map.clientHeight, rh = MT_ROWS.map((r) => most(r.map((id) => G.h[id]))), lab = Math.ceil(E.pcLabel.offsetHeight / 2);
     const cx = { a: e0 + cw.a / 2 }, fl = e0 + cw.a + spare * 0.3;
     cx.k = fl + fx + cw.k / 2; cx.d = cx.k + cw.k / 2 + spare * 0.38 + cw.d / 2;
     const fr = cx.d + cw.d / 2 + fx; cx.o = W - e0 - cw.o / 2;
@@ -154,11 +177,53 @@ function mtLayout() {
         ia: up + ' L' + (xi - ri) + ' ' + ym + ' Q' + xi + ' ' + ym + ' ' + xi + ' ' + Bt('ai'),
         kt: 'M' + xk + ' ' + Bt('kiosk') + ' Q' + xk + ' ' + yk + ' ' + (xk + 22) + ' ' + yk + ' L' + xa + ' ' + yk + ' C' + mid(xa, xt) + ' ' + yk + ' ' + mid(xa, xt) + ' ' + yt + ' ' + xt + ' ' + yt
     };
-    E.svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H0);
+    mtDraw(W, H0, D, [fl, ft, fr - fl, fb - ft], fl + 14);
+}
+function mtDraw(W, H, D, frame, labelX) {
+    const E = mt.el;
+    E.svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
     MT_EDGES.forEach((k) => E.edge[k].setAttribute('d', D[k]));
-    ['x', 'y', 'width', 'height'].forEach((a, i) => E.frame.setAttribute(a, Math.round([fl, ft, fr - fl, fb - ft][i])));
-    E.pcLabel.style.transform = 'translate(' + Math.round(fl + 14) + 'px,' + Math.round(ft - lab) + 'px)';
+    ['x', 'y', 'width', 'height'].forEach((a, i) => E.frame.setAttribute(a, Math.round(frame[i])));
+    E.pcLabel.style.transform = 'translate(' + Math.round(labelX) + 'px,' + Math.round(frame[1] - Math.ceil(E.pcLabel.offsetHeight / 2)) + 'px)';
     mtFitHead();
+}
+// The map of a phone: the same boxes, lines and frame from top to bottom. The path of a sign off runs down the left side,
+// from icon to icon, and what hangs on a part stands at its right. Two parts that do not fit side by side stand under each
+// other, the right one indented
+function mtLayoutTall(W) {
+    const E = mt.el, G = mt.G, wide = Math.min(W, 500), l = Math.round((W - wide) / 2) + 9, r = l + wide - 18, lab = Math.ceil(E.pcLabel.offsetHeight / 2), last = MT_TALL.length - 1;
+    // inside the frame a line runs between the two
+    const beside = ([a, b], i) => !a || G.w[a] + (i && i < last ? 14 : 8) + G.w[b] <= r - l;
+    E.map.classList.replace('is-tight', 'is-tall');
+    mtMeasure();
+    if (!MT_TALL.every(beside)) { E.map.classList.add('is-tight'); mtMeasure(); }
+    const at = {}, put = (id, x, y) => { at[id] = { l: x, r: x + G.w[id], t: y, b: y + G.h[id], y: y + Math.round(G.h[id] / 2) }; };
+    let y = 1, ft = 0, fb = 0;
+    MT_TALL.forEach((pair, i) => {
+        if (i === 1) { ft = y + 14 + lab; y = ft + lab + 5; }
+        if (i === last) { fb = y - 4; y = fb + 26; }
+        const [a, b] = pair, row = beside(pair, i);
+        // the tree wall comes before the pledgeboard then, so its line from the kiosk server stays free
+        (i === last ? [b, a] : [a, b]).filter(Boolean).forEach((id, k, all) => {
+            put(id, id === a ? l : r - G.w[id], y);
+            if (!row || k === all.length - 1) y += Math.max(G.h[id], row && k ? G.h[a] : 0) + 12;
+        });
+    });
+    Object.keys(at).forEach((id) => { E.node[id].style.left = at[id].l + 'px'; E.node[id].style.top = at[id].t + 'px'; });
+    E.map.style.setProperty('--mt-tall-h', y - 11 + 'px');
+    // down the left side through the middle of the icons
+    const sx = l + 26, P = (...n) => n.join(' '), down = (from, to) => P('M', sx, at[from].b, 'L', sx, at[to].t);
+    // to the box at the right, or a branch of the line that goes on down when that box stands lower
+    const branch = (from, to) => at[from].t === at[to].t ? P('M', at[from].r, at[from].y, 'L', at[to].l, at[to].y) : P('M', sx, at[to].y - 10, 'Q', sx, at[to].y, sx + 10, at[to].y, 'L', at[to].l, at[to].y);
+    const step = (x0, y0, x1, y1, m) => P('M', x0, y0, 'L', x0, m + Math.sign(y0 - m) * 8, 'Q', x0, m, x0 + 8, m, 'L', x1 - 8, m, 'Q', x1, m, x1, m + Math.sign(y1 - m) * 8, 'L', x1, y1);
+    const ax = at.admin.r - 20, kx = r - 40;
+    mtDraw(W, E.map.clientHeight, {
+        ta: down('tablets', 'admin'), ad: down('admin', 'database'), dp: down('database', 'pledge'), ia: branch('admin', 'ai'), da: branch('database', 'archive'),
+        dt: at.pledge.t === at.tree.t ? step(sx, fb, at.tree.l + 26, at.tree.t, fb + 11) : branch('database', 'tree'),
+        // to Email above the name of the frame
+        ae: step(ax, at.admin.t, Math.max(at.email.l + 26, ax + 16), at.email.b, at.email.b + 8),
+        kt: P('M', kx, at.kiosk.b, 'L', kx, at.tree.t)
+    }, [l - 8, ft, r - l + 16, fb - ft], sx + 8);
 }
 // the 3D stage starts under the header row
 function mtFitHead() {
@@ -273,6 +338,8 @@ function mtPaint() {
         el.title = n.title;
         el.setAttribute('aria-label', MT_NODES[id].name + ': ' + n.line);
     });
+    // boxes as wide as their words: new words can move the others
+    if (mt.snug) mtLayout();
     const steps = o && o.lastRun ? o.lastRun.steps || [] : [];
     Object.keys(MT_EDGE_STEPS).forEach((k) => {
         const on = MT_EDGE_STEPS[k].map((key) => steps.find((x) => x.key === key)).filter(Boolean);
@@ -763,7 +830,7 @@ const mtPlayClock = (ms) => new Date(ms).toLocaleString('en-SG', { weekday: 'sho
 const MT_STOP_KEYS = ['before', 'worst', 'after'];
 const MT_STOP_WORDS = { before: '5 min before', worst: 'Worst moment', after: '5 min after' };
 const MT_STOP_WHY = { 'not-saved': 'not saved then', 'too-old': 'older than the 8 days kept', open: 'still open', 'not-yet': 'not reached yet' };
-const MT_STOP_SAY = { before: '5 minutes before the incident opened. ', worst: 'The worst saved moment while the incident was open. ' };
+const MT_STOP_SAY = { before: '5 minutes before the incident opened. ', worst: 'The worst saved moment while the incident was open. ', opened: 'The first saved moment after the incident opened. ' };
 const mtPlayNow = () => Math.floor(typeof rfNow === 'function' ? rfNow() : Date.now());
 
 function mtPlayWire() {
@@ -774,17 +841,18 @@ function mtPlayWire() {
     stage.appendChild(P.tag);
     P.open.addEventListener('click', () => mtPlayStart());
     P.live.addEventListener('click', () => { mtPlayEnd(); P.open.focus(); });
+    P.all.addEventListener('click', mtPlayAll);
     P.inc.addEventListener('click', (e) => { const b = e.target.closest('button[data-stop]'); if (b && !b.disabled) mtPlayStop(b.dataset.stop); });
     P.range.addEventListener('input', () => mtPlayGo(Number(P.range.value)));
     // the arrow keys step from one saved moment to the next, because a step of the slider itself is one millisecond
     P.range.addEventListener('keydown', (e) => {
         const p = mt.play;
         if (!p || !p.stops.length) return;
-        const i = p.stops.indexOf(p.t), last = p.stops.length - 1;
+        const points = p.points || p.stops, i = points.indexOf(p.t), last = points.length - 1;
         const to = { ArrowLeft: i - 1, ArrowDown: i - 1, ArrowRight: i + 1, ArrowUp: i + 1, PageDown: i - 10, PageUp: i + 10, Home: 0, End: last }[e.key];
         if (to === undefined) return;
         e.preventDefault();
-        mtPlayGo(p.stops[Math.max(0, Math.min(last, to))]);
+        mtPlayGo(points[Math.max(0, Math.min(last, to))]);
     });
 }
 
@@ -796,6 +864,7 @@ function mtPlayShow(on, text) {
     // the legend is about the live dots and lines, which the playback does not show
     P.legend.hidden = on;
     P.say.textContent = text || '';
+    P.all.hidden = true;
     if (!on) {
         P.tag.hidden = true;
         P.gaps.textContent = '';
@@ -810,15 +879,16 @@ function mtPlayShow(on, text) {
 // at: a past moment to open at (a click on the Maintenance timeline), or nothing for the last 24 hours. block: the
 // timeline block that was clicked ({ from, to }) when it had a warning or a failure, so the slider lands on its worst
 // saved moment instead of the clicked spot. pin: { inc, stop } when an incident stop outside the loaded stretch asked
-// for the stretch around it, so the playback lands on that stop and keeps the incident chosen
+// for the stretch around it, so the playback lands on that stop and keeps the incident chosen. { id }: an incident that
+// opened at that moment (mtPlayIncident). { sign }: the row of a sign off that was answered then (mtPlaySignOff)
 async function mtPlayStart(at, block, pin) {
     if (mt.play || !mt.twin || mt.twinDead) return;
-    const now = Math.floor(typeof rfNow === 'function' ? rfNow() : Date.now());
+    const now = Math.max(mtPlayNow(), pin ? at : 0);
     const asked = Number.isFinite(at) ? maintenanceLanes.playWindow(Math.min(at, now), now) : null;
     if (Number.isFinite(at) && !asked) return;
     const to = asked ? asked.to : now, from = asked ? asked.from : to - MT_PLAY_SPAN_MS;
     const stretch = to < now ? 'the 24 hours around ' + mtPlayClock(at) : 'the last 24 hours';
-    const my = mt.play = { data: null, from, to, t: null, stops: [], pin: pin ? pin.inc : null };
+    const my = mt.play = { data: null, from, to, t: null, stops: [], pin: pin && pin.inc ? pin.inc : null, sign: pin && pin.sign ? { row: pin.sign, at } : null };
     const P = mt.el.play;
     // the dots and lines in flight belong to now, so they stop, and a replay still waiting is dropped
     mt.twin.stopMotion();
@@ -835,7 +905,8 @@ async function mtPlayStart(at, block, pin) {
         my.from = my.data.from;
         my.to = my.data.to;
         my.stops = maintenancePlayback.stops(my.data, my.from, my.to);
-        if (!my.stops.length) { P.say.textContent = 'Nothing was saved in ' + stretch + '.'; return; }
+        if (my.sign) my.points = maintenancePlayback.withStop(my.stops, at);
+        if (!(my.points || my.stops).length) { P.say.textContent = 'Nothing was saved in ' + stretch + '.'; return; }
         P.range.min = String(my.from);
         P.range.max = String(my.to);
         const span = my.to - my.from;
@@ -846,7 +917,9 @@ async function mtPlayStart(at, block, pin) {
             .map((t) => '<i style="left:' + ((t - my.from) / span * 100).toFixed(2) + '%"></i>').join('');
         P.range.disabled = false;
         P.range.focus({ preventScroll: true });
-        if (pin) { mtPlayStop(pin.stop, true); return; }
+        if (pin && pin.stop) { mtPlayStop(pin.stop, true); return; }
+        if (my.sign) { mtPlayGo(at); return; }
+        if (pin) { mtPlayOpening(my, pin.id, at); return; }
         const worst = block ? maintenancePlayback.worst(my.data, block.from, block.to) : null;
         mtPlayGo(Number.isFinite(worst) ? worst : asked ? Math.min(at, now) : my.stops[my.stops.length - 1]);
         // the slider can only stop at saved moments, so a click on a stretch with nothing saved says where it landed
@@ -864,26 +937,60 @@ async function mtPlayStart(at, block, pin) {
 // a moment clicked on the Maintenance timeline: the live twin opens and plays back the saved stretch around it. Only
 // the newest click goes on, and a switch back to the map while the twin still loads drops it.
 let mtPlayAtTurn = 0;
-async function mtPlayAt(at, block) {
+async function mtPlayAt(at, block, pin) {
     if (!mtTwinCanReplay() || !Number.isFinite(at)) return;
     const turn = ++mtPlayAtTurn;
     mtPlayEnd();
     mt.twinReplay = null;
+    // the button that asked can be gone with its file, so the keyboard waits at the view until the slider can take it. Before the view
+    // is changed: a browser that draws no twin moves it on to the map (mtTwinFail)
+    if (pin) mt.el.view.twin.focus({ preventScroll: true });
     mtSetView('twin');
-    if (mt.twinDead) return;
+    // the button can stand far below the note that says why this browser draws no twin
+    if (mt.twinDead) { if (pin) mt.el.note.scrollIntoView({ block: 'nearest' }); return; }
     const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
     mt.el.twin.scrollIntoView({ block: 'center', behavior: calm ? 'auto' : 'smooth' });
     try { await mt.twinLoad; } catch { return; }
     if (turn !== mtPlayAtTurn || !mt.twin || mt.twinDead || mt.el.twin.hidden) return;
     mtPlayEnd();
-    mtPlayStart(at, block);
+    await mtPlayStart(at, block, pin);
+}
+
+// Whether the playback can open at a time that the server wrote down: this browser draws the twin and the time is still kept.
+// Such a time has come, also when the clock of the page is a little behind
+const mtPlayCan = (at) => mtTwinCanReplay() && !!maintenanceLanes.playWindow(at, Math.max(at, mtPlayNow()));
+
+// "Show in the live twin" of an incident (maintenanceIncidents.js). Only its number and the time of its newest opening come
+// from the page of now. The incident itself is read out of the stretch, so its words are the ones of then
+async function mtPlayIncident(id, at) {
+    if (mtPlayCan(at)) await mtPlayAt(at, null, { id });
+}
+// the first saved moment at or after the opening, because the one before it does not know the fault yet
+function mtPlayOpening(p, id, at) {
+    const say = mt.el.play.say, t = p.stops.find((s) => s >= at), opened = 'The incident opened on ' + mtPlayClock(at) + '. ';
+    p.pin = maintenancePlayback.openedAs(p.data, id, at);
+    mtPlayGo(t || p.stops[p.stops.length - 1], 'opened');
+    if (!t) say.textContent = opened + (p.to - at > MT_PLAY_NEAR_MS ? 'Nothing was saved from then to ' + mtPlayClock(p.to) : 'No saved moment after that is read yet') + '. This is the last saved moment before it.';
+    else if (t - at > MT_PLAY_NEAR_MS) say.textContent = opened + 'The first saved moment after that is ' + mtPlayClock(t) + '.';
+    if (!p.pin) say.textContent = 'What is saved of that time does not hold this incident. ' + say.textContent;
+}
+
+// "Show in the live twin" of a sign off. row: its row of submission_traces, at: when its answer went out, or its arrival when it
+// got none. That moment becomes one more stop (p.points), where this sign off always plays. The saved moments (p.stops) stay as they
+// are, so the count, the holes on the track and the stops of an incident do not know it. false: it cannot be played back, and
+// nothing has changed
+function mtPlaySignOff(row, at) {
+    if (!mtPlayCan(at)) return false;
+    mtPlayAt(at, null, { sign: row });
+    return true;
 }
 
 // stop: the incident stop that asked for this moment, so its button shows as pressed and the incident stays chosen
 function mtPlayGo(want, stop) {
     const p = mt.play, P = mt.el.play;
-    if (!p || !p.stops.length || !Number.isFinite(want)) return;
-    const t = maintenancePlayback.nearest(p.stops, want);
+    if (!p || !Number.isFinite(want)) return;
+    const points = p.points || p.stops, t = maintenancePlayback.nearest(stop ? p.stops : points, want);
+    if (t === null) return;
     p.t = t;
     P.range.value = String(t);
     const when = mtPlayClock(t);
@@ -892,14 +999,19 @@ function mtPlayGo(want, stop) {
     P.tag.textContent = 'Playback · ' + when;
     // the tag takes the place of the Drag to turn hint, so the labels keep off it the same way
     if (P.tag.hidden) { P.tag.hidden = false; mt.el.turn.hidden = true; if (mt.twin) mt.twin.setAvoid(P.tag); }
-    const said = maintenancePlayback.journeysSay(p.data, maintenancePlayback.journeysAt(p.data, p.stops, t, MT_PLAY_DOTS));
+    const fb = maintenancePlayback.journeysAt(p.data, points, t, MT_PLAY_DOTS, p.sign), said = maintenancePlayback.journeysSay(p.data, fb);
+    P.all.hidden = !fb.more;
+    P.all.textContent = 'Show all ' + (fb.items.length + fb.more);
+    p.all = { from: fb.from, to: fb.to };
     const st = maintenancePlayback.stateAt(p.data, t), alarms = maintenancePlayback.alarmsSay(st.o.alarms);
     // a moment picked on the slider chooses the incident open then, unless the chosen one is still open in the same
     // stretch (a reopened incident is a new stretch, with its own three stops)
     if (!stop && st.incidents.length && !(p.pin && st.incidents.some((inc) => inc.id === p.pin.id && inc.openedAt === p.pin.openedAt))) p.pin = st.incidents[0];
     if (p.pin) p.pin = maintenancePlayback.pinAt(p.data, p.pin, t); // its title can change while it is open
     mtPlayStopsShow(p, stop);
-    P.say.textContent = (stop === 'after' ? miStopAfter(p.pin) : stop ? MT_STOP_SAY[stop] : '') + 'Saved moment ' + (p.stops.indexOf(t) + 1) + ' of ' + p.stops.length + (said ? ' · ' + said : '') + (alarms ? ' · ' + alarms : '');
+    const n = p.stops.indexOf(t) + 1, saved = n ? 'Saved moment ' + n + ' of ' + p.stops.length : p.stops.length ? '' : 'No check was saved in these 24 hours';
+    const sign = p.sign && p.sign.at === t ? (rfTotal(p.sign.row) === null ? 'When this sign off arrived. ' : 'When the answer to this sign off went out. ') : '';
+    P.say.textContent = (stop === 'after' ? miStopAfter(p.pin) : stop ? MT_STOP_SAY[stop] : sign) + [saved, said, alarms].filter(Boolean).join(' · ');
     // the bars show the server PC readings of that minute, saved by the Hardware page sampler
     const load = maintenancePlayback.loadAt(p.data, t);
     if (mt.twin) mt.twin.setBars(load, 300, load ? 'saved then' : 'not saved then');
@@ -910,6 +1022,12 @@ function mtPlayGo(want, stop) {
     p.settle = setTimeout(() => mtPlayDots(p, t), MT_PLAY_SETTLE_MS);
 }
 
+// More came in up to this moment than the ones that play: all of them in the sheet of "Find a sign off" (maintenanceFind.js)
+function mtPlayAll() {
+    mtTwinSmaller();
+    rfFindOpen(mt.el.play.all, 'all', mt.play.all);
+}
+
 // The feedback received up to a saved moment (since the moment before) runs again as dots with their real step times, as
 // far as each had come by that moment, the chip saying when it came. Only a slider that is still open on the same moment plays them. A chip opens the
 // journey, by the number of its feedback, because the feedback can be older than the Recent feedback list. No amber
@@ -918,12 +1036,15 @@ const MT_PLAY_DOTS = 3;
 const MT_PLAY_SETTLE_MS = 350;
 function mtPlayDots(my, t) {
     if (mt.play !== my || my.t !== t || !mt.twin || !mt.twin.pulse || typeof rfDotItem !== 'function') return;
+    // the view can still be on its way into the window, and dots that nobody sees are lost
+    if (mt.twin.isShown && !mt.twin.isShown()) { my.settle = setTimeout(() => mtPlayDots(my, t), MT_PLAY_SETTLE_MS); return; }
     try {
-        const fb = maintenancePlayback.journeysAt(my.data, my.stops, t, MT_PLAY_DOTS);
-        const items = fb.items.map(rfDotItem).filter((it) => Number.isFinite(it.receivedAt));
+        const fb = maintenancePlayback.journeysAt(my.data, my.points || my.stops, t, MT_PLAY_DOTS, my.sign);
+        const rows = fb.own ? [fb.own].concat(fb.items.filter((j) => j !== fb.own)) : fb.items;
+        const items = rows.map(rfDotItem).filter((it) => Number.isFinite(it.receivedAt));
         const clock = (ms) => new Date(ms).toLocaleTimeString('en-SG', { hour: 'numeric', minute: '2-digit' });
         const plans = maintenanceTwinPlan.past(items, (it) => 'Then · ' + clock(it.receivedAt), t);
-        const row = (id) => fb.items.find((t) => String(t.id) === id);
+        const row = (id) => rows.find((t) => String(t.id) === id);
         if (plans.length) mt.twin.pulse(plans, (id) => { if (mt.play === my) { mtTwinSmaller(); rfOpen(id, row(id)); } });
     } catch (err) {
         // a past dot is extra: the playback keeps working without it

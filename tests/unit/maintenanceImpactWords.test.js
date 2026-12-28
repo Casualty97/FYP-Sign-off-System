@@ -1,6 +1,6 @@
 // Owner: Role 3, Jun Kai.
-// Unit tests for the words of the impact receipt (frontend/admin/js/maintenanceImpact.js): section 5 "What visitors
-// met" and the proof from visitors in section 4. They word the server's counts only, never a guess of missed visitors.
+// Unit tests for the words of the impact receipt (frontend/admin/js/maintenanceImpact.js): section 3 "What visitors
+// met" and the proof from visitors in section 2. They word the server's counts only, never a guess of missed visitors.
 // Run: npm run test:unit
 // <Jun Kai start>
 const test = require('node:test');
