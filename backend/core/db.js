@@ -268,7 +268,8 @@ function withTransaction(work, done) {
         };
         // <Jun Kai end>
         // <Jun Kai start> an error in a callback of a page's transaction takes the transaction back, so its connection is free
-        // again. It is told here, because not every caller prints the error it gets
+        // again. It is told here, because not every caller prints the error it gets. Only for tx and work: an error in a callback of
+        // db.get() or of a second transaction ends the request, and the transaction it was asked in stays open. Nothing does that
         const own = (callback) => requestFaults.guardFor(request, callback, (thrown) => {
             if (finished) return requestFaults.fail(request, thrown);
             requestFaults.tell(request, thrown);
@@ -285,7 +286,7 @@ function withTransaction(work, done) {
         };
         connection.beginTransaction((txErr) => {
             if (txErr) { connection.release(); return done(txErr); }
-            try { own(work)(tx, finish); } catch (thrown) { finish(thrown); }
+            try { own(work)(tx, finish); } catch (thrown) { finish(requestFaults.asError(thrown)); } // <Jun Kai/>
         });
     });
 }

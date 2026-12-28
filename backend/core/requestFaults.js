@@ -11,11 +11,18 @@
 // without a word, and only a restart brings it back.
 const { AsyncLocalStorage } = require('async_hooks');
 
-const requests = new AsyncLocalStorage(); // { req, res, failed } of the request that is handled now
+const requests = new AsyncLocalStorage(); // { req, res, answered, failed } of the request that is handled now
 const SORRY = 'Something went wrong on the server, so this was not finished. Reload the page to see what was saved.';
 
-const watch = (req, res, next) => requests.run({ req, res, failed: false }, next);
+// answered: the route gave its whole answer. The session module sends the last byte of it a moment later (rolling in server.js)
+function watch(req, res, next) {
+    const request = { req, res, answered: false, failed: false }, { end } = res;
+    res.end = function (...args) { request.answered = true; return end.apply(this, args); };
+    return requests.run(request, next);
+}
 const current = () => requests.getStore();
+// `throw undefined` is an error too, but for the end of a transaction nothing means "save it"
+const asError = (thrown) => thrown || new Error('an error that says nothing');
 
 // the route as it is written, because an address can hold the name of a VIP. Short, because the title of the incident is cut
 const tell = ({ req }, error) => console.error(`❌ ${req.method} ${req.baseUrl}${req.route ? req.route.path : ''} failed:`, error);
@@ -26,8 +33,9 @@ function fail(request, error) {
     if (request.failed && error?.code === 'ERR_HTTP_HEADERS_SENT') return;
     request.failed = true;
     tell(request, error);
+    if (request.answered) return; // it still arrives as a whole
     if (!res.headersSent) res.status(500).json({ success: false, error: SORRY });
-    else if (!res.writableEnded) res.destroy(); // half a file is a broken download, not one that never ends
+    else res.destroy(); // half a file is a broken download, not one that never ends
 }
 
 // The callback as the database has to call it. It runs for the request that asked, because a connection of the pool calls
@@ -40,9 +48,9 @@ function guardFor(request, callback, onError = (error) => fail(request, error)) 
             try {
                 const result = callback.apply(this, args);
                 // only a real promise: a query of the driver has a then() too, and that one throws
-                if (result instanceof Promise) result.catch(onError);
+                if (result instanceof Promise) result.catch((error) => onError(asError(error)));
             } catch (error) {
-                onError(error);
+                onError(asError(error));
             }
         });
     };
@@ -50,5 +58,5 @@ function guardFor(request, callback, onError = (error) => fail(request, error)) 
 
 const guard = (callback) => guardFor(current(), callback);
 
-module.exports = { watch, current, guard, guardFor, tell, fail, SORRY };
+module.exports = { watch, current, guard, guardFor, tell, fail, asError, SORRY };
 // <Jun Kai end>

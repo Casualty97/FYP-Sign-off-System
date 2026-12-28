@@ -5,10 +5,11 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
+const http = require('http');
 const os = require('os');
 const path = require('path');
 const { AsyncResource } = require('async_hooks');
-const { Readable } = require('stream');
+const { Readable, duplexPair } = require('stream');
 const { create, request, settle } = require('./helpers/kioskRoutes');
 const { memoryMysql } = require('./helpers/memoryMysql');
 const { detectLogs } = require('../../backend/features/aiops/detectors');
@@ -85,14 +86,44 @@ test('an error in the middle of a transaction takes the transaction back', async
     assert.deepEqual(told.map(([line, error]) => [line, error.message]), [['❌ POST /api/admin/extra/quiet failed:', 'in the middle']]);
 });
 
+test('an error without a value takes the transaction back too, and nothing is answered as saved', async () => {
+    let value, way;
+    const end = (res) => (error) => (error ? res.status(500).json({ success: false, error: error.message }) : res.json({ success: true }));
+    const change = (tx, callback) => tx.run('UPDATE questions SET id = 1', [], callback);
+    const ways = {
+        'in a callback': (tx) => change(tx, () => { throw value; }),
+        'in a callback, later': (tx) => change(tx, async () => { await null; throw value; }),
+        'before the first question': () => { throw value; },
+        'in the work, later': async (tx) => { await new Promise((done) => change(tx, done)); throw value; }
+    };
+    extra.post('/nothing', (req, res) => { db.withTransaction(way, end(res)); });
+    for (value of [undefined, null, 0, '', false]) {
+        for (const [name, work] of Object.entries(ways)) {
+            const before = [kiosk.commits, kiosk.rollbacks];
+            way = work;
+            const { status, body } = await ask('POST', '/extra/nothing', {});
+            assert.deepEqual([status, body.success, kiosk.commits, kiosk.rollbacks], [500, false, before[0], before[1] + 1], `${String(value)} ${name}`);
+        }
+        // work that no page asked for, a sign off for example
+        const before = [kiosk.commits, kiosk.rollbacks];
+        const error = await new Promise((done) => db.withTransaction(ways['before the first question'], done));
+        assert.ok(error instanceof Error, String(value));
+        assert.deepEqual([kiosk.commits, kiosk.rollbacks], [before[0], before[1] + 1], String(value));
+    }
+});
+
 test('work that a request leaves behind goes on as before once the answer is out, but not after a 500 of this file', () => {
     const boom = () => { throw new Error('later'); };
-    const res = { headersSent: false, writableEnded: false, status() { return this; }, json() { this.headersSent = this.writableEnded = true; } };
+    const res = { headersSent: false, writableEnded: false, status() { return this; }, json() { this.headersSent = this.writableEnded = true; this.end(); }, end() {} };
     faults.watch({ method: 'POST', baseUrl: '/api/admin' }, res, () => {
         const later = faults.guard(boom);
         res.json({});
         assert.throws(later, /later/);
-        res.headersSent = res.writableEnded = false;
+    });
+    assert.equal(told.length, 0);
+    res.headersSent = res.writableEnded = false;
+    faults.watch({ method: 'POST', baseUrl: '/api/admin' }, res, () => {
+        const later = faults.guard(boom);
         later();
         later(); // a second question of the same request, with the same wrong value
     });
@@ -182,9 +213,58 @@ test('a request is told once, whatever its other callbacks find out, and half an
     for (const [done, broken] of [[false, 1], [true, 0]]) {
         told.length = 0;
         let destroyed = 0;
-        const res = { headersSent: false, writableEnded: false, destroy: () => { destroyed += 1; } };
-        faults.watch({ method: 'GET', baseUrl: '/api/admin' }, res, () => faults.guard(() => { Object.assign(res, { headersSent: true, writableEnded: done }); throw new Error('halfway'); })());
+        const res = { headersSent: false, writableEnded: false, end() { this.writableEnded = true; }, destroy: () => { destroyed += 1; } };
+        faults.watch({ method: 'GET', baseUrl: '/api/admin' }, res, () => faults.guard(() => { res.headersSent = true; if (done) res.end(); throw new Error('halfway'); })());
         assert.deepEqual([destroyed, told.length], [broken, 1]);
+    }
+});
+
+// over a connection of its own, with the session module of the server: it holds the last byte of every answer back for a moment
+test('an answer that was given arrives as a whole, whatever breaks behind it, and half an answer is broken off', async () => {
+    const express = require('express'), app = express();
+    app.use(require('express-session')({ secret: require('crypto').randomUUID(), store: require('../../backend/core/sessionStore').create(), resave: false, saveUninitialized: false, rolling: true }));
+    app.get('/sign-in', (req, res) => { req.session.user = { id: 7 }; res.json({}); });
+    app.use(faults.watch);
+    const boom = (name) => { throw new Error(name); };
+    const both = (first, second) => (req, res) => { db.get('SELECT 1', [], () => first(res)); db.get('SELECT 2', [], () => second(res)); };
+    app.get('/both', both(() => boom('one'), () => boom('two')));
+    app.get('/answers-late', both(() => boom('one'), (res) => res.json({ success: true })));
+    app.get('/answered', both((res) => res.json({ success: true }), () => boom('two')));
+    app.get('/itself', (req, res) => db.get('SELECT 1', [], () => { res.json({ success: true }); boom('one'); }));
+    app.get('/empty', (req, res) => db.get('SELECT 1', [], () => { res.status(204).end(); boom('one'); }));
+    app.get('/half', (req, res) => db.get('SELECT 1', [], () => { res.write('half'); setTimeout(faults.guard(() => boom('one')), 20); }));
+    const server = http.createServer(app);
+    try {
+        const get = (url, cookie = '') => new Promise((done) => {
+            const [person, machine] = duplexPair();
+            machine.on('close', () => person.destroy());
+            server.emit('connection', machine);
+            const asked = http.get({ path: url, headers: { cookie }, createConnection: () => person }, (answer) => {
+                let text = '';
+                answer.on('data', (part) => { text += part; });
+                answer.on('error', () => {});
+                answer.on('close', () => done({ status: answer.statusCode, text: answer.complete ? text : 'broken off', headers: answer.headers }));
+            });
+            asked.on('error', () => done({ status: 'no answer' }));
+        });
+        const cookie = (await get('/sign-in')).headers['set-cookie'][0].split(';')[0];
+        const seen = {};
+        for (const url of ['/both', '/answers-late', '/answered', '/itself', '/empty', '/half']) {
+            told.length = 0;
+            const { status, text } = await get(url, cookie);
+            seen[url] = [status, text, told.map(([, error]) => error.message)];
+        }
+        const sorry = JSON.stringify({ success: false, error: faults.SORRY }), saved = JSON.stringify({ success: true });
+        assert.deepEqual(seen, {
+            '/both': [500, sorry, ['one', 'two']],
+            '/answers-late': [500, sorry, ['one']],
+            '/answered': [200, saved, ['two']],
+            '/itself': [200, saved, ['one']],
+            '/empty': [204, '', ['one']],
+            '/half': [200, 'broken off', ['one']]
+        });
+    } finally {
+        server.close();
     }
 });
 
@@ -203,6 +283,8 @@ test('without a request of the admin page an error goes on as before, and it is 
     const other = create({ mysql: memoryMysql(() => [{ a: 1 }]) });
     try {
         const own = require('../../backend/core/requestFaults'), pool = require('../../backend/core/db');
+        const { fields } = await own.watch('columns', {}, () => new Promise((done) => pool.query('SELECT 1', (error, rows, fields) => done({ fields }))));
+        assert.deepEqual(fields.map(({ name }) => name), ['a'], 'db.query() still tells the columns');
         const seen = [];
         const look = (name) => new Promise((resolve) => pool.get('SELECT 1', [], () => {
             seen.push([name, own.current()?.req]);
