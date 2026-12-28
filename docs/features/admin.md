@@ -141,12 +141,16 @@ How a typed value is told apart from a loaded one: the page keeps a list of what
 - The forms that fill themselves again after a save are locked until it ends: Visitor Data Archive, the drawers of Maintenance and System Hardware, and the name of a tablet.
 - A save of Kiosk Settings that finds no change puts the fields back, and then nothing is asked. That is the case after a space at the end of a text, or after a number was emptied.
 - The page that is open already just stays when its menu link is clicked again. Before, that loaded it again and dropped what was typed.
+- A number that is higher than the limit shows after the save what the server kept, on Tree Settings 500 for a typed 600.
+- A music file for the 3D tree is saved at once when it is uploaded, picked with Use or deleted, so it is no change. When the saved file is gone, the page shows the built in music and asks nothing.
+- The password fields of Mail Account say `new-password`. Without that, a browser with a saved admin login filled them by itself after a refresh, and the page counted it as typed.
+- A saved text can hold the line breaks of Windows. A text field cannot, so both sides are compared without that difference.
 
 | Page | What is compared |
 |---|---|
-| Kiosk Settings, Photo Timer, Start Screen Text, Feedback QR Code, Mail Account, the AI cache choice, the VIP name, the name of a tablet, the name of a theme | the fields |
+| Kiosk Settings, Photo Timer, Start Screen Text, Feedback QR Code, Mail Account, the AI cache choice, the VIP name, the name of a tablet, the name of a theme | the fields. A VIP name that is on the list already is no change |
 | Badge Emails | the texts of every badge, also of the ones that are not open |
-| Tree Settings | the sections, as its Save bar names them, the places of the boxes on the wall, the name for a new view and a file address for the wall. A title that differs only in capital letters is a change. Before, the Save bar did not see it, so it could not be saved |
+| Tree Settings | the sections, as its Save bar names them, the places of the boxes on the wall (not which box is picked), the name for a new view and a file address for the wall. A title that differs only in capital letters is a change. Before, the Save bar did not see it, so it could not be saved |
 | Style & Theme | the colours that every page shows with these settings |
 | Questions, Photo Overlays, Visitor Data Archive, Asset settings, the drawers of Maintenance and System Hardware | their own check of the form |
 | Windows with a form (users, assets, the policy) | the fields. The menu is out of reach while one is open, so this counts for a refresh, a closed tab and "Sign out now" |

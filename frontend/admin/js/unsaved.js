@@ -41,6 +41,7 @@ function unsavedLabel(field) {
     const step = field.closest('[data-pa-group]'), label = field.labels?.[0];
     return step ? `${step.dataset.paName} step` : ((label?.querySelector('strong') || label)?.textContent || 'a setting').replace(/\s+/g, ' ').trim();
 }
+const unsavedTake = (field) => { const key = parameterControlKey(field); unsavedBase.set(key, unsavedValue(field)); unsavedSeen.delete(key); }; // what it holds is saved
 // by its key and not by the field, because the mail account draws its fields new
 function unsavedPut(key, value, quiet) {
     const field = unsavedFields().find((one) => parameterControlKey(one) === key);
@@ -230,11 +231,10 @@ unsavedAround('treeAdjReadSaved', async (inner, args) => {
     if (unsavedOpen !== 'tree-adjustment' || !treeAdjSaved || Date.now() - treeAdjOpenedAt < TREEADJ_SETTLE_MS) return;
     const { folds } = treeAdjPending();
     if (!folds.length) unsavedPicked = false;
-    for (const field of unsavedFields()) if (!UNSAVED_BOXES[field.id] && !folds.includes(field.closest('[data-treeadj-fold]')?.dataset.treeadjFold)) {
-        unsavedBase.set(parameterControlKey(field), unsavedValue(field));
-        unsavedSeen.delete(parameterControlKey(field));
-    }
+    for (const field of unsavedFields()) if (!UNSAVED_BOXES[field.id] && !folds.includes(field.closest('[data-treeadj-fold]')?.dataset.treeadjFold)) unsavedTake(field);
 });
+// a music file that is uploaded, picked with Use or deleted is saved at once
+unsavedAround('useTree3dMusicNow', (inner, args) => { inner(...args); if (unsavedOpen === 'tree-adjustment') unsavedTake(document.getElementById('tree3d-musicStyle')); });
 // Kiosk Settings puts back by itself what was typed after the click on Save. "Go back" in its question leaves all as before
 unsavedAround('sendParameters', (inner, args) => { unsavedVisit = unsavedSeen; return inner(...args); });
 unsavedAround('takeSavedParameters', async (inner, [now, sent]) => {

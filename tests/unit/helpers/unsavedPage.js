@@ -37,10 +37,10 @@ function open(saved = {}, more = {}) {
         const { value = '', checked = false, label = id, inside = {}, options, ...rest } = own;
         let text = String(value);
         const f = element(id, { type: 'text', name: '', inputMode: '', checked, defaultChecked: checked, defaultValue: text, selectionStart: null, labels: [{ textContent: label, querySelector: () => null }], matches: () => true,
-            closest: (selector) => (selector === '.page.active' ? byId.get(`${p.run('unsavedOpen')}-page`) : selector.split(', ').map((one) => inside[one]).find(Boolean) || null), setSelectionRange(from) { f.selectionStart = from; },
+            closest: (selector) => (selector === '.page.active' ? byId.get(`${p.run('unsavedOpen')}-page`) : selector.split(', ').map((one) => inside[one]).find(Boolean) || null), setSelectionRange(from) { if (f.selectionStart === null) throw new Error('InvalidStateError'); f.selectionStart = from; },
             dispatchEvent: (event) => fire(event.type, { target: f, isTrusted: false }), ...rest });
         Object.defineProperty(f, 'value', { get: () => text, set(next) { text = String(next).replace(/\r\n?/g, '\n'); if (f.selectionStart !== null) f.selectionStart = text.length; } }); // a browser knows one kind of line break and puts the caret at the end
-        if (options) f.options = options.map((one) => ({ value: one, defaultSelected: one === text }));
+        if (options) Object.assign(f, { defaultValue: undefined, options: options.map((one) => ({ value: one, defaultSelected: one === text })) });
         return f;
     };
     const pages = ['dashboard', 'audit', 'timer-countdown', 'form-management', 'Feedback-page-QR', 'email-management', 'badge-email-templates', 'parameter-adjustment', 'tree-adjustment', 'digital-tree', 'theme-settings', 'visitor-archive', 'maintenance', 'ai-settings', 'overlay'].map((name) => element(`${name}-page`));
@@ -80,7 +80,7 @@ function open(saved = {}, more = {}) {
     const ctx = vm.createContext({
         console: { log: none, warn: (...text) => { p.warned = text.join(' '); }, error: none }, document, fetch, setTimeout: (run, ms) => (ms > 100 ? 0 : setTimeout(run, ms)), clearTimeout: none, setInterval: none, clearInterval: none, structuredClone, URL, performance,
         MutationObserver: class { constructor(run) { p.library = run; } observe() {} }, Element: class {}, Event: class { constructor(type) { this.type = type; } }, HashChangeEvent: class { constructor(type, own) { Object.assign(this, { type }, own); } },
-        location: { pathname: '/admin', search: '', get hash() { return p.steps[p.at]; } }, scrollTo: none, scrollY: 0, event: undefined,
+        location: { pathname: '/admin', search: '', get hash() { return p.steps[p.at]; }, set hash(to) { p.address(to); } }, scrollTo: none, scrollY: 0, event: undefined,
         history: { state: null, replaceState(state, title, url) { p.steps[p.at] = url.includes('#') ? url.slice(url.indexOf('#')) : ''; }, pushState: none, go(by) { p.went = by; p.at += by; } },
         navigation: { get currentEntry() { return { index: p.at }; } },
         addEventListener: listen('window'), removeEventListener: forget('window'), dispatchEvent: (event) => fire(event.type, event), matchMedia: () => ({ matches: false, addEventListener: none }),
