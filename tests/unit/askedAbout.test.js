@@ -85,7 +85,7 @@ test('Approve a fix goes away with the panel of its incident', async () => {
     Object.assign(page.parts, { 'incidents-approve-dialog': box });
     for (const id of ['title', 'sub', 'kv', 'error', 'go', 'cancel']) page.parts['incidents-approve-' + id] = box.querySelector(id);
     Object.assign(page, { incidentsDetail: new Map([['7', { data: { fix: { key: 'start-kiosk', label: 'Start the kiosk server' } } }]]), incidentsApproveFor: null, incidentsIsAdmin: () => true, incidentsUsername: () => 'jane', escapeHtmlSafe: String, mi: { faultId: '7' }, incidentsPageOpen: () => true });
-    vm.runInContext(approve.slice(approve.indexOf('function openIncidentApprove'), approve.indexOf('async function confirmIncidentApprove')) + source('maintenanceIncidents.js').match(/\nconst miPanelShows = .*/)[0], page);
+    vm.runInContext(approve.slice(approve.indexOf('function openIncidentApprove'), approve.indexOf('// ---- the settings drawer ----')) + source('maintenanceIncidents.js').match(/\nconst miPanelShows = .*/)[0], page);
     for (const other of ['8', null]) {
         page.mi.faultId = '7';
         page.openIncidentApprove(7);
@@ -102,6 +102,19 @@ test('Approve a fix goes away with the panel of its incident', async () => {
         b.address();
         await settle();
         assert.equal(box.open, false, String(other));
+    }
+    // the server says no: beside the question while its incident is still in the panel, else in a note with its number
+    const notes = [], error = page.parts['incidents-approve-error'];
+    Object.assign(page, { incidentsFetch: async () => { throw new Error('Another fix is running.'); }, showNotification: (...said) => { notes.push(said); }, document: { ...page.document, getElementById: (id) => page.parts[id] } });
+    for (const other of ['7', '8']) {
+        page.mi.faultId = '7';
+        page.openIncidentApprove(7);
+        const asked = page.confirmIncidentApprove();
+        page.mi.faultId = other;
+        await asked;
+        await settle();
+        assert.deepEqual([box.open, error.textContent, notes], other === '7' ? [true, 'Another fix is running.', []] : [false, 'Another fix is running.', [['Incident #7: Another fix is running.', 'error']]]);
+        box.close();
     }
 });
 

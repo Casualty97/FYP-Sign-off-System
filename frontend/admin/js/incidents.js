@@ -905,6 +905,8 @@ async function confirmIncidentApprove() {
         error.textContent = failure.message;
         error.hidden = false;
         go.disabled = false;
+        uiDropQuestions(); // the panel can show another incident by now
+        if (!document.getElementById('incidents-approve-dialog').open) showNotification(`Incident #${pending.id}: ${failure.message}`, 'error');
     }
 }
 

@@ -750,6 +750,39 @@ test('a file is read again on the next open when it was left out in part, failed
     assert.equal(await again(page), 2);
 });
 
+test('after an email of a sign off each file from before is read again, the open one at once', async () => {
+    const page = await closedAndRead(), again = async () => { page.close(); await page.open(); return page.files().length; }, full = () => fileOf(OPENED, { advice: ONE });
+    // a closed one with its next opening, once
+    page.close();
+    const was = page.files().length;
+    page.run('miFilesOld(Date.now())');
+    assert.equal(page.files().length, was, 'nobody looks at it');
+    page.clock.now += SEC;
+    await page.open();
+    assert.equal(page.files().length, was + 1);
+    await page.answer(page.lastFile(), full());
+    assert.equal(await again(), was + 1, 'it is kept from then on');
+    // the open one at once, and an answer that was on its way is from before
+    page.run('miLoadFile(7)');
+    const late = page.lastFile();
+    page.run('miFilesOld(Date.now())');
+    assert.equal(page.files().length, was + 3);
+    const fresh = page.lastFile();
+    page.clock.now += SEC;
+    await page.answer(fresh, fileOf(OPENED, { advice: 'The newest answer.' }));
+    await page.answer(late, full());
+    assert.ok(page.html().includes('The newest answer.') && !page.html().includes(ONE));
+    assert.equal(await again(), was + 3);
+    // the email can still go out for three minutes: until then no answer is kept, also when another email is answered meanwhile
+    page.run('miFilesOld(Date.now() + 180000); miFilesOld(Date.now());');
+    await page.answer(page.lastFile(), full());
+    const then = page.files().length;
+    assert.equal(await again(), then + 1);
+    page.clock.now += 181 * SEC;
+    await page.answer(page.lastFile(), full());
+    assert.equal(await again(), then + 1);
+});
+
 test('a closed file is read again at once when the history already names a newer opening than the list', async () => {
     const page = await closedAndRead();
     // even with a final copy of the newer opening in the file, because the rest of the file is for the earlier one

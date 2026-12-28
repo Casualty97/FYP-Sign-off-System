@@ -439,9 +439,12 @@ function rfSheet(t) {
         + ' "The wall" is any open page with the tree of this year at the address of the kiosk server. What its screen shows is not recorded.</p></details>' + rfReplayButton();
 }
 
+// what the page knows about an email belongs to one sign off. Its number can be given again after the table was emptied
+const rfMailKey = (t) => t.feedback_id + ' ' + miMs(t.received_at);
+
 // the line of the email, with what this page knows and the server's line does not say yet: an email that was sent again
 function rfMail(t) {
-    const { email } = rf.now || {}, mail = rf.mails.get(String(t.feedback_id));
+    const { email } = rf.now || {}, mail = rf.mails.get(rfMailKey(t));
     // what the server says by now comes first: it went out, or the failed try is written down. Why nothing was sent stays, also
     // when it cannot be sent again now
     if (!mail || !email || email.ok || (mail.had !== undefined && (email.tried || null) !== mail.had)) return { email };
