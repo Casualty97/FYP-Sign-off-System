@@ -149,9 +149,10 @@ test('a mail fault is named by what the check saw, and only a refused sign in is
         [WORDS.gone, 'Account gone', 'the saved mail account is gone'],
         [WORDS.unreadable, 'Not readable', 'the saved mail account cannot be read'],
         [WORDS.incomplete, 'Not complete', 'the saved mail account is not complete'],
+        [WORDS['not-sent'], 'Not sent', 'the newest visitor emails were not sent'],
         ['', 'Not ready', 'the mail check failed']
     ];
-    assert.equal(TABLE.length, Object.keys(FAULTS).length + FILE_FAULTS.length + 1, 'every fault the check can name has its words');
+    assert.equal(TABLE.length, Object.keys(FAULTS).length + FILE_FAULTS.length + 2, 'every fault the check can name has its words');
     for (const [summary, look, text] of TABLE) {
         // the step as the real check makes it from the answer of System Health
         const step = mail({ status: 'down', words: summary });

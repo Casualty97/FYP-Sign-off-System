@@ -22,6 +22,7 @@ const PROVIDERS = { gmail: 'Gmail', outlook: 'Outlook', custom: 'custom SMTP' };
 function recordTest(ok, error) {
     try {
         writeJsonAtomic(paths.dataFile(LAST_TEST_FILE), { at: new Date().toISOString(), ok: !!ok, error: ok ? null : String(error || '').slice(0, 200) });
+        if (ok) mailAccount.forget(); // an email went out, so what failed before does not count any more
     } catch (err) {
         console.warn(`Could not keep the last email test: ${err.message}`);
     }

@@ -315,10 +315,11 @@ function ruleAdvice(incident) {
                 unreadable: [['The PC lost power or its disk was full while the account was saved'], ['The settings file was changed by hand']],
                 incomplete: [['The settings file was changed by hand, and a part of the login is missing']] };
             if (FILE[code]) return advice('check-mail-login', `${words}.`, FILE[code], 'Thank-you emails are not sent until the account is entered again.');
-            if (code === 'refused') return advice('check-mail-login', 'The mail account cannot log in.', [['The password or app password changed'], ['The mail provider blocked or locked the account']], 'Thank-you emails are not sent while the login fails.');
-            if (code === 'unreachable') return advice('check-mail-login', 'The mail server cannot be reached.', [['No internet connection on the server PC'], ['The mail server address or port is wrong or blocked']], 'Thank-you emails are not sent while the mail server cannot be reached.');
-            if (code === 'later') return advice('check-mail-login', 'The mail server asks to try again later.', [['Too many sign ins or emails in a short time'], ['The mail provider has a problem of its own']], 'Thank-you emails are not sent meanwhile.');
-            if (code === 'certificate') return advice('check-mail-login', 'The certificate of the mail server is not accepted.', [['The date or the time of the server PC is wrong'], ['The mail provider changed its certificate']], 'Thank-you emails are not sent while the certificate is not accepted.');
+            // checks.js words a refused login and an unreachable server differently, so the summary says which one
+            if (/log in/i.test(said)) return advice('check-mail-login', 'The mail account cannot log in.', [['The password or app password changed'], ['The mail provider blocked or locked the account']], 'Thank-you emails are not sent while the login fails.');
+            if (/reach/i.test(said)) return advice('check-mail-login', 'The mail server cannot be reached.', [['No internet connection on the server PC'], ['The mail server address or port is wrong or blocked']], 'Thank-you emails are not sent while the mail server cannot be reached.');
+            if (/later/i.test(said)) return advice('check-mail-login', 'The mail server asks to try again later.', [['Too many sign ins or emails in a short time'], ['The mail provider has a problem of its own']], 'Thank-you emails are not sent meanwhile.');
+            if (/certificate/i.test(said)) return advice('check-mail-login', 'The certificate of the mail server is not accepted.', [['The date or the time of the server PC is wrong'], ['The mail provider changed its certificate']], 'Thank-you emails are not sent while the certificate is not accepted.');
             return advice('check-mail-login', 'The mail check keeps failing.', [['The password or app password changed'], ['No internet connection']], 'Thank-you emails are not sent while the mail check fails.');
         }
         return advice('review-server-log', 'A service check keeps failing.', [['The service stopped']], 'The log shows what failed.');

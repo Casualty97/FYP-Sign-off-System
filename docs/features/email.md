@@ -96,9 +96,11 @@ The email is an extra, so a kiosk that nobody gave a mail account is a normal ki
 | `not-checked` | Not checked yet | no |
 | `too-old` | Not checked recently (Maintenance only, after about 40 minutes without a login) | no |
 | `ready` | Ready to send | no |
+| `not-sent` | The login works, but the newest visitor emails were not sent | yes |
 | `refused`, `unreachable`, `later`, `certificate`, `other` | the five sentences in mailFault.js | yes |
 
 - A fault is "down" on System Health, and an incident opens when the next check fails too. While the admin server still holds a login that works, a file that is gone or damaged only needs a look: "The admin server can still send for now". No incident opens then. The kiosk server holds a login of its own, and the admin server cannot see whether it still has one.
+- A login that works does not prove that emails go out. When it works, the check also asks how the newest 3 visitor emails of the last 24 hours ended. When none of them went out, every page says so in amber, and no incident opens for it. What failed before a repair, or before a test email that went out, does not count.
 - The incident of a file that is gone, damaged or not complete has that as its title, and its steps say to enter the account again. When somebody took the account out on purpose, "False alarm" keeps it quiet while the PC runs.
 - When a page sees that the mail works again, or that it fails again, the next round of the background check takes that in. So the incident closes about 15 minutes after a repair, and it stays or comes back while the newest login fails.
 - `ofRow()` reads the words of rows, incidents and visitor checks that were saved before. A row says what it said then.

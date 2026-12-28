@@ -933,8 +933,7 @@ test('the Email page says that the saved account cannot be read before it says t
         held = page.held;
         return page.said.slice(0, 3);
     };
-    const unreadable = { code: 'unreadable', status: 'warn', words: 'The saved mail account cannot be read' };
-    assert.deepEqual(await shown({ configured: false, state: unreadable, login: {}, problem: 'The file could not be read.' }), ['warn', 'The saved mail account cannot be read', 'The file could not be read.']);
+    assert.deepEqual(await shown({ configured: false, state: { code: 'unreadable', status: 'warn', words: 'The saved mail account cannot be read' }, login: {}, problem: 'The file could not be read.' }), ['warn', 'The saved mail account cannot be read', 'The file could not be read.']);
     assert.deepEqual((await shown({ configured: false, state: { code: 'not-set-up', status: 'off', words: 'Mail is not set up' }, login: {}, problem: null })).slice(0, 2), ['muted', 'Mail is not set up']);
     const { status } = (await quiet(() => send(emailRoutes, 'GET', '/status'))).body;
     assert.deepEqual([typeof status.heldBack.known, status.heldBack.oneDevice], ['boolean', 225], 'the server says how many visitor emails were held back, or that it does not know');

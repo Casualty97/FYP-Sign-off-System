@@ -1,5 +1,5 @@
 // Owner: Role 3, Jun Kai.
-// Unit tests for the one state of the mail account (backend/features/email/state.js): in each of eight states every page and
+// Unit tests for the one state of the mail account (backend/features/email/state.js): in each of nine states every page and
 // the incident say the same. All is real but the database and the mail library (helpers/kioskRoutes.js). Run: npm run test:unit
 // <Jun Kai start>
 const test = require('node:test');
@@ -18,17 +18,17 @@ const SHIPPED = read('backend/config/defaults/emailConfig.json'); // what a new 
 const account = (user) => JSON.stringify({ provider: 'custom', custom: { host: 'mail.example.test', port: 587, user, pass: 'made up' } });
 const ACCOUNT = account('first'), CUT = ACCOUNT.slice(0, 50);
 const refuse = async () => { throw Object.assign(new Error('Invalid login'), { code: 'EAUTH', responseCode: 535 }); };
-const MINUTE = 60 * 1000, MORNING = Date.parse('2026-12-28T01:00:00Z');
+const LOST = [{ lost: 1 }, { lost: 1 }, { lost: 1 }], MINUTE = 60 * 1000, MORNING = Date.parse('2026-12-28T01:00:00Z');
 const wentOut = (sql) => (/FROM feedback WHERE email_sent_at/.test(sql) ? [{ found: 1 }] : undefined);
 
-// a server that starts with this mail account file. sent: an email went out in the last 30 days
-function start(t, { file, verify, sent }) {
+// a server that starts with this mail account file. sent: an email went out in the last 30 days. emails: how the newest ones ended
+function start(t, { file, verify, sent, emails = [] }) {
     t.mock.timers.reset();
     t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: MORNING });
-    const kiosk = create({ answer: sent ? wentOut : undefined });
+    const kiosk = create({ answer: (sql, params) => (/FROM submission_traces t/.test(sql) ? (kiosk.countsFrom = +params[0], kiosk.emails) : sent ? wentOut(sql) : undefined) });
     t.after(() => kiosk.remove());
     const at = path.join(kiosk.folder, 'data', 'emailConfig.json');
-    kiosk.verify = verify;
+    Object.assign(kiosk, { verify, emails });
     kiosk.write = (text) => (text === null ? fs.rmSync(at) : fs.writeFileSync(at, text));
     kiosk.write(file);
     real('email/service').initEmailService();
@@ -54,11 +54,12 @@ const STATES = {
     'damaged before the start': [{ file: CUT }, 'unreadable', 'down', 'The saved mail account cannot be read', `The saved mail account cannot be read${NEXT}`, 'down', 'The saved mail account cannot be read'],
     'damaged while the server runs': [{ file: ACCOUNT, then: CUT }, 'unreadable', 'warn', `The saved mail account cannot be read${ON}`, `The saved mail account cannot be read${NEXT}`, 'warn', null],
     'the login works': [{ file: ACCOUNT }, 'ready', 'ok', 'Ready to send', 'Ready to send', 'ok', null],
+    'the login works and no email goes out': [{ file: ACCOUNT, emails: LOST }, 'not-sent', 'warn', 'The login works, but the newest visitor emails were not sent', 'The login works, but the newest visitor emails were not sent', 'warn', null],
     'the login is refused': [{ file: ACCOUNT, verify: refuse }, 'refused', 'down', 'Cannot log in to the mail server', 'Not ready: Cannot log in to the mail server', 'down', 'Mail login failing (3 checks in a row)'],
     'the account got lost': [{ file: SHIPPED, sent: true }, 'gone', 'down', 'The saved mail account is gone', `The saved mail account is gone${NEXT}`, 'down', 'The saved mail account is gone']
 };
 
-test('in each of the eight states every page and the incident say the same', async (t) => {
+test('in each of the nine states every page and the incident say the same', async (t) => {
     for (const [name, [how, code, status, words, step, tone, title]] of Object.entries(STATES)) {
         const kiosk = start(t, how);
         if (how.then) kiosk.write(how.then);
@@ -126,6 +127,18 @@ test('a repair counts for every page at once, without the next check of the reco
     kiosk.write('{}');
     await real('health/checks').checkEmail();
     assert.equal(current({ maxAgeMs: limit, now: at + 5 * limit }).code, 'not-set-up', 'whatever its age');
+});
+
+test('a login that works does not prove that emails go out, and what failed before a repair or a test that went out does not count', async (t) => {
+    const kiosk = start(t, { file: ACCOUNT }), page = async (emails, verify = null) => { Object.assign(kiosk, { emails, verify }); const { code, next } = await mailPage(kiosk, '?refresh=1'); return [code, next.replace(/^Sending as .* ms\)\. ?/, ''), Date.now() - kiosk.countsFrom]; }, DAY = 24 * 60 * MINUTE;
+    assert.deepEqual(await page(LOST), ['not-sent', 'Press Send test to see whether the mail server takes an email.', DAY]);
+    for (const some of [LOST.slice(1), [LOST[0], { lost: 0 }, LOST[0]]]) assert.deepEqual([await page(some), await page([{ lost: 0 }, ...some.slice(1)])], [['ready', 'The newest visitor email was not sent.', DAY], ['ready', '', DAY]]);
+    assert.deepEqual(await page(new Error('Table is locked')), ['ready', 'Whether the newest visitor emails went out could not be read.', DAY]);
+    await page(LOST, refuse);
+    assert.deepEqual([(await page(LOST))[2], t.mock.timers.tick(MINUTE), (await page(LOST))[2]], [0, undefined, MINUTE], 'only what came after the repair');
+    const { current } = real('email/state'), codes = [false, true].map((ok) => { real('email/adminRoutes').recordTest(ok); return current().code; });
+    assert.deepEqual([codes, (await page([]))[2]], [['not-sent', 'not-checked'], 0], 'the page asks again after a test that went out');
+    assert.match(kiosk.queries.find(({ sql }) => /submission_traces t/.test(sql)).sql, /^SELECT \/\*\+ MAX_EXECUTION_TIME\(2000\) \*\/ .* AND f\.email_sent_at IS NULL AS lost .* ORDER BY t\.received_at DESC LIMIT 3$/);
 });
 
 test('an account that changes while a login runs gets no answer of the old one, and a slow login does not hide a newer one', async (t) => {
