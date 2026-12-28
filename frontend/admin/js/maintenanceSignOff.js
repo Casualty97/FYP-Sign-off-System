@@ -9,6 +9,7 @@
 const RF_ASK_MS = 12000;      // the server gives up on its database after 11 s (8 for the journey, 3 for its leaf and email), so after this nobody answers
 const RF_MAIL_MS = 180000;   // so long the page waits for the answer about an email. The server refuses another try of it until its own one ended
 const RF_SLACK_MS = 2000;     // the time of a record has whole seconds (sameSignOff in backend/features/trace/signOffNow.js)
+const RF_TWICE_MS = 500;      // the second press of a double click comes within this time
 const RF_YOUNG_MS = 120000;   // a sign off this new can still change: its save, its email, a wall that loads the leaf
 
 const rfLink = (t) => (t.feedback_id ? String(t.feedback_id) : 't' + t.id + '-' + new Date(t.received_at).getTime());
@@ -27,6 +28,7 @@ function openSignOff(link, away) {
     if (!incidentsPageOpen()) showPage('maintenance');
     if (!incidentsPageOpen()) return; // this role may not open the page, and showPage said so
     const { key, part, id } = rfParts(link), sheet = document.getElementById('mt-journey');
+    rf.cameAt = Date.now();
     const here = !!sheet && sheet.open && !sheet.classList.contains('is-closing') && !!rf.openId && rf.key === key;
     rfAddress({ ...(history.state || { signOffAway: !!away }), ...(here && part ? { overSheet: true } : {}) }, 'signoff=' + link); // showPage wrote the name of the page there
     if (here && part) { rfOver(part, id); return; }
@@ -127,6 +129,7 @@ function rfOverDrop() {
 // the address is the one of the sign off again
 function rfOverEnd() {
     const { part, id } = rf.over;
+    rf.cameAt = Date.now();
     rfOverDrop();
     document.querySelector('#mt-journey .mt-x')?.focus({ preventScroll: true }); // for a fault that is not in the sheet any more
     rf.place = history.state?.place || { part, id };
@@ -141,7 +144,7 @@ function rfOverClose() {
 }
 
 // One step back in the history, where the sign off was opened. That step can name something else by now, because its sheet was closed
-// and Forward was pressed. Then its address is opened, as a new step that knows the fault
+// and Forward was pressed, or because another one was opened. Then its address is opened, as a new step that knows the fault
 function rfBackTo(key) {
     const link = '#signoff=' + key, place = rf.over && { part: rf.over.part, id: rf.over.id };
     window.addEventListener('hashchange', () => {
@@ -167,27 +170,19 @@ function rfStepOn(to, incident) {
 
 const rfCameFrom = (incident) => (history.state?.incident === String(incident) && history.state.signOff) || '';
 
-// "Back to the sign off" in that panel. Another sheet can have been opened and closed since it was drawn, and then the step before is
-// not the one of the sign off any more
-function rfReturn(key, incident) {
-    if (rfCameFrom(incident)) rfBackTo(key);
-    else location.hash = 'signoff=' + key;
-}
-
 // where somebody was in the sheet, kept with the step of the sign off, so it is there after a refresh too. at: the data-rf of what was pressed
 function rfKeepPlace(at) {
     const place = { at, top: document.getElementById('mt-journey-in').scrollTop, folds: { ...rf.past?.folds }, steps: rf.steps };
     history.replaceState({ ...history.state, place }, '');
 }
 
-// Back at that place, as soon as both past parts are there: the same folds are open, the same lines are on the screen and the keyboard
-// is on the fault that was pressed. A copied address only knows the part and the incident, and so does a fault whose line has another
-// time by now
+// Back at that place, as soon as both past parts were read: the same folds are open, the same lines are on the screen and the keyboard
+// is on the fault that was pressed. A copied address only knows the part and the incident. When the parts could not be read, a fault
+// waits for "Try again", and the button about the wall does not
 function rfPutBack() {
     const { place } = rf, inner = document.getElementById('mt-journey-in');
-    const name = place.part ? 'fault-' + place.part + '-' + place.id + '-' : place.at.replace(/\d+$/, ''), named = () => [...inner.querySelectorAll('[data-rf]')];
-    const find = () => named().find(({ dataset }) => dataset.rf === place.at) || named().find(({ dataset }) => dataset.rf.startsWith(name));
-    if (!rf.past?.data) return;
+    const at = place.at || 'fault-' + place.part + '-' + place.id + '-0', find = () => [...inner.querySelectorAll('[data-rf]')].find(({ dataset }) => dataset.rf === at);
+    if (!rf.past?.done || (!rf.past.data && !find())) return;
     rf.place = null;
     if (place.folds || find()) Object.assign(rf.past.folds, place.folds || { ['part-' + place.part]: true });
     rf.steps = !!place.steps;
@@ -201,11 +196,12 @@ function rfPutBack() {
     history.replaceState(state, '');
 }
 
-// The browser closes a dialog by itself when nobody pressed anything on the page since it opened, so Escape is answered before it hears it
+// The browser closes a dialog by itself when nobody pressed anything on the page since it opened, so Escape is answered before it hears
+// it. A key that is held down counts once, so it does not close the sheet after the file
 function rfEscape(event) {
-    if (event.key !== 'Escape' || !rf.over || event.defaultPrevented || document.querySelectorAll('dialog[open]').length > 1) return;
+    if (event.key !== 'Escape' || !(rf.over || event.repeat) || event.defaultPrevented || document.querySelectorAll('dialog[open]').length !== 1) return;
     event.preventDefault();
-    rfOverClose();
+    if (!event.repeat) rfOverClose();
 }
 
 // "Send the email again". It asks first, because a real email goes out. The row of the sign off only tells the first email. What

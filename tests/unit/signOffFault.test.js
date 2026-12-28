@@ -109,8 +109,8 @@ function browser(cards, { hash = '#maintenance' } = {}) {
     p.beside = async () => { for (const type of ['pointerdown', 'click']) dialog.hears[type].forEach((f) => f({ target: dialog, clientX: 60, clientY: 400 })); await done(); };
     // Escape as the browser does it: the page hears the key first. When it is not taken there, the open dialog is asked, but only when
     // somebody has pressed something since it opened (asks), and otherwise it closes at once
-    p.escape = async (asks = true) => {
-        const event = { key: 'Escape', target: doc.activeElement, defaultPrevented: false, preventDefault() { event.defaultPrevented = true; } };
+    p.escape = async (asks = true, repeat = false) => {
+        const event = { key: 'Escape', repeat, target: doc.activeElement, defaultPrevented: false, preventDefault() { event.defaultPrevented = true; } };
         chain(doc.activeElement).forEach((e) => e.hears && e.hears.keydown && e.hears.keydown.forEach((f) => f(event)));
         (p.hears.keydown || []).forEach((f) => f(event));
         if (!event.defaultPrevented && dialog.open && !p.other) { let stay = false; if (asks) dialog.hears.cancel.forEach((f) => f({ preventDefault() { stay = true; } })); if (!stay) dialog.close(); }
@@ -198,7 +198,7 @@ test('every way back leads to the same fault at the same place, also the second 
             p.run('rfPaintSheet()'); // the paint of every second goes on under the file
             await back(p);
             assert.deepEqual([way, p.seen(), p.hash(), p.key(), p.inner.scrollTop, p.open()], [way, 'sheet', '#signoff=41', key, 480, ['part-then', 'part-after']]);
-            assert.deepEqual([p.inner.inert, p.file.hidden, p.file.parentNode.id, p.state().place, p.doc.activeElement.how.preventScroll], [false, true, 'maintenance-page', undefined, true]);
+            assert.deepEqual([p.inner.inert, p.file.hidden, p.file.parentNode.id, p.state().place, p.doc.activeElement.how.preventScroll, p.moved.at(-1)], [false, true, 'maintenance-page', undefined, true, 'nearest']);
         }
         assert.equal(p.entries.length - entries, 1, 'the history does not grow with every look');
         await p.escape();
@@ -213,6 +213,9 @@ test('Escape closes only the file, also when the browser would close the dialog 
     await p.escape();
     assert.equal(p.run('mi.fileId'), '1', 'the window on top has the key');
     p.other = null;
+    p.run('rfEscape({ key: "Escape", defaultPrevented: true, preventDefault() {} }); rfEscape({ key: "Tab", preventDefault() {} })');
+    await settle();
+    assert.equal(p.seen(), 'file over sheet', 'a key that something else took');
     await p.escape(false);
     assert.deepEqual([p.seen(), p.key()], ['sheet', keyOf(p, KEYS.then)]);
     await p.press(`[data-rf="${keyOf(p, KEYS.then)}"]`);
@@ -233,6 +236,7 @@ test('a refresh shows the file again, and the way back still knows the place', a
         const q = await p.reload();
         assert.deepEqual([way, q.seen(), q.hash(), q.key()], [way, 'file over sheet', '#signoff=41&after=2', 'close-file']);
         assert.match(words(q.file.innerHTML), /^Back to the sign off Incident file Disk full soon/);
+        assert.deepEqual([/What was known then/.test(p.ids['mt-journey-say'].textContent), /What was known then/.test(q.ids['mt-journey-say'].textContent)], [true, false], 'nothing is read out about the sheet under the file');
         await back(q);
         assert.deepEqual([way, q.seen(), q.hash(), q.key(), q.inner.scrollTop, q.open()], [way, 'sheet', '#signoff=41', key, 480, ['part-then', 'part-after']]);
         assert.equal(q.at, p.at - 1, 'one step back in the history, as in the page before the refresh');
@@ -297,6 +301,11 @@ test('Forward opens the file again, and the way back finds the sign off also whe
     p.dialog.classList.add('is-closing');
     await p.follow('#signoff=41&then=1');
     assert.deepEqual([asked() - before, p.dialog.classList.contains('is-closing'), p.seen()], [1, false, 'file over sheet']);
+    // and from the list of "Find a sign off", which has no journey open but still knows the last one
+    await p.escape();
+    p.run('rf.openId = null');
+    await p.follow('#signoff=41&then=1');
+    assert.deepEqual([asked() - before, p.seen()], [2, 'file over sheet']);
 });
 
 test('from the file on to the fault panel, and back from there to the fault in the sheet', async () => {
@@ -351,16 +360,15 @@ test('"See how to fix the wall" is a step of its own, and leads back to that but
     assert.deepEqual([p.key(), p.inner.scrollTop, p.open()], ['go', 120, ['part-then']]);
 });
 
-test('the way back holds when the sheet was read anew: another time in the line, parts that failed first, and another sheet in between', async () => {
+test('the way back holds when the sheet was read anew: parts that failed first, and another sheet in between', async () => {
     const p = await sheet(), key = keyOf(p, KEYS.after);
     await p.press('[data-rf="steps"]');
     p.run('rfPaintSheet()');
     p.inner.scrollTop = 480;
     await p.press(`[data-rf="${key}"]`);
-    p.entries[p.at - 1].state.place.at = key.replace(/\d+$/, '1');
     const q = await p.reload();
     await q.escape();
-    assert.deepEqual([q.key(), q.inner.scrollTop, q.open()], [key, 480, ['steps', 'part-then', 'part-after']], 'the line of the fault has another time by now');
+    assert.deepEqual([q.key(), q.inner.scrollTop, q.open()], [key, 480, ['steps', 'part-then', 'part-after']]);
     // the parts could not be read: nothing is lost while somebody presses "Try again"
     const r = browser((await world()).cards);
     Object.assign(r, { entries: p.entries.map((e) => ({ ...e })), at: p.at, trace: p.trace, around: p.around, hold: /around/ });
@@ -371,6 +379,7 @@ test('the way back holds when the sheet was read anew: another time in the line,
     await last().no(500);
     assert.deepEqual([r.seen(), r.key()], ['sheet', 'close']);
     await r.press('[data-rf="past-again"]');
+    r.dialog.hears.pointerdown.forEach((f) => f({ target: r.dialog, clientX: 1000, clientY: 200 }));
     await last().send(p.around);
     assert.deepEqual([r.key(), r.inner.scrollTop, r.open()], [key, 480, ['steps', 'part-then', 'part-after']]);
     // the panel was drawn with the way back, and then another sign off was looked at
@@ -380,6 +389,77 @@ test('the way back holds when the sheet was read anew: another time in the line,
     r.run('rfAddress(null, "maintenance")');
     await r.press('[data-act="to-signoff"]');
     assert.deepEqual([r.seen(), r.hash(), r.run('rf.key')], ['sheet', '#signoff=41', '41']);
+    // the button about the wall needs no past part: it has the keyboard also when they could not be read, and "Try again" opens the same folds
+    const w = await sheet({ leaf: { key: 'wall-away', ok: false, text: 'No wall is asking for its leaves now.' } });
+    w.run('mt.overview.wall = { incidentId: 2 }; rfPaintSheet()');
+    await w.press('[data-rf="steps"]');
+    await w.press('[data-rf="part-then"]');
+    w.run('rfPaintSheet()');
+    w.inner.scrollTop = 60;
+    await w.press('[data-rf="go"]');
+    w.hold = /around/;
+    await w.move(-1);
+    const ask = () => w.asks.filter((a) => /around/.test(a.url)).at(-1);
+    await ask().no(500);
+    assert.deepEqual([w.key(), w.inner.scrollTop, w.open()], ['go', 60, ['steps']]);
+    await w.press('[data-rf="past-again"]');
+    await ask().send(w.around);
+    assert.deepEqual([w.key(), w.open()], ['part-then', ['steps', 'part-after']], 'the keyboard goes on from what came in place of the button');
+    // the wall works again meanwhile, so its button is gone: the folds and the place are as before
+    await w.press('[data-rf="go"]');
+    w.leaf = undefined;
+    w.hold = null;
+    await w.move(-1);
+    assert.deepEqual([w.key(), w.inner.scrollTop, w.open(), w.run('rf.place')], ['close', 60, ['steps', 'part-after'], null]);
+});
+
+test('the keyboard stays on a fault when the parts are read again, and each line of the same fault has its own way back', async () => {
+    const p = await sheet(), open = 'fault-after-3-0', { data } = p.around;
+    await p.press(`[data-rf="${open}"]`);
+    await p.escape();
+    assert.equal(p.key(), open);
+    // the hour is still running, so the line of a fault that is open has the time of the newest reading
+    const asked = () => p.asks.filter((a) => /around/.test(a.url)).length, before = asked(), was = p.inner.innerHTML;
+    p.around = { ...p.around, data: { ...data, to: data.to - 5 * MIN } };
+    p.run('rf.past.asked = 0; rfPaintSheet()');
+    await settle();
+    assert.deepEqual([asked() - before, p.inner.innerHTML === was, p.key(), p.inner.scrollTop], [1, false, open, 480]);
+    // closed and opened again within the hour: two lines, one incident
+    const twice = data.incidents.map((inc) => (inc.id === 2 ? { ...inc, stretches: [{ ...inc.stretches[0], to: data.from + 95 * MIN, endToldAt: data.from + 95 * MIN, how: 'gone' }, { ...inc.stretches[0], from: data.from + 110 * MIN, toldAt: data.from + 110 * MIN }] } : inc));
+    const q = await sheet({ around: { ...p.around, data: { ...data, incidents: twice } } });
+    const keys = q.faults().map((e) => e.dataset.rf).filter((k) => /after-2-/.test(k));
+    assert.deepEqual(keys, ['fault-after-2-0', 'fault-after-2-1']);
+    await q.press(`[data-rf="${keys[1]}"]`);
+    await q.escape();
+    assert.equal(q.key(), keys[1]);
+});
+
+test('a double click on a way back closes only the file, and a held Escape too', async () => {
+    const click = async (p, target, x, detail) => { for (const type of ['pointerdown', 'click']) p.dialog.hears[type].forEach((f) => f({ target, detail, clientX: x, clientY: 30 })); await settle(); };
+    for (const [act, second] of [['close-file', (p) => [p.find('[data-rf="close"]'), 1380]], ['back-file', (p) => [p.dialog, 800]]]) {
+        const p = await sheet();
+        await p.press(`[data-rf="${keyOf(p, KEYS.then)}"]`);
+        await p.press(`[data-act="${act}"]`);
+        await click(p, ...second(p), 2);
+        await click(p, ...second(p), 1);
+        assert.deepEqual([act, p.seen(), p.key()], [act, 'sheet', keyOf(p, KEYS.then)]);
+        p.run('clock.now += 600');
+        await click(p, ...second(p), 1);
+        assert.deepEqual([act, p.seen()], [act, 'page'], 'a click of its own closes the sheet as before');
+    }
+    // the X pressed with the keyboard has no second press
+    const p = await sheet();
+    await p.press(`[data-rf="${keyOf(p, KEYS.then)}"]`);
+    await p.press('[data-act="close-file"]');
+    await click(p, p.find('[data-rf="close"]'), 0, 0);
+    assert.equal(p.seen(), 'page');
+    const q = await sheet();
+    await q.press(`[data-rf="${keyOf(q, KEYS.then)}"]`);
+    await q.escape();
+    await q.escape(true, true);
+    assert.equal(q.seen(), 'sheet');
+    await q.escape();
+    assert.equal(q.seen(), 'page');
 });
 
 test('"Show in the live twin" in the file goes to the playback, and Back comes to the sign off', async () => {
@@ -421,7 +501,7 @@ test('somebody who goes on in the sheet before its lines are there is not moved'
     assert.deepEqual([waits.key(), waits.inner.scrollTop], [keyOf(waits, KEYS.after), 480]);
     assert.deepEqual([goes.key(), goes.inner.scrollTop], ['steps', 0]);
     // and the sheet that is opened next, from its row, starts at its top with its folds closed
-    await next.escape();
+    await next.follow('#maintenance');
     next.trace = p.trace;
     next.run(`rfShow('9', ${JSON.stringify(p.trace)}, 'row', '41')`);
     await settle();
@@ -454,6 +534,13 @@ test('the report is printed from the page as always, and the copied link is told
     p.file.scrollTop = 300;
     p.run('miPrint()');
     assert.deepEqual([p.prints, p.printed.home, p.seen(), p.file.scrollTop, p.key()], [1, 'maintenance-page', 'file over sheet', 300, 'print']);
+    // left while it still prints
+    const q = await sheet();
+    await q.press(`[data-rf="${keyOf(q, KEYS.then)}"]`);
+    q.run('print = () => {}; miPrint(); rfLeave()');
+    q.hears.afterprint.splice(0).forEach((run) => run());
+    await settle();
+    assert.deepEqual([q.file.parentNode.id, q.seen()], ['maintenance-page', 'page']);
     await p.press('[data-act="to-incidents"]');
     await settle();
     assert.deepEqual([p.selected, p.note.text, p.note.parentNode && p.note.parentNode.id], ['mt-journey', 'Incident link copied', 'mt-journey']);

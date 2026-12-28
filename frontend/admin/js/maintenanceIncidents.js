@@ -2363,7 +2363,7 @@ function miAct(event) {
         case 'show-disk': mtlShowDisk(); break;
         case 'back-file':
         case 'close-file': if (miOverSheet()) rfOverClose(); else miCloseFile(); break;
-        case 'to-signoff': rfReturn(el.dataset.key, id); break;
+        case 'to-signoff': rfBackTo(el.dataset.key); break; // the key from the time when the panel was drawn, because another sheet can have been open since
         case 'to-panel': miFileOn('incident=' + id, String(id)); miShowFault(id); miGoToPanel(); break;
         case 'twin': {
             const inc = miIncident(id), at = inc && miTwinAt(inc);
