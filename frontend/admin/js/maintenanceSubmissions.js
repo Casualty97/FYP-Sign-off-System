@@ -458,7 +458,7 @@ function rfSheet(t) {
     const act = says.act && (says.act.to === 'resend' ? rfMailButton('mt-btn is-main', says.act.label, mail)
         : '<button type="button" class="mt-btn is-main" data-rf="go" data-to="' + says.act.to + '"' + (says.act.id ? ' data-id="' + miEsc(says.act.id) + '"' : '') + '>' + miEsc(says.act.label) + '</button>');
     // the title can be about the leaf while the email did not go out either: then the line of the email has the link
-    const link = mail.email && mail.email.again && !(says.act && says.act.to === 'resend') ? rfMailButton('ui-link', mail.email.key === 'not-started' ? 'Send it' : 'Send it again', mail) : '';
+    const link = mail.email && mail.email.again && !(says.act && says.act.to === 'resend') ? rfMailButton('ui-link', mail.email.key === 'not-started' ? 'Send it' : mail.email.next ? 'Send the email again' : 'Send it again', mail) : ''; // next: the button gave its place to what comes first, and other pages name it
     const took = leaf && leaf.took;
     const slow = slowSay(t, rf.usual.get(rf.openId)), read = !!leaf || !!mail.email;
     // what stands above the folds is true now, so the line of the date says when it was read, with the day when it is another one than

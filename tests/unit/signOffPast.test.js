@@ -55,6 +55,7 @@ const database = ({ traces = [SIGN_OFF], others = [], alone = [], health = [], w
     // the sign offs around it (maintenance/realSaves.js), newest first. Its own row is one of them
     if (sql.includes('FROM feedback f')) return alone.filter((t) => t >= times[0] && t <= times[1]).sort((a, b) => b - a).map((t, i) => ({ id: 9000 + i, created_at: new Date(t), meta: 'visitor' }));
     if (/received_at (<=|>) \?/.test(sql)) return [...traces, ...others].filter((r) => r.received_at && (sql.includes('received_at <=') && !sql.includes('received_at >') ? +r.received_at <= times[0] : +r.received_at > times[0] && !(+r.received_at > times[1]))).sort((a, b) => b.received_at - a.received_at || b.id - a.id);
+    if (sql.includes('FROM submission_traces WHERE id IN')) return traces.filter((r) => params[0].includes(r.id)).map(only);
     if (sql.includes('FROM submission_traces')) return traces.filter((r) => (r.received_at || !sql.includes('received_at IS NOT NULL')) && (times.length ? Number(r.received_at) === times[0] : r.feedback_id === params[0])).map(only);
     if (sql.includes('MIN(')) return sql.includes('health') ? first(health.filter((r) => r.key === params[0]), params[0]) : sql.includes('checks') ? first(walks, 'walk') : first(snaps, 'snap');
     if (sql.includes('FROM health_check_results')) return inside(health).filter((r) => !sql.includes('check_key IN') || params[0].includes(r.key)).map((r) => ({ check_key: r.key, t: r.t, status: r.status }));
@@ -717,6 +718,23 @@ const OWN = [
     ['an email of a late save can have gone out with a second tap: when is not known', { ...LATE, email_state: 'sent', email_ms: 900 }, ARRIVED, ['It was saved, 1 min 5 s after it arrived.', 'The mail server took its email. When is not recorded.']],
     ['a late save without its time', { ...LATE, committed_at: null, email_state: null }, ARRIVED, ['It was saved. When is not recorded.', 'Nothing is recorded about its email.']]
 ];
+const WHY = [['refused', 9000, 'Its email failed. The mail server refused the login.'], ['address', 9000, 'Its email failed. The mail server did not accept the address of the visitor.'], ['limit', 0, 'The kiosk did not send its email. The limit of the kiosk for visitor emails was reached.'],
+    ['unsure', 9000, 'It is not known whether its email went out. The mail server had the whole email, but its answer did not come.'], [null, 9000, 'Its email failed.'], [null, 0, 'The kiosk did not send its email.'], ['550 5.1.1 a@b.c', 9000, 'Its email failed.']];
+test('why its email did not go out stands in the line about it, in the words of the first part, and never in "Known at"', async () => {
+    const { emailNow } = require('../../backend/features/trace/signOffNow');
+    for (const [email_why, email_ms, want] of WHY) {
+        const { answer, after } = await askedFor({ faults: [on(SAVE, 200, 195)] }, rowOf({ email_state: 'failed', email_ms, email_why })), line = after.find((l) => /email/.test(l)), { why = null, said = null } = answer.email;
+        assert.equal(line, want, String(email_why));
+        if (why) assert.ok(emailNow({ id: 9, now: T, saved: 'saved', savedAt: T, record: { state: 'here' }, email: { state: 'failed', ms: email_ms, sentAt: null, why } }).text.includes(said));
+        const [then, part] = page.past.parts(rowOf({ email_state: 'failed', email_ms, email_why }), answer);
+        assert.doesNotMatch(JSON.stringify(then), /refused|limit of the kiosk|address of the visitor/);
+        if (why === 'unsure') { assert.match(part.short, /^the email may not have gone out|, the email may not/i); assert.doesNotMatch(part.short, /email failed/); }
+    }
+    const off = await askedFor({ faults: [on(SAVE, 200, 195)] }, rowOf({ email_state: 'none', email_why: 'off' }));
+    assert.ok(off.after.includes('No email went out for it. Both visitor emails were switched off in Kiosk Settings.'));
+    const broken = await askedFor({ faults: [on(SAVE, 200, 195)], broken: ['email_why'] }, rowOf({ email_state: 'failed', email_ms: 9000 }));
+    assert.ok(broken.after.includes('Its email failed. Why could not be read.'));
+});
 for (const [name, more, first, own] of OWN) test(`in words, the sign off: ${name}`, async () => {
     const { said, after } = await words(steady(), rowOf(more));
     assert.deepEqual([said['Sign off'], after], [first, [...own, QUIET]]);

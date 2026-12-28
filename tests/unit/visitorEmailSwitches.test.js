@@ -24,7 +24,7 @@ let count = (done) => setImmediate(done, null, { n: 0 }); // the count every vis
 stub('../../backend/core/db', { get: (sql, params, done) => count(done), all: (sql, params, done) => setImmediate(done, null, []) });
 const ACCOUNT = { provider: 'custom', custom: { host: 'mail.example.test', port: 587, user: 'made-up', pass: 'made up' } };
 let saved = ACCOUNT;
-stub('../../backend/features/email/configStore', { getEmailConfig: () => saved, emailConfigProblem: () => null, emailConfigState: () => 'ok', emailConfigMark: () => (saved === ACCOUNT ? 'one' : 'two') });
+stub('../../backend/features/email/configStore', { getEmailConfig: () => saved, emailConfigProblem: () => null, emailConfigState: () => 'ok', emailConfigMark: () => (saved === ACCOUNT ? 'one' : saved.mark || 'two') });
 let mails = [];
 require('nodemailer').createTransport = () => ({ sendMail: async (mail) => { mails.push(mail); return { messageId: 'x', accepted: [mail.to] }; } });
 for (const level of ['log', 'debug', 'warn', 'error']) console[level] = () => {};
@@ -86,6 +86,26 @@ test('an email that waits follows the switches of the moment it goes out', async
     assert.deepEqual(inIt(mails.pop()), [true, false]);
     assert.deepEqual(await waits({ thankYouEmailEnabled: false, badgeEmailEnabled: false }), ['email_done', { success: false, none: true, why: 'off' }]);
     assert.equal(mails.length, 0);
+});
+
+test('why an email did not go out reaches the record of the sign off as one word, and never as a text', async () => {
+    switches(ON);
+    let files = 0;
+    const { createTransport } = require('nodemailer'), notes = [], refused = Object.assign(new Error("Can't send mail - all recipients were rejected: 550 5.1.1 <alex@example.test>"), { code: 'EENVELOPE', responseCode: 550 });
+    const sent = async (fail, email = 'alex@example.test') => {
+        saved = { ...ACCOUNT, mark: `file ${files += 1}` }; // another file, so the next email makes its login again
+        require('nodemailer').createTransport = () => ({ sendMail: async (mail) => { fail(mail.stages); return { messageId: 'x', accepted: [] }; } });
+        const { why } = await traceContext.runWith({ mark: (step, detail) => notes.push([step, detail]) }, () => service.sendThankYouEmail('Alex', email, 'made-up.jpg', 'x', {}));
+        return [why, notes.pop()[1]];
+    };
+    try {
+        assert.deepEqual(await sent(() => { throw refused; }), ['address', { success: false, why: 'address' }]);
+        assert.deepEqual(await sent((stages) => { stages.whole = true; throw Object.assign(new Error('x'), { code: 'ECONNECTION' }); }), ['unsure', { success: false, why: 'unsure' }]);
+        assert.deepEqual(await sent(() => { throw Object.assign(new Error('x'), { code: 'ECONNECTION' }); }), ['unreachable', { success: false, why: 'unreachable' }], 'nothing of the email before counts');
+        assert.deepEqual(await sent(() => { throw new Error('odd'); }), [null, { success: false }]);
+        assert.deepEqual(await sent(() => {}, 'no address'), ['own', { success: false, why: 'own' }]);
+        assert.deepEqual(await sent(() => {}), [undefined, { success: true }]);
+    } finally { require('nodemailer').createTransport = createTransport; saved = ACCOUNT; }
 });
 
 test('without a mail account no email is tried, whatever the switches say, and the line in the log is no server error', async () => {

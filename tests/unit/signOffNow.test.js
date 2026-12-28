@@ -220,6 +220,19 @@ test('a wall that had the leaf before the server knew of the save is told with i
     assert.match(leafNow({ ...early, wall: { state: 'closed', lastAt: date(saved + 2001).toISOString() } }).key, /was-on/);
 });
 
+test('why the email did not go out is read with the sign off, and a read that failed is not "not known"', async () => {
+    const failed = trace({ email_state: 'failed', email_ms: 4000 }), of = async (journeys, spoil) => { const run = answers({ rows: rowsOf(), journeys }, spoil), { email } = await now(failed, { run }); return [email.why, email.text.split('. ').slice(0, 2).join('. '), run.asked.filter((part) => part === 'journey').length]; };
+    assert.deepEqual(await of([{ id: 9, email_why: 'refused' }]), ['refused', 'It did not go out. The mail server refused the login', 1]);
+    assert.deepEqual(await of([{ id: 9, email_why: null }]), [undefined, 'Nothing confirmed that it was sent. The try ended after 4.0 s.', 1]);
+    assert.deepEqual(await of([], { journey: () => { throw Object.assign(new Error('x'), { code: 'ER_BAD_FIELD_ERROR' }); } }), [undefined, 'Nothing confirmed that it was sent. The try ended after 4.0 s.', 1], 'before the migration');
+    assert.match((await of([], { journey: () => { throw new Error('x'); } }))[1], /^Nothing confirmed that it was sent\. The try ended after 4\.0 s/);
+    const run = answers({ rows: rowsOf() }, { journey: () => { throw new Error('x'); } });
+    assert.match((await now(failed, { run })).email.text, /Why could not be read\./);
+    const quiet = answers({ rows: rowsOf() });
+    await now(trace(), { run: quiet });
+    assert.equal(quiet.asked.includes('journey'), false, 'an email that went out asks for no reason');
+});
+
 test('what became of the email', () => {
     const mail = (email, more) => { const { key, text } = emailNow(facts({ ...more, email: { state: null, ms: null, sentAt: null, ...email } })); return `${key}: ${text}`; };
     const check = ' If it did not arrive, the visitor can look in the spam folder, and you can check the address on the Feedback page.', gone = { record: { state: 'gone', why: '' } }, unread = { record: { state: 'unread' } };

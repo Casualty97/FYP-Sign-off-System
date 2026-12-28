@@ -152,6 +152,26 @@ test('every key that the server can send has a title that says no more than its 
     assert.ok(leaves.length > 25 && emails.length > 8 && count > 5000, [leaves.length, emails.length, count].join());
 });
 
+test('why the email did not go out decides what comes first: the button, the address, or a question to the visitor', () => {
+    const mail = (why, more = {}) => told({ ...more, email: { ...failed, why } }), LOST = 'Saved and on the tree, but the email failed | ', LINK = ' | Send the email again', LOGIN = 'First look on the Mail Account page whether the login works now.';
+    const SAME = 'Sending it again to the same address ends the same way. ';
+    assert.deepEqual(['refused', 'address', 'own', 'unsure', null].map((why) => mail(why)), [
+        LOST + 'Send the email again ' + LOGIN, LOST + 'Look on the Feedback page ' + SAME + 'Look on the Feedback page whether the address is right.' + LINK, LOST + 'Look on the Feedback page ' + SAME + 'Look on the Feedback page whether the address is right.' + LINK,
+        'Saved and on the tree, but the email may not have gone out | First ask the visitor whether it arrived, also in the spam folder. Else it can arrive twice.' + LINK, LOST + 'Send the email again']);
+    page.role = 'admin';
+    const plainAdmin = ['refused', 'address'].map((why) => mail(why, { systemAdmin: false }));
+    page.role = 'system_admin';
+    assert.deepEqual(plainAdmin, [LOST + 'Send the email again First ask a system admin whether the login on the Mail Account page works now.', LOST + SAME + 'Ask a system admin to look on the Feedback page whether the address is right.' + LINK]);
+    // the leaf comes first, and the email is never hidden
+    assert.match(mail('unsure', { bare: true }), /^Saved, but the tree shows no leaves now, and the email may not have gone out \| /);
+    // a visitor whose screen had left can only be reached by email
+    assert.equal(mail('address', { outcome: 'client_gone' }), "Saved, but the visitor's screen left first, and the email failed | Look on the Feedback page " + SAME + 'Look on the Feedback page whether the address is right.' + LINK);
+    assert.equal(mail('refused', { outcome: 'client_gone' }), "Saved, but the visitor's screen left first, and the email failed | Send the email again " + LOGIN);
+    assert.match(mail('unsure', { outcome: 'client_gone' }), /, and the email may not have gone out \| First ask the visitor/);
+    // nothing to send again: no step
+    assert.equal(mail('address', { email: undefined, record: { state: 'gone', why: '' } }).includes('Send'), false);
+});
+
 test('"Send the email again": one question, one email, and what became of it', async () => {
     const asked = [], posts = [], quiet = [];
     let say, answer, panel = 0;
@@ -188,7 +208,7 @@ test('"Send the email again": one question, one email, and what became of it', a
     await press(200, { success: true, flagUpdated: false });
     assert.deepEqual([sheet(), line()], ['Saved, on the tree and emailed', 'The mail server took it at now. That could not be written into its record.'], 'no button for a second one');
     // the words of the mail server can hold the address, so only a sentence of the kiosk itself is shown
-    const cases = [[200, { success: false, refused: true, error: 'The limit.' }, 'At now: The limit.'], [200, { success: false, error: '550 <siti@example.com> is unknown' }, 'The try at now did not work. Nothing confirmed that it was sent.'], [500, { success: false, error: 'siti@example.com' }, 'The try at now did not work. Nothing confirmed that it was sent.'],
+    const cases = [[200, { success: false, refused: true, error: 'The limit.' }, 'At now: The limit.'], [200, { success: false, error: 'x', why: 'refused', said: 'The mail server refused the login.' }, 'The try at now did not work. The mail server refused the login.'], [200, { success: false, error: 'x', why: 'unsure', said: 'Its answer did not come.' }, 'It is not known whether the try at now worked. Its answer did not come.'], [200, { success: false, error: '550 <siti@example.com> is unknown' }, 'The try at now did not work. Nothing confirmed that it was sent.'], [500, { success: false, error: 'siti@example.com' }, 'The try at now did not work. Nothing confirmed that it was sent.'],
         [0, null, 'The answer of the server did not arrive, so it is not known whether it was sent. Look here again in a few minutes.'], [412, { success: false, error: 'x' }, ''], [401, { success: false }, '']];
     for (const [status, body, want] of cases) {
         await press(status, body);
