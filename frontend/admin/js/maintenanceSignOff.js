@@ -129,6 +129,7 @@ async function rfResend() {
     if (typeof mi !== 'undefined' && mi.fileId) miLoadFile(mi.fileId);
     rfHoldFocus();
     if (rf.openTrace && !rf.asked && rfLink(rf.openTrace) === link) rfAsk(link, 'quiet');
+    if (typeof maintenanceBurst !== 'undefined') maintenanceBurst.sent(); // the band and the fault panel under the sheet follow the email
 }
 
 // at its last reading this journey could still change

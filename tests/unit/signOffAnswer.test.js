@@ -154,7 +154,8 @@ test('every key that the server can send has a title that says no more than its 
 
 test('"Send the email again": one question, one email, and what became of it', async () => {
     const asked = [], posts = [], quiet = [];
-    let say, answer;
+    let say, answer, panel = 0;
+    page.maintenanceBurst = { sent: () => { panel += 1; } }; // the fault panel under the sheet
     parts['mt-journey'] = { open: true, classList: { contains: () => false } };
     Object.assign(page, { rfAsk: (link) => { quiet.push(link); }, uiConfirm: (options) => { asked.push(options.message); return new Promise((resolve) => { say = resolve; }); }, fetch: (url, { method, signal }) => { posts.push(method + ' ' + url); assert.ok(signal instanceof AbortSignal, 'the page does not wait for ever'); return new Promise((resolve, reject) => { answer = (status, body) => (status ? resolve({ status, json: async () => body }) : reject(new Error('gone'))); }); } });
     const sheet = () => top(parts['mt-journey-in'].innerHTML), line = () => / Email (.*?) Leaf /.exec(words(parts['mt-journey-in'].innerHTML))[1];
@@ -172,14 +173,14 @@ test('"Send the email again": one question, one email, and what became of it', a
     say(true);
     await settle();
     page.rfResend();
-    assert.deepEqual([asked.length, posts, sheet(), line()], [2, ['POST /api/feedback/feedback/7/retry-email'], 'Saved and on the tree, but the email failed | Sending…', TRY + ' Sending it. This can take a few minutes when the mail server is slow.']);
+    assert.deepEqual([asked.length, posts, sheet(), line(), panel], [2, ['POST /api/feedback/feedback/7/retry-email'], 'Saved and on the tree, but the email failed | Sending…', TRY + ' Sending it. This can take a few minutes when the mail server is slow.', 0]);
     assert.match(parts['mt-journey-in'].innerHTML, /data-rf="resend" aria-disabled="true">Sending/);
     // the answer comes while another sign off is open: that sheet says nothing about it, and the own one still knows
     const other = told({ row: { feedback_id: 8 }, email: failed }), mine = { email: failed };
     parts['mt-journey-say'].textContent = '';
     answer(200, { success: true, emailSent: true, flagUpdated: true });
     await settle();
-    assert.deepEqual([sheet(), other, parts['mt-journey-say'].textContent, quiet], [LEFT, LEFT, '', []]);
+    assert.deepEqual([sheet(), other, parts['mt-journey-say'].textContent, quiet, panel], [LEFT, LEFT, '', [], 1]);
     assert.deepEqual([told(mine), told({ email: { ...failed, sentAt: NOW } })], ['Saved, on the tree and emailed', 'Saved, on the tree and emailed'], 'before and after the server knows it');
     quiet.length = 0;
     await press(200, { success: true, flagUpdated: true });

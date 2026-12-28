@@ -564,6 +564,7 @@ async function mtCheckNow() {
         // request that is still out is older than this check, so a new one takes its turn
         mt.busy.overview = false;
         mtLoad('overview');
+        if (typeof maintenanceBurst !== 'undefined') maintenanceBurst.follow(); // <Jun Kai/> the open fault panel says the same as the band above it
         // the page was left while the check ran: the header asks for the new state now and not up to a minute later
         if (!incidentsPageOpen()) refreshMaintenanceDot(true);
     }
