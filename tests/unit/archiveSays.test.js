@@ -72,14 +72,17 @@ test('the audit log says whether an archive deleted the records or kept them', a
 });
 
 // archive files that were made so many days ago
+const SUM = 'ab'.repeat(32); // the checksum file beside a zip says to which line of the history it belongs
 function files(...ages) {
     fresh();
     for (const [n, days] of ages.entries()) {
         const at = new Date(Date.now() - days * DAY).toISOString().slice(0, 19).replace('T', ' ');
         fs.writeFileSync(path.join(ZIPS, `made-up-${n}.zip`), 'zip');
-        db.add('visitor_archives', { id: n + 1, started_at: at, finished_at: at, trigger_type: 'manual', status: 'done', stage: 'finished', folder: ZIPS, file_name: `made-up-${n}.zip`, file_size: 3, file_state: 'present' });
+        fs.writeFileSync(path.join(ZIPS, `made-up-${n}.zip.sha256`), `${SUM}  made-up-${n}.zip\n`);
+        db.add('visitor_archives', { id: n + 1, started_at: at, finished_at: at, trigger_type: 'manual', status: 'done', stage: 'finished', folder: ZIPS, file_name: `made-up-${n}.zip`, file_size: 3, file_sha256: SUM, file_state: 'present' });
     }
 }
+const zips = () => fs.readdirSync(ZIPS).filter((name) => name.endsWith('.zip'));
 const shorter = { ...MINE, keepFiles: { amount: 1, unit: 'years' } };
 const save = async (body) => ask('PUT', '/settings', { ...body, seen: MINE });
 
@@ -88,9 +91,9 @@ test('the question before a shorter keep time counts every file that this save d
     const asked = await save(shorter);
     assert.deepEqual([asked.status, asked.body.expiring.count, asked.body.expiring.bytes], [409, 3, 9]);
     assert.match(asked.body.error, /^Saving this deletes 3 archive files /);
-    assert.equal(fs.readdirSync(ZIPS).length, 4, 'nothing goes before the password');
+    assert.equal(zips().length, 4, 'nothing goes before the password');
     const saved = await save({ ...shorter, password: PASSWORD });
-    assert.deepEqual([saved.status, saved.body.expired.count, fs.readdirSync(ZIPS)], [200, 3, ['made-up-3.zip']]);
+    assert.deepEqual([saved.status, saved.body.expired.count, zips()], [200, 3, ['made-up-3.zip']]);
 
     // no file goes because of this save, so nobody is asked: the two that are due go by themselves
     files(1000, 900, 10);
