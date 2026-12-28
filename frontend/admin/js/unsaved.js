@@ -2,7 +2,7 @@
 // <Jun Kai start>
 // Settings that were typed and not saved: one way for every admin page. Leaving the page and signing out ask in a window of the kit, a refresh and a closed tab ask with the question of the browser (docs/features/admin.md)
 // Values are compared, events are not counted. unsavedBase holds what the page itself wrote into its fields last: when it was opened, after each load, after a save that worked. A field that holds something else was changed by a person
-let unsavedOpen = '', unsavedBase = new Map(); // only the open page can have changes
+let unsavedBase = new Map(), unsavedOpen = ''; // only the open page can have changes
 let unsavedSeen = new Map(); // what the fields held after the last click or key press of a person; a new one for each visit
 let unsavedDropped = false, unsavedPicked = false; // the person gave the changes up. Tree Settings: a picture was picked or a section was reset, which no field shows
 // load fills the fields. names: what is not saved, if the labels do not say it. drop gives up what the page would keep itself
