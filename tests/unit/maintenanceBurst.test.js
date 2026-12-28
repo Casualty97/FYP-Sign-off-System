@@ -131,6 +131,8 @@ test('a line stays text, also with HTML in it', () => {
     assert.deepEqual([file(undefined), file(answer([], { free: 1 }))], ['', '']);
     page.set({ row: ROW, data: { burst: answer([mail(9, 1)]) } });
     assert.match(words(page.run('miFileChanges({}, row, data)')), /The error lines \| 1:59 pmA line about email 9 times, about the email/);
+    const guess = (source, burst) => { page.set({ row: { ...ROW, advice: { source, summary: 'x', causes: [{ cause: 'The database was away' }] } }, data: { burst } }); return /The database was away|No likely cause/.test(page.run('miFileChanges({}, row, data)')); };
+    assert.deepEqual([guess('rules', answer([OTHER])), guess('llm', answer([OTHER])), guess('rules')], [false, true, true], 'the general causes of the rules could say something else than the answer');
 });
 
 test('while the email is checked again the panel keeps its row and asks every 3 seconds, for 20 at most', () => {

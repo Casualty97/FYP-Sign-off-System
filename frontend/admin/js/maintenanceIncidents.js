@@ -1822,8 +1822,10 @@ function miFileChanges(extra, inc, data) {
         }
         body += miFold('never', 'What this list never holds', '<p class="mt-soft">' + miEsc(never) + '</p>');
     }
-    const causes = miCauses(inc), when = extra.file ? miClock(extra.file.to) : '';
-    const likely = causes.length ? '<div class="mt-gap">' + causes.map(miCauseHtml).join('') + incidentAiNote(inc.advice) + '</div>' : inc.advice ? '<p class="mt-soft mt-gap">No likely cause found.</p>' : '';
+    // a burst has its own answer, and the general causes of the rules can say something else
+    const answered = !!(data && data.burst) && !(inc.advice && inc.advice.source === 'llm');
+    const causes = answered ? [] : miCauses(inc), when = extra.file ? miClock(extra.file.to) : '';
+    const likely = causes.length ? '<div class="mt-gap">' + causes.map(miCauseHtml).join('') + incidentAiNote(inc.advice) + '</div>' : inc.advice && !answered ? '<p class="mt-soft mt-gap">No likely cause found.</p>' : '';
     return '<section class="mt-fsec"><h4><i>' + miFileNo(inc).changes + '</i>What changed in the 30 minutes before' + miEsc(when && ' ' + when) + '</h4>' + body + (typeof maintenanceBurst !== 'undefined' ? maintenanceBurst.file(data) : '') + likely + '</section>';
 }
 
