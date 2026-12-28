@@ -100,6 +100,7 @@ test('the question before a shorter keep time counts every file that this save d
     db.before = (sql) => (/FROM visitor_archives/.test(sql) && JSON.parse(fs.readFileSync(settingsFile(), 'utf8')).keepFiles.amount === 1 ? Object.assign(new Error('Connection lost'), { code: 'PROTOCOL_CONNECTION_LOST' }) : null);
     const later = await save({ ...shorter, password: PASSWORD });
     assert.deepEqual([later.status, later.body.success, later.body.expired, zips().length], [200, true, { count: 0, bytes: 0, left: 3 }, 4]);
+    await assert.rejects(runner.expireFiles(shorter.keepFiles), /Connection lost/, 'the timer writes the fault into its own log');
 
     // no file goes because of this save, so nobody is asked: the two that are due go by themselves
     files(1000, 900, 10);
