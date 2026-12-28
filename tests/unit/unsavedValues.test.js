@@ -1000,7 +1000,7 @@ async function savingTree(more = {}) {
             if (stageIds('tree3d-thresholdStage').some((id, i) => p.value(id) !== String(server.stages[`stage${i + 1}`]))) folds.push('stage3d');
             if (now.leafFallMs !== server.three.leafFallMs || p.value('tree3d-maxVisibleLeaves') !== String(server.shared.leafFallThreshold) || p.value('tree3d-leafShowcaseSeconds') !== String(server.shared.leafShowcaseSeconds)) folds.push('visual3d');
             if (now.soundEnabled !== server.three.soundEnabled || JSON.stringify(now.titleBox) !== JSON.stringify(server.three.titleBox)) folds.push('settings3d');
-            if (p.value('param-size') !== server.size) folds.push('canopy');
+            if (p.value('param-size') !== server.size || p.value('param-leafFallThreshold') !== String(server.shared.leafFallThreshold) || p.value('param-leafShowcaseSeconds') !== String(server.shared.leafShowcaseSeconds)) folds.push('canopy');
             return { folds, groups: folds.map((id) => ({ id, run: () => p.run({ stage3d: 'saveTree3dStage()', visual3d: 'saveTree3dVisualization()', settings3d: 'saveTree3dSettings()' }[id] || 'null') })) };
         },
         treeAdjChangeMap: (folds) => Object.fromEntries(folds.map((fold) => [fold, p.ctx.treeAdjPending().folds.includes(fold) ? [fold] : []])), treeAdjNamed: (folds) => folds, treeAdjFoldName: (name) => `Section ${name}`, ...more
@@ -1021,6 +1021,8 @@ async function savingTree(more = {}) {
     put('tree3d-leafFallMs', 'visual3d', { type: 'number', value: 4200 });
     put('tree3d-maxVisibleLeaves', 'visual3d', { type: 'number', value: 15 });
     put('tree3d-leafShowcaseSeconds', 'visual3d', { type: 'number', value: 12 });
+    put('param-leafFallThreshold', 'canopy', { type: 'number', value: 15 }); // the 2D form shows the same two
+    put('param-leafShowcaseSeconds', 'canopy', { type: 'number', value: 12 });
     put('tree3d-titlePaddingX', 'settings3d', { type: 'number', value: 22 });
     put('tree3d-titleText', 'settings3d', { value: 'Tree' });
     put('tree3d-soundEnabled', 'settings3d', { type: 'checkbox' });
@@ -1042,6 +1044,13 @@ test('Tree Settings: the stages that the server moved along show what it kept', 
     p.stage(2, '10');
     await p.run('treeAdjSaveAll()');
     assert.deepEqual([p.stages(), p.names()], ['30/30/30/50 30/30/30/50', []], 'below stage 1: the server keeps the 30 it had');
+    const load = p.run('loadTree3dSettings()'); // Refresh Data, still without an answer
+    p.stage(1, '40');
+    await p.run('treeAdjSaveAll()');
+    assert.deepEqual([p.stages(), p.names()], ['40/40/40/50 40/40/40/50', []], 'Save all puts back what was typed, not the rest of the form');
+    p.loaded();
+    await load;
+    assert.deepEqual(p.names(), []);
 });
 
 test('Tree Settings: a stage that is typed while the save is on its way stays, and is not saved yet', async () => {
@@ -1083,7 +1092,7 @@ test('Tree Settings: a 3D number above its limit shows what the server kept, als
 
 test('Tree Settings: the save of the leaf area has two steps, and only what both kept is saved', async () => {
     const p = await savingTree(), three = () => ['leafFallMs', 'maxVisibleLeaves', 'leafShowcaseSeconds'].map((id) => p.value(`tree3d-${id}`)).join('/');
-    const fill = async (...values) => { ['leafFallMs', 'maxVisibleLeaves', 'leafShowcaseSeconds'].forEach((id, i) => values[i] && p.type(`tree3d-${id}`, values[i])); await p.run('treeAdjSaveAll()'); return [three(), p.names()]; };
+    const fill = async (...values) => { [['tree3d-leafFallMs'], ['tree3d-maxVisibleLeaves', 'param-leafFallThreshold'], ['tree3d-leafShowcaseSeconds', 'param-leafShowcaseSeconds']].forEach((ids, i) => values[i] && ids.forEach((id) => p.type(id, values[i]))); await p.run('treeAdjSaveAll()'); return [three(), p.names()]; };
     assert.deepEqual([await fill('20007', '600', '40'), p.bar], [['10000/500/30', []], 'All changes saved.']);
     const later = p.run('loadTree3dSettings()');
     p.loaded();
@@ -1091,21 +1100,22 @@ test('Tree Settings: the save of the leaf area has two steps, and only what both
     assert.deepEqual([three(), p.names()], ['10000/500/30', []], 'a later load does not bring the typed numbers back');
     p.refuseShared = true;
     for (const [values, shown] of [[['', '40'], '10000/40/30'], [['', '30', '45'], '10000/30/30'], [['300', '500', '20'], '500/500/20']]) {
-        assert.deepEqual(await fill(...values), [shown, ['Section visual3d']], `the second step was refused: ${shown}`);
-        assert.equal(p.closing(), true);
+        assert.deepEqual(await fill(...values), [shown, ['Section visual3d', 'Section canopy']], `the second step was refused: ${shown}`);
+        const [, leaves, seconds] = shown.split('/'), typed = ['tree3d-maxVisibleLeaves', 'param-leafFallThreshold'].filter(() => leaves !== '500').concat(['tree3d-leafShowcaseSeconds', 'param-leafShowcaseSeconds'].filter(() => seconds !== '30'));
+        assert.deepEqual([...p.run('unsavedTyped().map(({ id }) => id)')].sort(), typed.sort(), 'in both forms');
     }
     p.refuseShared = false;
     assert.deepEqual(await fill('', '', '45'), ['500/500/30', []], 'the number that was saved already');
-    p.type('tree3d-leafShowcaseSeconds', '10');
+    for (const id of ['tree3d-leafShowcaseSeconds', 'param-leafShowcaseSeconds']) p.type(id, '10');
     p.hold = true;
     const save = p.run('treeAdjSaveAll()');
     await p.settle();
-    p.type('tree3d-leafShowcaseSeconds', '15');
-    p.type('tree3d-maxVisibleLeaves', '60');
+    for (const id of ['tree3d-leafShowcaseSeconds', 'param-leafShowcaseSeconds']) p.type(id, '15');
+    for (const id of ['tree3d-maxVisibleLeaves', 'param-leafFallThreshold']) p.type(id, '60');
     p.hold = false;
     p.go();
     await save;
-    assert.deepEqual([three(), JSON.stringify(p.server.shared), p.names()], ['500/60/15', '{"leafFallThreshold":60,"leafShowcaseSeconds":10}', ['Section visual3d']], 'typed while the save was on its way');
+    assert.deepEqual([three(), JSON.stringify(p.server.shared), p.names()], ['500/60/15', '{"leafFallThreshold":60,"leafShowcaseSeconds":10}', ['Section visual3d', 'Section canopy']], 'typed while the save was on its way');
 });
 
 test('Tree Settings: a field that the answer of a 3D save does not hold keeps its value, and compares with the same saved one as before', async () => {
