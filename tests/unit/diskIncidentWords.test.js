@@ -5,12 +5,16 @@
 // <Jun Kai start>
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
 const detectors = require('../../backend/features/aiops/detectors');
 const { assembleInput } = require('../../backend/features/aiops/input');
 const { memoryStore, createEngine } = require('../../backend/features/aiops/incidents');
 const { diskOutlook, atNow, risen } = require('../../backend/features/maintenance/predict');
 const { incidentPage } = require('./helpers/incidentPage');
 
+const { factsOf } = vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../frontend/admin/js/incidents.js'), 'utf8') + '\n;({ factsOf: incidentFacts })', { document: { addEventListener() {}, getElementById: () => null }, window: { addEventListener() {} }, localStorage: { getItem: () => null }, sessionStorage: { getItem: () => null }, console });
 const MINUTE = 60000, HOUR = 60 * MINUTE, DAY = 24 * HOUR, RISE = 'drift:rising:disk';
 const SAT = Date.parse('2026-12-12T00:00:00+08:00');
 const off = Object.fromEntries(detectors.DETECTOR_KEYS.map((key) => [key, { enabled: false }]));
@@ -55,6 +59,9 @@ test('after a big file that was there for three hours no open incident keeps its
     const filling = all.find((i) => i.fingerprint === 'disk:filling:-');
     assert.ok(filling.evidence.most >= 217, 'the fullest level is kept: ' + filling.evidence.most);
     assert.ok(filling.evidence.value < 217, 'and its number is the one of now: ' + filling.evidence.value);
+    assert.equal(factsOf(filling)[0].hint, `86 % of 250 GB, at its fullest ${Math.round(filling.evidence.most)} GB`);
+    assert.equal(factsOf({ ...filling, evidence: { ...filling.evidence, most: filling.evidence.value + 0.5 } })[0].hint, '86 % of 250 GB');
+    assert.deepEqual([80, undefined].map((most) => factsOf({ detector: 'drift', status: 'open', evidence: { metric: 'disk', unit: '%', value: 75, most } })[0].value), ['80 %', '75 %']);
     // what was known then stays in the event. The playback of a past moment and the story of the incident file read it from there
     const events = await store.events(filling.id), first = events.find((e) => e.type === 'opened');
     assert.notEqual(first.detail.title, filling.title);
@@ -62,6 +69,49 @@ test('after a big file that was there for three hours no open incident keeps its
     page.set({ inc: filling, events: events.map((e) => ({ ...e, at: new Date(e.at).toISOString() })) });
     const story = page.run('miFileSteps(inc, { events }).map((line) => line[2]).join(" | ")');
     assert.ok(story.includes(`Found it: ${first.detail.title}`), story);
+    page.set({ inc: { ...filling, detector: 'spike', kind: 'high', subject: 'cpu', fingerprint: 'spike:high:cpu' } });
+    assert.ok(page.run('miFileSteps(inc, { events }).map((line) => line[2]).join(" | ")').includes(`Found it: ${filling.title}`), 'every other incident is told as before');
+});
+
+test('a disk over 90 % says the speed of the newest 24 hours too while the incident of its rise is open', async () => {
+    // 1000 GB at 90 %, 0.5 GB a day. 24 GB come over Saturday, 1 GB each hour, and they go on
+    const used = (t) => 900 + 0.5 * (t - SAT) / DAY + Math.max(0, (t - SAT - 10 * HOUR) / HOUR), leads = [], bad = [];
+    await play(used, { total: 1000, from: SAT + 9 * HOUR, to: SAT + 30 * HOUR, look: (open, answer, now) => {
+        if (answer.left.kind !== 'rise') return;
+        const full = open.find((i) => i.fingerprint === 'disk:full:-');
+        leads.push(now);
+        if (said(full) !== answer.left.text) bad.push(`${full.title}. ${full.explanation} | the pages: ${answer.left.text}`);
+    } });
+    assert.ok(leads.length > 20, 'checks at which the 24 hours lead: ' + leads.length);
+    assert.deepEqual(bad.slice(1, 3), []); // the first check asks before the other incident is open
+});
+
+test('a rise that the averages do not show any more is told by the time that is left, and it says when the newest hours brought little', () => {
+    const ask = (used, total) => {
+        const points = Array.from({ length: 30 * 24 }, (_, i) => ({ t: SAT - (30 * 24 - i) * HOUR, v: Math.round(used((30 * 24 - i) / 24) * 10) / 10 })), series = points.slice(-7 * 24).map((p) => ({ t: p.t, v: p.v / total * 100 }));
+        const now = SAT - 10 * MINUTE;
+        return { page: atNow(diskOutlook(points, total, now), now), ...detectors.runAll({ now, disk: { points, totalGb: total, percent: series.at(-1).v, readAt: now }, driftSeries: { memory: [], disk: series } }, { detectors: { ...off, drift: { enabled: true, sensitivity: 3 } } }) };
+    };
+    // 4 GB a day, and 20 GB were cleaned up 2 days ago: the forecast still says that it is full within 14 days
+    const cleaned = ask((d) => 235 - 4 * d + (d > 2 ? 20 : 0), 250), told = cleaned.says[RISE];
+    assert.deepEqual([cleaned.anomalies, cleaned.still], [[], [RISE]]);
+    assert.equal(told.title, `Disk may be full in ${cleaned.page.left.text}`);
+    assert.match(told.explanation, /^The averages of disk use show no clear rise any more\. The newest one is \d\d(\.\d)? %\. /);
+    assert.equal(told.evidence, undefined, 'the numbers of its rise stay');
+    const little = / The newest 3 hours of these readings brought little more\./;
+    assert.doesNotMatch(told.explanation, little);
+    const steady = ask((d) => (d < 1 ? 235 - 3 * d : 236 - 4 * d), 250).anomalies[0]; // the last day a bit slower, so the forecast is sooner
+    assert.match(steady.explanation, /may be full in about 4 days\.$/);
+    assert.doesNotMatch(steady.explanation, little);
+});
+
+test('an incident about memory keeps the words and the numbers of its worst moment', async () => {
+    const store = memoryStore(), of = (value) => ({ detector: 'drift', kind: 'rising', subject: 'memory', fingerprint: 'drift:rising:memory', severity: 'warn', title: `Memory ${value} %`, explanation: `It is ${value} %.`, evidence: { value } });
+    let value = 90;
+    const engine = createEngine({ store, now: () => new Date(SAT), settings: () => ({ enabled: true }), load: async () => ({}), detect: () => ({ anomalies: [of(value)], state: 'ok' }) });
+    for (value of [90, 95, 85]) await engine.tick();
+    const [open] = await store.listOpen();
+    assert.deepEqual([open.title, open.evidence], ['Memory 95 %', { value: 95 }]);
 });
 
 test('an incident that only stays open is told by the pages as well, and one that is as before is not written again', async () => {

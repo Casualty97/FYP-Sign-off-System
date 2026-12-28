@@ -59,7 +59,9 @@ const WORLDS = {
     'more than 10 years': { used: slow(0.05, 200), text: 'more than 10 years' },
     'an old estimate': { used: slow(5, 440), more: 48, text: 'about 10 days', old: true },
     'an old estimate whose date is over': { used: slow(5, 494), more: 70, text: 'date has passed', old: true, over: true },
+    'a range from today': { used: (h) => 495 - 1.2 * h / 24 - (Math.floor(h / 48) % 2 ? 2.5 : 0), text: 'about 3 days', range: true },
     'not growing': { used: () => 300, text: 'not growing', none: true },
+    'emptier each day': { used: slow(-1, 300), text: 'not growing', none: true, emptier: true },
     'too few days': { used: slow(5, 440), days: 3, learning: true },
     'not read': { failed: true }
 };
@@ -127,6 +129,12 @@ test('every place says the same time until the disk is full', async () => {
             if (world.basis && /^Incident: (disk|slow)/.test(place)) assert.ok(text.toLowerCase().includes(world.basis.slice(0, 27)), at(place));
             // a copy that is over is named beside the usual growth
             if (world.came && /the card|text of the graph|disk filling up/.test(place)) assert.match(text, /30 GB (came|of the last)[^.]*24 hours/, at(place));
+        }
+        // a disk that gets emptier has no growth below zero
+        for (const [place, text] of Object.entries(out)) assert.doesNotMatch(text || '', /-\d[\d.]* GB/, at(place));
+        if (world.emptier) {
+            assert.match(out['Hardware: the facts of the disk'], /Growth None the disk got emptier by 1 GB per day over the last \d+ days/);
+            assert.match(out['Incident: its facts'], /"label":"Growth","value":"None","hint":"the disk got emptier by 1 GB a day /);
         }
         // the rough range is the same one everywhere, and only beside whole days. The small places name the day of an old estimate instead
         const ranges = ['Maintenance: the card', 'Hardware: the numbers under the graph', 'Hardware: the facts of the disk', 'Dashboard: the disk card'].map((place) => (/(\d+ to \d+ days|not before \d+ days)/i.exec(out[place]) || [''])[0].toLowerCase());

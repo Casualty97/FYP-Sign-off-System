@@ -281,7 +281,7 @@ function incidentFacts(incident) {
             if (incidentIsNumber(e.baseline)) add('Before the climb', `about ${incidentWithUnit(e.baseline, unit)}`);
             break;
         case 'disk':
-            if (incidentIsNumber(e.value) && unit === 'GB') add('Used', `${incidentNumber(e.value)} GB`, incidentIsNumber(e.percent) && incidentIsNumber(e.totalGb) ? `${incidentNumber(e.percent)} % of ${incidentNumber(e.totalGb)} GB` : '');
+            if (incidentIsNumber(e.value) && unit === 'GB') add('Used', `${incidentNumber(e.value)} GB`, incidentIsNumber(e.percent) && incidentIsNumber(e.totalGb) ? `${incidentNumber(e.percent)} % of ${incidentNumber(e.totalGb)} GB${e.most >= e.value + 1 ? `, at its fullest ${Math.round(e.most)} GB` : ''}` : '');
             else if (incidentIsNumber(e.percent)) add('Used', `${incidentNumber(e.percent)} %`);
             if (incidentIsNumber(e.gbPerDay)) add('Growth', e.gbPerDay < 0 ? 'None' : `${incidentNumber(e.gbPerDay)} GB a day`, (e.gbPerDay < 0 ? `the disk got emptier by ${incidentNumber(-e.gbPerDay)} GB a day ` : '') + (incidentIsNumber(e.spanDays) ? `over ${incidentNumber(e.spanDays)} days` : ''));
             if (e.fullIn) add('Full in', String(e.fullIn)); // the words of the disk forecast, an incident from before 28 Dec 2026 has only the days

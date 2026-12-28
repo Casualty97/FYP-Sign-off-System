@@ -251,7 +251,7 @@ const hardwareDiskRange = (disk) => (hardwareDiskFast(disk) ? disk.left.basis : 
 function hardwareDiskLeftOut(disk) {
     const day = (iso) => new Date(iso).toLocaleDateString('en-SG', { day: 'numeric', month: 'short' });
     const list = (disk.leftOut || []).map((e) => (e.gb > 0 ? `a single jump of ${Math.round(e.gb)} GB on ${day(e.at)}` : `${Math.round(-e.gb)} GB freed on ${day(e.at)}`))
-        .concat((disk.files || []).map((e) => `${Math.round(e.gb)} GB that came on ${day(e.at)} and went on ${day(e.goneAt)}`), disk.lately && !disk.lately.told && !hardwareDiskFast(disk) ? `${Math.round(disk.lately.gb)} GB of the last 24 hours` : []);
+        .concat((disk.files || []).map((e) => `${Math.round(e.gb)} GB that came on ${day(e.at)} and went on ${day(e.goneAt)}`), disk.lately && !disk.lately.told && !hardwareDiskFast(disk) ? `${Math.round(disk.lately.gb)} GB of the ${disk.lately.inDays > 1 ? 'newest 24 hours of readings' : 'last 24 hours'}` : []);
     const jumps = (disk.jumps || []).slice(-3).map((e) => `${Math.round(e.gb)} GB on ${day(e.at)}`);
     return (jumps.length ? ` Counted as growth: big jumps of ${jumps.join(', ')}.` : '') + (list.length ? ` Not counted: ${list.join(', ')}.` : '');
 }
