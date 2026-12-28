@@ -516,12 +516,21 @@ test('a page that does not tell what its window said only deletes a file whose r
 
 test('a run that ended asks for its name no more', async () => {
     fresh();
-    const end = require('../../backend/features/archive/runLock').hold(7);
-    await wait(3);
+    const { hold } = require('../../backend/features/archive/runLock');
+    const until = async (came) => { for (const end = Date.now() + 5000; !came(); await wait(1)) if (Date.now() > end) throw new Error('it did not come'); };
+    const end = hold(7);
+    await until(() => db.names.has(7)); // a busy PC needs longer than a few milliseconds for it
     end();
+    assert.equal(db.names.size, 0, 'the name is free');
     db.asked.length = 0;
     await wait(40); // its timer comes every 10
     assert.deepEqual(db.asked, []);
+
+    // it ended before MySQL answered: the name that still comes is let go, and it is the last question
+    hold(8)();
+    await until(() => db.asked.length);
+    await wait(40);
+    assert.deepEqual([db.asked.map(({ params }) => params), db.names.size], [[[8]], 0]);
 });
 
 test('the password is asked before the records are counted', async () => {
