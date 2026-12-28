@@ -13,7 +13,7 @@ const share = (g) => (!g.count ? 'Earlier errors are' : g.count < g.total ? some
 const amount = (g) => (!g.count ? 'earlier errors are' : g.count === g.total ? 'all errors are' : g.count >= 0.9 * g.total ? 'nearly all errors are' : g.count > g.total / 2 ? 'most errors are' : some(g));
 const SAID = { refused: 'The mail server refused the login', unreachable: 'The mail server could not be reached', later: 'The mail server asked to try again later', certificate: 'The certificate of the mail server was not accepted' };
 const seen = (what) => `You see that it worked when ${what}.`, EMAIL_OUT = seen('a visitor email goes out'), QUICK = `It is over when the database answers in less than ${LATENCY_FLOOR_MS} ms again.`;
-const NO_PART = 'a technician has to read them', NO_CHECK = 'The kiosk cannot check by itself whether it is repaired. You see it when no new errors come.', ONLY_LINES = 'the kiosk only has the error lines';
+const NO_PART = 'a technician has to read them', NO_CHECK = 'The kiosk cannot check by itself whether it is repaired. When no new errors come, this incident closes by itself.', ONLY_LINES = 'the kiosk only has the error lines';
 // ---- the steps. admin: only a System Admin can do it, so the page asks everybody else to "Ask a System Admin to ..."
 const step = (text, button = null, more = {}) => ({ text, button, admin: false, steps: null, done: false, after: null, ...more }), button = (kind, label, id = null) => ({ kind, id, label });
 const NOTHING = step('Nothing to repair.', null, { done: true }), HEALTH = step('Open System Health and look at the card "MySQL database".', button('health', 'Open System Health'));
@@ -26,7 +26,7 @@ const works = (mail) => mail.code === 'ready' || mail.code === 'not-sent', faile
 // or it worked and a newer line has the code of a failed login. Then burst.js starts a login. A line without a code never asks for one
 const needsCheck = (lines, mail, now) => Boolean(lines.email && !mail.why && mail.code !== 'not-set-up') && (!(mail.at <= now && now - mail.at <= LOGIN_OLD_MS) || failedAfter(lines, mail));
 // ---- the rows. shown: [what, fact, proven], unknown: [what, why], readAt: when the fact that decides was read. g: { count, total, at }
-const row = (nr, found, next, reason, worked, more) => ({ row: nr, found, step: next, reason, works: next.done ? 'The incident closes by itself when no new errors come.' : worked, ...more });
+const row = (nr, found, next, reason, worked, more) => ({ row: nr, found, step: next, reason, works: next.done ? 'This incident closes by itself when no new errors come.' : worked, ...more });
 function emailRow(f, g) {
     const { now, email: mail, sent, failed, test, lines: { email: line } } = f, at = (t) => stamp(t, now), about = `${share(g)} about the email`, readAt = mail.at;
     if (mail.code === 'not-set-up') return row(12, `${about}. ${WORDS[mail.code]}.`, toTeam(), 'No email is tried then, so this does not explain these lines.', NO_CHECK);
