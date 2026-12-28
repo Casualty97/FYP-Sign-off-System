@@ -4219,9 +4219,9 @@
                                         <span class="ui-fact-hint" id="incidents-advisor-help"></span>
                                     </div>
                                     <!-- <Jun Kai start> the switch for all AI models is on the AI Settings page now -->
-                                    <p class="inc-drawer-note" id="incidents-ai-link">Every AI feature, the advisor included, can also be switched on or off on the <button type="button" class="inline-link-btn" onclick="closeIncidentSettings(); showPage('ai-settings');">AI Settings</button> page.</p>
+                                    <p class="inc-drawer-note" id="incidents-ai-link">Every AI feature, the advisor included, can also be switched on or off on the <button type="button" class="inline-link-btn" onclick="showPage('ai-settings')">AI Settings</button> page.</p>
                                     </div>
-                                    <p class="inc-drawer-note" id="incidents-ai-all-off" hidden>Fixed rules can always give the advice on an incident. To let a model on this PC do it too, see the <button type="button" class="inline-link-btn" onclick="closeIncidentSettings(); showPage('ai-settings');">AI Settings</button> page.</p>
+                                    <p class="inc-drawer-note" id="incidents-ai-all-off" hidden>Fixed rules can always give the advice on an incident. To let a model on this PC do it too, see the <button type="button" class="inline-link-btn" onclick="showPage('ai-settings')">AI Settings</button> page.</p>
                                     <!-- <Jun Kai end> -->
                                 </section>
                                 <section class="inc-drawer-section">
@@ -5165,7 +5165,7 @@
                             <div class="va-dialog-head">
                                 <div>
                                     <h3 id="va-delete-title">Delete archive file</h3>
-                                    <div class="va-dialog-sub">The zip file is removed from this PC. The line in the history stays. This cannot be undone.</div>
+                                    <div class="va-dialog-sub" id="va-delete-sub">The zip file is removed from this PC. The line in the history stays. This cannot be undone.</div><!-- <Jun Kai/> id -->
                                 </div>
                                 <button type="button" class="ui-btn ui-btn-icon va-dialog-close" onclick="vaCloseDialog('va-delete-dialog')" aria-label="Close" title="Close"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></button>
                             </div>
@@ -5700,5 +5700,6 @@
     <!-- <Jun Kai end> -->
     <script src="/admin/js/vips.js"></script>
     <script src="/admin/js/kioskReload.js"></script>
+    <script src="/admin/js/unsaved.js"></script><!-- <Jun Kai/> typed settings that are not saved; last, it stands around functions of the files above -->
 </body>
 </html>

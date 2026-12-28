@@ -28,11 +28,14 @@ const savedTarget = () => targetOf(settingsStore.read().folder);
 const lanes = new Map(); // drive: { last, stuck, at }, at: the folder that is asked just now
 // A junction on the drive of the server can lead to a dead drive. So its other folders have a second lane meanwhile, but not the ones
 // beside the stuck folder: C:\Link\a and C:\Link\b are behind the same junction
+function isBeside(folder, stuck) {
+    const drive = files.driveOf(folder), above = path.dirname(stuck);
+    if (drive !== files.driveOf(stuck) || drive !== files.driveOf(paths.ROOT)) return drive === files.driveOf(stuck);
+    return files.isInside(folder, path.dirname(above) === above ? stuck : above);
+}
 function laneOf(folder) {
     const drive = files.driveOf(folder), lane = lanes.get(drive);
-    if (!lane || !lane.stuck || drive !== files.driveOf(paths.ROOT)) return drive;
-    const above = path.dirname(lane.at);
-    return files.isInside(folder, path.dirname(above) === above ? lane.at : above) ? drive : `${drive} 2`;
+    return !lane || !lane.stuck || isBeside(folder, lane.at) ? drive : `${drive} 2`;
 }
 async function inTime(folder, work, limit = LIMIT_MS) {
     const name = laneOf(folder), lane = lanes.get(name) || { last: Promise.resolve(), stuck: false }, job = { began: false, over: false };
@@ -213,5 +216,5 @@ async function filesThere(list) {
 }
 const folderThere = (folder, limit) => inTime(folder, () => files.pathExists(folder), limit);
 
-module.exports = { MIN_FREE, formatSize, inTime, goneFolders, prepare, look, lookTyped, tryFolder, note, savedReport, filesThere, folderThere };
+module.exports = { MIN_FREE, formatSize, inTime, goneFolders, prepare, look, lookTyped, tryFolder, note, savedReport, filesThere, folderThere, isBeside };
 // <Jun Kai end>

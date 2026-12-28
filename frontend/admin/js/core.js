@@ -1194,6 +1194,7 @@ function updateUIForUser(username, role, stay = false) {
     // If current page is an admin page and user is not system admin, redirect to dashboard
     const currentPage = document.querySelector('.page.active');
     if (!stay && currentPage && !currentPage.id.includes('dashboard') && role !== 'system_admin') { // <Jun Kai/> stay
+        unsavedDrop(); // <Jun Kai/> this role may not save here, so nothing waits for an answer
         showPage('dashboard');
     }
 }

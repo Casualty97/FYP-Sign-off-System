@@ -45,7 +45,7 @@ function openPage(answers = {}) {
             setAttribute(name, value) { attributes[name] = value; }, removeAttribute(name) { delete attributes[name]; },
             contains: (other) => id === 'va-settings-fields' && !!other, querySelectorAll: () => [part('va-folder'), part('va-lostfound-resolved')],
             dispatchEvent(event) { page.ctx.vaFormChanged({ type: event.type, target: el }); },
-            focus() { page.focused = id; }
+            focus() { page.focused = id; }, closest: () => null // no field here is a custom number
         };
         page.parts[id] = el;
         el.parentElement = id.endsWith('-parent') ? null : part(`${id}-parent`);
