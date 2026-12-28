@@ -22,7 +22,7 @@ fs.writeFileSync(path.join(paths.UPLOADS, 'photos', 'a.png'), Buffer.alloc(3e6, 
 
 const HASH = require('bcrypt').hashSync('the right one', 4);
 const lines = []; // the audit log
-let away = false, broken = false, rows = [];
+let away = false, broken = false, rows = [], log = [];
 const lost = () => Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:3306'), { code: 'ECONNREFUSED' });
 const ask = (sql, params, callback) => setImmediate(() => {
     if (/INSERT INTO audit_logs/.test(sql)) lines.push(`${params[0]} ${params[2]}`);
@@ -30,7 +30,7 @@ const ask = (sql, params, callback) => setImmediate(() => {
     if (away) return callback.call({}, lost());
     if (/FROM admin_users/.test(sql)) return callback.call({}, null, /^\s*SELECT \*/.test(sql) ? { id: 1, username: 'staff', role: 'system_admin', password_hash: HASH } : null);
     if (broken) return callback.call({}, lost());
-    callback.call({ lastID: 1, changes: 1 }, null, /FROM feedback f/.test(sql) ? rows : []);
+    callback.call({ lastID: 1, changes: 1 }, null, /FROM feedback f/.test(sql) ? rows : /FROM audit_logs/.test(sql) ? log : []);
 });
 const ARCHIVE = { id: 8, status: 'done', folder: HOME, file_name: 'old.zip', file_state: 'present', started_at: new Date('2026-12-01') };
 const pool = { on() {}, query: ask, promise: () => ({ query: async (sql) => [/FROM visitor_archives/.test(sql) ? [ARCHIVE] : /FROM admin_users/.test(sql) ? [{ password_hash: HASH }] : []] }), getConnection() {} };
@@ -122,7 +122,9 @@ test('a text goes out in small pieces, because Windows takes a big one at once a
     assert.deepEqual([got.headers.get('content-type'), Number(got.headers.get('content-length')), sizes.reduce((sum, n) => sum + n, 0)], ['text/csv; charset=utf-8', body.length, body.length]);
     assert.ok(body.toString().includes(rows[0].comment));
     assert.ok(sizes.length > 45 && Math.max(...sizes) <= 65536, `${sizes.length} pieces`);
-    assert.equal((await fetch(url('data-export/audit-log'))).headers.get('content-type'), 'text/csv; charset=utf-8');
+    log = [{ id: 1, action: 'x'.repeat(1e5), created_at: new Date('2026-12-01') }];
+    const audit = await fetch(url('data-export/audit-log')).finally(() => { log = []; });
+    assert.deepEqual([audit.headers.get('content-type'), (await audit.text()).length > 1e5], ['text/csv; charset=utf-8', true]);
     assert.equal((await fetch(url('data-export/school-impact/pdf'))).headers.get('content-type'), 'application/pdf');
 });
 
