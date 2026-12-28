@@ -129,8 +129,9 @@ test('the times of the steps are of tries when one visitor tapped more than once
 
 test('the numbers are read for the rows of the incident only, and none of them leaves the server', async () => {
     const asked = [], list = [row(T0 + 2 * MIN), row(T0 + MIN), row(T0 + 3 * MIN)];
-    await addVisits(list, async (sql, params) => { asked.push([sql, params]); return [{ id: list[0].id, visit: 'k3y-1' }, { id: list[1].id, visit: 'k3y-1' }]; });
-    assert.deepEqual(list.map((r) => r.visit), ['k3y-1', 'k3y-1', null]);
+    await addVisits(list, async (sql, params) => { asked.push([sql, params]); return [{ id: list[0].id, server: 'main', visit: 'k3y-1' }, { id: list[1].id, server: 'admin', visit: 'k3y-1' }]; });
+    assert.deepEqual(list.map((r) => r.visit), ['main k3y-1', 'admin k3y-1', null]);
+    assert.deepEqual(tally(list.slice(0, 2)), { tries: 2, signOffs: 2, sure: false }, 'two servers that started in the same millisecond gave the same number');
     assert.deepEqual(asked[0][1], [new Date(T0 + MIN), new Date(T0 + 3 * MIN)]);
     await addVisits([], () => assert.fail('nothing to ask'));
     const load = async () => ({ journeys: [row(T0 + MIN), row(T0 + 2 * MIN)], saved: { rows: [], cut: null }, walks: [], snaps: [], health: [], incidents: [] });

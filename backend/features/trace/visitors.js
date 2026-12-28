@@ -5,13 +5,14 @@
 // <Jun Kai start>
 const { saveState } = require('./saveState');
 
-const VISITS_SQL = 'SELECT id, visit FROM submission_traces WHERE received_at BETWEEN ? AND ? AND visit IS NOT NULL';
+const VISITS_SQL = 'SELECT id, server, visit FROM submission_traces WHERE received_at BETWEEN ? AND ? AND visit IS NOT NULL';
 
-// Gives each row its number. Without the column, or when it cannot be read, no row has one
+// Gives each row its number, with the name of its server in front, because two servers that started in the same millisecond give
+// the same ones. Without the column, or when it cannot be read, no row has one
 async function addVisits(rows, run) {
     if (!rows.length) return;
     const times = rows.map((r) => r.t).sort((a, b) => a - b);
-    const visits = new Map((await run(VISITS_SQL, [new Date(times[0]), new Date(times.at(-1))])).map((r) => [r.id, r.visit]));
+    const visits = new Map((await run(VISITS_SQL, [new Date(times[0]), new Date(times.at(-1))])).map((r) => [r.id, `${r.server} ${r.visit}`]));
     for (const r of rows) r.visit = visits.get(r.id) || null;
 }
 
