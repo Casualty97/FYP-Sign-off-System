@@ -273,10 +273,11 @@ test('the question about the email goes with its sign off: another one in the sh
 
 test('the next action goes where it says, and each sheet starts folded and says nothing about the one before it', () => {
     const went = [], note = (what) => () => { went.push(what); };
-    Object.assign(page, { rfLeave: note('close'), showPage: (name) => { went.push(name); }, mtShowIncident: (id) => { went.push('fault ' + id); }, history: { replaceState: (state, title, to) => { went.push(to); } }, location: { pathname: '', search: '' } });
+    Object.assign(page, { rfLeave: note('close'), showPage: (name) => { went.push(name); }, mtShowIncident: (id) => { went.push('fault ' + id); }, history: { replaceState: (state, title, to) => { if (to) went.push(to); }, pushState: (state, title, to) => { went.push('step ' + to); } }, location: { pathname: '', search: '' } });
+    Object.assign(rf, { key: '41' });
     Object.assign(parts, { 'mt-band': { scrollIntoView: note('top') }, 'mt-band-act': { focus: note('focus') }, 'mt-journey': { open: true, classList: { remove() {} } } });
     for (const to of [{ to: 'feedback-data' }, { to: 'fault', id: '412' }, { to: 'band' }]) page.rfGo(to);
-    assert.deepEqual(went, ['close', 'feedback-data', 'close', '#maintenance', 'fault 412', 'close', '#maintenance', 'top', 'focus']);
+    assert.deepEqual(went, ['close', 'feedback-data', '#signoff=41', 'step #incident=412', 'close', 'fault 412', 'close', '#maintenance', 'top', 'focus']);
     const row = rowOf(facts()), folded = () => /<details class="rf-steps">/.test(parts['mt-journey-in'].innerHTML);
     parts['mt-journey-say'].textContent = 'The mail server took it at now.';
     rf.steps = true;
