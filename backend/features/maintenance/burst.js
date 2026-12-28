@@ -9,7 +9,7 @@ const DETAILS = /^\W*Error details:/, TO_STAFF = /^\W*(?:Error sending Lost & Fo
 const detailsAt = (lines, at) => lines.find((e) => e.t <= at + 2000 && e.t > at - 60000 && DETAILS.test(e.message)); // of the minute before. The Audit Logs keep whole seconds
 const ms = (value) => { const t = new Date(value ?? NaN).getTime(); return Number.isFinite(t) ? t : null; };
 const SENT_SQL = 'SELECT /*+ MAX_EXECUTION_TIME(2000) */ MIN(email_sent_at) AS first, MAX(email_sent_at) AS last FROM feedback WHERE email_sent = 1 AND email_sent_at BETWEEN ? AND ?';
-// 0 ms: the kiosk held the email back itself. Without a stored address nobody can send it again, so it does not count
+// Counted from the first opening of the incident. 0 ms: the kiosk held the email back itself. Without a stored address nobody can send it again, so it does not count
 const FAILED_SQL = `SELECT /*+ MAX_EXECUTION_TIME(2000) */ f.id, COUNT(*) OVER () AS n FROM submission_traces t JOIN feedback f ON f.id = t.feedback_id JOIN users u ON u.id = f.user_id
     WHERE t.received_at BETWEEN ? AND ? AND t.email_state = 'failed' AND t.email_ms > 0 AND f.email_sent = 0 AND f.is_active = 1 AND u.email_encrypted != '' ORDER BY t.received_at DESC, t.id DESC LIMIT 1`;
 const TRIES_SQL = `SELECT /*+ MAX_EXECUTION_TIME(2000) */ a.target_id AS id, a.created_at AS at, f.email_sent = 1 OR f.is_active = 0 AS settled FROM audit_logs a JOIN feedback f ON f.id = a.target_id
@@ -21,7 +21,7 @@ function linesOf({ incident, events, opened, now }) {
     const own = events.filter((e) => e.level === 'error').map((e) => ({ ...e, t: ms(e.at) })).filter((e) => e.t >= opened - BEFORE_MS && e.t <= now).sort((a, b) => b.t - a.t);
     const to = own.length ? own[0].t : null, window = own.filter((e) => e.t > to - BEFORE_MS), mails = own.filter((e) => partOf(e) === 'email'), earlier = mails[0]?.t <= to - BEFORE_MS ? kindsOf(mails.filter((e) => e.t > mails[0].t - BEFORE_MS)) : [];
     const kinds = own.length ? kindsOf(window) : top.map(({ template, count, part }) => ({ line: template, count, part: part === undefined ? partOf({ message: template }) : part, at: null, code: null }));
-    const newest = own.length ? kindsOf(mails.slice(0, 1))[0] : kinds.find((k) => k.part === 'email'), coded = mails.find((e) => DETAILS.test(e.message)) || mails.find((e) => e.code), login = mails.find((e) => e.code && failedHalf(e) === 'login'), staff = mails.find((e) => TO_STAFF.test(e.message));
+    const newest = own.length ? kindsOf(mails.slice(0, 1))[0] : kinds.find((k) => k.part === 'email'), coded = mails.find((e) => e.code || DETAILS.test(e.message)), login = mails.find((e) => e.code && failedHalf(e) === 'login'), staff = mails.find((e) => TO_STAFF.test(e.message));
     const email = newest ? { at: newest.at, line: newest.line, half: failedHalf(coded), code: coded ? kindsOf([coded])[0].code : null, staffAt: staff && failedHalf(detailsAt(mails, staff.t)) === 'email' ? staff.t : 0 } : null;
     return { own, total: own.length ? window.length : value, from: own.length ? window.at(-1).t : null, to, kinds, earlier, email, failedLoginAt: login ? login.t : null, ...(!own.length && { why: 'the log has no lines of this incident' }) };
 }
@@ -44,10 +44,10 @@ function createBurst(given = {}) { // it can replace every reader, the clock and
         const { own, ...lines } = linesOf({ incident, opened, now: began, events: closed ? [] : d.events(Math.ceil((began - opened + BEFORE_MS) / HOUR)) });
         if (closed) return answerFor({ closed, now: began, lines }); // opened: when the clock was set back behind it, the lines of the last minutes count
         if (needsCheck(lines, mailNow(), began)) login = login || Promise.resolve().then(d.login).catch(() => null).finally(() => { login = null; });
-        const span = (from) => [new Date(from), new Date(began)], about = (kind, none, read) => (lines.email ? part(`${kind} ${opened}`, read) : none);
+        const span = (from) => [new Date(from), new Date(began)], first = Math.min(opened, ms(incident.opened_at) ?? opened), about = (kind, none, read) => (lines.email ? part(`${kind} ${opened}`, read) : none);
         const [sent, failed, tries, speed, free, open] = await Promise.all([
             about('sent', {}, async () => (await d.rows(SENT_SQL, span(opened)))[0]),
-            about('failed', {}, async () => (d.traced() ? (await d.rows(FAILED_SQL, span(opened - BEFORE_MS))).concat({ n: 0, id: null }).map((row) => ({ count: Number(row.n), newest: row.id }))[0] : { why: 'the recording of sign offs is switched off' })),
+            about('failed', {}, async () => (d.traced() ? (await d.rows(FAILED_SQL, span(first - BEFORE_MS))).concat({ n: 0, id: null }).map((row) => ({ count: Number(row.n), newest: row.id }))[0] : { why: 'the recording of sign offs is switched off' })),
             about('tries', [], () => d.rows(TRIES_SQL, span(opened))),
             part('db', async () => ({ ms: await d.ping(), at: d.now() }), { slow: true, ms: d.readMs }), part('free', d.free), part('open', d.open)]);
         const now = d.now(), email = mailNow(), test = d.test(), tested = test && ms(test.at);
