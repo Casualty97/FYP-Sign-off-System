@@ -300,6 +300,8 @@ test('an export, a download or a clean up is a lead with what its audit row stan
     assert.deepEqual(await seen([at(12), 'DATA_EXPORT_UNLOCK_FAILED'], [at(13), 'LOGIN_SUCCESS']), ['clear', null, []]);
     assert.deepEqual(await seen([at(12), 'DOWNLOAD_EXCEL']), ['lead', null, [[at(12), 'download-asked', 'unclear']]], 'a refused download leaves the same row');
     assert.deepEqual(await seen([at(15), 'DELETE_ARCHIVE_BY_DATE']), ['lead', null, [[at(15), 'delete-done', null]]], 'its start is not recorded');
+    const stopped = await kiosk({ audit: [{ created_at: at(15), action: 'DELETE_ARCHIVE_BY_DATE', target_type: 'archived_feedback:not known if deleted' }] }).one('exports');
+    assert.deepEqual(stopped.jobs.map((j) => [j.at, j.kind, j.order]), [[at(15), 'delete-started', 'after']], 'the server stopped in the middle: this is its start');
     // from 30 minutes before the last normal check up to now
     assert.deepEqual((await seen([at(-21, -1), 'RETENTION_CLEANUP_RUN'], [at(-21), 'RETENTION_CLEANUP_RUN'], [NOW, 'DOWNLOAD_PHOTOS'], [at(22, 1), 'DOWNLOAD_PHOTOS']))[2],
         [[at(-21), 'cleanup-started', 'before'], [NOW, 'download-asked', 'after']]);
@@ -766,7 +768,7 @@ test('no name, address or file of a record comes along', async () => {
     for (const word of ['mei', 'example.org', '10.0.0.8', 'Archive', 'zip', 'MySQL', 'opened_at']) assert.equal(text.includes(word), false, word);
     // and it is not even read
     assert.deepEqual(Object.fromEntries(Object.entries(k.read).map(([table, [row]]) => [table, Object.keys(row).join(' ')])), {
-        health_check_results: 'id checked_at check_key status latency_ms', visitor_archives: 'id started_at finished_at status', audit_logs: 'created_at action',
+        health_check_results: 'id checked_at check_key status latency_ms', visitor_archives: 'id started_at finished_at status', audit_logs: 'created_at action unended',
         hardware_samples: 'sampled_at cpu_percent memory_percent'
     });
 });
