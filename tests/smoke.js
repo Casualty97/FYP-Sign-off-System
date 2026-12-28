@@ -617,6 +617,12 @@ async function archiveStep(cookie) {
         const steps = r.body && r.body.run && Array.isArray(r.body.run.steps) ? Object.fromEntries(r.body.run.steps.map((step) => [step.key, step])) : null;
         return (r.body && r.body.success === true && steps && steps.start.state === 'ok' && steps.db.state === 'ok' && steps.save && steps.save.state === 'ok' && r.body.status.lastRun.at === r.body.run.at) || (steps && steps.save ? 'save step: ' + steps.save.state + ', ' + steps.save.summary + ' | ' : '') + r.text.slice(0, 300);
       }, { method: 'POST', headers: { 'Content-Type': 'application/json', cookie }, body: '{}' });
+      // the newest sign offs of visitors: both statements ran on this database. A first read slower than 1.5 s comes with a later answer
+      const askSaves = async () => { const r = await get(`${BASE}/api/admin/maintenance/status`, { headers: { cookie } }).catch(() => null); return r && r.body && r.body.status && r.body.status.readiness ? r.body.status.readiness.saves : null; };
+      let saves = await askSaves();
+      for (let i = 0; i < 8 && saves && saves.state === 'unread'; i++) { await sleep(1000); saves = await askSaves(); }
+      if (saves && ['saved', 'none', 'unsaved'].includes(saves.state)) pass(`the maintenance status read the newest sign offs (${saves.state})`);
+      else fail(`the maintenance status did not read the newest sign offs: ${JSON.stringify(saves)}`);
       // the week count comes from the table of migration 016, and the kiosk server fault is null or an incident
       await expect('GET /api/admin/maintenance/overview carries the week count and the kiosk server fault', `${BASE}/api/admin/maintenance/overview`, (r) => r.body && r.body.success === true && !!r.body.overview.week && typeof r.body.overview.week.checks === 'number' && r.body.overview.week.passed <= r.body.overview.week.checks && 'kioskDown' in r.body.overview && 'kioskQuiet' in r.body.overview || r.text.slice(0, 200), { headers: { cookie } });
       const pbTo = Date.now(), pbFrom = pbTo - 3600000;
