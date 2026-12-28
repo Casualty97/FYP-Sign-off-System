@@ -155,6 +155,7 @@ test('every key that the server can send has a title that says no more than its 
 test('"Send the email again": one question, one email, and what became of it', async () => {
     const asked = [], posts = [], quiet = [];
     let say, answer;
+    parts['mt-journey'] = { open: true, classList: { contains: () => false } };
     Object.assign(page, { rfAsk: (link) => { quiet.push(link); }, uiConfirm: (options) => { asked.push(options.message); return new Promise((resolve) => { say = resolve; }); }, fetch: (url, { method, signal }) => { posts.push(method + ' ' + url); assert.ok(signal instanceof AbortSignal, 'the page does not wait for ever'); return new Promise((resolve, reject) => { answer = (status, body) => (status ? resolve({ status, json: async () => body }) : reject(new Error('gone'))); }); } });
     const sheet = () => top(parts['mt-journey-in'].innerHTML), line = () => / Email (.*?) Leaf /.exec(words(parts['mt-journey-in'].innerHTML))[1];
     const LEFT = 'Saved and on the tree, but the email failed | Send the email again', TRY = 'Nothing confirmed that it was sent. The try ended after 9.0 s.';
@@ -164,7 +165,7 @@ test('"Send the email again": one question, one email, and what became of it', a
     page.rfResend(); page.rfResend();
     say(false);
     await settle();
-    assert.deepEqual([asked, posts], [['It goes to the address that is stored for this sign off. The visitor may get it twice. Check the address first, on the Feedback or the Archived Feedback page.'], []], 'Cancel sends nothing');
+    assert.deepEqual([asked, posts], [['It goes to the address that is stored for the sign off of then. The visitor may get it twice. Check the address first, on the Feedback or the Archived Feedback page.'], []], 'Cancel sends nothing');
     page.role = 'admin';
     page.rfResend();
     assert.match(asked[1], /twice\. Ask a system admin to check the address first\.$/);
@@ -180,6 +181,7 @@ test('"Send the email again": one question, one email, and what became of it', a
     await settle();
     assert.deepEqual([sheet(), other, parts['mt-journey-say'].textContent, quiet], [LEFT, LEFT, '', []]);
     assert.deepEqual([told(mine), told({ email: { ...failed, sentAt: NOW } })], ['Saved, on the tree and emailed', 'Saved, on the tree and emailed'], 'before and after the server knows it');
+    quiet.length = 0;
     await press(200, { success: true, flagUpdated: true });
     assert.deepEqual([sheet(), line(), quiet, parts['mt-journey-say'].textContent], ['Saved, on the tree and emailed', 'The mail server took it at now.', ['7'], 'The mail server took it at now.']);
     await press(200, { success: true, flagUpdated: false });
@@ -208,6 +210,16 @@ test('"Send the email again": one question, one email, and what became of it', a
     assert.deepEqual([sheet(), line()], ['Saved and on the tree, but the email failed', TRY + ' At now: The limit.']);
     rf.now.email = emailNow(facts({ email: { ...failed, tried: NOW } })); page.rfPaintSheet();
     assert.doesNotMatch(line(), /The limit/, 'or once a newer try is written down');
+    // the incident file under the sheet counts this email, so it is read again after every answer, and none is read when no file is open
+    const read = []; Object.assign(page, { mi: { fileId: '412' }, miLoadFile: (id) => { read.push(id); } });
+    await press(200, { success: true, flagUpdated: true }); await press(200, { success: false, refused: true, error: 'x' }); await press(0, null);
+    page.mi.fileId = null;
+    await press(200, { success: true, flagUpdated: true });
+    assert.deepEqual(read, ['412', '412', '412']);
+    // the number was given again after the table was emptied: the new sign off has an email of its own
+    await press(200, { success: true, flagUpdated: true });
+    assert.equal(sheet(), 'Saved, on the tree and emailed');
+    assert.equal(told({ row: { received_at: iso(NOW - 4 * MIN) }, email: failed }), LEFT);
     // somebody else sends it while the question is open
     told({ email: failed }); rf.mails.clear(); const before = posts.length;
     page.rfResend(); rf.now.email = emailNow(facts({ email: { ...failed, sentAt: NOW } })); say(true); await settle();
@@ -216,6 +228,47 @@ test('"Send the email again": one question, one email, and what became of it', a
     assert.doesNotMatch(line(), /The limit/, 'and it goes once the mail server took one');
     // a number and its unit stay on one line, in the title and in the lines
     for (const text of ['9.0 s', '10:19 am', '52 ms']) assert.ok(server(NOW) && parts['mt-journey-in'].innerHTML.includes(text.replace(' ', String.fromCharCode(160))) && !parts['mt-journey-in'].innerHTML.includes(text), text);
+});
+
+test('the question about the email goes with its sign off: another one in the sheet gets nothing', async () => {
+    const asked = [], posts = [], notes = [], dropped = [];
+    let say;
+    Object.assign(page, { rfAsk() {}, uiConfirm: (options) => { asked.push(options); return new Promise((resolve) => { say = resolve; }); }, fetch: async (url) => { posts.push(url); return { status: 200, json: async () => ({ success: true, flagUpdated: true }) }; },
+        showNotification: (...told) => { notes.push(told); }, uiDropQuestions: () => { dropped.push(asked.at(-1).still()); }, miStamp: (at) => 'day of ' + at });
+    const added = [], sheet = parts['mt-journey'] = { open: true, closing: false, close() { this.open = false; }, append: (el) => { added.push(el); }, classList: { contains: (name) => name === 'is-closing' && sheet.closing, add() { sheet.closing = true; }, remove() {} } }, NOTE = ['Nothing was sent, because the page does not show this sign off any more.', 'warning'];
+    const cases = [
+        [() => {}, true], [() => { rf.asked = { quiet: true }; }, true, 'the sheet is read again by itself'],
+        [() => { told({ row: { feedback_id: 8 }, email: failed }); }, false, 'Back opened another sign off'],
+        [() => { told({ row: { received_at: iso(NOW - 40 * MIN) }, email: failed }); }, false, 'the number belongs to another one now'],
+        [() => { rf.asked = { done: true, other: true }; }, false, 'and the sheet says so'], [() => { rf.asked = { quiet: false }; rf.openTrace = null; }, false, 'another one is still being read'],
+        [() => { sheet.open = false; }, false, 'the sheet is closed'], [() => { sheet.closing = true; }, false, 'it is on its way out']
+    ];
+    page.document.querySelector = (selector) => (selector === '.notification' ? selector : null);
+    for (const [change, sends, name] of cases) {
+        Object.assign(rf, { asked: null }); Object.assign(sheet, { open: true, closing: false }); rf.mails.clear(); posts.length = notes.length = added.length = 0;
+        told({ email: failed });
+        page.rfResend();
+        assert.deepEqual([asked.at(-1).still(), asked.at(-1).message.includes('the sign off of day of ' + iso(NOW - 17 * MIN) + '. ')], [true, true], 'it says which one');
+        change();
+        assert.equal(asked.at(-1).still(), sends, name);
+        say(true);
+        await settle();
+        assert.deepEqual([posts, notes], sends ? [['/api/feedback/feedback/7/retry-email'], []] : [[], [NOTE]], name);
+        assert.deepEqual(added, !sends && sheet.open ? ['.notification'] : [], 'over an open sheet, or nobody sees it');
+    }
+    // pressed while the sheet goes away: no question
+    Object.assign(rf, { asked: null }); Object.assign(sheet, { open: true, closing: true });
+    told({ email: failed });
+    const before = asked.length;
+    page.rfResend();
+    assert.equal(asked.length, before);
+    sheet.closing = false;
+    // the sheet is left while the question is open: the question is told at once, before anything else looks for an open window
+    Object.assign(rf, { asked: null }); sheet.open = true;
+    told({ email: failed });
+    page.rfLeave();
+    assert.deepEqual([sheet.open, dropped], [false, [false]]);
+    rf.leaving = false;
 });
 
 test('the next action goes where it says, and each sheet starts folded and says nothing about the one before it', () => {

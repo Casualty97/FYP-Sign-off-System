@@ -7,7 +7,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const util = require('util');
-const { setupLogging, captureEvents, eventFile, forLog, emailForLog, withoutVisitor } = require('../../backend/core/log');
+const { setupLogging, captureEvents, onPurpose, eventFile, forLog, emailForLog, withoutVisitor } = require('../../backend/core/log');
 
 test('forLog takes the line breaks out of a request value, so it cannot start a fake log line', () => {
     assert.equal(forLog('bob\r\n✅ Admin signed in: systemadmin'), 'bob✅ Admin signed in: systemadmin');
@@ -117,7 +117,8 @@ function captured(use) {
     try {
         use();
         const text = fs.existsSync(capture.file) ? fs.readFileSync(capture.file, 'utf8').trim() : '';
-        return { printed, kept: text ? text.split('\n').map((line) => JSON.parse(line).message) : [] };
+        const lines = text ? text.split('\n').map((line) => JSON.parse(line)) : [];
+        return { printed, kept: lines.map(({ message }) => message), levels: lines.map(({ level }) => level) };
     } finally {
         capture.stop();
         Object.assign(console, original);
@@ -186,6 +187,16 @@ test('the detection still counts the same fault as the same kind of line', () =>
         assert.notEqual(now, before);
         assert.equal(templateOf(now), templateOf(before.replace(/\S+@\S+/, '<email>')));
     }
+});
+
+test('an error line about something done on purpose is kept as a warning, and a real error with the same words is not', () => {
+    onPurpose.add('No mail account is set up');
+    const { levels } = captured(() => {
+        console.error('Thank-you email failed:', 'No mail account is set up');
+        console.error('Thank-you email failed:', new Error('No mail account is set up'));
+    });
+    onPurpose.delete('No mail account is set up');
+    assert.deepEqual(levels, ['warn', 'error']);
 });
 
 test('debug lines stay switched off while the capture runs, and stop() puts every console back', () => {

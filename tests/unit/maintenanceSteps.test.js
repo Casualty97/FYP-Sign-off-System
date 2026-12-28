@@ -309,12 +309,20 @@ test('a row of Recent activity says when and how it ended, or since when it is o
 
 test('False alarm asks first, because it closes the incident', async () => {
     const page = pageOf({ incidents: [incident({ id: 7 })] });
-    page.run('did = []; asked = []; answer = false; incidentAction = (id, what, el, body) => did.push([id, what, body.verdict]); uiConfirm = async (options) => { asked.push(options.message); return answer; };');
+    page.run('did = []; asked = []; answer = false; incidentAction = (id, what, el, body) => did.push([id, what, body.verdict]); uiConfirm = async (options) => { asked.push(options); return answer; }; onPage = true; mi.faultId = "7";');
+    page.set({ showNotification: (text) => page.run('did').push(text) });
+    page.parts['maintenance-page'] = { classList: { contains: () => page.run('onPage') } };
     await page.run('miAskFalse(7, null)');
-    assert.match(page.run('asked[0]'), /^Marks this as a false alarm and closes it[.]/);
+    assert.match(page.run('asked[0].message'), /^"[^"]+", found .+[.]\nMarks this as a false alarm and closes it[.]/, 'it says which incident');
     assert.equal(page.run('did.length'), 0);
     await page.run('answer = true; miAskFalse(7, null)');
     assert.equal(page.run('JSON.stringify(did)'), '[[7,"verdict","false-alarm"]]');
+    // Back opened the panel of another incident while the question was there, or closed it, or led to another page
+    for (const change of ['mi.faultId = "8"', 'mi.faultId = null', 'onPage = false']) {
+        page.run('did = []; mi.faultId = "7"; onPage = true; uiConfirm = async (options) => { asked.push(options); ' + change + '; return true; };');
+        await page.run('miAskFalse(7, null)');
+        assert.deepEqual([page.run('asked.at(-1).still()'), page.run('did.join()')], [false, 'Nothing was changed, because the page does not show this incident any more.'], change);
+    }
 });
 
 test('Recent feedback shows the three newest, See all the rest, and an empty week is one line', () => {

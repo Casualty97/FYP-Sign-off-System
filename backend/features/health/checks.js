@@ -13,6 +13,7 @@ const scheduler = require('../serverControl/scheduler');
 const emailService = require('../email/service');
 const { FAULTS } = require('../email/mailFault'); // <Jun Kai/>
 const { emailConfigMark } = require('../email/configStore'); // <Jun Kai/>
+const mailAccount = require('../email/state'); // <Jun Kai/>
 // <Jun Kai start>
 const tabletNames = require('./tabletNames');
 const keyCheck = require('../../core/keyCheck');
@@ -162,21 +163,43 @@ function checkKiosk() {
     });
 }
 
+// <Jun Kai start>
+// A server that starts without the mail account file gets a new one with nothing in it (core/paths.js), so only the database
+// can tell a lost account from one that was never entered: an email went out in the last 30 days, or a login worked. An
+// archive deletes sign offs, so the first question alone is not enough
+// MySQL ends a question after 2 seconds itself: while a table is locked they would pile up and take every connection
+const HAD_ACCOUNT = ['SELECT /*+ MAX_EXECUTION_TIME(2000) */ 1 AS found FROM feedback WHERE email_sent_at >= NOW() - INTERVAL 30 DAY LIMIT 1',
+    "SELECT /*+ MAX_EXECUTION_TIME(2000) */ 1 AS found FROM health_check_results WHERE check_key = 'email' AND status = 'ok' AND checked_at >= UTC_TIMESTAMP() - INTERVAL 30 DAY LIMIT 1"];
+const notChecked = (hint, error) => ({ status: 'unknown', summary: 'Not checked yet', detail: { code: 'not-checked', hint, ...(error ? { error } : {}) } });
+const ENTER = 'A System Admin has to enter the account again on the Mail Account page';
+async function neverOrLost() {
+    const answers = await Promise.all(HAD_ACCOUNT.map((sql) => withTimeout(query('all', sql, []), 2000, 'MySQL').then((rows) => rows.length > 0, (error) => error.message)));
+    if (answers.includes(true)) return { status: 'down', summary: 'The saved mail account is gone', detail: { code: 'gone', hint: ENTER } };
+    const error = answers.find((answer) => answer !== false);
+    return error === undefined ? null : notChecked('The database did not say whether a mail account got lost', error);
+}
+// <Jun Kai end>
+
+async function tryLogin(base) {
+    try {
+        const { value, ms } = await timed(() => withTimeout(emailService.checkEmailService(), 15000, 'SMTP check'));
+        return value.available && value.verified
+            ? { ...base, status: 'ok', summary: `${value.service || 'SMTP'} login works, ${ms} ms`, detail: { provider: value.service, sender: value.sender }, latencyMs: ms }
+            : { ...base, status: 'down', summary: FAULTS[value.fault] || FAULTS.other, detail: { sender: value.sender, error: value.error || 'verification failed', hint: 'Check the Mail Account page' }, latencyMs: ms };
+    } catch (error) {
+        // no answer in 15 s. A check without a sender counts as a mail account that is not set up, but here one was tried
+        return { ...base, status: 'down', summary: FAULTS.unreachable, detail: { sender: 'the saved account', error: error.message }, latencyMs: null };
+    }
+}
+
 let emailCache = { at: 0, result: null, mark: null };
 async function checkEmail(force = false) {
     const base = { key: 'email', label: 'Email (SMTP)' };
     const mark = emailConfigMark(); // the answer about one mail account says nothing about the next one
     if (!force && emailCache.result && emailCache.mark === mark && Date.now() - emailCache.at < EMAIL_CACHE_MS) return { ...emailCache.result, cached: true };
-    let result;
-    try {
-        const { value, ms } = await timed(() => withTimeout(emailService.checkEmailService(), 15000, 'SMTP check'));
-        result = value.available && value.verified
-            ? { ...base, status: 'ok', summary: `${value.service || 'SMTP'} login works, ${ms} ms`, detail: { provider: value.service, sender: value.sender }, latencyMs: ms }
-            : { ...base, status: 'down', summary: FAULTS[value.fault] || FAULTS.other, detail: { sender: value.sender, error: value.error || 'verification failed', hint: 'Check the Mail Account page' }, latencyMs: ms };
-    } catch (error) {
-        // no answer in 15 s. A check without a sender counts as a mail account that is not set up, but here one was tried
-        result = { ...base, status: 'down', summary: FAULTS.unreachable, detail: { sender: 'the saved account', error: error.message }, latencyMs: null };
-    }
+    const lost = mailAccount.ofFile() === 'not-set-up' ? await neverOrLost() : null;
+    if (lost?.status === 'unknown') return { ...base, latencyMs: null, ...lost }; // not kept: the next check asks again
+    const result = lost ? { ...base, latencyMs: null, ...lost } : await tryLogin(base);
     emailCache = { at: Date.now(), result, mark };
     return result;
 }
