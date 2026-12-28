@@ -57,14 +57,19 @@ function aloneOf(journeys, saved) {
 // those, the ones whose journey can still come. early: came in before the stretch and were saved in it. after: came in
 // during it and were saved after it. pairs: at most so many
 // sign offs that stand on both sides. orFailed: one of these can be such an older error. recorded: the journeys of the saved ones
-function stretch(journeys, saved, from, to, { waiting = 0, now = null } = {}) {
-    const isSaved = (r) => saveState(r) === 'saved', { own, alone, found, pairs } = pairsOf(journeys, saved, from, to);
+// atStart, atEnd: saved without a journey in the second in which the stretch begins or ends. created_at has whole seconds, so these
+// can be from just before or just after it and are in no other number. ended: false while the stretch still goes on
+function stretch(journeys, saved, from, to, { waiting = 0, now = null, ended = true } = {}) {
+    const atStart = (f) => f.t < from, atEnd = (f) => ended && f.t + SEC > to, near = pairsOf(journeys, saved, from, to).alone;
+    const isSaved = (r) => saveState(r) === 'saved', { own, alone, found, pairs } = pairsOf(journeys, saved.filter((f) => !atStart(f) && !atEnd(f)), from, to);
     const end = (r) => msOf(r.committed_at) ?? r.t, savedIn = journeys.filter((r) => isSaved(r) && end(r) >= from && end(r) <= to);
     return {
         saved: savedIn.length + alone.length,
         // one that waits in memory can be one of the saved ones, so the bigger number counts
         sent: own.length + Math.max(alone.length - pairs, waiting),
         alone: alone.length,
+        atStart: near.filter(atStart).length,
+        atEnd: near.filter((f) => !atStart(f) && atEnd(f)).length,
         fresh: alone.filter((f) => now - f.t < STILL_MS && now - f.t >= -2 * SEC).length, // now null gives 0: it is far below that
         pairs,
         orFailed: found.some((u) => u.error),
