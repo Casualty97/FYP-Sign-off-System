@@ -10,9 +10,11 @@ const detailsAt = (lines, at) => lines.find((e) => e.t <= at + 2000 && e.t > at 
 const NOT_READ = { read: 'the read failed', clock: 'their times lie in the future', waiting: 'their newest end is not on record yet' }; // of realSaves.js. When nothing is recorded, or only long ago, the test sign off counts alone
 const ms = (value) => { const t = new Date(value ?? NaN).getTime(); return Number.isFinite(t) ? t : null; };
 const SENT_SQL = 'SELECT /*+ MAX_EXECUTION_TIME(2000) */ MIN(CASE WHEN email_sent_at >= ? THEN email_sent_at END) AS first, MAX(email_sent_at) AS last FROM feedback WHERE email_sent = 1 AND email_sent_at BETWEEN ? AND ?';
-// 0 ms: the kiosk held the email back itself. Without a stored address nobody can send it again, so it does not count
-const FAILED_SQL = `SELECT /*+ MAX_EXECUTION_TIME(2000) */ f.id, COUNT(*) OVER () AS n FROM submission_traces t JOIN feedback f ON f.id = t.feedback_id JOIN users u ON u.id = f.user_id
-    WHERE t.received_at BETWEEN ? AND ? AND t.email_state = 'failed' AND t.email_ms > 0 AND f.email_sent = 0 AND f.is_active = 1 AND u.email_encrypted != '' ORDER BY t.received_at DESC, t.id DESC LIMIT 1`;
+// The visitor emails that failed (0 ms: the kiosk held the email back itself), and the ones without an end on record. A try can take 10 minutes, so a failed one counts when it ended in the time that is
+// looked at (the third ?). Only what "Send the email again" takes: an address is stored, and no email of it went out (noResend in trace/signOffNow.js)
+const FAILED_SQL = `SELECT /*+ MAX_EXECUTION_TIME(2000) */ t.id, t.feedback_id, t.server, t.outcome, t.email_state, t.received_at, t.committed_at FROM submission_traces t JOIN feedback f ON f.id = t.feedback_id JOIN users u ON u.id = f.user_id
+    WHERE t.received_at BETWEEN ? AND ? AND (t.email_state = 'queued' OR (t.email_state = 'failed' AND t.email_ms > 0 AND COALESCE(t.committed_at, t.received_at) + INTERVAL t.email_ms * 1000 MICROSECOND >= ?)) AND f.email_sent = 0 AND f.email_sent_at IS NULL AND f.is_active = 1 AND u.email_encrypted != ''
+    AND f.id NOT IN (SELECT target_id FROM audit_logs WHERE action = 'RESEND_VISITOR_EMAIL' AND target_id IS NOT NULL AND created_at >= ?) ORDER BY t.received_at DESC, t.id DESC`;
 const TRIES_SQL = `SELECT /*+ MAX_EXECUTION_TIME(2000) */ a.target_id AS id, a.created_at AS at, f.email_sent = 1 OR f.is_active = 0 AS settled FROM audit_logs a JOIN feedback f ON f.id = a.target_id
     WHERE a.action = 'RESEND_VISITOR_EMAIL_FAILED' AND a.created_at BETWEEN ? AND ? ORDER BY a.created_at DESC, a.id DESC LIMIT 20`;
 // The errors of the 5 minutes before the newest one, and the newest email lines of this incident. A closed incident, and one whose
@@ -26,10 +28,21 @@ function linesOf({ incident, events, opened, now }) {
     const email = newest ? { at: newest.at, line: newest.line, half: failedHalf(coded), code: coded ? kindsOf([coded])[0].code : null, staffAt: staff && failedHalf(detailsAt(mails, staff.t)) === 'email' ? staff.t : 0 } : null;
     return { own, total: own.length ? window.length : value, from: own.length ? window.at(-1).t : null, to, kinds, earlier, email, failedLoginAt: login ? login.t : null, refused: login?.code === 'EAUTH', ...(!own.length && { why: 'the log has no lines of this incident' }) };
 }
+// rows of FAILED_SQL, newest first. An email without an end on record is lost when its server has started again since (starts, ms), or when no try can take that long. Until then nobody
+// can send it again (firstTryRuns), and it is on its way. newest: the first that can be sent again. waits: the first that cannot yet. way: slower than usual. sure: how many failed for sure
+function lostEmails(rows, starts, now) {
+    const { firstTryRuns, triedOf, EMAIL_SOON_MS } = require('../trace/signOffNow'), { EMAIL_TRY_MS } = require('../email/service');
+    const all = rows.map((row) => { const since = +(row.committed_at || row.received_at), end = since + EMAIL_TRY_MS, queued = row.email_state === 'queued', runs = firstTryRuns(row.email_state, now - since, triedOf(row), row.outcome);
+        return { id: row.feedback_id, since, queued, runs, ended: queued && starts[row.server] <= now && +row.received_at < starts[row.server], until: end > now && end - now <= EMAIL_TRY_MS ? end : now + EMAIL_TRY_MS }; });
+    const lost = all.filter((e) => !e.runs || e.ended), way = all.filter((e) => e.runs && !e.ended && now - e.since > EMAIL_SOON_MS);
+    return { count: lost.length, sure: lost.filter((e) => !e.queued).length, ended: lost.some((e) => e.ended), newest: lost.find((e) => !e.runs)?.id ?? null, waits: lost.find((e) => e.runs) || null, way: way.length ? { count: way.length, since: way.at(-1).since, until: way[0].until } : null };
+}
 function createBurst(given = {}) { // it can replace every reader, the clock and the time limit (the unit tests)
     const db = () => require('../../core/db'), engine = () => require('../aiops/engine'), d = {
         readMs: READ_MS, now: Date.now, opened: (incident) => incident.opened_at, events: (hours) => engine().logs(hours, true), open: () => engine().store.listOpen(),
         mail: () => require('../email/state').current(), login: () => require('../health/checks').checkEmail(true), test: () => require('../email/adminRoutes').lastTest(), traced: () => require('../trace/traceStore').tracingOn(),
+        // when each server started. This one knows it, and the kiosk server writes it down every 30 s
+        starts: async (now) => ({ main: now - process.uptime() * 1000, kiosk: Date.parse((await require('../aiops/serverReadings').readWindow(now - BEFORE_MS, now)).kiosk?.at(-1)?.started) }),
         // a small pool of its own, so these take no connection that a sign off waits for. The timed question waits for one like every page
         rows: async (sql, params) => (await db().sidePool('burst', 3).promise().query(sql, params))[0],
         ping: async () => { const from = performance.now(); await new Promise((resolve, reject) => { db().get('SELECT 1 AS ok', [], (error) => (error ? reject(error) : resolve())); }); return Math.max(1, Math.round(performance.now() - from)); },
@@ -49,7 +62,11 @@ function createBurst(given = {}) { // it can replace every reader, the clock and
         const span = (from) => [new Date(from), new Date(began)], about = (kind, none, read) => (lines.email ? part(`${kind} ${opened}`, read) : none);
         const inBase = lines.kinds.some((k) => k.part === 'database'), [sent, failed, tries, speed, free, open, saves] = await Promise.all([
             about('sent', {}, async () => (await d.rows(SENT_SQL, [new Date(again), ...span(opened)]))[0]),
-            about('failed', {}, async () => (d.traced() ? (await d.rows(FAILED_SQL, span(opened - BEFORE_MS))).concat({ n: 0, id: null }).map((row) => ({ count: Number(row.n), newest: row.id }))[0] : { why: 'the recording of sign offs is switched off' })),
+            about('failed', {}, async () => {
+                if (!d.traced()) return { why: 'the recording of sign offs is switched off' };
+                const range = span(opened - BEFORE_MS - require('../email/service').EMAIL_TRY_MS), rows = await d.rows(FAILED_SQL, [...range, new Date(opened - BEFORE_MS), range[0]]);
+                return lostEmails(rows, rows.some((row) => row.email_state === 'queued') ? await d.starts(began) : {}, began);
+            }),
             about('tries', [], () => d.rows(TRIES_SQL, span(again))),
             part('db', async () => ({ ms: await d.ping(), at: d.now() }), { slow: true, ms: d.readMs }), part('free', d.free), part('open', d.open), inBase ? part('saves', d.saves) : {}]);
         const run = inBase && d.run(), save = run && run.steps.find((s) => s.key === 'save'), trial = { state: save ? save.state : null, at: save ? ms(run.at) : null, savedAt: save && save.detail ? ms(save.detail.testedAt) : null }; // the test sign off of the path check

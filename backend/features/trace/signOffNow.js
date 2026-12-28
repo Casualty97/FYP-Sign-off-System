@@ -376,5 +376,5 @@ async function now(trace, { run, record, now: clockNow = Date.now, wall = wallNo
     }
 }
 
-module.exports = { now, noResend, treeLine, treeText, sameSignOff, recordNow, drawn, placeOf, roomSince, restAt, leafNow, emailNow, RECORD_SQL, TEXTS_SQL, RESENT_SQL, treeSettings };
+module.exports = { now, noResend, firstTryRuns, triedOf, EMAIL_SOON_MS, treeLine, treeText, sameSignOff, recordNow, drawn, placeOf, roomSince, restAt, leafNow, emailNow, RECORD_SQL, TEXTS_SQL, RESENT_SQL, treeSettings };
 // <Jun Kai end>
