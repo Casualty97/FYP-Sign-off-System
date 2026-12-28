@@ -564,6 +564,11 @@ test('only the row can fail the answer, and every read goes over the own two con
         // the limit runs on a clock that only moves here, after everything that answers has answered
         t.mock.timers.enable({ apis: ['setTimeout'] });
         const cut = async (now) => { const answer = past.around('41', { now, limitMs: 60 }); answer.catch(() => {}); for (let i = 0; i < 200; i += 1) await new Promise(setImmediate); t.mock.timers.tick(60); return plain(await answer); };
+        // the other sign offs hang: they take one of the two connections, and everything else is there
+        let hang = 0;
+        onPool = (sql, params) => { if (!/received_at (<=|>) \?/.test(sql)) return quick(sql, params); hang += 1; return new Promise(() => {}); };
+        const { data: lone } = await cut(() => T + DAY);
+        assert.deepEqual([lone.others, lone.incidents[0].stretches[0].began, lone.starts, hang], [null, all.data.incidents[0].stretches[0].began, true, 1]);
         onPool = (sql, params) => (sql.includes('FROM incidents') || sql.includes('MIN(') ? new Promise(() => {}) : quick(sql, params));
         const slow = await cut(() => T + DAY);
         assert.deepEqual([slow.data.incidents, slow.data.oldest, slow.data.health.length], [null, {}, 1]);

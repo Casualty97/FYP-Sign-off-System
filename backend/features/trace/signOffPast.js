@@ -318,8 +318,10 @@ async function around(asked, { ask = null, now = Date.now, limitMs = READ_MS, ke
     const row = await rowOf(link, ask);
     if (!row) return { at, moment: null };
     const moment = momentOf(row), from = moment.at - BEFORE_MS, to = Math.min(at, moment.at + AFTER_MS), until = Math.min(at, moment.at + FOUND_MS);
-    const [read, oldest, others] = await Promise.all([playback.load(from, to, { journeys: async () => [], past: { ask, checks: [...CHECKS, MAIL], until } }), oldestRows(ask),
-        realSaves.others({ run: ask, own: row, at: moment.at, until: moment.at + AFTER_MS, now: at })]); // the sign offs around it that were not saved
+    const rest = Promise.all([playback.load(from, to, { journeys: async () => [], past: { ask, checks: [...CHECKS, MAIL], until } }), oldestRows(ask)]);
+    // the sign offs around it that were not saved. Asked one after the other and only waited for at the end, so when they hang they take one connection and nothing else
+    const others = realSaves.others({ run: ask, own: row, at: moment.at, until: moment.at + AFTER_MS, now: at });
+    const [read, oldest] = await rest;
     // a list that reached its limit can have left the fault of that time out
     const found = read.capped ? null : read.incidents, told = found && toldBy(found.flatMap((inc) => inc.events || []));
     // from when on every path check is there with its reason
@@ -338,7 +340,7 @@ async function around(asked, { ask = null, now = Date.now, limitMs = READ_MS, ke
     addBegan(incidents || [], moment.at, saved, row, whole, starts);
     // from when on the rows of each part must still be there. Before that they can be deleted
     const keptFrom = Object.fromEntries(Object.entries(keep()).map(([key, days]) => [key, at - days * 24 * 60 * MIN]));
-    return { at, id: row.id, moment, data: { from, to, health: read.health, walks: read.walks, stepTimes: read.stepTimes, snaps: read.snaps, incidents, oldest, keptFrom, starts: starts !== null, others } };
+    return { at, id: row.id, moment, data: { from, to, health: read.health, walks: read.walks, stepTimes: read.stepTimes, snaps: read.snaps, incidents, oldest, keptFrom, starts: starts !== null, others: await others } };
 }
 
 module.exports = { around, momentOf };

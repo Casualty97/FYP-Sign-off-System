@@ -38,8 +38,8 @@ function table(rows, { own = saved(T0, { id: 1 }), broken = [], asked = [] } = {
     };
 }
 // alone: the times of saved feedback that no journey belongs to. held: when the sign offs came in that wait in memory
-const look = (rows, { alone = [], cut = null, held = [], now = T0 + 5 * DAY, recording = true, asked = [], ...more } = {}) => others({
-    run: table(rows, { ...more, asked }), own: { ...OWN, ...(more.own ? { outcome: more.own.outcome, feedback_id: more.own.feedback_id, save_ms: more.own.save_ms } : {}) }, at: T, until: T + HOUR, now, recording: () => recording, held: (from, to) => held.filter((t) => t >= from && t <= to).length,
+const look = (rows, { alone = [], cut = null, held = [], now = T0 + 5 * DAY, recording = true, asked = [], at: moment = T, ...more } = {}) => others({
+    run: table(rows, { ...more, asked }), own: { ...OWN, ...(more.own ? { outcome: more.own.outcome, feedback_id: more.own.feedback_id, save_ms: more.own.save_ms } : {}) }, at: moment, until: T + HOUR, now, recording: () => recording, held: (from, to) => held.filter((t) => t >= from && t <= to).length,
     savedAlone: async (from, to) => { asked.push(`alone ${from} ${to}`); return { rows: alone.filter((t) => t >= from && t <= to).sort((a, b) => b - a).map((t, i) => ({ id: 9000 + i, t })), cut }; }
 });
 const short = (a) => (a.state === 'unsaved' ? [a.n, a.unknown] : a.state === 'unread' ? a.why : a.state);
@@ -73,12 +73,14 @@ test('nothing in the first part was only known later', async () => {
         // the server looks for the end of a commit for 15 minutes, and the row does not say when it was found
         ['a save that failed after 5 s: whether it was saved can have been found out later', error(at(-10), { save_ms: 5000 }), [1, 1], 'none'], ['a quicker one', error(at(-10), { save_ms: 4999 }), [1, 0], 'none'],
         ['a slow one 16 minutes before', error(T - 16 * MIN, { save_ms: 5000 }), [1, 0], 'none'], ['a slow one a ms after that', error(T - 16 * MIN + 1, { save_ms: 5000 }), [1, 1], 'none'],
-        ['one that nobody could check', unsure(at(-10)), [1, 1], 'none']
+        ['one that nobody could check', unsure(at(-10)), [1, 1], 'none'],
+        ['the same for one whose screen had left', left(at(-10), { save_ms: 10000 }), [1, 1], 'none'], ['and a quicker one', left(at(-10), { save_ms: 4999 }), [1, 0], 'none']
     ]) assert.deepEqual(await both([row]), [before, after], name);
     // a save that was found out later ends no row before that can have been known, and is never told as not saved
     const row = [error(at(-12)), error(at(-11))];
     assert.deepEqual(await both([...row, late(at(-3), 2 * MIN)]), [[2, 0], 'none']);
     assert.deepEqual(await both([...row, error(at(-3), { feedback_id: 77, committed_at: at(-3, 1) })]), [[2, 0], 'none'], 'the answer was an error, and it was saved all the same');
+    assert.deepEqual([await both([...row, left(at(-3), { save_ms: 10000, feedback_id: 78, committed_at: at(-3, 1) })]), await both([...row, left(at(-3), { save_ms: 4999, feedback_id: 78, committed_at: at(-3, 5) })])], [[[2, 0], 'none'], ['saved', 'none']], 'its screen had left, and the save was slow');
     assert.deepEqual([await both([error(at(-40)), late(T - 16 * MIN, 2 * MIN)]), await both([error(at(-40)), late(T - 16 * MIN + 1, 2 * MIN)])], [['saved', 'none'], [[1, 0], 'none']]);
     // what comes later changes nothing of it, whatever it is
     const base = (await look(row)).before;
@@ -87,8 +89,17 @@ test('nothing in the first part was only known later', async () => {
 });
 
 test('this sign off counts in the row for the warning when it was not saved either, as on Maintenance', async () => {
-    const lostOwn = { own: error(T0, { id: 1 }) }, warns = async (rows, more) => { const { after: a } = await look(rows, more); return [a.n, a.warns]; };
-    assert.deepEqual([await warns([error(at(1)), error(at(2))], lostOwn), await warns([error(at(1)), error(at(2))]), await warns([error(at(1))], lostOwn), await warns([error(at(1)), saved(at(2)), error(at(3))], lostOwn)], [[2, true], [2, false], [1, false], [2, false]]);
+    const failed = (more) => ({ own: error(T0, { id: 1, ...more }) }), warns = async (mins, own, extra = []) => { const { before: b, after: a } = await look([...mins.map((m) => error(at(m))), ...extra], own); return [b.n, b.warns, a.n, a.warns]; };
+    assert.deepEqual([await warns([1, 2], failed()), await warns([1, 2]), await warns([1], failed()), await warns([1, 3], failed(), [saved(at(2))])], [[0, false, 2, true], [0, false, 2, false], [0, false, 1, false], [0, false, 2, false]]);
+    // the row goes over this one to the ones before it
+    assert.deepEqual([await warns([-2, -1], failed()), await warns([-2, -1]), await warns([-1, 1], failed()), await warns([-1, 1]), await warns([-1], failed())], [[2, true, 0, false], [2, false, 0, false], [1, false, 1, true], [1, false, 1, false], [1, false, 0, false]]);
+    // one between them that was saved after all, one that the daily limit stopped, and a row that ends before the second part
+    assert.deepEqual(await warns([-3, 1], failed(), [error(at(-2), { feedback_id: 79, committed_at: at(-2, 1) })]), [1, false, 1, false]);
+    assert.deepEqual([await warns([-2, -1, 1], failed({ outcome: 'daily_limit' })), await warns([-2, 1], failed({ outcome: 'daily_limit' }))], [[2, false, 1, true], [1, false, 1, false]]);
+    assert.deepEqual(await warns([-5, -4, -3, 9], undefined), [3, true, 1, false], 'this one was saved');
+    // its screen had left: nobody knew then that it was not saved
+    const gone = { own: left(T0, { id: 1 }), at: T0 };
+    assert.deepEqual([await warns([-2, -1], gone), await warns([-1, 1], gone)], [[2, false, 0, false], [1, false, 1, true]]);
 });
 
 test('its own row counts in neither part, also when it was written twice', async () => {

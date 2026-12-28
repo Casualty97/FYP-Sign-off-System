@@ -117,16 +117,19 @@ const msOf = (v) => (v === null || v === undefined ? null : new Date(v).getTime(
 // When the kiosk knew how a sign off ended. Without the time of its save nobody saw the end, and from HELD_MS on it counts as not known
 const endOf = (r) => (r.save_ms === null || r.save_ms === undefined ? r.t + HELD_MS : r.t + ['line_ms', 'gate_ms', 'save_ms'].reduce((sum, key) => sum + Number(r[key] || 0), 0));
 // The server looks for the end of a commit for up to STILL_MS, and no row says when it was found: a feedback that was saved
-// although its answer did not say so, and an error after the time that the visitor waits for it
-const foundLater = (r) => (r.save === 'saved' ? ['error', 'saved_late', 'save_unknown'].includes(r.outcome) : r.outcome === 'error' && Number(r.save_ms) >= LIMITS.visitor.forMs);
+// although its answer did not say so, and an error, or a screen that left, after the time that the visitor waits for it
+const foundLater = (r) => (['error', 'client_gone'].includes(r.outcome) && Number(r.save_ms) >= LIMITS.visitor.forMs) || (r.save === 'saved' && ['error', 'saved_late', 'save_unknown'].includes(r.outcome));
 
 async function others({ run, own, at, until, now, savedAlone = here.savedAlone, held = here.held, recording = here.recording }) {
     try {
         const to = Math.min(now, until), isOwn = (r) => r.server === own.server && r.t === msOf(own.received_at); // a late save gives it a new row
         // while the hour is not over, a row ahead of now shows that the clock was set back
-        const [early, late] = await Promise.all([run(BEFORE_SQL, [new Date(at)]), run(AFTER_SQL, [new Date(at), new Date(to < until ? now + EVER_MS : until)])]);
+        const early = await run(BEFORE_SQL, [new Date(at)]), late = await run(AFTER_SQL, [new Date(at), new Date(to < until ? now + EVER_MS : until)]);
         const ahead = late.length > 0 && msOf(late[0].received_at) > now + AHEAD_MS, full = late.length >= WINDOW_MAX;
         const rows = onceEach([...late, ...early]).map((r) => ({ ...r, t: msOf(r.received_at), save: saveState(r) })).filter((r) => !isOwn(r));
+        // this sign off stands in the row for the warning too, when it was not saved. One that the daily limit stopped does not count
+        const mine = own.outcome === 'daily_limit' ? [] : [{ t: msOf(own.received_at), saved: saveState(own) === 'saved' }], mineToo = mine.length && !mine[0].saved && endOf({ ...own, t: mine[0].t }) <= at ? 1 : 0;
+        let inRow = new Set(); // the times of the ones that the first part counts
         return { before: await beforeIt(rows.filter((r) => r.t <= at)), after: ahead ? unread('clock') : full ? unread('read') : await afterIt(rows) };
 
         async function beforeIt(all) {
@@ -139,7 +142,8 @@ async function others({ run, own, at, until, now, savedAlone = here.savedAlone, 
             if (missed.length < UNSAVED_IN_A_ROW && cut) return unread('read');
             if (missed.length < UNSAVED_IN_A_ROW && held(list[0].t + 1, at - HELD_MS) > 0) return unread('waiting');
             const oldest = missed.length ? missed[missed.length - 1].t : at;
-            return { ...answer(missed, true), gap: all.some((r) => r.t > oldest && !known(r)) || held(oldest + 1, at) > 0 };
+            inRow = new Set(missed.map((r) => r.t));
+            return { ...answer(missed, true), warns: missed.length + mineToo >= UNSAVED_IN_A_ROW && missed.length > 0, gap: all.some((r) => r.t > oldest && !known(r)) || held(oldest + 1, at) > 0 };
         }
 
         async function afterIt(all) {
@@ -150,10 +154,15 @@ async function others({ run, own, at, until, now, savedAlone = here.savedAlone, 
             const both = pairsOf(came, alone.rows, missed.length ? missed[missed.length - 1].t - NEAR_MS : at, to + STILL_MS), late = new Set(both.found.slice(0, both.pairs).map((u) => u.r)), left = missed.filter((r) => !late.has(r));
             const why = !recording() && !(await run(LATER_SQL, [new Date(to)])).length ? 'off' : held(at - HELD_MS + 1, Math.min(to, now - HELD_MS)) > 0 ? 'waiting' : null;
             if (!left.length) return why ? unread(why) : answer([], came.length > 0);
-            // the longest row without a save, with this sign off in it. A saved one without a journey ends it, with the room of inARow
-            const line = [...came.map((r) => ({ t: r.t, saved: r.save === 'saved' || late.has(r) })), { t: msOf(own.received_at), saved: saveState(own) === 'saved' }, ...both.alone.flatMap((f) => [f.t, f.t + NEAR_MS]).map((t) => ({ t, saved: true }))].sort((a, b) => a.t - b.t);
-            let row = 0, most = 0;
-            for (const r of line) { row = r.saved ? 0 : row + 1; most = Math.max(most, row); }
+            // the longest row without a save that has one of this part. It can begin in the first part and go over this sign off. A
+            // saved one without a journey ends it, with the room of inARow
+            const line = [...all.map((r) => { const here = came.includes(r); return { t: r.t, here, saved: here ? r.save === 'saved' || late.has(r) : !inRow.has(r.t) }; }), ...mine, ...both.alone.flatMap((f) => [f.t, f.t + NEAR_MS]).map((t) => ({ t, saved: true }))].sort((a, b) => a.t - b.t);
+            let row = 0, most = 0, reached = false;
+            for (const r of line) {
+                row = r.saved ? 0 : row + 1;
+                reached = !r.saved && (reached || !!r.here);
+                if (reached) most = Math.max(most, row);
+            }
             return { ...answer(left.map((r) => ({ t: r.t, unknown: r.save === 'unknown' })), true), why, warns: most >= UNSAVED_IN_A_ROW };
         }
     } catch { return null; }
