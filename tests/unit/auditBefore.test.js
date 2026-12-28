@@ -66,15 +66,16 @@ async function deletion(action, { atCommit, atPhotos, fail = () => null, commit 
     const pendingAudit = require('../../backend/core/pendingAudit'), my = auditDb();
     my.away = true; // the lines stay in their files, so the test can read them
     pendingAudit.start({ dir, pool: my.pool });
-    kiosk.onCommit = (answer) => { if (atCommit) atCommit(dir); answer(commit); };
+    let first = '';
+    kiosk.onCommit = (answer) => { [first = ''] = fs.readdirSync(dir); if (atCommit) atCommit(dir); answer(commit); };
     kiosk.auth.loginUser = (username, typed, done) => done(null, { id: 1, username, role: 'system_admin' });
     kiosk.app.use('/api/admin', require('../../backend/features/admin/routes'));
     const [method, url, body] = WAYS[action];
     const { status } = await request(kiosk, method, url, { session: structuredClone(STAFF), body });
     await settle();
-    const lines = said(dir);
+    const lines = said(dir), [last = ''] = fs.readdirSync(dir);
     pendingAudit.stop();
-    return { status, lines, dir, my, pendingAudit, remove: kiosk.remove };
+    return { status, lines, sameId: first.slice(14, 50) === last.slice(14, 50), dir, my, pendingAudit, remove: kiosk.remove };
 }
 
 for (const [action, [, , , type]] of Object.entries(WAYS)) {
@@ -83,7 +84,7 @@ for (const [action, [, , , type]] of Object.entries(WAYS)) {
         const done = await deletion(action, { atCommit: (dir) => { seen.commit = said(dir); }, atPhotos: (dir) => { seen.photos = said(dir); } });
         const begun = [`${action} ${type}:not known if deleted 1, begun`];
         assert.deepEqual(seen, { commit: begun, photos: begun }, 'a server that stops at one of these moments leaves this line');
-        assert.deepEqual([done.status, done.lines], [200, [`${action} ${type} 1`]], 'one line at the end, not two');
+        assert.deepEqual([done.status, done.lines, done.sameId], [200, [`${action} ${type} 1`], true], 'one line at the end, not two, also when the server stops between the two');
         done.remove();
     });
 

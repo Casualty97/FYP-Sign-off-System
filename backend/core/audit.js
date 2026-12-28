@@ -21,11 +21,9 @@ function logAudit(action, adminUsername, targetType = null, targetId = null, req
     if (req) byRoute.add(req);
     const entry = entryOf(action, adminUsername, targetType, targetId, req);
     const note = req && begun.get(req);
-    const mine = note && note.action === entry.action;
     // a request without a sign in (a forgotten password) can take only a few of the places for waiting entries
     const open = Boolean(req) && !(req.session && req.session.user);
-    const kept = pendingAudit.keep(entry, { open, at, id: mine ? note.id : undefined });
-    if (mine) endNote(req);
+    const kept = pendingAudit.keep(entry, { open, at, id: note && note.action === action ? note.id : undefined });
     if (kept) return;
 
     // no started server (a test or a script), or the file could not be written: fire and forget, like the original
@@ -51,12 +49,6 @@ function entryOf(action, adminUsername, targetType, targetId, req) {
     };
 }
 
-function endNote(req) {
-    const note = begun.get(req);
-    if (note) note.end();
-    begun.delete(req);
-}
-
 // Call this right before a route deletes records. The line "not known if deleted" is on this PC from then on, and it is only
 // sent when this server stops before the route is done. The line that logAudit writes for the same action takes its place,
 // and an answer without such a line means that nothing was deleted
@@ -65,7 +57,7 @@ function beforeDelete(req, res, action, targetType, targetId) {
     if (!note) return;
     begun.set(req, { action, ...note });
     const json = res.json.bind(res);
-    res.json = (body) => { endNote(req); return json(body); };
+    res.json = (body) => { note.end(); return json(body); };
 }
 
 // Call this after the line of a download, which is written when it starts. A file that did not go out as a whole gets a second
