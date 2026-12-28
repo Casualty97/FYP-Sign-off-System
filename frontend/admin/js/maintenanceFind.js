@@ -161,7 +161,7 @@ function rfFoundRows({ kind, query, data, rows, next }, half) {
     const place = (from, to) => Math.max(from - ref, ref - to), [told, holes] = soFold((data.recording ? data.recording.holes : []).filter((h) => h.from <= last), day, kind === 'all' ? NaN : ref);
     return (told && '<p class="ui-text">' + miEsc(told) + '</p>') + '<div class="rf-list">' + [
         ...rows.map((t, i) => [place(times[i], times[i]), rfFoundRow(t, day, data)]),
-        ...holes.map((h) => [place(h.from, h.to), '<p class="rf-foot rf-hole">' + miEsc(holeText(h, day)) + '</p>'])
+        ...holes.map((h) => [place(h.from, h.to), '<p class="rf-foot rf-hole">' + miEsc(holeText(h, day, told)) + '</p>'])
     ].sort((a, b) => a[0] - b[0]).map(([, html]) => html).join('') + '</div>';
 }
 

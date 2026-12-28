@@ -110,9 +110,10 @@ const SO_HOLE = {
     update: 'an update ran and was put back. The kiosk was stopped for a part of it, and a form sent while it was stopped did not arrive.',
     nothing: 'nothing was recorded. The kiosk may have been off or without its database, or its clock was changed. So a form sent then may have left no record.'
 };
-function holeText(hole, ref) {
+// told: the reason stands above the list already (soFold), so it is not said again
+function holeText(hole, ref, told) {
     const from = soWhen(hole.from, ref), to = soWhen(hole.to, ref);
-    return (from === to ? 'Around ' + from : from + ' to ' + to) + ': ' + SO_HOLE[hole.why];
+    return (from === to ? 'Around ' + from : from + ' to ' + to) + ': ' + (told && hole.why === 'nothing' ? 'nothing was recorded.' : SO_HOLE[hole.why]);
 }
 
 // More than SO_FEW stretches of which only the missing checks are known: one sentence for all of them, and only the longest one stays

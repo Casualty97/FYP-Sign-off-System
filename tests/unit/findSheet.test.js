@@ -444,11 +444,12 @@ test('the checks were missing for hours while visitors came: that is told once a
     const p = await searched(T(10, 48), near(T(10, 48), times, more));
     assert.ok(words(p.html().split('<div class="rf-list">')[0]).includes(TOLD('7:00 am', 19)), p.found().slice(0, 200));
     assert.deepEqual(drawn(p), ['10:36 am to 10:48 am', '9:48 am to 10:00 am', '9:01 am to 9:03 am'], 'the one beside the moment, the longest one, and the one with its own reason');
+    assert.deepEqual([p.found().split('The kiosk may have been off').length - 1, p.html().includes('9:48 am to 10:00 am: nothing was recorded.</p>'), p.found().includes('9:01 am to 9:03 am: the database was away, so')], [1, true, true], 'the reason is said once, and the other one keeps its own');
     // only what is shown counts: the pages after it are not there yet
     p.run(`rfFindAsk('all', { from: ${T(7, 0)}, to: ${NOW} })`);
     const early = [...times].reverse().slice(0, 4).map((t, i) => row(i + 1, t));
     await p.last().ok({ ...known, ...more, at: iso(NOW), from: T(7, 0), to: NOW, count: 20, next: 'n4', traces: early.slice(0, 3) });
-    assert.deepEqual([p.found().includes('have no record'), drawn(p).length], [false, 3]);
+    assert.deepEqual([p.found().includes('have no record'), drawn(p).length, p.found().split('nothing was recorded. The kiosk may have been off').length - 1], [false, 3, 3]);
     await p.press('[data-rf="more"]');
     await p.last().ok({ at: iso(NOW), next: 'n5', traces: early.slice(3) });
     assert.deepEqual([/[0-9]+ stretches .*? min/.exec(p.found())[0], drawn(p).length], ['4 stretches between 7:00 am and 7:48 am have no record, the longest of 12 min', 1]);
