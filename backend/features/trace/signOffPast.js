@@ -132,12 +132,12 @@ function withoutChecks(inc, walksFrom) {
 function looksAt({ detector, kind, subject }, { health, walks }, s) {
     const mail = subject === MAIL, late = ROUND_MS + (mail ? mailAge() : 0);
     const slow = (r) => (r.status !== 'down' && r.t <= s.from + SEC ? true : null);
-    if (detector === 'services' && ['down', 'slow'].includes(kind)) return (health || []).filter((r) => r.key === subject).map((r) => ({ t: r.t, at: r.t - late, by: r.t + (mail ? ROUND_MS : ROUNDED_MS), bad: kind === 'slow' ? slow(r) : r.status === 'down' ? true : ['ok', 'warn'].includes(r.status) ? false : null, state: r.status }));
+    if (detector === 'services' && ['down', 'slow'].includes(kind)) return (health || []).filter((r) => r.key === subject).map((r) => ({ t: r.t, ran: r.t, at: r.t - late, by: r.t + (mail ? ROUND_MS : ROUNDED_MS), bad: kind === 'slow' ? slow(r) : r.status === 'down' ? true : ['ok', 'warn'].includes(r.status) ? false : null, state: r.status }));
     if (detector !== 'path' || kind !== 'fault' || subject === 'wall') return null;
     // a warning of the save step without a photo is about the check itself (saveCheck.js)
     const bad = (step) => (step.state === 'ok' ? false : step.state === 'down' || (step.state === 'warn' && (step.key !== 'save' || !!step.detail)) ? true : null);
     const photo = s.state === 'warn' || s.severity === 'warn', ranAt = (w, step) => (step.key === 'save' && step.state === 'ok' && !photo ? timeOf(step.testedAt) : w.t);
-    return (walks || []).flatMap((w) => w.steps.filter((step) => step.key === subject).map((step) => { const t = ranAt(w, step); return { t: t ?? w.t, at: t ?? w.t, by: Math.max(w.known, w.t), bad: t === null ? null : bad(step), state: step.state }; }));
+    return (walks || []).flatMap((w) => w.steps.filter((step) => step.key === subject).map((step) => { const t = ranAt(w, step); return { t: t ?? w.t, ran: w.t, at: t ?? w.t, by: Math.max(w.known, w.t), bad: t === null ? null : bad(step), state: step.state }; }));
 }
 
 // Whether a fault that was found or written down later was there at the moment T. began is the first check that failed, and the
@@ -159,12 +159,15 @@ function placeOf(s, inc, read, T, saved, closed = null) {
     // an "ok" of the save without the time of its test: when it was a good one, what failed before it was another fault
     const unsure = looks.filter((r) => untoldOk(r) && r.t < began - SEC && (!fine || r.t > fine.t)).pop();
     // An alarm only counts the checks since the start of the server, and for the mail login none right after the PC woke up. So the ones
-    // before its first can have failed already (sooner): the fault had begun by then, when it was the same trouble. first: true when
-    // no check between the last good one and began failed or was not read
+    // before its first can have failed already (sooner): the fault had begun by then, when it was the same trouble and no hole is
+    // between them (from: how far back that goes). first: true when no check between the last good one and began failed, was not
+    // read or is missing
     const warned = path && (s.state === 'warn' || s.severity === 'warn');
     const sooner = s.past || began > readTo ? [] : looks.filter((r) => r.bad && r.t < began - SEC && (!fine || r.t > fine.t) && (!unsure || r.t > unsure.t) && (closed === null || r.t > closed));
-    const early = sooner.find((r) => (warned ? inc.subject === 'save' && r.state === 'warn' : r.state === 'down'));
-    let sure = !wall && fine && !unsure && began <= readTo && (early || !warned || !sooner.length) ? { first: true } : {};
+    let from = began;
+    const near = sooner.slice().reverse().filter((r) => { const yes = from - r.t <= HOLE_MS; if (yes) from = r.t; return yes; }).reverse();
+    const early = near.find((r) => (warned ? inc.subject === 'save' && r.state === 'warn' : r.state === 'down'));
+    let sure = !wall && fine && !unsure && began <= readTo && near.length === sooner.length && from - fine.ran <= HOLE_MS && (early || !warned || !sooner.length) ? { first: true } : {};
     if (early) began = early.t;
     // the last check of the same row that failed: the fault can have ended after it. The row of an outage has it for its newest one
     // only (null for the others), and an older one had a last failed check at most a pause before its end (engine.js gapMs). A round

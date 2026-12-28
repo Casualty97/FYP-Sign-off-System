@@ -257,6 +257,8 @@ const PLACED = [
     ['the same, and it closed after the hour', { faults: [shut(on(KIOSK, 0.5, -7), 70)], health: looks('kiosk', [-12, 'ok'], [-7], [-2], [3, 'ok']) }, {}, [null, -12, -7]],
     // the server started again between two failed checks, so its alarm only counted from the second one
     ['a check had failed before the first one that the alarm counted', { faults: [on(KIOSK, 9, 4)], health: looks('kiosk', [-10, 'ok'], [-5], [4], [9]) }, {}, [true, -10, -5, { last: 9 }]],
+    ['the same, and more than 15 minutes lie between them: that one can have been another fault', { faults: [on(KIOSK, 45, 40)], health: looks('kiosk', [-10, 'ok'], [-3], [2], [40], [45]) }, {}, [null, -10, 40]],
+    ['the same, and only some of them came shortly before it', { faults: [on(KIOSK, 45, 40)], health: looks('kiosk', [-3], [2], [30], [35], [40], [45]) }, {}, [null, null, 30]],
     ['the same, and one between them was fine', { faults: [on(KIOSK, 9, 4)], health: looks('kiosk', [-10], [-5, 'ok'], [4], [9]) }, {}, [null, -5, 4]],
     ['the checks cannot be read, and it had failed before', { faults: [on(KIOSK, 5, -3)], broken: ['FROM health_check'] }, {}, [null, null, -3, { last: null }]],
     ['its path checks are gone: nobody knows when the last one before the opening failed', { faults: [on({ ...SAVE, subject: 'start' }, 5, -3)] }, {}, [null, null, -3]],
@@ -933,8 +935,8 @@ test('the first check that failed is only named when every check back to the las
     const twice = await words({ faults: [{ ...on(KIOSK, 9, 4), events: [opened(at(-15), 'x'), closed(at(-8)), ev(at(9), 'reopened', { title: 'x', severity: 'critical' })] }], health: looks('kiosk', [-10], [4], [9]) }, rowOf(FAILED));
     assert.deepEqual(minutes(twice.answer.data.incidents[0].stretches[1].began), 4);
     // System Health is only read for the hour, so what failed before a later alarm is not known
-    const late = async (what, key) => kept((await askedFor({ faults: [on(what, 102, 100)], health: looks(key, [-10, 'ok'], [-5], [100], [102]) }, rowOf({ email_state: 'failed' }))).s);
-    assert.deepEqual([await late(KIOSK, 'kiosk'), await late(MAILS, 'email')], [[-10, 100, undefined], [-10, -5, true]], 'only the ones of the mail login are read');
+    const late = async (what, key) => kept((await askedFor({ faults: [on(what, 102, 100)], health: looks(key, [-10, 'ok'], [80, 'ok'], [90], [100], [102]) }, rowOf({ email_state: 'failed' }))).s);
+    assert.deepEqual([await late(KIOSK, 'kiosk'), await late(MAILS, 'email')], [[-10, 100, undefined], [80, 90, true]], 'only the ones of the mail login are read');
     // a wall has no check of its own: its page did not ask for the leaves any more
     assert.equal((await line({ faults: [on(WALL, 5, -6)] }))[1], BY('10:27:10 am'));
 });
@@ -984,6 +986,15 @@ test('a fault that opened later and whose start nobody can tell: the first part 
     assert.equal(await says({ faults: [on(KIOSK, 20, 15)], broken: ['incident_events'] }), CAREFUL, 'its history cannot be read');
     assert.equal(await says({ faults: [fault([opened(at(20), 'x')], KIOSK)] }), CAREFUL, 'no start is kept');
     assert.equal(await says({ faults: [on(KIOSK, 20, 15)], broken: ['incident_events'], snaps: [] }), CAREFUL, 'without a snapshot');
+});
+
+test('the first check that failed is not named when nobody looked for more than 15 minutes before it', async () => {
+    const first = async (what, key, list, at0 = [10, 5]) => (await askedFor({ faults: [on(what, ...at0)], health: looks('kiosk', ...(key === 'kiosk' ? list : [])), walks: key === 'kiosk' ? [] : runs(key, ...list) }, rowOf())).s.first;
+    assert.deepEqual([await first(KIOSK, 'kiosk', [[-10, 'ok'], [5], [10]]), await first(KIOSK, 'kiosk', [[-11, 'ok'], [5], [10]])], [true, undefined]);
+    assert.deepEqual([await first(KIOSK, 'kiosk', [[-15, 'ok'], [-1], [5], [10]]), await first(KIOSK, 'kiosk', [[-17, 'ok'], [-1], [5], [10]])], [true, undefined], 'one had failed before the first one of the alarm');
+    assert.equal(await first(KIOSK, 'kiosk', [[-15, 'ok'], [-12], [5], [10]]), undefined, 'and one of them is too far away');
+    // the save is only tested once an hour, but the path check says each time that it uses that test again
+    assert.deepEqual([await first(SAVE, 'save', [[-40, 'ok', -40], [-5, 'ok', -40], [5], [10]]), await first(SAVE, 'save', [[-40, 'ok', -40], [5], [10]])], [true, undefined]);
 });
 
 test('the last good check before the first failed one is only named when no answer without its time is between them', async () => {
