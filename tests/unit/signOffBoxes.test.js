@@ -186,6 +186,19 @@ test('while a fault in the answer is still open the sheet asks again too, and te
     assert.deepEqual([p.asks.length, p.past()], [4, old]);
 });
 
+test('the last line of an old answer has the time without "now" too, and a first reading that failed is not tried again by itself', async () => {
+    const p = aging(), look = (minutes) => ({ key: 'database', t: T0 + minutes * MIN, status: 'ok', summary: 'Answered in 3 ms' }), last = () => /<em>Checks<[/]em><span>(?:<small[^>]*>)?([^<]*)</.exec(p.past().replace(/\u00a0/g, ' '))[1];
+    p.show(row());
+    await p.asks[0].ok(readAt(6, { health: [look(-2), look(3), look(5)] }));
+    assert.match(last(), /^Until now, 10:36 am, no fault was found\./);
+    p.later(2);
+    assert.match(last(), /^Until 10:36 am no fault was found\./);
+    p.show(row());
+    await p.asks[1].no();
+    p.later(20);
+    assert.deepEqual([p.asks.length, words(p.past())], [2, FAILED + ' Try again']);
+});
+
 test('which answers can still change, and only the newest question counts', async () => {
     const p = aging(), changes = (a) => p.run('signOffPast.canChange(' + JSON.stringify(a) + ')'), of = (stretch) => changes(readAt(90, { incidents: [{ ...fault(null), stretches: [{ ...fault(null).stretches[0], ...stretch }] }] }));
     assert.deepEqual([changes(readAt(59.9)), changes(readAt(60)), changes({ at: 1, moment: null }), changes(readAt(90, { incidents: null }))], [true, false, false, false]);
