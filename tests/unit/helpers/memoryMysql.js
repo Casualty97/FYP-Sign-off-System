@@ -3,6 +3,7 @@
 // A MySQL in memory for the tests that need the real mysql2 driver, with its own pools, connections and errors. Both sides
 // are joined by two streams, so no port is opened and no real database can be reached.
 // answer(sql) says what a statement gets: { code, message } is an error, a list gives rows, anything else means "done".
+const { AsyncResource } = require('async_hooks');
 const { Duplex } = require('stream');
 const mysql = require('mysql2');
 
@@ -11,7 +12,9 @@ const column = (name, value) => ({ catalog: 'def', schema: 's', table: 't', orgT
 
 // What is written at one end comes out of the other a moment later, as on a real connection
 function joinedStreams() {
-    const end = () => new Duplex({ read() {}, write(bytes, encoding, done) { setImmediate(() => this.other.push(bytes)); done(); } });
+    // and, as there, everything that arrives belongs to the request that opened the connection, not to the one that asked
+    const arrive = AsyncResource.bind((end, bytes) => end.push(bytes));
+    const end = () => new Duplex({ read() {}, write(bytes, encoding, done) { setImmediate(() => arrive(this.other, bytes)); done(); } });
     const [driver, database] = [end(), end()];
     driver.other = database;
     database.other = driver;

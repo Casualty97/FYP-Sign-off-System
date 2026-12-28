@@ -230,6 +230,7 @@ const signOffPast = (() => {
         if (s.paused) return `${known}. The checks paused around this sign off, so ${NOBODY}`;
         if (s.past && s.to === null) return `${known}. When it ended is not recorded, so ${NOBODY}`;
         if (T < s.by) return `${s.past ? `${known}. ` : ''}It began ${between}, so ${NOBODY}`;
+        if (s.last === undefined) return `${known}, and ${NOBODY}`;
         return `${known}. ${none(s.last) ? `Which check ${failedOf(inc)} last ${s.unread ? 'could not be read' : 'is not recorded'}` : `The last check that ${failedOf(inc)} ran ${at(s.last, T)}`}${none(s.answeredBy) ? '' : `, and the database answered again by ${clock(s.answeredBy, T)}`}.${none(s.last) ? '' : OLD} So ${NOBODY}`;
     }
     // the newest answer of staff about it, when it came after the moment. The one that closed it is in the words of the closing
