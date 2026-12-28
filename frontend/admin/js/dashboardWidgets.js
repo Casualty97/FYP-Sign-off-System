@@ -644,7 +644,7 @@ const dashboardWidgets = (function () {
                 // the rough range of the estimate always stands beside it, or at what speed it is. A copy that is over is named on
                 // the Hardware and Maintenance pages, this card has no room for it
                 const range = !time ? '' : left.range ? ' (' + (left.unit === 'days' ? left.range.replace(/ days$/, '') : left.range) + ')' : left.kind === 'days' ? '' : ' ' + left.brief;
-                return stat(it.size, head, (left.kind === 'none' ? 'the disk is not filling up' : left.kind === 'over' ? 'the estimated full date is over' : left.kind === 'due' ? 'the estimated full date is here' : 'until the disk is full') + range + (old ? ', ' + old : ''), used.length >= 2 ? line(used, 100, false, tips) : '', old ? '' : esc(free), box.h < 166); // the number and its note of two lines and this one take 108
+                return stat(it.size, head, (left.kind === 'none' ? 'the disk is not filling up' : left.kind === 'over' ? 'the estimated full date is over' : left.kind === 'due' ? 'the estimated full date is here' : 'until the disk is full') + range + (old ? ', ' + old : ''), used.length >= 2 ? line(used, 100, false, tips) : '', old ? '' : esc(free), box.h < 156); // lower than that the third text is cut or touches the edge
             }
         },
         // the open incidents, the worst first, and the last one that closed. A closed incident is not always a fixed one

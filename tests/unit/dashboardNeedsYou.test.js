@@ -269,9 +269,9 @@ test('the free space of the Disk forecast stands under its line where the card i
     const points = [{ t: 1, disk: 40 }, { t: 2, disk: 41 }];
     const page = await dashboard({ series: { points, forecast: { disk: diskAnswer({ days: 41, daysLow: 33, daysHigh: 58, totalGb: 504, lastUsedGb: 409 }) } } });
     await page.load('forecast');
-    const [low, high] = [[289, 137], [362, 173]].map(([w, h]) => page.widgets.html({ type: 'forecast', size: 'M' }, { w, h }, 'Disk forecast'));
-    for (const html of [low, high]) assert.equal(html.split('GB free').length, 2, 'said once');
+    const [low, phone, high] = [[289, 137], [330, 157], [362, 173]].map(([w, h]) => page.widgets.html({ type: 'forecast', size: 'M' }, { w, h }, 'Disk forecast'));
+    for (const html of [low, phone, high]) assert.equal(html.split('GB free').length, 2, 'said once');
     assert.ok(low.indexOf('GB free') > low.indexOf('wg-chart'), 'under the line');
-    assert.ok(high.indexOf('GB free') < high.indexOf('wg-chart'), 'beside it, as before');
+    for (const html of [phone, high]) assert.ok(html.indexOf('GB free') < html.indexOf('wg-chart'), 'beside it, as before');
 });
 // <Jun Kai end>
