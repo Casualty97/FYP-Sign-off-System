@@ -1154,6 +1154,7 @@ const SHORT_THEN = [
     ['the checks could not be read', { ...GOOD, broken: ['FROM health_check_results', 'FROM maintenance_checks'] }, 'no fault was open, but the checks could not be read'],
     ['some of them', { ...GOOD, broken: ['FROM maintenance_checks'] }, 'no fault was open, but some checks could not be read'],
     ['the snapshots could not be read, so nobody knows whether alarms were on', { ...GOOD, broken: ['FROM maintenance_snapshots'] }, 'no fault is recorded as open, but not everything could be read'],
+    ['only the oldest one could not be read, and the one of that time says that alarms were on', { ...GOOD, broken: ['MIN('] }, 'no fault was open'],
     ['the same when nobody looked', { broken: ['FROM maintenance_snapshots'] }, 'no check is recorded, and not everything could be read'],
     ['neither they nor the path checks', { ...GOOD, broken: ['FROM maintenance_'] }, 'some checks could not be read'],
     ['the same with one that had just been closed: too long for one line', { ...GOOD, faults: [fault([opened(at(-20), 'a'), closed(at(-5))])], broken: ['FROM maintenance_snapshots'] }, 'not everything could be read'],
@@ -1216,6 +1217,13 @@ const SHORT_AFTER = [
     ['nobody looked', steady(-18, -3), 'no check is recorded'],
     ['nobody looked, and an old fault is open', { ...steady(-18, -3), faults: [OPEN_1(-20, 'a')] }, 'no check is recorded'],
     ['the alarms were off for a while', steady(-18, 90, (m) => (m === 12 ? 'detection-off' : 'on')), 'no fault was found, but alarms were not always on'],
+    ['whether alarms were on is not known: the snapshots are gone', { ...steady(), snaps: [] }, 'no fault is recorded'],
+    ['the same beside an open one, and the email failed', { ...steady(), snaps: [], faults: [OPEN_1(-20, 'a')] }, 'the email failed, and no other fault is recorded', SPOIL],
+    ['the same, and the hour is not over', { ...steady(-18, 12), snaps: [] }, 'no fault is recorded yet', {}, 14],
+    ['the same, and a check failed', { ...steady(), snaps: [], health: [...steady().health, ...looks('kiosk', [5], [10, 'ok'])] }, 'no fault is recorded, but a check failed'],
+    ['the same, and one was found', { ...steady(), snaps: [], faults: NEW(1) }, '1 fault was found'],
+    ['one snapshot does not say it', { ...steady(), snaps: steady().snaps.map((s, i) => (i === 3 ? { ...s, alarms: null } : s)) }, 'no fault is recorded'],
+    ['the snapshots could not be read', { ...steady(), broken: ['FROM maintenance_snapshots'] }, 'no fault was found, but not everything could be read'],
     ['the email failed, and the alarms were off for a while', steady(-18, 90, (m) => (m === 12 ? 'detection-off' : 'on')), 'the email failed, and alarms were not always on', SPOIL],
     ['the kiosk did not send it, and the alarms were off: too long for one line', steady(-18, 90, (m) => (m >= 7 ? 'detection-off' : 'on')), 'the kiosk did not send the email', { email_state: 'failed', email_ms: 0 }],
     ['saved late, and the alarms were off', steady(-18, 90, (m) => (m >= 7 ? 'detection-off' : 'on')), 'this sign off was saved late, and alarms were not always on', LATE],
@@ -1256,7 +1264,10 @@ test('the title of the second part says in one line what its lines say, and neve
     for (const [what, rows, short, more = {}, minutes] of SHORT_AFTER) assert.equal((await parts(rows, rowOf(more), minutes ? at(minutes) : undefined))[1].short, short, what);
     // an answer that was read a while ago says until when
     const { answer } = await words({ ...steady(-18, 12), faults: NEW(1) }, rowOf(), { now: at(14) }), old = (data) => plain(page.past.parts(rowOf(), { ...answer, data: { ...answer.data, ...data } }, true))[1].short.replace(/\s/g, ' ');
-    assert.deepEqual([old({}), old({ incidents: [] })], ['1 fault was found by 10:44 am', 'no fault was found by 10:44 am']);
+    assert.deepEqual([old({}), old({ incidents: [] }), old({ incidents: [], snaps: [] })], ['1 fault was found by 10:44 am', 'no fault was found by 10:44 am', 'no fault was recorded by 10:44 am']);
+    // the same sign off a week later and nine days later: the snapshots and the path checks are deleted after 8 days, and the line under it says what that leaves open
+    const later = async (day) => { const { short, lines } = (await parts(day > 8 ? { health: steady().health, snaps: [snap(at(day * 1440 - 5))], walks: [], oldest: { snap: at((day - 8) * 1440), walk: at((day - 8) * 1440) } } : steady(), rowOf(), T + day * DAY))[1]; return [short, lines[lines.length - 1].text.includes('Whether fault alarms were on all the time is not known.')]; };
+    assert.deepEqual([await later(7), await later(9)], [['no fault was found', false], ['no fault is recorded', true]]);
     // the same when nobody had looked yet: a check can have run since then. One that began just before the sign off is no check after it
     const early = async (...failed) => plain(page.past.parts(rowOf(), (await words({ ...steady(-18, -3), health: [...steady(-18, -3).health, ...looks('kiosk', ...failed)] }, rowOf(), { now: at(1) })).answer, true))[1].short.replace(/\s/g, ' ');
     assert.deepEqual([await early(), await early([-0.03])], ['no check was recorded by 10:31 am', 'a check failed']);
