@@ -754,6 +754,8 @@ test('a start that was not kept: the proof has the good check, and a fault of a 
     // the first part of the sheet knows it too
     const then = async (r) => (await known(r)).untoldYet;
     assert.deepEqual([await then(rows(10)), await then(rows(10, { health: [] }))], [false, true]);
+    // one that was known by then is no surprise, one that was written down later is
+    assert.deepEqual([await then({ faults: [fault([opened(at(-20), 'x')])] }), await then(away(-20, -2, {}, {}))], [false, true]);
 });
 
 test('a start that was not kept: "could not be read" only when a read of the checks of the same part failed', async () => {
@@ -818,6 +820,7 @@ test('in words, the end of an outage, a restart and an update that was put back'
     assert.deepEqual(await end(away(-20, -10, {}, { endKnown: false, answeredBy: iso(at(-3)) }).faults[0], [live(at(-2))]), ['The database had answered again by 10:27 am. The last check that failed ran at 10:20 am.']);
     const open = fault([opened(at(-20), 'Database was away'), by(at(3), { auto: true, reason: 'database-back', endKnown: false, answeredBy: iso(at(9)) })], { kind: 'down' });
     assert.deepEqual(await end(open), [OPEN, 'The database answered again. The last check that failed ran at 10:33 am.']);
+    assert.deepEqual((await parts({ faults: [open] }))[1].lines.filter((l) => l.name === 'Database was away').map((l) => l.label), ['10:39 am'], 'its line stands where it was found out');
 });
 
 test('in words, a fault that is not closed was last found at the time of its row, and a lost closing is said', async () => {
