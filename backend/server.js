@@ -464,6 +464,7 @@ app.get('/api/parameters', async (req, res) => {
     try {
         // In Auto, the tree's growth stage follows its leaf count (features/parameters/treeStage.js).
         const parameters = await withAutoTreeStage(parametersConfigStore.readPublicParametersConfig(), countLiveTreeLeaves);
+        parameters.featureFlags = require('./features/email/state').flagsForVisitors(parameters.featureFlags); // <Jun Kai/> in this answer only
         res.json({ success: true, parameters });
     } catch (error) {
         console.error('Error loading public parameters:', error);

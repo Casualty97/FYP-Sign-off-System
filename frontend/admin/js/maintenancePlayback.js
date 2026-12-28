@@ -195,8 +195,9 @@ const maintenancePlayback = (() => {
         const untold = list(d.incidents).filter((inc) => !list(inc.stretches).length && num(inc.openedAt) <= t);
         const faultsWhy = d.incidents === null || untold.some((inc) => inc.history !== 'none') ? 'unread' : d.keptFrom && num(d.keptFrom.faults) > t ? 'no-longer-kept' : untold.length ? 'not-recorded' : null;
         const reasons = { database: why(d.health, 'database', HEALTH_FOR_MS), kiosk: why(d.health, 'kiosk', HEALTH_FOR_MS), walk: untimed ? 'unread' : why(d.walks, 'walk', WALK_FOR_MS), snap: why(d.snaps, 'snap', HEALTH_FOR_MS), faults: faultsWhy };
-        // a fault that had begun by then, and nothing shows that anybody knew it
-        const untoldYet = list(d.incidents).some((inc) => list(inc.stretches).some((s) => num(s.began ?? s.from) <= t && !(num(s.toldAt) <= t) && !(num(s.to) <= t - RECENT_MS)));
+        // a fault that had begun by then, and nothing shows that anybody knew it. One that opened later without a start (null),
+        // when no check was fine in between, or without its history can have begun by then too
+        const untoldYet = list(d.incidents).some((inc) => (!list(inc.stretches).length && num(inc.openedAt) > t) || list(inc.stretches).some((s) => ((s.began === null && s.during !== false) || num(s.began ?? s.from) <= t) && !(num(s.toldAt) <= t) && !(num(s.to) <= t - RECENT_MS)));
         return Object.assign(state, { open, over, reasons, next, untoldYet });
     }
 

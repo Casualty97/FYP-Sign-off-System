@@ -59,8 +59,12 @@ test('submissions are counted by what happened to them', () => {
         row(T0, 'error'),
         row(T0, 'daily_limit')
     ]);
-    assert.deepEqual(c, { received: 6, saved: 3, late: 0, answeredError: 0, limit: 1, failed: 2, unknown: 0, emailsSent: 1, emailsFailed: 1, emailsUnknown: 1, slowestMs: 5070, slowestAtLeast: false });
-    assert.deepEqual(impact.countJourneys([]), { received: 0, saved: 0, late: 0, answeredError: 0, limit: 0, failed: 0, unknown: 0, emailsSent: 0, emailsFailed: 0, emailsUnknown: 0, slowestMs: null, slowestAtLeast: false });
+    assert.deepEqual(c, { received: 6, saved: 3, late: 0, answeredError: 0, limit: 1, failed: 2, unknown: 0, emailsSent: 1, emailsFailed: 1, emailsLater: 0, emailsUnknown: 1, answeredLater: 0, answeredUnread: 0, slowestMs: 5070, slowestAtLeast: false });
+    assert.deepEqual(impact.countJourneys([]), { received: 0, saved: 0, late: 0, answeredError: 0, limit: 0, failed: 0, unknown: 0, emailsSent: 0, emailsFailed: 0, emailsLater: 0, emailsUnknown: 0, answeredLater: 0, answeredUnread: 0, slowestMs: null, slowestAtLeast: false });
+    // an email that went out later. null: none did, missing: not known
+    const at = new Date(T0 + HOUR), saved = (outcome, more) => row(T0, outcome, { feedback_id: 9, ...more });
+    const later = impact.countJourneys([saved('error', { emailed_at: at }), saved('error', { emailed_at: null }), saved('error'), saved('saved', { email_state: 'failed', emailed_at: at }), saved('saved', { email_state: 'failed', emailed_at: null }), saved('client_gone', { emailed_at: at }), saved('client_gone', { emailed_at: null })]);
+    assert.deepEqual([later.answeredError, later.answeredLater, later.answeredUnread, later.emailsFailed, later.emailsLater, later.emailsSent, later.emailsUnknown], [3, 1, 1, 2, 1, 1, 1]);
 });
 
 test('a saved sign off with a stage time missing only gives "at least" its total', () => {

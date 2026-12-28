@@ -742,10 +742,17 @@ function miFalseHint(inc) {
     return base + ' A few false alarms in a row make "' + label + '" less sensitive.';
 }
 
+// whether the open panel is about this incident. A question about one goes away when Back or Forward opened another
+const miPanelShows = (id) => incidentsPageOpen() && mi.faultId === String(id);
+
 // it closes the incident and cannot be taken back on the page, so one slip of the finger is not enough
 async function miAskFalse(id, el) {
-    const inc = incidentFind(id);
-    if (!inc || !(await uiConfirm({ title: 'Mark this as a false alarm?', message: miFalseHint(inc) + ' Choose it only when nothing was wrong.', confirmText: 'False alarm' }))) return;
+    const inc = incidentFind(id), still = () => miPanelShows(id);
+    if (!inc || !(await uiConfirm({
+        title: 'Mark this as a false alarm?', confirmText: 'False alarm', still,
+        message: '"' + miNoStop(incidentText(String(inc.title || 'Incident #' + id))) + '", found ' + miAt(inc.opened_at) + '.\n' + miFalseHint(inc) + ' Choose it only when nothing was wrong.'
+    }))) return;
+    if (!still()) { showNotification('Nothing was changed, because the page does not show this incident any more.', 'warning'); return; }
     // the panel can be drawn again behind the window; the keyboard waits for the button that is there now
     const button = el && !el.isConnected ? document.querySelector('#mt-fault [data-act="false"]') : el;
     incidentAction(id, 'verdict', button, { verdict: 'false-alarm' });
@@ -1510,6 +1517,9 @@ function miFileKept(key) {
     // a visitor count that could not be read, was made while the incident was open, or did not cover the hour after it yet
     const imp = entry.file.impact, copy = miFileCopy(entry);
     if (!imp || imp.both === null || imp.visitors === 'unread' || imp.open || (imp.after && (imp.after.lookedMs < 3600000 || imp.after.alone === null))) return false;
+    // an email that is missing can still be sent by staff, also on another PC
+    const waits = (n) => Boolean(n) && (n.answeredError > n.answeredLater || n.emailsFailed > n.emailsLater || n.emailsUnknown > 0), first = imp.after && imp.after.firstSignOff;
+    if (waits(imp.during) || waits(imp.both && imp.both.recorded) || (first && first.email === 'failed' && !first.emailLater)) return false;
     return Boolean(copy && copy.state === 'final' && miFileCur(key) === entry.ep);
 }
 

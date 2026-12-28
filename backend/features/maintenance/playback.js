@@ -152,11 +152,19 @@ function walksOf(walks, reasons) {
         return { t, known: walkKnownAt(t, steps, detail), state: r.state, trigger: r.run_trigger, steps: withReasons(steps, detail) };
     });
 }
-// Only the path checks of a stretch. to: until when all of them are here, because the list has a limit
+const healthSql = (some) => `SELECT check_key, UNIX_TIMESTAMP(checked_at) * 1000 AS t, status, summary FROM health_check_results WHERE ${some ? 'check_key IN (?) AND ' : ''}checked_at >= ? AND checked_at <= ? ORDER BY checked_at LIMIT ?`;
+const healthOf = (rows) => rows.map((r) => ({ key: r.check_key, t: ms(r.t), status: r.status, summary: r.summary || '' }));
+// Only the path checks of a stretch. to: until when all of them are here, because the list has a limit. stepTimes: whether the
+// reasons of their steps are here too
 async function walksBetween(from, to, ask) {
     const params = [new Date(from), new Date(to), MAX_WALKS], [rows, reasons] = await Promise.all([ask(WALKS_SQL, params), ask(REASONS_SQL, params).catch(() => null)]);
     const walks = walksOf(rows, reasons);
-    return { walks, to: walks.length < MAX_WALKS ? to : walks[walks.length - 1].t };
+    return { walks, to: walks.length < MAX_WALKS ? to : walks[walks.length - 1].t, stepTimes: reasons !== null };
+}
+// The same for the checks of System Health with these names
+async function healthBetween(checks, from, to, ask) {
+    const health = healthOf(await ask(healthSql(true), [checks, new Date(from), new Date(to), MAX_WALKS]));
+    return { health, to: health.length < MAX_WALKS ? to : health[health.length - 1].t };
 }
 
 // A sign off that is not saved ('down', the database) and a photo that is not ('warn', the server PC) are one incident, and
@@ -227,7 +235,7 @@ async function load(from, to, { saved = null, journeys = twinFeed.between, readE
     // the journeys. The other way round it would be in neither. null when it cannot be read
     const alone = saved ? Promise.resolve().then(() => saved(from, to)).catch(() => null) : Promise.resolve();
     const [health, walks, incidents, load, traces, snaps, reasons] = await Promise.all([
-        part(ask(`SELECT check_key, UNIX_TIMESTAMP(checked_at) * 1000 AS t, status, summary FROM health_check_results WHERE ${past ? 'check_key IN (?) AND ' : ''}checked_at >= ? AND checked_at <= ? ORDER BY checked_at LIMIT ?`, [...(past ? [past.checks] : []), new Date(from - LEAD_MS), new Date(to), MAX_HEALTH])),
+        part(ask(healthSql(!!past), [...(past ? [past.checks] : []), new Date(from - LEAD_MS), new Date(to), MAX_HEALTH])),
         part(ask(WALKS_SQL, [new Date(from - LEAD_MS), new Date(to), MAX_WALKS])),
         part(ask("SELECT id, fingerprint, detector, kind, subject, severity, title, JSON_UNQUOTE(JSON_EXTRACT(evidence, '$.state')) AS state, JSON_UNQUOTE(JSON_EXTRACT(evidence, '$.since')) AS since, UNIX_TIMESTAMP(opened_at) * 1000 AS opened, UNIX_TIMESTAMP(resolved_at) * 1000 AS closed, verdict, UNIX_TIMESTAMP(verdict_at) * 1000 AS verdict_t, UNIX_TIMESTAMP(last_seen_at) * 1000 AS seen FROM incidents WHERE opened_at <= ? AND (resolved_at IS NULL OR resolved_at >= ?" + (past ? ' OR ' + ANSWERED_BY : '') + ') ORDER BY opened_at DESC LIMIT ?', [new Date(past ? past.until : to), new Date(from), ...(past ? [new Date(from).toISOString()] : []), MAX_INCIDENTS])),
         // a sample can be up to 10 minutes apart (the Hardware page setting); a table that cannot be read only loses the bars.
@@ -255,7 +263,7 @@ async function load(from, to, { saved = null, journeys = twinFeed.between, readE
     return {
         from,
         to,
-        health: health && health.map((r) => ({ key: r.check_key, t: ms(r.t), status: r.status, summary: r.summary || '' })),
+        health: health && healthOf(health),
         walks: walks && walked,
         ...(past ? { stepTimes: reasons !== null } : {}), // how long each step of a path check took
         snaps: snaps === null ? null : snaps.map(snapOf),
@@ -280,5 +288,5 @@ async function load(from, to, { saved = null, journeys = twinFeed.between, readE
     };
 }
 
-module.exports = { span, load, walksBetween, stepsOf, snapOf, withReasons, spansOf, MAX_SPAN_MS, MAX_AGE_MS, LEAD_MS };
+module.exports = { span, load, walksBetween, healthBetween, stepsOf, snapOf, withReasons, spansOf, MAX_SPAN_MS, MAX_AGE_MS, LEAD_MS };
 // <Jun Kai end>
