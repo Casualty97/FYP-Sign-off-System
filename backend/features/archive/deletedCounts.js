@@ -141,7 +141,7 @@ async function stillThere(table, ids) {
 // visitors: the condition on users for the visitors of these rows that go with them, so that none is left behind.
 // When the commit gets no answer, the database is asked what happened. error.commitUnknown: it could not be read either
 function deleteWhere(table, where, params, callback, visitors = null) {
-    const sent = { count: 0, ids: [], texts: [], notCleared: '' };
+    const sent = { count: 0, ids: [] };
     // the store loads before the transaction, because loading needs a connection of its own
     const ready = table === 'feedback' ? cacheStore().ensureReady().catch(() => {}) : Promise.resolve();
     ready.then(() => saveGate.deleteStep((checkpoint) => new Promise((resolve, reject) => {
@@ -165,9 +165,9 @@ function deleteWhere(table, where, params, callback, visitors = null) {
                     if (left.length) texts.push(...await typedTexts({ all }, (await all('SELECT id FROM feedback WHERE user_id IN (?)', [left.map((user) => user.id)])).map((row) => row.id)));
                     await deleteCounted({ all, run }, 'users', left.map((user) => user.id));
                 }
-                const notCleared = await forget(texts, all);
+                Object.assign(sent, { texts, notCleared: await forget(texts, all) });
                 await checkpoint();
-                return Object.assign(sent, { count, ids, texts, notCleared });
+                return Object.assign(sent, { count, ids });
             })().then((result) => { finish(null, result); }, (error) => { finish(error); });
         }, (error, result) => (error ? reject(error) : resolve(result)));
     }), { maxTries: 3, waitMs: 20 * 1000 })).catch(async (error) => {
