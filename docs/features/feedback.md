@@ -26,7 +26,7 @@ What the public forms accept (backend/features/feedback/formInput.js, checked be
 - Without AI, a list of words decides whether a pledge waits for approval on the pledge board. A complaint word counts only where a word begins, so "whenever" is not "never" and "phosphate" is not "hate". The end of the word stays open: "hated" and "problems" still wait. tests/unit/pledgeWords.test.js also checks that nobody waits because of a pledge that the kiosk suggests.
 - The two photo routes leave out what is not text and cut the name, device and theme they put into the file name. A lost and found report with a field that is not text is refused.
 - They store only a real PNG or JPEG, whatever the sender calls it: `isPngOrJpeg` in backend/core/photoFiles.js looks at the first bytes. The page always sends PNG, also for a photo that was uploaded on a phone. Anything else is refused with status 400 before it is written, and the visitor reads a sentence that asks for a new photo. A boomerang comes as its frames, so a finished GIF is refused too.
-- Why: an error inside a database callback ends the whole server, and before this check one request with a list as the pledge caused such an error. tests/unit/publicForms.test.js sends every field with every wrong kind of value through the real routes.
+- Why: an error inside a database callback of a visitor's request ends the whole server (one of the admin page only ends its own request, see aiops.md), and before this check one request with a list as the pledge caused such an error. tests/unit/publicForms.test.js sends every field with every wrong kind of value through the real routes.
 
 Whose photo a sign off may name (backend/features/feedback/photoOwner.js):
 
