@@ -166,8 +166,9 @@ function placeOf(s, inc, read, T, saved) {
     const next = looks.find((r) => r.t > began && r.bad === false), end = s.past ? s.answeredBy ?? s.to : Infinity;
     const failed = looks.filter((r) => r.bad && r.t >= began - SEC && r.t <= end + SEC && (!next || r.t < next.t)), row = failed[failed.length - 1];
     // the two checks nearest to T that show it. A row has whole seconds, rounded, so one within a second of T is neither, and the
-    // one of the first check can have the next minute
-    const before = failed.filter((r) => r.by + SEC < T).pop(), after = failed.find((r) => r.at - SEC > T);
+    // one of the first check can have the next minute. One after the hour does not show that it was there at T: the alarm counts
+    // failed checks in a row over a night without any
+    const before = failed.filter((r) => r.by + SEC < T).pop(), after = failed.find((r) => r.at - SEC > T && r.t <= read.to);
     const when = (r) => (Math.abs(r.t - began) <= SEC ? began : r.t);
     const seen = s.answeredBy !== null ? s.to : inc.lastSeen >= began && inc.lastSeen <= s.to ? inc.lastSeen : null, last = !s.past ? (row && !cut ? when(row) : null) : seen === null ? null : Math.max(seen, row ? row.t : seen);
     const until = Math.max(seen ?? s.to - Math.max(5 * MIN, 3 * SEC * (Number(settings.read().intervalSeconds) || 0)), row ? row.at : -Infinity);

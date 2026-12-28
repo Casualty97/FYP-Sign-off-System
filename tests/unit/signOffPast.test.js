@@ -1020,10 +1020,20 @@ test('how a path fault closed after the hour goes by the last check before that'
     assert.equal(await closing([[55, 'ok'], [101, 'ok']], { fail: () => true }), 'by-itself', 'the later ones could not be read');
 });
 
+test('a failed path check after the hour does not show that a fault was there: the alarm also counts over a night without checks', async () => {
+    const night = { faults: [on(START, 600, -5)], walks: runs('start', [-10, 'ok'], [-5], [600]) }, says = (lines) => lines.filter((l) => l.includes('A check found it.')), same = rowOf({ ...FAILED, outcome: 'error' });
+    assert.deepEqual(says((await askedFor(night, rowOf())).after), []);
+    const known = await askedFor({ faults: [on({ ...SAVE }, 600, -5)], walks: runs('save', [-10, 'ok', -10], [-5], [600]) }, same);
+    assert.equal(known.s.during, null);
+    assert.deepEqual(says(known.after).map((l) => l.includes(`It had begun by 10:25 am. The last check that failed ran at 8:30 pm. So ${NOBODY}`)), [true]);
+    // one in the hour does, also when the fault was only found later
+    assert.equal((await askedFor({ ...night, walks: runs('start', [-10, 'ok'], [-5], [59], [600]) }, rowOf())).s.during, true);
+});
+
 test('path checks after the hour that did not come: what they would tell is not told', async () => {
     const rows = { faults: [on(START, 70, -5)], walks: runs('start', [-5], [65], [70]) }, same = rowOf({ ...FAILED, outcome: 'error' });
     const good = await askedFor(rows, same), unread = await askedFor(rows, same, { fail: (text) => text.includes('run_trigger') });
-    assert.deepEqual([[good.s.during, good.s.last === at(70), good.s.unread], [unread.s.during, unread.s.last, unread.s.unread]], [[true, true, undefined], [null, null, true]]);
+    assert.deepEqual([[good.s.during, good.s.last === at(70), good.s.unread], [unread.s.during, unread.s.last, unread.s.unread]], [[null, true, undefined], [null, null, true]]);
     // without the reasons nobody knows when a save was tested, so its check says nothing
     const tested = { faults: [on(SAVE, 200, 195)], walks: runs('save', [64, 'ok', 64], [195], [200]) };
     assert.equal((await askedFor(tested, same, { fail: (text) => text.includes('IS NOT NULL') })).s.during, null);
