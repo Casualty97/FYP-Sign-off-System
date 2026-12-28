@@ -22,11 +22,15 @@ const open = new Map(); // hash of the visitor -> { words, visitorNumber, trace,
 const hash = (parts) => crypto.createHmac('sha256', key).update(JSON.stringify(parts)).digest('base64');
 const small = (value) => String(value || '').trim().toLowerCase();
 
+// The page saves a framed photo once, and the server gives it a name that no other photo has. So while a name or an email is
+// missing, the same framed photo says that it is the same visitor
+const framedOf = ({ email, name, processedPhotoId }) => (small(email) && small(name) ? '' : String(processedPhotoId || ''));
+
 // The visitor is the email and the name, as in the save. The words also say whether there is a photo: a visitor who took it
-// out must not read that this version is saved. Its name says nothing, because the page saves the raw photo again at every tap
+// out must not read that this version is saved. The name of the raw photo says nothing, the page saves it again at every tap
 function hashesOf({ email, name, pledge, answers, q1, q2, q3, photoId, processedPhotoId }) {
     const words = hash([Boolean(photoId || processedPhotoId), pledge, ...[q1, q2, q3, ...Object.entries(answers || {}).flat()].map((value) => answerText(value))]);
-    return { words, visitor: hash([small(email), small(name)]) };
+    return { words, visitor: hash([small(email), small(name), framedOf({ email, name, processedPhotoId })]) };
 }
 
 // Looks now how the first try of this visitor ended. Called before the line of saves, so that nobody else waits for
@@ -36,7 +40,7 @@ async function askAgain(userData) {
     return entry ? { entry, answer: await entry.commit.look() } : null;
 }
 
-// A sign off without a name can come from somebody else with the same email, a family for example, and nothing in it says so.
+// Without a name and a framed photo it can come from somebody else with the same email, a family for example, and nothing says so.
 // It is not saved twice and nobody is thanked for the sign off of another one: the visitor reads what is true for both.
 // Another email and not a name: with the normal limit of 1 a day for each email, a name would only lead to "try again tomorrow"
 const ALREADY_SAVED = 'This email address and these answers are saved already. If you sent them, you are done. If somebody else did, go back, use your own email address and submit again.';
@@ -52,7 +56,7 @@ function firstTry(userData, asked) {
     if (answer === 'not-saved' || (answer === 'saved' && entry.words !== words)) return null;
     traceContext.note(traceContext.current(), 'same_again', entry.trace);
     if (!answer) throw Object.assign(new Error('It is still not known whether the first try of this sign off was saved'), { commitUnknown: true });
-    return { feedbackId: entry.commit.feedbackId, visitorNumber: entry.visitorNumber, entry, anybody: !small(userData.name) };
+    return { feedbackId: entry.commit.feedbackId, visitorNumber: entry.visitorNumber, entry, anybody: !small(userData.name) && !framedOf(userData) };
 }
 
 // True for the first answer that says "saved": only that one tells the walls and sends the email
@@ -92,10 +96,10 @@ async function emailIsDue(id, userData, get, sending) {
 }
 
 // error: from withTransaction (core/db.js). A visitor number that could not be read is left out: null would be visitor 0.
-// Without an email nothing is kept: on a shared tablet two visitors can have the same name, or none, and tap the same
-// choices, and the second one would be thanked for the sign off of the first
+// Without an email and a framed photo nothing is kept: on a shared tablet two visitors can have the same name, or none, and tap
+// the same choices, and the second one would be thanked for the sign off of the first
 function remember(userData, error) {
-    if (!error.later || !small(userData.email)) return;
+    if (!error.later || !(small(userData.email) || framedOf(userData))) return;
     const { visitor, words } = hashesOf(userData);
     const entry = { words, visitorNumber: userData.visitorNumber ?? undefined, trace: traceContext.current(), commit: error.later };
     const forget = () => { if (open.get(visitor) === entry) open.delete(visitor); };

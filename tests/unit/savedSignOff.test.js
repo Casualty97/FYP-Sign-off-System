@@ -638,6 +638,33 @@ test('a second tap while the thank you email is switched off: staff can send one
     assert.deepEqual([kiosk.told, kiosk.mails.length, kiosk.queries.filter(({ sql }) => /^SELECT email_sent, photo_path/.test(sql)).length], [1, 0, 0]);
 });
 
+test('no name or no email, and a framed photo: the same photo is the same visitor, another photo is somebody else, and everybody who is thanked has a row', async () => {
+    const files = ['photos/raw1.png', 'photos/raw2.png', 'photos/raw3.png', 'processed/mine.png', 'processed/other.png'];
+    const first = { photoId: 'raw1.png', processedPhotoId: 'mine.png' };
+    for (const who of [{ name: '' }, { email: '' }, { name: ' ', email: ' ' }]) {
+        const kiosk = open({ settings: (config) => { config.validationRules = { ...config.validationRules, emailRequired: false, nameRequired: false }; } });
+        for (const file of files) {
+            fs.mkdirSync(path.join(kiosk.uploads, path.dirname(file)), { recursive: true });
+            fs.writeFileSync(path.join(kiosk.uploads, file), 'a picture');
+        }
+        const tap = (photo) => signOff(kiosk, { session: { ownUploads: files }, photoSkipped: false, ...who, ...photo });
+        cut(kiosk);
+        assert.match((await tap(first)).body.message, GONE);
+        assert.match((await tap({ ...first, photoId: 'raw2.png' })).body.message, GONE, 'the page saved the raw photo again');
+        assert.equal(kiosk.commits, 1);
+        const other = { photoId: 'raw3.png', processedPhotoId: 'other.png' };
+        assert.equal((await tap(other)).status, 200, 'somebody else does not wait for the first one');
+        assert.equal(kiosk.commits, 2);
+        kiosk.look = HERE;
+        await until(() => kiosk.table.length === 2);
+        const again = await tap({ ...first, photoId: 'raw2.png' });
+        assert.deepEqual([again.status, again.body.success, kiosk.commits], [200, true, 2], 'thanked, and not saved again');
+        assert.equal((await tap(other)).status, 200);
+        assert.equal(kiosk.commits, 3, 'that one was never unknown, so nothing is remembered of it');
+        assert.equal(kiosk.mails.length, 'email' in who ? 0 : 3);
+    }
+});
+
 test('without an email nobody is taken for an earlier visitor, or the next one with the same choices is thanked and not saved', async () => {
     for (const visitor of [{ email: '', name: '' }, { email: ' ', name: 'Siti' }]) {
         const kiosk = open({ settings: (config) => { config.validationRules = { ...config.validationRules, emailRequired: false, nameRequired: false }; } });
