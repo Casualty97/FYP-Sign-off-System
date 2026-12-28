@@ -12,6 +12,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { read, count, createRealSaves, NEWEST, NEWEST_SQL } = require('../../backend/features/maintenance/realSaves');
 const { decide, tabletsOf } = require('../../backend/features/maintenance/readiness');
+const { createRunner } = require('../../backend/features/maintenance/runner');
 const { tabletsCheck, SAVES } = require('./helpers/readiness');
 
 globalThis.maintenanceDependencies = require('../../backend/features/maintenance/dependencies');
@@ -201,6 +202,28 @@ function page({ kinds = [ERROR, ERROR, ERROR], recording = () => true } = {}) {
     return { db, now: saves.now };
 }
 const brief = ({ state, why, n, readAt }) => [state, why || n, readAt];
+
+test('the check and the answer together, with no page open: one step without an answer ends no warning, a database that was away does', async () => {
+    for (const [away, warns] of [[false, true], [true, false]]) {
+        const { db, now } = page({ kinds: [] }), ok = { state: 'ok', ms: 5, summary: 'fine', detail: null };
+        let failing = false;
+        const steps = Object.fromEntries(['start', 'db', 'questions', 'save', 'mail'].map((key) => [key, async () => (key === 'db' && failing ? { ...ok, state: 'down' } : ok)]));
+        const runner = createRunner({ steps, now: () => db.clock, onFault: () => now() });
+        db.clock = NOW - 5 * MIN;
+        await runner.runNow();
+        // three fail, then the check does. While the database is away their journeys wait, and nobody can read
+        Object.assign(db, { clock: NOW, kinds: [ERROR, ERROR, ERROR], mode: away ? 'fail' : 'ok' });
+        failing = true;
+        await runner.runNow();
+        Object.assign(db, { clock: NOW + 5 * MIN, mode: 'ok' });
+        failing = false;
+        await runner.runNow();
+        for (const later of [0, 3 * 60 * MIN]) {
+            db.clock += later;
+            assert.deepEqual((({ n, warns: told }) => [n, told])(await now(runner.endedFaults())), [3, warns], away ? 'the database was away' : 'nobody was saved since');
+        }
+    }
+});
 
 test('the page asks the server which journeys wait in memory', async () => {
     const db = require.resolve('../../backend/core/db'), was = require.cache[db], off = process.env.SIGNOFF_TRACE;
