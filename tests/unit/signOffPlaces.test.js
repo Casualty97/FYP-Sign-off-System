@@ -148,6 +148,8 @@ test('every place says the same about the newest sign offs, whatever else is goi
                 // the cards of faults: the lines after what the fault itself means. Nothing in them depends on another fault
                 const rows = (alone ? [KIOSK, CPU, TABLET, SLOW, ...(FAULT_OF[checked] || [])] : []).map((inc) => { context.inc = inc; return run('miEffectRows(inc)').map(([tone, text]) => ({ tone, text })); });
                 const cards = rows.flatMap((list) => list.slice(1)), means = rows.map((list) => list[0].text).join(' ');
+                // the cards of the kiosk server and of the CPU speak of the checks only when the steps of a sign off passed. Email is none of them
+                for (const list of rows.slice(0, 2)) assert.equal(/The latest sign off checks passed\./.test(list.map((c) => c.text)), !own && !['the database fails', 'no check yet'].includes(checked) && !(a.warns && open.open !== false), at);
                 const hours = [...(alone ? run('policyCard()') : '').matchAll(/<li class="is-(\w+)">.*?<span>(.*?)<\/span>/g)].map((m) => ({ tone: m[1], text: plain(m[2]) })).filter((c) => /sign off/i.test(c.text));
                 cards.push(...hours);
                 // the panel behind the card of the step
