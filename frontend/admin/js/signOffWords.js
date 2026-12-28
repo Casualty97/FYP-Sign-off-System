@@ -30,7 +30,7 @@ const SO_FIRST = {
 };
 const soDay = (ms) => new Intl.DateTimeFormat('en-SG', { timeZone: 'Asia/Singapore', dateStyle: 'short' }).format(ms);
 
-// A second tap that belongs to this sign off got the thank you page: only that answer writes something about the email into
+// A second tap that belongs to this sign off got the thank you page, or read that it is saved already: only that answer writes something about the email into
 // a row whose first answer was an error. The row does not say more about it
 const soSecondTry = (t) => (t.outcome === 'error' || t.outcome === 'save_unknown') && !!t.email_state && rfSaveState(t) === 'saved';
 
