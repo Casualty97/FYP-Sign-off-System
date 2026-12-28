@@ -167,6 +167,13 @@ test('a server that was killed while it wrote: the next start deletes the file, 
     cannot(t, (file) => file.endsWith('.partial'));
     await recover();
     assert.deepEqual(how(id), ['interrupted', 'partial'], 'another program holds it');
+    t.mock.restoreAll();
+
+    fresh();
+    id = killed();
+    t.mock.method(fs.promises, 'readdir', async () => { throw errorOf('EIO'); });
+    await recover();
+    assert.deepEqual(how(id), ['interrupted', 'partial'], 'nobody can look into the folder after the delete');
 });
 
 test('no file is named when there was none', async () => {
