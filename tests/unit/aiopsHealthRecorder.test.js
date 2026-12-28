@@ -381,10 +381,10 @@ test('a failed mail login is tried again 5 minutes later with a new login, at mo
 });
 
 test('a mail account that got lost stays down, and an answer that is not known is asked for again in the next round', async () => {
-    const gone = { key: 'email', status: 'down', summary: 'The saved mail account is gone', detail: { state: 'gone' }, latencyMs: null };
+    const gone = { key: 'email', status: 'down', summary: 'The saved mail account is gone', detail: { code: 'gone' }, latencyMs: null };
     const lost = fakes({ email: gone });
     assert.equal((await lost.recorder.runNow()).results.find((r) => r.key === 'email').status, 'down');
-    let mail = { key: 'email', status: 'unknown', summary: 'Not known', detail: { state: 'not-known' }, latencyMs: null };
+    let mail = { key: 'email', status: 'unknown', summary: 'Not checked yet', detail: { code: 'not-checked' }, latencyMs: null };
     const { recorder, calls, advance } = fakes({ email: () => mail });
     for (let round = 1; round <= 8; round++, advance(60 * 1000)) {
         assert.equal((await recorder.runNow()).results.find((r) => r.key === 'email').status, 'unknown');

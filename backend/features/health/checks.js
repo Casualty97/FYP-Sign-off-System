@@ -170,12 +170,13 @@ function checkKiosk() {
 // MySQL ends a question after 2 seconds itself: while a table is locked they would pile up and take every connection
 const HAD_ACCOUNT = ['SELECT /*+ MAX_EXECUTION_TIME(2000) */ 1 AS found FROM feedback WHERE email_sent_at >= NOW() - INTERVAL 30 DAY LIMIT 1',
     "SELECT /*+ MAX_EXECUTION_TIME(2000) */ 1 AS found FROM health_check_results WHERE check_key = 'email' AND status = 'ok' AND checked_at >= UTC_TIMESTAMP() - INTERVAL 30 DAY LIMIT 1"];
-// The answer of the check when an account was there, or when nobody knows, and null when there was none
-async function lostAccount(base) {
+const notChecked = (hint, error) => ({ status: 'unknown', summary: 'Not checked yet', detail: { code: 'not-checked', hint, ...(error ? { error } : {}) } });
+const ENTER = 'A System Admin has to enter the account again on the Mail Account page';
+async function neverOrLost() {
     const answers = await Promise.all(HAD_ACCOUNT.map((sql) => withTimeout(query('all', sql, []), 2000, 'MySQL').then((rows) => rows.length > 0, (error) => error.message)));
-    if (answers.includes(true)) return { ...base, status: 'down', summary: 'The saved mail account is gone', detail: { state: 'gone', hint: 'Enter it again on the Mail Account page' }, latencyMs: null };
+    if (answers.includes(true)) return { status: 'down', summary: 'The saved mail account is gone', detail: { code: 'gone', hint: ENTER } };
     const error = answers.find((answer) => answer !== false);
-    return error === undefined ? null : { ...base, status: 'unknown', summary: 'Not known whether a saved mail account got lost, because the database did not say', detail: { state: 'not-known', error }, latencyMs: null };
+    return error === undefined ? null : notChecked('The database did not say whether a mail account got lost', error);
 }
 // <Jun Kai end>
 
@@ -196,9 +197,9 @@ async function checkEmail(force = false) {
     const base = { key: 'email', label: 'Email (SMTP)' };
     const mark = emailConfigMark(); // the answer about one mail account says nothing about the next one
     if (!force && emailCache.result && emailCache.mark === mark && Date.now() - emailCache.at < EMAIL_CACHE_MS) return { ...emailCache.result, cached: true };
-    const lost = mailAccount.ofFile() === 'not-set-up' ? await lostAccount(base) : null;
-    if (lost?.status === 'unknown') return lost; // not kept: the next check asks again
-    const result = lost || await tryLogin(base);
+    const lost = mailAccount.ofFile() === 'not-set-up' ? await neverOrLost() : null;
+    if (lost?.status === 'unknown') return { ...base, latencyMs: null, ...lost }; // not kept: the next check asks again
+    const result = lost ? { ...base, latencyMs: null, ...lost } : await tryLogin(base);
     emailCache = { at: Date.now(), result, mark };
     return result;
 }

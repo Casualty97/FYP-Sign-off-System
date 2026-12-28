@@ -157,7 +157,7 @@ test('a mail account that got lost is found within half an hour, by the emails o
         t.mock.timers.reset();
         const { seen, incident, email } = await halfAnHour(t, SHIPPED, (sql) => (trace.test(sql) ? [{ found: 1 }] : undefined));
         assert.deepEqual(seen, ['down', 'down', 'down', '-', '-', '-']);
-        assert.deepEqual([email.summary, email.detail.state], ['The saved mail account is gone', 'gone']);
+        assert.deepEqual([email.summary, email.detail.code], ['The saved mail account is gone', 'gone']);
         assert.match(incident.explanation, /Last message: The saved mail account is gone$/);
     }
 });
@@ -179,9 +179,9 @@ test('while the database does not say it, it is not known whether an account got
     const answer = (sql) => (!SENT.test(sql) && !LOGGED_IN.test(sql) ? undefined : broken && LOGGED_IN.test(sql) ? new Error('Table is locked') : []);
     const { seen, incident, email, checkEmail } = await halfAnHour(t, SHIPPED, answer);
     assert.deepEqual([seen, incident], [Array(6).fill('unknown'), undefined]);
-    assert.deepEqual([email.summary, email.detail], ['Not known whether a saved mail account got lost, because the database did not say', { state: 'not-known', error: 'Table is locked' }]);
+    assert.deepEqual([email.summary, email.detail], ['Not checked yet', { code: 'not-checked', hint: 'The database did not say whether a mail account got lost', error: 'Table is locked' }]);
     broken = false;
-    assert.equal((await checkEmail()).detail.state, undefined, 'the answer is not kept');
+    assert.equal((await checkEmail()).detail.code, undefined, 'the answer is not kept');
     // a database that never answers is waited for 2 seconds
     t.mock.method(require('../../backend/core/db'), 'all', () => {});
     const asked = checkEmail(true);
