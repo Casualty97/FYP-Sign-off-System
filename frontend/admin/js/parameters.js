@@ -97,7 +97,7 @@ function setParameterControl(control, values) {
     const value = values.get(parameterControlKey(control));
     if (value === undefined || value === parameterControlValue(control)) return;
     control[control.type === 'checkbox' || control.type === 'radio' ? 'checked' : 'value'] = value;
-    control.dispatchEvent(new Event(control.options ? 'change' : 'input', { bubbles: true })); // the previews, the numbers beside a slider, and the width and height below Screen size
+    control.dispatchEvent(new Event('input', { bubbles: true })); // the previews and the numbers beside a slider
 }
 
 // a setting in the words of the page: step, heading, label
@@ -114,7 +114,8 @@ async function takeSavedParameters(saved, before = parameterSnapshot) {
     const older = [parameterSnapshot, parameterLoaded, parameterForm], mine = parameterValues();
     populateParameterForm(saved);
     const now = parameterSnapshot, controls = parameterControls(), at = (values, control) => values.get(parameterControlKey(control));
-    const parts = (control) => controls.filter((one) => parameterSettingKey(one) === parameterSettingKey(control));
+    const settings = new Map(controls.map((control) => [parameterSettingKey(control), []])), parts = (control) => settings.get(parameterSettingKey(control));
+    controls.forEach((control) => parts(control).push(control)); // the fields of each setting
     const words = (control, values) => { // a setting in words: 60 minutes, or Custom width and height 7 × 2. Another screen size has no sides of its own
         const fields = parts(control), [first, ...rest] = fields.map((one) => [...(one.options || [])].find((option) => option.value === at(values, one))?.textContent.trim() ?? at(values, one));
         return first && rest.length && (!fields[0].options || at(values, fields[0]) === 'custom') ? `${first} ${rest.join(' × ')}` : first;

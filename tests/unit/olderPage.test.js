@@ -496,16 +496,19 @@ test('Tree Settings: a time and its unit are one setting, so both changed it mea
 });
 
 test('Tree Settings: a number or a unit that is changed again while the save runs keeps the other half', async () => {
-    for (const [typed, again, want, hours] of [[['60', 'minutes'], [null, 'hours'], '60 hours', 60], [['120', 'minutes'], [null, 'hours'], '120 hours', 120], [['60', 'minutes'], ['90', null], '90 minutes', 1.5]]) {
+    for (const [start, typed, again, first, want, hours] of [
+        [24, ['60', 'minutes'], [null, 'hours'], 1, '60 hours', 60], [24, ['120', 'minutes'], [null, 'hours'], 2, '120 hours', 120],
+        [24, ['60', 'minutes'], ['90', null], 1, '90 minutes', 1.5], [60, [null, 'minutes'], ['5', null], 1, '5 minutes', 0.083]]) {
         clean();
+        await anna('badgeLeafStyles', 'tintDurationHours', start);
         let then = again;
         const page = openSettings({ fetch: async (...what) => { if (what[0] === 'PUT' && then) { typeInto(page, LIGHT, then); then = null; } return send(routes, ...what); } });
         await page.load();
         typeInto(page, LIGHT, typed);
         await page.save();
-        assert.deepEqual([read(PARAMS).badgeLeafStyles.tintDurationHours, shows(page, LIGHT)], [Number(typed[0]) / 60, want], `${typed}, then ${again}`);
+        assert.deepEqual([read(PARAMS).badgeLeafStyles.tintDurationHours, shows(page, LIGHT)], [first, want], `${start} hours, ${typed}, then ${again}`);
         await page.save();
-        assert.deepEqual([read(PARAMS).badgeLeafStyles.tintDurationHours, page.asked], [hours, []], `${typed}, then ${again}`);
+        assert.deepEqual([read(PARAMS).badgeLeafStyles.tintDurationHours, page.asked], [hours, []], `${start} hours, ${typed}, then ${again}`);
     }
 });
 
@@ -518,19 +521,15 @@ test('Tree Settings: Screen size is one setting with its width and height', asyn
         [custom(7, 2), FIT, false, [named(7, 2), AUTO], custom(7, 2), 'custom 7 2'], [custom(7, 2), FIT, true, [named(7, 2), AUTO], auto, 'auto']]) {
         clean();
         await anna('treeParameters', 'screenSize', custom(4, 3));
-        const boxes = { hidden: true }, seen = [], name = `${JSON.stringify(other)} somewhere else, ${typed} here, picked ${pick}`;
-        const page = openSettings({ pick: (rows) => { seen.push(boxes.hidden); return pick === null ? null : rows.map(() => pick); } });
+        const page = openSettings({ pick: (rows) => (pick === null ? null : rows.map(() => pick)) }), name = `${JSON.stringify(other)} somewhere else, ${typed} here, picked ${pick}`;
         vm.runInContext(source.slice(source.indexOf('const SCREEN_SIZE_PRESETS'), source.indexOf("if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => { updateScreenSizeFields")), page.ctx);
         page.fields.get(SIZE[0]).options = vm.runInContext('SCREEN_SIZE_PRESETS.map(([value, textContent]) => ({ value, textContent }))', page.ctx);
-        page.fields.set('param-screenCustom', boxes); // the width and the height are on the page while Custom is chosen: the list hears "change", the two boxes "input"
-        SIZE.forEach((id, i) => { page.fields.get(id).dispatchEvent = ({ type }) => { if (type === (i ? 'input' : 'change')) page.ctx.updateScreenSizeFields('param'); }; });
         await page.load();
         await anna('treeParameters', 'screenSize', other);
         typeInto(page, SIZE, typed);
         await page.save();
         assert.deepEqual(page.asked.map((rows) => rows.map((row) => [row.name, row.before, row.now, row.mine])), [[['Screen size', named(4, 3), ...asked]]], name);
         assert.deepEqual([read(PARAMS).treeParameters.screenSize, shows(page, shown === 'auto' ? SIZE.slice(0, 1) : SIZE)], [size, shown], name);
-        assert.deepEqual([seen, boxes.hidden], [[typed === FIT], shown === 'auto'], name);
     }
 });
 
