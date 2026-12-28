@@ -984,7 +984,7 @@ test('two times that are not on the same day in Singapore each get their date, a
         assert.equal((await outage(since, since + minutes * MINUTE)).title, `Database down for ${text}`);
     }
     // the times are cut to the minute, so the length is the one between the two times that are shown
-    for (const [from, seconds, text, shown] of [[0, 3576, '59 minutes', '10:00 am to 10:59 am'], [0, 7236, '120 minutes', '10:00 am to 12:00 pm'], [50, 7230, '2 hours 1 minute', '10:00 am to 12:01 pm'], [50, 70, '2 minutes', '10:00 am to 10:02 am'], [10, 30, '1 minute', '10:00 am to 10:00 am']]) {
+    for (const [from, seconds, text, shown] of [[0, 3576, '59 minutes', '10:00 am to 10:59 am'], [0, 7236, '120 minutes', '10:00 am to 12:00 pm'], [50, 7230, '2 hours 1 minute', '10:00 am to 12:01 pm'], [50, 70, '2 minutes', '10:00 am to 10:02 am'], [10, 30, 'less than a minute', '10:00 am to 10:00 am'], [40, 59, 'less than a minute', '10:00 am to 10:01 am'], [40, 60, '1 minute', '10:00 am to 10:01 am']]) {
         const since = START + 300 * DAY + seconds * DAY + from * 1000, row = await outage(since, since + seconds * 1000);
         assert.deepEqual([row.title, row.evidence.minutes === Math.max(1, Math.floor((from + seconds) / 60))], [`Database down for ${text}`, true]);
         assert.ok(row.explanation.includes(` from ${shown} Singapore time `), row.explanation);

@@ -205,7 +205,7 @@ test('a database that hangs: each check ends, counts as a failed database check,
         const rows = await s.memory.list({ status: 'all' });
         assert.equal(rows.length, 1);
         const [row] = rows;
-        assert.equal(row.title, 'Database not answering for 10 minutes');
+        assert.equal(row.title, 'Database not answering for about 10 minutes');
         assert.equal(row.status, 'resolved');
         assert.equal(Date.parse(row.opened_at), firstAt);
         assert.equal(Date.parse(row.resolved_at), backAt);
@@ -230,7 +230,7 @@ test('a database that refuses the connection keeps its words (the control)', asy
         await s.advance(MINUTE - 1000);
         await s.check();
         const [row] = await s.memory.list({ status: 'all' });
-        assert.equal(row.title, 'Database down for 3 minutes');
+        assert.equal(row.title, 'Database down for about 3 minutes');
         assert.match(row.explanation, /^The anomaly detection could not reach the MySQL database from 9:10 am to 9:13 am Singapore time \(3 failed checks\)\. Feedback,/);
         assert.equal('timedOut' in row.evidence, false);
     } finally { s.cleanup(); }
@@ -328,7 +328,7 @@ test('a hang that ends with a restart of MySQL (every held statement gets a lost
         assert.equal((await s.check()).skipped, null);
         const rows = await s.memory.list({ status: 'all' }), { since, until } = rows[0].evidence;
         assert.deepEqual([since.slice(11, 19), until.slice(11, 19)], ['01:10:59', '01:14:06']);
-        assert.deepEqual(rows.map((row) => row.title), ['Database not answering for 4 minutes'], 'counted between the two times as the page shows them');
+        assert.deepEqual(rows.map((row) => row.title), ['Database not answering for about 4 minutes'], 'counted between the two times as the page shows them');
         assert.equal(await s.late(), null);
     } finally { s.cleanup(); }
 });
@@ -465,7 +465,7 @@ test('a shorter check interval set just before the database answers again keeps 
         await s.advance(4000);
         assert.equal((await s.check()).skipped, null);
         const [row] = await s.memory.list({ status: 'all' });
-        assert.equal(row.title, 'Database down for 18 minutes', 'the end is the first good check, not "last failed check"');
+        assert.equal(row.title, 'Database down for about 18 minutes', 'the end is the first good check, not "last failed check"');
         assert.equal(row.evidence.endKnown, true);
     } finally { s.cleanup(); }
 });
@@ -560,7 +560,7 @@ test('a lock, and then the database stops answering: the outage is counted from 
         const backAt = s.now();
         assert.equal((await s.check()).skipped, null);
         const rows = await s.memory.list({ status: 'all' });
-        assert.deepEqual(rows.map((row) => row.title), ['Database not answering for 5 minutes']);
+        assert.deepEqual(rows.map((row) => row.title), ['Database not answering for about 5 minutes']);
         assert.deepEqual([Date.parse(rows[0].opened_at), Date.parse(rows[0].resolved_at), rows[0].evidence.runs], [silentAt, backAt, 5], 'the three checks of the lock are no part of it');
     } finally { s.cleanup(); }
 });
@@ -600,7 +600,7 @@ test('the database answers again while a write of the monitoring is still out: t
         const rows = await s.memory.list({ status: 'all' });
         const outage = rows.find((row) => row.fingerprint === 'services:down:database');
         assert.deepEqual(rows.map((row) => row.fingerprint).sort(), ['services:down:database', 'services:down:kiosk']);
-        assert.deepEqual([outage.title, Date.parse(outage.opened_at), Date.parse(outage.resolved_at)], ['Database not answering for 3 minutes', silentAt, answeredAt]);
+        assert.deepEqual([outage.title, Date.parse(outage.opened_at), Date.parse(outage.resolved_at)], ['Database not answering for about 3 minutes', silentAt, answeredAt]);
         assert.deepEqual(s.w.backMails.map((mail) => [mail.since, mail.until]), [[silentAt, answeredAt]]);
     } finally { s.cleanup(); }
 });
@@ -703,7 +703,7 @@ test('an outage that is over is kept while its incident cannot be saved because 
         await s.advance(MINUTE - 1000);
         assert.equal((await s.check()).skipped, null);
         const rows = await s.memory.list({ status: 'all' });
-        assert.deepEqual(rows.map((row) => row.title), ['Database down for 3 minutes']);
+        assert.deepEqual(rows.map((row) => row.title), ['Database down for about 3 minutes']);
         assert.deepEqual((await s.memory.events(rows[0].id)).map((event) => event.type), ['opened', 'resolved'], 'saved once, with its history');
         assert.deepEqual(s.w.backMails.map((mail) => mail.since), [downAt[0]]);
         assert.deepEqual(s.outage(), { current: null, finished: [] });
@@ -799,7 +799,7 @@ test('a sleep of the PC inside the first failed check is no part of the outage, 
             await s.advance(MINUTE - 1000);
             await s.check();
             const rows = await s.memory.list({ status: 'all' });
-            assert.deepEqual(rows.map((row) => row.title), minutes === null ? [] : [`Database not answering for ${minutes} minutes`]);
+            assert.deepEqual(rows.map((row) => row.title), minutes === null ? [] : [`Database not answering for about ${minutes} minutes`]);
             if (rows.length) assert.ok(Date.parse(rows[0].opened_at) > wokeAt, 'it begins at the first failed check after the wake up');
         } finally { s.cleanup(); }
     }
@@ -822,7 +822,7 @@ test('the PC clock is set back an hour: the start grace does not wait for that h
         await s.wake();
         await s.advance(MINUTE - 1000);
         await s.check();
-        assert.deepEqual((await s.memory.list({ status: 'all' })).map((row) => row.title), ['Database down for 10 minutes']);
+        assert.deepEqual((await s.memory.list({ status: 'all' })).map((row) => row.title), ['Database down for about 10 minutes']);
     } finally { s.cleanup(); }
 });
 

@@ -253,7 +253,7 @@ function createRunner(overrides = {}) {
     const SEEN_EARLIER_MS = 15 * 1000;
     // the outages whose error lines are told already, and the one that still goes on (or whose end nobody has confirmed yet)
     function outagesNow(nowMs) {
-        const seen = (pathRuns() || {}).outage;
+        const seen = seenOutage();
         return seen && !seen.until ? [...state.outages, { from: seen.since - SEEN_EARLIER_MS, to: nowMs }] : state.outages;
     }
 
@@ -298,6 +298,18 @@ function createRunner(overrides = {}) {
     async function databaseAnswers() {
         try { await store.listOpen(); } catch (error) { if (!error.sqlState || outageTracker.unreachable(error)) throw error; }
     }
+    // The first and the last moment of an outage come from the question every 10 seconds (maintenance/databaseWatch.js), because a
+    // check of this engine notices both up to a minute late. When that question did not see the outage from its beginning to its
+    // end (for example the admin server started again in the middle), the end of the checks stays and the incident says "about"
+    const seenOutage = () => (pathRuns() || {}).outage || null;
+    function seenSince() {
+        const seen = seenOutage(), passed = state.lastResult ? Date.parse(state.lastResult.at) : 0; // a check that passed after it was an answer
+        return seen && !seen.until && !(passed > seen.since) ? seen.since : null;
+    }
+    function seenEnd(record) {
+        const seen = seenOutage();
+        return seen && seen.since >= record.since && seen.since <= record.lastFailedAt && seen.until > record.lastFailedAt && seen.until <= record.until ? seen.until : null;
+    }
     async function saveOutages(nowMs, aliveMs) {
         const tracked = tracker();
         if (!tracked.pending()) return;
@@ -307,18 +319,19 @@ function createRunner(overrides = {}) {
         const conf = current() || {};
         const services = conf.detectors && conf.detectors.services;
         const on = conf.enabled !== false && !(services && services.enabled === false);
-        for (const record of records) {
+        for (const found of records) {
+            const seen = seenEnd(found), record = { ...found, until: seen || found.until, about: !seen };
             if (on) {
                 try {
                     await engine.recordOutage({ ...record, pathFailures: pathFailures(record) });
-                    state.outages = [...state.outages, { from: record.since - state.intervalSeconds * 1000, to: record.until }].slice(-outageTracker.KEEP_FINISHED);
+                    state.outages = [...state.outages, { from: record.since - state.intervalSeconds * 1000, to: found.until }].slice(-outageTracker.KEEP_FINISHED);
                 } catch (error) {
                     if (outageTracker.notThrough(error)) throw error;
                     logOnce(`database outage not saved: ${error.message}`);
                 }
             }
-            tracked.written(record);
-            state.databaseBackAt = Math.max(state.databaseBackAt, record.until);
+            tracked.written(found);
+            state.databaseBackAt = Math.max(state.databaseBackAt, found.until);
             mailLater(() => faultMail.outageBack(record)); // "the database answers again", in the background
         }
     }
@@ -327,7 +340,7 @@ function createRunner(overrides = {}) {
     // (maintenance/databaseWatch.js asks every 10 seconds). Visitors lost their sign offs in it, so it gets the same incident. No
     // email: it is over, and the checks of this engine did not count it
     async function saveSeen() {
-        const seen = (pathRuns() || {}).outage;
+        const seen = seenOutage();
         if (!seen || !seen.until || state.seenSince === seen.since) return;
         const conf = current() || {};
         const services = conf.detectors && conf.detectors.services;
@@ -498,7 +511,7 @@ function createRunner(overrides = {}) {
                 if (typeof tracked.answered === 'function') tracked.answered({ nowMs, gapMs: gapMs(), aliveMs });
             } else {
                 // a broken table stops every check, but the email about the end of an outage still goes out
-                if (!tracked.failed(error, { nowMs, awakeSince: state.awakeSince, gapMs: gapMs(), aliveMs })) mailLater(() => faultMail.sweep());
+                if (!tracked.failed(error, { nowMs, awakeSince: state.awakeSince, gapMs: gapMs(), aliveMs, seenSince: seenSince() })) mailLater(() => faultMail.sweep());
                 // the database has stopped answering long enough to count: one email from the saved address list. With
                 // the detection off no new fault email goes out (settingsReview.js tells the admin that)
                 const outage = typeof tracked.read === 'function' ? tracked.read().current : null;

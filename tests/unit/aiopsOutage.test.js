@@ -146,6 +146,20 @@ test('a refused connection with an empty message keeps the words of its first in
     } finally { s.cleanup(); }
 });
 
+test('an outage begins when the question every 10 seconds got no answer first, not when a check noticed it', () => {
+    const began = (seen, checks = [100]) => {
+        const s = setup(), tracker = s.make(), time = (second) => (second === null ? null : T + second * 1000);
+        for (const [i, second] of checks.entries()) tracker.failed(refused(), { nowMs: time(second), awakeSince: T - HOUR, gapMs: GAP, aliveMs: time(second), seenSince: time([].concat(seen)[i]) });
+        s.cleanup();
+        return (tracker.read().current.since - T) / 1000;
+    };
+    assert.equal(began(55), 55);
+    assert.equal(began(null), 100);
+    assert.equal(began(103), 100, 'the check was first');
+    assert.equal(began([null, 97], [100, 160]), 97, 'the question was not sure yet at the first check');
+    assert.deepEqual([began(-200), began(-201)], [-200, 100], 'from before a pause or a changed clock');
+});
+
 test('error lines that only say that the database did not answer are left out for an outage with an incident, and for one hiccup', () => {
     const line = (ago, message = 'Error in submit-feedback: Error: connect ECONNREFUSED 127.0.0.1:3306', level = 'error') => ({ at: new Date(T - ago * 1000).toISOString(), level, message });
     const left = (events, outages = []) => withoutOutages(events, outages, T, '3306').length;

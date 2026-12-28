@@ -349,7 +349,7 @@ test('a database outage is written as one finished incident once the database an
             await s.minutes(1);
             const backAt = s.now();
             let list = await s.store.list({ status: 'all' });
-            assert.deepEqual(list.map((i) => [i.fingerprint, i.status, i.opened_at, i.resolved_at, i.title]), [['services:down:database', 'resolved', iso(downAt), iso(backAt), 'Database down for 4 minutes']]);
+            assert.deepEqual(list.map((i) => [i.fingerprint, i.status, i.opened_at, i.resolved_at, i.title]), [['services:down:database', 'resolved', iso(downAt), iso(backAt), 'Database down for about 4 minutes']], 'only the checks saw it');
             assert.deepEqual(outageFileOf(s), { current: null, finished: [] });
 
             await s.minutes(3); // the newest health runs still say the database is down
@@ -401,13 +401,45 @@ test('an outage too short for two failed checks gets its incident from the quest
             outage = { ...outage, until };
             s.world.healthRuns.push(healthRun(since + 20 * 1000, 'down')); // a health round of that time
             await s.runner.runNow();
-            const one = [['services:down:database', 'resolved', iso(since), iso(until), 'Database down for 1 minute']];
+            const one = [['services:down:database', 'resolved', iso(since), iso(until), 'Database down for less than a minute']];
             assert.deepEqual(await all(), one);
             await s.minutes(3);
             assert.deepEqual(await all(), one);
             assert.deepEqual((await s.store.list({ status: 'all' })).map((i) => i.occurrences), [1]);
         });
     } finally { s.cleanup(); }
+});
+
+test('one outage has one length: the question every 10 seconds tells its first and last moment, and without it the title says about', async () => {
+    const S = 1000;
+    // seconds after the last check that passed; the checks fail at 60, 120 and 180 and the one at 240 passes
+    for (const [what, since, until, opened, resolved, title] of [
+        ['both seen', 22, 188, 22, 188, 'Database down for 3 minutes'],
+        ['a check failed before the first question did', 64, 188, 60, 188, 'Database down for 2 minutes'],
+        ['it answered in between, before the last failed check', 22, 170, 22, 240, 'Database down for about 4 minutes'],
+        ['another one, over before the checks failed', -200, -100, 60, 240, 'Database down for about 3 minutes'],
+        ['a check passed after its first failed question', -20, 188, 60, 240, 'Database down for about 3 minutes'],
+        ['its end is not sure yet', 22, null, 22, 240, 'Database down for about 4 minutes'],
+        ['the question saw nothing', null, null, 60, 240, 'Database down for about 3 minutes']
+    ]) {
+        let outage = null;
+        const s = setup({}, { maintenance: () => ({ runs: [], intervalSeconds: 300, outage }) });
+        try {
+            await quietly(async () => {
+                await s.minutes(6);
+                const t0 = s.now(), at = (n) => (n === null ? null : t0 + n * S);
+                if (since !== null) outage = { since: at(since), until: until !== null && until < 60 ? at(until) : null, failures: 20, timedOut: 0, message: 'ECONNREFUSED', lastFailedAt: at(since) };
+                if (outage && outage.until) await s.runner.runNow(); // written when it ended
+                s.world.dbDown = true;
+                await failMinutes(s, 3);
+                s.world.dbDown = false;
+                if (outage) outage = { ...outage, until: at(until) };
+                await s.minutes(1);
+                const [incident] = (await s.store.list({ status: 'all' })).filter((i) => i.fingerprint === 'services:down:database');
+                assert.deepEqual([incident.evidence.since, incident.resolved_at, incident.title], [iso(at(opened)), iso(at(resolved)), title], what);
+            });
+        } finally { s.cleanup(); }
+    }
 });
 
 test('an outage that both the checks and the question saw is one incident, and none is written with the detector off', async () => {
@@ -417,15 +449,16 @@ test('an outage that both the checks and the question saw is one incident, and n
     try {
         await quietly(async () => {
             await s.minutes(6);
-            const downAt = s.now() + MINUTE;
-            outage = { since: s.now() + 8000, until: null, failures: 40, timedOut: 0, message: 'ECONNREFUSED', lastFailedAt: s.now() + 170000 };
+            const since = s.now() + 8000;
+            outage = { since, until: null, failures: 40, timedOut: 0, message: 'ECONNREFUSED', lastFailedAt: s.now() + 170000 };
             s.world.dbDown = true;
             await failMinutes(s, 3);
             s.world.dbDown = false;
-            outage = { ...outage, until: s.now() + 5000 };
+            const until = s.now() + 5000;
+            outage = { ...outage, until };
             await s.minutes(2);
             const list = await s.store.list({ status: 'all' });
-            assert.deepEqual(list.map((i) => [i.fingerprint, i.opened_at, i.occurrences]), [['services:down:database', iso(downAt), 1]]);
+            assert.deepEqual(list.map((i) => [i.fingerprint, i.opened_at, i.resolved_at, i.title, i.occurrences]), [['services:down:database', iso(since), iso(until), 'Database down for 3 minutes', 1]], 'the times of the question, not of the checks');
             for (const off of [conf.detectors.services, conf]) {
                 off.enabled = false;
                 outage = { ...outage, since: s.now() + 60 * MINUTE, until: s.now() + 62 * MINUTE };

@@ -252,6 +252,26 @@ test('the number of an open incident is told as the worst one so far, because a 
     assert.ok(closed.panel.includes('Flagged: memory 86 %, usually 40 %'), closed.panel);
 });
 
+test('one outage has one length on every place of the page, the one of its title', async () => {
+    for (const [from, seconds, title, words, more] of [
+        [46, 139, 'Database down for 3 minutes', '3 min'], // 9:00:46 to 9:03:05, and the page shows 9:00 and 9:03
+        [46, 86, 'Database down for 2 minutes', '2 min'],
+        [5, 60, 'Database down for 1 minute', '1 min'],
+        [5, 41, 'Database down for less than a minute', 'less than a minute'],
+        [5, 600, 'Database down for about 10 minutes', 'about 10 min', { about: true }],
+        [0, 9600, 'Database not answering for 2 hours 40 minutes', '2 h 40 min', { timedOut: 3 }]
+    ]) {
+        const store = memoryStore(), engine = createEngine({ store, now: () => new Date(START), load: async () => ({}), settings: () => ({ enabled: true, cooldownMinutes: 30, clearAfterMinutes: 10 }) });
+        const outage = (start, more) => engine.recordOutage({ since: start, until: start + seconds * 1000, lastFailedAt: start + seconds * 1000 - 3000, failures: 4, ...more });
+        const start = Date.parse(at(0)) + from * 1000, id = await outage(start, more), once = await onPage(store, id, 400);
+        assert.deepEqual([(await store.get(id)).title, once.title], [title, `Working again after ${words}`]);
+        assert.ok(once.panel.includes(`did not answer for ${words}, until`), once.panel);
+        // it went down again a while later
+        await outage(start + Math.ceil(seconds / 60 + 10) * 60000, more);
+        assert.equal((await onPage(store, id, 400)).title, `Working again ${words} after it went down again`);
+    }
+});
+
 test('a database outage with a pause of the checks in the middle never says that the database answered in that pause', async () => {
     // one failed check a minute from 9:03, the PC asleep from 9:12 to 9:20, and the database back at 9:35: two parts are saved then
     const outage = (written, since, until, endKnown = true) => ({ written, record: { since: Date.parse(at(since)), until: Date.parse(at(until)), lastFailedAt: Date.parse(at(until - (endKnown ? 1 : 0))), failures: 9, endKnown } });

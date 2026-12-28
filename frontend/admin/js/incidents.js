@@ -142,6 +142,13 @@ function incidentShort(seconds) {
     return `${d} day${d === 1 ? '' : 's'}`;
 }
 
+// how long a database outage was, as its title counts it ("Database down for about 3 minutes" gives "about 3 min"), so that one
+// outage never has two lengths on a page. '' when the title names none
+function incidentLasted(incident) {
+    const [, length = ''] = / for ((?:about |less than ).+|\d.*)$/.exec(String((incident && incident.title) || '')) || [];
+    return length.replace(/(\d) minutes?/g, '$1 min').replace(/(\d) hours?/g, '$1 h');
+}
+
 function incidentMb(mb) {
     const n = Number(mb) || 0;
     return n >= 1024 ? `${(n / 1024).toFixed(1)} GB` : `${Math.round(n)} MB`;
@@ -300,7 +307,7 @@ function incidentFacts(incident) {
             if (!down && incidentIsNumber(e.baseline)) add('Usually', incidentWithUnit(e.baseline, unit || 'ms'), spread);
             // a database outage written when the database answered again (outage.js): how long, from when, until when
             if (down && e.until) {
-                if (e.endKnown !== false && incidentIsNumber(e.minutes)) add(late ? 'No answer for' : 'Down for', incidentShort(e.minutes * 60), incidentIsNumber(e.runs) ? `${e.runs} failed checks` : '');
+                if (e.endKnown !== false && incidentIsNumber(e.minutes)) add(late ? 'No answer for' : 'Down for', incidentLasted(incident) || incidentShort(e.minutes * 60), incidentIsNumber(e.runs) ? `${e.runs} failed checks` : '');
                 if (e.since) add('Since', incidentClock(e.since));
                 add(e.endKnown === false ? 'Last failed check' : 'Until', incidentClock(e.until));
                 if (e.endKnown === false && e.summary) add('Last answer', incidentText(e.summary));

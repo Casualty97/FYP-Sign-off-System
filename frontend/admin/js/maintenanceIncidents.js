@@ -424,7 +424,7 @@ function miClosed(inc) {
     const sec = ((miMs(inc.resolved_at) || 0) - (miMs(from || inc.opened_at) || 0)) / 1000;
     // the time beside these words is the first opening, so the length of an incident that came back says where it starts
     const back = miMs(from || inc.opened_at) === miMs(inc.opened_at) ? '' : reason === 'database-back' ? ' after it went down again' : ' after it came back';
-    const dur = sec >= 1 && !still ? incidentShort(sec) : '', after = !dur ? '' : back ? ' ' + dur + back : ' after ' + dur;
+    const dur = still ? '' : (reason === 'database-back' && incidentLasted(inc)) || (sec >= 1 ? incidentShort(sec) : ''), after = !dur ? '' : back ? ' ' + dur + back : ' after ' + dur;
     const ran = found ? miRunWords(inc) + ' ' : '';
     if (miIsRestart(inc)) {
         const gap = miRestartGap(inc);
@@ -609,7 +609,7 @@ function miFlag(inc) {
         // how long is not known for these two: nobody saw the end, or the checks paused in the middle
         if (e.until && e.endKnown === false) return name + ' did not answer, ' + (runs > 1 ? runs + ' failed checks in a row, the last ' : 'one failed check ') + miAt(e.until);
         if (e.until && still) return name + ' did not answer' + (still.since ? ' ' + miAt(still.since) : '') + ', and answered again ' + miAt(e.until);
-        if (e.until && Number.isFinite(Number(e.minutes))) return name + ' did not answer for ' + incidentShort(Number(e.minutes) * 60) + ', until ' + miClock(e.until);
+        if (e.until && Number.isFinite(Number(e.minutes))) return name + ' did not answer for ' + (incidentLasted(inc) || incidentShort(Number(e.minutes) * 60)) + ', until ' + miClock(e.until);
         return name + ' does not answer' + (runs > 1 ? ', ' + runs + ' failed checks in a row' : '');
     }
     if (miIsRestart(inc)) {

@@ -82,10 +82,11 @@ function cleanAnomaly(raw) {
 }
 
 // A database outage that outage.js counted while nothing could be saved, as a services:down:database anomaly that is
-// already over. record: { since, until, lastFailedAt, failures, message, endKnown, pathFailures, timedOut, waitedMs },
-// times in ms. timedOut: how many of the failed checks ended because no answer came in time (a database that hangs or
+// already over. record: { since, until, lastFailedAt, failures, message, endKnown, pathFailures, timedOut, waitedMs,
+// about }, times in ms. timedOut: how many of the failed checks ended because no answer came in time (a database that hangs or
 // is too slow, where a refused connection fails at once). With one of those the words say "not answering" and "got no
-// answer", which is true for both kinds, and not "down" or "could not reach".
+// answer", which is true for both kinds, and not "down" or "could not reach". about: only the checks that come once a minute
+// saw its beginning and its end, so its length is not sure.
 const OUTAGE_FINGERPRINT = 'services:down:database';
 const SGT_OFFSET = 8 * 60 * 60 * 1000;
 const clock = (value) => clockText(ms(value));
@@ -107,6 +108,8 @@ function outageAnomaly(record) {
     const message = String(record.message || '').trim().slice(0, 140);
     const timedOut = Math.min(failures, count(record.timedOut));
     const waited = Math.round(count(record.waitedMs) / 1000);
+    // the only place that counts how long it was: the pages take it from the title (incidentLasted in frontend/admin/js/incidents.js)
+    const length = until - since < 60000 ? 'less than a minute' : (record.about ? 'about ' : '') + lengthOf(minutes);
     const found = timedOut ? 'got no answer from' : 'could not reach';
     const [from, to] = clocks(since, endKnown ? until : lastFailedAt);
     const parts = [endKnown
@@ -122,7 +125,7 @@ function outageAnomaly(record) {
     if (message) parts.push(`Last error: ${message}`);
     return {
         detector: 'services', kind: 'down', subject: 'database', fingerprint: OUTAGE_FINGERPRINT, severity: 'critical',
-        title: `Database ${timedOut ? 'not answering' : 'down'} ${endKnown ? `for ${lengthOf(minutes)}` : `(last failed check ${to})`}`,
+        title: `Database ${timedOut ? 'not answering' : 'down'} ${endKnown ? `for ${length}` : `(last failed check ${to})`}`,
         explanation: parts.join(' '),
         evidence: {
             metric: 'database', status: 'down', runs: failures, since: iso(since), until: iso(until), minutes, value: minutes, unit: 'minutes',
