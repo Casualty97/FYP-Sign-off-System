@@ -234,6 +234,8 @@ test('two outages close together: the first sign off after the first one is name
     assert.equal(got.firstSignOff.afterMs, 5 * SEC + 46);
     assert.match(got.text, /^The first visitor sign off was saved 0 min after it ended/);
     assert.equal(got.alone, 0, 'the one after the second outage is not an earlier one');
+    // one is known from before the second outage, with its record or without it
+    for (const text of [got.text, after([], [alone(END + 3 * MIN)], again).text]) { assert.match(text, /visitor sign off was saved [03] min after it ended/); assert.doesNotMatch(text, /No saved sign off is known/); }
     // the second one shows as a round that found the database down as well, and one that is still open counts
     assert.equal(after([soon], [late], [], [{ key: 'database', status: 'down', t: END + 4 * MIN }]).firstSignOff.afterMs, 5 * SEC + 46);
     assert.equal(after([soon], [late], [second(END + 4 * MIN, null)]).firstSignOff.afterMs, 5 * SEC + 46);
