@@ -12,7 +12,7 @@ const size = (bytes) => (bytes < 1024 ** 3 ? `${Math.floor(bytes / 1024 ** 2)} M
 const share = (g) => (!g.count ? 'Earlier errors are' : g.count < g.total ? some(g) : g.total === 1 ? 'The newest error is' : `All ${g.total} errors are`);
 const amount = (g) => (!g.count ? 'earlier errors are' : g.count === g.total ? 'all errors are' : g.count >= 0.9 * g.total ? 'nearly all errors are' : g.count > g.total / 2 ? 'most errors are' : some(g));
 const SAID = { refused: 'The mail server refused the login', unreachable: 'The mail server could not be reached', later: 'The mail server asked to try again later', certificate: 'The certificate of the mail server was not accepted' };
-const seen = (what) => `You see that it worked when ${what}.`, EMAIL_OUT = seen('a visitor email goes out'), USUAL = seen('the database answers in its usual time');
+const seen = (what) => `You see that it worked when ${what}.`, EMAIL_OUT = seen('a visitor email goes out'), QUICK = `It is over when the database answers in less than ${LATENCY_FLOOR_MS} ms again.`;
 const NO_PART = 'a technician has to read them', NO_CHECK = 'The kiosk cannot check by itself whether it is repaired. You see it when no new errors come.', ONLY_LINES = 'the kiosk only has the error lines';
 // ---- the steps. admin: only a System Admin can do it, so the page asks everybody else to "Ask a System Admin to ..."
 const step = (text, button = null, more = {}) => ({ text, button, admin: false, steps: null, done: false, after: null, ...more }), button = (kind, label, id = null) => ({ kind, id, label });
@@ -64,12 +64,12 @@ function emailRow(f, g) {
 }
 function databaseRow({ now, db, open }, g) {
     const about = `${share(g)} about the database`, readAt = db.at, read = db.slow ? `it gave no answer within ${Math.round(db.ms / 1000)} seconds` : `it answered in ${db.ms} ms at ${stamp(db.at, now)}`;
-    if (open.database || db.slow || db.ms >= LATENCY_FLOOR_MS) return row(8, `${about}, and ${open.database ? 'an open incident says that it is slow' : `it is slow: ${read}`}.`, open.database ? openIncident('slow database', open.database) : HEALTH,
-        `A slow database can cause such errors, and ${amount(g)} about the database.`, USUAL, { readAt, shown: ['The errors come from a slow database', open.database ? 'The incident of the slow database is open' : `The kiosk asked a question: ${read}`, false], unknown: ['Whether the slow database causes the errors', 'other faults look the same'] });
-    if (db.why) return row(null, `${about}. Whether it answers now could not be read.`, HEALTH, 'The kiosk could not ask the database a question.', USUAL);
+    if (open.database || db.slow || db.ms >= LATENCY_FLOOR_MS) return row(8, `${about}, and ${open.database ? 'an open incident says that it is slow' : `it is slow: ${read}`}.`, open.database ? openIncident('slow database', open.database) : { ...HEALTH, text: `${HEALTH.text} If it stays slow, look on this page for an incident about the database. It has the next steps.` },
+        `A slow database can cause such errors, and ${amount(g)} about the database.`, open.database ? seen('that incident closes') : QUICK, { readAt, shown: ['The errors come from a slow database', open.database ? 'The incident of the slow database is open' : `The kiosk asked a question: ${read}`, false], unknown: ['Whether the slow database causes the errors', 'other faults look the same'] });
+    if (db.why) return row(null, `${about}. Whether it answers now could not be read.`, HEALTH, 'The kiosk could not ask the database a question.', QUICK);
     const shown = ['The database answers', `The kiosk asked a question: ${read}`, true], newest = stamp(g.at, now);
     return fresh(g.at, now) ? row(10, 'The database answers, but its errors go on.', toTeam(), `${about}. It answered in ${db.ms} ms, so it is not slow. The newest error came at ${newest}, and a technician has to find out why.`, NO_CHECK, { readAt, shown, unknown: ['Why the errors of the database go on', ONLY_LINES] })
-        : row(9, `The database answers again, in ${db.ms} ms at ${stamp(db.at, now)}.`, NOTHING, `${about}. The newest error is from ${newest}.`, USUAL, { readAt, shown, unknown: ['Why the database had these errors', ONLY_LINES] });
+        : row(9, `The database answers again, in ${db.ms} ms at ${stamp(db.at, now)}.`, NOTHING, `${about}. The newest error is from ${newest}.`, QUICK, { readAt, shown, unknown: ['Why the database had these errors', ONLY_LINES] });
 }
 // A full drive can stop every other part, so it comes first. MySQL can keep its data on another drive than the kiosk, so its own error counts
 function roomRow({ now, free }, g) {
