@@ -66,6 +66,8 @@ function parameterControls() {
 function parameterControlKey(control) {
     return control.id || `${control.name}:${control.value}`;
 }
+// the setting that a field belongs to: a time and its unit are one, and so are Screen size and its width and height
+const parameterSettingKey = (control) => parameterControlKey(control).replace(/(Time|Hours|Unit)$|(screen)(Preset|Width|Height)$/, '$2');
 
 function parameterControlValue(control) {
     return control.type === 'checkbox' || control.type === 'radio' ? control.checked : control.value;
@@ -106,18 +108,24 @@ function parameterControlName(control) {
 }
 
 // Somebody else saved in between: the form takes what is saved now and keeps the changes of this page. The admin is asked about
-// what both changed. Gives null when the admin goes back: then the form and what it was opened with are as before
+// what both changed. Gives null when the admin goes back: then the form and what it was opened with are as before.
+// Settings are compared and not fields: 60 minutes here and 2 hours there never become 2 minutes
 async function takeSavedParameters(saved, before = parameterSnapshot) {
     const older = [parameterSnapshot, parameterLoaded, parameterForm], mine = parameterValues();
     populateParameterForm(saved);
-    const now = parameterSnapshot, at = (values, control) => values.get(parameterControlKey(control));
-    const changed = parameterControls().filter((control) => at(mine, control) !== at(before, control));
-    const both = changed.filter((control) => at(before, control) === at(older[0], control) && ![at(before, control), at(mine, control)].includes(at(now, control)));
-    const words = (control, values) => [...(control.options || [])].find((option) => option.value === at(values, control))?.textContent.trim() ?? at(values, control);
+    const now = parameterSnapshot, controls = parameterControls(), at = (values, control) => values.get(parameterControlKey(control));
+    const settings = new Map(controls.map((control) => [parameterSettingKey(control), []])), parts = (control) => settings.get(parameterSettingKey(control));
+    controls.forEach((control) => parts(control).push(control)); // the fields of each setting
+    const words = (control, values) => { // a setting in words: 60 minutes, or Custom width and height 7 × 2. Another screen size has no sides of its own
+        const fields = parts(control), [first, ...rest] = fields.map((one) => [...(one.options || [])].find((option) => option.value === at(values, one))?.textContent.trim() ?? at(values, one));
+        return first && rest.length && (!fields[0].options || at(values, fields[0]) === 'custom') ? `${first} ${rest.join(' × ')}` : first;
+    };
+    const changed = controls.filter((control) => words(control, mine) !== words(control, before));
+    const both = changed.filter((control) => control === parts(control)[0] && words(control, before) === words(control, older[0]) && ![words(control, before), words(control, mine)].includes(words(control, now)));
     changed.forEach((control) => setParameterControl(control, mine));
     const yours = both.length ? await uiKeepWhich(both.map((control) => ({ name: parameterControlName(control), before: words(control, before), now: words(control, now), mine: words(control, mine) }))) : [];
     if (!yours) [parameterSnapshot, parameterLoaded, parameterForm] = older;
-    (yours ? both.filter((control, i) => !yours[i]) : parameterControls()).forEach((control) => setParameterControl(control, yours ? now : mine));
+    (yours ? both.filter((control, i) => !yours[i]).flatMap(parts) : controls).forEach((control) => setParameterControl(control, yours ? now : mine));
     return yours;
 }
 
