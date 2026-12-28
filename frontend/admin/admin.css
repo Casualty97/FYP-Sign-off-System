@@ -10679,6 +10679,8 @@ html[data-theme="dark"] .mt-twin {
 .mt-twin-stage.compact .lab { --g: 8px; padding: 3px 6px 4px; font-size: 12px; }
 .mt-twin-stage.compact .lab .hw { font-size: 12px; }
 .mt-twin-stage.compact .lab .sub { display: none; }
+/* the load of the server PC has no light, so its words stay: they stand there only when something is wrong with it */
+.mt-twin-stage.compact .lab .hw ~ .sub:not(:empty) { display: block; }
 .mt-twin-stage.narrow .lab .hw { display: grid; grid-template-columns: auto auto; gap: 1px 10px; }
 .mt-twin-stage.narrow .lab .tt { max-width: 10em; }
 .mt-twin-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 14px; min-height: 30px; font-size: 12px; color: var(--wg-soft); }
