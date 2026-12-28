@@ -147,6 +147,7 @@ function rfOverClose() {
 // and Forward was pressed, or because another one was opened. Then its address is opened, as a new step that knows the fault
 function rfBackTo(key) {
     const link = '#signoff=' + key, place = rf.over && { part: rf.over.part, id: rf.over.id };
+    rf.from = null;
     window.addEventListener('hashchange', () => {
         if (location.hash === link) return;
         location.hash = link;
@@ -156,7 +157,7 @@ function rfBackTo(key) {
 }
 
 // From the sheet, or from the file over it, on to the page behind it. That is a step of its own too, and the panel of this incident
-// has the way back as long as the history stands there, also after a refresh (rfCameFrom)
+// has the way back, also after a refresh (rfCameFrom)
 function rfStepOn(to, incident) {
     const { key, over } = rf, state = { overSheet: true, signOff: key, incident };
     if (over && history.state?.overSheet) rfAddress(state, to);
@@ -168,7 +169,14 @@ function rfStepOn(to, incident) {
     rfLeave();
 }
 
-const rfCameFrom = (incident) => (history.state?.incident === String(incident) && history.state.signOff) || '';
+// the sign off that the panel of this incident was opened from, or ''. It stays while the panel shows this incident, also when another
+// sheet was opened and closed: a link that goes away with the next paint would leave another one under the mouse
+function rfCameFrom(incident) {
+    const { state } = history, id = String(incident);
+    if (state?.incident === id) rf.from = { id, key: state.signOff };
+    else if (rf.from?.id !== id) rf.from = null;
+    return rf.from?.key || '';
+}
 
 // where somebody was in the sheet, kept with the step of the sign off, so it is there after a refresh and after Forward too. at: the data-rf of what was pressed
 function rfKeepPlace(at) {
@@ -196,7 +204,7 @@ function rfPutBack() {
 // The browser closes a dialog by itself when nobody pressed anything on the page since it opened, so Escape is answered before it hears
 // it. A key that is held down counts once, so it does not close the sheet after the file
 function rfEscape(event) {
-    if (event.key !== 'Escape' || !(rf.over || event.repeat) || event.defaultPrevented || document.querySelectorAll('dialog[open]').length > 1) return;
+    if (event.key !== 'Escape' || !(rf.over || (event.repeat && rf.openId)) || event.defaultPrevented || document.querySelectorAll('dialog[open]').length > 1) return;
     event.preventDefault();
     if (rf.over) rfOverClose();
 }

@@ -2311,7 +2311,7 @@ function mtIncidentsRepaint() {
 // from a link, the header dot or the dashboard: this incident, or the worst open one, in the fault panel
 function mtShowIncident(id) {
     if (id) {
-        if (typeof rfCameFrom === 'function' && rfCameFrom(id)) rfAddress(history.state, 'incident=' + id); // showPage wrote the name of the page there
+        if (history.state?.incident === String(id)) rfAddress(history.state, 'incident=' + id); // showPage wrote the name of the page there
         miShowFault(id);
         return;
     }

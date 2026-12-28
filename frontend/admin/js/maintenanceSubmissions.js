@@ -35,6 +35,7 @@ const rf = {
     past: null, // what was saved around the open journey: { data, done, again, folds, asked, read, kept } (rfPast). asked: the newest question, read: the one of data, kept: its two parts
     mails: new Map(), // feedback number: the email that was sent again from this page, { state: 'sending' | 'took' | 'not', text }
     tree: null, // the line about the newest leaves
+    from: null, cameAt: 0, // the sign off that the open fault panel was opened from, { id of the incident, key } (rfCameFrom), and when a sheet was opened or a file over it was closed
     key: null, over: null, place: null, // the link of the open journey, the incident whose file lies over it, { part, id }, and where to go back to in it (rfPutBack)
     now: null, // where its leaf is and what became of its email: { read, at, leaf, email }, and failed when the newest reading did not work. last: the last one that had them
     usual: new Map() // trace id: the usual times before it, { state: 'loading' | 'ok' | 'failed', data }

@@ -392,9 +392,17 @@ test('the way back holds when the sheet was read anew: parts that failed first, 
     await r.press(`[data-rf="${key}"]`);
     await r.press('[data-act="to-panel"]');
     r.hold = null;
-    r.run('rfAddress(null, "maintenance")');
+    r.run(`rfShow('10', ${JSON.stringify({ ...p.trace, id: 10, feedback_id: 42 })}, 'row', '42')`);
+    await r.escape();
+    r.run('mtIncidentsRepaint()');
+    assert.deepEqual([r.seen(), r.hash()], ['panel 2', '#maintenance']);
     await r.press('[data-act="to-signoff"]');
-    assert.deepEqual([r.seen(), r.hash(), r.run('rf.key')], ['sheet', '#signoff=41', '41']);
+    assert.deepEqual([r.seen(), r.hash(), r.key(), r.inner.scrollTop], ['sheet', '#signoff=41', key, 480]);
+    // used once: the same panel opened from the list of the page has no sign off behind it
+    await r.escape();
+    r.run('miShowFault(2)');
+    await settle();
+    assert.equal(r.ids['mt-f-foot'].innerHTML.includes('Back to the sign off'), false);
     // the button about the wall needs no past part: it has the keyboard also when they could not be read, and "Try again" opens the same folds
     const w = await sheet({ leaf: { key: 'wall-away', ok: false, text: 'No wall is asking for its leaves now.' } });
     w.run('mt.overview.wall = { incidentId: 2 }; rfPaintSheet()');
@@ -486,6 +494,8 @@ test('a double click on a way back closes only the file, and a held Escape too',
     assert.equal(q.seen(), 'sheet');
     await q.escape();
     assert.equal(q.seen(), 'page');
+    q.run('rfEscape({ key: "Escape", repeat: true, preventDefault() { taken = true; } })');
+    assert.equal(q.run('typeof taken'), 'undefined', 'without a sheet the key is not taken from anything else');
 });
 
 test('"Show in the live twin" in the file goes to the playback, and Back comes to the sign off', async () => {
