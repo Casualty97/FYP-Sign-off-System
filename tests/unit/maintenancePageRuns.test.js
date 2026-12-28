@@ -422,6 +422,12 @@ test('the number is worked out again with every newer state of the server, and a
     await ask(gone);
     await p.pass(8000);
     assert.equal(number(p), '1 red');
+    // and after 2 seconds on a page that has no number yet
+    const first = browser();
+    first.run('refreshIncidentsBadge(true)');
+    await first.last('/aiops/status').answer({ success: true, status: counts(gone) });
+    await first.pass(2000);
+    assert.equal(number(first), '1 red');
 });
 
 test('a new list says nothing in the header button on the open page, nor before the first status of another page', QUICK, async () => {

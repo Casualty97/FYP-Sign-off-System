@@ -722,8 +722,8 @@ async function refreshIncidentsBadge(force) {
     try {
         const { status } = await incidentsFetch('/api/admin/aiops/status');
         const some = !!status && !!status.counts && Number(status.counts.open) > 0;
-        // a list that does not come in 8 seconds is one that could not be read, and the count of the status stands there
-        incidentsSay(ask, status, some && (await (typeof mtAsk === 'function' ? mtAsk(open, 8000) : incidentsFetch(open)).catch(() => ({}))).incidents);
+        // a list that does not come in 8 seconds (2 while there is no number yet) could not be read, and the count of the status stands there
+        incidentsSay(ask, status, some && (await (typeof mtAsk === 'function' ? mtAsk(open, incidentsSaid ? 8000 : 2000) : incidentsFetch(open)).catch(() => ({}))).incidents);
     } catch { incidentsSay(ask, null); }
 }
 
