@@ -78,7 +78,7 @@ const riseStays = (subject) => (subject === 'disk'
 
 // memory that has climbed for days or weeks (detectTimeOfDay): waiting does not end it
 const climbs = (incident) => incident.detector === 'timeOfDay' && evidenceOf(incident).baselineKind === 'climb';
-const CLIMB_ENDS = 'Do not wait for this to go away: memory use has climbed day by day. Restart the programme that grew, or the server PC at a quiet time, and check that the kiosk is back after it. If this PC needs that much memory now and nothing is wrong, a System Admin presses **False alarm** on this incident.';
+const CLIMB_ENDS = 'Do not wait for this to go away: memory use has climbed day by day. When you know the programme that grew, close it and open it again. Or restart the server PC at a quiet time, and check that the kiosk is back after it. If this PC needs that much memory now and nothing is wrong, a System Admin presses **False alarm** on this incident.';
 
 // CPU, memory or GPU: find the programme in Task Manager, and close it only when it is known not to be needed
 function busySteps(part, localAi = true, last = null) {

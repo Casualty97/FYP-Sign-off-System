@@ -271,7 +271,7 @@ test('a leak is amber first and red from 95 % on, says since when it climbs, and
     }
     const last = seen[seen.length - 1], help = playbooks.helpFor(last, null).steps.map((one) => one.text).join('\n');
     assert.match(last.explanation, / and has climbed since\.$/);
-    assert.match(help, /Do not wait for this to go away.*Restart the programme that grew, or the server PC at a quiet time.*\*\*False alarm\*\*/);
+    assert.match(help, /Do not wait for this to go away.*When you know the programme that grew, close it and open it again\. Or restart the server PC at a quiet time.*\*\*False alarm\*\*/);
     assert.doesNotMatch(help, /Nothing else to do|closes by itself/);
     // an amber one could say "nothing to do yet": not for a climb
     assert.deepEqual([playbooks.allowedFor(seen[0]), playbooks.allowedFor({ ...seen[0], evidence: {} })], [['close-heavy-apps'], ['close-heavy-apps', 'none']]);
