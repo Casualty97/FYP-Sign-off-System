@@ -97,7 +97,7 @@ test('the outage has the time of its first failed question and of the first answ
     await until(10000);
     assert.equal(watch.outage(), null);
     await until(30000);
-    assert.deepEqual(watch.outage(), { since: DAY + 20000, until: null, failures: 3, timedOut: 0, message: 'ECONNREFUSED', lastFailedAt: DAY + 27000 });
+    assert.deepEqual(watch.outage(), { since: DAY + 20000, until: null, failures: 3, timedOut: 0, message: 'ECONNREFUSED', lastFailedAt: DAY + 27000, pathFailures: 0, times: 1, awayMs: 0, stretches: [[DAY + 20000, null]], repeats: false });
     await until(90000);
     const o = watch.outage();
     assert.deepEqual([o.since - DAY, o.until - DAY, o.failures], [20000, 62000, 12]);

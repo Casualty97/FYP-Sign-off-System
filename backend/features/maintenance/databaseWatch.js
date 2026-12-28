@@ -14,13 +14,24 @@ const SURE_MS = 6 * 1000;
 const BACK_AFTER = 2;
 // a longer pause between two questions means that the PC slept, so what was asked before it proves nothing about now
 const PAUSE_MS = 30 * 1000;
+// A database that comes and goes: the third stretch of failed questions with less than a minute between them, or one within 5
+// minutes after an outage that was told. That is told at its first failed question, and it is over only after a minute in which
+// every question got an answer. Until then a path check follows a failed question at most once a minute
+const HICCUPS = 3, QUIET_MS = 60 * 1000, REPEAT_MS = 5 * 60 * 1000;
+// so many stretches are kept with their times. From then on the last one goes on to the end
+const KEEP_STRETCHES = 50;
 
 // ask() resolves to { answers, reason } (localView.ping). onDown() and onBack() are called once for each change.
-// clock: the time of day, for outage()
+// clock: the time of day of the first failed question. Every length comes from now(), because a clock that somebody sets jumps
 function createDatabaseWatch({ ask, onDown, onBack, now = () => performance.now(), clock = () => Date.now(), timers = { setTimeout, clearTimeout } }) {
     // failing: the failed questions since the last good answer; it becomes the outage. known: the database has answered before,
     // because one that was never there since the start is no outage
-    const state = { on: false, timer: null, down: false, failedAt: null, good: 0, askedAt: null, known: false, goodAt: null, failing: null, outage: null };
+    // missedAt: the newest failed question. near: stretches of failed questions with less than a minute between them, and chain: the
+    // outage they become when it is the third one. repeats: it comes and goes. toldAt and backAt: when onDown and onBack were called last
+    const state = {
+        on: false, timer: null, down: false, failedAt: null, good: 0, askedAt: null, known: false, goodAt: null, failing: null, outage: null,
+        missedAt: null, near: 0, chain: null, repeats: false, toldAt: null, backAt: null
+    };
 
     const tell = (fn) => Promise.resolve().then(fn).catch((error) => console.debug(`[maintenance] after the database question: ${error.message}`));
 
@@ -29,10 +40,43 @@ function createDatabaseWatch({ ask, onDown, onBack, now = () => performance.now(
         if (state.timer && state.timer.unref) state.timer.unref();
     }
 
+    function tellDown(at) {
+        state.toldAt = at;
+        tell(onDown);
+    }
+
+    const begin = (at, time) => ({ since: time, began: at, until: null, failures: 0, timedOut: 0, pathFailures: 0, times: 0, awayMs: 0, stretches: [] });
+    const both = () => [...new Set([state.failing, state.chain])].filter(Boolean);
+
+    // the time of day at a moment of now(), counted from the first failed question
+    const timeOf = (outage, at) => outage.since + Math.round(at - outage.began);
+
+    // a failed question of an outage: the first one, or the first after it had answered again, begins a stretch
+    function missed(outage, at, reason) {
+        const last = outage.stretches[outage.stretches.length - 1];
+        if (!last || last[1] !== null) {
+            outage.times += 1;
+            outage.from = at;
+            if (outage.stretches.length < KEEP_STRETCHES) outage.stretches.push([timeOf(outage, at), null]);
+            else last[1] = null;
+        }
+        outage.failures += 1;
+        if (reason === 'no-answer-in-time') outage.timedOut += 1;
+        else outage.message = reason;
+        outage.lastFailedAt = timeOf(outage, at);
+    }
+
+    function answered(outage, at) {
+        const last = outage.stretches[outage.stretches.length - 1];
+        if (last[1] !== null) return;
+        last[1] = timeOf(outage, at);
+        outage.awayMs += Math.round(at - outage.from);
+    }
+
     async function look() {
         const at = now();
         if (state.askedAt !== null && at - state.askedAt > PAUSE_MS) {
-            Object.assign(state, { failedAt: null, good: 0, failing: null });
+            Object.assign(state, { failedAt: null, good: 0, failing: null, chain: null, missedAt: null, near: 0, backAt: null });
             if (state.down) state.outage = null; // nobody saw when it ended
         }
         state.askedAt = at;
@@ -41,28 +85,30 @@ function createDatabaseWatch({ ask, onDown, onBack, now = () => performance.now(
         if (!state.on) return;
         if (said.answers === true) {
             Object.assign(state, { failedAt: null, good: state.good + 1 });
-            if (state.good === 1) state.goodAt = time;
-            if (state.down && state.good >= BACK_AFTER) {
-                state.down = false;
-                if (state.outage) state.outage.until = state.goodAt;
+            if (state.good === 1) state.goodAt = at;
+            if (state.good === BACK_AFTER || !state.down) both().forEach((outage) => answered(outage, state.goodAt));
+            const quiet = !state.repeats || state.missedAt === null || at - state.missedAt >= QUIET_MS;
+            if (state.down && state.good >= BACK_AFTER && quiet) {
+                Object.assign(state, { down: false, backAt: at });
+                if (state.outage) state.outage.until = timeOf(state.outage, state.goodAt);
                 tell(onBack);
             }
             if (!state.down) Object.assign(state, { failing: null, known: true });
         } else {
-            state.good = 0;
+            if (!state.down && state.failedAt === null) {
+                state.near = state.missedAt !== null && at - state.missedAt < QUIET_MS ? state.near + 1 : 1;
+                state.repeats = state.near >= HICCUPS || (state.backAt !== null && at - state.backAt < REPEAT_MS);
+                state.failing = begin(at, time);
+                if (state.near === 1 || !state.chain) state.chain = begin(at, time);
+            }
+            Object.assign(state, { good: 0, missedAt: at });
             if (state.failedAt === null) state.failedAt = at;
-            if (!state.down && !state.failing) state.failing = { since: time, until: null, failures: 0, timedOut: 0 };
-            if (state.failing) {
-                state.failing.failures += 1;
-                if (said.reason === 'no-answer-in-time') state.failing.timedOut += 1;
-                else state.failing.message = said.reason;
-                state.failing.lastFailedAt = time;
-            }
-            if (!state.down && at - state.failedAt >= SURE_MS) {
-                state.down = true;
-                state.outage = state.known ? state.failing : null;
-                tell(onDown);
-            }
+            both().forEach((outage) => missed(outage, at, said.reason));
+            if (!state.down && (state.repeats || at - state.failedAt >= SURE_MS)) {
+                if (state.near >= HICCUPS) state.failing = state.chain;
+                Object.assign(state, { down: true, chain: null, outage: state.known ? state.failing : null });
+                tellDown(at);
+            } else if (state.down && state.repeats && at - state.toldAt >= QUIET_MS) tellDown(at);
         }
         schedule(state.down || state.failedAt !== null ? AGAIN_MS : EVERY_MS);
     }
@@ -79,9 +125,24 @@ function createDatabaseWatch({ ask, onDown, onBack, now = () => performance.now(
         timers.clearTimeout(state.timer);
     }
 
-    // the newest outage: { since, until, lastFailedAt, failures, timedOut, message }, until is null while it goes on. null when there was none
-    return { start, stop, isDown: () => state.down, outage: () => state.outage && { ...state.outage } };
+    // The path check found no database either. Only then an outage gets an incident: this question alone can fail while every sign
+    // off is saved, because it needs a new connection each time (none is free, the password was changed, the line is slow)
+    function pathFailed() {
+        both().forEach((outage) => { outage.pathFailures += 1; });
+    }
+
+    // the seconds since the newest failed question while the database comes and goes and a path check failed too, or else null
+    const shaky = () => (state.down && state.repeats && state.outage && state.outage.pathFailures ? Math.round((now() - state.missedAt) / 1000) : null);
+
+    // the newest outage: { since, until, lastFailedAt, failures, timedOut, message, pathFailures, times, awayMs, stretches, repeats }, or
+    // null when there was none. until is null while it goes on. times, awayMs and stretches: how often and how long it did not answer
+    function outage() {
+        if (!state.outage) return null;
+        const { began, from, ...told } = state.outage;
+        return { ...told, stretches: told.stretches.map((s) => [...s]), repeats: told.until === null && state.repeats };
+    }
+    return { start, stop, isDown: () => state.down, pathFailed, shaky, outage };
 }
 
-module.exports = { createDatabaseWatch, EVERY_MS, AGAIN_MS, SURE_MS, BACK_AFTER, PAUSE_MS };
+module.exports = { createDatabaseWatch, EVERY_MS, AGAIN_MS, SURE_MS, BACK_AFTER, PAUSE_MS, HICCUPS, QUIET_MS, REPEAT_MS, KEEP_STRETCHES };
 // <Jun Kai end>

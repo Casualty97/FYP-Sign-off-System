@@ -305,6 +305,13 @@ function incidentFacts(incident) {
             if (down) add(INCIDENT_SERVICE_LABEL[incident.subject] || incidentWords(incident.subject || 'service'), late ? 'No answer' : 'Down', '', 'bad');
             else if (incidentIsNumber(e.value)) add('Answer time', incidentWithUnit(e.value, unit || 'ms'));
             if (!down && incidentIsNumber(e.baseline)) add('Usually', incidentWithUnit(e.baseline, unit || 'ms'), spread);
+            // a database that came and went, or still does (comingAndGoing in aiops/incidents.js)
+            if (down && incidentIsNumber(e.times)) {
+                add('Did not answer', e.times === 1 ? 'once' : `${e.times} times`, `about ${incidentShort(e.awaySeconds)} together`);
+                add('Since', incidentClock(e.since));
+                if (e.until) add('Until', incidentClock(e.until));
+                break;
+            }
             // a database outage written when the database answered again (outage.js): how long, from when, until when
             if (down && e.until) {
                 if (e.endKnown !== false && incidentIsNumber(e.minutes)) add(late ? 'No answer for' : 'Down for', incidentLasted(incident) || incidentShort(e.minutes * 60), incidentIsNumber(e.runs) ? `${e.runs} failed checks` : '');

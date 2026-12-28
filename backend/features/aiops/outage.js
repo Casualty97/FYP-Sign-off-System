@@ -11,6 +11,7 @@
 const paths = require('../../core/paths');
 const { readJson, writeJsonAtomic } = require('../../core/jsonFile');
 const { NOT_ANSWERING, errorText, isHeld } = require('../../core/dbErrors');
+const { partOf } = require('./errorParts');
 
 const FILE_NAME = 'aiops-outage.json';
 const START_GRACE_MS = 5 * 60 * 1000; // after a boot MySQL often starts later than the servers, which wait for it (db.js): no incident yet
@@ -43,9 +44,15 @@ function cleanOutage(raw) {
 
 // The error lines that only say that the database did not answer, for the "server errors" alarm (detectors.js detectLogs). Every
 // request that needs the database writes one then, so an outage opened a second incident when it was over, and a hiccup one of its own
-const SAYS_SO = new RegExp(`\\b(?:${NOT_ANSWERING.filter((code) => !['ENOTFOUND', 'EAI_AGAIN'].includes(code)).join('|')})\\b|[Tt]he database (?:does|did) not answer|MySQL gave no answer within|Connection lost: The server closed the connection`);
-const ADDRESS = /\b(?:connect|read|write) E[A-Z]+ \S*:(\d+)\b/; // the mail server and the kiosk server give the same codes, at another port
-const ofDatabase = (message, port) => SAYS_SO.test(message) && (ADDRESS.exec(message) || [0, port])[1] === port;
+const SAYS_SO = /[Tt]he database (?:does|did) not answer|MySQL gave no answer within|Connection lost: The server closed the connection/;
+const CODES = new RegExp(`\\b(?:${NOT_ANSWERING.filter((code) => !['ENOTFOUND', 'EAI_AGAIN'].includes(code)).join('|')})\\b`);
+const ADDRESS = /\b(?:connect|read|write) E[A-Z]+ \S*:(\d+)\b/;
+// The mail server and the kiosk server give the same codes. Whose line it is says errorParts.js, or else the port in it
+function ofDatabase(event, port) {
+    const message = String(event.message), part = partOf(event);
+    if (part !== null && part !== 'database') return false;
+    return SAYS_SO.test(message) || (CODES.test(message) && (part === 'database' || (ADDRESS.exec(message) || [])[1] === port));
+}
 const HICCUP_MS = 15 * 1000, HICCUP_LOOK_MS = 10 * 60 * 1000;
 // events: the log lines, each with at, level and message. outages: [{ from, to }] in ms, the ones that have an incident, which tells these errors.
 // A hiccup: all such lines of the last 10 minutes came within 15 seconds. Two hiccups, or a longer one, count like any other error
@@ -53,7 +60,7 @@ function withoutOutages(events, outages, nowMs, port = String(process.env.DB_POR
     const left = [], late = [];
     for (const e of events) {
         const t = Date.parse(e.at);
-        if (e.level !== 'error' || !ofDatabase(String(e.message), port)) left.push(e);
+        if (e.level !== 'error' || !ofDatabase(e, port)) left.push(e);
         else if (outages.some((o) => t >= o.from && t <= o.to)) continue;
         else { left.push(e); if (t > nowMs - HICCUP_LOOK_MS) late.push({ e, t }); }
     }
@@ -104,6 +111,7 @@ function createOutage({ file = paths.dataFile(FILE_NAME) } = {}) {
         }
         if (!state.current) state.current = { since: nowMs, lastFailedAt: nowMs, failures: 0, afterGrace: 0, code: null, message: '' };
         const outage = state.current;
+        if (outage.between) Object.assign(outage, { since: nowMs, between: false });
         if (seenSince !== null && nowMs - seenSince <= gapMs) outage.since = Math.min(outage.since, seenSince);
         outage.failures++;
         outage.lastFailedAt = nowMs;
@@ -150,6 +158,11 @@ function createOutage({ file = paths.dataFile(FILE_NAME) } = {}) {
         save();
     }
 
+    // The database answered between two regular checks. The failed checks keep counting, but the outage begins at the next one
+    function between() {
+        if (state.current) state.current.between = true;
+    }
+
     function clear() {
         if (!pending()) return;
         state.current = null;
@@ -159,7 +172,7 @@ function createOutage({ file = paths.dataFile(FILE_NAME) } = {}) {
 
     const read = () => ({ current: state.current ? { ...state.current } : null, finished: state.finished.map((item) => ({ ...item })) });
 
-    return { failed, answered, pending, ready, written, clear, read };
+    return { failed, answered, pending, ready, written, between, clear, read };
 }
 
 module.exports = { createOutage, withoutOutages, HICCUP_MS, unreachable, notThrough, counts, FILE_NAME, START_GRACE_MS, MIN_FAILURES, KEEP_FINISHED };

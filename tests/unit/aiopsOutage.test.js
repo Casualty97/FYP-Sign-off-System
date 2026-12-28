@@ -168,11 +168,19 @@ test('error lines that only say that the database did not answer are left out fo
     assert.deepEqual([left(during), left(during, outage)], [4, 0], 'without an incident of its own a long one is told as errors');
     assert.equal(left([line(301), ...during, line(1)], outage), 2, 'before and after it, further apart than a hiccup');
     // what the time limits print, and what a server that goes away prints
-    for (const message of ['Login: the database did not answer in time', 'Error: The database does not answer', 'connect ETIMEDOUT', 'Error: read ECONNRESET', 'PROTOCOL_CONNECTION_LOST', 'Error: MySQL gave no answer within 15 seconds', 'Heartbeat insert failed: Connection lost: The server closed the connection.'])
+    const ofDriver = (message, code) => ({ ...line(100, message), code, fatal: true }); // as core/log.js keeps an error of the database driver
+    for (const [message, code] of [['connect ETIMEDOUT', 'ETIMEDOUT'], ['Error: read ECONNRESET', 'ECONNRESET'], ['Error: Connection lost', 'PROTOCOL_CONNECTION_LOST']])
+        assert.equal(left([ofDriver(`${message} ${code}`, code)], outage), 0, message);
+    for (const message of ['Login: the database did not answer in time', 'Error: The database does not answer', 'Error: MySQL gave no answer within 15 seconds', 'Heartbeat insert failed: Connection lost: The server closed the connection.'])
         assert.equal(left([line(100, message)], outage), 0, message);
     // another fault in the same minutes keeps its lines
-    for (const message of ['TypeError: x is not a function', 'connect ECONNREFUSED 127.0.0.1:3000', 'connect ETIMEDOUT 142.250.1.108:587', 'getaddrinfo ENOTFOUND smtp.gmail.com', 'ER_NO_SUCH_TABLE: Table does not exist'])
+    for (const message of ['TypeError: x is not a function', 'connect ECONNREFUSED 127.0.0.1:3000', 'connect ETIMEDOUT 142.250.1.108:587', 'getaddrinfo ENOTFOUND smtp.gmail.com', 'ER_NO_SUCH_TABLE: Table does not exist', 'read ECONNRESET'])
         assert.equal(left([line(100, message)], outage), 1, message);
+    // the mail server gives the same codes, with no address in the line: how the line begins says whose it is, also in a hiccup
+    const mail = (ago) => ({ ...line(ago, '❌ Failed to send email: Error: read ECONNRESET'), code: 'ECONNRESET' });
+    assert.deepEqual([left([mail(100)], outage), left([mail(12), mail(8), mail(4)])], [1, 3]);
+    // MySQL answered, only with a refusal: that is another fault
+    for (const code of ['ER_CON_COUNT_ERROR', 'ER_ACCESS_DENIED_ERROR', 'ER_LOCK_WAIT_TIMEOUT']) assert.equal(left([ofDriver(`Error: ${code}: x`, code)], outage), 1, code);
     assert.equal(left([line(100, undefined, 'warn')], outage), 1, 'a warning');
     // a hiccup: 15 seconds, also with other errors around it. A second one within 10 minutes is no hiccup any more
     const hiccup = [65, 60, 55, 50].map((ago) => line(ago));

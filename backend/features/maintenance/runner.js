@@ -35,8 +35,10 @@ const worst = (states) => states.reduce((w, s) => ((RANK[s] || 0) > (RANK[w] || 
 // steps: { start, db, questions, save, mail }, each a function that answers a step result (probes.js); the tests hand in fakes
 // onRun gets every finished run (checksLog.save on the server); a failure there never stops the check
 // isDown: true while the database is known to be down (databaseWatch.js), so its step is not tried twice then
+// onNoDatabase: called at once when the database step failed. shaky: the seconds since the last failed question while the database
+// comes and goes, else null
 // onFault is called and waited for when nothing can be saved any more by the check, before the time of that is noted
-function createRunner({ steps = null, now = () => Date.now(), getSettings = () => ({}), getQuiet = () => ({}), getWall = null, onRun = () => {}, onFault = () => {}, isDown = () => false, getOutage = () => null, wait = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); }), firstRunDelayMs = FIRST_RUN_DELAY_MS, stepGuardMs = STEP_GUARD_MS } = {}) {
+function createRunner({ steps = null, now = () => Date.now(), getSettings = () => ({}), getQuiet = () => ({}), getWall = null, onRun = () => {}, onFault = () => {}, isDown = () => false, onNoDatabase = () => {}, shaky = () => null, getOutage = () => null, wait = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); }), firstRunDelayMs = FIRST_RUN_DELAY_MS, stepGuardMs = STEP_GUARD_MS } = {}) {
     const state = { started: false, timer: null, steps, runs: [], inFlight: null, firstAt: null, lastStartAt: null, passedAt: null, fault: null, endedFaults: [] };
 
     const everySeconds = () => {
@@ -80,6 +82,12 @@ function createRunner({ steps = null, now = () => Date.now(), getSettings = () =
                     await wait(Math.max(0, SECOND_LOOK_MS - (performance.now() - began)));
                     r = await guarded(step, trigger);
                 }
+                if (step.key === 'db') {
+                    const ago = r.state === 'ok' ? shaky() : null;
+                    if (r.state === 'down') onNoDatabase();
+                    // one good answer in between does not turn the pages green: visitors still lose sign offs
+                    else if (ago !== null) r = { ...r, state: 'warn', summary: `It answers now, but it comes and goes: ${ago} s ago it did not answer` };
+                }
             }
             if (r.state === 'down' && step.own) step.needs.forEach((part) => down.add(part));
             else if (r.state === 'down') failed.add(step.key);
@@ -99,7 +107,7 @@ function createRunner({ steps = null, now = () => Date.now(), getSettings = () =
     function runNow({ trigger = 'button', by = null } = {}) {
         if (!state.steps) return Promise.reject(new Error('the visitor path check has not started'));
         if (!state.inFlight) {
-            state.lastStartAt = now();
+            if (trigger !== 'database') state.lastStartAt = now(); // an extra check does not move the next regular one
             state.inFlight = doRun({ trigger, by })
                 .catch((error) => {
                     console.debug(`[maintenance] path check failed: ${error.message}`);
@@ -250,7 +258,7 @@ const checkAgain = (shows) => runner.runFresh({ trigger: 'database' }, shows);
 const watch = createDatabaseWatch({
     ask: () => require('./localView').ping(),
     onDown: () => checkAgain((run) => run.steps.some((step) => step.key === 'db' && step.state === 'down')),
-    onBack: () => checkAgain((run) => run.steps.every((step) => step.state !== 'down')).then(() => require('../aiops/engine').runNow())
+    onBack: () => checkAgain((run) => run.steps.every((step) => (step.key === 'db' ? step.state === 'ok' : step.state !== 'down'))).then(() => require('../aiops/engine').runNow({ extra: true }))
 });
 
 // with the level the detection learned from False alarm answers, the same one the incidents use (engine.js effective())
@@ -262,6 +270,8 @@ const runner = createRunner({
     getQuiet: () => require('../aiops/engine').quiet(),
     getWall: () => require('./wallPresence').state(),
     isDown: watch.isDown,
+    onNoDatabase: watch.pathFailed,
+    shaky: watch.shaky,
     getOutage: watch.outage,
     onRun: (entry) => require('./checksLog').save(entry),
     // a warning about sign offs that stands now goes on after the fault, so the ones that were not saved by now are read once more

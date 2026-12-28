@@ -215,7 +215,8 @@ function episodesOf(incident, events, savedStarts = new Map()) {
         const reason = ep.endEvent ? detailOf(ep.endEvent).reason : null;
         return {
             eventId: Number(ep.startEvent.id), openedAt: ep.start, resolvedAt: ep.endEvent ? ep.end : null, past: detailOf(ep.startEvent).past === true,
-            falseAlarm: reason === 'false-alarm', startedAt: null, reason: typeof reason === 'string' ? reason : null
+            falseAlarm: reason === 'false-alarm', startedAt: null, reason: typeof reason === 'string' ? reason : null,
+            stretches: ep.endEvent ? detailOf(ep.endEvent).stretches : null
         };
     });
     const last = out[out.length - 1];
@@ -251,7 +252,9 @@ function outagesOf(incidents, eventsById, savedStarts) {
         if (incident.fingerprint !== OUTAGE_FINGERPRINT) continue;
         for (const ep of episodesOf(incident, eventsById.get(Number(incident.id)), savedStarts)) {
             if (ep.resolvedAt === null) continue;
-            if (ep.past) out.push({ from: ep.openedAt, to: ep.resolvedAt });
+            // a database that came and went: only the times in which it did not answer
+            if (Array.isArray(ep.stretches)) for (const [from, to] of ep.stretches) out.push({ from, to });
+            else if (ep.past) out.push({ from: ep.openedAt, to: ep.resolvedAt });
             else if (ep.reason === 'database-back') out.push({ from: Math.min(ep.startedAt ?? ep.openedAt, ep.openedAt), to: ep.resolvedAt });
         }
     }

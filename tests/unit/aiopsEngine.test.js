@@ -389,7 +389,7 @@ test('an outage too short for two failed checks gets its incident from the quest
     const conf = structuredClone(settings.DEFAULTS);
     const s = setup({}, { maintenance: () => ({ runs: [], intervalSeconds: 300, outage }), settings: () => conf });
     const file = path.join(path.dirname(s.outageFile), 'app-events-server.jsonl');
-    const errors = (from, to) => { for (let t = from; t < to; t += 2000) fs.appendFileSync(file, JSON.stringify({ at: iso(t), process: 'server', level: 'error', message: 'read ECONNRESET' }) + '\n'); };
+    const errors = (from, to) => { for (let t = from; t < to; t += 2000) fs.appendFileSync(file, JSON.stringify({ at: iso(t), process: 'server', level: 'error', message: 'read ECONNRESET', code: 'ECONNRESET', fatal: true }) + '\n'); };
     const all = async () => (await s.store.list({ status: 'all' })).map((i) => [i.fingerprint, i.status, i.opened_at, i.resolved_at, i.title]).sort();
     try {
         await quietly(async () => {
@@ -398,7 +398,7 @@ test('an outage too short for two failed checks gets its incident from the quest
             errors(since - 200 * 1000, since - 192 * 1000); // an earlier hiccup
             errors(since - 10 * 1000, until);
             // the timer's check comes when the database answers again, and before the second good answer says so
-            outage = { since, until: null, failures: 9, timedOut: 0, message: 'ECONNREFUSED', lastFailedAt: until - 3000 };
+            outage = { since, until: null, failures: 9, timedOut: 0, message: 'ECONNREFUSED', lastFailedAt: until - 3000, pathFailures: 1 };
             await s.minutes(1);
             assert.deepEqual(await all(), [], 'not told as server errors, and not told as over');
             outage = { ...outage, until };
@@ -434,7 +434,7 @@ test('one outage has one length: the question every 10 seconds tells its first a
             await quietly(async () => {
                 await s.minutes(6);
                 const t0 = s.now(), at = (n) => (n === null ? null : t0 + n * S);
-                if (since !== null) outage = { since: at(since), until: until !== null && until < 60 ? at(until) : null, failures: 20, timedOut: 0, message: 'ECONNREFUSED', lastFailedAt: at(since) };
+                if (since !== null) outage = { since: at(since), until: until !== null && until < 60 ? at(until) : null, failures: 20, timedOut: 0, message: 'ECONNREFUSED', pathFailures: 1, lastFailedAt: at(since) };
                 if (since < 0 && until < 0) await s.runner.runNow(); // written when it ended
                 s.world.dbDown = true;
                 await failMinutes(s, 3);
@@ -456,7 +456,7 @@ test('what came after the first answer and before the check that saw it still be
         await quietly(async () => {
             await s.minutes(6);
             const t0 = s.now(), until = t0 + 188 * 1000;
-            outage = { since: t0 + 22 * 1000, until: null, failures: 40, timedOut: 40, message: 'x', lastFailedAt: t0 + 180 * 1000 };
+            outage = { since: t0 + 22 * 1000, until: null, failures: 40, timedOut: 40, message: 'x', lastFailedAt: t0 + 180 * 1000, pathFailures: 1 };
             s.world.dbDown = true;
             await failMinutes(s, 3);
             s.world.dbDown = false;
@@ -478,7 +478,7 @@ test('an outage that both the checks and the question saw is one incident, and n
         await quietly(async () => {
             await s.minutes(6);
             const since = s.now() + 8000;
-            outage = { since, until: null, failures: 40, timedOut: 0, message: 'ECONNREFUSED', lastFailedAt: s.now() + 170000 };
+            outage = { since, until: null, failures: 40, timedOut: 0, message: 'ECONNREFUSED', lastFailedAt: s.now() + 170000, pathFailures: 1 };
             s.world.dbDown = true;
             await failMinutes(s, 3);
             s.world.dbDown = false;
@@ -510,7 +510,7 @@ test('the visitor path runs of an outage that only the question saw open no seco
             const since = s.now() + 5000;
             runs.push(pathRun(since + 2000, 'down'), pathRun(since + 80 * 1000, 'down'));
             s.advance(120 * 1000);
-            outage = { since, until: s.now() - 5000, failures: 30, timedOut: 0, message: 'ECONNREFUSED', lastFailedAt: s.now() - 9000 };
+            outage = { since, until: s.now() - 5000, failures: 30, timedOut: 0, message: 'ECONNREFUSED', lastFailedAt: s.now() - 9000, pathFailures: 2 };
             await s.runner.runNow();
             assert.deepEqual((await s.store.list({ status: 'all' })).map((i) => [i.fingerprint, i.status, i.evidence.pathFailures]), [['services:down:database', 'resolved', 2]]);
         });

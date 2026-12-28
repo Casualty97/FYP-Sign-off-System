@@ -110,6 +110,7 @@ function outageAnomaly(record) {
     const waited = Math.round(count(record.waitedMs) / 1000);
     // the only place that counts how long it was: the pages take it from the title (incidentLasted in frontend/admin/js/incidents.js)
     const length = until - since < 60000 ? 'less than a minute' : (record.about ? 'about ' : '') + lengthOf(minutes);
+    if (record.repeats || count(record.times) > 1) return comingAndGoing(record, { length, message, failures, pathFailures, timedOut });
     const found = timedOut ? 'got no answer from' : 'could not reach';
     const [from, to] = clocks(since, endKnown ? until : lastFailedAt);
     const parts = [endKnown
@@ -130,6 +131,29 @@ function outageAnomaly(record) {
         evidence: {
             metric: 'database', status: 'down', runs: failures, since: iso(since), until: iso(until), minutes, value: minutes, unit: 'minutes',
             summary: message, pathFailures, endKnown, ...(timedOut ? { timedOut } : {})
+        }
+    };
+}
+
+// A database that keeps coming and going (maintenance/databaseWatch.js) is one incident, however often it went: open while it
+// lasts, closed once it has answered for a minute. stretches: [from, to] in ms of each time it did not answer. Only these are
+// down time (reliability.js), because the sign offs in between were saved
+function comingAndGoing(record, { length, message, failures, pathFailures, timedOut }) {
+    const times = Math.max(1, count(record.times)), away = Math.max(1, Math.round(count(record.awayMs) / 1000));
+    const open = record.open === true, [from, to] = clocks(record.since, record.until);
+    const parts = [
+        `The MySQL database did not answer ${times === 1 ? 'once' : `${times} separate times`} ${open ? `since ${from}` : `between ${from} and ${to}`} Singapore time, together for about ${away < 120 ? plural(away, 'second') : lengthOf(Math.round(away / 60))}.`,
+        open ? 'It counts as working again once it has answered for a minute.' : 'After that it answered for a minute.',
+        'Feedback and health results could not be saved each time it was away.'
+    ];
+    if (message) parts.push(`Last error: ${message}`);
+    return {
+        detector: 'services', kind: 'down', subject: 'database', fingerprint: OUTAGE_FINGERPRINT, severity: 'critical',
+        title: open ? 'Database comes and goes' : `Database came and went for ${length}`,
+        explanation: parts.join(' '),
+        evidence: {
+            metric: 'database', status: 'down', runs: failures, since: iso(record.since), value: times, unit: 'times', times, awaySeconds: away,
+            summary: message, pathFailures, endKnown: true, ...(open ? {} : { until: iso(record.until), stretches: record.stretches }), ...(timedOut ? { timedOut } : {})
         }
     };
 }
@@ -518,9 +542,11 @@ function createEngine({ store, detect, now = () => new Date(), settings, load, a
     // within that time opens and closes again (0: never), unless it was marked a false alarm: its verdict would sit on a
     // new problem. open: the incident of the same fault that is still open; it takes the times and closes
     async function savePast(anomaly, { since, until, lastSeen = until, reason, cooldownMs = 0, open = null }) {
+        // An incident that a check opened after the last time the database was away closes at the earliest when it opened
+        if (open) until = Math.max(until, ...(await store.events(open.id)).filter((event) => ['opened', 'reopened'].includes(event.type)).map((event) => ms(event.at)));
         // An outage whose end nobody saw (endKnown false) keeps when it was saved: the database answered then (answeredBy)
         const evidence = anomaly.evidence.endKnown === false ? { ...anomaly.evidence, answeredBy: iso(now()) } : anomaly.evidence;
-        const closing = (from) => ({ auto: true, reason, ...(from && from.endKnown === false ? { endKnown: false, answeredBy: from.answeredBy || null } : {}) });
+        const closing = (from) => ({ auto: true, reason, ...(from && from.endKnown === false ? { endKnown: false, answeredBy: from.answeredBy || null } : {}), ...(from && from.stretches ? { stretches: from.stretches } : {}) });
         const facts = {
             severity: anomaly.severity, title: anomaly.title, explanation: anomaly.explanation, evidence, last_seen_at: iso(lastSeen),
             status: 'resolved', resolved_at: iso(until), resolved_by: 'auto', resolve_note: null
