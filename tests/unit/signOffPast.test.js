@@ -1140,6 +1140,7 @@ const SHORT_THEN = [
     ['the failed check belongs to a false alarm', { ...GOOD, health: [...looks('database', [-2, 'ok']), ...looks('kiosk', [-2])], faults: [OPEN_1(-20, 'a', KIOSK, marked(at(-10)))] }, '1 fault was marked as a false alarm'],
     ['the failed path check belongs to a false alarm', { ...GOOD, walks: runs('save', [-3]), faults: [OPEN_1(-20, 'a', SAVE, marked(at(-10)))] }, '1 fault was marked as a false alarm'],
     ['a failed check of another part beside a false alarm', { ...GOOD, health: [...looks('database', [-2]), ...looks('kiosk', [-2, 'ok'])], faults: [OPEN_1(-20, 'a', KIOSK, marked(at(-10)))] }, '1 fault was marked as a false alarm, and a check had failed'],
+    ['a path check failed at two steps, and only one of them belongs to a false alarm', { ...GOOD, walks: [walk(at(-3), 'down', ['questions', 'down', 400], ['save', 'down', 9000])], faults: [OPEN_1(-20, 'a', SAVE, marked(at(-10)))] }, '1 fault was marked as a false alarm, and a check had failed'],
     ['a failed path check without its steps', { ...GOOD, walks: [walk(at(-3), 'down')] }, 'no fault was open, but a check had failed'],
     ['nobody looked', { snaps: [snap(at(-2))] }, 'no fault was open, but no check is recorded'],
     ['a failed check of the mail login, which has no line in this part', { ...GOOD, health: [...ALL, ...looks('email', [-2])] }, 'no fault was open'],
@@ -1273,6 +1274,8 @@ test('the title of the second part says in one line what its lines say, and neve
     assert.deepEqual([await early(), await early([-0.03])], ['no check was recorded by 10:31 am', 'a check failed']);
     // faults without their history, one that was found after the hour and has no start, and faults that are deleted by now
     const whole = (await words(steady())).answer, has = (data) => plain(page.past.parts(rowOf(), { ...whole, data: { ...whole.data, ...data } }))[1].short, bare = (history, m = 9) => ({ incidents: [{ id: 7, title: 'x', openedAt: at(m), closedAt: null, stretches: [], history }] });
+    const noHealth = (await words({ ...steady(), broken: ['FROM health_check_results'] })).answer;
+    assert.equal(plain(page.past.parts(rowOf(), { ...noHealth, data: { ...noHealth.data, ...bare('unread') } }))[1].short, 'no other fault was found, but some could not be read', 'the faults weigh more than the checks');
     assert.deepEqual([has(bare('none')), has(bare('unread')), has(bare('unread', 90)), has(bare('none', 90))], ['no other fault was found, but some have no history', 'no other fault was found, but some could not be read', 'no fault was found, but not everything could be read', 'no fault was found']);
     const one = (await words({ ...steady(), faults: NEW(1) })).answer.data.incidents, kept = { keptFrom: { ...whole.data.keptFrom, faults: at(30) } };
     assert.deepEqual([has(kept), has({ ...kept, incidents: one })], ['the faults of that time are no longer kept', '1 fault was found, and others are no longer kept']);
