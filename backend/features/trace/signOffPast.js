@@ -125,7 +125,7 @@ function withoutChecks(inc, walksFrom) {
 // A step of the path check can fail and it can warn, and one incident can be about either (detector.js RULES). What a check says about
 // a fault, as its alarm counts it: true it found it, false the fault was not there, null it says nothing. A failed save did not get
 // to the photo, and a form without questions or a sign off without its photo still worked. Without its table the database was not tested
-const isWarning = (s) => s.state === 'warn' || s.severity === 'warn';
+const isWarning = (s) => s.severity === 'warn';
 function foundBy(step, warned) {
     if (step.state === 'ok') return false;
     const { warn } = RULES[step.key] || {};
@@ -176,7 +176,7 @@ function placeOf(s, inc, read, T, saved, closed = null) {
     const sooner = s.past || inc.kind === 'slow' || began > readTo ? [] : looks.filter((r) => r.bad && r.t < began - SEC && (!fine || r.t > fine.t) && (!unsure || r.t > unsure.t) && (closed === null || r.t > closed));
     let from = began;
     const near = sooner.slice().reverse().filter((r) => { const yes = from - r.t <= HOLE_MS; if (yes) from = r.t; return yes; }).reverse();
-    let sure = !wall && fine && (!path || fine.state === 'ok') && !unsure && began <= readTo && near.length === sooner.length && from - fine.ran <= HOLE_MS ? { first: true } : {};
+    let sure = fine && fine.state === 'ok' && !unsure && began <= readTo && from - fine.ran <= HOLE_MS ? { first: true } : {};
     if (near.length) began = near[0].t;
     // the last check of the same row that failed: the fault can have ended after it. The row of an outage has it for its newest one
     // only (null for the others), and an older one had a last failed check at most a pause before its end (engine.js gapMs). A round
@@ -212,13 +212,15 @@ function placeOf(s, inc, read, T, saved, closed = null) {
         const until = Math.max(seen ?? s.to - Math.max(5 * MIN, 3 * SEC * (Number(settings.read().intervalSeconds) || 0)), row ? row.at : -Infinity);
         return { began, good, by, last, during: s.to === null || T > until ? null : true, ...unread(blind && last === null) };
     }
+    // looked: a check of the same part ran in the pause, whatever it found, so the page does not say that none is recorded there.
     // Without rows of its own the opening is the check after T, and the rounds of System Health show when the kiosk looked at all. A
     // wall page has one time for all of it, when it last loaded the leaves. An "ok" of the save without the time of its test can be a
     // good one
-    const rounds = own ? [] : (read.health || []).map((r) => r.t).filter((t) => t > began && t < s.from);
+    const rounds = own ? [] : (read.health || []).map((r) => r.t);
     const a = own ? (before ? before.t : began) : Math.max(began, ...rounds.filter((t) => t <= T)), b = own ? after && after.t : Math.min(s.from, ...rounds.filter((t) => t > T));
     const untold = (from, to) => looks.some((r) => untoldOk(r) && r.t > from && r.t < to), all = [a, ...failed.map((r) => r.t).filter((t) => t > a && t < b), b];
     const hole = wall || !b ? -1 : all.findIndex((t, i) => all[i + 1] - t > HOLE_MS), pause = own && hole >= 0 ? all.slice(hole, hole + 2) : null;
+    const looked = pause && looks.some((r) => ['ok', 'warn', 'down'].includes(r.state) && r.t > pause[0] && r.t < pause[1]);
     if (b && hole < 0 && !untold(a, b)) return { began, good, by, last, ...sure, during: true };
     if (blind || cut || ((path ? read.walksLost : mail && read.mailLost) && s.to > read.to) || (!own && read.health === null)) return { began, good, by, last: null, ...sure, during: null, unread: true };
     // The last check that failed is only named when every check of the fault was read, up to its end or up to now, and none is missing
@@ -226,7 +228,7 @@ function placeOf(s, inc, read, T, saved, closed = null) {
     // from began on. No row says that a check after the opening was slow
     const close = s.to ?? read.at, then = row && looks.find((r) => r.t > row.t), tail = looks.filter((r) => r.bad && r.t <= close + SEC).pop();
     const whole = inc.kind !== 'slow' && close <= readTo + SEC && (row ? row === tail && (then ? then.t : close) - row.t <= HOLE_MS : began >= read.from - playback.LEAD_MS);
-    return { began, good, by, ...(own && !whole ? {} : { last }), ...sure, during: null, ...(pause && !untold(...pause) ? { gap: pause } : {}) };
+    return { began, good, by, ...(own && !whole ? {} : { last }), ...sure, during: null, ...(pause && !looked ? { gap: pause } : {}) };
 }
 
 // Whether a check had judged a fault before it closed without anybody: the last one before that was fine. A System Health fault and
