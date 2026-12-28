@@ -369,7 +369,7 @@ test('while the database is away the same folder does not stop the other setting
     const words = 'The folder could not be tested, because the database did not answer. Try again in a minute.';
     assert.equal((await check({ saved: true })).body.folder.problem, words);
     const { status, body } = await save({ includePhotos: false });
-    assert.deepEqual([status, settings.read().includePhotos, body.folder.testedNow, body.folder.testedAt], [200, false, false, testedAt], body.error);
+    assert.deepEqual([status, settings.read().includePhotos, body.folder.testedNow, body.folder.testedAt, body.folder.notTested], [200, false, false, testedAt, words], body.error);
     assert.equal((await save({ folder: NEW })).body.error, `${words} Nothing was saved, so the archive folder is still ${OLD}.`);
 });
 
@@ -563,7 +563,7 @@ test('while a save is tested nothing starts and nobody else saves. After that ev
     const bytes = fs.readFileSync(FILE), state = at('data', 'visitor-archive-state.json'), drive = hang(t, [HUNG]), pass = clock(t);
     const first = save({ folder: HUNG, keepFiles: YEAR, feedback: { enabled: true, keep: { amount: 1, unit: 'days' } } });
     await until(() => drive.held());
-    const others = [save({ folder: NEW }), save({ leaves: 'remove', keepFiles: { amount: 2, unit: 'years' } }), check({ saved: true }), send('POST', '/runs', { types: ['feedback'], feedbackBefore: '2021-01-01', password: 'made up' })];
+    const others = [save({ folder: NEW, seen: JSON.parse(bytes) }), save({ leaves: 'remove', keepFiles: { amount: 2, unit: 'years' } }), check({ saved: true }), send('POST', '/runs', { types: ['feedback'], feedbackBefore: '2021-01-01', password: 'made up' })];
     assert.deepEqual((await Promise.all(others)).map(({ status, body }) => [status, body.error]), [[409, ANOTHER], [409, ANOTHER], [503, SAVING], [503, SAVING]]);
     await archive('visitorScheduler').tick(new Date());
     await idle();
@@ -575,6 +575,37 @@ test('while a save is tested nothing starts and nobody else saves. After that ev
     await idle();
     assert.equal(db.rows("SELECT id FROM visitor_archives WHERE trigger_type = 'automatic' AND status = 'done'").length, 1);
     await drive.end();
+});
+
+test('two saves that began together: the one that waited for the database does not write into the test of the other', async (t) => {
+    await fresh();
+    const real = runner.filesToExpire, drive = hang(t, [HUNG], ['mkdir']);
+    let go = null;
+    t.mock.method(runner, 'filesToExpire', async (...all) => { if (!go) await new Promise((resolve) => { go = resolve; }); return real(...all); });
+    const second = save({ leaves: 'remove' });
+    await until(() => go);
+    const first = save({ folder: HUNG });
+    await until(() => drive.held());
+    go();
+    const { status, body } = await second;
+    assert.deepEqual([status, body.error, settings.read().folder, settings.read().leaves], [409, ANOTHER, HUNG, 'keep']);
+    drive.letGo();
+    assert.deepEqual([(await first).status, audits()], [200, ['VISITOR_ARCHIVE_SETTINGS']]);
+    await drive.end();
+});
+
+test('somebody who saved while the password of another save was checked is not undone, and no folder is made', async (t) => {
+    await fresh();
+    const real = runner.filesToExpire, opened = settings.read();
+    let go = null;
+    t.mock.method(runner, 'filesToExpire', async (...all) => { if (!go) await new Promise((resolve) => { go = resolve; }); return real(...all); });
+    const late = send('PUT', '/settings', { ...opened, folder: path.join(NEW, 'made'), password: 'made up', seen: opened });
+    await until(() => go);
+    assert.equal((await save({ folder: PAST, includePhotos: false })).status, 200);
+    go();
+    const { status, body } = await late;
+    assert.deepEqual([status, body.changed.sort(), settings.read().folder, settings.read().includePhotos], [409, ['folder', 'includePhotos'], PAST, false]);
+    assert.deepEqual([fs.readdirSync(NEW), audits()], [[], ['VISITOR_ARCHIVE_SETTINGS']]);
 });
 
 test('an automatic archive that was about to start when a save began is no failed try', async (t) => {
