@@ -75,6 +75,7 @@ test('the lines staff read, word for word', () => {
     // the check called no tablet online (3 minutes), and a gap this short is no warning
     assert.deepEqual(said({}, 'gap9'), ['The sign off checks passed.', `A tablet last reported at ${clock(NOW - 540000)}.`, 'Checks passed']);
     assert.deepEqual(said({}, 'gap11'), ['The sign off checks passed, but no tablet is reporting.', `The last one reported at ${last}.`, 'No tablet is reporting']);
+    assert.equal(mv.verdict(answer(statusOf(), { tablets: TABLETS.gap11 }), { now: NOW }).gaps[0], `The last tablet reported at ${last}.`, 'beside a sentence that names no tablet');
     assert.deepEqual(said(PATHS.mailUnknown, 'gap11')[1], `The last one reported at ${last}. Email is not set up.`);
     assert.deepEqual(said(PATHS.mailUnknown, 'gap11', HOURS.open), [`Visitors may not be able to sign off: no tablet is reporting.`, `The last one reported at ${last}. Email is not set up, the rest passed.`, 'No tablet is reporting']);
     assert.equal(said({ ...PATHS.dbUnknown, ...PATHS.mailOld }, 'online')[1], 'The database and email could not be checked. 2 tablets are online.');

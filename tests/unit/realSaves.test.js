@@ -359,6 +359,7 @@ test('what stands before it: a fault and a closed kiosk. A check that is missing
     const blind = { state: 'unread', why: 'read' };
     for (const o of [{ change: { save: { state: 'down', summary: 'x' } } }, { more: { state: 'unknown' } }, { change: { questions: { state: 'unknown', summary: 'x' } } }]) assert.equal(verdict(answer({ saves: blind, ...o })).real, '');
     // an answer that is too old itself, or none, says nothing
+    assert.equal(mv.cards(answer({ saves: FAILED }), { now: NOW, readAt: NOW - 10 * MIN }).find((card) => card.key === 'save').text, 'Not known');
     for (const more of [{ readAt: NOW - 10 * MIN }, { failed: true }]) assert.deepEqual((({ real: said, link }) => [said, link])(verdict(answer({ saves: FAILED, open: { open: false } }), more)), ['', undefined]);
 });
 

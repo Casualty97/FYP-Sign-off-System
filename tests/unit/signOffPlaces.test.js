@@ -237,10 +237,10 @@ test('every place says the same about the newest sign offs, whatever else is goi
 
 test('a database that does not answer now is told first, and the sign offs beside it', async () => {
     await answers();
-    const { run, byId, context } = pageWith(), base = { change: {}, ages: [20], server: SERVER['the kiosk server works'], wall: { state: 'off' }, incidents: [] };
+    const { run, byId, context } = pageWith(), base = { ages: [20], server: SERVER['the kiosk server works'], wall: { state: 'off' }, incidents: [] };
     await run('incidentsList = []; incidentsLoadedAt = clock.now; incidentsError = null; answers = { incidents: [], alerts: [] }; dashboardWidgets.load(["incidents", "alerts"], true)');
-    for (const [mode, answersNow, head] of [['down', false, 'Not reachable'], ['mixed', false, 'Comes and goes'], ['partial', true, 'Parts not read'], ['back', true, 'Answers again']]) for (const open of Object.values(OPEN)) for (const [name, a] of Object.entries(ANSWERS)) {
-        context.status = statusOf({ ...base, open, saves: a.saves });
+    for (const [mode, answersNow, head] of [['down', false, 'Not reachable'], ['mixed', false, 'Comes and goes'], ['partial', true, 'Parts not read'], ['back', true, 'Answers again']]) for (const open of Object.values(OPEN)) for (const [name, a] of Object.entries(ANSWERS)) for (const change of a.warns ? [{}, PATHS['no check yet']] : [{}]) {
+        context.status = statusOf({ ...base, change, open, saves: a.saves });
         context.local = { database: { answers: answersNow, kind: answersNow ? null : 'unreachable', reason: null, checkedAt: iso(NOW - 5000), ms: 5, reuseMs: 3000 }, steps: [], evidence: null };
         run(`maintenanceLocal.judge = () => '${mode}'; mt.local = local; mt.overview = status; mt.failed = mt.checking = false; mt.stateReadAt = clock.now; mt.health = []; mt.subHtml = null; mtPaint();`);
         const at = [name, mode, JSON.stringify(open)].join(', '), box = run('mt.el.node.database'), top = run('dashboardWidgets.answer()'), band = byId('mt-verdict').textContent + ' ' + plain(byId('mt-verdict-sub').innerHTML);
