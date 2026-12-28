@@ -3,12 +3,12 @@
 // out, how fast the database answers, the room on the drive and the other open incidents. burstRules.js makes the one next step of them.
 // Everything is only read. When the newest mail login is too old a new one is started, and nobody waits for it.
 // <Jun Kai start>
-const { createOneRead } = require('./oneRead'), { answerFor, needsCheck } = require('./burstRules'), { failedHalf } = require('../email/mailFault'), { kindsOf, partOf } = require('../aiops/errorParts');
+const { createOneRead } = require('./oneRead'), { answerFor, needsCheck } = require('./burstRules'), { failedHalf } = require('../email/mailFault'), { latestStart } = require('../aiops/episodes'), { kindsOf, partOf } = require('../aiops/errorParts');
 const READ_MS = 3000, HOUR = 60 * 60 * 1000, BEFORE_MS = 5 * 60 * 1000; // for all the reads together. BEFORE_MS: a burst is counted over 5 minutes, so its first errors are older than the incident
 const DETAILS = /^\W*Error details:/, TO_STAFF = /^\W*(?:Error sending Lost & Found alert email|Error sending an admin account email|Password reset email to account)/; // the line that says why, and the emails that are not for visitors
 const detailsAt = (lines, at) => lines.find((e) => e.t <= at + 2000 && e.t > at - 60000 && DETAILS.test(e.message)); // of the minute before. The Audit Logs keep whole seconds
 const ms = (value) => { const t = new Date(value ?? NaN).getTime(); return Number.isFinite(t) ? t : null; };
-const SENT_SQL = 'SELECT /*+ MAX_EXECUTION_TIME(2000) */ MIN(email_sent_at) AS first, MAX(email_sent_at) AS last FROM feedback WHERE email_sent = 1 AND email_sent_at BETWEEN ? AND ?';
+const SENT_SQL = 'SELECT /*+ MAX_EXECUTION_TIME(2000) */ MIN(CASE WHEN email_sent_at >= ? THEN email_sent_at END) AS first, MAX(email_sent_at) AS last FROM feedback WHERE email_sent = 1 AND email_sent_at BETWEEN ? AND ?';
 // 0 ms: the kiosk held the email back itself. Without a stored address nobody can send it again, so it does not count
 const FAILED_SQL = `SELECT /*+ MAX_EXECUTION_TIME(2000) */ f.id, COUNT(*) OVER () AS n FROM submission_traces t JOIN feedback f ON f.id = t.feedback_id JOIN users u ON u.id = f.user_id
     WHERE t.received_at BETWEEN ? AND ? AND t.email_state = 'failed' AND t.email_ms > 0 AND f.email_sent = 0 AND f.is_active = 1 AND u.email_encrypted != '' ORDER BY t.received_at DESC, t.id DESC LIMIT 1`;
@@ -39,16 +39,16 @@ function createBurst(given = {}) { // it can replace every reader, the clock and
     const part = async (kind, read, late = { why: `no answer came within ${Math.round(d.readMs / 1000)} seconds` }) => (await oneRead(kind, async () => { try { return await read(); } catch (error) { return whyOf(error); } })) ?? late;
     const mailNow = () => { try { const mail = d.mail(); return { ...mail, at: ms(mail.at) }; } catch (error) { return whyOf(error); } };
     let login = null; const running = new Map(), shared = (key, make) => running.get(key) || running.set(key, make().finally(() => running.delete(key))).get(key); // login: started here and still running. shared: a flood has 50,000 lines
-    async function work(incident) { // since its first opening: when it opened again, the emails of the first time can still wait
-        const began = d.now(), from = ms(d.opened(incident)), opened = from > began ? began - BEFORE_MS : from, closed = incident.status === 'resolved';
+    async function work(incident, timeline) { // when it opened again, the emails of the first time can still wait. That others went out or were tried counts only since then (again)
+        const began = d.now(), from = ms(d.opened(incident)), opened = from > began ? began - BEFORE_MS : from, closed = incident.status === 'resolved', again = Math.max(opened, ms(latestStart(timeline)));
         const { own, ...lines } = linesOf({ incident, opened, now: began, events: closed ? [] : d.events(Math.ceil((began - opened + BEFORE_MS) / HOUR)) });
         if (closed) return answerFor({ closed, now: began, lines }); // opened: when the clock was set back behind it, the lines of the last minutes count
         if (needsCheck(lines, mailNow(), began)) login = login || Promise.resolve().then(d.login).catch(() => null).finally(() => { login = null; });
         const span = (from) => [new Date(from), new Date(began)], about = (kind, none, read) => (lines.email ? part(`${kind} ${opened}`, read) : none);
         const [sent, failed, tries, speed, free, open] = await Promise.all([
-            about('sent', {}, async () => (await d.rows(SENT_SQL, span(opened)))[0]),
+            about('sent', {}, async () => (await d.rows(SENT_SQL, [new Date(again), ...span(opened)]))[0]),
             about('failed', {}, async () => (d.traced() ? (await d.rows(FAILED_SQL, span(opened - BEFORE_MS))).concat({ n: 0, id: null }).map((row) => ({ count: Number(row.n), newest: row.id }))[0] : { why: 'the recording of sign offs is switched off' })),
-            about('tries', [], () => d.rows(TRIES_SQL, span(opened))),
+            about('tries', [], () => d.rows(TRIES_SQL, span(again))),
             part('db', async () => ({ ms: await d.ping(), at: d.now() }), { slow: true, ms: d.readMs }), part('free', d.free), part('open', d.open)]);
         const now = d.now(), email = mailNow(), test = d.test(), tested = test && ms(test.at);
         const tried = (at) => { const line = detailsAt(own, at); return { at, half: failedHalf(line), dropped: failedHalf(line) === 'login' && line.code !== 'EAUTH' }; }; // only the log says why
@@ -59,9 +59,9 @@ function createBurst(given = {}) { // it can replace every reader, the clock and
             open: open.why ? open : { mail: idOf('services:down:email'), database: idOf('services:slow:database'), disk: idOf('disk:full:-', 'disk:filling:-') }
         });
     }
-    // incident: a row of the engine. null for every other kind of incident, and when the facts cannot be worked out: then the old steps stay
+    // incident: a row of the engine, timeline: its events. null for every other kind of incident, and when the facts cannot be worked out: then the old steps stay
     const failed = (error) => { console.warn(`[aiops] what the errors are about could not be worked out: ${error.message}`); return null; };
-    return { forIncident: async (incident) => (incident && incident.detector === 'logs' && incident.kind === 'burst' ? shared(`${incident.id} ${incident.status}`, () => work(incident).catch(failed)) : null) };
+    return { forIncident: async (incident, timeline) => (incident && incident.detector === 'logs' && incident.kind === 'burst' ? shared(`${incident.id} ${incident.status}`, () => work(incident, timeline).catch(failed)) : null) };
 }
 module.exports = { ...createBurst(), createBurst, SENT_SQL, FAILED_SQL, TRIES_SQL };
 // <Jun Kai end>

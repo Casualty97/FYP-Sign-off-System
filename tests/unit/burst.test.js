@@ -80,7 +80,7 @@ test('GET /incidents/:id sends the answer as burst, and the steps of the help co
     incident.fingerprint = 'test:logs:burst'; assert.deepEqual((await ask()).burst, null, 'a test incident has no real answer');
 });
 test('the questions to the database keep every condition', () => { // each one was tried on MySQL 8 by hand. Here is no database
-    for (const part of ['MIN(email_sent_at) AS first', 'MAX(email_sent_at) AS last', 'email_sent = 1 AND email_sent_at BETWEEN ? AND ?']) assert.ok(SENT_SQL.includes(part), part);
+    for (const part of ['MIN(CASE WHEN email_sent_at >= ? THEN email_sent_at END) AS first', 'MAX(email_sent_at) AS last', 'email_sent = 1 AND email_sent_at BETWEEN ? AND ?']) assert.ok(SENT_SQL.includes(part), part);
     for (const part of ['ON f.id = t.feedback_id', 'ON u.id = f.user_id', 't.received_at BETWEEN ? AND ?', "t.email_state = 'failed'", 't.email_ms > 0', 'f.email_sent = 0', 'f.is_active = 1', "u.email_encrypted != ''", 'ORDER BY t.received_at DESC, t.id DESC LIMIT 1']) assert.ok(FAILED_SQL.includes(part), part);
     for (const part of ['ON f.id = a.target_id', 'f.email_sent = 1 OR f.is_active = 0 AS settled', "a.action = 'RESEND_VISITOR_EMAIL_FAILED'", 'a.created_at BETWEEN ? AND ?', 'ORDER BY a.created_at DESC']) assert.ok(TRIES_SQL.includes(part), part);
 });

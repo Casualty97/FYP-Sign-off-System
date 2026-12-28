@@ -29,7 +29,7 @@ const needsCheck = (lines, mail, now) => Boolean(lines.email && !mail.why && mai
 const row = (nr, found, next, reason, worked, more) => ({ row: nr, found, step: next, reason, works: next.done ? 'This incident closes by itself when no new errors come.' : worked, ...more });
 function emailRow(f, g) {
     const { now, email: mail, sent, failed, test, lines: { email: line } } = f, at = (t) => stamp(t, now), about = `${share(g)} about the email`, readAt = mail.at;
-    if (mail.code === 'not-set-up') return row(12, `${about}. ${WORDS[mail.code]}.`, toTeam(), 'No email is tried then, so this does not explain these lines.', NO_CHECK);
+    if (mail.code === 'not-set-up') return !g.count && failed.count === 0 ? null : row(12, `${about}. ${WORDS[mail.code]}.`, toTeam(), 'No email is tried then, so this does not explain these lines.', NO_CHECK);
     // a test email has no photo, so it says nothing while the email of a visitor failed
     const tested = (test && test.ok && failed.count === 0 && test.at) || 0, went = Math.max(sent.last || 0, tested), left = failed.count;
     const old = needsCheck(f.lines, mail, now), lost = mail.code === 'not-sent', broken = FILE_FAULTS.includes(mail.code), login = works(mail) ? `The login to the mail server worked at ${at(mail.at)}` : `An email went out at ${at(went)}`;
