@@ -1041,6 +1041,10 @@ const CROSS = 90;
 const FINE = 50;
 // a label over more than a third of another part hides that part's state, so that place is not good either
 const COVER = 1 / 3;
+// parts that look the same: a label that stands nearer to another one of them than to its own part names the wrong one.
+// The labels of the tablets are also easier to read when all stand on the same side
+const KIND = { t1: 'tablet', t2: 'tablet', t3: 'tablet', admin: 'server', kiosk: 'server', tree: 'wall', pledge: 'wall' };
+const NEARER = 300, SIDE = 60;
 // every place a label may take, cheapest first: a side further down its list, a slide along that side and a longer line
 // cost a little each. The list only changes with the size of the label, so it is kept between two frames
 function waysOf(L) {
@@ -1053,7 +1057,7 @@ function waysOf(L) {
 }
 // what one of these places costs in this view, whatever the other labels do: its box, its line and what lies under them.
 // near holds the box at the part for each side and slide, which all the places further out there share
-function placeAt(L, way, near, notes, shapes) {
+function placeAt(L, way, near, notes, shapes, kinds) {
     const EDGE = 2, AIR = 2, own = shapes[L.key], dx = STEP[way.dir][0] * way.out, dy = STEP[way.dir][1] * way.out;
     const at = near[way.from] || (near[way.from] = labelBox(L, way.dir, way.s, own));
     const b = { l: at.l + dx, t: at.t + dy, r: at.r + dx, b: at.b + dy };
@@ -1061,9 +1065,10 @@ function placeAt(L, way, near, notes, shapes) {
     const ox = Math.max(0, EDGE - b.l) + Math.max(0, b.r - W + EDGE), oy = Math.max(0, EDGE - b.t) + Math.max(0, b.b - H + EDGE);
     if (ox || oy) c += BAD + (ox + oy) * 40;
     for (const o of notes) c += clash(b, o);
-    const line = lineOf(L, way.dir, b, own);
+    const line = lineOf(L, way.dir, b, own), kind = kinds[L.key], gap = (GAP + way.out) * (way.dir[1] ? 0.7 : 1);
     for (const id in shapes) {
         const o = shapes[id], other = o !== own && !o.word;
+        if (kind && other && kinds[id] === kind && covered(b, o, gap)) c += NEARER;
         if (way.out && other && meetsBox(line, o)) c += CROSS / 4;
         const px = covered(b, o, AIR);
         if (!px) continue;
@@ -1071,7 +1076,7 @@ function placeAt(L, way, near, notes, shapes) {
         // covering another part hides its state, so the share of that part under the label costs too
         if (other) { const share = px / o.area; c += 600 * share; cover = Math.max(cover, share); }
     }
-    return { box: b, line, cost: c, cover };
+    return { box: b, line, cost: c, cover, side: kind === 'tablet' ? way.dir[0] : null };
 }
 // what two boxes on top of each other cost
 function clash(a, b) {
@@ -1091,6 +1096,7 @@ function arrangeOnce(vis, placeOf) {
                 if (c >= cost) break;
                 // no line runs under another label either
                 if (M !== L) c += clash(p.box, o.p.box) + (meetsBox(p.line, o.p.box) ? CROSS : 0) + (meetsBox(o.p.line, p.box) ? CROSS : 0);
+                if (p.side !== null && o.p.side !== null && p.side !== o.p.side) c += SIDE;
             }
             if (c < cost) { cost = c; best = p; }
         }
@@ -1120,12 +1126,12 @@ function noteBoxes() {
 }
 // picks a place for every label; a label left without a good place chooses first in the next round, and the best of
 // four rounds is kept. Returns the summed cost and whether every label found a good place
-function arrange(notes = noteBoxes()) {
+function arrange(notes = noteBoxes(), kinds = KIND) {
     let order = [...ORDER.map((k) => LABELS.get(k)), ...[...LABELS.values()].filter((L) => !ORDER.includes(L.key))].filter((L) => L && L.on);
     let keep = null;
     // a place is worked out the first time a label looks at it, and most labels find a good one early in their list
     const shapes = outlines(), known = new Map(order.map((L) => [L, { near: [], at: [] }]));
-    const placeOf = (L, i) => { const k = known.get(L); return k.at[i] || (k.at[i] = placeAt(L, L.ways[i], k.near, notes, shapes)); };
+    const placeOf = (L, i) => { const k = known.get(L); return k.at[i] || (k.at[i] = placeAt(L, L.ways[i], k.near, notes, shapes, kinds)); };
     for (let round = 0; round < 4; round++) {
         const r = arrangeOnce(order, placeOf);
         // a round where every label found a good place wins over one where some label did not, whatever the totals
@@ -1225,8 +1231,9 @@ function setMore(all) {
 }
 const hwNums = {};
 function buildLabels() {
-    // the sides each label may use, best first: tablets look out to the left, the wall screens to the right
-    [-2.6, 0.4, 3.4].forEach((z, i) => mkLabel('t' + (i + 1), [-8.0, 1.42, z - 0.08], 'W NW SW N S', 'Tablet ' + (i + 1)));
+    // the sides each label may use, best first: tablets look out to the left, the wall screens to the right. The floor on the
+    // right of the tablets is free too, and there all three labels can stand in one column
+    [-2.6, 0.4, 3.4].forEach((z, i) => mkLabel('t' + (i + 1), [-8.0, 1.42, z - 0.08], 'W NW E SW N S', 'Tablet ' + (i + 1)));
     mkLabel('admin', [-2.0, 1.36, 1.03], 'N NW NE W', 'Admin server');
     // below the kiosk server, so its links to the database and the wall screens stay in view
     mkLabel('kiosk', [2.0, PT, 2.12], 'S SE SW E', 'Kiosk server');
@@ -1736,7 +1743,8 @@ function fit() {
             const t = d >= v.d && aim(v.az, v.el, d, v.t);
             if (!t) continue;
             for (const L of LABELS.values()) placeOne(L);
-            const score = n * smaller + arrange(notes).total;
+            // which part a label seems to name is left to the labels: it never makes the scene smaller
+            const score = n * smaller + arrange(notes, {}).total;
             if (!best || score < best.score) best = { az: v.az, el: v.el, d, t, score, n };
         }
     }

@@ -21,7 +21,7 @@ const SIDES = ['N', 'S', 'W', 'E', 'NW', 'NE', 'SW', 'SE'];
 function stageOf({ shapes, labels, notes = [], w = 900, h = 400 }) {
     const page = vm.createContext({ W: w, H: h, GAP: 11, LABELS: new Map(), outlines: () => shapes, noteBoxes: () => notes, isCompact: () => false });
     const names = ['areaOf', 'cutAt', 'covered', 'edgeOf', 'labelBox', 'lineOf', 'meetsBox', 'slides', 'waysOf', 'placeAt', 'clash', 'arrangeOnce', 'arrange'];
-    vm.runInContext([...['OUT', 'OUT_FAR', 'STEP', 'ORDER', 'BAD', 'TOUCH', 'CROSS', 'FINE', 'COVER'].map(row), ...names.map(fn)].join('\n'), page);
+    vm.runInContext([...['OUT', 'OUT_FAR', 'STEP', 'ORDER', 'BAD', 'TOUCH', 'CROSS', 'FINE', 'COVER', 'KIND', 'NEARER'].map(row), ...names.map(fn)].join('\n'), page);
     for (const [key, v] of Object.entries(labels)) {
         const s = shapes[key], L = { key, on: true, w: v.w || 90, h: v.h || 24, x: (s.l + s.r) / 2, y: s.t, dirs: v.dirs || ['N', 'S', 'W', 'E'] };
         L.ways = page.waysOf(L);
@@ -62,6 +62,32 @@ test('a label goes another way when its first side is on a part, a word on the f
     }
 });
 
+// how many px of air there are between a label and an outline
+const gap = (page, label, o) => { let g = 0; while (g < 500 && !page.covered(label, o, g)) g++; return g; };
+
+test('a label never stands nearer to another tablet than to its own', () => {
+    // three tablets so close above each other that a label between two of them is nearer to the wrong one
+    const shapes = { t1: box(400, 60, 460, 120), t2: box(400, 160, 460, 220), t3: box(400, 260, 460, 320) }, dirs = ['N', 'S', 'W', 'E'];
+    const page = stageOf({ shapes, labels: { t1: { dirs }, t2: { dirs }, t3: { dirs } } }), { at } = place(page);
+    for (const key in shapes) for (const id in shapes) if (id !== key) {
+        assert.ok(gap(page, at(key), shapes[key]) <= gap(page, at(key), shapes[id]), `the label of ${key} stands nearer to ${id}`);
+    }
+    // parts that can not be mixed up may stand as near as they like
+    const other = stageOf({ shapes: { db: shapes.t1, t2: shapes.t2 }, labels: { t2: { dirs } } }), b = place(other).at('t2');
+    assert.ok(b.b < shapes.t2.t && gap(other, b, shapes.t1) < gap(other, b, shapes.t2));
+});
+
+test('the labels of the tablets stand in one column when one of them has to leave the side they like best', () => {
+    // the larger view at 1920x1080: the stage ends left of the tablets, and above the second one stands the first
+    const lean = (...pts) => ({ l: Math.min(...pts.map((q) => q[0])), r: Math.max(...pts.map((q) => q[0])), t: Math.min(...pts.map((q) => q[1])), b: Math.max(...pts.map((q) => q[1])), pts, word: false, area: 15000 });
+    const shapes = {
+        t1: lean([161, 297], [275, 283], [308, 352], [306, 398], [182, 406]), t2: lean([144, 485], [268, 470], [304, 535], [302, 588], [168, 599]), t3: lean([124, 706], [260, 690], [299, 750], [297, 812], [150, 826])
+    };
+    const dirs = /mkLabel\('t' \+.*?'([A-Z ]+)', 'Tablet '/.exec(code)[1].split(' '), v = { dirs, w: 152, h: 59 };
+    const page = stageOf({ shapes, labels: { t1: v, t2: v, t3: v }, w: 1846, h: 938 }), { at } = place(page);
+    for (const key in shapes) assert.ok(at(key).l >= shapes[key].r && at(key).t < shapes[key].b && at(key).b > shapes[key].t, `${key} stands to the right`);
+});
+
 test('with no free place at all every label is still shown, inside the stage and where it covers least', () => {
     // the part fills the stage except for a strip that is too low for the label
     const own = box(0, 30, 200, 200), page = stageOf({ shapes: { own }, labels: { own: { w: 90, h: 24 } }, w: 200, h: 200 }), { got, at } = place(page), b = at('own');
@@ -94,11 +120,11 @@ test('what a label keeps off can be one thing or a list', () => {
 });
 
 // the camera search with a fake scene: cost(n) is what the labels cost n steps back from the closest view
-function fitOf(cost, { compact = true, fits = () => true } = {}) {
+function fitOf(cost, { compact = true, fits = () => true, wrong = () => 0 } = {}) {
     let step = 0;
     const page = vm.createContext({
         LABELS: new Map(), CANDIDATES: [[-10, 48], [-14, 31]], CAM: null, measureSizes() {}, noteBoxes: () => [], isCompact: () => compact, placeOne() {}, place() {}, placeLabels() {}, invalidate() {},
-        solve: () => ({ d: 20, t: 'middle' }), aim: (az, el, d) => { step = Math.round(Math.log(d / 20) / Math.log(1.05)); return fits(step) ? 'aimed' : null; }, arrange: () => ({ total: cost(step) }),
+        solve: () => ({ d: 20, t: 'middle' }), aim: (az, el, d) => { step = Math.round(Math.log(d / 20) / Math.log(1.05)); return fits(step) ? 'aimed' : null; }, arrange: (notes, kinds = { t1: 'tablet' }) => ({ total: cost(step) + (kinds.t1 ? wrong(step) : 0) }),
         controls: { target: { copy() {} }, update() {} }
     });
     vm.runInContext(`${row('BACK')}\n${fn('fit')}\nfit();`, page);
@@ -112,6 +138,8 @@ test('the scene is drawn as large as its labels allow', () => {
     assert.equal(fitOf((n) => (n < 3 ? 5000 : 60)).n, 3);
     // a step back that saves next to nothing is not worth a smaller scene
     assert.equal(fitOf((n) => (n < 1 ? 200 : 100)).n, 0);
+    // a label that seems to name another part is no reason to draw the scene smaller
+    assert.equal(fitOf(() => 50, { wrong: (n) => (n < 3 ? 900 : 0) }).n, 0);
     // the scene itself is never cut off, whatever the labels cost
     assert.equal(fitOf(() => 50, { fits: (n) => n >= 2 }).n, 2);
     // and a stage with room for nothing still gets a view
