@@ -128,6 +128,8 @@ test('the third stretch of failed questions within a minute of the one before it
     watch.pathFailed();
     assert.equal(watch.outage().repeats, true);
     assert.deepEqual([o.stretches[0], o.failures], [[DAY + 10000, DAY + 13500], 3]);
+    await until(120000);
+    assert.deepEqual([watch.isDown(), watch.shaky(), watch.outage().repeats], [false, null, false], 'it is over after a minute');
     // the same three with more than a minute in between are three hiccups
     const apart = failsAt(10000, 83500, 157000, 230500);
     await apart.until(400000);
