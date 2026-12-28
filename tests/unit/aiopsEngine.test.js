@@ -386,18 +386,20 @@ test('an outage too short for two failed checks gets its incident from the quest
     const conf = structuredClone(settings.DEFAULTS);
     const s = setup({}, { maintenance: () => ({ runs: [], intervalSeconds: 300, outage }), settings: () => conf });
     const file = path.join(path.dirname(s.outageFile), 'app-events-server.jsonl');
-    const errors = (from) => { for (let t = from; t < from + 48000; t += 4000) fs.appendFileSync(file, JSON.stringify({ at: iso(t), process: 'server', level: 'error', message: 'read ECONNRESET' }) + '\n'); };
+    const errors = (from, to) => { for (let t = from; t < to; t += 2000) fs.appendFileSync(file, JSON.stringify({ at: iso(t), process: 'server', level: 'error', message: 'read ECONNRESET' }) + '\n'); };
     const all = async () => (await s.store.list({ status: 'all' })).map((i) => [i.fingerprint, i.status, i.opened_at, i.resolved_at, i.title]).sort();
     try {
         await quietly(async () => {
             await s.minutes(6);
             const since = s.now() + 10 * 1000, until = since + 40 * 1000;
-            errors(since - 8000);
+            errors(since - 200 * 1000, since - 192 * 1000); // an earlier hiccup
+            errors(since - 10 * 1000, until);
             // the timer's check comes when the database answers again, and before the second good answer says so
             outage = { since, until: null, failures: 9, timedOut: 0, message: 'ECONNREFUSED', lastFailedAt: until - 3000 };
             await s.minutes(1);
             assert.deepEqual(await all(), [], 'not told as server errors, and not told as over');
             outage = { ...outage, until };
+            s.world.healthRuns.push(healthRun(since + 20 * 1000, 'down')); // a health round of that time
             await s.runner.runNow();
             const one = [['services:down:database', 'resolved', iso(since), iso(until), 'Database down for 1 minute']];
             assert.deepEqual(await all(), one);
@@ -424,13 +426,15 @@ test('an outage that both the checks and the question saw is one incident, and n
             await s.minutes(2);
             const list = await s.store.list({ status: 'all' });
             assert.deepEqual(list.map((i) => [i.fingerprint, i.opened_at, i.occurrences]), [['services:down:database', iso(downAt), 1]]);
-            conf.detectors.services.enabled = false;
-            outage = { ...outage, since: s.now() + 60 * MINUTE, until: s.now() + 62 * MINUTE };
-            s.advance(70 * MINUTE);
-            await s.minutes(1);
-            conf.detectors.services.enabled = true;
-            await s.minutes(1);
-            assert.equal((await s.store.list({ status: 'all' })).filter((i) => i.fingerprint === 'services:down:database').length, 1);
+            for (const off of [conf.detectors.services, conf]) {
+                off.enabled = false;
+                outage = { ...outage, since: s.now() + 60 * MINUTE, until: s.now() + 62 * MINUTE };
+                s.advance(70 * MINUTE);
+                await s.minutes(1);
+                off.enabled = true;
+                await s.minutes(1);
+                assert.equal((await s.store.list({ status: 'all' })).filter((i) => i.fingerprint === 'services:down:database').length, 1);
+            }
         });
     } finally { s.cleanup(); }
 });

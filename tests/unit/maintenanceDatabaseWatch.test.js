@@ -121,6 +121,11 @@ test('no outage is kept of a database that was not there since the start, nor of
     await slept.until(45000, 3600000);
     await slept.until(3680000);
     assert.deepEqual([slept.watch.isDown(), slept.watch.outage()], [false, null]);
+    // the PC slept after the first failed questions: the outage begins after the sleep
+    const early = lab({ works: (t) => t < 15000 });
+    await early.until(24000);
+    await early.until(3640000, 3600000);
+    assert.ok(early.watch.outage().since > DAY + 3600000);
 });
 
 test('nothing is asked before its first question is due, nor after it was stopped, and a second start changes nothing', async () => {
