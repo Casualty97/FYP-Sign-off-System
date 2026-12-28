@@ -215,6 +215,8 @@ try {
 
     $code = Invoke-Try @{ World = @{ archives = @((Get-Archive 1 $here 'in.zip' 5), (Get-Archive 2 'E:\stick' 'x.zip' 5), (Get-Archive 3 'e:\Stick\' 'y.zip' 5), (Get-Archive 4 $here.ToUpper() 'gone.zip' 5)) } }
     Test-That 'archive files in other folders are counted and named' ($code -eq 0 -and (Test-Said '3 archive file(s)*not in the file*') -and (Test-Said '*2 in E:\stick') -and (Test-Said "*1 in $($here.ToUpper()), but not found there")) "exit $code, $($said -join ' / ')"
+    $code = Invoke-Try @{ World = @{ archives = @((Get-Archive 1 $here 'in.zip' 5), (Get-Archive 2 'E:\stick' 'in.zip' 5)) } }
+    Test-That 'two archives of the list and one file that fits both: not known, and never that every file is there' ($code -eq 0 -and (Test-Said 'it is not known whether 2 archive file(s)*') -and -not (Test-Said 'every archive file*')) "exit $code, $($said -join ' / ')"
     $code = Invoke-Try @{ whileLocked = { $script:world.archives = @((Get-Archive 9 'E:\stick' 'x.zip' 5)) }; World = @{ archives = @() } }
     Test-That 'a kiosk without archives says so' ($code -eq 0 -and (Test-Said 'every archive file*')) ($said -join ' / ')
 

@@ -152,8 +152,8 @@ function Invoke-Export {
             if (@($now | Where-Object { $runs -notcontains $_ }).Count) { Write-Bad "an archive of visitor data ran during the export. $mixed. Try again when it has finished"; return $ExitRefused }
         }
         Write-Ok "settings, archives, $photos photo file(s) and $($assets.Count) uploaded picture(s)"
-        $outside = $null
-        try { $outside = @(Find-ArchiveFiles @(Get-ArchiveFiles $db) (Join-Path $content 'backend-data') | Where-Object { $_.State -eq 'missing' }) } catch { Write-Log 'NOTE' "$($_.Exception.Message)" }
+        $listed = $null
+        try { $listed = @(Find-ArchiveFiles @(Get-ArchiveFiles $db) (Join-Path $content 'backend-data')) } catch { Write-Log 'NOTE' "$($_.Exception.Message)" }
         Write-JsonFile (Join-Path $content 'manifest.json') ([pscustomobject]@{ format = 1; computer = $env:COMPUTERNAME; exported = (Get-Date).ToString('yyyy-MM-dd HH:mm'); copied = $copied; from = $kind; build = $build; database = $db.Database; photos = $photos })
 
         Write-Step 'Lock with the passphrase'
@@ -175,11 +175,14 @@ function Invoke-Export {
             if ($later) { Write-Note "$later came after the copy of the database ($copied). To take them along, close the kiosk and run export-data.cmd again" }
             else { Write-Ok "every sign off, lost and found report and like until now ($(Get-Date -Format 'HH:mm:ss')) is in the file" }
         } catch { Write-Note "it is not known how many sign offs came after the copy of the database ($copied): $($_.Exception.Message)" }
-        if ($null -eq $outside) { Write-Note 'it is not known whether there are archive files in other folders, for example on a USB stick. Look at the page Visitor Data Archive' }
+        $outside = @($listed | Where-Object { $_.State -eq 'missing' })
+        $unsure = @($listed | Where-Object { $_.State -eq 'unsure' }).Count
+        if ($null -eq $listed) { Write-Note 'it is not known whether there are archive files in other folders, for example on a USB stick. Look at the page Visitor Data Archive' }
         elseif ($outside.Count) {
             Write-Note "$($outside.Count) archive file(s) of the page Visitor Data Archive are not in the file. Copy them by hand, into the same folder on the new PC:"
             foreach ($p in @(Get-ArchivePlaces $outside (Join-Path $app 'backend\data'))) { Write-Info "  $p" }
-        } else { Write-Ok 'every archive file of the page Visitor Data Archive is in the file' }
+        } elseif (-not $unsure) { Write-Ok 'every archive file of the page Visitor Data Archive is in the file' }
+        if ($unsure) { Write-Note "it is not known whether $unsure archive file(s) of the page Visitor Data Archive are in the file, because their names are there more than once. Keep the files on this PC until you have looked at that page on the new PC" }
     } finally {
         [void](Remove-Tree $work)
         if ($half -and (Test-Path -LiteralPath $half)) { Remove-File $half }

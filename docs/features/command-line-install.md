@@ -309,6 +309,7 @@ export needs it. The kiosk may also stay open. The export never closes it, and i
 | an archive of visitor data runs, or ran at any moment until all files were copied | exit code 3 and no file. The file would have records without their photos. Try again when the archive has finished |
 | MySQL stops answering before all files are copied | exit code 1 and no file, because nobody can say whether an archive ran |
 | archive files in another folder, for example on a USB stick | it says how many and in which folder. Copy them by hand, into the same folder on the new PC |
+| two archives of the list that one file could belong to | it says that it is not known whether they are in the file |
 | `mysql.exe` is missing next to `mysqldump.exe` (only with `-Source`), or MySQL stops later | the file is made, and it says "not known" and never "none" |
 
 - The count compares the rows that are really in the copy with the rows in the database at the end. So a sign off that was still being
