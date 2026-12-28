@@ -190,6 +190,15 @@ test('many checks make few logins: calls at the same moment share one, and a for
     assert.deepEqual([ends.length, (await Promise.all(asked)).at(-1).detail.sender], [3, 'third'], 'the same while a login runs');
 });
 
+test('a login that ends late does not hide the one that runs, and a test email that failed asks for no new one', async (t) => {
+    const ends = [], kiosk = start(t, { file: ACCOUNT, verify: () => new Promise((resolve) => { ends.push(resolve); }) }), { checkEmail } = real('health/checks'), asked = [checkEmail(true)];
+    await settle(3); kiosk.write(account('second')); asked.push(checkEmail(true)); await settle(3);
+    ends[0](); await asked[0];
+    asked.push(checkEmail(true)); real('email/adminRoutes').recordTest(false); asked.push(checkEmail(true)); await settle(3);
+    assert.equal(ends.length, 2);
+    ends.forEach((end) => end()); await Promise.all(asked);
+});
+
 test('a mail server that says nothing for 15 seconds is a fault', async (t) => {
     const kiosk = start(t, { file: ACCOUNT, verify: () => new Promise(() => {}) }), asked = real('health/checks').checkEmail();
     await settle(3);

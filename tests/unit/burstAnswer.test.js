@@ -2,7 +2,7 @@
 // Unit tests for the whole answer of a burst of errors, field by field (backend/features/maintenance/burstRules.js), and for the reads around it
 // (burst.js, health/checks.js and core/log.js). The rows of the table: burst.test.js, the whole way: burstRules.test.js. Run: npm run test:unit
 // <Jun Kai start>
-const test = require('node:test'), assert = require('node:assert/strict');
+const test = require('node:test'), assert = require('node:assert/strict'), fs = require('fs'), os = require('os'), path = require('path');
 const { answerFor } = require('../../backend/features/maintenance/burstRules'), { createBurst, SENT_SQL, FAILED_SQL } = require('../../backend/features/maintenance/burst');
 const { ofRow, WORDS } = require('../../backend/features/email/state');
 const MIN = 60000, NOW = Date.parse('2026-12-28T06:00:00Z'), GB = 1024 ** 3, ago = (m) => NOW - m * MIN; // 2:00 pm in Singapore
@@ -21,6 +21,7 @@ test('how many errors are about a part is said in words that fit the number', ()
     const amount = (...kinds) => answer(kinds, { mail: 'refused' }).reason.replace(/^.*?, and /, '');
     assert.deepEqual([amount(mail(9, 1)), amount(mail(9, 1), db(1, 1)), amount(mail(8, 1), db(2, 1)), amount(mail(5, 1), db(4, 1), none(1)), amount(mail(1, 1), db(1, 4), none(1))],
         ['all errors are about the email.', 'nearly all errors are about the email.', 'most errors are about the email.', '5 of 10 errors are about the email.', '1 of 3 errors is about the email.']);
+    assert.match(answer([db(3, 4)], { mail: 'refused', lines: { total: 3, from: ago(4), to: ago(4), kinds: [db(3, 4)], earlier: [mail(9, 9)], email: { at: ago(9), line: 'x', half: 'login', code: null, staffAt: 0 }, failedLoginAt: null } }).reason, /, and earlier errors are about the email\.$/, 'nothing is left to do about the newer lines');
     const earlier = answer([none(1)], { mail: 'refused', lines: { total: 1, from: ago(1), to: ago(1), kinds: [none(1)], email: { at: ago(9), line: 'x', half: 'login', code: null, staffAt: 0 }, failedLoginAt: null } });
     assert.deepEqual([earlier.others[0].found.split(':')[0], earlier.found], ['Earlier errors are about the email', 'The kiosk does not know what the newest error is about.']);
 });
@@ -83,6 +84,12 @@ test('no lines give no step, and a part whose lines are over is only named while
 });
 
 // ---- the reads
+test('the log keeps the code of what was printed, whatever kind of thing it was', (t) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'burst-codes-')); t.after(() => fs.rmSync(dir, { recursive: true, force: true })); t.mock.method(console, 'error', () => {});
+    const capture = require('../../backend/core/log').captureEvents('server', { dir }), LINES = [[{ code: 'EAUTH' }], [Object.assign(new Error('x'), { fatal: true }), { code: 'EAUTH' }], ['ER_NO_SUCH_TABLE'], ['EACCES'], ['ADMIN']];
+    try { for (const line of LINES) console.error('Saving failed:', ...line); } finally { capture.stop(); }
+    assert.deepEqual(fs.readFileSync(capture.file, 'utf8').trim().split('\n').map((line) => { const { code, fatal } = JSON.parse(line); return [code, fatal]; }), [['EAUTH', undefined], [undefined, true], ['ER_NO_SUCH_TABLE', undefined], ['EACCES', undefined], [undefined, undefined]]);
+});
 const EVENT = (level, message, m, code) => ({ at: new Date(ago(m)).toISOString(), level, message, code });
 function reads(events, over = {}) {
     const asked = [], ask = (name, value) => async (...given) => { asked.push([name, ...given]); return value; };
