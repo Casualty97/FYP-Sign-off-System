@@ -10,7 +10,7 @@ const FULL = new RegExp(`^(?!.*: [45]\\d\\d[ -])(?:(?:[^"'\`\\n]|(?<=\\w)'(?=\\w
 // CONNECTION stops every question, WAITS only one: the others can work all the time
 const CONNECTION = ['ER_ACCESS_DENIED_ERROR', 'ER_DBACCESS_DENIED_ERROR', 'ER_NOT_SUPPORTED_AUTH_MODE', 'ER_ACCESS_DENIED_NO_PASSWORD_ERROR', 'ER_MUST_CHANGE_PASSWORD', 'ER_ACCOUNT_HAS_BEEN_LOCKED', 'ER_HOST_NOT_PRIVILEGED', 'ER_CON_COUNT_ERROR', 'ER_TOO_MANY_USER_CONNECTIONS', 'ER_USER_LIMIT_REACHED', 'ER_BAD_DB_ERROR', 'ER_HOST_IS_BLOCKED', 'ER_OUT_OF_RESOURCES', 'ER_CANT_CREATE_THREAD', 'ER_SERVER_SHUTDOWN', 'ER_SERVER_OFFLINE_MODE', 'ER_CLIENT_INTERACTION_TIMEOUT'],
     WAITS = ['ER_SESSION_WAS_KILLED', 'ER_QUERY_INTERRUPTED', 'ER_LOCK_WAIT_TIMEOUT', 'ER_QUERY_TIMEOUT', 'PROTOCOL_SEQUENCE_TIMEOUT'], DATABASE = [...CONNECTION, ...WAITS];
-// How the lines of a sign off that was not saved begin (feedback/routes.js), also of the test sign off. Another feature has the third one too, with a mark in front of it
+// How the lines of a sign off that was not saved begin (feedback/routes.js), also of the test sign off. Another feature has the fourth one too, with a mark in front of it
 const SIGN_OFF_LINES = ['❌ Error in submit-feedback:', 'Error fetching users:', 'Error creating user:', 'Error updating user:', 'Error saving feedback:'];
 // event: as core/log.js keeps it. An older line has no code of its own, but its text can begin with one ("ER_NO_SUCH_TABLE: ...")
 const read = (event) => { const text = String(event.message || '').replace(/^[^A-Za-z]+/, ''); return { text, code: event.code || /^(?:Error: )?([A-Z][A-Z0-9_]{2,60}):/.exec(text)?.[1] || '' }; };
