@@ -138,6 +138,7 @@ test('after an incident a check with only a mail problem has passed, as in the l
     assert.equal(after(inc, [walk(3, 'warn', 'ok', 'warn'), walk(8, 'warn', 'warn')]).afterMs, 8 * MIN);
     assert.equal(after(inc, [walk(3, 'warn', 'ok', 'warn')]), null, 'a photo folder that needs a look is no pass');
     assert.equal(after(inc, [{ ...walk(3, 'down', 'warn', 'down') }]), null);
+    assert.equal(after({ ...inc, detector: 'services', kind: 'down', subject: 'database' }, [walk(8, 'warn', 'warn')]).afterMs, 8 * MIN);
     // after a problem with email itself, a check that still found it does not say that it is over
     const mail = { ...inc, detector: 'services', kind: 'down', subject: 'email' };
     assert.equal(after(mail, [walk(8, 'warn', 'warn')]), null);
