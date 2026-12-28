@@ -139,12 +139,10 @@ async function questions({ request }) {
     return result('ok', ms, `${list.length} question${list.length === 1 ? '' : 's'} load`, { count: list.length });
 }
 
-// 4. Mail: how the mail account stands (current() in email/state.js), with the newest login that System Health, the Mail
-// Account page or the background checks made. No time and no login of its own. Without mail a sign off still works, so a
-// fault only needs a look
+// 4. Mail: how the account stands (current() in email/state.js), no login of its own. A sign off works without it, so a fault only needs a look
 function mail({ status, words, enter }) {
     if (enter) return result('warn', null, `${words.split('. ')[0]}. A System Admin has to enter it again on the Mail Account page`); // no incident says it yet
-    if (['down', 'warn'].includes(status)) return result('warn', null, status === 'warn' ? `${words}. Press Send test on the Mail Account page` : `Not ready: ${words}`);
+    if (['down', 'warn'].includes(status)) return result('warn', null, status === 'warn' ? `${words}. A System Admin can press Send test on the Mail Account page` : `Not ready: ${words}`);
     return result(status === 'ok' ? 'ok' : 'unknown', null, words);
 }
 

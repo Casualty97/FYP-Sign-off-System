@@ -167,7 +167,7 @@ Who and where: the owner, first on the mail provider's website, then on the admi
 3. On the admin page open "Mail Account" (System Admins only). Type the new app password and press "Save". The
    password goes in through this page only. Never put it into `backend/config/defaults/emailConfig.json`, because
    that file is tracked.
-4. Press "Check again". The status must read "Ready to send".
+4. Press "Check again". The status must not read "Cannot log in to the mail server" any more.
 5. Press "Send test" and check that the test email arrives.
 6. Stop the kiosk and start it again, to see that it also starts with the new login. The change itself needs no
    restart: both servers use the new login from the next email on (`docs/features/email.md`).

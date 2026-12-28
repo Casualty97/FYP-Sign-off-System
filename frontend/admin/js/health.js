@@ -288,8 +288,7 @@ function renderHealthSummary() {
     const counts = { ok: 0, warn: 0, down: 0, unknown: 0 };
     for (const check of checks) counts[check.status] = (counts[check.status] || 0) + 1;
     counts.unknown += Math.max(0, visible.length - checks.length); // a card that was switched on just now has no result either
-    // a mail account that nobody set up stands with the checks that are switched off
-    const offWords = checks.some((check) => check.key === 'email' && check.status === 'off') ? 'switched off or not set up' : 'switched off';
+    const offWords = checks.some((check) => check.key === 'email' && check.status === 'off') ? 'switched off or not set up' : 'switched off'; // a mail account
     // only a check that was healthy counts as healthy: one without a result or switched off never does
     const calm = counts.unknown ? (counts.ok ? `No faults found, ${counts.unknown === 1 ? '1 check' : `${counts.unknown} checks`} gave no result` : 'No check has a result yet')
         : counts.ok ? 'All checks healthy' : `Every check here is ${offWords}`;

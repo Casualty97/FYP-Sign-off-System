@@ -52,8 +52,7 @@ const WORDS = {
 const FILE_FAULTS = ['gone', 'unreadable', 'incomplete'];
 const isFault = (code) => code === 'not-sent' || FILE_FAULTS.includes(code) || Object.hasOwn(FAULTS, code);
 
-// The newest answer of the mail check (health/checks.js), whoever asked for it: { mark, file, nr, at, code, status, words, check }.
-// It only counts for the file it was about. nr: the checks in the order they began, because a slow one can end after a newer one
+// The newest answer of the mail check (health/checks.js), for the file it was about. nr: the order they began in, a slow one can end last
 let newest = null;
 function keep(answer) {
     if (!newest || newest.mark !== answer.mark || answer.nr > newest.nr) newest = answer;

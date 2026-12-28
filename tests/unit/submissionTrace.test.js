@@ -208,6 +208,9 @@ test('an email that was switched off while it waited is none, not a failed one',
     trace.finish(200, false);
     await settle();
     assert.deepEqual([store.rows[0].emailState, store.rows[0].emailMs], ['none', null]);
+    const held = tracer.newTrace('main', 'mobile'); // by the kiosk's own limit: the mail server never saw it
+    for (const step of [['committed', { feedbackId: 10 }], ['email_start'], ['email_done', { success: false, refused: true }]]) { clock.t += 100; held.mark(...step); }
+    assert.deepEqual([held.finish(200, false), await settle(), store.rows[1].emailState, store.rows[1].emailMs], [undefined, undefined, 'failed', 0]);
 });
 
 test('an email that ends after the reply is added once the row is written, and never without a row', async (t) => {

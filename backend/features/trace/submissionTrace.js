@@ -83,7 +83,7 @@ function createTracer(store = traceStore.store, { now = Date.now, tracingOn = tr
             }
             if (emailStartedAt === null || email) return;
             // none: the emails were switched off after the route had promised one
-            email = detail && detail.none ? { state: 'none', ms: null } : { state: detail && detail.success ? 'sent' : 'failed', ms: Math.max(0, Math.round(now() - emailStartedAt)) };
+            email = detail && detail.none ? { state: 'none', ms: null } : { state: detail && detail.success ? 'sent' : 'failed', ms: detail && detail.refused ? 0 : Math.max(0, Math.round(now() - emailStartedAt)) }; // refused: it never left the kiosk
             addEmail(email);
         }
 

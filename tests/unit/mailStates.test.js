@@ -18,7 +18,7 @@ const SHIPPED = read('backend/config/defaults/emailConfig.json'); // what a new 
 const account = (user) => JSON.stringify({ provider: 'custom', custom: { host: 'mail.example.test', port: 587, user, pass: 'made up' } });
 const ACCOUNT = account('first'), CUT = ACCOUNT.slice(0, 50);
 const refuse = async () => { throw Object.assign(new Error('Invalid login'), { code: 'EAUTH', responseCode: 535 }); };
-const MINUTE = 60 * 1000, MORNING = Date.parse('2026-12-28T01:00:00Z'), LOST = [2, 5, 8].map((ago) => ({ lost: 1, at: new Date(MORNING - ago * MINUTE) }));
+const MINUTE = 60 * 1000, MORNING = Date.parse('2026-12-28T01:00:00Z'), LOST = [{ lost: 1 }, { lost: 1 }, { lost: 1 }];
 const wentOut = (sql) => (/FROM feedback WHERE email_sent_at/.test(sql) ? [{ found: 1 }] : undefined);
 
 // a server that starts with this mail account file. sent: an email went out in the last 30 days. emails: how the newest ones ended
@@ -54,7 +54,7 @@ const STATES = {
     'damaged before the start': [{ file: CUT }, 'unreadable', 'down', 'The saved mail account cannot be read', `The saved mail account cannot be read${NEXT}`, 'down', 'The saved mail account cannot be read'],
     'damaged while the server runs': [{ file: ACCOUNT, then: CUT }, 'unreadable', 'warn', `The saved mail account cannot be read${ON}`, `The saved mail account cannot be read${NEXT}`, 'warn', null],
     'the login works': [{ file: ACCOUNT }, 'ready', 'ok', 'Ready to send', 'Ready to send', 'ok', null],
-    'the login works and no email goes out': [{ file: ACCOUNT, emails: LOST }, 'not-sent', 'warn', 'The login works, but the newest visitor emails were not sent', 'The login works, but the newest visitor emails were not sent. Press Send test on the Mail Account page', 'warn', null],
+    'the login works and no email goes out': [{ file: ACCOUNT, emails: LOST }, 'not-sent', 'warn', 'The login works, but the newest visitor emails were not sent', 'The login works, but the newest visitor emails were not sent. A System Admin can press Send test on the Mail Account page', 'warn', null],
     'the login is refused': [{ file: ACCOUNT, verify: refuse }, 'refused', 'down', 'Cannot log in to the mail server', 'Not ready: Cannot log in to the mail server', 'down', 'Mail login failing (3 checks in a row)'],
     'the account got lost': [{ file: SHIPPED, sent: true }, 'gone', 'down', 'The saved mail account is gone', `The saved mail account is gone${NEXT}`, 'down', 'The saved mail account is gone']
 };
@@ -130,21 +130,17 @@ test('a repair counts for every page at once, without the next check of the reco
 });
 
 test('a login that works does not prove that emails go out, only an email that went out does', async (t) => {
-    const kiosk = start(t, { file: ACCOUNT }), DAYS = 30 * 24 * 60 * MINUTE, { recordTest, lastTest } = real('email/adminRoutes'), { current } = real('email/state');
+    const kiosk = start(t, { file: ACCOUNT }), DAYS = 30 * 24 * 60 * MINUTE, { recordTest } = real('email/adminRoutes'), { current } = real('email/state');
     const page = async (emails, verify = null) => { Object.assign(kiosk, { emails, verify }); const { code, next } = await mailPage(kiosk, '?refresh=1'); return [code, next.replace(/^Sending as .* ms\)\. ?/, ''), Date.now() - kiosk.asked[0], Date.now() - kiosk.asked[1]]; };
-    const AMBER = ['not-sent', 'Press Send test to see whether the mail server takes an email.', DAYS, 0], ready = (hint) => ['ready', hint, DAYS, 0], sent = { ...LOST[0], lost: 0 };
+    const AMBER = ['not-sent', 'Press Send test to see whether the mail server takes an email.', DAYS, 0], ready = (hint) => ['ready', hint, DAYS, 0], sent = { lost: 0 };
     for (const some of [LOST.slice(1), [LOST[0], sent, LOST[2]]]) assert.deepEqual([await page(some), await page([sent, ...some.slice(1)])], [ready('The newest visitor email was not sent.'), ready('')]);
     assert.deepEqual(await page(new Error('Table is locked')), ready('Whether the newest visitor emails went out could not be read.'));
-    assert.deepEqual([await page(LOST), (await page(new Error('Table is locked')))[0]], [AMBER, 'not-sent'], 'a silent database takes no fault away');
-    assert.deepEqual([(await page(LOST, refuse))[0], await page(LOST)], ['refused', AMBER], 'a repaired login is no email');
-    t.mock.method(real('email/heldBack'), 'lastDay', ({ now = 0 } = {}) => ({ lastAt: new Date(now - 60000 - kiosk.heldAgo * MINUTE).toISOString() }));
-    for (const [ago, code] of [[6, 'ready'], [7, 'not-sent']]) assert.equal((kiosk.heldAgo = ago, await page(LOST))[0], code, `held back ${ago} minutes before the newest`);
+    assert.deepEqual([(await page(LOST, refuse))[0], await page(LOST), (await page(new Error('Table is locked')))[0]], ['refused', AMBER, 'not-sent'], 'a repaired login is no email, and a silent database takes no fault away');
     assert.deepEqual([recordTest(false), current().code, (await page(LOST)).slice(1, 3)], [undefined, 'not-sent', [`${AMBER[1]} The last test failed too.`, DAYS]]);
     assert.deepEqual([recordTest(true), current().code, t.mock.timers.tick(MINUTE)], [undefined, 'not-checked', undefined], 'the page asks again');
-    assert.deepEqual([(await page([]))[2], lastTest().ok], [MINUTE, true], 'only what came after the test, also after a restart');
-    t.mock.timers.setTime(MORNING - MINUTE);
-    assert.equal((await page([]))[2], DAYS, 'a test from a clock that was ahead');
-    assert.equal(kiosk.sql.replace(/\s+/g, ' '), "SELECT /*+ MAX_EXECUTION_TIME(2000) */ t.received_at AS at, t.email_state = 'failed' AND f.email_sent_at IS NULL AS lost FROM submission_traces t LEFT JOIN feedback f ON f.id = t.feedback_id WHERE t.email_state IN ('sent', 'failed') AND t.received_at BETWEEN ? AND ? ORDER BY t.received_at DESC LIMIT 3");
+    for (const later of [0, 1, 2]) assert.deepEqual([(await page([]))[2], recordTest(false)], [MINUTE, undefined], `only what came after the test that went out, also with ${later} that failed since`);
+    assert.deepEqual([t.mock.timers.setTime(MORNING - MINUTE), (await page([]))[2]], [undefined, DAYS], 'a test from a clock that was ahead');
+    assert.equal(kiosk.sql.replace(/\s+/g, ' '), "SELECT /*+ MAX_EXECUTION_TIME(2000) */ t.email_state = 'failed' AND f.email_sent_at IS NULL AS lost FROM submission_traces t LEFT JOIN feedback f ON f.id = t.feedback_id WHERE t.email_state IN ('sent', 'failed') AND t.email_ms > 0 AND t.received_at BETWEEN ? AND ? ORDER BY t.id DESC LIMIT 3");
 });
 
 test('an account that changes while a login runs gets no answer of the old one, and a slow login does not hide a newer one', async (t) => {

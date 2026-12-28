@@ -214,9 +214,7 @@ const runner = createRunner({
     onRun: (entry) => require('./checksLog').save(entry)
 });
 
-// the newest login of all, also one that a page asked for
-const mail = () => probes.mail(require('../email/state').current({ maxAgeMs: require('../aiops/healthRecorder').maxAgeMs('email') }));
-
+const mail = () => probes.mail(require('../email/state').current({ maxAgeMs: require('../aiops/healthRecorder').maxAgeMs('email') })); // the newest login of all
 // server.js passes in how it listens; the steps then ask this server the way a kiosk would
 function startOnServer({ port, host, cert }) {
     const request = probes.makeRequester({ port, host, cert });

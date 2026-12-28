@@ -21,7 +21,7 @@ const PROVIDERS = { gmail: 'Gmail', outlook: 'Outlook', custom: 'custom SMTP' };
 // Called by POST /api/admin/email-config/test: when the last test ran and whether it went out (no address is kept)
 function recordTest(ok, error) {
     try {
-        writeJsonAtomic(paths.dataFile(LAST_TEST_FILE), { at: new Date().toISOString(), ok: !!ok, error: ok ? null : String(error || '').slice(0, 200) });
+        writeJsonAtomic(paths.dataFile(LAST_TEST_FILE), { at: new Date().toISOString(), ok: !!ok, error: ok ? null : String(error || '').slice(0, 200), sentAt: lastTest()?.ok ? lastTest().at : lastTest()?.sentAt }); // the last one that went out before
         if (ok) mailAccount.forget(); // the next page asks again
     } catch (err) {
         console.warn(`Could not keep the last email test: ${err.message}`);
