@@ -244,7 +244,7 @@ const dashboardWidgets = (function () {
         const also = (more > 0 ? ' ' + more + ' more ' + (more === 1 ? 'thing needs' : 'things need') + ' you.' : '') + (unread ? ' ' + unread : '') + old;
         const real = p && p.real ? p.real + ' ' : ''; // the newest sign offs of visitors, when the sentence does not say it: not saved, or not known
         const can = (p && (p.s !== 'off' || p.grey) ? p.text + ' ' : '') + real; // whether visitors can sign off, when the checks know it
-        if (incidents.length && !first) return { tone: incidents[0].rank ? 'warn' : 'fault', text: incidents[0].title, sub: can + incidents[0].sub + '.' + also, id: incidents[0].id };
+        if (incidents.length && !first) return { tone: incidents[0].rank ? 'warn' : 'fault', text: incidents[0].title, sub: (real ? can.trim() : can + incidents[0].sub + '.') + also, id: incidents[0].id };
         if (first) return { tone: p.s === 'fault' ? 'fault' : 'warn', text: p.text, sub: (real + p.sub + also).trim(), id: '' };
         if (alerts.length) return { tone: 'warn', text: alerts[0].title || 'Alert', sub: real + (alerts[0].message || '') + also };
         if (unread) return { tone: 'warn', text: unread, sub: can + 'Press Refresh to try again.' };

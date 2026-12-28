@@ -176,6 +176,10 @@ test('the times in which nothing could be saved by the check are kept, from the 
     await run();
     assert.equal(runner.overview().runCount, 1);
     assert.deepEqual(seen(), [[5, 25]]);
+    // the save alone fails, while the database answers
+    await run({ save: down });
+    await run();
+    assert.deepEqual(seen().slice(1).map(([from, to]) => to - from), [10]);
     // the first check after a start fails: nobody knows how it was before
     const broken = { db: down }, fresh = fakes({ answers: broken });
     fresh.tick(M);

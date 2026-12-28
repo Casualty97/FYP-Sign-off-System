@@ -197,7 +197,7 @@ const maintenanceVerdict = (() => {
         } else if (closedNow(o)) {
             const at = opensAt(o);
             v = { s: 'meant', byAdmin: byAdmin(o), pill: 'Closed', icon: 'clock', text: closedText(o), sub: 'Visitors see the closed screen' + (byAdmin(o) ? (opts && opts.mayOpen === false ? '. A System Admin can open it on Operating Hours. Checked ' : '. Start kiosk on Operating Hours opens it. Checked ') + ago(toMs(o.lastRun.at), now) + '.'
-                : (at ? ' until ' + when(at, now) : '') + '. ' + checkedPart(o, now)), dot: 'Closed' };
+                : (at ? ' until ' + when(at, now) : '') + '. ' + (signOffs(o, now).text ? 'Checked ' + ago(toMs(o.lastRun.at), now) + '.' : checkedPart(o, now))), dot: 'Closed' };
         } else {
             v = claim(o, now);
         }

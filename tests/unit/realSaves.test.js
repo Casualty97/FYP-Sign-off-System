@@ -42,6 +42,8 @@ test('the statement gives the newest 20 sign offs, without the ones over the dai
     const rows = db.prepare(NEWEST_SQL).all(), ago = rows.map((row) => (NOW - Date.parse(row.received_at)) / MIN);
     assert.deepEqual(ago, [3, 4, ...Array.from({ length: NEWEST - 2 }, (_, i) => 11 + i)]);
     assert.deepEqual({ ...rows[0] }, { received_at: iso(NOW - 3 * MIN), outcome: 'error', feedback_id: null, save_ms: 12 });
+    db.exec("DELETE FROM submission_traces WHERE outcome = 'saved'");
+    assert.equal(db.prepare(NEWEST_SQL).all().length, 2, 'also when there are fewer than 20');
 });
 
 test('the one answer: saved, none on record, or how many of the newest have no save. From three on it warns', async () => {
@@ -91,6 +93,9 @@ test('when the clean up took the journeys the answer is not known, and never "sa
     assert.deepEqual(await said([], 30 * DAY - MIN), ['saved', null, 0, false], 'its journey would still be there, so it was saved without one');
     assert.deepEqual(await said([ERROR], 29 * DAY), ['unsaved', null, 1, false]);
     assert.deepEqual(await said([], undefined), ['none', null, 0, false], 'a new kiosk');
+    // the journeys of before are still there, so nothing was taken: the last one was saved, although it has no journey
+    const kept = [{ ...ERROR, received_at: new Date(NOW - 32 * DAY) }, { ...SAVED, received_at: new Date(NOW - 33 * DAY) }];
+    assert.equal(count(await read({ run: async () => kept, savedAlone: async () => ({ rows: [{ id: 9, t: NOW - 31 * DAY }], cut: null }), now: NOW })).state, 'saved');
     // a full list of other feedback that reaches back further than the journeys
     assert.equal((await reading([], { cut: NOW - 40 * DAY })).said.why, 'old');
     assert.equal((await reading([], { cut: NOW - 4 * DAY })).said.why, 'read');
@@ -380,6 +385,9 @@ test('a kiosk server that is down as well stands beside it, and the button stays
     const shut = verdict({ ...answer({ saves: FAILED, open: { open: false } }), kioskServer: { answers: false, open: false, checkedAt: iso(NOW - MIN) } });
     assert.equal(shut.note, 'The kiosk server is not running now.');
     assert.ok(shut.sub.startsWith(shut.note + ' Visitors see the closed screen') && shut.real, shut.sub);
+    // the line has room for one fact more, so the time of the next check makes way
+    const timed = (saves) => verdict({ ...answer({ saves, open: { open: false } }), nextRunAt: iso(NOW + 3 * MIN) }).sub;
+    assert.deepEqual([/Checked .* ago\.$/.test(timed(FAILED)), /next check in 3 minutes\.$/.test(timed())], [true, true]);
 });
 
 test('once a tablet has a name, the phone of a visitor does not count as a tablet, in the sentence and on the map', () => {

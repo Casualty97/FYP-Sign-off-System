@@ -111,6 +111,8 @@ test('the answer under the title names the worst thing, whatever is on the board
     assert.deepEqual(await said({ incidents: [], alerts: [ALERT] }, DOWN), ['fault', 'Visitors cannot sign off.', 'Not confirmed yet. 1 more thing needs you.', '']);
     assert.equal((await said({ incidents: [], alerts: quiet }, { ...DOWN, s: 'warn' }))[0], 'warn');
     assert.deepEqual((await said({ incidents: [incident({ id: 9 })], alerts: [ALERT] }, OK)).slice(1), ['Kiosk server down', 'Visitors can sign off. Open incident, opened 5 min ago. 1 more thing needs you.', 9]);
+    // with the newest sign offs told as well the line stays one line: since when the incident is open stands in the card Needs you
+    assert.equal((await said({ incidents: [incident({ id: 9 })], alerts: [ALERT] }, { s: 'off', grey: true, text: 'The sign off checks passed.', sub: '', real: 'The newest sign offs could not be read.' }))[2], 'The sign off checks passed. The newest sign offs could not be read. 1 more thing needs you.');
     // real sign offs that are not saved stand before the worst incident
     const UNSAVED = { s: 'warn', text: 'Visitors may not be able to sign off: the newest 3 sign offs were not saved.', sub: 'They came from 1:50 pm to 1:55 pm.', unsaved: true };
     assert.deepEqual(await said({ incidents: [incident({ id: 9 })], alerts: [ALERT] }, UNSAVED), ['warn', UNSAVED.text, UNSAVED.sub + ' 2 more things need you.', '']);

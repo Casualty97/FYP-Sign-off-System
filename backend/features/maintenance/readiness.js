@@ -98,7 +98,7 @@ function decide({ status, open, hours = null, tablets, saves, now }) {
     const fault = !!status && Array.isArray(status.faults) && status.faults.some((f) => f && !f.quiet);
     const real = saves || { state: 'unread', why: 'read' }, warns = !!real.warns && isOpen !== false;
     // a test sign off that passes says nothing against real ones that fail
-    const notSaving = warns && !!run && !clockBack;
+    const notSaving = warns && !clockBack;
     const levelOf = () => {
         if (status && status.state === 'down') return 'fault';
         if (notSaving && status && ['ok', 'warn'].includes(status.state)) return 'not-saving';
