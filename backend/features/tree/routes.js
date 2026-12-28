@@ -214,6 +214,13 @@ function countLiveTreeLeaves() {
  */
 router.get('/events', liveEvents.handler);
 
+// <Jun Kai start>
+// The year book asks for the year of every leaf, and the 3D wall asks for the book every 30 seconds. One formatter for all
+// of them: toLocaleString makes a new one at each call, and that held the whole server for 6 seconds with 100,000 leaves
+const YEAR_FORMAT = new Intl.DateTimeFormat('en-US', { year: 'numeric', timeZone: 'Asia/Singapore' });
+const yearInSingapore = (date) => (Number.isNaN(date.getTime()) ? NaN : Number(YEAR_FORMAT.format(date)));
+// <Jun Kai end>
+
 /**
  * GET /api/tree/years
  * Returns yearly tree summary data for the review book.
@@ -257,7 +264,7 @@ router.get('/years', (req, res) => {
             .filter(row => !isFeedbackFlagged([row.comment, row.answer_values]))
             .forEach(row => {
                 const createdAt = row.created_at;
-                const year = Number(new Date(createdAt).toLocaleString('en-US', { year: 'numeric', timeZone: 'Asia/Singapore' }));
+                const year = yearInSingapore(new Date(createdAt)); // <Jun Kai/>
                 if (!Number.isInteger(year)) return;
 
                 if (!yearMap.has(year)) {
