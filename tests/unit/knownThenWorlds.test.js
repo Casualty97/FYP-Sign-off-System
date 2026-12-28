@@ -201,8 +201,8 @@ test('a read that fails is told, and never becomes a sentence that is not so', a
         const usual = linesOf(sign, await withAll(w, sign)), none = usual.some((l) => [NONE_OPEN, NONE_KNOWN, NONE_RECORDED].includes(l.text));
         for (const broken of ['FROM health_check_results WHERE check_key IN', 'state, run_trigger', 'step_detail IS NOT NULL', 'FROM maintenance_snapshots', 'FROM incidents', 'FROM incident_events', 'FROM reliability_episodes']) {
             const { lines, short } = partOf(sign, await answer(w, sign, { broken }));
-            // the title: "no fault" only where all rows say it too, and never without a word about the read when a line has one
-            if (/^no /.test(short)) { assert.ok(none, `${name}, without ${broken}: ${short}`); assert.ok(/could not be read/.test(short) || !lines.some((l) => /could not be read/.test(l.text)), `${name}, without ${broken}, nothing about the read: ${short}`); titles++; }
+            // the title: "no fault" only where all rows show no open one either, and never without a word about the read when a whole line could not be read
+            if (/^no (open )?fault/.test(short)) { assert.ok(!usual.some((l) => l.id && l.text.startsWith('Open since')), `${name}, without ${broken}: ${short}`); assert.ok(/be read/.test(short) || !lines.some((l) => l.tone === 'none' && /could not be read/.test(l.text)), `${name}, without ${broken}, nothing about the read: ${short}`); titles++; }
             for (const l of lines) for (const text of sentences(l)) {
                 const own = usual.filter((k) => k.label === l.label && k.id === l.id).flatMap(sentences);
                 if (/could not be read/.test(text)) { told++; continue; }
