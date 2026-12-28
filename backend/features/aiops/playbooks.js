@@ -369,7 +369,7 @@ const STEPS = {
 // tests; left out, the last answer is used.
 function helpFor(incident, advice, { fixKey = null, fixesOn = true, localAi = true, mysql, burst = null } = {}) {
     if (!incident) return null;
-    const action = burst ? 'review-server-log' : chooseAction(incident, advice); // <Jun Kai/> no AI advice changes the step of a burst
+    const action = chooseAction(incident, advice);
     const steps = (STEPS[action] || STEPS.none)(incident, { localAi, burst, ...(mysql ? { mysql } : {}) });
     if (fixKey && fixesOn) {
         const fallback = action === 'restart-kiosk-server' && incident.detector === 'services' ? KIOSK_LOG : steps;
