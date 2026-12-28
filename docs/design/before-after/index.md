@@ -1,6 +1,6 @@
 # The admin page before and after
 
-This branch holds pictures only. It is never merged. The changes 1, 2, 3, 5, 6 and 7 are on the branch `look/words-whole`. Every other change names its branch.
+This branch holds pictures only. It is never merged. The changes 1, 2, 3, 5, 6 and 7 are on the branch `look/words-whole`. Every other change names its branch. On 28 December 2026 the changes 1, 2, 3, 5, 6, 7 and 10 to 15 were on `main`. The changes 8, 9, 16 and 17 were not. Change 4 was turned down, so its pictures only show what was tried.
 
 In each picture today's page (`main`) is on the left and the new page is on the right. Both sides show the same data, the same window and the same time.
 
@@ -231,63 +231,243 @@ Window 1440 x 900, light
 
 ![7. The Hardware card of the Dashboard. In the letter widths of Segoe UI. Window 1440 x 900, light. Today left, new right](7-hardware-card-of-the-dashboard/segoe-ui/1440-light.jpg)
 
-## 8. The map while the server gives no answer
+## 8. While the server gives no answer
 
-The server had stopped answering 14 seconds before. The line at the top said so, but the boxes "Running" and "3 online" stayed green. Now they say "Not known".
+The server had stopped answering. The line at the top said so, but the map, the live twin, the panel of a box and the Dashboard still showed old answers in green, as if they were from now. Now they say "Not known", and the admin server says "Not answering".
 
-**The comparison:** The new page was called clearly more honest in every window. The live twin looks a little duller, because the green that was not true is gone.
+**The comparison:** The new page was preferred in every window where the two differ, because the old one says "Running" and "3 online" under a line that says the server did not answer. The price: the page looks a little duller. On a phone the Kiosk card of the Dashboard stands below the picture, so nobody can see a difference there.
 
 **The branch:** `fix/map-not-known`
 
 ### The map
 
+Window 1920 x 1080, light
+
+![8. While the server gives no answer. The map. Window 1920 x 1080, light. Today left, new right](8-not-known-while-the-server-is-away/map/1920-light.jpg)
+
+Window 1920 x 1080, dark
+
+![8. While the server gives no answer. The map. Window 1920 x 1080, dark. Today left, new right](8-not-known-while-the-server-is-away/map/1920-dark.jpg)
+
 Window 1440 x 900, light
 
-![8. The map while the server gives no answer. The map. Window 1440 x 900, light. Today left, new right](8-not-known-while-the-server-is-away/map/1440-light.jpg)
+![8. While the server gives no answer. The map. Window 1440 x 900, light. Today left, new right](8-not-known-while-the-server-is-away/map/1440-light.jpg)
 
 Window 1440 x 900, dark
 
-![8. The map while the server gives no answer. The map. Window 1440 x 900, dark. Today left, new right](8-not-known-while-the-server-is-away/map/1440-dark.jpg)
+![8. While the server gives no answer. The map. Window 1440 x 900, dark. Today left, new right](8-not-known-while-the-server-is-away/map/1440-dark.jpg)
 
-Window 1366 x 768, light
+Window 1024 x 700, light
 
-![8. The map while the server gives no answer. The map. Window 1366 x 768, light. Today left, new right](8-not-known-while-the-server-is-away/map/1366-light.jpg)
+![8. While the server gives no answer. The map. Window 1024 x 700, light. Today left, new right](8-not-known-while-the-server-is-away/map/1024-light.jpg)
+
+Window 1024 x 700, dark
+
+![8. While the server gives no answer. The map. Window 1024 x 700, dark. Today left, new right](8-not-known-while-the-server-is-away/map/1024-dark.jpg)
+
+Phone 390 x 844, dark
+
+![8. While the server gives no answer. The map. Phone 390 x 844, dark. Today left, new right](8-not-known-while-the-server-is-away/map/390-dark.jpg)
 
 Phone 390 x 844, light
 
-![8. The map while the server gives no answer. The map. Phone 390 x 844, light. Today left, new right](8-not-known-while-the-server-is-away/map/390-light.jpg)
+![8. While the server gives no answer. The map. Phone 390 x 844, light. Today left, new right](8-not-known-while-the-server-is-away/map/390-light.jpg)
 
 ### The live twin
 
+Window 1920 x 1080, light
+
+![8. While the server gives no answer. The live twin. Window 1920 x 1080, light. Today left, new right](8-not-known-while-the-server-is-away/live-twin/1920-light.jpg)
+
+Window 1920 x 1080, dark
+
+![8. While the server gives no answer. The live twin. Window 1920 x 1080, dark. Today left, new right](8-not-known-while-the-server-is-away/live-twin/1920-dark.jpg)
+
 Window 1440 x 900, light
 
-![8. The map while the server gives no answer. The live twin. Window 1440 x 900, light. Today left, new right](8-not-known-while-the-server-is-away/live-twin/1440-light.jpg)
+![8. While the server gives no answer. The live twin. Window 1440 x 900, light. Today left, new right](8-not-known-while-the-server-is-away/live-twin/1440-light.jpg)
 
 Window 1440 x 900, dark
 
-![8. The map while the server gives no answer. The live twin. Window 1440 x 900, dark. Today left, new right](8-not-known-while-the-server-is-away/live-twin/1440-dark.jpg)
+![8. While the server gives no answer. The live twin. Window 1440 x 900, dark. Today left, new right](8-not-known-while-the-server-is-away/live-twin/1440-dark.jpg)
 
-Window 1366 x 768, light
+Window 1024 x 700, light
 
-![8. The map while the server gives no answer. The live twin. Window 1366 x 768, light. Today left, new right](8-not-known-while-the-server-is-away/live-twin/1366-light.jpg)
+![8. While the server gives no answer. The live twin. Window 1024 x 700, light. Today left, new right](8-not-known-while-the-server-is-away/live-twin/1024-light.jpg)
+
+Window 1024 x 700, dark
+
+![8. While the server gives no answer. The live twin. Window 1024 x 700, dark. Today left, new right](8-not-known-while-the-server-is-away/live-twin/1024-dark.jpg)
+
+Phone 390 x 844, dark
+
+![8. While the server gives no answer. The live twin. Phone 390 x 844, dark. Today left, new right](8-not-known-while-the-server-is-away/live-twin/390-dark.jpg)
 
 Phone 390 x 844, light
 
-![8. The map while the server gives no answer. The live twin. Phone 390 x 844, light. Today left, new right](8-not-known-while-the-server-is-away/live-twin/390-light.jpg)
+![8. While the server gives no answer. The live twin. Phone 390 x 844, light. Today left, new right](8-not-known-while-the-server-is-away/live-twin/390-light.jpg)
+
+### The Dashboard
+
+Window 1920 x 1080, light
+
+![8. While the server gives no answer. The Dashboard. Window 1920 x 1080, light. Today left, new right](8-not-known-while-the-server-is-away/dashboard/1920-light.jpg)
+
+Window 1920 x 1080, dark
+
+![8. While the server gives no answer. The Dashboard. Window 1920 x 1080, dark. Today left, new right](8-not-known-while-the-server-is-away/dashboard/1920-dark.jpg)
+
+Window 1440 x 900, light
+
+![8. While the server gives no answer. The Dashboard. Window 1440 x 900, light. Today left, new right](8-not-known-while-the-server-is-away/dashboard/1440-light.jpg)
+
+Window 1440 x 900, dark
+
+![8. While the server gives no answer. The Dashboard. Window 1440 x 900, dark. Today left, new right](8-not-known-while-the-server-is-away/dashboard/1440-dark.jpg)
+
+Window 1024 x 700, light
+
+![8. While the server gives no answer. The Dashboard. Window 1024 x 700, light. Today left, new right](8-not-known-while-the-server-is-away/dashboard/1024-light.jpg)
+
+Window 1024 x 700, dark
+
+![8. While the server gives no answer. The Dashboard. Window 1024 x 700, dark. Today left, new right](8-not-known-while-the-server-is-away/dashboard/1024-dark.jpg)
+
+Phone 390 x 844, dark
+
+![8. While the server gives no answer. The Dashboard. Phone 390 x 844, dark. Today left, new right](8-not-known-while-the-server-is-away/dashboard/390-dark.jpg)
+
+Phone 390 x 844, light
+
+![8. While the server gives no answer. The Dashboard. Phone 390 x 844, light. Today left, new right](8-not-known-while-the-server-is-away/dashboard/390-light.jpg)
+
+### The panel of a box
+
+Window 1440 x 900, light
+
+![8. While the server gives no answer. The panel of a box. Window 1440 x 900, light. Today left, new right](8-not-known-while-the-server-is-away/panel-of-a-box/1440-light.jpg)
+
+Window 1440 x 900, dark
+
+![8. While the server gives no answer. The panel of a box. Window 1440 x 900, dark. Today left, new right](8-not-known-while-the-server-is-away/panel-of-a-box/1440-dark.jpg)
+
+Phone 390 x 844, light
+
+![8. While the server gives no answer. The panel of a box. Phone 390 x 844, light. Today left, new right](8-not-known-while-the-server-is-away/panel-of-a-box/390-light.jpg)
 
 ## 9. The Visitor Data Archive
 
-At 125 % zoom "Archive now", the last card and the end of the table stood outside the window. In the dark the links "3 answers" were too dark to read. Now the page fits, and the links have the link colour of the page.
+With large values the page was wider than its window. At 1440 px "Archive now" and the row buttons stood outside, at 125 % zoom also "Refresh" and the last card. Now the page fits, the reasons can be read whole, and in the dark the links "3 answers" have the link colour of the page.
 
-**The comparison:** The new page was clearly preferred at 125 % zoom, and preferred in the dark. In all other windows the pictures are the same.
+**The comparison:** The new page was preferred in every window with large values where the rows can be seen. In the picture of the top of the page at 1024 px one judge would have kept the old one, but was not sure, because no row is in that picture. The price: rows with long texts are higher. A page without an archive looks the same as before.
 
 **The branch:** `look/archive-fits-the-window`
 
-### At 125 % zoom
+### The top of the page, with large test values
+
+Window 1920 x 1080, light
+
+![9. The Visitor Data Archive. The top of the page, with large test values. Window 1920 x 1080, light. Today left, new right](9-archive-page/top/1920-light.jpg)
+
+Window 1920 x 1080, dark
+
+![9. The Visitor Data Archive. The top of the page, with large test values. Window 1920 x 1080, dark. Today left, new right](9-archive-page/top/1920-dark.jpg)
+
+Window 1440 x 900, light
+
+![9. The Visitor Data Archive. The top of the page, with large test values. Window 1440 x 900, light. Today left, new right](9-archive-page/top/1440-light.jpg)
+
+Window 1440 x 900, dark
+
+![9. The Visitor Data Archive. The top of the page, with large test values. Window 1440 x 900, dark. Today left, new right](9-archive-page/top/1440-dark.jpg)
 
 Window 1440 x 900 at 125 % zoom, light
 
-![9. The Visitor Data Archive. At 125 % zoom. Window 1440 x 900 at 125 % zoom, light. Today left, new right](9-archive-page/at-125-percent/1152-light.jpg)
+![9. The Visitor Data Archive. The top of the page, with large test values. Window 1440 x 900 at 125 % zoom, light. Today left, new right](9-archive-page/top/1152-light.jpg)
+
+Window 1440 x 900 at 125 % zoom, dark
+
+![9. The Visitor Data Archive. The top of the page, with large test values. Window 1440 x 900 at 125 % zoom, dark. Today left, new right](9-archive-page/top/1152-dark.jpg)
+
+Window 1024 x 700, light
+
+![9. The Visitor Data Archive. The top of the page, with large test values. Window 1024 x 700, light. Today left, new right](9-archive-page/top/1024-light.jpg)
+
+Window 1024 x 700, dark
+
+![9. The Visitor Data Archive. The top of the page, with large test values. Window 1024 x 700, dark. Today left, new right](9-archive-page/top/1024-dark.jpg)
+
+Phone 390 x 844, dark
+
+![9. The Visitor Data Archive. The top of the page, with large test values. Phone 390 x 844, dark. Today left, new right](9-archive-page/top/390-dark.jpg)
+
+Phone 390 x 844, light
+
+![9. The Visitor Data Archive. The top of the page, with large test values. Phone 390 x 844, light. Today left, new right](9-archive-page/top/390-light.jpg)
+
+### The History, with large test values
+
+Window 1920 x 1080, light
+
+![9. The Visitor Data Archive. The History, with large test values. Window 1920 x 1080, light. Today left, new right](9-archive-page/history/1920-light.jpg)
+
+Window 1920 x 1080, dark
+
+![9. The Visitor Data Archive. The History, with large test values. Window 1920 x 1080, dark. Today left, new right](9-archive-page/history/1920-dark.jpg)
+
+Window 1440 x 900, light
+
+![9. The Visitor Data Archive. The History, with large test values. Window 1440 x 900, light. Today left, new right](9-archive-page/history/1440-light.jpg)
+
+Window 1440 x 900, dark
+
+![9. The Visitor Data Archive. The History, with large test values. Window 1440 x 900, dark. Today left, new right](9-archive-page/history/1440-dark.jpg)
+
+Window 1440 x 900 at 125 % zoom, light
+
+![9. The Visitor Data Archive. The History, with large test values. Window 1440 x 900 at 125 % zoom, light. Today left, new right](9-archive-page/history/1152-light.jpg)
+
+Window 1440 x 900 at 125 % zoom, dark
+
+![9. The Visitor Data Archive. The History, with large test values. Window 1440 x 900 at 125 % zoom, dark. Today left, new right](9-archive-page/history/1152-dark.jpg)
+
+Window 1024 x 700, light
+
+![9. The Visitor Data Archive. The History, with large test values. Window 1024 x 700, light. Today left, new right](9-archive-page/history/1024-light.jpg)
+
+Window 1024 x 700, dark
+
+![9. The Visitor Data Archive. The History, with large test values. Window 1024 x 700, dark. Today left, new right](9-archive-page/history/1024-dark.jpg)
+
+Phone 390 x 844, dark
+
+![9. The Visitor Data Archive. The History, with large test values. Phone 390 x 844, dark. Today left, new right](9-archive-page/history/390-dark.jpg)
+
+Phone 390 x 844, light
+
+![9. The Visitor Data Archive. The History, with large test values. Phone 390 x 844, light. Today left, new right](9-archive-page/history/390-light.jpg)
+
+### No archive yet
+
+Window 1440 x 900, light
+
+![9. The Visitor Data Archive. No archive yet. Window 1440 x 900, light. Today left, new right](9-archive-page/no-archive-yet/1440-light.jpg)
+
+Window 1440 x 900 at 125 % zoom, light
+
+![9. The Visitor Data Archive. No archive yet. Window 1440 x 900 at 125 % zoom, light. Today left, new right](9-archive-page/no-archive-yet/1152-light.jpg)
+
+Window 1440 x 900 at 125 % zoom, dark
+
+![9. The Visitor Data Archive. No archive yet. Window 1440 x 900 at 125 % zoom, dark. Today left, new right](9-archive-page/no-archive-yet/1152-dark.jpg)
+
+Window 1024 x 700, light
+
+![9. The Visitor Data Archive. No archive yet. Window 1024 x 700, light. Today left, new right](9-archive-page/no-archive-yet/1024-light.jpg)
+
+Phone 390 x 844, light
+
+![9. The Visitor Data Archive. No archive yet. Phone 390 x 844, light. Today left, new right](9-archive-page/no-archive-yet/390-light.jpg)
 
 ### The links in the dark
 
@@ -377,13 +557,13 @@ In a narrow window the red dot pushed "the kiosk server is not answering" out of
 
 ### The Kiosk card
 
-Window 1366 x 768, light
-
-![13. Whole notes on the Dashboard. The Kiosk card. Window 1366 x 768, light. Today left, new right](13-whole-notes-on-the-dashboard/kiosk/1366-light.jpg)
-
 Window 1440 x 900 at 150 % zoom, light
 
 ![13. Whole notes on the Dashboard. The Kiosk card. Window 1440 x 900 at 150 % zoom, light. Today left, new right](13-whole-notes-on-the-dashboard/kiosk/960-light.jpg)
+
+Window 1366 x 768, light
+
+![13. Whole notes on the Dashboard. The Kiosk card. Window 1366 x 768, light. Today left, new right](13-whole-notes-on-the-dashboard/kiosk/1366-light.jpg)
 
 Phone 390 x 844, light
 
@@ -438,3 +618,171 @@ Window 1366 x 768, light
 Phone 390 x 844, light
 
 ![15. The widget gallery. Phone 390 x 844, light. Today left, new right](15-widget-gallery/390-light.jpg)
+
+## 16. The live twin fills its card
+
+The scene was small in a wide card, and its labels lay on the tablets and the servers. Now it is nearly twice as wide, each label stands beside its part with a line to it, and "Larger view" stands beside Map and Live twin. In the larger view each label has one more line of values that the page already had.
+
+**The comparison:** The new page was preferred in all 16 pictures. The price: at some widths the label of the tree wall or of the email stands close to another part, so its line has to be read.
+
+**The branch:** `look/live-twin-fills-its-card`
+
+### In its card
+
+Window 1920 x 1080, light
+
+![16. The live twin fills its card. In its card. Window 1920 x 1080, light. Today left, new right](16-live-twin/in-its-card/1920-light.jpg)
+
+Window 1920 x 1080, dark
+
+![16. The live twin fills its card. In its card. Window 1920 x 1080, dark. Today left, new right](16-live-twin/in-its-card/1920-dark.jpg)
+
+Window 1440 x 900, light
+
+![16. The live twin fills its card. In its card. Window 1440 x 900, light. Today left, new right](16-live-twin/in-its-card/1440-light.jpg)
+
+Window 1440 x 900, dark
+
+![16. The live twin fills its card. In its card. Window 1440 x 900, dark. Today left, new right](16-live-twin/in-its-card/1440-dark.jpg)
+
+Window 1024 x 700, light
+
+![16. The live twin fills its card. In its card. Window 1024 x 700, light. Today left, new right](16-live-twin/in-its-card/1024-light.jpg)
+
+Window 1024 x 700, dark
+
+![16. The live twin fills its card. In its card. Window 1024 x 700, dark. Today left, new right](16-live-twin/in-its-card/1024-dark.jpg)
+
+Phone 390 x 844, dark
+
+![16. The live twin fills its card. In its card. Phone 390 x 844, dark. Today left, new right](16-live-twin/in-its-card/390-dark.jpg)
+
+Phone 390 x 844, light
+
+![16. The live twin fills its card. In its card. Phone 390 x 844, light. Today left, new right](16-live-twin/in-its-card/390-light.jpg)
+
+### Larger view
+
+Window 1920 x 1080, light
+
+![16. The live twin fills its card. Larger view. Window 1920 x 1080, light. Today left, new right](16-live-twin/larger-view/1920-light.jpg)
+
+Window 1920 x 1080, dark
+
+![16. The live twin fills its card. Larger view. Window 1920 x 1080, dark. Today left, new right](16-live-twin/larger-view/1920-dark.jpg)
+
+Window 1440 x 900, light
+
+![16. The live twin fills its card. Larger view. Window 1440 x 900, light. Today left, new right](16-live-twin/larger-view/1440-light.jpg)
+
+Window 1440 x 900, dark
+
+![16. The live twin fills its card. Larger view. Window 1440 x 900, dark. Today left, new right](16-live-twin/larger-view/1440-dark.jpg)
+
+Window 1024 x 700, light
+
+![16. The live twin fills its card. Larger view. Window 1024 x 700, light. Today left, new right](16-live-twin/larger-view/1024-light.jpg)
+
+Window 1024 x 700, dark
+
+![16. The live twin fills its card. Larger view. Window 1024 x 700, dark. Today left, new right](16-live-twin/larger-view/1024-dark.jpg)
+
+Phone 390 x 844, dark
+
+![16. The live twin fills its card. Larger view. Phone 390 x 844, dark. Today left, new right](16-live-twin/larger-view/390-dark.jpg)
+
+Phone 390 x 844, light
+
+![16. The live twin fills its card. Larger view. Phone 390 x 844, light. Today left, new right](16-live-twin/larger-view/390-light.jpg)
+
+## 17. The Dashboard in a narrow window
+
+"Needs you" said 5 and showed three or four rows, and the free disk space was cut or missing. Now more rows fit, a last line says how many more need you, and the free space stands under the chart in a low card. The five open things are test values.
+
+**The comparison:** The new page was preferred in every window where the two differ. At 1920 px they are the same.
+
+**The branch:** `look/dashboard-narrow-window`
+
+### Needs you
+
+Window 1920 x 1080, light
+
+![17. The Dashboard in a narrow window. Needs you. Window 1920 x 1080, light. Today left, new right](17-dashboard-in-a-narrow-window/needs-you/1920-light.jpg)
+
+Window 1920 x 1080, dark
+
+![17. The Dashboard in a narrow window. Needs you. Window 1920 x 1080, dark. Today left, new right](17-dashboard-in-a-narrow-window/needs-you/1920-dark.jpg)
+
+Window 1440 x 900, light
+
+![17. The Dashboard in a narrow window. Needs you. Window 1440 x 900, light. Today left, new right](17-dashboard-in-a-narrow-window/needs-you/1440-light.jpg)
+
+Window 1440 x 900, dark
+
+![17. The Dashboard in a narrow window. Needs you. Window 1440 x 900, dark. Today left, new right](17-dashboard-in-a-narrow-window/needs-you/1440-dark.jpg)
+
+Window 1024 x 700, light
+
+![17. The Dashboard in a narrow window. Needs you. Window 1024 x 700, light. Today left, new right](17-dashboard-in-a-narrow-window/needs-you/1024-light.jpg)
+
+Window 1024 x 700, dark
+
+![17. The Dashboard in a narrow window. Needs you. Window 1024 x 700, dark. Today left, new right](17-dashboard-in-a-narrow-window/needs-you/1024-dark.jpg)
+
+Window 1440 x 900 at 150 % zoom, light
+
+![17. The Dashboard in a narrow window. Needs you. Window 1440 x 900 at 150 % zoom, light. Today left, new right](17-dashboard-in-a-narrow-window/needs-you/960-light.jpg)
+
+Window 1440 x 900 at 150 % zoom, dark
+
+![17. The Dashboard in a narrow window. Needs you. Window 1440 x 900 at 150 % zoom, dark. Today left, new right](17-dashboard-in-a-narrow-window/needs-you/960-dark.jpg)
+
+Phone 390 x 844, dark
+
+![17. The Dashboard in a narrow window. Needs you. Phone 390 x 844, dark. Today left, new right](17-dashboard-in-a-narrow-window/needs-you/390-dark.jpg)
+
+Phone 390 x 844, light
+
+![17. The Dashboard in a narrow window. Needs you. Phone 390 x 844, light. Today left, new right](17-dashboard-in-a-narrow-window/needs-you/390-light.jpg)
+
+### Disk forecast
+
+Window 1920 x 1080, light
+
+![17. The Dashboard in a narrow window. Disk forecast. Window 1920 x 1080, light. Today left, new right](17-dashboard-in-a-narrow-window/disk-forecast/1920-light.jpg)
+
+Window 1920 x 1080, dark
+
+![17. The Dashboard in a narrow window. Disk forecast. Window 1920 x 1080, dark. Today left, new right](17-dashboard-in-a-narrow-window/disk-forecast/1920-dark.jpg)
+
+Window 1440 x 900, light
+
+![17. The Dashboard in a narrow window. Disk forecast. Window 1440 x 900, light. Today left, new right](17-dashboard-in-a-narrow-window/disk-forecast/1440-light.jpg)
+
+Window 1440 x 900, dark
+
+![17. The Dashboard in a narrow window. Disk forecast. Window 1440 x 900, dark. Today left, new right](17-dashboard-in-a-narrow-window/disk-forecast/1440-dark.jpg)
+
+Window 1024 x 700, light
+
+![17. The Dashboard in a narrow window. Disk forecast. Window 1024 x 700, light. Today left, new right](17-dashboard-in-a-narrow-window/disk-forecast/1024-light.jpg)
+
+Window 1024 x 700, dark
+
+![17. The Dashboard in a narrow window. Disk forecast. Window 1024 x 700, dark. Today left, new right](17-dashboard-in-a-narrow-window/disk-forecast/1024-dark.jpg)
+
+Window 1440 x 900 at 150 % zoom, light
+
+![17. The Dashboard in a narrow window. Disk forecast. Window 1440 x 900 at 150 % zoom, light. Today left, new right](17-dashboard-in-a-narrow-window/disk-forecast/960-light.jpg)
+
+Window 1440 x 900 at 150 % zoom, dark
+
+![17. The Dashboard in a narrow window. Disk forecast. Window 1440 x 900 at 150 % zoom, dark. Today left, new right](17-dashboard-in-a-narrow-window/disk-forecast/960-dark.jpg)
+
+Phone 390 x 844, dark
+
+![17. The Dashboard in a narrow window. Disk forecast. Phone 390 x 844, dark. Today left, new right](17-dashboard-in-a-narrow-window/disk-forecast/390-dark.jpg)
+
+Phone 390 x 844, light
+
+![17. The Dashboard in a narrow window. Disk forecast. Phone 390 x 844, light. Today left, new right](17-dashboard-in-a-narrow-window/disk-forecast/390-light.jpg)
