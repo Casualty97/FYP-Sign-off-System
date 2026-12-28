@@ -105,8 +105,8 @@ function linearTrend(points) {
 
 // The disk forecast of the whole product: the growth, the days left with their range (diskTrend.js) and their dates.
 // points: the hourly used GB of at most 30 days (diskPoints.js); null without readings or a disk size
-function diskForecast(points, totalGb) {
-    const fit = diskTrend.diskForecast(points, totalGb);
+function diskForecast(points, totalGb, now) {
+    const fit = diskTrend.diskForecast(points, totalGb, now);
     if (!fit) return null;
     const date = (days) => dateAfter(fit.measuredAt, days);
     return { ...fit, fullAt: date(fit.daysUntilFull), earliestAt: date(fit.daysLow), latestAt: date(fit.daysHigh) };

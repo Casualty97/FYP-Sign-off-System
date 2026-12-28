@@ -34,7 +34,7 @@ Every widget reads a route of the admin pages, most of them the route its own pa
 | Visitors | Feedback today, This month, Feedback trends, Feedback breakdown, Visitors, Journey Passport, Most stamps | /api/admin/dashboard, /api/admin/visitor-trends, /api/admin/feedback-stats, /api/admin/journey-passport |
 | Tree | Leaves, Pledges, Daily leaves and pledges | /api/admin/leaf-pledge-trends |
 | Kiosk | Kiosk, Needs you, Intervention alerts, System status | /api/admin/server/status, /api/admin/aiops/incidents, /api/admin/intervention-alerts, /api/test-db |
-| Monitoring | Hardware, Disk forecast, Incidents, System Health | /api/admin/hardware/live, /api/admin/hardware/settings, /api/admin/hardware/series, /api/admin/maintenance/overview, /api/admin/aiops/incidents, /api/admin/health/history, /api/admin/health/layout |
+| Monitoring | Hardware, Disk forecast, Incidents, System Health | /api/admin/hardware/live, /api/admin/hardware/settings, /api/admin/hardware/series, /api/admin/aiops/incidents, /api/admin/health/history, /api/admin/health/layout |
 | Data | Visitor Data Archive, Audit log (System Admin only) | /api/admin/visitor-archive/overview, /api/admin/audit-logs |
 | Shortcuts | Quick actions | none |
 
