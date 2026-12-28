@@ -125,6 +125,7 @@ const signOffs = () => db.rows('SELECT id FROM feedback').length;
 test('a deletion that takes long: the file is not deleted, and the answer says why', async () => {
     const id = await saved();
     const turn = await takeTurn(oneDeletion.ofRun);
+    assert.deepEqual([...db.names.keys()], ['deletion'], 'the same name on every server');
     const refused = await removeFile(id, { there: 3 });
     assert.deepEqual([refused.status, refused.body.error, zips()], [409, 'The records in this file may be deleted right now, so the file was not deleted. Try again in a minute.', 1]);
     assert.deepEqual([await deleteRecords(), signOffs()], [{ status: 409, message: 'Other records or an archive file are being deleted right now, so nothing was deleted. Try again in a minute.' }, 3]);
