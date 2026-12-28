@@ -154,10 +154,11 @@ function placeOf(s, inc, read, T, saved) {
     // the last check of the same row that failed: the fault can have ended after it. The row of an outage has it for its newest one
     // only (null for the others), and an older one had a last failed check at most a pause before its end (engine.js gapMs). A round
     // of System Health that failed in an outage can be saved too, when the database was back by its end
-    const next = looks.find((r) => r.t > began && r.bad === false), end = s.past ? s.answeredBy ?? s.to : Infinity, row = looks.filter((r) => r.bad && r.t >= began - SEC && r.t <= end + SEC && (!next || r.t < next.t)).pop();
+    const next = looks.find((r) => r.t > began && r.bad === false), end = s.past ? s.answeredBy ?? s.to : Infinity, failed = looks.filter((r) => r.bad && r.t >= began - SEC && r.t <= end + SEC && (!next || r.t < next.t)), row = failed[failed.length - 1];
     const seen = s.answeredBy !== null ? s.to : inc.lastSeen >= began && inc.lastSeen <= s.to ? inc.lastSeen : null, last = !s.past ? (row && !cut ? row.t : null) : seen === null ? null : Math.max(seen, row ? row.t : seen);
-    // without its rows nobody knows when the last check before the opening failed
-    const until = !s.past ? (row ? row.at : own ? -Infinity : Infinity) : Math.max(seen ?? s.to - Math.max(5 * MIN, 3 * SEC * (Number(settings.read().intervalSeconds) || 0)), row ? row.at : -Infinity);
+    // without its rows nobody knows when the last check before the opening failed. One after the hour does not show that it was there
+    // at T: the alarm counts failed checks in a row over a night without any
+    const near = failed.filter((r) => r.t <= read.to).pop(), until = !s.past ? (near ? near.at : own ? -Infinity : Infinity) : Math.max(seen ?? s.to - Math.max(5 * MIN, 3 * SEC * (Number(settings.read().intervalSeconds) || 0)), row ? row.at : -Infinity);
     if (works && saved !== null && (began > T || (open && began <= saved))) return { began, good, by, last, during: false, saved: true };
     if (T < by) return { began, good, by, during: null };
     if (!open) return { began, good, by, last, during: s.answeredBy !== null && T < s.answeredBy && !(works && saved !== null) ? null : false };
