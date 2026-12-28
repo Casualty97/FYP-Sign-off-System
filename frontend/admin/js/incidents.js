@@ -307,7 +307,7 @@ function incidentFacts(incident) {
             if (!down && incidentIsNumber(e.baseline)) add('Usually', incidentWithUnit(e.baseline, unit || 'ms'), spread);
             // a database that came and went, or still does (comingAndGoing in aiops/incidents.js)
             if (down && incidentIsNumber(e.times)) {
-                add('Did not answer', e.times === 1 ? 'once' : `${e.times} times`, `about ${incidentShort(e.awaySeconds)} together`);
+                add('Did not answer', `${e.times} times`, `about ${incidentShort(e.awaySeconds)} together`);
                 add('Since', incidentClock(e.since));
                 if (e.until) add('Until', incidentClock(e.until));
                 break;

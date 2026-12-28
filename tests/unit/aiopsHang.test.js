@@ -146,8 +146,8 @@ function setup(overrides = {}) {
         // what the next check would fail with because a statement is still out, or null (the question gets 3 seconds)
         async late() { const asked = guard.late(); await advance(3000); return asked; },
         // one check, as the timer would start it: what it gave, or the error it ended with
-        async check(waitMs = 1000) {
-            const answer = runner.runNow().then((result) => result, (error) => error);
+        async check(waitMs = 1000, options) {
+            const answer = runner.runNow(options).then((result) => result, (error) => error);
             await advance(waitMs);
             return Promise.race([answer, new Promise((resolve) => setImmediate(resolve, 'still running'))]);
         },
@@ -654,7 +654,10 @@ test('one failed check with no answer, then a held one: too few to count, so it 
         const question = s.w.held.find((job) => job.text === 'SELECT 1');
         s.w.held = s.w.held.filter((job) => job !== question);
         question.done(null, []);
-        await s.advance(MINUTE - 1000);
+        // the extra check after a return neither counts a failed check nor drops one, only the regular ones do
+        assert.equal((await s.check(1000, { extra: true })).message, HELD);
+        assert.equal(s.outage().current.failures, 1);
+        await s.advance(MINUTE - 2000);
         assert.equal((await s.check()).message, HELD);
         assert.deepEqual(s.outage(), { current: null, finished: [] });
         await s.advance(MINUTE - 1000);

@@ -49,9 +49,8 @@ const CODES = new RegExp(`\\b(?:${NOT_ANSWERING.filter((code) => !['ENOTFOUND', 
 const ADDRESS = /\b(?:connect|read|write) E[A-Z]+ \S*:(\d+)\b/;
 // The mail server and the kiosk server give the same codes. Whose line it is says errorParts.js, or else the port in it
 function ofDatabase(event, port) {
-    const message = String(event.message), part = partOf(event);
-    if (part !== null && part !== 'database') return false;
-    return SAYS_SO.test(message) || (CODES.test(message) && (part === 'database' || (ADDRESS.exec(message) || [])[1] === port));
+    const message = String(event.message);
+    return SAYS_SO.test(message) || (CODES.test(message) && (partOf(event) === 'database' || (ADDRESS.exec(message) || [])[1] === port));
 }
 const HICCUP_MS = 15 * 1000, HICCUP_LOOK_MS = 10 * 60 * 1000;
 // events: the log lines, each with at, level and message. outages: [{ from, to }] in ms, the ones that have an incident, which tells these errors.

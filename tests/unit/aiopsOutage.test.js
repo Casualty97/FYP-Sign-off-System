@@ -60,6 +60,21 @@ test('two failed checks make an outage that ends when the database answers again
     } finally { s.cleanup(); }
 });
 
+test('the database answered between two regular checks: both failed ones count, and the outage begins at the first one after it', () => {
+    const s = setup();
+    try {
+        const tracker = s.make();
+        tracker.between();
+        assert.equal(tracker.pending(), false, 'nothing failed, so nothing begins');
+        fail(tracker, T);
+        tracker.between();
+        fail(tracker, T + MINUTE);
+        fail(tracker, T + 2 * MINUTE);
+        const { since, failures, between } = tracker.read().current;
+        assert.deepEqual([since - T, failures, between], [MINUTE, 3, false]);
+    } finally { s.cleanup(); }
+});
+
 test('failed checks in the 5 minutes after a start count only once the database is still down after them', () => {
     const s = setup();
     try {
