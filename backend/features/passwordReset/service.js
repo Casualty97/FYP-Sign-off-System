@@ -24,6 +24,7 @@ const CODE_TRY_MS = 60 * 1000; // how long one try of a code counts as running
 const TEXT = {
     sent: `If that account exists and has an email, look in that inbox for a 6 digit code and a link. They work once, for ${TTL_MINUTES} minutes. At most ${HOURLY_CAP} of these emails go out in an hour. Check the spam folder too.`,
     noMail: 'Password reset by email is not set up on this kiosk yet. Ask a System Admin to set a new password for you on the Users page.',
+    mailFault: 'Password reset by email does not work just now. Ask a System Admin to set a new password for you on the Users page.',
     needIdentifier: 'Enter your username or the email of your account.',
     codeFormat: 'Enter the 6 digit code from the email.',
     codeWrongOrOld: 'That code is wrong or has expired. Check the newest email, open the link in that email instead, or ask for a new code.',
@@ -68,7 +69,7 @@ function createService({ store, mailer, sessions, loginLimit, audit, hashPasswor
         if (!text || text.length > 254) return fail(400, TEXT.needIdentifier);
         await store.ensureTables();
         // the same answer for every name: whether mail is set up says nothing about an account
-        if (!(await mailer.ready())) return fail(503, TEXT.noMail, { mailNotSetUp: true });
+        if (!(await mailer.ready())) return mailer.notSetUp() ? fail(503, TEXT.noMail, { mailNotSetUp: true }) : fail(503, TEXT.mailFault); // no more than that without a sign in
         defer(() => sendInBackground(text, ip)); // the promise is only used by the tests
         return { ok: true, message: TEXT.sent };
     }

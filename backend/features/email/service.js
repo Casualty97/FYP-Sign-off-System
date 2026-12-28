@@ -1742,7 +1742,7 @@ async function sendThankYouEmailTraced(...args) {
     const isPreview = Boolean(args[4] && args[4].previewTransport);
     try {
         const result = isPreview ? await sendThankYouEmail(...args) : await visitorLimit.send(() => sendThankYouEmail(...args));
-        traceContext.note(trace, 'email_done', { success: Boolean(result && result.success), ...(result && result.switchedOff ? { none: true } : {}) });
+        traceContext.note(trace, 'email_done', { success: Boolean(result && result.success), ...(result && result.switchedOff ? { none: true } : {}), ...(result && result.refused ? { refused: true } : {}) });
         return result;
     } catch (error) {
         traceContext.note(trace, 'email_done', { success: false });
