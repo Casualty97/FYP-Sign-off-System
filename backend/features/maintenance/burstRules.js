@@ -5,7 +5,7 @@
 // <Jun Kai start>
 const { clock } = require('../../core/clock'), { FILE_FAULTS, WORDS } = require('../email/state'), { LATENCY_FLOOR_MS } = require('../aiops/detectors'), { NO_ROOM_BYTES } = require('./guideDatabaseDown');
 const LOGIN_OLD_MS = 5 * 60 * 1000, SLACK_MS = 2000; // the mail check keeps an answer as long. The Audit Logs keep whole seconds, so a try can stand before its own line
-const FRESH_MS = 2 * 60 * 1000, fresh = (at, now) => at !== null && now - at < FRESH_MS; // a line this young says that its errors go on
+const FRESH_MS = 2 * 60 * 1000, fresh = (at, now) => now - at < FRESH_MS; // a line this young says that its errors go on
 // ---- the words: times in Singapore, with the date when it is not today
 const DAY = new Intl.DateTimeFormat('en-SG', { day: 'numeric', month: 'short', timeZone: 'Asia/Singapore' }); const stamp = (t, now) => (!t ? 'a time that is not known' : DAY.format(t) === DAY.format(now) ? clock(t) : `${clock(t)} on ${DAY.format(t)}`);
 const size = (bytes) => (bytes < 1024 ** 3 ? `${Math.floor(bytes / 1024 ** 2)} MB` : `${(bytes / 1024 ** 3).toFixed(1)} GB`), some = ({ count, total }) => `${count} of ${total} errors ${count === 1 ? 'is' : 'are'}`;
@@ -93,12 +93,12 @@ function answerFor(f) {
     });
     const answer = { closed, row: null, main: null, step: null, found: null, line: null, readAt: null, reason: null, works: null, others: [], shown: [], ruledOut: [], notKnown: [], checking: false,
         lines: { total: lines.total, from: iso(lines.from), to: iso(lines.to), kinds: timed(lines.kinds) } };
-    const bySize = (a, b) => b.count - a.count, first = (r) => r.row === 1 && !r.step.done; // parts with the same number keep the order of ROWS
+    const bySize = (a, b) => b.count - a.count, first = (r) => r.row === 1; // parts with the same number keep the order of ROWS
     if (closed || !lines.kinds.length) return { ...answer, main: groups.sort(bySize)[0].count ? groups[0].part : null };
     // a full drive has a row without a line, and emails that failed earlier in this incident still wait when the newest lines are about something else
     const rows = groups.filter((g) => g.count || g.part === 'room' || (g.part === 'email' && lines.email)).map((g) => ({ ...g, ...g.rowOf(f, g.count || g.part === 'email' ? g : null) }))
         .filter((r) => r.found && (r.count || !r.step.done)).sort((a, b) => first(b) - first(a) || bySize(a, b));
-    const main = rows.find((r) => !r.step.done) || rows[0], rest = rows.filter((r) => r !== main), other = main.part !== null && rest.find((r) => r.part === null), unread = Object.keys(UNREAD).filter((key) => f[key].why);
+    const main = rows.find((r) => !r.step.done) || rows[0], rest = rows.filter((r) => r !== main), other = rest.find((r) => r.part === null), unread = Object.keys(UNREAD).filter((key) => f[key].why);
     const next = main.step.done && unread.length ? step('Press "Check again". Nothing to repair was found, but not everything could be read.') : main.step; // nothing to repair: only when everything was read
     const ruledOut = facts([!rows.some((r) => r.part === 'room') && !f.free.why && ['The drive of the kiosk is full', `${size(f.free)} free at ${at(now)}${f.open.disk ? '. An incident about this drive is open, but it is not full' : ''}`],
         !rows.some((r) => r.part === 'database') && !f.open.why && !f.open.database && f.db.ms < LATENCY_FLOOR_MS && ['The database is slow now', `It answered in ${f.db.ms} ms at ${at(f.db.at)}`],
