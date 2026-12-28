@@ -1020,6 +1020,7 @@ async function sendParameters(tries = 0, all = false) { // <Jun Kai/>
         const whole = all || !document.getElementById('pa-problem').hidden; // a damaged file is written new, with every setting
         const payload = whole ? collectParameterForm() : changedParameters(), sent = parameterValues();
         if (!whole && !Object.keys(payload.seen).length) {
+            if (unsavedOpen === 'parameter-adjustment') unsavedDrop(); // <Jun Kai/> a space at the end, an emptied number: no change, so the field goes back
             await loadParameters();
             return setParameterStatus(tries ? 'The settings that were saved before stay.' : 'Nothing was saved, because there is no change on this page.', 'info');
         }

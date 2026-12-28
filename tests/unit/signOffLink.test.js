@@ -11,7 +11,7 @@ const vm = require('vm');
 
 const ROOT = path.join(__dirname, '../..');
 const read = (name) => fs.readFileSync(path.join(ROOT, 'frontend/admin/js', name + '.js'), 'utf8').split('\r\n').join('\n');
-const SCRIPTS = ['navigation', 'submissionList', 'signOffWords', 'maintenancePlayback', 'signOffPast', 'maintenanceSubmissions', 'maintenanceSignOff'];
+const SCRIPTS = ['navigation', 'submissionList', 'signOffWords', 'maintenancePlayback', 'signOffPast', 'maintenanceSubmissions', 'maintenanceSignOff', 'unsaved'];
 const NOW = Date.parse('2026-12-26T02:00:00.000Z'), DAY = 86400000, MIN = 60000;
 const iso = (ms) => new Date(ms).toISOString();
 const words = (html) => html.replace(/<[^>]*>/g, ' ').replace(/&#39;/g, "'").replace(/\s+/g, ' ').trim();
@@ -33,7 +33,7 @@ function browser(hash = '#feedback-data', role = 'admin') {
     const dialog = el({ open: false, shown: 0, showModal() { this.open = true; this.shown += 1; }, close() { this.open = false; setTimeout(() => dialog.hears.close(), p.lateMs); } }); // the close event comes later
     const rowEl = el(), range = el();
     const ids = { ...pages, 'mt-journey': dialog, 'mt-journey-in': el({ style: { setProperty() {} } }), 'mt-sign-list': el(), 'asset-range-alert': el() };
-    p.document = { activeElement: null, visibilityState: 'visible', addEventListener() {}, getElementById: (id) => ids[id] || null,
+    p.document = { activeElement: null, visibilityState: 'visible', addEventListener() {}, removeEventListener() {}, getElementById: (id) => ids[id] || null,
         querySelectorAll: (q) => (q === '.page' ? Object.values(pages) : q === 'dialog[open], .modal' ? p.windows : []), querySelector: (q) => (q === '.notification' ? p.note : q === '.page.active' ? Object.values(pages).find((page) => page.classList.contains('active')) : /mt-play-range/.test(q) ? range : /data-trace="1"/.test(q) ? rowEl : null) };
     const moved = async (to) => { const oldURL = 'http://x/admin' + here().hash; to(); await settle(); await p.hears.hashchange({ oldURL }); await settle(); };
     const none = () => {};
@@ -41,7 +41,7 @@ function browser(hash = '#feedback-data', role = 'admin') {
         console, setTimeout: (run, ms) => (ms === 12000 ? setTimeout(run, p.waitMs).unref() : setTimeout(run, ms)), clearTimeout, setInterval: none, AbortController, Date: class extends Date { static now() { return NOW; } }, document: p.document, CSS: { escape: String }, Element: class {},
         location: { pathname: '/admin', search: '', get hash() { return here().hash; } }, event: undefined,
         history: { get state() { return here().state; }, replaceState(state, title, url) { here().state = state; if (url) here().hash = url.includes('#') ? url.slice(url.indexOf('#')) : ''; }, pushState(state) { p.entries.splice(p.at + 1, Infinity, { hash: here().hash, state }); p.at += 1; }, back() { p.went.push(p.at); moved(() => { p.at -= 1; }); } },
-        addEventListener: (type, run) => { p.hears[type] = run; }, matchMedia: () => ({ matches: true }), scrollTo: none,
+        addEventListener: (type, run) => { const first = p.hears[type]; p.hears[type] = first ? (event) => { first(event); run(event); } : run; }, matchMedia: () => ({ matches: true }), scrollTo: none,
         sessionStorage: { getItem: (k) => ({ loggedUser: p.user, userRole: role })[k] || null }, showNotification: (text) => { p.said = text; p.note = { text, on: 'page' }; },
         incidentsPageOpen: () => pages['maintenance-page'].classList.contains('active'),
         openAdminLinkTarget: () => { p.target = here().hash; }, mtTwinSmaller: () => { p.smaller += 1; }, mtTwinReplay: () => { p.replayed = true; },
