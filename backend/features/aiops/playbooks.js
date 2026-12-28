@@ -36,7 +36,7 @@ function allowedFor(incident) {
     const orWait = (actions) => (incident.severity === 'critical' ? actions : [...actions, 'none']);
     switch (detector) {
         case 'spike':
-        case 'timeOfDay': return orWait(['close-heavy-apps']);
+        case 'timeOfDay': return climbs(incident) ? ['close-heavy-apps'] : orWait(['close-heavy-apps']);
         case 'drift': {
             const shape = shapeOf(incident);
             const own = subject === 'disk' ? 'free-disk-space' : 'close-heavy-apps';
@@ -70,11 +70,15 @@ function evidenceOf(incident) {
     return evidence && typeof evidence === 'object' ? evidence : {};
 }
 
-// detectDrift looks at the whole rise, so its alarm goes on after the level went flat: for memory while the rise is in the
-// last 24 hours. An incident of disk use stays until no hour of the last 24 says that the disk can be full soon (diskRise)
+// detectDrift looks at the whole rise, so its alarm goes on after the level went flat. For memory until most of the rise is gone
+// (stillHigh). An incident of disk use stays until no hour of the last 24 says that the disk can be full soon (diskRise)
 const riseStays = (subject) => (subject === 'disk'
     ? 'This incident can stay open for about two days after disk use stopped going up, and longer while the disk may be full soon. **Hardware** in the sidebar shows the level now.'
-    : 'This incident can stay open for hours after memory use stopped going up, because it looks at the whole rise. **Hardware** in the sidebar shows the level now.');
+    : 'This incident stays open until memory use goes down again, or until a System Admin presses **False alarm** on it. **Hardware** in the sidebar shows the level now.');
+
+// memory that has climbed for days or weeks (detectTimeOfDay): waiting does not end it
+const climbs = (incident) => incident.detector === 'timeOfDay' && evidenceOf(incident).baselineKind === 'climb';
+const CLIMB_ENDS = 'Do not wait for this to go away: memory use has climbed day by day. When you know the programme that grew, close it and open it again. Or restart the server PC at a quiet time, and check that the kiosk is back after it. If this PC needs that much memory now and nothing is wrong, a System Admin presses **False alarm** on this incident.';
 
 // CPU, memory or GPU: find the programme in Task Manager, and close it only when it is known not to be needed
 function busySteps(part, localAi = true, last = null) {
@@ -281,7 +285,7 @@ function mailSteps(incident) {
 // each takes the incident and { localAi }: whether the Local AI models switch is on
 const STEPS = {
     'close-heavy-apps': (incident, { localAi = true } = {}) => busySteps(['memory', 'gpu'].includes(String(incident.subject)) ? String(incident.subject) : 'cpu', localAi,
-        incident.detector === 'drift' ? riseStays('memory') : null),
+        incident.detector === 'drift' ? riseStays('memory') : climbs(incident) ? CLIMB_ENDS : null),
     'restart-kiosk-server': (incident, { localAi = true } = {}) => {
         if (incident.detector === 'drift') {
             return [

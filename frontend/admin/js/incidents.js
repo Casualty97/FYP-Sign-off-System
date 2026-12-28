@@ -269,7 +269,10 @@ function incidentFacts(incident) {
         case 'spike':
         case 'timeOfDay':
             if (incidentIsNumber(e.value)) add(worst, incidentWithUnit(e.value, unit));
-            if (incidentIsNumber(e.baseline)) add(incident.detector === 'timeOfDay' ? 'Usually at this hour' : 'Usually', incidentWithUnit(e.baseline, unit), spread);
+            if (incidentIsNumber(e.baseline)) {
+                if (e.baselineKind === 'climb') add('Before the climb', `about ${incidentWithUnit(e.baseline, unit)}`);
+                else add(incident.detector === 'timeOfDay' && !e.sinceOpening ? 'Usually at this hour' : 'Usually', incidentWithUnit(e.baseline, unit), spread);
+            }
             if (incidentIsNumber(e.z)) add('How far off', `${Math.abs(e.z) >= 10 ? Math.round(Math.abs(e.z)) : incidentNumber(Math.abs(e.z))}×`, 'its usual swing');
             if (incidentIsNumber(e.windowSeconds)) add('For', incidentShort(e.windowSeconds), incidentIsNumber(e.samples) && incidentIsNumber(e.above) ? `${e.above} of ${e.samples} readings` : '');
             break;

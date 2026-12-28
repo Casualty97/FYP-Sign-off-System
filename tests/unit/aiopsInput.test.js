@@ -91,6 +91,9 @@ test('assembleInput converts a day of MySQL rows into series the detectors read 
     assert.deepEqual(built.samples.cpu[0], { t: NOW - DAY, v: 12 });
     assert.equal(built.samples.gpu[0].v, null, 'a null GPU stays null');
     assert.equal(built.hourSeries.memory.length, hourRows.length);
+    // the minutes before the hour are read too, and stand on their own
+    const start = NOW - (NOW % 3600000), split = input.assembleInput({ now: NOW, hourRows: [start - 60000, start, NOW].map((t) => ({ t, cpu: 5, memory: '50.0' })) });
+    assert.deepEqual([split.leadSeries.cpu, split.hourSeries.memory], [[{ t: start - 60000, v: 5 }], [{ t: start, v: 50 }, { t: NOW, v: 50 }]]);
     assert.equal(built.driftSeries.memory[0].v, 55.5);
     assert.deepEqual(built.disk.points[built.disk.points.length - 1], { t: NOW, v: 340.8 });
     assert.equal(built.disk.totalGb, 480);
