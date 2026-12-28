@@ -53,10 +53,11 @@ const WORLDS = {
     'the PC was off for a night': { used: log, more: 14, text: 'about 15 hours', basis: 'at the speed before the break in the readings' },
     'the PC was off for a weekend': { used: log, more: 62, text: 'about 15 hours', old: true },
     'an open incident about the rise': { used: (h) => 470 - 8 * Math.min(h, 24) / 24 - 0.3 * h / 24, open: true, text: 'about 4 days', basis: 'at the speed of the newest 24 hours of readings' },
-    'a copy that is over': { used: (h) => 440 - 30 * Math.max(0, Math.min(1, (h - 6) / 3)) - 0.25 * h / 24, open: true, text: 'about 231 days', came: 30 },
+    'a copy that is over': { used: (h) => 440 - 30 * Math.max(0, Math.min(1, (h - 6) / 3)) - 0.25 * h / 24, open: true, text: 'about 231 days', came: 30, range: true },
     '35 hours': { used: (h) => 470 - 0.87 * Math.min(h, 12), text: 'about 34 hours', basis: 'at the speed of the newest 3 hours of readings' },
     'less than a day': { used: slow(5, 499), text: 'less than a day' },
     'more than 10 years': { used: slow(0.05, 200), text: 'more than 10 years' },
+    'an old estimate with a range': { used: (h) => 440 - 5 * h / 24 - (Math.floor(h / 24) % 2 ? 1 : 0), more: 48, text: 'about 10 days', old: true, range: true },
     'an old estimate': { used: slow(5, 440), more: 48, text: 'about 10 days', old: true },
     'an old estimate whose date is over': { used: slow(5, 494), more: 70, text: 'date has passed', old: true, over: true },
     'a range from today': { used: (h) => 495 - 1.2 * h / 24 - (Math.floor(h / 48) % 2 ? 2.5 : 0), text: 'about 3 days', range: true },
@@ -120,7 +121,8 @@ test('every place says the same time until the disk is full', async () => {
                 if (world.basis) assert.ok(text.includes(world.basis), at(place));
             } else if (place === 'Dashboard: the disk card') { // the number stands alone there
                 assert.ok(text.toLowerCase().includes(world.text.replace(/^about /, '')), at(place));
-                if (world.came) assert.ok(text.includes(`until the disk is full. ${world.came} GB came in 24 h`), at(place));
+                // the copy stands after the free space, never in place of the range
+                if (world.came) assert.match(text, new RegExp(`GB free ${world.came} GB came in 24 h$`), at(place));
                 if (world.basis) assert.ok(text.includes(BRIEF[world.basis]), at(place));
             } else if (place === 'Incident: its facts' && world.none) continue;
             else if (place === 'Incident: disk filling up' && world.none) assert.match(text, /not been growing/, at(place));
@@ -136,13 +138,28 @@ test('every place says the same time until the disk is full', async () => {
             assert.match(out['Hardware: the facts of the disk'], /Growth None the disk got emptier by 1 GB per day over the last \d+ days/);
             assert.match(out['Incident: its facts'], /"label":"Growth","value":"None","hint":"the disk got emptier by 1 GB a day /);
         }
-        // the rough range is the same one everywhere, and only beside whole days. The small places name the day of an old estimate instead
-        const ranges = ['Maintenance: the card', 'Hardware: the numbers under the graph', 'Hardware: the facts of the disk', 'Dashboard: the disk card'].map((place) => (/(\d+ to \d+ days|not before \d+ days)/i.exec(out[place]) || [''])[0].toLowerCase());
+        // the rough range is the same one everywhere, and only beside whole days. The Hardware page names the day of an old estimate instead
+        const small = (/\((\d+ to \d+|not before \d+)\)/.exec(out['Dashboard: the disk card']) || [])[1];
+        const ranges = ['Maintenance: the card', 'Hardware: the numbers under the graph', 'Hardware: the facts of the disk'].map((place) => (/(\d+ to \d+ days|not before \d+ days)/i.exec(out[place]) || [''])[0].toLowerCase()).concat(small ? small + ' days' : '');
         if (!world.open && !world.old) assert.equal(new Set(ranges).size, 1, name + ': ' + JSON.stringify(ranges));
         if (world.range) assert.match(ranges[0], /\d/, name);
         // the row about a quiet time counts with the first day of that answer
         assert.equal(ranked.fullAt, answer && answer.left && answer.usable && !world.none ? answer.left.firstAt : null, name);
     }
+});
+
+test('the small disk card never names a time without its range, also beside a copy and for an old estimate', async () => {
+    const seen = {};
+    for (const [name, world] of Object.entries(WORLDS)) {
+        const { answer, out } = await places(world), left = answer && answer.left, said = out['Dashboard: the disk card'];
+        if (!left || ['none', 'over', 'due'].includes(left.kind)) continue;
+        // a time from the speed of some hours has no range, so the card says which speed. Whole days have none when their first and their last day are the same, or both are over 10 years
+        const wanted = left.range ? '(' + left.range.replace(/ days$/, '') + ')' : left.kind !== 'days' ? BRIEF[left.basis].replace('until the disk is full ', '') : '';
+        if (!wanted) assert.ok(answer.daysLow === answer.daysHigh || answer.daysLow > 3650, name + ': ' + JSON.stringify([answer.daysLow, answer.daysHigh]));
+        assert.ok(said.includes('until the disk is full' + (wanted && ' ' + wanted)), name + ': ' + said);
+        if (left.range) seen[[left.came ? 'copy' : '', answer.stale ? 'old' : ''].join('') || 'range'] = true;
+    }
+    assert.deepEqual(Object.keys(seen).sort(), ['copy', 'old', 'range']);
 });
 
 test('the growth and the 24 hours on the Hardware page go by the speed of the answer, and the card says what is not known yet', async () => {

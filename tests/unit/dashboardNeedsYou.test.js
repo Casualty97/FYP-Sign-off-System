@@ -195,8 +195,8 @@ test('the disk date has the rough range of the same answer, and asks nobody else
         await page.load('forecast');
         return words(page.html('forecast', 'S'));
     };
-    assert.match(await text({}), /187 days until the disk is full \(176 to 264 days\)/);
-    assert.match(await text({ daysHigh: null }), /187 days until the disk is full \(not before 176 days\)/);
-    assert.match(await text({ stale: true, measuredAt: '2026-12-01T00:00:00Z' }), /187 days until the disk is full, last estimate from/);
+    assert.match(await text({}), /187 days until the disk is full \(176 to 264\)/);
+    assert.match(await text({ daysHigh: null }), /187 days until the disk is full \(not before 176\)/);
+    assert.match(await text({ stale: true, measuredAt: '2026-12-01T00:00:00Z' }), /187 days until the disk is full \(176 to 264\), last read 1 Dec 2026/);
 });
 // <Jun Kai end>

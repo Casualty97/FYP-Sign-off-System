@@ -454,12 +454,12 @@ test('the Hardware page and the dashboard card say from when an old estimate is,
     assert.match(await card(base), /6 days until the disk is full 18 of 142 GB free/);
     const old = at({ days: 4, stale: true });
     assert.equal(fact(old), 'Disk full in | About 4 days | Last estimate from Fri 25 Dec, newer readings are not available');
-    assert.match(await card(old), /4 days until the disk is full, last estimate from 25 Dec 2026/);
+    assert.match(await card(old), /4 days until the disk is full, last read 25 Dec 2026/);
     assert.deepEqual([null, base, old, at({ days: null, stale: true })].map(page.hardwareDiskNext), ['forecast not ready', 'full in about 6 days', 'last estimate: full in about 4 days', 'last estimate: not growing']);
     const over = at({ days: 0, stale: true, passed: true });
     assert.equal(page.hardwareDiskNext(over), 'last estimate: date has passed');
     assert.match(fact(over), /\| Date has passed \| Last estimate from/);
-    assert.match(await card(over), /Date has passed the estimated full date is over, last estimate from 25 Dec 2026/);
+    assert.match(await card(over), /Date has passed the estimated full date is over, last read 25 Dec 2026/);
 });
 
 test('the Hardware page: with the first samples of a day on a larger disk, the size is the one of that disk', async (t) => {
