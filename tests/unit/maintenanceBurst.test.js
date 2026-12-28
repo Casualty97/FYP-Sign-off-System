@@ -41,7 +41,7 @@ for (const [row, burst, step, button, found, worked] of [
     [3, answer([mail(9, 4)], { half: 'email', ...FAILED, ...out(15, 3), tries: [{ id: 812, at: NOW - 4 * MIN, half: 'email' }] }), TEAM, FILE, 'Some emails go out, others do not: 4 did not go out.', WORKED],
     [4, answer([mail(9, 4)], { ...FAILED, ...out(2) }), SEND, SIGN_OFF, 'An email went out again at 1:58 pm. 4 visitor emails did not go out.', `${WORKED} no failed visitor email is left.`],
     [5, answer([mail(9, 4)], { login: 20, checking: true }), 'Wait a moment.', null, 'The email is checked again in about a minute.', 'The answer comes here by itself.'],
-    [5, answer([mail(9, 4)], { login: 20, checking: true, running: true }), 'Wait a moment.', null, 'The email is being checked now.', 'The answer comes here by itself.'],
+    [5, answer([mail(9, 4)], { login: 20, checking: true, running: true }), 'Wait a moment.', null, 'The email is being checked now.', 'The answer comes here by itself in less than a minute.'],
     [6, answer([mail(9, 1, { code: 'EMESSAGE 552' })], { half: 'email', ...FAILED }), TEAM, FILE, 'The mail server takes the login, but emails do not go out.', WORKED],
     [7, answer([mail(9, 4)], FAILED), SEND, SIGN_OFF, 'The mail server takes the login. Whether emails go out is not known.', WORKED],
     [8, answer([db(38, 1), OTHER], { open: { database: 5 } }), 'Open the incident of the slow database.', 'data-act="open-inc" data-inc="5">Open that incident', '38 of 41 errors are about the database, and an open incident says that it is slow.', WORKED],
@@ -56,6 +56,7 @@ for (const [row, burst, step, button, found, worked] of [
     assert.ok(text.includes(`Your next step | ${step}`) && text.includes('Why: ') && text.includes(`What was found | ${found}`.slice(0, 17)) && text.includes(found) && text.includes(worked), text);
     assert.deepEqual([main.length, !button || main[0].endsWith(button)], [button ? 1 : 0, true], String(main));
     assert.ok(/The error lines/.test(text) && text.includes('Something that is not in this list stays possible.') && !/undefined|null|NaN|%|likely/.test(text), text);
+    assert.equal(text.includes('Checked at'), row !== 5, 'a check that still runs has no time');
     assert.equal(/Notepad/.test(text), row === 12); // the log files are only for the technical team
 });
 

@@ -51,7 +51,7 @@ test('the words about emails follow what went out and what did not', () => {
     assert.deepEqual([{ first: 2 }, { mail: 'not-sent' }, {}].map((given) => say(FRESH, { half: 'email', ...given })[1].split('but ')[1]), ['the newest email did not go out.', 'the newest visitor emails did not go out.', 'emails do not go out.']);
     assert.deepEqual([{ why: 'x' }, { count: 0, newest: null }].map((failed) => say(OLD, { failed })[3]), ['You see that it worked when a visitor email goes out.', 'You see that it worked when the test email goes out.']);
     const reason = (failedLoginAt) => answer([mail(9, 4)], { login: failedLoginAt ? 5 : 9, lines: { total: 9, from: ago(5), to: NOW, kinds: [mail(9, 4)], email: { at: ago(4), line: 'x', half: 'login', code: null, staffAt: 0 }, failedLoginAt } }).reason;
-    assert.deepEqual([reason(ago(4)), reason(null)], ['An error about the login is newer than the last login that worked.', 'The last answer of the mail check is too old.']);
+    assert.deepEqual([reason(ago(4)), reason(null)], ['An error about the login to the mail server is newer than the last login that worked.', 'The last answer of the mail check is too old.']);
     const some = (left) => answer([mail(9, 4)], { half: 'email', first: 5, last: 5, left, tries: [test812(3)] }).step.after.text;
     assert.deepEqual([some(3), some(2), some(1)].map((text) => text.replace(/ ?After the technical team has answered, open sign off 812 and press "Send the email again"\.$/, '')), ['The other 2 may go out now: send them again too, if nobody has done that yet.', 'The other one may go out now: send it again too, if nobody has done that yet.', '']);
 });
