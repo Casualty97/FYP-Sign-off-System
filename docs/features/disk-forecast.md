@@ -51,12 +51,12 @@ The script makes up disks whose future is known: 28 kinds, 38 of each, eight tim
 
 | Way | No warning in the last 14 days | A false warning at least once on a disk | Off by, middle value | Full inside the range |
 | --- | --- | --- | --- | --- |
-| One line, 30 days (old) | 49 % of days | 13 % of disks | 13.9 days | 33 % |
-| One line, last 7 days | 34 % | 28 % | 11.3 days | 48 % |
-| The sooner of these two lines | 30 % | 28 % | 9.0 days | 44 % |
-| Middle slope of all pairs (Theil Sen) | 40 % | 12 % | 11.5 days | 68 % |
-| Two lines with one break | 36 % | 28 % | 11.4 days | 40 % |
-| Average steps (chosen) | 29 % | 17 % | 8.7 days | 71 % |
+| One line, 30 days (old) | 49 % of days | 13 % of disks | 13.7 days | 33 % |
+| One line, last 7 days | 34 % | 28 % | 10.9 days | 48 % |
+| The sooner of these two lines | 30 % | 28 % | 8.7 days | 44 % |
+| Middle slope of all pairs (Theil Sen) | 39 % | 12 % | 11.3 days | 68 % |
+| Two lines with one break | 36 % | 28 % | 11.0 days | 41 % |
+| Average steps (chosen) | 28 % | 17 % | 8.4 days | 70 % |
 
 A false warning is one given while the disk still had more than 28 days. The chosen way gives some more of them than the old line, because it reacts sooner. The sooner of two lines finds nearly as much, but one install gives a false warning on 69 % of the disks that have one (chosen way: 2 %). The middle slope is the calmest, but it notices faster growth as late as the old line. These numbers describe made up disks. They do not say how often the forecast is right on the kiosk PC, so no page shows them.
 
