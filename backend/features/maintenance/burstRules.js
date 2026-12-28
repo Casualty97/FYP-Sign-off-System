@@ -47,8 +47,8 @@ function emailRow(f, g) {
         : older ? ['The newest visitor emails were not sent.', SEND_TEST] : sent.first && line.staffAt > Math.max(sent.first, tested) ? [`An email to staff did not go out at ${at(line.staffAt)}.`, SEND_TEST] : ['No failed visitor email of this incident is left.', NOTHING];
     if (line.at && went > line.at && !odd) return row(4, `${what}. ${rest}`, next, `An email went out after the newest error about the email (${at(line.at)}).${left ? ' Emails that failed are not sent again by themselves.' : ''}`,
         left ? seen('no failed visitor email is left') : next === SEND_TEST ? seen('the test email goes out') : EMAIL_OUT, { readAt: went, shown: ['Emails go out again', what, true], unknown: ['Why emails failed before', ONLY_LINES] });
-    if (old) return row(5, f.running ? 'The email is being checked now.' : 'The email is checked again in about a minute.', step('Wait a moment.'), failedAfter(f.lines, mail) ? 'An error about the login is newer than the last login that worked.' : 'The last answer of the mail check is too old.',
-        'The answer comes here by itself.', { unknown: ['Whether the mail server takes the login', 'the check has not ended yet'] });
+    if (old) return row(5, f.running ? 'The email is being checked now.' : 'The email is checked again in about a minute.', step('Wait a moment.'), failedAfter(f.lines, mail) ? 'An error about the login to the mail server is newer than the last login that worked.' : 'The last answer of the mail check is too old.',
+        `The answer comes here by itself${f.running ? ' in less than a minute' : ''}.`, { unknown: ['Whether the mail server takes the login', 'the check has not ended yet'] });
     if (mail.why) return row(null, `${about}. How the mail account stands could not be read.`, step('Press "Check again" on the Mail Account page.', MAIL_PAGE, { admin: true }), 'The state of the mail account decides what to do next.', EMAIL_OUT);
     // the mail server can also end the connection while it gets the email. After three such tries the next one would only be a circle
     const stuck = Array.isArray(f.tries) && f.tries.filter((t) => t.dropped)[2] && f.tries[0];
