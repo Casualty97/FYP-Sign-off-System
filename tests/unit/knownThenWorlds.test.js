@@ -24,7 +24,7 @@ vm.runInContext(`${['maintenanceVerdict', 'maintenancePlayback', 'maintenanceSub
 const SEC = 1000, MIN = 60 * SEC, HOUR = 60 * MIN, DAY = 24 * HOUR;
 const START = Date.parse('2026-12-17T22:00:00Z'), LONG = 14 * HOUR;
 const KIOSKS = 60, SIGN_OFFS = 10;
-const iso = (t) => new Date(t).toISOString(), whole = (t) => Math.round(t / SEC) * SEC; // a row has whole seconds
+const iso = (t) => new Date(t).toISOString(), rounded = (t) => Math.round(t / SEC) * SEC; // a row has whole seconds
 const inside = (list, t) => list.find(([from, to]) => t >= from && t < to);
 
 // the same numbers for the same seed, so a red run can be repeated
@@ -44,15 +44,16 @@ function kiosk(seed) {
         return out.sort((a, b) => a[0] - b[0]);
     };
     const truth = { kiosk: spans(2, 2 * MIN, 2 * HOUR), save: spans(2, 2 * MIN, 2 * HOUR), email: spans(1, 10 * MIN, 3 * HOUR), tablet: spans(1, 5 * MIN, HOUR), database: spans(chance(0.5) ? 1 : 0, 2 * MIN, 30 * MIN) };
-    // a time in which no check runs. In half of them the fault of the evening ends in it, and another one begins before the first check
-    const unwatched = spans(chance(0.6) ? 1 : 0, 10 * MIN, 4 * HOUR);
+    // a time in which no check runs. In half of them a fault that began before it ends in it, and another one begins before the first check
+    const unwatched = spans(chance(0.6) ? 1 : 0, 10 * MIN, 4 * HOUR), between = [];
     for (const [from, to] of unwatched.filter(([a, b]) => b - a > HOUR && chance(0.5))) {
-        const key = ['kiosk', 'save', 'email', 'tablet'][Math.floor(rand() * 4)], two = [[Math.round(from - pick(12, 60) * MIN), Math.round(from + pick(1, 20) * MIN)], [Math.round(to - pick(1, 20) * MIN), Math.round(to + pick(12, 60) * MIN)]];
+        const key = ['kiosk', 'save', 'email', 'tablet'][Math.floor(rand() * 4)], two = [[Math.round(from - pick(1, chance(0.7) ? 6 : 60) * MIN), Math.round(from + pick(1, 20) * MIN)], [Math.round(to - pick(1, 20) * MIN), Math.round(to + pick(12, 60) * MIN)]];
+        between.push([two[0][1], 10]);
         truth[key] = truth[key].filter(([a, b]) => !two.some(([x, y]) => a < y + 20 * MIN && b > x - 20 * MIN)).concat(two).sort((a, b) => a[0] - b[0]);
     }
     const events = [], health = [], walks = [], snaps = [], faults = [];
     const bad = (key, t) => !!inside(truth[key], t), KINDS = { kiosk: ['services', 'down'], email: ['services', 'down'], save: ['path', 'fault'], tablet: ['tablets', 'quiet'], database: ['services', 'down'] };
-    const tell = (fault, look, t, type, detail) => events.push({ fault, look, t: whole(t), type, detail });
+    const tell = (fault, look, t, type, detail) => events.push({ fault, look, t: rounded(t), type, detail });
     const open = {}, fails = {}, seen = {}, last = {};
     // what a look of the detection writes down about one part
     function judge(key, look) {
@@ -69,7 +70,7 @@ function kiosk(seed) {
         if (look >= known.marked) { known.marked = Infinity; tell(known.fault, look, look, 'verdict', { verdict: chance(0.7) ? 'false-alarm' : 'correct' }); }
         if (look - seen[key] >= 10 * MIN && !found.length) { tell(known.fault, look, look, 'resolved', { auto: true }); last[key] = { closed: look, fault: known.fault }; delete open[key]; }
     }
-    const heard = (key, t, failed) => { if (failed) { (fails[key] = fails[key] || []).push(whole(t)); seen[key] = t; } else fails[key] = []; };
+    const heard = (key, t, failed) => { if (failed) { (fails[key] = fails[key] || []).push(rounded(t)); seen[key] = t; } else fails[key] = []; };
     let mailDue = 0, tested = null, away = null;
     const every = { health: 5 * MIN, walk: pick(0, 1) < 0.7 ? 5 * MIN : 30 * MIN, look: MIN }, due = { health: START + 20 * SEC, walk: START + MIN, look: START + 90 * SEC };
     for (;;) {
@@ -80,7 +81,7 @@ function kiosk(seed) {
         // no row can be saved while the database is away. The outage is written down afterwards, with the times of its failed checks
         if (gone) { if (what === 'health') away = away ? [away[0], t] : [t, t]; continue; }
         if (what === 'health') {
-            const at = whole(t + pick(100, 4000));
+            const at = rounded(t + pick(100, 4000));
             health.push({ key: 'database', t: at, status: 'ok' }, { key: 'kiosk', t: at, status: bad('kiosk', t) ? 'down' : 'ok' });
             heard('kiosk', at, bad('kiosk', t));
             if (t >= mailDue) { const failed = bad('email', t - pick(0, 4 * MIN)); // its answer can be an older one
@@ -91,22 +92,23 @@ function kiosk(seed) {
             // a save test that passed is used again for an hour
             const again = tested !== null && t - tested < HOUR, failed = !again && bad('save', t), ms = Math.round(pick(40, failed ? 5000 : 400)), start = bad('kiosk', t) ? 'down' : 'ok';
             tested = again ? tested : failed ? null : t;
-            walks.push({ t: whole(t), steps: [{ key: 'start', state: start, ms: 20 }, { key: 'questions', state: start, ms: 12 }, { key: 'save', state: failed ? 'down' : 'ok', ms, summary: failed ? 'The sign off was not saved' : 'A test sign off is saved', ...(tested ? { testedAt: iso(tested) } : {}) }, { key: 'db', state: 'ok', ms: 6 }] });
+            walks.push({ t: rounded(t), steps: [{ key: 'start', state: start, ms: 20 }, { key: 'questions', state: start, ms: 12 }, { key: 'save', state: failed ? 'down' : 'ok', ms, summary: failed ? 'The sign off was not saved' : 'A test sign off is saved', ...(tested ? { testedAt: iso(tested) } : {}) }, { key: 'db', state: 'ok', ms: 6 }] });
             heard('save', t, failed);
         } else {
             if (away) {
-                const outage = { detector: 'services', kind: 'down', subject: 'database', severity: 'critical', title: 'Database was away', starts: [], past: true };
+                const outage = { detector: 'services', kind: 'down', subject: 'database', severity: 'critical', title: 'Database was away', starts: [], lastSeen: away[1] }, endKnown = chance(0.7);
                 faults.push(outage);
                 tell(outage, t, away[0], 'opened', { title: 'Database was away', severity: 'critical', past: true });
-                tell(outage, t, away[1], 'resolved', { auto: true, reason: 'database-back', endKnown: false, answeredBy: iso(t) });
+                tell(outage, t, endKnown ? t : away[1], 'resolved', { auto: true, reason: 'database-back', ...(endKnown ? {} : { endKnown, answeredBy: iso(t) }) });
                 away = null;
             }
             ['kiosk', 'email', 'save', 'tablet'].forEach((key) => judge(key, t));
         }
     }
     faults.forEach((f, i) => { f.id = i + 1; });
-    // where a wrong rule shows: right after the mail login broke, after the database was back, and after another fault was over
-    const ends = [truth.kiosk, truth.save].flat().map(([, to]) => to), aimed = [[truth.email[0][0], 3], [(truth.database[0] || truth.email[0])[1], 1], ...ends.slice(0, 2).map((to) => [to, 1])];
+    // where a wrong rule shows: between the two faults of a time without checks, right after the mail login broke, after the database was
+    // back, and after another fault was over
+    const ends = [truth.kiosk, truth.save].flat().map(([, to]) => to), aimed = [...between, [truth.email[0][0], 3], [(truth.database[0] || truth.email[0])[1], 1], ...ends.slice(0, 2).map((to) => [to, 1])];
     const signOffs = Array.from({ length: SIGN_OFFS }, (_, i) => {
         // half of the others close to something that began or ended
         const edges = Object.values(truth).flat(2).concat(unwatched.flat(), events.map((e) => e.t)), near = aimed[i] ? aimed[i][0] + pick(0, aimed[i][1] * MIN) : chance(0.5) && edges.length ? edges[Math.floor(rand() * edges.length)] + pick(-3 * MIN, 4 * MIN) : pick(START + 2 * HOUR, START + LONG - HOUR), t = Math.round(near);
@@ -119,7 +121,7 @@ function kiosk(seed) {
 // The rows as MySQL gives them for each statement. until: only what had been begun by then, and a check that began within half a
 // second of it can have a row with an earlier time. broken: words of the reads that fail
 function database(w, sign, { until = Infinity, broken = null } = {}) {
-    const begun = (rows) => rows.filter((r) => r.t <= until + SEC / 2), health = begun(w.health), walks = begun(w.walks), snaps = begun(w.snaps), events = w.events.filter((e) => whole(e.look) <= until);
+    const begun = (rows) => rows.filter((r) => r.t <= until + SEC / 2), health = begun(w.health), walks = begun(w.walks), snaps = begun(w.snaps), events = w.events.filter((e) => rounded(e.look) <= until);
     const eventsOf = (f) => events.filter((e) => e.fault === f), faults = w.faults.filter((f) => eventsOf(f).length);
     return async (sql, params = []) => {
         if (broken && sql.includes(broken)) throw new Error(`no answer: ${broken}`);
@@ -135,7 +137,7 @@ function database(w, sign, { until = Infinity, broken = null } = {}) {
         if (!sql.includes('FROM incidents')) throw new Error(`no stand in for: ${sql.slice(0, 80)}`);
         return faults.map((f) => {
             const own = eventsOf(f).filter((e) => e.type !== 'verdict'), end = own[own.length - 1], start = f.starts.filter((s) => s.look <= until).pop();
-            return { id: f.id, detector: f.detector, kind: f.kind, subject: f.subject, severity: f.severity, title: f.title, state: null, since: start ? iso(start.began) : null, opened: own[0].t, closed: end.type === 'resolved' ? end.t : null, verdict: null, verdict_t: null, seen: end.t };
+            return { id: f.id, detector: f.detector, kind: f.kind, subject: f.subject, severity: f.severity, title: f.title, state: null, since: start ? iso(start.began) : null, opened: own[0].t, closed: end.type === 'resolved' ? end.t : null, verdict: null, verdict_t: null, seen: f.lastSeen ?? end.t };
         });
     };
 }
@@ -145,6 +147,7 @@ const rowOf = (sign) => ({ ...plain(sign), wall2d_ms: null, wall3d_ms: null });
 async function answer(w, sign, options) {
     return plain(await past.around(`t${sign.id}-${sign.received_at.getTime()}`, { ask: database(w, sign, options), now: () => START + 3 * DAY, keep: () => ({ database: 30, kiosk: 30, walk: 8, snap: 8, faults: 90 }) }));
 }
+const whole = new Map(), withAll = async (w, sign) => { if (!whole.has(sign)) whole.set(sign, await answer(w, sign)); return whole.get(sign); }; // read once for all three rules
 const linesOf = (sign, around) => plain(page.past.thenLines(rowOf(sign), around));
 
 const worlds = Array.from({ length: KIOSKS }, (_, i) => kiosk(i + 1)), all = worlds.flatMap((w, i) => w.signOffs.map((sign) => ({ w, sign, name: `kiosk ${i + 1}, sign off ${sign.id} at ${iso(sign.received_at)}` })));
@@ -155,7 +158,7 @@ const NONE_OPEN = 'No fault was open then.', NONE_KNOWN = 'No open fault was kno
 test('what the sheet calls known then does not change with anything that came later', async () => {
     let faults = 0, later = 0, weaker = 0;
     for (const { w, sign, name } of all) {
-        const T = sign.received_at.getTime() + 75, full = linesOf(sign, await answer(w, sign)), then = linesOf(sign, await answer(w, sign, { until: T }));
+        const T = sign.received_at.getTime() + 75, full = linesOf(sign, await withAll(w, sign)), then = linesOf(sign, await answer(w, sign, { until: T }));
         full.forEach((l, i) => { if (l.text === NONE_KNOWN && [NONE_OPEN, NONE_RECORDED].includes((then[i] || {}).text)) { weaker++; l.text = then[i].text; } });
         assert.deepEqual(full, then, name);
         faults += then.filter((l) => l.id).length;
@@ -167,7 +170,7 @@ test('what the sheet calls known then does not change with anything that came la
 test('whether a fault that was found later was there at the sign off is never told wrong', async () => {
     const count = { yes: 0, no: 0, open: 0 };
     for (const { w, sign, name } of all) {
-        const { moment, data } = await answer(w, sign), T = moment.at;
+        const { moment, data } = await withAll(w, sign), T = moment.at;
         for (const inc of data.incidents) for (const s of inc.stretches.filter((x) => x.past || x.from > T)) {
             const key = inc.detector === 'tablets' ? 'tablet' : inc.subject, own = Number.isFinite(s.began) && w.truth[key].find(([from, to]) => s.began >= from - 5 * SEC && s.began <= to + 5 * SEC);
             if (s.during === null || s.during === undefined) { count.open++; continue; }
@@ -184,17 +187,17 @@ test('a read that fails is told, and never becomes a sentence that is not so', a
     const sentences = (l) => l.text.split(/(?<=\.) /), CLOSED = 'The checks had not found it any more.';
     let told = 0;
     for (const { w, sign, name } of all.filter((_, i) => i % 6 === 0)) {
-        const whole = linesOf(sign, await answer(w, sign)), none = whole.some((l) => [NONE_OPEN, NONE_KNOWN, NONE_RECORDED].includes(l.text));
+        const usual = linesOf(sign, await withAll(w, sign)), none = usual.some((l) => [NONE_OPEN, NONE_KNOWN, NONE_RECORDED].includes(l.text));
         for (const broken of ['FROM health_check_results WHERE check_key IN', 'state, run_trigger', 'step_detail IS NOT NULL', 'FROM maintenance_snapshots', 'FROM incidents', 'FROM incident_events', 'FROM reliability_episodes']) {
             const lines = linesOf(sign, await answer(w, sign, { broken }));
             for (const l of lines) for (const text of sentences(l)) {
-                const own = whole.filter((k) => k.label === l.label && k.id === l.id).flatMap(sentences);
+                const own = usual.filter((k) => k.label === l.label && k.id === l.id).flatMap(sentences);
                 if (/could not be read/.test(text)) { told++; continue; }
                 // weaker, and still so: that none was known, and who closed a fault without what its checks had found
                 const weaker = (none && [NONE_KNOWN, NONE_RECORDED].includes(text)) || (own.includes(CLOSED) && own.includes(text.replace(' by the kiosk itself.', '.')));
                 assert.ok(own.includes(text) || weaker, `${name}, without ${broken}: ${l.label}: ${text}`);
             }
-            const gone = whole.filter((l) => l.id && !lines.some((k) => k.id === l.id));
+            const gone = usual.filter((l) => l.id && !lines.some((k) => k.id === l.id));
             assert.ok(!gone.length || lines.some((l) => l.label === 'Faults' && /could not be read/.test(l.text)), `${name}, without ${broken}: a fault is missing without a word`);
         }
     }
