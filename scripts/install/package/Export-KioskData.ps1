@@ -195,7 +195,7 @@ function Invoke-Export {
         foreach ($run in @(@($now) -like "*`tcut off`t*")) {
             $id, $start, $status, $null, $file = $run -split "`t"
             $file = $(if ($file) { "Its file is $((ConvertFrom-Hex $file) -replace '[\x00-\x1f]', '?')" } else { 'It has no finished file' })
-            Write-Note "the archive $id (started $start) was cut off, and nobody works on it any more. $(if ($status -eq 'running') { 'It deleted nothing' } else { 'Some of its records may be deleted already' }). $file"
+            Write-Note "the archive $id (started $(([datetime]$start).ToLocalTime().ToString('yyyy-MM-dd HH:mm:ss'))) was cut off, and nobody works on it any more. $(if ($status -eq 'running') { 'It deleted nothing' } else { 'Some of its records may be deleted already' }). $file"
         }
         $outside = @($listed | Where-Object { $_.State -eq 'missing' })
         $unsure = @($listed | Where-Object { $_.State -eq 'unsure' }).Count

@@ -306,25 +306,40 @@ export needs it. The kiosk may also stay open. The export never closes it, and i
 |---|---|
 | the kiosk is open | it says so and how to close it, and asks whether to go on. Enter means no. With `-NonInteractive` it goes on |
 | sign offs, lost and found reports or likes that came after the copy of the database | it says how many at the end. The file is made |
+| sign offs or lost and found reports that were deleted after the copy of the database | exit code 3 and no file, because the deleted people would come back on the new PC. Run it again |
 | an archive of visitor data runs, or ran at any moment until all files were copied | exit code 3 and no file. The file would have records without their photos. Try again when the archive has finished |
-| MySQL stops answering before all files are copied | exit code 1 and no file, because nobody can say whether an archive ran |
+| an archive that was cut off, for example by a power cut | the file is made. It names the archive, says whether some of its records may be deleted already, and says where its file is |
+| MySQL gives no answer before all files are copied, also not at the third try | exit code 1 and no file, because nobody can say whether an archive ran |
 | archive files in another folder, for example on a USB stick | it says how many and in which folder. Copy them by hand, into the same folder on the new PC |
 | two archives of the list that one file could belong to | it says that it is not known whether they are in the file |
-| `mysql.exe` is missing next to `mysqldump.exe` (only with `-Source`), or MySQL stops later | the file is made, and it says "not known" and never "none" |
+| `mysql.exe` is missing next to `mysqldump.exe` (only with `-Source`) | the file is made, and it says "not known" and never "none". The last line says that an archive could have run |
+| MySQL stops later, or another program locks a table for more than 10 seconds | the file is made, and it says that the number of later and deleted sign offs is not known |
 
 - The count compares the rows that are really in the copy with the rows in the database at the end. So a sign off that was still being
-  saved during the copy counts, and deleted sign offs change nothing.
+  saved during the copy counts. The export asks just before the file gets its name. What happens after that is not in the text.
+- A like that a visitor takes back does not stop the export. The new PC has that like again.
 - The last lines name the time of the copy. It is also in the locked file, and the install on the new PC shows it. Sign
   offs that are made on the old PC after that time are not in the file. So keep the old kiosk closed, or export again.
-- An archive that was cut off, for example by a power cut, counts as running until the kiosk is started again. Start the
-  kiosk once, and it ends that archive by itself.
+- Whether an archive still runs is no guess: a server that works on an archive holds a name in MySQL (`runLock.js`), and MySQL lets
+  go of it when that server stops. So a kiosk that cannot start any more does not stop the export. The kiosk on the new PC ends
+  the archive that was cut off by itself. When the file of that archive is in another folder, copy it before the first start.
+  An older kiosk does not hold that name. There an archive that was cut off counts as running: start that kiosk once, and it ends it.
 - When the database is on another PC (`DB_HOST`), close the kiosk on every PC that uses it. The export only sees the kiosk of
   its own PC.
-- The file gets its name when it is complete. An export that fails leaves no half file, and an older file with the same name stays.
+- The file gets its name when it is complete, and until then an older file with the same name stays. Two exports at the same time into
+  one name both end well. The one that ends last gives the file.
+- An export that fails leaves no half file. An export that is stopped hard (a power cut, or its window is closed) can leave two things:
+  a file beside the new one that ends with `.part`, and a folder `rpk-export-...` in `%TEMP%`. The `.part` file is locked with the
+  passphrase, and the next export into that folder deletes it when it is older than an hour. The folder in `%TEMP%` holds
+  visitor data that is NOT locked, and no program deletes it. Delete it by hand.
+- The half zip of an archive that was cut off (`.partial`) stays on the old PC.
 
 The database keeps the full folder of every archive file. After a move that is a folder of the old PC, so the import writes the
 new folder for every archive file that came along (the same name and the same size). It changes nothing for a file that did not come
 along, or when one file could belong to two archives, and it says so. The database of the old PC is never changed.
+Only the import does this. When somebody moves the kiosk or its archive folder by hand, the list still names the old folder. Then
+the page can say that a file is missing although it is there, and the kiosk does not delete that file when its time is over. Put the
+files back into the folder that the page names, or move with the export and the import.
 On the new PC, look at the archive folder in the settings of the page Visitor Data Archive too: a folder that was typed
 there is still the one of the old PC.
 

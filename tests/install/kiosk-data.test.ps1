@@ -13,6 +13,7 @@ $ErrorActionPreference = 'Stop'
 $temp = $env:TEMP
 $dir = Join-Path $temp ('rpk-datatest-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $dir | Out-Null
+$env:TEMP = $dir
 $fails = 0
 try {
     foreach ($size in @(0, 1, 15, 16, 17, 1048576, 1048577, 3145733)) {
@@ -117,7 +118,7 @@ exit 0
 '@)
     $world = @{}
     $clock = @{ now = [datetime]'2026-12-28 10:00:00' }
-    $script:LogFile = Join-Path $dir 'test.log'
+    $script:LogFile = Join-Path $dir 'test.log'; [IO.File]::WriteAllText($LogFile, '')
     $login = [pscustomobject]@{ Client = $fake; User = 'u'; Password = 'x'; Port = 3307; HostName = '127.0.0.1'; Database = 'd' }
     function Read-KioskRows($Db, [string]$Sql) { $with = $Db | Select-Object *; $with.Client = $fake; return @(& $real['Read-KioskRows'] $with $Sql) }
     function Get-Shifted([string]$Row) { $n, $t = $Row -split "`t"; return "$n`t$(([datetime]$t).AddHours(8).ToString('yyyy-MM-dd HH:mm:ss'))" }
@@ -186,7 +187,6 @@ exit 0
     $lockFile = Join-Path $app 'backend\features\archive\runLock.js' # the real one: it says which name in MySQL a working server holds
     [void](New-Item -ItemType Directory -Path (Split-Path $lockFile -Parent) -Force); Copy-Item (Join-Path $PSScriptRoot '..\..\backend\features\archive\runLock.js') $lockFile
     $env:KIOSK_DATA_PASSPHRASE = 'made up passphrase'
-    $env:TEMP = $dir
     function Start-KioskMySql { return $true }
     function Start-Sleep { }
     function Find-MySqlDump { return $script:foundDump }
@@ -290,7 +290,7 @@ exit 0
     foreach ($status in @('deleting', 'cleaning', 'running')) {
         $run = Get-Run 2 $status; if ($status -ne 'running') { $run.state = 'present'; $run.size = 5 }
         $code = Invoke-Try @{ World = @{ archives = @($file, $run) } }
-        Test-That "an archive that was cut off ($status) does not stop the export, and it is named" ($code -eq 0 -and $made -eq 'new' -and (Test-Said '*archive 2 *2026-12-28 05:00:00* was cut off*') -and (Test-Said '*may be deleted*run2.zip in E:\stick*') -eq ($status -ne 'running') -and (Test-Said '*deleted nothing*') -eq ($status -eq 'running')) "exit $code, $($said -join ' / ')"
+        Test-That "an archive that was cut off ($status) does not stop the export, and it is named" ($code -eq 0 -and $made -eq 'new' -and (Test-Said "*archive 2 *$([datetime]::SpecifyKind([datetime]'2026-12-28 05:00:00', 'Utc').ToLocalTime().ToString('yyyy-MM-dd HH:mm:ss'))* was cut off*") -and (Test-Said '*may be deleted*run2.zip in E:\stick*') -eq ($status -ne 'running') -and (Test-Said '*deleted nothing*') -eq ($status -eq 'running')) "exit $code, $($said -join ' / ')"
     }
     $code = Invoke-Try @{ World = @{ archives = @($file, (Get-Run 2 'deleting' 'blink')) } }
     Test-That 'a server that takes its name again after a moment still works on the archive' ($code -eq 3 -and $dumped -eq 0 -and $made -eq 'old') "exit $code, $($said -join ' / ')"

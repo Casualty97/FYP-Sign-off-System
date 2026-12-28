@@ -65,7 +65,8 @@ MOVE TO A NEW PC
   New PC:  install.cmd -ImportData <file>
   Sign offs that are made on the old PC after the export are not in the file. The last lines of the export name the time.
   Archive files in another folder (a USB stick) are not in the file. The export says where they are: copy them by hand.
-  While an archive of visitor data runs, export-data.cmd makes no file. Run it again when the archive has finished.
+  While an archive of visitor data runs, or when somebody deletes a sign off meanwhile, export-data.cmd makes no file.
+  Run it again when that has finished.
   The file is locked with a passphrase you choose. It holds the database, the encryption key, settings, archives,
   visitor photos and uploaded pictures, so keep it private and delete it when the new PC works.
 
