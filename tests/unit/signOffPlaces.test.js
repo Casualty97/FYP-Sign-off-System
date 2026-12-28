@@ -66,7 +66,7 @@ function pageWith() {
     for (const name of ['dashboardWidgets', 'incidents', 'maintenanceVerdict', 'maintenanceLocal', 'maintenance', 'maintenanceImpact', 'maintenanceInvestigation', 'maintenanceIncidents', 'maintenanceTimeline']) vm.runInContext(script(name), context, { filename: `${name}.js` });
     // what the page paints beside these places, and the loading
     run(`incidentsFetch = () => new Promise(() => {}); incidentsStatus = {};
-        miPaintAll = mtPaintTimeline = mtPaintReliability = mtPaintLive = mtTwinRepaint = mtLocalPaint = miPolicyLoad = miAutoShow = miPolicyAutoShow = mtLayout = () => {}; mt.built = mt.loaded = true;`);
+        miPaintAll = mtPaintTimeline = mtPaintReliability = mtPaintLive = mtTwinRepaint = mtLocalPaint = miPolicyLoad = miAutoShow = miPolicyAutoShow = mtLayout = mtlWinLoad = mtlRoomLoad = () => {}; mt.built = mt.loaded = true;`);
     Object.assign(context, { any, element });
     // the card of an Operating Hours change: its parts are only listed, and the page gets its own writers back
     run(`mi.policy.change = { id: 1, who: 'a', summary: 'b', at: '2026-12-15T05:00:00Z' };
@@ -137,8 +137,8 @@ test('every place says the same about the newest sign offs, whatever else is goi
                 const all = Object.values(said).flatMap((p) => [p.head, p.line]).concat(away.dashboard.text, away.dashboard.sub, away.tip, cards.map((c) => c.text)).join(' | ');
                 assert.doesNotMatch(all, /undefined|null|NaN|Invalid|\. \.|\.\./, at);
                 // the row under Forecasts tells of them only while the band warns
-                const row = run('mtlSignoff({ state: "steady", n: 60, median: 400, p90: 800, leftOut: 4 }, mtlUnsaved(status))');
-                assert.deepEqual([row.name, !!row.warn], a.warns && open.open !== false ? [a.short === '3 not saved' ? 'Sign offs not saved' : 'No save on record', true] : ['Sign off time is steady', false], at);
+                const row = plain(run('mtPaintAhead({ ...status, disk: null, outlook: { signoff: { state: "steady", n: 60, median: 400, p90: 800, leftOut: 4 } } }); document.getElementById("mt-ahead").innerHTML').split('data-k="signoff"')[1].slice(1));
+                assert.ok(row.startsWith(!a.warns || open.open === false ? 'Sign off time is steady' : a.short === '3 not saved' ? 'Sign offs not saved the newest 3' : 'No save on record newest 3 sign offs'), at + row);
                 const sees = (p) => p.head + ' ' + p.line, isOpen = open.open !== false, warns = !!a.warns && isOpen, times = (text) => text.split(a.text).length - 1;
 
                 if (!a.text) {
