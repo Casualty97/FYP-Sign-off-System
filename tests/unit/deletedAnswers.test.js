@@ -223,10 +223,15 @@ test('many texts at once: one look at the table, and only their rows go', async 
     const many = Array.from({ length: 1201 }, (_, i) => `Answer number ${i}`);
     await store.saveMany(many.map(answered));
     const asked = [];
-    db.before = (sql) => { if (/feedback_analysis_cache/.test(sql)) asked.push(sql.split(' ')[0]); return null; };
+    db.before = (sql) => { if (/feedback_analysis_cache/.test(sql)) asked.push(sql.split(' ')[0] + (/normalized_text IN/.test(sql) ? ' some' : '')); return null; };
     assert.equal(await store.purgeTexts([...many, RUDE, 'Less plastic for Mei']), 1203);
     db.before = () => null;
     assert.deepEqual([inTable(), inFile(), asked], [OTHERS, OTHERS, ['SELECT', 'DELETE', 'DELETE', 'DELETE']]);
+    asked.length = 0;
+    db.before = (sql) => { if (/^SELECT.*feedback_analysis_cache/.test(sql)) asked.push(/normalized_text IN/.test(sql)); return null; };
+    await store.purgeTexts([LONG]);
+    db.before = () => null;
+    assert.deepEqual([inTable(), asked], [['more trees'], [true]], 'a small deletion does not read the whole table');
 });
 
 test('an older file that comes back does not bring the words back', async () => {

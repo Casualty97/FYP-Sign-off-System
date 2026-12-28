@@ -293,6 +293,7 @@ test('another drive is in the place of the first one: the finished zip there is 
         assert.deepEqual([fs.readdirSync(ZIPS), row(first).file_state, row(second).file_state], [files, 'present', 'present']);
         // a damaged zip on its own line can be deleted, as before
         fs.writeFileSync(path.join(ZIPS, row(second).file_name), 'damaged');
+        fs.rmSync(path.join(ZIPS, `${row(second).file_name}.sha256`));
         assert.deepEqual([(await remove(second)).status, fs.readdirSync(ZIPS)], [200, []]);
     }
 });
@@ -558,5 +559,10 @@ test('the delete window says what is in the folder, and only sends "gone" when t
         const { there = 0, ...rest } = sent.at(-1); // a page that counts the records says 0 here
         assert.deepEqual([there, rest, said.at(-1)], [0, { password: 'made up', ...(gone && { gone }) }, end], state);
     }
+    left = undefined; // the finished file of the next line
+    page.vaOpenDelete(1);
+    assert.equal(part('va-delete-sub').textContent, 'The zip file is removed from this PC. The line in the history stays. This cannot be undone.');
+    await settled();
+    assert.equal(part('va-delete-submit').disabled, false);
 });
 // <Jun Kai end>
