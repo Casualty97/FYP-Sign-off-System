@@ -92,5 +92,6 @@ test('a key that is held down presses nothing in a window', () => {
     assert.equal(stopped({ target: at('dialog', 'textarea') }), false, 'new lines in a text');
     assert.equal(stopped({ target: at('dialog'), key: 'ArrowDown' }), false);
     assert.equal(stopped({ target: at() }), false, 'outside of a window as before');
+    assert.equal(stopped({ target: {} }), false, 'and on the document itself');
 });
 // <Jun Kai end>
