@@ -232,7 +232,7 @@ test('a finished zip that was left behind is checked for the only copy, like eve
     db.exec('DELETE FROM feedback');
     assert.deepEqual((await ask('GET', `${id}/copies`)).body, { success: true, there: 0, total: 1 });
     assert.deepEqual([(await remove(id, { gone: true })).status, fs.readdirSync(ZIPS).length], [409, 2], 'the window said that it is gone, and it is there');
-    assert.deepEqual([(await remove(id)).status, fs.readdirSync(ZIPS)], [200, []], 'its checksum file too');
+    assert.deepEqual([(await remove(id, { there: 0 })).status, fs.readdirSync(ZIPS)], [200, []], 'its checksum file too'); // there: what the window said
 });
 
 // a cut off archive and a finished one of the same minute have the same name when they were on two drives. The second drive is
@@ -459,7 +459,8 @@ test('the delete window says what is in the folder, and only sends "gone" when t
         assert.equal(part('va-delete-warn').classList.warn, warn, state);
         part('va-delete-password').value = 'made up';
         await page.vaSubmitDelete({ preventDefault() {} });
-        assert.deepEqual([sent.at(-1), said.at(-1)], [{ password: 'made up', ...(gone && { gone }) }, end], state);
+        const { there = 0, ...rest } = sent.at(-1); // a page that counts the records says 0 here
+        assert.deepEqual([there, rest, said.at(-1)], [0, { password: 'made up', ...(gone && { gone }) }, end], state);
     }
 });
 // <Jun Kai end>
