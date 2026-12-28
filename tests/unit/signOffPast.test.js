@@ -926,7 +926,7 @@ test('the line about saving goes by the save tests of the path checks after the 
     const last = async (...list) => (await words({ ...steady(), walks: list }, rowOf(FAILED))).after.pop(), NOT = 'Saving was not tested again in that time.';
     const one = (m, state, tested) => runs('save', [m, state, tested])[0], says = async (...list) => (await last(...list)).includes(NOT);
     assert.equal(await says(one(5, 'ok', -30)), true);
-    assert.equal(await says(one(5, 'down')), false, 'a save that failed was tested');
+    assert.equal((await last(one(5, 'down'))).includes('tested again'), false, 'a save that failed was tested');
     assert.equal(await says(one(-5, 'ok', -30)), false, 'no path check after it');
     assert.equal(await says(one(-5, 'down'), one(5, 'ok', -30)), true, 'one before it does not count');
     assert.equal(await says(walk(at(5), 'ok', ['start', 'ok', 400], ['save', 'ok', 400, undefined, iso(at(-30))])), true, 'the other steps have no test of their own');

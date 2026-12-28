@@ -17,7 +17,7 @@ const settle = () => new Promise((resolve) => setImmediate(resolve));
 const words = (html) => html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
 
 function sheet() {
-    const p = { asks: [], timers: [], clicks: [], active: null };
+    const p = { asks: [], timers: [], clicks: [], active: null, rows: 0 }; // rows: how often the keyboard went back to the row of the list
     const body = { html: '', scrollTop: 0, writes: 0, contains: (el) => !!el && el.home === body, get innerHTML() { return body.html; }, set innerHTML(html) { body.html = html; body.writes += 1; if (body.contains(p.active)) p.active = null; },
         querySelector: (q) => { const key = /^\[data-rf="(.*)"\]$/.exec(q); return key && body.html.includes('data-rf="' + key[1] + '"') ? node(key[1]) : null; } };
     const node = (key) => { const el = { home: body, dataset: key ? { rf: key } : {}, focus(options) { p.active = el; p.focused = options; }, closest: (q) => (q === '[data-rf]' || q === '[data-rf="' + key + '"]' ? el : q === 'details' ? { open: p.unfolded } : null) }; return el; };
@@ -25,7 +25,7 @@ function sheet() {
     const list = { addEventListener() {}, querySelectorAll: () => [] };
     const ctx = vm.createContext({
         console, AbortController, CSS: { escape: String }, setInterval() {}, clearTimeout: (id) => { p.timers[id - 1] = null; }, setTimeout: (run, ms) => p.timers.push({ run, ms }),
-        document: { get activeElement() { return p.active; }, visibilityState: 'visible', addEventListener() {}, getElementById: (id) => ({ 'mt-journey': dialog, 'mt-journey-in': body, 'mt-sign-list': list })[id] || null, querySelector: (q) => (q === '#mt-journey .rf-past' && body.html.includes('rf-past') ? (p.section = node()) : null) },
+        document: { get activeElement() { return p.active; }, visibilityState: 'visible', addEventListener() {}, getElementById: (id) => ({ 'mt-journey': dialog, 'mt-journey-in': body, 'mt-sign-list': list })[id] || null, querySelector: (q) => (q === '#mt-journey .rf-past' && body.html.includes('rf-past') ? (p.section = node()) : q.startsWith('#mt-sign-list [data-trace=') ? { focus() { p.rows += 1; } } : null) },
         incidentsFetch: (url, { signal }) => new Promise((resolve, reject) => { if (url.includes('/usual')) return; signal.addEventListener('abort', () => reject(new Error('stopped'))); p.asks.push({ url, ok: async (data) => { resolve(data); await settle(); }, no: async () => { reject(new Error('500')); await settle(); } }); }),
         window: {}, history: { replaceState() {} }, location: { pathname: '/admin', search: '', hash: '' }, sessionStorage: { getItem: () => 'admin' }, maintenanceTwinPlan: { usual: () => null, stages: () => ({ plays: [] }) }, maintenanceDependencies: require('../../backend/features/maintenance/dependencies'), uiIcon: () => '',
         miEsc: (v) => String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'), miSentence: (t) => t.replace(/\.*$/, '.'), miStamp: String, miClock: String, miMs: (v) => (v ? Date.parse(v) : null)
@@ -93,6 +93,14 @@ test('an answer that comes after another sheet was opened is dropped, and so is 
     assert.equal(words(p.past()), READING);
     await p.asks[1].ok(answer(other));
     assert.match(words(p.past()), /^Known at 11:00 am /);
+    // the keyboard stays on the button of the sheet that is open now
+    p.show(row());
+    p.show(other);
+    await p.asks[3].no();
+    p.focus('past-again');
+    await p.asks[2].ok(answer());
+    assert.equal(p.active && p.active.dataset.rf, 'past-again');
+    p.asks.splice(2);
     p.show(row());
     p.show(other);
     await p.asks[3].ok(answer(other));
@@ -237,11 +245,11 @@ test('"Show in the live twin" closes the sheet and opens the playback at that mo
     p.run('var ran = 0; function mtTwinCanReplay() { return true; } function mtTwinReplay() { ran += 1; }');
     await open(0);
     p.click('twin');
-    assert.deepEqual([p.dialog.open, p.told(), p.run('ran')], [false, [[[9, at]], 0], 0]);
+    assert.deepEqual([p.dialog.open, p.told(), p.run('ran'), p.rows], [false, [[[9, at]], 0], 0, 0]);
     // the next one that is closed goes back to where it was opened from, as before
     await open(1);
     p.run('rfClose()');
-    assert.deepEqual([p.told(), p.run('ran')], [[[[9, at]], 1], 0]);
+    assert.deepEqual([p.told(), p.run('ran'), p.rows], [[[[9, at]], 1], 0, 1]);
     // the moment is not kept any more by the time of the click: nothing opens, and the sheet closes like any other
     await open(2);
     p.run('can = false');
