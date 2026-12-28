@@ -40,12 +40,12 @@ function emailRow(f, g) {
     // a try that failed at the login says nothing once the login works. Row 3 waits for a check that runs, because it can end in row 2
     const tries = Array.isArray(f.tries) ? f.tries.filter((t) => t.half !== 'login') : [], odd = tries.find((t) => sent.first && t.at > sent.first), waiting = left - new Set((Array.isArray(f.tries) ? f.tries : []).map((t) => t.id)).size;
     const others = waiting > 0 ? `The other ${waiting === 1 ? 'one' : waiting} may go out now: send ${waiting === 1 ? 'it' : 'them'} again too, if nobody has done that yet. ` : '';
-    if (odd && !old) return row(3, `Some emails go out, others do not${left ? `: ${left} did not go out` : ''}.`, thenSend(odd.id, others), `An email went out at ${at(sent.first)}. The email of sign off ${odd.id} was sent again and failed at ${at(odd.at)}.`, seen(`the email of sign off ${odd.id} goes out`),
+    if (odd && !old) return row(3, `Some emails go out, others do not${left ? `: ${left} did not go out` : ''}.`, thenSend(odd.id, others), `${about}. An email went out at ${at(sent.first)}. The email of sign off ${odd.id} was sent again and failed at ${at(odd.at)}.`, seen(`the email of sign off ${odd.id} goes out`),
         { shown: ['Some emails go out, others do not', `One went out at ${at(sent.first)}, another one failed at ${at(odd.at)}`, true], unknown: [`Why the email of sign off ${odd.id} does not go out`, ONLY_LINES] });
     const what = `${went === tested ? 'A test email went out' : 'An email went out again'} at ${at(went)}`, older = lost && mail.at > went; // the newest visitor emails failed before this incident
     const [rest, next] = failed.why ? ['Whether others did not go out could not be read.', LOOK] : left ? [`${left} visitor ${left === 1 ? 'email' : 'emails'} did not go out.`, sendAgain(failed.newest, left > 1 ? ` Then do the same for the other ${left === 2 ? 'one' : left - 1}.` : '')]
         : older ? ['The newest visitor emails were not sent.', SEND_TEST] : sent.first && line.staffAt > Math.max(sent.first, tested) ? [`An email to staff did not go out at ${at(line.staffAt)}.`, SEND_TEST] : ['No failed visitor email of this incident is left.', NOTHING];
-    if (line.at && went > line.at && !odd) return row(4, `${what}. ${rest}`, next, `An email went out after the newest error about the email (${at(line.at)}).${left ? ' Emails that failed are not sent again by themselves.' : ''}`,
+    if (line.at && went > line.at && !odd) return row(4, `${what}. ${rest}`, next, `${about}. An email went out after the newest error (${at(line.at)}).${left ? ' Emails that failed are not sent again by themselves.' : ''}`,
         left ? seen('no failed visitor email is left') : next === SEND_TEST ? seen('the test email goes out') : EMAIL_OUT, { readAt: went, shown: ['Emails go out again', what, true], unknown: ['Why emails failed before', ONLY_LINES] });
     if (old) return row(5, f.running ? 'The email is being checked now.' : 'The email is checked again in about a minute.', step('Wait a moment.'), failedAfter(f.lines, mail) ? 'An error about the login to the mail server is newer than the last login that worked.' : 'The last answer of the mail check is too old.',
         `The answer comes here by itself${f.running ? ' in less than a minute' : ''}.`, { unknown: ['Whether the mail server accepts the login', 'the check has not ended yet'] });
@@ -56,11 +56,11 @@ function emailRow(f, g) {
     const last = [...tries.map((t) => ({ ...t, what: `the email of sign off ${t.id}` })), ...(test && !test.ok ? [{ id: null, at: test.at, what: 'the test email' }] : [])]
         .filter((t) => t.at >= line.at - SLACK_MS).sort((a, b) => b.at - a.at)[0] || (stuck && { ...stuck, what: `the email of sign off ${stuck.id}` });
     const since = sent.why || !line.at ? 'whether a visitor email has gone out since is not known' : 'no visitor email has gone out since', id = last?.id || failed.newest || null, worked = id || failed.why ? EMAIL_OUT : seen('the test email goes out');
-    if ((stuck || line.half !== 'login') && (last || lost || fresh(line.at, now))) return row(6, `The mail server accepts the login, but ${last ? `${last.what} did` : sent.first ? 'the newest email did' : lost ? 'the newest visitor emails did' : 'emails do'} not go out.`, thenSend(id),
-        `${login}. An email failed at ${at(line.at)}, and ${since}.`, worked, { readAt,
+    if ((stuck || line.half !== 'login') && (last || lost || fresh(line.at, now))) return row(6, `The mail server accepts the login of the kiosk, but ${last ? `${last.what} did` : sent.first ? 'the newest email did' : lost ? 'the newest visitor emails did' : 'emails do'} not go out.`, thenSend(id),
+        `${about}. ${login}. An email failed at ${at(line.at)}, and ${since}.`, worked, { readAt,
         shown: ['The login works, but the email itself fails', `${login}. The newest failed email has ${line.code ? `the code ${line.code}` : 'no code'}`, Boolean(line.code) && !stuck], unknown: ['Why the email does not go out', ONLY_LINES] });
-    return row(7, `The mail server accepts the login${lost ? ', but the newest visitor emails were not sent. Whether emails go out now' : '. Whether emails go out'} is not known.`, failed.why ? LOOK : left ? sendAgain(id, ' That shows whether emails go out.') : SEND_TEST,
-        `${login}. The newest error about the email is from ${at(line.at)}, and ${since}.`, worked, { readAt, shown: ['The mail server accepts the login', login, true], unknown: ['Whether emails go out', 'a login does not show it'] });
+    return row(7, `The mail server accepts the login of the kiosk${lost ? ', but the newest visitor emails were not sent. Whether emails go out now' : '. Whether emails go out'} is not known.`, failed.why ? LOOK : left ? sendAgain(id, ' That shows whether emails go out.') : SEND_TEST,
+        `${about}. ${login}. The newest error is from ${at(line.at)}, and ${since}.`, worked, { readAt, shown: ['The mail server accepts the login of the kiosk', login, true], unknown: ['Whether emails go out', 'a login does not show it'] });
 }
 function databaseRow({ now, db, open }, g) {
     const about = `${share(g)} about the database`, readAt = db.at, read = db.slow ? `it gave no answer within ${Math.round(db.ms / 1000)} seconds` : `it answered in ${db.ms} ms at ${stamp(db.at, now)}`;
@@ -68,8 +68,8 @@ function databaseRow({ now, db, open }, g) {
         `A slow database can cause such errors, and ${amount(g)} about the database.`, USUAL, { readAt, shown: ['The errors come from a slow database', open.database ? 'The incident of the slow database is open' : `The kiosk asked a question: ${read}`, false], unknown: ['Whether the slow database causes the errors', 'other faults look the same'] });
     if (db.why) return row(null, `${about}. Whether it answers now could not be read.`, HEALTH, 'The kiosk could not ask the database a question.', USUAL);
     const shown = ['The database answers', `The kiosk asked a question: ${read}`, true], newest = stamp(g.at, now);
-    return fresh(g.at, now) ? row(10, 'The database answers, but its errors go on.', toTeam(), `It answered in ${db.ms} ms, so it is not slow. Its newest error came at ${newest}, and a technician has to find out why.`, NO_CHECK, { readAt, shown, unknown: ['Why the errors of the database go on', ONLY_LINES] })
-        : row(9, `The database answers again, in ${db.ms} ms at ${stamp(db.at, now)}.`, NOTHING, `The newest error about the database is from ${newest}.`, USUAL, { readAt, shown, unknown: ['Why the database had these errors', ONLY_LINES] });
+    return fresh(g.at, now) ? row(10, 'The database answers, but its errors go on.', toTeam(), `${about}. It answered in ${db.ms} ms, so it is not slow. The newest error came at ${newest}, and a technician has to find out why.`, NO_CHECK, { readAt, shown, unknown: ['Why the errors of the database go on', ONLY_LINES] })
+        : row(9, `The database answers again, in ${db.ms} ms at ${stamp(db.at, now)}.`, NOTHING, `${about}. The newest error is from ${newest}.`, USUAL, { readAt, shown, unknown: ['Why the database had these errors', ONLY_LINES] });
 }
 // A full drive can stop every other part, so it comes first. MySQL can keep its data on another drive than the kiosk, so its own error counts
 function roomRow({ now, free }, g) {
