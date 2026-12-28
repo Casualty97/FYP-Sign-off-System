@@ -607,6 +607,7 @@ const SAVED_ALL_THE_SAME = 'It was saved all the same. When that was found out i
 const OWN = [
     ['an email that ended 3 s later', { email_state: 'sent', email_ms: 3000 }, saved(NOT_YET), ['The mail server took its email.']],
     ['one that failed 3 ms after it began: before or after the answer', { email_state: 'failed', email_ms: 3 }, saved('Whether its email had gone out by then is not known.'), ['Its email failed.']],
+    ['one that was sent in less than half a millisecond, as an old row can say', { email_state: 'sent', email_ms: 0 }, saved('Whether its email had gone out by then is not known.'), ['The mail server took its email.']],
     ['one that the kiosk did not send', { email_state: 'failed', email_ms: 0 }, saved(NO_MAIL), ['The kiosk did not send its email.']],
     ['the same for a sign off that was saved late', { ...LATE, email_state: 'failed', email_ms: 0 }, ARRIVED, ['It was saved, 1 min 5 s after it arrived.', 'The kiosk did not send its email.']],
     ['one that is still queued today', { email_state: 'queued' }, saved('Its email was on its way.'), ['Its email was on its way. What became of it is not recorded.']],
@@ -1105,6 +1106,8 @@ test('the marks: red and amber for a fault, green for fine, grey for what is not
     // 0 ms: nothing was sent, so no mail server failed. That the kiosk held it back is only sure for the rows of today
     const mail = async (ms) => { const { label, tone, proof } = (await parts(steady(), rowOf({ email_state: 'failed', email_ms: ms })))[1].lines[0]; return [label, tone, proof]; };
     assert.deepEqual([await mail(0), (await mail(90))[1]], [['10:30 am', 'wait', 'The journey record holds 0 ms for it, as it does when the kiosk holds an email back itself.'], 'bad']);
+    const proof = async (ms) => (await parts(steady(), rowOf({ email_state: 'failed', email_ms: ms, committed_at: iso(T + 5) })))[0].lines[0].proof.includes('Sending the email took');
+    assert.deepEqual([await proof(0), await proof(90)], [false, true]);
     // what became of the sign off itself: a server error, a visitor who left, and nobody knows
     const own = async (more) => (await parts(steady(), rowOf({ feedback_id: null, committed_at: null, ...more }), T + DAY))[0].lines[0].tone;
     assert.deepEqual([await own({ outcome: 'error' }), await own({ outcome: 'daily_limit' })], ['bad', 'wait']);
