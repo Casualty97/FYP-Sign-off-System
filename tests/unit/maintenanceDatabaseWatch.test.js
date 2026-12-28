@@ -142,4 +142,38 @@ test('a run that is still going counts for the change only when it shows it', as
     assert.equal(await seen.runner.runFresh({ trigger: 'database' }, shows), await first, 'no second run that says the same');
     assert.equal(seen.calls.db, 1);
 });
+
+test('the admin server runs a check at the change, and the anomaly detection after the one that ends it', async (t) => {
+    const feature = (name) => require.resolve('../../backend/features/' + name);
+    const told = [], use = {}, world = { answers: false, down: true };
+    const stub = (name, exports) => {
+        const file = feature(name), before = require.cache[file];
+        require.cache[file] = { id: file, filename: file, loaded: true, exports };
+        t.after(() => { if (before) require.cache[file] = before; else delete require.cache[file]; });
+    };
+    const real = feature('maintenance/runner'), before = require.cache[real];
+    delete require.cache[real];
+    t.after(() => { require.cache[real] = before; });
+    stub('maintenance/databaseWatch', { createDatabaseWatch: (o) => Object.assign(use, o) && { start: (ms) => told.push('asks after ' + ms), isDown: () => world.down } });
+    stub('maintenance/localView', { ping: async () => ({ answers: world.answers }) });
+    stub('maintenance/wallPresence', { start() {}, state: () => null });
+    stub('maintenance/checksLog', { warm() {}, save: (entry) => told.push(entry.trigger + ' ' + entry.steps.map((s) => s.key + ' ' + s.state).slice(0, 2).join(', ')) });
+    stub('maintenance/realSaves', { now: async () => null });
+    stub('aiops/engine', { quiet: () => ({}), runNow: async () => { told.push('detection'); } });
+    let asked = 0;
+    const good = async () => ({ state: 'ok', summary: '' });
+    stub('maintenance/probes', { makeRequester: () => null, startScreen: good, questions: good, mail: good, database: async () => { asked += 1; return world.answers ? good() : { state: 'down', summary: 'no answer' }; } });
+    const runner = require(real);
+    runner.startOnServer({ port: 1, host: '127.0.0.1' });
+    t.after(() => runner.stop());
+    assert.deepEqual(told.splice(0), ['asks after 60000'], 'the first question comes with the first check');
+    assert.equal(await use.ask(), false);
+    await use.onDown();
+    assert.deepEqual(told.splice(0), ['database start ok, db down']);
+    assert.equal(asked, 1, 'the watch knows it already, so the step is not tried twice');
+    Object.assign(world, { answers: true, down: false });
+    assert.equal(await use.ask(), true);
+    await use.onBack();
+    assert.deepEqual(told.splice(0), ['database start ok, db ok', 'detection']);
+});
 // <Jun Kai end>
