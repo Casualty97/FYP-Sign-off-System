@@ -499,6 +499,28 @@ test('a sheet that stays open over midnight lets the new day be chosen', async (
     assert.deepEqual(enter(), ['2026-12-27', undefined]);
 });
 
+test('the two parts of a journey from the list: the way back works before and after they came, and the next journey asks for its own', async () => {
+    const p = await searched(T(10, 30), near(T(10, 30), [T(10, 31), T(10, 28)])), at = T(10, 28) + 52;
+    const open = async () => { await p.press('[data-trace="2"]'); await p.journeys.at(-1).ok({ at: iso(NOW), trace: row(2, T(10, 28)), now: null }); };
+    const parts = { success: true, at: NOW, id: 2, moment: { at, kind: 'answered' }, data: { from: at - 75 * MIN, to: at + 60 * MIN, health: [], walks: [], snaps: [], incidents: [], oldest: { database: 0, kiosk: 0, walk: 0, snap: 0 }, starts: {} } };
+    const html = () => p.inner.innerHTML.replace(/\s/g, ' ') + (p.inner.inside ? p.html() : '');
+    p.inner.scrollTop = 340;
+    await open();
+    assert.deepEqual(p.around.map((a) => a.url), ['/api/admin/twin/around?of=1002']);
+    await p.press('[data-rf="back"]');
+    const list = html();
+    p.inner.scrollTop = 200;
+    await p.around[0].ok(parts); // it comes when the list is there again
+    assert.deepEqual([html() === list, p.inner.scrollTop, p.focused(), p.say()], [true, 200, '2', '']);
+    await open();
+    assert.ok(!html().includes('Known at'), 'the answer of the one before is not used again');
+    await p.around[1].ok(parts);
+    assert.match(html(), /<h4>Known at 9:28 pm<\/h4>/, 'on the clock of this browser, as the whole journey');
+    assert.deepEqual([p.around.length, p.focused()], [2, 'back']);
+    await p.press('[data-rf="back"]');
+    assert.deepEqual([html().includes('Known at'), p.focused(), p.inner.scrollTop], [false, '2', 200]);
+});
+
 test('a journey from the list begins at its top with the way back, and its title is said once it is there', async () => {
     const opened = async (card) => {
         const p = await searched(T(10, 30), near(T(10, 30), [T(10, 31), T(10, 28)]));
