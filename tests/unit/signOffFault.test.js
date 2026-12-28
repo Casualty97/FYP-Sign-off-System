@@ -172,6 +172,7 @@ test('a click opens the incident file over the sheet, and only from "Known at" i
     assert.deepEqual([p.seen(), p.hash(), p.entries.length - entries, p.key(), p.inner.inert, p.ids['mt-shade'].hidden, p.dialog.classList.contains('is-still')], ['file over sheet', '#signoff=41&then=1', 1, 'close-file', true, true, true]);
     const NOT_THEN = 'This file tells what is known now, not what was known at that sign off.';
     assert.match(words(p.file.innerHTML), /^Back to the sign off Incident file Database slow: 640 ms 28 Dec 2026, .* This file tells what is known now, not what was known at that sign off\. What happened /);
+    assert.match(p.file.innerHTML, /<div class="mt-file-meta">.*?<\/div><\/div><p class="mt-soft mt-file-ep mt-file-later">/, 'the line stands under the head of the file, and .mt-file > .mt-file-later gives it its room');
     // the file is drawn again while it is open: the keyboard stays on the X and does not go to the link before it
     p.run('mi.html = new WeakMap(); miPaintFile(); rfPaintSheet()');
     assert.deepEqual([p.key(), p.seen()], ['close-file', 'file over sheet']);
@@ -574,7 +575,8 @@ test('the report is printed from the page as always, and the copied link is told
     assert.deepEqual([p.selected, p.note.text, p.note.parentNode && p.note.parentNode.id], ['mt-journey', 'Incident link copied', 'mt-journey']);
     const { css, pageStyle } = require('./helpers/pageStyle');
     assert.match(css, /html\.mt-print-file #mt-file :is\(\.mt-x, \.mt-file-back, \.mt-file-later\)[^{]*\{ display: none !important; \}/, 'the way back and the line about the sign off are not on the paper');
-    const wide = pageStyle(['.rf-past a.ui-link:not(:hover)'])(1440);
+    const wide = pageStyle(['.rf-past a.ui-link:not(:hover)', '.mt-file > .mt-file-later'])(1440);
+    assert.equal(wide('.mt-file > .mt-file-later', 'margin'), '9px 0 0');
     assert.equal(wide('.rf-past a.ui-link:not(:hover)', 'text-decoration'), 'none');
     assert.match(css, /\.rf-sheet > \.mt-file \{ animation-name: mt-over; \}[^@]*@keyframes mt-over \{ from \{ transform: translateX\(40px\); \} \}/, 'the words under it never show through');
     assert.match(css, /dialog\.rf-sheet\.is-still:not\(\.is-closing\) \{ animation: none; \}/);

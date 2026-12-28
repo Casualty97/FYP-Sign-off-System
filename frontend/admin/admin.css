@@ -11148,7 +11148,7 @@ html:not([data-theme="dark"]) .mt-likely:not(.is-low) { color: color-mix(in srgb
 /* the line shown while the incident is still being read, or when it cannot be found */
 .mt-file-body > div > .mt-soft { margin-top: 8px; font-size: 13px; line-height: 1.36; color: var(--wg-soft); }
 .mt-file-body > div > .mt-file-ep { margin-bottom: 8px; }
-.mt-file-head .mt-file-later { grid-column: 1 / -1; margin: 10px 0 0; }
+.mt-file > .mt-file-later { margin: 9px 0 0; }
 .mt-fsec { margin-bottom: 8px; padding-top: 8px; border-top: 1px solid var(--wg-line); }
 .mt-fsec h4 { margin-bottom: 5px; }
 .mt-fsec p { margin: 0; font-size: 13px; line-height: 1.36; text-wrap: pretty; }
