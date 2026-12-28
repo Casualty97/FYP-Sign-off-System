@@ -370,7 +370,7 @@ async function forIncident(incident, { load = playback.load, oldest = oldestRow,
             for (const part of win.cut ? ['walks', 'health', 'incidents'] : []) data[part] = (data[part] || []).concat(after[part] || []);
         }
         // not when the saved feedback could not be read a moment ago: it would only wait once more
-        if (emails && data.journeys && data.saved) await emails(data.journeys).catch(() => {});
+        if (emails && data.saved) await emails(data.journeys).catch(() => {});
         let snapEveryMs = SNAP_EVERY_MS;
         try { snapEveryMs = snapEvery(); } catch { /* the default period */ }
         const out = receipt(incident, data, win, now, recordedFrom, { tracing: tracing(), missing, snapEveryMs, endKnown: !closing || closing.endKnown !== false });

@@ -59,7 +59,6 @@ async function rfAsk(key, how, row) {
         rfLoadUsual(id, t);
     }
     rfPaintSheet();
-    if (typeof uiDropQuestions === 'function') uiDropQuestions(); // the number can belong to another sign off by now
     if (first && rf.find) rfAloud(document.getElementById('mt-journey-title').textContent); // the sheet was open with the list, so its new title is not read out by itself
     if (again) rfHoldFocus(); // "Try again" is gone once there is an answer
 }

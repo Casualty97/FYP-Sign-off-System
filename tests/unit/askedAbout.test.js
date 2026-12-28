@@ -93,6 +93,12 @@ test('Approve a fix goes away with the panel of its incident', async () => {
         await settle();
         assert.equal(box.open, true);
         page.mi.faultId = other;
+        // pressed already: it says what the server answers, and its title says for which incident
+        page.parts['incidents-approve-go'].disabled = true;
+        b.address();
+        await settle();
+        assert.equal(box.open, true);
+        page.parts['incidents-approve-go'].disabled = false;
         b.address();
         await settle();
         assert.equal(box.open, false, String(other));

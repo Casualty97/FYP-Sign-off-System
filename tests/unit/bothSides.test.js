@@ -339,6 +339,14 @@ test('an email that staff sent later is read from the saved feedback, and one th
         assert.match(unread[1], saved ? /, but the thank you email failed\./ : /./);
         assert.deepEqual(unread[2], count);
     }
+    // the incident file of the page asks the saved feedback by itself
+    const playback = require('../../backend/features/maintenance/playback'), find = require('../../backend/features/trace/findSignOffs'), kept1 = [playback.load, find.sentLater], asked = [];
+    try {
+        playback.load = async () => ({ journeys: [], saved: read, journeysCut: null, walks: [], health: [], snaps: [], incidents: [] });
+        find.sentLater = async (rows, run) => { asked.push([rows, run === require('../../backend/features/trace/twinFeed').savedQuery]); };
+        assert.ok(await impact.forIncident(inc, { oldest: async () => T0 - DAY, events: async () => [], tracing: () => true, missing: () => 0, snapEvery: () => 300000, now: NOW, timing: null }));
+    } finally { [playback.load, find.sentLater] = kept1; }
+    assert.deepEqual(asked, [[[], true]]);
 });
 
 test('the saved feedback is asked for once when it does not answer, and a busy hour does not ask for it twice', async () => {
