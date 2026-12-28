@@ -124,7 +124,8 @@ additively and you tell Jun Kai. Your own folders are yours.
    .\install.cmd -Check
    ```
    The manual way (the rest of step 3, then steps 4 and 5) does the same by hand.
-   Create the database (it asks for your MySQL root password, and it drops `dp_kiosk_db` if it exists):
+   Create the database (it asks for your MySQL root password; when `dp_kiosk_db` is there already it says what that holds, and deletes it only
+  after you type its name):
    ```powershell
    node scripts/setup/Datastore_Assembly.js
    ```

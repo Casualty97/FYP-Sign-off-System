@@ -50,6 +50,7 @@ require('dotenv').config({ path: require('path').join(__dirname, '..', '..', 'ba
 // mysql2 3.26 only fetches MySQL's login key when allowed: allowed for a database on this PC only (backend/core/dbHost.js)
 const { isLocalDbHost } = require('../../backend/core/dbHost');
 const DB_HOST = 'localhost';
+const { recordsIn, nameTyped } = require('./heldRecords');
 // <Jun Kai end>
 
 // Readline interface instance for prompting user input
@@ -65,6 +66,7 @@ function question(prompt) {
         rl.question(prompt, (answer) => {
             resolve(answer);
         });
+        rl.once('close', () => resolve('')); // <Jun Kai/> no more input: that is no word to go on
     });
 }
 
@@ -88,7 +90,6 @@ async function setup() {
 
     const rootPassword = await question('Enter your MySQL root password: ');
     console.log('');
-    rl.close();
 
     try {
         // Connect to MySQL as root user
@@ -101,6 +102,22 @@ async function setup() {
             multipleStatements: true
         });
         console.log('    ✅ Connected successfully!\n');
+
+        // <Jun Kai start>
+        // a setup on a kiosk that is in use would delete every sign off, and the login of the kiosk would change
+        const held = await recordsIn(async (sql, values) => (await rootConnection.query(sql, values))[0], 'dp_kiosk_db');
+        if (held) {
+            console.log(`⚠️  The database dp_kiosk_db is there already. It holds ${held.join(', ')}.`);
+            console.log('    This setup deletes all of it. An update of the kiosk needs only: npm run db:migrate\n');
+            if (!(await nameTyped(question, 'dp_kiosk_db'))) {
+                console.log('\n✅ Stopped. Nothing was changed.\n');
+                process.exit(1);
+            }
+            // all at once: schema.sql alone cannot drop every table, so it stopped half way with the sign offs gone
+            await rootConnection.query('DROP DATABASE dp_kiosk_db');
+        }
+        rl.close();
+        // <Jun Kai end>
 
         // Enable Event Scheduler for automatic archiving
         console.log('⏰ [2/9] Enabling Event Scheduler for auto-archiving...');

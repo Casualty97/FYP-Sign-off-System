@@ -406,6 +406,25 @@ async function check() {
     return problems ? 1 : 0;
 }
 
+// An archive zip stays wherever it lies. The archives can have a folder of their own inside backend/data, and the older ones
+// stay behind when that setting is changed, so every zip counts. Gives the folders that still hold one
+const isArchiveZip = (name) => /\.zip(\.sha256)?$/i.test(name);
+function emptyFolder(folder, keep = [], remove = true) {
+    const held = new Set();
+    for (const entry of fs.readdirSync(folder, { withFileTypes: true })) {
+        const full = path.join(folder, entry.name);
+        if (keep.includes(entry.name)) continue;
+        if (entry.isDirectory()) {
+            const inside = emptyFolder(full, [], remove);
+            inside.forEach((name) => held.add(name));
+            if (remove && !inside.length) fs.rmdirSync(full);
+        } else if (isArchiveZip(entry.name)) held.add(folder);
+        else if (remove) fs.rmSync(full, { force: true });
+    }
+    return [...held];
+}
+const zipsText = (folders) => `archive zips stay in ${folders.map((folder) => path.relative(ROOT, folder).split(path.sep).join('/')).join(', ')}: move them before you delete the program folder`;
+
 // What -RemoveData deletes: whole folders, except that backend/data loses everything but its archives folder
 function dataRemoval(existing) {
     return DATA_FOLDERS.filter((folder) => existing.includes(folder)).map((folder) => (folder === 'backend/data'
@@ -423,7 +442,11 @@ async function removeData(opts) {
     }
     if (opts.dryRun) {
         say.would(`drop the database ${cfg.database}`);
-        for (const step of dataRemoval(DATA_FOLDERS.filter((f) => fs.existsSync(path.join(ROOT, f))))) say.would(step.text);
+        for (const step of dataRemoval(DATA_FOLDERS.filter((f) => fs.existsSync(path.join(ROOT, f))))) {
+            say.would(step.text);
+            const zips = emptyFolder(path.join(ROOT, step.folder), step.keep, false);
+            if (zips.length) say.note(zipsText(zips));
+        }
         return 0;
     }
     const mysql = loadMysql();
@@ -441,12 +464,10 @@ async function removeData(opts) {
     for (const step of dataRemoval(DATA_FOLDERS.filter((f) => fs.existsSync(path.join(ROOT, f))))) {
         const target = path.join(ROOT, step.folder);
         if (!target.startsWith(ROOT + path.sep)) continue;
-        if (step.keep.length) {
-            for (const name of fs.readdirSync(target)) if (!step.keep.includes(name)) fs.rmSync(path.join(target, name), { recursive: true, force: true });
-        } else {
-            fs.rmSync(target, { recursive: true, force: true });
-        }
+        const zips = emptyFolder(target, step.keep);
+        if (!step.keep.length && !zips.length) fs.rmdirSync(target);
         say.ok(step.text);
+        if (zips.length) say.note(zipsText(zips));
     }
     return 0;
 }
@@ -549,5 +570,5 @@ if (require.main === module) {
     run(opts).then((code) => process.exit(code), (e) => { say.bad(e.message); process.exit(1); });
 }
 
-module.exports = { parseEnv, effective, dbConfig, keySafe, encryptOldContacts, planEnv, applyEnv, parseArgs, pendingMigrations, dataRemoval, loadMysql, nodeOk, rawEnvLines, adminProblem, AUTOMATION, FOLDERS, DATA_FOLDERS, KEEP_IN_DATA };
+module.exports = { parseEnv, effective, dbConfig, keySafe, encryptOldContacts, planEnv, applyEnv, parseArgs, pendingMigrations, dataRemoval, emptyFolder, loadMysql, nodeOk, rawEnvLines, adminProblem, AUTOMATION, FOLDERS, DATA_FOLDERS, KEEP_IN_DATA };
 // <Jun Kai end>

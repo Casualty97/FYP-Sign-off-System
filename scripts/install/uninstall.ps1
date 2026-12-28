@@ -103,7 +103,7 @@ if ($RemoveData) {
     Write-Step 'Data: the database and the runtime folders'
     $database = Get-DatabaseName
     Write-Note "this drops the database $database (every visitor, feedback, pledge and setting in it) and deletes"
-    Write-Info 'backend\data (keeping the archive zips in backend\data\archives), backend\cache and logs. It cannot be'
+    Write-Info 'backend\data (every archive zip in there stays), backend\cache and logs. It cannot be'
     Write-Info 'undone: save an archive first (admin page, Visitor Data Archive) if the records may be needed again.'
     $typed = $ConfirmDatabase
     if (-not $typed -and $DryRun) { $typed = $database }

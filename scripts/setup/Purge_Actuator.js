@@ -53,12 +53,26 @@ const readline = require('readline');
 // <Jun Kai start>
 // mysql2 3.26 only fetches MySQL's login key when allowed: allowed for a database on this PC only (backend/core/dbHost.js)
 const { isLocalDbHost } = require('../../backend/core/dbHost');
+const fs = require('fs');
+const path = require('path');
+const { recordsIn, nameTyped } = require('./heldRecords');
+const target = { host: process.env.DB_HOST || 'localhost', port: Number(process.env.DB_PORT) || 3306, name: process.env.DB_NAME || 'dp_kiosk_db' }; // as in backend/core/db.js
+const notCleared = [];
+const clear = (table) => db.query(`DELETE FROM ${table}`, (error) => { if (error && error.code !== 'ER_NO_SUCH_TABLE') notCleared.push(table); });
+// What this script leaves, so nobody takes the kiosk for empty
+async function whatStays() {
+    const stays = await recordsIn(async (sql, values) => (await db.promise().query(sql, values))[0], target.name,
+        [['lost_found_reports', 'lost and found report'], ['submission_traces', 'trace of a sign off', 'traces of sign offs'], ['visitor_archives', 'line in the archive history', 'lines in the archive history'], ['admin_users', 'admin account']]);
+    const photos = ['photos', 'processed'].flatMap((folder) => { try { return fs.readdirSync(path.join(__dirname, '../../uploads', folder)); } catch { return []; } });
+    return [...stays, `${photos.length} files in uploads/photos and uploads/processed`, 'the archive zips'];
+}
 // <Jun Kai end>
 const db = mysql.createConnection({
-    host: process.env.DB_HOST || 'localhost',
+    host: target.host,
+    port: target.port, // <Jun Kai/> without it the script emptied another MySQL on this PC
     user: process.env.DB_USER || 'kiosk_user',
     password: process.env.DB_PASSWORD || 'kiosk123',
-    database: process.env.DB_NAME || 'dp_kiosk_db',
+    database: target.name,
     allowPublicKeyRetrieval: isLocalDbHost(process.env.DB_HOST) // <Jun Kai/>
 });
 
@@ -121,7 +135,7 @@ db.connect((err) => {
                     const auditLogCount = auditResult[0].audit_logs;
                     const pledgeLikesCount = pledgeLikesResult[0].pledge_likes;
                     
-                    console.log('📊 Current Database Contents:');
+                    console.log(`📊 Current Database Contents (${target.name} on ${target.host}, port ${target.port}):`); // <Jun Kai/>
                     console.log(`   Users: ${userCount}`);
                     console.log(`   Feedback: ${feedbackCount}`);
                     console.log(`   Pledge Likes: ${pledgeLikesCount}`);
@@ -131,8 +145,11 @@ db.connect((err) => {
                     console.log('');
                     
                     // Prompt user to confirm data deletion
-                    rl.question('Are you sure you want to delete ALL data? (yes/no): ', (answer) => {
-                        if (answer.toLowerCase() !== 'yes') {
+                    // <Jun Kai start>
+                    const question = (text) => new Promise((resolve) => { rl.question(text, resolve); rl.once('close', () => resolve('')); });
+                    nameTyped(question, target.name).then((sure) => {
+                        if (!sure) {
+                    // <Jun Kai end>
                             console.log('');
                             console.log('✅ Cancelled. No data was deleted.');
                             rl.close();
@@ -146,7 +163,7 @@ db.connect((err) => {
                         // Delete pledge likes explicitly for clarity
                         db.query('DELETE FROM pledge_likes', (err, result) => {
                             if (err) {
-                                console.log('❌ Failed to delete pledge likes:', err.message);
+                                console.log('❌ Failed to delete pledge likes:', err.message); process.exitCode = 1; // <Jun Kai/>
                                 rl.close();
                                 db.end();
                                 return;
@@ -157,7 +174,7 @@ db.connect((err) => {
                             // Delete all audit log entries
                             db.query('DELETE FROM audit_logs', (err, result) => {
                                 if (err) {
-                                    console.log('❌ Failed to delete audit logs:', err.message);
+                                    console.log('❌ Failed to delete audit logs:', err.message); process.exitCode = 1; // <Jun Kai/>
                                     rl.close();
                                     db.end();
                                     return;
@@ -168,7 +185,7 @@ db.connect((err) => {
                                 // Delete all feedback entries
                                 db.query('DELETE FROM feedback', (err, result) => {
                                     if (err) {
-                                        console.log('❌ Failed to delete feedback:', err.message);
+                                        console.log('❌ Failed to delete feedback:', err.message); process.exitCode = 1; // <Jun Kai/>
                                         rl.close();
                                         db.end();
                                         return;
@@ -179,7 +196,7 @@ db.connect((err) => {
                                     // Delete all user entries
                                     db.query('DELETE FROM users', (err, result) => {
                                         if (err) {
-                                            console.log('❌ Failed to delete users:', err.message);
+                                            console.log('❌ Failed to delete users:', err.message); process.exitCode = 1; // <Jun Kai/>
                                             rl.close();
                                             db.end();
                                             return;
@@ -189,14 +206,14 @@ db.connect((err) => {
                                         // <Jun Kai start>
                                         // counts of deleted visitor records and the kiosk save gate belong to the rows just
                                         // cleared, so they go too (a table that is not there yet has nothing to clear)
-                                        db.query('DELETE FROM deleted_record_counts', () => {});
-                                        db.query('DELETE FROM visitor_save_gate', () => {});
+                                        clear('deleted_record_counts');
+                                        clear('visitor_save_gate');
                                         // leaves kept on the tree for archived visitors go with the feedback they came from
-                                        db.query('DELETE FROM archived_leaves', () => {});
+                                        clear('archived_leaves');
                                         // the anomaly detection's incidents and health history belong to this data too
-                                        db.query('DELETE FROM incident_events', () => {});
-                                        db.query('DELETE FROM incidents', () => {});
-                                        db.query('DELETE FROM health_check_results', () => {});
+                                        clear('incident_events');
+                                        clear('incidents');
+                                        clear('health_check_results');
                                         // <Jun Kai end>
 
                                         // Reset auto-increment counter for pledge_likes table
@@ -212,15 +229,18 @@ db.connect((err) => {
                                                     if (!err) console.log('   ✅ Reset feedback auto-increment');
                                                     
                                                     // Reset auto-increment counter for users table
-                                                    db.query('ALTER TABLE users AUTO_INCREMENT = 1', (err) => {
+                                                    db.query('ALTER TABLE users AUTO_INCREMENT = 1', async (err) => { // <Jun Kai/>
                                                         if (!err) console.log('   ✅ Reset users auto-increment');
                                                         
                                                         console.log('');
                                                         console.log('='.repeat(60));
-                                                        console.log('✅ ALL DATA CLEARED SUCCESSFULLY!');
+                                                        // <Jun Kai start>
+                                                        const stays = await whatStays().catch((error) => [`it could not be read (${error.code || error.message})`]);
+                                                        if (notCleared.length) { console.log(`❌ Not cleared: ${notCleared.join(', ')}. Run this script again.`); process.exitCode = 1; }
+                                                        console.log('✅ The sign offs, visitors, likes and the audit log are deleted.');
+                                                        console.log(`⚠️  Still there: ${stays.join(', ')}.`);
+                                                        // <Jun Kai end>
                                                         console.log('='.repeat(60));
-                                                        console.log('');
-                                                        console.log('📊 Database is now empty and ready for fresh data.');
                                                         console.log('');
                                                         console.log('Next steps:');
                                                         console.log('   1. Run: node generate_test_data.js');

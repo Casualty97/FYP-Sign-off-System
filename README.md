@@ -39,7 +39,7 @@ it installs the packages, fills `backend/.env`, creates the database if it is mi
    cd FYP-Sign-off-System
    npm ci
    ```
-3. Create the database (asks for your MySQL root password; drops and recreates `dp_kiosk_db`):
+3. Create the database (asks for your MySQL root password, and for the name of `dp_kiosk_db` before it deletes one that is there already):
    ```bash
    node scripts/setup/Datastore_Assembly.js
    ```

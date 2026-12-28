@@ -15,7 +15,7 @@ installed from the offline package, which brings its own Node.js, MySQL and Pyth
 | `install.cmd -Role WallPC` | the kiosk PC: the same, plus start at logon, a desktop link and the firewall rule |
 | `install.cmd -Check` or `npm run doctor` | only reports what is set up |
 | `uninstall.cmd` | stops the kiosk and removes everything the install and the kiosk added to Windows |
-| `uninstall.cmd -RemoveData` | also drops the database (you type its name) and deletes `backend\data` (but not the archive zips in `backend\data\archives`), `backend\cache` and `logs` |
+| `uninstall.cmd -RemoveData` | also drops the database (you type its name) and deletes `backend\data`, `backend\cache` and `logs`, but no archive zip in them |
 | `-DryRun` on either | prints every step, changes nothing |
 
 Other switches: `-NonInteractive` (no questions; the safe answer is taken, so nothing risky happens without a switch
@@ -75,7 +75,8 @@ gets the matching step (the rule since 12 Nov 2026: keep the installer in step w
 2. Removes the Startup shortcut (only if it starts a copy in this folder) and the desktop link.
 3. As administrator: removes the firewall rule.
 4. With `-RemoveData` and the database name typed again: drops the database and deletes `backend\data` (except
-   `backend\data\archives`, the default folder of the Visitor Data Archive zips),
+   `backend\data\archives`, the default folder of the Visitor Data Archive zips, and any other zip in there: the archives
+   can have a folder of their own, and the window names it),
    `backend\cache` and `logs`.
 5. Stays on purpose: the program folder (delete it by hand), `uploads\photos`, the archive zips, `backend\.env` (its key
    is the only one that opens them), the MySQL user, and Node.js, MySQL and Ollama themselves.
