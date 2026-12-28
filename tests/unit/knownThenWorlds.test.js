@@ -78,8 +78,13 @@ function kiosk(seed) {
         if (t > START + LONG) break;
         due[what] = t + every[what] + Math.round(pick(0, 900));
         const gone = bad('database', t);
-        // no row can be saved while the database is away. The outage is written down afterwards, with the times of its failed checks
-        if (gone) { if (what === 'health') away = away ? [away[0], t] : [t, t]; continue; }
+        // no row can be saved while the database is away. The outage is written down afterwards, with the times of its failed checks,
+        // and a visitor path check waits and gets its row later, with its own time
+        if (gone) {
+            if (what === 'health') away = away ? [away[0], t] : [t, t];
+            if (what === 'walk') walks.push({ t: rounded(t), steps: [{ key: 'start', state: 'ok', ms: 20 }, { key: 'questions', state: 'down', ms: 900 }, { key: 'save', state: 'down', ms: 900, summary: 'The database does not answer' }, { key: 'db', state: 'down', ms: 900 }] });
+            continue;
+        }
         if (what === 'health') {
             const at = rounded(t + pick(100, 4000));
             health.push({ key: 'database', t: at, status: 'ok' }, { key: 'kiosk', t: at, status: bad('kiosk', t) ? 'down' : 'ok' });
@@ -115,8 +120,20 @@ function kiosk(seed) {
         const failed = bad('database', t) || bad('save', t);
         return { id: i + 1, feedback_id: failed ? null : 100 + i, received_at: new Date(t), line_ms: 5, gate_ms: 2, save_ms: 60, reply_ms: 8, committed_at: failed ? null : new Date(t + 67), outcome: failed ? 'error' : 'saved', email_state: failed ? null : 'none', server: 'admin' };
     });
-    return { truth, health, walks, snaps, faults, events: events.map((e, i) => ({ ...e, id: i + 1 })), signOffs };
+    // the other visitors of the day. saved: the truth. lost: it was saved and its journey is not on record. The daily limit is no fault.
+    // In every third kiosk only its
+    // faults keep a sign off from being saved. They have numbers of their own, and none comes within ten seconds of one of the sign offs above, so who is who is never a question
+    const guess = numbers(seed + 5000), visitors = signOffs.map((sign) => ({ t: sign.received_at.getTime(), saved: !!sign.feedback_id, sign })), own = visitors.map((v) => v.t);
+    for (let t = START + 10 * MIN, i = 1; t < START + LONG; t += Math.round((guess() < 0.3 ? 0.4 + guess() : 2 + guess() * 14) * MIN), i++) {
+        const saved = !bad('database', t) && !bad('save', t) && guess() > (seed % 3 ? 0.1 : 0), limit = guess() < 0.04, lost = saved && guess() < 0.15;
+        if (own.some((o) => Math.abs(o - t) < 10 * SEC)) continue;
+        visitors.push({ t, saved, lost, limit, id: 1000 + i });
+    }
+    visitors.sort((a, b) => a.t - b.t);
+    return { truth, health, walks, snaps, faults, events: events.map((e, i) => ({ ...e, id: i + 1 })), signOffs, visitors };
 }
+const ANSWER_MS = 75; // each sign off here is answered so long after it came in
+const rowFor = (v) => v.sign || { id: v.id, server: 'admin', received_at: new Date(v.t), line_ms: 5, gate_ms: 2, save_ms: 60, committed_at: v.saved && !v.limit ? new Date(v.t + 67) : null, outcome: v.limit ? 'daily_limit' : v.saved ? 'saved' : 'error', feedback_id: v.saved && !v.limit ? v.id : null };
 
 // false for half an hour in every n of them, so no column has one value all the time
 const turn = (t, n) => Math.floor(t / (30 * MIN)) % n !== 0;
@@ -129,7 +146,12 @@ function database(w, sign, { until = Infinity, broken = null } = {}) {
     return async (sql, params = []) => {
         if (broken && sql.includes(broken)) throw new Error(`no answer: ${broken}`);
         const [from, to] = params.filter((p) => p instanceof Date).map(Number), between = (rows) => rows.filter((r) => r.t >= from && r.t <= to), first = (rows) => [{ t: rows.length ? Math.min(...rows.map((r) => r.t)) : null }];
-        if (sql.includes('FROM submission_traces')) return [sign];
+        if (sql.includes('FROM feedback f LEFT JOIN')) return w.visitors.filter((v) => v.lost && !v.limit && v.t + 67 >= from && v.t + 67 <= Math.min(to, until)).reverse().map((v) => ({ id: v.id, created_at: new Date(v.t + 67), meta: 'visitor' }));
+        if (sql.includes('FROM submission_traces')) {
+            if (!/received_at (<=|>) \?/.test(sql)) return [sign];
+            const [a, b] = sql.includes('received_at > ?') ? [from, to ?? Infinity] : [-Infinity, from];
+            return w.visitors.filter((v) => !v.lost && !v.limit && v.t > a && v.t <= b && v.t + ANSWER_MS <= until).reverse().map(rowFor);
+        }
         if (sql.includes('MIN(')) return first(sql.includes('health_check') ? health.filter((r) => r.key === params[0]) : sql.includes('maintenance_checks') ? walks : snaps);
         if (sql.includes('FROM health_check_results')) return between(health).filter((r) => params[0].includes(r.key)).map((r) => ({ check_key: r.key, t: r.t, status: r.status, summary: `as it was at ${iso(r.t)}` }));
         if (sql.includes('step_detail IS NOT NULL')) return between(walks).map((r) => ({ t: r.t, step_detail: JSON.stringify(r.steps) }));
@@ -153,7 +175,8 @@ async function answer(w, sign, options) {
     return plain(await past.around(`t${sign.id}-${sign.received_at.getTime()}`, { ask: database(w, sign, options), now: () => START + 3 * DAY, keep: () => ({ database: 30, kiosk: 30, walk: 8, snap: 8, faults: 90 }) }));
 }
 const whole = new Map(), withAll = async (w, sign) => { if (!whole.has(sign)) whole.set(sign, await answer(w, sign)); return whole.get(sign); }; // read once for all three rules
-const partOf = (sign, around) => plain(page.past.parts(rowOf(sign), around)[0]), linesOf = (sign, around) => partOf(sign, around).lines; // the first part
+// the first part. Its folded line for a usual day (one) speaks about the hour after too, so it is checked with the numbers below
+const partOf = (sign, around) => { const { one, ...part } = plain(page.past.parts(rowOf(sign), around)[0]); return part; }, linesOf = (sign, around) => partOf(sign, around).lines; // the first part
 
 const worlds = Array.from({ length: KIOSKS }, (_, i) => kiosk(i + 1)), all = worlds.flatMap((w, i) => w.signOffs.map((sign) => ({ w, sign, name: `kiosk ${i + 1}, sign off ${sign.id} at ${iso(sign.received_at)}` })));
 // "No fault was open then." is told weaker when one was found later that had begun by then. That is all that later rows may change.
@@ -194,12 +217,37 @@ test('whether a fault that was found later was there at the sign off is never to
     assert.ok(count.yes > 20 && count.no > 100, `both answers come: ${JSON.stringify(count)}`);
 });
 
+test('the other sign offs that were not saved are the ones of the made up kiosk, and "no fault" for both parts is so', async () => {
+    const count = { before: 0, after: 0, amber: 0, usual: 0 };
+    for (const { w, sign, name } of all) {
+        const around = await withAll(w, sign), { before, after } = around.data.others, T = around.moment.at, end = T + HOUR;
+        const real = w.visitors.filter((v) => !v.limit), others = real.filter((v) => v.sign !== sign), then = others.filter((v) => v.t + ANSWER_MS <= T), later = others.filter((v) => v.t + ANSWER_MS > T && v.t <= end);
+        const row = then.length - 1 - then.findLastIndex((v) => v.saved), missed = later.filter((v) => !v.saved).length;
+        assert.deepEqual([before.n, after.n], [row, missed], name);
+        // amber: three in a row, with this sign off among them, and one of the part itself
+        const runs = [[]];
+        for (const v of real.filter((x) => x.t <= end)) if (v.saved) runs.push([]); else runs[runs.length - 1].push(v);
+        const three = (part, upTo) => runs.some((run) => { const list = run.filter((v) => v.t <= upTo); return list.length >= 3 && list.some((v) => part.includes(v)); });
+        assert.deepEqual([before.warns, after.warns], [row > 0 && three(then.slice(-row), T), three(later, end)], name);
+        const [first, second] = page.past.parts(rowOf(sign), around), { one } = first;
+        for (const [part, n] of [[first, row], [second, missed]]) assert.ok(n ? /sign offs? (before it )?(was|were) not saved/.test(part.short) && (n === 1 || part.short.includes(`${n} `)) : !/sign offs? .*not saved/.test(part.short.replace('this sign off was not saved', '')), `${name}, ${n}: ${part.short}`);
+        if (one) { // the folded line of a usual day speaks about both parts
+            count.usual++;
+            const known = w.faults.some((f) => { const e = w.events.filter((x) => x.fault === f && x.type !== 'verdict' && x.look <= T).pop(); return e && e.type !== 'resolved'; }), found = w.events.some((e) => ['opened', 'reopened'].includes(e.type) && e.look > T && e.t <= end);
+            const failed = w.health.some((r) => r.t > T && r.t <= end && r.status === 'down') || w.walks.some((r) => r.t > T && r.t <= end && r.steps.some((s) => s.state === 'down'));
+            assert.deepEqual([known, found, failed, row, missed], [false, false, false, 0, 0], `${name}: ${one}`);
+        }
+        count.before += row > 0; count.after += missed > 0; count.amber += before.warns + after.warns;
+    }
+    assert.ok(count.before > 60 && count.after > 200 && count.amber > 60 && count.usual > 20, `all of it comes: ${JSON.stringify(count)}`);
+});
+
 test('a read that fails is told, and never becomes a sentence that is not so', async () => {
     const sentences = (l) => l.text.split(/(?<=\.) /), CLOSED = 'The checks had not found it any more.';
     let told = 0, titles = 0;
     for (const { w, sign, name } of all.filter((_, i) => i % 6 === 0)) {
         const usual = linesOf(sign, await withAll(w, sign)), none = usual.some((l) => [NONE_OPEN, NONE_KNOWN, NONE_RECORDED].includes(l.text));
-        for (const broken of ['FROM health_check_results WHERE check_key IN', 'state, run_trigger', 'step_detail IS NOT NULL', 'FROM maintenance_snapshots', 'FROM incidents', 'FROM incident_events', 'FROM reliability_episodes']) {
+        for (const broken of ['FROM health_check_results WHERE check_key IN', 'state, run_trigger', 'step_detail IS NOT NULL', 'FROM maintenance_snapshots', 'FROM incidents', 'FROM incident_events', 'FROM reliability_episodes', 'received_at <= ?', 'FROM feedback f LEFT JOIN']) {
             const { lines, short } = partOf(sign, await answer(w, sign, { broken }));
             // the title: "no fault" only where all rows show no open one either, and never without a word about the read when a whole line could not be read
             if (/^no (open )?fault/.test(short)) { assert.ok(!usual.some((l) => l.id && l.text.startsWith('Open since')), `${name}, without ${broken}: ${short}`); assert.ok(/be read/.test(short) || !lines.some((l) => l.tone === 'none' && /could not be read/.test(l.text)), `${name}, without ${broken}, nothing about the read: ${short}`); titles++; }
@@ -210,6 +258,7 @@ test('a read that fails is told, and never becomes a sentence that is not so', a
                 const weaker = (none && (text === NONE_KNOWN || (text === NONE_RECORDED && !own.includes(NONE_KNOWN)))) || (own.includes(CLOSED) && own.includes(text.replace(' by the kiosk itself.', '.')));
                 assert.ok(own.includes(text) || weaker, `${name}, without ${broken}: ${l.label}: ${text}`);
             }
+            assert.ok(!usual.some((l) => l.label === 'Sign offs') || lines.some((l) => l.label === 'Sign offs'), `${name}, without ${broken}: the sign offs before it are missing without a word`);
             const gone = usual.filter((l) => l.id && !lines.some((k) => k.id === l.id));
             assert.ok(!gone.length || lines.some((l) => l.label === 'Faults' && /could not be read/.test(l.text)), `${name}, without ${broken}: a fault is missing without a word`);
         }
