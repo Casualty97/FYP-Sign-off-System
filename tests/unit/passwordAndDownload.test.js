@@ -32,7 +32,8 @@ const ask = (sql, params, callback) => setImmediate(() => {
     if (broken) return callback.call({}, lost());
     callback.call({ lastID: 1, changes: 1 }, null, /FROM feedback f/.test(sql) ? rows : []);
 });
-const pool = { on() {}, query: ask, promise: () => ({ query: async () => [[]] }), getConnection() {} };
+const ARCHIVE = { id: 8, status: 'done', folder: HOME, file_name: 'old.zip', file_state: 'present', started_at: new Date('2026-12-01') };
+const pool = { on() {}, query: ask, promise: () => ({ query: async (sql) => [/FROM visitor_archives/.test(sql) ? [ARCHIVE] : /FROM admin_users/.test(sql) ? [{ password_hash: HASH }] : []] }), getConnection() {} };
 const dbFile = require.resolve('../../backend/core/db');
 require.cache[dbFile] = { id: dbFile, filename: dbFile, loaded: true, exports: { pool, get: ask, all: ask, run: ask, query: ask, withTransaction() {}, sidePool: () => pool, pools: () => [['main', pool]], onNewPool() {} } };
 require('../../backend/core/requestLimit').heavyWork = (req, res, next) => next();
@@ -44,6 +45,7 @@ app.use((req, res, next) => {
     req.session = { user: { id: 1, username: 'staff', role: 'system_admin' }, data_export_unlocked: true, data_export_unlock_time: new Date(), save: (done) => done() };
     next();
 });
+app.use('/api/admin/visitor-archive', require('../../backend/features/archive/visitorRoutes'));
 app.use('/api/admin/data-export', require('../../backend/features/archive/exportRoutes'));
 app.use('/api/admin', require('../../backend/features/admin/routes'));
 const server = http.createServer(app);
@@ -110,5 +112,18 @@ for (const [route, name, held] of [['photos/all', 'PHOTOS_ALL', Array.from({ len
     });
     await until(() => lines.length > 1);
     assert.deepEqual(lines, [`DATA_EXPORT_${name} data_export`, `DATA_EXPORT_${name}_FAILED data_export`]);
+});
+
+test('the zip of an archive: a whole download has one line, one that was cut off has two', async () => {
+    fs.writeFileSync(path.join(HOME, 'old.zip'), Buffer.alloc(3e7, 7));
+    assert.equal((await post('visitor-archive/unlock', '10.1.1.1', { password: 'the right one' })).status, 200);
+    lines.length = 0;
+    const get = (cut) => new Promise((resolve, reject) => {
+        http.get(url('visitor-archive/runs/8/download'), (res) => { res.on('data', () => { if (cut) res.destroy(); }).on('close', () => resolve(res.statusCode)).on('error', () => {}); }).on('error', reject);
+    });
+    assert.equal(await get(false), 200);
+    assert.equal(await get(true), 200);
+    await until(() => lines.length > 2);
+    assert.deepEqual(lines, ['VISITOR_ARCHIVE_DOWNLOAD visitor_archive', 'VISITOR_ARCHIVE_DOWNLOAD visitor_archive', 'VISITOR_ARCHIVE_DOWNLOAD_FAILED visitor_archive']);
 });
 // <Jun Kai end>
