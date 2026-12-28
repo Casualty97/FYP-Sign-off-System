@@ -243,7 +243,7 @@ test('an answer without its readings counts as one that could not be read', asyn
     const before = p.past();
     p.later(5);
     await p.asks[2].ok({ ...readAt(6), data: null });
-    assert.deepEqual([p.asks.length, p.past()], [3, before.replace(/Until now, (10:31.am)\./, 'Until $1, when this was read.').replace(/Until now, (10:31.am), no/, 'Until $1 no')]);
+    assert.deepEqual([p.asks.length, p.past()], [3, before.replace(/Until now, (10:31.am)\./, 'Until $1, when this was read.').replace(/Until now, (10:31.am), no/, 'Until $1 no').replace('no check is recorded yet', `no check was recorded by ${before.match(/10:31.am/)[0]}`)]);
 });
 
 test('the two parts are only worked out again when the answer, the row or its age changed', async () => {

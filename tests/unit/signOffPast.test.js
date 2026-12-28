@@ -1135,7 +1135,8 @@ const SHORT_THEN = [
     ['a check needed a look', { ...GOOD, health: [...looks('database', [-2, 'warn']), ...looks('kiosk', [-2, 'ok'])] }, 'no fault was open, but a check needed a look'],
     ['a path check needed a look', { ...GOOD, walks: runs('questions', [-3, 'warn']) }, 'no fault was open, but a check needed a look'],
     ['one failed and another one needed a look', { ...GOOD, health: [...looks('database', [-2, 'warn']), ...looks('kiosk', [-2])] }, 'no fault was open, but a check had failed'],
-    ['a check had failed, and the alarms were off', { ...GOOD, health: [...looks('database', [-2, 'ok']), ...looks('kiosk', [-2])], snaps: [snap(at(-2), 'detection-off')] }, 'no fault is recorded as open, but a check had failed'],
+    ['a check had failed, and the alarms were off', { ...GOOD, health: [...looks('database', [-2, 'ok']), ...looks('kiosk', [-2])], snaps: [snap(at(-2), 'detection-off')] }, 'a check had failed, and fault alarms were off'],
+    ['one that had just been closed, and one alarm was off', { ...GOOD, snaps: [snap(at(-2), 'detector-off')], faults: [fault([opened(at(-20), 'a'), closed(at(-5))])] }, 'one fault alarm was off'],
     ['the failed check belongs to a false alarm', { ...GOOD, health: [...looks('database', [-2, 'ok']), ...looks('kiosk', [-2])], faults: [OPEN_1(-20, 'a', KIOSK, marked(at(-10)))] }, '1 fault was marked as a false alarm'],
     ['the failed path check belongs to a false alarm', { ...GOOD, walks: runs('save', [-3]), faults: [OPEN_1(-20, 'a', SAVE, marked(at(-10)))] }, '1 fault was marked as a false alarm'],
     ['a failed check of another part beside a false alarm', { ...GOOD, health: [...looks('database', [-2]), ...looks('kiosk', [-2, 'ok'])], faults: [OPEN_1(-20, 'a', KIOSK, marked(at(-10)))] }, '1 fault was marked as a false alarm, and a check had failed'],
@@ -1159,6 +1160,7 @@ test('the title of the first part says in one line what its lines say, and never
     // no tablet was online while the kiosk was meant to be open
     const { answer } = await words(GOOD), room = (more) => plain(page.past.parts(rowOf(), { ...answer, data: { ...answer.data, snaps: answer.data.snaps.map((s) => ({ ...s, ...more })) } }))[0].short;
     assert.deepEqual([room({ tablets: { online: 0, known: 2 }, open: true }), room({ tablets: { online: 0, known: 2 }, open: false }), room({ tablets: { online: 0, known: 0 }, open: true })], ['no fault was open, but no tablet was online', 'no fault was open', 'no fault was open']);
+    assert.equal(room({ tablets: { online: 0, known: 2 }, open: true, alarms: 'detection-off' }), 'no tablet was online, and fault alarms were off');
     // why faults of that time are missing: without a history, or with one that could not be read
     const bare = (history, open = []) => plain(page.past.parts(rowOf(), { ...answer, data: { ...answer.data, incidents: [...open, { id: 7, title: 'x', openedAt: at(-9), closedAt: null, stretches: [], history }] } }))[0].short, live = answer.data.incidents, with1 = (await words({ ...GOOD, faults: [OPEN_1(-20, 'a')] })).answer.data.incidents;
     assert.deepEqual([live, bare('none'), bare('unread'), bare('none', with1), bare('unread', with1)], [[], 'some faults have no history in the record', 'the faults could not be read', '1 fault was open, and some have no history', '1 fault was open, and some could not be read']);
@@ -1210,7 +1212,10 @@ const SHORT_AFTER = [
     ['nobody looked', steady(-18, -3), 'no check is recorded'],
     ['nobody looked, and an old fault is open', { ...steady(-18, -3), faults: [OPEN_1(-20, 'a')] }, 'no check is recorded'],
     ['the alarms were off for a while', steady(-18, 90, (m) => (m === 12 ? 'detection-off' : 'on')), 'no fault was found, but alarms were not always on'],
-    ['a hole while the alarms were off', { ...steady(-18, 20, () => 'detection-off'), faults: [OPEN_1(-20, 'a')] }, 'no other fault was found, but some checks are missing'],
+    ['the email failed, and the alarms were off for a while', steady(-18, 90, (m) => (m === 12 ? 'detection-off' : 'on')), 'the email failed, and alarms were not always on', SPOIL],
+    ['the kiosk did not send it, and the alarms were off: too long for one line', steady(-18, 90, (m) => (m >= 7 ? 'detection-off' : 'on')), 'the kiosk did not send the email', { email_state: 'failed', email_ms: 0 }],
+    ['saved late, and the alarms were off', steady(-18, 90, (m) => (m >= 7 ? 'detection-off' : 'on')), 'this sign off was saved late, and alarms were not always on', LATE],
+    ['a hole while the alarms were off', { ...steady(-18, 20, () => 'detection-off'), faults: [OPEN_1(-20, 'a')] }, 'some checks are missing, and alarms were not always on'],
     ['the faults could not be read', { ...steady(), broken: ['FROM incidents'] }, 'the faults could not be read'],
     ['the faults could not be read, and a check failed', { ...steady(), health: [...steady().health, ...looks('kiosk', [5], [10])], broken: ['FROM incidents'] }, 'checks failed, and the faults could not be read'],
     ['the checks could not be read', { ...steady(), broken: ['FROM health_check_results', 'FROM maintenance_'] }, 'the checks could not be read'],
@@ -1248,6 +1253,9 @@ test('the title of the second part says in one line what its lines say, and neve
     // an answer that was read a while ago says until when
     const { answer } = await words({ ...steady(-18, 12), faults: NEW(1) }, rowOf(), { now: at(14) }), old = (data) => plain(page.past.parts(rowOf(), { ...answer, data: { ...answer.data, ...data } }, true))[1].short.replace(/\s/g, ' ');
     assert.deepEqual([old({}), old({ incidents: [] })], ['1 fault was found by 10:44 am', 'no fault was found by 10:44 am']);
+    // the same when nobody had looked yet: a check can have run since then. One that began just before the sign off is no check after it
+    const early = async (...failed) => plain(page.past.parts(rowOf(), (await words({ ...steady(-18, -3), health: [...steady(-18, -3).health, ...looks('kiosk', ...failed)] }, rowOf(), { now: at(1) })).answer, true))[1].short.replace(/\s/g, ' ');
+    assert.deepEqual([await early(), await early([-0.03])], ['no check was recorded by 10:31 am', 'a check failed']);
     // faults without their history, one that was found after the hour and has no start, and faults that are deleted by now
     const whole = (await words(steady())).answer, has = (data) => plain(page.past.parts(rowOf(), { ...whole, data: { ...whole.data, ...data } }))[1].short, bare = (history, m = 9) => ({ incidents: [{ id: 7, title: 'x', openedAt: at(m), closedAt: null, stretches: [], history }] });
     assert.deepEqual([has(bare('none')), has(bare('unread')), has(bare('unread', 90)), has(bare('none', 90))], ['no other fault was found, but some have no history', 'no other fault was found, but some could not be read', 'no fault was found, but not everything could be read', 'no fault was found']);
