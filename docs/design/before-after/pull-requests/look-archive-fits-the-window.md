@@ -1,23 +1,31 @@
-Title: fix(archive): keep the page inside the window, and its answers link readable in the dark
+Title: fix(archive): the archive page fits its window, also with a full History
 
-## What changed
+## What changes
 
-- In a window between 1025 and about 1240 px wide, for example a 1440 px screen at 125 % zoom, the Visitor Data Archive was wider than the window as soon as the History had a row. "Archive now", the last card and the end of the table stood outside the window. The page fits now, and the table scrolls in its own box, as it was meant to.
-- In the window with the archived records, the links "3 answers" were dark blue on the dark page, with a contrast of 3.4 to 1. They have the link colour of the page now, about 6.9 to 1. Light mode looks the same as before.
+With large values in the History table, the Visitor Data Archive was wider than its window. At 1440 px "Archive now" and the row buttons stood outside, at 125 % zoom also "Refresh" and the last card.
 
-Two lines of `admin.css`. Nothing else changes in the other windows.
+- The page stays inside the window, and from 960 px on the whole row fits, with its four buttons.
+- Dates break after the comma, so "pm" never stands alone. Long account names break after a dot or a dash.
+- The reason of a failed archive is read whole. Before it ended in dots.
+- "26 Dec 2026," stays on one line in the card "Last archive".
+- A reason with a long folder name stays inside its own card. Before it ran under the next one.
+- When the table still scrolls sideways, its right edge fades at every width. Before only a phone showed that.
+- In the dark the links "3 answers" have the link colour of the page and can be read.
 
-## How I tested it
+## How it was checked
 
-- `tests/unit/visitorArchiveFits.test.js` is new. Each rule was taken out once, and a test failed each time.
-- In a browser with the answers of a real archive run in a test database: the page was 1246 px wide in a window of 1152 px and is 1152 px now.
-- A helper who had built nothing compared the pictures without knowing which side is new. It preferred the new side at 1152 px (clear) and in the dark (moderate). In all other windows the pictures are the same.
-- The CI started by hand passed: run 52177227491.
+- `tests/unit/visitorArchiveFits.test.js`. Nine of its ten tests fail on main. Each rule was taken out once, and a test failed each time.
+- The whole unit suite passes: 5867 pass, 0 fail.
+- Two helpers who had built nothing compared the pictures without knowing which side is new. With large values both preferred the new side, because every button can be reached and every reason can be read. At 1024 px one picture shows only the top of the page and no row: there one helper preferred the old side, but was not sure.
+- Without an archive the page is the same as before, pixel by pixel.
+- The Tab key stops at the same 61 places in the same order.
+- Pictures before and after: branch `design/before-after`, folder 9.
+- The full CI run with the scope everything passed. Code scanning has the same open alerts as main, none is new.
 
-## Test Specification
+## Not covered
 
-None, because no function changes. Only the layout and one colour do.
-
-## Docs
-
-Not needed, because no document describes these two things.
+- On a phone the table still scrolls sideways, so the status and the buttons need a swipe.
+- Rows with long texts are higher than before.
+- An account name of 38 letters without a dot or a dash still makes the table scroll sideways.
+- Between 1101 and 1150 px the four cards at the top change to two rows when the answer comes.
+- The long values are made up for the test. A real Windows PC, Firefox and Safari were not checked.
