@@ -8,7 +8,7 @@
 # Inside: the database (mysqldump), backend\.env (the encryption key that stored emails and archives need),
 # backend\data (settings and archive zips), uploads (visitor photos), pictures uploaded on the admin page.
 # The kiosk may stay open, and this script never closes it. It says how many sign offs came after the copy, and it makes
-# no file when an archive of visitor data ran or somebody deleted a sign off meanwhile.
+# no file when an archive of visitor data ran or somebody deleted a sign off or an archive file meanwhile.
 # <Jun Kai start>
 [CmdletBinding()]
 param(
@@ -109,7 +109,7 @@ function Invoke-Export {
     $work = Join-Path $env:TEMP ('rpk-export-' + [guid]::NewGuid().ToString('N'))
     $content = Join-Path $work 'content'
     New-Item -ItemType Directory -Path $content -Force | Out-Null
-    $half = $null; $whole = $false # the file of this export while it has not got its name
+    $half = $null; $end = $ExitOk # half: the file of this export while it has not got its name
     try {
         Write-Step 'Database'
         if ($dbHost -eq 'localhost') { $dbHost = '127.0.0.1' }
@@ -117,7 +117,7 @@ function Invoke-Export {
         $lockFile = Join-Path $app 'backend\features\archive\runLock.js'
         $named = (Test-Path -LiteralPath $lockFile) -and [IO.File]::ReadAllText($lockFile).Contains($ArchiveRunName)
         $runs = $null
-        try { $runs = @(Get-ArchiveRuns $db $named) } catch { Write-Note "nobody can say yet whether an archive of visitor data runs: $($_.Exception.Message). It is asked again when all files are copied" }
+        try { $runs = @(Get-ArchiveRuns $db $named) } catch { Write-Note "nobody can say yet whether an archive of visitor data runs: $($_.Exception.Message)$(if (Test-Path -LiteralPath $db.Client) { '. It is asked again when all files are copied' })" }
         if (@(@($runs) -like "*`tworks`t*").Count) {
             Write-Bad "an archive of visitor data is running. $mixed. Try again when it has finished"
             if (-not $named) { Write-Info 'If the kiosk is closed, start it once: it ends an archive that was cut off by itself.' }
@@ -133,7 +133,8 @@ function Invoke-Export {
         Write-Ok "database $($db.Database) copied"
 
         Write-Step 'Files'
-        Copy-Item -LiteralPath (Join-Path $app 'backend\.env') -Destination (Join-Path $content 'env.txt')
+        # a file that cannot be read ends the export: without this one nobody can open the stored emails on the new PC
+        Invoke-Patiently 'copy backend\.env' { [IO.File]::Copy((Join-Path $app 'backend\.env'), (Join-Path $content 'env.txt'), $true) }
         foreach ($pair in @(@('backend\data', 'backend-data'), @('uploads', 'uploads'))) {
             $src = Join-Path $app $pair[0]
             if (Test-Path -LiteralPath $src) {
@@ -148,7 +149,7 @@ function Invoke-Export {
         foreach ($rel in $assets) {
             $dst = Join-Path (Join-Path $content 'assets') $rel
             New-Item -ItemType Directory -Path (Split-Path $dst -Parent) -Force | Out-Null
-            Copy-Item -LiteralPath (Join-Path (Join-Path $app 'assets') $rel) -Destination $dst
+            Invoke-Patiently "copy assets\$rel" { [IO.File]::Copy((Join-Path (Join-Path $app 'assets') $rel), $dst, $true) }
         }
         $photos = @(Get-ChildItem -LiteralPath (Join-Path $content 'uploads') -Recurse -File -ErrorAction SilentlyContinue).Count
         $copy = $null; $why = ''
@@ -161,7 +162,7 @@ function Invoke-Export {
             }
         }
         # the copy itself holds the list as it was then, so this also finds a run when the question before the copy got no answer
-        $before = $(if ($copy) { @($copy['visitor_archives']) } elseif ($null -ne $runs) { @($runs -replace '\t[^\t]*\t[^\t]*$') })
+        $before = $(if ($copy) { @($copy['visitor_archives'] -replace '\t\w*$') } elseif ($null -ne $runs) { @($runs -replace '\t[^\t]*\t[^\t]*$') })
         $archivesKnown = $null -ne $now -and ($copy -or $null -ne $runs)
         if ($archivesKnown -and @($now | Where-Object { $_ -like "*`tworks`t*" -or $before -notcontains ($_ -replace '\t[^\t]*\t[^\t]*$') }).Count) { Write-Bad "an archive of visitor data ran during the export. $mixed. Try again when it has finished"; return $ExitRefused }
         Write-Ok "settings, archives, $photos photo file(s) and $($assets.Count) uploaded picture(s)"
@@ -174,21 +175,26 @@ function Invoke-Export {
         $code = Invoke-Native $Tar @('-cf', $tarFile, '-C', $content, '.') -Quiet
         if ($code -ne 0) { Write-Bad "tar could not pack the files (exit code $code)"; return $ExitFailed }
         # written whole beside its place, under a name that no other export has, and an older file stays until the new one takes its place
-        Remove-HalfFiles (Split-Path $OutFile -Parent)
+        Show-HalfFiles (Split-Path $OutFile -Parent)
         $half = "$OutFile.$([guid]::NewGuid().ToString('N')).part"
         Protect-KioskFile $tarFile $half $pass
+        Save-ToDisk $half
         # asked before the file gets its name: deleted people must not come back on the new PC
         $until = Get-Date -Format 'HH:mm:ss'
         $changed = $null
         if ($copy) { try { $changed = Get-NotCopied $copy $db } catch { $why = "$($_.Exception.Message)" } }
         if ($changed.Gone) { Write-Bad "$($changed.Gone) of the copy were deleted on this kiosk during the export. The new PC would have them again, so nothing was exported. Run export-data.cmd again"; return $ExitRefused }
-        $whole = $true
-        Move-File $half $OutFile
+        try { Move-File $half $OutFile; Save-ToDisk $OutFile } catch {
+            if (Test-Path -LiteralPath $OutFile) { throw }
+            Write-Bad "the file is complete, but it could not get its name: $($_.Exception.Message)"
+            $OutFile = $half; $end = $ExitFailed
+        }
+        $half = $null
         $mb = [Math]::Round((Get-Item -LiteralPath $OutFile).Length / 1MB, 1)
         Write-Ok "$OutFile ($mb MB)"
 
         Write-Step 'What is not in the file'
-        if ($null -eq $changed) { Write-Note "it is not known how many sign offs came after the copy of the database ($copied) or were deleted since then: $why" }
+        if ($null -eq $changed) { Write-Note "it is not known how many sign offs came after the copy of the database ($copied) or were deleted since then, and it is the same for archives: $why" }
         elseif ($changed.Later) { Write-Note "$($changed.Later) came after the copy of the database ($copied). To take them along, close the kiosk and run export-data.cmd again" }
         else { Write-Ok "every sign off, lost and found report and like until now ($until) is in the file" }
         foreach ($run in @(@($now) -like "*`tcut off`t*")) {
@@ -200,15 +206,13 @@ function Invoke-Export {
         $unsure = @($listed | Where-Object { $_.State -eq 'unsure' }).Count
         if ($null -eq $listed) { Write-Note 'it is not known whether there are archive files in other folders, for example on a USB stick. Look at the page Visitor Data Archive' }
         elseif ($outside.Count) {
-            Write-Note "$($outside.Count) archive file(s) of the page Visitor Data Archive are not in the file. Copy them by hand, into the same folder on the new PC:"
+            Write-Note "$($outside.Count) archive file(s) of the page Visitor Data Archive are not in the file. Copy them by hand, into the same folder on the new PC, before you run install.cmd there:"
             foreach ($p in @(Get-ArchivePlaces $outside (Join-Path $app 'backend\data'))) { Write-Info "  $p" }
-        } elseif (-not $unsure) { Write-Ok 'every archive file of the page Visitor Data Archive is in the file' }
+        } elseif (-not $unsure) { Write-Ok 'every archive file of the page Visitor Data Archive up to the copy of the database is in the file' }
         if ($unsure) { Write-Note "it is not known whether $unsure archive file(s) of the page Visitor Data Archive are in the file, because their names are there more than once. Keep the files on this PC until you have looked at that page on the new PC" }
     } finally {
-        [void](Remove-Tree $work)
-        if ($half -and (Test-Path -LiteralPath $half)) {
-            if ($whole -and -not (Test-Path -LiteralPath $OutFile)) { Write-Note "the file is complete, but it could not get its name. It is $half" } else { Remove-File $half }
-        }
+        if (-not (Remove-Tree $work)) { Write-Bad "$work could not be deleted. It holds visitor data that is not locked, so delete it by hand" }
+        if ($half) { Remove-File $half }
     }
     Write-Host ''
     Write-Note "The file holds the sign offs up to $copied. Later ones on this PC are not in it, so keep the kiosk closed from now on, or export again before you move."
@@ -217,7 +221,7 @@ function Invoke-Export {
     Write-Info 'Keep the file private: it holds the visitor data. Delete it once the new PC works.'
     Write-Info "Log file: $script:LogFile"
     if (-not $archivesKnown) { Write-Note 'it is not known whether an archive of visitor data ran during this export. Look at the page Visitor Data Archive: when one ran, export again' }
-    return $ExitOk
+    return $end
 }
 
 $exitCode = $ExitFailed

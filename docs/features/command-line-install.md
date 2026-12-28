@@ -305,15 +305,15 @@ export needs it. The kiosk may also stay open. The export never closes it, and i
 | What the export finds | What it does |
 |---|---|
 | the kiosk is open | it says so and how to close it, and asks whether to go on. Enter means no. With `-NonInteractive` it goes on |
-| sign offs, lost and found reports or likes that came after the copy of the database | it says how many at the end. The file is made |
-| sign offs or lost and found reports that were deleted after the copy of the database | exit code 3 and no file, because the deleted people would come back on the new PC. Run it again |
+| sign offs, lost and found reports, likes or archives that came after the copy of the database | it says how many at the end. The file is made |
+| sign offs, lost and found reports or archive files that were deleted after the copy of the database, by a person or at the end of their keep time | exit code 3 and no file, because the deleted people would come back on the new PC. Run it again |
 | an archive of visitor data runs, or ran at any moment until all files were copied | exit code 3 and no file. The file would have records without their photos. Try again when the archive has finished |
 | an archive that was cut off, for example by a power cut | the file is made. It names the archive, says whether some of its records may be deleted already, and says where its file is |
 | MySQL gives no answer before all files are copied, also not at the third try | exit code 1 and no file, because nobody can say whether an archive ran |
-| archive files in another folder, for example on a USB stick | it says how many and in which folder. Copy them by hand, into the same folder on the new PC |
+| archive files in another folder, for example on a USB stick | it says how many and in which folder. Copy them by hand, into the same folder on the new PC, before you run `install.cmd` there |
 | two archives of the list that one file could belong to | it says that it is not known whether they are in the file |
 | `mysql.exe` is missing next to `mysqldump.exe` (only with `-Source`) | the file is made, and it says "not known" and never "none". The last line says that an archive could have run |
-| MySQL stops later, or another program locks a table for more than 10 seconds | the file is made, and it says that the number of later and deleted sign offs is not known |
+| MySQL stops later, or another program locks a table for more than 10 seconds | the file is made, and it says that the number of later and deleted sign offs and archives is not known |
 
 - The count compares the rows that are really in the copy with the rows in the database at the end. So a sign off that was still being
   saved during the copy counts. The export asks just before the file gets its name. What happens after that is not in the text.
@@ -322,16 +322,22 @@ export needs it. The kiosk may also stay open. The export never closes it, and i
   offs that are made on the old PC after that time are not in the file. So keep the old kiosk closed, or export again.
 - Whether an archive still runs is no guess: a server that works on an archive holds a name in MySQL (`runLock.js`), and MySQL lets
   go of it when that server stops. So a kiosk that cannot start any more does not stop the export. The kiosk on the new PC ends
-  the archive that was cut off by itself. When the file of that archive is in another folder, copy it before the first start.
+  the archive that was cut off by itself. When the file of that archive is in another folder, copy it before you run `install.cmd` there,
+  because that starts the kiosk.
   An older kiosk does not hold that name. There an archive that was cut off counts as running: start that kiosk once, and it ends it.
 - When the database is on another PC (`DB_HOST`), close the kiosk on every PC that uses it. The export only sees the kiosk of
   its own PC.
 - The file gets its name when it is complete, and until then an older file with the same name stays. Two exports at the same time into
   one name both end well. The one that ends last gives the file.
-- An export that fails leaves no half file. An export that is stopped hard (a power cut, or its window is closed) can leave two things:
-  a file beside the new one that ends with `.part`, and a folder `rpk-export-...` in `%TEMP%`. The `.part` file is locked with the
-  passphrase, and the next export into that folder deletes it when it is older than an hour. The folder in `%TEMP%` holds
-  visitor data that is NOT locked, and no program deletes it. Delete it by hand.
+- An export that fails leaves no half file. An export that is stopped hard (a power cut, or its window is closed) can leave three
+  things: a file beside the new one that ends with `.part`, and in `%TEMP%` a folder `rpk-export-...` and a file `rpk-....cnf`.
+  The `.part` file is locked with the passphrase. The next export into that folder names it when it is older than an hour. The folder
+  holds visitor data that is NOT locked, and the `.cnf` file holds the password of the database. No program deletes these three,
+  so delete them by hand.
+- When the new file is complete but cannot get its name, it stays as a `.part` file. The export says so, says what is not in
+  it, and ends with the exit code 1. `install.cmd -ImportData` can open it.
+- `backend\.env` and the uploaded pictures are tried for some seconds when another program has them open. Then the export ends without a
+  file. `install.cmd -ImportData` asks before it takes a file without the encryption key, and with `-NonInteractive` it refuses it.
 - The half zip of an archive that was cut off (`.partial`) stays on the old PC.
 
 The database keeps the full folder of every archive file. After a move that is a folder of the old PC, so the import writes the

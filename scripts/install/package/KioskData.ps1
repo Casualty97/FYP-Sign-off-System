@@ -120,15 +120,11 @@ function Unprotect-KioskFile([string]$InFile, [string]$OutFile, [string]$Passphr
     } finally { $in.Dispose() }
 }
 
-# A PC that goes off in the middle of an export leaves the half file. The next export into that folder deletes it, but only one with
-# the name and the first letters that this script writes, that no program has open and that is older than an hour
-function Remove-HalfFiles([string]$Dir) {
+# An export that was cut off leaves a file with such a name, and so does one that could not get its name. That one is whole and
+# can be the only one, so nothing deletes it. After an hour no export works on it any more
+function Show-HalfFiles([string]$Dir) {
     foreach ($f in @(Get-ChildItem -LiteralPath $Dir -File -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '\.[0-9a-f]{32}\.part$' -and $_.LastWriteTime -lt [datetime]::Now.AddHours(-1) })) {
-        try {
-            $head = New-Object byte[] $KioskDataMagic.Length
-            $s = [IO.File]::Open($f.FullName, 'Open', 'Read', 'None'); try { [void]$s.Read($head, 0, $head.Length) } finally { $s.Dispose() }
-            if ("$head" -eq "$KioskDataMagic") { [IO.File]::Delete($f.FullName); Write-Note "deleted $($f.Name), the half file of an export that was cut off" }
-        } catch { Write-Log 'NOTE' "$($f.Name): $($_.Exception.Message)" }
+        Write-Note "$($f.Name) is left from an earlier export. It holds visitor data, locked with the passphrase of that export. Delete it by hand when nobody needs it"
     }
 }
 
@@ -148,7 +144,7 @@ function Read-KioskRows($Db, [string]$Sql) {
 }
 
 # The rows that a copy made with mysqldump --complete-insert really holds: for each table a set of "number<tab>time", and for
-# the list of archives "number<tab>time<tab>status".
+# the list of archives "number<tab>time<tab>status<tab>file".
 # Only the copy can say this. A number is given out before the sign off is saved, so a lower number can arrive after a
 # higher one, and an emptied table starts again with number 1. A table that is not in the copy is not in the answer
 function Get-CopiedRows([string]$SqlFile, [string[]]$Tables) {
@@ -164,11 +160,11 @@ function Get-CopiedRows([string]$SqlFile, [string[]]$Tables) {
             $at = $line.IndexOf(') VALUES ', [StringComparison]::Ordinal)
             $columns = @($line.Substring(0, [Math]::Max($at, 0)) -replace '^[^(]*\(' -split ',' | ForEach-Object { $_.Trim(' ', '`') })
             $list = $table -eq 'visitor_archives'
-            $parts = foreach ($c in $columns) { if ($c -eq 'id') { '(?<id>\d+)' } elseif ($c -eq $(if ($list) { 'started_at' } else { 'created_at' })) { "(?<at>NULL|'[^']*')" } elseif ($list -and $c -eq 'status') { "'(?<status>\w+)'" } else { $value } }
+            $parts = foreach ($c in $columns) { if ($c -eq 'id') { '(?<id>\d+)' } elseif ($c -eq $(if ($list) { 'started_at' } else { 'created_at' })) { "(?<at>NULL|'[^']*')" } elseif ($list -and $c -eq 'status') { "'(?<status>\w+)'" } elseif ($list -and $c -eq 'file_state') { "'(?<file>\w+)'" } else { $value } }
             $row = [regex]::new('\G[ ,]\(' + ($parts -join ',') + '\)', 'Singleline')
             $at += 8
             for ($m = $row.Match($line, $at); $m.Success; $m = $m.NextMatch()) {
-                [void]$rows[$table].Add($m.Groups['id'].Value + "`t" + $m.Groups['at'].Value.Trim("'") + $(if ($list) { "`t" + $m.Groups['status'].Value }))
+                [void]$rows[$table].Add($m.Groups['id'].Value + "`t" + $m.Groups['at'].Value.Trim("'") + $(if ($list) { "`t" + $m.Groups['status'].Value + "`t" + $m.Groups['file'].Value }))
                 $at = $m.Index + $m.Length
             }
             if ($line.Substring($at) -ne ';') { throw "the rows of the table $table in the copy could not be read" }
@@ -189,6 +185,14 @@ function Get-NotCopied($Copied, $Db) {
         $old = @($Copied[$t] | Where-Object { -not $now.Contains($_) }).Count
         if ($new) { $later += "$new $($VisitorTables[$t])" }
         if ($old -and $t -ne 'pledge_likes') { $gone += "$old $($VisitorTables[$t])" }
+    }
+    if ($Copied.ContainsKey('visitor_archives')) { # an archive file that was deleted would open again on the new PC too
+        $had = @($Copied['visitor_archives'] -replace '\t\w+(\t\w+)$', '$1') # without the status
+        $now = @(Read-ArchiveList $Db 'id, started_at, file_state FROM visitor_archives')
+        $new = @($now | Where-Object { ($had -replace '\t\w+$') -notcontains ($_ -replace '\t\w+$') }).Count
+        $old = @($had | Where-Object { $_ -like "*`tpresent" -and $now -notcontains $_ }).Count
+        if ($new) { $later += "$new archive(s)" }
+        if ($old) { $gone += "$old archive file(s)" }
     }
     return [pscustomobject]@{ Later = $later -join ', '; Gone = $gone -join ', ' }
 }
@@ -264,7 +268,7 @@ function Get-ArchivePlaces($Files, [string]$OwnData) {
     foreach ($g in @($Files | Group-Object { Get-PathKey $_.Folder })) {
         $folder = $g.Group[0].Folder -replace '[\x00-\x1f]', '?'
         if (-not $folder) { "$($g.Count) in a folder that is not known" }
-        elseif ($OwnData -and ($g.Name + '\').StartsWith((Get-PathKey $OwnData) + '\', [StringComparison]::Ordinal)) { "$($g.Count) in $folder, but not found there" }
+        elseif ($OwnData -and ($g.Name + '\').StartsWith((Get-PathKey $OwnData) + '\', [StringComparison]::Ordinal)) { "$($g.Count) in $folder, but no file with this name and size is there" }
         else { "$($g.Count) in $folder" }
     }
 }
@@ -286,7 +290,7 @@ function Update-ArchiveFolders($Db, [string]$Data, [string]$Final, [string]$Own)
     if ($unsure) { Write-Note "$unsure archive file(s) of the list fit more than one file here, so their folder was not changed. The page can show them as missing" }
     $missing = @($files | Where-Object { $_.State -eq 'missing' })
     if ($missing.Count) {
-        Write-Note "$($missing.Count) archive file(s) did not come along. The page finds them when they lie in the same folder on this PC:"
+        Write-Note "$($missing.Count) archive file(s) did not come along, or not whole. The page finds them when they lie in the same folder on this PC:"
         foreach ($p in @(Get-ArchivePlaces $missing)) { Write-Info "  $p" }
     }
 }

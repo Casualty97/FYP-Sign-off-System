@@ -47,7 +47,7 @@ try {
         foreach ($f in $ast.FindAll({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -match 'Export|OpenKiosk|PortValue|Import|^Stop-Here' }, $true)) { . ([scriptblock]::Create($f.Extent.Text.Replace('$PSScriptRoot', '$src'))) }
     }
     $real = @{}
-    foreach ($n in @('Read-KioskRows', 'Invoke-Native', 'Protect-KioskFile', 'Move-File', 'Test-TcpOpen', 'Get-Date')) { $real[$n] = (Get-Item "function:$n" -ErrorAction SilentlyContinue).ScriptBlock }
+    foreach ($n in @('Read-KioskRows', 'Invoke-Native', 'Protect-KioskFile', 'Move-File', 'Save-ToDisk', 'Remove-Tree', 'Test-TcpOpen', 'Get-Date')) { $real[$n] = (Get-Item "function:$n" -ErrorAction SilentlyContinue).ScriptBlock }
     $said = New-Object Collections.ArrayList
     foreach ($n in @('Write-Step', 'Write-Ok', 'Write-Info', 'Write-Note', 'Write-Bad')) { Set-Item "function:$n" { param($Text) [void]$said.Add("$Text") } }
     function Test-Said([string]$Like) { return (@($said | Where-Object { $_ -like $Like }).Count -gt 0) }
@@ -93,7 +93,7 @@ elseif ($table -eq 'visitor_archives' -and $null -ne $world.archives) {
     $rows = foreach ($r in @($world.archives | Where-Object { $sql -notlike "*WHERE file_state = 'present'*" -or $_.state -eq 'present' })) {
         $active = @('running', 'deleting', 'cleaning') -contains $r.status
         $line = foreach ($c in $select) {
-            if (@('id', 'started_at', 'status') -contains $c) { $r[$c] }
+            if (@('id', 'started_at', 'status') -contains $c) { $r[$c] } elseif ($c -eq 'file_state') { $r.state }
             elseif ($c -like 'status IN*') { [int]$active }
             elseif ($c -like '*status NOT IN*') {
                 $free = $c -notlike '*IF(NULL = 1,*' -and ($r.lock -ne 'held' -or $c -notlike "*IS_FREE_LOCK(CONCAT(LEFT(DATABASE(), 40), ' archive ', id))*")
@@ -192,7 +192,9 @@ exit 0
     function Find-MySqlDump { return $script:foundDump }
     function Get-Date([string]$Format) { if ($Format) { return $clock.now.ToString($Format) }; return $clock.now }
     function Test-TcpOpen([int]$Port, [string]$Address = '127.0.0.1') { return ($Port -eq $script:open -and $Address -eq $script:openAt) }
-    function Move-File([string]$From, [string]$To) { if ($script:renameFails -eq 'and the older file is lost') { [IO.File]::Delete($To) }; if ($script:renameFails) { throw 'the file could not get its name' }; & $real['Move-File'] $From $To }
+    function Move-File([string]$From, [string]$To) { $script:steps += 'named '; if ($script:renameFails -eq 'and the older file is lost') { [IO.File]::Delete($To) }; if ($script:renameFails) { throw 'the file could not get its name' }; & $real['Move-File'] $From $To }
+    function Save-ToDisk([string]$Path) { $script:steps += $(if ($Path -ceq $out) { 'saved ' } else { 'half saved ' }); & $real['Save-ToDisk'] $Path }
+    function Remove-Tree([string]$Path) { if ($script:treeStays) { return $false }; return (& $real['Remove-Tree'] $Path) }
     function Confirm-Choice($Question, $Default) { if ($NonInteractive) { return $Default }; $script:asked++; if ($script:answer -eq 'enter') { return $Default }; return ($script:answer -eq 'yes') }
     function Invoke-Native([string]$Exe, [string[]]$Arguments, [switch]$Quiet) {
         if ($Exe -like '*mysqldump.exe') {
@@ -202,10 +204,10 @@ exit 0
                 if ($null -eq $world[$t]) { continue }
                 $name = $(if ($t -eq 'archives') { 'visitor_archives' } else { $t }); "CREATE TABLE ``$name`` ("
                 $values = @($world[$t] | ForEach-Object {
-                    if ($t -eq 'archives') { "($($_.id),'$($_.started_at)','manual','$($_.status)','$("$($_.folder)".Replace('\', '\\').Replace("'", "\'"))')" }
+                    if ($t -eq 'archives') { "($($_.id),'$($_.started_at)','manual','$($_.status)','$("$($_.folder)".Replace('\', '\\').Replace("'", "\'"))','$($_.state)')" }
                     else { $n, $at = $(if ($Arguments -contains '--tz-utc') { $_ } else { Get-Shifted $_ }) -split "`t"; "($n,'$at')" }
                 }) -join ','
-                if ($values) { "INSERT INTO ``$name``$(if ($all) { if ($t -eq 'archives') { ' (`id`, `started_at`, `trigger_type`, `status`, `folder`)' } else { ' (`id`, `created_at`)' } }) VALUES $values;" }
+                if ($values) { "INSERT INTO ``$name``$(if ($all) { if ($t -eq 'archives') { ' (`id`, `started_at`, `trigger_type`, `status`, `folder`, `file_state`)' } else { ' (`id`, `created_at`)' } }) VALUES $values;" }
             }
             [IO.File]::WriteAllText((@($Arguments -like '--result-file=*')[0] -replace '^--result-file='), ($lines -join "`n") + "`n")
             $clock.now = $clock.now.AddMinutes(1) # copying takes its time
@@ -223,7 +225,7 @@ exit 0
     function Invoke-Try([hashtable]$Change, [string]$From) {
         $InstallDir = $root; $Source = $From; $OutFile = $out
         $script:world = @{ feedback = @($a, $b); lost_found_reports = @($a); pledge_likes = @($a); archives = @((Get-Archive 1 $here 'in.zip' 5), (Get-Archive 90 'E:\stick' 'old.zip' 5 'deleted')) }
-        $clock.now = [datetime]'2026-12-28 10:00:00'; $script:openAt = '127.0.0.1'; $script:renameFails = ''; $script:breaks = ''; $script:second = $null
+        $clock.now = [datetime]'2026-12-28 10:00:00'; $script:openAt = '127.0.0.1'; $script:renameFails = ''; $script:breaks = ''; $script:second = $null; $script:steps = ''; $script:treeStays = $false
         $script:NonInteractive = $true; $script:open = 0; $script:asked = 0; $script:answer = 'no'; $script:dumped = 0; $script:dumpCode = 0; $script:diskFull = $false
         $script:afterDump = $null; $script:whileCopied = $null; $script:whileLocked = $null; $script:foundDump = Join-Path $root 'mysql\bin\mysqldump.exe'
         foreach ($k in $Change.Keys) { if ($k -ceq 'World') { foreach ($t in $Change.World.Keys) { $script:world[$t] = $Change.World[$t] } } else { Set-Variable -Scope Script -Name $k -Value $Change[$k] } }
@@ -249,6 +251,17 @@ exit 0
     $said.Clear(); [void](Remove-Tree (Open-ImportFile (Join-Path $dir 'older.rpxkdata')).Work)
     Test-That 'a file of an older package is still opened, and the import says that its time is not known' ((Test-Said 'data file from*') -and (Test-Said '*does not say up to when*')) ($said -join ' / ')
 
+    # an older export could lose the .env without a word: then nobody can open the stored emails on the new PC
+    $said.Clear(); $work = (Open-ImportFile $out).Content; Remove-Item (Join-Path $work 'env.txt'); [void](& $real['Invoke-Native'] $Tar @('-cf', (Join-Path $dir 'nokey.tar'), '-C', $work, '.') -Quiet); [void](Remove-Tree (Split-Path $work -Parent))
+    & $real['Protect-KioskFile'] (Join-Path $dir 'nokey.tar') (Join-Path $dir 'nokey.rpxkdata') $env:KIOSK_DATA_PASSPHRASE
+    foreach ($typed in @('nobody', 'no', 'yes')) {
+        $script:NonInteractive = $typed -eq 'nobody'; $script:answer = $typed; $said.Clear(); $end = 'opened'
+        try { $import = Open-ImportFile (Join-Path $dir 'nokey.rpxkdata'); [void](Remove-Tree $import.Work) } catch { $end = "$($_.Exception.Message)" }
+        $rest = @(Get-ChildItem -LiteralPath $dir -Filter 'rpk-import-*').Count
+        Test-That "a data file without the encryption key is only taken when somebody says yes ($typed)" ($end -eq $(if ($typed -eq 'yes') { 'opened' } else { 'STOP:3' }) -and (Test-Said '*no encryption key*') -and $rest -eq 0) "$end, $rest, $($said -join ' / ')"
+    }
+    $script:NonInteractive = $true
+
     foreach ($port in @(3000, 3003)) {
         $code = Invoke-Try @{ open = $port; afterDump = { $world.feedback = @($a, $b, $c) }; whileLocked = { $world.feedback += $d } }
         Test-That "an open kiosk (port $port) without anybody to ask: it says so, goes on and counts until the end" ($code -eq 0 -and $made -eq 'new' -and $asked -eq 0 -and (Test-Said 'the kiosk is open*') -and (Test-Said '*taskbar*press Ctrl+C*') -and (Test-Said '2 sign off(s) came after*') -and -not (Test-Said 'every sign off*')) "exit $code, $($said -join ' / ')"
@@ -272,6 +285,7 @@ exit 0
     }
     $code = Invoke-Try @{ whileLocked = { $world.archives += Get-Run 2 'running' 'held' } }
     Test-That 'an archive that starts when everything is copied changes nothing' ($code -eq 0 -and $made -eq 'new') "exit $code, $($said -join ' / ')"
+    Test-That 'and it is counted with what came after the copy' ((Test-Said '1 archive(s) came after the copy*') -and (Test-Said 'every archive file*up to the copy*') -and -not (Test-Said 'every sign off*')) ($said -join ' / ')
     $code = Invoke-Try @{ World = @{ archives = $null; lost_found_reports = $null } }
     Test-That 'an older database without the list of archives is exported' ($code -eq 0 -and $made -eq 'new' -and -not (Test-Said '*not known*')) "exit $code, $($said -join ' / ')"
 
@@ -309,6 +323,13 @@ exit 0
         $name = $case.Name; $case.Remove('Name'); $code = Invoke-Try $case
         Test-That "no export when somebody deletes $name meanwhile" ($code -eq 3 -and $made -eq 'old' -and -not $left -and (Test-Said "$name*deleted*nothing was exported*again*")) "exit $code, $made, $left, $($said -join ' / ')"
     }
+    # an archive file that somebody deleted, or whose keep time ended, must not come back either
+    foreach ($case in @(@{ Name = 'right after the copy of the database'; afterDump = { $world.archives[0].state = 'deleted' } }, @{ Name = 'when the files are copied'; whileLocked = { $world.archives[0].state = 'expired' } }, @{ Name = 'and the whole line is gone'; whileLocked = { $world.archives = @() } })) {
+        $name = $case.Name; $case.Remove('Name'); $code = Invoke-Try $case
+        Test-That "no export when an archive file is deleted meanwhile: $name" ($code -eq 3 -and $made -eq 'old' -and -not $left -and (Test-Said '1 archive file(s)*deleted*nothing was exported*again*')) "exit $code, $made, $left, $($said -join ' / ')"
+    }
+    $code = Invoke-Try @{ whileLocked = { $world.archives[1].status = 'failed' } }
+    Test-That 'a file that was deleted before the copy, and another status, change nothing' ($code -eq 0 -and $made -eq 'new' -and (Test-Said 'every sign off*')) "exit $code, $($said -join ' / ')"
     $code = Invoke-Try @{ afterDump = { $world.pledge_likes = @() } }
     Test-That 'a like that is taken back changes nothing' ($code -eq 0 -and $made -eq 'new' -and (Test-Said 'every sign off*')) "exit $code, $($said -join ' / ')"
 
@@ -321,23 +342,41 @@ exit 0
         $code = Invoke-Try @{ breaks = $breaks }
         Test-That "$(Split-Path $breaks -Leaf) cannot do its work: no file, and the reason" ($code -eq 1 -and $made -eq 'old' -and -not $left -and (Test-Said '*could not *(*exit code 9)')) "exit $code, $made, $left, $($said -join ' / ')"
     }
+    # another program has a file open for a moment, or for good. Only the settings and one picture are copied one by one
+    foreach ($f in @('backend\.env', 'assets\mine.png')) {
+        $script:held = Join-Path $app $f; $script:holder = $null
+        $code = Invoke-Try @{ afterDump = { $script:holder = [IO.File]::Open($held, 'Open', 'Read', 'None') } }; $holder.Dispose()
+        Test-That "$f cannot be read: no file, and the reason" ($code -eq 1 -and $made -eq 'old' -and -not $left -and (Test-Said "*could not copy*$(Split-Path $f -Leaf)*")) "exit $code, $made, $left, $($said -join ' / ')"
+        $script:tries = 0; function Start-Sleep { if (++$script:tries -eq 2 -and $script:holder) { $script:holder.Dispose() } }
+        $code = Invoke-Try @{ afterDump = { $script:holder = [IO.File]::Open($held, 'Open', 'Read', 'None') } }; $holder.Dispose(); function Start-Sleep { }
+        Test-That "$f is free again after a moment: the export goes on" ($code -eq 0 -and $made -eq 'new') "exit $code, $made, $($said -join ' / ')"
+    }
+    $code = Invoke-Try @{ treeStays = $true }
+    Test-That 'the folder with the unlocked data cannot be deleted: it is named' ($code -eq 0 -and (Test-Said '*rpk-export-*not locked*')) "exit $code, $($said -join ' / ')"
+    $script:treeStays = $false; Get-ChildItem -LiteralPath $dir -Filter 'rpk-export-*' | ForEach-Object { [void](Remove-Tree $_.FullName) }
+    $code = Invoke-Try @{}
+    Test-That 'the new file is on the disk before it takes the place of the older one' ($steps -eq 'half saved named saved ') $steps
     $code = Invoke-Try @{ renameFails = 'yes' }
     Test-That 'the new file cannot get its name: the older one is still there' ($code -eq 1 -and $made -eq 'old' -and -not $left) "exit $code, $made, $left"
-    $code = Invoke-Try @{ renameFails = 'and the older file is lost' }
+    $code = Invoke-Try @{ renameFails = 'and the older file is lost'; whileLocked = { $world.feedback += $c, $d } }
     Test-That 'the older file is lost as well: the new one stays under the name that is said' ($code -eq 1 -and $made -eq 'none' -and $left -like 'out.rpxkdata.*.part' -and (Test-Said "*$left*")) "exit $code, $made, $left, $($said -join ' / ')"
+    Test-That 'and what is not in it is still said, with the name for the new PC' ((Test-Said '2 sign off(s) came after*') -and (Test-Said "*install.cmd -ImportData*$left*")) ($said -join ' / ')
+    [IO.File]::SetLastWriteTime((Join-Path $dir $left), [datetime]::Now.AddDays(-9)); $kept = $left
+    $code = Invoke-Try @{ whileLocked = { $world.feedback = @() } }
+    Test-That 'the next export does not delete it, because it can be the only one' ($code -eq 3 -and $left -eq $kept -and (Test-Said "*$kept*by hand*")) "exit $code, $left, $($said -join ' / ')"
     Remove-Item (Join-Path $dir '*.part')
     $code = Invoke-Try @{ whileLocked = { $script:whileLocked = $null; $script:second = Invoke-Export } }
     Test-That 'two exports at once into one name: both end well, and there is a file' ($code -eq 0 -and $second -eq 0 -and $made -eq 'new' -and -not $left) "exit $code and $second, $made, $left, $($said -join ' / ')"
-    $magic = [Text.Encoding]::ASCII.GetBytes('RPXKDATA1 and more'); $id = [guid]::NewGuid().ToString('N'); $parts = @("a.rpxkdata.$id.part", "young.$id.part", "other.$id.part", 'film.part')
-    foreach ($n in $parts) { [IO.File]::WriteAllBytes((Join-Path $dir $n), $(if ($n -like 'other*') { [byte[]](1, 2, 3) } else { $magic })); [IO.File]::SetLastWriteTime((Join-Path $dir $n), $(if ($n -like 'young*') { [datetime]::Now.AddMinutes(-50) } else { [datetime]::Now.AddMinutes(-70) })) }
+    $id = [guid]::NewGuid().ToString('N'); $parts = @("a.rpxkdata.$id.part", "young.$id.part", 'film.part')
+    foreach ($n in $parts) { [IO.File]::WriteAllText((Join-Path $dir $n), 'half'); [IO.File]::SetLastWriteTime((Join-Path $dir $n), $(if ($n -like 'young*') { [datetime]::Now.AddMinutes(-50) } else { [datetime]::Now.AddMinutes(-70) })) }
     $code = Invoke-Try @{}; $stay = @($parts | Where-Object { Test-Path -LiteralPath (Join-Path $dir $_) })
-    $none = @(Remove-HalfFiles (Join-Path $dir 'not there') 2>&1)
+    $none = @(Show-HalfFiles (Join-Path $dir 'not there') 2>&1)
     Test-That 'a folder that is not there has no half files, and no raw error is on the screen' (-not $none.Count) "$none"
-    Test-That 'the half file of an export that was cut off goes at the next one, and no other file' (($stay -join ' ') -eq ($parts[1..3] -join ' ') -and (Test-Said "*$($parts[0])*")) "$stay, $($said -join ' / ')"
+    Test-That 'the file of an export that was cut off is named and stays. A file of an export that can still work is not named' ($stay.Count -eq 3 -and (Test-Said "*$($parts[0])*by hand*") -and -not (Test-Said "*$($parts[1])*") -and -not (Test-Said '*film.part*')) "$stay, $($said -join ' / ')"
     Remove-Item (Join-Path $dir '*.part')
 
     $code = Invoke-Try @{ World = @{ archives = @((Get-Archive 1 $here 'in.zip' 5), (Get-Archive 2 'E:\stick' 'x.zip' 5), (Get-Archive 3 'e:\Stick\' 'y.zip' 5), (Get-Archive 4 $here.ToUpper() 'gone.zip' 5)) } }
-    Test-That 'archive files in other folders are counted and named' ($code -eq 0 -and (Test-Said '3 archive file(s)*not in the file*') -and (Test-Said '*2 in E:\stick') -and (Test-Said "*1 in $($here.ToUpper()), but not found there")) "exit $code, $($said -join ' / ')"
+    Test-That 'archive files in other folders are counted and named' ($code -eq 0 -and (Test-Said '3 archive file(s)*not in the file*') -and (Test-Said '*2 in E:\stick') -and (Test-Said "*1 in $($here.ToUpper()), but no file with this name and size is there") -and (Test-Said '3 archive file(s)*before you run install.cmd there*')) "exit $code, $($said -join ' / ')"
     $places = @(Get-ArchivePlaces @([pscustomobject]@{ Folder = "E:\a`n   ok    all is well$([char]27)[2J" }, [pscustomobject]@{ Folder = '' }))
     Test-That 'a folder name cannot write a line of its own on the screen, and an empty one is not known' ($places.Count -eq 2 -and $places -contains '1 in E:\a?   ok    all is well?[2J' -and $places -contains '1 in a folder that is not known') ($places -join ' / ')
     $code = Invoke-Try @{ World = @{ archives = @((Get-Archive 1 'D:\older kiosk' 'in.zip' 5), (Get-Archive 2 'E:\stick' 'in.zip' 5)) } }
@@ -367,7 +406,7 @@ exit 0
     $standIn = (Get-Item function:Read-KioskRows).ScriptBlock; Set-Item function:Read-KioskRows $real['Read-KioskRows']
     [IO.File]::WriteAllText((Join-Path $app 'backend\.env'), $envText.Replace('127.0.0.1', '10.9.8.7'))
     $code = Invoke-Try @{ foundDump = (Join-Path $dir 'bin\mysqldump.exe'); open = 3000 } $app
-    Test-That 'without mysql.exe the export works and says three times what is not known' ($code -eq 0 -and $made -eq 'new' -and @($said | Where-Object { $_ -like 'it is not known*' }).Count -eq 3 -and -not (Test-Said 'every sign off*') -and -not (Test-Said 'every archive file*')) "exit $code, $($said -join ' / ')"
+    Test-That 'without mysql.exe the export works and says three times what is not known' ($code -eq 0 -and $made -eq 'new' -and @($said | Where-Object { $_ -like 'it is not known*' }).Count -eq 3 -and -not (Test-Said '*asked again*') -and -not (Test-Said 'every sign off*') -and -not (Test-Said 'every archive file*')) "exit $code, $($said -join ' / ')"
     Test-That 'a database on another PC: the kiosk can be open there too' (Test-Said 'the database is on another PC (10.9.8.7)*') ($said -join ' / ')
     Test-That 'the last words say that nobody knows whether an archive ran' ("$($said[$said.Count - 1])" -like 'it is not known whether an archive of visitor data ran*export again*') "$($said[$said.Count - 1])"
     Test-That 'a project folder is closed in the window of node startAll.js' ((Test-Said '*node startAll.js*press Ctrl+C*') -and -not (Test-Said '*taskbar*')) ($said -join ' / ')
