@@ -17,8 +17,7 @@ const read = (event) => { const text = String(event.message || '').replace(/^[^A
 // Whether a saved sign off shows that this error of the database is over: one of a sign off, or one that stops every question. A locked table of another feature stays locked
 const ofSignOff = (event) => SIGN_OFF_LINES.some((start) => String(event.message).startsWith(start)), endsWithSave = (event) => { const { text, code } = read(event); return ofSignOff(event) || !(WAITS.includes(code) || /(?:^|: )MySQL gave no answer/.test(text)); };
 function partOf(event) {
-    const { text, code } = read(event);
-    if (ROOM.includes(code) || (/ENOSPC|full|space|28/i.test(text) && FULL.test(text))) return 'room'; // also while an email is sent: the full drive is the cause
+    const { text, code } = read(event); if (ROOM.includes(code) || (/ENOSPC|full|space|28/i.test(text) && FULL.test(text))) return 'room'; // also while an email is sent: the full drive is the cause
     if (EMAIL_LINES.some((start) => text.startsWith(start))) return 'email'; if (UPDATE.includes(code)) return 'update';
     if (code === 'ETIMEDOUT' && /(?:^|: )(?:The database (?:does not answer|did not answer|has not yet answered)|MySQL gave no answer)/.test(text)) return 'database'; // the kiosk's own words for it (core/readGuard.js and answerLimit.js). The mail server and others have the same code
     if (/: (?:\d+ statements hang in MySQL, |Connection lost: The server closed the connection|Can't add new command when connection is in closed state)/.test(text)) return 'database';
