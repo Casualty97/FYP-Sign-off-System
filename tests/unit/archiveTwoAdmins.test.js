@@ -399,6 +399,16 @@ test('a page that does not tell what its window said only deletes a file whose r
     assert.equal((await removeFile(id)).status, 200);
 });
 
+test('a run that ended asks for its name no more', async () => {
+    fresh();
+    const end = require('../../backend/features/archive/runLock').hold(7);
+    await wait(3);
+    end();
+    db.asked.length = 0;
+    await wait(40); // its timer comes every 10
+    assert.deepEqual(db.asked, []);
+});
+
 test('the password is asked before the records are counted', async () => {
     const id = await saved();
     db.asked.length = 0;

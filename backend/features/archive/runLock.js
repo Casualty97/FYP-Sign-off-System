@@ -34,6 +34,7 @@ function hold(runId) {
     let connection = null, over = false;
     const drop = () => { if (connection) connection.destroy(); connection = null; };
     const keep = async () => {
+        if (over) return;
         try { if (connection) await connection.query('SELECT 1'); else connection = await take(runId); } catch { drop(); }
         if (over) drop(); else setTimeout(keep, TAKE_AGAIN_MS).unref();
     };
