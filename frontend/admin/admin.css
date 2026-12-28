@@ -11133,7 +11133,7 @@ html:not([data-theme="dark"]) .mt-likely:not(.is-low) { color: color-mix(in srgb
 .mt-file-who { display: flex; flex-wrap: wrap; gap: 2px 0; margin: 8px 0 0 -14px; font-size: 13px; line-height: 1.35; color: var(--wg-soft); clip-path: inset(0 0 0 14px); }
 .mt-file-who span { position: relative; padding-left: 14px; }
 .mt-file-who span::before { content: ""; position: absolute; top: 6px; left: 5px; width: 3px; height: 3px; border-radius: 50%; background: currentColor; }
-.mt-file-body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.08fr); gap: 0 20px; flex: 1 0 auto; margin-top: 7px; }
+.mt-file-body { display: grid; grid-template-columns: minmax(0, 1.08fr) minmax(0, 1fr); gap: 0 20px; flex: 1 0 auto; margin-top: 7px; }
 /* the line shown while the incident is still being read, or when it cannot be found */
 .mt-file-body > div > .mt-soft { margin-top: 8px; font-size: 13px; line-height: 1.36; color: var(--wg-soft); }
 .mt-file-body > div > .mt-file-ep { margin-bottom: 8px; }
@@ -11341,6 +11341,7 @@ dialog.rf-sheet.is-closing::backdrop { animation: rf-fade-out 0.15s ease-in forw
 .mt-short .ui-btn { margin-top: 2px; }
 .mt-fold { margin-top: 8px; font-size: 13px; line-height: 1.36; }
 .mt-fold > summary { cursor: pointer; width: fit-content; }
+.mt-fsec > h4 + .mt-fold { margin-top: 0; }
 .mt-fold > summary span { margin-left: 6px; color: var(--wg-soft); font-variant-numeric: tabular-nums; }
 .mt-fold > summary:focus-visible { outline: 2px solid var(--wg-blue, currentColor); outline-offset: 2px; border-radius: 4px; }
 .mt-fold[open] > summary { margin-bottom: 4px; }
@@ -11356,7 +11357,7 @@ dialog.rf-sheet.is-closing::backdrop { animation: rf-fade-out 0.15s ease-in forw
     /* the colours of the light theme, so a file opened in the dark theme prints the same */
     html.mt-print-file #mt-file { --wg-ink: #000; --wg-soft: #475569; --wg-line: #d5d9df; --wg-well: #f1f3f5; --wg-blue: #2563eb; --wg-green: #059669; --wg-red: #dc2626; --wg-amber: #d97706; --wg-graphite: #475569; --wg-violet: #7c3aed; --mt-hw-disk: #1e293b; --mt-sheet: #fff; --theme-card-bg: #fff; --theme-text-color: #000; --theme-border-color: #d5d9df; position: static; display: block; width: auto; height: auto; padding: 0; overflow: visible; border: 0; border-radius: 0; background: #fff; box-shadow: none; color: #000; animation: none; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
     html.mt-print-file #mt-file .mt-fsec { break-inside: avoid; }
-    /* section 5 can be longer than a page, so only each finding is kept together */
+    /* section 6 can be longer than a page, so only each finding is kept together */
     html.mt-print-file #mt-file .mt-fsec.mt-inv { break-inside: auto; }
     html.mt-print-file #mt-file .mt-inv-find { break-inside: avoid; }
     /* section 7 can have 40 steps, so each step and each result is kept together, a title stays with what follows it, and

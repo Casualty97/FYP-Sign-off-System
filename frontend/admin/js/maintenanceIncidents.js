@@ -68,12 +68,13 @@ function miSet(el, html) {
     const held = active && el.contains(active) && active.dataset && active.dataset.act ? '[data-act="' + active.dataset.act + '"]' + ['inc', 'h'].map((k) => (active.dataset[k] ? '[data-' + k + '="' + active.dataset[k] + '"]' : '')).join('') : null;
     const top = held ? el.scrollTop : 0;
     const opened = el.querySelector('details.mt-proc[open]') !== null;
-    // what a reader opened in the incident file stays open: the folded evidence, and the saved copies by their start time
-    const copies = [...el.querySelectorAll('details[data-k][open]')].map((d) => d.dataset.k);
+    // what a reader opened or closed in the incident file stays that way: the folded evidence, and the saved copies by their
+    // start time. data-d: a fold that is open by itself
+    const turned = new Map([...el.querySelectorAll('details[data-k]')].filter((d) => d.open !== 'd' in d.dataset).map((d) => [d.dataset.k, d.open]));
     mi.html.set(el, html);
     el.innerHTML = html;
     if (opened) el.querySelectorAll('details.mt-proc').forEach((d) => { d.open = true; });
-    if (copies.length) el.querySelectorAll('details[data-k]').forEach((d) => { if (copies.includes(d.dataset.k)) d.open = true; });
+    if (turned.size) el.querySelectorAll('details[data-k]').forEach((d) => { if (turned.has(d.dataset.k)) d.open = turned.get(d.dataset.k); });
     if (held) {
         const again = el.querySelector(held);
         el.scrollTop = top;
@@ -1684,9 +1685,9 @@ function miFileSinceNote(file) {
 // the list never holds
 function miFileChangesNote(file) {
     const cut = file.leftOut || {}, kept = file.notKept || {}, some = (n, one, more) => (n ? [n + ' ' + (n === 1 ? one : more)] : []);
-    const left = [...some(cut.actions, 'admin action', 'admin actions'), ...some(cut.logs, 'line of the server logs', 'different lines of the server logs')];
+    const left = [...some(cut.actions, 'recorded action', 'recorded actions'), ...some(cut.logs, 'line of the server logs', 'different lines of the server logs')];
     return [[
-        left.length ? 'Only the newest ' + file.changes.length + ' rows are shown, admin actions first. Not shown: ' + (file.atLeast ? 'at least ' : '') + left.join(' and ') + '.' : '',
+        left.length ? 'Only the newest ' + file.changes.length + ' rows are shown, recorded actions first. Not shown: ' + (file.atLeast ? 'at least ' : '') + left.join(' and ') + '.' : '',
         miFileUnreadNote(file), miFileSinceNote(file),
         kept.actions ? 'The admin actions are kept for ' + kept.actions + ' days, so older ones may be missing here.' : '',
         kept.logs ? 'The server log lines are kept for ' + kept.logs + ' days, so warnings and errors of that time may be missing here.' : '',
@@ -1694,10 +1695,27 @@ function miFileChangesNote(file) {
     ].filter(Boolean).join(' '), MI_NOT_LISTED];
 }
 
-// a part of the evidence that a reader opens; the line above it says what is inside. It stays open when the file is painted again
-const miFold = (name, title, inner, more) => '<details class="mt-fold" data-k="' + miEsc(mi.fileId + ':' + name) + '"><summary data-act="fold" data-h="' + name + '"><b>' + miEsc(title) + '</b>' + (more ? '<span>' + miEsc(more) + '</span>' : '') + '</summary>' + inner + '</details>';
+// a part of the evidence that a reader opens; the line above it says what is inside. It stays open when the file is painted
+// again. open: it is open by itself
+const miFold = (name, title, inner, more, open) => '<details class="mt-fold" data-k="' + miEsc(mi.fileId + ':' + name) + '"' + (open ? ' data-d open' : '') + '><summary data-act="fold" data-h="' + name + '"><b>' + miEsc(title) + '</b>' + (more ? '<span>' + miEsc(more) + '</span>' : '') + '</summary>' + inner + '</details>';
 // "1 seen, 3 not seen"
 const miCounts = (words) => [...new Set(words)].map((w) => words.filter((x) => x === w).length + ' ' + w.charAt(0).toLowerCase() + w.slice(1)).join(', ');
+
+// "3 recorded actions and 2 different lines of the server logs": the kiosk records its own ones too
+function miChangesSay(changes) {
+    const actions = changes.filter((c) => c.tag === 'Admin actions').length, logs = changes.length - actions;
+    return [actions ? actions + ' recorded action' + (actions === 1 ? '' : 's') : '', logs ? logs + (logs === 1 ? ' line' : ' different lines') + ' of the server logs' : ''].filter(Boolean).join(' and ');
+}
+// Whether the file itself sends the reader to the list of changes: the lines of the server logs are the incident, a step of the
+// advice or a thing to check does, or a changed setting or a job came before earlier incidents of this kind and before this one
+// too. Part 6 says that, and a possible cause under the list can. Its words are not always ours, so one word is enough
+const MI_CHANGED = /settings?|admin action|archive|clean ?up/i;
+function miChangesMarked(file, inc) {
+    const { steps, unknown } = file.guidance || {}, factors = file.investigation && file.investigation.factors;
+    return inc.detector === 'logs' || (Array.isArray(steps) && steps.some((s) => s && s.key === 'changes')) || (Array.isArray(unknown) && unknown.some((u) => u && String(u.check).startsWith('Look in part 4 '))) ||
+        (Array.isArray(factors) && factors.some((f) => f && ['admin', 'job'].includes(f.key) && f.finding && f.more !== false && f.here === true)) ||
+        miCauses(inc).some((c) => MI_CHANGED.test(c.cause));
+}
 
 function miFileChanges(extra, inc) {
     let body;
@@ -1709,15 +1727,23 @@ function miFileChanges(extra, inc) {
         const none = miFileUnreadNote(extra.file) ? 'No changed setting was found in the part that could be read.' : notKept.actions ? 'No record of a change is left.' : notKept.logs || miFileLogsNote(extra.file) ? 'No changed setting was found in these 30 minutes.'
             : 'No changed setting and no logged error was found in these 30 minutes.';
         if (!changes.length) body = '<p>' + miEsc(none) + '</p>' + (note ? '<p class="mt-soft">' + miEsc(note) + '</p>' : '');
-        else body = '<ul class="mt-log">' + changes.map((c) => '<li><time>' + miEsc(miClock(c.at)) + '</time><span>' + miT(c.text) + (c.tag ? '<small>' + miEsc(c.tag) + '</small>' : '') + '</span></li>').join('') + '</ul>' + (note ? '<p class="mt-soft mt-gap">' + miEsc(note) + '</p>' : '');
+        else {
+            // the line of the fold says it once when every row is of the same kind
+            const fold = changes.length > 1, tags = !fold || changes.some((c) => c.tag !== changes[0].tag);
+            const list = '<ul class="mt-log">' + changes.map((c) => '<li><time>' + miEsc(miClock(c.at)) + '</time><span>' + miT(c.text) + (c.tag && tags ? '<small>' + miEsc(c.tag) + '</small>' : '') + '</span></li>').join('') + '</ul>';
+            body = (fold ? miFold('changes', 'In this list', list, miChangesSay(changes), miChangesMarked(extra.file, inc)) : list) + (note ? '<p class="mt-soft mt-gap">' + miEsc(note) + '</p>' : '');
+        }
         body += miFold('never', 'What this list never holds', '<p class="mt-soft">' + miEsc(never) + '</p>');
     }
     const causes = miCauses(inc), when = extra.file ? miClock(extra.file.to) : '';
     const likely = causes.length ? '<div class="mt-gap">' + causes.map(miCauseHtml).join('') + incidentAiNote(inc.advice) + '</div>' : inc.advice ? '<p class="mt-soft mt-gap">No likely cause found.</p>' : '';
-    return '<section class="mt-fsec"><h4><i>1</i>What changed in the 30 minutes before' + miEsc(when && ' ' + when) + '</h4>' + body + likely + '</section>';
+    return '<section class="mt-fsec"><h4><i>' + miFileNo(inc).changes + '</i>What changed in the 30 minutes before' + miEsc(when && ' ' + when) + '</h4>' + body + likely + '</section>';
 }
 
-function miFileReads(extra, data) {
+// a test incident has no part "What visitors met", so the two parts after it move up
+const miFileNo = (inc) => (inc.test || inc.detector === 'test' ? { changes: 3, reads: 4 } : { changes: 4, reads: 5 });
+
+function miFileReads(extra, data, inc = {}) {
     const reading = extra.file ? extra.file.reading : null;
     let body, when = 'at that moment';
     if (extra.error) body = '<p class="mt-soft">The readings could not be read.</p>';
@@ -1731,7 +1757,7 @@ function miFileReads(extra, data) {
             (vals[i] === null ? 'n/a' : vals[i] + '<small>%</small>') + '</b><u><i></i></u></div>').join('') + '</div><p class="mt-soft mt-gap">' +
             (have.some((v) => v >= MI_HIGH) ? 'A reading above ' + MI_HIGH + '% is too high.' : have.length === MI_READS.length ? 'All four were normal.' : 'The readings it has were normal.') + '</p>';
     }
-    return '<section class="mt-fsec"><h4><i>2</i>The readings ' + miEsc(when) + '</h4>' + body + miFileProgrammes(data, extra) + miFileServers(extra) + miFileGuidance(extra) + '</section>';
+    return '<section class="mt-fsec"><h4><i>' + miFileNo(inc).reads + '</i>The readings ' + miEsc(when) + '</h4>' + body + miFileProgrammes(data, extra) + miFileServers(extra) + miFileGuidance(extra) + '</section>';
 }
 
 // the busiest programmes saved when a CPU or memory incident opened (a "programmes" event); the list is of that moment, not
@@ -1940,10 +1966,10 @@ function miFileGuidance(extra) {
         (steps.length ? '<div class="mt-srv mt-guide"><h5>What you can do</h5><ol class="mt-inv-list">' + steps.map((s) => '<li>' + miEsc(s.text) + '</li>').join('') + '</ol>' + (items.length ? '' : note) + '</div>' : '');
 }
 
-// section 5: what visitors met while it was open (maintenanceImpact.js words the server's counts)
+// section 3: what visitors met while it was open (maintenanceImpact.js words the server's counts)
 const miImpactCtx = (inc) => ({ test: Boolean(inc.test || inc.detector === 'test'), short: incidentShort, clock: (ms) => miClock(new Date(ms).toISOString()), at: (ms) => miAt(new Date(ms).toISOString()) });
 function miFileImpact(extra, inc) {
-    const wrap = (inner) => '<section class="mt-fsec mt-imp"><h4><i>5</i>What visitors met</h4>' + inner + '</section>';
+    const wrap = (inner) => '<section class="mt-fsec mt-imp"><h4><i>3</i>What visitors met</h4>' + inner + '</section>';
     if (inc.test || inc.detector === 'test') return '';
     if (extra.error) return wrap('<p class="mt-soft">What visitors met could not be read.</p>');
     if (!extra.file) return wrap('<p class="mt-soft">Counting the sign offs.</p>');
@@ -2018,7 +2044,7 @@ function miFileShort(key, inc, extra, end) {
         ['What happened', effect + (cause ? ' ' + cause : '')],
         ['Is it over', '<b>' + miEsc(over ? { gone: 'Not found any more', old: 'Not checked lately', fixed: 'Fix ran, checks passed' }[over] : end[1]) + '.</b> ' + miEsc(end[2]), true],
         test ? null : ['What visitors met', extra.error ? 'It could not be read.' : !extra.file ? 'Counting the sign offs.' : met ? met.lead : ''],
-        ['What to do', done ? none + (g && Array.isArray(g.steps) && g.steps.length && !false0 ? ' To find the cause, see "What you can do" in part 2.' : '')
+        ['What to do', done ? none + (g && Array.isArray(g.steps) && g.steps.length && !false0 ? ' To find the cause, see "What you can do" in part 5.' : '')
             : go === 'running' ? 'Nothing now. The fix is running or being checked.' : rest ? none : miCardOf(miData(key)) || '<button type="button" class="ui-btn ui-btn-primary" data-act="to-panel" data-inc="' + miEsc(key) + '">' + (go === 'offer' ? 'Show the fix to approve' : 'Show the next step') + '</button>', !done && !rest && go !== 'running']
     ].filter((row) => row && row[1]);
     return '<dl class="mt-short">' + rows.map(([name, text, html]) => '<div><dt>' + name + '</dt><dd>' + (html ? text : miEsc(text)) + '</dd></div>').join('') + '</dl>';
@@ -2051,17 +2077,18 @@ function miPaintFile() {
     const who = '<p class="mt-file-who"><span>' + miEsc(logged) + '</span><span>' + miEsc(approved) + '</span><span>' + miEsc(miFixResult(inc, data)) + '</span>' +
         (seen > 1 ? '<span>Seen ' + miTimes(seen) + ', last ' + miEsc(miAt(inc.last_seen_at)) + '</span>' : '') + '</p>';
     const steps = miFileSteps(inc, data);
-    const did = '<section class="mt-fsec"><h4><i>3</i>What the kiosk did</h4>' + (steps.length
+    const did = '<section class="mt-fsec"><h4><i>1</i>What the kiosk did</h4>' + (steps.length
         ? '<ul class="mt-log is-steps">' + steps.map(([cls, at, text]) => '<li' + (cls ? ' class="' + cls + '"' : '') + '><i></i><time>' + miEsc(miClock(at)) + '</time><span>' + miT(text) + '</span></li>').join('') + '</ul>'
         : '<p class="mt-soft">' + (data ? 'Nothing is written down for this incident.' : mi.loading.has(key) ? 'Reading what the kiosk did.' : 'What the kiosk did could not be read.') + '</p>') + '</section>';
-    const ended = '<section class="mt-fsec"><h4><i>4</i>How it ended</h4><p><b>' + miEsc(end[1]) + '.</b></p><p>' + miEsc(end[2]) + '</p>' + miFileFixProof(fix) + miFileProof(extra, inc) + '</section>';
+    const ended = '<section class="mt-fsec"><h4><i>2</i>How it ended</h4><p><b>' + miEsc(end[1]) + '.</b></p><p>' + miEsc(end[2]) + '</p>' + miFileFixProof(fix) + miFileProof(extra, inc) + '</section>';
     // section 7: what staff checked with the step by step help for a slow database (maintenanceGuide.js), '' for other incidents
     const checked = typeof maintenanceGuide !== 'undefined' ? maintenanceGuide.file(key, data) : '';
     // one main button: the next step while there is one, printing after that
     const short = miFileShort(key, inc, extra, end);
     const foot = '<div class="mt-file-foot"><button type="button" class="ui-btn ui-btn-' + (short.includes('data-act="to-panel"') ? 'secondary' : 'primary') + '" data-act="print">Print the report</button>' +
         '<button type="button" class="ui-btn ui-btn-secondary" data-act="to-incidents">Copy incident link</button>' + miTwinButton(inc, 'ui-btn ui-btn-secondary') + '<span>Kept with the incident on this page</span></div>';
-    const html = head + short + who + '<div class="mt-file-body"><div>' + note + miFileChanges(extra, inc) + miFileReads(extra, data) + '</div><div>' + did + ended + miFileImpact(extra, inc) + '</div>' + miFileHistory(extra, inc) + checked + '</div>' + foot;
+    // first what happened, then what could explain it
+    const html = head + short + who + '<div class="mt-file-body"><div>' + note + did + ended + miFileImpact(extra, inc) + '</div><div>' + miFileChanges(extra, inc) + miFileReads(extra, data, inc) + '</div>' + miFileHistory(extra, inc) + checked + '</div>' + foot;
     if (miSet(file, html)) {
         file.querySelectorAll('.mt-read[data-v]').forEach((el) => {
             const bar = el.querySelector('u > i');
