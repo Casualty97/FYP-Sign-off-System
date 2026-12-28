@@ -5498,6 +5498,12 @@ setTimeout(() => {
 // <Jun Kai end>
 
 // <Jun Kai start>
+// The whole data folder can be lost: then only the database tells that these are not the saved settings. A save must know it,
+// because it makes the built in settings the chosen ones
+function knowsCopy(req, res, next) {
+  return parametersConfigStore.checkCopy(askRows).then(() => next(), () => (req.method === 'GET' ? next()
+    : res.status(503).json({ success: false, error: 'Nothing was saved. It could not be checked whether the saved kiosk settings were lost. Try again in a minute.' })));
+}
 // A save of only some kiosk settings (the wall layout, a tree picture) writes all the others again too. While those are only
 // the built in ones, because the settings file cannot be used, it is refused. The Kiosk Settings page sends all its groups
 function onlySavedSettings(req, res, next) {
@@ -5509,14 +5515,14 @@ function onlySavedSettings(req, res, next) {
   if (!rest && changedMeanwhile(res, sent, parameters, { parameters })) return; // the page asks which value to keep
   next();
 }
-router.put(['/parameters', '/parameters/*rest'], auth.requireAdmin, onlySavedSettings);
-router.post('/parameters/*rest', auth.requireAdmin, onlySavedSettings);
-router.delete('/parameters/*rest', auth.requireAdmin, onlySavedSettings);
+router.put(['/parameters', '/parameters/*rest'], auth.requireAdmin, knowsCopy, onlySavedSettings);
+router.post('/parameters/*rest', auth.requireAdmin, knowsCopy, onlySavedSettings);
+router.delete('/parameters/*rest', auth.requireAdmin, knowsCopy, onlySavedSettings);
 // <Jun Kai end>
 
 // GET /api/admin/parameters
 // Load all system parameters
-router.get('/parameters', auth.requireAuth, (req, res) => {
+router.get('/parameters', auth.requireAuth, knowsCopy, (req, res) => { // <Jun Kai/> knowsCopy
   try {
     const config = parametersConfigStore.readParametersConfig();
     res.json({ 

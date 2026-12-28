@@ -145,6 +145,29 @@ test('the whole data folder is lost: a sign off that is older than the settings 
     assert.deepEqual([photos(), store.readNote().builtIn], [[2], true]);
 });
 
+test('the page and a save ask the database themselves, also before the first clean up after a start', async () => {
+    const one = { feedbackMessages: { thankYouTitle: 'Bye' } }, old = Date.now() - 10 * DAY;
+    copied(false, old);
+    signOff(2, 11);
+    assert.match((await send('GET', '/parameters')).body.problem, /was lost, and the built in one was copied in its place/);
+    for (const [method, url, body] of [['PUT', '/parameters', one], ['PUT', '/parameters/tree-stage', { stage: 1 }], ['POST', '/parameters/reset', {}], ['DELETE', '/parameters/leaves/a.png', {}]]) {
+        copied(false, old);
+        const { status, body: { error, builtIn } } = await send(method, url, body);
+        assert.deepEqual([status, builtIn], [409, true], url);
+        assert.match(error, /^Nothing was saved\. .*was lost/);
+        assert.ok(fs.existsSync(NOTE) && fs.readFileSync(FILE).equals(BUILT_IN), 'the built in settings are not called the chosen ones');
+    }
+    copied(false, old);
+    db.before = (sql) => (/created_at < \?/.test(sql) ? new Error('made up') : null);
+    const save = await send('PUT', '/parameters', one);
+    assert.deepEqual([save.status, save.body.error, fs.existsSync(NOTE)], [503, 'Nothing was saved. It could not be checked whether the saved kiosk settings were lost. Try again in a minute.', true]);
+    assert.equal((await send('GET', '/parameters')).status, 200, 'the page still opens');
+    db.before = () => null;
+    db.clear();
+    signOff(1, 9);
+    assert.deepEqual([(await send('GET', '/parameters')).body.problem, (await send('PUT', '/parameters', one)).status], [null, 200], 'a new kiosk saves as before');
+});
+
 test('it is not known whether the kiosk is new, or what the note says: nothing is deleted', async () => {
     copied(false, Date.now() - 10 * DAY);
     signOff(1, 9);
