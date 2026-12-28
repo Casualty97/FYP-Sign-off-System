@@ -116,7 +116,7 @@ How a job that did not run is kept from looking green:
   the step that loads its files is not repeated. A unit test looks at both.
 - On Windows git sometimes freezes altogether, and those two settings cannot end that (three jobs of 28 December 2026 stood
   still for 15 to 38 minutes). So every checkout on Windows, in `ci.yml`, `capacity.yml` and `release.yml`, has a limit of
-  3 minutes and one second try. A good checkout took 36 seconds at most (412 of them from 26 to 28 December 2026). The second
+  3 minutes and one second try. A good checkout took less than 40 seconds (412 of them from 26 to 28 December 2026). The second
   try clears away what the first one left and loads everything again, and when it fails too, the job is red. A job that needed
   it stays green and shows the error "has timed out after 3 minutes" on the page of the run. A unit test checks that both
   tries are there and load the same files. A new job on Windows needs both.

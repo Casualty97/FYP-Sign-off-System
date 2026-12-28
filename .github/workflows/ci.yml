@@ -43,7 +43,7 @@ env:
 # a download that brought less than 1000 bytes a second for 30 seconds, and actions/checkout tries it again. The jobs with a
 # sparse checkout must not have them: their files come in a second step that actions/checkout does not repeat.
 # On Windows git sometimes freezes altogether, and these settings cannot end that (three jobs of 28 December 2026 stood still
-# for 15 to 38 minutes). So a checkout there has a limit of 3 minutes and one second try; a good one took 36 seconds at most.
+# for 15 to 38 minutes). So a checkout there has a limit of 3 minutes and one second try; a good one took less than 40 seconds.
 # The second try first removes what the stopped git left behind. When it fails as well, the job is red.
 # <Jun Kai end>
 jobs:
