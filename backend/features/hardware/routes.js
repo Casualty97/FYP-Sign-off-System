@@ -18,7 +18,7 @@ const ranges = require('./ranges');
 const dailyStore = require('./daily');
 const live = require('./live'); // <Jun Kai/>
 const { cpuInfo } = require('./collect');
-const { hourlyDisk } = require('./diskPoints');
+const predict = require('../maintenance/predict');
 const { logAudit } = require('../../core/audit');
 const { changedMeanwhile } = require('../../core/olderPage');
 
@@ -98,8 +98,6 @@ async function stepForecast(current) {
     const history = forecast.unbrokenRun(buckets, FORECAST_BUCKET_SECONDS * 1000); // <Jun Kai/> shared with the replay check
     const lastT = history.length ? history[history.length - 1].t : null;
     const stamp = (series) => series && { ...series, points: series.points.map((p, i) => ({ t: lastT + (i + 1) * FORECAST_BUCKET_SECONDS * 1000, ...p })) };
-    // the disk size too, because the short run above is empty when the samples stopped before its window
-    const { points: diskPoints, totalGb: diskTotal } = await hourlyDisk();
     // <Jun Kai start>
     const replay = await replayChecks(current, horizonHours);
     const part = (key) => forecast.keepIfChecked(stamp(forecast.holtForecast(history.map((p) => p[key]), steps)), replay[key]);
@@ -112,27 +110,19 @@ async function stepForecast(current) {
         cpu: part('cpu'),
         memory: part('memory'),
         gpu: part('gpu'),
-        replay,
-        ...diskPart(diskPoints, diskTotal)
+        replay
     };
     // <Jun Kai end>
 }
 
-// the disk full date only once there are readings on DISK_READY_DAYS days; until then diskWait says how far along they
-// are. The dates are counted from the newest reading (diskNow counts the days from now to them)
 const DISK_METHOD = 'Disk: the average step from one day to the next, over the last 30 days and over the last 7, whichever is faster; a single jump, up to three clean ups and big files that came and went are left out.';
-function diskPart(points, totalGb) {
-    const fit = forecast.diskForecast(points, totalGb);
-    return {
-        disk: forecast.diskReady(fit) ? fit : null,
-        diskWait: { readyDays: forecast.DISK_READY_DAYS, recordedDays: fit ? fit.recordedDays : 0 }
-    };
-}
-
-function diskNow(disk, now) {
-    if (!disk) return disk;
-    const left = (date) => forecast.daysUntil(date, disk.measuredAt, now);
-    return { ...disk, ...forecast.ageOf(disk, now), daysUntilFull: left(disk.fullAt), daysLow: left(disk.earliestAt), daysHigh: left(disk.latestAt) };
+// The disk part is the one answer of the product (maintenance/predict.js), the same as on the Maintenance page. It has a date only
+// once there are readings on DISK_READY_DAYS days; until then diskWait says how far along they are. No diskWait: not read
+async function diskPart() {
+    const disk = await predict.current();
+    if (!disk) return { disk: null, diskWait: null };
+    if (disk.state === 'learning') return { disk: null, diskWait: { readyDays: disk.readyDays, recordedDays: disk.recorded } };
+    return { disk: { ...disk, daysUntilFull: disk.days, lastUsedGb: disk.usedGb }, diskWait: { readyDays: disk.readyDays, recordedDays: disk.readyDays } };
 }
 
 // More than 2 days ahead: one average per day that has at least an hour of samples (closed days are left out)
@@ -145,8 +135,6 @@ async function dailyForecast(current) {
     const enough = Math.ceil(3600 / current.intervalSeconds);
     const everyDay = (await longRows(windowDays * 86400, 86400)).filter((p) => p.t <= Date.now()); // no day to come (diskPoints.js)
     const daily = everyDay.filter((p) => p.n >= enough);
-    // the disk from the same hourly points as every other page, so its full date is the same at every forecast length
-    const { points: diskPoints, totalGb: diskTotal } = await hourlyDisk();
     // <Jun Kai start> CPU, memory and GPU this far ahead cannot be replayed against enough past stretches (48 of them
     // would need months of history), so they get no forecast line, only the spread of the daily averages (17 Dec 2026)
     const replay = {};
@@ -160,8 +148,7 @@ async function dailyForecast(current) {
         cpu: null,
         memory: null,
         gpu: null,
-        replay,
-        ...diskPart(diskPoints, diskTotal)
+        replay
     };
     // <Jun Kai end>
     longCache = { key, at: Date.now(), value };
@@ -208,7 +195,7 @@ function readHorizon(value, saved) {
 
 async function buildForecast(current) {
     const body = forecast.usesDailyAverages(current.forecastHours) ? await dailyForecast(current) : await stepForecast(current);
-    return { ...body, disk: diskNow(body.disk, Date.now()), horizonHours: current.forecastHours, check: describeCheck(current, await sampleHistory()) };
+    return { ...body, ...(await diskPart()), horizonHours: current.forecastHours, check: describeCheck(current, await sampleHistory()) };
 }
 
 router.get('/overview', auth.requireAuth, async (req, res) => {
