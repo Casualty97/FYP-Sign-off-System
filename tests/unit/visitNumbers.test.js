@@ -59,7 +59,7 @@ test('without a name or an email the photo decides, and without it there is no n
     const quick = visits.tap({ photoId: id(2) }, assert.fail); quick.saved(); await quick.ready;
     assert.equal(quick.visit(), `${RUN}-2`);
     assert.equal((await of({ photoId: id(2) })).visit(), `${RUN}-3`);
-    for (const userData of [null, undefined, {}, { name: 'Ann Lee' }, { email: 'ann@example.com' }, { name: ' ', email: 'ann@example.com' }, { name: ['Ann'], email: { a: 1 } }]) assert.deepEqual([visits.tap(userData).visit(), visits.tap(userData).ready], [null, null], JSON.stringify(userData));
+    for (const userData of [null, undefined, {}, { name: 'Ann Lee' }, { email: 'ann@example.com' }, { name: ' ', email: 'ann@example.com' }, { name: ['Ann'], email: { a: 1 } }]) assert.deepEqual([visits.tap(userData, assert.fail).visit(), visits.tap(userData, assert.fail).ready], [null, null], JSON.stringify(userData));
     // two without a name have nothing in common by that
     assert.deepEqual([(await of({ email: 'x@example.com', photoId: id(0) })).visit(), (await of({ email: 'y@example.com', photoId: id(2) })).visit()], [`${RUN}-1`, `${RUN}-3`]);
     const empty = make(), two = [empty.tap({ email: 'x@example.com', photoId: id(0) }), empty.tap({ email: 'y@example.com', photoId: id(2) })];
