@@ -95,6 +95,7 @@ test('a normal sign off is saved, answered, told to the walls and emailed', asyn
     assert.equal((await signOff(kiosk)).status, 200);
     assert.deepEqual([kiosk.commits, kiosk.told, kiosk.mails.length], [1, 1, 1]);
     assert.deepEqual(kiosk.table.map((r) => [r.outcome, r.feedback_id !== null, r.email_state]), [['saved', true, 'sent']]);
+    assert.ok(kiosk.queries.every(({ sql }) => !/^SELECT email_sent, photo_path/.test(sql)), 'only a second tap reads its record before the email');
     assert.deepEqual([kiosk.impact().saved, kiosk.impact().failed], [1, 0]);
 });
 
