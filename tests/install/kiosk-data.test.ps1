@@ -10,7 +10,8 @@ param([switch]$Once)
 . (Join-Path $PSScriptRoot '..\..\scripts\install\package\KioskCommon.ps1')
 . (Join-Path $PSScriptRoot '..\..\scripts\install\package\KioskData.ps1')
 $ErrorActionPreference = 'Stop'
-$dir = Join-Path $env:TEMP ('rpk-datatest-' + [guid]::NewGuid().ToString('N'))
+$temp = $env:TEMP
+$dir = Join-Path $temp ('rpk-datatest-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $dir | Out-Null
 $fails = 0
 try {
@@ -134,7 +135,7 @@ try {
     $envText = "DB_HOST=127.0.0.1`nDB_PORT=3307`nDB_USER=u`nDB_PASSWORD=x`nDB_NAME=d`nPORT=3000`n"
     [IO.File]::WriteAllText((Join-Path $app 'backend\.env'), $envText)
     Save-InstallInfo $root ([pscustomobject]@{ build = 7; mode = 'process'; mysqlPort = 3307 })
-    $here = Join-Path $app 'backend\data\archives'
+    $here = Join-Path ([IO.Path]::GetFullPath($app)) 'backend\data\archives' # as the export writes it: on a runner TEMP is a short name (RUNNER~1)
     $env:KIOSK_DATA_PASSPHRASE = 'made up passphrase'
     $env:TEMP = $dir
     function Start-KioskMySql { return $true }
@@ -170,7 +171,7 @@ try {
         return $code
     }
     $code = Invoke-Try @{}
-    Test-That 'an export of a closed kiosk says so, and that nothing is missing' ($code -eq 0 -and $made -eq 'new' -and -not $left -and (Test-Said '*kiosk on this PC is closed*') -and (Test-Said 'no sign off came after*') -and (Test-Said 'every archive file*is in the file')) "exit $code, $left, $($said -join ' / ')"
+    Test-That 'an export of a closed kiosk says so, and that nothing is missing' ($code -eq 0 -and $made -eq 'new' -and -not $left -and (Test-Said '*kiosk on this PC is closed*') -and (Test-Said 'every sign off*is in the file') -and (Test-Said 'every archive file*is in the file')) "exit $code, $left, $($said -join ' / ')"
     $up = @($said | Where-Object { $_ -match 'holds the sign offs up to (\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)\. Later ones' } | ForEach-Object { $Matches[1] })[0]
     Test-That 'the last lines name the time of the copy' ([bool]$up) ($said -join ' / ')
     $said.Clear(); $import = Open-ImportFile $out
@@ -184,7 +185,7 @@ try {
 
     foreach ($port in @(3000, 3003)) {
         $code = Invoke-Try @{ open = $port; afterDump = { $world.feedback = @($a, $b, $c) }; whileLocked = { $world.feedback += $d } }
-        Test-That "an open kiosk (port $port) without anybody to ask: it says so, goes on and counts until the end" ($code -eq 0 -and $made -eq 'new' -and $asked -eq 0 -and (Test-Said 'the kiosk is open*') -and (Test-Said '*press Ctrl+C*') -and (Test-Said '2 sign off(s) came after*') -and -not (Test-Said 'no sign off came*')) "exit $code, $($said -join ' / ')"
+        Test-That "an open kiosk (port $port) without anybody to ask: it says so, goes on and counts until the end" ($code -eq 0 -and $made -eq 'new' -and $asked -eq 0 -and (Test-Said 'the kiosk is open*') -and (Test-Said '*press Ctrl+C*') -and (Test-Said '2 sign off(s) came after*') -and -not (Test-Said 'every sign off*')) "exit $code, $($said -join ' / ')"
     }
     $code = Invoke-Try @{ open = 3000; NonInteractive = $false }
     Test-That 'a person who wants to close the kiosk first stops here: nothing was copied' ($code -eq 3 -and $asked -eq 1 -and $dumped -eq 0 -and $made -eq 'old') "exit $code, asked $asked, copies $dumped, $made"
@@ -193,10 +194,10 @@ try {
 
     $working = "2`t2026-12-28 05:00:00`t1"; $ended = "2`t2026-12-28 05:00:00`t0"
     $code = Invoke-Try @{ World = @{ runs = @("1`t2026-12-01 05:00:00`t0", $working) } }
-    Test-That 'no export while an archive runs: nothing is copied and an older file stays' ($code -eq 3 -and $dumped -eq 0 -and $made -eq 'old' -and -not $left -and (Test-Said 'an archive of visitor data is running*Try again when it has finished')) "exit $code, $made, $left, $($said -join ' / ')"
+    Test-That 'no export while an archive runs: nothing is copied and an older file stays' ($code -eq 3 -and $dumped -eq 0 -and $made -eq 'old' -and -not $left -and (Test-Said 'an archive of visitor data is running*so nothing was exported. Try again when it has finished')) "exit $code, $made, $left, $($said -join ' / ')"
     foreach ($case in @(@{ Name = 'started and ended after the copy of the database'; afterDump = { $world.runs += $ended } }, @{ Name = 'started while the files were copied and still runs'; whileCopied = { $world.runs = @("1`t2026-12-01 05:00:00`t0", $working) } }, @{ Name = 'was the first one after the list was emptied'; afterDump = { $world.runs = @("1`t2026-12-28 05:00:00`t0") } })) {
         $name = $case.Name; $case.Remove('Name'); $code = Invoke-Try $case
-        Test-That "no export when an archive $name" ($code -eq 3 -and $made -eq 'old' -and -not $left -and (Test-Said 'an archive of visitor data ran during the export*')) "exit $code, $made, $left, $($said -join ' / ')"
+        Test-That "no export when an archive $name" ($code -eq 3 -and $made -eq 'old' -and -not $left -and (Test-Said 'an archive of visitor data ran during the export*so nothing was exported. Try again when it has finished')) "exit $code, $made, $left, $($said -join ' / ')"
     }
     $code = Invoke-Try @{ whileLocked = { $world.runs += $working } }
     Test-That 'an archive that starts when everything is copied changes nothing' ($code -eq 0 -and $made -eq 'new') "exit $code, $($said -join ' / ')"
@@ -206,7 +207,7 @@ try {
     $code = Invoke-Try @{ afterDump = { $world.down = $true } }
     Test-That 'MySQL is gone before the files are copied: nobody can say whether an archive ran, so there is no file' ($code -eq 1 -and $made -eq 'old' -and -not $left -and (Test-Said 'nobody can say*')) "exit $code, $made, $left, $($said -join ' / ')"
     $code = Invoke-Try @{ whileLocked = { $world.down = $true } }
-    Test-That 'MySQL is gone before the count: not known, and never none' ($code -eq 0 -and $made -eq 'new' -and (Test-Said 'it is not known how many sign offs came after*') -and -not (Test-Said 'no sign off came*')) "exit $code, $($said -join ' / ')"
+    Test-That 'MySQL is gone before the count: not known, and never none' ($code -eq 0 -and $made -eq 'new' -and (Test-Said 'it is not known how many sign offs came after*') -and -not (Test-Said 'every sign off*')) "exit $code, $($said -join ' / ')"
     $code = Invoke-Try @{ dumpCode = 2 }
     Test-That 'a copy that breaks off gives no file' ($code -eq 1 -and $made -eq 'old' -and -not $left) "exit $code, $made, $left"
     $code = Invoke-Try @{ diskFull = $true }
@@ -222,11 +223,11 @@ try {
     $standIn = (Get-Item function:Read-KioskRows).ScriptBlock; Set-Item function:Read-KioskRows $real['Read-KioskRows']
     [IO.File]::WriteAllText((Join-Path $app 'backend\.env'), $envText.Replace('127.0.0.1', '10.9.8.7'))
     $code = Invoke-Try @{ foundDump = (Join-Path $dir 'bin\mysqldump.exe') } $app
-    Test-That 'without mysql.exe the export works and says three times what is not known' ($code -eq 0 -and $made -eq 'new' -and @($said | Where-Object { $_ -like 'it is not known*' }).Count -eq 3 -and -not (Test-Said 'no sign off*') -and -not (Test-Said 'every archive file*')) "exit $code, $($said -join ' / ')"
+    Test-That 'without mysql.exe the export works and says three times what is not known' ($code -eq 0 -and $made -eq 'new' -and @($said | Where-Object { $_ -like 'it is not known*' }).Count -eq 3 -and -not (Test-Said 'every sign off*') -and -not (Test-Said 'every archive file*')) "exit $code, $($said -join ' / ')"
     Test-That 'a database on another PC: the kiosk can be open there too' (Test-Said 'the database is on another PC (10.9.8.7)*') ($said -join ' / ')
     Set-Item function:Read-KioskRows $standIn
 } catch { "FAIL the test itself stopped: $($_.Exception.Message) at line $($_.InvocationInfo.ScriptLineNumber)"; $fails++ }
-finally { Remove-Item $dir -Recurse -Force }
+finally { $env:TEMP = $temp; $env:KIOSK_DATA_PASSPHRASE = $null; Remove-Item $dir -Recurse -Force }
 "$fails failure(s) in PowerShell $($PSVersionTable.PSVersion)"
 if (-not $Once) {
     $other = $(if ($PSVersionTable.PSEdition -eq 'Core') { 'powershell.exe' } else { 'pwsh.exe' })

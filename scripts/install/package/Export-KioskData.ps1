@@ -50,9 +50,9 @@ function Confirm-OpenKiosk([string]$Kind, [int]$Port, [string]$DbHost) {
     Write-Info 'Nothing was exported. Close the kiosk and run export-data.cmd again.'
     return $false
 }
-$MixedFile = 'The file would have records without their photos, or a list without its zip files, so nothing was exported'
 
 function Invoke-Export {
+    $mixed = 'The file would have records without their photos, or a list without its zip files, so nothing was exported'
     Write-Host ''
     Write-Host 'RP Xperience Centre Kiosk: export the data for another PC' -ForegroundColor White
     $build = $null
@@ -109,7 +109,7 @@ function Invoke-Export {
         $runs = $null
         try { $runs = @(Get-ArchiveRuns $db) } catch { Write-Note "it is not known whether an archive of visitor data runs during this export: $($_.Exception.Message). Look at the page Visitor Data Archive: when one ran, export again" }
         if (@($runs | Where-Object { $_ -like "*`t1" }).Count) {
-            Write-Bad "an archive of visitor data is running. $MixedFile. Try again when it has finished"
+            Write-Bad "an archive of visitor data is running. $mixed. Try again when it has finished"
             Write-Info 'If the kiosk is closed, start it once: it ends an archive that was cut off by itself.'
             return $ExitRefused
         }
@@ -149,7 +149,7 @@ function Invoke-Export {
                     Start-Sleep -Seconds 2
                 }
             }
-            if (@($now | Where-Object { $runs -notcontains $_ }).Count) { Write-Bad "an archive of visitor data ran during the export. $MixedFile. Try again when it has finished"; return $ExitRefused }
+            if (@($now | Where-Object { $runs -notcontains $_ }).Count) { Write-Bad "an archive of visitor data ran during the export. $mixed. Try again when it has finished"; return $ExitRefused }
         }
         Write-Ok "settings, archives, $photos photo file(s) and $($assets.Count) uploaded picture(s)"
         $outside = $null
@@ -172,9 +172,9 @@ function Invoke-Export {
         Write-Step 'What is not in the file'
         try {
             $later = Get-NotCopied (Get-CopiedRows (Join-Path $content 'database.sql') @($VisitorTables.Keys)) $db
-            if ($later) { Write-Note "$later came after the copy of the database started ($copied). To take them along, close the kiosk and run export-data.cmd again" }
-            else { Write-Ok "no sign off came after the copy of the database started ($copied) until now ($(Get-Date -Format 'HH:mm:ss'))" }
-        } catch { Write-Note "it is not known how many sign offs came after the copy of the database started ($copied): $($_.Exception.Message)" }
+            if ($later) { Write-Note "$later came after the copy of the database ($copied). To take them along, close the kiosk and run export-data.cmd again" }
+            else { Write-Ok "every sign off, lost and found report and like until now ($(Get-Date -Format 'HH:mm:ss')) is in the file" }
+        } catch { Write-Note "it is not known how many sign offs came after the copy of the database ($copied): $($_.Exception.Message)" }
         if ($null -eq $outside) { Write-Note 'it is not known whether there are archive files in other folders, for example on a USB stick. Look at the page Visitor Data Archive' }
         elseif ($outside.Count) {
             Write-Note "$($outside.Count) archive file(s) of the page Visitor Data Archive are not in the file. Copy them by hand, into the same folder on the new PC:"

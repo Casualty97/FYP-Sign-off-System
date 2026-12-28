@@ -338,7 +338,7 @@ try {
         # PowerShell runs a .cmd through cmd.exe and quotes it right (cmd /c "..." with several quoted paths loses quotes)
         $text = (& (Join-Path $Root 'app\export-data.cmd') -OutFile $export -NonInteractive 2>&1 | ForEach-Object { Write-Host "     | $_"; "$_" }) -join "`n"
         Test-That 'export-data.cmd makes the locked data file' ($LASTEXITCODE -eq 0 -and (Test-Path $export)) "exit $LASTEXITCODE"
-        Test-That 'it says that the kiosk is open, that nobody signed off later and which archive file is not in the file' ($text -match 'the kiosk is open' -and $text -match 'no sign off came after the copy' -and $text -match '1 archive file\(s\)' -and $text -match '1 in .*USB stick') 'not said'
+        Test-That 'it says that the kiosk is open, that nobody signed off later and which archive file is not in the file' ($text -match 'the kiosk is open' -and $text -match 'every sign off, .* is in the file' -and $text -match '1 archive file\(s\)' -and $text -match '1 in .*USB stick') 'not said'
 
         # the same script in PowerShell 7, with a closed kiosk and a visitor whose sign off is still being saved during the copy
         [void](Stop-KioskServers $Root)
