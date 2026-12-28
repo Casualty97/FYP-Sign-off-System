@@ -605,12 +605,33 @@ function honestThen({ lines, short }) {
     if (none && some(checks, /^What it found then could not be read/)) assert.match(short, /could not be read/);
     if (none && !record.some((l) => l.tone === 'none') && checks.every((l) => l.tone === 'none')) assert.match(short, /check|be read|a false alarm/);
 }
+function honestAfter({ lines, short, sub }) {
+    const faults = lines.filter((l) => l.id), isFound = (l) => /^(?:A check found it|It was only found out)/.test(l.text), end = lines.at(-1).text, own = lines.filter((l) => !l.name).slice(0, -1);
+    const before = new Set(faults.filter((l) => !isFound(l) && !/^Staff marked it/.test(l.text)).map((l) => l.id)), found = faults.filter(isFound), ids = new Set(found.map((l) => l.id).filter((id) => !before.has(id)));
+    const says = Number((/(?:^|, |and )(\d+) (?:more )?faults? (?:was|were) found/.exec(short) || [])[1] || 0);
+    assert.equal(says, ids.size, 'the number of faults that were found: ' + short);
+    if (/ more fault/.test(short)) assert.ok(before.size, short);
+    if (!ids.size && found.length) assert.match(short, /came back/);
+    // "no fault was found" is only said when the last line says it, and never alone beside something that is missing
+    const none = /no (?:other )?fault was found/.test(short);
+    if (none) assert.ok(!found.length && !faults.some((l) => /^It got worse/.test(l.text)) && /no (?:other )?fault was found\./.test(end), short + ' | ' + end);
+    if (!ids.size && lines.some((l) => l.name && !l.id)) assert.match(short, /checks? failed/);
+    for (const why of ['could not be read', 'no history']) if (end.includes(why)) assert.ok(short.includes(why) || /not everything could be read/.test(short) || (why === 'no history' && /be read/.test(short)), why + ': ' + short);
+    if (!ids.size && !own.length && /may be missing here/.test(end)) assert.match(short, /missing|not always on|no check|be read|no longer kept|no history|failed/);
+    if (!ids.size && /Saving was not tested again/.test(end)) assert.ok(/saving was not tested again|missing|be read/.test(short) || !/no fault was found/.test(short), short);
+    if (/ yet$| yet,| so far/.test(short)) assert.match(sub, /^Until now,/);
+    if (/found by \d/.test(short)) assert.match(sub, /when this was read/);
+    if (/had begun before/.test(short)) assert.ok(found.some((l) => /before and after this sign off|going on during/.test(l.text)), short);
+    // this sign off comes first
+    for (const [line, first] of [['Its email failed.', 'the email failed'], ['The kiosk did not send its email.', 'the kiosk did not send the email'], ['It was not saved.', 'this sign off was not saved']]) if (own.some((l) => l.text.startsWith(line))) assert.ok(short.startsWith(first) || first.length + 2 + short.length > 78, first + ': ' + short); // two lines, and the title of the sheet has it
+}
 function honest(made) {
     for (const { short } of made) {
         assert.ok(short.length <= 78 && !/[.\u2013\u2014]|-|undefined|null|NaN|, ?$|^[A-Z]/.test(short) && !/\b(seen|saw|received|told|because|caused)\b/.test(short), short);
         if (short) shorts.add(short.replace(/\d+/g, 'n'));
     }
     honestThen(made[0]);
+    honestAfter(made[1]);
 }
 async function words(rows, t = rowOf(), options) {
     const answer = JSON.parse(JSON.stringify(await around({ traces: [sql(t)], ...rows }, options))); // as the page gets it
@@ -1133,6 +1154,79 @@ test('the title of the first part says in one line what its lines say, and never
     // the rows of that time are deleted by now
     const late = { now: T + 200 * DAY }, gone = async (rows) => plain(page.past.parts(rowOf(), (await words(rows, rowOf(), late)).answer))[0].short, OLD = { oldest: { database: at(100000), kiosk: at(100000), walk: at(100000), snap: at(100000) } };
     assert.deepEqual([await gone(OLD), await gone({ ...OLD, faults: [OPEN_1(-20, 'a')] })], ['the faults of that time are no longer kept', '1 fault was open, and others are no longer kept']);
+});
+
+// name, the rows, the title of the second part after "What happened after: ", the row, when it was read
+const SPOIL = { email_state: 'failed', email_ms: 3000 }, THERE = { ...steady(), health: [...steady().health, ...looks('kiosk', [-5], [5], [10])], faults: [on(KIOSK, 10, -5)] }, NEW = (n) => Array.from({ length: n }, (_, i) => OPEN_1(10 + i, 'n' + i));
+const SHORT_AFTER = [
+    ['nothing', steady(), 'no fault was found'],
+    ['one from before is still open', { ...steady(), faults: [OPEN_1(-20, 'a')] }, 'no other fault was found'],
+    ['one', { ...steady(), faults: NEW(1) }, '1 fault was found'],
+    ['three beside an open one', { ...steady(), faults: [OPEN_1(-20, 'a'), ...NEW(3)] }, '3 more faults were found'],
+    ['one that came and went and came again', { ...steady(), faults: [TWICE] }, '1 fault was found'],
+    ['one of before came back', { ...steady(), faults: [fault([opened(at(-20), 'a'), closed(at(5)), again(at(20), 'a')])] }, 'a fault came back'],
+    ['two of them', { ...steady(), faults: [1, 2].map(() => fault([opened(at(-20), 'a'), closed(at(5)), again(at(20), 'a')])) }, '2 faults came back'],
+    ['one got worse', { ...steady(), faults: [OPEN_1(-20, 'a', {}, ev(at(9), 'severity', { to: 'critical' }))] }, 'a fault got worse'],
+    ['two of them', { ...steady(), faults: [1, 2].map(() => OPEN_1(-20, 'a', {}, ev(at(9), 'severity', { to: 'critical' }), ev(at(20), 'severity', { to: 'high' }))) }, '2 faults got worse'],
+    ['one got worse and another one was found', { ...steady(), faults: [OPEN_1(-20, 'a', {}, ev(at(9), 'severity', { to: 'critical' })), ...NEW(1)] }, '1 more fault was found'],
+    ['one that was there at the sign off', THERE, '1 fault was found, and it had begun before this sign off'],
+    ['one of three', { ...THERE, faults: [...THERE.faults, ...NEW(2)] }, '3 faults were found, and 1 had begun before this sign off'],
+    ['both', { ...THERE, faults: [...THERE.faults, ...THERE.faults.map((f) => ({ ...f, id: f.id + 0.5 }))] }, '2 faults were found, and both had begun before this sign off'],
+    ['all three', { ...THERE, faults: [0, 0.25, 0.5].flatMap((d) => THERE.faults.map((f) => ({ ...f, id: f.id + d }))) }, '3 faults were found, and all had begun before this sign off'],
+    ['one that staff marked as a false alarm later', { ...steady(), faults: [OPEN_1(10, 'a', {}, marked(at(20)))] }, '1 fault was found, and staff marked it as a false alarm'],
+    ['one that staff closed as a false alarm', { ...steady(), faults: [fault([opened(at(10), 'a'), ev(at(20), 'resolved', { by: 'staff' }), marked(at(20))])] }, '1 fault was found, and staff marked it as a false alarm'],
+    ['a false alarm says nothing about the sign off', { ...THERE, faults: THERE.faults.map((f) => ({ ...f, events: [...f.events, marked(at(20))] })) }, '1 fault was found, and staff marked it as a false alarm'],
+    ['one of two', { ...steady(), faults: [OPEN_1(10, 'a', {}, marked(at(20))), ...NEW(1)] }, '2 faults were found, and 1 was marked as a false alarm'],
+    ['both', { ...steady(), faults: [1, 2].map(() => OPEN_1(10, 'a', {}, marked(at(20)))) }, '2 faults were found, and staff marked them as false alarms'],
+    ['a check failed and opened nothing', { ...steady(), health: [...steady().health, ...looks('kiosk', [5], [10, 'ok'])] }, 'no fault was found, but a check failed'],
+    ['two did', { ...steady(), health: [...steady().health, ...looks('kiosk', [5], [10])] }, 'no fault was found, but checks failed'],
+    ['a check failed beside a fault', { ...steady(), health: [...steady().health, ...looks('kiosk', [5], [10, 'ok'])], faults: NEW(1) }, '1 fault was found'],
+    ['the checks stopped', steady(-18, 20), 'no fault was found, but some checks are missing'],
+    ['a hole between them', { health: [...steady(-18, 12).health, ...steady(47, 90).health], snaps: [...steady(-18, 12).snaps, ...steady(47, 90).snaps] }, 'no fault was found, but some checks are missing'],
+    ['a fault and a hole', { ...steady(-18, 20), faults: NEW(2) }, '2 faults were found, and some checks are missing'],
+    ['nobody looked', steady(-18, -3), 'no check is recorded'],
+    ['nobody looked, and an old fault is open', { ...steady(-18, -3), faults: [OPEN_1(-20, 'a')] }, 'no check is recorded'],
+    ['the alarms were off for a while', steady(-18, 90, (m) => (m === 12 ? 'detection-off' : 'on')), 'no fault was found, but alarms were not always on'],
+    ['a hole while the alarms were off', { ...steady(-18, 20, () => 'detection-off'), faults: [OPEN_1(-20, 'a')] }, 'no other fault was found, but some checks are missing'],
+    ['the faults could not be read', { ...steady(), broken: ['FROM incidents'] }, 'the faults could not be read'],
+    ['the faults could not be read, and a check failed', { ...steady(), health: [...steady().health, ...looks('kiosk', [5], [10])], broken: ['FROM incidents'] }, 'checks failed, and the faults could not be read'],
+    ['the checks could not be read', { ...steady(), broken: ['FROM health_check_results', 'FROM maintenance_'] }, 'the checks could not be read'],
+    ['some of them', { ...steady(), broken: ['FROM health_check_results'] }, 'no fault was found, but some checks could not be read'],
+    ['the snapshots could not be read', { ...steady(), broken: ['FROM maintenance_snapshots'] }, 'no fault was found, but not everything could be read'],
+    ['right after the sign off', steady(-18, -3), 'no check is recorded yet', {}, 1],
+    ['the hour is not over', steady(-18, 12), 'no fault was found yet', {}, 14],
+    ['and one was found', { ...steady(-18, 12), faults: NEW(1) }, '1 fault was found so far', {}, 14],
+    ['the email failed', steady(), 'the email failed, and no fault was found', SPOIL],
+    ['the email failed, and faults', { ...steady(), faults: [OPEN_1(-20, 'a'), ...NEW(3)] }, 'the email failed, and 3 more faults were found', SPOIL],
+    ['the email failed, and the checks stopped', { ...steady(-18, 20), faults: [OPEN_1(-20, 'a')] }, 'the email failed, and some checks are missing', SPOIL],
+    ['the email failed, and nobody looked', steady(-18, -3), 'the email failed, and no check is recorded', SPOIL],
+    ['the email failed, and one was there', THERE, 'the email failed, and 1 fault was found', SPOIL],
+    ['the kiosk did not send it', steady(), 'the kiosk did not send the email, and no fault was found', { email_state: 'failed', email_ms: 0 }],
+    ['not saved, and the path checks after it used an older save test', { ...steady(), walks: runs('save', [-30, 'ok'], [2, 'ok', -30], [32, 'ok', -30], [62, 'ok', -30]) }, 'this sign off was not saved, and saving was not tested again', FAILED],
+    ['the same, and when it was tested is not recorded', { ...steady(), walks: runs('save', [-30, 'ok'], [2, 'ok', -30], [32, 'ok', null]) }, 'this sign off was not saved', FAILED],
+    ['the same, and that could not be read', { ...steady(), walks: runs('save', [-30, 'ok'], [2, 'ok', -30], [32, 'ok', -30]), broken: ['step_detail IS NOT NULL'] }, 'this sign off was not saved, and not everything could be read', FAILED],
+    ['saved, and the path checks used an older test', { ...steady(), walks: runs('save', [-30, 'ok'], [2, 'ok', -30], [32, 'ok', -30], [62, 'ok', -30]) }, 'no fault was found'],
+    ['the email failed, a fault was found, and the checks could not be read', { ...steady(), faults: NEW(1), broken: ['FROM health_check_results', 'FROM maintenance_'] }, 'the email failed, 1 fault was found, and the checks could not be read', SPOIL],
+    ['not saved, a fault was found, and the checks could not be read: the title of the sheet says the first', { ...steady(), faults: NEW(1), broken: ['FROM health_check_results', 'FROM maintenance_'] }, '1 fault was found, and the checks could not be read', FAILED],
+    ['an email that went out', steady(), 'no fault was found', { email_state: 'sent', email_ms: 3000 }],
+    ['saved late', steady(), 'this sign off was saved late, and no fault was found', LATE],
+    ['not saved', steady(), 'this sign off was not saved, and no fault was found', FAILED]
+];
+test('the title of the second part says in one line what its lines say, and never more', async () => {
+    for (const [what, rows, short, more = {}, minutes] of SHORT_AFTER) assert.equal((await parts(rows, rowOf(more), minutes ? at(minutes) : undefined))[1].short, short, what);
+    // an answer that was read a while ago says until when
+    const { answer } = await words({ ...steady(-18, 12), faults: NEW(1) }, rowOf(), { now: at(14) }), old = (data) => plain(page.past.parts(rowOf(), { ...answer, data: { ...answer.data, ...data } }, true))[1].short.replace(/\s/g, ' ');
+    assert.deepEqual([old({}), old({ incidents: [] })], ['1 fault was found by 10:44 am', 'no fault was found by 10:44 am']);
+    // faults without their history, one that was found after the hour and has no start, and faults that are deleted by now
+    const whole = (await words(steady())).answer, has = (data) => plain(page.past.parts(rowOf(), { ...whole, data: { ...whole.data, ...data } }))[1].short, bare = (history, m = 9) => ({ incidents: [{ id: 7, title: 'x', openedAt: at(m), closedAt: null, stretches: [], history }] });
+    assert.deepEqual([has(bare('none')), has(bare('unread')), has(bare('unread', 90)), has(bare('none', 90))], ['no other fault was found, but some have no history', 'no other fault was found, but some could not be read', 'no fault was found, but not everything could be read', 'no fault was found']);
+    const one = (await words({ ...steady(), faults: NEW(1) })).answer.data.incidents, kept = { keptFrom: { ...whole.data.keptFrom, faults: at(30) } };
+    assert.deepEqual([has(kept), has({ ...kept, incidents: one })], ['the faults of that time are no longer kept', '1 fault was found, and others are no longer kept']);
+    // the record of the sign off is another one by now
+    assert.equal(plain(page.past.parts(rowOf(), { ...whole, id: 12 }))[1].short, 'the record of this sign off has changed');
+    // nobody knows whether it was saved, and one that was found saved later
+    const own = async (more) => { const t = rowOf(more); return plain(page.past.parts(t, (await words(steady(), t)).answer))[1].short; };
+    assert.deepEqual([await own({ ...FAILED, outcome: 'save_unknown' }), await own({ outcome: 'error' })], ['whether this sign off was saved is not known', 'this sign off was saved all the same, and no fault was found']);
 });
 
 test('the two parts: each has its own time, the first one stands first, and nothing later stands in it', async () => {

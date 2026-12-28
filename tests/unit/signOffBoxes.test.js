@@ -550,7 +550,7 @@ test('the clock of this PC changes nothing in the two parts, and the page loads 
     p.show(row());
     await p.asks[0].ok(answer(row(), { at: T0 + 20 * MIN, data: { ...answer().data, to: T0 + 20 * MIN } }));
     const before = p.past();
-    assert.match(words(before), / What happened after Until now, 10:50 am\. /);
+    assert.match(words(before), / What happened after: no check is recorded Until now, 10:50 am\. /);
     p.run('Date.now = () => 0');
     p.paint();
     assert.equal(p.past(), before.replace(/Until now, (10:50.am)\./, 'Until $1, when this was read.').replace(/Until now, (10:50.am), no/, 'Until $1 no'), 'it only knows no more how old the answer is');
