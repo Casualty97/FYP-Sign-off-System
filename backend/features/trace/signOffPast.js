@@ -16,7 +16,8 @@ const AFTER_MS = 60 * MIN;
 const FOUND_MS = 4 * 24 * 60 * MIN;     // a fault that began on Friday evening can be found on Monday
 const READ_MS = 8000;                   // for the whole answer. The page gives up after 12 s
 const CHECKS = ['database', 'kiosk'], MAIL = 'email'; // the mail login only tells when a fault of it began
-const ROUND_MS = 20 * 1000;             // a health round has one time for all its checks, and its slowest one may take 15 s
+const ROUND_MS = 20 * 1000;             // a health round has one time for all its checks, taken after the slowest one, which may take 15 s
+const ROUNDED_MS = 500;                 // a row has whole seconds
 // the mail check can give an answer again that is so old. Read when it is asked for, because that file brings the mail service along
 const mailAge = () => require('../health/checks').EMAIL_CACHE_MS;
 const WALL_MS = 190 * 1000;             // a wall page that runs asks for its leaves at least so often (wallPresence.js)
@@ -125,8 +126,8 @@ function withoutChecks(inc, walksFrom) {
 // A save test that passed is used again for an hour (maintenance/saveCheck.js), so it only counts with the time when it ran
 // (testedAt), and without that time it says nothing. The photo folders are tried in every check. s: one opening of the fault
 function looksAt({ detector, kind, subject }, { health, walks }, s) {
-    const late = ROUND_MS + (subject === MAIL ? mailAge() : 0);
-    if (detector === 'services' && kind === 'down') return (health || []).filter((r) => r.key === subject).map((r) => ({ t: r.t, at: r.t - late, by: r.t + ROUND_MS, bad: r.status === 'down' ? true : ['ok', 'warn'].includes(r.status) ? false : null }));
+    const mail = subject === MAIL, late = ROUND_MS + (mail ? mailAge() : 0);
+    if (detector === 'services' && kind === 'down') return (health || []).filter((r) => r.key === subject).map((r) => ({ t: r.t, at: r.t - late, by: r.t + (mail ? ROUND_MS : ROUNDED_MS), bad: r.status === 'down' ? true : ['ok', 'warn'].includes(r.status) ? false : null }));
     if (detector !== 'path' || kind !== 'fault' || subject === 'wall') return null;
     // a warning of the save step without a photo is about the check itself (saveCheck.js)
     const bad = (step) => (step.state === 'ok' ? false : step.state === 'down' || (step.state === 'warn' && (step.key !== 'save' || !!step.detail)) ? true : null);
@@ -151,11 +152,12 @@ function placeOf(s, inc, read, T, saved) {
     const works = outage || (inc.detector === 'path' && ['save', 'db'].includes(inc.subject) && s.state !== 'warn' && s.severity !== 'warn');
     if (T < by && fine && fine.at - SEC > T) return { began, good, by, during: false };
     // the last check of the same row that failed: the fault can have ended after it. The row of an outage has it for its newest one
-    // only (null for the others), and an older one had a last failed check at most a pause before its end (engine.js gapMs)
-    const next = looks.find((r) => r.t > began && r.bad === false), row = looks.filter((r) => r.bad && r.t >= began - SEC && (!next || r.t < next.t)).pop();
-    const last = !s.past ? (row ? row.t : null) : s.answeredBy !== null ? s.to : inc.lastSeen >= began && inc.lastSeen <= s.to ? inc.lastSeen : null;
+    // only (null for the others), and an older one had a last failed check at most a pause before its end (engine.js gapMs). A round
+    // of System Health that failed in an outage can be saved too, when the database was back by its end
+    const next = looks.find((r) => r.t > began && r.bad === false), end = s.past ? s.answeredBy ?? s.to : Infinity, row = looks.filter((r) => r.bad && r.t >= began - SEC && r.t <= end + SEC && (!next || r.t < next.t)).pop();
+    const seen = s.answeredBy !== null ? s.to : inc.lastSeen >= began && inc.lastSeen <= s.to ? inc.lastSeen : null, last = !s.past ? (row ? row.t : null) : seen === null ? null : Math.max(seen, row ? row.t : seen);
     // without its rows nobody knows when the last check before the opening failed
-    const until = !s.past ? (row ? row.at : own ? -Infinity : Infinity) : last ?? s.to - Math.max(5 * MIN, 3 * SEC * (Number(settings.read().intervalSeconds) || 0));
+    const until = !s.past ? (row ? row.at : own ? -Infinity : Infinity) : Math.max(seen ?? s.to - Math.max(5 * MIN, 3 * SEC * (Number(settings.read().intervalSeconds) || 0)), row ? row.at : -Infinity);
     if (works && saved !== null && (began > T || (open && began <= saved))) return { began, good, by, last, during: false, saved: true };
     if (T < by) return { began, good, by, during: null };
     if (!open) return { began, good, by, last, during: s.answeredBy !== null && T < s.answeredBy && !(works && saved !== null) ? null : false };
