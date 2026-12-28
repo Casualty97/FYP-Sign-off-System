@@ -299,7 +299,7 @@ function mtPaint() {
     mt.localMode = maintenanceLocal.judge(mt.localMode, mt.localVotes, mtLocalSigns());
     // while the database does not work, a path check that passed before it stopped must not read as all working
     const down = maintenanceLocal.band(v, said, mt.local, mt.localMode);
-    if (down) said = { text: down.text, sub: escapeHtml(down.lead) + (said.sub ? ' ' + said.sub : ''), pill: down.pill, tone: down.s };
+    if (down) said = { text: down.text, sub: [escapeHtml(down.lead), said.beside || said.sub].filter(Boolean).join(' '), pill: down.pill, tone: down.s };
     E.band.dataset.s = down ? down.s : said.s || (v.grey && v.s === 'ok' ? 'off' : v.s);
     const icon = down ? down.icon : said.icon || v.icon;
     mtQ('.mt-band-ic', E.band).innerHTML = uiIcon(icon === 'check' ? 'tick' : icon, 27);
@@ -361,7 +361,7 @@ function mtPaint() {
     mtPaintBandAct();
     // the line of a warning belongs to its sentence, so beside the database the sign offs are told as a sentence of their own
     const told = down && v.warns ? { sub: '', real: maintenanceVerdict.signOffs(o, Date.now()).text } : {};
-    if (mt.loaded) mtPaintDot(down ? { ...v, s: down.s, base: down.s, grey: false, dot: down.dot, pill: down.pill, text: down.text, ...told } : v);
+    if (mt.loaded) mtPaintDot(down ? { ...v, s: down.s, base: down.s, grey: false, came: '', dot: down.dot, pill: down.pill, text: down.text, ...told } : v);
     mtLocalSync();
 }
 
@@ -578,9 +578,9 @@ function mtPaintDot(v) {
     dot.hidden = false;
     dot.dataset.s = s;
     document.getElementById('mt-status-word').textContent = v.dot || v.pill;
-    document.getElementById('mt-status-tip').textContent = v.text + (v.real ? ' ' + v.real : '') + ' Click to open Maintenance & Diagnostics.';
+    document.getElementById('mt-status-tip').textContent = [v.text, v.came || v.real].filter(Boolean).join(' ') + ' Click to open Maintenance & Diagnostics.';
     dot.setAttribute('aria-label', 'Maintenance: ' + (v.dot || v.pill) + '. Open Maintenance & Diagnostics');
-    if (typeof dashboardWidgets !== 'undefined') dashboardWidgets.signOff({ s, text: v.text, sub: v.sub || '', real: v.real || '', grey: !!v.grey, unsaved: !!v.warns });
+    if (typeof dashboardWidgets !== 'undefined') dashboardWidgets.signOff({ s, text: v.text, sub: v.sub || '', real: v.real || '', came: v.came || '', checks: v.checks || '', grey: !!v.grey, unsaved: !!v.warns });
     if (s === 'fault' && was && was !== 'fault') { dot.classList.remove('is-new'); void dot.offsetWidth; dot.classList.add('is-new'); }
 }
 

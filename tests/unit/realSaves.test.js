@@ -86,11 +86,12 @@ test('a saved feedback without a journey only takes back the ones before it', as
     assert.deepEqual((await reading([ERROR, ERROR, SAVED])).asked, [], 'nothing is looked up when the newest one was saved');
 });
 
-test('when the clean up took the journeys the answer is not known, and never "saved" or "none"', async () => {
+test('when the clean up took the journeys the answer is not known, and the ones that are there are told', async () => {
     const said = async (kinds, ago) => (({ state, why, n, warns }) => [state, why, n, warns])((await reading(kinds, { alone: ago === undefined ? [] : [{ id: 9, t: NOW - ago }] })).said);
     const OLD = ['unread', 'old', 0, false];
     assert.deepEqual(await said([ERROR, ERROR, ERROR], 31 * DAY), ['unsaved', null, 3, true], 'all three are still there');
-    assert.deepEqual(await said([ERROR, ERROR], 31 * DAY), OLD, 'the third one can be gone');
+    assert.deepEqual(await said([ERROR, ERROR], 31 * DAY), ['unsaved', null, 2, false], 'a third one can be gone, and these two were not saved for sure');
+    assert.deepEqual(await said([ERROR], 31 * DAY), ['unsaved', null, 1, false]);
     assert.deepEqual(await said([], 31 * DAY), OLD);
     assert.deepEqual(await said([], 30 * DAY - MIN), ['saved', null, 0, false], 'its journey would still be there, so it was saved without one');
     assert.deepEqual(await said([ERROR], 29 * DAY), ['unsaved', null, 1, false]);
@@ -100,6 +101,7 @@ test('when the clean up took the journeys the answer is not known, and never "sa
     assert.equal(count(await read({ run: async () => kept, savedAlone: async () => ({ rows: [{ id: 9, t: NOW - 31 * DAY }], cut: null }), now: NOW })).state, 'saved');
     // a full list of other feedback that reaches back further than the journeys
     assert.equal((await reading([], { cut: NOW - 40 * DAY })).said.why, 'old');
+    assert.equal((await reading([ERROR, ERROR], { cut: NOW - 40 * DAY })).said.n, 2);
     assert.equal((await reading([], { cut: NOW - 4 * DAY })).said.why, 'read');
 });
 
@@ -134,19 +136,51 @@ test('a time in the future means that the clock was set back, so nothing is know
     assert.equal((await reading([ERROR, ERROR, ERROR], { now: NOW - MIN - 30000 })).said.n, 3, 'half a minute is no clock change');
 });
 
-test('sign offs that failed while the check failed as well do not warn, all others do, and all are told', async () => {
+test('sign offs that failed while the check failed as well do not warn until another one fails, all others do, and all are told', async () => {
     const got = (...ago) => ({ state: 'read', failedAt: NOW - ago[0] * MIN, missed: ago.map((m) => ({ t: NOW - m * MIN, unknown: false })) });
     const fault = [{ from: NOW - 30 * MIN, to: NOW - 20 * MIN }];
     const said = (list, faults) => { const { state, n, warns } = count(list, faults); return [state, n, warns]; };
     assert.deepEqual(said(got(21, 25, 30)), ['unsaved', 3, true], 'without a fault of the check they warn');
     assert.deepEqual(said(got(21, 25, 30), fault), ['unsaved', 3, false], 'nobody was saved since, so they are still told');
-    assert.deepEqual(said(got(20, 21, 25, 30), fault), ['unsaved', 4, false], 'one after it');
+    assert.deepEqual(said(got(20, 21, 25), fault), ['unsaved', 3, true], 'one after it: the fault is still there, so all of them count');
+    assert.deepEqual(said(got(5, 25), fault), ['unsaved', 2, false], 'and still 3 are needed');
+    assert.deepEqual(said(got(21, 25, 40), fault), ['unsaved', 3, false], 'the one before it had two after it that the check explains');
     assert.deepEqual(said(got(5, 10, 20, 25), fault), ['unsaved', 4, true], 'three after it');
     assert.deepEqual(said(got(25, 31, 40, 50), fault), ['unsaved', 4, true], 'three before it, which the check did not see');
-    assert.deepEqual(said(got(5, 10, 30), fault), ['unsaved', 3, false], 'one in the moment of the last pass belongs to it');
+    // two outages with one between them that failed as well, and without one
+    const two = [{ from: NOW - 60 * MIN, to: NOW - 50 * MIN }, ...fault];
+    assert.deepEqual([got(25, 40, 55, 58), got(21, 25, 55, 58)].map((list) => said(list, two)[2]), [true, false]);
+    assert.deepEqual(said(got(28, 30, 31, 32), fault), ['unsaved', 4, false], 'one in the moment of the last pass belongs to it');
     assert.equal(count(got(21, 25, 30), fault).failedAt, NOW - 21 * MIN);
     // a long outage does not push the ones before it out of the newest ones that are read
     assert.equal(count((await reading([SAVED, ERROR, ERROR, ERROR, ...Array(150).fill(ERROR)])).got, [{ from: NOW - 150 * MIN, to: NOW }]).warns, true);
+});
+
+test('a warning that stood when the check first failed goes on after it. Sign offs that no read had found by then start none', () => {
+    // each sign off: [minutes ago it came, minutes ago a read first found it], the newest first. The check passed 30 minutes ago, had failed 25 and passed again 20 minutes ago
+    const FAULT = { from: 30, failed: 25, to: 20 }, warns = (list, ...faults) => count({ state: 'read', failedAt: NOW, missed: list.map(([ago, seen]) => ({ t: NOW - ago * MIN, unknown: false, seen: NOW - seen * MIN })) },
+        faults.map((f) => Object.fromEntries(Object.entries(f).map(([key, ago]) => [key, NOW - ago * MIN])))).warns;
+    assert.equal(warns([[26, 25], [27, 25], [28, 25]], FAULT), true, 'the three were known when it failed');
+    assert.equal(warns([[26, 19], [27, 19], [28, 19]], FAULT), false, 'the database was away and took the journeys later');
+    assert.equal(warns([[24, 23], [26, 25], [27, 25]], FAULT), false, 'two were known, the third came in the outage');
+    assert.equal(warns([[22, 21], [26, 25], [27, 25], [28, 25]], FAULT), true, 'one more in the outage ends nothing');
+    assert.equal(warns([[26, 25], [27, 25], [40, 39]], FAULT), true, 'one from before the last pass belongs to the three');
+    // an earlier outage that was over: its sign offs only count again with one that failed between the two
+    const EARLIER = { from: 60, failed: 55, to: 50 };
+    assert.equal(warns([[26, 25], [57, 49], [58, 49]], EARLIER, FAULT), true);
+    assert.equal(warns([[57, 49], [58, 49], [59, 49]], EARLIER, FAULT), false);
+    assert.equal(warns([[57, 56], [58, 56], [59, 56]], EARLIER, FAULT), true, 'the warning stood before both');
+});
+
+test('each read keeps when a sign off without a save was first found', async () => {
+    const at = (minutes) => NOW + minutes * MIN, fault = (from, failed, to) => [{ from: at(from), failed: at(failed), to: at(to) }];
+    const { db, now } = page();
+    db.slow = 1000; // the read ends a second later, and that is when they are known
+    assert.equal((await now()).warns, true);
+    db.clock = at(9);
+    for (const [failed, warns] of [[0, false], [1, true]]) assert.equal((await now(fault(-5, failed, 8))).warns, warns, 'also after a second read');
+    db.mode = 'fail';
+    assert.deepEqual((({ n, warns }) => [n, warns])(await now(fault(-5, 1, 8))), [3, true], 'and in an answer that is told again');
 });
 
 // realSaves.now() with a database that can fail, or answer late
@@ -159,6 +193,7 @@ function page({ kinds = [ERROR, ERROR, ERROR], recording = () => true } = {}) {
             if (db.mode === 'fail') throw new Error('no answer');
             const rows = rowsOf(db.kinds);
             if (db.mode === 'late') await new Promise((resolve) => db.late.push(resolve));
+            db.clock += db.slow || 0;
             return rows;
         },
         savedAlone: async () => ({ rows: db.alone ? [{ id: 9, t: db.alone }] : [], cut: null }), held: () => db.held || 0
@@ -310,24 +345,26 @@ test('sign offs that could not be read, or are not recorded, never look like non
     const noMail = { mail: { state: 'warn', summary: 'x' } };
     assert.match(verdict(answer({ change: noMail })).text, /^Visitors can sign off, but emails/);
     const at = { last: iso(NOW - MIN) }, NOTREAD = 'The newest sign offs could not be read.';
-    for (const [saves, words, chip] of [
+    for (const [saves, words, chip, head = 'The sign off checks passed.', came] of [
         [{ state: 'unread', why: 'read' }, NOTREAD, 'Sign offs not known'], [{ state: 'unread' }, NOTREAD, 'Sign offs not known'],
         [{ state: 'unread', why: 'waiting' }, 'It is not on record yet if the newest sign off was saved.', 'Sign offs not known'],
         [{ state: 'unread', why: 'clock' }, 'The clock of the server PC was set back, so the newest sign offs are not known.', 'Sign offs not known'],
         [{ state: 'unread', why: 'old' }, 'No sign off was saved in the last 30 days.', 'Sign offs not known'],
         [{ state: 'off' }, 'The server keeps no record of sign offs.', 'Sign offs not recorded'],
-        // one or two are told in the same place, without a warning
-        [{ state: 'unsaved', n: 1, ...at }, 'The newest sign off at 1:59 pm was not saved.', 'Newest sign off not saved'],
-        [{ state: 'unsaved', n: 2, ...at }, 'The newest 2 sign offs were not saved, the last one at 1:59 pm.', 'Newest 2 sign offs not saved'],
-        [{ state: 'unsaved', n: 1, unknown: 1, ...at }, 'The newest sign off at 1:59 pm has no save on record.', 'No save on record'],
-        [{ state: 'unsaved', n: 1, ...at, readAt: iso(NOW - MIN) }, 'The newest sign off at 1:59 pm was not saved. This was last read at 1:59 pm.', 'Newest sign off not saved']
+        // one or two are the headline as in the header button, without a warning
+        [{ state: 'unsaved', n: 1, ...at }, 'The newest sign off at 1:59 pm was not saved.', 'Newest sign off not saved', 'The newest sign off was not saved.', 'It was at 1:59 pm.'],
+        [{ state: 'unsaved', n: 2, ...at }, 'The newest 2 sign offs were not saved, the last one at 1:59 pm.', 'Newest 2 sign offs not saved', 'The newest 2 sign offs were not saved.', 'The last one was at 1:59 pm.'],
+        [{ state: 'unsaved', n: 1, unknown: 1, ...at }, 'The newest sign off at 1:59 pm has no save on record.', 'No save on record', 'The newest sign off has no save on record.', 'It was at 1:59 pm.'],
+        [{ state: 'unsaved', n: 2, unknown: 1, ...at }, 'The newest 2 sign offs have no save on record, the last one at 1:59 pm.', 'No save on record', 'The newest 2 sign offs have no save on record.', 'The last one was at 1:59 pm.'],
+        [{ state: 'unsaved', n: 1, ...at, readAt: iso(NOW - MIN) }, 'The newest sign off at 1:59 pm was not saved. This was last read at 1:59 pm.', 'Newest sign off not saved', 'The newest sign off was not saved.', 'It was at 1:59 pm. This was last read at 1:59 pm.']
     ]) {
         const o = answer({ saves }), v = verdict(o), mail = verdict(answer({ saves, change: noMail }));
-        assert.deepEqual([o.readiness.level, v.base, v.grey, v.icon, v.text, v.real.toLowerCase(), v.dot], ['passed', 'ok', true, 'clock', 'The sign off checks passed.', words.toLowerCase(), chip]);
+        assert.deepEqual([o.readiness.level, v.base, v.grey, v.icon, v.text, v.real.toLowerCase(), v.dot], ['passed', 'ok', true, 'clock', head, words.toLowerCase(), chip]);
+        assert.deepEqual([v.came, v.checks], came ? [came, 'The sign off checks passed.'] : [undefined, undefined]);
         assert.equal(v.sub, '1 tablet is online. Checked 2 min ago.', 'the time gets shorter, because there is more to say');
         assert.deepEqual([v.link, !!v.mayNot, !!v.warns], [saves.n ? 'signoffs' : undefined, false, false]);
         assert.match(mail.text, /^The sign off checks passed, but emails/);
-        assert.deepEqual([mail.s, mail.grey, mail.real], ['warn', false, v.real]);
+        assert.deepEqual([mail.s, mail.grey, mail.real, mail.came], ['warn', false, v.real, undefined]);
     }
     // an answer without them claims nothing about them
     const bare = answer();

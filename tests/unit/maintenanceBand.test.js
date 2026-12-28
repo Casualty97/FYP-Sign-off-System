@@ -442,6 +442,12 @@ test('a disk that may be full soon is told with its range, unless something is w
     assert.deepEqual([said.s, said.text, said.act.act], ['warn', 'Visitors can sign off, but the disk may be full in about 9 days.', 'show-disk']);
     assert.match(said.sub, /^Between 8 and 10 days\. 2 tablets are online\./);
     assert.match(with_({ ...FILLING, days: 0.4, daysLow: 0, daysHigh: 1 }).text, /the disk may be full within a day\.$/);
+    // beside a sign off that was not saved the headline names both, and the button leads to the sign offs
+    const o = overview({ disk: FILLING });
+    Object.assign(o.readiness, { level: 'passed', saves: { state: 'unsaved', n: 1, unknown: 0, warns: false, first: iso(NOW - 5 * MIN), last: iso(NOW - 5 * MIN), readAt: null } });
+    const both = band({ o });
+    assert.deepEqual([both.s, both.text, both.chip, both.act.act], ['warn', 'The newest sign off was not saved, and the disk may be full in about 9 days.', 'Newest sign off not saved', 'signoffs']);
+    assert.match(both.sub, /^It was at \d+:\d+ [ap]m\. The sign off checks passed\. Between 8 and 10 days\. 2 tablets are online\./);
     assert.match(with_({ ...FILLING, daysHigh: null }).sub, /^Not before 8 days\. The growth is too uneven to give a latest day\./);
     assert.match(with_({ ...FILLING, daysHigh: 8 }).sub, /^Around Wed 30 Dec\./);
     // no words from an old estimate, from one without its range, or from a disk with time left

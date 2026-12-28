@@ -21,15 +21,17 @@ const iso = (ms) => new Date(ms).toISOString();
 const PAGE = path.join(__dirname, '../../frontend/admin/js');
 const script = (name) => fs.readFileSync(path.join(PAGE, `${name}.js`), 'utf8').split('\r\n').join('\n');
 
-// ---- the answers, made from rows of the table by the real read. text: what every place has to say, warns: a warning while the kiosk is open
+// ---- the answers, made from rows of the table by the real read. text: what every place has to say, warns: a warning while the kiosk is open.
+// head, came: how the same is said as the headline and the line under it, when nothing else is wrong
 const row = (outcome, ago) => ({ outcome, feedback_id: outcome === 'saved' ? 7 : null, save_ms: 12, received_at: new Date(NOW - ago * MIN) });
 const SAVED = row('saved', 90), failed = (n, outcome = 'error') => [...Array.from({ length: n }, (_, i) => row(outcome, 5 * (i + 1))), SAVED];
 const ANSWERS = {
     'the newest one is saved': { rows: [row('saved', 5), ...failed(3)] },
     'no sign off at all': { rows: [] },
-    'one was not saved': { rows: failed(1), n: 1, text: 'The newest sign off at 1:55 pm was not saved.' },
-    'two were not saved': { rows: failed(2), n: 2, text: 'The newest 2 sign offs were not saved, the last one at 1:55 pm.' },
-    'four in an outage that the check saw': { rows: failed(4), n: 4, faults: [{ from: NOW - HOUR, to: NOW }], text: 'The newest 4 sign offs were not saved, the last one at 1:55 pm.' },
+    'one was not saved': { rows: failed(1), n: 1, head: 'The newest sign off was not saved.', came: 'It was at 1:55 pm.', text: 'The newest sign off at 1:55 pm was not saved.' },
+    'two were not saved': { rows: failed(2), n: 2, head: 'The newest 2 sign offs were not saved.', came: 'The last one was at 1:55 pm.', text: 'The newest 2 sign offs were not saved, the last one at 1:55 pm.' },
+    'nobody saw the end of one': { rows: failed(1, 'save_unknown'), n: 1, head: 'The newest sign off has no save on record.', came: 'It was at 1:55 pm.', text: 'The newest sign off at 1:55 pm has no save on record.' },
+    'four in an outage that the check saw': { rows: failed(4), n: 4, head: 'The newest 4 sign offs were not saved.', came: 'The last one was at 1:55 pm.', faults: [{ from: NOW - HOUR, to: NOW }], text: 'The newest 4 sign offs were not saved, the last one at 1:55 pm.' },
     'three were not saved': { rows: failed(3), n: 3, short: '3 not saved', warns: 'the newest 3 sign offs were not saved', text: 'The newest 3 sign offs were not saved, the last one at 1:55 pm.' },
     'nobody saw the end of three': { rows: failed(3, 'save_unknown'), n: 3, short: '3 not on record', warns: 'the newest 3 sign offs have no save on record', text: 'The newest 3 sign offs have no save on record, the last one at 1:55 pm.' },
     'an earlier read of three': { rows: failed(3), n: 3, readAt: iso(NOW - 4 * MIN), short: '3 not saved', warns: 'the newest 3 sign offs were not saved', text: 'The newest 3 sign offs were not saved, the last one at 1:55 pm. This was last read at 1:56 pm.' },
@@ -164,7 +166,9 @@ test('every place says the same about the newest sign offs, whatever else is goi
                 // the row under Forecasts tells of them only while the band warns
                 const row = plain(run('mtPaintAhead({ ...status, disk: null, outlook: { signoff: { state: "steady", n: 60, median: 400, p90: 800, leftOut: 4 } } }); document.getElementById("mt-ahead").innerHTML').split('data-k="signoff"')[1].slice(1));
                 assert.ok(row.startsWith(!a.warns || open.open === false ? 'Sign off time is steady' : a.short === '3 not saved' ? 'Sign offs not saved the newest 3' : 'No save on record newest 3 sign offs'), at + row);
-                const sees = (p) => p.head + ' ' + p.line, isOpen = open.open !== false, warns = !!a.warns && isOpen, times = (text) => text.split(a.text).length - 1;
+                const sees = (p) => p.head + ' ' + p.line, isOpen = open.open !== false, warns = !!a.warns && isOpen, times = (text) => text.split(a.text).length - 1 + (a.head ? text.split(a.head + ' ' + a.came).length - 1 : 0);
+                // the first of the three came at 1:45 pm, the last one at 1:55 pm
+                if (warns) assert.match(row, /Since 1:45 pm no sign off has a save on record\./, at);
 
                 if (!a.text) {
                     // saved, or nothing on record: no word about it, and green is green
@@ -185,7 +189,7 @@ test('every place says the same about the newest sign offs, whatever else is goi
                 assert.notEqual(said.step.tone, 'ok', at + ': the card of the step is green');
                 for (const card of cards) assert.ok(card.tone !== 'ok' || !/passed|saving a sign off/.test(card.text), `${at}: ${card.text}`);
                 // beside an incident the Dashboard says that the checks passed as well, and how many tablets there are stands in Maintenance
-                if (said.band.head === 'The sign off checks passed.' && !alerts.length) assert.ok(sees(said.dashboard).includes(said.band.head) && !/tablet|Checked/.test(sees(said.dashboard)), `${at}: the Dashboard says: ${sees(said.dashboard)}`);
+                if (['The sign off checks passed.', a.head].includes(said.band.head) && !alerts.length) assert.ok(sees(said.dashboard).includes('The sign off checks passed.') && !/tablet|Checked/.test(sees(said.dashboard)), `${at}: the Dashboard says: ${sees(said.dashboard)}`);
                 if (!alerts.length || warns) assert.ok(said.dashboard.button, at + ': the Dashboard leads to Maintenance');
                 if (ended.length && said.band.tone === 'off') assert.doesNotMatch(said.band.line, /online|Checked/, at + ': one line, also with how the last fault ended');
                 // every place names it once. "Not known" needs no second word beside a step that failed, or "It is not known if visitors can sign off"
@@ -194,6 +198,20 @@ test('every place says the same about the newest sign offs, whatever else is goi
                 for (const [place, text] of [['band', sees(said.band)], ['Dashboard', sees(said.dashboard)], ['Dashboard on another page', away.dashboard.text + ' ' + away.dashboard.sub]]) {
                     if (!inHead) assert.equal(times(text), unknown ? 0 : 1, `${at}: the ${place} says: ${text}`);
                     else assert.equal(text.toLowerCase().split(a.warns).length - 1, 1, `${at}: the ${place} says: ${text}`);
+                }
+                // One or two are the headline when a kiosk with a saved one is fine, as in the header button, and never beside a fact that needs a look.
+                // Under it stands when they came, then what the checks say. The Dashboard has the same order while nothing else needs somebody
+                if (a.head) {
+                    const rest = (line, fact) => assert.ok(line.startsWith(a.came + ' ' + fact), at + ': ' + line);
+                    assert.equal(said.band.head === a.head, fine.header.tone === 'ok', `${at}: the headline is: ${said.band.head}`);
+                    if (said.band.head === a.head) {
+                        tally('the headline');
+                        assert.equal(said.header.head, a.n === 1 && a.head.includes('no save') ? 'No save on record' : a.head.replace(/^The n/, 'N').replace(/ (was|were) not saved\.$/, ' not saved'), at);
+                        rest(said.band.line, ended.length ? 'The sign off checks pass again. Incident closed' : 'The sign off checks passed.');
+                    }
+                    const top = /^(Visitors can sign off|The sign off checks passed)\.$/.test(fine.dashboard.head);
+                    assert.equal(said.dashboard.head === a.head, top, `${at}: the Dashboard says: ${sees(said.dashboard)}`);
+                    if (top) tally('the headline of the Dashboard'), rest(said.dashboard.line, 'The sign off checks passed. No open incident and no alert.');
                 }
                 // the small line belongs to the headline: when that names another fact, the sign offs come after everything about it
                 const own1 = /^(The sign off checks passed|It is not known if visitors can sign off.*|The kiosk is closed by .*)\.$/.test(said.band.head);
@@ -251,7 +269,7 @@ test('every place says the same about the newest sign offs, whatever else is goi
     // a test incident stands beside any of these answers, so it does not say that nothing is wrong
     assert.equal(run('miEffect({ test: true })[0]'), 'This is a test incident. It reports no fault.');
     t.diagnostic(`${mixes} mixes: ${Object.entries(seen).map(([name, n]) => `${n} ${name}`).join(', ')}`);
-    assert.equal(Object.keys(seen).length, 11);
+    assert.equal(Object.keys(seen).length, 13);
 });
 
 test('a database that does not answer now is told first, and the sign offs beside it', async () => {
@@ -271,16 +289,20 @@ test('a database that does not answer now is told first, and the sign offs besid
             if (a.text) assert.equal(text.split(a.text).length - 1 || (text.toLowerCase().includes(a.warns) && /They came from/.test(text) ? 1 : 0), 1, at + ': ' + text);
         }
         if (a.text) assert.doesNotMatch(top.sub, /They came/, at);
+        if (a.text) assert.equal(byId('mt-status-tip').textContent.split(a.text).length, 2, at + ': the header');
     }
 });
 
-test('a kiosk server incident that a person closed: the headline stays, and the line first tells how it ended', async () => {
+test('a kiosk server incident that a person closed: the sign off that was not saved stays the headline, and the line tells how it ended', async () => {
     await answers();
     const { context, run, byId } = pageWith(), one = ANSWERS['one was not saved'];
     context.incidents = [{ ...KIOSK, status: 'resolved', look: null, resolved_at: iso(NOW - 3 * MIN), resolved_by: 'mei', closing: { reason: 'person' } }];
     context.status = statusOf({ change: PATHS['the check passed'], open: OPEN.open, ages: TABLETS.online, saves: one.saves, server: SERVER['the kiosk server works'], wall: { state: 'off' }, incidents: [] });
     run('incidentsList = incidents; incidentsLoadedAt = clock.now; incidentsError = null; mt.overview = status; mt.failed = false; mt.checking = false; mt.stateReadAt = clock.now; mt.health = []; mt.subHtml = null; mtPaint();');
-    assert.equal(byId('mt-verdict').textContent, 'The sign off checks passed.');
-    assert.equal(plain(byId('mt-verdict-sub').innerHTML), 'Incident closed by mei after 57 min. ' + one.text);
+    assert.deepEqual([byId('mt-verdict').textContent, plain(byId('mt-verdict-sub').innerHTML)], [one.head, one.came + ' The sign off checks passed. Incident closed by mei after 57 min.']);
+    // the checks closed it: that the server answers again stands in the same place
+    context.incidents[0].closing.reason = 'quiet';
+    run('incidentsList = incidents; mt.subHtml = null; mtPaint();');
+    assert.deepEqual([byId('mt-verdict').textContent, /^It was at 1:55 pm\. The kiosk server answers again\. Incident closed/.test(plain(byId('mt-verdict-sub').innerHTML))], [one.head, true]);
 });
 // <Jun Kai end>

@@ -101,14 +101,15 @@ const maintenanceVerdict = (() => {
     // and the Database box. The answer does not depend on the last check.
     //   text   the sentence, '' when the newest one was saved, when there is none on record, or when the answer has none of it
     //   short, card   the same for the header button and for the card of the Sign off step
-    //   n      how many were not saved. warns: 3 or more, and the kiosk is not closed. head: the sentence of that warning, end: what ends it
+    //   n      how many were not saved. warns: 3 or more, and the kiosk is not closed. end: what ends that warning
+    //   head, came   the same as the headline and the first sentence under it
     //   link   'signoffs' while the list of sign offs still holds the last of them: it goes back 7 days (maintenanceSubmissions.js)
     const UNREAD = {
         read: 'The newest sign offs could not be read.', waiting: 'It is not on record yet if the newest sign off was saved.',
         clock: 'The clock of the server PC was set back, so the newest sign offs are not known.', old: 'No sign off was saved in the last 30 days.'
     };
     function signOffs(o, now) {
-        const s = (o && o.readiness && o.readiness.saves) || {}, out = { text: '', short: '', card: '', n: 0, warns: false, head: '', end: '', read: '', link: undefined };
+        const s = (o && o.readiness && o.readiness.saves) || {}, out = { text: '', short: '', card: '', n: 0, warns: false, head: '', came: '', end: '', read: '', link: undefined };
         if (s.state === 'off') return { ...out, text: 'The server keeps no record of sign offs.', short: 'Sign offs not recorded', card: 'Not recorded' };
         if (s.state === 'unread') return { ...out, text: UNREAD[s.why] || UNREAD.read, short: 'Sign offs not known', card: 'Newest not known' };
         if (s.state !== 'unsaved') return out;
@@ -116,7 +117,7 @@ const maintenanceVerdict = (() => {
         // the newest read gave nothing, so an earlier one is told
         const read = s.readAt ? 'This was last read at ' + when(toMs(s.readAt), now) + '.' : '';
         return { text: (many ? the + not + ', the last one at ' + last : the + ' at ' + last + not) + '.' + (read && ' ' + read), short: s.unknown ? 'No save on record' : 'Newest ' + (many ? s.n + ' sign offs' : 'sign off') + ' not saved',
-            card: (many ? s.n : 'Newest') + (s.unknown ? ' not on record' : ' not saved'), n: s.n, warns: s.warns === true, head: the + not + '.', end: s.warns === true ? 'Sign off once on a tablet: a saved one ends this warning.' : '', read, link: now - toMs(s.last) < 7 * 86400000 ? 'signoffs' : undefined };
+            card: (many ? s.n : 'Newest') + (s.unknown ? ' not on record' : ' not saved'), n: s.n, warns: s.warns === true, head: the + not + '.', came: (many ? 'The last one' : 'It') + ' was at ' + last + '.' + (read && ' ' + read), end: s.warns === true ? 'Sign off once on a tablet: a saved one ends this warning.' : '', read, link: now - toMs(s.last) < 7 * 86400000 ? 'signoffs' : undefined };
     }
 
     function checkedPart(o, now) {
@@ -292,14 +293,17 @@ const maintenanceVerdict = (() => {
         v.base = v.s;
         v.grey = v.s === 'ok' && !!v.real;
         if (v.grey) Object.assign(v, { icon: 'clock', dot: real.short });
+        // Nothing else is wrong, so the sign offs that were not saved are the headline, as in the header button. came: the first
+        // sentence under it, checks: the sentence that stood in their place
+        if (v.grey && real.n) Object.assign(v, { checks: v.text, text: real.head, came: real.came });
         // a check going on never covers a fault or a warning
         if (((opts && opts.checking) || (o && o.checking)) && !(opts && opts.failed) && ['ok', 'meant', 'off'].includes(v.s)) Object.assign(v, { s: 'checking', pill: 'Checking', icon: 'refresh', sub: 'Checking the five steps now.' });
         return v;
     }
 
     // The small line belongs to the headline. When that names another fact, the sign offs come after it, or the "it" of that fact
-    // would mean them
-    const lineOf = (v, sub, real, other) => (other || ['warn', 'fault', 'fixing'].includes(v.base || v.s) ? [sub, real] : [real, sub]).filter(Boolean).join(' ');
+    // would mean them. checks: what stands after the time when the sign offs are the headline
+    const lineOf = (v, sub, real, other, checks = v.checks) => (v.came ? [v.came, checks, sub] : other || ['warn', 'fault', 'fixing'].includes(v.base || v.s) ? [sub, real] : [real, sub]).filter(Boolean).join(' ');
 
     // The page on the wall as the band says it, null when there is nothing to say: it runs, it is not known, or nobody
     // needs it now. quiet: an admin marked its alarm as false, so it only gets the line under a sentence that stays calm. Only

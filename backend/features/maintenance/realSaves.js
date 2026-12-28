@@ -33,8 +33,8 @@ const NEWEST_SQL = `SELECT received_at, outcome, feedback_id, save_ms FROM submi
 //             clock    a time lies in the future
 //             read     there is too much saved feedback without a journey to read
 //             waiting  newer sign offs wait in memory: the table did not take their journeys, their end is not known yet, or nobody got an answer
-//             old      nothing in the table says that one was saved, and the last saved feedback is older than the table reaches back.
-//                      The clean up may have taken journeys, so fewer than 3 without a save are not all there were
+//             old      nothing in the table says how the newest one ended, and the last saved feedback is older than the table reaches
+//                      back: the clean up may have taken journeys. One or two that are there and were not saved are told
 // held(from, to): how many wait there (unrecorded and unanswered in trace/traceStore.js). run(sql, params) resolves to rows. savedAlone(from, to, run): the saved feedback that no journey belongs to (trace/bothSides.js)
 async function read({ run, savedAlone, now, held = () => 0 }) {
     const rows = (await run(NEWEST_SQL, [])).map((row) => ({ t: new Date(row.received_at).getTime(), save: saveState(row) })).filter((row) => Number.isFinite(row.t));
@@ -49,9 +49,10 @@ async function read({ run, savedAlone, now, held = () => 0 }) {
         last = alone.rows.length ? alone.rows[0].t : alone.cut;
         if (last !== null) missed = missed.filter((row) => row.t > last + NEAR_MS);
         if (missed.length < UNSAVED_IN_A_ROW) {
-            if (saved < 0 && last !== null && last < now - KEEP_DAYS * DAY) return { state: 'unread', why: 'old' };
+            const old = saved < 0 && last !== null && last < now - KEEP_DAYS * DAY;
+            if (old && !missed.length) return { state: 'unread', why: 'old' };
             // the list was cut, and nothing in it says how it was before
-            if (!alone.rows.length && alone.cut !== null) return { state: 'unread', why: 'read' };
+            if (!old && !alone.rows.length && alone.cut !== null) return { state: 'unread', why: 'read' };
         }
     }
     if (missed.length < UNSAVED_IN_A_ROW && held(rows.length ? rows[0].t + 1 : 0, now - HELD_MS) > 0) return { state: 'unread', why: 'waiting' };
@@ -65,14 +66,26 @@ async function read({ run, savedAlone, now, held = () => 0 }) {
 //            unread   not known, with why (read() above). A read that failed or came late has why 'read'
 //            off      nothing is recorded
 //   warns    3 or more were not saved. One or two can be a visitor with bad luck, so they are told and are no warning
-// faults: [{ from, to }], the times in which the save step or the database of the path check failed as well (runner.js endedFaults). It
-// passes again since then, so the sign offs of that time are no reason to warn. Only a saved one ends it for the others
+// faults: [{ from, failed, to }], oldest first: the times in which the save step or the database of the path check failed as well
+// (runner.js endedFaults). It passes again since then, so the sign offs of that time are no reason to warn, with two exceptions:
+//   - one that was not saved outside of every such time shows that the fault is still there, so all before it count again
+//   - a warning that stood when the check first failed goes on. The time starts at that failed check then, not at the pass before
+// A missed row has seen: when a read first found it there. Only a saved one ends the warning
+const counted = (missed, faults) => {
+    const outside = missed.findIndex((row) => !faults.some((f) => row.t >= f.from && row.t < f.to));
+    return outside < 0 ? 0 : missed.length - outside;
+};
+const timesOf = (missed, faults) => faults.reduce((before, f) => {
+    const stood = counted(missed.filter((row) => row.seen <= f.failed), before) >= UNSAVED_IN_A_ROW;
+    return [...before, stood ? { from: f.failed, to: f.to } : f];
+}, []);
+
 function count(got, faults = []) {
     const { missed = [] } = got, n = missed.length, at = (row) => new Date(row.t).toISOString();
     const said = { state: got.state, why: got.why || null, n, unknown: 0, warns: false, first: null, last: null, readAt: null, failedAt: got.failedAt ?? null };
     if (got.state !== 'read') return said;
     if (!n) return { ...said, state: got.any ? 'saved' : 'none' };
-    const warns = missed.filter((row) => !faults.some((f) => row.t >= f.from && row.t < f.to)).length >= UNSAVED_IN_A_ROW;
+    const warns = counted(missed, timesOf(missed, faults)) >= UNSAVED_IN_A_ROW;
     return { ...said, state: 'unsaved', warns, unknown: missed.filter((row) => row.unknown).length, first: at(missed[n - 1]), last: at(missed[0]) };
 }
 
@@ -80,10 +93,16 @@ function count(got, faults = []) {
 function createRealSaves({ recording, run, savedAlone, held, clock = Date.now, waitMs = WAIT_MS }) {
     const oneRead = createOneRead({ waitMs });
     let kept = null; // the newest answer that was read, with its time, also when it came too late for the page. null once a later read showed that it no longer holds
+    let seen = new Map(); // the sign offs without a save, by their time: when a read first found each of them
 
     async function look() {
         const at = clock(), got = await read({ run, savedAlone, held, now: at });
-        if (got.state === 'read') kept = { ...got, readAt: at };
+        if (got.state === 'read') {
+            const found = clock();
+            for (const row of got.missed) row.seen = seen.get(row.t) ?? found;
+            seen = new Map(got.missed.map((row) => [row.t, row.seen]));
+            kept = { ...got, readAt: at };
+        }
         else if (['waiting', 'old'].includes(got.why)) kept = null;
         return got;
     }

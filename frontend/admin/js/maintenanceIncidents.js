@@ -1278,7 +1278,8 @@ function mtBandExtra(v) {
     miAutoShow();
     miPolicyLoad();
     const base = v.base || v.s, busy = v.s === 'checking';
-    let text = v.text, sub = miEsc(v.sub || ''), pill = '', disk = null, over = false;
+    // v.came: sign offs that were not saved are the headline. What would stand there without them opens the small line then
+    let text = v.checks || v.text, sub = miEsc(v.sub || ''), pill = '', disk = null, over = false;
     const recent = base === 'ok' ? miRecentFalse() : null, back = base === 'ok' && !recent ? miRecentEnd() : null;
     if (base === 'ok') {
         if (recent) {
@@ -1288,7 +1289,7 @@ function mtBandExtra(v) {
         } else if (back) {
             // The sign off checks never stopped passing while only the kiosk server was down. That it answers again is only
             // said when the checks closed the incident: a person can close one while the server is still down
-            text = !miIsKiosk(back) ? 'The sign off checks pass again.' : back.closing && back.closing.reason === 'quiet' ? 'The kiosk server answers again.' : v.text;
+            text = !miIsKiosk(back) ? 'The sign off checks pass again.' : back.closing && back.closing.reason === 'quiet' ? 'The kiosk server answers again.' : text;
             // "Closed" alone could mean the kiosk here
             sub = miEsc(miEnding(back)[1].replace(/^Closed/, 'Incident closed') + '. ' + (miTabletsAfter(back) ? miTabletsAfter(back) + ' ' : '') + (v.real && !busy ? v.gaps.join(' ') : v.sub || ''));
         } else if (mi.policy.undone && !busy) {
@@ -1298,7 +1299,7 @@ function mtBandExtra(v) {
             // nothing is wrong now, and this is the next thing that will need somebody
             disk = typeof mtlDiskSoon === 'function' && mt.overview && !mt.overviewStale ? mtlDiskSoon(mt.overview.disk) : null;
             // the sentence stays while a check runs, only the small line then says what is going on
-            if (disk) text = v.text.replace(/\.$/, '') + ', but ' + disk.text + '.';
+            if (disk && !v.came) text = v.text.replace(/\.$/, '') + ', but ' + disk.text + '.';
             if (disk && !busy) sub = miEsc(disk.sub) + ' ' + sub;
         }
     }
@@ -1324,7 +1325,7 @@ function mtBandExtra(v) {
     const own = v.alone || v.byAdmin || v.warns || policy || disk;
     const first = named && !miDone(named) ? named : miOpen().find((i) => (v.step ? !i.test && miStepOf(i) === v.step : v.link === 'tablets' ? known && !i.test && i.detector === 'tablets' && !miLook(i) : !own && (known || v.open)));
     const go = { first, step: v.step, back, disk: !!disk };
-    const line = () => maintenanceVerdict.lineOf(v, sub, miEsc(v.real || ''), !!back || text !== v.text);
+    const line = () => maintenanceVerdict.lineOf(v, sub, miEsc(v.real || ''), !!back || text !== v.text, text);
     if (policy) {
         // v.note: the kiosk server is not running now, which the policy words do not say
         text = policy.text; sub = (v.note ? miEsc(v.note) + ' ' : '') + policy.sub;
@@ -1332,7 +1333,9 @@ function mtBandExtra(v) {
         go.policy = true;
         if (!pill) return { text, sub: line(), pill: policy.pill, tone: policy.tone, go };
     }
-    return { text, sub: line(), pill, tone: over ? 'meant' : '', go, ...(disk && !busy ? { s: 'warn', icon: 'alert' } : {}) };
+    // beside: the small line for when the database panel takes the headline. The sentence about the sign offs is a whole one there
+    const top = v.came ? { text: disk ? v.text.replace(/\.$/, '') + ', and ' + disk.text + '.' : v.text, beside: miEsc(v.real) + ' ' + sub } : {};
+    return { text, sub: line(), pill, tone: over ? 'meant' : '', go, ...top, ...(disk && !busy ? { s: 'warn', icon: 'alert' } : {}) };
 }
 
 // The one button of the band: the way to the first thing that needs somebody (said.go, from mtBandExtra), or null.
