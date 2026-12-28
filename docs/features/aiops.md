@@ -771,3 +771,14 @@ Many steps end in "ask IT". Detection settings (System Admin only) have two text
 - The server refuses line breaks and control characters, and takes out marks that nobody sees. A page that does not send the two texts leaves them as they are. A file that cannot be read names who was read last, or nobody. When one of the two texts in it cannot be used, both are the ones read last.
 - The two texts count as one setting when two admins save at the same time (docs/features/admin.md). When one changes the name and the other one the number, the second save is refused with a sentence, and what was typed stays in the window. A name never stands beside the number of somebody else.
 - Audit Logs gets the usual row of a save (AIOPS_SETTINGS_UPDATE) and never the texts, and no server log has them.
+
+## The part an error line belongs to, 28 Dec 2026
+
+Why: a burst counts the error lines of both servers, and they can come from the email, the database, a full drive, an update that was not finished or a mistake in the code. Staff got the same step for all of them: read the log files.
+
+- backend/features/aiops/errorParts.js names the part of a line: `email`, `database`, `room` (no space on a drive), `update` (a table or a column is missing) or none. For the email the beginning of the line decides, never a word somewhere in it. For the others the code of the error decides. `ECONNREFUSED`, `ETIMEDOUT` and `ECONNRESET` alone name no part, because the mail server, the database and the local AI all give them.
+- A line in the event file is cut after 400 characters, and the code of an error stands behind that. So an event now has the fields `code`, `responseCode` and `fatal` (the database driver marks a lost connection with it). Nothing else of the error is copied. Lines from before this change have none of them, so some of them belong to no part.
+- The evidence of a burst holds up to five kinds of lines in `top`, each `{ template, count, part }`. The title, the sentence and the limits of the incident are as before.
+- GET /api/admin/aiops/incidents/:id sends `burst` for a burst of errors and null for every other incident. The steps in `help` follow from it. docs/features/maintenance.md, "The step for a burst of errors", says how it is worked out.
+
+Tests: tests/unit/errorParts.test.js.

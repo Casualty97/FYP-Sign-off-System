@@ -330,17 +330,25 @@ const STEPS = {
     ],
     'check-mail-login': (incident) => { const { steps, team = [] } = mailSteps(incident); return marked({ tell: MAIL_TELL, steps: steps.concat(MAIL_CLOSES), team }); },
     'check-tablet': (incident) => tabletSteps(incident, evidenceOf(incident)),
-    'review-server-log': (incident) => {
-        const evidence = incident.evidence && typeof incident.evidence === 'object' ? incident.evidence : {};
+    // burst: the answer of maintenance/burst.js for a burst of errors, or null. It names the part the errors come from, so staff get the
+    // step of that part. The log files stay for the technical team, and only for errors of no part
+    'review-server-log': (incident, { burst = null } = {}) => {
+        const evidence = incident.evidence && typeof incident.evidence === 'object' ? incident.evidence : {}, main = burst && burst.step;
+        if (evidence.test) return [step('This is a test, so there is no error to look for. For a real one the part that fails and one next step stand here.')];
+        if (burst && !main) return []; // closed: nothing is left to do
+        if (main && main.steps === 'disk') return STEPS['free-disk-space']({ detector: 'disk' });
+        if (main && main.steps === 'mail') { const { steps, team = [] } = mailSteps({ evidence: { summary: burst.found } }); return marked({ tell: MAIL_TELL, steps, team }); }
+        if (main && burst.row !== 12) return [step(main.text)];
         // a burst counts the errors of both servers together, so only a new line knows its file
         const [server, kiosk] = ['**app-events-server.jsonl**', '**app-events-kiosk.jsonl**'];
         const open = evidence.process === 'kiosk' ? `Open ${kiosk}` : evidence.process ? `Open ${server}` : `Open ${server}, and then ${kiosk},`;
-        return [
+        const files = [
             step('Open the **logs** folder in the project folder.'),
             step(`${open} with Notepad and press ${key('Ctrl')} + ${key('End')} to jump to the newest lines.`),
             step('Find the newest lines with the level **error** and note which part failed.'),
             step(`If the errors keep coming, ${RESTART_APP}, and send the lines to the team.`)
         ];
+        return main ? [step(main.text), ...files.map((line) => ({ ...line, team: true }))] : files;
     },
     'check-visitor-path': (incident) => pathSteps(incident),
     none: (incident) => {
@@ -357,10 +365,10 @@ const STEPS = {
 // With a fix on offer, its card leads and the steps become what to try if it does not come back. localAi: the Local
 // AI models switch (the steps say to keep Ollama running only while it is on). mysql: the service lookup's answer, for
 // tests; left out, the last answer is used.
-function helpFor(incident, advice, { fixKey = null, fixesOn = true, localAi = true, mysql } = {}) {
+function helpFor(incident, advice, { fixKey = null, fixesOn = true, localAi = true, mysql, burst = null } = {}) {
     if (!incident) return null;
-    const action = chooseAction(incident, advice);
-    const steps = (STEPS[action] || STEPS.none)(incident, { localAi, ...(mysql ? { mysql } : {}) });
+    const action = burst ? 'review-server-log' : chooseAction(incident, advice); // <Jun Kai/> no AI advice changes the step of a burst
+    const steps = (STEPS[action] || STEPS.none)(incident, { localAi, burst, ...(mysql ? { mysql } : {}) });
     if (fixKey && fixesOn) {
         const fallback = action === 'restart-kiosk-server' && incident.detector === 'services' ? KIOSK_LOG : steps;
         return { action, fix: fixKey, steps: [], fallback: { title: 'If it does not come back', steps: fallback } };

@@ -1717,7 +1717,16 @@ function miChangesMarked(file, inc) {
         miCauses(inc).some((c) => MI_CHANGED.test(c.cause));
 }
 
-function miFileChanges(extra, inc) {
+// The error lines of a burst (maintenance/burst.js), without what visitors wrote: staff give this file to the technical team
+const MI_LINE_PART = { email: 'about the email', database: 'about the database', room: 'about a full drive', update: 'about an update of the database' };
+function miFileErrors(data) {
+    const lines = data && data.burst && data.burst.lines;
+    if (!lines || !lines.kinds.length) return '';
+    return '<h5>The error lines</h5><ul class="mt-log">' + lines.kinds.map((k) => '<li><time>' + miEsc(miClock(k.at)) + '</time><span>' + miEsc(k.line) + '<small>' +
+        miEsc([miTimes(k.count), MI_LINE_PART[k.part] || 'of no part that the kiosk knows', k.code && 'code ' + k.code].filter(Boolean).join(', ')) + '</small></span></li>').join('') + '</ul>';
+}
+
+function miFileChanges(extra, inc, data) {
     let body;
     if (extra.error) body = '<p class="mt-soft">What changed could not be read.</p>';
     else if (!extra.file) body = '<p class="mt-soft">Reading what changed.</p>';
@@ -1737,7 +1746,7 @@ function miFileChanges(extra, inc) {
     }
     const causes = miCauses(inc), when = extra.file ? miClock(extra.file.to) : '';
     const likely = causes.length ? '<div class="mt-gap">' + causes.map(miCauseHtml).join('') + incidentAiNote(inc.advice) + '</div>' : inc.advice ? '<p class="mt-soft mt-gap">No likely cause found.</p>' : '';
-    return '<section class="mt-fsec"><h4><i>' + miFileNo(inc).changes + '</i>What changed in the 30 minutes before' + miEsc(when && ' ' + when) + '</h4>' + body + likely + '</section>';
+    return '<section class="mt-fsec"><h4><i>' + miFileNo(inc).changes + '</i>What changed in the 30 minutes before' + miEsc(when && ' ' + when) + '</h4>' + body + miFileErrors(data) + likely + '</section>';
 }
 
 // a test incident has no part "What visitors met", so the two parts after it move up
@@ -2088,7 +2097,7 @@ function miPaintFile() {
     const foot = '<div class="mt-file-foot"><button type="button" class="ui-btn ui-btn-' + (short.includes('data-act="to-panel"') ? 'secondary' : 'primary') + '" data-act="print">Print the report</button>' +
         '<button type="button" class="ui-btn ui-btn-secondary" data-act="to-incidents">Copy incident link</button>' + miTwinButton(inc, 'ui-btn ui-btn-secondary') + '<span>Kept with the incident on this page</span></div>';
     // first what happened, then what could explain it
-    const html = head + short + who + '<div class="mt-file-body"><div>' + note + did + ended + miFileImpact(extra, inc) + '</div><div>' + miFileChanges(extra, inc) + miFileReads(extra, data, inc) + '</div>' + miFileHistory(extra, inc) + checked + '</div>' + foot;
+    const html = head + short + who + '<div class="mt-file-body"><div>' + note + did + ended + miFileImpact(extra, inc) + '</div><div>' + miFileChanges(extra, inc, data) + miFileReads(extra, data, inc) + '</div>' + miFileHistory(extra, inc) + checked + '</div>' + foot;
     if (miSet(file, html)) {
         file.querySelectorAll('.mt-read[data-v]').forEach((el) => {
             const bar = el.querySelector('u > i');
