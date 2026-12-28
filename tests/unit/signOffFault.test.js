@@ -397,7 +397,11 @@ test('the way back holds when the sheet was read anew: parts that failed first, 
     r.run('mtIncidentsRepaint()');
     assert.deepEqual([r.seen(), r.hash()], ['panel 2', '#maintenance']);
     await r.press('[data-act="to-signoff"]');
-    assert.deepEqual([r.seen(), r.hash(), r.key(), r.inner.scrollTop], ['sheet', '#signoff=41', key, 480]);
+    assert.deepEqual([r.seen(), r.hash(), r.key(), r.open()], ['sheet', '#signoff=41', key, ['part-after']]);
+    // the panel under the sheet still shows the link until its next paint, and it still leads there
+    await r.escape();
+    await r.press('[data-act="to-signoff"]');
+    assert.deepEqual([r.seen(), r.hash()], ['sheet', '#signoff=41']);
     // used once: the same panel opened from the list of the page has no sign off behind it
     await r.escape();
     r.run('miShowFault(2)');
@@ -425,6 +429,14 @@ test('the way back holds when the sheet was read anew: parts that failed first, 
     w.hold = null;
     await w.move(-1);
     assert.deepEqual([w.key(), w.inner.scrollTop, w.open(), w.run('rf.place')], ['close', 60, ['steps', 'part-after'], null]);
+    // from its panel over another sheet, and back to that button at the same place
+    w.leaf = { key: 'wall-away', ok: false, text: 'No wall is asking for its leaves now.' };
+    w.run('rf.now = { ...rf.now, leaf: { key: "wall-away", ok: false, text: "No wall." } }; rfPaintSheet()');
+    await w.press('[data-rf="go"]');
+    w.run(`rfShow('10', ${JSON.stringify({ ...p.trace, id: 10, feedback_id: 42 })}, 'row', '42')`);
+    await w.escape();
+    await w.press('[data-act="to-signoff"]');
+    assert.deepEqual([w.seen(), w.hash(), w.key(), w.inner.scrollTop, w.open()], ['sheet', '#signoff=41', 'go', 60, ['steps', 'part-after']]);
 });
 
 test('the keyboard stays on a fault when the parts are read again, and each line of the same fault has its own way back', async () => {

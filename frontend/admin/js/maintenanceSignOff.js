@@ -144,22 +144,21 @@ function rfOverClose() {
 }
 
 // One step back in the history, where the sign off was opened. That step can name something else by now, because its sheet was closed
-// and Forward was pressed, or because another one was opened. Then its address is opened, as a new step that knows the fault
+// and Forward was pressed. Then its address is opened, as a new step that knows the place. The same when the step of now is not the one
+// that was made from the sheet, because another sheet was opened and closed since
 function rfBackTo(key) {
-    const link = '#signoff=' + key, place = rf.over && { part: rf.over.part, id: rf.over.id };
+    const link = '#signoff=' + key, place = rf.over ? { part: rf.over.part, id: rf.over.id } : rf.from?.place;
+    const open = () => { location.hash = link; if (place) history.replaceState({ place }, ''); };
     rf.from = null;
-    window.addEventListener('hashchange', () => {
-        if (location.hash === link) return;
-        location.hash = link;
-        if (place) history.replaceState({ place }, '');
-    }, { once: true });
+    if (!history.state?.overSheet) { open(); return; }
+    window.addEventListener('hashchange', () => { if (location.hash !== link) open(); }, { once: true });
     history.back();
 }
 
 // From the sheet, or from the file over it, on to the page behind it. That is a step of its own too, and the panel of this incident
 // has the way back, also after a refresh (rfCameFrom)
 function rfStepOn(to, incident) {
-    const { key, over } = rf, state = { overSheet: true, signOff: key, incident };
+    const { key, over } = rf, state = { overSheet: true, signOff: key, incident, place: over ? { part: over.part, id: over.id } : history.state.place };
     if (over && history.state?.overSheet) rfAddress(state, to);
     else {
         rfAddress(over ? { ...history.state, place: over } : history.state, 'signoff=' + key);
@@ -173,7 +172,7 @@ function rfStepOn(to, incident) {
 // sheet was opened and closed: a link that goes away with the next paint would leave another one under the mouse
 function rfCameFrom(incident) {
     const { state } = history, id = String(incident);
-    if (state?.incident === id) rf.from = { id, key: state.signOff };
+    if (state?.incident === id) rf.from = { id, key: state.signOff, place: state.place };
     else if (rf.from?.id !== id) rf.from = null;
     return rf.from?.key || '';
 }
