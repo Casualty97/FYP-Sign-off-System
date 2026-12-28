@@ -164,6 +164,7 @@ test('a warning that stood when the check first failed goes on after it. Sign of
     assert.equal(warns([[26, 25], [27, 25], [28, 25]], FAULT), true, 'the three were known when it failed');
     assert.equal(warns([[26, 19], [27, 19], [28, 19]], FAULT), false, 'the database was away and took the journeys later');
     assert.equal(warns([[24, 23], [26, 25], [27, 25]], FAULT), false, 'two were known, the third came in the outage');
+    assert.equal(warns([[26, 19], [27, 25], [28, 25]], FAULT), false, 'two were known, the third was found later');
     assert.equal(warns([[22, 21], [26, 25], [27, 25], [28, 25]], FAULT), true, 'one more in the outage ends nothing');
     assert.equal(warns([[26, 25], [27, 25], [40, 39]], FAULT), true, 'one from before the last pass belongs to the three');
     // an earlier outage that was over: its sign offs only count again with one that failed between the two
@@ -171,6 +172,7 @@ test('a warning that stood when the check first failed goes on after it. Sign of
     assert.equal(warns([[26, 25], [57, 49], [58, 49]], EARLIER, FAULT), true);
     assert.equal(warns([[57, 49], [58, 49], [59, 49]], EARLIER, FAULT), false);
     assert.equal(warns([[57, 56], [58, 56], [59, 56]], EARLIER, FAULT), true, 'the warning stood before both');
+    assert.equal(warns([[26, 19], [57, 49], [58, 49], [59, 49]], EARLIER, FAULT), false, 'the database was away twice, and no warning stood in between');
 });
 
 test('each read keeps when a sign off without a save was first found', async () => {
