@@ -20,10 +20,10 @@
 //   or the round has no database row. It still counts as a round, but its time is neither watched, up nor down, so an
 //   unknown result never counts as up. It lowers the coverage like a missed round does.
 // - Visitor path uptime: the timed visitor path checks (maintenance_checks, button runs left out) that were not down.
-//   path_warn (migration 024): the checks that needed a look (neither ok nor down). path_unknown: the ok checks with a
-//   step whose result was not known or that was skipped (mail not set up or not checked recently, for example). A check
-//   passed in full only when it was ok with every step known, so the API's path_full_pass is checks - down - warn -
-//   unknown; NULL for a day stored before migration 024.
+//   Only the steps a visitor needs to sign off count (maintenance/dependencies.js signOffOf, also used for the week line
+//   of the Timeline): a mail login with a problem stops no sign off. path_warn (migration 024): the checks where one of
+//   these steps needed a look. path_unknown: the checks where one was skipped or is missing. The rest passed, so the API's
+//   path_full_pass is checks - down - warn - unknown; NULL for a day stored before migration 024.
 // - Episode: an incident from its opened or reopened event to the next resolved event. Test incidents never count.
 //   Faults are the incidents about something broken (services, tablets, visitor path, disk, server errors); the
 //   usage patterns (sudden spikes, slow creep, unusual for the time of day) are warnings and only counted.
@@ -42,6 +42,8 @@
 //   or down, and the database check was never skipped, so no day stored by version 2 can hold such a round.
 // - RULES_VERSION 3 (26 Dec 2026): a round counts at most two intervals. Until then it counted at least 15 minutes,
 //   so with a check every minute a stop of 14 minutes was stored as up.
+// - RULES_VERSION 4 (28 Dec 2026): path_warn and path_unknown leave the mail step out. Until then a day on which nobody
+//   had set up the mail account said that none of its checks passed.
 // The source tables are pruned (path checks 8 days, health results retentionDays, incidents keepIncidentsDays), so a
 // day is only worked out while all of its health rounds are kept, and a stored day is never changed again once any of
 // its sources has started to be pruned. retentionDays can have been lower before, so a stored day that now has fewer
@@ -55,13 +57,14 @@
 const settings = require('./settings');
 const { isTest } = require('./fixes');
 const { actualEpisodes } = require('./episodes');
+const { signOffOf } = require('../maintenance/dependencies');
 
 // loaded on first use, so the unit tests of the rules do not open a database pool
 const db = () => require('../../core/db');
 const run = (sql, params) => new Promise((resolve, reject) => db().run(sql, params, (err, result) => (err ? reject(err) : resolve(result))));
 const all = (sql, params) => new Promise((resolve, reject) => db().all(sql, params, (err, rows) => (err ? reject(err) : resolve(rows || []))));
 
-const RULES_VERSION = 3;
+const RULES_VERSION = 4;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const LONE_ROUND_MS = 2 * settings.DEFAULTS.healthEverySeconds * 1000; // no round near it, so no spacing is known
 // the shortest: two of the shortest intervals settings.js allows (60 s), so a few clicks on Check now do not shrink it
@@ -263,9 +266,6 @@ const tally = (values) => {
 // One day's row. health: { rounds, segments } or null when its rounds are no longer all kept; path: the day's timed
 // path checks or null when they are no longer all kept; episodes: the episode rows of the day, or null when the
 // incidents of the day are no longer all kept.
-// a step of a saved path check (maintenance_checks.steps, "key:state,...") whose result was not known or was skipped
-const STEP_NOT_KNOWN = /:(unknown|skipped)(,|$)/;
-
 function dayRow(day, { health, path, episodes }) {
     const from = dayStart(day);
     const row = { day, rules_version: RULES_VERSION };
@@ -285,14 +285,9 @@ function dayRow(day, { health, path, episodes }) {
             closed_watched_seconds: null, closed_down_seconds: null, unknown_seconds: null });
     }
     if (path) {
-        const downs = path.filter((p) => p.state === 'down').length;
-        // a check passed in full only when it was ok and every step of it was known: anything else that was not down
-        // needed a look, and an ok check with a step that was not known or skipped (the run's state ranks those as ok,
-        // maintenance/runner.js) is counted on its own
-        const warns = path.filter((p) => p.state !== 'ok' && p.state !== 'down').length;
-        const partial = path.filter((p) => p.state === 'ok' && STEP_NOT_KNOWN.test(p.steps || '')).length;
-        Object.assign(row, { path_checks: path.length, path_down: downs, path_warn: warns, path_unknown: partial,
-            path_uptime_pct: pct(path.length - downs, path.length) });
+        const found = path.map(signOffOf), count = (what) => found.filter((f) => f === what).length;
+        Object.assign(row, { path_checks: path.length, path_down: count('down'), path_warn: count('warn'), path_unknown: count('unknown'),
+            path_uptime_pct: pct(path.length - count('down'), path.length) });
     } else Object.assign(row, { path_checks: null, path_down: null, path_warn: null, path_unknown: null, path_uptime_pct: null });
     return Object.assign(row, episodeCounts(episodes));
 }
@@ -500,8 +495,7 @@ async function listDays(days) {
 // off, server stopped, rounds pruned) shows as such; NULL when the day's health part is not known. open_uptime_pct:
 // uptime over the watched time while the kiosk was meant to be open, NULL when the closed time is not known or no open
 // time was watched. older_rules: the day was worked out by an older RULES_VERSION and is not comparable as is.
-// path_full_pass: the timed path checks that passed in full (ok with every step known), NULL when the day was stored
-// before path_warn and path_unknown were counted.
+// path_full_pass: the timed path checks that passed, NULL when the day was stored before path_warn and path_unknown were counted.
 function dayOut(r) {
     const out = { ...r };
     const num = (value) => (value === null || value === undefined ? null : Number(value));

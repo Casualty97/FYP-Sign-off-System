@@ -21,6 +21,7 @@ const KINDS = Object.freeze({
 });
 const CHUNK_SIZE = 500;
 const db = () => require('../../core/db'); // loaded on first use, so the counting below works without a database
+const cacheStore = () => require('../analysis/cacheStore');
 
 // The SQL rule "comment IS NOT NULL AND comment != ''" in JS: the column's collation ignores trailing spaces
 const hasPledge = (comment) => comment !== null && comment !== undefined && String(comment).replace(/ +$/, '') !== '';
@@ -114,6 +115,19 @@ async function deleteCounted(tx, table, ids, { keepLeaves = null } = {}) {
     return deleted;
 }
 
+// What visitors typed in these feedback rows. Read before the delete, because the answers go with their row
+async function typedTexts(tx, ids) {
+    const texts = [];
+    for (const part of chunks(ids)) {
+        const rows = await tx.all('SELECT comment AS text FROM feedback WHERE id IN (?) UNION ALL SELECT answer_value FROM feedback_answers WHERE feedback_id IN (?)', [part, part]);
+        for (const row of rows) texts.push(row.text);
+    }
+    return texts;
+}
+
+// Takes these texts out of the stored answers of the AI reports. '' or, when only their file could not be changed, why
+const forget = (texts, ask) => cacheStore().purgeTexts(texts, ask).then(() => '', (error) => { if (!error.cacheFile) throw error; return error.code; });
+
 // Whether these rows, deleted in one transaction, are still there. Fails while that transaction is still open
 async function stillThere(table, ids) {
     const sql = `SELECT id FROM ${table} WHERE id IN (?) LIMIT 1 FOR SHARE NOWAIT`;
@@ -121,12 +135,17 @@ async function stillThere(table, ids) {
 }
 
 // For the admin routes: one transaction that locks the rows of `table` matching `where`, counts and deletes them,
-// taking turns with kiosk saves like the archive does (a save goes first). callback(error, deletedCount, deletedIds)
+// taking turns with kiosk saves like the archive does (a save goes first).
+// callback(error, deletedCount, deletedIds, notCleared): notCleared is why the file of the AI reports still has what was
+// typed in them, or ''. These stored texts go before the commit: a server that stops in between has lost a stored
+// answer that the model gives again, and never leaves the words of a deleted record behind.
 // visitors: the condition on users for the visitors of these rows that go with them, so that none is left behind.
 // When the commit gets no answer, the database is asked what happened. error.commitUnknown: it could not be read either
 function deleteWhere(table, where, params, callback, visitors = null, still = async () => {}) {
     const sent = { count: 0, ids: [] };
-    saveGate.deleteStep((checkpoint) => new Promise((resolve, reject) => {
+    // the store loads before the transaction, because loading needs a connection of its own
+    const ready = table === 'feedback' ? cacheStore().ensureReady().catch(() => {}) : Promise.resolve();
+    ready.then(() => saveGate.deleteStep((checkpoint) => new Promise((resolve, reject) => {
         db().withTransaction((tx, finish) => {
             const all = async (sql, values) => {
                 await checkpoint();
@@ -139,21 +158,29 @@ function deleteWhere(table, where, params, callback, visitors = null, still = as
             (async () => {
                 const rows = await all(`SELECT id${visitors ? ', user_id' : ''} FROM ${table} WHERE ${where} FOR UPDATE`, params);
                 const ids = rows.map((row) => row.id);
+                const texts = table === 'feedback' ? await typedTexts({ all }, ids) : [];
                 const count = await deleteCounted({ all, run }, table, ids);
                 for (const part of visitors ? chunks([...new Set(rows.map((row) => row.user_id))]) : []) {
                     const left = await all(`SELECT id FROM users WHERE id IN (?) AND ${visitors} FOR UPDATE`, [part]);
+                    // their hidden sign offs go with them
+                    if (left.length) texts.push(...await typedTexts({ all }, (await all('SELECT id FROM feedback WHERE user_id IN (?)', [left.map((user) => user.id)])).map((row) => row.id)));
                     await deleteCounted({ all, run }, 'users', left.map((user) => user.id));
                 }
+                Object.assign(sent, { texts, notCleared: await forget(texts, all) });
                 await checkpoint();
                 await still();
                 return Object.assign(sent, { count, ids });
             })().then((result) => { finish(null, result); }, (error) => { finish(error); });
         }, (error, result) => (error ? reject(error) : resolve(result)));
-    }), { maxTries: 3, waitMs: 20 * 1000 }).catch(async (error) => {
+    }), { maxTries: 3, waitMs: 20 * 1000 })).catch(async (error) => {
         if (!error.commitUnknown) throw error;
         if (await patient(() => stillThere(table, sent.ids), 15 * 1000, 500).catch(() => { throw error; })) throw Object.assign(new Error(error.message), { nothingDeleted: true });
         return sent;
-    }).then((result) => callback(null, result.count, result.ids), (error) => callback(error))
+    }).then(async (result) => {
+        // once more, the table too: an analysis that read the records just before the commit must not store them again either
+        result.notCleared = await forget(result.texts).catch(() => result.notCleared);
+        return result;
+    }).then((result) => callback(null, result.count, result.ids, result.notCleared), (error) => callback(error))
         .catch((error) => console.error(`Deleted record counts: the caller failed after the delete (${error.message})`));
 }
 

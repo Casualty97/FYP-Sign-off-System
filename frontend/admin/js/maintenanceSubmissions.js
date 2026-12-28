@@ -452,9 +452,11 @@ function rfSheet(t) {
     // the title can be about the leaf while the email did not go out either: then the line of the email has the link
     const link = mail.email && mail.email.again && !(says.act && says.act.to === 'resend') ? rfMailButton('ui-link', mail.email.key === 'not-started' ? 'Send it' : 'Send it again', mail) : '';
     const took = leaf && leaf.took;
-    const slow = slowSay(t, rf.usual.get(rf.openId)), read = !!leaf || !!mail.email, stamp = (ms) => miClock(new Date(ms).toISOString());
-    // what stands above the folds is true now, so the line of the date says when it was read. A journey that was deleted before it was read has no time
-    const now = read ? (at ? ', read at ' + stamp(at) : '') : last ? ', last read at ' + stamp(last) : failed === 'gone' ? '' : ', not read yet';
+    const slow = slowSay(t, rf.usual.get(rf.openId)), read = !!leaf || !!mail.email;
+    // what stands above the folds is true now, so the line of the date says when it was read, with the day when it is another one than
+    // the day of the sign off. A journey that was deleted before it was read has no time
+    const stamp = (ms) => (new Date(ms).toDateString() === new Date(t.received_at).toDateString() ? 'at ' : new Date(ms).toLocaleDateString('en-SG', { day: 'numeric', month: 'short' }) + ', ') + maintenanceVerdict.when(ms, ms);
+    const now = read ? (at ? ', read ' + stamp(at) : '') : last ? ', last read ' + stamp(last) : failed === 'gone' ? '' : ', not read yet';
     const meta = [miStamp(t.received_at), o.saved && t.feedback_id ? 'Feedback ' + t.feedback_id : ''].filter(Boolean).map((text) => '<span>' + miEsc(text) + '</span>').join('') + '<span class="rf-now"><b>True now</b>' + now + '</span>';
     return rfHead(says.title, meta) + (slow ? '<div class="mt-file-meta">' + miEsc(slow) + '</div>' : '') + (act || says.todo ? '<div class="rf-do">' + (act || '') + (says.todo || says.act.why ? '<p>' + miEsc(says.todo || says.act.why) + '</p>' : '') + '</div>' : '')
         + '<ul class="mt-log is-steps rf-next">'
