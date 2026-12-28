@@ -152,17 +152,19 @@ function placeOf(s, inc, read, T, saved, closed = null) {
     let began = wall ? s.began + WALL_MS : s.began;
     // a restart and an update that was put back have the times of the server itself, and an end that was never written tells nothing
     if (s.past && !outage) return { during: s.to === null && began <= T ? null : began <= T && T < s.to };
-    const own = looksAt(inc, read, s), looks = own || [];
+    const own = looksAt(inc, read, s), looks = own || [], untoldOk = (r) => r.bad === null && r.state === 'ok';
     // until when its checks are here. asked: the ones after the hour were asked for too, and cut: they did not come up to its opening
     const mail = inc.detector === 'services' && inc.subject === MAIL, asked = (path && !wall) || mail, readTo = path ? read.walksTo : mail ? read.mailTo : read.to, cut = asked && s.from > readTo;
     const fine = wall ? { t: s.began, at: s.began } : looks.filter((r) => r.bad === false && r.t < began - SEC).pop();
+    // an "ok" of the save without the time of its test: when it was a good one, what failed before it was another fault
+    const unsure = looks.filter((r) => untoldOk(r) && r.t < began - SEC && (!fine || r.t > fine.t)).pop();
     // An alarm only counts the checks since the start of the server, and for the mail login none right after the PC woke up. So the ones
     // before its first can have failed already (sooner): the fault had begun by then, when it was the same trouble. first: true when
     // no check between the last good one and began failed or was not read
     const warned = path && (s.state === 'warn' || s.severity === 'warn');
-    const sooner = s.past || began > readTo ? [] : looks.filter((r) => r.bad && r.t < began - SEC && (!fine || r.t > fine.t) && (closed === null || r.t > closed));
+    const sooner = s.past || began > readTo ? [] : looks.filter((r) => r.bad && r.t < began - SEC && (!fine || r.t > fine.t) && (!unsure || r.t > unsure.t) && (closed === null || r.t > closed));
     const early = sooner.find((r) => (warned ? inc.subject === 'save' && r.state === 'warn' : r.state === 'down'));
-    let sure = !wall && fine && began <= readTo && (early || !warned || !sooner.length) ? { first: true } : {};
+    let sure = !wall && fine && !unsure && began <= readTo && (early || !warned || !sooner.length) ? { first: true } : {};
     if (early) began = early.t;
     // the last check of the same row that failed: the fault can have ended after it. The row of an outage has it for its newest one
     // only (null for the others), and an older one had a last failed check at most a pause before its end (engine.js gapMs). A round
@@ -203,7 +205,7 @@ function placeOf(s, inc, read, T, saved, closed = null) {
     // good one
     const rounds = own ? [] : (read.health || []).map((r) => r.t).filter((t) => t > began && t < s.from);
     const a = own ? (before ? before.t : began) : Math.max(began, ...rounds.filter((t) => t <= T)), b = own ? after && after.t : Math.min(s.from, ...rounds.filter((t) => t > T));
-    const hole = !wall && b - a > HOLE_MS, untold = looks.some((r) => r.bad === null && r.state === 'ok' && r.t > a && r.t < b);
+    const hole = !wall && b - a > HOLE_MS, untold = looks.some((r) => untoldOk(r) && r.t > a && r.t < b);
     if (b && !hole && !untold) return { began, good, by, last, ...sure, during: true };
     if (blind || cut || ((path ? read.walksLost : mail && read.mailLost) && s.to > read.to) || (!own && read.health === null)) return { began, good, by, last: null, ...sure, during: null, unread: true };
     // The last check that failed is only named when every check of the fault was read, up to its end or up to now, and none is missing

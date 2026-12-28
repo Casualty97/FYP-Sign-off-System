@@ -279,6 +279,7 @@ const PLACED = [
     ['the same, and nobody looked after it', { faults: [on({ detector: 'tablets', kind: 'offline', subject: 'tablet-2' }, 600, -5)], health: looks('database', [-3, 'ok']) }, {}, [null, null, -5, { last: null }]],
     ['the same, and nobody looked before it', { faults: [on({ detector: 'tablets', kind: 'offline', subject: 'tablet-2' }, 600, -600)], health: looks('database', [2, 'ok']) }, {}, [null, null, -600, { last: null }]],
     ['an answer of the save between them without the time of its test can be a good one', { faults: [on(SAVE, 9, -3)], walks: runs('save', [-3], [1, 'ok', null], [4], [9]) }, FAILED, [null, null, -3]],
+    ['such an answer between an older failed check and the first one of the alarm: the older one can be another fault', { faults: [on(SAVE, 10, 5)], walks: runs('save', [-10], [-5, 'ok', null], [5], [10]) }, FAILED, [null, null, 5]],
     ['a save test that is used again was fine at its own time', { faults: [on(SAVE, 35, 30)], walks: runs('save', [-30, 'ok'], [0.7, 'ok', -30], [25, 'ok', -30], [30], [35]) }, FAILED, [null, -30, 30]],
     ['the same, and the sign off came before that test', { faults: [on(SAVE, 35, 30)], walks: runs('save', [1, 'ok'], [25, 'ok', 1], [30], [35]) }, FAILED, [false, 1, 30]],
     ['a pass of the save without the time of its test proves nothing', { faults: [on(SAVE, 10, 5)], walks: runs('save', [1, 'ok', null], [5], [10]) }, FAILED, [null, null, 5]],
@@ -629,6 +630,8 @@ const LOOKED = [
     ['the checks cannot be read', { ...steady(), broken: ['FROM health_check', 'FROM maintenance_'] }, T + DAY, `The checks after it could not be read, ${LOST}`],
     ['the checks cannot be read, a moment after it', { broken: ['FROM health_check', 'FROM maintenance_'] }, at(5), `The checks after it could not be read, ${LOST}`],
     ['one kind of check cannot be read and the others are not there', { broken: ['FROM health_check_results WHERE check_key IN'] }, T + DAY, `The checks after it could not be read, ${LOST}`],
+    ['the System Health checks cannot be read, and the others can', { ...steady(), walks: runs('start', [5, 'ok'], [40, 'ok']), snaps: [], broken: ['FROM health_check_results WHERE check_key IN'] }, T + DAY, `The System Health checks after it could not be read, so a failed one may be missing here. Until 11:10 am no fault was found. No other check is recorded after that, ${LOST} No other check is recorded between 10:35 am and 11:10 am, ${LOST} ${ALARMS}`],
+    ['the visitor path checks cannot be read, and the others can', { ...steady(), broken: ['FROM maintenance_checks'] }, T + DAY, `The visitor path checks after it could not be read, so a failed one may be missing here. ${QUIET}`],
     ['the oldest rows cannot be read, and no check is there', { broken: ['MIN('] }, T + DAY, `The checks after it could not be read, ${LOST}`],
     ['the alarms were off only before the snapshot of the moment', steady(-18, 90, (m) => (m === -13 ? 'detection-off' : 'on')), T + DAY, QUIET],
     ['the faults cannot be read', { ...steady(), broken: ['FROM incidents'] }, T + DAY, 'The faults after it could not be read.'],
@@ -973,6 +976,11 @@ test('a read that failed is said before "nobody knows" and "not recorded"', asyn
     assert.deepEqual([await alarms(['FROM maintenance_snapshots']), await alarms([])], [[true, true], [false, false]]);
     const none = await words({ health: [] });
     assert.ok(none.all.some((l) => l.includes('Whether fault alarms were on then is not known.')), 'read, and there is no snapshot');
+});
+
+test('the last good check before the first failed one is only named when no answer without its time is between them', async () => {
+    const first = async (tested) => (await askedFor({ faults: [on(SAVE, 10, 5)], walks: runs('save', [-15, 'ok'], [-5, 'ok', tested], [5], [10]) }, rowOf())).s.first;
+    assert.deepEqual([await first(null), await first(-15)], [undefined, true]);
 });
 
 test('the path checks after the hour that did not come are said where they matter', async () => {

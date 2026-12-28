@@ -312,6 +312,9 @@ const signOffPast = (() => {
         // right after a sign off, before the next check
         const early = !nobody && !times.length && !told.found && to >= now;
         if (early) return line(['No check is recorded since this sign off yet.', ...out].join(' '), 'none', `No reading after ${of(T, T)} could be found. Readings are the System Health checks, the visitor path checks and the snapshots.`);
+        // one kind of check that did not come: the others say until when somebody looked
+        const missing = data.health === null ? 'System Health' : data.walks === null ? 'visitor path' : '', NONE = missing ? 'No other check' : 'No check';
+        if (!nobody && missing) out.push(`The ${missing} checks after it could not be read, so a failed one may be missing here.`);
         if (!nobody) out.push(`Until ${open >= now ? 'now, ' : ''}${clock(open, T)}${open >= now ? ',' : ''} no ${some ? 'other ' : ''}fault was found.`);
         // the path checks since then have used an older save test again
         const saves = list(data.walks).filter((w) => w.t > T && w.t <= to).flatMap((w) => list(w.steps).filter((s) => s.key === 'save'));
@@ -319,8 +322,8 @@ const signOffPast = (() => {
             out.push(saves.every((s) => s.testedAt) ? 'Saving was not tested again in that time.' : `Whether saving was tested again in that time ${untested(data)}.`);
         }
         if (nobody) out.push(unread ? `The checks after it could not be read, so ${lost}` : gone ? `The checks of that time are no longer kept, so ${lost}` : `No check is recorded after this sign off, so ${lost}`);
-        else if (open < to) out.push(`No check is recorded after that, so ${lost}`);
-        if (!nobody) for (const [a, b] of holes) out.push(`No check is recorded between ${clock(a, T)} and ${clock(b, T)}, so ${lost}`);
+        else if (open < to) out.push(`${NONE} is recorded after that, so ${lost}`);
+        if (!nobody) for (const [a, b] of holes) out.push(`${NONE} is recorded between ${clock(a, T)} and ${clock(b, T)}, so ${lost}`);
         // the snapshot that counted at the moment, and the ones after it
         const snaps = list(data.snaps).filter((s) => s.t > T - 15 * MIN), at0 = snaps.filter((s) => s.t <= T).slice(-1), seen = at0.concat(snaps.filter((s) => s.t > T));
         const off = seen.find((s) => s.alarms !== null && s.alarms !== 'on');
