@@ -17,8 +17,8 @@ function browser() {
     const part = () => ({ textContent: '', dataset: {}, style: {}, own: {}, focus() {}, select() {}, setAttribute() {}, before() {}, addEventListener(kind, act) { this.own[kind] = act; } });
     // a dialog tells that it was closed a moment later, as in a browser
     const dialog = () => {
-        const parts = {}, closed = [];
-        return { ...part(), open: false, classList: { add() {}, remove() {} }, querySelector: (selector) => (parts[selector] = parts[selector] || part()), showModal() { this.open = true; }, remove() {},
+        const parts = {}, closed = [], names = new Set();
+        return { ...part(), open: false, classList: { add: (name) => names.add(name), remove: (name) => names.delete(name), contains: (name) => names.has(name) }, querySelector: (selector) => (parts[selector] = parts[selector] || part()), showModal() { this.open = true; }, remove() {},
             close() { this.open = false; setImmediate(() => closed.splice(0).forEach((act) => act())); }, addEventListener(kind, act) { if (kind === 'close') closed.push(act); else this.own[kind] = act; } };
     };
     const page = vm.createContext({
@@ -116,22 +116,21 @@ test('Approve a fix goes away with the panel of its incident', async () => {
         assert.deepEqual([box.open, error.textContent, notes], other === '7' ? [true, 'Another fix is running.', []] : [false, 'Another fix is running.', [['Incident #7: Another fix is running.', 'error']]]);
         box.close();
     }
-    // Cancel while the server is asked, and the window asks about another incident by then: the answer about the first one does not touch it
+    // Cancel while the server is asked. By then the window asks about another incident, or about the same one again, or it is on its way out
     page.incidentsDetail.set('8', page.incidentsDetail.get('7'));
     Object.assign(page, { incidentsDetailStale: new Set(), loadIncidentDetail: async () => {}, loadIncidents() {} });
-    const refuse = page.incidentsFetch;
-    for (const fetch of [refuse, async () => ({ done: true })]) {
+    const refuse = page.incidentsFetch, NOTE = [['Incident #7: Another fix is running.', 'error']];
+    for (const [then, fetch, open, wrong, told] of [['8', refuse, true, false, NOTE], ['8', null, true, false, []], ['7', refuse, true, true, []], ['7', null, false, false, []], ['out', refuse, true, true, NOTE], ['out', null, true, false, []]]) {
         notes.length = 0;
         page.mi.faultId = '7';
         page.openIncidentApprove(7);
-        page.incidentsFetch = fetch;
+        page.incidentsFetch = fetch || (async () => ({ done: true }));
         const asked = page.confirmIncidentApprove();
-        box.close();
-        page.mi.faultId = '8';
-        page.openIncidentApprove(8);
+        if (then === 'out') box.classList.add('is-closing');
+        else { box.close(); page.mi.faultId = then; page.openIncidentApprove(Number(then)); }
         await asked;
         await settle();
-        assert.deepEqual([box.open, error.hidden, notes], [true, true, fetch === refuse ? [['Incident #7: Another fix is running.', 'error']] : []]);
+        assert.deepEqual([box.open, !error.hidden, notes], [open, wrong, told], `${then} ${fetch ? 'refused' : 'done'}`);
         box.close();
     }
 });

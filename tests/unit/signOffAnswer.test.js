@@ -206,11 +206,11 @@ test('"Send the email again": one question, one email, and what became of it', a
     rf.now.email = emailNow(facts({ email: { ...failed, tried: NOW } })); page.rfPaintSheet();
     assert.doesNotMatch(line(), /The limit/, 'or once a newer try is written down');
     // the incident file under the sheet counts this email, so it is read again after every answer, and none is read when no file is open
-    const read = []; Object.assign(page, { mi: { fileId: '412' }, miLoadFile: (id) => { read.push(id); } });
+    const read = []; const file = { sent: 5 }; Object.assign(page, { mi: { fileId: '412', files: new Map([['412', file]]) }, miLoadFile: (id) => { read.push(id); } });
     await press(200, { success: true, flagUpdated: true }); await press(200, { success: false, refused: true, error: 'x' }); await press(0, null);
     page.mi.fileId = null;
     await press(200, { success: true, flagUpdated: true });
-    assert.deepEqual(read, ['412', '412', '412']);
+    assert.deepEqual([read, file.sent], [['412', '412', '412'], 0], 'and a read that was on its way is from before');
     // the number was given again after the table was emptied: the new sign off has an email of its own
     await press(200, { success: true, flagUpdated: true });
     assert.equal(sheet(), 'Saved, on the tree and emailed');

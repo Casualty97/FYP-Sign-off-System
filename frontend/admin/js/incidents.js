@@ -892,11 +892,12 @@ async function confirmIncidentApprove() {
     if (!pending) return;
     const go = document.getElementById('incidents-approve-go');
     const error = document.getElementById('incidents-approve-error');
-    const own = () => incidentsApproveFor === pending; // after Cancel the window can ask about another incident by now
+    // after Cancel the window is on its way out, or asks about another incident by now
+    const box = document.getElementById('incidents-approve-dialog'), own = () => incidentsApproveFor.id === pending.id, seen = () => own() && box.open && !box.classList.contains('is-closing');
     go.disabled = true;
     try {
         const result = await incidentsFetch(`/api/admin/aiops/incidents/${encodeURIComponent(pending.id)}/fix`, { method: 'POST', body: JSON.stringify({ fix: pending.fix }) });
-        if (own()) closeIncidentApprove();
+        if (seen()) closeIncidentApprove();
         incidentsDetailStale.add(pending.id);
         await loadIncidentDetail(pending.id);
         loadIncidents(true);
@@ -909,7 +910,7 @@ async function confirmIncidentApprove() {
             go.disabled = false;
             uiDropQuestions(); // the panel can show another incident by now
         }
-        if (!own() || !document.getElementById('incidents-approve-dialog').open) showNotification(`Incident #${pending.id}: ${failure.message}`, 'error');
+        if (!seen()) showNotification(`Incident #${pending.id}: ${failure.message}`, 'error');
     }
 }
 
