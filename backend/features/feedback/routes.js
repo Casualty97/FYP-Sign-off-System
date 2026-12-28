@@ -70,6 +70,7 @@ const paths = require('../../core/paths');
 const fs = require('fs');
 const db = require('../../core/db'); // Import database connection
 const emailService = require('../email/service');
+const mailAccount = require('../email/state'); // <Jun Kai/>
 const auth = require('../../core/auth');
 const { forLog, emailForLog } = require('../../core/log'); // <Jun Kai/> no line breaks from requests, emails masked
 const requestLimit = require('../../core/requestLimit'); // <Jun Kai/> request limits per address
@@ -754,6 +755,7 @@ router.post('/submit-feedback', requestLimit.kioskForms, async (req, res) => {
         
         // Check if the combined visitor email should be queued. Photo is optional; badge/passport details still send without it.
         const shouldQueueEmail = isValidEmail(userData.email) &&
+            mailAccount.ofFile() !== 'not-set-up' && // <Jun Kai/> every other state is tried: this server can still hold the login that worked last
             (featureFlags.thankYouEmailEnabled !== false || featureFlags.badgeEmailEnabled !== false);
         
         if (shouldQueueEmail) {
