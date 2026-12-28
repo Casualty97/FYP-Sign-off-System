@@ -73,7 +73,7 @@ test('the visitor path keeps not kept apart from none ran', () => {
     assert.equal(card.cells(stored('2026-12-15', { path_checks: null, path_down: null, path_uptime_pct: null })).path.text, 'not kept');
     assert.equal(card.cells(stored('2026-12-15', { path_checks: 0, path_uptime_pct: null })).path.text, 'none ran');
     const down = card.cells(stored('2026-12-15', { path_checks: 11, path_down: 1, path_uptime_pct: '90.909' })).path;
-    assert.deepEqual([down.text, down.s], ['1 of 11 down', 'bad']);
+    assert.deepEqual([down.text, down.s], ['1 of 11 failed', 'bad']);
 });
 
 test('time to recover says when only some faults of a day were measured', () => {
@@ -148,28 +148,65 @@ test('the line says how many faults have a recover time and the notes say the sa
     assert.ok(card.notes(t, 10).includes('It took 15 min of watched time on average until a fault counted as recovered, the longest 15 min. That includes the wait at the end: an incident only closes once the fault has stayed away for 10 minutes (as it is set now).'));
     assert.ok(card.notes(t, 1).some((s) => s.includes('stayed away for 1 minute (as')));
     assert.equal(rel.getState().quietMinutes, require('../../backend/features/aiops/settings').DEFAULTS.clearAfterMinutes, 'the server names the wait');
-    assert.match(src, /R\.notes\(t, mtr\.data\.recorder && mtr\.data\.recorder\.quietMinutes\)/);
+    assert.match(src, /R\.notes\(t, mtr\.data\.recorder && mtr\.data\.recorder\.quietMinutes, mail\)/);
     assert.ok(notes.includes('Time to recover is known for 2 of 3 faults: a fault that is still open, or that was written after it was over, has none.'));
     assert.ok(notes.some((s) => s.startsWith('Time to detect is known for 1 of 3 faults (40 s on average)')));
 });
 
-test('the visitor path says all passed only when every check passed in full', () => {
+test('a day says that all sign off checks passed only when every one of them did', () => {
     const cell = (x) => card.cells(stored('2026-12-15', { path_checks: 87, path_uptime_pct: '100.000', ...x })).path;
     const all = cell({});
     assert.deepEqual([all.text, all.s], ['all 87 passed', 'ok']);
+    assert.equal(cell({ path_checks: 1 }).text, '1 passed');
     const warn = cell({ path_warn: 3 });
     assert.deepEqual([warn.text, warn.sub, warn.s], ['84 of 87 passed', '3 need a look', 'warn']);
-    assert.match(warn.title, /84 of 87 passed in full, 3 needed a look\./);
+    assert.match(warn.title, /84 of 87 passed, 3 needed a look\./);
     const partial = cell({ path_unknown: 2 });
-    assert.deepEqual([partial.text, partial.sub, partial.s], ['85 of 87 passed', '2 not fully known', '']);
+    assert.deepEqual([partial.text, partial.sub, partial.s], ['85 of 87 passed', '2 left a step out', '']);
     const down = cell({ path_checks: 11, path_down: 1, path_warn: 1, path_uptime_pct: '90.909' });
-    assert.deepEqual([down.text, down.sub, down.s], ['1 of 11 down', '1 need a look', 'bad']);
-    assert.match(down.title, /9 of 11 passed in full, 1 needed a look\./);
+    assert.deepEqual([down.text, down.sub, down.s], ['1 of 11 failed', '1 need a look', 'bad']);
+    assert.match(down.title, /9 of 11 passed, 1 needed a look\./);
     // a day stored before migration 024 never counted the checks that needed a look
     const old = cell({ path_warn: null, path_unknown: null });
-    assert.deepEqual([old.text, old.s], ['none of 87 down', '']);
-    assert.match(old.title, /not known whether every check passed in full/);
-    for (const c of [warn, partial, down, old]) assert.doesNotMatch(c.title, /Every timed visitor path check passed/);
+    assert.deepEqual([old.text, old.s], ['none of 87 failed', '']);
+    assert.match(old.title, /not known whether every check passed\./);
+    for (const c of [warn, partial, down, old]) assert.doesNotMatch(c.title, /Every sign off check passed/);
+    for (const c of [all, warn, partial, down, old]) assert.match(c.title, /not the ones of Check now, and email is not part of it\.$/);
+});
+
+test('a day of the older rules, which looked at mail too, keeps its words', () => {
+    const cell = (x) => card.cells(stored('2026-12-15', { path_checks: 288, path_uptime_pct: '100.000', older_rules: true, rules_version: 3, ...x })).path;
+    const warn = cell({ path_warn: 288 }), partial = cell({ path_unknown: 2 }), all = cell({}), oldest = cell({ rules_version: 1, path_warn: null, path_unknown: null });
+    assert.equal(warn.title, 'No sign off check failed. 0 of 288 passed in full, 288 needed a look.');
+    assert.equal(partial.sub, '2 not fully known');
+    assert.match(partial.title, /2 had a step whose result was not known \(mail not set up or not checked recently, for example\)\.$/);
+    assert.equal(all.title, 'Every sign off check passed in full.');
+    for (const c of [warn, partial, all, oldest]) assert.doesNotMatch(c.title, /email is not part/);
+    // a day of version 4 stays right when a later version makes it an older one
+    const later = card.cells({ ...stored('2026-12-15', { rules_version: 4 }), older_rules: true });
+    assert.ok(later.older);
+    assert.match(later.path.title, /email is not part of it\.$/);
+});
+
+test('the notes say that email is not in the table, only while the Timeline says that it needed a look', () => {
+    const said = 'Email is not part of the sign off checks. The Timeline says in how many checks it needed a look.', of = (list, mail) => card.notes(totals(list), null, mail).filter((s) => /[Ee]mail/.test(s));
+    assert.deepEqual(of(week(), true), [said]);
+    assert.deepEqual(of(week(), false), []);
+    assert.deepEqual(card.notes(totals(week())).filter((s) => /[Ee]mail/.test(s)), []);
+    const older = { older_rules: true, rules_version: 3 };
+    assert.deepEqual(of(week({ 11: older }), true), ['Email is not part of the sign off checks, except on the days worked out by older rules. The Timeline says in how many checks it needed a look.']);
+    // right after the update every day is still one of the older rules
+    assert.deepEqual(of(Array.from({ length: 7 }, (_, i) => stored(`2026-12-${11 + i}`, older)), true), []);
+    // and the card is painted again when the answer about email comes after the days
+    const vm = require('node:vm'), part = () => ({ classList: { toggle() {} }, setAttribute() {}, firstElementChild: {}, innerHTML: '' });
+    const page = vm.createContext({ console, mails: 0, escapeHtml: String, now: Date.now() });
+    vm.runInContext(src + '\nfunction mtWeekMail() { return mails; }', page);
+    const days = Array.from({ length: 8 }, (_, i) => stored(new Date(Date.now() - i * 86400000).toISOString().slice(0, 10)));
+    page.given = { el: { box: part(), tog: part(), sum: part(), body: part() }, data: { days } };
+    vm.runInContext('Object.assign(mtr, given, { built: true, open: true }); mtrPaint(false)', page);
+    assert.doesNotMatch(page.given.el.body.innerHTML, /Email/);
+    vm.runInContext('mails = 5; mtrPaint(false)', page);
+    assert.ok(page.given.el.body.innerHTML.includes(said));
 });
 
 test('the watched time says how long a health check ran with a result that was not known', () => {
