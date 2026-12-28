@@ -160,6 +160,30 @@ test('the file through more than one start: each check stands in it once, also w
     assert.equal(fs.existsSync(FILE), false);
 });
 
+test('another program holds the file: it is not deleted, and it is read again at the next check', async (t) => {
+    const f = database(), away = async (minutes) => { f.is = 'away'; const log = start(f); for (const m of minutes) await log.save(run(ago(m), AWAY)); };
+    await away([50, 45, 40]);
+    const real = fs.readFileSync, held = { now: true };
+    t.mock.method(fs, 'readFileSync', (file, ...more) => {
+        if (file === FILE && held.now) throw Object.assign(new Error('busy'), { code: 'EBUSY' });
+        return real(file, ...more);
+    });
+    const log = start(f);
+    f.is = 'up';
+    await log.save(run(ago(35)));
+    assert.deepEqual([f.rows().length, fs.existsSync(FILE)], [1, true], 'the new check is saved, and the file stays');
+    // the database goes away again while the file is held: these two wait after the ones of the file
+    f.is = 'away';
+    await log.save(run(ago(30), AWAY));
+    held.now = false;
+    await log.save(run(ago(25), AWAY));
+    f.is = 'up';
+    assert.equal((await log.week(NOW)).checks, 6, 'each of them is counted once');
+    await log.save(run(ago(20)));
+    assert.deepEqual(f.rows().map((row) => row.checked_at), [35, 50, 45, 40, 30, 25, 20].map((m) => iso(ago(m))));
+    assert.equal(fs.existsSync(FILE), false);
+});
+
 test('a check whose answer got lost is in the table once', async () => {
     const f = database(), log = start(f);
     f.is = 'lost';

@@ -17,13 +17,21 @@ const refused = (error) => /^2[23]/.test(String(error.sqlState)) || error.errno 
 // when only the answer got lost, so send must not write it twice. report(error) is told why a row did not go in.
 function createWaiting({ file, send, report, most = MOST }) {
     let rows = null; // oldest first
+    let fileKnown = false; // the file was read, or there was none. Until then it can hold checks that nobody counted yet
     const inFile = new WeakSet();
     let sending = null;
 
-    // what waits since the server last ran. A line that was cut off by a power cut is left out
+    // What waits since the server last ran. A line that was cut off by a power cut is left out. When another program holds
+    // the file, it is read again at the next check, and what came meanwhile stands after it
     function read() {
         let text = '';
-        try { text = fs.readFileSync(file, 'utf8'); } catch (error) { if (error.code !== 'ENOENT') report(error); }
+        try {
+            text = fs.readFileSync(file, 'utf8');
+            fileKnown = true;
+        } catch (error) {
+            fileKnown = error.code === 'ENOENT';
+            if (!fileKnown) report(error);
+        }
         const found = [];
         for (const line of text.split('\n')) {
             try {
@@ -31,13 +39,17 @@ function createWaiting({ file, send, report, most = MOST }) {
                 if (Array.isArray(row)) found.push(row);
             } catch { /* cut off, or the end of the file */ }
         }
+        const since = (rows || []).filter((row) => !inFile.has(row));
         found.forEach((row) => inFile.add(row));
-        return found.slice(-most);
+        rows = found.concat(since).slice(-most);
     }
-    const list = () => rows || (rows = read());
+    const list = () => {
+        if (!rows) read();
+        return rows;
+    };
 
-    // the file holds what waits. It only goes when nothing waits any more: a row that was sent since then is sent again
-    // after a restart, and the database has it already
+    // The file holds what waits. It only goes when nothing waits any more: a row that was sent since then is sent again
+    // after a restart, and the database has it already. A file that could not be read stays
     function keep() {
         try {
             const fresh = list().filter((row) => !inFile.has(row));
@@ -46,7 +58,7 @@ function createWaiting({ file, send, report, most = MOST }) {
                 // a new line first: the last one can be cut off
                 fs.appendFileSync(file, fresh.map((row) => `\n${JSON.stringify(row)}`).join(''));
                 fresh.forEach((row) => inFile.add(row));
-            } else if (!list().length) fs.rmSync(file, { force: true });
+            } else if (fileKnown && !list().length) fs.rmSync(file, { force: true });
         } catch (error) { report(error); }
     }
 
@@ -63,7 +75,8 @@ function createWaiting({ file, send, report, most = MOST }) {
 
     // One run at a time: a row that comes meanwhile is sent by that run
     async function add(row) {
-        list().push(row);
+        if (!fileKnown) read();
+        rows.push(row);
         rows = rows.slice(-most);
         if (!sending) sending = sendAll().finally(() => { sending = null; });
         await sending;
