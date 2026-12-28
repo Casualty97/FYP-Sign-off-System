@@ -40,14 +40,14 @@ function whenQuiet(ms, giveUp, bytes = () => 0) {
 const BUSY_SQL = "SELECT ID AS id FROM information_schema.PROCESSLIST WHERE COMMAND = 'Query' AND ID IN (?)";
 const MOST_HANGING = 10;
 const closed = new Set(); // the numbers that MySQL gave these connections
-let silences = 0; // since MySQL last said that none of them is busy
-const wasSilent = () => silences > 0;
+let silent = false; // from a silence until MySQL says that none of them is busy
+const wasSilent = () => silent;
 
 // The callback for one statement on this connection. When MySQL says nothing for ms the connection is closed, and the driver
 // gives the error to every statement that is out
 function closeAfter(connection, ms, callback) {
     const giveUp = () => {
-        silences += 1;
+        silent = true;
         closed.add(connection.threadId);
         connection.stream.destroy(noAnswer(ms));
     };
@@ -63,19 +63,18 @@ function giveBack(connection, error) {
 // A connection of this pool. One that comes too late goes back unused
 function connectionOf(pool, ms, callback) {
     let late = false;
-    const stop = whenQuiet(ms, () => { late = true; silences += 1; callback(noAnswer(ms)); });
+    const stop = whenQuiet(ms, () => { late = true; silent = true; callback(noAnswer(ms)); });
     pool.getConnection((error, connection) => {
         stop();
         if (late) return connection?.release();
         if (error || !wasSilent()) return callback(error, connection);
-        const before = silences;
         closed.delete(connection.threadId); // MySQL gives a number again after a restart, so the old connection is gone
         const asked = [...closed];
         connection.query(BUSY_SQL, [[0, ...asked]], closeAfter(connection, ms, (failed, rows) => {
             if (!failed) {
                 const busy = new Set(rows.map((row) => Number(row.id)));
                 for (const id of asked) if (!busy.has(id)) closed.delete(id);
-                if (closed.size === 0 && silences === before) silences = 0;
+                silent = closed.size > 0;
             }
             if (failed ? !failed.fatal : closed.size < MOST_HANGING) return callback(null, connection); // a question that MySQL refuses stops nobody
             giveBack(connection, failed);
