@@ -289,7 +289,7 @@ function receipt(incident, data, win, now = Date.now(), recordedFrom = null, { t
         const downAt = downAgainAt(data, end, win.afterTo), signOffsTo = downAt === null ? win.afterTo : downAt;
         const later = (t) => t > end && t <= win.afterTo, soon = (t) => t > end && t <= signOffsTo;
         // the hour after has its own test: after a database outage its first saved sign off is the proof it works again
-        const readableAfter = visitorsState(journeys, recordedFrom, end, now) === 'ok' && signOffsTo > end && (tracing || !noRows(soon));
+        const readableAfter = visitorsState(journeys, recordedFrom, end, now) === 'ok' && (tracing || !noRows(soon));
         const proofs = readableAfter ? journeys.map((r) => proofOf(r, kioskOnly, !endKnown)).filter((p) => p && soon(p.at)) : [];
         const firstSaved = proofs.sort((a, b) => a.at - b.at)[0] || null;
         const counted = (r) => !kioskOnly || r.server === 'kiosk';
@@ -299,11 +299,11 @@ function receipt(incident, data, win, now = Date.now(), recordedFrom = null, { t
         const alone = lone && lone.filter((f) => soon(f.t) && !(firstSaved && f.t >= firstSaved.at)).sort((a, b) => a.t - b.t);
         // an hour with more sign offs than one read keeps: without a proof in the part that was read, nothing is known.
         // The same when one that came before the proof is not in the records: it may be the first
-        const signOffsKnown = readableAfter && Boolean(firstSaved || (!data.afterCut && downAt === null)) && !missing(end + 1, firstSaved ? firstSaved.at : signOffsTo);
+        const signOffsKnown = readableAfter && Boolean(firstSaved || (!data.afterCut && downAt === null)) && !missing(end + 1, firstSaved ? firstSaved.at : win.afterTo);
         // how many of these came after the end and before the first proof, or null when they were not recorded
         const when = (r) => (savedRow(r) ? savedAt(r) : r.t);
-        const before = (test, elsewhere = false) => (signOffsKnown ? journeys.filter((r) => soon(when(r)) && counted(r) !== elsewhere && test(r) && (!firstSaved || when(r) < firstSaved.at)).length : null);
-        const both = alone && signOffsKnown ? stretch(journeys.filter((r) => soon(r.t) && counted(r) && (!firstSaved || r.t < firstSaved.at)), alone, end, signOffsTo, { ended: false }) : { pairs: 0, orFailed: false };
+        const before = (test, elsewhere = false) => (signOffsKnown ? journeys.filter((r) => later(when(r)) && counted(r) !== elsewhere && test(r) && (!firstSaved || when(r) < firstSaved.at)).length : null);
+        const both = alone && signOffsKnown ? stretch(journeys.filter((r) => later(r.t) && counted(r) && (!firstSaved || r.t < firstSaved.at)), alone, end, win.afterTo, { ended: false }) : { pairs: 0, orFailed: false };
         const walksKnown = now - end <= KEEP.walks;
         // a timer check reuses a passed save test from the last hour (saveCheck.js), so a pass only proves the kiosk
         // works again when its save test ran after the end; passes before that one are oldSave
@@ -328,7 +328,7 @@ function receipt(incident, data, win, now = Date.now(), recordedFrom = null, { t
             // the database was down again: without a saved sign off before that, the sign offs after the end are not known
             downAgain: downAt !== null && downAt > end ? { at: new Date(downAt).toISOString(), afterMs: downAt - end } : null,
             // for a kiosk server incident: saved after the end through the main server, so no proof
-            savedElsewhere: before((r) => kioskOnly && savedRow(r), true),
+            savedElsewhere: before(savedRow, true),
             failedBefore: before(failedRow),
             unknownBefore: before(unknownRow),
             // saved, but the visitor got an error or had left over a minute before: no proof, and no failed save either

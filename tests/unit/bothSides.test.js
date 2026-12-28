@@ -62,6 +62,7 @@ test('a saved feedback has whole seconds, so one of the second in which the inci
     assert.equal(only.lead, 'No visitor sign off is known to be saved while this incident was open.');
     assert.match(only.all, /One sign off was saved in the second in which this incident opened, so it may have been saved just before it\./);
     assert.deepEqual([only.r.both.saved, only.r.both.sent, only.r.both.atStart, only.r.both.atEnd], [0, 0, 1, 0]);
+    assert.match(words.during({ ...only.r, reopenedAt: only.r.from }, ctx).lines.join(' '), /in the second in which this incident reopened, so/);
     const more = file([row(T0 + MIN)], [alone(T0), alone(T0 + 5 * MIN)], at(T0 + 400));
     assert.equal(more.lead, 'At least 2 visitor sign offs were saved while this incident was open.');
     assert.match(more.all, /One more sign off was saved in the second in which this incident opened/);
