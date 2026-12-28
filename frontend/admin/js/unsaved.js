@@ -48,16 +48,18 @@ function unsavedPut(key, value, quiet) {
     if (field === document.activeElement && Number.isInteger(field.selectionStart)) field.setSelectionRange(unsavedCaret, unsavedCaret);
     field.dispatchEvent(new Event(unsavedTick(field) || field.options ? 'change' : 'input', { bubbles: true })); // the previews follow
 }
+const UNSAVED_SECOND = ['tree3d-maxVisibleLeaves', 'tree3d-leafShowcaseSeconds', 'param-leafFallThreshold', 'param-leafShowcaseSeconds']; // a second step of the save sends these, so its first answer does not count for them
 // A function that writes loaded settings into the fields at once. What was typed in the meantime is set aside, so the page writes over its own values only, and is put back afterwards
 // sent: what a save read from the form. Its answer then shows what the server kept, 10000 for 20007. A number is emptied first: when it stays empty, the answer does not hold it
 function unsavedFill(inner, args, sent) {
     if (!['parameter-adjustment', 'tree-adjustment'].includes(unsavedOpen)) return inner(...args);
-    const typed = unsavedTyped().map((field) => { const key = parameterControlKey(field), value = unsavedValue(field), was = unsavedWas(field), mine = sent?.get(key) !== value; return { key, value, was, mine, empty: mine || field.type !== 'number' ? was : '' }; });
+    const older = unsavedBase, typed = unsavedTyped().map((field) => { const key = parameterControlKey(field), value = unsavedValue(field), was = unsavedWas(field), mine = sent?.get(key) !== value; return { key, value, was, mine, empty: mine || field.type !== 'number' ? was : '' }; });
     typed.forEach(({ key, empty }) => unsavedPut(key, empty, true));
     try { return inner(...args); } finally {
         unsavedBase = unsavedValues();
         unsavedSeen.clear();
-        for (const { key, value, was, mine, empty } of typed) if (mine || unsavedBase.get(key) === empty) { if (!mine) unsavedBase.set(key, was); unsavedSeen.set(key, value); unsavedPut(key, value); }
+        for (const { key, value, was, mine, empty } of typed) if (mine || unsavedBase.get(key) === empty) { if (!mine) unsavedBase.set(key, was); unsavedPut(key, value); }
+        if (sent) UNSAVED_SECOND.forEach((key) => unsavedBase.set(key, older.get(key)));
         if (sent && treeAdjSaving) unsavedAgain();
     }
 }
@@ -198,13 +200,11 @@ function unsavedAround(name, around) {
     if (typeof inner === 'function') window[name] = (...args) => around(inner, args);
 }
 for (const name of ['populateParameterForm', 'showTree3dMusicTracks']) unsavedAround(name, (inner, args) => unsavedFill(inner, args));
-// these two show the answer of a save as well as a load. While a load is on its way nobody can tell which one it is, so then what was typed stays
+// these show the answer of a save as well as a load. While a load is on its way nobody can tell which one it is, so then what was typed stays
 let unsavedGiven = null, unsavedLoads = 0;
-for (const name of ['fillTree3dForm', 'showTree3dStage']) unsavedAround(name, (inner, args) => unsavedFill(inner, args, unsavedLoads ? null : unsavedGiven));
+for (const name of ['fillTree3dForm', 'showTree3dStage', 'showTree3dMaxLeaves', 'showTree3dShowcase']) unsavedAround(name, (inner, args) => unsavedFill(inner, args, unsavedLoads ? null : unsavedGiven));
 for (const name of ['loadTree3dSettings', 'loadTree3dStage']) unsavedAround(name, async (inner, args) => { unsavedLoads++; try { await inner(...args); } finally { unsavedLoads--; } });
 for (const name of ['saveTree3dStage', 'saveTree3dVisualization', 'saveTree3dSettings']) unsavedAround(name, async (inner, args) => { unsavedGiven = unsavedValues(); try { await inner(...args); } finally { unsavedGiven = null; if (!treeAdjSaving) treeAdjReadSaved(); } }); // a reset saves at once
-// a save of the 3D tree hands these two the value of the field itself. That is no load: they show what the server keeps, 500 for 600, and the save must not put the 600 back
-for (const [name, id] of [['showTree3dMaxLeaves', 'tree3d-maxVisibleLeaves'], ['showTree3dShowcase', 'tree3d-leafShowcaseSeconds']]) unsavedAround(name, (inner, args) => { if (String(args[0]) !== document.getElementById(id)?.value) return unsavedFill(inner, args); const kept = inner(...args); if (treeAdjSaving) unsavedAgain(); return kept; });
 // Refresh Data keeps what was typed, but it draws the pictures new
 unsavedAround('refreshTreeData', (inner) => (unsavedPicked && unsavedNames().length ? unsavedReload(inner) : inner()));
 document.removeEventListener('DOMContentLoaded', window.loadTreeTitleSettings);
