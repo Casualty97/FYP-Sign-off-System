@@ -10,7 +10,7 @@ const mi = {
     policy: { change: null, undone: null, at: 0, loading: false, doing: null, shownId: null }
 };
 
-const MI_THING = { start: 'the start screen', db: 'saving feedback', questions: 'the questions', save: 'saving a sign off', mail: 'the mail login' };
+const MI_THING = { start: 'the start screen', db: 'the database', questions: 'the questions', save: 'saving a sign off', mail: 'the mail login' };
 // the kiosk server is not a step: it feeds the wall screen of the server PC, and the tablets use the main server
 const MI_SERVICE_STEP = { database: 'db', email: 'mail' };
 const MI_READS = [['cpu', 'CPU'], ['memory', 'Memory'], ['gpu', 'GPU'], ['disk', 'Disk']];
@@ -512,8 +512,15 @@ function miEffect(inc) {
         return [metric + ' use on the server PC is higher than usual.', metric + ' use on the server PC was higher than usual.'];
     }
     if (d === 'logs') return ['The servers log more errors than usual.', 'The servers logged more errors than usual.'];
-    if (d === 'test' || inc.test) return ['This is a test incident. Nothing is wrong.', 'This was a test incident. Nothing was wrong.'];
+    if (d === 'test' || inc.test) return ['This is a test incident. It reports no fault.', 'This was a test incident. It reported no fault.'];
     return [title, title];
+}
+
+// The sign offs in the card of another fault: the last check, and beside it what is known about the sign offs of visitors
+// (maintenanceVerdict.signOffs, the same answer as in the band). closed: nobody can sign off now, so nothing in it is a fault of now
+function miSignOffRow(more = '') {
+    const real = maintenanceVerdict.signOffs(mt.overview, Date.now());
+    return real.warns ? ['bad', real.text + more] : [real.text ? 'off' : 'ok', 'The latest sign off checks passed.' + (real.text && ' ' + real.text) + more];
 }
 
 // the lines under "What it means": the effect, then what else the last path check says
@@ -532,18 +539,20 @@ function miEffectRows(inc, short) {
     const run = mt.overview && !mt.failed ? mt.overview.lastRun : null;
     const steps = run && Array.isArray(run.steps) ? run.steps : [];
     if (!steps.length) return rows;
-    const missed = maintenanceVerdict.missed(mt.overview); // real sign offs that were not saved, although the checks passed
     if (inc.detector === 'path') {
         const mine = steps.find((x) => x.key === inc.subject);
         if (!mine || mine.state === 'ok') return rows;
         const things = (state) => steps.filter((x) => x.state === state && x.key !== inc.subject).map((x) => MI_THING[x.key]).filter(Boolean);
-        const off = things('skipped'), ok = things('ok');
+        const real = maintenanceVerdict.signOffs(mt.overview, Date.now());
+        // the save of the check says nothing about the sign offs of visitors while those were not saved, or are not known
+        const off = things('skipped'), ok = things('ok').filter((thing) => !real.text || thing !== MI_THING.save);
         if (off.length) rows.push(['off', miUpper(miJoin(off)) + ' cannot be checked while this step fails.']);
         else if (ok.length) rows.push(['ok', 'Still working: ' + miJoin(ok) + '.']);
+        if (real.n || (real.text && !off.length)) rows.push([real.warns ? 'bad' : 'off', real.text]);
     } else if (miIsKiosk(inc) && steps.every((x) => x.state === 'ok')) {
-        rows.push([missed ? 'bad' : 'ok', (missed || 'The latest sign off checks passed.') + ' The tablets use the main server, not the kiosk server.']);
+        rows.push(miSignOffRow(' The tablets use the main server, not the kiosk server.'));
     } else if ((MI_PC.includes(inc.detector) || inc.detector === 'logs' || inc.detector === 'test') && steps.every((x) => x.state === 'ok')) {
-        rows.push(missed ? ['bad', missed] : ['ok', 'The latest sign off checks passed.']);
+        rows.push(miSignOffRow());
     }
     return rows;
 }
@@ -841,11 +850,13 @@ function miCalmView(fault, w) {
 const MI_STEP_TAG = { ok: ['green', 'Check passed'], warn: ['amber', 'Needs a look'], fail: ['red', 'Check failed'], closed: ['grey', 'Closed'], idle: ['grey', 'Not checked'] };
 function miStepView(fault) {
     const key = mi.step, card = mtStepCards().find((c) => c.key === key), run = !mt.failed && mt.overview && mt.overview.lastRun;
+    // the check of this step passed, and the card is grey because of the sign offs of visitors
+    const [tone, tag] = card.passed && card.s === 'idle' ? ['grey', 'Check passed'] : MI_STEP_TAG[card.s];
     // the check's own sentence can begin with the short words of the step: "3 questions load, 12 ms"
     const seen = card.title, same = seen.toLowerCase().startsWith(card.text.toLowerCase());
     const more = same ? seen.slice(card.text.length) : seen && '. ' + seen;
     miCalmView(fault, {
-        tone: MI_STEP_TAG[card.s][0], tag: MI_STEP_TAG[card.s][1], title: card.name,
+        tone, tag, title: card.name,
         sub: run && miMs(run.at) !== null ? 'Last checked ' + miAt(run.at) + '.' : '',
         heading: 'What this step checks', about: maintenanceVerdict.ABOUT[key],
         flag: '<b>' + miEsc(card.text) + '</b>' + miEsc(miNoStop(more)) + '.',
@@ -890,10 +901,10 @@ function miPolicyView(fault) {
     miSet(P.tag, '<i></i>' + (back ? 'Settings restored' : kept ? 'Closed on purpose' : 'Closed in opening hours'));
     miText(P.title, back ? 'The kiosk is open again.' : kept ? 'The kiosk is closed by Operating Hours.' : 'The kiosk is closed in opening hours.');
     miText(P.sub, back ? 'Restored ' + miAt(back.at) + '.' : 'Found ' + miAt(c.at) + '.');
-    const last = mt.overview && !mt.failed && mt.overview.state === 'ok' ? mt.overview.readiness : null, checked = !!last && !(last.saves && last.saves.n) && !last.noAnswer.some((m) => m.step !== 'mail');
+    const last = mt.overview && !mt.failed && mt.overview.state === 'ok' ? mt.overview.readiness : null, checked = !!last && !last.noAnswer.some((m) => m.step !== 'mail');
     const rows = back ? [['ok', 'Visitors no longer see the closed screen.']]
         : kept ? [['off', 'Visitors see the closed screen until Operating Hours opens the kiosk again.']]
-            : [['bad', 'Visitors see the closed screen.'], ['off', 'Nothing reopens it until Operating Hours changes.'], ...(checked ? [['ok', 'The latest sign off checks passed.']] : [])];
+            : [['bad', 'Visitors see the closed screen.'], ['off', 'Nothing reopens it until Operating Hours changes.'], ...(checked ? [miSignOffRow()] : [])];
     let act;
     if (back) act = '<div class="mt-do" data-s="done"><p><b>Previous settings restored ' + miEsc(miAt(back.at)) + '</b> by ' + miEsc(back.who) + '. Operating Hours are as they were before the change, and the kiosk is open.</p></div>';
     else if (kept) act = '<div class="mt-do" data-s="done"><p><b>Kept</b> by ' + miEsc(kept.by) + ' ' + miEsc(miAt(kept.at)) + '. The kiosk stays closed by Operating Hours.</p></div>';
@@ -1229,17 +1240,19 @@ function mtBandExtra(v) {
     // The button belongs to the sentence. A fault of a step: its own incident counts, not another one (it may not be open yet, then
     // the button opens the step). A sentence with a next step of its own (the tablets, Operating Hours, the disk), or one that no
     // incident belongs to (v.alone), never gets the button of an incident it does not name: only the pill tells of that one
-    const own = v.alone || v.byAdmin || (v.link === 'signoffs' && base !== 'meant') || policy || disk;
+    const own = v.alone || v.byAdmin || v.warns || policy || disk;
     const first = named && !miDone(named) ? named : miOpen().find((i) => (v.step ? !i.test && miStepOf(i) === v.step : v.link === 'tablets' ? known && !i.test && i.detector === 'tablets' && !miLook(i) : !own && (known || v.open)));
     const go = { first, step: v.step, back, disk: !!disk };
+    // the sign offs of visitors stand in front, whatever the line says
+    const line = () => (v.real ? miEsc(v.real) + ' ' : '') + sub;
     if (policy) {
         // v.note: the kiosk server is not running now, which the policy words do not say
         text = policy.text; sub = (v.note ? miEsc(v.note) + ' ' : '') + policy.sub;
         miPolicyAutoShow();
         go.policy = true;
-        if (!pill) return { text, sub, pill: policy.pill, tone: policy.tone, go };
+        if (!pill) return { text, sub: line(), pill: policy.pill, tone: policy.tone, go };
     }
-    return { text, sub, pill, tone: over ? 'meant' : '', go, ...(disk && !busy ? { s: 'warn', icon: 'alert' } : {}) };
+    return { text, sub: line(), pill, tone: over ? 'meant' : '', go, ...(disk && !busy ? { s: 'warn', icon: 'alert' } : {}) };
 }
 
 // The one button of the band: the way to the first thing that needs somebody (said.go, from mtBandExtra), or null.

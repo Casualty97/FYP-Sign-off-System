@@ -10,14 +10,14 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-const { read, count, createRealSaves, NEWEST } = require('../../backend/features/maintenance/realSaves');
+const { read, count, createRealSaves, NEWEST, NEWEST_SQL } = require('../../backend/features/maintenance/realSaves');
 const { decide, tabletsOf } = require('../../backend/features/maintenance/readiness');
 const { tabletsCheck, SAVES } = require('./helpers/readiness');
 
 globalThis.maintenanceDependencies = require('../../backend/features/maintenance/dependencies');
 const mv = vm.runInThisContext(`${fs.readFileSync(path.join(__dirname, '../../frontend/admin/js/maintenanceVerdict.js'), 'utf8')}\nmaintenanceVerdict;`, { filename: 'maintenanceVerdict.js' });
 
-const MIN = 60000, NOW = Date.parse('2026-12-15T06:00:00Z'); // 2 pm in Singapore, a Tuesday
+const MIN = 60000, DAY = 24 * 60 * MIN, NOW = Date.parse('2026-12-15T06:00:00Z'); // 2 pm in Singapore, a Tuesday
 const iso = (ms) => new Date(ms).toISOString();
 const SAVED = { outcome: 'saved', feedback_id: 7, save_ms: 30 }, ERROR = { outcome: 'error', feedback_id: null, save_ms: 12 };
 const LEFT = { outcome: 'client_gone', feedback_id: null, save_ms: null }, UNSURE = { outcome: 'save_unknown', feedback_id: null, save_ms: 15000 };
@@ -29,14 +29,32 @@ const reading = (kinds, { alone = [], cut = null, now = NOW } = {}) => {
 };
 const minutesAgo = (got) => got.missed.map((row) => (NOW - row.t) / MIN);
 
-test('three newest sign offs in a row without a save count, two do not, and a saved one ends the row', async () => {
+// the real statement in a real SQL engine. kinds: { received_at: minutes ago, outcome, ... }
+test('the statement gives the newest 20 sign offs, without the ones over the daily limit and the rows of a wall screen', () => {
+    const { DatabaseSync } = require('node:sqlite'), db = new DatabaseSync(':memory:');
+    db.exec('CREATE TABLE submission_traces (id INTEGER PRIMARY KEY, received_at TEXT, outcome TEXT, feedback_id INTEGER, save_ms INTEGER, wall2d_at TEXT)');
+    const add = db.prepare('INSERT INTO submission_traces (received_at, outcome, feedback_id, save_ms, wall2d_at) VALUES (?, ?, ?, ?, ?)');
+    for (let ago = 40; ago > 10; ago--) add.run(iso(NOW - ago * MIN), 'saved', 100 - ago, 30, null);
+    add.run(iso(NOW - 3 * MIN), 'error', null, 12, null);
+    add.run(iso(NOW - 2 * MIN), 'daily_limit', null, null, null);
+    add.run(null, null, 77, null, iso(NOW - MIN));
+    add.run(iso(NOW - 4 * MIN), null, null, null, null);
+    const rows = db.prepare(NEWEST_SQL).all(), ago = rows.map((row) => (NOW - Date.parse(row.received_at)) / MIN);
+    assert.deepEqual(ago, [3, 4, ...Array.from({ length: NEWEST - 2 }, (_, i) => 11 + i)]);
+    assert.deepEqual({ ...rows[0] }, { received_at: iso(NOW - 3 * MIN), outcome: 'error', feedback_id: null, save_ms: 12 });
+});
+
+test('the one answer: saved, none on record, or how many of the newest have no save. From three on it warns', async () => {
     const three = (await reading([SAVED, ERROR, ERROR, ERROR])).said;
-    assert.deepEqual(three, { state: 'read', n: 3, unknown: 0, first: iso(NOW - 3 * MIN), last: iso(NOW - MIN), readAt: null, failedAt: NOW - MIN });
-    const none = { state: 'read', n: 0, unknown: 0, first: null, last: null, readAt: null };
-    assert.deepEqual((await reading([SAVED, ERROR, ERROR])).said, { ...none, failedAt: NOW - MIN });
-    assert.deepEqual((await reading([ERROR, ERROR, ERROR, SAVED])).said, { ...none, failedAt: NOW - 2 * MIN });
-    assert.deepEqual((await reading([SAVED, SAVED])).said, { ...none, failedAt: null });
-    assert.deepEqual((await reading([])).said, { ...none, failedAt: null });
+    assert.deepEqual(three, { state: 'unsaved', why: null, n: 3, unknown: 0, warns: true, first: iso(NOW - 3 * MIN), last: iso(NOW - MIN), readAt: null, failedAt: NOW - MIN });
+    assert.deepEqual((await reading([SAVED, ERROR, ERROR])).said, { ...three, n: 2, warns: false, first: iso(NOW - 2 * MIN) });
+    assert.deepEqual((await reading([SAVED, ERROR])).said, { ...three, n: 1, warns: false, first: iso(NOW - MIN) });
+    const saved = { state: 'saved', why: null, n: 0, unknown: 0, warns: false, first: null, last: null, readAt: null };
+    assert.deepEqual((await reading([ERROR, ERROR, ERROR, SAVED])).said, { ...saved, failedAt: NOW - 2 * MIN });
+    assert.deepEqual((await reading([SAVED, SAVED])).said, { ...saved, failedAt: null });
+    assert.deepEqual((await reading([])).said, { ...saved, state: 'none', failedAt: null });
+    // nobody was ever saved: the same by the number that failed
+    assert.deepEqual([(await reading([ERROR])).said, (await reading([ERROR, ERROR, ERROR])).said].map((said) => [said.state, said.n, said.warns]), [['unsaved', 1, false], ['unsaved', 3, true]]);
     assert.equal((await reading(Array(NEWEST).fill(ERROR))).said.n, NEWEST);
     assert.deepEqual((({ n, unknown }) => [n, unknown])((await reading([SAVED, ERROR, LEFT, UNSURE])).said), [3, 2], 'the ones whose end nobody saw are counted apart');
 });
@@ -44,18 +62,38 @@ test('three newest sign offs in a row without a save count, two do not, and a sa
 test('a saved feedback without a journey only takes back the ones before it', async () => {
     const { got, asked } = await reading([ERROR, ERROR, ERROR], { alone: [{ id: 9, t: NOW - MIN }] });
     assert.deepEqual(got.missed, [], 'it was saved in the second in which the newest one came, so it can be that one');
-    assert.equal(asked[0][0], NOW - 3 * MIN - 1000);
+    assert.equal(count(got).state, 'saved');
+    assert.ok(asked[0][0] < NOW - 5 * 365 * DAY && asked[0][0] > Date.parse('1980-01-01'), 'no journey of a saved one is left, so every saved feedback counts');
+    assert.equal((await reading([SAVED, ERROR, ERROR, ERROR])).asked[0][0], NOW - 3 * MIN - 1000);
+    // also for one or two, because "the newest sign off was not saved" would be wrong
+    assert.equal((await reading([SAVED, ERROR], { alone: [{ id: 9, t: NOW - MIN }] })).said.state, 'saved');
+    assert.equal((await reading([SAVED, ERROR, ERROR], { alone: [{ id: 9, t: NOW - 2 * MIN }] })).said.n, 1);
+    assert.equal((await reading([], { alone: [{ id: 9, t: NOW - 2 * DAY }] })).said.state, 'saved', 'saved while nothing was recorded');
     assert.ok(asked[0][1] >= NOW + 60000, 'a database whose clock is ahead is read to its end');
     // thirteen fail in a row, and one was saved near the beginning: the eleven after it still count
     const alone = [{ id: 9, t: NOW - 12 * MIN }, { id: 8, t: NOW - 13 * MIN }];
     const long = await reading([SAVED, ...Array(13).fill(ERROR)], { alone });
     assert.deepEqual(minutesAgo(long.got), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
     assert.equal(long.said.first, iso(NOW - 11 * MIN));
-    assert.equal((await reading(Array(5).fill(ERROR), { alone: [{ id: 9, t: NOW - 3 * MIN }] })).said.n, 0, 'two after it are too few');
+    assert.deepEqual((({ n, warns }) => [n, warns])((await reading(Array(5).fill(ERROR), { alone: [{ id: 9, t: NOW - 3 * MIN }] })).said), [2, false], 'two after it are too few');
     // two clocks that are 5 seconds apart
-    assert.equal((await reading(Array(4).fill(ERROR), { alone: [{ id: 9, t: NOW - 3 * MIN - 5000 }] })).said.n, 0);
+    assert.equal((await reading(Array(4).fill(ERROR), { alone: [{ id: 9, t: NOW - 3 * MIN - 5000 }] })).said.n, 2);
     assert.equal((await reading(Array(4).fill(ERROR), { alone: [{ id: 9, t: NOW - 3 * MIN - 6000 }] })).said.n, 3);
-    assert.deepEqual((await reading([ERROR, ERROR, SAVED, ERROR, ERROR])).asked, [], 'nothing is looked up for fewer than three');
+    assert.deepEqual((await reading([ERROR, ERROR, SAVED])).asked, [], 'nothing is looked up when the newest one was saved');
+});
+
+test('when the clean up took the journeys the answer is not known, and never "saved" or "none"', async () => {
+    const said = async (kinds, ago) => (({ state, why, n, warns }) => [state, why, n, warns])((await reading(kinds, { alone: ago === undefined ? [] : [{ id: 9, t: NOW - ago }] })).said);
+    const OLD = ['unread', 'old', 0, false];
+    assert.deepEqual(await said([ERROR, ERROR, ERROR], 31 * DAY), ['unsaved', null, 3, true], 'all three are still there');
+    assert.deepEqual(await said([ERROR, ERROR], 31 * DAY), OLD, 'the third one can be gone');
+    assert.deepEqual(await said([], 31 * DAY), OLD);
+    assert.deepEqual(await said([], 30 * DAY - MIN), ['saved', null, 0, false], 'its journey would still be there, so it was saved without one');
+    assert.deepEqual(await said([ERROR], 29 * DAY), ['unsaved', null, 1, false]);
+    assert.deepEqual(await said([], undefined), ['none', null, 0, false], 'a new kiosk');
+    // a full list of other feedback that reaches back further than the journeys
+    assert.equal((await reading([], { cut: NOW - 40 * DAY })).said.why, 'old');
+    assert.equal((await reading([], { cut: NOW - 4 * DAY })).said.why, 'read');
 });
 
 test('a list that was cut only proves the time it reaches back to', async () => {
@@ -63,40 +101,42 @@ test('a list that was cut only proves the time it reaches back to', async () => 
     const short = (await reading(Array(8).fill(ERROR), { cut: NOW - 3 * MIN })).said;
     assert.deepEqual([short.state, short.n], ['unread', 0], 'the earlier ones can all be saved, or none of them');
     // with a saved visitor in it the cut does not matter
-    assert.deepEqual((({ state, n }) => [state, n])((await reading(Array(8).fill(ERROR), { cut: NOW - 7 * MIN, alone: [{ id: 9, t: NOW - 3 * MIN }] })).said), ['read', 0]);
+    assert.deepEqual((({ state, n }) => [state, n])((await reading(Array(8).fill(ERROR), { cut: NOW - 7 * MIN, alone: [{ id: 9, t: NOW - 3 * MIN }] })).said), ['unsaved', 2]);
 });
 
 test('a row whose time cannot be read is left out, and does not break the answer', async () => {
     const run = async () => [{ ...ERROR, received_at: new Date(NaN) }, ...rowsOf([SAVED, ERROR, ERROR, ERROR])];
     const said = count(await read({ run, savedAlone: async () => ({ rows: [], cut: null }), now: NOW }));
-    assert.deepEqual([said.state, said.n, said.last], ['read', 3, iso(NOW - MIN)]);
+    assert.deepEqual([said.state, said.n, said.last], ['unsaved', 3, iso(NOW - MIN)]);
 });
 
 test('newer sign offs whose journeys the table did not take are not known, and never "none"', async () => {
     // waiting: when the sign offs came in that are only in memory (trace/traceStore.js unrecorded)
-    const said = async (kinds, waiting) => (({ state, n }) => [state, n])(count(await read({ run: async () => rowsOf(kinds), savedAlone: async () => ({ rows: [], cut: null }), now: NOW,
+    const said = async (kinds, waiting) => (({ state, why, n }) => [state, why || n])(count(await read({ run: async () => rowsOf(kinds), savedAlone: async () => ({ rows: [], cut: null }), now: NOW,
         held: (from, to) => waiting.filter((t) => t >= from && t <= to).length })));
-    assert.deepEqual(await said([SAVED, SAVED], [NOW - 40000]), ['unread', 0]);
-    assert.deepEqual(await said([], [NOW - 40000]), ['unread', 0], 'also when nothing is in the table yet');
-    assert.deepEqual(await said([SAVED, SAVED], [NOW - 20000]), ['read', 0], 'one that is being saved right now');
-    assert.deepEqual(await said([SAVED, SAVED], [NOW - MIN, NOW - 5 * MIN]), ['read', 0], 'a newer one is in the table');
-    assert.deepEqual(await said([ERROR, ERROR, ERROR], [NOW - 40000]), ['read', 3], 'the warning stays');
+    assert.deepEqual(await said([SAVED, SAVED], [NOW - 40000]), ['unread', 'waiting']);
+    assert.deepEqual(await said([], [NOW - 40000]), ['unread', 'waiting'], 'also when nothing is in the table yet');
+    assert.deepEqual(await said([SAVED, SAVED], [NOW - 20000]), ['saved', 0], 'one that is being saved right now');
+    assert.deepEqual(await said([SAVED, SAVED], [NOW - MIN, NOW - 5 * MIN]), ['saved', 0], 'a newer one is in the table');
+    assert.deepEqual(await said([ERROR, ERROR, ERROR], [NOW - 40000]), ['unsaved', 3], 'the warning stays');
+    assert.deepEqual(await said([SAVED, ERROR], [NOW - 40000]), ['unread', 'waiting'], 'the one in the table is not the newest');
 });
 
 test('a time in the future means that the clock was set back, so nothing is known', async () => {
-    assert.equal((await reading([SAVED, SAVED, SAVED], { now: NOW - 10 * MIN })).said.state, 'unread');
+    assert.deepEqual((({ state, why }) => [state, why])((await reading([SAVED, SAVED, SAVED], { now: NOW - 10 * MIN })).said), ['unread', 'clock']);
     assert.equal((await reading([ERROR, ERROR, ERROR], { now: NOW - MIN - 30000 })).said.n, 3, 'half a minute is no clock change');
 });
 
-test('sign offs that failed while the check failed as well belong to a fault that is over, all others count', () => {
+test('sign offs that failed while the check failed as well do not warn, all others do, and all are told', () => {
     const got = (...ago) => ({ state: 'read', failedAt: NOW - ago[0] * MIN, missed: ago.map((m) => ({ t: NOW - m * MIN, unknown: false })) });
     const fault = [{ from: NOW - 30 * MIN, to: NOW - 20 * MIN }];
-    assert.equal(count(got(21, 25, 30)).n, 3, 'without a fault of the check they count');
-    assert.equal(count(got(21, 25, 30), fault).n, 0);
-    assert.equal(count(got(20, 21, 25, 30), fault).n, 0, 'one after it');
-    assert.equal(count(got(5, 10, 20, 25), fault).n, 4, 'three after it, and the page then tells how many were not saved in all');
-    assert.equal(count(got(25, 31, 40, 50), fault).n, 4, 'three before it, which the check did not see');
-    assert.equal(count(got(5, 10, 30), fault).n, 0, 'one in the moment of the last pass belongs to it');
+    const said = (list, faults) => { const { state, n, warns } = count(list, faults); return [state, n, warns]; };
+    assert.deepEqual(said(got(21, 25, 30)), ['unsaved', 3, true], 'without a fault of the check they warn');
+    assert.deepEqual(said(got(21, 25, 30), fault), ['unsaved', 3, false], 'nobody was saved since, so they are still told');
+    assert.deepEqual(said(got(20, 21, 25, 30), fault), ['unsaved', 4, false], 'one after it');
+    assert.deepEqual(said(got(5, 10, 20, 25), fault), ['unsaved', 4, true], 'three after it');
+    assert.deepEqual(said(got(25, 31, 40, 50), fault), ['unsaved', 4, true], 'three before it, which the check did not see');
+    assert.deepEqual(said(got(5, 10, 30), fault), ['unsaved', 3, false], 'one in the moment of the last pass belongs to it');
     assert.equal(count(got(21, 25, 30), fault).failedAt, NOW - 21 * MIN);
 });
 
@@ -112,11 +152,11 @@ function page({ kinds = [ERROR, ERROR, ERROR], recording = () => true } = {}) {
             if (db.mode === 'late') await new Promise((resolve) => db.late.push(resolve));
             return rows;
         },
-        savedAlone: async () => ({ rows: [], cut: null })
+        savedAlone: async () => ({ rows: db.alone ? [{ id: 9, t: db.alone }] : [], cut: null }), held: () => db.held || 0
     });
     return { db, now: saves.now };
 }
-const brief = ({ state, n, readAt }) => [state, n, readAt];
+const brief = ({ state, why, n, readAt }) => [state, why || n, readAt];
 
 test('the page asks the server which journeys wait in memory', async () => {
     const db = require.resolve('../../backend/core/db'), was = require.cache[db], off = process.env.SIGNOFF_TRACE;
@@ -124,53 +164,83 @@ test('the page asks the server which journeys wait in memory', async () => {
     delete process.env.SIGNOFF_TRACE;
     try {
         const { now } = require('../../backend/features/maintenance/realSaves');
-        assert.equal((await now()).state, 'read');
+        assert.equal((await now()).state, 'saved');
         require('../../backend/features/trace/traceStore').rowFor(new Date(Date.now() - 2 * MIN)); // it never gets a row
-        assert.equal((await now()).state, 'unread');
+        assert.equal((await now()).why, 'waiting');
     } finally {
         if (was) require.cache[db] = was; else delete require.cache[db];
         if (off !== undefined) process.env.SIGNOFF_TRACE = off;
     }
 });
 
+test('the page waits 1.5 s for a database that does not answer, and not longer', async (t) => {
+    const db = require.resolve('../../backend/core/db'), was = require.cache[db], own = require.resolve('../../backend/features/maintenance/realSaves'), real = require.cache[own];
+    require.cache[db] = { id: db, filename: db, loaded: true, exports: { sidePool: () => ({ promise: () => ({ query: () => new Promise(() => {}) }) }) } };
+    delete require.cache[own];
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    try {
+        let said = null;
+        require(own).now().then((got) => { said = got; });
+        const settle = () => new Promise((resolve) => setImmediate(resolve));
+        t.mock.timers.tick(1499);
+        await settle();
+        assert.equal(said, null);
+        t.mock.timers.tick(1);
+        await settle();
+        assert.deepEqual([said.state, said.why], ['unread', 'read']);
+    } finally {
+        require.cache[own] = real;
+        if (was) require.cache[db] = was; else delete require.cache[db];
+    }
+});
+
 test('a read that fails or comes late is not known, and never looks like none', async () => {
     const { db, now } = page({ kinds: [SAVED] });
     db.mode = 'fail';
-    assert.deepEqual(brief(await now()), ['unread', 0, null]);
+    assert.deepEqual(brief(await now()), ['unread', 'read', null]);
     db.mode = 'late';
-    assert.deepEqual(brief(await now()), ['unread', 0, null]);
-    assert.deepEqual(brief(await now()), ['unread', 0, null], 'while that read is still out');
+    assert.deepEqual(brief(await now()), ['unread', 'read', null]);
+    assert.deepEqual(brief(await now()), ['unread', 'read', null], 'while that read is still out');
     assert.equal(db.reads, 2, 'no second one is sent beside it');
     db.late.forEach((done) => done());
     await new Promise((resolve) => setImmediate(resolve));
-    assert.deepEqual(brief(await Promise.all([now(), now()]).then(([a, b]) => { db.late.forEach((done) => done()); assert.deepEqual(a, b); return a; })), ['unread', 0, null]);
+    assert.deepEqual(brief(await Promise.all([now(), now()]).then(([a, b]) => { db.late.forEach((done) => done()); assert.deepEqual(a, b); return a; })), ['unread', 'read', null]);
     db.mode = 'ok';
     await new Promise((resolve) => setImmediate(resolve));
-    assert.deepEqual(brief(await now()), ['read', 0, null]);
+    assert.deepEqual(brief(await now()), ['saved', 0, null]);
 });
 
 test('sign offs that were not saved are still told when the next read gives no answer, until one is read', async () => {
     const { db, now } = page();
-    assert.deepEqual(brief(await now()), ['read', 3, null]);
+    assert.deepEqual(brief(await now()), ['unsaved', 3, null]);
     db.mode = 'fail';
     db.clock += 5 * MIN;
-    assert.deepEqual(brief(await now()), ['read', 3, iso(NOW)], 'with the time of the read');
-    assert.deepEqual(brief(await now([{ from: NOW - 5 * MIN, to: NOW }])), ['unread', 0, null], 'they belong to a fault that is over, and the newer ones are not known');
+    assert.deepEqual([brief(await now()), (await now()).warns], [['unsaved', 3, iso(NOW)], true], 'with the time of the read');
+    assert.equal((await now([{ from: NOW - 5 * MIN, to: NOW }])).warns, false, 'they belong to a fault that is over');
     db.clock = NOW - 60 * MIN;
-    assert.deepEqual(brief(await now()), ['unread', 0, null], 'the clock was set back since that read');
+    assert.deepEqual(brief(await now()), ['unread', 'read', null], 'the clock was set back since that read');
     db.clock = NOW + 6 * MIN;
     db.mode = 'ok';
     db.kinds = [ERROR, ERROR, SAVED];
-    assert.deepEqual(brief(await now()), ['read', 0, null]);
+    assert.deepEqual(brief(await now()), ['saved', 0, null]);
     db.mode = 'fail';
-    assert.deepEqual(brief(await now()), ['unread', 0, null]);
+    assert.deepEqual(brief(await now()), ['unread', 'read', null]);
+    // a later read that worked takes the place of the earlier answer, also when it only shows that nothing is known
+    for (const [change, why] of [[(given) => { given.db.kinds = [ERROR, ERROR, SAVED]; given.db.held = 1; }, 'waiting'], [(given) => { given.db.kinds = []; given.db.alone = NOW - 40 * DAY; }, 'old']]) {
+        const given = page();
+        assert.equal((await given.now()).warns, true);
+        change(given);
+        assert.deepEqual(brief(await given.now()), ['unread', why, null]);
+        given.db.mode = 'fail';
+        assert.deepEqual(brief(await given.now()), ['unread', 'read', null], why);
+    }
     // an answer that came too late for the page still counts for the next one
     const slow = page();
     slow.db.mode = 'late';
-    assert.deepEqual(brief(await slow.now()), ['unread', 0, null]);
+    assert.deepEqual(brief(await slow.now()), ['unread', 'read', null]);
     slow.db.late.forEach((done) => done());
     await new Promise((resolve) => setImmediate(resolve));
-    assert.deepEqual(brief(await slow.now()), ['read', 3, iso(NOW)]);
+    assert.deepEqual(brief(await slow.now()), ['unsaved', 3, iso(NOW)]);
     slow.db.late.forEach((done) => done());
 });
 
@@ -189,43 +259,57 @@ function answer({ saves = SAVES, open = { open: true }, change = {}, at = NOW - 
     const status = { state, note: null, checking: false, alarms: 'on', faults: [], everySeconds: 300, nextRunAt: iso(NOW + 3 * MIN), lastRun: { at: iso(at), trigger: 'timer', state, steps: list }, ...more };
     return { ...status, readiness: decide({ status, open, tablets, saves, now: NOW }) };
 }
-const FAILED = { state: 'read', n: 3, unknown: 0, first: iso(NOW - 9 * MIN), last: iso(NOW - MIN), readAt: null, failedAt: NOW - MIN };
+const FAILED = { state: 'unsaved', n: 3, unknown: 0, warns: true, first: iso(NOW - 9 * MIN), last: iso(NOW - MIN), readAt: null, failedAt: NOW - MIN };
 const verdict = (o, more) => mv.verdict(o, { now: NOW, readAt: NOW, ...more });
 const said = (o, more) => { const v = verdict(o, more); return [v.s, v.text, v.sub]; };
 
 test('the page does not say that visitors can sign off while the newest real ones were not saved', () => {
     const before = verdict(answer()), v = verdict(answer({ saves: FAILED }));
     assert.deepEqual([before.s, before.text], ['ok', 'Visitors can sign off.']);
-    assert.deepEqual([v.s, v.pill, v.text, v.dot, v.link, v.mayNot], ['warn', 'Needs a look', 'Visitors may not be able to sign off: the newest 3 sign offs were not saved.', 'Sign offs are not saved', 'signoffs', true]);
-    assert.match(v.sub, /^They came from 1:51 pm to 1:59 pm\. The warning ends when a real one is saved\.$/i);
+    assert.deepEqual([v.s, v.pill, v.text, v.dot, v.link, v.mayNot], ['warn', 'Needs a look', 'Visitors may not be able to sign off: the newest 3 sign offs were not saved.', 'Newest 3 sign offs not saved', 'signoffs', true]);
+    assert.match(v.sub, /^They came from 1:51 pm to 1:59 pm\. Sign off once on a tablet: a saved one ends this warning\.$/i);
+    assert.equal(v.real, '', 'the sentence itself says it');
     const open = verdict(answer({ saves: { ...FAILED, unknown: 1 } }));
     assert.equal(open.text, 'Visitors may not be able to sign off: the newest 3 sign offs have no save on record.');
     assert.equal(open.dot, 'No save on record');
-    assert.equal(mv.bandAct({ signoffs: true }).act, 'signoffs');
-    // the test sign off that was saved, with its own time: the timer uses a pass of the last hour again
-    const tested = verdict(answer({ saves: FAILED, change: { save: { detail: { testedAt: iso(NOW - 40 * MIN), reused: true } } } }));
-    assert.match(tested.sub, /The test sign off of 1:20 pm was saved\./i);
+    assert.deepEqual(mv.bandAct({ signoffs: true }), { act: 'signoffs', label: 'View the sign offs', inc: '', step: '' });
     assert.match(verdict(answer({ saves: { ...FAILED, first: FAILED.last } })).sub, /^They came at 1:59 pm\./i);
     assert.match(verdict(answer({ saves: { ...FAILED, readAt: iso(NOW - 4 * MIN) } })).sub, /This was last read at 1:56 pm\./i);
     // three on Friday evening, seen on Tuesday
-    assert.match(verdict(answer({ saves: { ...FAILED, first: iso(NOW - 4 * 24 * 60 * MIN), last: iso(NOW - 4 * 24 * 60 * MIN + 3 * MIN) } })).sub, /^They came from Fri 2:00 pm to Fri 2:03 pm\./i);
+    const friday = verdict(answer({ saves: { ...FAILED, first: iso(NOW - 4 * DAY), last: iso(NOW - 4 * DAY + 3 * MIN) } }));
+    assert.match(friday.sub, /^They came from Fri 2:00 pm to Fri 2:03 pm\./i);
+    // the list behind the button goes back 7 days
+    const old = verdict(answer({ saves: { ...FAILED, first: iso(NOW - 8 * DAY), last: iso(NOW - 7 * DAY) } }));
+    assert.deepEqual([friday.link, old.link, old.s, old.warns], ['signoffs', undefined, 'warn', true]);
 });
 
 test('sign offs that could not be read, or are not recorded, never look like none', () => {
     const noMail = { mail: { state: 'warn', summary: 'x' } };
     assert.match(verdict(answer({ change: noMail })).text, /^Visitors can sign off, but emails/);
-    for (const [saves, words] of [[{ state: 'unread', n: 0 }, 'The newest real sign offs could not be read.'], [{ state: 'off', n: 0 }, 'Real sign offs are not recorded (SIGNOFF_TRACE).']]) {
+    const at = { last: iso(NOW - MIN) }, NOTREAD = 'The newest sign offs could not be read.';
+    for (const [saves, words, chip] of [
+        [{ state: 'unread', why: 'read' }, NOTREAD, 'Sign offs not known'], [{ state: 'unread' }, NOTREAD, 'Sign offs not known'],
+        [{ state: 'unread', why: 'waiting' }, 'It is not on record yet if the newest sign off was saved.', 'Sign offs not known'],
+        [{ state: 'unread', why: 'clock' }, 'The clock of the server PC was set back, so the newest sign offs are not known.', 'Sign offs not known'],
+        [{ state: 'unread', why: 'old' }, 'No sign off was saved in the last 30 days.', 'Sign offs not known'],
+        [{ state: 'off' }, 'The server keeps no record of sign offs.', 'Sign offs not recorded'],
+        // one or two are told in the same place, without a warning
+        [{ state: 'unsaved', n: 1, ...at }, 'The newest sign off at 1:59 pm was not saved.', 'Newest sign off not saved'],
+        [{ state: 'unsaved', n: 2, ...at }, 'The newest 2 sign offs were not saved, the last one at 1:59 pm.', 'Newest 2 sign offs not saved'],
+        [{ state: 'unsaved', n: 1, unknown: 1, ...at }, 'The newest sign off at 1:59 pm has no save on record.', 'No save on record'],
+        [{ state: 'unsaved', n: 1, ...at, readAt: iso(NOW - MIN) }, 'The newest sign off at 1:59 pm was not saved. This was last read at 1:59 pm.', 'Newest sign off not saved']
+    ]) {
         const o = answer({ saves }), v = verdict(o), mail = verdict(answer({ saves, change: noMail }));
-        assert.deepEqual([o.readiness.level, v.s, v.text], ['passed', 'ok', 'The sign off checks passed.']);
-        assert.ok(v.sub.startsWith('1 tablet is online. ' + words), v.sub);
+        assert.deepEqual([o.readiness.level, v.base, v.grey, v.icon, v.text, v.real.toLowerCase(), v.dot], ['passed', 'ok', true, 'clock', 'The sign off checks passed.', words.toLowerCase(), chip]);
+        assert.equal(v.sub, '1 tablet is online. Checked 2 min ago.', 'the time gets shorter, because there is more to say');
+        assert.deepEqual([v.link, !!v.mayNot, !!v.warns], [saves.n ? 'signoffs' : undefined, false, false]);
         assert.match(mail.text, /^The sign off checks passed, but emails/);
-        // it is still said when the wall takes the line under the sentence
-        const wall = verdict({ ...o, wall: { state: 'silent', lastAt: iso(NOW - 12 * MIN) } });
-        assert.ok(wall.sub.includes(words), wall.sub);
+        assert.deepEqual([mail.s, mail.grey, mail.real], ['warn', false, v.real]);
     }
     // an answer without them claims nothing about them
     const bare = answer();
     assert.equal(decide({ status: bare, open: { open: true }, tablets: tabletsCheck([20]), now: NOW }).level, 'passed');
+    for (const state of ['saved', 'none']) assert.deepEqual((({ text, real, grey }) => [text, real, grey])(verdict(answer({ saves: { state } }))), ['Visitors can sign off.', '', false]);
 });
 
 test('what stands before it: a fault, a closed kiosk, and a check that is missing or too old', () => {
@@ -234,21 +318,26 @@ test('what stands before it: a fault, a closed kiosk, and a check that is missin
     assert.equal(level({ saves: FAILED, at: NOW + 5 * MIN }), 'unchecked');
     assert.equal(level({ saves: FAILED, more: { state: 'unknown' } }), 'unchecked');
     assert.equal(level({ saves: FAILED, open: { open: false } }), 'closed');
-    assert.equal(level({ saves: { ...FAILED, n: 0 } }), 'ready', 'one that failed is no fault of the kiosk');
+    assert.equal(level({ saves: { ...FAILED, n: 1, warns: false } }), 'passed', 'one that failed is no fault of the kiosk, and no proof that visitors can sign off');
     // the sentence stays, and the line under it tells of the sign offs
-    const SAYS = 'The newest 3 sign offs were not saved. ';
+    const SAYS = 'The newest 3 sign offs were not saved, the last one at 1:59 pm.', real = (v) => v.real.replace('PM', 'pm');
     const shut = verdict(answer({ saves: FAILED, open: { open: false, opensAt: iso(NOW + 60 * MIN) } }));
     assert.deepEqual([shut.s, shut.text, shut.link], ['meant', 'The kiosk is closed by Operating Hours.', 'signoffs']);
-    assert.ok(shut.sub.startsWith(SAYS + 'Visitors see the closed screen until '), shut.sub);
-    assert.equal(shut.note, SAYS.trim());
+    assert.deepEqual([real(shut), !!shut.warns, shut.dot], [SAYS, false, 'Closed'], 'nobody can sign off now, so it is no fault of now');
     const old = answer({ saves: FAILED, more: { state: 'unknown', note: 'The visitor path check is not running' } });
     assert.deepEqual(said(old).slice(0, 2), ['off', 'It is not known if visitors can sign off: the visitor path check is not running.']);
-    assert.ok(verdict(old).sub.startsWith(SAYS + 'Last check at '), verdict(old).sub);
+    assert.equal(real(verdict(old)), SAYS);
     const first = answer({ saves: FAILED, more: { state: 'unknown', note: 'The first check has not run yet', lastRun: null } });
-    assert.ok(verdict(first).sub.startsWith(SAYS), 'right after a restart, before the first check');
-    assert.ok(verdict(answer({ saves: FAILED, at: NOW + 5 * MIN })).sub.startsWith(SAYS), 'the clock was set back');
+    assert.equal(real(verdict(first)), SAYS, 'right after a restart, before the first check');
+    assert.equal(real(verdict(answer({ saves: FAILED, at: NOW + 5 * MIN }))), SAYS, 'the clock was set back');
+    // the check fails too: the sign offs of visitors show the same
+    const down = verdict(answer({ saves: FAILED, change: { save: { state: 'down', summary: 'x' } } }));
+    assert.deepEqual([down.s, real(down), down.step], ['fault', SAYS, 'save']);
+    // "not known" is not said beside a sentence that already says so, or beside a step that failed
+    const blind = { state: 'unread', why: 'read' };
+    for (const o of [{ change: { save: { state: 'down', summary: 'x' } } }, { more: { state: 'unknown' } }, { change: { questions: { state: 'unknown', summary: 'x' } } }]) assert.equal(verdict(answer({ saves: blind, ...o })).real, '');
     // an answer that is too old itself, or none, says nothing
-    for (const more of [{ readAt: NOW - 10 * MIN }, { failed: true }]) assert.doesNotMatch(verdict(answer({ saves: FAILED, open: { open: false } }), more).sub, /not saved/);
+    for (const more of [{ readAt: NOW - 10 * MIN }, { failed: true }]) assert.deepEqual((({ real: said, link }) => [said, link])(verdict(answer({ saves: FAILED, open: { open: false } }), more)), ['', undefined]);
 });
 
 test('a step that needs a look is named with it, because it can be the reason', () => {
@@ -267,27 +356,30 @@ test('a kiosk server that is down as well stands beside it, and the button stays
     const o = answer({ saves: FAILED });
     const down = verdict({ ...o, kioskDown: { id: 7 } });
     assert.equal(down.text, 'Visitors may not be able to sign off: the newest 3 sign offs were not saved, and the kiosk server does not answer.');
-    assert.deepEqual([down.s, down.link, down.incidentId], ['fault', 'signoffs', undefined]);
+    assert.deepEqual([down.s, down.link, down.incidentId, down.dot], ['fault', 'signoffs', undefined, 'Newest 3 sign offs not saved']);
     const fixing = verdict(o, { kiosk: { id: 7, fixing: true, sub: 'A fix runs.' } });
     assert.equal(fixing.s, 'fault', 'a fix of the kiosk server does not repair the sign offs');
     const quiet = verdict({ ...o, kioskServer: { answers: false, checkedAt: iso(NOW - MIN) } });
-    assert.deepEqual([quiet.s, quiet.link], ['warn', 'signoffs']);
+    assert.deepEqual([quiet.s, quiet.link, quiet.dot], ['warn', 'signoffs', 'Newest 3 sign offs not saved']);
     assert.match(quiet.text, /were not saved, and the kiosk server is not answering\.$/);
     assert.equal(verdict({ ...answer(), kioskServer: { answers: false, checkedAt: iso(NOW - MIN) } }).link, undefined);
     // the Dashboard has to know that visitors are concerned (maintenance.js mtPaintDot)
-    assert.deepEqual([down.mayNot, fixing.mayNot, quiet.mayNot], [true, true, true]);
+    assert.deepEqual([down.warns, fixing.warns, quiet.warns], [true, true, true]);
+    // also when they are older than the list behind the button
+    const older = verdict({ ...answer({ saves: { ...FAILED, last: iso(NOW - 9 * DAY) } }), kioskDown: { id: 7 } });
+    assert.deepEqual([older.warns, older.link, older.incidentId, older.s], [true, undefined, undefined, 'fault']);
     // closed, or without a check: the kiosk server takes the sentence, and the line under it still tells of the sign offs
     const also = { kioskDown: { id: 7 } }, silent = { kioskServer: { answers: false, checkedAt: iso(NOW - MIN) } }, none = { state: 'unknown', note: 'The visitor path check is not running' };
     const shutDown = verdict({ ...answer({ saves: FAILED, open: { open: false } }), ...also });
     assert.deepEqual([shutDown.text, shutDown.link, !!shutDown.mayNot], ['The kiosk is closed, and the kiosk server does not answer.', undefined, false]);
-    for (const v of [shutDown, verdict({ ...answer({ saves: FAILED, more: none }), ...also }), verdict({ ...answer({ saves: FAILED, more: none }), ...silent })]) assert.ok(v.sub.startsWith('The newest 3 sign offs were not saved. '), v.sub);
+    for (const v of [shutDown, verdict({ ...answer({ saves: FAILED, more: none }), ...also }), verdict({ ...answer({ saves: FAILED, more: none }), ...silent })]) assert.match(v.real, /^The newest 3 sign offs were not saved, the last one at 1:59 pm\.$/i);
     // an earlier read says from when it is, in each of them
     const kept = { ...FAILED, readAt: iso(NOW - 3 * MIN) };
-    for (const v of [verdict({ ...answer({ saves: kept }), ...also }), verdict({ ...answer({ saves: kept }), ...silent }), verdict(answer({ saves: kept, open: { open: false } }))]) assert.match(v.sub, /This was last read at 1:57 pm\. /);
+    for (const v of [verdict({ ...answer({ saves: kept }), ...also }), verdict({ ...answer({ saves: kept }), ...silent }), verdict(answer({ saves: kept, open: { open: false } }))]) assert.match(v.real + ' ' + v.sub, /This was last read at 1:57 pm\. /i);
     // closed: both facts stay
     const shut = verdict({ ...answer({ saves: FAILED, open: { open: false } }), kioskServer: { answers: false, open: false, checkedAt: iso(NOW - MIN) } });
-    assert.equal(shut.note, 'The kiosk server is not running now. The newest 3 sign offs were not saved.');
-    assert.ok(shut.sub.startsWith(shut.note + ' Visitors see the closed screen'), shut.sub);
+    assert.equal(shut.note, 'The kiosk server is not running now.');
+    assert.ok(shut.sub.startsWith(shut.note + ' Visitors see the closed screen') && shut.real, shut.sub);
 });
 
 test('once a tablet has a name, the phone of a visitor does not count as a tablet, in the sentence and on the map', () => {

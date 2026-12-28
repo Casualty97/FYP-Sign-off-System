@@ -232,7 +232,7 @@ test('the status, the overview and Check now each read the tablets for their own
     for (const got of await all()) assert.deepEqual([got.readiness.level, got.readiness.tablets.online, got.readiness.runAt], ['ready', 3, got.lastRun.at]);
     assert.equal(asked, 3);
     // real sign offs that are not saved: none of the three answers says that visitors can sign off
-    saves = { state: 'read', n: 3, unknown: 0, first: iso(NOW - 3 * MIN), last: iso(NOW - MIN), failedAt: NOW - MIN };
+    saves = { state: 'unsaved', n: 3, unknown: 0, warns: true, first: iso(NOW - 3 * MIN), last: iso(NOW - MIN), failedAt: NOW - MIN };
     for (const got of await all()) assert.deepEqual([got.readiness.level, got.readiness.saves.n], ['not-saving', 3]);
     assert.ok(faults.length && faults.every(Array.isArray), 'the faults that the check itself found go along');
     saves = SAVES;

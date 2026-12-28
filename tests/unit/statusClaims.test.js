@@ -15,6 +15,7 @@ const mv = vm.runInThisContext(`${read('maintenanceVerdict.js')}\nmaintenanceVer
 const MIN = 60000;
 const NOW = Date.parse('2026-12-05T06:00:00Z'); // 2 pm in Singapore
 const iso = (ms) => new Date(ms).toISOString();
+const LAST = new Date(NOW - MIN).toLocaleTimeString('en-SG', { hour: 'numeric', minute: '2-digit' });
 const run = (change = {}) => ({ at: iso(NOW - 2 * MIN), trigger: 'timer', state: 'ok', steps: ['start', 'db', 'questions', 'save', 'mail'].map((key) => Object.assign(
     { key, label: key, state: 'ok', ms: 5, summary: '', detail: key === 'start' ? { open: true, opensAt: null } : null }, change[key])) });
 const status = (change, more) => Object.assign({ state: 'ok', note: null, checking: false, alarms: 'on', faults: [], everySeconds: 300, nextRunAt: iso(NOW + 3 * MIN), lastRun: run(change) }, more);
@@ -30,7 +31,7 @@ test('a passed path check without a tablet, and one whose email step gave no ans
 
 // the incident part of the page, with stand-ins for what it reads and draws
 function incidentsPart() {
-    const page = vm.createContext({ document: { getElementById: () => null }, maintenanceDependencies: globalThis.maintenanceDependencies, escapeHtml: String, incidentText: String, mt: {}, incidentsList: [], incidentsError: null, incidentsLoadedAt: 1 });
+    const page = vm.createContext({ Date: class extends Date { static now() { return NOW; } }, document: { getElementById: () => null }, maintenanceDependencies: globalThis.maintenanceDependencies, escapeHtml: String, incidentText: String, mt: {}, incidentsList: [], incidentsError: null, incidentsLoadedAt: 1 });
     for (const name of ['maintenanceVerdict.js', 'maintenanceIncidents.js']) vm.runInContext(read(name), page, { filename: name });
     vm.runInContext(`miAutoShow = miPolicyLoad = () => {}; miOpen = () => []; miAt = () => 'at 1:55 pm'; miRecentFalse = () => null; miEnding = () => ['', 'Closed at 1:55 pm'];`, page);
     return page;
@@ -83,7 +84,7 @@ test('while sign offs are not saved, the button of the band leads to them, and n
     const page = incidentsPart(), went = [];
     page.incidentsDetail = new Map();
     const act = (v) => { page.v = v; const got = vm.runInContext('mtBandAct(v, mtBandExtra(v))', page); return got && [got.act, got.inc, got.step]; };
-    const failing = { s: 'warn', base: 'warn', level: 'not-saving', mayNot: true, text: 'x', sub: 'y', link: 'signoffs' };
+    const failing = { s: 'warn', base: 'warn', level: 'not-saving', mayNot: true, warns: true, text: 'x', sub: 'y', link: 'signoffs' };
     const closed = { s: 'meant', base: 'meant', text: 'Closed.', sub: 'y', link: 'signoffs' };
     assert.deepEqual(act(failing), ['signoffs', '', '']);
     assert.deepEqual(act(closed), ['signoffs', '', '']);
@@ -92,6 +93,8 @@ test('while sign offs are not saved, the button of the band leads to them, and n
     assert.deepEqual(act(failing), ['signoffs', '', '']);
     assert.equal(vm.runInContext('mtBandExtra(v).pill', page), 'Fault open', 'the pill tells of the other fault');
     assert.deepEqual(act(closed).slice(0, 2), ['show-fault', '3'], 'a closed kiosk leads to the open fault first, as before');
+    // one or two are no warning, so an open fault is the first thing that needs somebody
+    assert.deepEqual(act({ s: 'ok', base: 'ok', grey: true, level: 'passed', text: 'x', sub: 'y', link: 'signoffs' }).slice(0, 2), ['show-fault', '3']);
     // the press brings the list to the screen, and the keyboard with it
     page.document.getElementById = (id) => ({ scrollIntoView: () => went.push('scroll ' + id), focus: (how) => went.push('focus ' + how.preventScroll) });
     page.press = { target: { closest: () => ({ dataset: { act: 'signoffs' } }) } };
@@ -112,23 +115,38 @@ test('the card of a closed kiosk says that the checks passed only when each of t
     assert.equal(card(status({}, { readiness: ready({ noAnswer: [{ step: 'mail', why: 'too-old' }] }) })), true);
     assert.equal(card(status({}, { readiness: ready({ noAnswer: [{ step: 'save', why: 'skipped' }] }) })), false);
     for (const overview of [null, status(), status({}, { state: 'down', readiness: ready() })]) assert.equal(card(overview), false);
-    // nor beside real sign offs that were not saved
-    assert.equal(card(status({}, { readiness: ready({ saves: { state: 'read', n: 0 } }) })), true);
-    assert.equal(card(status({}, { readiness: ready({ saves: { state: 'read', n: 3 } }) })), false);
+    // beside real sign offs that were not saved, or are not known, it says so in the same row, and that row is not green
+    const row = (saves) => { card(status({}, { readiness: ready({ saves }) })); return /<li class="is-(\w+)">[^<]*<span>(The latest sign off checks passed[^<]*)/.exec(page.html).slice(1); };
+    assert.deepEqual(row({ state: 'saved' }), ['ok', 'The latest sign off checks passed.']);
+    assert.deepEqual(row({ state: 'unsaved', n: 3, last: iso(NOW - MIN) }), ['off', `The latest sign off checks passed. The newest 3 sign offs were not saved, the last one at ${LAST}.`]);
+    assert.deepEqual(row({ state: 'off' }), ['off', 'The latest sign off checks passed. The server keeps no record of sign offs.']);
 });
 
 test('the card of another fault does not say that the checks passed beside real sign offs that were not saved', () => {
     const page = incidentsPart();
-    const rows = (inc, saves) => {
-        page.mt = { overview: status({}, { readiness: ready({ level: 'not-saving', saves }) }), failed: false };
+    const rows = (inc, saves, change = {}) => {
+        page.mt = { overview: status(change, { readiness: ready({ level: 'not-saving', saves }) }), failed: false };
         page.inc = { id: 1, status: 'open', title: 'x', evidence: {}, ...inc };
         return [...vm.runInContext('miOver = () => null; miEffectRows(inc)', page)].slice(1).map((row) => row.join(': '));
     };
     const [disk, kiosk] = [{ detector: 'disk', kind: 'filling' }, { detector: 'services', kind: 'down', subject: 'kiosk' }];
-    assert.deepEqual(rows(disk, { state: 'read', n: 0 }), ['ok: The latest sign off checks passed.']);
-    assert.deepEqual(rows(disk, { state: 'read', n: 3 }), ['bad: The newest 3 sign offs were not saved.']);
-    assert.deepEqual(rows(kiosk, { state: 'read', n: 0 }), ['ok: The latest sign off checks passed. The tablets use the main server, not the kiosk server.']);
-    assert.deepEqual(rows(kiosk, { state: 'read', n: 4, unknown: 1 }), ['bad: The newest 4 sign offs have no save on record. The tablets use the main server, not the kiosk server.']);
+    const last = iso(NOW - MIN), PASSED = 'The latest sign off checks passed.', WALL = ' The tablets use the main server, not the kiosk server.';
+    assert.deepEqual(rows(disk, { state: 'saved' }), ['ok: ' + PASSED]);
+    assert.deepEqual(rows(disk, { state: 'unsaved', n: 3, warns: true, last }), [`bad: The newest 3 sign offs were not saved, the last one at ${LAST}.`]);
+    assert.deepEqual(rows(disk, { state: 'unsaved', n: 1, last }), ['off: ' + PASSED + ` The newest sign off at ${LAST} was not saved.`]);
+    assert.deepEqual(rows(disk, { state: 'unread', why: 'read' }), ['off: ' + PASSED + ' The newest sign offs could not be read.']);
+    assert.deepEqual(rows(kiosk, { state: 'none' }), ['ok: ' + PASSED + WALL]);
+    assert.deepEqual(rows(kiosk, { state: 'unsaved', n: 4, unknown: 1, warns: true, last }), [`bad: The newest 4 sign offs have no save on record, the last one at ${LAST}.${WALL}`]);
+    // the card of a step: what the check saved says nothing about the sign offs of visitors
+    const photo = { detector: 'path', kind: 'fault', subject: 'save' }, start = { ...photo, subject: 'start' };
+    const path = (inc, change, saves) => rows(inc, saves, change);
+    assert.deepEqual(path(photo, { save: { state: 'warn' } }, { state: 'saved' }), ['ok: Still working: the start screen, the database, the questions and the mail login.']);
+    assert.deepEqual(path(photo, { save: { state: 'warn' } }, { state: 'unsaved', n: 4, warns: true, last }), ['ok: Still working: the start screen, the database, the questions and the mail login.', `bad: The newest 4 sign offs were not saved, the last one at ${LAST}.`]);
+    assert.deepEqual(path(start, { start: { state: 'warn' } }, { state: 'saved' }), ['ok: Still working: the database, the questions, saving a sign off and the mail login.']);
+    assert.deepEqual(path(start, { start: { state: 'warn' } }, { state: 'off' }), ['ok: Still working: the database, the questions and the mail login.', 'off: The server keeps no record of sign offs.']);
+    const down = { start: { state: 'down' }, questions: { state: 'skipped' }, save: { state: 'skipped' } };
+    assert.deepEqual(path(start, down, { state: 'unread' }), ['off: The questions and saving a sign off cannot be checked while this step fails.']);
+    assert.deepEqual(path(start, down, { state: 'unsaved', n: 1, last }).slice(1), [`off: The newest sign off at ${LAST} was not saved.`]);
 });
 
 // the status line of System Health for these check states; keys: the cards this admin shows

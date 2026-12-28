@@ -78,15 +78,17 @@ function expected(seen, hours, now) {
 // status: runner.status(). open: openState.current(), null when it cannot be read. hours: hoursOf(). tablets: the Tablets
 // check of System Health, made for this answer, null when it cannot be read. level:
 //   fault, attention  the last run found a fault, or something that needs a look
-//   not-saving        the steps passed (mail aside), but none of the newest real sign offs has a save on record (realSaves.js)
+//   not-saving        the steps passed (mail aside), but the newest 3 or more real sign offs have no save on record (realSaves.js)
 //   unchecked         no run that shows the state now (clockBack: the run's time is later than this PC's clock)
 //   closed            closed by Operating Hours or by an admin: the tablets do not matter then
 //   incomplete        a step that a sign off needs gave no answer
 //   quiet             the steps passed, but no tablet reports any more (tablets.gone: one did today, or one is expected).
 //                     tablets.expected: one should, by Operating Hours
 //   passed            the steps passed, and that is all that is known
-//   ready             the steps passed, the kiosk is open, at least one tablet is online, and the newest real sign offs were read
-// saves: realSaves.now(), whatever the level is. state read, unread or off, and n above 0 when the newest ones were not saved
+//   ready             the steps passed, the kiosk is open, at least one tablet is online, and the newest real sign off was saved,
+//                     or there is none on record
+// saves: the one answer of realSaves.now(), whatever the level is. warns is false while the kiosk is closed: nobody can sign off then, so
+// what was not saved before is told, and is no fault of now
 function decide({ status, open, hours = null, tablets, saves, now }) {
     const run = (status && status.lastRun) || null;
     const missing = noAnswer(run), seen = tabletsOf(tablets, now), due = expected(seen, hours, now);
@@ -94,9 +96,9 @@ function decide({ status, open, hours = null, tablets, saves, now }) {
     const isOpen = open && typeof open.open === 'boolean' ? open.open : null;
     const clockBack = !!run && !(Date.parse(run.at) - now <= AHEAD_MS);
     const fault = !!status && Array.isArray(status.faults) && status.faults.some((f) => f && !f.quiet);
-    const real = saves || { state: 'unread', n: 0 };
+    const real = saves || { state: 'unread', why: 'read' }, warns = !!real.warns && isOpen !== false;
     // a test sign off that passes says nothing against real ones that fail
-    const notSaving = real.n > 0 && !!run && !clockBack && isOpen !== false;
+    const notSaving = warns && !!run && !clockBack;
     const levelOf = () => {
         if (status && status.state === 'down') return 'fault';
         if (notSaving && status && ['ok', 'warn'].includes(status.state)) return 'not-saving';
@@ -105,11 +107,11 @@ function decide({ status, open, hours = null, tablets, saves, now }) {
         if (isOpen === false) return 'closed';
         if (missing.some((m) => NEEDED.includes(m.step))) return 'incomplete';
         if (gone) return 'quiet';
-        return seen.online && isOpen === true && !fault && real.state === 'read' ? 'ready' : 'passed';
+        return seen.online && isOpen === true && !fault && ['saved', 'none'].includes(real.state) ? 'ready' : 'passed';
     };
     return { level: levelOf(), runAt: run ? run.at : null, clockBack, open: isOpen, opensAt: (isOpen === false && open.opensAt) || null, byAdmin: isOpen === false && !!open.byAdmin,
         noAnswer: run ? missing : [], tablets: { ...seen, gone, expected: due },
-        saves: { state: real.state, n: real.n, unknown: real.unknown || 0, first: real.first || null, last: real.last || null, readAt: real.readAt || null } };
+        saves: { state: real.state, why: real.why || null, n: real.n || 0, unknown: real.unknown || 0, warns, first: real.first || null, last: real.last || null, readAt: real.readAt || null } };
 }
 
 module.exports = { decide, tabletsOf, hoursOf, NEEDED, QUIET_SECONDS, SETTLE_MS, AHEAD_MS };

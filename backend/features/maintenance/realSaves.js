@@ -8,6 +8,7 @@ const { createOneRead } = require('./oneRead');
 const { UNSAVED_IN_A_ROW } = require('./signOffTrend');
 const { saveState } = require('../trace/saveState');
 const { NEAR_MS, CLOCK_MS } = require('../trace/bothSides');
+const { KEEP_DAYS } = require('../trace/traceStore');
 
 const NEWEST = 20;
 const WAIT_MS = 1500;
@@ -16,6 +17,9 @@ const SECOND = 1000;
 const AHEAD_MS = 60 * SECOND;
 // a sign off that came in this long ago has its journey in the table, or the table did not take it
 const HELD_MS = 30 * SECOND;
+const DAY = 24 * 60 * 60 * SECOND;
+// how far back the look for saved feedback goes when no journey of a saved one is left
+const EVER_MS = 10 * 365 * DAY;
 
 // a sign off over the daily limit was answered as it should be. A row that only a wall screen wrote has no received_at
 const NEWEST_SQL = `SELECT received_at, outcome, feedback_id, save_ms FROM submission_traces
@@ -23,54 +27,72 @@ const NEWEST_SQL = `SELECT received_at, outcome, feedback_id, save_ms FROM submi
 
 // The newest sign offs up to the last one that was saved. state:
 //   read    missed: the ones in a row without a save, newest first: [{ t, unknown }], at most 20. unknown: nobody saw the end, so
-//           it may be saved after all. failedAt: the newest one without a save in ms, also when a later one was saved, or null
-//   unread  not known: a time lies in the future, there is too much saved feedback without a journey to read, or newer sign offs
-//           wait in memory, because the table did not take their journeys
+//           it may be saved after all. any: whether there is any sign off on record. failedAt: the newest one without a save in ms,
+//           also when a later one was saved, or null
+//   unread  not known. why:
+//             clock    a time lies in the future
+//             read     there is too much saved feedback without a journey to read
+//             waiting  newer sign offs wait in memory, because the table did not take their journeys or their end is not known yet
+//             old      nothing in the table says that one was saved, and the last saved feedback is older than the table reaches back.
+//                      The clean up may have taken journeys, so fewer than 3 without a save are not all there were
 // held(from, to): how many wait there (unrecorded in trace/traceStore.js). run(sql, params) resolves to rows. savedAlone(from, to, run): the saved feedback that no journey belongs to (trace/bothSides.js)
 async function read({ run, savedAlone, now, held = () => 0 }) {
     const rows = (await run(NEWEST_SQL, [])).map((row) => ({ t: new Date(row.received_at).getTime(), save: saveState(row) })).filter((row) => Number.isFinite(row.t));
-    if (rows.length && rows[0].t > now + AHEAD_MS) return { state: 'unread' };
+    if (rows.length && rows[0].t > now + AHEAD_MS) return { state: 'unread', why: 'clock' };
     const saved = rows.findIndex((row) => row.save === 'saved'), newest = rows.find((row) => row.save !== 'saved');
     let missed = (saved < 0 ? rows : rows.slice(0, saved)).map((row) => ({ t: row.t, unknown: row.save === 'unknown' }));
-    if (missed.length >= UNSAVED_IN_A_ROW) {
+    let last = null;
+    if (missed.length || saved < 0) {
         // A journey can be lost although its feedback was saved. Only what came in after the newest of these is without a save for
         // sure. The database can be on another PC, so its clock gets some room
-        const alone = await savedAlone(missed[missed.length - 1].t - SECOND, now + CLOCK_MS, run);
-        const last = alone.rows.length ? alone.rows[0].t : alone.cut;
+        const alone = await savedAlone(saved < 0 ? now - EVER_MS : missed[missed.length - 1].t - SECOND, now + CLOCK_MS, run);
+        last = alone.rows.length ? alone.rows[0].t : alone.cut;
         if (last !== null) missed = missed.filter((row) => row.t > last + NEAR_MS);
-        // the list was cut, and nothing in it says how it was before
-        if (!alone.rows.length && alone.cut !== null && missed.length < UNSAVED_IN_A_ROW) return { state: 'unread' };
+        if (missed.length < UNSAVED_IN_A_ROW) {
+            if (saved < 0 && last !== null && last < now - KEEP_DAYS * DAY) return { state: 'unread', why: 'old' };
+            // the list was cut, and nothing in it says how it was before
+            if (!alone.rows.length && alone.cut !== null) return { state: 'unread', why: 'read' };
+        }
     }
-    if (missed.length < UNSAVED_IN_A_ROW && held(rows.length ? rows[0].t + 1 : 0, now - HELD_MS) > 0) return { state: 'unread' };
-    return { state: 'read', missed, failedAt: newest ? newest.t : null };
+    if (missed.length < UNSAVED_IN_A_ROW && held(rows.length ? rows[0].t + 1 : 0, now - HELD_MS) > 0) return { state: 'unread', why: 'waiting' };
+    return { state: 'read', missed, any: rows.length > 0 || last !== null, failedAt: newest ? newest.t : null };
 }
 
-// What is said about it. n: how many of the newest ones in a row were not saved. Below 3 it is 0, because one visitor with bad luck
-// is no fault of the kiosk. first and last: when they came. faults: [{ from, to }], the times in which the path check failed as
-// well (runner.js endedFaults). It passes again since then, so the sign offs of that time do not speak against it
+// The one answer about them. Everything on the pages that speaks of the sign offs of visitors reads it (maintenanceVerdict.js signOffs).
+//   state    saved    the newest one was saved
+//            none     there is no sign off on record at all
+//            unsaved  the newest n in a row were not saved, unknown of them without an end that anybody saw. first and last: when they came
+//            unread   not known, with why (read() above). A read that failed or came late has why 'read'
+//            off      nothing is recorded
+//   warns    3 or more were not saved. One or two can be a visitor with bad luck, so they are told and are no warning
+// faults: [{ from, to }], the times in which the save step or the database of the path check failed as well (runner.js endedFaults). It
+// passes again since then, so the sign offs of that time are no reason to warn. Only a saved one ends it for the others
 function count(got, faults = []) {
-    const none = { state: got.state, n: 0, unknown: 0, first: null, last: null, readAt: null, failedAt: got.failedAt ?? null };
-    if (got.state !== 'read' || got.missed.filter((row) => !faults.some((f) => row.t >= f.from && row.t < f.to)).length < UNSAVED_IN_A_ROW) return none;
-    const at = (row) => new Date(row.t).toISOString(), { missed } = got;
-    return { ...none, n: missed.length, unknown: missed.filter((row) => row.unknown).length, first: at(missed[missed.length - 1]), last: at(missed[0]) };
+    const { missed = [] } = got, n = missed.length, at = (row) => new Date(row.t).toISOString();
+    const said = { state: got.state, why: got.why || null, n, unknown: 0, warns: false, first: null, last: null, readAt: null, failedAt: got.failedAt ?? null };
+    if (got.state !== 'read') return said;
+    if (!n) return { ...said, state: got.any ? 'saved' : 'none' };
+    const warns = missed.filter((row) => !faults.some((f) => row.t >= f.from && row.t < f.to)).length >= UNSAVED_IN_A_ROW;
+    return { ...said, state: 'unsaved', warns, unknown: missed.filter((row) => row.unknown).length, first: at(missed[n - 1]), last: at(missed[0]) };
 }
 
 // recording(): false when nothing is recorded, state 'off' then
 function createRealSaves({ recording, run, savedAlone, held, clock = Date.now, waitMs = WAIT_MS }) {
     const oneRead = createOneRead({ waitMs });
-    let kept = null; // the newest answer that was read, with its time, also when it came too late for the page
+    let kept = null; // the newest answer that was read, with its time, also when it came too late for the page. null once a later read showed that it no longer holds
 
     async function look() {
         const at = clock(), got = await read({ run, savedAlone, held, now: at });
         if (got.state === 'read') kept = { ...got, readAt: at };
+        else if (['waiting', 'old'].includes(got.why)) kept = null;
         return got;
     }
 
     // Every open admin page asks, so all share one read. When it gives no answer in time, sign offs that were not saved are still
-    // told, with the time of that answer (readAt): a slow database must not turn the page green again
+    // told, with the time of that answer (readAt): a slow database must not take a warning back
     async function now(faults) {
         if (!recording()) return count({ state: 'off' });
-        const got = await oneRead('saves', look) || { state: 'unread' };
+        const got = await oneRead('saves', look) || { state: 'unread', why: 'read' };
         const old = got.state === 'unread' && kept && kept.readAt <= clock() + AHEAD_MS ? count(kept, faults) : null;
         return old && old.n ? { ...old, readAt: new Date(kept.readAt).toISOString() } : count(got, faults);
     }

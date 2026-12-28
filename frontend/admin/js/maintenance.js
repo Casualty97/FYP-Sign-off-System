@@ -294,13 +294,13 @@ function mtPaint() {
     if (!mt.built || !incidentsPageOpen()) return;
     const E = mt.el, o = mt.failed ? null : mt.overview, v = mtVerdict();
     // the band is read out when it changes, so it is only written when the words changed
-    let said = typeof mtBandExtra === 'function' ? mtBandExtra(v) : { text: v.text, sub: escapeHtml(v.sub || '') };
+    let said = typeof mtBandExtra === 'function' ? mtBandExtra(v) : { text: v.text, sub: escapeHtml([v.real, v.sub].filter(Boolean).join(' ')) };
     // a new overview can end the panel or change its state
     mt.localMode = maintenanceLocal.judge(mt.localMode, mt.localVotes, mtLocalSigns());
     // while the database does not work, a path check that passed before it stopped must not read as all working
     const down = maintenanceLocal.band(v, said, mt.local, mt.localMode);
     if (down) said = { text: down.text, sub: escapeHtml(down.lead) + (said.sub ? ' ' + said.sub : ''), pill: down.pill, tone: down.s };
-    E.band.dataset.s = down ? down.s : said.s || v.s;
+    E.band.dataset.s = down ? down.s : said.s || (v.grey && v.s === 'ok' ? 'off' : v.s);
     const icon = down ? down.icon : said.icon || v.icon;
     mtQ('.mt-band-ic', E.band).innerHTML = uiIcon(icon === 'check' ? 'tick' : icon, 27);
     // an open incident that the sentence does not name shows as a pill at the end of the band, in amber
@@ -359,7 +359,7 @@ function mtPaint() {
     mtLocalPaint();
     mt.band = { v, said, down };
     mtPaintBandAct();
-    if (mt.loaded) mtPaintDot(down ? { ...v, s: down.s, base: down.s, dot: down.dot, pill: down.pill, text: down.text } : v);
+    if (mt.loaded) mtPaintDot(down ? { ...v, s: down.s, base: down.s, grey: false, dot: down.dot, pill: down.pill, text: down.text } : v);
     mtLocalSync();
 }
 
@@ -571,13 +571,13 @@ function mtPaintDot(v) {
     const dot = document.getElementById('mt-status');
     if (!dot) return;
     // a fault stays red in the header while its fix runs, until the server answers again
-    const was = dot.dataset.s, s = v.base === 'fixing' ? (v.back ? 'warn' : 'fault') : v.base || v.s;
+    const was = dot.dataset.s, s = v.grey ? 'off' : v.base === 'fixing' ? (v.back ? 'warn' : 'fault') : v.base || v.s;
     dot.hidden = false;
     dot.dataset.s = s;
     document.getElementById('mt-status-word').textContent = v.dot || v.pill;
-    document.getElementById('mt-status-tip').textContent = v.text + ' Click to open Maintenance & Diagnostics.';
+    document.getElementById('mt-status-tip').textContent = v.text + (v.real ? ' ' + v.real : '') + ' Click to open Maintenance & Diagnostics.';
     dot.setAttribute('aria-label', 'Maintenance: ' + (v.dot || v.pill) + '. Open Maintenance & Diagnostics');
-    if (typeof dashboardWidgets !== 'undefined') dashboardWidgets.signOff({ s, text: v.text, sub: v.sub || '', unsaved: v.link === 'signoffs' && !!v.mayNot });
+    if (typeof dashboardWidgets !== 'undefined') dashboardWidgets.signOff({ s, text: v.text, sub: v.sub || '', real: v.real || '', grey: !!v.grey, unsaved: !!v.warns });
     if (s === 'fault' && was && was !== 'fault') { dot.classList.remove('is-new'); void dot.offsetWidth; dot.classList.add('is-new'); }
 }
 

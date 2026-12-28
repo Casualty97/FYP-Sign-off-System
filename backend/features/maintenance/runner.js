@@ -159,12 +159,13 @@ function createRunner({ steps = null, now = () => Date.now(), getSettings = () =
         };
     }
 
-    // The times in which a check itself found that nobody can sign off, and that ended: [{ from, to }] in ms, from the pass before
+    // The times in which a check itself found that nothing can be saved, and that ended: [{ from, to }] in ms, from the pass before
     // it (without one, the first failed check) to the first pass after it. realSaves.js uses it: a sign off that was not saved then
-    // is part of a fault that is over. Kept until the server stops, because these sign offs can stay the newest ones for days
+    // is part of a fault that is over. Only the database and the test sign off show that. A start screen or questions that gave no
+    // answer once say nothing about saving. Kept until the server stops, because these sign offs can stay the newest ones for days
     function noteFault(run) {
         const at = Date.parse(run.at), save = run.steps.find((step) => step.key === 'save');
-        if (run.steps.some((step) => step.state === 'down' && step.key !== 'mail')) state.faultFrom = state.faultFrom ?? state.passedAt ?? at;
+        if (run.steps.some((step) => step.state === 'down' && ['db', 'save'].includes(step.key))) state.faultFrom = state.faultFrom ?? state.passedAt ?? at;
         else if (['ok', 'warn'].includes(save.state)) {
             if (state.faultFrom !== null) state.endedFaults = [...state.endedFaults, { from: state.faultFrom, to: at }].slice(-KEEP_FAULTS);
             state.faultFrom = null;
