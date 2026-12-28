@@ -64,7 +64,7 @@ test('asked once for each opened sheet, and nothing above the two parts changes 
     assert.deepEqual([p.body.writes, p.asks.length], [1, 1]);
     await p.asks[0].ok(answer());
     assert.deepEqual([p.above() === above, p.body.scrollTop, p.active.dataset.rf, p.timers[0]], [true, 40, 'steps', null], 'the lines, the place and the keyboard stay');
-    assert.match(words(p.past()), /^Known at 10:30 am: no fault is recorded as open What the kiosk had found out when the answer went out\. .* What happened after\b[^.]* Until 11:30 am\. /);
+    assert.match(words(p.past()), /^Known at 10:30 am: no fault is recorded as open What the kiosk had found out by then\. .* What happened after\b[^.]* Until 11:30 am\. /);
     for (let second = 0; second < 5; second += 1) p.paint();
     assert.deepEqual([p.body.writes, p.asks.length], [2, 1]);
     // opened a second time it is read again, because more can be known by then
@@ -82,7 +82,7 @@ test('the part of now has its heading and its time in one line from the start, a
     const PARTS = [['part-then', false, 'Known at 10:30 am'], ['how-then', false, 'How do you know what was known then?'], ['part-after', false, 'What happened after'], ['how-after', false, 'How do you know what happened after?']];
     assert.deepEqual(folds().slice(1), PARTS);
     // one after the other, so one line stands between two of them, and what belongs to a part is inside of its fold
-    assert.match(p.html(), /<\/details><details class="rf-steps"><summary data-rf="part-then">[^<]*<\/summary><section class="mt-known rf-past"><div class="mt-feed-top"><p class="mt-soft">What the kiosk had found out when the answer went out[.]<\/p><\/div><ul /);
+    assert.match(p.html(), /<\/details><details class="rf-steps"><summary data-rf="part-then">[^<]*<\/summary><section class="mt-known rf-past"><div class="mt-feed-top"><p class="mt-soft">What the kiosk had found out by then[.]<\/p><\/div><ul /);
     assert.match(p.html(), /<\/details><\/section><\/details><details class="rf-steps"><summary data-rf="part-after">[^<]*<\/summary><section class="mt-known rf-past"><div class="mt-feed-top"><p class="mt-soft">Until 11:30\sam[.]<\/p><\/div><ul /);
     assert.match(p.html(), /<\/details><\/section><\/details>$/, 'nothing stands under them');
     // with the button for the twin in between they stay the same, and the line of the reading brings its own line above it
@@ -402,6 +402,9 @@ test('the folds of the two parts stand under each other with one thin line, and 
     assert.ok(at(RULES[1]) > at(RULES[0]) && at(RULES[2]) > at(RULES[0]));
     // the part itself brings no space of its own, and its list keeps the columns it had
     assert.ok(at('.rf-steps > .mt-known { margin-top: 0; }') > at('.mt-known { grid-column: 2;'));
+    // the second line of a long title starts under its first word and not under the triangle, and one line stays where it was
+    const [, left, indent] = /\n\.rf-steps > summary \{ padding: 9px 0 9px (\d+)px; text-indent: -(\d+)px;/.exec(css) || [];
+    assert.deepEqual([left, indent], ['15', '15']);
     // "Read at" goes to the right end, and "Show in the live twin" keeps the place that a link has in such a line
     assert.ok(at('.mt-known .mt-feed-top h4 + p { margin-left: auto; }') > at('.mt-known .mt-feed-top :is(h4, p) { margin: 0; }') && at('.mt-known .mt-feed-top :is(h4, p) { margin: 0; }') > 0);
     assert.match(css, /\n\.mt-feed-top \.ui-link \{[^}]*margin-left: auto;/);
@@ -469,7 +472,7 @@ const PLAYER = 'var can = true, played = [], looked = [], went = 0; function mtP
 const withPlayer = () => { const p = sheet(); p.dialog.close = () => { p.dialog.open = false; }; p.run(PLAYER); p.button = () => [...p.html().matchAll(/<button[^>]*data-rf="twin"[^>]*>[^<]*<[/]button>/g)].map(String); p.told = () => JSON.parse(p.run('JSON.stringify([played, went])')); return p; };
 
 test('"Show in the live twin" stands at the end of the first line of the first part, and only while that moment can be played back', async () => {
-    const p = withPlayer(), SUB = '<p class="mt-soft">What the kiosk had found out when the answer went out.</p>', plain = () => p.past().replace(/\s/g, ' ');
+    const p = withPlayer(), SUB = '<p class="mt-soft">What the kiosk had found out by then.</p>', plain = () => p.past().replace(/\s/g, ' ');
     p.show(row());
     assert.deepEqual(p.button(), [], 'not before the part is there');
     await p.asks[0].ok(answer());

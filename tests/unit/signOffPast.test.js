@@ -1255,15 +1255,15 @@ test('the title of the second part says in one line what its lines say, and neve
     assert.deepEqual(await beside({ oldest: { database: at(100000), kiosk: at(100000), walk: at(100000), snap: at(100000) } }, T + 40 * DAY, {}), ['the checks are no longer kept']);
     // the record of the sign off is another one by now
     assert.equal(plain(page.past.parts(rowOf(), { ...whole, id: 12 }))[1].short, 'the record of this sign off has changed');
-    // nobody knows whether it was saved, and one that was found saved later
+    // nobody knows whether it was saved, one that was found saved later, and one that was refused, which its own answer said already
     const own = async (more) => { const t = rowOf(more); return plain(page.past.parts(t, (await words(steady(), t)).answer))[1].short; };
-    assert.deepEqual([await own({ ...FAILED, outcome: 'save_unknown' }), await own({ outcome: 'error' })], ['whether this sign off was saved is not known', 'this sign off was saved all the same, and no fault was found']);
+    assert.deepEqual([await own({ ...FAILED, outcome: 'save_unknown' }), await own({ outcome: 'error' }), await own({ ...FAILED, outcome: 'daily_limit' })], ['whether this sign off was saved is not known', 'this sign off was saved all the same, and no fault was found', 'no fault was found']);
 });
 
 test('the two parts: each has its own time, the first one stands first, and nothing later stands in it', async () => {
     const faults = [fault([opened(at(-20), 'Wall quiet', { severity: 'critical' })]), since([opened(at(10), 'Database slow'), closed(at(20))], at(-2))];
     const [then, after] = await parts({ ...steady(), faults }, rowOf(MAIL));
-    assert.deepEqual([then.title, then.sub, after.title, after.sub], ['Known at 10:30 am', 'What the kiosk had found out when the answer went out.', 'What happened after', 'Until 11:30 am. Read on Sat 10:30 am.']);
+    assert.deepEqual([then.title, then.sub, after.title, after.sub], ['Known at 10:30 am', 'What the kiosk had found out by then.', 'What happened after', 'Until 11:30 am. Read on Sat 10:30 am.']);
     assert.deepEqual([then.lines, after.lines].map((l) => l.map((x) => x.label)), [['Sign off', 'Fault', 'Database', 'Kiosk server', 'Visitor path', 'Tablets'], ['10:30 am', '10:40 am', '11:30 am', 'Checks']]);
     assert.deepEqual([JSON.stringify(then).includes('Database slow'), JSON.stringify(after).includes('Database slow'), JSON.stringify(then).includes('10:40')], [false, true, false]);
     assert.deepEqual([then.key, after.key, ...['label', 'name', 'text', 'tone'].map((k) => then.lines[1][k])], ['then', 'after', 'Fault', 'Wall quiet', 'Open since 10:10 am.', 'bad']);
@@ -1278,7 +1278,7 @@ test('the time of the second part: until now with its clock, and what came later
     const [then] = await parts(steady(), rowOf(LATE));
     const CAUSE = 'Whether a fault was there at this sign off comes from its times. It does not say that one led to the other.';
     assert.deepEqual([(await parts({ ...steady(), faults: [on(KIOSK, 10, 5)] }))[1].how, (await parts(steady()))[1].how], [CAUSE, '']);
-    assert.deepEqual([then.sub, then.lines[0].tone, /the time the sign off arrived\. /.test(then.how)], ['What the kiosk had found out when the sign off arrived.', 'none', true]);
+    assert.deepEqual([then.sub, then.lines[0].tone, /the time the sign off arrived\. /.test(then.how)], ['What the kiosk had found out by then.', 'none', true]);
 });
 
 test('in words, a check of about the same moment is named in the first part and told in the second one', async () => {

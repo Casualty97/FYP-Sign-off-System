@@ -11208,7 +11208,7 @@ dialog.rf-sheet.is-closing::backdrop { animation: rf-fade-out 0.15s ease-in forw
 .rf-sheet-in .mt-file-meta, .rf-sheet-in .mt-soft, .rf-tree, .rf-next .ui-link { font-size: 14px; }
 .rf-sheet-in [data-rf][aria-disabled="true"] { opacity: 0.6; cursor: progress; }
 .rf-steps { margin-top: 12px; border-block: 1px solid var(--wg-line); }
-.rf-steps > summary { padding: 9px 0; cursor: pointer; font-size: 14px; font-weight: 600; }
+.rf-steps > summary { padding: 9px 0 9px 15px; text-indent: -15px; cursor: pointer; font-size: 14px; font-weight: 600; }
 .rf-steps > summary:focus-visible { outline: 2px solid var(--l3-focus); outline-offset: 2px; border-radius: 4px; }
 .rf-steps > p { margin: 0 0 4px; font-size: 14px; line-height: 1.4; }
 .rf-steps > ul { margin: 8px 0; }
