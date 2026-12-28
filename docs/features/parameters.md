@@ -16,7 +16,7 @@ A settings file that is cut off or damaged (backend/core/settingsFile.js, 23 Dec
 
 **Two admins on this page** (26 Dec 2026)
 
-Save sends only the settings that were changed on the page (`changedParameters` in parameters.js), each with the value it had when the page was opened. What somebody else saved in between stays, and the page shows it after the save. When both changed the same setting, nothing is saved yet: a window names the setting in the words of the page and asks which value to keep (`takeSavedParameters`). "Go back" saves nothing and leaves the typed values on the page. A third admin who saves while that window is open is noticed too, and the question comes again. The rule for all pages is in docs/features/admin.md.
+Save sends only the settings that were changed on the page (`changedParameters` in parameters.js), each with the value it had when the page was opened. What somebody else saved in between stays, and the page shows it after the save. When both changed the same setting, nothing is saved yet: a window names the setting in the words of the page and asks which value to keep (`takeSavedParameters`). A time is asked about together with its unit, and Screen size with its width and height. "Go back" saves nothing and leaves the typed values on the page. A third admin who saves while that window is open is noticed too, and the question comes again. The rule for all pages is in docs/features/admin.md.
 
 **Settings that would stop visitors** (backend/features/parameters/visitorPage.js, 26 Dec 2026)
 
