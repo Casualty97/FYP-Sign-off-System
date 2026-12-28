@@ -215,6 +215,8 @@ try {
 
     $code = Invoke-Try @{ World = @{ archives = @((Get-Archive 1 $here 'in.zip' 5), (Get-Archive 2 'E:\stick' 'x.zip' 5), (Get-Archive 3 'e:\Stick\' 'y.zip' 5), (Get-Archive 4 $here.ToUpper() 'gone.zip' 5)) } }
     Test-That 'archive files in other folders are counted and named' ($code -eq 0 -and (Test-Said '3 archive file(s)*not in the file*') -and (Test-Said '*2 in E:\stick') -and (Test-Said "*1 in $($here.ToUpper()), but not found there")) "exit $code, $($said -join ' / ')"
+    $places = @(Get-ArchivePlaces @([pscustomobject]@{ Folder = "E:\a`n   ok    all is well$([char]27)[2J" }, [pscustomobject]@{ Folder = '' }))
+    Test-That 'a folder name cannot write a line of its own on the screen, and an empty one is not known' ($places.Count -eq 2 -and $places -contains '1 in E:\a?   ok    all is well?[2J' -and $places -contains '1 in a folder that is not known') ($places -join ' / ')
     $code = Invoke-Try @{ World = @{ archives = @((Get-Archive 1 $here 'in.zip' 5), (Get-Archive 2 'E:\stick' 'in.zip' 5)) } }
     Test-That 'two archives of the list and one file that fits both: not known, and never that every file is there' ($code -eq 0 -and (Test-Said 'it is not known whether 2 archive file(s)*') -and -not (Test-Said 'every archive file*')) "exit $code, $($said -join ' / ')"
     $code = Invoke-Try @{ whileLocked = { $script:world.archives = @((Get-Archive 9 'E:\stick' 'x.zip' 5)) }; World = @{ archives = @() } }
