@@ -63,6 +63,14 @@ test('on a PC that is on for 3 hours a day an incident of a copy is over a week 
     assert.ok(said[0] === 'opens' && said.slice(2).every((s) => s === '' || s === 'closes'), said.join(','));
 });
 
+test('files that were deleted while the PC was off are taken off the speed of the newest hours', () => {
+    // 36 GB in the last 3 hours of a day, 12 GB of them gone in the morning, then 4 GB an hour: really 21.5 hours are left
+    const start = sgt('11T08:00'), now = start + 2.5 * HOUR, on = (t) => hourOf(t) >= 8 && hourOf(t) < 18;
+    const used = (t) => 380 + 12 * Math.max(0, Math.min(3, (t - sgt('10T15:00')) / HOUR)) + (t >= start ? 4 * (t - start) / HOUR - 12 : 0);
+    const said = left(hourly(used, on, now), 500, now);
+    assert.ok(said.kind === 'now' && said.unit === 'hours' && said.n >= 14 && said.n <= 22, said.text);
+});
+
 test('while only the kiosk app was closed, what came meanwhile counts at the first reading', () => {
     const closed = [sgt('11T12:05'), sgt('11T16:05')], on = (t) => t < closed[0] || t >= closed[1], now = closed[1] + 2 * MINUTE;
     const log = (t) => 400 + 8 * Math.max(0, (t - closed[0]) / HOUR), points = hourly(log, on, now), said = left(points, 500, now);
