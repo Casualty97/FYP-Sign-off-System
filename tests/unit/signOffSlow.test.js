@@ -26,6 +26,8 @@ const CASES = [
     ['one of 999 ms has none', [2, 999, 3000, 0], {}, '3.0 s of the 4.0 s was the save, usually 24 ms.'],
     ['four steps slow alike', [1002, 1001, 1022, 1006], {}, 'No single step took most of the 4.0 s: the save 1.0 s, the reply 1.0 s, the wait in line 1.0 s and the save gate 1.0 s.'],
     ['exactly half is not most of it, and a short step is not listed', [2000, 0, 2000, 0], {}, 'No single step took most of the 4.0 s: the wait in line 2.0 s and the save 2.0 s.'],
+    ['a step of exactly 500 ms is listed', [1500, 500, 1400, 600], {}, 'No single step took most of the 4.0 s: the wait in line 1.5 s, the save 1.4 s, the reply 600 ms and the save gate 500 ms.'],
+    ['one of 499 ms is not', [1500, 499, 1400, 601], {}, 'No single step took most of the 4.0 s: the wait in line 1.5 s, the save 1.4 s and the reply 601 ms.'],
     ['a slow reply', [1, 1, 40, 3900], {}, '3.9 s of the 3.9 s was the reply, usually 5 ms.'],
     ['a class before it', LINE, { waited_behind: 39 }, IN_LINE + ' 39 other forms had their turn in that time.'],
     ['one before it', LINE, { waited_behind: 1 }, IN_LINE + ' 1 other form had its turn in that time.'],
@@ -36,6 +38,8 @@ const CASES = [
     ['3 s', [2, 1, 2997, 0], {}, '3.0 s of the 3.0 s was the save, usually 24 ms.'],
     // what a usual time needs
     ['too few past times', SAVE, {}, '4.2 s of the 4.2 s was the save.', { state: 'ok', data: { min: 20, steps: { save: often(24, 19) } } }],
+    ['the server says how many it needs', SAVE, {}, '4.2 s of the 4.2 s was the save.', { state: 'ok', data: { min: 61, steps: { save: often(24) } } }],
+    ['the server does not say how many, so it is 20', SAVE, {}, '4.2 s of the 4.2 s was the save, usually 24 ms.', { state: 'ok', data: { steps: { save: often(24, 20) } } }],
     ['the usual times are still loading', SAVE, {}, '4.2 s of the 4.2 s was the save.', { state: 'loading' }],
     ['they could not be loaded', SAVE, {}, '4.2 s of the 4.2 s was the save.', { state: 'failed' }],
     ['nobody asked for them yet', SAVE, {}, '4.2 s of the 4.2 s was the save.', null],

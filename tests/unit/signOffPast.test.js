@@ -866,6 +866,7 @@ const LOOKED = [
     ['one alarm was off', steady(-18, 90, (m) => (m === 7 ? 'detector-off' : 'on')), T + DAY, `${QUIET} At 10:37 am the alarm of the visitor path check was off, ${LOST}`],
     ['nobody knows whether they were on', { health: steady().health, oldest: { snap: at(6000), walk: at(6000) } }, T + week, `${QUIET} ${ALARMS}`],
     ['no check of that time is kept', { oldest: { database: at(6000), kiosk: at(6000), snap: at(6000), walk: at(6000) } }, T + 40 * DAY, `The checks of that time are no longer kept, ${LOST}`],
+    ['none is kept, and one kind could not be read as well', { oldest: { database: at(6000), kiosk: at(6000), snap: at(6000), walk: at(6000) }, broken: ['FROM health_check_results WHERE check_key IN'] }, T + 40 * DAY, `The checks of that time are no longer kept, ${LOST}`],
     ['one kind of check would still be there', { oldest: { database: at(6000), kiosk: at(6000), snap: at(6000), walk: at(6000) } }, T + week, `No check is recorded after this sign off, ${LOST}`],
     ['the checks cannot be read', { ...steady(), broken: ['FROM health_check', 'FROM maintenance_'] }, T + DAY, `The checks after it could not be read, ${LOST}`],
     ['the checks cannot be read, a moment after it', { broken: ['FROM health_check', 'FROM maintenance_'] }, at(5), `The checks after it could not be read, ${LOST}`],

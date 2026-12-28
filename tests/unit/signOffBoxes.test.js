@@ -243,6 +243,20 @@ test('the two parts as they are drawn: a hollow grey dot only for what is not kn
         '<li class="is-none"><i></i><em>Kiosk server</em><span><small class="rf-usual">No check is recorded in the 15 minutes before.</small></span></li>']) assert.ok(html.includes(line), line);
 });
 
+test('every text of the two parts is drawn as text, whatever the words of a check or a title hold, and no paragraph is empty', async () => {
+    const p = sheet(), X = '<i data-x>x</i>', a = answer(), tags = () => (p.html().match(/<i data-x/g) || []).length;
+    a.data.health[0].summary = X; // the words of a check can be the error text of another program, and a proof has them
+    p.show(row());
+    await p.asks[0].ok(a);
+    assert.deepEqual([tags(), p.past().includes('&lt;i data-x&gt;x&lt;/i&gt;')], [0, true]);
+    assert.equal(p.past().includes('<p class="mt-soft"></p>'), false, 'the second part has nothing to say about all of its lines here');
+    // whatever the words hold
+    p.run('signOffPast.parts = () => [0, 1].map((n) => ({ key: "k" + n, title: X, sub: X, how: X, lines: ["", "none", "bad"].map((tone) => ({ label: X, name: X, text: X, proof: X, tone })) }));'.replace(/\bX\b/g, JSON.stringify(X)));
+    p.show(row({ id: 10, feedback_id: 42 }));
+    await p.asks[1].ok(answer(row({ id: 10, feedback_id: 42 })));
+    assert.deepEqual([tags(), p.past().split('&lt;i data-x&gt;').length - 1], [0, 2 * (3 + 3 * 5)], 'the label is there twice');
+});
+
 test('long titles and large numbers are drawn whole, and every fault has its row in the order of time', async () => {
     const LONG = 'Database slow: 1,284 min of slow answers in a row, and the usual answer of this hour took 12,840 ms or so';
     const WORD = 'C:/kiosk/archive/2026-12/feedback-photos-and-leaves-of-the-week.zip', t = row(), at = T0 + 75;
