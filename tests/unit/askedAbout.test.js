@@ -46,6 +46,13 @@ test('a question about something on the page goes away when the page shows somet
     b.page.uiDropQuestions();
     await settle();
     assert.equal(vm.runInContext('uiAskedAbout.size', b.page), 0, 'it is forgotten');
+    // the scripts that open what the address names hear of it after this one, as on the page
+    shown = true;
+    const next = ask(() => shown);
+    b.page.window.addEventListener('hashchange', () => { shown = false; });
+    b.address();
+    await settle();
+    assert.equal(next.answer, false);
     // answered, and the page changes while the window fades: it is gone at once, and the caller asks still() itself
     shown = true;
     const late = ask(() => shown);
