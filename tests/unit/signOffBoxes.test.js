@@ -435,6 +435,13 @@ test('a journey that was deleted before it was read has no time beside "True now
     assert.equal(top(), '<b>True now</b>');
 });
 
+test('the time beside "True now" has its day when it was read on another day than the day of the sign off', () => {
+    const p = sheet(), top = (now) => { p.run('rf.now = ' + JSON.stringify(now)); p.paint(); return /<\/b>(.*?)<\/span>/.exec(p.html())[1].replace(/\s/g, ' '); }, leaf = { key: 'wall', text: 'x', ok: true };
+    p.show(row()); // it came in on 18 December at 10:30 am in Singapore
+    assert.deepEqual([top({ leaf, at: T0 + 6 * MIN }), top({ leaf, at: T0 + 13.4 * 60 * MIN }), top({ leaf, at: T0 + 13.5 * 60 * MIN }), top({ leaf, at: T0 + 20 * DAY })], [', read at 10:36 am', ', read at 11:54 pm', ', read 19 Dec, 12:00 am', ', read 7 Jan, 10:30 am']);
+    assert.deepEqual([top({ last: T0 + 6 * MIN }), top({ last: T0 + 2 * DAY })], [', last read at 10:36 am', ', last read 20 Dec, 10:30 am']);
+});
+
 // a usual day: every check of the hour before and after is fine. more: what is other than that
 const usualDay = (t = row(), more = {}, read = 90) => {
     const at = Date.parse(t.received_at) + 75, times = [-12, -7, -2, 3, 8, 13, 18, 23, 28, 33, 38, 43, 48, 53, 58].filter((m) => m <= read), a = answer(t);
