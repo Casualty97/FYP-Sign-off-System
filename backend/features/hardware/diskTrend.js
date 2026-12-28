@@ -126,9 +126,10 @@ function newestOf(list, fall = Infinity) {
 // What the newest hours with the PC on brought: { gb, hours, since }. The step over a night with the PC off is left out, so a log
 // that ran before it and runs on after it is seen at once. Only what went away meanwhile counts: files that were cleared at the
 // shutdown fill nothing any more. A few hours that brought more than limit are no break: only the kiosk app was closed.
-// since: the part of it after the newest break and the place of its first reading, null without one. end: the time of the question
+// since: the part of it after the newest break and the place of its first reading, null without one. days: how many days of the
+// calendar these hours take. end: the time of the question
 function broughtIn(list, wanted, limit, end = list[list.length - 1].t) {
-    let gb = 0, hours = 0, since = null;
+    let gb = 0, hours = 0, since = null, first = end;
     for (let i = list.length - 1; i > 0 && hours < wanted; i--) {
         const step = (list[i].t - list[i - 1].t) / HOUR_MS, more = list[i].v - list[i - 1].v;
         if (step > BREAK_DAYS * 24 || end - list[i - 1].t > (BREAK_DAYS * 24 + wanted) * HOUR_MS) break;
@@ -139,8 +140,9 @@ function broughtIn(list, wanted, limit, end = list[list.length - 1].t) {
         }
         gb += more;
         hours += step;
+        first = list[i - 1].t;
     }
-    return { gb, hours: Math.max(wanted, hours), since };
+    return { gb, hours: Math.max(wanted, hours), since, days: Math.max(1, (end - first) / DAY_MS) };
 }
 
 // Does a rise from before a break go on after it: 'yes' (also without a break), 'no', or null while nobody knows. The hour of the
@@ -154,17 +156,21 @@ function goesOnAfter(now, part) {
 
 // What the newest 24 hours with the PC on brought. After a weekend there is no reading of 24 hours ago, so what came before it
 // counts too, but only while it goes on: from the third hour on the newest two averages have to be over the first two. A copy
-// that ended on Friday is no rise of Monday, and averages that swing a little are none either
+// that ended on Friday is no rise of Monday, and averages that swing a little are none either.
+// days: on a PC with office hours these 24 hours are two or three working days, and that is no more than usual. perDay: the same as
+// a speed, by the part of a day that this PC was on in its last two weeks
 function dayGain(list, limit, now) {
-    const day = newestOf(list);
-    if (day.hours >= 24) return day.gb;
+    const day = newestOf(list), alone = { gb: day.gb, days: 1, perDay: day.gb };
+    if (day.hours >= 24) return alone;
     const all = broughtIn(list, 24, limit);
     if (all.since && !now.since) {
         const run = list.slice(all.since.at), [first, second] = run, [older, last] = run.slice(-2);
         const gain = Math.min(older.v, last.v) - Math.max(first.v, second.v), hours = (last.t - first.t) / HOUR_MS - 1;
-        if (gain / hours < paceBefore(all) / 4) return day.gb;
+        if (gain / hours < paceBefore(all) / 4) return alone;
     }
-    return Math.max(day.gb, all.gb);
+    if (day.gb >= all.gb) return alone;
+    const end = list[list.length - 1].t, span = Math.min(2 * WEEK_DAYS, (end - list[0].t) / DAY_MS + 1 / 24), on = list.filter((p) => p.t > end - span * DAY_MS).length / (24 * span);
+    return { gb: all.gb, days: all.days, perDay: Math.max(day.gb, all.gb * Math.min(1, on)) };
 }
 
 // what 24 hours changed at the end, when that is out of line: { gb, hours, gbNow (in the newest hours), perDay (that pace), fresh, days (until full at
@@ -174,15 +180,18 @@ function dayGain(list, limit, now) {
 // of each hour. The average belongs to the middle of that part, and the days are counted from its start
 function latelyOf(list, limit, growth, freeGb, part = 1) {
     let now = broughtIn(list, NOW_HOURS, limit);
-    const last = list[list.length - 1], gb = dayGain(list, limit, now), still = goesOnAfter(now, part), fresh = still === 'yes';
-    if (gb <= 0 || gb - growth <= limit) return null; // a disk that shrinks less than usual got nothing
-    // while nobody knows, it is the speed of the hours before the break, less what went away since
+    const last = list[list.length - 1], { gb, days } = dayGain(list, limit, now), still = goesOnAfter(now, part), fresh = still === 'yes';
+    if (gb <= 0 || gb - growth * days <= limit) return null; // a disk that shrinks less than usual got nothing
+    // while nobody knows, it is the speed of the hours before the break, less what went away since. It may have stopped after an
+    // older break already
+    let over = still === 'no';
     if (!still) {
         const old = list.slice(0, now.since.at), was = broughtIn(old, NOW_HOURS, limit, last.t);
+        over = goesOnAfter(was, 0.5) === 'no'; // of its last hour nobody knows how much was measured
         now = { ...was, gb: was.gb + Math.min(0, last.v - old[old.length - 1].v) };
     }
     const pace = now.gb * 24 / (now.hours - (fresh ? (1 - part) / 2 : 0));
-    const goesOn = still !== 'no' && pace > limit && pace >= gb / 4 && freeGb / pace <= NOW_DAYS;
+    const goesOn = !over && pace > limit && pace >= gb / 4 && freeGb / pace <= NOW_DAYS;
     return { gb: round(gb, 1), hours: NOW_HOURS, gbNow: round(now.gb, 1), perDay: round(pace, 1), fresh, days: goesOn ? round(freeGb / pace + (fresh ? part / 48 : 0), 3) : null };
 }
 
@@ -244,7 +253,7 @@ function diskForecast(points, totalGb, now = NaN) {
     const freeGb = Math.max(0, totalGb - last.v);
     const out = {
         gbPerDay, daysUntilFull: null, daysLow: null, daysHigh: null, spanDays, rateDays: useWeek ? WEEK_DAYS : Math.max(1, Math.round(spanDays)),
-        newestGb: round(dayGain(list, limit, broughtIn(list, NOW_HOURS, limit)), 1),
+        newestGb: round(dayGain(list, limit, broughtIn(list, NOW_HOURS, limit)).perDay, 1),
         ready: spanDays >= READY_DAYS && days.length >= READY_DAYS, recordedDays: Math.min(Math.floor(spanDays), days.length),
         totalGb, lastUsedGb: last.v, measuredAt: new Date(last.t).toISOString(),
         leftOut: told(leftOut, list, usual), files: files.map((f) => ({ gb: round(f.up.gb, 1), at: told([f.up], list, 0)[0].at, goneAt: told([f.down], list, 0)[0].at })),

@@ -48,6 +48,29 @@ test('a copy that ended on Friday is no rise of Monday, also when the averages s
     assert.deepEqual([left(hourly(goesOn, on, now), 500, now).kind, alarm(hourly(goesOn, on, now), 500, now)], ['now', 'opens']);
 });
 
+test('24 hours with the PC on are three working days, so the usual growth of a week is no rise on Monday', () => {
+    const on = work(9, 17);
+    // GB at 5 GB on every working day, 45 GB free on Friday evening
+    const used = (t) => { const d = (t - sgt('14T00:00')) / DAY, week = Math.floor(d / 7), day = Math.floor(d - 7 * week); return 431 + 25 * week + 5 * Math.min(5, day) + (day < 5 ? 5 * Math.max(0, Math.min(1, ((d % 1 + 1) % 1 * 24 - 9) / 8)) : 0); };
+    for (const now of at(sgt('14T09:05'), sgt('14T16:55'), 10 * MINUTE)) {
+        const disk = diskOutlook(hourly(used, on, now), 476, now), { kind, text } = atNow(disk, now).left;
+        assert.equal(kind, 'days', `${new Date(now + 8 * HOUR).toISOString().slice(11, 16)} ${kind} ${text}`);
+        assert.ok(disk.newestGb <= 5, `${disk.newestGb} GB in a day`);
+    }
+    // the same PC with a log that runs since Friday noon: the first reading of Monday still says it
+    const log = (t) => used(t) + 6 * Math.max(0, Math.min(5, (t - sgt('11T12:00')) / HOUR)) + 6 * Math.max(0, (t - sgt('14T09:00')) / HOUR), now = sgt('14T09:05');
+    assert.equal(left(hourly(log, on, now), 520, now).kind, 'before');
+});
+
+test('a copy that was over before an older break was not filling the disk before the newest one', () => {
+    const on = (t) => work(8, 20)(t) || (t >= sgt('12T10:00') && t < sgt('12T12:00')), monday = sgt('14T08:05');
+    const copy = (t) => 300 + 0.1 * (t - monday) / DAY + 60 * Math.max(0, Math.min(1, (t - sgt('11T14:00')) / (6 * HOUR)));
+    for (const now of at(monday, sgt('14T09:25'), 10 * MINUTE)) assert.equal(left(hourly(copy, on, now), 476, now).kind, 'days');
+    // a log that also ran on Saturday
+    const log = (t) => copy(t) + 10 * Math.max(0, Math.min(2, (t - sgt('12T10:00')) / HOUR));
+    assert.equal(left(hourly(log, on, monday), 476, monday).kind, 'before');
+});
+
 test('a disk that fills up within days is one incident, also on a disk that is cleaned every week', () => {
     const start = sgt('22T11:00'), always = () => true;
     const used = (t) => { const days = (t - sgt('22T11:00')) / DAY; return t < start ? 380 + 5 * ((days + 700) % 7) : 380 + 18 * days; };
