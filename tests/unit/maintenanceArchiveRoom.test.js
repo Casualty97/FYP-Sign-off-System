@@ -1,6 +1,6 @@
 // Owner: Role 3, Jun Kai.
 // What an archive would change on the forecast disk (backend/features/maintenance/archiveRoom.js) and the full date
-// with more or less free space (predict.daysWithExtra). Every reader is passed in, so no real setting, database or
+// with more or less free space (predict.leftWith). Every reader is passed in, so no real setting, database or
 // archive folder is read. Run: npm run test:unit
 // <Jun Kai start>
 const test = require('node:test');
@@ -9,7 +9,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const paths = require('../../backend/core/paths');
-const { diskOutlook, daysWithExtra } = require('../../backend/features/maintenance/predict');
+const { diskOutlook, atNow, leftWith } = require('../../backend/features/maintenance/predict');
 const { room, onProjectDrive, uploadsSize, reader, CACHE_MS } = require('../../backend/features/maintenance/archiveRoom');
 
 const GB = 1024 * 1024 * 1024;
@@ -18,10 +18,14 @@ const HOUR = 60 * 60 * 1000;
 const T0 = Date.parse('2026-12-01T00:00:00.000Z');
 // one point an hour, growing perDay GB a day from start
 const hourly = (days, start, perDay) => Array.from({ length: days * 24 + 1 }, (_, i) => ({ t: T0 + i * HOUR, v: Math.round((start + (perDay * i) / 24) * 100) / 100 }));
-const FILLING = diskOutlook(hourly(10, 80, 1), 100);
-const FAR = diskOutlook(hourly(10, 20, 0.5), 500);
-const LEARNING = diskOutlook(hourly(3, 80, 1), 100);
-const STEADY = diskOutlook(hourly(10, 80, 0), 100);
+const NOW = T0 + 10 * 24 * HOUR;
+const diskOf = (points, total) => atNow(diskOutlook(points, total, NOW), NOW);
+const FILLING = diskOf(hourly(10, 80, 1), 100);
+const FAR = diskOf(hourly(10, 20, 0.5), 500);
+const LEARNING = diskOf(hourly(3, 80, 1), 100);
+const STEADY = diskOf(hourly(10, 80, 0), 100);
+const daysWithExtra = (disk, extraGb) => { const left = leftWith(disk, extraGb, NOW); return left && left.days; };
+const roomNow = (given) => room({ ...given, now: NOW });
 
 const SETTINGS = {
     feedback: { enabled: true, keep: { amount: 12, unit: 'months' } },
@@ -47,77 +51,88 @@ test('the full date with extra space matches the disk forecast and moves the rig
 });
 
 test('the full date with no extra space matches a wobbly disk forecast', () => {
-    const wobbly = diskOutlook(Array.from({ length: 12 * 24 + 1 }, (_, i) => ({ t: T0 + i * HOUR, v: Math.round((61.3 + (0.137 * i) / 24 + 0.4 * Math.sin(i * 1.7) + 0.6 * (Math.floor(i / 24) % 2 ? 1 : -1)) * 10) / 10 })), 118.7);
+    const wobbly = diskOf(Array.from({ length: 12 * 24 + 1 }, (_, i) => ({ t: T0 + i * HOUR, v: Math.round((61.3 + (0.137 * i) / 24 + 0.4 * Math.sin(i * 1.7) + 0.6 * (Math.floor(i / 24) % 2 ? 1 : -1)) * 10) / 10 })), 118.7);
     assert.ok(['filling', 'far'].includes(wobbly.state), wobbly.state);
     assert.equal(daysWithExtra(wobbly, 0), wobbly.days);
+    assert.equal(leftWith(wobbly, 0, NOW).text, wobbly.left.text);
+});
+
+test('while something fills the disk now, the freed space counts at that speed', () => {
+    // 2 GB an hour for the last 5 hours with 20 GB free
+    const run = diskOf(hourly(10, 60, 0).map((p, i) => ({ ...p, v: 70 + 2 * Math.max(0, i - 235) })), 100);
+    assert.equal(run.left.kind, 'now');
+    const [none, more, less] = [0, 10, -10].map((gb) => leftWith(run, gb, NOW));
+    assert.equal(none.text, run.left.text);
+    const hours = (left) => (Date.parse(left.at) - NOW) / HOUR, speed = run.left.gbPerDay / 24;
+    assert.ok(Math.abs(hours(more) - hours(none) - 10 / speed) < 0.1 && Math.abs(hours(none) - hours(less) - 10 / speed) < 0.1, JSON.stringify([none, more, less]));
+    assert.deepEqual([none.days, more.days], [null, null], 'hours, not days');
 });
 
 test('on the project drive the zip takes back what the deleted photos free', () => {
-    const r = room({ settings: SETTINGS, preview: PREVIEW, sameDrive: true, uploads: { bytes: 5 * GB, files: 90, capped: false }, disk: FILLING });
+    const r = roomNow({ settings: SETTINGS, preview: PREVIEW, sameDrive: true, uploads: { bytes: 5 * GB, files: 90, capped: false }, disk: FILLING });
     assert.equal(r.state, 'ready');
     assert.equal(r.records, 42);
     assert.equal(r.photosFreedBytes, 3 * GB);
     assert.equal(r.freedBytes, 2 * GB);
-    assert.equal(r.daysNow, FILLING.days);
-    assert.equal(r.daysAfter, daysWithExtra(FILLING, 2));
-    assert.ok(r.daysAfter > r.daysNow);
+    assert.deepEqual([r.leftNow.days, r.leftNow.text], [FILLING.days, FILLING.left.text]);
+    assert.equal(r.leftAfter.days, daysWithExtra(FILLING, 2));
+    assert.ok(r.leftAfter.days > r.leftNow.days);
     assert.deepEqual(r.keep, { feedback: { amount: 12, unit: 'months' }, lostFound: { amount: 6, unit: 'months' } });
     assert.equal(r.uploadsBytes, 5 * GB);
     assert.equal(r.keepFiles, null);
 });
 
 test('on another drive the whole photo size is freed', () => {
-    const r = room({ settings: SETTINGS, preview: PREVIEW, sameDrive: false, uploads: null, disk: FILLING });
+    const r = roomNow({ settings: SETTINGS, preview: PREVIEW, sameDrive: false, uploads: null, disk: FILLING });
     assert.equal(r.freedBytes, 3 * GB);
     assert.equal(r.uploadsBytes, null);
 });
 
 test('a zip bigger than the photos it deletes uses space on the project drive', () => {
     const preview = { ...PREVIEW, photoBytes: 10 * MB, estimatedBytes: 40 * MB };
-    const r = room({ settings: SETTINGS, preview, sameDrive: true, uploads: null, disk: FILLING });
+    const r = roomNow({ settings: SETTINGS, preview, sameDrive: true, uploads: null, disk: FILLING });
     assert.equal(r.freedBytes, -30 * MB);
-    assert.ok(r.daysAfter <= r.daysNow);
+    assert.ok(r.leftAfter.days <= r.leftNow.days);
 });
 
 test('with delete after archive off nothing is deleted, and the zip only adds', () => {
     const settings = { ...SETTINGS, deleteAfterArchive: false };
-    const here = room({ settings, preview: PREVIEW, sameDrive: true, uploads: null, disk: FILLING });
+    const here = roomNow({ settings, preview: PREVIEW, sameDrive: true, uploads: null, disk: FILLING });
     assert.equal(here.photosFreedBytes, 0);
     assert.equal(here.freedBytes, -1 * GB);
-    const there = room({ settings, preview: PREVIEW, sameDrive: false, uploads: null, disk: FILLING });
+    const there = roomNow({ settings, preview: PREVIEW, sameDrive: false, uploads: null, disk: FILLING });
     assert.equal(there.freedBytes, 0);
 });
 
 test('photos switched off still delete the photo files, and the smaller zip is what stays', () => {
     const settings = { ...SETTINGS, includePhotos: false };
     const preview = { ...PREVIEW, estimatedBytes: 2 * MB };
-    const r = room({ settings, preview, sameDrive: true, uploads: null, disk: FILLING });
+    const r = roomNow({ settings, preview, sameDrive: true, uploads: null, disk: FILLING });
     assert.equal(r.includePhotos, false);
     assert.equal(r.freedBytes, 3 * GB - 2 * MB);
 });
 
 test('an unknown drive gives no freed size and no new date', () => {
-    const r = room({ settings: SETTINGS, preview: PREVIEW, sameDrive: null, uploads: null, disk: FILLING });
+    const r = roomNow({ settings: SETTINGS, preview: PREVIEW, sameDrive: null, uploads: null, disk: FILLING });
     assert.equal(r.state, 'ready');
     assert.equal(r.sameDrive, null);
     assert.equal(r.freedBytes, null);
-    assert.equal(r.daysAfter, null);
+    assert.equal(r.leftAfter, null);
 });
 
 test('no old records, no record types, an unread preview and a learning disk', () => {
-    const none = room({ settings: SETTINGS, preview: { counts: { feedback: 0, lostFound: 0 }, photoBytes: 0, estimatedBytes: 65536 }, sameDrive: true, uploads: null, disk: FILLING });
+    const none = roomNow({ settings: SETTINGS, preview: { counts: { feedback: 0, lostFound: 0 }, photoBytes: 0, estimatedBytes: 65536 }, sameDrive: true, uploads: null, disk: FILLING });
     assert.equal(none.state, 'none');
     assert.equal(none.records, 0);
     assert.equal(none.freedBytes, undefined);
-    const off = room({ settings: { ...SETTINGS, feedback: { ...SETTINGS.feedback, enabled: false }, lostFound: { ...SETTINGS.lostFound, enabled: false } }, preview: PREVIEW, sameDrive: true, uploads: null, disk: FILLING });
+    const off = roomNow({ settings: { ...SETTINGS, feedback: { ...SETTINGS.feedback, enabled: false }, lostFound: { ...SETTINGS.lostFound, enabled: false } }, preview: PREVIEW, sameDrive: true, uploads: null, disk: FILLING });
     assert.equal(off.state, 'off');
-    assert.equal(room({ settings: SETTINGS, preview: null, sameDrive: true, uploads: null, disk: FILLING }).state, 'unknown');
-    const learning = room({ settings: SETTINGS, preview: PREVIEW, sameDrive: true, uploads: null, disk: LEARNING });
+    assert.equal(roomNow({ settings: SETTINGS, preview: null, sameDrive: true, uploads: null, disk: FILLING }).state, 'unknown');
+    const learning = roomNow({ settings: SETTINGS, preview: PREVIEW, sameDrive: true, uploads: null, disk: LEARNING });
     assert.equal(learning.freedBytes, 2 * GB);
-    assert.equal(learning.daysNow, null);
-    assert.equal(learning.daysAfter, null);
+    assert.deepEqual([learning.leftNow, learning.leftAfter], [null, null]);
     assert.equal(learning.diskState, 'learning');
-    const kept = room({ settings: { ...SETTINGS, keepFiles: { amount: 2, unit: 'years' } }, preview: PREVIEW, sameDrive: true, uploads: null, disk: null });
+    const kept = roomNow({ settings: { ...SETTINGS, keepFiles: { amount: 2, unit: 'years' } }, preview: PREVIEW, sameDrive: true, uploads: null, disk: null });
     assert.deepEqual(kept.keepFiles, { amount: 2, unit: 'years' });
     assert.equal(kept.diskState, null);
 });
