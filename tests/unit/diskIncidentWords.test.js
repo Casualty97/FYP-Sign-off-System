@@ -112,6 +112,15 @@ test('a rise that the averages do not show any more is told by the time that is 
     assert.match(later[1], /30 GB/);
 });
 
+test('new words of a disk incident are no new row under Recent activity', () => {
+    const page = incidentPage(SAT + DAY), iso = (t) => new Date(t).toISOString(), row = (more) => ({ id: 7, fingerprint: RISE, detector: 'drift', kind: 'rising', subject: 'disk', severity: 'warn', status: 'open', title: 'Disk creeping up: 91 %, for 11 hours', opened_at: iso(SAT + DAY - HOUR), last_seen_at: iso(SAT + DAY), evidence: {}, ...more });
+    const isNew = (...rows) => rows.map((r) => { page.set({ r }); page.run('incidentsList = [r]; incidentsLoadedAt = Date.now(); mi.html = new WeakMap(); mtPaintFeed();'); return page.parts['mt-feed-list'].innerHTML.includes('is-new'); });
+    assert.deepEqual(isNew(row(), row({ title: 'Disk creeping up: 91 %, for 12 hours' }), row({ id: 8 })), [false, false, true]);
+    assert.ok(page.parts['mt-feed-list'].innerHTML.includes('for 11 hours'));
+    const memory = { subject: 'memory', fingerprint: 'drift:rising:memory' };
+    assert.deepEqual(isNew(row({ id: 9, ...memory }), row({ id: 9, ...memory, title: 'Memory 95 %' })), [true, true]);
+});
+
 test('an incident about memory keeps the words and the numbers of its worst moment', async () => {
     const store = memoryStore(), of = (value) => ({ detector: 'drift', kind: 'rising', subject: 'memory', fingerprint: 'drift:rising:memory', severity: 'warn', title: `Memory ${value} %`, explanation: `It is ${value} %.`, evidence: { value } });
     let value = 90;

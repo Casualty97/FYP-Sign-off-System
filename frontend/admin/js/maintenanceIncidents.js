@@ -1472,7 +1472,7 @@ function miFeedRows() {
         const after = restart ? (gap ? 'Gone for ' + gap + '.' : '') : tail;
         rows.push({
             ms, at, done, ended: done ? miEndedAt(inc) : '', id: inc.id, kind: !done ? (inc.test ? 'test' : miIsOver(inc) ? 'over' : look ? 'look' : 'bad') : end[0] !== 'itself' ? 'person' : miFixEnded(inc) ? 'fix' : 'ok',
-            title: (inc.test ? 'Test: ' : '') + miNoStop(incidentText(String(inc.title || 'Incident'))), how: after
+            title: (inc.test ? 'Test: ' : '') + miNoStop(incidentText(String(inc.title || 'Incident'))), how: after, told: miDiskOnly(inc)
         });
     }
     const o = mt.failed ? null : mt.overview, run = o && o.lastRun;
@@ -1496,7 +1496,7 @@ function mtPaintFeed() {
     const list = document.getElementById('mt-feed-list');
     if (!list) return;
     const rows = miFeedRows();
-    const top = rows[0] ? [rows[0].id, rows[0].at, rows[0].title, rows[0].how].join('|') : '';
+    const top = rows[0] ? [rows[0].id, rows[0].at, rows[0].told || rows[0].title, rows[0].how].join('|') : ''; // told: a disk is told anew at every check, and that is no new row
     const isNew = mi.feedTop !== null && top !== mi.feedTop;
     mi.feedTop = incidentsLoadedAt ? top : null;
     const all = document.getElementById('mt-feed-all');
