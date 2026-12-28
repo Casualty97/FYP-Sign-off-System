@@ -579,7 +579,7 @@ test('Tree Leaves: the next VIP name, typed while the first one is saved, stays 
 });
 
 test('Tree Leaves: a name that is on the VIP list already stays in the box and is no change, another spelling is one', async () => {
-    const p = open({}, { loadVipData() {}, setVipStatus() {}, vipAlready() {}, saveVipName: async () => ({ existing: 'Ada Tan' }) });
+    const p = open({}, { loadVipData() {}, setVipStatus() {}, signalTreeVipRefresh() {}, vipAddedText: () => [], vipAlready() {}, saveVipName: async () => ({ existing: 'Ada Tan' }) });
     await p.show('digital-tree');
     p.run("vipData = [{ name: 'Ada Tan' }]");
     for (const [name, asks] of [['ADA TAN', []], ['Adá Tan', ['vip-name-input']]]) {
@@ -587,6 +587,20 @@ test('Tree Leaves: a name that is on the VIP list already stays in the box and i
         await p.run('addVip()');
         assert.deepEqual([p.value('vip-name-input'), p.names()], [name, asks]);
     }
+    p.answer = true;
+    p.type('vip-name-input', 'Ada Tan');
+    await p.show('audit');
+    await p.show('digital-tree');
+    assert.deepEqual([p.asked.length, p.value('vip-name-input')], [0, 'Ada Tan']);
+    for (const empty of ['', '  ']) {
+        p.type('vip-name-input', empty);
+        assert.deepEqual([p.names(), p.closing()], [[], false], 'an empty box holds nothing to save');
+    }
+    p.type('vip-name-input', 'Ben Lim');
+    assert.deepEqual(p.names(), ['vip-name-input']);
+    p.ctx.saveVipName = async () => ({ ok: true });
+    await p.run('addVip()');
+    assert.deepEqual([p.value('vip-name-input'), p.names()], ['', []], 'another name was added');
 });
 
 // Kiosk Settings and Tree Settings share functions that fill many fields at once
@@ -726,7 +740,7 @@ function tree(more = {}) {
     const p = open({}, {
         TREEADJ_SETTLE_MS: 0, treeAdjOpenedAt: 0, treeAdjSaved: saved, loadParameters: async () => {},
         treeAdjPending: () => ({ folds: [...new Set(p.tree.filter((one) => one.value !== saved[one.id]).map((one) => fold(one.id)))].concat(p.tile ? ['leaf'] : []) }),
-        treeAdjChangeMap: () => ({}), treeAdjNamed: (folds) => folds, treeAdjFoldName: (name) => `Section ${name}`, treeAdjReadSaved: async () => {}, treeAdjSnapshot: () => p.tree.map((one) => [one.id, one.value]),
+        treeAdjChangeMap: () => ({}), treeAdjNamed: (folds) => folds, treeAdjFoldName: (name) => `Section ${name}`, treeAdjReadSaved: async () => {}, treeAdjSnapshot: () => p.tree.map((one) => [one, one.value]),
         fillTree3dForm(value) { p.get('tree3d-speed').value = value; }, showTree3dStage() {}, showTree3dShowcase() {}, showTree3dMaxLeaves(value) { p.get('tree3d-maxVisibleLeaves').value = value; }, refreshTreeData() { p.refreshed = (p.refreshed || 0) + 1; },
         async loadTreeTitleSettings() { await settle(); p.get('param-size').value = saved['param-size']; }, ...more
     });
@@ -928,7 +942,7 @@ test('Tree Settings: what is typed while Save all runs is part of what it puts b
     const kept = p.run('treeAdjSnapshot()');
     p.ctx.treeAdjSaving = true;
     p.type('tree3d-speed', '9');
-    assert.deepEqual([...kept].map((one) => [...one]), [['param-size', '1.5'], ['tree3d-speed', '9']]);
+    assert.deepEqual([...kept].map(([field, value]) => [field.id, value]), [['param-size', '1.5'], ['tree3d-speed', '9']]);
     p.get('tree3d-speed').value = '3';
     p.fire('input', { target: p.get('tree3d-speed'), isTrusted: false });
     assert.equal(kept[1][1], '9', 'a value that the page writes is not typed');
@@ -967,6 +981,193 @@ test('Tree Settings: a list of music without the saved file is no change, and a 
     assert.equal(p.value('tree3d-musicStyle'), 'kalimba', 'its file was deleted');
 });
 
+// The real saves of the 3D tree and the real limits of the server. hold: a save waits for go(). refuse: the server says no
+const { normalizeTree3dParameters } = require('../../backend/features/parameters/tree3d');
+const { normalizeLeafThresholds } = require('../../backend/features/parameters/treeStage');
+const STAGES = [1, 2, 3, 4], stageIds = (prefix) => STAGES.map((n) => `${prefix}${n}`);
+async function savingTree(more = {}) {
+    const code = [...['tree3dStageThresholds', 'tree3dStageIsAuto', 'showTree3dStage', 'loadTree3dStage', 'saveTree3dStage', 'putTree3dSettings', 'saveTree3dSettings', 'turnOnTree3dSound'].map((name) => part('tree3d', name)),
+        ...['treeAdjSnapshot', 'treeAdjRestore', 'treeAdjSaveAll'].map((name) => part('treeAdjustment', name))].join('\n');
+    const server = { stages: { stage1: 1, stage2: 10, stage3: 25, stage4: 50 }, three: { leafFallMs: 4200, soundEnabled: false, titleBox: { titleText: 'Tree', paddingX: 22 } }, size: '1' };
+    const p = open({}, {
+        TREEADJ_SETTLE_MS: 0, treeAdjOpenedAt: 0, treeAdjSaved: server, treeAdjReadSaved: async () => { p.read = (p.read || 0) + 1; }, loadParameters: async () => {}, treeAdjFileIsBack: async () => null, treeAdjFileNote: async () => {}, treeAdjShowBar: (text) => { p.bar = text; },
+        TREEADJ_TWINS: [], treeAdjEl: () => null, tree3dField: (id) => p.get(`tree3d-${id}`), TREE3D_STAGE_NAMES: [], updateTree3dAutoStage: async () => 1, updateTree3dStageMode() {}, updateTree3dSoundOffNote() {}, setTree3dMusicStatus() {},
+        collectTree3dSettings: () => ({ leafFallMs: p.value('tree3d-leafFallMs') === '' ? 4200 : Number(p.value('tree3d-leafFallMs')), soundEnabled: p.get('tree3d-soundEnabled').checked, titleBox: { titleText: p.value('tree3d-titleText'), paddingX: Number(p.value('tree3d-titlePaddingX')) } }),
+        fillTree3dForm({ leafFallMs, soundEnabled, titleBox }) { p.get('tree3d-leafFallMs').value = leafFallMs; p.get('tree3d-soundEnabled').checked = soundEnabled; p.get('tree3d-titleText').value = titleBox.titleText; p.get('tree3d-titlePaddingX').value = titleBox.paddingX; },
+        loadTree3dSettings: async () => { const old = structuredClone(server.three); await new Promise((go) => { p.loaded = go; }); p.run('fillTree3dForm')(old); },
+        treeAdjPending() {
+            const now = p.run('collectTree3dSettings()'), folds = [];
+            if (stageIds('tree3d-thresholdStage').some((id, i) => p.value(id) !== String(server.stages[`stage${i + 1}`]))) folds.push('stage3d');
+            if (JSON.stringify(now) !== JSON.stringify(server.three)) folds.push('settings3d');
+            if (p.value('param-size') !== server.size) folds.push('canopy');
+            return { folds, groups: folds.map((id) => ({ id, run: () => p.run({ stage3d: 'saveTree3dStage()', settings3d: 'saveTree3dSettings()' }[id] || 'null') })) };
+        },
+        treeAdjChangeMap: (folds) => Object.fromEntries(folds.map((fold) => [fold, p.ctx.treeAdjPending().folds.includes(fold) ? [fold] : []])), treeAdjNamed: (folds) => folds, treeAdjFoldName: (name) => `Section ${name}`, ...more
+    }, code);
+    p.ctx.fetch = async (url, { body, method } = {}) => {
+        const sent = JSON.parse(body || '{}'), old = { leafThresholds: { ...server.stages } };
+        if (p.hold) await new Promise((go) => { p.go = go; });
+        if (method === 'PUT' && p.refuse) return { ok: false, json: async () => ({ success: false, error: 'refused' }) };
+        if (method === 'PUT' && sent.leafThresholds) server.stages = normalizeLeafThresholds(sent.leafThresholds);
+        else if (method === 'PUT') { const next = normalizeTree3dParameters(sent); server.three = { ...server.three, ...next, titleBox: { ...server.three.titleBox, ...next.titleBox } }; }
+        return { ok: true, json: async () => ({ success: true, parameters: method === 'PUT' ? { treeParameters: { leafThresholds: { ...server.stages } }, tree3dParameters: structuredClone(server.three) } : old }) };
+    };
+    const put = (id, fold, own) => p.tree.push(p.field(id, { inside: { '[data-treeadj-fold]': { dataset: { treeadjFold: fold } } }, ...own }));
+    for (const [prefix, fold] of [['tree3d-thresholdStage', 'stage3d'], ['threshold-stage', 'tree-display']]) stageIds(prefix).forEach((id, i) => put(id, fold, { type: 'number', value: server.stages[`stage${i + 1}`] }));
+    put('tree3d-leafFallMs', 'settings3d', { type: 'number', value: 4200 });
+    put('tree3d-titlePaddingX', 'settings3d', { type: 'number', value: 22 });
+    put('tree3d-titleText', 'settings3d', { value: 'Tree' });
+    put('tree3d-soundEnabled', 'settings3d', { type: 'checkbox' });
+    put('param-size', 'canopy', { type: 'number', value: '1' });
+    p.server = server;
+    p.stage = (n, value) => { p.type(`threshold-stage${n}`, value); p.type(`tree3d-thresholdStage${n}`, value); }; // both forms hold it
+    p.stages = () => ['tree3d-thresholdStage', 'threshold-stage'].map((prefix) => stageIds(prefix).map(p.value).join('/')).join(' ');
+    await p.show('tree-adjustment');
+    p.loaded(); // the load of the page itself has ended
+    await p.settle();
+    return p;
+}
+
+test('Tree Settings: the stages that the server moved along show what it kept', async () => {
+    const p = await savingTree();
+    p.stage(1, '30');
+    await p.run('treeAdjSaveAll()');
+    assert.deepEqual([p.stages(), p.names(), p.bar], ['30/30/30/50 30/30/30/50', [], 'All changes saved.'], 'nobody touched the fields of stage 2 and 3');
+    p.stage(2, '10');
+    await p.run('treeAdjSaveAll()');
+    assert.deepEqual([p.stages(), p.names()], ['30/30/30/50 30/30/30/50', []], 'below stage 1: the server keeps the 30 it had');
+});
+
+test('Tree Settings: a stage that is typed while the save is on its way stays, and is not saved yet', async () => {
+    const p = await savingTree();
+    p.stage(1, '30');
+    p.hold = true;
+    const save = p.run('treeAdjSaveAll()');
+    await p.settle();
+    assert.deepEqual(p.names(), ['Section stage3d'], 'the save has no answer yet');
+    p.stage(3, '40');
+    p.stage(1, '20');
+    p.hold = false;
+    p.go();
+    await save;
+    assert.deepEqual([p.stages(), p.names()], ['20/30/40/50 20/30/40/50', ['Section stage3d']]);
+    assert.equal(JSON.stringify(p.server.stages), '{"stage1":30,"stage2":30,"stage3":30,"stage4":50}');
+    p.stage(1, '30');
+    p.stage(3, '30');
+    assert.deepEqual(p.names(), [], 'as the server has it');
+});
+
+test('Tree Settings: a 3D number above its limit shows what the server kept, also when that is the value from before', async () => {
+    const p = await savingTree();
+    for (const [typed, shown] of [['20007', '10000'], ['20007', '10000'], ['4200.6', '4201'], ['', '4200']]) {
+        p.type('tree3d-leafFallMs', typed);
+        await p.run('treeAdjSaveAll()');
+        assert.deepEqual([p.value('tree3d-leafFallMs'), p.names(), p.bar], [shown, [], 'All changes saved.'], `typed ${typed}`);
+    }
+    p.type('tree3d-leafFallMs', '300');
+    p.type('tree3d-titlePaddingX', '30');
+    p.type('tree3d-titleText', 'A tree');
+    p.type('tree3d-soundEnabled', true);
+    p.type('param-size', '3'); // its save is not one of these, so it says nothing about this field
+    p.type('threshold-stage4', '60');
+    await p.run('treeAdjSaveAll()');
+    assert.deepEqual([p.value('tree3d-leafFallMs'), p.value('tree3d-titlePaddingX'), p.value('tree3d-titleText'), p.get('tree3d-soundEnabled').checked, p.value('param-size'), p.value('threshold-stage4')], ['500', '30', 'A tree', true, '3', '60']);
+    assert.deepEqual(p.names(), ['Section canopy']);
+});
+
+test('Tree Settings: after a 3D save that failed the typed value stays, and so it does when an older load answers while a save runs', async () => {
+    const p = await savingTree();
+    p.type('tree3d-leafFallMs', '20007');
+    p.refuse = true;
+    await p.run('treeAdjSaveAll()');
+    assert.deepEqual([p.value('tree3d-leafFallMs'), p.names(), p.bar], ['20007', ['Section settings3d'], 'Not saved: Section settings3d. See the message above.']);
+    const load = p.run('loadTree3dSettings()');
+    p.hold = true;
+    const save = p.run('treeAdjSaveAll()');
+    await p.settle();
+    p.loaded();
+    await load;
+    assert.deepEqual([p.value('tree3d-leafFallMs'), p.names()], ['20007', ['Section settings3d']], 'the load holds the 4200 from before, and the save can still fail');
+    p.hold = false;
+    p.go();
+    await save;
+    assert.deepEqual([p.value('tree3d-leafFallMs'), p.names()], ['20007', ['Section settings3d']]);
+    p.stage(2, '12');
+    p.refuse = false;
+    p.hold = true;
+    const stages = p.run('loadTree3dStage()'), first = p.go;
+    const again = p.run('saveTree3dStage()');
+    await p.settle();
+    first();
+    await stages;
+    assert.deepEqual(p.stages(), '1/12/25/50 1/12/25/50');
+    p.hold = false;
+    p.go();
+    await again;
+    assert.deepEqual([p.stages(), p.names().includes('Section stage3d')], ['1/12/25/50 1/12/25/50', false]);
+});
+
+test('Tree Settings: a save by itself, as Reset does it, reads at once what the server has now', async () => {
+    const p = await savingTree();
+    p.run('unsavedPicked = true');
+    p.type('tree3d-leafFallMs', '5000');
+    await p.run('saveTree3dSettings()');
+    await p.settle();
+    assert.deepEqual([p.read, p.run('unsavedPicked'), p.names()], [1, false, []]);
+    p.type('tree3d-leafFallMs', '6000');
+    await p.run('treeAdjSaveAll()');
+    assert.equal(p.read, 2, 'Save all reads by itself when all its parts have ended');
+});
+
+test('Tree Settings: "Turn on sound" is saved at once, when the server took it', async () => {
+    const p = await savingTree();
+    await p.press('turnOnTree3dSound()');
+    assert.deepEqual([p.get('tree3d-soundEnabled').checked, p.run('unsavedTyped().length'), p.names()], [true, 0, []]);
+    p.ctx.loadTreeTitleSettings();
+    await p.run('unsavedAfter(async () => {}, [])');
+    assert.equal(p.get('tree3d-soundEnabled').checked, true, 'a load that ends later does not switch it off again');
+    p.type('tree3d-soundEnabled', false);
+    assert.deepEqual(p.names(), ['Section settings3d']);
+    p.refuse = true;
+    await p.press('turnOnTree3dSound()');
+    assert.deepEqual([p.get('tree3d-soundEnabled').checked, p.names()], [false, ['Section settings3d']], 'the server said no: switching it off is still not saved');
+    p.refuse = false;
+    await p.run("putTree3dSettings({ leafFallMs: 5000 })");
+    assert.deepEqual(p.run('unsavedTyped().length'), 1, 'another setting says nothing about the sound');
+});
+
+test('Tree Settings: a leaf colour, a field without a label, is named also when the saved settings could not be read', async () => {
+    const p = tree();
+    p.tree.push(p.field('tree3d-leafNewColor', { type: 'hidden', labels: null, value: '#8bc34a' }));
+    await p.show('tree-adjustment');
+    p.ctx.treeAdjSaved = null;
+    p.type('tree3d-leafNewColor', '#7cb342');
+    assert.deepEqual([p.names(), p.warned, p.closing()], [['a setting'], undefined, true]);
+});
+
+test('the wheel over a number scrolls the page and leaves the number alone', async () => {
+    const p = open(COUNTDOWN), seconds = p.get('timer-countdown-seconds'), turn = (target) => { p.fire('wheel', { target }); return Boolean(target.readOnly); };
+    Object.assign(seconds, { type: 'number', readOnly: false });
+    await p.show('timer-countdown');
+    assert.equal(turn(seconds), false, 'without the keyboard the browser scrolls by itself');
+    seconds.focus();
+    assert.equal(turn(seconds), true, 'the browser counts only in a field that can be written');
+    assert.equal(p.focused, seconds, 'the keyboard stays');
+    await settle();
+    assert.equal(seconds.readOnly, false);
+    const text = p.get('fm-title');
+    text.focus();
+    assert.equal(turn(text), false, 'only numbers count');
+    const locked = p.field('locked', { type: 'number', readOnly: true });
+    locked.focus();
+    turn(locked);
+    await settle();
+    assert.equal(locked.readOnly, true, 'a field that is read only stays so');
+    await p.show('dashboard');
+    seconds.focus();
+    assert.equal(turn(seconds), false, 'a page that this file does not watch');
+});
+
 test('Tree Settings: music that is uploaded or picked with Use is saved at once, so it is no change', async () => {
     const p = tree({ useTree3dMusicNow(value) { p.get('tree3d-musicStyle').value = value; } });
     p.tree.push(p.field('tree3d-musicStyle', { value: 'kalimba', options: ['kalimba', 'rain'] }));
@@ -991,10 +1192,10 @@ test('Tree Settings: a number above the limit shows after the save what the serv
     p.ctx.treeAdjSaving = true;
     p.run("showTree3dMaxLeaves('600')");
     p.ctx.treeAdjSaving = false;
-    assert.deepEqual([leaves.value, [...kept].map((one) => [...one])], ['500', [['param-size', '1'], ['tree3d-speed', '9'], ['tree3d-maxVisibleLeaves', '500']]]);
+    assert.deepEqual([leaves.value, [...kept].map(([field, value]) => [field.id, value])], ['500', [['tree3d-speed', '9'], ['tree3d-maxVisibleLeaves', '500']]]);
     p.type('tree3d-maxVisibleLeaves', '300');
     p.run("showTree3dMaxLeaves('300')");
-    assert.equal(kept[2][1], '500', 'no save runs');
+    assert.equal(kept[1][1], '500', 'no save runs');
     p.type('tree3d-maxVisibleLeaves', '500');
     p.type('tree3d-speed', '2');
     p.run('unsavedOpened("tree-adjustment")');

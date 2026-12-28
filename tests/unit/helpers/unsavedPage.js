@@ -10,8 +10,8 @@ const JS = path.join(__dirname, '../../../frontend/admin/js');
 const FILES = ['uiKit', 'kioskPreview', 'navigation', 'countdown', 'formUi', 'email', 'parameters', 'vips'];
 const settle = () => new Promise((resolve) => setTimeout(resolve, 3));
 
-// saved: what the server holds, by a part of its address. more: names that stand in for page files that are not loaded here
-function open(saved = {}, more = {}) {
+// saved: what the server holds, by a part of its address. more: names that stand in for page files that are not loaded here. code: real functions of such a file
+function open(saved = {}, more = {}, code = '') {
     const p = { asked: [], answer: false, sent: [], late: 0, fail: false, lines: [], signedOut: 0, steps: [''], at: 0, focused: null };
     const [byId, hears] = [new Map(), { document: {}, window: {} }];
     const listen = (where) => (type, run) => { (hears[where][type] ||= []).push(run); };
@@ -61,6 +61,7 @@ function open(saved = {}, more = {}) {
             if (selector === 'dialog[open], .modal') return p.window ? [p.window] : [];
             if (selector.startsWith('#parameter-adjustment-page [data-pa-group]')) return p.kiosk;
             if (selector.startsWith('#tree-adjustment-page :is(')) return p.tree.filter(({ id }) => !selector.includes(`:not(#${id})`));
+            if (selector.startsWith('#tree-adjustment-page input,')) return p.tree;
             if (selector.includes('#email-fields :is(')) return [byId.get('email-provider'), byId.get('sender-email'), ...mail];
             if (p.locked && selector.startsWith(p.locked.box)) return p.locked.fields.filter((one) => !one.disabled);
             return /^#[\w-]+(, #[\w-]+)*$/.test(selector) ? selector.split(', ').map((id) => byId.get(id.slice(1))).filter(Boolean) : [];
@@ -94,6 +95,7 @@ function open(saved = {}, more = {}) {
     Object.assign(ctx, { uiConfirm: async (words) => { p.asked.push(words); return p.answer; }, uiFileProblem: none, uiFileIsBack: async () => null, uiPill: String, uiIcon: () => '', kioskPreviewDraft: none, loadEmailHealth: none, loadEmailPreview: none, stopAssetPolling: none, startAssetPolling: none, ...more });
     if (more.loadTreeTitleSettings) document.addEventListener('DOMContentLoaded', ctx.loadTreeTitleSettings); // as treeSettings.js does
     const file = path.join(JS, 'unsaved.js'), others = (hears.document.DOMContentLoaded || []).filter((run) => run !== more.loadTreeTitleSettings); // before this file was there, the pages asked nothing
+    vm.runInContext(code, ctx);
     if (fs.existsSync(file)) vm.runInContext(fs.readFileSync(file, 'utf8'), ctx, { filename: 'unsaved.js' });
     for (const page of pages) page.classList.add('page');
     pages[0].classList.add('active');
