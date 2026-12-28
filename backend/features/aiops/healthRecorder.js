@@ -151,7 +151,7 @@ function createRecorder({ checks, db, now = () => Date.now(), getSettings = () =
             const last = latest('email'), paged = checks().newestEmail?.(), news = paged?.status === 'down' ? paged.summary !== last?.summary : last?.status === 'down';
             const [all, email] = await Promise.all([
                 checks().runAll({ skip: SKIP }),
-                emailDue ? Promise.resolve().then(() => checks().checkEmail(fresh)).catch(() => null) : paged && news ? paged : null
+                emailDue ? Promise.resolve().then(() => checks().checkEmail(fresh, true)).catch(() => null) : paged && news ? paged : null
             ]);
             const results = (all.checks || []).map(toResult);
             if (email) {

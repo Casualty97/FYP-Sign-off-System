@@ -28,7 +28,7 @@ const NEWEST_SQL = `SELECT received_at, outcome, feedback_id, save_ms FROM submi
 // The newest sign offs up to the last one that was saved. state:
 //   read    missed: the ones in a row without a save, newest first: [{ t, unknown }], at most 200. unknown: nobody saw the end, so
 //           it may be saved after all. any: whether there is any sign off on record. failedAt: the newest one without a save in ms,
-//           also when a later one was saved, or null
+//           also when a later one was saved, or null. savedAt: when the newest saved one came in, or null
 //   unread  not known. why:
 //             clock    a time lies in the future
 //             read     there is too much saved feedback without a journey to read
@@ -41,12 +41,13 @@ async function read({ run, savedAlone, now, held = () => 0 }) {
     if (rows.length && rows[0].t > now + AHEAD_MS) return { state: 'unread', why: 'clock' };
     const saved = rows.findIndex((row) => row.save === 'saved'), newest = rows.find((row) => row.save !== 'saved');
     let missed = (saved < 0 ? rows : rows.slice(0, saved)).map((row) => ({ t: row.t, unknown: row.save === 'unknown' }));
-    let last = null;
+    let last = null, aloneAt = 0;
     if (missed.length || saved < 0) {
         // A journey can be lost although its feedback was saved. Only what came in after the newest of these is without a save for
         // sure. The database can be on another PC, so its clock gets some room
         const alone = await savedAlone(saved < 0 ? now - EVER_MS : missed[missed.length - 1].t - SECOND, now + CLOCK_MS, run);
         last = alone.rows.length ? alone.rows[0].t : alone.cut;
+        aloneAt = alone.rows.length ? last : 0;
         if (last !== null) missed = missed.filter((row) => row.t > last + NEAR_MS);
         if (missed.length < UNSAVED_IN_A_ROW) {
             const old = saved < 0 && last !== null && last < now - KEEP_DAYS * DAY;
@@ -56,7 +57,7 @@ async function read({ run, savedAlone, now, held = () => 0 }) {
         }
     }
     if (missed.length < UNSAVED_IN_A_ROW && held(rows.length ? rows[0].t + 1 : 0, now - HELD_MS) > 0) return { state: 'unread', why: 'waiting' };
-    return { state: 'read', missed, any: rows.length > 0 || last !== null, failedAt: newest ? newest.t : null };
+    return { state: 'read', missed, any: rows.length > 0 || last !== null, failedAt: newest ? newest.t : null, savedAt: Math.max(saved < 0 ? 0 : rows[saved].t, aloneAt) || null };
 }
 
 // The one answer about them. Everything on the pages that speaks of the sign offs of visitors reads it (maintenanceVerdict.js signOffs).
@@ -82,7 +83,7 @@ const timesOf = (missed, faults) => faults.reduce((before, f) => {
 
 function count(got, faults = []) {
     const { missed = [] } = got, n = missed.length, at = (row) => new Date(row.t).toISOString();
-    const said = { state: got.state, why: got.why || null, n, unknown: 0, warns: false, first: null, last: null, readAt: null, failedAt: got.failedAt ?? null };
+    const said = { state: got.state, why: got.why || null, n, unknown: 0, warns: false, first: null, last: null, readAt: null, failedAt: got.failedAt ?? null, savedAt: got.savedAt ?? null };
     if (got.state !== 'read') return said;
     if (!n) return { ...said, state: got.any ? 'saved' : 'none' };
     const warns = counted(missed, timesOf(missed, faults)) >= UNSAVED_IN_A_ROW;

@@ -12,10 +12,11 @@ const ROW = { id: 12, detector: 'logs', kind: 'burst', status: 'open', severity:
 const kind = (part, count, m, more) => ({ line: `A line about ${part || 'nothing known'}`, count, part, at: NOW - m * MIN, code: null, ...more });
 const words = (html) => html.replace(/<small/g, ' <small').replace(/<\/(?:p|li|summary|small|button|a|h\d)>/g, ' | ').replace(/<[^>]*>/g, '').replace(/&quot;/g, '"').replace(/&#0?39;/g, "'").replace(/ +/g, ' ').replace(/(?: \|)+/g, ' |').trim();
 
-// the answer of the rules for these kinds of lines. mail: the state of the mail account, read 1 minute ago
+// the answer of the rules for these kinds of lines. mail: the state of the mail account, read 1 minute ago. A sign off was saved just now
+const SAVED = { state: 'saved', n: 0, warns: false, savedAt: NOW, failedAt: null, trial: {} };
 function answer(kinds, { mail = 'ready', half = 'login', login = 1, ...facts } = {}) {
     const total = kinds.reduce((n, k) => n + k.count, 0), about = kinds.find((k) => k.part === 'email');
-    return JSON.parse(JSON.stringify(answerFor({ now: NOW, closed: false, checking: false, sent: { first: null, last: null }, failed: { count: 0, newest: null }, tries: [], test: null, db: { ms: 12, at: NOW }, free: 212 * 1024 ** 3, open: { mail: null, database: null, disk: null },
+    return JSON.parse(JSON.stringify(answerFor({ now: NOW, closed: false, checking: false, sent: { first: null, last: null }, failed: { count: 0, sure: 0, newest: null }, tries: [], tests: [], saves: SAVED, test: null, db: { ms: 12, at: NOW }, free: 212 * 1024 ** 3, open: { mail: null, database: null, disk: null },
         email: { ...ofRow({ status: 'warn', summary: WORDS[mail] }), at: NOW - login * MIN }, lines: { total, from: NOW - 5 * MIN, to: NOW, kinds, email: about ? { at: about.at, line: about.line, half, code: about.code } : null, failedLoginAt: null }, ...facts })));
 }
 // The page of the Maintenance with this answer in the open fault panel. asked: what it asks the server for, opens or plans (ms)
@@ -29,7 +30,7 @@ function pageOf({ role = 'system_admin', ai = false } = {}) {
     const press = async (act, inc) => { asked.length = 0; page.set({ el: { dataset: { act, inc } } }); const taken = page.run("mi.faultId = '12'; maintenanceBurst.press('12', el)"); await new Promise(setImmediate); return [taken, ...asked]; };
     return { page, asked, at, draw, press, html: () => page.parts['mt-f-body'].innerHTML };
 }
-const mail = (count, m, more) => kind('email', count, m, more), db = (count, m) => kind('database', count, m), OTHER = kind(null, 3, 1), FAILED = { failed: { count: 4, newest: 812 } }, GB = 1024 ** 3;
+const mail = (count, m, more) => kind('email', count, m, more), db = (count, m) => kind('database', count, m), OTHER = kind(null, 3, 1), FAILED = { failed: { count: 4, sure: 4, newest: 812 } }, GB = 1024 ** 3;
 const TEAM = 'Give the error lines to the technical team.', FILE = 'data-act="file">Open the incident file', SEND = 'Open sign off 812 and press "Send the email again".', SIGN_OFF = 'data-act="burst-signoff" data-inc="812">Open sign off 812', NOTHING = 'Nothing to repair.';
 const out = (first, last = first) => ({ sent: { first: NOW - first * MIN, last: NOW - last * MIN } }), WORKED = 'You see that it worked when';
 
@@ -47,7 +48,8 @@ for (const [row, burst, step, button, found, worked] of [
     [7, answer([mail(9, 4)], FAILED), SEND, SIGN_OFF, 'The mail server accepts the login of the kiosk. Whether emails go out is not known.', WORKED],
     [8, answer([db(38, 1), OTHER], { open: { database: 5 } }), 'Open the incident of the slow database.', 'data-act="open-inc" data-inc="5">Open that incident', '38 of 41 errors are about the database, and an open incident says that it is slow.', WORKED],
     [8, answer([db(38, 1)], { db: { ms: 900, at: NOW } }), 'Open System Health and look at the card "MySQL database".', 'data-act="burst-health">Open System Health', 'it answered in 900 ms at 2:00 pm.', 'It is over when the database answers in less than 500 ms again.'],
-    [9, answer([db(38, 3)]), NOTHING, null, 'The database answers again, in 12 ms at 2:00 pm.', 'The newest is from 1:57 pm, and no new one came. | This incident closes by itself when no new errors come.'],
+    [9, answer([db(38, 3)]), NOTHING, null, 'The database answers again, and a sign off was saved at 2:00 pm.', 'The newest is from 1:57 pm, and no new one came. The database answered in 12 ms at 2:00 pm. | This incident closes by itself when no new errors come.'],
+    [9, answer([db(38, 3)], { saves: { ...SAVED, savedAt: NOW - 4 * MIN } }), 'Press "Check again".', null, 'The database answers, but no sign off was saved since its newest error.', 'You see that it worked when a sign off is saved.'],
     [10, answer([db(38, 1)]), TEAM, FILE, 'The database answers, but its errors go on.', 'The kiosk cannot check by itself whether it is repaired.'],
     [11, answer([kind('update', 38, 1)]), TEAM, FILE, 'All 38 errors are about a missing table or column in the database.', 'The kiosk cannot check by itself'],
     [12, answer([OTHER]), TEAM, FILE, 'The kiosk does not know what these 3 errors are about.', 'The kiosk cannot check by itself whether it is repaired. This incident closes when no new errors come, but that does not prove a repair.']
@@ -65,7 +67,7 @@ for (const [row, burst, step, button, found, worked] of [
 test('what follows a step, the newest line and the lists of steps stand in the panel too', () => {
     const { draw, html } = pageOf(), has = (burst, ...parts) => { const text = draw(burst); for (const part of parts) assert.ok(text.includes(part), `${part}: ${text}`); };
     has(answer([mail(9, 4)], { ...FAILED, ...out(2) }), 'press "Send the email again". | Then do the same for the other 3: this panel names them one by one. | Why: ', 'The error linesall the same |', 'Ruled out The drive of the kiosk is full 212.0 GB free');
-    has(answer([OTHER, db(9, 3)]), 'The newest line: A line about nothing known |', 'The error lines2 different texts |', 'in 12 ms at 2:00 pm. Nothing to repair. |');
+    has(answer([OTHER, db(9, 3)]), 'The newest line: A line about nothing known |', 'The error lines2 different texts |', 'a sign off was saved at 2:00 pm. Nothing to repair. |');
     has(answer([mail(38, 1), OTHER, db(2, 1)], { mail: 'refused' }), 'Not known: what 3 of the errors mean. A technician has to read them. After your next step: give the error lines to the technical team. They are in the incident file, which you can print.', 'its errors go on. After your next step: give the error lines');
     const both = pageOf(); assert.match(both.draw(answer([db(38, 1), OTHER])), /Not known: what 3 of the errors mean\. A technician has to read them\. Your next step is the right one for this too\. \| Not known/); assert.deepEqual(['technical team', 'data-act="file"'].map((part) => both.html().split('<details')[0].split(part).length), [2, 2], 'the same step is not said twice');
     has(answer([kind(null, 1, 1)]), 'The error lines1 error |');
