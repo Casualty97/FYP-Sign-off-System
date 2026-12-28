@@ -70,8 +70,9 @@ function pageWith() {
     Object.assign(context, { any, element });
     // the card of an Operating Hours change: its parts are only listed, and the page gets its own writers back
     run(`mi.policy.change = { id: 1, who: 'a', summary: 'b', at: '2026-12-15T05:00:00Z' };
-        policyCard = () => { const was = [miPanelParts, miText, miSet]; let html = ''; miPanelParts = () => ({}); miText = () => {}; miSet = (el, text) => { html += text; };
-            miPolicyView({ dataset: {}, classList: { remove() {} } }); [miPanelParts, miText, miSet] = was; return html; };`);
+        written = (view) => { const was = [miPanelParts, miText, miSet], card = { dataset: {}, classList: { remove() {} } }; let html = ''; miPanelParts = () => ({}); miText = () => {}; miSet = (el, text) => { html += text; };
+            view(card); [miPanelParts, miText, miSet] = was; return { html, tone: card.dataset.tone }; };
+        policyCard = () => written(miPolicyView).html; stepPanel = () => { mi.step = 'save'; const panel = written(miStepView); mi.step = null; return panel; };`);
     run(`mt.el = { band: element(), when: element(), step: any(), stepLine: any(), node: any(), line: any(), edge: any() };`);
     return { context, run, byId };
 }
@@ -134,6 +135,10 @@ test('every place says the same about the newest sign offs, whatever else is goi
                 const cards = (alone ? [KIOSK, CPU, ...FAULT_OF[checked]] : []).map((inc) => { context.inc = inc; return run('miEffectRows(inc)').slice(1).map(([tone, text]) => ({ tone, text })); }).flat();
                 const hours = [...(alone ? run('policyCard()') : '').matchAll(/<li class="is-(\w+)">.*?<span>(.*?)<\/span>/g)].map((m) => ({ tone: m[1], text: plain(m[2]) })).filter((c) => /sign off/i.test(c.text));
                 cards.push(...hours);
+                // the panel behind the card of the step
+                const panel = run('stepPanel()'), told = plain(panel.html);
+                if (checked !== 'photos fail') assert.deepEqual([panel.tone, /^(Check passed|Needs a look)/.exec(told)[1]], !a.text ? ['green', 'Check passed'] : a.warns && open.open !== false ? ['amber', 'Needs a look'] : ['grey', 'Check passed'], at);
+                if (a.text && checked !== 'photos fail') assert.equal(told.split(a.text).length, 2, at + ': the panel of the step says: ' + told);
                 const all = Object.values(said).flatMap((p) => [p.head, p.line]).concat(away.dashboard.text, away.dashboard.sub, away.tip, cards.map((c) => c.text)).join(' | ');
                 assert.doesNotMatch(all, /undefined|null|NaN|Invalid|\. \.|\.\./, at);
                 // the row under Forecasts tells of them only while the band warns
@@ -158,6 +163,8 @@ test('every place says the same about the newest sign offs, whatever else is goi
                 for (const place of ['band', 'header', 'dashboard']) assert.notEqual(said[place].tone, 'ok', `${at}: the ${place} is green`);
                 if (checked !== 'photos fail') assert.notEqual(said.step.tone, 'ok', at + ': the card of the step is green');
                 for (const card of cards) assert.ok(card.tone !== 'ok' || !/passed|saving a sign off/.test(card.text), `${at}: ${card.text}`);
+                // beside an incident the Dashboard says that the checks passed as well, and how many tablets there are stands in Maintenance
+                if (said.band.head === 'The sign off checks passed.' && !alerts.length) assert.ok(sees(said.dashboard).includes(said.band.head) && !/tablet|Checked/.test(sees(said.dashboard)), `${at}: the Dashboard says: ${sees(said.dashboard)}`);
                 // every place names it once
                 const inHead = a.warns && isOpen;
                 for (const [place, text] of [['band', sees(said.band)], ['Dashboard', sees(said.dashboard)], ['Dashboard on another page', away.dashboard.text + ' ' + away.dashboard.sub]]) {
@@ -197,6 +204,8 @@ test('every place says the same about the newest sign offs, whatever else is goi
             }
         }
     }
+    // a test incident stands beside any of these answers, so it does not say that nothing is wrong
+    assert.equal(run('miEffect({ test: true })[0]'), 'This is a test incident. It reports no fault.');
     t.diagnostic(`${mixes} mixes: ${Object.entries(seen).map(([name, n]) => `${n} ${name}`).join(', ')}`);
     assert.equal(Object.keys(seen).length, 6);
 });
