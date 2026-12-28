@@ -71,6 +71,10 @@ test('a saved feedback has whole seconds, so one of the second in which the inci
     // the same at the end, and both at once
     assert.match(file([], [alone(END)], at(T0, END + 400)).all, /^No visitor sign off is known .* in the second in which this incident ended, so it may have been saved just after it\./);
     assert.match(file([], [alone(T0), alone(END)], at(T0 + 400, END + 400)).all, /2 sign offs were saved in the second in which this incident opened or ended, so they may have been saved just before or after it\./);
+    const blink = file([], [alone(T0)], at(T0 + 200, T0 + 700)).r.both;
+    assert.deepEqual([blink.saved, blink.atStart, blink.atEnd], [0, 1, 0], 'an incident of half a second: it stands there once');
+    // counted over its first day only: the end of that day is no end of the incident
+    assert.deepEqual([[alone(T0 + DAY)]].map((saved) => file([], saved, { now: T0 + 3 * DAY, ...at(T0 + 400, T0 + 2 * DAY) }).r.both).map((b) => [b.saved, b.atEnd]), [[1, 0]]);
     // the whole second lies inside: it counts. An incident that is still open has no end yet
     assert.equal(file([], [alone(T0)], at(T0)).lead, '1 visitor sign off was saved while this incident was open.');
     assert.equal(file([], [alone(END - SEC)]).lead, '1 visitor sign off was saved while this incident was open.');
@@ -97,6 +101,8 @@ test('one saved in the hour after the end is named, and is not called the first 
     assert.match(at(END - SEC), /^The first visitor sign off was saved 5 min after it ended/);
     const own = row(END + 100), ended = file([own, row(END + 5 * MIN)], [alone(END + 146, { id: own.feedback_id })], closed).after;
     assert.match(ended, /^The first visitor sign off was saved 5 min after it ended/, 'its own journey says that it was saved before the end');
+    const last = file([row(END + HOUR - 2 * SEC, 'save_unknown')], [alone(END + HOUR - 300)], { incident: { resolved_at: new Date(END - 200).toISOString() } });
+    assert.equal(last.r.after.pairs, 1, 'the last second of the hour counts');
     const failed = file([row(END + MIN, 'error'), row(END + 2 * MIN, 'save_unknown')], [alone(END + 12 * MIN)]).after;
     assert.match(failed, /whether the visitor got the answer\. 1 sign off failed in that time\. For 1 other sign off it is not known/);
 });
@@ -230,6 +236,11 @@ test('two outages close together: the first sign off after the first one is name
     // the second one shows as a round that found the database down as well, and one that is still open counts
     assert.equal(after([soon], [late], [], [{ key: 'database', status: 'down', t: END + 4 * MIN }]).firstSignOff.afterMs, 5 * SEC + 46);
     assert.equal(after([soon], [late], [second(END + 4 * MIN, null)]).firstSignOff.afterMs, 5 * SEC + 46);
+    const when = (incidents, health = []) => { const down = after([], [], incidents, health).downAgain; return down && down.afterMs / MIN; }, round = (t, status = 'down', key = 'database') => ({ key, status, t });
+    assert.deepEqual([when([second(END + 4 * MIN, null)]), when([], [round(END + 4 * MIN)]), when([], [round(END + 6 * MIN), round(END + 3 * MIN)])], [4, 4, 3]);
+    // the round that found this outage, one of another service, one that passed, and an outage after the hour
+    assert.deepEqual([when([], [round(END)]), when([], [round(END + MIN, 'down', 'kiosk')]), when([], [round(END + MIN, 'ok')]), when([second(END + 61 * MIN, null)], [round(END + 61 * MIN)])], [null, null, null, null]);
+    assert.equal(after([row(END + 90 * MIN)], [], [second(END + 100 * MIN, null)]).firstSignOff, null);
     // none before the second one: nothing after it is told as the proof for the first one
     const none = after([row(END + 20 * MIN)], [late], again);
     assert.deepEqual([none.signOffsKnown, none.firstSignOff, none.firstAlone], [false, null, null]);
@@ -237,9 +248,12 @@ test('two outages close together: the first sign off after the first one is name
     // the earliest of two later ones decides, and an outage that was over by then does not count
     assert.equal(after([], [], [second(END + 9 * MIN, END + 10 * MIN), ...again]).downAgain.afterMs, 4 * MIN);
     assert.equal(after([row(END + 20 * MIN)], [], [second(T0 - MIN, END - MIN)]).firstSignOff.afterMs, 20 * MIN + 46);
+    assert.equal(after([row(END + 20 * MIN)], [], [{ ...second(END + 4 * MIN, END + 9 * MIN), subject: 'kiosk' }]).firstSignOff.afterMs, 20 * MIN + 46, 'only an outage of the database hides records');
+    // an outage that came back was down only while it was open, so not in the time between
+    assert.equal(after([soon], [], [{ ...second(END - 30 * MIN, END + 15 * MIN), spans: [[END - 30 * MIN, END - 20 * MIN], [END + 10 * MIN, END + 15 * MIN]] }]).firstSignOff.afterMs, 5 * SEC + 46);
     // it was still down at the end: nothing is known, as before
     const still = after([row(END + 20 * MIN)], [late], [second(END - MIN, END + 9 * MIN)]);
-    assert.deepEqual([still.signOffsKnown, still.downAgain, still.firstSignOff], [false, null, null]);
+    assert.deepEqual([still.signOffsKnown, still.downAgain, still.firstSignOff, still.firstAlone], [false, null, null, null]);
     // one that this server could not write down yet counts up to the second outage only
     assert.equal(after([soon], [], again, [], { missing: (from, to) => [END + 6 * MIN].filter((t) => t >= from && t <= to).length }).signOffsKnown, true);
 });

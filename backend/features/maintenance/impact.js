@@ -185,12 +185,12 @@ function databaseDownIn(incident, data, a, b, own) {
     return incidents.some((r) => isDatabaseOutage(r) && downStretches(r).some(([opened, closed]) => Number.isFinite(opened) && opened < b && (closed === null || closed === undefined || closed > a)))
         || health.some((h) => h.key === 'database' && h.status === 'down' && h.t >= a && h.t <= b);
 }
-// when the database was down again after an end, or null: when the first of these outages in (end, to] began, or the first round
-// that found it down. end itself when it was still down then
+// when the database was down again after an end, or null: when the first of these outages began, or the first round that found it
+// down. Before the end when it was still down then
 function downAgainAt(data, end, to) {
     const spans = ((data && data.incidents) || []).filter(isDatabaseOutage).flatMap(downStretches)
-        .filter(([opened, closed]) => Number.isFinite(opened) && opened < to && (closed === null || closed === undefined || closed > end)).map(([opened]) => Math.max(opened, end));
-    const rounds = ((data && data.health) || []).filter((h) => h.key === 'database' && h.status === 'down' && h.t >= end && h.t <= to).map((h) => h.t);
+        .filter(([opened, closed]) => Number.isFinite(opened) && opened < to && (closed === null || closed === undefined || closed > end)).map(([opened]) => opened);
+    const rounds = ((data && data.health) || []).filter((h) => h.key === 'database' && h.status === 'down' && h.t > end && h.t <= to).map((h) => h.t);
     const all = spans.concat(rounds);
     return all.length ? Math.min(...all) : null;
 }
@@ -296,7 +296,7 @@ function receipt(incident, data, win, now = Date.now(), recordedFrom = null, { t
         // saved without a journey after the end and before the first proof, oldest first. null: it was not read
         const late = data && (data.savedAfter === undefined ? data.saved : data.savedAfter);
         const lone = journeys && late && !(late.cut > end) ? aloneOf(journeys, late.rows) : null;
-        const alone = lone && lone.filter((f) => (downAt === null || downAt === end ? later : soon)(f.t) && !(firstSaved && f.t >= firstSaved.at)).sort((a, b) => a.t - b.t);
+        const alone = lone && lone.filter((f) => soon(f.t) && !(firstSaved && f.t >= firstSaved.at)).sort((a, b) => a.t - b.t);
         // an hour with more sign offs than one read keeps: without a proof in the part that was read, nothing is known.
         // The same when one that came before the proof is not in the records: it may be the first
         const signOffsKnown = readableAfter && Boolean(firstSaved || (!data.afterCut && downAt === null)) && !missing(end + 1, firstSaved ? firstSaved.at : signOffsTo);
