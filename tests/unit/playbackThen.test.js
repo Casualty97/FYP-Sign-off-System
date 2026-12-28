@@ -397,12 +397,13 @@ for (const [name, gone, steps, late, first] of [
     ['only one of the photos before it is there', [1, 2], ['photo', 'down', 'down', 'photo', 'photo', 'ok']],
     ['all of them are there', [], ['photo', 'down', 'down', 'photo', 'photo', 'ok']],
     ['ten of them', [0, 1, 2, 3, 4, 5, 6, 7, 8], [...Array(10).fill('down'), ...Array(3).fill('photo'), 'ok'], 9],
-    ['one failed check is enough at the highest level', [], ['down', 'photo', 'photo', 'ok'], 0, 5],
-    ['one failed check, and it is not there', [0], ['down', 'photo', 'photo', 'photo', 'ok'], 0, 5]
+    ['one failed check is enough at the highest level', [], ['ok', 'down', 'photo', 'photo', 'ok'], 0, 5],
+    ['one failed check, and it is not there', [2], ['ok', 'ok', 'down', 'photo', 'photo', 'photo', 'ok'], 0, 5]
 ]) test('a save fault keeps its name when the first checks of its alarm are not loaded: ' + name, async () => {
     const { seen, rows } = await lived(steps, late, first), data = await loaded({ ...rows, walks: rows.walks.filter((r, i) => !gone.includes(i)) }), from = rows.walks[gone.length ? gone[gone.length - 1] + 1 : 0].t + MIN;
     const words = (list) => list.slice(2), after = seen.filter(([t]) => t >= from);
     assert.ok(after.length > 4 && (!gone.length || after[0][2]), 'it is open there');
+    if (first) assert.match(rows.events[0].detail.title, /^Sign offs may not be saved \(1 failed check\)$/);
     assert.deepEqual(after.map(([t]) => plain(words(played(data, t)))), after.map(words));
 });
 
