@@ -249,8 +249,7 @@ async function rfResend() {
     else if (!answer) put('not', 'The answer of the server did not arrive, so it is not known whether it was sent. Look here again in a few minutes.', { had });
     else if (answer.success) put('took', 'The mail server took it at ' + at + '.' + (answer.flagUpdated ? '' : ' That could not be written into its record.'));
     else if (answer.refused) put('not', 'At ' + at + ': ' + answer.error, { had });
-    else if (answer.why === 'unsure') put('not', 'It is not known whether the try at ' + at + ' worked. ' + answer.said, { had });
-    else put('not', 'The try at ' + at + ' did not work. ' + (answer.said || 'Nothing confirmed that it was sent.'), { had });
+    else put('not', (answer.why === 'unsure' ? 'It is not known whether the try at ' + at + ' worked. ' : 'The try at ' + at + ' did not work. ') + (answer.said || 'Nothing confirmed that it was sent.'), { had, why: answer.why, said: answer.said, next: answer.next });
     // an incident file counts this email: the one under the sheet is read again, and a read that was sent before does not count as new
     if (typeof mi !== 'undefined') mi.files.forEach((entry) => { entry.sent = 0; });
     if (typeof mi !== 'undefined' && mi.fileId) miLoadFile(mi.fileId);

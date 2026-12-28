@@ -334,7 +334,7 @@ test('one address gets half of the emails of 24 hours, and the other half stays 
     assert.equal(await sentFrom(PHONE, 235), HALF);
     const stopped = await from(PHONE);
     assert.equal(stopped.refused, true, 'staff read this sentence');
-    assert.deepEqual([stopped.success, /^This device used its half of the visitor emails \(225 in 24 hours\)/.test(stopped.error)], [false, true]);
+    assert.deepEqual([stopped.success, stopped.why, /^This device used its half of the visitor emails \(225 in 24 hours\)/.test(stopped.error)], [false, 'share', true]);
     assert.deepEqual([held.length, new Set(held)], [11, new Set(['share'])], 'each email that is held back leaves a line');
     assert.equal(await sentFrom('192.168.50.78', 200), 200);
     assert.equal(pauseLines().length, 0);

@@ -164,6 +164,10 @@ test('why the email did not go out decides what comes first: the button, the add
     assert.deepEqual(plainAdmin, [LOST + 'Send the email again First ask a system admin whether the login on the Mail Account page works now.', LOST + SAME + 'Ask a system admin to look on the Feedback page whether the address is right.' + LINK]);
     // the leaf comes first, and the email is never hidden
     assert.match(mail('unsure', { bare: true }), /^Saved, but the tree shows no leaves now, and the email may not have gone out \| /);
+    // what to do before it is sent again stands beside the link when the step is about the leaf, and once only
+    const leaf = (why) => { mail(why, { bare: true }); return words(page.rfSheet(rf.openTrace)); }, times = (why, text) => leaf(why).split(text).length - 1;
+    assert.deepEqual([times('unsure', 'First ask the visitor whether it arrived'), times('later', 'Wait an hour after that try'), times('address', 'Sending it again to the same address ends the same way')], [1, 1, 1]);
+    mail('unsure'); assert.equal(words(page.rfSheet(rf.openTrace)).split('First ask the visitor').length - 1, 1);
     // a visitor whose screen had left can only be reached by email
     assert.equal(mail('address', { outcome: 'client_gone' }), "Saved, but the visitor's screen left first, and the email failed | Look on the Feedback page " + SAME + 'Look on the Feedback page whether the address is right.' + LINK);
     assert.equal(mail('refused', { outcome: 'client_gone' }), "Saved, but the visitor's screen left first, and the email failed | Send the email again " + LOGIN);
@@ -208,13 +212,27 @@ test('"Send the email again": one question, one email, and what became of it', a
     await press(200, { success: true, flagUpdated: false });
     assert.deepEqual([sheet(), line()], ['Saved, on the tree and emailed', 'The mail server took it at now. That could not be written into its record.'], 'no button for a second one');
     // the words of the mail server can hold the address, so only a sentence of the kiosk itself is shown
-    const cases = [[200, { success: false, refused: true, error: 'The limit.' }, 'At now: The limit.'], [200, { success: false, error: 'x', why: 'refused', said: 'The mail server refused the login.' }, 'The try at now did not work. The mail server refused the login.'], [200, { success: false, error: 'x', why: 'unsure', said: 'Its answer did not come.' }, 'It is not known whether the try at now worked. Its answer did not come.'], [200, { success: false, error: '550 <siti@example.com> is unknown' }, 'The try at now did not work. Nothing confirmed that it was sent.'], [500, { success: false, error: 'siti@example.com' }, 'The try at now did not work. Nothing confirmed that it was sent.'],
+    const cases = [[200, { success: false, refused: true, error: 'The limit.' }, 'At now: The limit.'], [200, { success: false, error: 'x', why: null, said: null }, 'The try at now did not work. Nothing confirmed that it was sent.'], [200, { success: false, error: 'siti@example.test', why: 'no', said: 'The mail server did not accept this email.', next: null }, 'The try at now did not work. The mail server did not accept this email.'], [200, { success: false, error: '550 <siti@example.com> is unknown' }, 'The try at now did not work. Nothing confirmed that it was sent.'], [500, { success: false, error: 'siti@example.com' }, 'The try at now did not work. Nothing confirmed that it was sent.'],
         [0, null, 'The answer of the server did not arrive, so it is not known whether it was sent. Look here again in a few minutes.'], [412, { success: false, error: 'x' }, ''], [401, { success: false }, '']];
     for (const [status, body, want] of cases) {
         await press(status, body);
         assert.deepEqual([sheet(), line(), parts['mt-journey-say'].textContent], [LEFT, (TRY + ' ' + want).trim(), want], String(status));
         assert.doesNotMatch(parts['mt-journey-in'].innerHTML, /siti@/);
     }
+    // the whole email was on its way: the visitor can have it, so nothing here pushes the next one. Also when the try is written down as a failed one
+    const ASK = 'First ask the visitor whether it arrived.', UNSURE = 'Saved and on the tree, but the email may not have gone out | ' + ASK + ' | Send the email again', TRIED = TRY + ' Staff tried to send it at 10:19 am, but nothing confirmed that it went out. ';
+    await press(200, { success: false, error: 'x', why: 'unsure', said: 'Its answer did not come.', next: ASK });
+    const show = (tried) => { rf.now.email = emailNow(facts({ email: { ...failed, tried } })); page.rfPaintSheet(); return [sheet(), line()]; };
+    assert.deepEqual([[sheet(), line()], show(NOW), show(NOW)], [[UNSURE, TRY + ' Send the email again It is not known whether the try at now worked. Its answer did not come.'], ...[1, 2].map(() => [UNSURE, TRIED + 'Send the email again Its answer did not come.'])]);
+    assert.deepEqual(show(NOW + 2 * MIN), [LEFT, TRIED.replace('10:19', '10:21').trim()], 'a try after it is another one');
+    // another reason stays the same way, and what comes before the next try is about the newest one. Once the visitor can have an email, that stays first
+    await press(200, { success: false, error: 'x', why: 'refused', said: 'The mail server refused the login.', next: 'Look at the login.' });
+    assert.deepEqual([sheet(), show(NOW)], [LEFT + ' Look at the login.', [LEFT + ' Look at the login.', TRIED + 'The mail server refused the login.']]);
+    rf.now.email = emailNow(facts({ email: { ...failed, why: 'unsure', tried: NOW } })); page.rfPaintSheet();
+    assert.match(sheet(), /but the email may not have gone out \| First ask the visitor/);
+    assert.match(line(), /The mail server refused the login\.$/);
+    await press(200, { success: false, error: 'x', why: null, said: null, next: null });
+    assert.deepEqual(show(NOW), [LEFT, TRIED.trim()], 'no reason is known: only what the server says');
     // what the server says by now comes first: the failed try is in the Audit Logs, also after the page was loaded again
     const BACK = TRY + ' Staff tried to send it at 10:17 am, but nothing confirmed that it went out.', server = (tried) => { rf.now.email = emailNow(facts({ email: { ...failed, tried } })); page.rfPaintSheet(); return line(); };
     await press(200, { success: false, refused: false, error: 'x' });

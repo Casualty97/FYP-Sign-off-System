@@ -59,8 +59,14 @@ const WALL_SCREEN_SQL = `INSERT INTO twin_wall_screens (kind, watching_since, la
     watching_since = IF(?, fresh.watching_since, twin_wall_screens.watching_since),
     last_load_at = fresh.last_load_at`;
 
-// Why an email did not go out has a write of its own after the row or the state of the email is in (emailWhy.js). Nothing waits for it
-const keepWhy = (key, email) => { safely(() => emailWhy.keep(query, key, email)); };
+// Why an email did not go out has a write of its own after the row or the state of the email is in (emailWhy.js). Nothing waits for it.
+// One that fails is tried again like a row (rowFor), but not when the column is missing: then only the word is lost
+const keepWhy = (key, email) => {
+    rowFor(key.receivedAt)(() => emailWhy.keep(query, key, email).catch((error) => {
+        if (error.code !== 'ER_BAD_FIELD_ERROR') throw error;
+        reportOnce(error);
+    }), true);
+};
 
 const KEEP_DAYS = 30;
 const CLEAN_UP_SQL = `DELETE FROM submission_traces

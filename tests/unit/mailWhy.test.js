@@ -24,10 +24,12 @@ function serverWith(how) {
             c.on('data', (part) => {
                 got += part.toString('latin1');
                 if (inText) {
+                    if (how === 'cutText') return; // it took the email and reads no more
                     if (how === 'half' && got.length > 1500) return void c.destroy();
                     if (!got.endsWith('\r\n.\r\n')) return;
                     got = ''; inText = false;
                     if (how === 'lost') c.destroy();
+                    else if (how === 'cutBig') c.end('552 5.2.3 too big');
                     else if (how !== 'noAnswer') c.write({ ok: '250 ok', tooBig: `552 5.2.3 too big for <${VISITOR}>`, notNow: '451 4.3.0 later', day: '550 5.4.5 Daily user sending limit exceeded' }[how] + '\r\n');
                     return;
                 }
@@ -36,7 +38,7 @@ function serverWith(how) {
                     got = got.slice(i + 2);
                     if (/^EHLO/.test(line)) c.write('250-test\r\n250 AUTH PLAIN\r\n');
                     else if (/^AUTH/.test(line)) c.write((text || '235 ok') + '\r\n');
-                    else if (/^MAIL/.test(line)) { if (how === 'gone') return void c.destroy(); c.write((how === 'sender' ? '550 5.1.8 bad sender' : '250 ok') + '\r\n'); }
+                    else if (/^MAIL/.test(line)) { if (how === 'gone') return void c.destroy(); if (how === 'cutMail') return void c.end('550 5.7.1 blocked'); c.write((how === 'sender' ? '550 5.1.8 bad sender' : '250 ok') + '\r\n'); }
                     else if (/^RCPT/.test(line)) c.write(({ address: `550 5.1.1 <${VISITOR}> unknown`, full: `452 4.2.2 <${VISITOR}> full`, policy: '550 5.7.1 not from you' }[how] || '250 ok') + '\r\n');
                     else if (/^DATA/.test(line)) { if (how === 'silent') return; if (how === 'hangsUp') return void c.destroy(); c.write('354 go\r\n'); inText = true; }
                     else if (/^QUIT/.test(line)) c.end('221 bye\r\n');
@@ -72,6 +74,17 @@ test('the whole email was handed over only when the server had agreed to take it
 
 test('a try that the kiosk stops is too slow, and not known when the server had the whole email by then', async () => {
     assert.deepEqual([(await tryAt('silent', { wait: 5000, signal: 150 })).why, (await tryAt('dumb', { wait: 5000, signal: 150 })).why, (await tryAt('noAnswer', { wait: 5000, signal: 150 })).why], ['slow', 'slow', 'unsure']);
+});
+
+test('a server that hangs up after its answer has not refused the login once that had worked', async () => {
+    for (const text of [SMALL, LARGE]) assert.deepEqual([(await tryAt('cutMail', { text })).why, (await tryAt('cutBig', { text })).why], ['no', 'no']);
+    const broken = [{ code: 'ESOCKET', originalCode: 'ERR_SSL_BAD_RECORD_TYPE' }, { code: 'EPROTOCOL' }];
+    for (const error of broken) assert.deepEqual([mailWhy.whyOf(error, {}), mailWhy.whyOf(error, { begun: true }), mailWhy.whyOf(error, { begun: true, whole: true })], ['login', 'lost', 'unsure'], error.code);
+});
+
+test('a small email is read to its end by the kiosk before the server has it, so nothing says that the server had it', async () => {
+    assert.equal((await tryAt('cutText')).why, 'unsure');
+    assert.equal(mailWhy.said('unsure'), 'The whole email was on its way, but the answer of the mail server did not come.');
 });
 
 test('an address that is none is found without a word of the mail server', async () => {
@@ -115,7 +128,8 @@ test('only an email that did not go out has a word, and a new one without a word
     assert.deepEqual(await keep({ state: 'failed' }), [[null, 7, AT]]);
     assert.deepEqual(await keep({ state: 'failed', why: `550 <${VISITOR}>` }), [[null, 7, AT]], 'never a text');
     assert.deepEqual(await keep({ state: 'none', why: 'off' }), [['off', 7, AT]]);
-    for (const email of [{ state: 'sent' }, { state: 'sent', why: 'refused' }, { state: 'queued' }, { state: 'none' }, { state: null }]) assert.deepEqual(await keep(email), [], JSON.stringify(email));
+    for (const email of [{ state: 'none' }, { state: 'none', why: 'login' }]) assert.deepEqual(await keep(email), [[null, 7, AT]], 'the number can have been given to one whose emails were switched off');
+    for (const email of [{ state: 'sent' }, { state: 'sent', why: 'refused' }, { state: 'queued' }, { state: null }]) assert.deepEqual(await keep(email), [], JSON.stringify(email));
     assert.deepEqual(await keep({ state: 'failed', why: 'refused' }, { feedbackId: null, receivedAt: AT }), []);
 });
 
@@ -137,7 +151,7 @@ test('a write of the word that fails, hangs or finds no column holds up neither 
     require.cache[db] = { id: db, filename: db, loaded: true, exports: { sidePool: () => ({ promise: () => ({ query: (sql, params) => { asked.push([/email_why/.test(sql) ? 'word' : sql.trim().slice(0, 6), params]); return /email_why/.test(sql) ? word() : Promise.resolve([{ affectedRows: 1 }]); } }) }) } };
     delete require.cache[store];
     try {
-        const { store: write } = require('../../backend/features/trace/traceStore'), row = { feedbackId: 7, server: 'main', receivedAt: AT, outcome: 'saved', emailState: 'failed', emailMs: 9 };
+        const { store: write, tryAgain, unrecorded } = require('../../backend/features/trace/traceStore'), row = { feedbackId: 7, server: 'main', receivedAt: AT, outcome: 'saved', emailState: 'failed', emailMs: 9 };
         for (const now of [async () => [{}], () => new Promise(() => {}), async () => { throw Object.assign(new Error('x'), { code: 'ER_BAD_FIELD_ERROR' }); }, () => { throw new Error('at once'); }]) {
             word = now; asked.length = 0;
             assert.deepEqual([await write.addTrace({ ...row, emailWhy: 'address' }), await write.setEmail(KEY, { state: 'failed', ms: 9, why: 'later' })], [{ affectedRows: 1 }, { affectedRows: 1 }]);
@@ -147,6 +161,15 @@ test('a write of the word that fails, hangs or finds no column holds up neither 
         await write.setEmail(KEY, { state: 'sent', ms: 9 });
         await write.addTrace({ ...row, emailState: 'queued', emailMs: null });
         assert.deepEqual(asked.map(([kind]) => kind), ['UPDATE', 'INSERT'], 'an email that went out costs no write more than before');
+        // one that failed is tried again, so a number that is given again does not keep the reason of the sign off before. Not without the column
+        for (const [code, more] of [['ER_LOCK_WAIT_TIMEOUT', [['word', null]]], ['ER_BAD_FIELD_ERROR', []]]) {
+            word = async () => [{}]; for (let i = 0; i < 9; i += 1) await tryAgain();
+            word = async () => { throw Object.assign(new Error('x'), { code }); }; asked.length = 0;
+            await write.addTrace(row); await new Promise((done) => { setImmediate(done); });
+            assert.deepEqual([asked.splice(0).length, unrecorded(0, Infinity)], [2, 0], 'the row itself is in');
+            word = async () => [{}]; await tryAgain(); await tryAgain();
+            assert.deepEqual(asked.map(([kind, params]) => [kind, params[0]]), more, code);
+        }
         assert.match(warn.mock.calls.map((c) => c.arguments[0]).join(), /ER_BAD_FIELD_ERROR \(run npm run db:migrate\)/);
     } finally { if (had) require.cache[db] = had; else delete require.cache[db]; if (hadStore) require.cache[store] = hadStore; else delete require.cache[store]; }
 });

@@ -288,8 +288,10 @@ const signOffPast = (() => {
     }
 
     // Whether the sign off itself failed in the part that the fault is about. Two things that happened, and no cause
-    const sameTrouble = (t, inc, s) => (inc.detector === 'path' ? ['save', 'db'].includes(inc.subject) && s.severity !== 'warn' && t.outcome === 'error' && rfSaveState(t) === 'not-saved'
-        : inc.detector === 'services' && inc.subject === 'email' && t.email_state === 'failed' && !mailHeld(t));
+    // mail: why its email did not go out (ownAfter). Once the login had worked, or when the reason could not be read, a fault of the login is not its trouble
+    const AT_LOGIN = ['refused', 'certificate', 'login', 'account', 'unreachable'], atLogin = (mail = {}) => !mail.unread && (!mail.why || AT_LOGIN.includes(mail.why));
+    const sameTrouble = (t, inc, s, mail) => (inc.detector === 'path' ? ['save', 'db'].includes(inc.subject) && s.severity !== 'warn' && t.outcome === 'error' && rfSaveState(t) === 'not-saved'
+        : inc.detector === 'services' && inc.subject === 'email' && t.email_state === 'failed' && !mailHeld(t) && atLogin(mail));
     // Whether it was there at the sign off (during, from the server). began is the first check that failed, and the fault began at
     // any time after the last good check before it (good). Only the times say that, so it is never called the reason for anything
     // The two checks nearest to the sign off that found it. One time is not kept, or both are in one minute: without their times
@@ -343,7 +345,7 @@ const signOffPast = (() => {
         if (markedLater(s, T)) out.push('Staff marked it as a false alarm later.');
         return out.join(' ');
     }
-    function faultsAfter(t, data, T) {
+    function faultsAfter(t, data, T, mail) {
         // told: when each fault that this part or the first one tells was there, for the checks that failed (failedAfter)
         const out = [], told = [], until = T + AFTER_MS, end = data.to, later = [], before = new Set(), worse = new Set(); // later, before and worse: for the title
         let found = false; // by a check of this hour
@@ -352,7 +354,7 @@ const signOffPast = (() => {
                 out.push({ label: 'Fault', at: ms, name: titled(title, inc.title), text: text + (s.state === null ? ` Whether it changed later ${stateWhy(data)}.` : ''), id: inc.id, tone, proof: `Incident ${inc.id} ${proof}` });
             };
             if (s.past || s.from > T) {
-                const same = sameTrouble(t, inc, s);
+                const same = sameTrouble(t, inc, s, mail);
                 if (s.past && (s.answeredBy ?? s.to) !== null && (s.answeredBy ?? s.to) < data.from) continue; // over long before, in an incident that came back
                 // written down later, but by the moment: that is in the first part. Found after the hour only when it was going on, or
                 // when nobody can tell and the sign off itself failed there
@@ -500,7 +502,7 @@ const signOffPast = (() => {
     // "What happened after", oldest first: [{ label, at, text, tone, proof }], a fault also with its name and id. The last line
     // says until when somebody looked. Lines without a time stand before it. short: the title of the part
     function afterOf(t, around, old) {
-        const m = momentOf(t), T = m.at, { data, at: now } = around, faults = faultsAfter(t, data, T), failed = failedAfter(data, T, now, faults.told), looks = failedAfter(data, T, now, faults.told, 'warn'), lines = faults.lines.concat(failed.lines), o = othersOf(data, 'after');
+        const m = momentOf(t), T = m.at, { data, at: now } = around, faults = faultsAfter(t, data, T, around.email), failed = failedAfter(data, T, now, faults.told), looks = failedAfter(data, T, now, faults.told, 'warn'), lines = faults.lines.concat(failed.lines), o = othersOf(data, 'after');
         const looked = lookedUntil(data, T, now, { lines: lines.length, found: faults.found, failed: failedAnswer(t), old });
         const until = data.to < now || data.to >= T + AFTER_MS ? '' : old ? ` by ${clock(data.to, T)}` : 'now';
         return { lines: ownAfter(t, m, around.id, now, around.email).concat(lines, looks.lines, othersLine(o, 'after', T)).sort((a, b) => (a.at ?? Infinity) - (b.at ?? Infinity) || 0).concat(looked.line), short: afterShort(ownShort(t, m, around.id, around.email), faults, failed.count, looks.count, looked.short, until, o), until };

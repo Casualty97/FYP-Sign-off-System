@@ -733,7 +733,15 @@ test('one failed login of the mail server is one line: a path check that only re
     assert.deepEqual(await has([[10]], [[12, ['mail', 'warn', 5, WORDS['not-sent']]]]), [1, '"Mail"'], 'the login works, and the emails do not go out: another thing');
 });
 const WHY = [['refused', 9000, 'Its email failed. The mail server refused the login.'], ['address', 9000, 'Its email failed. The mail server did not accept the address of the visitor.'], ['limit', 0, 'The kiosk did not send its email. The limit of the kiosk for visitor emails was reached.'],
-    ['unsure', 9000, 'It is not known whether its email went out. The mail server had the whole email, but its answer did not come.'], [null, 9000, 'Its email failed.'], [null, 0, 'The kiosk did not send its email.'], ['550 5.1.1 a@b.c', 9000, 'Its email failed.']];
+    ['unsure', 9000, 'It is not known whether its email went out. The whole email was on its way, but the answer of the mail server did not come.'], [null, 9000, 'Its email failed.'], [null, 0, 'The kiosk did not send its email.'], ['550 5.1.1 a@b.c', 9000, 'Its email failed.']];
+test('a fault of the mail login that is found later is only the same trouble when its email failed at the login', async () => {
+    const login = on(MAILS, 20, 15, { title: 'Cannot log in to the mail server' }), health = [...looks('email', [-10, 'ok'], [5.5, 'ok'], [15], [20])];
+    const same = async (email_why, more = {}) => { const { after } = await askedFor({ faults: [login], health, ...more }, rowOf({ email_state: 'failed', email_ms: 900, email_why })), line = after.find((l) => l.includes(FOUND)); assert.ok(line, JSON.stringify(after)); return line.includes(SAME); };
+    for (const word of ['refused', 'certificate', 'login', 'account', 'unreachable', null]) assert.equal(await same(word), true, String(word));
+    for (const word of ['address', 'own', 'no', 'day', 'later', 'lost', 'slow', 'unsure']) assert.equal(await same(word), false, word);
+    assert.equal(await same('refused', { broken: ['email_why'] }), false, 'a reason that could not be read is not guessed');
+});
+
 test('why its email did not go out stands in the line about it, in the words of the first part, and never in "Known at"', async () => {
     const { emailNow } = require('../../backend/features/trace/signOffNow');
     for (const [email_why, email_ms, want] of WHY) {

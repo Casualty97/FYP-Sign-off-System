@@ -64,7 +64,7 @@ function answerOf(t, { leaf, email = {}, failed, now, wallFault, noSignOffs, sys
     }
     // who has left can only be reached by email. One that went out told the visitor, so nobody has to do it any more
     const tell = 'Tell the visitor that the sign off is saved.', later = email.key === 'later', told = later || email.key === 'sent', why = 'So the visitor knows that the sign off is saved.', gone = t.outcome === 'client_gone' || t.outcome === 'saved_late';
-    const sent = lost || unsure || email.key === 'queued', left = told ? null : again && (sent || gone) ? (again.to === 'resend' ? { why, ...again, ...(sent ? {} : { label: 'Send the email' }) } : again) : tell;
+    const sent = lost || email.key === 'queued', left = told ? null : again && (sent || gone) ? (again.to === 'resend' ? { why, ...again, ...(sent ? {} : { label: 'Send the email' }) } : again) : tell;
     const end = later ? ', and an email went out later' : told ? ', and the email went out' : lost ? ', and the email failed' : unsure ? ', and the email may not have gone out' : '', waited = t.committed_at ? miMs(t.committed_at) - miMs(t.received_at) : 0;
     if (t.outcome === 'saved_late') return say("Saved late, after the visitor's screen had left" + end, left);
     if (SO_FIRST[t.outcome] && !soSecondTry(t)) return say('Saved' + (t.outcome === 'client_gone' && waited >= SO_SLOW_MS ? ' after ' + rfDur(waited) : '') + ', but ' + SO_FIRST[t.outcome] + end, t.outcome === 'error' && again && again.to === 'resend' ? { why, ...again, label: 'Send the email' } : left);

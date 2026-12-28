@@ -45,17 +45,31 @@ test('ten panels make one read and one login, and an hour of refused emails with
     } });
 test('the word that a sign off keeps about its email comes before the lines of the log, so its page and this guide give one reason', async () => {
     const one = (word, more) => [WAY(3, { feedback_id: 812, email_state: 'failed', email_ms: 900, word, ...more })], said = async (kind, word, given) => { const a = await kiosk({ [kind]: [9, 3] }, { sent: [2], failed: one(word), ...given }).ask(); return `${a.found} ${a.step.text}`; };
-    const ADDRESS = /1 visitor email did not go out: its address was not accepted\./, OTHER = /1 visitor email did not go out\. Open sign off 812/;
+    const ADDRESS = /1 visitor email did not go out: its address was not accepted\./, OTHER = /1 visitor email did not go out\. Open sign off 812/, WHY = 'why could not be read';
     assert.match(await said('refused', undefined), ADDRESS, 'an older sign off: the lines tell');
-    assert.match(await said('refused', 'refused'), OTHER);
+    assert.match(await said('refused', 'refused'), /1 visitor email did not go out\. The mail server refused the login\. Open sign off 812 and press "Send the email again"\./);
     assert.match(await said('login', 'address'), ADDRESS);
     assert.match(await said('login', 'own'), ADDRESS);
     assert.match(await said('login', undefined), OTHER);
-    assert.match(await said('refused', 'address', { words: oops }), ADDRESS, 'a read of the words that fails leaves the lines');
-    // the mail server had the whole email: whether it arrived is not known
-    assert.match(await said('drop', 'unsure'), /It is not known whether 1 visitor email arrived, because the answer of the mail server did not come\. Open sign off 812/);
+    // an address that the kiosk itself did not take is wrong for sure. One that the server refused only when another email went out
+    assert.deepEqual([ADDRESS.test(await said('email', 'own', { sent: [] })), ADDRESS.test(await said('email', 'address', { sent: [] }))], [true, false]);
+    // a read of the words that fails is said, and nothing is guessed from the lines
+    for (const word of ['address', 'refused', 'unsure']) assert.match(await said('refused', word, { words: oops }), new RegExp(`1 visitor email failed, and ${WHY}\\. Open sign off 812 and look there why its email failed\\.`), word);
+    // the whole email was on its way: whether it arrived is not known, so the visitor is asked before a second one goes out
+    assert.match(await said('drop', 'unsure'), /It is not known whether 1 visitor email arrived, because the answer of the mail server did not come\. Ask the visitor of sign off 812 whether the email arrived, also in the spam folder\. Send it again only when it did not: else it can arrive twice\.$/);
+    assert.match(await said('drop', 'unsure', { sent: [] }), /Whether emails go out is not known\. Press "Send test" on the Mail Account page\.$/, 'no email to a visitor is used as a test');
+    // the wait is the one of the page of the sign off: an hour, or until the next day
+    assert.match(await said('login', 'later'), /The mail server asked to try again later\. Wait until 2:58 pm\. Then open sign off 812 and press "Send the email again"\./);
+    assert.match(await said('login', 'day'), /its daily limit for emails is reached\. Wait until 12:00 am on \d+ \w+\. Then open sign off 812/);
+    assert.match(await said('email', 'later', { sent: [] }), /^1 visitor email did not go out\. The mail server asked to try again later\. Wait until 2:58 pm\. /, 'also while its errors go on');
+    const known = async (word) => (await kiosk({ email: [9, 0.5] }, { failed: one(word) }).ask()), [no, none] = [await known('no'), await known(undefined)];
+    assert.deepEqual([no.reason.includes('The newest email: the mail server did not accept this email.'), JSON.stringify(no.notKnown).includes('Why the email does not go out'), none.reason.includes('The newest email'), JSON.stringify(none.notKnown).includes('Why the email does not go out')], [true, false, false, true], 'what is kept is not called unknown');
     const two = await kiosk({ drop: [9, 3] }, { sent: [2], failed: [...one('unsure'), WAY(5, { id: 77, feedback_id: 811, email_state: 'failed', email_ms: 900, word: 'lost' })] }).ask();
-    assert.match(`${two.found} ${two.step.text}`, /1 visitor email did not go out\. It is not known whether 1 more arrived, because the answer of the mail server did not come\. Open sign off 811 /, 'the one that surely did not go out is sent first');
+    assert.match(`${two.found} ${two.step.text}`, /1 visitor email did not go out\. The connection to the mail server was lost before the server had the whole email\. It is not known whether 1 more arrived, because the answer of the mail server did not come\. Open sign off 811 and press "Send the email again"\. Then this panel names the other one\.$/, 'the one that surely did not go out is sent first, and the other one is not simply sent too');
+    const both = await kiosk({ drop: [9, 3] }, { sent: [2], failed: [...one('unsure'), WAY(20, { id: 78, feedback_id: 810 })] }).ask();
+    assert.match(both.found, /It is not known whether 2 visitor emails arrived, because the answer of the mail server did not come, or the end of the tries is not on record\./);
+    const three = await kiosk({ email: [9, 3] }, { sent: [2], failed: ['refused', 'later', 'no'].map((word, i) => WAY(3 + i, { id: 70 + i, feedback_id: 812 - i, email_state: 'failed', email_ms: 900, word })) }).ask();
+    assert.match(`${three.found} ${three.step.text}`, /3 visitor emails did not go out\. The newest of them: the mail server refused the login\. Open sign off 812 and press "Send the email again"\. Then do the same for the other 2/);
 });
 test('the error lines are the ones of this moment, not of the last check a minute ago', async () => { const asked = [], none = async () => [], burst = createBurst({ now: () => NOW, opened: () => new Date(NOW - 20 * 60000), rows: none, ping: async () => 12, free: async () => 1e12, open: none, test: () => null, mail: () => ({ code: 'ready', at: NOW }), traced: () => true }); require('../../backend/features/aiops/engine').logs = (...given) => { asked.push(given); return []; }; assert.deepEqual([(await burst.forIncident(BURST, [])).row, asked], [7, [[1, true]]]); });
 test('GET /incidents/:id sends the answer as burst, and the steps of the help come from it', async () => { const { store } = require('../../backend/features/aiops/engine'), incident = { ...BURST, id: 5, fingerprint: 'logs:burst:-', opened_at: new Date(NOW) }, burst = { row: 7, step: { text: 'Look here.' } }; Object.assign(store, { get: async () => incident, events: async () => [] }); require('../../backend/features/maintenance/burst').forIncident = async (one) => (one === incident ? burst : null); const { route } = require('../../backend/features/aiops/routes').stack.find((layer) => layer.route?.path === '/incidents/:id' && layer.route.methods.get), ask = () => new Promise((json) => { route.stack.at(-1).handle({ params: { id: '5' } }, { json, status: () => ({ json }) }); }), sent = await ask(); assert.deepEqual([sent.burst, sent.help?.steps], [burst, [{ text: 'Look here.' }]], JSON.stringify(sent).slice(0, 300)); incident.fingerprint = 'test:logs:burst'; assert.deepEqual((await ask()).burst, null, 'a test incident has no real answer'); });
