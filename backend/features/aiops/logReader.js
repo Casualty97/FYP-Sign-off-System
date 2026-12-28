@@ -3,6 +3,7 @@
 // line each) for the log detectors: the tail of each file once at the start, then only what was added since.
 // <Jun Kai start>
 const fs = require('fs');
+const { codesOf } = require('../../core/log');
 
 const TAIL_BYTES = 2 * 1024 * 1024;
 const KEEP_MS = 7 * 24 * 60 * 60 * 1000;
@@ -72,7 +73,7 @@ function parseLine(line) {
     if (!event || typeof event !== 'object' || typeof event.message !== 'string' || typeof event.level !== 'string') return null;
     const ms = Date.parse(event.at);
     if (Number.isNaN(ms)) return null;
-    return { at: event.at, process: typeof event.process === 'string' ? event.process : '', level: event.level, message: event.message, ms };
+    return { at: event.at, process: typeof event.process === 'string' ? event.process : '', level: event.level, message: event.message, ...codesOf(event), ms };
 }
 
 // The whole lines in bytes [from, to): { events, end } where end is the byte after the last complete line, so a line
@@ -210,7 +211,7 @@ function createLogReader(files, { now = () => Date.now() } = {}) {
     // reach is a hidden property, so the list stays a plain one for the detectors
     function eventsSince(hours = 24) {
         const from = nowMs() - hours * 60 * 60 * 1000;
-        const found = events.filter((e) => e.ms >= from).map((e) => ({ at: e.at, process: e.process, level: e.level, message: e.message }));
+        const found = events.filter((e) => e.ms >= from).map((e) => ({ at: e.at, process: e.process, level: e.level, message: e.message, ...codesOf(e) }));
         return Object.defineProperty(found, 'reach', { value: reach() });
     }
 
