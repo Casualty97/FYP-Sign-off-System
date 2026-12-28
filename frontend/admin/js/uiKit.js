@@ -351,7 +351,7 @@ function uiDialog(options, input) {
         if (still) uiAskAbout(dialog, still, () => {
             if (busy) return;
             if (!done) [done, answer] = [true, cancelled];
-            if (dialog.open) dialog.close();
+            dialog.close();
         });
         const showError = (text) => {
             const error = dialog.querySelector('.ui-dialog-error');
