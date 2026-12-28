@@ -384,6 +384,7 @@ test('on the other pages the header button, the number, System Health and the Da
         'down again after that': [kioskFix({ check: checked() }), false, [FAULT, '1 red', NEEDS, 1]],
         'over, and a tablet needs a hand': [questions(), true, [WELL, '1 amber', NEEDS, 1]],
         'the newest check skipped that step': [questions({ subject: 'save', title: 'A sign off is not saved' }), true, ['Not checked', '1 amber', NEEDS, 1], { lastRun: { ...status(AT).lastRun, steps: steps().map((x) => (x.key === 'save' ? { ...x, state: 'skipped' } : x)) } }],
+        'over, and somebody uses its step by step help': [incident({ kind: 'slow', subject: 'database', severity: 'warn', title: 'Database is slow', regularCheck: { since: iso(AT - 5 * MIN), was: 'quick' } }), true, [WELL, '1 amber', NEEDS, 1]],
         'questions there now': [questions({ look: 'found' }), true, [WELL, '1 red', NEEDS, 1]]
     };
     for (const [name, [inc, answers, expected, more]] of Object.entries(table)) assert.deepEqual(await elsewhere(inc, state(inc, answers, more)), expected, name);

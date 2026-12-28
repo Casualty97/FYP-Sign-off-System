@@ -197,7 +197,10 @@ function miOver(inc, o) {
     const stage = miIsKiosk(inc) && !inc.test && !miDone(inc) ? miFixStage(inc, o) : null;
     return stage && (stage[2] || stage[3]) ? (stage[3] !== 'back' ? '' : miServerUnread(inc, o || mt.overview || {}) ? 'old' : 'fixed') : miLook(inc, o);
 }
-const miIsOver = (inc) => ['gone', 'fixed'].includes(miOver(inc));
+// Somebody uses the step by step help of a slow database (maintenanceGuide.js), which can still ask for an answer or a check. So the
+// incident is not called over and counts. regularCheck: the row has it from the first reading of that help on
+const miHelped = (inc) => !!inc.regularCheck || (typeof maintenanceGuide !== 'undefined' && maintenanceGuide.begun(inc.id, miData(inc.id)));
+const miIsOver = (inc, o) => ['gone', 'fixed'].includes(miOver(inc, o)) && !miHelped(inc);
 
 // what the header button was told last, or {} when that is too old
 const miHeader = () => (mt.header && Date.now() - mt.header.readAt < MI_HEADER_MS ? mt.header : {});
@@ -206,9 +209,9 @@ const miHeader = () => (mt.header && Date.now() - mt.header.readAt < MI_HEADER_M
 // a critical fault is there now, 'amber' every other one, also one that nobody has checked lately. System Health and the
 // Dashboard ask it too (incidentIsOver), so every page gives the same answer
 function miMenu(inc) {
-    const over = miOver(inc, incidentsPageOpen() ? undefined : miHeader());
-    if (['gone', 'fixed'].includes(over) && !miAtTablets(inc)) return '';
-    return inc.severity === 'critical' && !over ? 'red' : 'amber';
+    const o = incidentsPageOpen() ? undefined : miHeader();
+    if (miIsOver(inc, o) && !miAtTablets(inc)) return '';
+    return inc.severity === 'critical' && !miOver(inc, o) ? 'red' : 'amber';
 }
 
 // The open incidents, the first one to look at first: what concerns the sign off, then the rest, then what the newest check
@@ -840,7 +843,7 @@ function miFaultView(fault) {
     const failed = !done && !!fix && fix.state === 'failed';
     const busy = !!fix && fix.state === 'running';
     const look = miOver(inc);
-    let tag = look === 'fixed' ? 'Fix ran, checks passed' : look === 'gone' ? 'Fault is over' : look ? 'Not checked lately' : 'Fault found';
+    let tag = look === 'fixed' ? 'Fix ran, checks passed' : miIsOver(inc) ? 'Fault is over' : look === 'gone' ? 'Not found any more' : look ? 'Not checked lately' : 'Fault found';
     if (done) tag = inc.verdict === 'false-alarm' ? 'False alarm' : miFixEnded(inc) ? 'Fix ran, checks passed' : 'Closed';
     else if (inc.test || inc.detector === 'test') tag = 'Test incident';
     if (done && miIsRestart(inc) && inc.verdict !== 'false-alarm') tag = miRestartHeld(inc) ? 'Started again by itself' : 'Restart did not last';
@@ -855,8 +858,8 @@ function miFaultView(fault) {
     miSet(P.foot, '<div class="mt-foot-links"><button type="button" class="ui-link" data-act="file">Open the incident file</button>' +
         (canFalse ? '<button type="button" class="ui-link mt-false" data-act="false" title="' + miEsc(miFalseHint(inc)) + '">False alarm</button>' : '') + '</div>');
     // Over: one sentence, or the box when a fix ran or something is left to do at the tablets. The old causes are in the incident
-    // file. One that closes while it is shown like this stays small, and step by step help that has begun keeps the whole panel
-    const was = mi.view && mi.view.key === key && !mi.pop ? mi.view : {}, small = done ? !!was.small : miIsOver(inc) && !(typeof maintenanceGuide !== 'undefined' && maintenanceGuide.begun(key, data)), box = done ? !!was.box : look === 'fixed' || !!miAtTablets(inc);
+    // file. One that closes while it is shown like this stays small
+    const was = mi.view && mi.view.key === key && !mi.pop ? mi.view : {}, small = done ? !!was.small : miIsOver(inc), box = done ? !!was.box : look === 'fixed' || !!miAtTablets(inc);
     const from = typeof keyboardHolder === 'function' ? keyboardHolder() : document.activeElement, inside = !!from && fault.contains(from);
     miHoldPanel(fault, { key, small, box }, () => {
         if (small) miSet(P.body, box ? '<div class="mt-todo"><div class="mt-go"><p class="mt-go-k">' + miFixTopic(inc, fix) + '</p>' + miFixHtml(inc, data) + '</div></div>' : miEffectHtml([['ok', miOverSays(inc)]]));
@@ -869,7 +872,7 @@ function miFaultView(fault) {
     // (maintenanceGuide.js), which takes the place of "What to try" and of the flagged line. It is worked out first,
     // because it can put a newer guide into data
     const guide = typeof maintenanceGuide !== 'undefined' ? maintenanceGuide.parts(key, data) : { next: '', found: '', all: '', note: '' };
-    const fixBlock = !done && !fix && (guide.next || miIsOver(inc)) ? '' : '<div class="mt-go"><p class="mt-go-k">' + miFixTopic(inc, fix) + '</p>' + miFixHtml(inc, data) + '</div>';
+    const fixBlock = !done && !fix && (guide.next || look === 'gone') ? '' : '<div class="mt-go"><p class="mt-go-k">' + miFixTopic(inc, fix) + '</p>' + miFixHtml(inc, data) + '</div>';
     miSet(P.body, miEffectHtml(miEffectRows(inc, failed)) + '<div class="mt-todo">' + withItSupport(fixBlock + guide.next + guide.note, undefined, inc.test) + '</div>' +
         '<div class="mt-known">' + (guide.found || '<h4>What was found</h4>' + miFlagHtml(inc)) + miLinkedHtml(inc) + miAdviserHtml(inc) + '</div>' + guide.all);
 }
@@ -1197,9 +1200,6 @@ function miFixStage(inc, o) {
     if (!fix || fix.test) return null;
     const pill = fix.automatic ? 'Fixing by itself' : 'Fixing';
     if (fix.state === 'running') return [miTheFix(fix.label) + ' is running' + (fix.automatic ? ' by itself' : fix.by ? ', approved by ' + fix.by : '') + ', about 30 seconds.', pill, true];
-    const checks = (o || mt.overview || {}).kioskServer || {};
-    // the checks after a start were lost, because the admin server started again meanwhile: a newer check that passed ends the wait
-    if (fix.state === 'started' && !fix.check && !fix.dryRun && inc.look === 'gone' && miMs(checks.checkedAt) > miMs(fix.at)) return null;
     // a dry run started nothing, so the fix still waits
     if (fix.state === 'started' && !fix.dryRun) return miCheckStage(fix, pill, o);
     if (fix.state === 'failed') return [miTheFix(fix.label) + (fix.found === 'start' ? ': the start is recorded as failed.' : ': no clear result is recorded.') + ' ' + miNextOr(fix, 'This one needs a person.'), '', false];
@@ -1285,9 +1285,9 @@ function mtBandExtra(v) {
     if (known && !v.open && (base === 'ok' || base === 'meant' || v.level || (v.alone && base === 'warn'))) {
         const open = miOpen().filter((i) => !v.back || String(i.id) !== String(v.incidentId)), real = open.filter((i) => !i.test);
         // no check says that one of them is there now
-        over = real.length > 0 && real.every(miOver);
+        over = real.length > 0 && real.every((i) => miOver(i));
         // beside a sentence about something else (the kiosk server that is back up, or a fault without an incident), the pill says so
-        const other = v.back || (v.alone && base === 'warn') ? 'Another ' : '', word = !over ? 'Fault open' : real.every(miIsOver) ? 'Fault is over' : 'Incident open';
+        const other = v.back || (v.alone && base === 'warn') ? 'Another ' : '', word = !over ? 'Fault open' : real.every((i) => miIsOver(i)) ? 'Fault is over' : 'Incident open';
         if (real.length) pill = other + (other ? miLower(word) : word);
         else if (open.length) pill = 'Test incident';
         if (over && base === 'ok' && !busy && !disk) sub = (miLook(real[0]) === 'gone' ? 'The newest check did not find the last fault any more. ' + (miAtTablets(real[0]) ? miAtTablets(real[0]) + ' ' : '') : 'The last fault was found ' + miEsc(miAt(real[0].last_seen_at)) + (miWhyOld(real[0]) ? '. ' + miEsc(miWhyOld(real[0])[0]) : ' and has not been checked lately.') + ' ') + sub;
