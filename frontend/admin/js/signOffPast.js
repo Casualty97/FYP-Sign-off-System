@@ -113,7 +113,7 @@ const signOffPast = (() => {
         'not-soon': (when, was) => `It ${was} closed${when}. The disk was not filling up fast enough for this alarm any more.`,
         staff: (when, was) => `Staff ${was === 'was' ? '' : 'had '}closed it${when}.`,
         'false-alarm': (when, was) => `Staff ${was === 'was' ? '' : 'had '}closed it${when} as a false alarm.`,
-        'database-back': (when, was) => `The database ${was === 'was' ? '' : 'had '}answered again${when}.`,
+        'database-back': (when, was) => `The database ${was === 'was' ? '' : 'had '}answered again${when.replace(/^ (?:at|on) /, ' by ')}.`, // another check can have reached it before the one of the record
         'starter-restart': (when) => `The server was running again${when}.`,
         'update-put-back': (when) => `The previous version was back${when}.`
     };
