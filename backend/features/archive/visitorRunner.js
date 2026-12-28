@@ -647,6 +647,9 @@ async function removeArchiveFile(row, fileState, limit, stillDue = () => true) {
     await patient(() => query('UPDATE visitor_archives SET ? WHERE id = ?', [{ file_state: fileState, file_deleted_at: new Date() }, row.id])).catch(() => { throw Object.assign(httpError(503, 'The archive file was deleted, but its line in the history could not be changed. Press Delete again later.'), { fileGone: true }); });
 }
 
+// Runs whose old file gave no answer. They come last the next time, so a broken one does not hold back the others for good
+const lateFiles = new Set();
+
 // Finished runs whose zip is past the keep period (keepFiles.amount 0 keeps them forever)
 async function filesToExpire(keepFiles, now = new Date()) {
     if (!(Number(keepFiles && keepFiles.amount) > 0)) return [];
@@ -654,16 +657,14 @@ async function filesToExpire(keepFiles, now = new Date()) {
     return rows.filter((row) => schedule.filesExpired(keepFiles, row.finished_at, now));
 }
 
-const lateFiles = new Set(); // runs whose file gave no answer. They come last the next time, so a broken one does not hold back the others for good
-// Deletes those zips; one on a drive that is not plugged in is skipped and tried again at the next tick. The other files
-// beside one that gives no answer are not asked: each would wait as long.
+// Deletes those zips; one on a drive that is not plugged in is skipped and tried again at the next tick.
 // by / req: who the audit log names ('system' for the scheduler). Returns { count, bytes } of the deleted files.
 async function expireFiles(keepFiles, now = new Date(), by = 'system', req = null) {
     let count = 0;
     let bytes = 0;
     // staff can save a longer keep time while a drive is waited for, and what is deleted is gone for good
     const stillDue = (row) => { const { settings, problem } = settingsStore.forRun(); return !problem && schedule.filesExpired(settings.keepFiles, row.finished_at, now); };
-    const silent = []; // folders that gave no answer
+    const silent = []; // folders that gave no answer. The other files beside them are not asked: each would wait as long
     for (const row of (await filesToExpire(keepFiles, now)).sort((a, b) => lateFiles.has(a.id) - lateFiles.has(b.id))) {
         try {
             if (silent.some((folder) => folderTest.isBeside(row.folder, folder))) throw new Error('its drive gave no answer for another file');
