@@ -42,7 +42,7 @@ Sensitivity changes nothing else: the rule that a service is down after two fail
 **A rise that matters (28 Dec 2026).** The memory of a PC can be so still that half a point is 4 times its usual swing. "Memory at 82 %, far above the usual 82 %" was an incident, and nobody could do anything about it. So what the first three detectors find about the CPU, the memory or the GPU has to matter too (`weigh`):
 
 - The rise takes at least a quarter of the room that was left up to 100 %. From 80 % that is 85 %, from 10 % it is 32.5 % (and the floor of 60 % still counts).
-- It is measured from the usual level that the incident names, or from what this hour of the day usually reaches, when that is higher. An hour usually reaches a level when it got there on a third of the earlier days (3 or more) or on 3 earlier days of this weekday, for as long as the detector looks at. So the memory of a normal working day is no news every morning. A fault of a few days is less than a third of 22 days, so the same fault is found again a week later.
+- It is measured from the usual level that the incident names, or from what this hour of the day usually reaches, when that is higher. An hour usually reaches a level when it got there on a third of the earlier days (3 or more) or on 3 earlier days of this weekday, for as long as the detector looks at. So the memory of a normal working day is no news every morning. The last 5 minutes can begin in the hour before, and then they are held against the same minutes of the earlier days, so a job that ends every day at 10:00 is no alarm at 10:02 (the check reads the 15 minutes before the hour too). A fault of a few days is less than a third of 22 days, so the same fault is found again a week later.
 - From 95 % on the rise can be smaller, as before, unless the usual level is 95 % or more already.
 
 An open incident of this kind stays open while its rise still matters. After half a day a CPU that is stuck is a part of the last 24 hours itself, so it looked usual, and its incident closed although nothing was repaired. Now the incident keeps the usual level from the moment it opened (`usual` in its evidence), and it is over at half of the rise that opens one, below the floor, or when this hour reached that level on the days before the incident too. Without a reading it stays as it is. The price: when a program needs more memory for good, the incident stays until somebody closes it.
@@ -93,7 +93,7 @@ GET /incidents/:id also carries the field `guide`: the step by step help for a "
 
 **Known issues**
 
-- Unusual for the time of day needs 3 days of samples before it says anything, and 14 days before it tells weekdays from weekends; until then a busy Saturday morning is compared with the weekdays.
+- Unusual for the time of day needs 3 days of samples before it says anything, and 22 days (three earlier days of the same weekday) before it tells weekdays from weekends; until then a busy Saturday morning is compared with the weekdays.
 - New error shapes need 24 hours of log history (the event files start with this version), so on the first day every message counts as known; bursts work from the start.
 - Ollama is not watched yet (the recorder skips it); it comes with the advisor in the next PR, when its being down matters.
 - A laptop with no named tablet watches no tablet at all (No data on the panel): name the tablets in the Tablets panel first.
