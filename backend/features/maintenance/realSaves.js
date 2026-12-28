@@ -7,7 +7,7 @@
 const { createOneRead } = require('./oneRead');
 const { saveState } = require('../trace/saveState');
 const { LIMITS } = require('../../core/commitCheck');
-const { NEAR_MS, CLOCK_MS, STILL_MS, onceEach, stretch } = require('../trace/bothSides');
+const { NEAR_MS, CLOCK_MS, STILL_MS, onceEach, pairsOf } = require('../trace/bothSides');
 const { KEEP_DAYS } = require('../trace/traceStore');
 
 const NEWEST = 200;
@@ -109,7 +109,8 @@ function count(got, faults = []) {
 
 // The other sign offs around one sign off, for the two past parts of its sheet (trace/signOffPast.js): { before, after }, or null when
 // they could not be read. Both have the answer of count(), and each sign off without a save counts in one of them:
-//   before  the ones in a row up to at, the moment when its answer went out, as far as the kiosk knew their end by then
+//   before  the ones in a row up to at, the moment when its answer went out, as far as the kiosk knew their end by then. gap: one
+//           whose end was not known then came in after the oldest of them
 //   after   the others that came in up to until. first and last can lie before at, when the end was only known after it. warns: 3 in a row
 // why beside a number: others can be missing. own: its row, which counts in neither. now: the time of the reading
 const msOf = (v) => (v === null || v === undefined ? null : new Date(v).getTime());
@@ -137,7 +138,8 @@ async function others({ run, own, at, until, now, savedAlone = here.savedAlone, 
             const { missed, cut } = await inARow(list, list[list.length - 1].t - SECOND, at, savedAlone, run);
             if (missed.length < UNSAVED_IN_A_ROW && cut) return unread('read');
             if (missed.length < UNSAVED_IN_A_ROW && held(list[0].t + 1, at - HELD_MS) > 0) return unread('waiting');
-            return answer(missed, true);
+            const oldest = missed.length ? missed[missed.length - 1].t : at;
+            return { ...answer(missed, true), gap: all.some((r) => r.t > oldest && !known(r)) || held(oldest + 1, at) > 0 };
         }
 
         async function afterIt(all) {
@@ -145,11 +147,13 @@ async function others({ run, own, at, until, now, savedAlone = here.savedAlone, 
             // one whose end nobody saw can be a saved feedback without a journey
             const alone = missed.length ? await savedAlone(missed[missed.length - 1].t - NEAR_MS, to + STILL_MS, run) : { rows: [], cut: null };
             if (alone.cut !== null) return unread('read');
-            const both = stretch(came, alone.rows, missed.length ? missed[missed.length - 1].t - NEAR_MS : at, to + STILL_MS), late = new Set(both.can.slice(0, both.pairs)), left = missed.filter((r) => !late.has(r));
+            const both = pairsOf(came, alone.rows, missed.length ? missed[missed.length - 1].t - NEAR_MS : at, to + STILL_MS), late = new Set(both.found.slice(0, both.pairs).map((u) => u.r)), left = missed.filter((r) => !late.has(r));
             const why = !recording() && !(await run(LATER_SQL, [new Date(to)])).length ? 'off' : held(at - HELD_MS + 1, Math.min(to, now - HELD_MS)) > 0 ? 'waiting' : null;
             if (!left.length) return why ? unread(why) : answer([], came.length > 0);
-            let run3 = 0, most = 0;
-            for (const r of came) { run3 = r.save === 'saved' || late.has(r) ? 0 : run3 + 1; most = Math.max(most, run3); }
+            // the longest row without a save, with this sign off in it. A saved one without a journey ends it, with the room of inARow
+            const line = [...came.map((r) => ({ t: r.t, saved: r.save === 'saved' || late.has(r) })), { t: msOf(own.received_at), saved: saveState(own) === 'saved' }, ...both.alone.flatMap((f) => [f.t, f.t + NEAR_MS]).map((t) => ({ t, saved: true }))].sort((a, b) => a.t - b.t);
+            let row = 0, most = 0;
+            for (const r of line) { row = r.saved ? 0 : row + 1; most = Math.max(most, row); }
             return { ...answer(left.map((r) => ({ t: r.t, unknown: r.save === 'unknown' })), true), why, warns: most >= UNSAVED_IN_A_ROW };
         }
     } catch { return null; }

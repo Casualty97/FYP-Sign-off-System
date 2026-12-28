@@ -39,7 +39,7 @@ function table(rows, { own = saved(T0, { id: 1 }), broken = [], asked = [] } = {
 }
 // alone: the times of saved feedback that no journey belongs to. held: when the sign offs came in that wait in memory
 const look = (rows, { alone = [], cut = null, held = [], now = T0 + 5 * DAY, recording = true, asked = [], ...more } = {}) => others({
-    run: table(rows, { ...more, asked }), own: OWN, at: T, until: T + HOUR, now, recording: () => recording, held: (from, to) => held.filter((t) => t >= from && t <= to).length,
+    run: table(rows, { ...more, asked }), own: { ...OWN, ...(more.own ? { outcome: more.own.outcome, feedback_id: more.own.feedback_id, save_ms: more.own.save_ms } : {}) }, at: T, until: T + HOUR, now, recording: () => recording, held: (from, to) => held.filter((t) => t >= from && t <= to).length,
     savedAlone: async (from, to) => { asked.push(`alone ${from} ${to}`); return { rows: alone.filter((t) => t >= from && t <= to).sort((a, b) => b - a).map((t, i) => ({ id: 9000 + i, t })), cut }; }
 });
 const short = (a) => (a.state === 'unsaved' ? [a.n, a.unknown] : a.state === 'unread' ? a.why : a.state);
@@ -49,7 +49,7 @@ test('the ones before it count in a row up to its answer, the ones after it for 
     const rows = [error(at(-90)), saved(at(-50)), error(at(-20)), error(at(-10)), error(at(-1)), saved(at(5)), error(at(6)), saved(at(7)), error(at(59)), error(at(61))];
     const got = await look(rows);
     assert.deepEqual(got, {
-        before: { state: 'unsaved', why: null, n: 3, unknown: 0, warns: true, first: iso(at(-20)), last: iso(at(-1)) },
+        before: { state: 'unsaved', why: null, n: 3, unknown: 0, warns: true, first: iso(at(-20)), last: iso(at(-1)), gap: false },
         after: { state: 'unsaved', why: null, n: 2, unknown: 0, warns: false, first: iso(at(6)), last: iso(at(59)) }
     });
     assert.deepEqual(await both([saved(at(-5)), saved(at(5))]), ['saved', 'saved']);
@@ -86,11 +86,26 @@ test('nothing in the first part was only known later', async () => {
     assert.deepEqual((await look(row, { alone: [at(1)], held: [at(1)] })).before, base);
 });
 
+test('this sign off counts in the row for the warning when it was not saved either, as on Maintenance', async () => {
+    const lostOwn = { own: error(T0, { id: 1 }) }, warns = async (rows, more) => { const { after: a } = await look(rows, more); return [a.n, a.warns]; };
+    assert.deepEqual([await warns([error(at(1)), error(at(2))], lostOwn), await warns([error(at(1)), error(at(2))]), await warns([error(at(1))], lostOwn), await warns([error(at(1)), saved(at(2)), error(at(3))], lostOwn)], [[2, true], [2, false], [1, false], [2, false]]);
+});
+
 test('its own row counts in neither part, also when it was written twice', async () => {
     assert.deepEqual(await both([], { own: error(T0, { id: 1 }) }), ['none', 'none']);
     // the write of a late save goes in first, and the older row is deleted after it
     assert.deepEqual(await both([left(T0), left(at(3)), late(at(3), 2 * MIN)]), ['none', 'saved'], 'a late save that stands there twice was saved');
     assert.deepEqual(await both([error(T0, { server: 'kiosk' })]), [[1, 0], 'none'], 'another server had one in the same ms, and it ended before the answer');
+});
+
+test('a sign off before it whose end was found out later: the ones before that are not "the" ones before it', async () => {
+    const found = error(at(-5), { feedback_id: 77, committed_at: at(-5, 1) }), then = async (rows, more) => { const s = await sheet(rows, more); return [s.then, s.thenLines[0][1]]; };
+    const ONE = ['a sign off before it was not saved', 'One before it, at 10:10 am, was not saved.'], THE = ['the sign off before it was not saved', 'The one before it, at 10:10 am, was not saved.'];
+    for (const between of [found, late(at(-10), 2 * MIN), saved(T - 66)]) assert.deepEqual(await then([error(at(-20)), between]), ONE);
+    assert.deepEqual([await then([error(at(-20))]), await then([error(at(-20)), late(at(-30), 14 * MIN)])], [THE, THE], 'the older ones say nothing about it');
+    assert.deepEqual(await then([error(at(-22)), error(at(-21)), error(at(-20)), found]), ['3 sign offs before it were not saved', '3 sign offs before it were not saved, the last one at 10:10 am.']);
+    // and one that waits in memory stands between them too
+    assert.deepEqual(await then([error(at(-22)), error(at(-21)), error(at(-20))], { held: [at(-10)] }), ['3 sign offs before it were not saved', '3 sign offs before it were not saved, the last one at 10:10 am.']);
 });
 
 test('the daily limit and a row of a wall screen are no sign offs that were not saved', async () => {
@@ -109,6 +124,9 @@ test('a saved feedback without a journey counts on both sides', async () => {
     assert.deepEqual([await left3([left(at(10)), left(at(20))], [at(10, 30)]), await left3([left(at(10)), left(at(20)), error(at(30))], [])], [[1, 1, false, 20, 20], [3, 2, true, 10, 30]]);
     assert.deepEqual(await left3([left(at(10)), left(at(10, 5))], [at(10, 30)]), [1, 1, false, 10, 10], 'one feedback is only one of the two');
     assert.deepEqual(await left3([error(at(5)), error(at(6)), left(at(10)), error(at(20))], [at(10, 30)]), [3, 0, false, 5, 20], 'the saved one stands between them, so they are not in a row');
+    // a saved one without a journey ends the row for the warning too, up to 5 seconds before it as on Maintenance. The number stays
+    const amber = async (alone) => { const { after: a } = await look([error(at(5)), error(at(6)), error(at(20))], { alone }); return [a.n, a.warns]; };
+    assert.deepEqual([await amber([]), await amber([at(12)]), await amber([at(4)]), await amber([at(19, 56)]), await amber([at(19, 54)])], [[3, true], [3, false], [3, true], [3, false], [3, false]]);
     const asked = [];
     await look([saved(at(-5)), saved(at(5))], { asked });
     assert.equal(asked.filter((sql) => sql.startsWith('alone')).length, 0, 'a usual day does not ask for it');

@@ -174,13 +174,14 @@ const signOffPast = (() => {
         after: { read: 'Whether others were saved after it could not be read.', waiting: `Some sign offs after it are not in the record yet, ${NOT_KNOWN}`, clock: 'The clock of the server was put back, so whether others were saved after it is not known.', off: 'The server keeps no record of sign offs now, so whether others were saved after it is not known.' }
     };
     const MORE = { waiting: ' Some more are not in the record yet.', off: ' The server keeps no record of sign offs now, so more can be missing.' };
-    // [] when they were saved, or when none came in: which of the two it was is not said
+    // [] when they were saved, or when none came in: which of the two it was is not said. gap: another one stands between them whose
+    // end was not known then, so they are not "the" ones before it
     function othersLine(o, part, T) {
         const line = (text, tone, proof, ms = null) => [{ label: 'Sign offs', at: ms, text, tone, proof, ...(ms === null ? {} : { name: 'Sign offs' }) }];
         if (o.state === 'unread') return line(OTHERS[part][o.why] || OTHERS[part].read, 'none', o.why === 'read' ? 'Reading the journey records from the database did not work.' : o.why === 'old' ? 'The clean up deletes old journey records.' : 'The journey records do not say it.');
         if (o.state !== 'unsaved') return [];
         const from = time(o.first), last = time(o.last), one = o.n === 1, early = part === 'after' && from <= T; // came in before it, and its end was only known later
-        const text = part === 'before' ? (one ? `The one before it, ${at(last, T)}, ${without(o)}.` : `The ${count(o.n)} sign offs before it ${without(o)}, the last one ${at(last, T)}.`)
+        const text = part === 'before' ? (one ? `${o.gap ? 'One' : 'The one'} before it, ${at(last, T)}, ${without(o)}.` : `${o.gap ? '' : 'The '}${count(o.n)} sign offs before it ${without(o)}, the last one ${at(last, T)}.`)
             : !one ? `${count(o.n)} others ${without(o)}, the last one ${at(last, T)}.` : early ? `One that came in before it, ${at(last, T)}, ${without(o)}. That was only known later.` : `Another one ${without(o)}.`;
         return line(text + (MORE[o.why] || ''), o.warns ? 'wait' : 'none', one ? `The journey record of that sign off, which came in ${exact(last, T)}.` : `The journey records of these ${count(o.n)} sign offs. The first one came in ${exact(from, T)}, the last one ${exact(last, T)}.`, part === 'after' && !early ? from : null);
     }
@@ -189,7 +190,7 @@ const signOffPast = (() => {
         const all = part === 'before' ? 'the sign offs before it' : 'the other sign offs';
         if (o.state === 'unread') return `${all} ${{ read: 'could not be read', old: 'are no longer kept' }[o.why] || 'are not known'}`;
         if (o.state !== 'unsaved') return '';
-        const who = part === 'before' ? (o.n === 1 ? 'the sign off before it' : `the ${count(o.n)} sign offs before it`) : o.n === 1 ? 'another sign off' : `${count(o.n)} ${more ? 'more ' : ''}sign offs`;
+        const who = part === 'before' ? (o.n === 1 ? `${o.gap ? 'a' : 'the'} sign off before it` : `${o.gap ? '' : 'the '}${count(o.n)} sign offs before it`) : o.n === 1 ? 'another sign off' : `${count(o.n)} ${more ? 'more ' : ''}sign offs`;
         return `${who} ${without(o)}${until !== 'now' ? until : o.n === 1 ? '' : ' so far'}`;
     }
     // two pieces with the same end are one: "the faults and the other sign offs could not be read"
