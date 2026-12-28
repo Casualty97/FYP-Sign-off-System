@@ -313,7 +313,7 @@ function treeAdjSame(now, saved) {
         const b = Number(saved);
         if (Number.isFinite(a) && Number.isFinite(b)) return Math.abs(a - b) < 1e-6;
     }
-    return String(now ?? '').trim().toLowerCase() === String(saved ?? '').trim().toLowerCase();
+    return [now, saved].map((text) => String(text ?? '').trim().replace(/^#[0-9a-f]+$/i, (colour) => colour.toLowerCase())).reduce((a, b) => a === b); // <Jun Kai/> a title in capitals is another title
 }
 
 // The paths of one fold that differ from what the server has. A setting the server has no value for yet (an older
@@ -802,6 +802,7 @@ async function treeAdjDiscard() {
     if (!folds.length) return;
     const named = treeAdjNamed(folds, treeAdjChangeMap(folds));
     const yes = await uiConfirm({ title: 'Discard your changes?', message: `These go back to the saved settings: ${named.map(treeAdjFoldName).join(', ')}.`, confirmText: 'Discard', danger: true });
+    if (yes) unsavedDrop(); // <Jun Kai/> or the loads below would keep what was typed (unsaved.js)
     if (!yes || await treeAdjFileCameBack()) return;
     // his loaders, as when the page opens (navigation.js)
     ['initTreeStageMode', 'loadTreeStageSelection', 'loadTreeTitleSettings', 'updateAutoStagePreview', 'loadTree3dSettings', 'loadParameters', 'loadAvailableTreeBackgrounds']

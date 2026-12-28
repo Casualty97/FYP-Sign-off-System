@@ -6,7 +6,8 @@
 // <Jun Kai start>
 const { createOneRead } = require('./oneRead');
 const { saveState } = require('../trace/saveState');
-const { NEAR_MS, CLOCK_MS } = require('../trace/bothSides');
+const { LIMITS } = require('../../core/commitCheck');
+const { NEAR_MS, CLOCK_MS, STILL_MS, onceEach, pairsOf } = require('../trace/bothSides');
 const { KEEP_DAYS } = require('../trace/traceStore');
 
 const NEWEST = 200;
@@ -17,13 +18,38 @@ const SECOND = 1000;
 const AHEAD_MS = 60 * SECOND;
 // a sign off that came in this long ago has its journey in the table, or the table did not take it
 const HELD_MS = 30 * SECOND;
-const DAY = 24 * 60 * 60 * SECOND;
+const HOUR = 60 * 60 * SECOND, DAY = 24 * HOUR;
 // how far back the look for saved feedback goes when no journey of a saved one is left
 const EVER_MS = 10 * 365 * DAY;
 
 // a sign off over the daily limit was answered as it should be. A row that only a wall screen wrote has no received_at
+const REAL = "COALESCE(outcome, '') <> 'daily_limit' ORDER BY received_at DESC, id DESC LIMIT";
 const NEWEST_SQL = `SELECT received_at, outcome, feedback_id, save_ms FROM submission_traces
-    WHERE received_at IS NOT NULL AND COALESCE(outcome, '') <> 'daily_limit' ORDER BY received_at DESC, id DESC LIMIT ${NEWEST}`;
+    WHERE received_at IS NOT NULL AND ${REAL} ${NEWEST}`;
+// for the sheet of one sign off (others): the ones up to its answer, with two more for its own row, and the ones after it
+const WINDOW_MAX = 2001;
+const COLUMNS = 'SELECT id, server, received_at, line_ms, gate_ms, save_ms, committed_at, outcome, feedback_id FROM submission_traces WHERE';
+const BEFORE_SQL = `${COLUMNS} received_at <= ? AND ${REAL} ${NEWEST + 2}`;
+const AFTER_SQL = `${COLUMNS} received_at > ? AND received_at <= ? AND ${REAL} ${WINDOW_MAX}`;
+const LATER_SQL = 'SELECT id FROM submission_traces WHERE received_at > ? LIMIT 1';
+
+// The sign offs in a row without a save, up to the last saved one. rows: [{ t, save }], newest first. A journey can be lost although its
+// feedback was saved, so only what came in after the newest of these (last) is without a save for sure. ever and to: the
+// stretch in which these are looked for when no saved one is in rows (none). cut: that list was cut, and nothing in it says how it was
+async function inARow(rows, ever, to, savedAlone, run) {
+    const saved = rows.findIndex((row) => row.save === 'saved'), none = saved < 0;
+    const missed = (none ? rows : rows.slice(0, saved)).map((row) => ({ t: row.t, unknown: row.save === 'unknown' }));
+    if (!missed.length && !none) return { missed, none, last: null, cut: false };
+    const alone = await savedAlone(none ? ever : missed[missed.length - 1].t - SECOND, to, run), last = alone.rows.length ? alone.rows[0].t : alone.cut;
+    return { missed: last === null ? missed : missed.filter((row) => row.t > last + NEAR_MS), none, last, cut: !alone.rows.length && alone.cut !== null };
+}
+
+// what this server knows besides the table
+const here = {
+    recording: () => require('../trace/traceStore').tracingOn(),
+    savedAlone: (...args) => require('../trace/bothSides').savedAlone(...args),
+    held: (from, to) => ['unrecorded', 'unanswered'].reduce((sum, name) => sum + require('../trace/traceStore')[name](from, to), 0)
+};
 
 // The newest sign offs up to the last one that was saved. state:
 //   read    missed: the ones in a row without a save, newest first: [{ t, unknown }], at most 200. unknown: nobody saw the end, so
@@ -39,21 +65,13 @@ const NEWEST_SQL = `SELECT received_at, outcome, feedback_id, save_ms FROM submi
 async function read({ run, savedAlone, now, held = () => 0 }) {
     const rows = (await run(NEWEST_SQL, [])).map((row) => ({ t: new Date(row.received_at).getTime(), save: saveState(row) })).filter((row) => Number.isFinite(row.t));
     if (rows.length && rows[0].t > now + AHEAD_MS) return { state: 'unread', why: 'clock' };
-    const saved = rows.findIndex((row) => row.save === 'saved'), newest = rows.find((row) => row.save !== 'saved');
-    let missed = (saved < 0 ? rows : rows.slice(0, saved)).map((row) => ({ t: row.t, unknown: row.save === 'unknown' }));
-    let last = null;
-    if (missed.length || saved < 0) {
-        // A journey can be lost although its feedback was saved. Only what came in after the newest of these is without a save for
-        // sure. The database can be on another PC, so its clock gets some room
-        const alone = await savedAlone(saved < 0 ? now - EVER_MS : missed[missed.length - 1].t - SECOND, now + CLOCK_MS, run);
-        last = alone.rows.length ? alone.rows[0].t : alone.cut;
-        if (last !== null) missed = missed.filter((row) => row.t > last + NEAR_MS);
-        if (missed.length < UNSAVED_IN_A_ROW) {
-            const old = saved < 0 && last !== null && last < now - KEEP_DAYS * DAY;
-            if (old && !missed.length) return { state: 'unread', why: 'old' };
-            // the list was cut, and nothing in it says how it was before
-            if (!old && !alone.rows.length && alone.cut !== null) return { state: 'unread', why: 'read' };
-        }
+    // the database can be on another PC, so its clock gets some room
+    const { missed, none, last, cut } = await inARow(rows, now - EVER_MS, now + CLOCK_MS, savedAlone, run), newest = rows.find((row) => row.save !== 'saved');
+    if (missed.length < UNSAVED_IN_A_ROW) {
+        const old = none && last !== null && last < now - KEEP_DAYS * DAY;
+        if (old && !missed.length) return { state: 'unread', why: 'old' };
+        // the list was cut, and nothing in it says how it was before
+        if (!old && cut) return { state: 'unread', why: 'read' };
     }
     if (missed.length < UNSAVED_IN_A_ROW && held(rows.length ? rows[0].t + 1 : 0, now - HELD_MS) > 0) return { state: 'unread', why: 'waiting' };
     return { state: 'read', missed, any: rows.length > 0 || last !== null, failedAt: newest ? newest.t : null };
@@ -89,6 +107,79 @@ function count(got, faults = []) {
     return { ...said, state: 'unsaved', warns, unknown: missed.filter((row) => row.unknown).length, first: at(missed[n - 1]), last: at(missed[0]) };
 }
 
+// The other sign offs around one sign off, for the two past parts of its sheet (trace/signOffPast.js): { before, after }, or null when
+// they could not be read. Both have the answer of count(), and each sign off without a save counts in one of them:
+//   before  the ones in a row up to at, the moment when its answer went out, as far as the kiosk knew their end by then. gap: one
+//           whose end was not known then came in after the oldest of them
+//   after   the others that came in up to until. first and last can lie before at, when the end was only known after it. warns: 3 in a row
+// why beside a number: others can be missing. own: its row, which counts in neither. now: the time of the reading
+const msOf = (v) => (v === null || v === undefined ? null : new Date(v).getTime());
+// When the kiosk knew how a sign off ended. Without the time of its save nobody saw the end, and from HELD_MS on it counts as not known
+const endOf = (r) => (r.save_ms === null || r.save_ms === undefined ? r.t + HELD_MS : r.t + ['line_ms', 'gate_ms', 'save_ms'].reduce((sum, key) => sum + Number(r[key] || 0), 0));
+// The longest row without a save in a list of { t, saved, here }. Only a row that reaches one with here counts
+function longest(line) {
+    let row = 0, most = 0, reached = false;
+    for (const r of [...line].sort((a, b) => a.t - b.t)) {
+        row = r.saved ? 0 : row + 1;
+        reached = !r.saved && (reached || !!r.here);
+        if (reached) most = Math.max(most, row);
+    }
+    return most;
+}
+// The server looks for the end of a commit for up to STILL_MS, and no row says when it was found: a feedback that was saved
+// although its answer did not say so, and an error, or a screen that left, after the time that the visitor waits for it
+const foundLater = (r) => (['error', 'client_gone'].includes(r.outcome) && Number(r.save_ms) >= LIMITS.visitor.forMs) || (r.save === 'saved' && ['error', 'saved_late', 'save_unknown'].includes(r.outcome));
+
+async function others({ run, own, at, until, now, savedAlone = here.savedAlone, held = here.held, recording = here.recording }) {
+    try {
+        const to = Math.min(now, until), isOwn = (r) => r.server === own.server && r.t === msOf(own.received_at); // a late save gives it a new row
+        // while the hour is not over, a row ahead of now shows that the clock was set back
+        const early = await run(BEFORE_SQL, [new Date(at)]), late = await run(AFTER_SQL, [new Date(at), new Date(to < until ? now + EVER_MS : until)]);
+        const ahead = late.length > 0 && msOf(late[0].received_at) > now + AHEAD_MS, full = late.length >= WINDOW_MAX;
+        const rows = onceEach([...late, ...early]).map((r) => ({ ...r, t: msOf(r.received_at), save: saveState(r) })).filter((r) => !isOwn(r));
+        // this sign off stands in the row for the warning too, when it was not saved. One that the daily limit stopped does not count
+        const mine = own.outcome === 'daily_limit' ? [] : [{ t: msOf(own.received_at), saved: saveState(own) === 'saved' }], mineToo = mine.length && !mine[0].saved && endOf({ ...own, t: mine[0].t }) <= at ? 1 : 0;
+        let inRow = new Set(); // the times of the ones that the first part counts
+        return { before: await beforeIt(rows.filter((r) => r.t <= at)), after: ahead ? unread('clock') : full ? unread('read') : await afterIt(rows) };
+
+        async function beforeIt(all) {
+            const open = (r) => foundLater(r) && r.t + STILL_MS > at, known = (r) => (r.save === 'saved' ? !open(r) && (msOf(r.committed_at) ?? endOf(r)) <= at : endOf(r) <= at);
+            const list = all.filter(known).slice(0, NEWEST).map((r) => ({ t: r.t, save: r.save !== 'saved' && open(r) ? 'unknown' : r.save }));
+            if (!list.length && held(0, at - HELD_MS) > 0) return unread('waiting');
+            // the clean up took what came before it
+            if (!list.length) return at <= now - KEEP_DAYS * DAY + HOUR ? unread('old') : answer([], false);
+            const { missed, cut } = await inARow(list, list[list.length - 1].t - SECOND, at, savedAlone, run);
+            if (missed.length < UNSAVED_IN_A_ROW && cut) return unread('read');
+            if (missed.length < UNSAVED_IN_A_ROW && held(list[0].t + 1, at - HELD_MS) > 0) return unread('waiting');
+            const oldest = missed.length ? missed[missed.length - 1].t : at;
+            inRow = new Set(missed.map((r) => r.t));
+            // one that came while this one was being saved did not come before it
+            const during = missed.filter((r) => r.t > msOf(own.received_at)).length;
+            // one that was saved ends the row, also when that was only known later
+            const line = [...missed.map((r) => ({ t: r.t, here: true, saved: false })), ...mine.filter((r) => r.saved || mineToo), ...all.filter((r) => r.save === 'saved').map((r) => ({ t: r.t, saved: true }))];
+            return { ...answer(missed, true), warns: longest(line) >= UNSAVED_IN_A_ROW, gap: during > 0 || all.some((r) => r.t > oldest && !known(r)) || held(oldest + 1, at) > 0 };
+        }
+
+        async function afterIt(all) {
+            const missed = all.filter((r) => r.save !== 'saved' && !(r.t <= at && endOf(r) <= at)), came = all.filter((r) => r.t > at || missed.includes(r));
+            // one whose end nobody saw can be a saved feedback without a journey. Asked for from this
+            // sign off on, because the ones that the first part counts have none after them
+            const since = Math.min(...missed.map((r) => r.t), msOf(own.received_at)) - NEAR_MS;
+            const alone = missed.length ? await savedAlone(since, to + STILL_MS, run) : { rows: [], cut: null };
+            if (alone.cut !== null) return unread('read');
+            const both = pairsOf(came, alone.rows, missed.length ? since : at, to + STILL_MS), late = new Set(both.found.slice(0, both.pairs).map((u) => u.r)), left = missed.filter((r) => !late.has(r));
+            const why = !recording() && !(await run(LATER_SQL, [new Date(to)])).length ? 'off' : held(at - HELD_MS + 1, Math.min(to, now - HELD_MS)) > 0 ? 'waiting' : null;
+            if (!left.length) return why ? unread(why) : answer([], came.length > 0);
+            // the longest row without a save that has one of this part. It can begin in the first part and go over this sign off. A
+            // saved one without a journey ends it, with the room of inARow
+            const line = [...all.map((r) => { const here = came.includes(r); return { t: r.t, here, saved: here ? r.save === 'saved' || late.has(r) : !inRow.has(r.t) }; }), ...mine, ...both.alone.flatMap((f) => [f.t, f.t + NEAR_MS]).map((t) => ({ t, saved: true }))];
+            return { ...answer(left.map((r) => ({ t: r.t, unknown: r.save === 'unknown' })), true), why, warns: longest(line) >= UNSAVED_IN_A_ROW };
+        }
+    } catch { return null; }
+}
+const picked = ({ state, why, n, unknown, warns, first, last }) => ({ state, why, n, unknown, warns, first, last });
+const unread = (why) => picked(count({ state: 'unread', why })), answer = (missed, any) => picked(count({ state: 'read', missed, any }));
+
 // recording(): false when nothing is recorded, state 'off' then
 function createRealSaves({ recording, run, savedAlone, held, clock = Date.now, waitMs = WAIT_MS }) {
     const oneRead = createOneRead({ waitMs });
@@ -119,12 +210,7 @@ function createRealSaves({ recording, run, savedAlone, held, clock = Date.now, w
 }
 
 // on the pool of the Recent feedback list, so a save never waits for a connection because of it
-const { now } = createRealSaves({
-    recording: () => require('../trace/traceStore').tracingOn(),
-    run: async (sql, params) => (await require('../../core/db').sidePool('twin-feed', 2).promise().query(sql, params))[0],
-    savedAlone: (...args) => require('../trace/bothSides').savedAlone(...args),
-    held: (from, to) => ['unrecorded', 'unanswered'].reduce((sum, name) => sum + require('../trace/traceStore')[name](from, to), 0)
-});
+const { now } = createRealSaves({ ...here, run: async (sql, params) => (await require('../../core/db').sidePool('twin-feed', 2).promise().query(sql, params))[0] });
 
-module.exports = { read, count, createRealSaves, now, NEWEST, NEWEST_SQL };
+module.exports = { read, count, others, createRealSaves, now, NEWEST, NEWEST_SQL, WINDOW_MAX };
 // <Jun Kai end>

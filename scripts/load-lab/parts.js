@@ -31,8 +31,8 @@ const portFree = (p) => new Promise((resolve) => {
 });
 
 // --- the throwaway copy: backend (without its settings, certificates and cache), database and package.json.
-// Nothing is linked: the server finds its packages through NODE_PATH. frontend and assets are empty folders for a lab that
-// only calls the API, and real copies for one that opens the pages.
+// Nothing is linked: the server finds its packages through NODE_PATH. A lab that opens the pages gets all of frontend and
+// assets. One that only calls the API gets the scripts of the admin page alone, because the server loads some of them too.
 function makeCopy({ pages = false, settings = {} } = {}) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), COPY_PREFIX));
     const skip = new Set(['data', 'cache', 'certs', '.env', 'node_modules'].map((n) => path.join(ROOT, 'backend', n)));
@@ -40,7 +40,7 @@ function makeCopy({ pages = false, settings = {} } = {}) {
     fs.cpSync(path.join(ROOT, 'database'), path.join(dir, 'database'), { recursive: true });
     fs.copyFileSync(path.join(ROOT, 'package.json'), path.join(dir, 'package.json'));
     for (const empty of ['frontend', 'assets', path.join('backend', 'data')]) fs.mkdirSync(path.join(dir, empty), { recursive: true });
-    if (pages) for (const folder of ['frontend', 'assets']) fs.cpSync(path.join(ROOT, folder), path.join(dir, folder), { recursive: true });
+    for (const folder of pages ? ['frontend', 'assets'] : [path.join('frontend', 'admin', 'js')]) fs.cpSync(path.join(ROOT, folder), path.join(dir, folder), { recursive: true });
     for (const [name, value] of Object.entries(settings)) fs.writeFileSync(path.join(dir, 'backend', 'data', name), JSON.stringify(value));
     return dir;
 }

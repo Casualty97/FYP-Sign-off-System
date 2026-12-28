@@ -12,16 +12,31 @@ const path = require('path');
 const crypto = require('crypto');
 const { JOBS, byHandOnBranch } = require('../../.github/scripts/ci-summary');
 const { readPages } = require('../../.github/scripts/scan-pages');
+const { makeCopy, removeCopy } = require('../../scripts/load-lab/parts');
 
 const FOLDER = path.join(__dirname, '..', '..', '.github', 'workflows');
 const linesOf = (name) => fs.readFileSync(path.join(FOLDER, name), 'utf8').split(/\r?\n/);
 
-// The jobs of ci.yml: { name: { lines, needs, condition } }. Comments are left out
+// A step, or the lines under "with:", can carry a mark (&name) and stand in another place as *name. Both places get the lines here
+function unfold(lines) {
+    const all = [...lines], marked = {};
+    for (let i = 0; i < all.length; i++) {
+        const [, start, kind, name] = /^( {6}- | {8}with: )([&*])([\w-]+)$/.exec(all[i]) || [];
+        if (!name) continue;
+        const end = all.findIndex((line, at) => at > i && line.trim() && line.search(/\S/) <= start.search(/\S/));
+        if (kind === '&') marked[name] = all.slice(i + 1, end < 0 ? all.length : end);
+        assert.ok(marked[name], `*${name} stands for nothing`);
+        const [first, ...rest] = marked[name], step = start.endsWith('- ');
+        all.splice(i, kind === '&' ? marked[name].length + 1 : 1, ...(step ? [start + first.trim(), ...rest] : ['        with:', first, ...rest]));
+    }
+    return all;
+}
+
+// The jobs of a workflow file: { name: { lines, needs, condition } }. Comments are left out
 function readJobs(lines = linesOf('ci.yml')) {
     const jobs = {};
     let job = null;
-    for (const line of lines.slice(lines.indexOf('jobs:') + 1)) {
-        if (/^\s*#/.test(line)) continue;
+    for (const line of unfold(lines.slice(lines.indexOf('jobs:') + 1).filter((one) => !/^\s*#/.test(one)))) {
         const start = /^ {2}([A-Za-z_][\w-]*):\s*(?:#.*)?$/.exec(line);
         if (start) { job = jobs[start[1]] = { lines: [], needs: [], condition: '' }; continue; }
         if (!job) continue;
@@ -33,6 +48,9 @@ function readJobs(lines = linesOf('ci.yml')) {
     return jobs;
 }
 const jobs = readJobs();
+// the same for every workflow file: [file, name of the job, job, its steps]
+const everyJob = () => fs.readdirSync(FOLDER).flatMap((file) => Object.entries(readJobs(linesOf(file))).map(([name, job]) => [file, name, job, stepsOf(name, { [name]: job })]));
+const isCheckout = (step) => step.some((line) => /^uses: actions\/checkout@/.test(line));
 
 // Works out an "if:" of the workflow for one kind of run. Only the few words these conditions use are known here
 function runs(condition, { event, actor, areas, ref, scope }) {
@@ -119,12 +137,36 @@ test('a job only asks about the result of jobs it waits for: any other answer is
     for (const [name, job] of Object.entries(jobs)) for (const other of job.needs) assert.ok(jobs[other], `${name} waits for ${other}, which is no job`);
 });
 
-test('only the first try of the MySQL setup may fail without ending its job, and it is done again', () => {
-    const found = Object.entries(jobs).flatMap(([name, job]) => job.lines.map((line, i) => [name, job.lines[i - 3], line]).filter(([, , line]) => /continue-on-error/.test(line)));
-    assert.equal(found.length, 1);
-    assert.equal(found[0][0], 'smoke');
-    assert.equal(found[0][1].trim(), '- id: mysql-first-try');
-    assert.ok(jobs.smoke.lines.some((line) => line.trim() === "- if: steps.mysql-first-try.outcome == 'failure'"));
+test('only a first try may fail without ending its job, and the step after it does the same thing again', () => {
+    const tries = [], others = [];
+    let said = 0;
+    for (const [file, name, job, steps] of everyJob()) {
+        said += job.lines.filter((line) => line.includes('continue-on-error')).length;
+        steps.forEach((step, i) => {
+            if (!step.includes('continue-on-error: true')) return;
+            const id = (step.find((line) => line.startsWith('id: ')) || '').slice(4);
+            if (!id.endsWith('-first-try')) { others.push(`${file} ${name}: ${step.find((line) => line.startsWith('name: '))}`); return; }
+            tries.push(`${file} ${name}: ${id}`);
+            assert.deepEqual(steps[i + 1], [`if: steps.${id}.outcome == 'failure'`, ...step.filter((line) => !/^(id|if|continue-on-error): /.test(line))], `${file} ${name}: the step after ${id} is not its second try`);
+        });
+    }
+    assert.deepEqual(tries.sort(), ['capacity.yml capacity: checkout-first-try', 'capacity.yml long-run: checkout-first-try',
+        'ci.yml installer-checks: checkout-first-try', 'ci.yml package: checkout-first-try', 'ci.yml power-cut: checkout-first-try', 'ci.yml put-back: checkout-first-try',
+        'ci.yml smoke: checkout-first-try', 'ci.yml smoke: mysql-first-try', 'ci.yml unit-windows: checkout-first-try', 'release.yml build: checkout-first-try']);
+    // neither of these two can stop a merge: the hourly upload of the long run, and the weekly look that opens an issue
+    assert.deepEqual(others.sort(), [...Array(6).fill('capacity.yml long-run: name: Keep the rows so far'),
+        'maintenance.yml audit-and-links: name: Check that every pinned CDN file still exists', 'maintenance.yml audit-and-links: name: npm audit (high and critical)']);
+    assert.equal(said, tries.length + others.length, 'continue-on-error stands in another place too');
+});
+
+test('git can freeze on Windows, so every checkout there has a time limit and one second try', () => {
+    const found = [], rules = (step) => step.filter((line) => /^(id|if|timeout-minutes|continue-on-error): /.test(line));
+    for (const [file, name, job, steps] of everyJob()) {
+        if (job.lines.includes('    runs-on: ubuntu-latest')) continue;
+        found.push(`${file} ${name}`);
+        assert.deepEqual(steps.filter(isCheckout).map(rules), [['id: checkout-first-try', 'timeout-minutes: 3', 'continue-on-error: true'], ["if: steps.checkout-first-try.outcome == 'failure'", 'timeout-minutes: 3']], `${file} ${name}`);
+    }
+    assert.deepEqual(found.sort(), ['capacity.yml capacity', 'capacity.yml long-run', 'ci.yml installer-checks', 'ci.yml package', 'ci.yml power-cut', 'ci.yml put-back', 'ci.yml smoke', 'ci.yml unit-windows', 'release.yml build']);
 });
 
 test('the unit tests and the long install tests run in parts that together are the whole, and every part passes on what it ran', () => {
@@ -145,13 +187,14 @@ test('the unit tests and the long install tests run in parts that together are t
 
 test('a download that stands still is given up only where the checkout step tries it again', () => {
     let full = 0, sparse = 0;
-    for (const name of Object.keys(jobs)) for (const step of stepsOf(name).filter((lines) => /^uses: actions\/checkout@/.test(lines[0]))) {
+    for (const name of Object.keys(jobs)) for (const step of stepsOf(name).filter(isCheckout)) {
         const gives = step.some((line) => /^env: \{ GIT_HTTP_LOW_SPEED_LIMIT: '1000', GIT_HTTP_LOW_SPEED_TIME: '30' \}/.test(line)), part = step.some((line) => line.startsWith('sparse-checkout: '));
         if (part) sparse++; else full++;
         assert.equal(gives, !part, name);
     }
-    assert.ok(full >= 6 && sparse >= 9, `${full} full, ${sparse} sparse`);
-    assert.equal(linesOf('ci.yml').join(' ').split('GIT_HTTP_LOW_SPEED_TIME:').length - 1, full, 'nowhere else, because a setting for a whole job reaches a sparse checkout too');
+    assert.deepEqual({ full, sparse }, { full: 10, sparse: 12 });
+    const head = linesOf('ci.yml').slice(0, linesOf('ci.yml').indexOf('jobs:')), everyLine = [...head, ...Object.values(jobs).flatMap((job) => job.lines)];
+    assert.equal(everyLine.filter((line) => line.includes('GIT_HTTP_LOW_SPEED_TIME:')).length, full, 'nowhere else, because a setting for a whole job reaches a sparse checkout too');
 });
 
 test('two runners of one job never upload their files under the same name, because GitHub refuses the second one', () => {
@@ -185,8 +228,8 @@ test('the page scan works through the same list of pages that its report expects
 
 // ---------------------------------------------------------------- each check is still the whole check
 // the steps of a job, each a list of its trimmed lines without the comments
-function stepsOf(name) {
-    const lines = jobs[name].lines, steps = [];
+function stepsOf(name, from = jobs) {
+    const lines = from[name].lines, steps = [];
     for (const line of lines.slice(lines.indexOf('    steps:') + 1)) {
         if (/^ {6}- /.test(line)) steps.push([]);
         if (steps.length && line.trim()) steps.at(-1).push(line.trim().replace(/^- /, '').replace(/ # .*$/, ''));
@@ -231,10 +274,12 @@ test('a step with a condition, and a command that may fail, are only the ones li
     assert.deepEqual(list(/^if: /), [
         'app-scan: if: always()', 'app-scan: if: always()',
         "ci-summary: if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')",
-        'package: if: always()', 'package: if: failure()', 'package: if: failure()',
-        'put-back: if: failure()', 'put-back: if: failure()',
+        "installer-checks: if: steps.checkout-first-try.outcome == 'failure'",
+        'package: if: always()', 'package: if: failure()', 'package: if: failure()', "package: if: steps.checkout-first-try.outcome == 'failure'", "power-cut: if: steps.checkout-first-try.outcome == 'failure'",
+        'put-back: if: failure()', 'put-back: if: failure()', "put-back: if: steps.checkout-first-try.outcome == 'failure'",
         'smoke: if: always()', "smoke: if: runner.os != 'Windows' || steps.win-mysql.outputs.started != 'true'",
-        "smoke: if: runner.os == 'Windows'", "smoke: if: runner.os == 'Windows'", "smoke: if: steps.mysql-first-try.outcome == 'failure'",
+        "smoke: if: runner.os == 'Windows'", "smoke: if: runner.os == 'Windows'", "smoke: if: steps.checkout-first-try.outcome == 'failure'", "smoke: if: steps.mysql-first-try.outcome == 'failure'",
+        "unit-windows: if: steps.checkout-first-try.outcome == 'failure'",
     ]);
     assert.deepEqual(list(/\|\| (true|:|echo|exit 0)(\s|$)/), ['dependency-audit: npm audit --json > npm-audit.json || true']);
     assert.deepEqual([...new Set(list(/^node-version/).map((line) => line.split(': ').slice(1).join(': ')))], ['node-version-file: .nvmrc']);
@@ -316,6 +361,15 @@ test('the package holds every file that the two servers load with a plain requir
     assert.ok(files.length > 150, `${files.length} files`);
 });
 
+test('the load lab copies every file that the two servers load, and its run on GitHub checks them out', () => {
+    const files = [...loadedBy(['backend/server.js', 'backend/kioskServer.js']).keys()], copy = makeCopy();
+    try {
+        assert.deepEqual(files.filter((file) => !fs.existsSync(path.join(copy, file))), [], 'makeCopy in scripts/load-lab/parts.js leaves them out, so the server of the lab would not start');
+    } finally { removeCopy(copy); }
+    const checkout = stepsOf('capacity', readJobs(linesOf('capacity.yml'))).find(isCheckout), folders = checkout.slice(checkout.indexOf('sparse-checkout: |') + 1);
+    assert.deepEqual(files.filter((file) => !folders.some((folder) => file.startsWith(`${folder}/`))), [], 'add their folder to the checkout of the job capacity');
+});
+
 // Every job, and the head of each file, with a fingerprint of all its lines except comments and the versions of the actions
 // (an action that is pinned to a commit counts with it).
 // The tests above know the known traps. This one makes sure that no other edit goes through without anybody looking:
@@ -328,26 +382,26 @@ const FINGERPRINTS = {
         'secret-scan': '097c3b5b069e',
         'static': 'cc4099492bb0',
         'unit': '58a1401bd08f',
-        'unit-windows': 'c8a02b7aafef',
-        'smoke': '0fe0bc2ca4b8',
+        'unit-windows': 'd39595572600',
+        'smoke': '14c7551b4ada',
         'dependency-audit': 'a85d6434052f',
         'code-scan': '2c756f0f8aaa',
         'app-scan': 'a03cf3debc2d',
-        'installer-checks': 'bffb0ba60118',
-        'package': '4f0c4d592a8e',
-        'power-cut': '729747d674ad',
-        'put-back': '2850325224fc',
+        'installer-checks': '2bb389ce79d5',
+        'package': 'daaa561674f1',
+        'power-cut': 'c407c959eaca',
+        'put-back': 'fea2dfc9eace',
         'ci-summary': '9131219f81c7',
         'scan-summary': 'b08f647e51e7',
     },
     'release.yml': {
         'head': '5bbaa6d95c16',
-        'build': 'c8252d754549',
+        'build': '343aa34a5fc7',
     },
     'capacity.yml': {
         'head': 'e8c5b9717d69',
-        'capacity': '8dfdbd8b5723',
-        'long-run': '84fe6a70312d',
+        'capacity': 'aa3e1038b428',
+        'long-run': '7729a15cd36a',
     },
     'maintenance.yml': {
         'head': 'cd1211cea2ef',

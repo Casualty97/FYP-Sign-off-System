@@ -599,30 +599,31 @@ const dashboardWidgets = (function () {
                 }).join('') + '</div>';
             }
         },
-        // how long until the project drive is full, from the same forecast as the Hardware page
+        // how long until the project drive is full: disk.left, in the words every page has from the server (backend maintenance/predict.js)
         forecast: {
-            icon: 'disk', tone: 'graphite', page: 'hardware', needs: () => ['hwSeries', 'overview'],
+            icon: 'disk', tone: 'graphite', page: 'hardware', needs: () => ['hwSeries'],
             render: (it) => {
                 const state = waiting('hwSeries');
                 if (state) return instead(state, 'The disk forecast');
                 const series = got('hwSeries').value, forecast = series.forecast || {}, disk = forecast.disk;
-                if (!disk) {
+                if (!disk || !disk.left) {
                     // the same wait as the Hardware and Maintenance pages: a full date only once the readings span diskWait.readyDays
-                    const wait = forecast.diskWait || {}, need = count(wait.readyDays) || 6;
+                    if (disk || !forecast.diskWait) return say('The disk readings could not be read just now.');
+                    const wait = forecast.diskWait, need = count(wait.readyDays) || 6;
                     const have = Math.min(need, Math.max(0, Math.floor(count(wait.recordedDays) || 0))), more = Math.max(1, need - have);
                     return say('Forecast not ready: needs ' + more + ' more ' + (more === 1 ? 'day' : 'days') + ' of disk readings (' + have + ' of ' + need + ' recorded).');
                 }
-                const days = disk.daysUntilFull === null || disk.daysUntilFull === undefined ? null : Math.max(0, Math.round(Number(disk.daysUntilFull)));
-                // an estimate from readings more than a day old says from when it is (disk.stale, forecast.ageOf on the server)
-                const old = disk.stale ? 'last estimate from ' + shortDate(disk.measuredAt) : '';
-                const head = days === null ? word('Not growing') : disk.passed ? word('Date passed') : days > 3650 ? word('10+ years') : value(days, days === 1 ? 'day' : 'days');
+                const left = disk.left, time = !['none', 'over', 'due'].includes(left.kind), up = left.text.charAt(0).toUpperCase() + left.text.slice(1);
+                // an estimate from readings more than a day old says when the disk was last read (disk.stale, forecast.ageOf on the server)
+                const old = disk.stale ? 'last read ' + shortDate(disk.measuredAt) : '';
+                const head = left.n === null ? word(up) : value(left.n, left.unit);
                 const free = count(disk.totalGb) ? Math.max(0, count(disk.totalGb) - count(disk.lastUsedGb)).toFixed(0) + ' of ' + count(disk.totalGb).toFixed(0) + ' GB free' : '';
                 const read = (series.points || []).filter((p) => typeof p.disk === 'number'), used = read.map((p) => p.disk);
                 const tips = read.map((p) => Math.round(p.disk) + '% used|' + shortDate(p.t) + ', ' + clock(p.t));
-                // the rough range of the Maintenance page beside the number, when it is about the same estimate
-                const est = got('overview').value && got('overview').value.disk, range = est && !old && !disk.passed && days !== null && Math.round(Number(est.days)) === days && Number.isFinite(est.daysLow) && est.daysLow !== est.daysHigh
-                    ? Number.isFinite(est.daysHigh) && est.daysHigh <= 3650 ? ' (' + est.daysLow + ' to ' + est.daysHigh + ')' : ' (not before ' + est.daysLow + ')' : '';
-                return stat(it.size, head, (days === null ? 'the disk is not filling up' : disk.passed ? 'the estimated full date is over' : 'until the disk is full') + range + (old ? ', ' + old : ''), used.length >= 2 ? line(used, 100, false, tips) : '', old ? '' : esc(free));
+                // the rough range of the estimate always stands beside it, or at what speed it is. A copy that is over is named on
+                // the Hardware and Maintenance pages, this card has no room for it
+                const range = !time ? '' : left.range ? ' (' + (left.unit === 'days' ? left.range.replace(/ days$/, '') : left.range) + ')' : left.kind === 'days' ? '' : ' ' + left.brief;
+                return stat(it.size, head, (left.kind === 'none' ? 'the disk is not filling up' : left.kind === 'over' ? 'the estimated full date is over' : left.kind === 'due' ? 'the estimated full date is here' : 'until the disk is full') + range + (old ? ', ' + old : ''), used.length >= 2 ? line(used, 100, false, tips) : '', old ? '' : esc(free));
             }
         },
         // the open incidents, the worst first, and the last one that closed. A closed incident is not always a fixed one

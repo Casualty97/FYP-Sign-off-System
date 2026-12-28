@@ -28,6 +28,7 @@ const playbooks = require('../../backend/features/aiops/playbooks');
 const incidents = require('../../backend/features/aiops/incidents');
 const { createFaultMail } = require('../../backend/features/aiops/faultMail');
 const { incidentPage } = require('./helpers/incidentPage');
+const diskAnswer = require('./helpers/diskAnswer');
 
 const NOW = Date.parse('2026-12-26T02:00:00Z'), ROLE = { role: 'system_admin', username: 'staff', id: 1 };
 const DESK = { name: 'RP Service Desk', reach: '+65 6510-3000' }, LINE = 'IT support: RP Service Desk, +65 6510-3000';
@@ -288,7 +289,7 @@ test('the panel of a dead database, the MySQL card and the disk forecast carry t
     vm.runInContext('mt.local = null; mtLocalPaint()', ctx);
     assert.equal(box.innerHTML, '<p>Ask IT to look at it.</p>');
     assert.match(words(vm.runInContext("renderHealthCard({ key: 'mysql', label: 'MySQL', status: 'fail' })", ctx)), new RegExp(`stopped\\.Ask IT how it is started\\.${LINE.replace('+', '\\+')}`));
-    const disk = (state) => { ctx.state = state; return words(vm.runInContext("mtlRoomState.data = { state }; mtlDisk({ state: 'filling', days: 10, daysLow: 8, daysHigh: 13, fullAt: '2026-12-26T04:00:00Z', earliestAt: '2026-12-24T04:00:00Z', latestAt: '2026-12-29T04:00:00Z', spanDays: 8, totalGb: 240, freeGb: 40, usedGb: 200, gbPerDay: 4, aheadDays: 14 })", ctx)); };
+    const disk = (state) => { Object.assign(ctx, { state, given: diskAnswer({ state: 'filling', days: 10, daysLow: 8, daysHigh: 13, fullAt: '2026-12-26T04:00:00Z', earliestAt: '2026-12-24T04:00:00Z', latestAt: '2026-12-29T04:00:00Z', spanDays: 8, totalGb: 240, freeGb: 40, usedGb: 200, gbPerDay: 4, aheadDays: 14 }) }); return words(vm.runInContext('mtlRoomState.data = { state }; mtlDisk(given)', ctx)); };
     assert.match(disk('none'), /Ask IT to free space on the server PC\.IT support: Old/);
     assert.doesNotMatch(disk('off'), /IT support/);
 });

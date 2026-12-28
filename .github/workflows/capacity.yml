@@ -43,21 +43,30 @@ jobs:
   capacity:
     if: inputs.long_legs == ''
     runs-on: windows-latest
-    timeout-minutes: 22
+    timeout-minutes: 28 # 7 and 12 for the two measurements, about 2 for the setup, up to 6 for two tries of the checkout
     env:
       DB_HOST: 127.0.0.1
       DB_PORT: '3306'
       DB_USER: kiosk_user
       DB_NAME: kiosk_loadlab # the lab refuses a name that does not end in _loadlab or _citest
     steps:
-      - uses: actions/checkout@v7
-        with:
+      # a limit and one second try, because git sometimes freezes on Windows (ci.yml says more)
+      - id: checkout-first-try
+        uses: actions/checkout@v7
+        timeout-minutes: 3
+        continue-on-error: true
+        with: &folders
           sparse-checkout: |
             backend
+            frontend/admin/js
             database
             tests
             scripts
             docs
+      - if: steps.checkout-first-try.outcome == 'failure'
+        uses: actions/checkout@v7
+        timeout-minutes: 3
+        with: *folders
       - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
@@ -142,7 +151,13 @@ jobs:
     steps:
       - name: The clock of the centre, so midnight and the schedules fall where they fall there
         run: tzutil /s "Singapore Standard Time"
-      - uses: actions/checkout@v7
+      - id: checkout-first-try
+        uses: actions/checkout@v7
+        timeout-minutes: 3
+        continue-on-error: true
+      - if: steps.checkout-first-try.outcome == 'failure'
+        uses: actions/checkout@v7
+        timeout-minutes: 3
       - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
