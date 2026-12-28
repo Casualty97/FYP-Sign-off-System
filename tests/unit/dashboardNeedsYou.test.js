@@ -179,6 +179,21 @@ test('numbers that could not be read again say from when they are, until the nex
     assert.doesNotMatch(page.html('needs'), /From \d/);
 });
 
+test('a change of the database reads the lists at once, and the next round comes a whole interval after it', () => {
+    const board = fs.readFileSync(path.join(path.dirname(FILE), 'dashboardBoard.js'), 'utf8').replace(/\r\n/g, '\n');
+    const part = (start, end) => { const from = board.indexOf(start), to = board.indexOf(end, from); assert.ok(from > 0 && to > from, start); return board.slice(from, to + end.length); };
+    const run = (ready, visibilityState) => {
+        const did = [];
+        const { again } = new Function('ready', 'document', 'tick', 'setInterval', 'clearInterval', 'EVERY', 'W', `let poll = 7;
+            ${part('    function restartPoll() {', '\n    }')}\n${part('    const again = () => { if (ready', '};')}\nreturn { again };`)(
+            ready, { visibilityState }, () => did.push('read'), (fn, ms) => { did.push('every ' + ms); return 8; }, (id) => did.push('no ' + id), 30000, { signedOut: () => false });
+        again();
+        return did;
+    };
+    assert.deepEqual(run(true, 'visible'), ['read', 'no 7', 'every 30000']);
+    assert.deepEqual([run(false, 'visible'), run(true, 'hidden')], [[], []]);
+});
+
 test('"nothing" has no green dot while one of its lists could not be read again', async () => {
     const page = await dashboard({ incidents: [], alerts: [] });
     await page.load('needs');

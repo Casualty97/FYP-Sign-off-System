@@ -4,20 +4,21 @@
 // <Jun Kai start>
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { createDatabaseWatch, EVERY_MS, AGAIN_MS, SURE_MS, PAUSE_MS } = require('../../backend/features/maintenance/databaseWatch');
+const { createDatabaseWatch, EVERY_MS, AGAIN_MS, SURE_MS, PAUSE_MS, QUIET_MS, REPEAT_MS, KEEP_STRETCHES } = require('../../backend/features/maintenance/databaseWatch');
 const { createRunner } = require('../../backend/features/maintenance/runner');
 const { REUSE_MS } = require('../../backend/features/maintenance/localView');
 
 const DAY = Date.parse('2026-12-29T02:00:00Z');
 // A watch on a clock of its own. works(t): whether the database answers a question asked at t; it takes takesMs
-function lab({ works, takesMs = 0, delayMs = 0, onDown, onBack } = {}) {
+// jumped(t): how far somebody has moved the clock of the PC by then
+function lab({ works, takesMs = 0, delayMs = 0, onDown, onBack, jumped = () => 0 } = {}) {
     let clock = 0, due = null;
     const asked = [], told = [];
     const timers = { setTimeout: (fn, ms) => { due = { fn, at: clock + ms }; return due; }, clearTimeout: () => { due = null; } };
     const watch = createDatabaseWatch({
         ask: async () => { const at = clock; asked.push(at); clock += works(at) === true ? 0 : takesMs; const answer = works(at); if (answer === 'throws') throw new Error('no pool'); return { answers: answer, reason: answer === true ? null : takesMs ? 'no-answer-in-time' : 'ECONNREFUSED' }; },
         onDown: () => { told.push(['down', clock]); return onDown && onDown(); }, onBack: () => { told.push(['back', clock]); return onBack && onBack(); },
-        now: () => clock, clock: () => DAY + clock, timers
+        now: () => clock, clock: () => DAY + clock + jumped(clock), timers
     });
     const settle = async () => { for (let i = 0; i < 8; i++) await Promise.resolve(); };
     // everything that is due up to that moment. jump: the PC slept, so the timer fires that much late
@@ -111,6 +112,109 @@ test('the outage has the time of its first failed question and of the first answ
     assert.equal(two.watch.outage().timedOut, two.watch.outage().failures);
 });
 
+// away for down ms and back for up ms, from from to to
+const flapping = (from, to, down, up) => (t) => !(t >= from && t < to && (t - from) % (down + up) < down);
+
+test('the third stretch of failed questions within a minute of the one before it is an outage, from the first one on', async () => {
+    const failsAt = (...bad) => lab({ works: (t) => !bad.includes(t) });
+    const { told, until, watch } = failsAt(10000, 23500, 37000);
+    await until(35000);
+    assert.deepEqual([told, watch.outage()], [[], null], 'two of them are no outage');
+    await until(60000);
+    assert.deepEqual(told, [['down', 37000]], 'its first failed question tells it');
+    const o = watch.outage();
+    assert.deepEqual([o.since - DAY, o.times, o.repeats, o.stretches.length, o.until], [10000, 3, true, 3, null]);
+    assert.deepEqual([o.stretches[0], o.failures], [[DAY + 10000, DAY + 13500], 3]);
+    // the same three with more than a minute in between are three hiccups
+    const apart = failsAt(10000, 83500, 157000, 230500);
+    await apart.until(400000);
+    assert.deepEqual([apart.told, apart.watch.outage(), apart.asked.includes(234000)], [[], null, true]);
+});
+
+test('a database that comes and goes is one outage, over after a minute of good answers, with one check a minute until then', async () => {
+    const end = 80000 + 8 * 80000, { told, until, watch } = lab({ works: flapping(10000, end, 40000, 40000) });
+    await until(end + 200000);
+    const kinds = told.map((x) => x[0]), of = (kind) => told.filter((x) => x[0] === kind).map((x) => x[1]);
+    assert.deepEqual(kinds.filter((k, i) => k !== kinds[i - 1]), ['down', 'back', 'down', 'back'], 'the first outage and its end at once, then one more');
+    assert.ok(of('back')[0] < 60000, 'the first return is told at once');
+    const again = of('down').slice(1), last = end - 30000; // the database is there from then on
+    assert.ok(again[0] - 90000 <= EVERY_MS, 'the second time at its first failed question');
+    for (let i = 1; i < again.length; i++) assert.ok(again[i] - again[i - 1] >= QUIET_MS, `${again[i] - again[i - 1]} ms between two checks`);
+    assert.ok(again.length > 4 && of('back')[1] - last >= QUIET_MS && of('back')[1] - last < QUIET_MS + 3 * AGAIN_MS, `over ${of('back')[1] - last} ms after the last time`);
+    const o = watch.outage(), away = o.stretches.reduce((sum, [from, to]) => sum + to - from, 0);
+    assert.deepEqual([o.times, o.awayMs, o.repeats], [o.stretches.length, away, false]);
+    assert.ok(o.times === 8 && o.until === o.stretches[7][1] && Math.abs(o.until - DAY - last) <= AGAIN_MS && away < 0.6 * (o.until - o.since));
+});
+
+test('a failed question within 5 minutes after an outage is told at once, and one after that is a hiccup again', async () => {
+    for (const [later, tells] of [[REPEAT_MS - 30000, true], [REPEAT_MS + 30000, false]]) {
+        let one = null; // the first question from then on
+        const { told, until } = lab({ works: (t) => { if (one === null && t >= 50000 + later) one = t; return t !== one && (t < 10000 || t >= 50000); } });
+        await until(50000 + later + 40000);
+        assert.ok(one !== null);
+        assert.deepEqual(told.map((x) => x[0]), tells ? ['down', 'back', 'down'] : ['down', 'back'], `${later}`);
+        if (tells) assert.equal(told[2][1], one);
+    }
+});
+
+test('the length of an outage does not follow a clock that is set in the middle of it', async () => {
+    for (const minutes of [60, -60, 0]) {
+        const { until, watch } = lab({ works: (t) => t < 15000 || t >= 60000, jumped: (t) => (t > 30000 ? minutes * 60000 : 0) });
+        await until(90000);
+        const o = watch.outage();
+        assert.deepEqual([o.since - DAY, o.until - DAY, o.lastFailedAt - DAY], [20000, 62000, 58500], `${minutes} minutes`);
+        assert.deepEqual([o.stretches, o.awayMs], [[[DAY + 20000, DAY + 62000]], 42000]);
+    }
+});
+
+test('a failed path check counts for the outage it falls into, and for no other', async () => {
+    const { until, watch } = lab({ works: (t) => t < 10000 || (t >= 60000 && t < 600000) || t >= 640000 });
+    watch.pathFailed();
+    await until(13500);
+    watch.pathFailed(); // a regular check, before the outage is told
+    await until(30000);
+    assert.equal(watch.outage().pathFailures, 1);
+    watch.pathFailed();
+    await until(100000);
+    watch.pathFailed(); // after the end: it is no fault of that outage
+    assert.equal(watch.outage().pathFailures, 2);
+    await until(630000);
+    assert.equal(watch.outage().pathFailures, 0);
+});
+
+test('one good answer turns nothing green while the database comes and goes, once a path check failed too', async () => {
+    const { until, watch } = lab({ works: flapping(10000, 900000, 40000, 40000) });
+    await until(30000);
+    watch.pathFailed();
+    assert.equal(watch.shaky(), null, 'the first outage is told and ended at once');
+    await until(110000);
+    assert.equal(watch.shaky(), null, 'no path check failed in it yet');
+    watch.pathFailed();
+    await until(150000);
+    const ago = watch.shaky();
+    assert.ok(ago >= 18 && ago <= 24, `${ago} s ago`);
+    await until(5000000);
+    assert.equal(watch.shaky(), null);
+});
+
+test('a database that comes and goes for hours keeps the times of 50 stretches, and the count and the time of all', async () => {
+    const { until, watch } = lab({ works: flapping(10000, 3610000, 20000, 20000) });
+    await until(3800000);
+    const o = watch.outage();
+    assert.ok(o.times > 80 && o.stretches.length === KEEP_STRETCHES, `${o.times} times`);
+    assert.equal(o.stretches[KEEP_STRETCHES - 1][1], o.until, 'the last one goes on to the end');
+    assert.ok(o.awayMs > 1500000 && o.awayMs < 2300000, `${o.awayMs} ms`);
+});
+
+test('what was near before the PC slept is not near after it', async () => {
+    const bad = (t) => (t >= 10000 && t < 13000) || (t >= 25000 && t < 28000);
+    const { told, until } = lab({ works: (t) => !bad(t) && !(t >= 3640000 && t < 3643000) });
+    await until(40000);
+    await until(3650000, 3590000);
+    await until(3680000);
+    assert.deepEqual(told, []);
+});
+
 test('no outage is kept of a database that was not there since the start, nor of one in which the PC slept', async () => {
     const late = lab({ works: (t) => t >= 60000 });
     await late.until(90000);
@@ -188,6 +292,33 @@ test('a database that fails twice is down, and while it is known to be down it i
     assert.deepEqual([other.calls.questions, other.waited], [1, []]);
 });
 
+test('a check that an outage started leaves the time of the next regular one as it is', async () => {
+    let clock = 0;
+    const ok3 = async () => ok, runner = createRunner({ steps: { start: ok3, db: ok3, questions: ok3, save: ok3, mail: ok3 }, now: () => clock, stepGuardMs: 50 });
+    const next = () => Date.parse(runner.status().nextRunAt);
+    runner.start();
+    clock = 60000;
+    await runner.runNow({ trigger: 'timer' });
+    clock = 200000;
+    await runner.runNow({ trigger: 'database' });
+    assert.equal(next(), 360000);
+    await runner.runNow({ trigger: 'button' });
+    assert.equal(next(), 500000, 'Check now moves it, as before');
+    runner.stop();
+});
+
+test('the database step says at once that it failed, and one good answer is no pass while the database comes and goes', async () => {
+    const seen = [], look = (answer, ago, asked = []) => createRunner({
+        steps: { start: async () => ok, db: async () => { seen.push('db'); return answer; }, questions: async () => { seen.push('questions'); return ok; }, save: async () => ok, mail: async () => { seen.push('mail'); return ok; } },
+        isDown: () => true, onNoDatabase: () => seen.push('failed'), shaky: () => { asked.push(1); return ago; }, stepGuardMs: 50
+    }).runNow({ trigger: 'database' });
+    const db = (run) => run.steps.find((s) => s.key === 'db'), asked = [];
+    assert.deepEqual([(await look(down, 12, asked)).state, seen.splice(0), asked], ['down', ['db', 'failed', 'mail'], []]);
+    const run = await look(ok, 12);
+    assert.deepEqual([run.state, db(run).state, db(run).summary, seen.splice(0)], ['warn', 'warn', 'It answers now, but it comes and goes: 12 s ago it did not answer', ['db', 'questions', 'mail']]);
+    assert.deepEqual([(await look(ok, null)).state, seen.splice(0)], ['ok', ['db', 'questions', 'mail']]);
+});
+
 test('a run that is still going counts for the change only when it shows it', async () => {
     const shows = (run) => run.steps.some((s) => s.key === 'db' && s.state === 'down');
     const old = checks({ db: (n) => (n === 1 ? ok : down), isDown: () => true });
@@ -201,7 +332,7 @@ test('a run that is still going counts for the change only when it shows it', as
 
 test('the admin server runs a check at the change, and the anomaly detection after the one that ends it', async (t) => {
     const feature = (name) => require.resolve('../../backend/features/' + name);
-    const told = [], use = {}, world = { answers: false, down: true, outage: null };
+    const told = [], use = {}, world = { answers: false, down: true, outage: null, shaky: null };
     const stub = (name, exports) => {
         const file = feature(name), before = require.cache[file];
         require.cache[file] = { id: file, filename: file, loaded: true, exports };
@@ -210,12 +341,12 @@ test('the admin server runs a check at the change, and the anomaly detection aft
     const real = feature('maintenance/runner'), before = require.cache[real];
     delete require.cache[real];
     t.after(() => { require.cache[real] = before; });
-    stub('maintenance/databaseWatch', { createDatabaseWatch: (o) => Object.assign(use, o) && { start: (ms) => told.push('asks after ' + ms), isDown: () => world.down, outage: () => world.outage } });
+    stub('maintenance/databaseWatch', { createDatabaseWatch: (o) => Object.assign(use, o) && { start: (ms) => told.push('asks after ' + ms), isDown: () => world.down, pathFailed: () => told.push('path check failed'), shaky: () => world.shaky, outage: () => world.outage } });
     stub('maintenance/localView', { ping: async () => ({ answers: world.answers }) });
     stub('maintenance/wallPresence', { start() {}, state: () => null });
     stub('maintenance/checksLog', { warm() {}, save: (entry) => told.push(entry.trigger + ' ' + entry.steps.map((s) => s.key + ' ' + s.state).slice(0, 2).join(', ')) });
     stub('maintenance/realSaves', { now: async () => null });
-    stub('aiops/engine', { quiet: () => ({}), runNow: async () => { told.push('detection'); } });
+    stub('aiops/engine', { quiet: () => ({}), runNow: async (options) => { told.push('detection ' + JSON.stringify(options)); } });
     let asked = 0;
     const good = async () => ({ state: 'ok', summary: '' });
     stub('maintenance/probes', { makeRequester: () => null, startScreen: good, questions: good, mail: good, database: async () => { asked += 1; return world.answers ? good() : { state: 'down', summary: 'no answer' }; } });
@@ -226,13 +357,21 @@ test('the admin server runs a check at the change, and the anomaly detection aft
     assert.equal((await use.ask()).answers, false);
     assert.equal('outage' in runner.pathInput(), false);
     await use.onDown();
-    assert.deepEqual(told.splice(0), ['database start ok, db down']);
+    assert.deepEqual(told.splice(0), ['path check failed', 'database start ok, db down']);
     assert.equal(asked, 1, 'the watch knows it already, so the step is not tried twice');
     Object.assign(world, { answers: true, down: false });
     assert.equal((await use.ask()).answers, true);
     world.outage = { since: 1, until: 2 };
     assert.deepEqual(runner.pathInput().outage, { since: 1, until: 2 }, 'the anomaly detection reads it here');
     await use.onBack();
-    assert.deepEqual(told.splice(0), ['database start ok, db ok', 'detection']);
+    assert.deepEqual(told.splice(0), ['database start ok, db ok', 'detection {"extra":true}']);
+    // the regular check that is going when a database that came and went has stayed for a minute still says so: one more follows
+    world.shaky = 40;
+    const going = runner.runNow({ trigger: 'timer' });
+    const back = use.onBack();
+    await going;
+    world.shaky = null;
+    await back;
+    assert.deepEqual(told.splice(0), ['timer start ok, db warn', 'database start ok, db ok', 'detection {"extra":true}']);
 });
 // <Jun Kai end>
