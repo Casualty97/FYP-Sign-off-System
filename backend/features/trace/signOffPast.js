@@ -232,15 +232,16 @@ function placeOf(s, inc, read, T, saved, took, closed = null) {
     const a = own ? (before ? before.t : began) : Math.max(began, ...rounds.filter((t) => t <= T)), b = own ? after && after.t : Math.min(s.from, ...rounds.filter((t) => t > T));
     const untold = (from, to) => looks.some((r) => untoldOk(r) && r.t > from && r.t < to), all = [a, ...failed.map((r) => r.t).filter((t) => t > a && t < b), b];
     const holes = wall || !b ? [] : all.slice(1).map((t, i) => [all[i], t]).filter(([from, to]) => to - from > HOLE_MS), pause = own && holes.find(([from, to]) => from - SEC <= T && T <= to + SEC);
-    const looked = pause && looks.some((r) => ['ok', 'warn', 'down'].includes(r.state) && r.t > pause[0] && r.t < pause[1]);
+    // rowsFrom: when the rows that were read begin, because the check before a pause can be older than that
+    const rowsFrom = read.from - playback.LEAD_MS, looked = pause && looks.some((r) => ['ok', 'warn', 'down'].includes(r.state) && r.t > pause[0] && r.t < pause[1]);
     if (b && !holes.length && !untold(a, b)) return { began, good, by, last, ...sure, during: true };
     if (blind || cut || ((path ? read.walksLost : mail && read.mailLost) && s.to > read.to) || (!own && read.health === null)) return { began, good, by, last: null, ...sure, during: null, unread: true };
     // The last check that failed is only named when every check of the fault was read, up to its end or up to now, and none is missing
     // after that one, because an older time would be a wrong one. Without a failed row it is only "not recorded" when they were read
     // from began on. No row says that a check after the opening was slow, and one that surely ran after T explains nothing
     const close = s.to ?? read.at, then = row && looks.find((r) => r.t > row.t), tail = looks.filter((r) => r.bad && r.t <= close + SEC).pop();
-    const whole = inc.kind !== 'slow' && close <= readTo + SEC && (row ? row === tail && row.at - SEC <= T && (then ? then.t : close) - row.t <= HOLE_MS : began >= read.from - playback.LEAD_MS);
-    return { began, good, by, ...(own && !whole ? {} : { last }), ...sure, during: null, ...(pause && !looked ? { gap: pause } : {}) };
+    const whole = inc.kind !== 'slow' && close <= readTo + SEC && (row ? row === tail && row.at - SEC <= T && (then ? then.t : close) - row.t <= HOLE_MS : began >= rowsFrom);
+    return { began, good, by, ...(own && !whole ? {} : { last }), ...sure, during: null, ...(pause && !looked ? { gap: pause, ...(pause[0] < rowsFrom ? { gapFrom: rowsFrom } : {}) } : {}) };
 }
 
 // What the row of the sign off itself shows: the kiosk server that took it was there, and every email makes a login of its own. The

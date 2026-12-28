@@ -391,6 +391,17 @@ test('a save fault that became a photo fault: the words of then, and only the on
 
 // A round of System Health that is not due for the mail login saves what a page got since the round before (healthRecorder.js), so
 // that answer can be as old as the time between two rounds, which is 60 seconds to an hour
+test('a pause that began before the rows that are read: only the hours that were read are told', async () => {
+    // three failed checks in a row open the alarm, two of them in the evening before. The second one is not read
+    const rows = (...before) => ({ faults: [fault([opened(at(3), 'x')], KIOSK, { since: at(-960), closed: null })].map((f) => ({ ...f, since: at(-960) })), health: looks('kiosk', ...before, [2]) });
+    const { s, after } = await askedFor(rows([-960], [-955]), rowOf()), line = after.find((l) => l.includes('A check found it.'));
+    assert.deepEqual([s.during, s.gap.map(minutes), s.gapFrom === T - 110 * MIN], [null, [-960, 2], true]);
+    assert.ok(line.includes(`It was found on Thu 6:30 pm and at 10:32 am. No check of it is recorded from 8:40 am until then, so ${NOBODY}`), line);
+    // one that was read stands on the other side of the pause
+    const near = await askedFor(rows([-960], [-109]), rowOf());
+    assert.deepEqual([near.s.gap.map(minutes), near.s.gapFrom], [[-109, 2], undefined]);
+});
+
 test('how old the answer of a check of the mail login can be: 5 minutes, or the time since the round before', async () => {
     const rounds = (...list) => looks('database', ...list.map((m) => [m, 'ok'])), fails = [[50], [55]];
     const told = async (health) => { const { s } = await askedFor({ faults: [on(MAILS, 55.75, 50)], health }, rowOf({ email_state: 'failed' })); return [s.during, s.old / MIN]; };
@@ -1100,7 +1111,7 @@ test('the last check that failed is not named when none is recorded for a while 
 
 test('in words, a night without a check before this sign off', async () => {
     const { after } = await words({ faults: [on(KIOSK, 7, -16 * 60)], health: looks('kiosk', [2], [7]) }), line = after.find((l) => l.includes('A check found it.'));
-    assert.ok(line.includes(`A check found it. It was found on Thu 6:30 pm and next at 10:32 am. No check of it is recorded in between, so ${NOBODY}`), line);
+    assert.ok(line.includes(`A check found it. It was found on Thu 6:30 pm and at 10:32 am. No check of it is recorded from 8:40 am until then, so ${NOBODY}`), line);
     const { s } = await askedFor({ faults: [on(KIOSK, 7, -30)], health: looks('kiosk', [-40, 'ok'], [-30], [-8], [-3], [2], [7]) }, rowOf());
     assert.equal(s.first, undefined, 'one failed before the hole');
 });
