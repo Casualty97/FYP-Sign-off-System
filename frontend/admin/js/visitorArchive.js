@@ -2186,10 +2186,13 @@ async function vaSubmitDelete(event) {
         });
     } catch (error) {
         const dialog = document.getElementById('va-delete-dialog');
-        if (runId !== vaDeleteRunId || !dialog.open || dialog.classList.contains('is-closing')) showNotification(vaSentence(error.message), 'error');
+        const isAway = () => runId !== vaDeleteRunId || !dialog.open || dialog.classList.contains('is-closing');
+        const say = () => showNotification(vaSentence(error.message), 'error');
+        if (isAway()) say();
         else if (error.field === 'file') { // it is gone, so there is nothing left to decide here
             input.value = '';
-            vaCloseDialog('va-delete-dialog', () => { showNotification(vaSentence(error.message), 'error'); vaLoad(); });
+            await vaLoad(); // the row is redrawn first, as above
+            if (isAway()) say(); else vaCloseDialog('va-delete-dialog', say);
         } else if (error.status === 403 || error.status === 429 || error.field === 'password') vaPasswordError('va-delete-password', error.message);
         else {
             errorBox.textContent = vaSentence(error.message);

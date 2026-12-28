@@ -11,6 +11,7 @@ const LOOK_MS = 100;
 const FILE_WAIT_MS = 5 * 1000;
 const RECORDS_WAIT_MS = 60 * 1000;
 const RUN_WAIT_MS = 5 * 60 * 1000; // nobody waits at the page for the records of an archive that runs
+const WRITE_MS = 5 * 1000;
 const JUST_MS = 11 * 1000; // 10 seconds, and MySQL keeps whole seconds
 const query = async (sql, params) => (await require('../../core/db').pool.promise().query(sql, params))[0];
 const refusal = (message) => Object.assign(new Error(message), { status: 409, deletionRefused: true });
@@ -29,12 +30,19 @@ async function inTurn(work, waitMs, busy) {
 // The time of a deleted file, by the clock of MySQL: two servers can have different clocks. It is written before the file goes
 // too, because a server can stop right after that, and nobody would know that it went. isThere(): asked when the work failed
 async function ofFile(id, work, isThere) {
-    const note = () => query('UPDATE visitor_archives SET file_deleted_at = UTC_TIMESTAMP() WHERE id = ?', [id]);
+    const write = (value, params) => query({ sql: `UPDATE visitor_archives SET file_deleted_at = ${value} WHERE id = ?`, timeout: WRITE_MS }, [...params, id]);
+    const note = () => write('UTC_TIMESTAMP()', []);
     return inTurn(async (still) => {
         const [before] = await query('SELECT file_deleted_at FROM visitor_archives WHERE id = ?', [id]);
-        await note().catch(() => { throw refusal('The database did not answer, so the file was not deleted. Try again.'); });
+        const putBack = () => write('?', [before.file_deleted_at]).catch(() => {}); // the file stays
+        await note().catch(async (error) => {
+            // MySQL holds a write back while its disk is full. Then no records can go either, and a file that goes makes room
+            if (error.code === 'PROTOCOL_SEQUENCE_TIMEOUT') return;
+            await putBack(); // only the answer can be lost
+            throw refusal('The database did not answer, so the file was not deleted. Try again.');
+        });
         try { await work(still); } catch (error) {
-            if (error.status === 409 || await isThere()) await query('UPDATE visitor_archives SET file_deleted_at = ? WHERE id = ?', [before.file_deleted_at, id]).catch(() => {}); // the file stays
+            if (error.status === 409 || await isThere()) await putBack();
             throw error;
         }
         await note().catch(() => {});

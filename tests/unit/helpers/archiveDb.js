@@ -108,11 +108,12 @@ function archiveDb(folder) {
     const query = (sql, params) => later(() => [ask(main, typeof sql === 'string' ? sql : sql.sql, params, sql.timeout)]);
 
     // a connection of the side pool that holds names, as GET_LOCK does it
-    function nameQuery(connection, sql, params) {
+    function nameQuery(connection, asked, params) {
+        const { sql = asked, timeout = null } = Object(asked);
         return later(() => {
             if (db.away || (connection && connection.broken)) throw lost();
             const [name] = params || [];
-            if (name) db.asked.push({ sql, params });
+            if (name) db.asked.push({ sql, params, timeout });
             const error = name && db.before(sql, params);
             if (error) throw error;
             if (/GET_LOCK/.test(sql)) {

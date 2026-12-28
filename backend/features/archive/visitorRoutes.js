@@ -491,8 +491,8 @@ router.get('/runs/:id/copies', auth.requireAuth, auth.requireAdmin, async (req, 
 async function stillAsShown(row, inFile, shown) {
     if ((await runner.getRunRow(row.id)).file_state !== row.file_state) throw httpError(409, 'This archive file was deleted a moment ago by somebody else, or by its keep time.', 'file');
     if (shown === 0) return;
-    if (!inFile) throw httpError(409, 'It could not be checked whether the records in this file are still in the database. Nothing was deleted. Close this window and open it again.');
-    const now = await copiesOf(inFile);
+    const now = inFile && await copiesOf(inFile).catch(() => null);
+    if (!now) throw httpError(409, 'It could not be checked whether the records in this file are still in the database. Nothing was deleted. Close this window and open it again.');
     if (Number.isInteger(shown) && shown > 0 ? now.there >= shown : now.there === now.total) return;
     throw httpError(409, `Records of this file are not in the database any more, so this file may be the only copy left. Nothing was deleted.${shown === undefined ? ' Close this window and open it again. If you see this again, load the page again.' : ''}`);
 }
@@ -500,6 +500,7 @@ async function stillAsShown(row, inFile, shown) {
 router.delete('/runs/:id/file', auth.requireAuth, auth.requireAdmin, async (req, res) => {
     try {
         const row = await loadRun(req);
+        if (['deleted', 'expired'].includes(row.file_state)) throw httpError(409, 'This archive file was deleted already, by somebody else or by its keep time.', 'file'); // <Jun Kai/>
         if (runner.ACTIVE_STATUSES.includes(row.status)) throw httpError(409, 'Wait until this archive has finished.');
         if (row.file_state !== 'present') throw httpError(404, 'This archive has no file to delete.');
         await checkPassword(req, req.body ? req.body.password : undefined, 'delete-file');

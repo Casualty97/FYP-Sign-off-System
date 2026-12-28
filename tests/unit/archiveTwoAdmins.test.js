@@ -223,8 +223,44 @@ test('the time of the file cannot be written: the file stays, and the answer say
     db.before = (sql) => (/^UPDATE visitor_archives SET file_deleted_at/.test(sql) ? errorOf('ER_LOCK_WAIT_TIMEOUT') : null);
     const answer = await removeFile(id, { there: 3 });
     assert.deepEqual([answer.status, answer.body.error, zips()], [409, 'The database did not answer, so the file was not deleted. Try again.', 1]);
+    // only the answer got lost: the time was written, and it does not stay
+    const time = () => db.rows('SELECT file_deleted_at AS at FROM visitor_archives WHERE id = ?', id)[0].at;
+    for (const older of [null, '2020-06-10 03:00:00']) {
+        db.exec(`UPDATE visitor_archives SET file_deleted_at = ${older && `'${older}'`}`);
+        db.before = (sql) => {
+            if (!/^UPDATE visitor_archives SET file_deleted_at = UTC/.test(sql)) return null;
+            db.exec("UPDATE visitor_archives SET file_deleted_at = '2026-12-28 03:00:00'");
+            return errorOf('PROTOCOL_CONNECTION_LOST');
+        };
+        assert.deepEqual([(await removeFile(id, { there: 3 })).status, zips(), time()], [409, 1, older]);
+    }
     db.before = () => null;
+    // the folder is away: the older time comes back too
+    fs.renameSync(ZIPS, `${ZIPS} away`);
+    assert.deepEqual([(await removeFile(id, { there: 0 })).status, time()], [409, '2020-06-10 03:00:00']);
+    fs.renameSync(`${ZIPS} away`, ZIPS);
     assert.deepEqual([(await removeFile(id, { there: 3 })).status, zips()], [200, 0]);
+});
+
+test('the disk is full, so MySQL holds back every write: an archive file can still be deleted to make room', async () => {
+    const id = await saved();
+    db.asked.length = 0;
+    db.before = (sql) => (/^UPDATE visitor_archives SET file_deleted_at/.test(sql) ? errorOf('PROTOCOL_SEQUENCE_TIMEOUT') : null);
+    assert.deepEqual([(await removeFile(id, { there: 3 })).status, zips(), stateOf(id)], [200, 0, 'deleted']);
+    const writes = db.asked.filter(({ sql }) => /^UPDATE visitor_archives SET file_deleted_at/.test(sql));
+    assert.deepEqual(writes.map(({ timeout }) => timeout), [5000, 5000], 'before and after the file went');
+    db.before = () => null;
+});
+
+test('the connection that keeps the turn says nothing any more: nobody waits for it longer than 5 seconds', async () => {
+    const id = await saved();
+    for (const work of [() => removeFile(id, { there: 3 }), () => deleteRecords()]) {
+        db.asked.length = 0;
+        db.before = (sql) => (/IS_USED_LOCK/.test(sql) ? errorOf('PROTOCOL_SEQUENCE_TIMEOUT') : null);
+        assert.deepEqual([(await work()).status, signOffs(), zips()], [409, 3, 1]);
+        assert.deepEqual(db.asked.filter(({ sql }) => /IS_USED_LOCK/.test(sql)).map(({ timeout }) => timeout), [5000]);
+    }
+    db.before = () => null;
 });
 
 test('the connection that keeps the turn breaks: nothing is deleted without a turn', async () => {
@@ -280,6 +316,26 @@ test('two admins delete the same file: the second one is told that it is gone, a
     }
 });
 
+test('the file went before this admin pressed Delete: the page hears it in the same way', async () => {
+    const id = await saved();
+    assert.equal((await removeFile(id, { there: 3 })).status, 200);
+    for (const state of ['deleted', 'expired']) {
+        db.exec(`UPDATE visitor_archives SET file_state = '${state}'`);
+        const { status, body } = await removeFile(id, { there: 3 });
+        assert.deepEqual([status, body.field, body.error], [409, 'file', 'This archive file was deleted already, by somebody else or by its keep time.']);
+    }
+    db.exec("UPDATE visitor_archives SET file_state = 'none'");
+    assert.deepEqual([(await removeFile(id, { there: 3 })).status, (await removeFile(id, { there: 3 })).body.error], [404, 'This archive has no file to delete.']);
+});
+
+test('the database breaks while the records are counted: the answer says in words that nothing was deleted', async () => {
+    const id = await saved();
+    db.before = (sql) => (/^SELECT id, created_at FROM feedback WHERE id IN/.test(sql) ? errorOf('PROTOCOL_CONNECTION_LOST') : null);
+    const { status, body } = await removeFile(id, { there: 3 });
+    db.before = () => null;
+    assert.deepEqual([status, zips(), body.error], [409, 1, 'It could not be checked whether the records in this file are still in the database. Nothing was deleted. Close this window and open it again.']);
+});
+
 test('more records are back than the window showed: the file can go', async () => {
     const id = await saved();
     assert.deepEqual([(await removeFile(id, { there: 2 })).status, zips()], [200, 0]);
@@ -316,13 +372,14 @@ test('the keep time took the file while the window was open: the answer does not
     assert.deepEqual([status, body.error], [409, 'This archive file was deleted a moment ago by somebody else, or by its keep time.']);
 });
 
-test('the window warned that it may be the only copy: staff can delete the file, also a damaged one', async () => {
+test('the window warned that it may be the only copy: staff can delete the file, also a damaged one', async (t) => {
     const id = await saved();
     fs.writeFileSync(path.join(ZIPS, fs.readdirSync(ZIPS).find((name) => name.endsWith('.zip'))), 'damaged');
     assert.equal((await removeFile(id, { there: 3 })).status, 409, 'the window promised that the records are there, and nobody can tell now');
     assert.equal(zips(), 1);
+    const read = t.mock.method(writer, 'readArchiveData');
     assert.equal((await removeFile(id, { there: 0 })).status, 200);
-    assert.equal(zips(), 0);
+    assert.deepEqual([zips(), read.mock.callCount()], [0, 0], 'staff know it, so nobody waits for a slow drive');
 });
 
 test('a page that does not tell what its window said only deletes a file whose records are all there', async () => {
@@ -473,8 +530,13 @@ test('the page sends what its two windows showed', async () => {
     part('va-delete-password').value = 'made up';
     answers.remove = { status: 409, field: 'file', error: 'This archive file was deleted a moment ago' };
     const before = [loads, closed.length];
+    let loadedFirst = null;
+    const close = page.vaCloseDialog;
+    page.vaCloseDialog = (...args) => { loadedFirst = loads > before[0]; close(...args); };
     await page.vaSubmitDelete({ preventDefault() {} });
     assert.deepEqual([said, part('va-delete-error').hidden, part('va-delete-password').value, closed.slice(before[1]), loads - before[0]], [['This archive file was deleted a moment ago.'], true, '', ['va-delete-dialog'], 1]);
+    page.vaCloseDialog = close;
+    assert.equal(loadedFirst, true, 'the list is new before the window closes, so the keyboard focus does not go to a button that is gone');
     // a new window does not send what the one before said
     page.vaOpenDelete(1);
     part('va-delete-password').value = 'made up';

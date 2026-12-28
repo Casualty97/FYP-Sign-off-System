@@ -41,8 +41,8 @@ function hold(runId) {
     return () => { over = true; drop(); };
 }
 
-// <Jun Kai/> whether this connection still keeps the name
-const isMine = async (connection, name) => (await connection.query(`SELECT IS_USED_LOCK(${NAME}) = CONNECTION_ID() AS mine`, [name]))[0][0].mine === 1;
+// <Jun Kai/> whether this connection still keeps the name. Asked in an open transaction that holds up the kiosk, so not for long
+const isMine = async (connection, name) => (await connection.query({ sql: `SELECT IS_USED_LOCK(${NAME}) = CONNECTION_ID() AS mine`, timeout: 5000 }, [name]))[0][0].mine === 1;
 
 const isFree = async (runId) => (await pool().query(`SELECT IS_FREE_LOCK(${NAME}) AS free`, [runId]))[0][0].free === 1;
 
