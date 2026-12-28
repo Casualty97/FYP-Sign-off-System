@@ -291,7 +291,7 @@ test('Forward opens the file again, and the way back finds the sign off also whe
     await p.move(1);
     assert.equal(p.seen(), 'file over sheet');
     await p.press('[data-act="back-file"]');
-    assert.deepEqual([p.seen(), p.hash()], ['sheet', '#signoff=41']);
+    assert.deepEqual([p.seen(), p.hash(), p.key(), p.open()], ['sheet', '#signoff=41', key, ['part-then']]);
     // pressed while the sheet is still fading out: it is opened anew, and does not go away with the file
     const asked = () => p.asks.filter((a) => /signoff/.test(a.url)).length, before = asked();
     p.dialog.classList.add('is-closing');

@@ -141,10 +141,14 @@ function rfOverClose() {
 }
 
 // One step back in the history, where the sign off was opened. That step can name something else by now, because its sheet was closed
-// and Forward was pressed. Then its address is opened
+// and Forward was pressed. Then its address is opened, as a new step that knows the fault
 function rfBackTo(key) {
-    const link = '#signoff=' + key;
-    window.addEventListener('hashchange', () => { if (location.hash !== link) location.hash = link; }, { once: true });
+    const link = '#signoff=' + key, place = rf.over && { part: rf.over.part, id: rf.over.id };
+    window.addEventListener('hashchange', () => {
+        if (location.hash === link) return;
+        location.hash = link;
+        if (place) history.replaceState({ place }, '');
+    }, { once: true });
     history.back();
 }
 
