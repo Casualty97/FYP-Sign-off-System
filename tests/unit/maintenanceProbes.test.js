@@ -177,26 +177,14 @@ test('the database step names the problem: missing table, no answer, refused, or
 });
 
 test('mail follows the System Health mail check and has no time of its own', () => {
-    assert.deepEqual(probes.mail({ emailCheck: null }), { state: 'unknown', ms: null, summary: 'Not checked yet', detail: null });
-    assert.equal(probes.mail({ emailCheck: { status: 'unknown', summary: 'Not set up' } }).summary, 'Mail is not set up');
-    assert.equal(probes.mail({ emailCheck: { status: 'ok', summary: 'gmail login works' } }).state, 'ok');
-    const bad = probes.mail({ emailCheck: { status: 'down', summary: 'Login refused' } });
+    // the answers of current() in backend/features/email/state.js
+    assert.deepEqual(probes.mail({ status: 'unknown', words: 'Not checked yet' }), { state: 'unknown', ms: null, summary: 'Not checked yet', detail: null });
+    assert.deepEqual(probes.mail({ status: 'off', words: 'Mail is not set up' }), { state: 'unknown', ms: null, summary: 'Mail is not set up', detail: null });
+    assert.equal(probes.mail({ status: 'ok', words: 'Ready to send' }).state, 'ok');
+    const bad = probes.mail({ status: 'down', words: 'Login refused' });
     assert.equal(bad.state, 'warn');
     assert.equal(bad.summary, 'Not ready: Login refused');
-});
-
-test('a mail check older than its limit is neither ready nor failing: it says it was not checked recently', () => {
-    const NOW = Date.parse('2026-12-16T06:00:00Z'), MIN = 60 * 1000, LIMIT = 41 * MIN;
-    const at = (ageMs) => new Date(NOW - ageMs).toISOString();
-    for (const status of ['ok', 'down']) {
-        const recent = probes.mail({ emailCheck: { status, summary: 'Login refused', at: at(LIMIT) }, maxAgeMs: LIMIT, now: NOW });
-        assert.equal(recent.state, status === 'ok' ? 'ok' : 'warn', status);
-        const old = probes.mail({ emailCheck: { status, summary: 'Login refused', at: at(LIMIT + 1000) }, maxAgeMs: LIMIT, now: NOW });
-        assert.deepEqual([old.state, old.summary], ['unknown', 'Not checked recently'], status);
-        const noTime = probes.mail({ emailCheck: { status, summary: 'Login refused' }, maxAgeMs: LIMIT, now: NOW });
-        assert.equal(noTime.summary, 'Not checked recently', status);
-    }
-    // mail that is not set up stays "not set up", whatever its age
-    assert.equal(probes.mail({ emailCheck: { status: 'unknown', summary: '', at: at(5 * LIMIT) }, maxAgeMs: LIMIT, now: NOW }).summary, 'Mail is not set up');
+    const again = probes.mail({ status: 'warn', enter: true, words: 'The saved mail account is gone. The admin server can still send for now' });
+    assert.deepEqual([again.state, again.summary], ['warn', 'The saved mail account is gone. A System Admin has to enter it again on the Mail Account page'], 'what to do, and never "not ready" while a login works');
 });
 // <Jun Kai end>
