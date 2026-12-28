@@ -4219,9 +4219,9 @@
                                         <span class="ui-fact-hint" id="incidents-advisor-help"></span>
                                     </div>
                                     <!-- <Jun Kai start> the switch for all AI models is on the AI Settings page now -->
-                                    <p class="inc-drawer-note" id="incidents-ai-link">Every AI feature, the advisor included, can also be switched on or off on the <button type="button" class="inline-link-btn" onclick="closeIncidentSettings(); showPage('ai-settings');">AI Settings</button> page.</p>
+                                    <p class="inc-drawer-note" id="incidents-ai-link">Every AI feature, the advisor included, can also be switched on or off on the <button type="button" class="inline-link-btn" onclick="showPage('ai-settings')">AI Settings</button> page.</p>
                                     </div>
-                                    <p class="inc-drawer-note" id="incidents-ai-all-off" hidden>Fixed rules can always give the advice on an incident. To let a model on this PC do it too, see the <button type="button" class="inline-link-btn" onclick="closeIncidentSettings(); showPage('ai-settings');">AI Settings</button> page.</p>
+                                    <p class="inc-drawer-note" id="incidents-ai-all-off" hidden>Fixed rules can always give the advice on an incident. To let a model on this PC do it too, see the <button type="button" class="inline-link-btn" onclick="showPage('ai-settings')">AI Settings</button> page.</p>
                                     <!-- <Jun Kai end> -->
                                 </section>
                                 <section class="inc-drawer-section">
@@ -5699,5 +5699,6 @@
     <!-- <Jun Kai end> -->
     <script src="/admin/js/vips.js"></script>
     <script src="/admin/js/kioskReload.js"></script>
+    <script src="/admin/js/unsaved.js"></script><!-- <Jun Kai/> typed settings that are not saved; last, it stands around functions of the files above -->
 </body>
 </html>

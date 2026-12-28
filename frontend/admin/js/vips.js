@@ -265,7 +265,7 @@ async function addVip() {
     const result = await saveVipName(name);
     if (button) button.disabled = false;
     if (result.ok) {
-        if (input) input.value = '';
+        if (input && input.value.trim() === name) input.value = ''; // <Jun Kai/> not the next name, typed while this one was saved
         setVipStatus(...vipAddedText(name));
         signalTreeVipRefresh(name);
         if (typeof markTreeVip === 'function') markTreeVip(name, true);
