@@ -158,7 +158,7 @@ function goesOnAfter(now, part) {
 // counts too, but only while it goes on: from the third hour on the newest two averages have to be over the first two. A copy
 // that ended on Friday is no rise of Monday, and averages that swing a little are none either.
 // days: on a PC with office hours these 24 hours are two or three working days, and that is no more than usual. perDay: the same as
-// a speed, by the part of a day that this PC was on in its last two weeks
+// a speed per day of the calendar, by the part of the time that this PC was on
 function dayGain(list, limit, now) {
     const day = newestOf(list), alone = { gb: day.gb, days: 1, perDay: day.gb };
     if (day.hours >= 24) return alone;
@@ -169,8 +169,8 @@ function dayGain(list, limit, now) {
         if (gain / hours < paceBefore(all) / 4) return alone;
     }
     if (day.gb >= all.gb) return alone;
-    const end = list[list.length - 1].t, span = Math.min(2 * WEEK_DAYS, (end - list[0].t) / DAY_MS + 1 / 24), on = list.filter((p) => p.t > end - span * DAY_MS).length / (24 * span);
-    return { gb: all.gb, days: all.days, perDay: Math.max(day.gb, all.gb * Math.min(1, on)) };
+    const on = list.length / ((list[list.length - 1].t - list[0].t) / HOUR_MS + 1);
+    return { gb: all.gb, days: all.days, perDay: Math.max(day.gb, all.gb * on) };
 }
 
 // Whether the speed of the newest 24 hours goes on: the newest 3 still bring at least half of it, or the 24 hours before them
