@@ -9,7 +9,7 @@ const MIN = 60000, NOW = Date.parse('2026-12-28T06:00:00Z'), GB = 1024 ** 3, ago
 const kind = (part, count, m, code = null) => ({ line: `about ${part}`, count, part, at: ago(m), code });
 // the facts: lines of these kinds, a login that worked a minute ago, a quick database, room on the drive and nothing else open
 // and a sign off that was saved 2 minutes ago
-const SAVED = { state: 'saved', n: 0, warns: false, savedAt: ago(2), failedAt: null, shut: false, trial: { state: null, at: null, savedAt: null } };
+const SAVED = { state: 'saved', n: 0, warns: false, savedAt: ago(2), failedAt: null, shut: false, trial: { state: null, at: null, savedAt: null } }, ON = { ...SAVED, goes: 'test' };
 function answer(kinds, { mail = 'ready', login = 1, half = 'login', first, last = first, left = 0, staffAt = 0, ...facts } = {}) {
     const about = kinds.find((k) => k.part === 'email'), total = kinds.reduce((n, k) => n + k.count, 0), outs = [first, last].filter(Boolean).map(ago);
     return answerFor({ now: NOW, closed: false, checking: false, running: false, tries: [], tests: [], saves: SAVED, test: null, db: { ms: 12, at: ago(0) }, free: 212 * GB, open: { mail: null, database: null, disk: null }, sent: { first: outs[0] ?? null, again: outs.find((t) => t > about?.at) ?? null, last: outs[1] ?? null }, address: [], noneTaken: false, run: { at: null, faults: [] },
@@ -28,7 +28,7 @@ test('how many errors are about a part is said in words that fit the number', ()
     assert.deepEqual([earlier.others[0].found.split(':')[0], earlier.found], ['Earlier errors are about the email', 'The kiosk does not know what the newest error is about.']);
 });
 test('the answer of a refused login, with everything in it', () => {
-    const { lines, ...rest } = answer([mail(5, 3, 'EAUTH 535'), db(5, 1), none(1)], { mail: 'refused', login: 2 });
+    const { lines, ...rest } = answer([mail(5, 3, 'EAUTH 535'), db(5, 1), none(1)], { mail: 'refused', login: 2, saves: ON });
     assert.equal(lines.kinds.length, 3);
     assert.deepEqual(rest, {
         closed: false, row: 2, main: 'email', found: '5 of 11 errors are about the email: Cannot log in to the mail server.', line: null, readAt: new Date(ago(2)).toISOString(), checking: false,
@@ -81,7 +81,7 @@ test('ruled out is only what a fact speaks against, and nothing that could not b
     assert.deepEqual([out({}), out({ free: BAD }), out({ open: BAD }), out({ open: { database: 5 } }), out({ db: { ms: 500, at: NOW } }), out({ mail: 'refused' }), out({ login: 9 }), out({}, [none(3)])],
         [['drive', 'database', 'mail'], ['database', 'mail'], ['drive', 'mail'], ['drive', 'mail'], ['drive', 'mail'], ['drive', 'database'], ['drive', 'database'], ['drive', 'database']]);
     assert.equal(answer([none(3)], { open: { disk: 7 } }).ruledOut[0].fact, '212.0 GB free at 2:00 pm. An incident about this drive is open, but it is not full');
-    assert.deepEqual(what(answer([db(5, 1), none(4)], { free: BAD }).notKnown), ['What 4 of the errors mean', 'Why the errors of the database go on', 'How much is free on the drive of the kiosk']);
+    assert.deepEqual(what(answer([db(5, 1), none(4)], { free: BAD, saves: ON }).notKnown), ['What 4 of the errors mean', 'Why the errors of the database go on', 'How much is free on the drive of the kiosk']);
 });
 test('no lines give no step, and a part whose lines are over is only named while something is left', () => {
     const [empty, closed] = [answer([]), answer([], { closed: true })];

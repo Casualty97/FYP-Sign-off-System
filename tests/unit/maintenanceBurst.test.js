@@ -32,7 +32,7 @@ function pageOf({ role = 'system_admin', ai = false } = {}) {
 }
 const mail = (count, m, more) => kind('email', count, m, more), db = (count, m) => kind('database', count, m), OTHER = kind(null, 3, 1), FAILED = { failed: { count: 4, sure: 4, newest: 812 } }, GB = 1024 ** 3;
 const TEAM = 'Give the error lines to the technical team.', FILE = 'data-act="file">Open the incident file', SEND = 'Open sign off 812 and press "Send the email again".', SIGN_OFF = 'data-act="burst-signoff" data-inc="812">Open sign off 812', NOTHING = 'Nothing to repair.';
-const out = (first, last = first) => ({ sent: { first: NOW - first * MIN, again: NOW - last * MIN, last: NOW - last * MIN } }), WORKED = 'You see that it worked when', UNSAVED_FACTS = { ...SAVED, savedAt: NOW - 4 * MIN }, UNSAVED = answer([db(38, 3)], { saves: UNSAVED_FACTS });
+const out = (first, last = first) => ({ sent: { first: NOW - first * MIN, again: NOW - last * MIN, last: NOW - last * MIN } }), WORKED = 'You see that it worked when', UNSAVED_FACTS = { ...SAVED, savedAt: NOW - 4 * MIN }, ON = { ...SAVED, goes: 'test' }, UNSAVED = answer([db(38, 3)], { saves: UNSAVED_FACTS });
 
 // row: the step, the main button, what was found, and how staff see that it worked
 for (const [row, burst, step, button, found, worked] of [
@@ -45,12 +45,13 @@ for (const [row, burst, step, button, found, worked] of [
     [5, answer([mail(9, 4)], { login: 20, checking: true }), 'Wait a moment.', null, 'The email is checked again in about a minute.', 'The answer comes here by itself.'],
     [5, answer([mail(9, 4)], { login: 20, checking: true, running: true }), 'Wait a moment.', null, 'The email is being checked now.', 'The answer comes here by itself in less than a minute.'],
     [6, answer([mail(9, 1, { code: 'EMESSAGE 552' })], { half: 'email', ...FAILED }), TEAM, FILE, 'The mail server accepts the login of the kiosk, but 4 visitor emails did not go out.', WORKED],
+    [4, answer([mail(9, 1)], { half: 'email', ...out(0.5), address: [{ id: 812, at: NOW - MIN, saved: NOW - 2 * MIN, own: false, sure: true }] }), 'Look on the Feedback page whether the email address of the sign off of ', SIGN_OFF, '1 visitor email did not go out: its address was not accepted.', 'This incident closes by itself'],
     [7, answer([mail(9, 4)], FAILED), SEND, SIGN_OFF, 'The mail server accepts the login of the kiosk. Whether emails go out is not known.', WORKED],
     [8, answer([db(38, 1), OTHER], { open: { database: 5 } }), 'Open the incident of the slow database.', 'data-act="open-inc" data-inc="5">Open that incident', '38 of 41 errors are about the database, and an open incident says that it is slow.', WORKED],
     [8, answer([db(38, 1)], { db: { ms: 900, at: NOW } }), 'Open System Health and look at the card "MySQL database".', 'data-act="burst-health">Open System Health', 'it answered in 900 ms at 2:00 pm.', 'It is over when the database answers in less than 500 ms again.'],
     [9, answer([db(38, 3)]), NOTHING, null, 'The database answers again, and a sign off was saved at 1:58 pm.', 'The newest is from 1:57 pm, and no new one came. The database answered in 12 ms at 2:00 pm. | This incident closes by itself when no new errors come.'],
     [9, UNSAVED, 'Press "Check again".', 'data-act="again">Check again', 'The database answers, but no sign off was saved since its newest error.', 'You see that it worked when a sign off is saved.'],
-    [10, answer([db(38, 1)]), TEAM, FILE, 'The database answers, but its errors go on.', 'The kiosk cannot check by itself whether it is repaired.'],
+    [10, answer([db(38, 1)], { saves: ON }), TEAM, FILE, 'The database answers, but its errors go on.', 'The kiosk cannot check by itself whether it is repaired.'],
     [11, answer([kind('update', 38, 1)]), TEAM, FILE, 'All 38 errors are about a missing table or column in the database.', 'The kiosk cannot check by itself'],
     [12, answer([OTHER]), TEAM, FILE, 'The kiosk does not know what these 3 errors are about.', 'The kiosk cannot check by itself whether it is repaired. This incident closes when no new errors come, but that does not prove a repair.']
 ]) test(`row ${row}: ${found}`, () => {
@@ -69,8 +70,8 @@ test('what follows a step, the newest line and the lists of steps stand in the p
     const { draw, html } = pageOf(), has = (burst, ...parts) => { const text = draw(burst); for (const part of parts) assert.ok(text.includes(part), `${part}: ${text}`); };
     has(answer([mail(9, 4)], { ...FAILED, ...out(2) }), 'press "Send the email again". | Then do the same for the other 3: this panel names them one by one. | Why: ', 'The error linesall the same |', 'Ruled out The drive of the kiosk is full 212.0 GB free');
     has(answer([OTHER, db(9, 3)]), 'The newest line: A line about nothing known |', 'The error lines2 different texts |', 'a sign off was saved at 1:58 pm. Nothing to repair. |');
-    has(answer([mail(38, 1), OTHER, db(2, 1)], { mail: 'refused' }), 'Not known: what 3 of the errors mean. A technician has to read them. After your next step: give the error lines to the technical team. They are in the incident file, which you can print.', 'its errors go on. After your next step: give the error lines');
-    const both = pageOf(); assert.match(both.draw(answer([db(38, 1), OTHER])), /Not known: what 3 of the errors mean\. A technician has to read them\. Your next step is the right one for this too\. \| Not known/); assert.deepEqual(['technical team', 'data-act="file"'].map((part) => both.html().split('<details')[0].split(part).length), [2, 2], 'the same step is not said twice');
+    has(answer([mail(38, 1), OTHER, db(2, 1)], { mail: 'refused', saves: ON }), 'Not known: what 3 of the errors mean. A technician has to read them. After your next step: give the error lines to the technical team. They are in the incident file, which you can print.', 'its errors go on. After your next step: give the error lines');
+    const both = pageOf(); assert.match(both.draw(answer([db(38, 1), OTHER], { saves: ON })), /Not known: what 3 of the errors mean\. A technician has to read them\. Your next step is the right one for this too\. \| Not known/); assert.deepEqual(['technical team', 'data-act="file"'].map((part) => both.html().split('<details')[0].split(part).length), [2, 2], 'the same step is not said twice');
     has(answer([kind(null, 1, 1)]), 'The error lines1 error |');
     const once = pageOf(); assert.ok(!once.draw(answer([mail(38, 1), OTHER], { mail: 'refused' })).includes('The kiosk does not know'), 'the lines of no part are named once');
     assert.match(once.html(), /which you can print\.<\/small><button[^>]*data-act="file"/);
@@ -162,7 +163,7 @@ test('while the email is checked again the panel keeps its row and asks every 3 
     assert.doesNotMatch(opened.draw({ ...during }), /checked again\. \|/, 'and shows its own words while it waits');
     const refused = answer([mail(9, 4)], { mail: 'refused' }), all = pageOf(), first = all.draw(refused); // the list of steps stays too
     assert.equal(all.draw({ ...during }).replace(`${AGAIN} | `, ''), first);
-    assert.match(all.draw(answer([db(38, 1), mail(9, 4)], { login: 20, checking: true })), /Your next step \| Give the error lines.*being checked again/, 'a new row is shown at once');
+    assert.match(all.draw(answer([db(38, 1), mail(9, 4)], { login: 20, checking: true, saves: ON })), /Your next step \| Give the error lines.*being checked again/, 'a new row is shown at once');
     draw(answer([mail(38, 1)], { closed: true })); assert.match(draw({ ...during }), /Your next step \| Wait a moment\. \| Why: /, 'nor has an incident that was closed and opened again');
     draw(answer([mail(9, 4)], out(2))); at.now += 3000; assert.match(draw({ ...during }), /Your next step \| Wait a moment\. \| Why: (?!.*Nothing to repair)/, 'one more email failed: "Nothing to repair" is no step to keep');
     draw(before); at.now += 50000;
