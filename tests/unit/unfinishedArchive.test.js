@@ -288,7 +288,7 @@ test('another drive is in the place of the first one: the finished zip there is 
         assert.deepEqual([files.length, records()], [2, 0], 'the zip of the second one is the only copy');
         if (how === 'by hand') {
             const refused = await remove(first);
-            assert.deepEqual([refused.status, refused.body.error], [409, `The file with this name in the folder ${ZIPS} belongs to another archive, or cannot be read any more. It was not deleted. Connect the drive that holds the file of this archive, then open this window again.`]);
+            assert.deepEqual([refused.status, refused.body.error], [409, `The file with this name in the folder ${ZIPS} belongs to another archive, so it was not deleted. Connect the drive that holds the file of this archive, then open this window again.`]);
         } else assert.deepEqual(await runner.expireFiles({ amount: 1, unit: 'years' }), { count: 0, bytes: 0 });
         assert.deepEqual([fs.readdirSync(ZIPS), row(first).file_state, row(second).file_state], [files, 'present', 'present']);
         // a damaged zip on its own line can be deleted, as before
@@ -296,6 +296,30 @@ test('another drive is in the place of the first one: the finished zip there is 
         fs.rmSync(path.join(ZIPS, `${row(second).file_name}.sha256`));
         assert.deepEqual([(await remove(second)).status, fs.readdirSync(ZIPS)], [200, []]);
     }
+});
+
+test('the file of the same minute on another drive was deleted: its own one is named when its drive is back', async () => {
+    fresh();
+    const id = killed({ status: 'failed', stage: 'finished', state: 'partial' });
+    pullOut();
+    fs.mkdirSync(ZIPS);
+    fs.writeFileSync(path.join(ZIPS, partial(id)), 'of the other archive');
+    assert.deepEqual([(await remove(id)).status, how(id), fs.readdirSync(ZIPS)], [200, ['failed', 'deleted'], []]);
+    await recover();
+    assert.deepEqual(how(id), ['failed', 'deleted'], 'nothing is there');
+    plugIn();
+    await recover();
+    assert.deepEqual(how(id), ['failed', 'partial']);
+    assert.deepEqual([(await remove(id)).status, how(id), fs.readdirSync(ZIPS)], [200, ['failed', 'deleted'], []]);
+});
+
+test('two admins delete a finished zip that was left behind: the second one is not told that it is still there', async () => {
+    fresh();
+    const id = await run(ZIPS, { deleteAfter: false });
+    db.exec(`UPDATE visitor_archives SET status = 'failed', file_state = 'partial' WHERE id = ${id}`);
+    db.before = (sql) => { if (/^SELECT password_hash/.test(sql)) { db.before = () => null; for (const name of fs.readdirSync(ZIPS)) fs.rmSync(path.join(ZIPS, name)); } return null; };
+    const second = await remove(id);
+    assert.deepEqual([second.status, second.body.error], [409, `The file of this archive is not in the folder ${ZIPS} any more, or it cannot be read now. Nothing was deleted now. Close this window and look at the history.`]);
 });
 
 test('the drive is swapped while the password is checked: the finished zip of another archive stays', async () => {

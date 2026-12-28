@@ -93,18 +93,19 @@ const mark = (id, fields, what) => patient(() => query('UPDATE visitor_archives 
 
 let looking = false; // a drive that hangs must not collect one question after the other
 
-// Runs that ended without a file, while one is in their folder: from an older version, or from a drive that is back
+// Runs that ended without a file, or whose file was deleted, while one is in their folder: from an older version, or from a
+// drive that is back
 async function findForgotten() {
     if (looking) return;
     looking = true;
     try {
         // taken: a zip with this name that cannot be read just now is more likely the one of that finished archive
         const rows = await query(`SELECT id, folder, file_name, file_sha256, started_at, EXISTS (SELECT 1 FROM visitor_archives p WHERE p.file_state = 'present' AND p.file_name = v.file_name) AS taken
-            FROM visitor_archives v WHERE file_state = 'none' AND status IN ('failed', 'interrupted') AND folder IS NOT NULL AND file_name IS NOT NULL
+            FROM visitor_archives v WHERE file_state IN ('none', 'deleted') AND status IN ('failed', 'interrupted') AND folder IS NOT NULL AND file_name IS NOT NULL
             AND NOT EXISTS (SELECT 1 FROM visitor_archives r WHERE r.file_name = v.file_name AND r.status NOT IN ('done', 'saved', 'failed', 'interrupted'))`, []);
         for (const row of rows) {
             const left = await look(row);
-            if (left === 'whole' || left === 'unfinished' || (left === 'unknown' && !row.taken)) await query("UPDATE visitor_archives SET file_state = ? WHERE id = ? AND file_state = 'none'", [LEFT, row.id]);
+            if (left === 'whole' || left === 'unfinished' || (left === 'unknown' && !row.taken)) await query("UPDATE visitor_archives SET file_state = ? WHERE id = ? AND file_state IN ('none', 'deleted')", [LEFT, row.id]);
         }
     } catch (error) {
         console.debug(`Visitor archive: no look for unfinished files (${error.code || error.message})`);
