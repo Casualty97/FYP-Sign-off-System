@@ -162,7 +162,9 @@ function placeOf(s, inc, read, T, saved) {
     // the last check of the same row that failed: the fault can have ended after it. The row of an outage has it for its newest one
     // only (null for the others), and an older one had a last failed check at most a pause before its end (engine.js gapMs)
     const next = looks.find((r) => r.t > began && r.bad === false), failed = looks.filter((r) => r.bad && r.t >= began - SEC && (!next || r.t < next.t)), row = failed[failed.length - 1];
-    const last = !s.past ? (row ? row.t : null) : s.answeredBy !== null ? s.to : inc.lastSeen >= began && inc.lastSeen <= s.to ? inc.lastSeen : null;
+    // a row has whole seconds, rounded, so the one of the first check can have the next minute
+    const when = (r) => (Math.abs(r.t - began) <= SEC ? began : r.t);
+    const last = !s.past ? (row ? when(row) : null) : s.answeredBy !== null ? s.to : inc.lastSeen >= began && inc.lastSeen <= s.to ? inc.lastSeen : null;
     // without its rows nobody knows when the last check before the opening failed
     const until = !s.past ? (row ? row.at : own ? -Infinity : Infinity) : last ?? s.to - Math.max(5 * MIN, 3 * SEC * (Number(settings.read().intervalSeconds) || 0));
     if (works && saved !== null && (began > T || (open && began <= saved))) return { began, good, by, last, during: false, saved: true };
@@ -171,7 +173,7 @@ function placeOf(s, inc, read, T, saved) {
     if ((s.to === null && s.past) || T > until + SEC) return { began, good, by, last, during: null };
     // the two checks nearest to T that show it. What was between them no row says, because a fault can go and come back. null: the
     // time of the second one is not kept. A wall page has one time for all of it, when it last loaded the leaves
-    const found = s.past ? [began, last] : own && [(failed.filter((r) => r.by <= T).pop() || { t: began }).t, failed.find((r) => r.at >= T - SEC).t];
+    const found = s.past ? [began, last] : own && [when(failed.filter((r) => r.by <= T).pop() || { t: began }), when(failed.find((r) => r.at >= T - SEC))];
     return { began, good, by, last, during: true, ...(found ? { found } : {}) };
 }
 
