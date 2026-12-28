@@ -270,6 +270,8 @@ test('one outage has one length on every place of the page, the one of its title
         await outage(start + Math.ceil(seconds / 60 + 10) * 60000, more);
         assert.equal((await onPage(store, id, 400)).title, `Working again ${words} after it went down again`);
     }
+    // a length in the title of another fault is how long it already was when it was found
+    assert.match((await shown([QUIET], { title: 'Tablet lobby offline for 5 minutes' })).title, / after 20 min$/);
 });
 
 test('a database outage with a pause of the checks in the middle never says that the database answered in that pause', async () => {

@@ -1049,6 +1049,7 @@ test('the facts of an incident on the admin page say "No answer" for a time limi
     const facts = (anomaly) => incidentFacts({ ...anomaly, status: 'resolved' }).slice(0, 2).map((tile) => `${tile.label}: ${tile.value}`).join(', ');
     assert.equal(facts(incidents.outageAnomaly({ ...base, timedOut: 2 })), 'Database: No answer, No answer for: 6 min');
     assert.equal(facts(incidents.outageAnomaly(base)), 'Database: Down, Down for: 6 min');
+    assert.equal(facts(incidents.outageAnomaly({ ...base, about: true })), 'Database: Down, Down for: about 6 min');
     const rule = { detector: 'services', kind: 'down', subject: 'database', evidence: { status: 'down', runs: 2 } };
     assert.equal(facts({ ...rule, evidence: { ...rule.evidence, noAnswer: 1 } }), 'Database: No answer, Failed checks: 2 in a row');
     assert.equal(facts(rule), 'Database: Down, Failed checks: 2 in a row');

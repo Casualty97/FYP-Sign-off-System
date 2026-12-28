@@ -419,6 +419,9 @@ test('one outage has one length: the question every 10 seconds tells its first a
         ['it answered in between, before the last failed check', 22, 170, 22, 240, 'Database down for about 4 minutes'],
         ['another one, over before the checks failed', -200, -100, 60, 240, 'Database down for about 3 minutes'],
         ['a check passed after its first failed question', -20, 188, 60, 240, 'Database down for about 3 minutes'],
+        ['it stopped again right after its end, before a check came', 22, 50, 60, 240, 'Database down for about 3 minutes'],
+        ['another one after the last failed check', 200, 230, 60, 240, 'Database down for about 3 minutes'],
+        ['a clock that was changed: no end after the check', 22, 250, 22, 240, 'Database down for about 4 minutes'],
         ['its end is not sure yet', 22, null, 22, 240, 'Database down for about 4 minutes'],
         ['the question saw nothing', null, null, 60, 240, 'Database down for about 3 minutes']
     ]) {
@@ -429,7 +432,7 @@ test('one outage has one length: the question every 10 seconds tells its first a
                 await s.minutes(6);
                 const t0 = s.now(), at = (n) => (n === null ? null : t0 + n * S);
                 if (since !== null) outage = { since: at(since), until: until !== null && until < 60 ? at(until) : null, failures: 20, timedOut: 0, message: 'ECONNREFUSED', lastFailedAt: at(since) };
-                if (outage && outage.until) await s.runner.runNow(); // written when it ended
+                if (since < 0 && until < 0) await s.runner.runNow(); // written when it ended
                 s.world.dbDown = true;
                 await failMinutes(s, 3);
                 s.world.dbDown = false;
@@ -440,6 +443,28 @@ test('one outage has one length: the question every 10 seconds tells its first a
             });
         } finally { s.cleanup(); }
     }
+});
+
+test('what came after the first answer and before the check that saw it still belongs to the outage', async () => {
+    let outage = null;
+    const s = setup({}, { maintenance: () => ({ runs: [], intervalSeconds: 300, outage }) });
+    const file = path.join(path.dirname(s.outageFile), 'app-events-server.jsonl');
+    try {
+        await quietly(async () => {
+            await s.minutes(6);
+            const t0 = s.now(), until = t0 + 188 * 1000;
+            outage = { since: t0 + 22 * 1000, until: null, failures: 40, timedOut: 40, message: 'x', lastFailedAt: t0 + 180 * 1000 };
+            s.world.dbDown = true;
+            await failMinutes(s, 3);
+            s.world.dbDown = false;
+            outage = { ...outage, until };
+            // sign offs that waited for a database that hung give up a while after it answers again, and a health round was still out
+            for (const later of [1, 10, 20, 30]) for (let n = 0; n < 5; n++) fs.appendFileSync(file, JSON.stringify({ at: iso(until + later * 1000), process: 'server', level: 'error', message: 'MySQL gave no answer within 15 seconds' }) + '\n');
+            s.world.healthRuns.push(healthRun(until + 15 * 1000, 'down'), healthRun(until + 20 * 1000, 'down'));
+            await s.minutes(3);
+            assert.deepEqual((await s.store.list({ status: 'all' })).map((i) => [i.fingerprint, i.resolved_at, i.occurrences]), [['services:down:database', iso(until), 1]]);
+        });
+    } finally { s.cleanup(); }
 });
 
 test('an outage that both the checks and the question saw is one incident, and none is written with the detector off', async () => {
