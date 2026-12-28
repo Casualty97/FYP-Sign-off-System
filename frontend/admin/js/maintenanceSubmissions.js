@@ -520,7 +520,7 @@ function rfServer(t, total) {
     const behind = rfMs(t.waited_behind);
     if (behind !== null) {
         lines.push('<p class="mt-soft">' + (behind === 0 ? 'No other save was ahead of it in the line.'
-            : behind === 1 ? '1 other form had its turn while it waited.' : behind + ' other forms had their turn while it waited.') + '</p>');
+            : behind === 1 ? '1 other form had its turn while it waited.' : behind.toLocaleString('en-SG') + ' other forms had their turn while it waited.') + '</p>');
     }
     lines.push(rfUsualNote(steps));
     return '<ol class="rf-fall">' + rows + '</ol>' + lines.join('');

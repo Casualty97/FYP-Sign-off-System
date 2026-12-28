@@ -95,8 +95,10 @@ function slowSay(t, usual) {
         return 'No single step took most of the ' + rfDur(total) + ': ' + parts.slice(0, -1).join(', ') + ' and ' + parts[parts.length - 1] + '.';
     }
     // waited_behind counts every form that had its turn, also one that failed or was refused
-    const n = rfMs(t.waited_behind), before = top.key !== 'line' || n === null ? [] : [n === 0 ? 'No other save was ahead of it.' : n === 1 ? '1 other form had its turn in that time.' : n + ' other forms had their turn in that time.'];
-    return [rfDur(top.ms) + ' of the ' + rfDur(total) + ' was ' + NAMES[top.key] + usually(top) + '.', ...before, ...took(steps.slice(1))].join(' ');
+    const n = rfMs(t.waited_behind), before = top.key !== 'line' || n === null ? [] : [n === 0 ? 'No other save was ahead of it.' : n === 1 ? '1 other form had its turn in that time.' : n.toLocaleString('en-SG') + ' other forms had their turn in that time.'];
+    // when it was nearly all of it, the two figures are the same
+    const share = rfDur(top.ms) === rfDur(total) ? took([top])[0] : rfDur(top.ms) + ' of the ' + rfDur(total) + ' was ' + NAMES[top.key] + usually(top) + '.';
+    return [share, ...before, ...took(steps.slice(1))].join(' ');
 }
 
 // ---- "Find a sign off" (maintenanceFind.js) ----
