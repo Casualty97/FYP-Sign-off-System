@@ -51,6 +51,11 @@ function isInside(child, parent) {
     return rel === '' || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
 }
 
+// The drive of a folder: a letter, or a share in the network. where: path.win32 in the tests
+const driveOf = (folder, where = path) => where.parse(where.resolve(folder)).root.toUpperCase();
+// Every drive that a PC can have. Linux has one tree
+const allDrives = (windows = IS_WINDOWS) => (windows ? Array.from('ABCDEFGHIJKLMNOPQRSTUVWXYZ', (letter) => `${letter}:\\`) : ['/']);
+
 // Read when called (the unit tests point paths.UPLOADS at a temp folder)
 const servedFolders = () => [paths.FRONTEND, paths.ASSETS, paths.UPLOADS];
 
@@ -73,6 +78,15 @@ function folderTextProblem(folder) {
     const rest = value.slice(path.parse(value).root.length);
     if (/[\u0000-\u001f]/.test(value) || (IS_WINDOWS && /[<>:"|?*]/.test(rest))) return 'The folder path contains characters that are not allowed.';
     return null;
+}
+
+// Windows drops a dot or a space at the end of a name and keeps names like NUL for itself, so the archive would go somewhere else.
+// Only a look and a test ask this: a folder that was saved before this rule still works and must not stop the other settings
+const badName = (name) => (/[. ]$/.test(name) && !/^\.\.?$/.test(name)) || /^(con|prn|aux|nul|(com|lpt)[1-9¹²³]) *(\.|$)/i.test(name);
+function nameProblem(folder, windows = IS_WINDOWS) {
+    const names = folder.split(/[\\/]+/).filter(Boolean);
+    if (names.some((name) => name.length > 255)) return 'A folder name in this path is too long (255 characters at most).';
+    return windows && names.some(badName) ? 'Windows allows no folder name that ends with a dot or a space, and no name like CON, NUL or COM1. Choose another name.' : null;
 }
 
 // Path rules without touching the disk (settings validation): the text, then the place of the folder as written
@@ -119,12 +133,17 @@ async function checkFolder(folder) {
     return report;
 }
 
-// Before a run: create the folder, prove a file can be written and removed, return the free bytes
+// Before a run: create the folder, prove a file can be written, seen, read and removed, return the free bytes
 async function prepareFolder(dir) {
     await fs.promises.mkdir(dir, { recursive: true });
     const probe = path.join(dir, `.write-test-${process.pid}-${Date.now()}.tmp`);
-    await fs.promises.writeFile(probe, 'ok');
-    await fs.promises.rm(probe, { force: true, maxRetries: 5 });
+    const clean = () => fs.promises.rm(probe, { force: true, maxRetries: 5 });
+    try {
+        await fs.promises.writeFile(probe, 'ok');
+        const names = await fs.promises.readdir(dir);
+        if (!names.includes(path.basename(probe)) || String(await fs.promises.readFile(probe)) !== 'ok') throw Object.assign(new Error('the test file came back changed'), { code: 'CHANGED' });
+    } catch (error) { await clean().catch(() => {}); throw error; } // a full disk keeps an empty file
+    await clean();
     const stats = await fs.promises.statfs(dir);
     return stats.bavail * stats.bsize;
 }
@@ -192,7 +211,7 @@ function pickArchiveName(folder, now, taken = [], onDisk = null) {
 }
 
 module.exports = {
-    DEFAULT_FOLDER, isTemporary, resolveUploadPath, folderTextProblem, folderProblem, folderRealProblem, checkFolder, prepareFolder,
-    pathExists, photoEntryName, planPhotos, pickArchiveName, csvCell, toCsv
+    DEFAULT_FOLDER, allDrives, isTemporary, resolveUploadPath, folderTextProblem, folderProblem, folderRealProblem, checkFolder, prepareFolder,
+    pathExists, isInside, driveOf, nameProblem, photoEntryName, planPhotos, pickArchiveName, csvCell, toCsv
 };
 // <Jun Kai end>

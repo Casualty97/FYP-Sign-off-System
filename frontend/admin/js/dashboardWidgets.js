@@ -683,8 +683,10 @@ const dashboardWidgets = (function () {
                 const head = !auto.enabled ? word('Switched off') : days === null ? word('Not planned') : days === 0 ? word('Today') : value(days, days === 1 ? 'day' : 'days');
                 const lead = head + '<div class="wg-note">' + (!auto.enabled ? 'automatic archiving' : days === null ? 'no next archive yet' : auto.waitsForClock ? 'to the next archive, at the earliest' : days === 0 ? 'the next archive is due' : 'to the next archive') + '</div>';
                 if (it.size === 'S') return lead;
-                return '<div class="wg-row"><div class="wg-col is-lead">' + lead + '</div><div class="wg-col"><div class="wg-stats is-one">' +
-                    '<div><strong data-count="' + count(totals.files) + '">' + num(totals.files) + '</strong><span>' + (count(totals.files) === 1 ? 'file' : 'files') + ' kept</span></div><div><strong>' + esc(bytes(totals.bytes)) + '</strong><span>on the disk</span></div></div></div></div>';
+                // files on a drive that did not answer are not counted as kept, so 0 or their size would not be true then
+                const files = (n, what) => '<div><strong data-count="' + n + '">' + num(n) + '</strong><span>' + (n === 1 ? 'file' : 'files') + what + '</span></div>', kept = count(totals.files), unchecked = count(totals.unchecked);
+                return '<div class="wg-row"><div class="wg-col is-lead">' + lead + '</div><div class="wg-col"><div class="wg-stats is-one">' + (kept || !unchecked ? files(kept, ' kept') : '') +
+                    (unchecked ? files(unchecked, ' not checked') : '<div><strong>' + esc(bytes(totals.bytes)) + '</strong><span>on the disk</span></div>') + '</div></div></div>';
             }
         },
         // the latest events of the Audit Logs page, in the sentences of that page
