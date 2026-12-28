@@ -4,7 +4,7 @@
 
 const mi = {
     faultId: null, part: null, step: null, policyOn: false, pop: false, auto: false,
-    fileId: null, fileFrom: null, fileAt: 0, fileReq: 0, fileOnce: new Set(), filesOld: 0,
+    fileId: null, fileFrom: null, fileAt: 0, fileReq: 0, fileOnce: new Set(),
     seen: new Map(), shown: new Set(), files: new Map(), loading: new Set(), gone: new Set(),
     feedTop: null, feedAll: false, first: true, bound: false, html: new WeakMap(),
     policy: { change: null, undone: null, at: 0, loading: false, doing: null, shownId: null }
@@ -1500,14 +1500,6 @@ async function miLoadFile(id) {
     if (mi.fileId === key) miPaintFile();
 }
 
-// Something that a file tells changed now, or can change up to that time. Each file from before is read again when it is opened, and
-// the open one at once. An answer that is on its way can be from before too, so it does not count
-function miFilesOld(until) {
-    mi.filesOld = Math.max(mi.filesOld, until); // one email can still be on its way while another one is answered
-    mi.files.forEach((entry) => { entry.flight = 0; });
-    if (mi.fileId) miLoadFile(mi.fileId);
-}
-
 const miFileCopy = (entry) => {
     const ev = miSrvChecked(entry.file.evidence);
     return ev && miSrvList(ev.episodes).find((e) => miMs(e.episodeStart) === entry.ep);
@@ -1521,10 +1513,13 @@ function miFileKept(key) {
     const entry = mi.files.get(key), inc = miIncident(key);
     if (!entry) return false;
     if (entry.flight) return miSince(entry.sent) < MI_FILE_FRESH_MS;
-    if (entry.failed || entry.retry || !(entry.at > mi.filesOld) || !inc || !miDone(inc)) return false;
+    if (entry.failed || entry.retry || !inc || !miDone(inc)) return false;
     // a visitor count that could not be read, was made while the incident was open, or did not cover the hour after it yet
     const imp = entry.file.impact, copy = miFileCopy(entry);
     if (!imp || imp.both === null || imp.visitors === 'unread' || imp.open || (imp.after && (imp.after.lookedMs < 3600000 || imp.after.alone === null))) return false;
+    // an email that is missing can still be sent by staff, also on another PC
+    const waits = (n) => Boolean(n) && (n.answeredError > n.answeredLater || n.emailsFailed > n.emailsLater || n.emailsUnknown > 0), first = imp.after && imp.after.firstSignOff;
+    if (waits(imp.during) || waits(imp.both && imp.both.recorded) || (first && first.email === 'failed' && !first.emailLater)) return false;
     return Boolean(copy && copy.state === 'final' && miFileCur(key) === entry.ep);
 }
 

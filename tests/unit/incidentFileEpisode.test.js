@@ -750,46 +750,21 @@ test('a file is read again on the next open when it was left out in part, failed
     assert.equal(await again(page), 2);
 });
 
-test('after an email of a sign off each file from before is read again, the open one at once', async () => {
-    const page = await closedAndRead(), again = async () => { page.close(); await page.open(); return page.files().length; }, full = () => fileOf(OPENED, { advice: ONE });
-    // a closed one with its next opening, once
-    page.close();
-    const was = page.files().length;
-    page.run('miFilesOld(Date.now())');
-    assert.equal(page.files().length, was, 'nobody looks at it');
-    page.clock.now += SEC;
-    await page.open();
-    assert.equal(page.files().length, was + 1);
-    await page.answer(page.lastFile(), full());
-    assert.equal(await again(), was + 1, 'it is kept from then on');
-    // the open one at once, and an answer that was on its way is from before
-    page.run('miLoadFile(7)');
-    const late = page.lastFile();
-    page.run('miFilesOld(Date.now())');
-    assert.equal(page.files().length, was + 3);
-    const fresh = page.lastFile();
-    page.clock.now += SEC;
-    await page.answer(fresh, fileOf(OPENED, { advice: 'The newest answer.' }));
-    await page.answer(late, full());
-    assert.ok(page.html().includes('The newest answer.') && !page.html().includes(ONE));
-    assert.equal(await again(), was + 3);
-    // the email can still go out for three minutes: until then no answer is kept, also when another email is answered meanwhile
-    page.run('miFilesOld(Date.now() + 180000); miFilesOld(Date.now());');
-    page.clock.now += SEC;
-    await page.answer(page.lastFile(), full());
-    const then = page.files().length;
-    assert.equal(await again(), then + 1);
-    page.clock.now += 181 * SEC;
-    await page.answer(page.lastFile(), full());
-    assert.equal(await again(), then + 1);
-    // closed while its answer was on its way: that answer is from before too
-    page.run('miLoadFile(7)');
-    page.close();
-    page.run('miFilesOld(Date.now())');
-    page.clock.now += SEC;
-    await page.answer(page.lastFile(), full());
-    await page.open();
-    assert.equal(page.files().length, then + 3);
+test('a file with an email that is missing is read again on each open, because staff can still send it on any PC', async () => {
+    const none = { answeredError: 0, answeredLater: 0, emailsFailed: 0, emailsLater: 0, emailsUnknown: 0 }, first = (more) => ({ after: { lookedMs: 3600000, alone: 0, firstSignOff: { email: 'sent', emailLater: false, ...more } } });
+    const cases = [[{}, false], [{ during: { ...none, answeredError: 2, answeredLater: 1 } }, true], [{ during: { ...none, answeredError: 1, answeredLater: 1 } }, false],
+        [{ during: { ...none, emailsFailed: 1 } }, true], [{ during: { ...none, emailsFailed: 1, emailsLater: 1 } }, false], [{ during: { ...none, emailsUnknown: 1 } }, true],
+        [{ both: { recorded: { ...none, emailsFailed: 1 } } }, true], [{ both: { recorded: none } }, false], [first({ email: 'failed' }), true], [first({ email: 'failed', emailLater: true }), false], [first(), false]];
+    for (const [more, again] of cases) {
+        const page = await closedAndRead(), f = fileOf(OPENED, { advice: ONE });
+        Object.assign(f.file.impact, { during: none }, more);
+        page.run('miLoadFile(7)');
+        await page.answer(page.lastFile(), f);
+        const before = page.files().length;
+        page.close();
+        await page.open();
+        assert.equal(page.files().length, before + (again ? 1 : 0), JSON.stringify(more));
+    }
 });
 
 test('a closed file is read again at once when the history already names a newer opening than the list', async () => {

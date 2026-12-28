@@ -124,8 +124,7 @@ async function rfResend() {
     else if (answer.success) put('took', 'The mail server took it at ' + at + '.' + (answer.flagUpdated ? '' : ' That could not be written into its record.'));
     else if (answer.refused) put('not', 'At ' + at + ': ' + answer.error, { had });
     else put('not', 'The try at ' + at + ' did not work. Nothing confirmed that it was sent.', { had });
-    // an incident file counts this email. Without an answer it can still go out as long as the page would have waited
-    if (typeof miFilesOld === 'function') miFilesOld(Date.now() + (answer ? 0 : RF_MAIL_MS));
+    if (typeof mi !== 'undefined' && mi.fileId) miLoadFile(mi.fileId); // the incident file under the sheet counts this email
     rfHoldFocus();
     if (rf.openTrace && !rf.asked && rfLink(rf.openTrace) === link) rfAsk(link, 'quiet');
 }

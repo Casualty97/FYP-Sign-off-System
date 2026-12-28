@@ -116,6 +116,24 @@ test('Approve a fix goes away with the panel of its incident', async () => {
         assert.deepEqual([box.open, error.textContent, notes], other === '7' ? [true, 'Another fix is running.', []] : [false, 'Another fix is running.', [['Incident #7: Another fix is running.', 'error']]]);
         box.close();
     }
+    // Cancel while the server is asked, and the window asks about another incident by then: the answer about the first one does not touch it
+    page.incidentsDetail.set('8', page.incidentsDetail.get('7'));
+    Object.assign(page, { incidentsDetailStale: new Set(), loadIncidentDetail: async () => {}, loadIncidents() {} });
+    const refuse = page.incidentsFetch;
+    for (const fetch of [refuse, async () => ({ done: true })]) {
+        notes.length = 0;
+        page.mi.faultId = '7';
+        page.openIncidentApprove(7);
+        page.incidentsFetch = fetch;
+        const asked = page.confirmIncidentApprove();
+        box.close();
+        page.mi.faultId = '8';
+        page.openIncidentApprove(8);
+        await asked;
+        await settle();
+        assert.deepEqual([box.open, error.hidden, notes], [true, true, fetch === refuse ? [['Incident #7: Another fix is running.', 'error']] : []]);
+        box.close();
+    }
 });
 
 test('a key that is held down presses nothing in a window', () => {
