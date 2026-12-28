@@ -4,14 +4,14 @@
 // the main step. A login that works never proves that emails go out. A fact that could not be read is named and never counts as "none".
 // <Jun Kai start>
 const { clock } = require('../../core/clock'), { FILE_FAULTS, WORDS } = require('../email/state'), { LATENCY_FLOOR_MS } = require('../aiops/detectors'), { NO_ROOM_BYTES } = require('./guideDatabaseDown');
-const LOGIN_OLD_MS = 5 * 60 * 1000, SLACK_MS = 2000; // the mail check keeps an answer as long. The Audit Logs keep whole seconds, so a try can stand before its own line
+const LOGIN_OLD_MS = 5 * 60 * 1000, SLACK_MS = 2000, MOST = 30; // the mail check keeps an answer as long. The Audit Logs keep whole seconds, so a try can stand before its own line
 const FRESH_MS = 2 * 60 * 1000, fresh = (at, now) => now - at < FRESH_MS; // a line this young says that its errors go on
 // ---- the words: times in Singapore, with the date when it is not today
 const DAY = new Intl.DateTimeFormat('en-SG', { day: 'numeric', month: 'short', timeZone: 'Asia/Singapore' }); const stamp = (t, now) => (!t ? 'a time that is not known' : DAY.format(t) === DAY.format(now) ? clock(t) : `${clock(t)} on ${DAY.format(t)}`);
 const size = (bytes) => (bytes < 1024 ** 3 ? `${Math.floor(bytes / 1024 ** 2)} MB` : `${(bytes / 1024 ** 3).toFixed(1)} GB`), some = ({ count, total }) => `${count} of ${total} errors ${count === 1 ? 'is' : 'are'}`;
 const share = (g) => (!g.count ? 'Earlier errors are' : g.count < g.total ? some(g) : g.total === 1 ? 'The newest error is' : `All ${g.total} errors are`);
 const amount = (g) => (!g.count ? 'earlier errors are' : g.count === g.total ? 'all errors are' : g.count >= 0.9 * g.total ? 'nearly all errors are' : g.count > g.total / 2 ? 'most errors are' : some(g));
-const SAID = { refused: 'The mail server refused the login', unreachable: 'The mail server could not be reached', later: 'The mail server asked to try again later', certificate: 'The certificate of the mail server was not accepted' };
+const SAID = { refused: 'The mail server refused the login', unreachable: 'The mail server could not be reached', later: 'The mail server asked to try again later', certificate: 'The certificate of the mail server was not accepted' }, FIRST = { unreachable: 'Look whether the server PC has internet,', later: 'Wait an hour, and then check the email again', certificate: 'Compare the date and the time of the server PC with your phone,' }; // the first of the steps in playbooks.js
 const seen = (what) => `You see that it worked when ${what}.`, EMAIL_OUT = seen('a visitor email goes out'), QUICK = `It is over when the database answers in less than ${LATENCY_FLOOR_MS} ms again.`;
 const NO_PART = 'a technician has to read them', NO_CHECK = 'The kiosk cannot check by itself whether it is repaired. When no new errors come, this incident closes by itself.', ONLY_LINES = 'the kiosk only has the error lines';
 // ---- the steps. admin: only a System Admin can do it, so the page asks everybody else to "Ask a System Admin to ..."
@@ -36,10 +36,10 @@ function emailRow(f, g) {
     const said = broken ? WORDS[mail.code] : `${SAID[mail.code] || 'The mail check failed'} at ${at(mail.at)}`;
     // a broken settings file is a fault also after an email went out: the other server may hold no login
     if (broken || (mail.fault && !lost && !old && went <= Math.max(mail.at, line.at))) return row(2, `${about}: ${mail.words}.`, f.open.mail ? openIncident('email', f.open.mail)
-        : step('Open the Mail Account page.', MAIL_PAGE, { steps: 'mail', admin: true }), `${said}, and ${amount(g)} about the email.`, EMAIL_OUT, { readAt, shown: [said, about, true] });
+        : FIRST[mail.code] ? step(`${FIRST[mail.code]} with the steps below.`, null, { steps: 'mail' }) : step('Open the Mail Account page.', MAIL_PAGE, { steps: 'mail', admin: true }), `${said}, and ${amount(g)} about the email.`, EMAIL_OUT, { readAt, shown: [said, about, true] });
     // a try that failed at the login says nothing once the login works. Row 3 waits for a check that runs, because it can end in row 2
-    const tries = Array.isArray(f.tries) ? f.tries.filter((t) => t.half !== 'login') : [], odd = tries.find((t) => sent.first && t.at > sent.first), waiting = left - new Set((Array.isArray(f.tries) ? f.tries : []).map((t) => t.id)).size;
-    const others = waiting > 0 ? `The other ${waiting === 1 ? 'one' : waiting} may go out now: send ${waiting === 1 ? 'it' : 'them'} again too, if nobody has done that yet. ` : '';
+    const tries = Array.isArray(f.tries) ? f.tries.filter((t) => t.half !== 'login') : [], odd = tries.find((t) => sent.first && t.at > sent.first), waiting = left - new Set(tries.map((t) => t.id)).size;
+    const others = waiting > 0 ? `The other ${waiting === 1 ? 'one' : waiting} may go out now: send ${waiting === 1 ? 'it' : 'them'} again too. ` : '';
     if (odd && !old) return row(3, `Some emails go out, others do not${left ? `: ${left} did not go out` : ''}.`, thenSend(odd.id, others), `${about}. An email went out at ${at(sent.first)}. The email of sign off ${odd.id} was sent again and failed at ${at(odd.at)}.`, seen(`the email of sign off ${odd.id} goes out`),
         { shown: ['Some emails go out, others do not', `One went out at ${at(sent.first)}, another one failed at ${at(odd.at)}`, true], unknown: [`Why the email of sign off ${odd.id} does not go out`, ONLY_LINES] });
     const what = `${went === tested ? 'A test email went out' : 'An email went out again'} at ${at(went)}`, older = lost && mail.at > went; // the newest visitor emails failed before this incident
@@ -56,11 +56,11 @@ function emailRow(f, g) {
     const last = [...tries.map((t) => ({ ...t, what: `the email of sign off ${t.id}` })), ...(test && !test.ok ? [{ id: null, at: test.at, what: 'the test email' }] : [])]
         .filter((t) => t.at >= line.at - SLACK_MS).sort((a, b) => b.at - a.at)[0] || (stuck && { ...stuck, what: `the email of sign off ${stuck.id}` });
     const since = sent.why || !line.at ? 'whether a visitor email has gone out since is not known' : 'no visitor email has gone out since', id = last?.id || failed.newest || null, worked = id || failed.why ? EMAIL_OUT : seen('the test email goes out');
-    if ((stuck || line.half !== 'login') && (last || lost || fresh(line.at, now))) return row(6, `The mail server accepts the login of the kiosk, but ${last ? `${last.what} did` : sent.first ? 'the newest email did' : lost ? 'the newest visitor emails did' : 'emails do'} not go out.`, thenSend(id),
-        `${about}. ${login}. An email failed at ${at(line.at)}, and ${since}.`, worked, { readAt,
+    if ((stuck || line.half !== 'login') && (last || lost || fresh(line.at, now))) return row(6, `The mail server accepts the login of the kiosk, but ${last ? `${last.what} did` : sent.first ? 'the newest email did' : lost ? 'the newest visitor emails did' : left > 1 ? `${left} visitor emails did` : 'an email did'} not go out.`, thenSend(id),
+        `${about}. ${login}. An email failed at ${at(line.at)}, and ${since}.`, worked, { readAt: Math.max(readAt, line.at),
         shown: ['The login works, but the email itself fails', `${login}. The newest failed email has ${line.code ? `the code ${line.code}` : 'no code'}`, Boolean(line.code) && !stuck], unknown: ['Why the email does not go out', ONLY_LINES] });
     return row(7, `The mail server accepts the login of the kiosk${lost ? ', but the newest visitor emails were not sent. Whether emails go out now' : '. Whether emails go out'} is not known.`, failed.why ? LOOK : left ? sendAgain(id, ' That shows whether emails go out.') : SEND_TEST,
-        `${about}. ${login}. The newest error is from ${at(line.at)}, and ${since}.`, worked, { readAt, shown: ['The mail server accepts the login of the kiosk', login, true], unknown: ['Whether emails go out', 'a login does not show it'] });
+        `${about}. ${login}. The newest error is from ${at(line.at)}, and ${since}.`, worked, { readAt: Math.max(readAt, line.at), shown: ['The mail server accepts the login of the kiosk', login, true], unknown: ['Whether emails go out', 'a login does not show it'] });
 }
 function databaseRow({ now, db, open }, g) {
     const about = `${share(g)} about the database`, readAt = db.at, read = db.slow ? `it gave no answer within ${Math.round(db.ms / 1000)} seconds` : `it answered in ${db.ms} ms at ${stamp(db.at, now)}`;
@@ -81,7 +81,7 @@ function roomRow({ now, free }, g) {
         `${mysql ? `The database said at ${when} that it has no space.` : `An error of ${when} says that a drive has no space.`} ${left}`, NO_CHECK, mysql ? 'The database had no space' : 'A drive had no space', `The error of ${when}`) : null;
 }
 const updateRow = (f, g, about = `${share(g)} about a missing table or column in the database`) => row(11, `${about}.`, toTeam(), 'An update of the database that was not finished can give such errors, and a technician has to check that.', NO_CHECK, { shown: ['An update of the database is not complete', about, false], unknown: ['Whether an update is the cause', 'other mistakes look the same'] });
-const otherRow = (f, g) => row(12, `The kiosk does not know what ${g.count < g.total ? `${g.count} of ${g.total} errors are` : g.total === 1 ? 'the newest error is' : `these ${g.total} errors are`} about.`, toTeam(), 'The kiosk does not know errors like these, so a technician has to read them.', NO_CHECK, { unknown: ['What went wrong', ONLY_LINES] });
+const otherRow = (f, g) => row(12, `The kiosk does not know what ${g.count < g.total ? some(g) : g.total === 1 ? 'the newest error is' : `these ${g.total} errors are`} about.`, toTeam(), 'The kiosk does not know errors like these, so a technician has to read them.', NO_CHECK, { unknown: ['What went wrong', ONLY_LINES] });
 const ROWS = [['room', roomRow], ['email', emailRow], ['database', databaseRow], ['update', updateRow], [null, otherRow]]; // in this order when they have the same number of lines
 const UNREAD = { lines: 'When the newest errors came', free: 'How much is free on the drive of the kiosk', db: 'Whether the database answers in its usual time', open: 'Which other incidents are open',
     email: 'How the mail account stands', sent: 'Whether an email went out', failed: 'How many visitor emails did not go out', tries: 'Whether an email was sent again' };
@@ -104,7 +104,7 @@ function answerFor(f) {
     const ruledOut = facts([!rows.some((r) => r.part === 'room') && !f.free.why && ['The drive of the kiosk is full', `${size(f.free)} free at ${at(now)}${f.open.disk ? '. An incident about this drive is open, but it is not full' : ''}`],
         !rows.some((r) => r.part === 'database') && !f.open.why && !f.open.database && f.db.ms < LATENCY_FLOOR_MS && ['The database is slow now', `It answered in ${f.db.ms} ms at ${at(f.db.at)}`],
         lines.email && works(f.email) && !needsCheck(lines, f.email, now) && ['The mail server refuses the login now', `The login to the mail server worked at ${at(f.email.at)}`]]);
-    return { ...answer, row: main.row, main: main.part, step: next, found: main.found, line: next.button && next.button.kind === 'file' ? main.line : null, readAt: iso(main.readAt || now), reason: main.reason, works: main.works, checking: f.checking, lines: { ...answer.lines, kinds: timed(lines.kinds.concat(rows.some((r) => r.part === 'email') && lines.earlier || [])) }, // earlier: of the emails that still wait
+    return { ...answer, row: main.row, main: main.part, step: next, found: main.found, line: next.button && next.button.kind === 'file' ? main.line : null, readAt: iso(main.readAt || now), reason: main.reason, works: main.works, checking: f.checking, lines: { ...answer.lines, kinds: timed(lines.kinds.slice(0, MOST).concat(rows.some((r) => r.part === 'email') && lines.earlier || [])), more: Math.max(0, lines.kinds.length - MOST) }, // earlier: of the emails that still wait
         others: rest.map((r) => ({ part: r.part, count: r.count, row: r.row, found: r.found, step: r.step.text, admin: r.step.admin, button: r.step.button })), shown: facts([main, ...rest].map((r) => r.shown)), ruledOut,
         notKnown: [other && [`What ${other.count} of the errors ${other.count === 1 ? 'means' : 'mean'}`, NO_PART], main.unknown, ...unread.map((key) => [UNREAD[key], f[key].why])].filter(Boolean).map(([what, why]) => ({ what, why })) };
 }
