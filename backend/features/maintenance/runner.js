@@ -15,6 +15,7 @@ const FIRST_RUN_DELAY_MS = 60 * 1000;
 const TIMER_MS = 30 * 1000;
 const KEEP_RUNS_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_EVERY_SECONDS = 300;
+const KEEP_FAULTS = 50;
 // a step that has not finished well after its own 5 s limit counts as no answer
 const STEP_GUARD_MS = probes.STEP_TIMEOUT_MS + 1000;
 
@@ -29,8 +30,9 @@ const worst = (states) => states.reduce((w, s) => ((RANK[s] || 0) > (RANK[w] || 
 
 // steps: { start, db, questions, save, mail }, each a function that answers a step result (probes.js); the tests hand in fakes
 // onRun gets every finished run (checksLog.save on the server); a failure there never stops the check
-function createRunner({ steps = null, now = () => Date.now(), getSettings = () => ({}), getQuiet = () => ({}), getWall = null, onRun = () => {}, firstRunDelayMs = FIRST_RUN_DELAY_MS, stepGuardMs = STEP_GUARD_MS } = {}) {
-    const state = { started: false, timer: null, steps, runs: [], inFlight: null, firstAt: null, lastStartAt: null };
+// onFault is called and waited for when nothing can be saved any more by the check, before the time of that is noted
+function createRunner({ steps = null, now = () => Date.now(), getSettings = () => ({}), getQuiet = () => ({}), getWall = null, onRun = () => {}, onFault = () => {}, firstRunDelayMs = FIRST_RUN_DELAY_MS, stepGuardMs = STEP_GUARD_MS } = {}) {
+    const state = { started: false, timer: null, steps, runs: [], inFlight: null, firstAt: null, lastStartAt: null, passedAt: null, fault: null, endedFaults: [] };
 
     const everySeconds = () => {
         let value;
@@ -74,6 +76,7 @@ function createRunner({ steps = null, now = () => Date.now(), getSettings = () =
         const totalMs = results.filter((r, i) => STEPS[i].timed && r.ms !== null).reduce((sum, r) => sum + r.ms, 0);
         const entry = { at, trigger, by: by || null, state: worst(results.map((r) => r.state)), totalMs, steps: results };
         state.runs.push(entry);
+        await noteFault(entry);
         const cutoff = now() - KEEP_RUNS_MS;
         while (state.runs.length && Date.parse(state.runs[0].at) < cutoff) state.runs.shift();
         try { Promise.resolve(onRun(entry)).catch(() => {}); } catch { /* the run still counts */ }
@@ -157,6 +160,24 @@ function createRunner({ steps = null, now = () => Date.now(), getSettings = () =
         };
     }
 
+    // The times in which a check itself found that nothing can be saved, and that ended: [{ from, failed, to }] in ms, from the pass
+    // before it (without one, the first failed check) to the first pass after it. failed: when the first failed check was over.
+    // realSaves.js uses it: a sign off that was not saved then is part of a fault that is over. Only the database and the test sign
+    // off show that. A start screen or questions that gave no answer once say nothing about saving. Kept until the server stops,
+    // because these sign offs can stay the newest ones for days
+    async function noteFault(run) {
+        const at = Date.parse(run.at), save = run.steps.find((step) => step.key === 'save');
+        if (run.steps.some((step) => step.state === 'down' && ['db', 'save'].includes(step.key))) {
+            if (state.fault) return;
+            try { await onFault(); } catch { /* the time counts without it */ }
+            state.fault = { from: state.passedAt ?? at, failed: now() };
+        } else if (['ok', 'warn'].includes(save.state)) {
+            if (state.fault) state.endedFaults = [...state.endedFaults, { ...state.fault, to: at }].slice(-KEEP_FAULTS);
+            state.fault = null;
+            state.passedAt = at;
+        }
+    }
+
     // and with them what is known about the page on the wall (wallPresence.js). It rides along here only: a wall that stopped
     // is no fault of a step, so faults() below never counts it
     function pathInput() {
@@ -200,7 +221,7 @@ function createRunner({ steps = null, now = () => Date.now(), getSettings = () =
         };
     }
 
-    return { start, stop, runNow, status, overview, lastRun, pathInput, alarms, isStarted: () => state.started };
+    return { start, stop, runNow, status, overview, lastRun, pathInput, endedFaults: () => state.endedFaults, alarms, isStarted: () => state.started };
 }
 
 // with the level the detection learned from False alarm answers, the same one the incidents use (engine.js effective())
@@ -211,7 +232,9 @@ const runner = createRunner({
     },
     getQuiet: () => require('../aiops/engine').quiet(),
     getWall: () => require('./wallPresence').state(),
-    onRun: (entry) => require('./checksLog').save(entry)
+    onRun: (entry) => require('./checksLog').save(entry),
+    // a warning about sign offs that stands now goes on after the fault, so the ones that were not saved by now are read once more
+    onFault: () => require('./realSaves').now()
 });
 
 const mail = () => probes.mail(require('../email/state').current({ maxAgeMs: require('../aiops/healthRecorder').maxAgeMs('email') })); // the newest login of all
@@ -228,6 +251,7 @@ function startOnServer({ port, host, cert }) {
         readConfig: () => require('../parameters/store').readParametersConfig(),
         validate: require('../feedback/validationRules').validateFeedbackSubmission,
         score: require('../feedback/pledgeSentiment').detectPledgeSentimentRule,
+        failedAt: () => require('./realSaves').now().then((saves) => saves.failedAt),
         photoFolders: ['photos', 'processed'].map((name) => require('path').join(require('../../core/paths').UPLOADS, name))
     });
     runner.start({

@@ -18,10 +18,10 @@ const words = (html) => html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim(
 const mt = { overview: { wall: {} } };
 const parts = Object.fromEntries(['mt-journey-in', 'mt-journey-say'].map((id) => [id, { innerHTML: '', textContent: '', contains: () => false }]));
 const page = vm.createContext({
-    console, mt, AbortSignal, AbortController, setTimeout: () => 0, incidentsFetch: () => new Promise(() => {}), clearTimeout, window: {}, document: { getElementById: (id) => parts[id] || null, querySelector: () => null }, sessionStorage: { getItem: () => page.role }, role: 'system_admin', history: {}, location: {},
+    console, mt, maintenanceDependencies: require('../../backend/features/maintenance/dependencies'), AbortSignal, AbortController, setTimeout: () => 0, incidentsFetch: () => new Promise(() => {}), clearTimeout, window: {}, document: { getElementById: (id) => parts[id] || null, querySelector: () => null }, sessionStorage: { getItem: () => page.role }, role: 'system_admin', history: {}, location: {},
     miEsc: String, miMs: (v) => (v ? Date.parse(v) : null), miStamp: () => 'then', miClock: () => 'now', uiIcon: () => '', maintenanceTwinPlan: { usual: () => null, stages: () => ({ plays: [] }) }
 });
-for (const name of ['signOffWords', 'maintenanceSubmissions', 'maintenanceSignOff']) {
+for (const name of ['maintenanceVerdict', 'signOffWords', 'maintenanceSubmissions', 'maintenanceSignOff']) {
     const file = 'frontend/admin/js/' + name + '.js';
     if (fs.existsSync(path.join(__dirname, '../..', file))) vm.runInContext(source(file), page, { filename: file });
 }
@@ -117,6 +117,11 @@ test('every other end: the worst thing that is true comes first, and there is ne
     assert.equal(told({ ...not, outcome: 'error' }), 'Not saved, because the server hit an error | See why visitors may not be able to sign off');
     assert.match(told({ ...not, outcome: 'error', savedAt: NOW - 5 * DAY }), /\| Ask the visitor to sign off again, unless the name is on the Feedback page with a time near then\.$/, 'the checks of today say nothing about that day');
     mt.overview.state = 'ok';
+    // the same button while the newest sign offs of visitors are not saved, although the check passes
+    mt.overview.readiness = { saves: { state: 'unsaved', n: 3, warns: true, last: iso(NOW) } };
+    assert.equal(told({ ...not, outcome: 'error' }), 'Not saved, because the server hit an error | See why visitors may not be able to sign off');
+    mt.overview.readiness.saves.warns = false;
+    assert.match(told({ ...not, outcome: 'error' }), /\| Ask the visitor to sign off again/);
     // "today" is the day in Singapore, also at its first minute, when it is still the day before in UTC
     const at = (iso) => page.answerOf({ outcome: 'daily_limit', received_at: '2026-12-24T16:00:00.000Z' }, { leaf: { key: 'not-saved' }, now: Date.parse(iso) }).title.split(' ').slice(-2).join(' ');
     assert.deepEqual(['2026-12-25T15:59:59.000Z', '2026-12-25T16:00:00.000Z'].map(at), ['off today', 'that day']);

@@ -1316,7 +1316,9 @@ test('a usual day is one line: only when no fault was open, none was found, no c
         ['a check needed a look', { health: [...FINE.health.filter((c) => c.key !== 'database' || c.t !== at(-3)), warn] }], ['a path check had failed', { walks: runs('save', [-3], [27, 'ok']) }], ['a check failed after it', { health: [...FINE.health, ...looks('kiosk', [5], [10, 'ok'])] }],
         ['the alarms were off for a while', { snaps: steady(-18, 90, off).snaps }], ['whether they were on is not known', { snaps: FINE.snaps.map((s) => (s.t > T ? { ...s, alarms: null } : s)) }], ['no tablet was online', {}, { room: { open: true, tablets: { known: 2, online: 0 } } }], ['whether the kiosk was meant to be open is not known', {}, { room: { open: null, tablets: { known: 2, online: 2 } } }],
         ['the faults could not be read', { broken: ['FROM incidents'] }], ['the snapshots could not be read', { broken: ['FROM maintenance_snapshots'] }], ['the path checks could not be read', { broken: ['FROM maintenance_checks'] }], ['System Health could not be read', { broken: ['FROM health_check_results'] }],
-        ['the email failed', {}, { more: SPOIL }], ['it was not saved', {}, { more: FAILED }], ['it was saved late', {}, { more: LATE }]
+        ['the email failed', {}, { more: SPOIL }], ['it was not saved', {}, { more: FAILED }], ['it was saved late', {}, { more: LATE }],
+        ['no time of its answer is recorded', {}, { more: { ...SENT, reply_ms: null } }],
+        ['a tablet found offline 10 hours later, and nobody knows since when', { faults: [{ ...on({ detector: 'tablets', kind: 'offline', subject: 'tablet-2' }, 600, 600), since: null }] }]
     ]) assert.equal(await one(rows, more), '', what);
 });
 

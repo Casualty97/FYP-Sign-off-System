@@ -186,10 +186,11 @@ const maintenanceLocal = (() => {
     }
 
     // The Database box of the map while the panel shows: the green of a path check that ran before the database stopped
-    // working is not kept. A box that already shows a fault or an open incident keeps its own words
+    // working is not kept. A box that already shows a fault or an open incident keeps its own words, but not one that only tells of the
+    // sign offs of visitors (signOffs)
     function tone(nodes, local, mode) {
         const node = isObj(nodes) ? nodes.database : null, w = wordsOf(modeOf(local, mode), local);
-        if (!w || !isObj(node) || node.s === 'fail' || node.s === 'warn') return;
+        if (!w || !isObj(node) || node.s === 'fail' || (node.s === 'warn' && !node.signOffs)) return;
         node.s = 'warn';
         node.line = w.box;
         node.title = w.tip;
@@ -201,7 +202,7 @@ const maintenanceLocal = (() => {
         const w = wordsOf(modeOf(local, mode), local);
         if (!w) return;
         cards.forEach((c) => {
-            if (c.s === 'fail' || c.s === 'warn') return;
+            if (c.s === 'fail' || (c.s === 'warn' && !c.signOffs)) return;
             if (c.key === 'db') Object.assign(c, { s: 'warn', text: w.box, title: w.tip });
             else if (c.key === 'questions' || c.key === 'save') Object.assign(c, { s: 'idle', text: 'Not known now', title: 'This step needs the database.' });
         });

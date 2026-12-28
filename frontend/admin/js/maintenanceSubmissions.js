@@ -446,7 +446,7 @@ function rfPaintSheet() {
 
 function rfSheet(t) {
     const o = rfOutcome(t), total = rfTotal(t), { leaf, failed, at, last } = rf.now || {}, mail = rfMail(t), overview = typeof mt === 'undefined' ? null : mt.overview;
-    const says = answerOf(t, { leaf, email: mail.email, failed, now: rfNow(), wallFault: overview && overview.wall && overview.wall.incidentId, noSignOffs: !!overview && overview.state === 'down', systemAdmin: sessionStorage.getItem('userRole') === 'system_admin' });
+    const says = answerOf(t, { leaf, email: mail.email, failed, now: rfNow(), wallFault: overview && overview.wall && overview.wall.incidentId, noSignOffs: !!overview && (overview.state === 'down' || maintenanceVerdict.signOffs(overview, Date.now()).warns), systemAdmin: sessionStorage.getItem('userRole') === 'system_admin' });
     const act = says.act && (says.act.to === 'resend' ? rfMailButton('mt-btn is-main', says.act.label, mail)
         : '<button type="button" class="mt-btn is-main" data-rf="go" data-to="' + says.act.to + '"' + (says.act.id ? ' data-id="' + miEsc(says.act.id) + '"' : '') + '>' + miEsc(says.act.label) + '</button>');
     // the title can be about the leaf while the email did not go out either: then the line of the email has the link

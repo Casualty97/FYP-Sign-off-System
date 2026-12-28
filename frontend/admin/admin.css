@@ -2283,6 +2283,7 @@ html[data-theme="dark"] #digital-tree-page { --color-dark-gray: #a7b4c4; --color
 .dt-list-card { grid-area: list; min-width: 0; overflow: hidden; }
 .dt-facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
 .dt-facts .ui-fact-value { font-size: 20px; }
+.dt-wall-help { margin: 12px 0 0; }
 .dt-table td { padding-top: 11px; padding-bottom: 11px; }
 .dt-table .dt-num { text-align: right; width: 70px; font-variant-numeric: tabular-nums; }
 .dt-table .dt-tag-col { width: 1%; white-space: nowrap; text-align: right; }

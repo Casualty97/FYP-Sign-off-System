@@ -111,6 +111,18 @@ test('the answer under the title names the worst thing, whatever is on the board
     assert.deepEqual(await said({ incidents: [], alerts: [ALERT] }, DOWN), ['fault', 'Visitors cannot sign off.', 'Not confirmed yet. 1 more thing needs you.', '']);
     assert.equal((await said({ incidents: [], alerts: quiet }, { ...DOWN, s: 'warn' }))[0], 'warn');
     assert.deepEqual((await said({ incidents: [incident({ id: 9 })], alerts: [ALERT] }, OK)).slice(1), ['Kiosk server down', 'Visitors can sign off. Open incident, opened 5 min ago. 1 more thing needs you.', 9]);
+    // with the newest sign offs told as well the line stays one line: since when the incident is open stands in the card Needs you
+    assert.equal((await said({ incidents: [incident({ id: 9 })], alerts: [ALERT] }, { s: 'off', grey: true, text: 'The sign off checks passed.', sub: '', real: 'The newest sign offs could not be read.' }))[2], 'The sign off checks passed. The newest sign offs could not be read. 1 more thing needs you.');
+    // one or two that were not saved: the headline while nothing else needs somebody, and one sentence beside an incident or an alert
+    const TWO = { s: 'off', grey: true, text: 'The newest 2 sign offs were not saved.', sub: '2 tablets are online.', real: 'The newest 2 sign offs were not saved, the last one at 1:55 pm.', came: 'The last one was at 1:55 pm.', checks: 'The sign off checks passed.' };
+    assert.deepEqual(await said({ incidents: [], alerts: quiet }, TWO), ['calm', TWO.text, 'The last one was at 1:55 pm. The sign off checks passed. No open incident and no alert.', '']);
+    assert.deepEqual((await said({ incidents: [incident({ id: 9 })], alerts: quiet }, TWO)).slice(1, 3), ['Kiosk server down', 'The sign off checks passed. ' + TWO.real]);
+    assert.equal((await said({ incidents: [], alerts: [ALERT] }, TWO))[2], 'Only 2 today ' + TWO.real);
+    // real sign offs that are not saved stand before the worst incident
+    const UNSAVED = { s: 'warn', text: 'Visitors may not be able to sign off: the newest 3 sign offs were not saved.', sub: 'They came from 1:50 pm to 1:55 pm.', unsaved: true };
+    assert.deepEqual(await said({ incidents: [incident({ id: 9 })], alerts: [ALERT] }, UNSAVED), ['warn', UNSAVED.text, UNSAVED.sub + ' 2 more things need you.', '']);
+    assert.deepEqual((await said({ incidents: [incident({ id: 9 })], alerts: quiet }, { ...UNSAVED, unsaved: false })).slice(1), ['Kiosk server down', UNSAVED.text + ' Open incident, opened 5 min ago.', 9]);
+    assert.equal((await said({ incidents: [incident({ id: 9 })], alerts: quiet }, { ...UNSAVED, s: 'meant' }))[1], 'Kiosk server down', 'a closed kiosk is no fault');
     assert.equal((await said({ incidents: [incident()], alerts: quiet }, { s: 'off', text: 'Some checks gave no answer.', sub: '' }))[2], 'Open incident, opened 5 min ago.');
     assert.equal((await said({ alerts: quiet }, OK))[2], 'Visitors can sign off. Press Refresh to try again.');
     assert.deepEqual((await said({ alerts: quiet })).slice(0, 2), ['warn', 'The incidents could not be read.']);

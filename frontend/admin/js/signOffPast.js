@@ -456,8 +456,8 @@ const signOffPast = (() => {
     const isOpen = ({ incidents }) => list(incidents).some((inc) => list(inc.stretches).some((s) => !s.past && s.to === null));
     const canChange = ({ at: read, moment, data }) => !!moment && (read - moment.at < AFTER_MS || isOpen(data));
 
-    // A usual day needs one line and not two: no fault was open, none was found, and nothing is missing, so every check of the first
-    // part has a good result, and the title of the second one has nothing beside "no fault was found". '' for any other day
+    // A usual day needs one line and not two: no fault was open, none was found, every check of the first part has a good result,
+    // and after it a check of any kind is recorded at least every 15 minutes (the title of the second part says it when not). '' for any other day
     function oneShort(T, was, then, short, until) {
         const fine = was === 'no fault was open' && then.every((l) => !l.tone) && short === `no fault was found${until === 'now' ? ' yet' : until}`;
         return fine ? `Known at ${clock(T, T)} and ${until === '' ? 'in the hour after' : until === 'now' ? 'until now' : `until${until.slice(3)}`}: no fault` : '';
