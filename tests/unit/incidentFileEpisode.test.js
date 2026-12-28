@@ -962,7 +962,7 @@ test('a file that is already for the new opening stays on screen when the list r
 
 test('part 6 names the first opening it is about when the incident opened again, and only then', async () => {
     const page = await closedAndRead(), said = 'Incidents are compared by their first opening, so this part is about ' + page.clockOf(OPENED) +
-        '. Parts 1 and 2 are about the newest opening, at ' + page.clockOf(EP2) + '.';
+        '. Parts 4 and 5 are about the newest opening, at ' + page.clockOf(EP2) + '.';
     const file = (ep) => { const f = fileOf(ep); f.file.investigation = { state: 'not-enough-history', inHistory: true, episodes: 1, incidents: 1, normal: 30 }; return f; };
     page.close();
     page.run('mi.files.clear()');
@@ -1005,9 +1005,9 @@ test('painting the file again keeps the place a reader scrolled to and the butto
     assert.deepEqual(log, ['html']);
 });
 
-test('part 1 names the time it is about', async () => {
+test('part 4 names the time it is about', async () => {
     const page = await closedAndRead();
-    const heading = () => page.html().match(/<h4><i>1<\/i>([^<]*)<\/h4>/)[1];
+    const heading = () => page.html().match(/<h4><i>4<\/i>([^<]*)<\/h4>/)[1];
     assert.equal(heading(), 'What changed in the 30 minutes before ' + page.clockOf(OPENED));
     reopenLive(page);
     await page.paint();

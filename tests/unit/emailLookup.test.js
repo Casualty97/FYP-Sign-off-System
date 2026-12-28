@@ -192,4 +192,119 @@ test('with EMAIL_LOOKUP_FILL=off (the load lab) start() writes no row, also not 
     assert.strictEqual(users[0].email_lookup, undefined);
     assert.strictEqual(users[1].email_lookup, 'old');
 });
+
+// ---- migration 027: MySQL keeps the answer "is this hash still good" itself, with an index
+
+test('with migration 027 a search names the ranges of its index and never compares the start of each email', async () => {
+    const mod = loadWith(fakeDb([], { columns: 4 }));
+    await mod.checkColumns();
+    const { sql, params } = mod.where('A@b.co');
+    assert.strictEqual(sql, ` AND (${mod.NOT_FILLED_INDEXED} OR (email_lookup_valid = ? AND email_lookup = ?)) ORDER BY id`);
+    assert.doesNotMatch(sql, /LEFT\(|email_lookup_iv|email_lookup_key|email_encrypted/, 'these make MySQL read every visitor');
+    assert.ok(sql.includes(`email_lookup_valid <> '${mod.NO_EMAIL}'`), 'or every visitor without an email is read');
+    assert.deepStrictEqual(params, [auth.keyFingerprint(), auth.keyFingerprint(), auth.emailLookup('a@b.co')]);
+    assert.strictEqual((sql.match(/\?/g) || []).length, params.length);
+    assert.deepStrictEqual(mod.where(''), { sql: '', params: [] });
+});
+
+test('a server that runs while migration 027 is applied, or while an older backup is loaded, searches the right way within a minute', async (t) => {
+    const fake = fakeDb([]);
+    const conn = fake.exports.sidePool().promise();
+    let columns = 3, asked = 0;
+    const steady = performance.now();
+    let passed = 0;
+    t.mock.method(performance, 'now', () => steady + passed);
+    const mod = loadWith({ exports: { sidePool: () => ({ promise: () => ({ ...conn, query: async () => { asked++; if (columns === null) throw new Error('away'); return [[{ n: columns }]]; } }) }) } });
+    const search = async () => { const { sql } = mod.where('a@b.co'); await new Promise((resolve) => setImmediate(resolve)); return sql; };
+    await mod.checkColumns();
+    assert.match(await search(), /LEFT\(email_encrypted, 32\)/);
+    assert.strictEqual(asked, 1, 'not at every question');
+    columns = null; // MySQL does not answer the question about the columns: the search goes on with what is known, and so does the fill
+    passed = 61 * 1000;
+    assert.strictEqual(await mod.checkColumns(), true);
+    await search();
+    assert.strictEqual(asked, 2);
+    assert.match(await search(), /LEFT\(email_encrypted, 32\)/);
+    columns = 4;
+    passed = 122 * 1000;
+    await search();
+    assert.match(await search(), /email_lookup_valid = \?/);
+    assert.strictEqual(asked, 3);
+    // an older backup is loaded while the server runs: a search for a column it lacks would fail every sign off
+    columns = 3;
+    passed = 183 * 1000;
+    await search();
+    assert.match(await search(), /LEFT\(email_encrypted, 32\)/, 'a backup from before 027');
+    columns = 0;
+    passed = 244 * 1000;
+    await search();
+    assert.strictEqual(await search(), '', 'a backup from before 019');
+    columns = 4;
+    passed = 305 * 1000;
+    await search();
+    assert.match(await search(), /email_lookup_valid = \?/);
+    assert.strictEqual(asked, 6, 'once a minute');
+});
+
+test('the search with migration 027 finds the same visitors in the same order as the one before, in every state a row can be in', async () => {
+    const { DatabaseSync } = require('node:sqlite'), { readFileSync } = require('fs'), path = require('path');
+    const migration = readFileSync(path.join(__dirname, '../../database/migrations/027_users_email_lookup_valid.sql'), 'utf8');
+    const rule = migration.match(/GENERATED ALWAYS AS (\(CASE[\s\S]*?END\)) VIRTUAL INVISIBLE/)[1].replace(/''/g, "'");
+    const lite = (sql) => sql.replace(/LEFT\(/g, 'start_of('); // LEFT is a word of its own in SQLite
+    const db = new DatabaseSync(':memory:');
+    db.function('start_of', { deterministic: true }, (text, n) => (text === null ? null : String(text).slice(0, n)));
+    db.exec(`CREATE TABLE users (id INTEGER PRIMARY KEY, email_encrypted TEXT COLLATE NOCASE, email_lookup TEXT COLLATE NOCASE, email_lookup_iv TEXT COLLATE NOCASE, email_lookup_key TEXT COLLATE NOCASE,
+        email_lookup_valid TEXT COLLATE NOCASE GENERATED ALWAYS AS ${lite(rule)} VIRTUAL)`);
+
+    const [before, after] = [loadWith(fakeDb([], { columns: 3 })), loadWith(fakeDb([], { columns: 4 }))];
+    await before.checkColumns(); await after.checkColumns();
+    const mine = auth.encryptEmail('me@b.co'), iv = mine.slice(0, 32), hash = auth.emailLookup('me@b.co'), key = auth.keyFingerprint();
+    const add = db.prepare('INSERT INTO users (email_encrypted, email_lookup, email_lookup_iv, email_lookup_key) VALUES (?, ?, ?, ?)');
+    for (const encrypted of [mine, auth.encryptEmail('other@b.co'), 'not-an-encrypted-value', '', null]) {
+        for (const lookup of [hash, hash.toUpperCase(), auth.emailLookup('other@b.co'), after.UNDECRYPTABLE, '', null]) {
+            for (const start of [iv, iv.toUpperCase(), String(encrypted).slice(0, 32), 'f'.repeat(32), '', null]) {
+                for (const madeWith of [key, key.toUpperCase(), '0'.repeat(16), 'z'.repeat(16), 'no email', '', null]) add.run(encrypted, lookup, start, madeWith);
+            }
+        }
+    }
+    const find = (mod, email, more = '') => {
+        const { sql, params } = mod.where(email);
+        // not sorted here: the save takes the first visitor that fits. SQLite walks through the table backwards on purpose, so
+        // only a search that sorts by itself gives the oldest first
+        db.exec(`PRAGMA reverse_unordered_selects = ${mod === after ? 'ON' : 'OFF'}`);
+        return db.prepare(lite(`SELECT id FROM users WHERE email_encrypted IS NOT NULL${more}${sql}`)).all(...params).map((row) => row.id);
+    };
+    for (const email of ['me@b.co', 'ME@b.co', 'other@b.co', 'nobody@b.co']) for (const more of ['', " AND email_encrypted != ''"]) {
+        const old = find(before, email, more);
+        assert.ok(old.length > 100);
+        assert.deepStrictEqual(find(after, email, more), old, `${email}${more}`);
+    }
+    assert.ok(find(after, 'me@b.co').length > find(after, 'nobody@b.co').length, 'the visitor with the right hash is found');
+    assert.match(rule, new RegExp(after.NO_EMAIL), 'the migration and the search use the same text for a visitor without an email');
+});
+
+test('migration 027 does only what is missing, from every half state, so it can run twice', () => {
+    const { DatabaseSync } = require('node:sqlite'), { readFileSync } = require('fs'), path = require('path');
+    const migration = readFileSync(path.join(__dirname, '../../database/migrations/027_users_email_lookup_valid.sql'), 'utf8');
+    const parts = migration.match(/SET @parts := ([\s\S]*?);\s+SET @statement := IF\(@parts = '', 'SELECT 1', CONCAT\('ALTER TABLE users ', @parts\)\);/)[1].replace(/\bIF\(/g, 'iif(');
+    const db = new DatabaseSync(':memory:');
+    db.function('DATABASE', () => 'kiosk');
+    db.exec(`ATTACH ':memory:' AS information_schema;
+        CREATE TABLE information_schema.COLUMNS (TABLE_SCHEMA TEXT, TABLE_NAME TEXT, COLUMN_NAME TEXT);
+        CREATE TABLE information_schema.STATISTICS (TABLE_SCHEMA TEXT, TABLE_NAME TEXT, INDEX_NAME TEXT)`);
+    for (const column of [0, 1]) for (const index of [0, 1]) for (const oldIndex of [0, 1]) {
+        db.exec('DELETE FROM information_schema.COLUMNS; DELETE FROM information_schema.STATISTICS');
+        // the names of another database and another table must not count
+        for (const [schema, table, all] of [['kiosk', 'users', false], ['other', 'users', true], ['kiosk', 'users_old', true]]) {
+            if (all || column) db.prepare('INSERT INTO information_schema.COLUMNS VALUES (?, ?, ?)').run(schema, table, 'email_lookup_valid');
+            // MySQL has one row for each column of an index
+            if (all ? !index : index) for (let i = 0; i < 2; i++) db.prepare('INSERT INTO information_schema.STATISTICS VALUES (?, ?, ?)').run(schema, table, 'idx_users_email_lookup_valid');
+            if (all ? !oldIndex : oldIndex) db.prepare('INSERT INTO information_schema.STATISTICS VALUES (?, ?, ?)').run(schema, table, 'idx_users_email_lookup');
+        }
+        const done = db.prepare(`SELECT ${parts} AS parts`).get().parts;
+        assert.deepStrictEqual(done.match(/(ADD COLUMN|ADD INDEX|DROP INDEX) \w+/g) || [],
+            [...(column ? [] : ['ADD COLUMN email_lookup_valid']), ...(index ? [] : ['ADD INDEX idx_users_email_lookup_valid']), ...(oldIndex ? ['DROP INDEX idx_users_email_lookup'] : [])]);
+        assert.match(done, column ? /^(?!.*CASE)/ : /VIRTUAL INVISIBLE/);
+    }
+});
 // <Jun Kai end>

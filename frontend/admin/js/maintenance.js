@@ -77,7 +77,7 @@ function mtBuild() {
         '<button type="button" class="mt-play-open mt-twin-more" title="Show the live twin in a large window">Larger view</button>' +
         '<div class="mt-play" hidden role="group" aria-label="Playback of the last 24 hours"><span class="mt-play-when"></span>' +
         '<span class="mt-play-track"><span class="mt-play-gaps" aria-hidden="true"></span><span class="mt-play-marks" aria-hidden="true"></span><input type="range" class="mt-play-range" step="any" aria-label="Moment to show"></span>' +
-        '<span class="mt-play-say" role="status"></span><button type="button" class="mt-play-live">Back to live</button>' +
+        '<span class="mt-play-say" role="status"></span><button type="button" class="mt-play-open mt-play-all" aria-haspopup="dialog" hidden></button><button type="button" class="mt-play-live">Back to live</button>' +
         '<span class="mt-play-inc" role="group" aria-label="Before, during and after the incident" hidden><span class="mt-play-inc-name"></span>' +
         MT_STOP_KEYS.map((k) => '<button type="button" data-stop="' + k + '" aria-pressed="false">' + MT_STOP_WORDS[k] + '</button>').join('') + '</span></div></div></div>' +
         // the larger view holds the same twin, moved into it while it is open, so there is only one 3D scene
@@ -87,7 +87,7 @@ function mtBuild() {
     const map = mtQ('#mt-map'), E = mt.el;
     Object.assign(E, { band, map, svg: mtQ('.mt-lines', map), frame: mtQ('.mt-frame', map), pcLabel: mtQ('.mt-pc-label', map), head: mtQ('.mt-head', pathEl), title: mtQ('.mt-map-title', pathEl), step: {}, stepLine: {}, switcher: mtQ('.mt-view', pathEl), turn: mtQ('.mt-twin-turn', pathEl), when: mtQ('#mt-path-when'), views: mtQ('#mt-views'), twin: mtQ('#mt-twin'), note: mtQ('#mt-twin-note'), view: {}, node: {}, line: {}, edge: {}, hw: {} });
     const pb = mtQ('.mt-play', pathEl);
-    E.play = { open: mtQ('.mt-play-open', pathEl), box: pb, legend: mtQ('.mt-twin-legend', pathEl), when: mtQ('.mt-play-when', pb), gaps: mtQ('.mt-play-gaps', pb), marks: mtQ('.mt-play-marks', pb), range: mtQ('.mt-play-range', pb), say: mtQ('.mt-play-say', pb), live: mtQ('.mt-play-live', pb), inc: mtQ('.mt-play-inc', pb), incName: mtQ('.mt-play-inc-name', pb) };
+    E.play = { open: mtQ('.mt-play-open', pathEl), box: pb, legend: mtQ('.mt-twin-legend', pathEl), when: mtQ('.mt-play-when', pb), gaps: mtQ('.mt-play-gaps', pb), marks: mtQ('.mt-play-marks', pb), range: mtQ('.mt-play-range', pb), say: mtQ('.mt-play-say', pb), all: mtQ('.mt-play-all', pb), live: mtQ('.mt-play-live', pb), inc: mtQ('.mt-play-inc', pb), incName: mtQ('.mt-play-inc-name', pb) };
     mtPlayWire();
     mtQ('.mt-twin-more', pathEl).addEventListener('click', mtTwinLarger);
     mtQ('#mt-twin-large-close').addEventListener('click', mtTwinSmaller);
@@ -841,6 +841,7 @@ function mtPlayWire() {
     stage.appendChild(P.tag);
     P.open.addEventListener('click', () => mtPlayStart());
     P.live.addEventListener('click', () => { mtPlayEnd(); P.open.focus(); });
+    P.all.addEventListener('click', mtPlayAll);
     P.inc.addEventListener('click', (e) => { const b = e.target.closest('button[data-stop]'); if (b && !b.disabled) mtPlayStop(b.dataset.stop); });
     P.range.addEventListener('input', () => mtPlayGo(Number(P.range.value)));
     // the arrow keys step from one saved moment to the next, because a step of the slider itself is one millisecond
@@ -863,6 +864,7 @@ function mtPlayShow(on, text) {
     // the legend is about the live dots and lines, which the playback does not show
     P.legend.hidden = on;
     P.say.textContent = text || '';
+    P.all.hidden = true;
     if (!on) {
         P.tag.hidden = true;
         P.gaps.textContent = '';
@@ -997,7 +999,10 @@ function mtPlayGo(want, stop) {
     P.tag.textContent = 'Playback · ' + when;
     // the tag takes the place of the Drag to turn hint, so the labels keep off it the same way
     if (P.tag.hidden) { P.tag.hidden = false; mt.el.turn.hidden = true; if (mt.twin) mt.twin.setAvoid(P.tag); }
-    const said = maintenancePlayback.journeysSay(p.data, maintenancePlayback.journeysAt(p.data, points, t, MT_PLAY_DOTS, p.sign));
+    const fb = maintenancePlayback.journeysAt(p.data, points, t, MT_PLAY_DOTS, p.sign), said = maintenancePlayback.journeysSay(p.data, fb);
+    P.all.hidden = !fb.more;
+    P.all.textContent = 'Show all ' + (fb.items.length + fb.more);
+    p.all = { from: fb.from, to: fb.to };
     const st = maintenancePlayback.stateAt(p.data, t), alarms = maintenancePlayback.alarmsSay(st.o.alarms);
     // a moment picked on the slider chooses the incident open then, unless the chosen one is still open in the same
     // stretch (a reopened incident is a new stretch, with its own three stops)
@@ -1015,6 +1020,12 @@ function mtPlayGo(want, stop) {
     clearTimeout(p.settle);
     if (mt.twin) mt.twin.stopMotion();
     p.settle = setTimeout(() => mtPlayDots(p, t), MT_PLAY_SETTLE_MS);
+}
+
+// More came in up to this moment than the ones that play: all of them in the sheet of "Find a sign off" (maintenanceFind.js)
+function mtPlayAll() {
+    mtTwinSmaller();
+    rfFindOpen(mt.el.play.all, 'all', mt.play.all);
 }
 
 // The feedback received up to a saved moment (since the moment before) runs again as dots with their real step times, as

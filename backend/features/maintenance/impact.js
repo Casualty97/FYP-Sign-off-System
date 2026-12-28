@@ -1,6 +1,6 @@
 // Owner: Role 3, Jun Kai.
 // <Jun Kai start>
-// The impact receipt of an incident (section 5 of the incident file, sent as file.impact by
+// The impact receipt of an incident (section 3 of the incident file, sent as file.impact by
 // GET /api/admin/maintenance/incident-file/:id): what visitors met while the incident was open, and what proves the
 // kiosk worked again after it closed. It only counts what was recorded, from the same saved rows the live twin plays
 // back (playback.js): the feedback submissions (submission_traces), the snapshots of the opening state and the tablets
