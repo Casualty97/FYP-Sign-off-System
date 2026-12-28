@@ -143,8 +143,10 @@ function createDatabaseWatch({ ask, onDown, onBack, now = () => performance.now(
     // null when there was none. until is null while it goes on. times, awayMs and stretches: how often and how long it did not answer
     function outage() {
         if (!state.outage) return null;
-        const { began, from, ...told } = state.outage;
-        return { ...told, stretches: told.stretches.map((s) => [...s]), repeats: goes() };
+        const told = { ...state.outage, stretches: state.outage.stretches.map((s) => [...s]), repeats: goes() };
+        delete told.began; // a moment of now(), which means nothing outside
+        delete told.from;
+        return told;
     }
     return { start, stop, isDown: () => state.down, pathFailed, shaky, outage };
 }
