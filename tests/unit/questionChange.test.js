@@ -154,6 +154,7 @@ test('what somebody else does just before the Delete is not deleted with it', as
     const answered = await remove(7, seenOf(7));
     assert.deepEqual([answered.status, line(7)[4], table.answers.length], [200, 0, 1]);
     assert.match(answered.body.message, /deactivated/, 'the page says that it is only turned off');
+    assert.equal(answered.body.turnedOff, true, 'the audit log says it too');
     // the same when it had answers before, which was the way without a second look
     byId(7).is_active = 1;
     const words = seenOf(7);
@@ -163,7 +164,8 @@ test('what somebody else does just before the Delete is not deleted with it', as
     assert.equal(kiosk.rollbacks - before, 2);
     table.between = null;
     table.answers = [{ question_id: 8, answer_value: 'The wall' }]; // an answer to another question keeps nobody
-    assert.deepEqual([(await remove(7, seenOf(7))).status, byId(7)], [200, undefined]);
+    const gone = await remove(7, seenOf(7));
+    assert.deepEqual([gone.status, gone.body.turnedOff, byId(7)], [200, undefined, undefined]);
 });
 
 test('a save that fails in the middle is rolled back and says so', async () => {

@@ -70,6 +70,7 @@ function archiveDb(folder) {
         away: false,             // true: MySQL takes no connection
         onCommit: null,          // 'lost after', 'lost before', or a function (commit, rollback) => for an old transaction that stays open
         gate: { save: false },
+        ahead: 0,                // so many milliseconds is the clock of MySQL ahead of the one of the server
         names: new Map(),        // the names of GET_LOCK: name -> the connection that holds it
         open: false,             // a transaction is open
         connections: new Set()
@@ -87,7 +88,7 @@ function archiveDb(folder) {
         if (where === main && db.open && / FOR SHARE NOWAIT/.test(flat)) throw errorOf('ER_LOCK_NOWAIT');
         const list = /^INSERT .* VALUES \(\?/.test(flat);
         const [written, values] = list ? [flat, params.map(text)] : bound(flat, params);
-        const statement = where.prepare(inSqlite(written));
+        const statement = where.prepare(inSqlite(written).replace(/UTC_TIMESTAMP\(\)/g, `'${text(new Date(Date.now() + db.ahead))}'`));
         if (/^SELECT/.test(flat)) {
             return statement.all(...values).map((row) => {
                 const plain = { ...row };
@@ -108,11 +109,12 @@ function archiveDb(folder) {
     const query = (sql, params) => later(() => [ask(main, typeof sql === 'string' ? sql : sql.sql, params, sql.timeout)]);
 
     // a connection of the side pool that holds names, as GET_LOCK does it
-    function nameQuery(connection, sql, params) {
+    function nameQuery(connection, asked, params) {
+        const { sql = asked, timeout = null } = Object(asked);
         return later(() => {
             if (db.away || (connection && connection.broken)) throw lost();
             const [name] = params || [];
-            if (name) db.asked.push({ sql, params });
+            if (name) db.asked.push({ sql, params, timeout });
             const error = name && db.before(sql, params);
             if (error) throw error;
             if (/GET_LOCK/.test(sql)) {
@@ -120,6 +122,7 @@ function archiveDb(folder) {
                 if (free) db.names.set(name, connection);
                 return [[{ got: free ? 1 : 0 }]];
             }
+            if (/IS_USED_LOCK/.test(sql)) return [[{ mine: db.names.get(name) === connection ? 1 : 0 }]];
             if (/IS_FREE_LOCK/.test(sql)) return [[{ free: db.names.has(name) ? 0 : 1 }]];
             return [[{ 1: 1 }]];
         });

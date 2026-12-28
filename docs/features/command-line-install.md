@@ -299,6 +299,63 @@ folder: `export-data.cmd -Source <folder>` from a package.
 On the new PC, `install.cmd -ImportData <file>` loads it into a new install: the database instead of the empty
 tables, the old encryption key instead of a new one, and the admin accounts of the old PC (so no admin question).
 
+Close the kiosk before the export: click into its window on the taskbar and press Ctrl+C. MySQL goes on running, and the
+export needs it. The kiosk may also stay open. The export never closes it, and it says what is not in the file:
+
+| What the export finds | What it does |
+|---|---|
+| the passphrase is in the variable `KIOSK_DATA_PASSPHRASE`, and `-NonInteractive` is missing | exit code 3 and no file. A script that runs in a hidden window would wait for ever at the first question |
+| the kiosk is open | it says so and how to close it, and asks whether to go on. Enter means no. With `-NonInteractive` it goes on |
+| sign offs, lost and found reports, likes or archives that came after the copy of the database | it says how many at the end. The file is made |
+| sign offs or lost and found reports that were deleted on a page of the kiosk after the copy of the database, or archive files that were deleted there or at the end of their keep time | exit code 3 and no file, because the deleted people would come back on the new PC. Run it again |
+| an archive of visitor data runs, or ran at any moment until all files were copied | exit code 3 and no file. The file would have records without their photos. Try again when the archive has finished |
+| an archive that was cut off, for example by a power cut | the file is made. It names the archive, says whether some of its records may be deleted already, and says where its file is |
+| MySQL gives no answer before all files are copied, also not at the third try | exit code 1 and no file, because nobody can say whether an archive ran |
+| archive files in another folder, for example on a USB stick | it says how many and in which folder. Copy them by hand, into the same folder on the new PC, before you run `install.cmd` there. Into a folder inside the kiosk itself copy them after it, because `install.cmd` refuses a folder that holds other files |
+| two archives of the list that one file could belong to | it says that it is not known whether they are in the file |
+| `mysql.exe` is missing next to `mysqldump.exe` (only with `-Source`) | the file is made, and it says "not known" and never "none". The last line says that an archive could have run |
+| MySQL stops later, or another program locks a table for more than 10 seconds | the file is made, and it says that the number of later and deleted sign offs and archives is not known. When another table shows that something was deleted, there is no file (exit code 3) |
+
+- The count compares the rows that are really in the copy with the rows in the database at the end. So a sign off that was still being
+  saved during the copy counts. The export asks just before the file gets its name. What happens after that is not in the text.
+- A sign off that is only changed after the copy is not noticed. The file has it as it was at the time of the copy, for example without a
+  note that staff wrote later. At the end of the keep time of a sign off the kiosk does not delete it. It clears its photo and its email, and
+  the export does not notice that either. The new PC then clears them too, because the date of the sign off came along.
+- A like that a visitor takes back does not stop the export. The new PC has that like again.
+- The last lines name the time of the copy. It is also in the locked file, and the install on the new PC shows it. Sign
+  offs that are made on the old PC after that time are not in the file. So keep the old kiosk closed, or export again.
+- Whether an archive still runs is no guess: a server that works on an archive holds a name in MySQL (`runLock.js`), and MySQL lets
+  go of it when that server stops. So a kiosk that cannot start any more does not stop the export. The kiosk on the new PC ends
+  the archive that was cut off by itself. When the file of that archive is in another folder, copy it before you run `install.cmd` there,
+  because that starts the kiosk.
+  An older kiosk does not hold that name. There an archive that was cut off counts as running: start that kiosk once, and it ends it.
+- When the database is on another PC (`DB_HOST`), close the kiosk on every PC that uses it. The export only sees the kiosk of
+  its own PC.
+- The file gets its name when it is complete, and until then an older file with the same name stays. Two exports at the same time into
+  one name both end well. The one that ends last gives the file.
+- An export that fails leaves no half file. An export that is stopped hard (a power cut, or its window is closed) can leave three
+  things: a file beside the new one that ends with `.part`, and in `%TEMP%` a folder `rpk-export-...`, or a file `rpk-....cnf` from
+  an older package. The `.part` file is locked with the passphrase. The next export into that folder names it when it is older than an
+  hour, and no program deletes it. The folder holds visitor data and the login of the database, and it is NOT locked. The next export of
+  the same Windows user deletes it and says so, and so does an uninstall. An export keeps the file `running` in its folder open until it
+  ends, so the folder of an export that still runs is never touched. A folder of an older package has no such file. It is only named, so
+  delete it by hand, and the `.cnf` file too.
+- When the new file is complete but cannot take the place of an older file, the older one stays, the new one is deleted, and the exit
+  code is 1. Run the export again. When no file has that name any more, the new one stays as a `.part` file. The export says so, says
+  what is not in it, and ends with the exit code 1. `install.cmd -ImportData` can open it.
+- `backend\.env` and the uploaded pictures are tried for some seconds when another program has them open. Then the export ends without a
+  file, and also when a folder with pictures cannot be opened. `install.cmd -ImportData` asks before it takes a file without the encryption key, and with `-NonInteractive` it refuses it.
+- The half zip of an archive that was cut off (`.partial`) stays on the old PC.
+
+The database keeps the full folder of every archive file. After a move that is a folder of the old PC, so the import writes the
+new folder for every archive file that came along (the same name and the same size). It changes nothing for a file that did not come
+along, or when one file could belong to two archives, and it says so. The database of the old PC is never changed.
+Only the import does this. When somebody moves the kiosk or its archive folder by hand, the list still names the old folder. Then
+the page can say that a file is missing although it is there, and the kiosk does not delete that file when its time is over. Put the
+files back into the folder that the page names, or move with the export and the import.
+On the new PC, look at the archive folder in the settings of the page Visitor Data Archive too: a folder that was typed
+there is still the one of the old PC.
+
 ## Safety features
 
 | Feature | Where |
@@ -339,7 +396,8 @@ elsewhere if a build older than the last three may be needed again.
 
 ## Tests
 
-CI job `installer-checks` (Windows runner): runs `tests/install/kiosk-data.test.ps1` (the passphrase lock) and
+CI job `installer-checks` (Windows runner): runs `tests/install/kiosk-data.test.ps1` (the passphrase lock, and what the export and
+the import say about the file, in Windows PowerShell and in PowerShell 7) and
 `tests/install/installer-checks.test.ps1` (refusals, the dry run on a fake package, the nightly skip of a put back
 build, which old backups an update deletes, and that every command the scripts call exists). They make their own small
 files, so they do not wait for the package.
@@ -356,7 +414,9 @@ CI job `package` (three more Windows runners, at the same time): each one builds
 waits for another one, and `-Part` left out runs all parts one after another. Together they do: the one command install from a download, the MySQL service stopped and started
 again, a repair through the package's `install.cmd`, an update through its `update.cmd` with a "Restart application" window open, three failed updates
 that must put everything back (the third fails the update check), a nightly run that does not try that build again,
-a refused older package, the installed `update.cmd` with another source, an export, an uninstall that keeps the
+a refused older package, the installed `update.cmd` with another source, an export with the kiosk open, one in PowerShell 7 while
+a visitor signs off, one that is refused because an archive runs, one after that archive was cut off, one that is refused because
+a sign off is deleted meanwhile, two at the same time into one file name, an uninstall that keeps the
 data, a reinstall cut off half way and then finished, a full uninstall, a laptop install that loads the exported
 data (the same hashes as before the export), and a failed fresh install. After every uninstall it checks that nothing of the kiosk is left. It also checks
 that the zip holds the AI model. Unit tests: `tests/unit/installPackage.test.js`, and `tests/unit/updateCheck.test.js`

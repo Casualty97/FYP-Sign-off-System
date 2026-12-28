@@ -43,11 +43,12 @@ function submissionDateText(feedback) {
 const SUBMISSION_JOURNEY_DAYS = 30;
 const submissionJourneyGone = (feedback) => Date.now() - new Date(feedback.date).getTime() > SUBMISSION_JOURNEY_DAYS * 86400000;
 
+// 'temporary' is what the kiosk saves now, the two others are from older versions. All three end after the same time
+const submissionTemporary = (feedback) => ['temporary', '7days', '7day'].includes(String(feedback.data_retention || '').toLowerCase());
+const submissionKeptText = (feedback, longTerm) => (!submissionTemporary(feedback) ? longTerm : /^7days?$/i.test(feedback.data_retention) ? '7 days' : 'Temporary');
+
 function submissionKeptBadge(feedback) {
-    const retention = feedback.data_retention || 'longterm';
-    return retention === '7days' || retention === '7day'
-        ? '<span class="badge badge-warning">7 days</span>'
-        : '<span class="badge badge-permanent">Long-term</span>';
+    return `<span class="badge badge-${submissionTemporary(feedback) ? 'warning' : 'permanent'}">${submissionKeptText(feedback, 'Long-term')}</span>`;
 }
 
 // a small picture made by the server (GET /api/admin/feedback/:id/thumb/:kind), so a page of 25 rows does not load 50 full photos
@@ -251,7 +252,6 @@ function makeSubmissionList(cfg) {
         const typed = getFeedbackAnswerPreview(feedback);
         const answers = Array.isArray(feedback.question_answers) ? feedback.question_answers : [];
         const index = list.findIndex((item) => Number(item.id) === id);
-        const retention = feedback.data_retention || 'longterm';
         const admin = sessionStorage.getItem('userRole') === 'system_admin';
         const p = `${cfg.key}-panel`;
         const open = cfg.decrypted()[feedback.id];
@@ -298,7 +298,7 @@ function makeSubmissionList(cfg) {
             <dl class="ui-kv fb-facts">
                 <dt>Email</dt><dd>${email}</dd>
                 <dt>Visits</dt><dd>${Number(feedback.visits) || 1}</dd>
-                <dt>Data retention</dt><dd>${retention === '7days' || retention === '7day' ? '7 days' : 'Long-term use'}</dd>
+                <dt>Data retention</dt><dd>${submissionKeptText(feedback, 'Long-term use')}</dd>
                 <dt>Submitted</dt><dd>${escapeHtmlSafe(submissionDateText(feedback))}</dd>
             </dl>
         </div>
