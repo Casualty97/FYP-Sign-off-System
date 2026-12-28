@@ -363,6 +363,26 @@ Limits:
 
 Tests: tests/unit/starterRestarts.test.js (the file: cleaning, held, oldest first, at most 10), tests/unit/aiopsIncidents.test.js (the incident, the wording, writing it twice, the cooldown and the false alarm) and tests/unit/aiopsEngine.test.js (when a restart is written, held or not held, the database not answering, the detection switched off, another error).
 
+## An error in a database callback ends its request, not the admin server, 28 Dec 2026
+
+Express answers an error of a route with status 500, but it never sees an error that is thrown in the callback of a database question. Such an error ended the admin server for everybody until startAll.js had started it again. One value of the wrong kind in one request of a system admin was enough, for example in the request that changes an account.
+
+- `backend/core/requestFaults.js` remembers which request asks the database (`watch`, switched on in server.js for `/api/admin` and `/api/pledgeboard/admin`). `db.get`, `db.all`, `db.run`, `db.query` and `db.withTransaction` run the callback for that request. An error in it is printed, the request gets a 500 with a sentence that asks to reload the page, and the server goes on.
+- An error in the work of a transaction, or in the answer to one of its own questions (tx.run, tx.get, tx.all), takes the transaction back, also when it is thrown without a value. Nothing of it is kept and its connection is free again. The route then answers like after an error of the database.
+- Every caught error is printed, also when the route itself says nothing. The line names the route and holds the error, with the place in the code unless the error came from MySQL or was no Error, so the "New error" and "errors in 5 minutes" rules see it like every other error of the server. A route that prints the error of its transaction too gives a second line and a second "New error".
+- A request is covered until the last byte of its answer is out. The session module holds that byte back for a moment, so an answer that the route has given is left alone: it arrives as a whole, also when something breaks behind it. Only half an answer (a file, for example) is broken off. Sign ins that wait for each other (`backend/core/loginLimit.js`) keep their own request.
+
+Limits:
+
+- Such a fault used to be a restart, which is always written as an incident. Now it is a "New error" incident of the severity info, which opens for a kind of error that was not seen in the last 7 days and only once the log is a day old, or a burst. The incident leaves out the address, like for every other error, so the same error in two routes is one kind. The log names the route.
+- What the callback had changed before the error stays, unless it was in a transaction. The sentence in the answer says so.
+- Only errors in the callbacks of these five functions are caught. One in a timer, in `setImmediate`, in an event of a file, in a callback of the session store (the last step of a sign in) or in a callback given to `db.pool.query` still ends the server, and so does one in a chain of promises that a callback starts and does not hand back.
+- An error in the callback of `db.get`, `db.all`, `db.run` or a second `db.withTransaction` that is asked inside an open transaction gives the request its 500, but the open transaction stays open until the server is started again. No code does that: inside a transaction only `tx` asks. Ending it there would be worse, because a statement of a transaction that still runs would then be saved on its own.
+- A request that had an error here, or whose browser left before the answer, stays covered. What it leaves running is then printed at an error and goes on.
+- Work that nobody waits for is not caught: what the server starts by itself, and what a request leaves running after its answer. A timer that broke off would stay off without a word, and only a restart brings it back. The sign off of a visitor is not caught either. Sign offs are saved one after the other, and one that broke off in the middle would hold up all the next ones, while a restart clears the line.
+
+Tests: tests/unit/requestFaults.test.js, and tests/unit/savedThemes.test.js for the colours of a theme.
+
 ## A new install starts with every AI feature off, 16 Dec 2026
 - The AI Settings page keeps its switches in backend/data/ai-settings.json (backend/features/aiSettings/store.js). When
   that file does not exist yet (a new install, or a copy of the repo that never saved a switch), the store now writes it
