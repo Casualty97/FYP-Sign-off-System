@@ -876,7 +876,7 @@ function miFaultView(fault) {
     const seen = Number(inc.occurrences) || 0;
     miText(P.sub, (done ? (miEndUnknown(inc) ? 'Last failed check ' : 'Closed ') + miAt(inc.resolved_at) : 'Found ' + miAt(inc.opened_at)) + (seen > 1 ? ', seen ' + miTimes(seen) + (miIsOver(inc) && miMs(inc.last_seen_at) ? ', last ' + miAt(inc.last_seen_at) : '') + '.' : '.'));
     const canFalse = incidentsIsAdmin() && !inc.verdict && !done && !busy;
-    miSet(P.foot, '<div class="mt-foot-links"><button type="button" class="ui-link" data-act="file">Open the incident file</button>' + miTwinButton(inc, 'ui-link') +
+    miSet(P.foot, '<div class="mt-foot-links">' + (typeof rfCameFrom === 'function' && rfCameFrom(key) ? '<button type="button" class="ui-link" data-act="to-signoff">Back to the sign off</button>' : '') + '<button type="button" class="ui-link" data-act="file">Open the incident file</button>' + miTwinButton(inc, 'ui-link') +
         (canFalse ? '<button type="button" class="ui-link mt-false" data-act="false" title="' + miEsc(miFalseHint(inc)) + '">False alarm</button>' : '') + '</div>');
     // Over: what it meant for visitors, and one sentence, or the box when a fix ran or something is left to do at the tablets.
     // The old causes are in the incident file. One that closes while it is shown like this stays small
@@ -2163,9 +2163,12 @@ function miPaintFile() {
     const file = document.getElementById('mt-file');
     if (!file || !mi.fileId) return;
     const key = mi.fileId, inc = miIncident(key), data = miData(key);
+    // over the sheet of a sign off that names it: the way back stands first, as "Back to the list" does in the sheet (rfOver)
+    const over = miOverSheet();
     const close = '<button type="button" class="mt-x" data-act="close-file" aria-label="Close the incident file">' + uiIcon('close', 14) + '</button>';
+    const top = '<div class="mt-file-head">' + (over ? '<span class="mt-soft mt-file-back"><button type="button" class="ui-link" data-act="close-file">Back to the sign off</button></span>' + close : '') + '<span class="mt-file-kicker">Incident file</span>' + (over ? '' : close);
     if (!inc) {
-        miSet(file, '<div class="mt-file-head"><span class="mt-file-kicker">Incident file</span>' + close + '<h3 id="mt-file-title">Incident #' + miEsc(key) + '</h3></div><div class="mt-file-body"><div><p class="mt-soft">' +
+        miSet(file, top + '<h3 id="mt-file-title">Incident #' + miEsc(key) + '</h3></div><div class="mt-file-body"><div><p class="mt-soft">' +
             (mi.gone.has(key) ? 'This incident could not be found. It may have been removed.' : mi.loading.has(key) ? 'Reading the incident file.' : 'This incident could not be read.') + '</p></div><div></div></div>');
         return;
     }
@@ -2180,8 +2183,9 @@ function miPaintFile() {
         : run && run.by && !run.automatic ? 'Approved by ' + run.by
             : run && run.proof ? MI_WHO_LOST
             : fix && fix.by && !fix.automatic ? 'Approved by ' + fix.by : 'No fix was approved' + miSinceBack(inc);
-    const head = '<div class="mt-file-head"><span class="mt-file-kicker">Incident file</span>' + close + '<h3 id="mt-file-title">' + miT(inc.title || 'Incident #' + key) + '</h3>' +
-        '<div class="mt-file-meta"><span>' + miEsc(miStamp(inc.opened_at)) + '</span><span>' + miEsc(where) + '</span><span class="mt-end" data-s="' + end[0] + '">' + miEsc(end[1]) + '</span></div></div>';
+    const head = top + '<h3 id="mt-file-title">' + miT(inc.title || 'Incident #' + key) + '</h3>' +
+        '<div class="mt-file-meta"><span>' + miEsc(miStamp(inc.opened_at)) + '</span><span>' + miEsc(where) + '</span><span class="mt-end" data-s="' + end[0] + '">' + miEsc(end[1]) + '</span></div></div>' +
+        (over && over.part === 'then' ? '<p class="mt-soft mt-file-ep mt-file-later">This file tells what is known now, not what was known at that sign off.</p>' : '');
     // who logged it and what was approved stands under the answer
     const who = '<p class="mt-file-who"><span>' + miEsc(logged) + '</span><span>' + miEsc(approved) + '</span><span>' + miEsc(miFixResult(inc, data)) + '</span>' +
         (seen > 1 ? '<span>Seen ' + miTimes(seen) + ', last ' + miEsc(miAt(inc.last_seen_at)) + '</span>' : '') + '</p>';
@@ -2235,11 +2239,23 @@ function miCloseFile() {
     if (from && from.isConnected && typeof from.focus === 'function') from.focus();
 }
 
-// the paper has no folds to open, so every part is open while it prints
+// the file lies over the sheet of a sign off: { part, id } of the fault that was pressed there (rfOver in maintenanceSignOff.js), or null
+const miOverSheet = () => (typeof rf === 'undefined' ? null : rf.over);
+
+// from the file on to the page behind it. to: what the address names then
+function miFileOn(to) {
+    if (miOverSheet()) rfStepOn(to);
+    miCloseFile();
+}
+
+// the paper has no folds to open, so every part is open while it prints. A file that lies over a sheet is on the page for that time
 function miPrint() {
+    const file = document.getElementById('mt-file'), sheet = miOverSheet() && file.parentNode, top = file.scrollTop;
+    if (sheet) document.getElementById('mt-shade').after(file);
     const root = document.documentElement, folded = [...document.querySelectorAll('#mt-file details:not([open])')];
     folded.forEach((d) => { d.open = true; });
-    const done = () => { folded.forEach((d) => { d.open = false; }); root.classList.remove('mt-print-file'); window.removeEventListener('afterprint', done); };
+    const done = () => { folded.forEach((d) => { d.open = false; }); root.classList.remove('mt-print-file'); window.removeEventListener('afterprint', done);
+        if (sheet && miOverSheet()) { sheet.append(file); file.scrollTop = top; file.querySelector('[data-act="print"]').focus({ preventScroll: true }); } };
     root.classList.add('mt-print-file');
     window.addEventListener('afterprint', done);
     window.print();
@@ -2247,7 +2263,7 @@ function miPrint() {
 
 async function miCopyLink() {
     if (!mi.fileId) return;
-    const link = location.origin + location.pathname + '#incident=' + encodeURIComponent(mi.fileId);
+    const link = location.origin + location.pathname + '#incident=' + encodeURIComponent(mi.fileId), sheet = miOverSheet() && document.getElementById('mt-journey');
     try {
         await navigator.clipboard.writeText(link);
         showNotification('Incident link copied', 'success');
@@ -2257,13 +2273,14 @@ async function miCopyLink() {
         field.value = link;
         field.setAttribute('readonly', '');
         field.className = 'mt-copy-field';
-        document.body.appendChild(field);
+        (sheet || document.body).appendChild(field); // outside an open dialog nothing can be selected
         field.select();
         let ok = false;
         try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
         field.remove();
         showNotification(ok ? 'Incident link copied' : 'The link could not be copied: ' + link, ok ? 'success' : 'error');
     }
+    if (sheet) sheet.append(document.querySelector('.notification')); // under a window nobody sees it
 }
 
 // ---- painting and clicks ----
@@ -2340,11 +2357,12 @@ function miAct(event) {
             else { mi.pop = true; mtIncidentsRepaint(); }
             break;
         case 'show-disk': mtlShowDisk(); break;
-        case 'close-file': miCloseFile(); break;
-        case 'to-panel': miCloseFile(); miShowFault(id); miGoToPanel(); break;
+        case 'close-file': if (miOverSheet()) rfOverClose(); else miCloseFile(); break;
+        case 'to-signoff': rfBackTo(rfCameFrom(id)); break;
+        case 'to-panel': miFileOn('incident=' + id); miShowFault(id); miGoToPanel(); break;
         case 'twin': {
             const inc = miIncident(id), at = inc && miTwinAt(inc);
-            if (at) { miCloseFile(); mtPlayIncident(id, at); }
+            if (at) { miFileOn('maintenance'); mtPlayIncident(id, at); }
             break;
         }
         case 'print': miPrint(); break;

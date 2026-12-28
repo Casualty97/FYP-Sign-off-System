@@ -14,16 +14,30 @@ const RF_YOUNG_MS = 120000;   // a sign off this new can still change: its save,
 const rfLink = (t) => (t.feedback_id ? String(t.feedback_id) : 't' + t.id + '-' + new Date(t.received_at).getTime());
 const rfAddress = (state, link) => history.replaceState(state, '', location.pathname + location.search + '#' + link);
 
+// #signoff=7341&then=12 is that sign off with the file of incident 12 over it, opened from "Known at 10:24 am", and &after=12 from
+// "What happened after"
+function rfParts(link) {
+    const [, key, part, id] = /^(.*)&(then|after)=(\d{1,10})$/.exec(link) || [];
+    return part ? { key, part, id } : { key: link };
+}
+
 // opens a link. away: it was followed from another page of the admin, so closing the journey goes back there. A step in
 // the history keeps that for Back, Forward and a refresh
-function openSignOff(key, away) {
+function openSignOff(link, away) {
     if (!incidentsPageOpen()) showPage('maintenance');
     if (!incidentsPageOpen()) return; // this role may not open the page, and showPage said so
-    rfAddress(history.state || { signOffAway: !!away }, 'signoff=' + key); // showPage wrote the name of the page there
+    const { key, part, id } = rfParts(link), sheet = document.getElementById('mt-journey');
+    const here = !!sheet && sheet.open && !sheet.classList.contains('is-closing') && !!rf.openId && rf.key === key;
+    rfAddress({ ...(history.state || { signOffAway: !!away }), ...(here && part ? { overSheet: true } : {}) }, 'signoff=' + link); // showPage wrote the name of the page there
+    if (here && part) { rfOver(part, id); return; }
+    if (here && rf.over) { rfOverEnd(); return; }
+    rfOverDrop();
     if (typeof mtTwinSmaller === 'function') mtTwinSmaller();
     if (rf.find) clearTimeout(rf.find.timer);
     rf.find = null; // a search that is open ends, so closing the journey does not go back to its list
     rfAsk(key, 'link');
+    rf.place = history.state.place || null;
+    if (part) rfOver(part, id);
 }
 
 // Opens the sheet and reads the journey for it. Only the newest question counts: another click or a closed sheet drops
@@ -72,14 +86,113 @@ function rfHoldFocus() {
 // The next action of the open journey: a page of the admin, the fault about the wall, or the answer at the top of this page.
 // A journey that came from a link does not go back to where it came from then
 function rfGo({ to, id }) {
-    rfLeave();
-    if (to !== 'fault' && to !== 'band') { showPage(to); return; }
-    rfAddress(null, 'maintenance');
-    if (to === 'fault') mtShowIncident(id);
-    else {
-        document.getElementById('mt-band')?.scrollIntoView({ block: 'center' });
-        document.getElementById('mt-band-act')?.focus({ preventScroll: true });
+    if (to === 'fault') {
+        rfKeepPlace('go');
+        rfStepOn('incident=' + id);
+        mtShowIncident(id);
+        return;
     }
+    rfLeave();
+    if (to !== 'band') { showPage(to); return; }
+    rfAddress(null, 'maintenance');
+    document.getElementById('mt-band')?.scrollIntoView({ block: 'center' });
+    document.getElementById('mt-band-act')?.focus({ preventScroll: true });
+}
+
+// ---- the incident file over the sheet ----
+// A click on the name of a fault opens its incident file. The sheet stays as it is under it, and the file moves into it for that time,
+// because nothing outside an open dialog can be seen in front of it or used. The address is a step of its own, so the browser's Back
+// does the same as "Back to the sign off", the X, Escape and a click beside the file
+
+function rfOver(part, id) {
+    const sheet = document.getElementById('mt-journey'), file = document.getElementById('mt-file'), inner = document.getElementById('mt-journey-in');
+    if (!sheet || !file || !inner) return;
+    rf.over = { part, id };
+    sheet.classList.add('is-still'); // a sheet that still slides in would take the file along
+    inner.inert = true;
+    if (file.parentNode !== sheet) sheet.append(file);
+    miOpenFile(id);
+    document.getElementById('mt-shade').hidden = true; // the sheet dims the page already
+}
+
+// the file goes back to its own place on the page, and the sheet can be used again
+function rfOverDrop() {
+    if (!rf.over) return;
+    rf.over = null;
+    mi.fileFrom = null; // where the keyboard goes is said in rfPutBack
+    miCloseFile();
+    document.getElementById('mt-shade').after(document.getElementById('mt-file'));
+    document.getElementById('mt-journey-in').inert = false;
+}
+
+// the address is the one of the sign off again
+function rfOverEnd() {
+    const { part, id } = rf.over;
+    rfOverDrop();
+    document.querySelector('#mt-journey .mt-x')?.focus({ preventScroll: true }); // for a fault that is not in the sheet any more
+    rf.place = history.state?.place || { part, id };
+    rfPutBack();
+}
+
+function rfOverClose() {
+    if (rf.over.left) return;
+    if (history.state?.overSheet) { rf.over.left = true; rfBackTo(rf.key); return; }
+    rfAddress(history.state, 'signoff=' + rf.key); // the address was opened directly, so the step before it is another page
+    rfOverEnd();
+}
+
+// One step back in the history, where the sign off was opened. That step can name something else by now, because its sheet was closed
+// and Forward was pressed. Then its address is opened
+function rfBackTo(key) {
+    const link = '#signoff=' + key;
+    window.addEventListener('hashchange', () => { if (location.hash !== link) location.hash = link; }, { once: true });
+    history.back();
+}
+
+// From the sheet, or from the file over it, on to the page behind it. That is a step of its own too, and the fault panel has the
+// way back while the address is this one, also after a refresh (rfCameFrom)
+function rfStepOn(to) {
+    const { key, over } = rf, state = { overSheet: true, signOff: key };
+    if (over && history.state?.overSheet) rfAddress(state, to);
+    else {
+        rfAddress(over ? { ...history.state, place: over } : history.state, 'signoff=' + key);
+        history.pushState(state, '', location.pathname + location.search + '#' + to);
+    }
+    rfLeave();
+}
+
+const rfCameFrom = (incident) => (location.hash === '#incident=' + incident && history.state?.signOff) || '';
+
+// where somebody was in the sheet, kept with the step of the sign off, so it is there after a refresh too. at: the data-rf of what was pressed
+function rfKeepPlace(at) {
+    const place = { at, top: document.getElementById('mt-journey-in').scrollTop, folds: { ...rf.past?.folds }, steps: rf.steps };
+    history.replaceState({ ...history.state, place }, '');
+}
+
+// Back at that place, as soon as its line is there: the same folds are open, the same lines are on the screen and the keyboard is on
+// the fault that was pressed. A copied address only knows the part and the incident
+function rfPutBack() {
+    const { place } = rf, inner = document.getElementById('mt-journey-in');
+    const find = () => [...inner.querySelectorAll('[data-rf]')].find(({ dataset }) => (place.at ? dataset.rf === place.at : dataset.rf.startsWith('fault-' + place.part + '-' + place.id + '-')));
+    if (rf.over || !find()) return;
+    rf.place = null;
+    rf.steps = !!place.steps;
+    if (rf.past) Object.assign(rf.past.folds, place.folds || { ['part-' + place.part]: true });
+    rfPaintSheet();
+    if (place.top !== undefined) inner.scrollTop = place.top;
+    const el = find();
+    el.focus({ preventScroll: true });
+    el.scrollIntoView({ block: 'nearest' }); // only moves when the lines have changed since then
+    const state = { ...history.state };
+    delete state.place;
+    history.replaceState(state, '');
+}
+
+// The browser closes a dialog by itself when nobody pressed anything on the page since it opened, so Escape is answered before it hears it
+function rfEscape(event) {
+    if (event.key !== 'Escape' || !rf.over || event.defaultPrevented || document.querySelectorAll('dialog[open]').length > 1) return;
+    event.preventDefault();
+    rfOverClose();
 }
 
 // "Send the email again". It asks first, because a real email goes out. The row of the sign off only tells the first email. What

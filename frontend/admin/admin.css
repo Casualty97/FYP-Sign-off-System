@@ -11176,6 +11176,7 @@ dialog.rf-sheet { position: fixed; inset: 10px 10px 10px auto; box-sizing: borde
 dialog.rf-sheet[open] { display: flex; flex-direction: column; animation: mt-file 0.34s cubic-bezier(0.22, 1, 0.3, 1); }
 dialog.rf-sheet::backdrop { background: rgba(15, 23, 42, 0.32); animation: mt-fade 0.2s ease-out; }
 html[data-theme="dark"] dialog.rf-sheet::backdrop { background: rgba(0, 0, 0, 0.55); }
+dialog.rf-sheet.is-still:not(.is-closing) { animation: none; }
 dialog.rf-sheet.is-closing { animation: rf-out 0.15s ease-in forwards; }
 dialog.rf-sheet.is-closing::backdrop { animation: rf-fade-out 0.15s ease-in forwards; }
 @keyframes rf-out { to { opacity: 0; transform: translateX(40px); } }
@@ -11396,7 +11397,7 @@ dialog.rf-sheet.is-closing::backdrop { animation: rf-fade-out 0.15s ease-in forw
    printed, over the full width of the paper, in black on white, without its buttons */
 @media print {
     html.mt-print-file body *:not(#mt-file, #mt-file *, :has(#mt-file)), html.mt-print-file body::before { display: none !important; }
-    html.mt-print-file #mt-file .mt-x, html.mt-print-file #mt-file .mt-file-foot, html.mt-print-file #mt-file .inc-card-all { display: none !important; }
+    html.mt-print-file #mt-file :is(.mt-x, .mt-file-back, .mt-file-later), html.mt-print-file #mt-file .mt-file-foot, html.mt-print-file #mt-file .inc-card-all { display: none !important; }
     html.mt-print-file #mt-file :is(.inc-case, .inc-address) { break-inside: avoid; }
     html.mt-print-file, html.mt-print-file :has(#mt-file) { display: block !important; position: static !important; width: auto !important; height: auto !important; min-height: 0 !important; max-height: none !important; margin: 0 !important; padding: 0 !important; overflow: visible !important; border: 0 !important; background: #fff !important; box-shadow: none !important; transform: none !important; animation: none !important; color-scheme: light !important; }
     /* the colours of the light theme, so a file opened in the dark theme prints the same */
