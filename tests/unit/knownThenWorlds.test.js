@@ -77,7 +77,8 @@ function kiosk(seed) {
             const at = whole(t + pick(100, 4000));
             health.push({ key: 'database', t: at, status: 'ok' }, { key: 'kiosk', t: at, status: bad('kiosk', t) ? 'down' : 'ok' });
             heard('kiosk', at, bad('kiosk', t));
-            if (t >= mailDue) { const failed = bad('email', t); health.push({ key: 'email', t: at, status: failed ? 'down' : 'ok' }); heard('email', at, failed); mailDue = t + (failed ? 5 : 30) * MIN; }
+            if (t >= mailDue) { const failed = bad('email', t - pick(0, 4 * MIN)); // its answer can be an older one
+                health.push({ key: 'email', t: at, status: failed ? 'down' : 'ok' }); heard('email', at, failed); mailDue = t + (failed ? 5 : 30) * MIN; }
             snaps.push({ t: at, online: bad('tablet', t) ? 1 : 2 });
             heard('tablet', at, bad('tablet', t));
         } else if (what === 'walk') {
