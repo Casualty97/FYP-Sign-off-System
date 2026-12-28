@@ -123,7 +123,7 @@ function Unprotect-KioskFile([string]$InFile, [string]$OutFile, [string]$Passphr
 # A PC that goes off in the middle of an export leaves the half file. The next export into that folder deletes it, but only one with
 # the name and the first letters that this script writes, that no program has open and that is older than an hour
 function Remove-HalfFiles([string]$Dir) {
-    foreach ($f in @(Get-ChildItem -LiteralPath $Dir -File -Force | Where-Object { $_.Name -match '\.[0-9a-f]{32}\.part$' -and $_.LastWriteTime -lt [datetime]::Now.AddHours(-1) })) {
+    foreach ($f in @(Get-ChildItem -LiteralPath $Dir -File -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '\.[0-9a-f]{32}\.part$' -and $_.LastWriteTime -lt [datetime]::Now.AddHours(-1) })) {
         try {
             $head = New-Object byte[] $KioskDataMagic.Length
             $s = [IO.File]::Open($f.FullName, 'Open', 'Read', 'None'); try { [void]$s.Read($head, 0, $head.Length) } finally { $s.Dispose() }

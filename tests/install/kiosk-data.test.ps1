@@ -96,7 +96,7 @@ elseif ($table -eq 'visitor_archives' -and $null -ne $world.archives) {
             if (@('id', 'started_at', 'status') -contains $c) { $r[$c] }
             elseif ($c -like 'status IN*') { [int]$active }
             elseif ($c -like '*status NOT IN*') {
-                $free = $c -like '*IS_FREE_LOCK(*' -and ($r.lock -ne 'held' -or $c -notlike "*IS_FREE_LOCK(CONCAT(LEFT(DATABASE(), 40), ' archive ', id))*")
+                $free = $c -notlike '*IF(NULL = 1,*' -and ($r.lock -ne 'held' -or $c -notlike "*IS_FREE_LOCK(CONCAT(LEFT(DATABASE(), 40), ' archive ', id))*")
                 if ($r.lock -eq 'blink') { $r.lock = 'held' }
                 if (-not $active) { 'ended' } elseif ($free) { 'cut off' } else { 'works' }
             } elseif ($c -like '*file_size*') { if ($null -ne $r.size) { $r.size } elseif ($c -like 'COALESCE(*') { -1 } else { 'NULL' } }
@@ -293,11 +293,14 @@ exit 0
         Test-That "an archive that was cut off ($status) does not stop the export, and it is named" ($code -eq 0 -and $made -eq 'new' -and (Test-Said "*archive 2 *$([datetime]::SpecifyKind([datetime]'2026-12-28 05:00:00', 'Utc').ToLocalTime().ToString('yyyy-MM-dd HH:mm:ss'))* was cut off*") -and (Test-Said '*may be deleted*run2.zip in E:\stick*') -eq ($status -ne 'running') -and (Test-Said '*deleted nothing*') -eq ($status -eq 'running')) "exit $code, $($said -join ' / ')"
     }
     $code = Invoke-Try @{ World = @{ archives = @($file, (Get-Run 2 'deleting' 'blink')) } }
-    Test-That 'a server that takes its name again after a moment still works on the archive' ($code -eq 3 -and $dumped -eq 0 -and $made -eq 'old') "exit $code, $($said -join ' / ')"
+    Test-That 'a server that takes its name again after a moment still works on the archive' ($code -eq 3 -and $dumped -eq 0 -and $made -eq 'old' -and -not (Test-Said '*start it once*')) "exit $code, $($said -join ' / ')"
     Rename-Item $lockFile 'x.js'
     $code = Invoke-Try @{ World = @{ archives = @($file, (Get-Run 2 'deleting')) } }
     Test-That 'an older kiosk holds no name, so nobody can say that its archive was cut off: no export, and how to go on' ($code -eq 3 -and $made -eq 'old' -and (Test-Said '*start it once*')) "exit $code, $($said -join ' / ')"
-    Rename-Item (Join-Path (Split-Path $lockFile -Parent) 'x.js') 'runLock.js'
+    [IO.File]::WriteAllText($lockFile, 'const NAME = "another name";')
+    $code = Invoke-Try @{ World = @{ archives = @($file, (Get-Run 2 'deleting')) } }
+    Test-That 'a kiosk that holds another name in MySQL: nobody can say it there either' ($code -eq 3 -and $made -eq 'old' -and (Test-Said '*start it once*')) "exit $code, $($said -join ' / ')"
+    Remove-Item $lockFile; Rename-Item (Join-Path (Split-Path $lockFile -Parent) 'x.js') 'runLock.js'
 
     # deleted while the export runs: these people must not come back on the new PC
     foreach ($case in @(@{ Name = '1 sign off(s)'; afterDump = { $world.feedback = @($b, $c) } }, @{ Name = '1 lost and found report(s)'; whileCopied = { $world.lost_found_reports = @() } }, @{ Name = '2 sign off(s)'; whileLocked = { $world.feedback = @() } })) {
@@ -326,6 +329,8 @@ exit 0
     $magic = [Text.Encoding]::ASCII.GetBytes('RPXKDATA1 and more'); $id = [guid]::NewGuid().ToString('N'); $parts = @("a.rpxkdata.$id.part", "young.$id.part", "other.$id.part", 'film.part')
     foreach ($n in $parts) { [IO.File]::WriteAllBytes((Join-Path $dir $n), $(if ($n -like 'other*') { [byte[]](1, 2, 3) } else { $magic })); [IO.File]::SetLastWriteTime((Join-Path $dir $n), $(if ($n -like 'young*') { [datetime]::Now.AddMinutes(-50) } else { [datetime]::Now.AddMinutes(-70) })) }
     $code = Invoke-Try @{}; $stay = @($parts | Where-Object { Test-Path -LiteralPath (Join-Path $dir $_) })
+    $none = @(Remove-HalfFiles (Join-Path $dir 'not there') 2>&1)
+    Test-That 'a folder that is not there has no half files, and no raw error is on the screen' (-not $none.Count) "$none"
     Test-That 'the half file of an export that was cut off goes at the next one, and no other file' (($stay -join ' ') -eq ($parts[1..3] -join ' ') -and (Test-Said "*$($parts[0])*")) "$stay, $($said -join ' / ')"
     Remove-Item (Join-Path $dir '*.part')
 
@@ -349,6 +354,7 @@ exit 0
     Test-That 'the port 3000 is asked when the one of the .env is no number, and the text names both addresses' ($code -eq 0 -and $made -eq 'new' -and (Test-Said '*kiosk on this PC is closed*ports 3000 and 3003 of 127.0.0.1 and 192.168.1.20*') -and -not (Test-Said '*on another PC*')) "exit $code, $($said -join ' / ')"
     $code = Invoke-Try @{ open = 3000; openAt = '192.168.1.20' }
     Test-That 'a kiosk that answers only on its own address is open' ($code -eq 0 -and (Test-Said 'the kiosk is open*')) "exit $code, $($said -join ' / ')"
+    Test-That 'the port 0 counts as nothing too, as in the server' ((Get-PortValue @{ PORT = '0' } 'PORT' 3000) -eq 3000 -and (Get-PortValue @{ PORT = '8080' } 'PORT' 3000) -eq 8080) "$(Get-PortValue @{ PORT = '0' } 'PORT' 3000)"
     [IO.File]::WriteAllText((Join-Path $app 'backend\.env'), $envText)
     $listener = New-Object Net.Sockets.TcpListener ([Net.IPAddress]::Parse('127.0.0.2')), 0; $listener.Start(); $port = $listener.LocalEndpoint.Port
     $asked2 = @((& $real['Test-TcpOpen'] $port), (& $real['Test-TcpOpen'] $port '127.0.0.2'), (& $real['Test-TcpOpen'] $port '::1')); $listener.Stop()
