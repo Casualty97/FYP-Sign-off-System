@@ -711,6 +711,16 @@ test('a write that hangs: not saved, no write starts after the limit, and an err
     await turns();
     assert.deepEqual([started, asked], [0, []], 'nobody waits any more, so nothing more is asked');
     slow.mock.restore();
+    let there = null;
+    const asks = t.mock.method(files, 'pathExists', () => new Promise((resolve) => { there = resolve; }));
+    const next = save({ folder: NEW });
+    await until(() => there);
+    await pass(5100);
+    assert.match((await next).body.error, SILENT);
+    there(true);
+    await turns();
+    assert.equal(started, 0, 'also when the last question before the write is the one that hangs');
+    asks.mock.restore();
     const late = save({ folder: NEW });
     await until(() => started);
     await pass(5100);
