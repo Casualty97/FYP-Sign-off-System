@@ -563,7 +563,7 @@ router.get('/journey-passport', auth.requireAuth, (req, res) => {
 // <Jun Kai start> every row goes through core/audit.js, which keeps it on this PC while the database is down. The routes that
 // add, edit or delete a user, an overlay or a question have no call here: core/auditActions.js writes their row when the
 // answer says that it worked
-const { logAudit } = require('../../core/audit');
+const { logAudit, beforeDelete } = require('../../core/audit');
 const { changedMeanwhile } = require('../../core/olderPage'); // <Jun Kai/>
 // <Jun Kai end>
 
@@ -593,6 +593,7 @@ router.post('/lost-found-reports/:id/contact', auth.requireAuth, auth.requireAdm
     if (!password) return res.status(400).json({ success: false, error: 'Password required' });
     auth.loginUser(username, password, (loginErr, user) => {
         logWrongPassword(loginErr, username, req);
+        if (loginLimit.notChecked(loginErr, res)) return;
         if (loginErr || !user) return res.status(401).json({ success: false, error: 'Invalid password' });
         if (user.role !== 'system_admin') return res.status(403).json({ success: false, error: 'Only System Admins can see a contact.' });
         lostFoundStore.getLostFoundContact(id, (err, contact) => {
@@ -615,6 +616,7 @@ router.post('/lost-found-reports/export.csv', auth.requireAuth, auth.requireAdmi
     if (!password) return res.status(400).json({ success: false, error: 'Password required' });
     auth.loginUser(username, password, (loginErr, user) => {
         logWrongPassword(loginErr, username, req);
+        if (loginLimit.notChecked(loginErr, res)) return;
         if (loginErr || !user) return res.status(401).json({ success: false, error: 'Invalid password' });
         if (user.role !== 'system_admin') return res.status(403).json({ success: false, error: 'Only System Admins can export the contacts.' });
         exportLostFoundCsv(req, res, username);
@@ -1511,6 +1513,7 @@ router.delete('/feedback/:id', auth.requireAuth, requestLimit.passwordChecks, as
             // <Jun Kai start>
             // both deletes are counted (deleted_record_counts, so the visitor number never repeats) and take turns with
             // kiosk saves, like the archive's
+            beforeDelete(req, res, 'DELETE_FEEDBACK', 'feedback', id);
             const photos = photosOfDeleted([feedback]);
             deletedCounts.deleteWhere('feedback', 'id = ?', [feedback.id], (err, deletedCount) => {
                 const refused = deletedCounts.deleteFailure(err);
@@ -2275,6 +2278,7 @@ router.post('/archive/delete-selected', auth.requireAuth, requestLimit.passwordC
         if (authErr) {
             // Log failed attempt
             logAudit('DELETE_ARCHIVE_FAILED', username, 'archived_feedback', null, req);
+            if (loginLimit.notChecked(authErr, res)) return; // <Jun Kai/>
             return res.status(401).json({
                 success: false,
                 error: 'Invalid password'
@@ -2323,6 +2327,7 @@ router.post('/archive/delete-selected', auth.requireAuth, requestLimit.passwordC
                 return res.status(409).json({ success: false, vipKept, error: `Nothing was deleted. ${archivedLeaves.vipKeptText(vipKept)}` });
             }
             const deleteIds = feedbackData.map((feedback) => feedback.id);
+            beforeDelete(req, res, 'DELETE_ARCHIVE_SELECTED', 'archived_feedback', deleteIds.length);
             const photos = photosOfDeleted(feedbackData); // they go after the rows
             // <Jun Kai end>
 
@@ -2395,6 +2400,7 @@ router.post('/archive/delete-by-date', auth.requireAuth, requestLimit.passwordCh
         if (authErr) {
             // Log failed attempt
             logAudit('DELETE_ARCHIVE_BY_DATE_FAILED', username, 'archived_feedback', null, req);
+            if (loginLimit.notChecked(authErr, res)) return; // <Jun Kai/>
             return res.status(401).json({
                 success: false,
                 error: 'Invalid password'
@@ -2447,6 +2453,7 @@ router.post('/archive/delete-by-date', auth.requireAuth, requestLimit.passwordCh
                 return res.status(409).json({ success: false, count: feedbackData.length, error: `Nothing was deleted. The number has changed to ${feedbackData.length} since it was counted. Close this window and press Preview how many again.` });
             }
             const deleteIds = feedbackData.map((feedback) => feedback.id);
+            beforeDelete(req, res, 'DELETE_ARCHIVE_BY_DATE', 'archived_feedback', deleteIds.length);
             const photos = photosOfDeleted(feedbackData); // they go after the rows
             // <Jun Kai end>
 
@@ -2501,6 +2508,7 @@ router.post('/verify-photo-access', auth.requireAuth, auth.requireAdmin, request
     
     auth.loginUser(username, password, (err, user) => {
         logWrongPassword(err, username, req); // <Jun Kai/>
+        if (loginLimit.notChecked(err, res)) return; // <Jun Kai/>
         if (err) {
             return res.status(401).json({ error: 'Invalid password' });
         }
@@ -2535,6 +2543,7 @@ router.post('/decrypt-email', auth.requireAuth, requestLimit.passwordChecks, (re
     // Verify the user's password first
     auth.loginUser(username, password, (err, user) => {
         logWrongPassword(err, username, req); // <Jun Kai/>
+        if (loginLimit.notChecked(err, res)) return; // <Jun Kai/>
         if (err) {
             console.error('❌ Password verification failed:', err);
             return res.status(401).json({ error: 'Invalid password' });
@@ -3376,6 +3385,7 @@ router.post('/download-excel', auth.requireAuth, auth.requireAdmin, requestLimit
     // Verify the user's password and role
     auth.loginUser(username, password, (err, user) => {
         logWrongPassword(err, username, req); // <Jun Kai/>
+        if (loginLimit.notChecked(err, res)) return; // <Jun Kai/>
         if (err || user.role !== 'system_admin') {
             return res.status(401).json({ error: 'Invalid password or insufficient permissions' });
         }
@@ -3468,6 +3478,7 @@ router.post('/download-archive-excel', auth.requireAuth, auth.requireAdmin, requ
     // Verify the user's password and role
     auth.loginUser(username, password, (err, user) => {
         logWrongPassword(err, username, req); // <Jun Kai/>
+        if (loginLimit.notChecked(err, res)) return; // <Jun Kai/>
         if (err || user.role !== 'system_admin') {
             return res.status(401).json({ error: 'Invalid password or insufficient permissions' });
         }

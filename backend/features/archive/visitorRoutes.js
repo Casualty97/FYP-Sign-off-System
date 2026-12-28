@@ -266,7 +266,8 @@ router.put('/settings', auth.requireAuth, auth.requireAdmin, async (req, res) =>
         // a shorter "Keep archive files" deletes older zips for good, so it needs the admin's password
         const now = new Date();
         const alreadyDue = new Set((await runner.filesToExpire(previous.keepFiles, now)).map((row) => row.id));
-        const expiring = (await runner.filesToExpire(settings.keepFiles, now)).filter((row) => !alreadyDue.has(row.id));
+        const due = await runner.filesToExpire(settings.keepFiles, now);
+        const expiring = due.some((row) => !alreadyDue.has(row.id)) ? due : []; // all that go with this save, also the ones that were due before
         if (expiring.length) {
             if (typeof body.password !== 'string' || !body.password) {
                 const count = expiring.length;

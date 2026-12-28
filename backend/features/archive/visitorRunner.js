@@ -468,8 +468,9 @@ function endLater(job, error) {
 
 function ended(job, status, error, audit = true) {
     if (audit && (status === 'done' || status === 'saved')) {
-        if (job.trigger === 'automatic') logAudit('VISITOR_ARCHIVE_AUTO', 'system', 'visitor_archive', job.runId, null);
-        else logAudit('VISITOR_ARCHIVE_RUN', job.startedBy, 'visitor_archive', job.runId, job.req);
+        const what = `visitor_archive:records ${status === 'done' ? 'deleted' : 'kept'}`;
+        if (job.trigger === 'automatic') logAudit('VISITOR_ARCHIVE_AUTO', 'system', what, job.runId, null);
+        else logAudit('VISITOR_ARCHIVE_RUN', job.startedBy, what, job.runId, job.req);
     }
     const c = job.selection.counts;
     if (status === 'failed' || status === 'interrupted') console.log(`Visitor archive ${job.runId} ${status}: ${error}`);

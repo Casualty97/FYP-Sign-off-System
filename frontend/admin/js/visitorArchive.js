@@ -47,7 +47,7 @@ const VA_HISTORY_MAX = 1000;
 const VA_UNUSED_EVERY_MS = 10 * 60 * 1000;
 const VA_AUTO_NEEDS_DELETE = 'Automatic archiving needs Delete the records from the database. With export only, every run would save the same records again.';
 const VA_NETWORK_FOLDER = 'Choose a folder on this PC or on a drive plugged into it. Network folders are not supported.';
-const VA_KEY_ALERT = 'This archive was made with a different encryption key, so emails and contact details cannot be shown. Names, pledges and photos are still readable. To read them, the original key must be put back on this server.';
+const VA_KEY_ALERT = 'This archive was made with a different encryption key, so emails and contact details cannot be shown. Names, pledges and photos are still readable. Keep the old key together with this archive. Do not put it back on this server: the emails that are saved now would not open any more.';
 const VA_REDUCE_MOTION = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
 const VA_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const VA_WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -233,12 +233,13 @@ async function vaRequest(url, method = 'GET', body) {
     try {
         response = await fetch(url, options);
     } catch {
-        throw new Error('The server did not answer. Check that it is running.');
+        throw Object.assign(new Error('The server did not answer. Check that it is running.'), { unknown: true });
     }
     const data = await response.json().catch(() => null);
     if (!response.ok || !data || data.success === false) {
         const error = new Error((data && data.error) || `The server answered with status ${response.status}.`);
         error.status = response.status;
+        error.unknown = response.ok && !data; // the answer broke off, so nobody knows here what the server did
         error.field = data ? data.field : undefined;
         error.body = data;
         throw error;
@@ -919,6 +920,8 @@ async function vaPutSettings(settings, password) {
             vaShowError(target, vaSentence(error.message));
         } else if (error.body && error.body.changed) {
             uiAlert({ title: 'Nothing was saved', message: error.message });
+        } else if (error.unknown) {
+            showNotification('It is not known whether the settings were saved, because the server did not answer. Load the page again and look at them.', 'error');
         } else {
             showNotification(`Could not save the settings: ${error.message}`, 'error');
         }
@@ -1687,7 +1690,8 @@ async function vaStartRun(event) {
     vaRunStarting = true;
     vaRunUpdateSubmit();
     try {
-        const data = await vaRequest('/api/admin/visitor-archive/runs', 'POST', body);
+        const data = await vaRequest('/api/admin/visitor-archive/runs', 'POST', body).catch(vaStartNotKnown);
+        if (!data) return;
         password.value = '';
         vaWatchRunId = data.runId;
         // closed with Cancel or Escape, or another page opened, while the request was on its way: the strip and a toast take over
@@ -1719,6 +1723,17 @@ async function vaStartRun(event) {
         vaRunStarting = false;
         vaRunUpdateSubmit();
     }
+}
+
+// The start got no answer, so the archive may run. The page says that it is not known, and shows the archive when there is one
+async function vaStartNotKnown(error) {
+    if (!error.unknown) throw error;
+    const errorBox = document.getElementById('va-run-error');
+    errorBox.textContent = 'It is not known whether the archive started, because the server did not answer. Look at the list of archives before you start it again.';
+    errorBox.hidden = false;
+    if (!vaArchiveDialogShown()) showNotification(errorBox.textContent, 'error');
+    await vaLoad();
+    if (vaData && vaData.running && vaArchiveDialogShown()) vaShowLive(vaData.running.runId);
 }
 
 function vaArchiveDialogShown() {
@@ -2051,7 +2066,8 @@ function vaRenderRecords() {
     const type = vaView.type;
     if (!vaView.rows.length) {
         let empty = type === 'feedback' ? 'This archive holds no feedback.' : 'This archive holds no lost & found reports.';
-        if (vaView.q) empty = `No records match "${vaView.q}".`;
+        // the search asks for the records of one tab only
+        if (vaView.q) empty = `No records match "${vaView.q}" under ${type === 'feedback' ? 'Feedback. Look under Lost & found too.' : 'Lost & found. Look under Feedback too.'}`;
         body.innerHTML = `<tr><td colspan="${VA_VIEW_COLUMNS[type].length}" class="ui-empty">${escapeHtmlSafe(empty)}</td></tr>`;
     } else {
         body.innerHTML = vaView.rows.map(type === 'feedback' ? vaFeedbackRow : vaLostFoundRow).join('');

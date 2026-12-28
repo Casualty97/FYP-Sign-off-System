@@ -8,6 +8,9 @@
 // audit_logs. An entry that is sent again (the answer was lost, the server stopped in between, the other server sent it
 // too) meets its own id there, and then only its file is deleted.
 //
+// A deletion writes its entry before it starts (begin), with the ending .<pid>.begun. The entry with the result takes its
+// place. When the server stops in between, the first one is sent, so records are never gone without a line.
+//
 // Only a server that called start() uses the folder. Tests and scripts load core/audit.js too and write nothing here.
 // <Jun Kai start>
 const fs = require('fs');
@@ -31,6 +34,7 @@ const LIMITS = Object.freeze({
     lockSeconds: 4, // for a table that something else has locked. Below answerMs: the database notices a closed connection
     // only when its own wait is over, so without this limit every try would leave one more connection there
     unfinishedMs: MINUTE, // a file that never got its name is looked at when it is older than this
+    begunMs: 30 * MINUTE, // a begun entry of a server that still runs is sent after this. A deletion is long over by then
     damaged: 100, // set aside files: the newest are kept,
     damagedMs: 30 * DAY, // and none for longer than this
     receiptDays: 30, // how long the database remembers which entries it has
@@ -52,6 +56,10 @@ const refuses = (error) => error.code !== 'ER_DUP_ENTRY'
     && (/^2[23]/.test(String(error.sqlState)) || error.code === 'ER_TRUNCATED_WRONG_VALUE_FOR_FIELD');
 // For steps that may fail now and are done by a later run: another program holds the file, or the other server was first
 const attempt = (step) => { try { step(); return true; } catch { return false; } };
+// Does the server that began this entry still run? EPERM: it does, under another user
+const runs = (file) => {
+    try { process.kill(Number(file.split('.').at(-2)), 0); return true; } catch (error) { return error.code === 'EPERM'; }
+};
 
 function createPendingAudit(given = {}) {
     const d = {
@@ -82,9 +90,10 @@ function createPendingAudit(given = {}) {
         try { files = fs.readdirSync(d.dir).sort(); } catch (error) { if (error.code !== 'ENOENT') throw error; }
         files = files.filter((file) => ENTRY.test(nameOf(file)));
         const entries = files.filter((file) => file.length === NAME_LENGTH);
+        const begun = files.filter((file) => file.endsWith('.begun'));
         const unfinished = files.filter((file) => file.endsWith('.tmp'));
         // waiting: the names of every entry that is still to be sent, the unfinished files included
-        return { entries, unfinished, waiting: [...entries, ...unfinished].map(nameOf).sort(), damaged: files.filter((file) => file.endsWith('.damaged')) };
+        return { entries, unfinished, begun, waiting: [...entries, ...unfinished].map(nameOf).sort(), damaged: files.filter((file) => file.endsWith('.damaged')) };
     }
 
     // The entry in a file, or null when its text is not one. Throws when the file cannot be opened. Every value is
@@ -103,9 +112,9 @@ function createPendingAudit(given = {}) {
     // True when the entry is in a file now, so it reaches the database sooner or later. False: it is counted here and
     // the caller sends it straight to the database, as before. Never throws and never waits for the database.
     // open: the request has no sign in. Such entries get a small share, so a stranger cannot take the places of the rest
-    function keep(fields, { open = false, at = d.now() } = {}) {
+    // id: of the entry that was begun for this action. The database takes an id once, so there are never two rows of it
+    function keep(fields, { open = false, at = d.now(), id = randomUUID() } = {}) {
         const who = open ? 'open' : 'signedIn';
-        const id = randomUUID();
         const name = `${String(at).padStart(13, '0')}-${id}.json`;
         let why = null; // why the entry is not kept
         try {
@@ -132,6 +141,15 @@ function createPendingAudit(given = {}) {
         refusing[who] = false;
         setImmediate(run);
         return true;
+    }
+
+    // The entry of a deletion before it starts: { id, end }, or null when it could not be written. It is only sent when
+    // end() was never called
+    function begin(fields) {
+        const at = d.now(), id = randomUUID();
+        const file = fileOf(`${String(at).padStart(13, '0')}-${id}.json.${process.pid}.begun`);
+        if (!attempt(() => { fs.mkdirSync(d.dir, { recursive: true }); writeJsonAtomic(file, { id, at, ...fields }, { flush: true }); })) return null;
+        return { id, end: () => attempt(() => fs.unlinkSync(file)) };
     }
 
     function setAside(file, why) {
@@ -205,8 +223,9 @@ function createPendingAudit(given = {}) {
             tidy();
             // the server stopped before an unfinished file got its name, or another program held it. An old one is sent as it
             // is, also where Windows lets nobody rename or delete it. One that is cut off is set aside below
-            const { entries, unfinished } = list();
-            const old = unfinished.filter((file) => Math.abs(d.now() - timeOf(file)) >= d.unfinishedMs);
+            const { entries, unfinished, begun } = list();
+            const age = (file) => Math.abs(d.now() - timeOf(file));
+            const old = [...unfinished.filter((file) => age(file) >= d.unfinishedMs), ...begun.filter((file) => age(file) >= d.begunMs || !runs(file))];
             for (const file of [...entries, ...old].sort()) {
                 let entry;
                 try { entry = read(file); } catch { continue; } // held by another program, or already sent by the other server
@@ -310,7 +329,7 @@ function createPendingAudit(given = {}) {
         };
     }
 
-    return { keep, run, counts, between, start, stop: () => clearInterval(timer) };
+    return { keep, begin, run, counts, between, start, stop: () => clearInterval(timer) };
 }
 
 let server = null; // the one of this server; null in tests and scripts, where nothing is kept
@@ -327,6 +346,7 @@ function start(options) {
 module.exports = {
     LIMITS, DIR, createPendingAudit, start, stop,
     keep: (fields, more) => Boolean(server) && server.keep(fields, more),
+    begin: (fields) => (server ? server.begin(fields) : null),
     counts: () => (server ? server.counts() : null),
     between: (...given) => (server || createPendingAudit()).between(...given) // the folder is there also when nothing is sent
 };

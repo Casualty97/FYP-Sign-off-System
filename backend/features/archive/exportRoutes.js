@@ -56,10 +56,11 @@ const router = express.Router();
 const auth = require('../../core/auth');
 const { toCsv, listToCsv } = require('../../core/csv'); // <Jun Kai/> 0 is kept, dates in Singapore time, no formulas, opens right in Excel
 const db = require('../../core/db');
-const { logAudit } = require('../../core/audit'); // <Jun Kai/> the row waits on this PC while the database is down
+const { logAudit, watchDownload } = require('../../core/audit'); // <Jun Kai/> the row waits on this PC while the database is down
 const fs = require('fs');
 const path = require('path');
 const paths = require('../../core/paths');
+const loginLimit = require('../../core/loginLimit'); // <Jun Kai/> tells a wrong password from one that nobody could check
 const requestLimit = require('../../core/requestLimit'); // <Jun Kai/> request limits per address
 const { toSgtDay, toSgtDateTime } = require('./visitorSchedule'); // <Jun Kai/> the day and the time in Singapore
 const { insideUploads } = require('../../core/photoFiles'); // <Jun Kai/> stored photo paths stay inside the uploads folder
@@ -136,6 +137,7 @@ router.post('/unlock', auth.requireAuth, requestLimit.passwordChecks, async (req
     try {
         // Verify credentials
         auth.loginUser(username, password, (err, user) => {
+            if (loginLimit.notChecked(err, res)) return; // <Jun Kai/>
             if (err) {
                 console.log('❌ Login failed for data export:', username, err.message);
                 logAudit('DATA_EXPORT_UNLOCK_FAILED', username, null, null, req);
@@ -184,11 +186,18 @@ router.post('/unlock', auth.requireAuth, requestLimit.passwordChecks, async (req
 
 // ==================== 4. FEEDBACK EXPORT ROUTES ====================
 
+// <Jun Kai start> the line of a download when it starts, and a second one when the whole file did not go out
+function noteDownload(action, username, req, res) {
+    logAudit(action, username, 'data_export', null, req);
+    watchDownload(req, res, action, username, 'data_export');
+}
+// <Jun Kai end>
+
 // GET /api/admin/data-export/feedback/full
 // Export all feedback (no archive filter) with DECRYPTED emails
 router.get('/feedback/full', requireDataExportUnlocked, requestLimit.heavyWork, async (req, res) => {
     const username = req.session.user.username;
-    logAudit('DATA_EXPORT_FEEDBACK_FULL', username, 'data_export', null, req);
+    noteDownload('DATA_EXPORT_FEEDBACK_FULL', username, req, res); // <Jun Kai/>
     
     try {
         const data = await getFeedbackData(null);
@@ -213,7 +222,7 @@ router.get('/feedback/full', requireDataExportUnlocked, requestLimit.heavyWork, 
 // Export not_archived feedback only with DECRYPTED emails
 router.get('/feedback/not-archived', requireDataExportUnlocked, requestLimit.heavyWork, async (req, res) => {
     const username = req.session.user.username;
-    logAudit('DATA_EXPORT_FEEDBACK_NOT_ARCHIVED', username, 'data_export', null, req);
+    noteDownload('DATA_EXPORT_FEEDBACK_NOT_ARCHIVED', username, req, res); // <Jun Kai/>
     
     try {
         const data = await getFeedbackData('not_archived');
@@ -238,7 +247,7 @@ router.get('/feedback/not-archived', requireDataExportUnlocked, requestLimit.hea
 // Export archived feedback only with DECRYPTED emails
 router.get('/feedback/archived', requireDataExportUnlocked, requestLimit.heavyWork, async (req, res) => {
     const username = req.session.user.username;
-    logAudit('DATA_EXPORT_FEEDBACK_ARCHIVED', username, 'data_export', null, req);
+    noteDownload('DATA_EXPORT_FEEDBACK_ARCHIVED', username, req, res); // <Jun Kai/>
     
     try {
         const data = await getFeedbackData('archived');
@@ -265,7 +274,7 @@ router.get('/feedback/archived', requireDataExportUnlocked, requestLimit.heavyWo
 // Export all photos
 router.get('/photos/all', requireDataExportUnlocked, requestLimit.heavyWork, async (req, res) => {
     const username = req.session.user.username;
-    logAudit('DATA_EXPORT_PHOTOS_ALL', username, 'data_export', null, req);
+    noteDownload('DATA_EXPORT_PHOTOS_ALL', username, req, res); // <Jun Kai/>
     
     try {
         await exportPhotos(res, null, 'All photos', username);
@@ -279,7 +288,7 @@ router.get('/photos/all', requireDataExportUnlocked, requestLimit.heavyWork, asy
 // Export photos for not_archived feedback
 router.get('/photos/not-archived', requireDataExportUnlocked, requestLimit.heavyWork, async (req, res) => {
     const username = req.session.user.username;
-    logAudit('DATA_EXPORT_PHOTOS_NOT_ARCHIVED', username, 'data_export', null, req);
+    noteDownload('DATA_EXPORT_PHOTOS_NOT_ARCHIVED', username, req, res); // <Jun Kai/>
     
     try {
         await exportPhotos(res, 'not_archived', 'Not archived photos', username);
@@ -293,7 +302,7 @@ router.get('/photos/not-archived', requireDataExportUnlocked, requestLimit.heavy
 // Export photos for archived feedback
 router.get('/photos/archived', requireDataExportUnlocked, requestLimit.heavyWork, async (req, res) => {
     const username = req.session.user.username;
-    logAudit('DATA_EXPORT_PHOTOS_ARCHIVED', username, 'data_export', null, req);
+    noteDownload('DATA_EXPORT_PHOTOS_ARCHIVED', username, req, res); // <Jun Kai/>
     
     try {
         await exportPhotos(res, 'archived', 'Archived photos', username);
@@ -309,7 +318,7 @@ router.get('/photos/archived', requireDataExportUnlocked, requestLimit.heavyWork
 // Export audit logs
 router.get('/audit-log', requireDataExportUnlocked, requestLimit.heavyWork, async (req, res) => {
     const username = req.session.user.username;
-    logAudit('DATA_EXPORT_AUDIT_LOG', username, 'data_export', null, req);
+    noteDownload('DATA_EXPORT_AUDIT_LOG', username, req, res); // <Jun Kai/>
     
     try {
         const query = 'SELECT * FROM audit_logs ORDER BY created_at DESC';
@@ -338,7 +347,7 @@ router.get('/audit-log', requireDataExportUnlocked, requestLimit.heavyWork, asyn
 // Export a school-friendly impact report with anonymized pledge samples.
 router.get('/school-impact/csv', requireDataExportUnlocked, requestLimit.heavyWork, async (req, res) => {
     const username = req.session.user.username;
-    logAudit('DATA_EXPORT_SCHOOL_IMPACT_CSV', username, 'data_export', null, req);
+    noteDownload('DATA_EXPORT_SCHOOL_IMPACT_CSV', username, req, res); // <Jun Kai/>
 
     try {
         const report = await buildSchoolImpactReport();
@@ -357,7 +366,7 @@ router.get('/school-impact/csv', requireDataExportUnlocked, requestLimit.heavyWo
 // Export a compact PDF summary suitable for staff sharing and FYP evidence.
 router.get('/school-impact/pdf', requireDataExportUnlocked, requestLimit.heavyWork, async (req, res) => {
     const username = req.session.user.username;
-    logAudit('DATA_EXPORT_SCHOOL_IMPACT_PDF', username, 'data_export', null, req);
+    noteDownload('DATA_EXPORT_SCHOOL_IMPACT_PDF', username, req, res); // <Jun Kai/>
 
     try {
         const report = await buildSchoolImpactReport();
