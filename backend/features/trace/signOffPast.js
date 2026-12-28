@@ -162,9 +162,9 @@ function placeOf(s, inc, read, T, saved) {
     // the last check of the same row that failed: the fault can have ended after it. The row of an outage has it for its newest one
     // only (null for the others), and an older one had a last failed check at most a pause before its end (engine.js gapMs)
     const next = looks.find((r) => r.t > began && r.bad === false), failed = looks.filter((r) => r.bad && r.t >= began - SEC && (!next || r.t < next.t)), row = failed[failed.length - 1];
-    // the two checks nearest to T that show it, and one check is never both
-    const before = failed.filter((r) => r.by <= T).pop(), after = failed.find((r) => r.at >= T - SEC && r !== before);
-    // a row has whole seconds, rounded, so the one of the first check can have the next minute
+    // the two checks nearest to T that show it. A row has whole seconds, rounded, so one within a second of T is neither, and the
+    // one of the first check can have the next minute
+    const before = failed.filter((r) => r.by + SEC < T).pop(), after = failed.find((r) => r.at - SEC > T);
     const when = (r) => (Math.abs(r.t - began) <= SEC ? began : r.t);
     const last = !s.past ? (row ? when(row) : null) : s.answeredBy !== null ? s.to : inc.lastSeen >= began && inc.lastSeen <= s.to ? inc.lastSeen : null;
     const until = last ?? s.to - Math.max(5 * MIN, 3 * SEC * (Number(settings.read().intervalSeconds) || 0));
