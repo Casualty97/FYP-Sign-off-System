@@ -11,7 +11,7 @@ const path = require('path');
 const vm = require('vm');
 
 const ROOT = path.join(__dirname, '../..');
-const SCRIPTS = ['signOffWords', 'maintenanceSubmissions', 'maintenanceSignOff', 'maintenanceFind'].map((name) => new vm.Script(fs.readFileSync(path.join(ROOT, 'frontend/admin/js', name + '.js'), 'utf8'), { filename: name + '.js' }));
+const SCRIPTS = ['maintenanceVerdict', 'maintenancePlayback', 'signOffWords', 'signOffPast', 'maintenanceSubmissions', 'maintenanceSignOff', 'maintenanceFind'].map((name) => new vm.Script(fs.readFileSync(path.join(ROOT, 'frontend/admin/js', name + '.js'), 'utf8'), { filename: name + '.js' }));
 const MIN = 60000, T = (h, m, s = 0) => Date.parse('2026-12-25T16:00:00Z') + (h * 3600 + m * 60 + s) * 1000, NOW = T(10, 50); // times of 26 Dec in Singapore
 const iso = (ms) => new Date(ms).toISOString();
 const words = (html) => html.replace(/<[^>]*>/g, ' ').replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').replace(/ ([.,])/g, '$1').trim();
@@ -57,11 +57,12 @@ function browser() {
     const heard = p.hears, inner = part('mt-journey-in'), say = part('mt-journey-say'), list = part('mt-sign-list'), openers = {};
     for (const id of ['mt-find', 'mt-sign-find']) openers[id] = { id, focus() { doc.activeElement = this; }, addEventListener(type, run) { this.run = run; } };
     const dialog = p.dialog = { open: false, classList: inner.classList, addEventListener: (type, run) => { (heard[type] ||= []).push(run); }, showModal() { this.open = true; }, close() { this.open = false; setImmediate(() => heard.close.forEach((run) => run())); }, getBoundingClientRect: () => ({ left: 0, right: 9, top: 0, bottom: 9 }) };
+    Object.defineProperties(inner, { offsetWidth: { get: () => (dialog.open ? 500 : 0) }, clientWidth: { get: () => (dialog.open ? 485 : 0) }, style: { value: { setProperty(name, value) { this[name] = value; } } } });
     const ids = { 'mt-journey': dialog, 'mt-journey-in': inner, 'mt-journey-say': say, 'mt-sign-list': list, ...openers };
     doc.getElementById = (id) => (id === 'mt-journey-title' ? { textContent: words(/<h3 id="mt-journey-title">(.*?)<\/h3>/.exec(inner.innerHTML)[1]) } : id === 'rf-found' ? inner.inside : id === 'rf-note' ? inner.note : ids[id] || null);
     doc.querySelectorAll = (q) => (q === '#mt-journey-in .rf-find input' ? inner.querySelectorAll() : []);
     doc.querySelector = (q) => (q.startsWith('#mt-sign-list ') ? list.querySelector(q.slice(14)) : q === '#mt-journey .mt-x' ? inner.querySelector('.mt-x') : null);
-    const ctx = vm.createContext({
+    const ctx = vm.createContext({ maintenanceDependencies: require('../../backend/features/maintenance/dependencies'),
         console, document: doc, AbortController, URLSearchParams, CSS: { escape: String }, setInterval() {}, matchMedia: () => ({ matches: true }), Date: class extends Date { static now() { return p.now; } },
         setTimeout: (run, ms) => p.timers.push({ run, at: p.now + ms }), clearTimeout: (id) => { if (p.timers[id - 1]) p.timers[id - 1].run = null; },
         location: { pathname: '/admin', search: '' }, history: { state: null, replaceState(state, title, url) { this.state = state; p.hash = url.slice(url.indexOf('#')); }, back() { p.went.push('back'); } },
@@ -71,7 +72,7 @@ function browser() {
             if (url.includes('/usual')) return;
             options.signal.addEventListener('abort', () => reject(new Error('stopped')));
             const ask = { url: decodeURIComponent(url), cache: options.cache, ok: async (data) => { resolve({ success: true, ...data }); await settle(); }, not: async (status, message = 'Request failed') => { reject(Object.assign(new Error(message), status && { status })); await settle(); } };
-            (url.includes('/twin/find?') ? p.asks : (p.journeys ||= [])).push(ask);
+            (url.includes('/twin/find?') ? p.asks : url.includes('/twin/around?') ? (p.around ||= []) : (p.journeys ||= [])).push(ask);
         })
     });
     SCRIPTS.forEach((script) => script.runInContext(ctx));
@@ -122,6 +123,7 @@ test('it opens with the newest sign offs, and closing it gives the keyboard back
         const p = browser(), first = p.open(button);
         assert.equal(first.url, '/api/admin/twin/find?at=now', 'by the clock of the server');
         assert.deepEqual([p.dialog.open, p.found(), p.inner.inside.said['aria-busy'], p.focused()], [true, 'Looking for sign offs…', 'true', 'input time']);
+        assert.equal(p.inner.style['--rf-bar'], '15px');
         assert.match(words(p.inner.innerHTML), /^Recent feedback Find a sign off When did the visitor sign off, about\? No name is shown here\. When the visitor gives a name, search for it on the Feedback page\.$/);
         assert.deepEqual([p.fields()[0].value, p.fields()[1].value], ['2026-12-26', '']);
         assert.match(p.inner.innerHTML, /type="date"[^>]* min="2026-11-26">/);
@@ -499,6 +501,28 @@ test('a sheet that stays open over midnight lets the new day be chosen', async (
     assert.deepEqual(enter(), ['2026-12-27', undefined]);
 });
 
+test('the two parts of a journey from the list: the way back works before and after they came, and the next journey asks for its own', async () => {
+    const p = await searched(T(10, 30), near(T(10, 30), [T(10, 31), T(10, 28)])), at = T(10, 28) + 52;
+    const open = async () => { await p.press('[data-trace="2"]'); await p.journeys.at(-1).ok({ at: iso(NOW), trace: row(2, T(10, 28)), now: null }); };
+    const parts = { success: true, at: NOW, id: 2, moment: { at, kind: 'answered' }, data: { from: at - 75 * MIN, to: at + 60 * MIN, health: [], walks: [], snaps: [], incidents: [], oldest: { database: 0, kiosk: 0, walk: 0, snap: 0 }, starts: {} } };
+    const html = () => p.inner.innerHTML.replace(/\s/g, ' ') + (p.inner.inside ? p.html() : '');
+    p.inner.scrollTop = 340;
+    await open();
+    assert.deepEqual(p.around.map((a) => a.url), ['/api/admin/twin/around?of=1002']);
+    await p.press('[data-rf="back"]');
+    const list = html();
+    p.inner.scrollTop = 200;
+    await p.around[0].ok(parts); // it comes when the list is there again
+    assert.deepEqual([html() === list, p.inner.scrollTop, p.focused(), p.say()], [true, 200, '2', '']);
+    await open();
+    assert.ok(!html().includes('Known at'), 'the answer of the one before is not used again');
+    await p.around[1].ok(parts);
+    assert.match(html(), /<summary data-rf="part-then">Known at 9:28 pm\b/, 'on the clock of this browser, as the whole journey');
+    assert.deepEqual([p.around.length, p.focused()], [2, 'back']);
+    await p.press('[data-rf="back"]');
+    assert.deepEqual([html().includes('Known at'), p.focused(), p.inner.scrollTop], [false, '2', 200]);
+});
+
 test('a journey from the list begins at its top with the way back, and its title is said once it is there', async () => {
     const opened = async (card) => {
         const p = await searched(T(10, 30), near(T(10, 30), [T(10, 31), T(10, 28)]));
@@ -514,6 +538,10 @@ test('a journey from the list begins at its top with the way back, and its title
         await p.journeys[0].ok(answer);
         assert.deepEqual([p.focused(), p.inner.scrollTop, p.say()], ['back', 90, card ? p.say() : 'Saved']);
         assert.match(p.say(), /^Saved/);
+        // the parts about that time come later, or before the title
+        const title = p.say();
+        await p.around[0].not(500);
+        assert.equal(p.say(), title + ' What is saved about the time around this sign off could not be read.');
         // only once: what is said later is not talked over
         p.run("rfAloud('The mail server took it.'); rfPaintSheet(); rfAsk('1002', 'quiet')");
         await p.journeys[1].ok(answer);
@@ -521,6 +549,10 @@ test('a journey from the list begins at its top with the way back, and its title
         await p.press('[data-rf="back"]');
         assert.deepEqual([p.focused(), p.inner.scrollTop, p.say()], ['2', 340, '']);
     }
+    const early = await opened(true), late = { at: iso(NOW), trace: row(2, T(10, 28)), now: null };
+    await early.around[0].not(500);
+    await early.journeys[0].ok(late);
+    assert.match(early.say(), /^What is saved about the time around this sign off could not be read\. Saved, but/, 'neither is lost');
     const lost = await opened(false);
     await lost.journeys[0].not(500);
     assert.deepEqual([lost.focused(), lost.say()], ['back', 'This sign off could not be read']);
@@ -765,7 +797,6 @@ test('a row is amber once the try of its email must be over by the clock of the 
 
 test('the playback of the live twin opens all sign offs of its moment, with exactly the stretch it counted', async () => {
     const p = browser(), code = fs.readFileSync(path.join(ROOT, 'frontend/admin/js/maintenance.js'), 'utf8').replace(/\r\n/g, '\n'), P = { range: { setAttribute() {} }, when: {}, tag: {}, say: {}, all: p.document.getElementById('mt-find') };
-    vm.runInContext(fs.readFileSync(path.join(ROOT, 'frontend/admin/js/maintenancePlayback.js'), 'utf8'), p.ctx);
     const data = { from: T(9, 0), to: NOW, journeys: [T(9, 0), ...list(39, (i) => T(9, 1) + i), T(9, 5), T(9, 5) + 1, T(9, 10)].map((t) => ({ t })) };
     Object.assign(p.ctx, { mt: { play: { data, stops: [T(9, 5), T(9, 10), T(9, 15)] }, el: { play: P } }, mtPlayClock: String, MT_STOP_SAY: {}, MT_PLAY_DOTS: 3, MT_PLAY_SETTLE_MS: 0, mtPlayStopsShow() {}, mtTwinSmaller: () => p.went.push('smaller'), mtPlayDots() {} });
     p.run(['mtPlayGo', 'mtPlayAll'].map((name) => new RegExp(`function ${name}\\([\\s\\S]*?\\n\\}`).exec(code)[0]).join('\n'));

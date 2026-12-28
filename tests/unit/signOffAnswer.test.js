@@ -18,7 +18,7 @@ const words = (html) => html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim(
 const mt = { overview: { wall: {} } };
 const parts = Object.fromEntries(['mt-journey-in', 'mt-journey-say'].map((id) => [id, { innerHTML: '', textContent: '', contains: () => false }]));
 const page = vm.createContext({
-    console, mt, maintenanceDependencies: require('../../backend/features/maintenance/dependencies'), AbortSignal, clearTimeout, window: {}, document: { getElementById: (id) => parts[id] || null, querySelector: () => null }, sessionStorage: { getItem: () => page.role }, role: 'system_admin', history: {}, location: {},
+    console, mt, maintenanceDependencies: require('../../backend/features/maintenance/dependencies'), AbortSignal, AbortController, setTimeout: () => 0, incidentsFetch: () => new Promise(() => {}), clearTimeout, window: {}, document: { getElementById: (id) => parts[id] || null, querySelector: () => null }, sessionStorage: { getItem: () => page.role }, role: 'system_admin', history: {}, location: {},
     miEsc: String, miMs: (v) => (v ? Date.parse(v) : null), miStamp: () => 'then', miClock: () => 'now', uiIcon: () => '', maintenanceTwinPlan: { usual: () => null, stages: () => ({ plays: [] }) }
 });
 for (const name of ['maintenanceVerdict', 'signOffWords', 'maintenanceSubmissions', 'maintenanceSignOff']) {
