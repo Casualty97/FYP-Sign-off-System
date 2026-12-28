@@ -661,7 +661,9 @@ function createRunner(overrides = {}) {
         // whether the kiosk server may be started by itself now (the same answer the automatic fixes get)
         kioskWanted: () => kioskWanted(d.now()),
         // the saved warnings and errors of the past hours, for the incident file on the Maintenance page
-        logs: (hours, fresh) => { if (fresh) reader.readNew(); return reader.events(hours); } // fresh: with the lines of this moment. The checks read them once a minute only
+        logs: (hours) => reader.events(hours),
+        // the same with the lines of this moment and without the ones of an outage, as the checks count them for "server errors" (maintenance/burst.js)
+        countedLogs: (hours) => { reader.readNew(); const nowMs = d.now().getTime(); return outageTracker.withoutOutages(reader.events(hours), outagesNow(nowMs), nowMs); }
     };
 }
 
