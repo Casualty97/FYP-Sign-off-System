@@ -193,7 +193,7 @@ async function tryLogin(file) {
 
 // A login that works does not prove that emails go out. Only one that went out does, to a visitor or as the last test
 const NEWEST_EMAILS = `SELECT /*+ MAX_EXECUTION_TIME(2000) */ t.email_state = 'failed' AND f.email_sent_at IS NULL AS lost FROM submission_traces t
-    LEFT JOIN feedback f ON f.id = t.feedback_id WHERE t.email_state IN ('sent', 'failed') AND t.email_ms > 0 AND t.received_at BETWEEN ? AND ? ORDER BY t.id DESC LIMIT 3`; // 0 ms: the kiosk held it back itself
+    LEFT JOIN feedback f ON f.id = t.feedback_id WHERE t.email_state IN ('sent', 'failed') AND t.email_ms > 0 AND t.received_at BETWEEN ? AND ? ORDER BY t.received_at DESC, t.id DESC LIMIT 3`; // 0 ms: the kiosk held it back itself
 async function sendsToo(answer, before) {
     const now = Date.now(), test = require('../email/adminRoutes').lastTest(), went = Date.parse(test?.ok ? test.at : test?.sentAt), tested = went <= now ? went : 0;
     const rows = await withTimeout(query('all', NEWEST_EMAILS, [new Date(Math.max(tested, now - 30 * 24 * 60 * 60 * 1000)), new Date(now)]), 2000, 'MySQL').catch(() => null);
