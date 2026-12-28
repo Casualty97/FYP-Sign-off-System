@@ -95,7 +95,7 @@ test('a repair counts for every page at once, without the next check of the reco
     kiosk.verify = refuse; // the next round takes in what a page saw, and does not ask again itself
     const round = async () => (await kiosk.recorder.runNow()).results.find((r) => r.key === 'email')?.status;
     const still = () => real('aiops/detectors').runAll({ now: Date.now(), health: { runs: kiosk.recorder.runs(), before: [], everySeconds: 300 } }, { detectors: { services: { enabled: true, sensitivity: 3 } } }).still;
-    const pageSees = (verify) => { kiosk.verify = verify; return mailPage(kiosk, '?refresh=1'); };
+    const pageSees = (verify) => { t.mock.timers.tick(MINUTE); kiosk.verify = verify; return mailPage(kiosk, '?refresh=1'); };
     assert.deepEqual([await round(), await round(), still()], ['ok', undefined, []], 'once');
     kiosk.verify = null;
     assert.deepEqual([t.mock.timers.tick(5 * MINUTE), await round()], [undefined, 'ok'], 'a login of its own, and the next one is due in 30 minutes');
@@ -122,6 +122,7 @@ test('a repair counts for every page at once, without the next check of the reco
     await real('health/checks').checkEmail(true);
     assert.deepEqual([limit, limit + 1000, -limit - 1000].map((ms) => current({ maxAgeMs: limit, now: at + ms }).code), ['ready', 'too-old', 'too-old']);
     kiosk.verify = refuse;
+    real('email/state').forget(); // as after a test email, else the answer of the last minute counts
     await real('health/checks').checkEmail(true);
     assert.deepEqual([limit, limit + 1000].map((ms) => { const { code, fault, status } = current({ maxAgeMs: limit, now: at + ms }); return [code, fault, status]; }), [['refused', true, 'down'], ['too-old', false, 'unknown']]);
     kiosk.write('{}');
@@ -131,14 +132,14 @@ test('a repair counts for every page at once, without the next check of the reco
 
 test('a login that works does not prove that emails go out, only an email that went out does', async (t) => {
     const kiosk = start(t, { file: ACCOUNT }), DAYS = 30 * 24 * 60 * MINUTE, { recordTest } = real('email/adminRoutes'), { current } = real('email/state');
-    const page = async (emails, verify = null) => { Object.assign(kiosk, { emails, verify }); const { code, next } = await mailPage(kiosk, '?refresh=1'); return [code, next.replace(/^Sending as .* ms\)\. ?/, ''), Date.now() - kiosk.asked[0], Date.now() - kiosk.asked[1]]; };
+    const page = async (emails, verify = null) => { t.mock.timers.tick(MINUTE); Object.assign(kiosk, { emails, verify }); const { code, next } = await mailPage(kiosk, '?refresh=1'); return [code, next.replace(/^Sending as .* ms\)\. ?/, ''), Date.now() - kiosk.asked[0], Date.now() - kiosk.asked[1]]; };
     const AMBER = ['not-sent', 'Press Send test to see whether the mail server takes an email.', DAYS, 0], ready = (hint) => ['ready', hint, DAYS, 0], sent = { lost: 0 };
     for (const some of [LOST.slice(1), [LOST[0], sent, LOST[2]]]) assert.deepEqual([await page(some), await page([sent, ...some.slice(1)])], [ready('The newest visitor email was not sent.'), ready('')]);
     assert.deepEqual(await page(new Error('Table is locked')), ready('Whether the newest visitor emails went out could not be read.'));
     assert.deepEqual([(await page(LOST, refuse))[0], await page(LOST), (await page(new Error('Table is locked')))[0]], ['refused', AMBER, 'not-sent'], 'a repaired login is no email, and a silent database takes no fault away');
     assert.deepEqual([recordTest(false), current().code, (await page(LOST)).slice(1, 3)], [undefined, 'not-sent', [`${AMBER[1]} The last test failed too.`, DAYS]]);
     assert.deepEqual([recordTest(true), current().code, t.mock.timers.tick(MINUTE)], [undefined, 'not-checked', undefined], 'the page asks again');
-    for (const later of [0, 1, 2]) assert.deepEqual([(await page([]))[2], recordTest(false)], [MINUTE, undefined], `only what came after the test that went out, also with ${later} that failed since`);
+    for (const later of [0, 1, 2]) assert.deepEqual([(await page([]))[2], recordTest(false)], [(later + 2) * MINUTE, undefined], `only what came after the test that went out, also with ${later} that failed since`);
     assert.deepEqual([t.mock.timers.setTime(MORNING - MINUTE), (await page([]))[2]], [undefined, DAYS], 'a test from a clock that was ahead');
     assert.equal(kiosk.sql.replace(/\s+/g, ' '), "SELECT /*+ MAX_EXECUTION_TIME(2000) */ t.email_state = 'failed' AND f.email_sent_at IS NULL AS lost FROM submission_traces t LEFT JOIN feedback f ON f.id = t.feedback_id WHERE t.email_state IN ('sent', 'failed') AND t.email_ms > 0 AND t.received_at BETWEEN ? AND ? ORDER BY t.received_at DESC, t.id DESC LIMIT 3");
 });
@@ -165,6 +166,7 @@ test('an account that changes while a login runs gets no answer of the old one, 
     const first = checkEmail(true);
     await settle(3);
     kiosk.verify = null;
+    real('email/adminRoutes').recordTest(true); // a test email went out meanwhile, so the next call does not wait for the slow login
     assert.equal((await checkEmail(true)).status, 'ok');
     end().reject(Object.assign(new Error('late'), { code: 'ETIMEDOUT' }));
     assert.deepEqual([(await first).status, (await first).cached, current().code], ['ok', true, 'ready'], 'the check that began last, on every page');
@@ -173,6 +175,18 @@ test('an account that changes while a login runs gets no answer of the old one, 
     assert.equal((await checkEmail(true)).detail.code, 'unreadable');
     hold.mock.restore();
     assert.equal(current().code, 'not-checked', 'another program held the file, and that ends without a new one');
+});
+
+test('many checks make few logins: calls at the same moment share one, and a forced one within a minute gets its answer', async (t) => {
+    let logins = 0;
+    const ends = [], kiosk = start(t, { file: ACCOUNT, verify: async () => { logins++; } }), { checkEmail } = real('health/checks');
+    const ask = async (...forced) => { logins = 0; return [(await Promise.all(forced.map((force) => checkEmail(force)))).map((check) => Boolean(check.cached)), logins]; };
+    assert.deepEqual([await ask(true, true, false), t.mock.timers.tick(MINUTE - 1), await ask(true, true), t.mock.timers.tick(1), await ask(true, true)], [[[false, false, false], 1], undefined, [[true, true], 0], undefined, [[false, false], 1]]);
+    assert.deepEqual([kiosk.write(account('second')), await ask(true), real('email/state').forget(), await ask(true), await ask(true)], [undefined, [[false], 1], undefined, [[false], 1], [[true], 0]], 'another account, and a test email that went out');
+    kiosk.verify = () => new Promise((resolve) => { ends.push(resolve); });
+    const asked = [t.mock.timers.tick(MINUTE), checkEmail(true), checkEmail(true), real('email/state').forget(), checkEmail(true), kiosk.write(account('third')), checkEmail(true)];
+    await settle(3).then(() => ends.forEach((end) => end()));
+    assert.deepEqual([ends.length, (await Promise.all(asked)).at(-1).detail.sender], [3, 'third'], 'the same while a login runs');
 });
 
 test('a mail server that says nothing for 15 seconds is a fault', async (t) => {

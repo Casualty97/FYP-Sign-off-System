@@ -101,6 +101,14 @@ test('templateOf masks numbers, ids, quoted text, paths and dates', () => {
     assert.match(d.templateHash('abc'), /^[0-9a-f]{10}$/);
 });
 
+test('templateOf lets no value of a visitor through, also one with a quote in it, and keeps the kinds apart', () => {
+    const VALUES = ["Mary O'Brien", "the kids' Mary", "I don't like Mary's trees", 'Mary "Mimi" Lim', "Mary d'Été"], photo = "Mary O'Brien_2026-01-02T10-11-12-123Z.png";
+    for (const value of VALUES) for (const text of ["Duplicate entry '*' for key 'users.name'", "Incorrect string value: '*' for column 'comment' at row 1", "Truncated incorrect DOUBLE value: '*'", "Could not save '*' (try 2)"]) assert.equal(d.templateOf(text.replace('*', value)), d.templateOf(text), value);
+    for (const text of ["Duplicate entry 'Mary\nLim' for key 'x'", "Duplicate entry 'it's Mary", "Incorrect string value: 'a') Mary, ' for column 'comment' at row 1", `Unexpected token 'x', "the kids', Mary"... is not valid JSON`, 'Could not save "Mary "Mimi" Lim"', `Comment '${'Mary likes trees. '.repeat(30)}`, 'Mail to o\'mary@visitor.test failed', `Photo ${photo.replace(" O'", '_O')} is gone`]) assert.doesNotMatch(d.templateOf(d.firstLine(text)), /mary|lim|o'/i);
+    for (const folder of ['/home/kiosk/uploads/photos/', 'uploads/photos/', 'C:\\Users\\Jun Kai\\uploads\\processed\\']) assert.doesNotMatch(d.templateOf(`ENOENT: open ${folder}${photo}`) + d.templateOf(`ENOENT: open '${folder}${photo}'`), /Mary|Brien/, folder);
+    assert.equal(d.templateOf("Access denied for user 'kiosk'@'%' (using 'x','y' and/or 'z', it doesn't work)"), 'Access denied for user "..."@"..." (using "...","..." and/or "...", it doesn\'t work)');
+});
+
 test('spike fires critical on a 90 % plateau over a quiet 10 % baseline', () => {
     const series = minuteSeries(24 * 60, (ago) => (ago <= 5 ? 90 : 10));
     const a = d.detectSpike({ series, metric: 'cpu', now: NOW, sensitivity: 3, intervalSeconds: 60 });

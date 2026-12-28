@@ -29,5 +29,9 @@ function mailFault(error) {
     return REACH.includes(code) && !responseCode ? 'unreachable' : 'other';
 }
 
-module.exports = { mailFault, FAULTS };
+// Which half of a try to send failed: the login with all that comes before it, or the email itself. No code counts as the email: that
+// can cost one needless way to the technical team, but it never says "nothing to repair"
+const failedHalf = ({ code, originalCode } = {}) => (['EAUTH', 'ENOAUTH', 'ETLS', 'EPROTOCOL', 'EPROXY', ...REACH].includes(code) || [code, originalCode].some(isCertificate) ? 'login' : 'email');
+
+module.exports = { mailFault, failedHalf, FAULTS };
 // <Jun Kai end>

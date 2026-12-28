@@ -9,6 +9,7 @@ const forecast = require('../hardware/forecast');
 const { NOW_HOURS, NOW_DAYS, newestOf } = require('../hardware/diskTrend');
 const { diskOutlook, atNow } = require('../maintenance/predict');
 const mailAccount = require('../email/state');
+const { withoutVisitor } = require('../../core/log'), { kindsOf } = require('./errorParts');
 
 const K = { 1: 6, 2: 4.5, 3: 3.5, 4: 2.8, 5: 2.2 };          // robust z threshold
 const H = { 1: 8, 2: 6.5, 3: 5, 4: 4, 5: 3 };                // CUSUM limit, in sigmas
@@ -157,7 +158,11 @@ function listText(names) {
 const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
 // old console messages start with an emoji; incident texts quote the words only
 const EMOJI = /[\p{Extended_Pictographic}\u{FE0F}\u{200D}]+\s*/gu;
-const QUOTED = /"[^"\n]{0,300}"|(?<!\w)'[^'\n]{0,300}'(?!\w)/g;
+// A value can hold the sign that ends it ("Mary O'Brien", a comment of a visitor): the quote goes on over a sign with a letter on both sides, or
+// when the next one can only be an end. MySQL writes known words behind a value. One that never ends was cut off: it goes on to the end of the line
+const inside = (sign, or = '') => `(?:[^${sign}\\n]|${sign}(?=[^"${sign}\\n]*[^\\s"'([{=:,@]${sign}(?!\\w)${or})){0,300}`, MYSQL = "'(?<=(?:Duplicate entry|value:|near) ').*";
+const QUOTED = new RegExp(`${MYSQL}'(?= for (?:key|column|function)\\b| at line\\b|(?<=value: '.*)(?:\\n|$))|"${inside('"')}"|'(?<!\\w')${inside("'", "|(?<=\\w')\\w")}'(?!\\w)|${MYSQL}|["'](?<=^(?:.*\\W)?.).{100,}$`, 'g');
+const MAY_NAME = /^(?=[^]*(?:@|%40|uploads|\.(?:png|jpe?g|gif|webp)\b))[^]*$/i; // the whole text, when it can hold an email address or a photo. Most have none, and the search takes long
 const WIN_PATH = /(?<![A-Za-z])[A-Za-z]:[\\/][^\s"'`<>|()[\]{},;:]*/g;
 const POSIX_PATH = /(?<![\w.:/\\])\/(?:[\w.@%+-]+\/)+[\w.@%+-]*/g;
 const UUID = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi;
@@ -170,7 +175,7 @@ const NUMBER = /\d+(?:\.\d+)?/g;
 function templateOf(message) {
     return String(message === undefined || message === null ? '' : message)
         .replace(EMOJI, '')
-        .replace(EMAIL, '<email>')
+        .replace(MAY_NAME, (text) => withoutVisitor(text).replace(EMAIL, '<email>'))
         .replace(QUOTED, '"..."')
         .replace(WIN_PATH, '<path>')
         .replace(POSIX_PATH, '<path>')
@@ -782,7 +787,8 @@ function detectLogs({ events, now, sensitivity, known, historyHours }) {
     const typical = others.length ? median(others) : 0;
     if (counts[0] >= B[s] && counts[0] >= 3 * typical) {
         const byTemplate = new Map();
-        for (const e of recentErrors) byTemplate.set(shown(e), (byTemplate.get(shown(e)) || 0) + 1);
+        const kinds = kindsOf(recentErrors);
+        for (const { line, count } of kinds) byTemplate.set(line, (byTemplate.get(line) || 0) + count); // one text can stand for two parts
         const top = [...byTemplate.entries()].sort((a, b) => b[1] - a[1]).slice(0, 2);
         const points = counts.map((v, i) => ({ t: nowMs - (i + 1) * LOG_BUCKET_MS, v })).reverse();
         const span = hours < 1 ? 'so far' : hours < 1.5 ? 'of the last hour' : `of the last ${Math.round(hours)} hours`;
@@ -791,7 +797,7 @@ function detectLogs({ events, now, sensitivity, known, historyHours }) {
             `The servers logged ${counts[0]} errors in the last 5 minutes; a normal 5-minute slice ${span} has ${typical}. Most common: ${top.map(([template, n]) => `"${cut(template, 80)}" (${n})`).join(', ')}.`,
             {
                 metric: 'errors', value: counts[0], baseline: typical, unit: 'errors', windowSeconds: LOG_BUCKET_MS / 1000,
-                top: top.map(([template, n]) => ({ template, count: n })), points: thin(points)
+                top: kinds.slice(0, 5).map(({ line, count, part }) => ({ template: line, count, part })), points: thin(points)
             }));
     }
     let note = null;
