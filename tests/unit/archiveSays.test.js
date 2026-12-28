@@ -95,6 +95,12 @@ test('the question before a shorter keep time counts every file that this save d
     const saved = await save({ ...shorter, password: PASSWORD });
     assert.deepEqual([saved.status, saved.body.expired.count, zips()], [200, 3, ['made-up-3.zip']]);
 
+    // the settings are saved, and then the database is away: that is no "could not save", because the files go later
+    files(1000, 900, 500, 10);
+    db.before = (sql) => (/FROM visitor_archives/.test(sql) && JSON.parse(fs.readFileSync(settingsFile(), 'utf8')).keepFiles.amount === 1 ? Object.assign(new Error('Connection lost'), { code: 'PROTOCOL_CONNECTION_LOST' }) : null);
+    const later = await save({ ...shorter, password: PASSWORD });
+    assert.deepEqual([later.status, later.body.success, later.body.expired, zips().length], [200, true, { count: 0, bytes: 0, left: 3 }, 4]);
+
     // no file goes because of this save, so nobody is asked: the two that are due go by themselves
     files(1000, 900, 10);
     assert.equal((await save(shorter)).status, 200);
@@ -153,15 +159,35 @@ test('the save of the settings got no answer: the page does not call it not save
         assert.doesNotMatch(notes[0], /Could not save|Nothing was saved/);
     }
     assert.deepEqual(await saves({ status: 500, data: { success: false, error: 'The settings file could not be written.' } }), ['error: Could not save the settings: The settings file could not be written.']);
-    assert.deepEqual(await saves({ status: 200, data: { success: true, settings: {}, expired: { count: 2, bytes: 5 } } }), ['success: Archive settings saved. 2 archive files deleted.']);
+    assert.deepEqual(await saves({ status: 200, data: { success: true, settings: {}, expired: { count: 2, bytes: 5, left: 0 } } }), ['success: Archive settings saved. 2 archive files deleted.']);
+    assert.deepEqual(await saves({ status: 200, data: { success: true, settings: {}, expired: { count: 2, bytes: 5, left: 1 } } }), ['success: Archive settings saved. 2 archive files deleted.', 'warning: 1 archive file is not deleted yet. The server tries it again by itself.']);
+});
+
+test('the line under the keep time, the question and the button name the same files', () => {
+    const { context, part } = page(() => null);
+    const ago = (days) => new Date(Date.now() - days * DAY).toISOString();
+    context.vaReadKeep = () => ({ value: shorter.keepFiles });
+    const look = (...present) => {
+        context.present = present;
+        vm.runInContext(`vaData = { settings: { keepFiles: { amount: 2, unit: 'years' } }, presentFiles: present }; vaRenderExpiring();`, context);
+        return [part('va-keep-files-expiring').textContent, vm.runInContext("vaExpiringRecordsText({ amount: 1, unit: 'years' })", context)];
+    };
+    const old = { finishedAt: ago(1000), size: 3, recordsDeleted: false }, due = { finishedAt: ago(900), size: 3, recordsDeleted: true }, now = { finishedAt: ago(500), size: 3, recordsDeleted: true }, young = { finishedAt: ago(10), size: 3, recordsDeleted: true };
+    const [line, records] = look(old, due, now, young);
+    assert.match(line, /^3 archive files are older than 1 year \(.*\)\. Saving deletes them for good\.$/);
+    assert.equal(records, ' Some of their records may not be in the database any more.');
+    assert.deepEqual(look(old, due, young), ['', ''], 'the ones that are due already go without this save');
 });
 
 test('an empty search in an archive says that the other tab was not searched', () => {
     const { context, part } = page(() => null);
+    vm.runInContext('vaView.run = { counts: { feedback: 3, lostFound: 2 } }', context);
     const empty = (type, q) => { vm.runInContext(`Object.assign(vaView, { type: '${type}', q: '${q}', rows: [], total: 0 }); vaRenderRecords();`, context); return /class="ui-empty">([^<]*)</.exec(part('va-view-rows').innerHTML)[1]; };
     assert.equal(empty('feedback', 'umbrella'), 'No records match "umbrella" under Feedback. Look under Lost & found too.');
     assert.equal(empty('lostFound', 'Mei'), 'No records match "Mei" under Lost & found. Look under Feedback too.');
     assert.equal(empty('feedback', ''), 'This archive holds no feedback.');
+    vm.runInContext('vaView.run = { counts: { feedback: 3, lostFound: 0 } }', context);
+    assert.equal(empty('feedback', 'umbrella'), 'No records match "umbrella" under Feedback.', 'nothing is there to look at');
 });
 
 test('the page never advises to put an old key back, because the emails of today would not open then', () => {
@@ -180,6 +206,7 @@ test('the audit log: a question that was turned off, and a download that failed'
     assert.equal(say('DATA_EXPORT_FEEDBACK_FULL', 'data_export'), 'asked for all feedback');
     assert.equal(say('DATA_EXPORT_FEEDBACK_FULL_FAILED', 'data_export'), 'asked for all feedback, but the whole file did not go out');
     assert.equal(say('DATA_EXPORT_UNLOCK_FAILED'), 'typed a wrong password to unlock Data Export');
+    assert.equal(say('VISITOR_ARCHIVE_DOWNLOAD_FAILED', 'visitor_archive', 8), 'downloaded visitor archive #8, but the whole file did not go out');
 });
 
 test('Kept: a temporary sign off is never shown or found as a long term one', () => {
@@ -187,8 +214,11 @@ test('Kept: a temporary sign off is never shown or found as a long term one', ()
     vm.runInContext(fs.readFileSync(path.join(__dirname, '..', '..', 'frontend', 'admin', 'js', 'submissionList.js'), 'utf8'), context);
     const badge = (kept) => context.submissionKeptBadge({ data_retention: kept }).replace(/<[^>]+>/g, '');
     assert.deepEqual(['temporary', 'Temporary', '7days', '7day', 'longterm', 'indefinite', null].map(badge), ['Temporary', 'Temporary', '7 days', '7 days', 'Long-term', 'Long-term', 'Long-term']);
+    const read = (...names) => fs.readFileSync(path.join(__dirname, '..', '..', 'frontend', 'admin', ...names), 'utf8');
+    assert.match(read('js', 'submissionList.js'), /<dt>Data retention<\/dt><dd>\$\{submissionKeptText\(feedback, 'Long-term use'\)\}<\/dd>/, 'the panel of a sign off');
+    assert.deepEqual(read('admin.html').match(/<option value="7days">[^<]*/g), Array(2).fill('<option value="7days">Kept for a short time'), 'both filters');
     for (const name of ['feedback.js', 'archive.js']) {
-        assert.match(fs.readFileSync(path.join(__dirname, '..', '..', 'frontend', 'admin', 'js', name), 'utf8'), /filterValue === '7days' \|\| filterValue === '7day'\) \{\s+matches = matches && submissionTemporary\(item\);/, name);
+        assert.match(read('js', name), /filterValue === '7days' \|\| filterValue === '7day'\) \{\s+matches = matches && submissionTemporary\(item\);/, name);
     }
 });
 // <Jun Kai end>

@@ -9,7 +9,7 @@ const auth = require('../../core/auth');
 const requestLimit = require('../../core/requestLimit'); // <Jun Kai/> request limits per address
 const db = require('../../core/db');
 const zip = require('../../core/zip');
-const { logAudit } = require('../../core/audit');
+const { logAudit, watchDownload } = require('../../core/audit'); // <Jun Kai/> watchDownload
 const { changedMeanwhile } = require('../../core/olderPage');
 const settingsStore = require('./visitorSettings');
 const schedule = require('./visitorSchedule');
@@ -286,7 +286,9 @@ router.put('/settings', auth.requireAuth, auth.requireAdmin, async (req, res) =>
         settingsStore.write(settings);
         logAudit('VISITOR_ARCHIVE_SETTINGS', req.session.user.username, 'visitor_archive', 'settings', req);
         if (!expiring.length) return res.json({ success: true, settings, warnings });
-        const expired = await runner.expireFiles(settings.keepFiles, now, req.session.user.username, req);
+        // the settings are saved by now, so a fault here is no "could not save": the timer deletes these files later
+        const expired = await runner.expireFiles(settings.keepFiles, now, req.session.user.username, req).catch((error) => { console.error('Visitor archive: old files are not deleted yet:', error.message); return { count: 0, bytes: 0 }; });
+        expired.left = Math.max(0, expiring.length - expired.count);
         viewCache = null;
         res.json({ success: true, settings, expired, warnings });
     } catch (error) { fail(res, error, 'settings save'); }
@@ -383,6 +385,7 @@ router.get('/runs/:id/download', auth.requireAuth, auth.requireAdmin, requireUnl
         const row = await loadRun(req);
         const file = await presentFile(row);
         logAudit('VISITOR_ARCHIVE_DOWNLOAD', req.session.user.username, 'visitor_archive', row.id, req);
+        watchDownload(req, res, 'VISITOR_ARCHIVE_DOWNLOAD', req.session.user.username, 'visitor_archive', row.id); // <Jun Kai/>
         res.download(file, row.file_name, { dotfiles: 'allow', headers: { 'Content-Type': 'application/zip' } }, (error) => {
             if (error && !res.headersSent) fail(res, error, 'download');
         });

@@ -909,6 +909,8 @@ async function vaPutSettings(settings, password) {
         showNotification(text, 'success');
         vaAnnounce(text);
         vaLoad();
+        const left = data.expired ? Number(data.expired.left) || 0 : 0;
+        if (left) showNotification(`${vaPlural(left, 'archive file')} ${left === 1 ? 'is' : 'are'} not deleted yet. The server tries it again by itself.`, 'warning');
     } catch (error) {
         const target = vaFieldTarget(error.field);
         if (error.status === 409 && error.body && error.body.expiring) {
@@ -946,12 +948,14 @@ function vaFileExpired(keep, finishedAt, now) {
     return vaAddMonths(done, amount * (keep.unit === 'years' ? 12 : 1)) < now;
 }
 
-// archive files the chosen Keep archive files would delete that the saved choice keeps
+// the archive files that go with a save of this Keep archive files: when it deletes one more than the saved choice, the ones
+// that are due already go with it. The server counts them in the same way
 function vaExpiringFiles(keep) {
     const saved = vaData && vaData.settings ? vaData.settings.keepFiles : null;
     const files = vaData && Array.isArray(vaData.presentFiles) ? vaData.presentFiles : [];
     const now = Date.now();
-    return files.filter((f) => vaFileExpired(keep, f.finishedAt, now) && !vaFileExpired(saved, f.finishedAt, now));
+    const due = files.filter((f) => vaFileExpired(keep, f.finishedAt, now));
+    return due.some((f) => !vaFileExpired(saved, f.finishedAt, now)) ? due : [];
 }
 
 function vaRenderExpiring() {
@@ -2068,7 +2072,9 @@ function vaRenderRecords() {
     if (!vaView.rows.length) {
         let empty = type === 'feedback' ? 'This archive holds no feedback.' : 'This archive holds no lost & found reports.';
         // the search asks for the records of one tab only
-        if (vaView.q) empty = `No records match "${vaView.q}" under ${type === 'feedback' ? 'Feedback. Look under Lost & found too.' : 'Lost & found. Look under Feedback too.'}`;
+        const names = { feedback: 'Feedback', lostFound: 'Lost & found' }, other = type === 'feedback' ? 'lostFound' : 'feedback';
+        const more = Number(((vaView.run || {}).counts || {})[other]) > 0 ? ` Look under ${names[other]} too.` : '';
+        if (vaView.q) empty = `No records match "${vaView.q}" under ${names[type]}.${more}`;
         body.innerHTML = `<tr><td colspan="${VA_VIEW_COLUMNS[type].length}" class="ui-empty">${escapeHtmlSafe(empty)}</td></tr>`;
     } else {
         body.innerHTML = vaView.rows.map(type === 'feedback' ? vaFeedbackRow : vaLostFoundRow).join('');

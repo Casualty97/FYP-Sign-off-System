@@ -101,13 +101,14 @@ for (const [route, name] of Object.entries(EXPORTS)) {
     });
 }
 
-test('a download that was cut off half way has the second line too', async () => {
+for (const [route, name, held] of [['photos/all', 'PHOTOS_ALL', Array.from({ length: 40 }, (_, i) => ({ id: i + 1, photo_path: 'photos/a.png', processed_photo_path: null, archive_status: 'archived' }))],
+    ['feedback/full', 'FEEDBACK_FULL', [{ id: 1, name: 'Mei', comment: 'x'.repeat(4e7), created_at: new Date('2026-12-01') }]]]) test(`data-export/${route}: a download that was cut off half way has the second line too`, async () => {
     lines.length = 0;
-    rows = Array.from({ length: 40 }, (_, i) => ({ id: i + 1, photo_path: 'photos/a.png', processed_photo_path: null, archive_status: 'archived' }));
+    rows = held;
     await new Promise((resolve, reject) => {
-        http.get(url('data-export/photos/all'), (res) => { res.once('data', () => { res.destroy(); resolve(); }); }).on('error', reject);
+        http.get(url(`data-export/${route}`), (res) => { res.once('data', () => { res.destroy(); resolve(); }); }).on('error', reject);
     });
     await until(() => lines.length > 1);
-    assert.deepEqual(lines, ['DATA_EXPORT_PHOTOS_ALL data_export', 'DATA_EXPORT_PHOTOS_ALL_FAILED data_export']);
+    assert.deepEqual(lines, [`DATA_EXPORT_${name} data_export`, `DATA_EXPORT_${name}_FAILED data_export`]);
 });
 // <Jun Kai end>

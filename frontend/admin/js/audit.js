@@ -278,7 +278,7 @@ function auditTargetText(log) {
 
 // { text, known }: the sentence for a known action, or for an unknown one the target only. Plain text, not escaped.
 function auditSentence(log) {
-    const download = /^(DATA_EXPORT_\w+)_FAILED$/.exec(log.action);
+    const download = /^(DATA_EXPORT_\w+|VISITOR_ARCHIVE_DOWNLOAD)_FAILED$/.exec(log.action);
     const template = AUDIT_SENTENCES[log.action] || (download && AUDIT_SENTENCES[download[1]] && `${AUDIT_SENTENCES[download[1]]}, but the whole file did not go out`);
     if (!template) return { text: auditTargetText(log), known: false };
     const hasId = log.target_id !== null && log.target_id !== undefined;

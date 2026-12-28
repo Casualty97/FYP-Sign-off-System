@@ -9,7 +9,7 @@
 // too) meets its own id there, and then only its file is deleted.
 //
 // A deletion writes its entry before it starts (begin), with the ending .<pid>.begun. The entry with the result takes its
-// place. When the server stops in between, the first one is sent, so records are never gone without a line.
+// place. When the server stops in between, the first one is sent, so the records are not gone without a line.
 //
 // Only a server that called start() uses the folder. Tests and scripts load core/audit.js too and write nothing here.
 // <Jun Kai start>
@@ -73,6 +73,7 @@ function createPendingAudit(given = {}) {
     };
     const notKept = { signedIn: 0, open: 0 };
     const refusing = { signedIn: false, open: false }; // the last entry of this kind was not kept, and that was printed
+    const over = new Set(); // ids of begun entries that are not needed any more, whose files could not be deleted
     const landed = new Set(); // ids the database has, whose files could not be deleted: they are not sent again
     let stopped = null; // the code of the error that ended the last run, null when it got through
     let arrived = 0; // entries that reached the database since a run got through
@@ -148,8 +149,19 @@ function createPendingAudit(given = {}) {
     function begin(fields) {
         const at = d.now(), id = randomUUID();
         const file = fileOf(`${String(at).padStart(13, '0')}-${id}.json.${process.pid}.begun`);
-        if (!attempt(() => { fs.mkdirSync(d.dir, { recursive: true }); writeJsonAtomic(file, { id, at, ...fields }, { flush: true }); })) return null;
-        return { id, end: () => attempt(() => fs.unlinkSync(file)) };
+        try {
+            fs.mkdirSync(d.dir, { recursive: true });
+            writeJsonAtomic(file, { id, at, ...fields }, { flush: true });
+        } catch (error) {
+            d.log.warn(`⚠️ The first audit entry of ${fields.action} could not be written on this PC (${codeOf(error)}). When the server stops in the middle now, no line tells of it`);
+            return null;
+        }
+        return {
+            id,
+            end() {
+                try { fs.unlinkSync(file); return true; } catch (error) { if (error.code !== 'ENOENT') over.add(id); return false; }
+            }
+        };
     }
 
     function setAside(file, why) {
@@ -225,7 +237,10 @@ function createPendingAudit(given = {}) {
             // is, also where Windows lets nobody rename or delete it. One that is cut off is set aside below
             const { entries, unfinished, begun } = list();
             const age = (file) => Math.abs(d.now() - timeOf(file));
-            const old = [...unfinished.filter((file) => age(file) >= d.unfinishedMs), ...begun.filter((file) => age(file) >= d.begunMs || !runs(file))];
+            // the result stands in a file of its own already, or the deletion was refused: the first entry goes and is never sent
+            const idOf = (file) => ENTRY.exec(nameOf(file))[2], done = new Set([...entries.map(idOf), ...over]);
+            for (const file of begun.filter((name) => done.has(idOf(name)))) if (attempt(() => fs.unlinkSync(fileOf(file)))) over.delete(idOf(file));
+            const old = [...unfinished.filter((file) => age(file) >= d.unfinishedMs), ...begun.filter((file) => !done.has(idOf(file)) && (age(file) >= d.begunMs || !runs(file)))];
             for (const file of [...entries, ...old].sort()) {
                 let entry;
                 try { entry = read(file); } catch { continue; } // held by another program, or already sent by the other server

@@ -113,14 +113,14 @@ test('the server stopped after the deletion: the next one sends the line, once',
     await createPendingAudit({ dir, pool: my.pool, log: quiet }).run();
     assert.deepEqual([my.rows, fs.readdirSync(dir)], [['DELETE_FEEDBACK staff feedback:not known if deleted 9'], []]);
 
-    // stopped after the result was written and before the first file was gone: the database takes the id once
+    // stopped after the result was written and before the first file was gone: one line, and it is the result
     const second = server.begin(fields);
     server.keep({ ...fields, targetType: 'feedback' }, { id: second.id });
     const left = fs.readdirSync(dir).find((file) => file.endsWith('.begun'));
     fs.renameSync(path.join(dir, left), path.join(dir, left.replace(`.${process.pid}.`, `.${gone}.`)));
     await server.run();
     await until(() => !fs.readdirSync(dir).length);
-    assert.equal(my.rows.length, 2);
+    assert.deepEqual(my.rows.slice(1), ['DELETE_FEEDBACK staff feedback 9']);
 
     // a server that hangs for ever keeps no line back for ever
     server.begin(fields);
@@ -130,10 +130,46 @@ test('the server stopped after the deletion: the next one sends the line, once',
     fs.rmSync(dir, { recursive: true, force: true });
 });
 
-test('a folder that takes no file stops no deletion', () => {
+test('the first line cannot be removed for a while: it goes later, and it is never sent', async (t) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'audit-before-')), my = auditDb();
+    const { createPendingAudit } = require('../../backend/core/pendingAudit');
+    let ahead = 0;
+    const server = createPendingAudit({ dir, pool: my.pool, log: { log() {}, warn() {} }, now: () => Date.now() + ahead });
+    const begun = server.begin({ action: 'DELETE_FEEDBACK', username: 'staff', targetType: 'feedback:not known if deleted', targetId: 9, ip: null, userAgent: null });
+    const held = t.mock.method(fs, 'unlinkSync', () => { throw Object.assign(new Error('held'), { code: 'EBUSY' }); });
+    assert.equal(begun.end(), false);
+    ahead = 31 * 60 * 1000;
+    await server.run();
+    assert.deepEqual([my.rows, fs.readdirSync(dir).length], [[], 1], 'the deletion was refused, so no line may say something else');
+    held.mock.restore();
+    await server.run();
+    assert.deepEqual([my.rows, fs.readdirSync(dir)], [[], []]);
+    fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('a server that cannot be asked still runs, so its first line waits', async (t) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'audit-before-')), my = auditDb();
+    const server = require('../../backend/core/pendingAudit').createPendingAudit({ dir, pool: my.pool, log: { log() {}, warn() {} } });
+    server.begin({ action: 'DELETE_FEEDBACK', username: 'staff', targetType: 'feedback:not known if deleted', targetId: 9, ip: null, userAgent: null });
+    t.mock.method(process, 'kill', () => { throw Object.assign(new Error('another user'), { code: 'EPERM' }); });
+    await server.run();
+    assert.deepEqual([my.rows, fs.readdirSync(dir).length], [[], 1]);
+    fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('a folder that takes no file stops no deletion, and the server window says it', () => {
     const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'audit-before-')), 'a file');
     fs.writeFileSync(file, '');
     const { createPendingAudit } = require('../../backend/core/pendingAudit');
-    assert.equal(createPendingAudit({ dir: path.join(file, 'x'), pool: auditDb().pool, log: { log() {}, warn() {} } }).begin({ action: 'DELETE_FEEDBACK' }), null);
+    const warned = [];
+    assert.equal(createPendingAudit({ dir: path.join(file, 'x'), pool: auditDb().pool, log: { log() {}, warn: (text) => warned.push(text) } }).begin({ action: 'DELETE_FEEDBACK' }), null);
+    assert.match(warned.join(), /DELETE_FEEDBACK.*could not be written.*(ENOTDIR|EEXIST|ENOENT)/);
+
+    // the route goes on and answers
+    let answer = null;
+    const res = { json: (body) => { answer = body; } };
+    require('../../backend/core/audit').beforeDelete({ session: STAFF, headers: {} }, res, 'DELETE_FEEDBACK', 'feedback', 1);
+    res.json({ success: true });
+    assert.deepEqual(answer, { success: true });
 });
 // <Jun Kai end>
