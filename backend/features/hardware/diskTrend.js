@@ -174,10 +174,14 @@ function dayGain(list, limit, now) {
 }
 
 // Whether the speed of the newest 24 hours goes on: the newest 3 still bring at least half of it, or the 24 hours before them
-// brought half of it too. A copy that is over does neither, and a job that only writes at night or by day does the second
+// brought half of it too. A copy that is over does neither, and a job that only writes at night or by day does the second.
+// A day later a copy that is over lies on the border and counts in both days, so together they have to bring clearly more than
+// the fullest 24 hours among them
 function dayGoesOn(list, gb, limit) {
-    const { from } = broughtIn(list, 24, limit), now = broughtIn(list, NOW_HOURS, limit);
-    return now.gb * 24 / now.hours >= gb / 2 || broughtIn(list.slice(0, from + 1), 24, limit).gb >= gb / 2;
+    const day = (to) => broughtIn(list.slice(0, to + 1), 24, limit).gb, { from } = broughtIn(list, 24, limit), now = broughtIn(list, NOW_HOURS, limit);
+    if (now.gb * 24 / now.hours >= gb / 2) return true;
+    const before = day(from);
+    return before >= gb / 2 && before + gb >= 1.5 * Math.max(gb, ...list.slice(from).map((_, i) => day(from + i)));
 }
 
 // what 24 hours changed at the end, when that is out of line: { gb, hours, gbNow (in the newest hours), perDay (that pace), fresh, days (until full at
