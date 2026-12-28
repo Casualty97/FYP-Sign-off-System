@@ -446,6 +446,7 @@ test('the worst moment of an incident is a failed check, also the one just befor
     assert.deepEqual(worst(slow, [took(4, 700), took(9, 1500, 'warn')]), ['saved', 4, ''], 'the first of two slow ones');
     assert.deepEqual(worst(kiosk, [took(4, 700), at(5, 'ok')]), ['saved', 4, 'fine'], 'an incident of another part');
     assert.deepEqual(worst(slow, [took(4, 3), took(6, 700, 'ok', 'ollama'), took(9, 600)]), ['saved', 9, ''], 'the time of another part');
+    assert.deepEqual(worst(slow, [took(4, 3), took(6, 700, 'ok', 'ollama')]), ['saved', 4, 'fine'], 'a slow answer of another part is no fault of this one');
     assert.deepEqual(worst(kiosk, [took(4, 700, 'ok', 'kiosk'), at(5, 'ok')]), ['saved', 4, 'fine'], 'an incident that is not about slow answers');
     // no snapshot was saved near it, so there is no picture of it
     const far = pb.incidentStops({ ...data([at(-1, 'down'), at(4, 'down')]), snaps: [{ t: T0 - 40 * MIN }, { t: T0 + 30 * MIN }] }, { ...kiosk, closedAt: T0 + 40 * MIN }, now).find((x) => x.key === 'worst');
