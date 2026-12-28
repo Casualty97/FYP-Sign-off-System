@@ -680,6 +680,7 @@ const SAID = [
     ['two checks of the same minute around it', { faults: [on({ ...SAVE, subject: 'start' }, 2, 0.05)], walks: runs('start', [0.05], [0.9], [2]) }, { line_ms: 30000 }, FOUND + 'It had begun by 10:30 am. Checks before and after this sign off found it.'],
     ['a wall that stopped loading before it', { faults: [on(WALL, 5, -6)] }, {}, FOUND + 'It had begun by 10:27 am, so it was going on during this sign off.'],
     ['a slow database: no row says which check was the last slow one', { faults: [on(SLOW, 5, -3)], health: looks('database', [-3, 'ok'], [-1, 'ok']) }, {}, FOUND + 'It had begun by 10:27 am, and ' + NOBODY],
+    ['a slow database, and its checks could not be read', { faults: [on(SLOW, 5, -3)], broken: ['FROM health_check'] }, {}, FOUND + 'It had begun by 10:27 am. Which check found it last could not be read. So ' + NOBODY],
     ['a slow database without the rows of its checks', { faults: [on(SLOW, 5, -3)] }, {}, FOUND + 'It had begun by 10:27 am, and ' + NOBODY],
     ['nobody saw its end', away(-40, -10, {}, { endKnown: false, answeredBy: iso(at(15)) }), FAILED, PAST + 'It is recorded from 9:50 am to 10:20 am. The last check that failed ran at 10:20 am, and the database answered again by 10:45 am. So ' + NOBODY],
     ['an outage after it', { ...away(8, 12), health: looks('database', [-3, 'ok']) }, FAILED, PAST + 'It is recorded from 10:38 am to 10:42 am. It began between 10:27 am and 10:38 am, so ' + NOBODY],
@@ -711,6 +712,26 @@ test('a start that was not kept: the proof has the good check, and a fault of a 
     assert.ok(!/good check|first check/.test(await proof(rows(10, { health: [] }))));
     const unread = async (more) => (await words(rows(2 * 24 * 60, { broken: ['reliability_episodes'], ...more }), rowOf(), { now: T + 3 * DAY })).after.some((l) => l.includes('Whether faults found later had begun by then could not be read.'));
     assert.deepEqual([await unread(), await unread({ health: [] })], [false, true]);
+    // the first part of the sheet knows it too
+    const then = async (r) => (await known(r)).untoldYet;
+    assert.deepEqual([await then(rows(10)), await then(rows(10, { health: [] }))], [false, true]);
+});
+
+test('a start that was not kept: "could not be read" only when a read of the checks of the same part failed', async () => {
+    const later = (table) => (text, params) => text.includes(table) && !text.includes('MIN(') && Number(params.find((p) => p instanceof Date)) > at(60);
+    const START = { ...SAVE, subject: 'start' }, NO_MAIL = { email_state: 'failed' }, MAILS_LATER = noStart(605, MAILS, { closed: null });
+    const unread = async (fault, rows, t = {}, fails = () => false) => {
+        const answers = database({ traces: [sql(rowOf(t))], health: [], ...rows, faults: [fault, ...(rows.faults || [])] });
+        const ask = (text, params) => (fails(text, params) ? Promise.reject(new Error('no answer')) : answers(text, params));
+        return (await past.around('41', { ask, now: () => T + DAY, keep: () => ({}) })).data.incidents[0].stretches[0].unread === true;
+    };
+    const kiosk = noStart(10, KIOSK, { closed: null }), start = (m) => noStart(m, START, { closed: null }), walks = runs('start', [-10, 'ok'], [5], [10]), health = looks('email', [-10, 'ok'], [600], [605]);
+    assert.deepEqual([
+        await unread(kiosk, { broken: ['FROM health_check'] }), await unread(noStart(10, { detector: 'tablets', kind: 'offline', subject: 'tablet-2' }, { closed: null }), { broken: ['FROM health_check'] }),
+        await unread(start(10), { walks }), await unread(start(10), { walks, broken: ['FROM maintenance_checks'] }), await unread(start(10), { walks, broken: ['step_detail'] }),
+        await unread(start(70), { walks }, { ...FAILED, outcome: 'error' }), await unread(start(70), { walks }, { ...FAILED, outcome: 'error' }, later('FROM maintenance_checks')),
+        await unread(MAILS_LATER, { health }, NO_MAIL), await unread(MAILS_LATER, { health }, NO_MAIL, later('FROM health_check')), await unread(kiosk, { health, faults: [{ ...MAILS_LATER, id: 78 }] }, NO_MAIL, later('FROM health_check'))
+    ], [true, false, false, true, false, false, true, false, true, false]);
 });
 
 // how a fault was closed: the closing event, what the second part says beside its time, and the first part when it was closed before

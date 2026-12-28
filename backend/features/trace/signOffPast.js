@@ -229,7 +229,7 @@ function placeOf(s, inc, read, T, saved, took, closed = null) {
     // wall page has one time for all of it, when it last loaded the leaves. An "ok" of the save without the time of its test can be a
     // good one. What was between the two no row says, because a fault can go and come back, so found has their times
     const rounds = own ? [] : (read.health || []).map((r) => r.t);
-    const a = own ? (before ? when(before) : began) : Math.max(began, ...rounds.filter((t) => t <= T)), b = own ? after && when(after) : Math.min(s.from, ...rounds.filter((t) => t > T));
+    const a = own ? (before ? when(before) : began) : Math.max(began, ...rounds.filter((t) => t <= T)), b = own ? after && after.t : Math.min(s.from, ...rounds.filter((t) => t > T));
     const untold = (from, to) => looks.some((r) => untoldOk(r) && r.t > from && r.t < to), all = [a, ...failed.map((r) => r.t).filter((t) => t > a && t < b), b];
     const holes = wall || !b ? [] : all.slice(1).map((t, i) => [all[i], t]).filter(([from, to]) => to - from > HOLE_MS), pause = own && holes.find(([from, to]) => from - SEC <= T && T <= to + SEC);
     const looked = pause && looks.some((r) => ['ok', 'warn', 'down'].includes(r.state) && r.t > pause[0] && r.t < pause[1]);
