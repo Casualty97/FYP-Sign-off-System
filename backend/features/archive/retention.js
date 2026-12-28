@@ -46,6 +46,7 @@ const path = require('path');
 const settingsFile = require('../../core/settingsFile').open('parametersConfig.json'); // <Jun Kai/> the number of days is in it
 const { insideUploads, plainName } = require('../../core/photoFiles'); // <Jun Kai/> stored photo paths stay inside the uploads folder
 const { deletePhoto, tryAgain } = require('./photoDelete'); // <Jun Kai/>
+const { forgetVisits } = require('../trace/traceStore'); // <Jun Kai/>
 const { comesBack, errorText } = require('../../core/dbErrors'); // <Jun Kai/>
 const { untilAnswered, AGAIN_MS } = require('../../core/untilAnswered'); // <Jun Kai/>
 const clockCheck = require('../../core/clockCheck'); // <Jun Kai/>
@@ -206,6 +207,8 @@ async function cleanupExpiredData() {
         result.undated = rows.filter((feedback) => !hasDate(feedback.created_at));
         const expired = rows.filter(isOver);
         console.debug(`🧹 Retention cleanup: ${count(rows.length, 'temporary sign off')} (kept ${count(days, 'day')}), ${expired.length} expired`);
+        // the number that ties a sign off to its earlier tries (trace/visitNumbers.js) goes as well
+        if (expired.length) await step(() => forgetVisits({ all: ask, run: change }, expired.map((feedback) => feedback.id)));
         for (const feedback of expired) {
             for (const photo of PHOTOS) await step(() => deletePhotoFile(feedback, photo, isOver, result));
             if (feedback.email_encrypted) await step(() => clearEmail(feedback, isOver, result));
