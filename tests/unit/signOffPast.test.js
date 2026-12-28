@@ -1214,6 +1214,8 @@ const SHORT_AFTER = [
     ['some of them', { ...steady(), broken: ['FROM health_check_results'] }, 'no fault was found, but some checks could not be read'],
     ['the snapshots could not be read', { ...steady(), broken: ['FROM maintenance_snapshots'] }, 'no fault was found, but not everything could be read'],
     ['right after the sign off', steady(-18, -3), 'no check is recorded yet', {}, 1],
+    ['a check that began just before the sign off failed, and no other one ran yet', { ...steady(-18, -3), health: [...steady(-18, -3).health, ...looks('kiosk', [-0.03])] }, 'a check failed', {}, 1],
+    ['the same, and no other one ran in the whole hour', { ...steady(-18, -3), health: [...steady(-18, -3).health, ...looks('kiosk', [-0.03])] }, 'a check failed, and some checks are missing'],
     ['the hour is not over', steady(-18, 12), 'no fault was found yet', {}, 14],
     ['and one was found', { ...steady(-18, 12), faults: NEW(1) }, '1 fault was found so far', {}, 14],
     ['not saved, and the hour is not over', { ...steady(-18, 12), faults: [OPEN_1(-20, 'a')] }, 'this sign off was not saved, and no other fault was found yet', FAILED, 14],
