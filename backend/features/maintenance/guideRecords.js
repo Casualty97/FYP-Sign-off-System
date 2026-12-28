@@ -45,7 +45,7 @@ const ARCHIVES_SQL = `SELECT id, started_at, finished_at, status FROM visitor_ar
 // database does not answer, so exports() below asks for those too. The clean up that runs by itself
 // (archive/retention.js) writes none. So an empty list only says that none is recorded. Sign
 // ins and other actions are not asked for: many of them would fill the list and push out the one export that matters
-const AUDIT_SQL = `SELECT created_at, action FROM audit_logs WHERE created_at >= ? AND created_at <= ?
+const AUDIT_SQL = `SELECT created_at, action, target_type LIKE '%:not known if deleted' AS unended FROM audit_logs WHERE created_at >= ? AND created_at <= ?
     AND (action IN (?) OR action LIKE 'DATA_EXPORT%') ORDER BY created_at LIMIT ?`;
 const SAMPLES_SQL = 'SELECT sampled_at, cpu_percent, memory_percent FROM hardware_samples WHERE sampled_at >= ? AND sampled_at <= ? ORDER BY sampled_at LIMIT ?';
 
@@ -214,7 +214,7 @@ function createRecords(given) {
                 // a row without an action. A damaged one may be an export too, but trying again does not help there. When there is no time to ask about, the check already says why it is
                 // not known
                 const kept = asked.reason ? null : d.waiting(exportsFrom, archiveTo);
-                const { cut, rows } = await inTime(AUDIT_SQL, [exportsFrom, archiveTo, JOB_ACTIONS], (row) => ({ at: timeOf(row.created_at), action: row.action }));
+                const { cut, rows } = await inTime(AUDIT_SQL, [exportsFrom, archiveTo, JOB_ACTIONS], (row) => ({ at: timeOf(row.created_at), action: row.action, unended: Number(row.unended) === 1 }));
                 const late = (kept ? kept.entries : []).filter((one) => !rows.some((row) => row.action === one.action && row.at === one.at));
                 const lost = kept && (!kept.readable || kept.unread > 0 || kept.more);
                 return { cut, rows: [...rows, ...late.map(({ at, action }) => ({ at, action })), ...(lost ? [{ at: null, action: null }] : [])], damaged: Boolean(kept) && kept.damaged > 0, keptFrom: readAt - AUDIT_KEEP_DAYS * DAY_MS };

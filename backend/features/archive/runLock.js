@@ -34,12 +34,16 @@ function hold(runId) {
     let connection = null, over = false;
     const drop = () => { if (connection) connection.destroy(); connection = null; };
     const keep = async () => {
+        if (over) return;
         try { if (connection) await connection.query('SELECT 1'); else connection = await take(runId); } catch { drop(); }
         if (over) drop(); else setTimeout(keep, TAKE_AGAIN_MS).unref();
     };
     keep();
     return () => { over = true; drop(); };
 }
+
+// <Jun Kai/> whether this connection still keeps the name. Asked in an open transaction that holds up the kiosk, so not for long
+const isMine = async (connection, name) => (await connection.query({ sql: `SELECT IS_USED_LOCK(${NAME}) = CONNECTION_ID() AS mine`, timeout: 5000 }, [name]))[0][0].mine === 1;
 
 const isFree = async (runId) => (await pool().query(`SELECT IS_FREE_LOCK(${NAME}) AS free`, [runId]))[0][0].free === 1;
 
@@ -51,5 +55,5 @@ async function whenLeftOver(runId, work) {
     if (connection) await work().finally(() => connection.destroy());
 }
 
-module.exports = { patient, hold, isFree, whenLeftOver };
+module.exports = { patient, take, isMine, hold, isFree, whenLeftOver };
 // <Jun Kai end>
