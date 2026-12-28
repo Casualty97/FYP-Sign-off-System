@@ -18,8 +18,8 @@ const box = (l, t, r, b, word = false) => ({ l, t, r, b, word, pts: [[l, t], [r,
 const SIDES = ['N', 'S', 'W', 'E', 'NW', 'NE', 'SW', 'SE'];
 
 // a stage with the outlines given, and one label for each entry of labels: { key: { dirs, w, h } }
-function stageOf({ shapes, labels, notes = [], w = 900, h = 400 }) {
-    const page = vm.createContext({ W: w, H: h, GAP: 11, LABELS: new Map(), outlines: () => shapes, noteBoxes: () => notes, isCompact: () => false });
+function stageOf({ shapes, labels, notes = [], w = 900, h = 400, compact = false }) {
+    const page = vm.createContext({ W: w, H: h, GAP: 11, LABELS: new Map(), outlines: () => shapes, noteBoxes: () => notes, isCompact: () => compact });
     const names = ['areaOf', 'cutAt', 'covered', 'edgeOf', 'labelBox', 'lineOf', 'meetsBox', 'slides', 'waysOf', 'placeAt', 'clash', 'arrangeOnce', 'arrange'];
     vm.runInContext([...['OUT', 'OUT_FAR', 'STEP', 'ORDER', 'BAD', 'TOUCH', 'CROSS', 'FINE', 'COVER', 'KIND', 'NEARER'].map(row), ...names.map(fn)].join('\n'), page);
     for (const [key, v] of Object.entries(labels)) {
@@ -86,6 +86,16 @@ test('the labels of the tablets stand in one column when one of them has to leav
     const dirs = /mkLabel\('t' \+.*?'([A-Z ]+)', 'Tablet '/.exec(code)[1].split(' '), v = { dirs, w: 152, h: 59 };
     const page = stageOf({ shapes, labels: { t1: v, t2: v, t3: v }, w: 1846, h: 938 }), { at } = place(page);
     for (const key in shapes) assert.ok(at(key).l >= shapes[key].r && at(key).t < shapes[key].b && at(key).b > shapes[key].t, `${key} stands to the right`);
+});
+
+test('on the right a tablet label stays close to its tablet, also in a small stage where lines may be longer', () => {
+    for (const compact of [false, true]) {
+        const page = stageOf({ shapes: { t1: box(0, 0, 60, 60), db: box(0, 100, 60, 160) }, labels: { t1: { dirs: ['E', 'N'] }, db: { dirs: ['E', 'N'] } }, compact });
+        const most = (key, dir) => Math.max(...page.LABELS.get(key).ways.filter((way) => way.dir === dir).map((way) => way.out));
+        assert.equal(most('t1', 'E'), 32);
+        assert.equal(most('db', 'E'), compact ? 98 : 50);
+        assert.equal(most('t1', 'N'), compact ? 144 : 92);
+    }
 });
 
 test('with no free place at all every label is still shown, inside the stage and where it covers least', () => {

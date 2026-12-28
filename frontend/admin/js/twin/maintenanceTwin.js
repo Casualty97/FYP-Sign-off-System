@@ -1048,10 +1048,11 @@ const NEARER = 300, SIDE = 60;
 // every place a label may take, cheapest first: a side further down its list, a slide along that side and a longer line
 // cost a little each. The list only changes with the size of the label, so it is kept between two frames
 function waysOf(L) {
-    const far = isCompact() ? OUT_FAR : OUT, list = [];
+    // on the right a tablet label stays close to its tablet: further on it would stand at the servers
+    const far = isCompact() ? OUT_FAR : OUT, list = [], near = (dir) => dir === 'E' && KIND[L.key] === 'tablet';
     let from = 0;
     L.dirs.forEach((dir, i) => {
-        for (const s of slides(L, dir)) { for (const out of far[dir]) list.push({ dir, s, out, from, cost: i * 40 + Math.abs(s) * 0.25 + out }); from++; }
+        for (const s of slides(L, dir)) { for (const out of near(dir) ? [0, 16, 32] : far[dir]) list.push({ dir, s, out, from, cost: i * 40 + Math.abs(s) * 0.25 + out }); from++; }
     });
     return list.sort((p, q) => p.cost - q.cost);
 }
