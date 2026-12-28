@@ -659,7 +659,7 @@ test('the first email of a normal sign off fails while staff are sending one: a 
     assert.equal(kiosk.mails.length, 2);
 });
 
-test('a second tap while the emails are switched off: nothing is asked, and staff can send one as soon as they are switched on', async () => {
+test('a second tap while the emails are switched off: nothing is asked, and once they are switched on nothing refuses staff', async () => {
     const kiosk = await secondTap(() => {}, { settings: (config) => { config.featureFlags = { ...config.featureFlags, thankYouEmailEnabled: false, badgeEmailEnabled: false }; } });
     assert.deepEqual([kiosk.told, kiosk.mails.length, kiosk.queries.filter(({ sql }) => /^SELECT email_sent, photo_path/.test(sql)).length], [1, 0, 0]);
     Object.assign(kiosk.config.featureFlags, { thankYouEmailEnabled: true });

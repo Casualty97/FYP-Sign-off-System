@@ -32,7 +32,7 @@ function pictureOf({ photoId }) {
     try { return file ? crypto.createHmac('sha256', key).update(fs.readFileSync(file)).digest('base64') : ''; } catch { return ''; }
 }
 
-// The visitor is the email and the name, as in the save. sure: nobody else can have the same. The words also say whether there
+// The visitor is the email and the name, as in the save. sure: taken for the same visitor. The words also say whether there
 // is a photo: a visitor who took it out must not read that this version is saved. Its name says nothing
 function hashesOf(userData) {
     const { email, name, pledge, answers, q1, q2, q3, photoId, processedPhotoId } = userData;
