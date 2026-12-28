@@ -591,7 +591,7 @@ test('the alarm goes on long after the level went flat, and the steps say so', (
             for (const action of Object.keys(advisor.ACTIONS)) {
                 const all = texts(playbooks.helpFor({ detector: 'drift', kind: 'rising', subject, severity: 'warn', evidence }, { action }));
                 assert.doesNotMatch(all, /back to normal|readings are normal again|closes by itself once|closes once/, `${subject}, ${action}`);
-                assert.ok(all.includes(subject === 'disk' ? 'This incident can stay open for about two days after disk use stopped going up, and longer while the disk may be full soon' : 'This incident can stay open for hours after memory use stopped going up'), `${subject}, ${JSON.stringify(evidence)}, ${action}`);
+                assert.ok(all.includes(subject === 'disk' ? 'This incident can stay open for about two days after disk use stopped going up, and longer while the disk may be full soon' : 'This incident stays open until memory use goes down again, or until a System Admin presses **False alarm** on it.'), `${subject}, ${JSON.stringify(evidence)}, ${action}`);
                 assert.match(all, /\*\*Hardware\*\* in the sidebar shows the level now/);
             }
         }
