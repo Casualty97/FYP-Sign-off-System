@@ -362,13 +362,13 @@ test('a database outage is written as one finished incident once the database an
 test('the errors of an outage open no second incident after it, and other errors still do', async () => {
     const s = setup();
     const file = path.join(path.dirname(s.outageFile), 'app-events-server.jsonl');
-    const say = (n, message) => fs.appendFileSync(file, Array.from({ length: n }, () => JSON.stringify({ at: iso(s.now()), process: 'server', level: 'error', message }) + '\n').join(''));
+    const say = (n, message, later = 0) => fs.appendFileSync(file, Array.from({ length: n }, () => JSON.stringify({ at: iso(s.now() + later), process: 'server', level: 'error', message }) + '\n').join(''));
     try {
         await quietly(async () => {
             await s.minutes(6);
             s.world.dbDown = true;
-            s.advance(20 * 1000);
-            say(10, `connect ECONNREFUSED 127.0.0.1:${process.env.DB_PORT || 3306}`); // before the first check that fails
+            // it stopped between two checks: these came before the first check that fails, and are too far apart for a hiccup
+            for (const later of [10, 30, 50]) say(5, `connect ECONNREFUSED 127.0.0.1:${process.env.DB_PORT || 3306}`, later * 1000);
             await failMinutes(s, 3, () => say(20, `connect ECONNREFUSED 127.0.0.1:${process.env.DB_PORT || 3306}`));
             s.world.dbDown = false;
             await s.minutes(3);
