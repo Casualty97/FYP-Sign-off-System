@@ -382,6 +382,7 @@ test('the way back holds when the sheet was read anew: parts that failed first, 
     const last = () => r.asks.filter((a) => /around/.test(a.url)).at(-1);
     await last().no(500);
     assert.deepEqual([r.seen(), r.key()], ['sheet', 'close']);
+    r.run('clock.now += 600');
     await r.press('[data-rf="past-again"]');
     r.dialog.hears.pointerdown.forEach((f) => f({ target: r.dialog, clientX: 1000, clientY: 200 }));
     await last().send(p.around);
@@ -518,13 +519,15 @@ test('somebody who goes on in the sheet before its lines are there is not moved'
     const p = await sheet();
     await p.press(`[data-rf="${keyOf(p, KEYS.after)}"]`);
     const slow = async () => { const q = browser((await world()).cards); Object.assign(q, { entries: p.entries.map((e) => ({ ...e })), at: p.at, trace: p.trace, around: p.around, hold: /around/ }); q.run('reopenAdminPageFromAddress()'); await settle(); await q.escape(); return q; };
-    const waits = await slow(), goes = await slow(), next = await slow();
+    const waits = await slow(), goes = await slow(), next = await slow(), turns = await slow();
+    turns.dialog.hears.wheel.forEach((f) => f({}));
     assert.deepEqual([waits.key(), goes.key()], ['close', 'close'], 'until then the keyboard is on the X of the sheet');
     goes.run('clock.now += 600');
     await goes.press('[data-rf="steps"]');
-    for (const q of [waits, goes]) await q.asks.filter((a) => /around/.test(a.url)).at(-1).send(p.around);
+    for (const q of [waits, goes, turns]) await q.asks.filter((a) => /around/.test(a.url)).at(-1).send(p.around);
     assert.deepEqual([waits.key(), waits.inner.scrollTop], [keyOf(waits, KEYS.after), 480]);
     assert.deepEqual([goes.key(), goes.inner.scrollTop], ['steps', 0]);
+    assert.deepEqual([turns.key(), turns.inner.scrollTop], ['close', 0], 'the wheel right after the file has closed counts too');
     // and the sheet that is opened next, from its row, starts at its top with its folds closed
     await next.follow('#maintenance');
     next.trace = p.trace;
