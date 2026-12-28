@@ -341,7 +341,7 @@ router.post('/folder-check', auth.requireAuth, auth.requireAdmin, async (req, re
         const tested = await folderTest.tryFolder(settings.folder);
         folderTest.note(tested);
         const report = await folderTest.savedReport();
-        res.json({ success: true, folder: { ...report, problem: (report.stayed && tested.problem) || report.problem || tested.problem } });
+        res.json({ success: true, folder: { ...report, problem: report.problem || tested.problem } });
     } catch (error) { fail(res, error, 'folder check'); }
 });
 

@@ -655,8 +655,11 @@ test('a database that takes no question or never answers one does not hold a sav
         fs.writeFileSync(FILE, bytes);
     }
     assert.equal(closed, 1, 'the silent connection is closed and not used again');
+    let limited = 0;
+    t.mock.method(db.pool, 'getConnection', (done) => { limited++; done(errorOf('ER_MADE_UP')); });
     await run(undefined);
-    assert.ok(db.asked.filter(({ sql }) => /DISTINCT folder/.test(sql)).length, 'an archive waits as long as it takes');
+    assert.ok(db.asked.filter(({ sql }) => /DISTINCT folder/.test(sql)).length);
+    assert.equal(limited, 0, 'an archive waits as long as it takes');
 });
 
 test('two saves that began together: the one that waited for the database does not write into the test of the other', async (t) => {
@@ -784,7 +787,7 @@ test('another program holds the settings file for a moment: a refused save is st
 });
 
 test('a refused folder that cannot be put back: only the folder stays, and the answer, the audit log and Storage say so', async (t) => {
-    for (const [error, reason] of [[errorOf('EACCES'), /not allowed to write/], ['place', /^This folder leads into the app\.$/]]) {
+    for (const [error, reason] of [[errorOf('EACCES'), ` The server could not use the folder ${NEW}: it is not allowed to write, read and delete files there (EACCES).`], ['place', ' This folder leads into the app.']]) {
         await fresh();
         zip(1, OLD);
         t.mock.method(files, 'folderRealProblem', async () => { if (error !== 'place' || !fs.renameSync.mock) { holdSettings(t, 'rename', 1e6); } return error === 'place' ? 'This folder leads into the app.' : null; });
@@ -795,7 +798,8 @@ test('a refused folder that cannot be put back: only the folder stays, and the a
         assert.deepEqual([status, body.title, body.error], [500, 'Only the new folder was saved', 'The folder was refused, but the old settings file could not be put back. So the new folder is saved now, and your other changes are not.']);
         assert.deepEqual([body.settings, inFile(), audits(), fs.readdirSync(OLD)], [{ ...before, folder: NEW }, { ...before, folder: NEW }, ['VISITOR_ARCHIVE_SETTINGS'], ['1.zip']]);
         for (const now of [body.folder, await report(), await afterRestart()]) assert.deepEqual([now.problem, now.failed, isReady(now)], [STAYS, true, false]);
-        assert.match((await check({ saved: true })).body.folder.problem, reason, 'Check folder tells the reason');
+        const kept = STAYS.split(' Choose')[0] + reason;
+        for (const now of [(await check({ saved: true })).body.folder, await report(), await afterRestart()]) assert.deepEqual([now.problem.slice(0, kept.length), now.failed, isReady(now)], [kept, true, false], 'Check folder tells the reason, and it stays when the page loads again');
         t.mock.restoreAll();
         assert.equal((await save({ folder: PAST })).status, 200);
         assert.equal(isReady(await report()), true, 'and the words are gone with the next folder');

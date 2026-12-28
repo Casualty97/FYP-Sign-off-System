@@ -175,12 +175,17 @@ async function tryFolder(folder) {
 const noteFile = () => paths.dataFile('visitor-archive-folder.json');
 let unwritten = null; // a try that could not be noted, so that an older note does not say Ready
 
-// stayed: a save was refused because of this folder, but the one from before could not be put back
-const STAYED = 'The server refused this folder but could not put the old one back, so this one is saved now. Choose another folder and save, or press Check folder for the reason.';
-function note({ folder, error }, stayed = false) {
-    const now = savedTarget();
-    if (folder !== now && !stayed) return;
-    unwritten = { folder: now, at: new Date().toISOString(), problem: stayed ? STAYED : error ? whyNot(now, error) : null, pc: os.hostname(), ...(stayed && { stayed }) };
+const lastNote = () => unwritten || readJson(noteFile(), null) || {};
+
+// stayed: a save was refused because of this folder, but the one from before could not be put back. That is said until the folder works or
+// another one is saved, first with what to do and after the next failed try with its reason
+const STAYED = 'The server refused this folder but could not put the old one back, so this one is saved now.';
+function note({ folder, error, problem }, stayed = false) {
+    const now = savedTarget(), last = lastNote();
+    const why = problem || (error ? `The server could not use the folder ${now}: ${whyNot(now, error)}` : null);
+    const still = stayed || (why && last.stayed === true && last.folder === now && [now, undefined].includes(folder));
+    if (folder !== now && !still) return;
+    unwritten = { folder: now, at: new Date().toISOString(), problem: stayed ? 'Choose another folder and save, or press Check folder for the reason.' : still ? why : error ? whyNot(now, error) : null, pc: os.hostname(), ...(still && { stayed: true }) };
     try {
         writeJsonAtomic(noteFile(), unwritten);
         unwritten = null;
@@ -190,10 +195,10 @@ function note({ folder, error }, stayed = false) {
 // look() for the saved folder, with the last try. What the look finds now counts first
 async function savedReport() {
     const { folder } = settingsStore.read(), target = targetOf(folder);
-    const last = unwritten || readJson(noteFile(), null) || {}, at = new Date(Date.parse(last.at));
+    const last = lastNote(), at = new Date(Date.parse(last.at));
     const counts = last.folder === target && last.pc === os.hostname() && at <= new Date() && [null, `${last.problem}`].includes(last.problem);
     const report = { ...await look(folder), saved: true, testedAt: counts && !last.problem ? at.toISOString() : null };
-    if (counts && last.problem && last.stayed === true) return { ...report, failed: true, stayed: true, problem: last.problem };
+    if (counts && last.problem && last.stayed === true) return { ...report, failed: true, problem: `${STAYED} ${last.problem}` };
     if (report.problem || !counts || !last.problem) return report;
     const when = at.toLocaleString('en-SG', { timeZone: 'Asia/Singapore', day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true });
     return { ...report, failed: true, problem: `On ${when} the server could not use the folder ${target}: ${last.problem} Press Check folder to test it again.` };
