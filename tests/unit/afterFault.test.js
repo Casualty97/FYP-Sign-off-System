@@ -123,6 +123,20 @@ test('a server that answered the checks after its fix without its wall page, and
     const passed = signs(kiosk({ fix: FIXED }), { ...mark(false), ...health(false) });
     assert.match(passed.band, /The checks after the fix "Start the kiosk server" passed, but the check at 9:59 am got no answer again\./);
     assert.match(passed.body, /The checks after the fix "Start the kiosk server" had passed at 9:55 am\./);
+    // one that did not answer those checks either has not stopped again
+    const never = signs(kiosk({ fix: { ...UNPROVEN, check: { ...UNPROVEN.check, at: iso(NOW - 5 * MIN) } } }), { ...mark(false), ...health(false) });
+    assert.match(never.band + never.body, /The kiosk server did not answer every time\./);
+    assert.doesNotMatch(never.band + never.body, /again\.|answered the checks/);
+});
+
+test('a step that the newest check could not try is not over, and the page counts with the list it has just read', async () => {
+    const of = (state) => pageOf([questions({ look: 'gone' })], overview({}, { questions: { state } })).page.run('miOver(incidentsList[0])');
+    assert.deepEqual(['ok', 'skipped', 'unknown', 'down', 'warn'].map(of), ['gone', 'old', 'old', '', '']);
+    const p = pageOf([]);
+    p.page.set({ answer: async (url) => (/status$/.test(url) ? { status: { enabled: true, counts: { open: 2, critical: 0 } } } : { incidents: [cpu({ look: 'gone' }), cpu({ id: 8 })] }) });
+    p.page.run('incidentsFetch = answer; renderIncidents = () => {};');
+    await p.page.run('loadIncidents(true)');
+    assert.equal(p.badge.textContent, '1');
 });
 
 test('of the faults that are over, the one that still needs somebody comes first, and the sentence counts only those', () => {
@@ -190,6 +204,7 @@ test('on the other pages the number goes with the header button there', () => {
     assert.equal(off(kiosk({ look: 'gone', fix: FIXED }), { ...mark(true), ...health(true) }), 'none');
     assert.equal(off(kiosk({ look: 'gone' }), { ...mark(false), ...health(false) }), '1 red', 'it went down again after that look');
     assert.equal(off(kiosk({ look: 'gone', fix: FIXED }), { ...mark(false), ...health(false) }), '1 red', 'and again after its fix');
+    assert.equal(off(kiosk({ fix: FIXED }), { ...mark(false), ...LONG_AGO }, overview(health(true))), '1 amber', 'nobody has checked it since');
     // the overview is from the last visit of the page. When the newest answer did not come, it does not count any more
     const kept = overview(health(true));
     assert.deepEqual([off(kiosk(OLD), null, kept), off(kiosk(OLD), health(true), kept), off(kiosk(OLD), { ...health(true), readAt: NOW - 3 * MIN }, kept)], ['1 amber', 'none', '1 amber']);

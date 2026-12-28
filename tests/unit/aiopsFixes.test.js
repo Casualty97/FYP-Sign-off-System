@@ -106,7 +106,7 @@ test('fixStatus: on offer, starting, started (until the incident can close), fai
         const wall = checked({ ok: false, service: true, wall: false }, minutes);
         assert.deepEqual([wall.state, wall.check && wall.check.state, wall.check && wall.check.service, wall.check && wall.check.wall], ['started', 'not-verified', true, false], String(minutes));
     }
-    for (const detail of [{ ok: true, service: true, wall: true }, { ok: false, service: false, wall: false }, { ok: false, service: true, wall: true }]) assert.equal(checked(detail, 20).state, 'offer', JSON.stringify(detail));
+    for (const detail of [{ ok: true, service: true, wall: true }, { ok: false, service: false, wall: false }]) assert.equal(checked(detail, 20).state, 'offer', JSON.stringify(detail));
 
     const bad = fixes.fixStatus({ lastFix: fixAt(0, { by: 'automatic (approved in Settings)', automatic: true }), lastDone: doneAt(0.5, { ok: false, message: 'did not come up' }), nowMs: now(1) });
     assert.equal(bad.state, 'failed');

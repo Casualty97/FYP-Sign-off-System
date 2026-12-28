@@ -186,7 +186,7 @@ function miTabletRests(inc) {
 // The time of a System Health check that found the kiosk server down again after it had answered the checks of a fix, or 0. The
 // incident's own "last seen" does not show that: it is the time of a look, which can still rest on a check from before the fix
 function miDownAgain(check, o = mt.overview || {}) {
-    const ks = check && (check.state === 'verified' || (check.service && !check.wall)) && o.kioskServer, at = ks && ks.answers === false ? miMs(ks.checkedAt) || 0 : 0;
+    const ks = check && (check.state === 'verified' || check.service) && o.kioskServer, at = ks && ks.answers === false ? miMs(ks.checkedAt) || 0 : 0;
     return at > (miMs(check && check.at) || 0) ? at : 0;
 }
 
