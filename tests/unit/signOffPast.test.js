@@ -333,7 +333,7 @@ PLACED.push(
     ['the email of this sign off went out some time after it, so it only shows that the login worked by then', { faults: [on(MAILS, 9, -2)], health: looks('email', [-2], [3], [9]) }, { email_state: 'sent' }, [null, null, -2, { old: 5, took: true }]],
     ['a pause of the mail checks that ended right before the sign off', { faults: [on(MAILS, 9, -20)], health: looks('email', [-20], [-0.1], [6], [9]) }, {}, [null, null, -20, { old: 5 }]],
     ['a check in the same second, and then nobody looked', { faults: [on(KIOSK, 26, -4.83)], health: looks('kiosk', [-4.83], [0.01], [25.33], [30.33]) }, {}, [null, null, -4.83, { gap: [0.01, 25.33] }]],
-    ['a check in the same second was the last one that failed', { faults: [shut(on(KIOSK, 5, -4.83), 12)], health: looks('kiosk', [-4.83], [0.01], [6, 'ok']) }, {}, [null, null, -4.83, { last: 0.01 }]],
+    ['a check that can have run in the same second was the last one that failed', { faults: [shut(on(KIOSK, 5, -4.83), 12)], health: looks('kiosk', [-4.83], [20.5 / 60], [6, 'ok']) }, {}, [null, null, -4.83, { last: 0.34 }]],
     ['a slow database that was over soon: no row says which check was the last slow one', { faults: [shut(on(SLOW, 5, -3), 8)], health: looks('database', [-3, 'ok'], [-1, 'ok']) }, {}, [null, null, -3]],
     ['a tablet with the name of the kiosk server, and that server took the sign off', { faults: [on({ detector: 'tablets', kind: 'offline', subject: 'kiosk' }, 10, -4)], health: looks('database', [-5, 'ok'], [3, 'ok']) }, { server: 'kiosk' }, [true, null, -4, { last: null }]],
     ['the kiosk server took a sign off that the database did not save', { ...away(-5, 4, { seen: at(3) }) }, { ...FAILED, server: 'kiosk' }, [true, null, -5, { last: 3 }]],
