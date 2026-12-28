@@ -71,6 +71,19 @@ function formatPledgeRow(row) {
 // row (photo names, the answers, who moderated it) stays with the admin's own list
 const publicPledge = ({ id, name, pledge, created_at, like_count }) => ({ id, name, pledge, created_at, like_count });
 
+// The approved ones of that list. formatPledgeRow only holds back a negative pledge, so the details of a row are read only
+// when its sentence sounds negative or the details may say so. A sentence is judged once: visitors choose among a few, the
+// list holds every pledge, and the thank you page of each visitor asks for it three times
+const MAY_SAY_NEGATIVE = /negative|\\u/; // JSON can write a letter as \u and its number
+function approvedPledges(rows) {
+    const soundsNegative = new Map();
+    return rows.filter((row) => {
+        if (!soundsNegative.has(row.pledge)) soundsNegative.set(row.pledge, detectPledgeSentimentRule(row.pledge).sentiment === 'negative');
+        const plain = !soundsNegative.get(row.pledge) && !MAY_SAY_NEGATIVE.test(row.metadata);
+        return plain || formatPledgeRow(row).moderation_status === 'approved';
+    });
+}
+
 // Who likes: a text the browser made up itself. A list would be written into the statement as more than one value, and a
 // text longer than the column (255) cannot be saved, so both count as not given
 function likedBy(values) {
@@ -130,13 +143,9 @@ router.get('/pledges', (req, res) => {
         
         console.debug(`✅ Found ${rows.length} pledges for pledgeboard`);
         
-        const approvedPledges = rows
-            .map(formatPledgeRow)
-            .filter(row => row.moderation_status === 'approved');
-
         res.json({
             success: true,
-            pledges: approvedPledges.map(publicPledge) // <Jun Kai/>
+            pledges: approvedPledges(rows).map(publicPledge) // <Jun Kai/>
         });
     });
 });

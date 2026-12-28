@@ -8,6 +8,7 @@
 
 const RF_ASK_MS = 12000;      // the server gives up on its database after 11 s (8 for the journey, 3 for its leaf and email), so after this nobody answers
 const RF_MAIL_MS = 180000;   // so long the page waits for the answer about an email. The server refuses another try of it until its own one ended
+const RF_SLACK_MS = 2000;     // the time of a record has whole seconds (sameSignOff in backend/features/trace/signOffNow.js)
 const RF_YOUNG_MS = 120000;   // a sign off this new can still change: its save, its email, a wall that loads the leaf
 
 const rfLink = (t) => (t.feedback_id ? String(t.feedback_id) : 't' + t.id + '-' + new Date(t.received_at).getTime());
@@ -20,17 +21,20 @@ function openSignOff(key, away) {
     if (!incidentsPageOpen()) return; // this role may not open the page, and showPage said so
     rfAddress(history.state || { signOffAway: !!away }, 'signoff=' + key); // showPage wrote the name of the page there
     if (typeof mtTwinSmaller === 'function') mtTwinSmaller();
+    if (rf.find) clearTimeout(rf.find.timer);
+    rf.find = null; // a search that is open ends, so closing the journey does not go back to its list
     rfAsk(key, 'link');
 }
 
 // Opens the sheet and reads the journey for it. Only the newest question counts: another click or a closed sheet drops
-// the older one. how: 'link', 'row' or 'past' (a dot in the playback), or 'quiet' to read the open journey again
-async function rfAsk(key, how) {
+// the older one. how: 'link', 'row' or 'past' (a dot in the playback), or 'quiet' to read the open journey again.
+// row: the one that was pressed
+async function rfAsk(key, how, row) {
     const had = rf.asked, again = !!had && had.key === key && !!had.done;
-    const my = rf.asked = again ? { ...had, again } : { key, quiet: how === 'quiet' };
+    const my = rf.asked = again ? { ...had, again } : { key, quiet: how === 'quiet', was: how === 'quiet' ? rf.openTrace : row };
     if (again) rfPaintSheet();
     else if (!my.quiet) rfShow('#' + key, null, how, key);
-    const stop = new AbortController(), timer = setTimeout(() => stop.abort(), RF_ASK_MS);
+    const first = !rf.now, stop = new AbortController(), timer = setTimeout(() => stop.abort(), RF_ASK_MS);
     let data = null, status = 0;
     try {
         data = await incidentsFetch('/api/admin/twin/signoff?of=' + encodeURIComponent(key), { cache: 'no-store', signal: stop.signal });
@@ -39,8 +43,9 @@ async function rfAsk(key, how) {
     }
     clearTimeout(timer);
     if (rf.asked !== my) return;
-    if (!data || !data.trace) {
-        rf.asked = my.quiet ? null : { key, done: true, status, data };
+    const { was } = my, other = !!data && !!was && (data.trace ? !rfSame(data.trace, was) : !!was.committed_at && miMs(data.saved_at) > miMs(was.committed_at) + RF_SLACK_MS);
+    if (!data || !data.trace || other) {
+        rf.asked = my.quiet && !other ? null : { key, done: true, status, data, was, other };
         if (my.quiet) rf.now = { ...rf.now, read: Date.now(), failed: data ? 'gone' : 'unread' };
     } else {
         const t = data.trace, id = String(t.id);
@@ -54,6 +59,7 @@ async function rfAsk(key, how) {
         rfLoadUsual(id, t);
     }
     rfPaintSheet();
+    if (first && rf.find) rfAloud(document.getElementById('mt-journey-title').textContent); // the sheet was open with the list, so its new title is not read out by itself
     if (again) rfHoldFocus(); // "Try again" is gone once there is an answer
 }
 
@@ -132,11 +138,15 @@ function rfAskSheet(a) {
         + (retry ? '<p><button type="button" class="mt-btn" data-rf="again"' + (a.again ? ' aria-disabled="true">Reading again…' : '>Try again') + '</button></p>' : '');
 }
 
+// why there is no answer
+const rfWhy = (status, what) => (status === 500 ? 'The server could not read ' + what + ' from the database.' : status >= 400 ? 'The server answered with an error (' + status + ').' : status ? 'The answer of the server broke off.' : 'The server did not answer.');
+
 // the title, the line under it, and whether another try can help. A read that failed never says that something is gone
-function rfAskSays({ key, status, data }) {
+function rfAskSays({ key, status, data, was, other }) {
+    if (other) return ['This number now belongs to another sign off', 'The sign off of ' + miStamp(was.received_at) + ' had feedback number ' + key + '. The numbers started again since then, so its journey can no longer be opened.'];
     if (status === 400) return ['This link names no sign off', 'It was cut off or changed. Copy the whole link again, or open the sign off from the Feedback page, under the name of the visitor.'];
     if (status === 403) return ['You may not see this sign off', 'Your account has no right to open it. Ask a system admin.'];
-    if (!data) return ['This sign off could not be read', (status === 500 ? 'The server could not read it from the database.' : status >= 400 ? 'The server answered with an error (' + status + ').' : status ? 'The answer of the server broke off.' : 'The server did not answer.') + ' It may still be kept.', true];
+    if (!data) return ['This sign off could not be read', rfWhy(status, 'it') + ' It may still be kept.', true];
     const kept = 'Journeys are kept for ' + data.kept_days + ' days.';
     if (data.saved_at) {
         const age = miMs(data.at) - miMs(data.saved_at), when = 'It was saved on ' + miStamp(data.saved_at);

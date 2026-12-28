@@ -50,7 +50,8 @@ const roundsEvery = () => (Number(require('../aiops/settings').read().healthEver
 function askedFor({ at, from, to, after }, now) {
     const ms = (text) => (typeof text === 'string' && /^\d{13}$/.test(text) ? Number(text) : NaN), error = 'This is not a time that can be looked up.';
     const near = at !== undefined, last = after === undefined ? null : /^(\d{13})-(\d{1,10})$/.exec(after);
-    const q = near ? { at: ms(at), from: ms(at) - NEAR_MS, to: ms(at) + NEAR_MS } : { from: ms(from), to: ms(to) };
+    const moment = at === 'now' ? now : ms(at); // the clock of the PC in front of staff can be wrong
+    const q = near ? { at: moment, from: moment - NEAR_MS, to: moment + NEAR_MS } : { from: ms(from), to: ms(to) };
     if (!(q.from <= q.to && q.to - q.from <= DAY_MS)) return { error };
     if ((near ? q.at : q.from) > now + MIN) return { error: 'This time has not come yet.' };
     if (after !== undefined && (near || !last || last[1] < q.from || last[1] > q.to)) return { error };
