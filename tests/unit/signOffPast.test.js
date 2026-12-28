@@ -945,6 +945,9 @@ test('the line about saving goes by the save tests of the path checks after the 
     assert.equal(await says(one(-5, 'ok', -30)), false, 'no path check after it');
     assert.equal(await says(one(-5, 'down'), one(5, 'ok', -30)), true, 'one before it does not count');
     assert.equal(await says(walk(at(5), 'ok', ['start', 'ok', 400], ['save', 'ok', 400, undefined, iso(at(-30))])), true, 'the other steps have no test of their own');
+    const t = rowOf(FAILED), { answer } = await words({ ...steady(), walks: [one(5, 'ok', -30)] }, t), later = plain(answer);
+    later.data.walks.push(...(await words({ ...steady(), walks: [one(50, 'ok', 50)] }, t)).answer.data.walks.map((w) => ({ ...w, t: at(70) })));
+    assert.ok(text(page.past.afterList(t, later)).pop().includes(NOT), 'a path check after the hour is not in that time');
 });
 
 test('a mail step that is not known names no mail check', async () => {
