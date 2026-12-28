@@ -97,11 +97,17 @@ const maintenancePlayback = (() => {
     }
     // the incident with this number as it was at its opening at, out of the loaded stretch, or null when the stretch does not hold it
     const openedAs = (data, id, at) => stateAt(data, at).incidents.find((inc) => String(inc.id) === String(id)) || null;
+    // The database counts as slow from this answer on (LATENCY_FLOOR_MS in detectors.js). Its System Health check stays "ok" up to 1000 ms,
+    // so the time in its words tells, and words without a time never say that it was quick
+    const SLOW_MS = 500, answerMs = (r) => { const m = /answered in (\d+) ms/.exec((r && r.summary) || ''); return m ? Number(m[1]) : NaN; };
     // A check of its own part that began after the opening found it working. The incident stays open until that has lasted a while, but
     // the picture goes by the newest check, as on the live page. health and walk: the newest ones known at the moment (stateAt)
     function overAt(inc, health, walk) {
-        const since = (at) => at > num(inc.openedAt), c = health.find((x) => x.key === inc.subject), s = list(walk && walk.steps).find((x) => x.key === inc.subject);
-        if (inc.detector === 'services') return !!c && since(Date.parse(c.checkedAt)) && (c.status === 'ok' || (inc.kind === 'down' && c.status === 'warn'));
+        const since = (at) => at > num(inc.openedAt), key = inc.detector === 'disk' ? 'disk' : inc.subject;
+        const c = health.find((x) => x.key === key), s = list(walk && walk.steps).find((x) => x.key === inc.subject), fine = !!c && since(Date.parse(c.checkedAt));
+        if (inc.detector === 'services' && inc.kind === 'slow') return fine && c.status !== 'down' && answerMs(c) < SLOW_MS;
+        if (inc.detector === 'services') return fine && (c.status === 'ok' || c.status === 'warn');
+        if (inc.detector === 'disk') return fine && c.status === 'ok';
         return inc.detector === 'path' && !!s && s.state === 'ok' && since(num(walk.t));
     }
     const quietAt = (inc, t) => inc.verdict === 'false-alarm' && Number.isFinite(num(inc.verdictAt)) && num(inc.verdictAt) <= t;
@@ -128,8 +134,8 @@ const maintenancePlayback = (() => {
             if (ep) open.push(Object.assign({}, inc, { openedAt: ep.from, closedAt: ep.to }, saidAt(inc, t)));
         });
         open.forEach((inc) => { inc.over = overAt(inc, health, walk); });
-        // the same rules as the live faults (runner.js faults()): path incidents, one for each step
-        const faults = open.filter((inc) => inc.detector === 'path' && inc.kind === 'fault' && inc.subject !== 'wall')
+        // the same rules as the live faults (runner.js faults()): path incidents that the newest check found, one for each step
+        const faults = open.filter((inc) => inc.detector === 'path' && inc.kind === 'fault' && inc.subject !== 'wall' && !inc.over)
             .map((inc) => ({ step: inc.subject, severity: inc.severity, title: inc.title, since: new Date(num(inc.openedAt)).toISOString(), quiet: quietAt(inc, t) }));
         const kiosk = open.find((inc) => inc.detector === 'services' && inc.kind === 'down' && inc.subject === 'kiosk' && !quietAt(inc, t));
         const kioskDown = kiosk ? { id: kiosk.id, since: new Date(num(kiosk.openedAt)).toISOString(), gone: kiosk.over } : null;
@@ -215,8 +221,9 @@ const maintenancePlayback = (() => {
         let best = null;
         list(d.health).concat(list(d.walks)).forEach((r) => {
             if (!r) return;
-            const t = knownOf(r), state = RANK[r.status || r.state], lead = t < opened, own = failed(r);
-            if (!Number.isFinite(t) || state === undefined || t >= end || t < from - (own ? STOP_NEAR_MS : 0)) return;
+            const slow = inc.kind === 'slow' && r.key === inc.subject && r.status === 'ok' && answerMs(r) >= SLOW_MS;
+            const t = knownOf(r), state = slow ? RANK.warn : RANK[r.status || r.state], lead = t < opened, own = slow || failed(r);
+            if (!Number.isFinite(t) || state === undefined || t >= end || t < (own && lead ? opened - STOP_NEAR_MS : from)) return;
             const rank = state * 4 + (own ? 2 : 0) + (lead ? 0 : 1);
             // the first one while it was open, the last one before it
             if (!best || rank > best.rank || (rank === best.rank && (lead ? t > best.t : t < best.t))) best = { t, rank, how: lead ? 'lead' : state ? '' : 'fine' };
@@ -250,12 +257,14 @@ const maintenancePlayback = (() => {
         // when a snapshot near it says how the kiosk was. The stop is the failed check, because the nearest snapshot can be from before it
         const end = Number.isFinite(closed) ? closed : to;
         const peak = Number.isFinite(opened) && Number.isFinite(from) ? peakOf(d, inc, Math.max(opened, from), end) : null;
-        if (peak) {
+        // the loaded stretch does not hold the beginning of the incident, and no saved check in it failed: the failed ones are earlier
+        const part = opened < from && end > from && (!peak || peak.how === 'fine');
+        if (peak && !part) {
             out.push({ ...stop('worst', peak.t, () => (snaps.some((t) => t >= Math.min(opened, peak.t) && t <= end && Math.abs(t - peak.t) <= STOP_NEAR_MS) ? peak.t : null)), how: peak.how });
         } else {
-            const gone = Number.isFinite(opened) && (Number.isFinite(closed) ? closed : now) < now - KEEP_MS;
-            // an incident wholly outside the loaded stretch is looked for in the stretch around its opening
-            const away = !gone && Number.isFinite(opened) && (opened > to || end < from);
+            const gone = Number.isFinite(opened) && (part ? opened : Number.isFinite(closed) ? closed : now) < now - KEEP_MS;
+            // an incident outside the loaded stretch, or one that began before it, is looked for in the stretch around its opening
+            const away = !gone && Number.isFinite(opened) && (opened > to || end < from || part);
             out.push({ key: 'worst', want: away ? opened : null, t: null, state: gone ? 'too-old' : away ? 'elsewhere' : 'not-saved' });
         }
         if (!Number.isFinite(closed)) out.push({ key: 'after', want: null, t: null, state: 'open' });

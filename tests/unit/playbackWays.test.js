@@ -390,6 +390,9 @@ test('the line under the twin says when the newest check had not found the fault
     assert.equal(p.P.say.textContent, 'The first saved moment after the incident opened. The newest check then did not find the fault any more. Saved moment 4 of 7 · Feedback could not be read');
     p.page.mtPlayStop('worst');
     assert.deepEqual([(p.at() - T) / MIN, p.P.say.textContent], [0, 'The failed check just before the incident opened. Saved moment 3 of 7 · Feedback could not be read']);
+    // the incident had closed by then, so no sentence about its fault: the server can be down again
+    p.page.mtPlayStop('after');
+    assert.deepEqual([(p.at() - T) / MIN, /did not find the fault/.test(p.P.say.textContent), p.mt.play.pin.away], [20, false, true]);
     const fine = await opened({ ...snaps(-10, -5, 0, 5, 10, 15, 20), health: checks([5, 'ok']), incidents: [incident(12, 1, 13, 'Tablet A01 offline', { detector: 'tablets', kind: 'offline', subject: 'a01' })] });
     fine.page.mtPlayStop('worst');
     assert.match(fine.P.say.textContent, /^No check that was saved while the incident was open found a fault\. Saved moment 4 of 7/);

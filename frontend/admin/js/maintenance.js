@@ -1025,7 +1025,7 @@ function mtPlayGo(want, stop, how) {
     mtPlayStopsShow(p, stop);
     const n = p.stops.indexOf(t) + 1, saved = n ? 'Saved moment ' + n + ' of ' + p.stops.length : p.stops.length ? '' : 'No check was saved in these 24 hours';
     const sign = p.sign && p.sign.at === t ? (rfTotal(p.sign.row) === null ? 'When this sign off arrived. ' : 'When the answer to this sign off went out. ') : '';
-    P.say.textContent = (stop === 'after' ? miStopAfter(p.pin) : stop ? MT_STOP_SAY[how || stop] : sign) + (p.pin && p.pin.over ? 'The newest check then did not find the fault any more. ' : '') + [saved, said, alarms].filter(Boolean).join(' · ');
+    P.say.textContent = (stop === 'after' ? miStopAfter(p.pin) : stop ? MT_STOP_SAY[how || stop] : sign) + (p.pin && p.pin.over && !p.pin.away ? 'The newest check then did not find the fault any more. ' : '') + [saved, said, alarms].filter(Boolean).join(' · ');
     // the bars show the server PC readings of that minute, saved by the Hardware page sampler
     const load = maintenancePlayback.loadAt(p.data, t);
     if (mt.twin) mt.twin.setBars(load, 300, load ? 'saved then' : 'not saved then');
