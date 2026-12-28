@@ -4,7 +4,7 @@
 # PBKDF2-SHA256 makes two keys from the passphrase, AES-256-CBC locks the file and an HMAC-SHA256 over everything
 # proves that the passphrase is right and that nothing was changed, before anything is unlocked.
 # File layout: "RPXKDATA1" | salt (16) | iv (16) | rounds (4) | locked data | HMAC (32)
-# Below that: what is in this file and what is not (sign offs after the copy, archive runs, archive files in other folders).
+# Below that: what is in this file and what is not (sign offs that came or were deleted meanwhile, archive runs, archive files).
 # <Jun Kai start>
 $KioskDataMagic = [Text.Encoding]::ASCII.GetBytes('RPXKDATA1')
 $KioskDataRounds = 310000
@@ -120,14 +120,26 @@ function Unprotect-KioskFile([string]$InFile, [string]$OutFile, [string]$Passphr
     } finally { $in.Dispose() }
 }
 
+# A PC that goes off in the middle of an export leaves the half file. The next export into that folder deletes it, but only one with
+# the name and the first letters that this script writes, that no program has open and that is older than an hour
+function Remove-HalfFiles([string]$Dir) {
+    foreach ($f in @(Get-ChildItem -LiteralPath $Dir -File -Force | Where-Object { $_.Name -match '\.[0-9a-f]{32}\.part$' -and $_.LastWriteTime -lt [datetime]::Now.AddHours(-1) })) {
+        try {
+            $head = New-Object byte[] $KioskDataMagic.Length
+            $s = [IO.File]::Open($f.FullName, 'Open', 'Read', 'None'); try { [void]$s.Read($head, 0, $head.Length) } finally { $s.Dispose() }
+            if ("$head" -eq "$KioskDataMagic") { [IO.File]::Delete($f.FullName); Write-Note "deleted $($f.Name), the half file of an export that was cut off" }
+        } catch { Write-Log 'NOTE' "$($f.Name): $($_.Exception.Message)" }
+    }
+}
+
 # ---- what is in the file, and what is not ----
 # One question to the database of a kiosk, answered in lines. It throws when there is no whole answer, so "nobody can say"
-# never looks like "nothing". $Db: Client (mysql.exe), User, Password, Port, HostName, Database
+# never looks like "nothing". It ends after a time, also when another program locks the table. $Db: Client (mysql.exe), User, Password, Port, HostName, Database
 function Read-KioskRows($Db, [string]$Sql) {
     $ErrorActionPreference = 'Continue' # a warning of mysql.exe must not end this function
     if (-not $Db.Client -or -not (Test-Path -LiteralPath $Db.Client)) { throw 'there is no mysql.exe next to mysqldump.exe' }
     $cnf = New-ClientCnf $Db.User $Db.Password $Db.Port $Db.HostName
-    try { $out = @(& $Db.Client "--defaults-extra-file=$cnf" '--connect-timeout=10' '-N' '-B' '-e' $Sql $Db.Database 2>&1); $code = $LASTEXITCODE }
+    try { $out = @(& $Db.Client "--defaults-extra-file=$cnf" '--connect-timeout=10' '-N' '-B' '-e' "SET SESSION lock_wait_timeout = 10; $Sql" $Db.Database 2>&1); $code = $LASTEXITCODE }
     finally { Remove-Item -LiteralPath $cnf -Force -ErrorAction SilentlyContinue }
     $said, $lines = @($out).Where({ $_ -is [Management.Automation.ErrorRecord] }, 'Split')
     foreach ($s in $said) { Write-Log 'OUT' "$s" }
@@ -135,7 +147,8 @@ function Read-KioskRows($Db, [string]$Sql) {
     return @($lines | ForEach-Object { "$_" })
 }
 
-# The rows that a copy made with mysqldump --complete-insert really holds: for each table a set of "number<tab>time".
+# The rows that a copy made with mysqldump --complete-insert really holds: for each table a set of "number<tab>time", and for
+# the list of archives "number<tab>time<tab>status".
 # Only the copy can say this. A number is given out before the sign off is saved, so a lower number can arrive after a
 # higher one, and an emptied table starts again with number 1. A table that is not in the copy is not in the answer
 function Get-CopiedRows([string]$SqlFile, [string[]]$Tables) {
@@ -150,11 +163,12 @@ function Get-CopiedRows([string]$SqlFile, [string[]]$Tables) {
             if ($Matches[1] -ceq 'CREATE TABLE') { $rows[$table] = New-Object 'Collections.Generic.HashSet[string]'; continue }
             $at = $line.IndexOf(') VALUES ', [StringComparison]::Ordinal)
             $columns = @($line.Substring(0, [Math]::Max($at, 0)) -replace '^[^(]*\(' -split ',' | ForEach-Object { $_.Trim(' ', '`') })
-            $parts = foreach ($c in $columns) { if ($c -eq 'id') { '(?<id>\d+)' } elseif ($c -eq 'created_at') { "(?<at>NULL|'[^']*')" } else { $value } }
+            $list = $table -eq 'visitor_archives'
+            $parts = foreach ($c in $columns) { if ($c -eq 'id') { '(?<id>\d+)' } elseif ($c -eq $(if ($list) { 'started_at' } else { 'created_at' })) { "(?<at>NULL|'[^']*')" } elseif ($list -and $c -eq 'status') { "'(?<status>\w+)'" } else { $value } }
             $row = [regex]::new('\G[ ,]\(' + ($parts -join ',') + '\)', 'Singleline')
             $at += 8
             for ($m = $row.Match($line, $at); $m.Success; $m = $m.NextMatch()) {
-                [void]$rows[$table].Add($m.Groups['id'].Value + "`t" + $m.Groups['at'].Value.Trim("'"))
+                [void]$rows[$table].Add($m.Groups['id'].Value + "`t" + $m.Groups['at'].Value.Trim("'") + $(if ($list) { "`t" + $m.Groups['status'].Value }))
                 $at = $m.Index + $m.Length
             }
             if ($line.Substring($at) -ne ';') { throw "the rows of the table $table in the copy could not be read" }
@@ -164,13 +178,19 @@ function Get-CopiedRows([string]$SqlFile, [string[]]$Tables) {
     return $rows
 }
 
-# What visitors saved that is not in the copy, in words. '' when it is nothing
+# What is different by now, in words. Later: visitors saved it, and it is not in the copy. Gone: it is in the copy, and somebody
+# has deleted it. '' when it is nothing. A like does not count as gone, because a visitor can take it back
 function Get-NotCopied($Copied, $Db) {
-    $found = foreach ($t in @($VisitorTables.Keys | Where-Object { $Copied.ContainsKey($_) })) {
-        $new = @(Read-KioskRows $Db "SET time_zone = '+00:00'; SELECT id, created_at FROM $t" | Where-Object { -not $Copied[$t].Contains($_) }).Count
-        if ($new) { "$new $($VisitorTables[$t])" }
+    $later = @(); $gone = @()
+    foreach ($t in @($VisitorTables.Keys | Where-Object { $Copied.ContainsKey($_) })) {
+        $now = New-Object 'Collections.Generic.HashSet[string]'
+        foreach ($row in @(Read-KioskRows $Db "SET time_zone = '+00:00'; SELECT id, created_at FROM $t")) { [void]$now.Add($row) }
+        $new = @($now | Where-Object { -not $Copied[$t].Contains($_) }).Count
+        $old = @($Copied[$t] | Where-Object { -not $now.Contains($_) }).Count
+        if ($new) { $later += "$new $($VisitorTables[$t])" }
+        if ($old -and $t -ne 'pledge_likes') { $gone += "$old $($VisitorTables[$t])" }
     }
-    return (@($found) -join ', ')
+    return [pscustomobject]@{ Later = $later -join ', '; Gone = $gone -join ', ' }
 }
 
 # The list of the Visitor Data Archive. An older database does not have it
@@ -178,9 +198,19 @@ function Read-ArchiveList($Db, [string]$Select) {
     if (@(Read-KioskRows $Db "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'visitor_archives'")[0] -ne '1') { return }
     Read-KioskRows $Db "SELECT $Select"
 }
-# One line for each archive run, with 1 at the end while it works (the states of backend/features/archive/visitorRunner.js).
-# A run writes its line before it writes a file or deletes anything, so a line that was not there before shows every run
-function Get-ArchiveRuns($Db) { return @(Read-ArchiveList $Db "id, started_at, status IN ('running', 'deleting', 'cleaning') FROM visitor_archives") }
+# While a server works on an archive run it holds this name in MySQL, and ? is the number of the run (runLock.js)
+$ArchiveRunName = "CONCAT(LEFT(DATABASE(), 40), ' archive ', ?)"
+# One line for each archive run: number, start, status, then "ended", "works" or "cut off" (nobody holds its name), and its file
+# as hex digits. $Named: this kiosk uses such names. Without them nobody can say "cut off", so it is "works". A run writes its
+# line before it writes a file or deletes anything, so a line that is not in the copy shows every run
+function Get-ArchiveRuns($Db, [bool]$Named) {
+    $free = $(if ($Named) { "IS_FREE_LOCK($($ArchiveRunName.Replace('?', 'id')))" } else { 'NULL' })
+    for ($look = 1; $true; $look++) {
+        $runs = @(Read-ArchiveList $Db "id, started_at, status, IF(status NOT IN ('running', 'deleting', 'cleaning'), 'ended', IF($free = 1, 'cut off', 'works')), HEX(CONVERT(IF(file_state = 'present', CONCAT_WS(' in ', file_name, folder), '') USING utf8mb4)) FROM visitor_archives")
+        if ($look -eq 2 -or -not @($runs -like "*`tcut off`t*").Count) { return $runs }
+        Start-Sleep -Seconds 5 # when MySQL was away, the name is free for a moment
+    }
+}
 
 # The archive files that should be there: Id, Folder, Name and Size (-1 when it is not known). The names travel as hex
 # digits, so no code page and no quote can change them
@@ -196,24 +226,31 @@ function Get-ArchiveFiles($Db) {
         [pscustomobject]@{ Id = [int]$id; Folder = ConvertFrom-Hex $folder; Name = ConvertFrom-Hex $name; Size = [long]$size; State = 'missing'; In = '' }
     }
 }
-# Looks for these files in $Data (a folder backend\data): the same name, and the same size when it is known.
+# Looks for these files in $Data (a folder backend\data): the same name, and the same size when it is known. $Own is the name
+# that $Data has in the list, so a file that lies exactly where the list says is found first.
 # State: here (In is the folder below $Data), missing, or unsure when a file could belong to two of them or a name is there
 # twice. A name from the database is only compared with the names that lie there, so it never leads to another folder
-function Find-ArchiveFiles($Files, [string]$Data) {
+function Find-ArchiveFiles($Files, [string]$Data, [string]$Own) {
     $there = New-Object 'Collections.Generic.Dictionary[string,object]' ([StringComparer]::OrdinalIgnoreCase)
     if (Test-Path -LiteralPath $Data) {
         $base = (Get-Item -LiteralPath $Data -Force).FullName
         foreach ($f in @(Get-ChildItem -LiteralPath $base -Recurse -File -Force)) {
             if (-not $there.ContainsKey($f.Name)) { $there[$f.Name] = New-Object Collections.ArrayList }
-            [void]$there[$f.Name].Add([pscustomobject]@{ Size = $f.Length; In = $f.DirectoryName.Substring($base.Length).Replace('/', '\'); Wanted = 0 })
+            [void]$there[$f.Name].Add([pscustomobject]@{ Size = $f.Length; In = $f.DirectoryName.Substring($base.Length).Replace('/', '\'); Wanted = 0; Taken = $false })
         }
     }
     $hits = @{}
     foreach ($a in $Files) {
         $hits[$a.Id] = @(if ($there.ContainsKey($a.Name)) { $there[$a.Name] | Where-Object { $a.Size -lt 0 -or $_.Size -eq $a.Size } })
+        $exact = @($hits[$a.Id] | Where-Object { $Own -and (Get-PathKey ($Own + $_.In)) -eq (Get-PathKey $a.Folder) })
+        if ($exact.Count) { $a.State = 'here'; $a.In = $exact[0].In; $exact[0].Taken = $true }
+    }
+    foreach ($a in @($Files | Where-Object { $_.State -ne 'here' })) {
+        $hits[$a.Id] = @($hits[$a.Id] | Where-Object { -not $_.Taken })
         foreach ($h in $hits[$a.Id]) { $h.Wanted++ }
     }
     foreach ($a in $Files) {
+        if ($a.State -eq 'here') { $a; continue }
         $h = $hits[$a.Id]
         if ($h.Count) { $a.State = 'unsure' }
         if ($h.Count -eq 1 -and $h[0].Wanted -eq 1) { $a.State = 'here'; $a.In = $h[0].In }
@@ -234,9 +271,9 @@ function Get-ArchivePlaces($Files, [string]$OwnData) {
 
 # The list names the full folder of every archive file. After a move that is a folder of the old PC: the page would say
 # "File missing" and no archive file would ever expire. So on the new PC every file that came along gets the folder where it
-# is now. $Data: where the files are at this moment, $Final: the name of that folder after the install
-function Update-ArchiveFolders($Db, [string]$Data, [string]$Final) {
-    $files = @(Find-ArchiveFiles @(Get-ArchiveFiles $Db) $Data)
+# is now. $Data: where the files are at this moment, $Final: the name of that folder after the install, $Own: on the old PC
+function Update-ArchiveFolders($Db, [string]$Data, [string]$Final, [string]$Own) {
+    $files = @(Find-ArchiveFiles @(Get-ArchiveFiles $Db) $Data $Own)
     $here = @($files | Where-Object { $_.State -eq 'here' })
     foreach ($g in @($here | Where-Object { (Get-PathKey $_.Folder) -ne (Get-PathKey ($Final + $_.In)) } | Group-Object In)) {
         $ids = @($g.Group | ForEach-Object { $_.Id })

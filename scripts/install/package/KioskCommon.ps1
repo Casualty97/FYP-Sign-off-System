@@ -518,10 +518,10 @@ function Get-PortOwner([int]$Port) {
     if ($proc) { $path = "$($proc.ExecutablePath) $($proc.CommandLine)" }
     return [pscustomobject]@{ Port = $Port; ProcessId = $procId; Name = $(if ($proc) { $proc.Name } else { 'process ' + $procId }); Text = $path }
 }
-function Test-TcpOpen([int]$Port) {
+function Test-TcpOpen([int]$Port, [string]$Address = '127.0.0.1') {
     $client = New-Object Net.Sockets.TcpClient
     try {
-        $wait = $client.BeginConnect('127.0.0.1', $Port, $null, $null)
+        $wait = $client.BeginConnect($Address, $Port, $null, $null)
         if (-not $wait.AsyncWaitHandle.WaitOne(1500)) { return $false }
         $client.EndConnect($wait)
         return $true

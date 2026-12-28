@@ -345,20 +345,40 @@ try {
         $exportScript = Join-Path $Root 'app\scripts\install\package\Export-KioskData.ps1'
         $second = Join-Path $work 'second.rpxkdata'
         $ready = Join-Path $work 'late.txt'
-        $visitor = Start-Process -FilePath (Get-Node $Root) -ArgumentList @((Join-Path $PSScriptRoot 'kiosk-check.js'), 'late', (Join-Path $Root 'app'), $ready | ForEach-Object { ConvertTo-Arg $_ }) -NoNewWindow -PassThru
-        [void]$visitor.Handle # without this Windows PowerShell gives no exit code later
-        for ($i = 0; $i -lt 100 -and -not (Test-Path -LiteralPath $ready); $i++) { Start-Sleep -Milliseconds 200 }
+        # somebody who does this at the same time as the export
+        function Start-Helper([string[]]$What) {
+            Remove-Item -LiteralPath $ready -Force -ErrorAction SilentlyContinue
+            $p = Start-Process -FilePath (Get-Node $Root) -ArgumentList @(@(Join-Path $PSScriptRoot 'kiosk-check.js') + $What + @((Join-Path $Root 'app'), $ready) | ForEach-Object { ConvertTo-Arg $_ }) -NoNewWindow -PassThru
+            [void]$p.Handle # without this Windows PowerShell gives no exit code later
+            for ($i = 0; $i -lt 100 -and -not (Test-Path -LiteralPath $ready); $i++) { Start-Sleep -Milliseconds 200 }
+            return $p
+        }
+        $visitor = Start-Helper @('late')
         $text = (& pwsh.exe -NoProfile -ExecutionPolicy Bypass -File $exportScript -InstallDir $Root -OutFile $second -NonInteractive 2>&1 | ForEach-Object { Write-Host "     | $_"; "$_" }) -join "`n"
         $code = $LASTEXITCODE
         [void]$visitor.WaitForExit(60000)
         Test-That 'PowerShell 7: the export of a closed kiosk counts the one sign off that was still being saved, although a higher number is in the copy' ($code -eq 0 -and $visitor.ExitCode -eq 0 -and $text -match 'kiosk on this PC is closed' -and $text -match '\s1 sign off\(s\) came after') "exit $code, visitor $($visitor.ExitCode)"
         Remove-Item -LiteralPath $second -Force
-        [void](Test-Check $Root 'archives' 'start')
+        $server = Start-Helper @('archives', 'work')
         foreach ($shell in @('powershell.exe', 'pwsh.exe')) {
             $text = (& $shell -NoProfile -ExecutionPolicy Bypass -File $exportScript -InstallDir $Root -OutFile $second -NonInteractive 2>&1 | ForEach-Object { Write-Host "     | $_"; "$_" }) -join "`n"
             Test-That "$shell`: no export while an archive of visitor data runs (exit 3), and no file" ($LASTEXITCODE -eq 3 -and $text -match 'archive of visitor data is running' -and @(Get-ChildItem -LiteralPath $work -Filter 'second*').Count -eq 0) "exit $LASTEXITCODE"
         }
+        Remove-Item -LiteralPath $ready -Force
+        [void]$server.WaitForExit(60000)
+        $text = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $exportScript -InstallDir $Root -OutFile $second -NonInteractive 2>&1 | ForEach-Object { Write-Host "     | $_"; "$_" }) -join "`n"
+        Test-That 'the same archive, when nobody works on it any more: it is exported, and the text names the archive that was cut off' ($LASTEXITCODE -eq 0 -and $server.ExitCode -eq 0 -and $text -match 'was cut off' -and $text -match 'may be deleted already' -and (Test-Path -LiteralPath $second)) "exit $LASTEXITCODE, server $($server.ExitCode)"
         Test-That 'the archive run is taken away again' (Test-Check $Root 'archives' 'end') 'still there'
+        $older = (Get-FileHash -LiteralPath $second).Hash
+        $admin = Start-Helper @('gone')
+        $text = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $exportScript -InstallDir $Root -OutFile $second -NonInteractive 2>&1 | ForEach-Object { Write-Host "     | $_"; "$_" }) -join "`n"
+        $code = $LASTEXITCODE
+        [void]$admin.WaitForExit(60000)
+        Test-That 'a sign off that is deleted during the export: no new file (exit 3), the reason, and the older file stays' ($code -eq 3 -and $admin.ExitCode -eq 0 -and $text -match '\s1 sign off\(s\) of the copy were deleted' -and (Get-FileHash -LiteralPath $second).Hash -eq $older -and @(Get-ChildItem -LiteralPath $work -Filter 'second*').Count -eq 1) "exit $code, admin $($admin.ExitCode)"
+        $both = foreach ($shell in @('powershell.exe', 'pwsh.exe')) { $p = Start-Process -FilePath $shell -ArgumentList @(@('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $exportScript, '-InstallDir', $Root, '-OutFile', $second, '-NonInteractive') | ForEach-Object { ConvertTo-Arg $_ }) -NoNewWindow -PassThru; [void]$p.Handle; $p }
+        $both | ForEach-Object { [void]$_.WaitForExit(180000) }
+        Test-That 'two exports at once into one name: both end well (exit 0), and there is one new file' (@($both | Where-Object { $_.ExitCode -eq 0 }).Count -eq 2 -and (Get-FileHash -LiteralPath $second).Hash -ne $older -and @(Get-ChildItem -LiteralPath $work -Filter 'second*').Count -eq 1) "exit $(@($both | ForEach-Object { $_.ExitCode }) -join ' and ')"
+        Remove-Item -LiteralPath $second -Force
     }
 
     if (Enter-Section 3 'Uninstall, keeping the visitor data (with a "Restart application" window open)') {

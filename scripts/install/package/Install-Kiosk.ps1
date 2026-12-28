@@ -690,7 +690,7 @@ function Install-Fresh($Plan, $Pkg, $Admin, $Import) {
             Import-DataFiles $Import $new
             $login = Get-AppDbLogin $new
             $db = [pscustomobject]@{ Client = (Get-MySqlPaths $root).Client; User = $login.User; Password = $login.Password; Port = $login.Port; HostName = '127.0.0.1'; Database = $login.Database }
-            try { Update-ArchiveFolders $db (Join-Path $new 'backend\data') (Join-Path $app 'backend\data') }
+            try { Update-ArchiveFolders $db (Join-Path $new 'backend\data') (Join-Path $app 'backend\data') "$($Import.Manifest.data)" }
             catch { Write-Note "the folders in the list of archive files could not be looked at, so the page Visitor Data Archive can show files as missing: $($_.Exception.Message)" }
         }
         # the kept database can still wait for its backup: this install was cut off in its database changes, or an update was, and
