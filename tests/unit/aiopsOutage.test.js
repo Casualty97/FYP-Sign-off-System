@@ -184,7 +184,7 @@ test('error lines that only say that the database did not answer are left out fo
     assert.equal(left([line(301), ...during, line(1)], outage), 2, 'before and after it, further apart than a hiccup');
     // what the time limits print, and what a server that goes away prints
     const ofDriver = (message, code) => ({ ...line(100, message), code, fatal: true }); // as core/log.js keeps an error of the database driver
-    for (const [message, code] of [['connect ETIMEDOUT', 'ETIMEDOUT'], ['Error: read ECONNRESET', 'ECONNRESET'], ['Error: Connection lost', 'PROTOCOL_CONNECTION_LOST']])
+    for (const [message, code] of [['connect ETIMEDOUT', 'ETIMEDOUT'], ['Error: read ECONNRESET', 'ECONNRESET'], ['Error: Connection lost', 'PROTOCOL_CONNECTION_LOST'], ['Error: getaddrinfo ENOTFOUND kiosk', 'ENOTFOUND']])
         assert.equal(left([ofDriver(`${message} ${code}`, code)], outage), 0, message);
     for (const message of ['Login: the database did not answer in time', 'Error: The database does not answer', 'Error: MySQL gave no answer within 15 seconds', 'Heartbeat insert failed: Connection lost: The server closed the connection.'])
         assert.equal(left([line(100, message)], outage), 0, message);

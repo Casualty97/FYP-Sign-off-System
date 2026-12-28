@@ -45,7 +45,7 @@ function cleanOutage(raw) {
 // The error lines that only say that the database did not answer, for the "server errors" alarm (detectors.js detectLogs). Every
 // request that needs the database writes one then, so an outage opened a second incident when it was over, and a hiccup one of its own
 const SAYS_SO = /[Tt]he database (?:does|did) not answer|MySQL gave no answer within|Connection lost: The server closed the connection/;
-const CODES = new RegExp(`\\b(?:${NOT_ANSWERING.filter((code) => !['ENOTFOUND', 'EAI_AGAIN'].includes(code)).join('|')})\\b`);
+const CODES = new RegExp(`\\b(?:${NOT_ANSWERING.join('|')})\\b`);
 const ADDRESS = /\b(?:connect|read|write) E[A-Z]+ \S*:(\d+)\b/;
 // The mail server and the kiosk server give the same codes. Whose line it is says errorParts.js, or else the port in it
 function ofDatabase(event, port) {
