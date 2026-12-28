@@ -742,10 +742,17 @@ function miFalseHint(inc) {
     return base + ' A few false alarms in a row make "' + label + '" less sensitive.';
 }
 
+// whether the open panel is about this incident. A question about one goes away when Back or Forward opened another
+const miPanelShows = (id) => incidentsPageOpen() && mi.faultId === String(id);
+
 // it closes the incident and cannot be taken back on the page, so one slip of the finger is not enough
 async function miAskFalse(id, el) {
-    const inc = incidentFind(id);
-    if (!inc || !(await uiConfirm({ title: 'Mark this as a false alarm?', message: miFalseHint(inc) + ' Choose it only when nothing was wrong.', confirmText: 'False alarm' }))) return;
+    const inc = incidentFind(id), still = () => miPanelShows(id);
+    if (!inc || !(await uiConfirm({
+        title: 'Mark this as a false alarm?', confirmText: 'False alarm', still,
+        message: '"' + miNoStop(incidentText(String(inc.title || 'Incident #' + id))) + '", found ' + miAt(inc.opened_at) + '.\n' + miFalseHint(inc) + ' Choose it only when nothing was wrong.'
+    }))) return;
+    if (!still()) { showNotification('Nothing was changed, because the page does not show this incident any more.', 'warning'); return; }
     // the panel can be drawn again behind the window; the keyboard waits for the button that is there now
     const button = el && !el.isConnected ? document.querySelector('#mt-fault [data-act="false"]') : el;
     incidentAction(id, 'verdict', button, { verdict: 'false-alarm' });

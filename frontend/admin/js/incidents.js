@@ -872,6 +872,7 @@ function openIncidentApprove(id) {
     go.textContent = fix.test ? 'Approve' : 'Approve and start';
     dialog.classList.remove('is-closing');
     if (!dialog.open) dialog.showModal();
+    if (typeof miPanelShows === 'function') uiAskAbout(dialog, () => miPanelShows(id), () => { if (!go.disabled) dialog.close(); }); // not while the server is asked
     document.getElementById('incidents-approve-cancel').focus();
 }
 

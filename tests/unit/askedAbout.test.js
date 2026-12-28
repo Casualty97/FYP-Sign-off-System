@@ -1,0 +1,89 @@
+// Owner: Role 3, Jun Kai.
+// Unit tests for the questions of the admin page (uiKit.js) that are about something open on the page: such a question goes away once
+// Back, Forward or another address shows something else, and a key that is held down answers none. The real script runs on a small
+// stand in for the browser. Run: npm run test:unit
+// <Jun Kai start>
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const source = (name) => fs.readFileSync(path.join(__dirname, '../../frontend/admin/js', name), 'utf8').replace(/\r\n/g, '\n');
+const settle = async () => { for (let i = 0; i < 9; i++) await new Promise((resolve) => setImmediate(resolve)); }; // the page's timers run at once below
+
+function browser() {
+    const heard = {}, on = (where) => (kind, act) => { (heard[where + kind] = heard[where + kind] || []).push(act); }, made = [];
+    const part = () => ({ textContent: '', dataset: {}, style: {}, own: {}, focus() {}, setAttribute() {}, before() {}, addEventListener(kind, act) { this.own[kind] = act; } });
+    // a dialog tells that it was closed a moment later, as in a browser
+    const dialog = () => {
+        const parts = {}, closed = [];
+        return { ...part(), open: false, classList: { add() {}, remove() {} }, querySelector: (selector) => (parts[selector] = parts[selector] || part()), showModal() { this.open = true; }, remove() {},
+            close() { this.open = false; setImmediate(() => closed.splice(0).forEach((act) => act())); }, addEventListener(kind, act) { if (kind === 'close') closed.push(act); else this.own[kind] = act; } };
+    };
+    const page = vm.createContext({
+        console, setTimeout: (act) => setImmediate(act), clearTimeout: clearImmediate, requestAnimationFrame() {}, localStorage: { getItem: () => null, setItem() {} }, sessionStorage: { getItem: () => 'system_admin' },
+        document: { activeElement: null, documentElement: { getAttribute: () => null }, body: { appendChild() {} }, contains: () => false, getElementById: (id) => page.parts[id] || null, querySelector: () => null, querySelectorAll: () => [], addEventListener: on('document '), createElement: () => { const made1 = dialog(); made.push(made1); return made1; } },
+        window: { addEventListener: on('window '), matchMedia: () => ({ matches: false, addEventListener() {} }) }, parts: {}
+    });
+    vm.runInContext(source('uiKit.js'), page, { filename: 'uiKit.js' });
+    const press = () => made.at(-1).querySelector('form').own.submit({ preventDefault() {} });
+    return { page, made, dialog, press, address: () => (heard['window hashchange'] || []).forEach((act) => act()), key: (event) => (heard['document keydown'] || []).forEach((act) => act(event)) };
+}
+
+test('a question about something on the page goes away when the page shows something else', async () => {
+    const b = browser(), ask = (still) => { const seen = {}; b.page.uiConfirm({ title: 'Send it?', still }).then((answer) => { seen.answer = answer; }); return seen; };
+    let shown = true;
+    const own = ask(() => shown), other = ask();
+    b.address();
+    await settle();
+    assert.deepEqual([own.answer, b.made[0].open], [undefined, true], 'another address with the same thing on the page');
+    shown = false;
+    b.address();
+    await settle();
+    assert.deepEqual([own.answer, b.made[0].open, other.answer, b.made[1].open], [false, false, undefined, true], 'as if it was cancelled, and a question about nothing on the page stays');
+    b.address();
+    b.page.uiDropQuestions();
+    await settle();
+    assert.equal(vm.runInContext('uiAskedAbout.size', b.page), 0, 'it is forgotten');
+    // answered, and the page changes while the window fades: it is gone at once, and the caller asks still() itself
+    shown = true;
+    const late = ask(() => shown);
+    b.press();
+    shown = false;
+    b.page.uiDropQuestions();
+    assert.equal(b.made.at(-1).open, false);
+    await settle();
+    assert.equal(late.answer, true);
+});
+
+test('Approve a fix goes away with the panel of its incident', async () => {
+    const b = browser(), { page } = b, box = b.dialog(), approve = source('incidents.js');
+    Object.assign(page.parts, { 'incidents-approve-dialog': box });
+    for (const id of ['title', 'sub', 'kv', 'error', 'go', 'cancel']) page.parts['incidents-approve-' + id] = box.querySelector(id);
+    Object.assign(page, { incidentsDetail: new Map([['7', { data: { fix: { key: 'start-kiosk', label: 'Start the kiosk server' } } }]]), incidentsApproveFor: null, incidentsIsAdmin: () => true, incidentsUsername: () => 'jane', escapeHtmlSafe: String, mi: { faultId: '7' }, incidentsPageOpen: () => true });
+    vm.runInContext(approve.slice(approve.indexOf('function openIncidentApprove'), approve.indexOf('async function confirmIncidentApprove')) + source('maintenanceIncidents.js').match(/\nconst miPanelShows = .*/)[0], page);
+    for (const other of ['8', null]) {
+        page.mi.faultId = '7';
+        page.openIncidentApprove(7);
+        b.address();
+        await settle();
+        assert.equal(box.open, true);
+        page.mi.faultId = other;
+        b.address();
+        await settle();
+        assert.equal(box.open, false, String(other));
+    }
+});
+
+test('a key that is held down presses nothing in a window', () => {
+    const b = browser(), at = (...inside) => ({ closest: (selector) => (selector.split(', ').some((one) => inside.includes(one)) ? {} : null) });
+    const stopped = (event) => { let count = 0; b.key({ key: 'Enter', repeat: true, preventDefault() { count += 1; }, ...event }); return count > 0; };
+    assert.equal(stopped({ target: at('dialog') }), true, 'the press that opened the window goes on');
+    assert.equal(stopped({ target: at('.modal') }), true);
+    assert.equal(stopped({ target: at('dialog'), repeat: false }), false, 'a press of its own answers');
+    assert.equal(stopped({ target: at('dialog', 'textarea') }), false, 'new lines in a text');
+    assert.equal(stopped({ target: at('dialog'), key: 'ArrowDown' }), false);
+    assert.equal(stopped({ target: at() }), false, 'outside of a window as before');
+});
+// <Jun Kai end>

@@ -59,6 +59,7 @@ async function rfAsk(key, how, row) {
         rfLoadUsual(id, t);
     }
     rfPaintSheet();
+    if (typeof uiDropQuestions === 'function') uiDropQuestions(); // the number can belong to another sign off by now
     if (first && rf.find) rfAloud(document.getElementById('mt-journey-title').textContent); // the sheet was open with the list, so its new title is not read out by itself
     if (again) rfHoldFocus(); // "Try again" is gone once there is an answer
 }
@@ -87,16 +88,19 @@ function rfGo({ to, id }) {
 async function rfResend() {
     const t = rf.openTrace, id = String(t.feedback_id), link = rfLink(t);
     if (rf.asksFirst || rf.mails.get(id)?.state === 'sending') return;
+    const mine = () => !!rf.openTrace && String(rf.openTrace.feedback_id) === id;
+    // whether the sheet still shows this sign off. Its number can belong to another one after the table was emptied
+    const still = () => document.getElementById('mt-journey').open && mine() && rfSame(rf.openTrace, t) && !(rf.asked && !rf.asked.quiet);
     rf.asksFirst = true;
     const go = await uiConfirm({
-        title: 'Send the thank you email now?', confirmText: 'Send it',
-        message: 'It goes to the address that is stored for this sign off. The visitor may get it twice. '
+        title: 'Send the thank you email now?', confirmText: 'Send it', still,
+        message: 'It goes to the address that is stored for the sign off of ' + miStamp(t.received_at) + '. The visitor may get it twice. '
             + (sessionStorage.getItem('userRole') === 'system_admin' ? 'Check the address first, on the Feedback or the Archived Feedback page.' : 'Ask a system admin to check the address first.')
     });
     rf.asksFirst = false;
     rfHoldFocus();
-    const mine = () => !!rf.openTrace && String(rf.openTrace.feedback_id) === id;
     if (!go || (mine() && rf.now?.email?.ok)) return; // somebody else sent it while the question was open, and the sheet says so
+    if (!still()) { showNotification('Nothing was sent, because the page does not show this sign off any more.', 'warning'); return; }
     const had = rf.now?.email?.tried || null; // the failed try before this one
     const put = (state, text, more) => {
         rf.mails.set(id, { state, text, ...more });

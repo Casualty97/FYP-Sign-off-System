@@ -355,6 +355,7 @@ function rfLeave() {
     if (!dialog || !dialog.open) return;
     rf.leaving = true;
     dialog.close();
+    if (typeof uiDropQuestions === 'function') uiDropQuestions(); // a question about it goes with it
 }
 
 // The browser sends its close event only with the next picture it draws, and by then another journey can be open: that
