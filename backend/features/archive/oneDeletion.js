@@ -65,8 +65,11 @@ async function ofRecords(work, cameAt = performance.now()) {
     }, RECORDS_WAIT_MS, 'Other records or an archive file are being deleted right now, so nothing was deleted. Try again in a minute.');
 }
 
+// server.js: notes when a request came in, before anything asks the database
+const watch = (req, res, next) => { req.cameAt = performance.now(); next(); };
+
 // An archive that runs has written these records into a file of its own
 const ofRun = (work) => inTurn(work, RUN_WAIT_MS, 'Another deletion did not end.');
 
-module.exports = { ofFile, ofRecords, ofRun };
+module.exports = { ofFile, ofRecords, ofRun, watch };
 // <Jun Kai end>

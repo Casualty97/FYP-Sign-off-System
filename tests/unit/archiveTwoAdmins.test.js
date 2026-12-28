@@ -216,9 +216,9 @@ test('the server stops right after the file went: the time is there already, so 
     assert.deepEqual([(await removeFile(other, { there: 3 })).status, time(), zips()], [500, null, 1]);
     t.mock.restoreAll();
     assert.deepEqual([(await removeFile(other, { there: 4 })).status, time(), zips()], [409, null, 1]);
-    // only its checksum file is held: the zip is gone, so the time stays
+    // only its checksum file is held: the zip is gone, and that is what the answer says
     t.mock.method(fs.promises, 'rm', async (file, ...more) => { if (String(file).endsWith('.sha256')) throw Object.assign(new Error('held'), { code: 'EBUSY' }); return rm(file, ...more); });
-    assert.deepEqual([(await removeFile(other, { there: 3 })).status, zips()], [500, 0]);
+    assert.deepEqual([(await removeFile(other, { there: 3 })).status, zips(), stateOf(other)], [200, 0, 'deleted']);
     assert.ok(time());
     t.mock.restoreAll();
     assert.deepEqual([(await deleteRecords()).status, signOffs()], [409, 3]);
