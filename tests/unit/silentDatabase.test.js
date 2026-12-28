@@ -245,6 +245,14 @@ test('other work may take as long as it needs for a statement: an archive that d
     assert.equal(await done, 1);
 });
 
+test('other work that is taken back: a ROLLBACK without an answer does not keep it open for ever', async () => {
+    const kiosk = open({ otherCommitMs: 80 });
+    const { withTransaction } = require('../../backend/core/db');
+    kiosk.mysql.mute = /^ROLLBACK/;
+    const error = await new Promise((resolve) => { withTransaction((tx, finish) => finish(new Error('not today')), resolve); });
+    assert.equal(error.message, 'not today');
+});
+
 test('an archive that asks the gate waits as long as before: only the questions of a sign off have a limit', async () => {
     const kiosk = open();
     kiosk.mysql.slow = (text) => (/visitor_save_gate/.test(text) ? 300 : 0);

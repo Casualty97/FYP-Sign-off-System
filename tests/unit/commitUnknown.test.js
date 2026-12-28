@@ -351,7 +351,7 @@ test('other work than a sign off cannot be looked for, and is told at once that 
     for (const gives of [1, { feedbackId: 7 }]) { // without its saveId a row cannot be told from the row of somebody else
         const { error, steps } = await save({ gives }, 'here');
         assert.deepEqual([error.commitUnknown, error.later, steps, looked.length], [true, null, ['commit_unknown'], 0]);
-        assert.deepEqual(waits.calls.map((call) => call.arguments[1]), [6200, 6200, 6100], 'the first step for the connection, BEGIN and COMMIT, and none for a look');
+        assert.deepEqual(waits.calls.map((call) => call.arguments[1]), [6200, 6200, 6100, 6100], 'the first step for the connection, BEGIN, COMMIT and ROLLBACK, and none for a look');
         waits.resetCalls();
     }
 });

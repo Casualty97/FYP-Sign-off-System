@@ -7,8 +7,8 @@ const LIMITS = {
     // The COMMIT of a sign off. The question how it ended has 5 s more (commitCheck.js). Closing the connection does not stop a
     // COMMIT that MySQL has begun
     commitMs: 5 * 1000,
-    // of an archive, a deletion or a change of the questions, and of their questions to the save gate. Those are bigger, and no
-    // visitor stands there
+    // of an archive, a deletion or a change of the questions, of their ROLLBACK and of their questions to the save gate. Those
+    // are bigger, and no visitor stands there
     otherCommitMs: 60 * 1000,
     // of every other question of a sign off, and of the wait for a free connection. The COMMIT was not sent then
     answerMs: 10 * 1000,

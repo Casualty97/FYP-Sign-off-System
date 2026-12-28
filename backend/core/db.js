@@ -217,6 +217,11 @@ function withTransaction(work, done) {
         if (connErr) return done(connErr);
         const limited = (callback) => (answerMs ? answerLimit.closeAfter(connection, answerMs, callback) : callback);
         const giveBack = (error) => answerLimit.giveBack(connection, error);
+        // returns nothing: a mysql2 query object handed back into a promise chain throws and stops the server. The ROLLBACK
+        // always has a limit: when the connection is closed instead, MySQL takes the work back too
+        const takeBack = (then) => {
+            connection.rollback(answerLimit.closeAfter(connection, answerMs || answerLimit.LIMITS.otherCommitMs, (error) => { giveBack(error); then(); }));
+        };
         // <Jun Kai end>
         let finished = false;
         const finish = (err, result) => {
@@ -225,11 +230,7 @@ function withTransaction(work, done) {
             // <Jun Kai start>
             // only a sign off can be looked for afterwards, because only it hands back a feedbackId and a saveId
             const canLook = Boolean(result?.feedbackId && result.saveId);
-            // returns nothing: a mysql2 query object handed back into a promise chain throws and stops the server
-            if (err) {
-                connection.rollback(limited((rollbackErr) => { giveBack(rollbackErr); done(err); }));
-                return;
-            }
+            if (err) return takeBack(() => done(err));
             const sentAt = performance.now();
             const { commitMs, otherCommitMs } = answerLimit.LIMITS;
             connection.commit(answerLimit.closeAfter(connection, canLook ? commitMs : otherCommitMs, (commitErr) => {
@@ -237,10 +238,7 @@ function withTransaction(work, done) {
                     // An error that MySQL sent (it has an sqlState) says that nothing was saved. When the connection broke
                     // before an answer came, the work may be saved or not
                     const noAnswer = commitErr.fatal || !commitErr.sqlState;
-                    return connection.rollback(limited((rollbackErr) => {
-                        giveBack(rollbackErr);
-                        if (noAnswer) findOut(commitErr, result, sentAt, canLook); else done(commitErr);
-                    }));
+                    return takeBack(() => { if (noAnswer) findOut(commitErr, result, sentAt, canLook); else done(commitErr); });
                 }
                 // <Jun Kai end>
                 connection.release();
