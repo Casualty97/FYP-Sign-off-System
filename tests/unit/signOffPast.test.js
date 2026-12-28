@@ -261,6 +261,7 @@ const PLACED = [
     ['the checks cannot be read, and it had failed before', { faults: [on(KIOSK, 5, -3)], broken: ['FROM health_check'] }, {}, [null, null, -3, { last: null }]],
     ['its path checks are gone: nobody knows when the last one before the opening failed', { faults: [on({ ...SAVE, subject: 'start' }, 5, -3)] }, {}, [null, null, -3]],
     ['the same, and it is closed', { faults: [shut(on({ ...SAVE, subject: 'start' }, 5, -3), 20)] }, {}, [null, null, -3, { last: null }]],
+    ['the same, and it had begun long before: the checks of that time are not read', { faults: [shut(on({ ...SAVE, subject: 'start' }, 5, -300), 20)] }, {}, [null, null, -300]],
     ['a slow database: every check between its start and its opening was slow', { faults: [on(SLOW, 5, -3)], health: looks('database', [-3, 'ok'], [2, 'ok'], [5, 'ok']) }, {}, [true, null, -3, { last: 5 }]],
     ['a slow database, and its opening is the only thing after it: the last slow one is not named', { faults: [on(SLOW, 5, -3)], health: looks('database', [-3, 'ok'], [-1, 'ok'], [6, 'ok']) }, {}, [null, null, -3]],
     ['a slow database without the rows of its checks', { faults: [on(SLOW, 5, -3)] }, {}, [null, null, -3]],

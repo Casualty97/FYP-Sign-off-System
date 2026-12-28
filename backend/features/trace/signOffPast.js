@@ -207,10 +207,10 @@ function placeOf(s, inc, read, T, saved, closed = null) {
     if (b && !hole && !untold) return { began, good, by, last, ...sure, during: true };
     if (blind || cut || ((path ? read.walksLost : mail && read.mailLost) && s.to > read.to) || (!own && read.health === null)) return { began, good, by, last: null, ...sure, during: null, unread: true };
     // The last check that failed is only named when every check of the fault was read, up to its end or up to now, and none is missing
-    // after that one, because an older time would be a wrong one. No row says that a check after
-    // the opening was slow
+    // after that one, because an older time would be a wrong one. Without a failed row it is only "not recorded" when they were read
+    // from began on. No row says that a check after the opening was slow
     const close = s.to ?? read.at, then = row && looks.find((r) => r.t > row.t), tail = looks.filter((r) => r.bad && r.t <= close + SEC).pop();
-    const whole = inc.kind !== 'slow' && close <= readTo + SEC && (!row || (row === tail && (then ? then.t : close) - row.t <= HOLE_MS));
+    const whole = inc.kind !== 'slow' && close <= readTo + SEC && (row ? row === tail && (then ? then.t : close) - row.t <= HOLE_MS : began >= read.from - playback.LEAD_MS);
     return { began, good, by, ...(own && !whole ? {} : { last }), ...sure, during: null, ...(own && hole ? { gap: [a, b] } : {}) };
 }
 
