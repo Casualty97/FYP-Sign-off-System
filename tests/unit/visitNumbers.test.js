@@ -18,6 +18,7 @@ const file = require.resolve('../../backend/core/db');
 require.cache[file] = Object.assign(new module.constructor(file), { filename: file, loaded: true, exports: { sidePool: () => ({ promise: () => ({ query: async (sql, params) => { asked.push([sql.replace(/\s+/g, ' '), params]); return [answer(sql)]; } }) }) } });
 const { createVisits, KEPT_MS, MAX_OPEN } = require('../../backend/features/trace/visitNumbers');
 const { createTracer } = require('../../backend/features/trace/submissionTrace');
+const { Readable } = require('node:stream');
 const { store, forgetVisits } = require('../../backend/features/trace/traceStore');
 const twinFeed = require('../../backend/features/trace/twinFeed');
 
@@ -70,6 +71,13 @@ test('without a name or an email the photo decides, and without it there is no n
     fs.writeFileSync(path.join(home, 'outside.png'), 'x');
     for (const photoId of ['not-there.png', '../outside.png', {}]) { const tap = visits.tap({ photoId }, (error) => faults.push(error.code || error.message)); await tap.ready; assert.equal(tap.visit(), null); }
     assert.equal(faults[0], 'ENOENT');
+});
+
+test('a photo that cannot be read in time costs the number and not the row', async (t) => {
+    const hangs = t.mock.method(fs, 'createReadStream', () => new Readable({ read() {} })), awake = setTimeout(() => {}, 5000);
+    const stuck = createVisits({ readMs: 20 }).tap({ photoId: 'a.png' }, assert.fail);
+    await stuck.ready; clearTimeout(awake);
+    assert.deepEqual([stuck.visit(), hangs.mock.callCount()], [null, 1]);
 });
 
 test('what is kept to know a visitor again ends after a day, holds 500 at most, and is no name, email or lasting mark', (t) => {
