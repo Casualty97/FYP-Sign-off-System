@@ -315,6 +315,40 @@ test('when the oldest record cannot be read, the file does not say how far the r
     assert.doesNotMatch(all, /go back/);
 });
 
+test('an email that staff sent later is read from the saved feedback, and one that cannot be read is not taken for none', async () => {
+    const inc = { detector: 'path', kind: 'step', subject: 'save', opened_at: new Date(T0).toISOString(), resolved_at: new Date(END).toISOString() };
+    const told = async (saved, emails) => {
+        const rows = [{ ...row(T0 + MIN), outcome: 'error', email_state: null }, { ...row(END + MIN), email_state: 'failed' }], asked = [];
+        const load = async () => ({ journeys: rows, saved, journeysCut: null, walks: [], health: [], snaps: [], incidents: [] });
+        const r = await impact.forIncident(inc, { load, oldest: async () => T0 - DAY, events: async () => [], tracing: () => true, missing: () => 0, snapEvery: () => 300000, now: NOW, timing: null, emails: async (list) => { asked.push(list.length); await emails(list); } });
+        return [words.during(r, ctx).lines.join(' '), words.recovery(r, ctx).join(' '), asked];
+    };
+    const read = { rows: [], cut: null }, kept = (created, sent) => (list) => require('../../backend/features/trace/findSignOffs').sentLater(list, async (sql, ids) => { assert.match(sql, /FROM feedback WHERE id IN/); return ids.map((id) => ({ id, created_at: created(id), email_sent_at: sent })); });
+    const own = (list) => kept((id) => new Date(list.find((r) => r.feedback_id === id).t), new Date(NOW))(list);
+    const sent = await told(read, own);
+    assert.match(sent[0], /after the save\. Its thank you email went out later\./);
+    assert.match(sent[1], /and the thank you email failed at first and went out later\./);
+    assert.deepEqual(sent[2], [2]);
+    const none = await told(read, (list) => kept((id) => new Date(list.find((r) => r.feedback_id === id).t), null)(list));
+    assert.match(none[0], /No thank you email is recorded for it,/);
+    assert.match(none[1], /, but the thank you email failed\./);
+    // the number was given again, the table did not answer, and it did not answer a moment ago
+    for (const [saved, emails, count] of [[read, kept(() => new Date(T0 + 3 * DAY), new Date(NOW)), [2]], [read, async () => { throw new Error('down'); }, [2]], [null, own, []]]) {
+        const unread = await told(saved, emails);
+        assert.match(unread[0], /Whether a thank you email went out later is not known,/);
+        assert.match(unread[1], saved ? /, but the thank you email failed\./ : /./);
+        assert.deepEqual(unread[2], count);
+    }
+    // the incident file of the page asks the saved feedback by itself
+    const playback = require('../../backend/features/maintenance/playback'), find = require('../../backend/features/trace/findSignOffs'), kept1 = [playback.load, find.sentLater], asked = [];
+    try {
+        playback.load = async () => ({ journeys: [], saved: read, journeysCut: null, walks: [], health: [], snaps: [], incidents: [] });
+        find.sentLater = async (rows, run) => { asked.push([rows, run === require('../../backend/features/trace/twinFeed').savedQuery]); };
+        assert.ok(await impact.forIncident(inc, { oldest: async () => T0 - DAY, events: async () => [], tracing: () => true, missing: () => 0, snapEvery: () => 300000, now: NOW, timing: null }));
+    } finally { [playback.load, find.sentLater] = kept1; }
+    assert.deepEqual(asked, [[[], true]]);
+});
+
 test('the saved feedback is asked for once when it does not answer, and a busy hour does not ask for it twice', async () => {
     const inc = (hours) => ({ detector: 'hardware', kind: 'cpu', opened_at: new Date(T0).toISOString(), resolved_at: new Date(T0 + hours * HOUR).toISOString() });
     const asked = async (incident, saved, journeysCut = null) => {
