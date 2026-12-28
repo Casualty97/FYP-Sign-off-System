@@ -917,8 +917,9 @@ const hoursOf = (data, metric) => ['leadSeries', 'hourSeries'].flatMap((key) => 
 
 // what the detectors of a CPU, memory or GPU level found, or null when it needs nobody. Only the window of a
 // spike can begin in the hour before. A rise of the disk has its own rule (diskRise)
-function weigh(result, data, now) {
+function weigh(result, data, now, sensitivity) {
     if (!isAnomaly(result) || result.evidence.usual === undefined) return result;
+    result.evidence.sensitivity = sensitivity;
     const { metric, value, usual, windowSeconds = 600, baselineKind } = result.evidence, hours = result.detector === 'spike' ? hoursOf(data, metric) : (data.hourSeries || {})[metric];
     return matters(value, usual, baselineKind === 'climb' ? usual : hourLevel(hours, windowSeconds * 1000, now, { weekdayOnly: baselineKind === 'weekday' })) ? result : null;
 }
@@ -942,19 +943,20 @@ function asOpened({ title, evidence: old }, found) {
 }
 
 // An open incident about such a level stays while it still matters against the usual one from when it opened, because after
-// half a day a fault looks usual. It is over at half of the rise that opens one, and when the detector was made less sensitive
-// than this rise needs. What this hour reached on days before the opening is usual too. Without any reading nobody knows; when
-// only this one is gone (a graphics card that was taken out), nothing keeps the incident
+// half a day a fault looks usual. It is over at half of the rise that opens one. What this hour reached on days before the opening
+// is usual too. When the detector was made less sensitive since, the rise has to be far enough for that as well. Without any
+// reading nobody knows; when only this one is gone (a graphics card that was taken out), nothing keeps the incident
 function stillHigh(open, data, now, intervalSeconds, config) {
     const still = [], held = [], windowMs = Math.max(300, 3 * intervalSeconds) * 1000;
     const recent = (metric) => { const list = (data.samples || {})[metric]; return clean(Array.isArray(list) ? list : []).filter((p) => p.t >= now - windowMs && p.t <= now); };
     const awake = Object.keys(FLOORS).some((metric) => recent(metric).length);
     for (const { fingerprint, evidence, opened_at: openedAt } of open || []) {
         const [detector, , metric] = String(fingerprint).split(':'), was = usualOf(evidence), level = sens((config[detector] || {}).sensitivity);
-        if (!FLOORS[metric] || was === undefined || evidence.z < K[level] || evidence.sigmas < H[level]) continue;
+        if (!FLOORS[metric] || was === undefined) continue;
         const list = recent(metric), value = list.length ? mean(list.map((p) => p.v)) : null;
+        const enough = !(level < evidence.sensitivity) || (Number.isFinite(evidence.sigmas) ? evidence.sigmas >= H[level] : (value - was) / (evidence.spread || 1) >= K[level]);
         if (value === null) { if (!awake) held.push(fingerprint); }
-        else if (value >= FLOORS[metric] && matters(value, was, evidence.baselineKind === 'climb' ? was : hourLevel(hoursOf(data, metric), windowMs, now, { before: toMs(openedAt) }), ROOM / 2)) still.push(fingerprint);
+        else if (enough && value >= FLOORS[metric] && matters(value, was, evidence.baselineKind === 'climb' ? was : hourLevel(hoursOf(data, metric), windowMs, now, { before: toMs(openedAt) }), ROOM / 2)) still.push(fingerprint);
     }
     return { still, held };
 }
@@ -982,7 +984,7 @@ function runAll(input, settings) {
     const calm = [];   // fingerprints of a rise that needs nobody at the speed of now: an open incident closes with that reason
     const says = {};   // how an open incident is told while it only stays (still): fingerprint -> { title, explanation, evidence }
     const metrics = (group, keys, detect, sensitivity, fault) => combine(keys.map((metric) => ({
-        metric, result: weigh(detect({ series: (group || {})[metric], metric, now, sensitivity, intervalSeconds, disk: data.disk }), data, now)
+        metric, result: weigh(detect({ series: (group || {})[metric], metric, now, sensitivity, intervalSeconds, disk: data.disk }), data, now, sensitivity)
     })), fault);
     const runners = {
         spike: (sensitivity) => (settling

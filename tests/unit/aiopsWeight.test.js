@@ -7,6 +7,8 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const detectors = require('../../backend/features/aiops/detectors');
 const { createEngine, memoryStore } = require('../../backend/features/aiops/incidents');
+const { incidentFacts } = require('node:vm').runInNewContext(require('node:fs').readFileSync(require('node:path').join(__dirname, '../../frontend/admin/js/incidents.js'), 'utf8') + '\n;({ incidentFacts })', { document: { addEventListener() {} }, window: { addEventListener() {} }, localStorage: { getItem: () => null }, console });
+const tile = (one) => { const { label, value } = incidentFacts({ status: 'open', ...one })[1]; return `${label}: ${value}`; };
 
 const MINUTE = 60000, HOUR = 60 * MINUTE, DAY = 24 * HOUR;
 const NOW = Date.parse('2026-12-16T14:50:00+08:00'); // a Wednesday
@@ -168,13 +170,15 @@ test('a reading that is gone for good while the others come in closes its incide
 test('a detector that is made less sensitive closes what it would not have opened', () => {
     const row = (fingerprint, evidence) => ({ fingerprint, evidence, opened_at: new Date(NOW - 26 * HOUR).toISOString() }), memory = (t) => (t > NOW - 26 * HOUR ? 88 : 60) + swing(t);
     const kept = (one, sensitivity) => detectors.runAll({ ...readings('memory', memory, NOW), open: [one] }, { detectors: { ...ONLY, [one.fingerprint.split(':')[0]]: { enabled: true, sensitivity } } }).still.length;
-    // 4 times its usual swing: found at the levels 3 to 5. A climb of 4.5 spreads: at 4 and 5
     const levels = (one) => [1, 2, 3, 4, 5].map((sensitivity) => kept(one, sensitivity));
-    assert.deepEqual(levels(row('spike:high:memory', { usual: 60, z: 4 })), [0, 0, 1, 1, 1]);
-    assert.deepEqual(levels(row('drift:rising:memory', { usual: 60, sigmas: 4.5 })), [0, 0, 0, 1, 1]);
-    assert.deepEqual(levels(row('drift:rising:memory', { usual: 60 })), [1, 1, 1, 1, 1], 'an older incident does not say it');
+    // 28 points, 4 times its usual swing now (it was more): enough for the levels 3 to 5. A climb of 4.5 spreads: for 4 and 5
+    assert.deepEqual(levels(row('spike:high:memory', { usual: 60, spread: 7, z: 9, sensitivity: 5 })), [0, 0, 1, 1, 1]);
+    assert.deepEqual(levels(row('drift:rising:memory', { usual: 60, sigmas: 4.5, sensitivity: 5 })), [0, 0, 0, 1, 1]);
+    // found at level 2, so only level 1 is less; an incident from before the update does not say it
+    assert.deepEqual(levels(row('spike:high:memory', { usual: 60, spread: 7, z: 9, sensitivity: 2 })), [0, 1, 1, 1, 1]);
+    assert.deepEqual(levels(row('spike:high:memory', { usual: 60, spread: 7, z: 9 })), [1, 1, 1, 1, 1]);
     const climb = look('memory', (t) => 70 + 20 * Math.max(0, (t - NOW + 10 * HOUR) / (10 * HOUR)) + swing(t)).anomalies.find((a) => a.detector === 'drift');
-    assert.ok(climb.evidence.sigmas >= detectors.H[3] && Number.isFinite(climb.evidence.sigmas), String(climb.evidence.sigmas));
+    assert.ok(climb.evidence.sigmas >= detectors.H[3] && climb.evidence.sigmas < 1000 && climb.evidence.sensitivity === 3, String(climb.evidence.sigmas));
 });
 
 test('the page names the usual level from the opening, also when a later find is worse or the incident comes back', async () => {
@@ -190,6 +194,7 @@ test('the page names the usual level from the opening, also when a later find is
             assert.equal(title, 'CPU at 99 %, far above the usual 6 %');
             assert.match(explanation, /^CPU use averaged 99 % over the last (5|15) minutes\. When this incident opened, the usual level was 6 % \((usual swing ± 0\.1 %\), so this is \d+ times its usual swing above normal|it almost never moves\), so this is far above normal)\.$/);
             assert.ok(evidence.sinceOpening && evidence.z > 100);
+            assert.deepEqual([tile({ detector, evidence }), tile({ detector: 'timeOfDay', evidence }), tile({ detector: 'timeOfDay', evidence: { ...evidence, sinceOpening: undefined } })], ['Usually: 6 %', 'Usually: 6 %', 'Usually at this hour: 6 %']);
         }
     }
     // a lower usual level in the later find is the better one, with the words of that find
@@ -234,6 +239,7 @@ test('a slow leak of weeks is told before 90 % and stays, because weeks that cli
     assert.deepEqual([young(6), young(5)], [['climb', 79], null]);
     const hour = look('memory', (t) => 98 - 0.7 * (NOW - t) / DAY + swing(t)).anomalies.find((a) => a.detector === 'timeOfDay');
     assert.equal(hour.title, 'Memory at 98 %, up from about 83 % on 25 Nov');
+    assert.equal(tile(hour), `Before the climb: about ${hour.evidence.baseline} %`);
     assert.match(hour.explanation, /This hour \(2:00 pm to 3:00 pm Singapore time\) has climbed for weeks: about 83 % on 25 Nov, 88 % on 2 Dec, 93 % on 9 Dec\.$/);
 });
 // <Jun Kai end>
