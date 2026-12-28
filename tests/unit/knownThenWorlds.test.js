@@ -106,8 +106,8 @@ function kiosk(seed) {
     }
     faults.forEach((f, i) => { f.id = i + 1; });
     const signOffs = Array.from({ length: SIGN_OFFS }, (_, i) => {
-        // half of them close to something that began or ended
-        const edges = Object.values(truth).flat(2).concat(unwatched.flat(), events.map((e) => e.t)), near = chance(0.5) && edges.length ? edges[Math.floor(rand() * edges.length)] + pick(-3 * MIN, 4 * MIN) : pick(START + 2 * HOUR, START + LONG - HOUR), t = Math.round(near);
+        // half of them close to something that began or ended, and the first one right after the mail login broke
+        const edges = Object.values(truth).flat(2).concat(unwatched.flat(), events.map((e) => e.t)), near = !i ? truth.email[0][0] + pick(0, 3 * MIN) : chance(0.5) && edges.length ? edges[Math.floor(rand() * edges.length)] + pick(-3 * MIN, 4 * MIN) : pick(START + 2 * HOUR, START + LONG - HOUR), t = Math.round(near);
         const failed = bad('database', t) || bad('save', t);
         return { id: i + 1, feedback_id: failed ? null : 100 + i, received_at: new Date(t), line_ms: 5, gate_ms: 2, save_ms: 60, reply_ms: 8, committed_at: failed ? null : new Date(t + 67), outcome: failed ? 'error' : 'saved', email_state: failed ? null : 'none', server: 'admin' };
     });
@@ -179,19 +179,23 @@ test('whether a fault that was found later was there at the sign off is never to
 });
 
 test('a read that fails is told, and never becomes a sentence that is not so', async () => {
+    const sentences = (l) => l.text.split(/(?<=\.) /), CLOSED = 'The checks had not found it any more.';
     let told = 0;
     for (const { w, sign, name } of all.filter((_, i) => i % 6 === 0)) {
-        const known = new Set(linesOf(sign, await answer(w, sign)).map((l) => `${l.label}: ${l.text}`)), none = [NONE_OPEN, NONE_KNOWN, NONE_RECORDED].some((text) => known.has(`Faults: ${text}`));
+        const whole = linesOf(sign, await answer(w, sign)), none = whole.some((l) => [NONE_OPEN, NONE_KNOWN, NONE_RECORDED].includes(l.text));
         for (const broken of ['FROM health_check_results WHERE check_key IN', 'state, run_trigger', 'step_detail IS NOT NULL', 'FROM maintenance_snapshots', 'FROM incidents', 'FROM incident_events', 'FROM reliability_episodes']) {
-            const fresh = linesOf(sign, await answer(w, sign, { broken })).map((l) => `${l.label}: ${l.text}`).filter((line) => ![...known].some((whole) => whole.startsWith(line))); // the same line, or without its last sentence
-            for (const line of fresh) {
-                // weaker, and still so: that none was known, and that the kiosk closed a fault, without what its checks had found
-                if ((none && [NONE_KNOWN, NONE_RECORDED].some((text) => line.endsWith(text))) || known.has(line.replace(' by the kiosk itself.', '. The checks had not found it any more.'))) continue;
-                assert.match(line, /could not be read/, `${name}, without ${broken}: ${line}`);
+            const lines = linesOf(sign, await answer(w, sign, { broken }));
+            for (const l of lines) for (const text of sentences(l)) {
+                const own = whole.filter((k) => k.label === l.label && k.id === l.id).flatMap(sentences);
+                if (/could not be read/.test(text)) { told++; continue; }
+                // weaker, and still so: that none was known, and who closed a fault without what its checks had found
+                const weaker = (none && [NONE_KNOWN, NONE_RECORDED].includes(text)) || (own.includes(CLOSED) && own.includes(text.replace(' by the kiosk itself.', '.')));
+                assert.ok(own.includes(text) || weaker, `${name}, without ${broken}: ${l.label}: ${text}`);
             }
-            told += fresh.length;
+            const gone = whole.filter((l) => l.id && !lines.some((k) => k.id === l.id));
+            assert.ok(!gone.length || lines.some((l) => l.label === 'Faults' && /could not be read/.test(l.text)), `${name}, without ${broken}: a fault is missing without a word`);
         }
     }
-    assert.ok(told > 300, `${told} lines say that something could not be read`);
+    assert.ok(told > 300, `${told} sentences say that something could not be read`);
 });
 // <Jun Kai end>
