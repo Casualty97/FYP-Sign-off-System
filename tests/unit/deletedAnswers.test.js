@@ -55,6 +55,7 @@ async function fresh(mode = 'both') {
     if (mode !== 'both') { store.setStorageMode(mode); await store.reloadCache(); }
     assert.deepEqual([inFile().length, inTable().length], [4, 4]);
 }
+const holdDelete = (t, held, code = 'EBUSY') => { const rm = fs.rmSync; t.mock.method(fs, 'rmSync', (file, ...rest) => { if (file === FILE && held()) throw errorOf(code); return rm(file, ...rest); }); };
 const OTHERS = ['more trees', 'the queue was long'];
 
 test('a deleted record leaves none of its words with the AI reports, in every storage mode', async () => {
@@ -129,6 +130,79 @@ test('a file that is held is tried again, and when it stays held the answer says
     assert.equal(store.notClearedText(''), '');
 });
 
+// a server that starts new knows only what is in the file and in the table
+async function restarted(work) {
+    const name = require.resolve('../../backend/features/analysis/cacheStore'), before = require.cache[name];
+    delete require.cache[name];
+    try { return await work(require(name)); } finally { require.cache[name] = before; }
+}
+
+test('a file that was held does not bring the words back after a restart', async (t) => {
+    let held = false;
+    const write = fs.writeFileSync, NOTE = `${FILE}.held`;
+    t.mock.method(fs, 'writeFileSync', (file, ...rest) => { if (file === FILE && held) throw errorOf('EBUSY'); return write(file, ...rest); });
+    holdDelete(t, () => held);
+    for (const mode of ['both', 'json', 'database']) {
+        await fresh(mode);
+        held = true;
+        assert.deepEqual(await remove([1]), [1, 'EBUSY']);
+        assert.equal(fs.readFileSync(NOTE, 'utf8'), '', 'the note holds no words');
+        await restarted(async (next) => {
+            await next.ensureReady().catch(() => {});
+            assert.equal((await next.getMany('qwen', 'qwen2.5:3b', [RUDE]).catch(() => new Map())).size, 0, `${mode}, held after the start too`);
+        });
+        held = false;
+        await restarted(async (next) => {
+            next.setStorageMode('both');
+            await next.reloadCache();
+            assert.deepEqual([inTable(), inFile().filter((text) => !OTHERS.includes(text)), fs.existsSync(NOTE)], [OTHERS, [], false], `${mode}, let go`);
+        });
+    }
+    // no restart: the next save writes the words out of the file, and the note goes
+    await fresh('both');
+    held = true;
+    await remove([1]);
+    held = false;
+    await store.saveMany([answered(LONG)]);
+    assert.deepEqual([inFile(), fs.existsSync(NOTE)], [OTHERS, false]);
+    // database mode filters the file itself. With the note nobody knows whose words are in it, so the whole file goes
+    await fresh('database');
+    held = true;
+    await remove([1]);
+    held = false;
+    assert.deepEqual(await remove([2]), [1, '']);
+    assert.deepEqual([fs.existsSync(FILE), fs.existsSync(NOTE), inTable()], [false, false, []]);
+});
+
+test('there never was a file: a folder that cannot be written is no reason to warn', async (t) => {
+    await fresh();
+    fs.rmSync(FILE);
+    const write = fs.writeFileSync;
+    t.mock.method(fs, 'writeFileSync', (file, ...rest) => { if (String(file).startsWith(paths.CACHE)) throw errorOf('EACCES'); return write(file, ...rest); });
+    assert.deepEqual(await remove([1]), [1, '']);
+    // a folder that nobody can look into is one
+    t.mock.method(fs, 'statSync', () => { throw errorOf('EACCES'); });
+    assert.deepEqual(await remove([2]), [1, 'EACCES']);
+});
+
+test('a report that saves other answers does not hold up a deletion, and what it stored in the same moment goes too', async () => {
+    await fresh();
+    const seen = [];
+    db.before = (sql) => { if (/^DELETE FROM feedback_analysis_cache/.test(sql)) seen.push(sql); return null; };
+    db.onCommit = (commit) => { commit(); db.exec("INSERT INTO feedback_analysis_cache (cache_key, normalized_text) VALUES ('late', 'my teacher mei was rude')"); };
+    assert.deepEqual(await remove([1]), [1, '']);
+    db.before = () => null;
+    assert.deepEqual([inTable(), seen.length > 1, seen.every((sql) => /WHERE cache_key IN/.test(sql))], [OTHERS, true, true], 'only the own rows are locked');
+});
+
+test('the hidden sign offs of a visitor who goes too leave no words either', async () => {
+    await fresh();
+    db.add('feedback', { id: 3, user_id: 1, comment: 'Hidden words', is_active: 0, created_at: '2026-01-01 00:00:00' });
+    await store.saveMany([answered('Hidden words')]);
+    await new Promise((resolve, reject) => { deletedCounts.deleteWhere('feedback', 'id IN (?)', [[1]], (error) => (error ? reject(error) : resolve()), 'NOT EXISTS (SELECT 1 FROM feedback WHERE user_id = users.id AND is_active = 1)'); });
+    assert.deepEqual([db.rows('SELECT id FROM users').map((row) => row.id), inFile(), inTable()], [[2], OTHERS, OTHERS]);
+});
+
 test('a damaged file that no mode can use goes, and a database without the table is no fault', async () => {
     await fresh('database');
     fs.writeFileSync(FILE, `{"entries": {"a": {"normalizedText": "${'my teacher mei was rude'}"`);
@@ -148,6 +222,7 @@ test('a load that failed is tried again, and no deletion waits for it', async (t
     const write = fs.writeFileSync;
     let held = true;
     t.mock.method(fs, 'writeFileSync', (file, ...rest) => { if (file === FILE && held) throw errorOf('EACCES'); return write(file, ...rest); });
+    holdDelete(t, () => held, 'EACCES');
     await assert.rejects(store.reloadCache(), { code: 'EACCES' });
     assert.deepEqual(await remove([1]), [1, 'EACCES']);
     held = false;

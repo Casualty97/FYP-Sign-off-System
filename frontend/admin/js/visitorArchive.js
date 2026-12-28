@@ -23,7 +23,7 @@ let vaUnlockedUntil = 0;
 let vaUnlockedAt = 0;         // when the last password was accepted; an overview asked for before that is out of date
 let vaUnlockNext = null;      // { action: 'view' | 'download' | 'reload', runId } once the password is accepted
 let vaDeleteRunId = null;
-let vaDeleteGone = false;      // the unfinished file was not in its folder when the window looked
+let vaDeleteSays = {};         // what the delete window said about the file; the server looks whether it is still true
 let vaUnused = null;          // the last answer about the photos that belong to no submission
 let vaUnusedAskedAt = 0;      // when it was asked for; 0 asks again with the next load of the page
 let vaUnusedAsking = false;
@@ -1106,6 +1106,13 @@ function vaUseDefaultFolder() {
 // An archive that was cut off can leave a file with visitor data behind
 const vaIsLeft = (run) => VA_END_STATES.includes(run.status) && (run.file || {}).state === 'partial';
 const vaLeftText = (run) => `An unfinished file with visitor data may still be in the folder ${run.file.folder}. Its name starts with ${run.file.name}. Connect the drive of this folder if it is not there, then press Delete file.`;
+const VA_ONLY_WHEN_GONE = 'When the unfinished file is on another drive, connect that drive and open this window again. Press Delete file only when you know that it is gone already: nothing is deleted then, and the history no longer names it.';
+const VA_LEFT_TEXT = {
+    unfinished: 'This file was never finished. It can hold names, pledges and photos. This archive deleted no records from the database.',
+    unknown: 'The file with this name cannot be read now, so it is not known to which archive it belongs. It is not deleted here.',
+    other: `The file with this name in the folder belongs to another archive, and it stays. ${VA_ONLY_WHEN_GONE}`,
+    missing: `The unfinished file is not in this folder now. ${VA_ONLY_WHEN_GONE}`
+};
 
 function vaRunRow(run) {
     const c = run.counts || {};
@@ -1149,7 +1156,7 @@ function vaRenderHistory(failed) {
     const runs = Number(totals.runs || 0);
     vaSetText('va-history-totals', vaHistoryTotals(totals));
     const unfinished = Number((vaData && vaData.unfinishedFiles) || 0);
-    if (unfinished) vaSetText('va-history-totals', `${vaHistoryTotals(totals)} · ${vaPlural(unfinished, 'unfinished file')} may be left`);
+    if (unfinished) vaSetText('va-history-totals', `${vaHistoryTotals(totals)} · ${vaPlural(unfinished, 'unfinished file')}`);
     if (failed && !vaRuns.length) {
         const text = failed === 'overview' ? 'History not loaded yet.' : 'The history could not be loaded. The page tries again every 30 seconds.';
         body.innerHTML = `<tr><td colspan="6" class="ui-empty">${escapeHtmlSafe(text)}</td></tr>`;
@@ -2134,7 +2141,7 @@ function vaOpenDelete(runId) {
     if (!run) return;
     const file = run.file || {};
     vaDeleteRunId = runId;
-    vaDeleteGone = false;
+    vaDeleteSays = {};
     vaSetText('va-delete-name', file.name || 'Archive file');
     vaSetText('va-delete-detail', [file.size ? vaBytes(file.size) : '', file.folder || ''].filter(Boolean).join(' · '));
     vaShowCopies(runId);
@@ -2154,13 +2161,12 @@ async function vaShowCopies(runId) {
     note.textContent = 'Checking whether the records in this file are still in the database. One moment.';
     const { there, total, left } = await vaRequest(`/api/admin/visitor-archive/runs/${runId}/copies`).catch(() => ({}));
     if (runId !== vaDeleteRunId) return; // the window shows another file by now
-    vaDeleteGone = left === 'missing';
-    if (vaDeleteGone) note.textContent = 'The unfinished file is not in this folder now. When it is on another drive, connect that drive and open this window again. Press Delete file only when you know that the file is gone already.';
-    else if (left) note.textContent = 'This file was never finished, so it cannot be opened, but it can hold names, pledges and photos. This archive deleted no records from the database.';
+    if (left === 'missing' || left === 'other') vaDeleteSays.gone = true;
+    if (VA_LEFT_TEXT[left]) note.textContent = VA_LEFT_TEXT[left];
     else if (total === undefined) note.textContent = 'It could not be checked whether the records in this file are still in the database. This file may be the only copy left.';
     else if (there === total) note.textContent = 'The records in this file are still in the database. Photos and emails were not checked.';
     else note.textContent = there ? `Only ${there} of the ${total} records in this file ${there === 1 ? 'is' : 'are'} still in the database, so this file may be the only copy of the rest.` : 'The records in this file are not in the database any more, so this file may be the only copy left.';
-    note.classList.toggle('ui-note-warn', left ? vaDeleteGone : total === undefined || there !== total);
+    note.classList.toggle('ui-note-warn', left ? left !== 'unfinished' : total === undefined || there !== total);
     button.disabled = false;
 }
 
@@ -2175,15 +2181,14 @@ async function vaSubmitDelete(event) {
     }
     const button = document.getElementById('va-delete-submit');
     const runId = vaDeleteRunId;
-    const gone = vaDeleteGone;
     button.disabled = true;
     try {
-        const data = await vaRequest(`/api/admin/visitor-archive/runs/${runId}/file`, 'DELETE', { password: input.value, ...(gone && { gone }) });
+        const data = await vaRequest(`/api/admin/visitor-archive/runs/${runId}/file`, 'DELETE', { password: input.value, ...vaDeleteSays });
         input.value = '';
         // the row is redrawn first, so the focus lands on the history heading instead of a button that is gone
         vaReplaceRun(data.run);
         vaCloseDialog('va-delete-dialog', () => {
-            const text = gone ? 'The history now says that this file is gone' : 'The archive file was deleted';
+            const text = vaDeleteSays.gone ? 'The history no longer names this file' : 'The archive file was deleted';
             showNotification(text, 'success');
             vaAnnounce(`${text}.`);
             vaLoad();

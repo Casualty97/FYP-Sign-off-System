@@ -322,9 +322,9 @@ async function runJob(job) {
 
 // write <name>.partial -> check it -> rename -> sidecar; any error removes every file of this run (job.cleared: for sure)
 async function writeAndCheck(job) {
-    let finalPath = path.join(job.folder, job.fileName);
+    const finalPath = path.join(job.folder, job.fileName);
     const partial = `${finalPath}.partial`;
-    let sidecar = `${finalPath}.sha256`;
+    const sidecar = `${finalPath}.sha256`;
     const place = await leftFiles.placeOf(job.folder);
     try {
         await setStage(job.runId, 'writing');
@@ -344,8 +344,8 @@ async function writeAndCheck(job) {
         job.fileSize = written.size;
     } catch (error) {
         // another server may have finished the file by now, so only the unfinished one of this server goes
-        if (error.takenOver) finalPath = sidecar = partial;
-        job.cleared = await leftFiles.clear(job.folder, [partial, finalPath, sidecar], async () => (await leftFiles.placeOf(job.folder)) === place);
+        const mine = { id: job.runId, started_at: job.startedAt, folder: job.folder, file_name: job.fileName };
+        job.cleared = await leftFiles.clear(mine, async () => (await leftFiles.placeOf(job.folder)) === place, !error.takenOver);
         throw error;
     }
 }
@@ -516,7 +516,7 @@ async function recoverRow({ id, stage }, job = null) {
     if (row.status === 'running') {
         if (check && check.ok) return end('saved', row.delete_records ? 'Stopped before the delete step. This archive deleted nothing.' : null);
         // before the stage "writing" there was no file yet
-        const cleared = !finalPath || await leftFiles.clear(row.folder, leftFiles.filesOf(row), async () => stage === 'collecting' || leftFiles.inDataFolder(row.folder));
+        const cleared = !finalPath || await leftFiles.clear(row, async () => stage === 'collecting' || leftFiles.inDataFolder(row.folder));
         return end('interrupted', 'The archive stopped before its file was finished. Nothing was deleted.', { file_state: cleared ? 'none' : leftFiles.LEFT });
     }
     if (!check || !check.ok) {
@@ -628,7 +628,7 @@ async function removeArchiveFile(row, fileState) {
         await fs.promises.rm(file, { force: true, maxRetries: 5 });
         await fs.promises.rm(`${file}.sha256`, { force: true, maxRetries: 5 });
     }
-    await patient(() => query('UPDATE visitor_archives SET ? WHERE id = ?', [{ file_state: fileState, file_deleted_at: new Date() }, row.id])).catch(() => { throw httpError(503, 'The archive file was deleted, but its line in the history could not be changed. Press Delete again later.'); });
+    await patient(() => query('UPDATE visitor_archives SET ? WHERE id = ?', [{ file_state: fileState, file_deleted_at: new Date() }, row.id])).catch(() => { throw Object.assign(httpError(503, 'The archive file was deleted, but its line in the history could not be changed. Press Delete again later.'), { fileGone: true }); });
 }
 
 // Finished runs whose zip is past the keep period (keepFiles.amount 0 keeps them forever)

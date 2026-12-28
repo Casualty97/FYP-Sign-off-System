@@ -171,6 +171,7 @@ async function presentFile(row) {
     const file = runner.archivePath(row);
     if (row.file_state === 'deleted') throw httpError(404, 'The archive file was deleted.');
     if (row.file_state === 'expired') throw httpError(404, 'The archive file was deleted when its keep period ended.');
+    if (row.file_state === leftFiles.LEFT && await leftFiles.look(row) === 'whole') return file; // <Jun Kai/>
     if (row.file_state !== 'present' || !file) throw httpError(404, 'This run has no archive file.');
     if (!(await files.pathExists(file))) throw httpError(404, 'The archive file is missing.');
     return file;
@@ -459,13 +460,35 @@ router.post('/runs/:id/decrypt', auth.requireAuth, auth.requireAdmin, requireUnl
     } catch (error) { fail(res, error, 'decrypt'); }
 });
 
+// <Jun Kai start>
+// What an archive that was cut off left in its folder. A zip that was finished after all is the business of the two routes
+// below, like every archive file: it can be the only copy
+router.get('/runs/:id/copies', auth.requireAuth, auth.requireAdmin, async (req, res, next) => {
+    try {
+        const row = await loadRun(req);
+        const left = row.file_state === leftFiles.LEFT ? await leftFiles.look(row) || 'missing' : 'whole';
+        return left === 'whole' ? next() : res.json({ success: true, left });
+    } catch (error) { return fail(res, error, 'copies'); }
+});
+
+router.delete('/runs/:id/file', auth.requireAuth, auth.requireAdmin, async (req, res, next) => {
+    try {
+        const row = await loadRun(req), { password, gone } = req.body || {}; // gone: staff know that the file is gone, so nothing is deleted
+        if (row.file_state !== leftFiles.LEFT) return next();
+        res.locals.whole = gone !== true && await leftFiles.look(row) === 'whole';
+        if (res.locals.whole) return next();
+        await checkPassword(req, password, 'delete-file');
+        await leftFiles.remove(row, gone === true, (action) => logAudit(action, req.session.user.username, 'visitor_archive', row.id, req));
+        return res.json({ success: true, run: await runner.describeRun(await runner.getRunRow(row.id)) });
+    } catch (error) { return fail(res, error, 'file delete'); }
+});
+// <Jun Kai end>
+
 // How many records of the file are still in the database, by number and time (emptied tables give the same numbers again). A visitor counts alone only without a sign off here
 router.get('/runs/:id/copies', auth.requireAuth, auth.requireAdmin, async (req, res) => {
     try {
         const row = await loadRun(req);
-        const left = row.file_state === leftFiles.LEFT ? await leftFiles.look(row) : null;
-        if (left && left !== 'whole') return res.json({ success: true, left });
-        const { feedback, lostFound, visitors } = await writer.readArchiveData(left ? leftFiles.zipOf(row) : await presentFile(row));
+        const { feedback, lostFound, visitors } = await writer.readArchiveData(await presentFile(row));
         if (feedback.length !== row.feedback_count || lostFound.length !== row.lost_found_count || visitors.length !== row.visitor_count) throw new Error('records are missing in the file');
         const signedOff = new Set(feedback.map((f) => f.user_id));
         const files = { feedback, lost_found_reports: lostFound, users: visitors.filter((v) => !signedOff.has(v.id)) };
@@ -485,16 +508,16 @@ router.delete('/runs/:id/file', auth.requireAuth, auth.requireAdmin, async (req,
     try {
         const row = await loadRun(req);
         if (runner.ACTIVE_STATUSES.includes(row.status)) throw httpError(409, 'Wait until this archive has finished.');
-        const left = row.file_state === leftFiles.LEFT;
-        if (row.file_state !== 'present' && !left) throw httpError(404, 'This archive has no file to delete.');
+        if (row.file_state !== 'present' && !res.locals.whole) throw httpError(404, 'This archive has no file to delete.'); // <Jun Kai/> whole
         await checkPassword(req, req.body ? req.body.password : undefined, 'delete-file');
-        const gone = left && req.body.gone === true; // the unfinished file is known to be gone, so nothing is deleted
-        if (left) await leftFiles.remove(row, gone);
-        else await runner.removeArchiveFile(row, 'deleted'); // 409 when the drive of the folder is not plugged in
+        await runner.removeArchiveFile(row, 'deleted'); // 409 when the drive of the folder is not plugged in
         if (viewCache && viewCache.key.startsWith(`${row.id}:`)) viewCache = null;
-        logAudit(gone ? 'VISITOR_ARCHIVE_FILE_GONE' : 'VISITOR_ARCHIVE_DELETE_FILE', req.session.user.username, 'visitor_archive', row.id, req);
+        logAudit('VISITOR_ARCHIVE_DELETE_FILE', req.session.user.username, 'visitor_archive', row.id, req);
         res.json({ success: true, run: await runner.describeRun(await runner.getRunRow(row.id)) });
-    } catch (error) { fail(res, error, 'file delete'); }
+    } catch (error) {
+        if (error.fileGone) logAudit('VISITOR_ARCHIVE_DELETE_FILE', req.session.user.username, 'visitor_archive', Number(req.params.id), req); // <Jun Kai/>
+        fail(res, error, 'file delete');
+    }
 });
 
 // Photos that belong to no sign off: how many there are, and the button that deletes them

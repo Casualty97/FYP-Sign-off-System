@@ -161,9 +161,11 @@ function deleteWhere(table, where, params, callback, visitors = null) {
                 const count = await deleteCounted({ all, run }, table, ids);
                 for (const part of visitors ? chunks([...new Set(rows.map((row) => row.user_id))]) : []) {
                     const left = await all(`SELECT id FROM users WHERE id IN (?) AND ${visitors} FOR UPDATE`, [part]);
+                    // their hidden sign offs go with them
+                    if (left.length) texts.push(...await typedTexts({ all }, (await all('SELECT id FROM feedback WHERE user_id IN (?)', [left.map((user) => user.id)])).map((row) => row.id)));
                     await deleteCounted({ all, run }, 'users', left.map((user) => user.id));
                 }
-                const notCleared = await forget(texts, run);
+                const notCleared = await forget(texts, all);
                 await checkpoint();
                 return Object.assign(sent, { count, ids, texts, notCleared });
             })().then((result) => { finish(null, result); }, (error) => { finish(error); });
@@ -173,8 +175,8 @@ function deleteWhere(table, where, params, callback, visitors = null) {
         if (await patient(() => stillThere(table, sent.ids), 15 * 1000, 500).catch(() => { throw error; })) throw Object.assign(new Error(error.message), { nothingDeleted: true });
         return sent;
     }).then(async (result) => {
-        // once more: an analysis that read the records just before the commit must not store them again either
-        result.notCleared = await forget(result.texts, async () => {}).catch(() => result.notCleared);
+        // once more, the table too: an analysis that read the records just before the commit must not store them again either
+        result.notCleared = await forget(result.texts).catch(() => result.notCleared);
         return result;
     }).then((result) => callback(null, result.count, result.ids, result.notCleared), (error) => callback(error))
         .catch((error) => console.error(`Deleted record counts: the caller failed after the delete (${error.message})`));

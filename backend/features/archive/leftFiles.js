@@ -1,67 +1,88 @@
 // Owner: Role 3, Jun Kai.
 // An archive that is cut off (the server stops, the drive is pulled out) can leave an unfinished file with names, pledges and
 // photos. When it is not sure that the file is gone, the row of the run says so (file_state LEFT), the page names the file and
-// staff can delete it there. Such a file is never the only copy: records are deleted only after their zip was finished.
+// staff can delete it there. A finished zip with the same name can be the only copy of another archive, so only its own goes.
 // <Jun Kai start>
 const fs = require('fs');
 const path = require('path');
 const db = require('../../core/db');
 const paths = require('../../core/paths');
+const writer = require('./visitorWriter');
 const { patient } = require('./runLock');
 
 const LEFT = 'partial';
 const query = async (sql, params) => (await db.pool.promise().query(sql, params))[0];
 const zipOf = (row) => path.join(row.folder, row.file_name);
-const filesOf = (row) => [`${zipOf(row)}.partial`, zipOf(row), `${zipOf(row)}.sha256`];
-const refusal = (message) => Object.assign(new Error(message), { status: 409 });
+const refusal = (message, status = 409) => Object.assign(new Error(message), { status });
+const rm = (file) => fs.promises.rm(file, { maxRetries: 5 }); // Windows can hold a new file for a moment. No force: a file that is not there was not deleted
 
 // Tells two drives apart that get the same letter one after the other
 const placeOf = (folder) => fs.promises.stat(folder).then((stat) => `${stat.dev}:${stat.ino}`, () => null);
 
-// The names of these files that are in the folder now, or null when nobody can look into it
-async function namesThere(folder, files) {
-    const names = await fs.promises.readdir(folder).catch(() => null);
-    return names && files.map((file) => path.basename(file)).filter((name) => names.includes(name));
+// Whether the finished zip with this name is the one of this run. null: it cannot be read, so nobody knows
+async function isOwn(row) {
+    const manifest = await writer.readArchiveData(zipOf(row)).then((data) => data.manifest, () => null);
+    if (!manifest || !manifest.createdAt) return null;
+    return manifest.archiveId === row.id && Math.abs(new Date(manifest.createdAt) - new Date(row.started_at)) <= 1000; // the row has no milliseconds
+}
+
+// What is in the folder of a run that did not finish: 'whole' (its zip was finished after all), 'unfinished', 'unknown' (a zip
+// that cannot be read), 'other' (only the zip of another archive), 'missing', or null when nobody can look into the folder
+async function look(row) {
+    const names = await fs.promises.readdir(row.folder).catch(() => null);
+    if (!names) return null;
+    const zip = names.includes(row.file_name);
+    const own = zip && await isOwn(row);
+    if (own) return 'whole';
+    if (names.includes(`${row.file_name}.partial`)) return 'unfinished';
+    return own === null ? 'unknown' : zip ? 'other' : 'missing';
 }
 
 // Deletes the files of a run that did not finish. True when it is sure that none is left. sure(): asked when there was
-// nothing to delete, because the files may be on another drive then
-async function clear(folder, files, sure) {
+// nothing to delete, because the files may be on another drive then. zipToo: false when another server may have finished it
+async function clear(row, sure, zipToo = true) {
     let deleted = false;
-    for (const file of files) await fs.promises.rm(file).then(() => { deleted = true; }, () => {});
-    const there = await namesThere(folder, files);
-    return !!there && !there.length && (deleted || await sure());
+    const go = (file) => rm(file).then(() => { deleted = true; }, () => {});
+    await go(`${zipOf(row)}.partial`);
+    if (zipToo && await isOwn(row)) {
+        await go(zipOf(row));
+        await rm(`${zipOf(row)}.sha256`).catch(() => {}); // it holds no visitor data
+    }
+    return ['missing', 'other'].includes(await look(row)) && (deleted || await sure());
 }
 
 // The data folder is never on a drive that is pulled out, so a file that is not there is gone
 const inDataFolder = (folder) => !path.relative(paths.DATA, folder).startsWith('..') && !path.isAbsolute(path.relative(paths.DATA, folder));
 
-// What the page has to know before staff delete it: 'whole' (the zip was finished after all), 'unfinished', or 'missing'
-async function look(row) {
-    const there = await namesThere(row.folder, filesOf(row));
-    if (!there || !there.length) return 'missing';
-    return there.includes(row.file_name) ? 'whole' : 'unfinished';
-}
-
-// Deletes what is left of a run. gone: the one at the page knows that the file does not exist any more (the drive is broken, or
-// somebody deleted it by hand). Nothing was deleted then, so the row says "none", and findForgotten() still finds the file later
-async function remove(row, gone) {
-    const files = filesOf(row);
-    const there = await namesThere(row.folder, files);
-    if (!there || !there.length) {
-        if (!gone) throw refusal(`The unfinished file is not in the folder ${row.folder} now. Connect the drive that holds it, then open this window again.`);
-        return mark(row, { file_state: 'none' });
+// Deletes the unfinished file of a run. gone: the one at the page knows that it does not exist any more (the drive is broken,
+// or somebody deleted it by hand). Nothing was deleted then, so the row says "none", and findForgotten() still finds the file
+// later. log(action): the line for the audit log
+async function removeNow(id, gone, log) {
+    const [row] = await query('SELECT * FROM visitor_archives WHERE id = ?', [id]);
+    if (!row || row.file_state !== LEFT) throw refusal('Somebody else has changed this line of the history. Close this window and look at the history.');
+    const left = await look(row);
+    const away = `The unfinished file is not in the folder ${row.folder} now. Connect the drive that holds it, then open this window again.`;
+    if (left === 'unknown') throw refusal(`The file ${row.file_name} in the folder ${row.folder} cannot be read, so it is not known to which archive it belongs. It was not deleted. Delete it by hand when you know what it is.`);
+    if (gone) {
+        if (left === 'unfinished' || left === 'whole') throw refusal('The file is in its folder now. Close this window and open it again.');
+        await mark(id, { file_state: 'none' }, 'The history');
+        return log('VISITOR_ARCHIVE_FILE_GONE');
     }
-    if (gone) throw refusal('The file is in its folder now. Close this window and open it again.');
-    let code = '';
-    for (const file of files) await fs.promises.rm(file, { force: true }).catch((error) => { code = error.code || error.message; });
-    const still = await namesThere(row.folder, files);
-    if (!still || still.length) throw refusal(`The unfinished file could not be deleted (${code || 'the folder does not answer'}). Another program may have it open. Try again in a minute.`);
-    return mark(row, { file_state: 'deleted', file_deleted_at: new Date() });
+    if (left !== 'unfinished') throw refusal(away);
+    await rm(`${zipOf(row)}.partial`).catch(({ code, message }) => { throw refusal(code === 'ENOENT' ? away : `The unfinished file could not be deleted (${code || message}). Another program may have it open. Try again in a minute.`); });
+    log('VISITOR_ARCHIVE_DELETE_FILE'); // it is gone, also when the history cannot be changed now
+    return mark(id, { file_state: 'deleted', file_deleted_at: new Date() }, 'The unfinished file was deleted, but the history');
 }
 
-const mark = (row, fields) => patient(() => query('UPDATE visitor_archives SET ? WHERE id = ?', [fields, row.id]))
-    .catch(() => { throw Object.assign(new Error('The history could not be changed, because the database did not answer. Open this window again later.'), { status: 503 }); });
+const turns = {}; // by run: two admins can press the button at the same moment
+function remove({ id }, gone, log) {
+    const mine = Promise.resolve(turns[id]).then(() => removeNow(id, gone, log));
+    turns[id] = mine.catch(() => {});
+    return mine;
+}
+
+const mark = (id, fields, what) => patient(() => query('UPDATE visitor_archives SET ? WHERE id = ?', [fields, id]))
+    .catch(() => { throw refusal(`${what} could not be changed, because the database did not answer. Open this window again later.`, 503); });
 
 let looking = false; // a drive that hangs must not collect one question after the other
 
@@ -70,16 +91,18 @@ async function findForgotten() {
     if (looking) return;
     looking = true;
     try {
-        // a name that a finished archive has is the file of that archive
-        const rows = await query(`SELECT id, folder, file_name FROM visitor_archives WHERE file_state = 'none' AND status IN ('failed', 'interrupted') AND folder IS NOT NULL
-            AND file_name NOT IN (SELECT file_name FROM visitor_archives WHERE file_state = 'present' AND file_name IS NOT NULL)`, []);
+        // taken: a zip with this name that cannot be read just now is more likely the one of that finished archive
+        const rows = await query(`SELECT id, folder, file_name, started_at, EXISTS (SELECT 1 FROM visitor_archives p WHERE p.file_state = 'present' AND p.file_name = v.file_name) AS taken
+            FROM visitor_archives v WHERE file_state = 'none' AND status IN ('failed', 'interrupted') AND folder IS NOT NULL AND file_name IS NOT NULL
+            AND NOT EXISTS (SELECT 1 FROM visitor_archives r WHERE r.file_name = v.file_name AND r.status NOT IN ('done', 'saved', 'failed', 'interrupted'))`, []);
         for (const row of rows) {
-            if (await look(row) !== 'missing') await query("UPDATE visitor_archives SET file_state = ? WHERE id = ? AND file_state = 'none'", [LEFT, row.id]);
+            const left = await look(row);
+            if (left === 'whole' || left === 'unfinished' || (left === 'unknown' && !row.taken)) await query("UPDATE visitor_archives SET file_state = ? WHERE id = ? AND file_state = 'none'", [LEFT, row.id]);
         }
     } catch (error) {
         console.debug(`Visitor archive: no look for unfinished files (${error.code || error.message})`);
     } finally { looking = false; }
 }
 
-module.exports = { LEFT, zipOf, filesOf, placeOf, clear, inDataFolder, look, remove, findForgotten };
+module.exports = { LEFT, placeOf, clear, inDataFolder, look, remove, findForgotten };
 // <Jun Kai end>

@@ -228,17 +228,153 @@ test('a finished zip that was left behind is checked for the only copy, like eve
     assert.deepEqual((await ask('GET', `${id}/copies`)).body, { success: true, there: 1, total: 1 });
     db.exec('DELETE FROM feedback');
     assert.deepEqual((await ask('GET', `${id}/copies`)).body, { success: true, there: 0, total: 1 });
+    assert.deepEqual([(await remove(id, { gone: true })).status, fs.readdirSync(ZIPS).length], [409, 2], 'the window said that it is gone, and it is there');
     assert.deepEqual([(await remove(id)).status, fs.readdirSync(ZIPS)], [200, []], 'its checksum file too');
 });
 
-test('the database goes away right after the file was deleted: the history is put right at the next try', async () => {
+// a cut off archive and a finished one of the same minute have the same name when they were on two drives. The second drive is
+// in the place of the first one now
+async function sameName(more = {}) {
+    const done = await run(ZIPS);
+    const cut = db.add('visitor_archives', { started_at: WHEN, trigger_type: 'manual', started_by: 'staff', status: 'failed', stage: 'finished', folder: ZIPS, file_name: row(done).file_name, file_state: 'partial', ...more });
+    assert.deepEqual([how(done), records()], [['done', 'present'], 0], 'the zip is the only copy');
+    return { done, cut, files: [row(done).file_name, `${row(done).file_name}.sha256`] };
+}
+
+test('the finished zip of another archive with the same name is never deleted', async () => {
+    fresh();
+    const { done, cut, files } = await sameName();
+    assert.deepEqual((await ask('GET', `${cut}/copies`)).body, { success: true, left: 'other' });
+    const refused = await remove(cut);
+    assert.deepEqual([refused.status, how(cut), how(done), fs.readdirSync(ZIPS)], [409, ['failed', 'partial'], ['done', 'present'], files]);
+    // its own unfinished file beside that zip goes alone
+    fs.writeFileSync(path.join(ZIPS, partial(cut)), 'names');
+    assert.equal((await ask('GET', `${cut}/copies`)).body.left, 'unfinished');
+    assert.deepEqual([(await remove(cut)).status, how(cut), fs.readdirSync(ZIPS)], [200, ['failed', 'deleted'], files]);
+    // staff know that the unfinished file is gone: only the history changes
+    db.exec(`UPDATE visitor_archives SET file_state = 'partial' WHERE id = ${cut}`);
+    assert.deepEqual([(await remove(cut, { gone: true })).status, how(cut), fs.readdirSync(ZIPS)], [200, ['failed', 'none'], files]);
+    await recover();
+    assert.deepEqual(how(cut), ['failed', 'none'], 'the zip of another archive is not offered later either');
+    // an emptied database gives the same number again
+    db.exec(`DELETE FROM visitor_archives WHERE id = ${done}; UPDATE visitor_archives SET id = ${done}, file_state = 'partial' WHERE id = ${cut}`);
+    assert.deepEqual([(await remove(done)).status, fs.readdirSync(ZIPS)], [409, files], 'the time in the zip is another one');
+});
+
+test('the server was stopped while it wrote, and the zip of another archive is there now: the start keeps it', async () => {
+    fresh();
+    const { done, cut, files } = await sameName({ status: 'running', stage: 'writing', file_state: 'none' });
+    await recover();
+    assert.deepEqual([fs.readdirSync(ZIPS), how(done), how(cut)], [files, ['done', 'present'], ['interrupted', 'partial']]);
+    db.exec(`UPDATE visitor_archives SET status = 'running', stage = 'writing', file_state = 'none' WHERE id = ${cut}`);
+    fs.writeFileSync(path.join(ZIPS, partial(cut)), 'names');
+    await recover();
+    assert.deepEqual([fs.readdirSync(ZIPS), how(cut)], [files, ['interrupted', 'none']], 'its own file is gone for sure');
+});
+
+test('the server was stopped right after the zip got its name: its own zip goes, one that cannot be read stays and is named', async () => {
+    fresh();
+    const id = await run(ZIPS, { deleteAfter: false });
+    const cut = () => db.exec(`UPDATE visitor_archives SET status = 'running', stage = 'verifying', file_state = 'none' WHERE id = ${id}`);
+    const zip = path.join(ZIPS, row(id).file_name), whole = fs.readFileSync(zip);
+    cut();
+    await recover();
+    assert.deepEqual([fs.readdirSync(ZIPS), how(id)], [[], ['interrupted', 'none']]);
+
+    fs.writeFileSync(zip, whole.subarray(0, 100)); // a power cut
+    cut();
+    await recover();
+    assert.deepEqual([fs.readdirSync(ZIPS), how(id)], [[row(id).file_name], ['interrupted', 'partial']]);
+    assert.equal((await ask('GET', `${id}/copies`)).body.left, 'unknown');
+    for (const more of [{}, { gone: true }]) {
+        const refused = await remove(id, more);
+        assert.deepEqual([refused.status, fs.readdirSync(ZIPS)], [409, [row(id).file_name]]);
+        assert.match(refused.body.message || refused.body.error, /cannot be read, so it is not known to which archive it belongs\. It was not deleted/);
+    }
+    // from an older version: named too, but not when a finished archive has this name
+    db.exec(`UPDATE visitor_archives SET file_state = 'none' WHERE id = ${id}`);
+    await recover();
+    assert.deepEqual(how(id), ['interrupted', 'partial']);
+});
+
+test('Windows holds the file for a moment: every deletion tries again', async (t) => {
+    const rm = fs.promises.rm;
+    t.mock.method(fs.promises, 'rm', async (file, options = {}) => { if (options.maxRetries !== 5) throw errorOf('EBUSY'); return rm(file, options); });
+    fresh();
+    cutOff(t, () => { throw errorOf('ENOSPC'); });
+    assert.deepEqual([how(await run()), fs.readdirSync(ZIPS)], [['failed', 'none'], []]);
+    fresh();
+    const id = killed({ status: 'failed', stage: 'finished', state: 'partial' });
+    assert.deepEqual([(await remove(id)).status, fs.readdirSync(ZIPS)], [200, []]);
+});
+
+test('only a checksum file is left or held: it holds no visitor data, so nothing is named', async (t) => {
+    fresh();
+    const id = await run(ZIPS, { deleteAfter: false });
+    db.exec(`UPDATE visitor_archives SET status = 'running', stage = 'verifying', file_state = 'none' WHERE id = ${id}`);
+    cannot(t, (file) => file.endsWith('.sha256'));
+    await recover();
+    assert.deepEqual([how(id), fs.readdirSync(ZIPS)], [['interrupted', 'none'], [`${row(id).file_name}.sha256`]]);
+    await recover();
+    assert.deepEqual(how(id), ['interrupted', 'none']);
+});
+
+test('the drive is swapped right before the delete: the file is not called deleted', async (t) => {
+    fresh();
+    const id = killed({ status: 'failed', stage: 'finished', state: 'partial' });
+    const rm = fs.promises.rm;
+    t.mock.method(fs.promises, 'rm', async (...args) => { pullOut(); fs.mkdirSync(ZIPS); return rm(...args); });
+    const refused = await remove(id);
+    await settled();
+    assert.deepEqual([refused.status, how(id), audits(), fs.readdirSync(AWAY)], [409, ['failed', 'partial'], [], [partial(id)]]);
+    assert.match(refused.body.message || refused.body.error, /Connect the drive that holds it/);
+});
+
+test('two admins press the button at the same moment: one deletes, the other is told', async () => {
+    for (const second of [{}, { gone: true }]) {
+        fresh();
+        const id = killed({ status: 'failed', stage: 'finished', state: 'partial' });
+        const answers = await Promise.all([remove(id, second), remove(id)]);
+        await settled();
+        assert.deepEqual([answers.map((answer) => answer.status).sort(), how(id), fs.readdirSync(ZIPS)], [[200, 409], ['failed', 'deleted'], []]);
+        assert.match(answers.map((answer) => answer.body.message || answer.body.error || '').join(' '), /Somebody else has changed this line|The file is in its folder now/);
+        assert.deepEqual(audits(), [`VISITOR_ARCHIVE_DELETE_FILE ${id}`]);
+    }
+});
+
+test('an archive that runs now under the same name keeps its file', async () => {
+    fresh();
+    const old = killed({ status: 'failed', stage: 'finished', state: 'none' });
+    const now = db.add('visitor_archives', { started_at: WHEN, status: 'running', stage: 'writing', folder: ZIPS, file_name: row(old).file_name, file_state: 'none' });
+    const find = require('../../backend/features/archive/leftFiles').findForgotten;
+    await find();
+    assert.deepEqual(how(old), ['failed', 'none']);
+    db.exec(`DELETE FROM visitor_archives WHERE id = ${now}`);
+    await find();
+    assert.deepEqual(how(old), ['failed', 'partial']);
+});
+
+test('the database goes away right after the file was deleted: the audit log has the line, and the history is put right at the next try', async () => {
     fresh();
     const id = killed({ status: 'failed', stage: 'finished', state: 'partial' });
     db.before = (sql) => (/^UPDATE visitor_archives SET/.test(sql) ? errorOf('ER_LOCK_WAIT_TIMEOUT') : null);
     const answer = await remove(id);
-    assert.deepEqual([answer.status, how(id)], [503, ['failed', 'partial']]);
+    await settled();
+    assert.deepEqual([answer.status, how(id), audits()], [503, ['failed', 'partial'], [`VISITOR_ARCHIVE_DELETE_FILE ${id}`]]);
+    assert.match(answer.body.message || answer.body.error, /^The unfinished file was deleted, but the history could not be changed/);
     db.before = () => null;
     assert.deepEqual([(await remove(id, { gone: true })).status, how(id)], [200, ['failed', 'none']]);
+
+    // the finished zip of an archive goes another way, with the same line
+    fresh();
+    const whole = await run(ZIPS, { deleteAfter: false });
+    await settled();
+    db.exec('DELETE FROM audit_logs');
+    db.before = (sql) => (/^UPDATE visitor_archives SET/.test(sql) ? errorOf('ER_LOCK_WAIT_TIMEOUT') : null);
+    assert.equal((await remove(whole)).status, 503);
+    await settled();
+    assert.deepEqual([audits(), fs.readdirSync(ZIPS)], [[`VISITOR_ARCHIVE_DELETE_FILE ${whole}`], []]);
+    db.before = () => null;
 });
 
 test('the page names the file in the history and offers only to delete it', () => {
@@ -259,5 +395,34 @@ test('the page names the file in the history and offers only to delete it', () =
         assert.deepEqual(offered(page.vaRunRow(other)), []);
     }
     assert.deepEqual(offered(page.vaRunRow(run('present', 'done'))), ['view', 'download', 'verify', 'delete']);
+});
+
+test('the delete window says what is in the folder, and only sends "gone" when the file is not there', async () => {
+    const parts = {}, sent = [], said = [];
+    const part = (id) => (parts[id] ||= { id, value: '', textContent: '', hidden: false, open: true, classList: { warn: false, toggle(name, on) { if (name === 'ui-note-warn') this.warn = on; }, add() {}, remove() {}, contains: () => false }, setAttribute() {}, removeAttribute() {}, focus() {}, addEventListener() {}, querySelectorAll: () => [] });
+    let left;
+    const page = vm.createContext({ window: { matchMedia: () => ({ matches: true }) }, console, setTimeout: () => 0, clearTimeout() {}, escapeHtmlSafe: String, showNotification: (text) => said.push(text), sessionStorage: { getItem: () => 'staff' },
+        document: { getElementById: part, querySelector: () => null, querySelectorAll: () => [], activeElement: null },
+        fetch: async (url, { method, body }) => { if (method === 'DELETE') sent.push(JSON.parse(body)); return { ok: true, status: 200, json: async () => (method === 'DELETE' ? { success: true, run: {} } : { success: true, left }) }; } });
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '..', '..', 'frontend', 'admin', 'js', 'visitorArchive.js'), 'utf8'), page);
+    for (const name of ['vaOpenDialog', 'vaPasswordReset', 'vaAnnounce', 'vaLoad', 'vaReplaceRun']) page[name] = () => {};
+    page.vaCloseDialog = (id, done) => done();
+    vm.runInContext("vaRuns = [{ id: 1, status: 'failed', file: { name: 'a.zip', state: 'partial' } }];", page);
+    const DELETED = 'The archive file was deleted', NOTED = 'The history no longer names this file';
+    for (const [state, text, warn, gone, end] of [
+        ['unfinished', /^This file was never finished\. It can hold names, pledges and photos\. This archive deleted no records/, false, undefined, DELETED],
+        ['missing', /^The unfinished file is not in this folder now\. .*only when you know that it is gone already: nothing is deleted then/, true, true, NOTED],
+        ['other', /belongs to another archive, and it stays\. .*nothing is deleted then/, true, true, NOTED],
+        ['unknown', /cannot be read now, so it is not known to which archive it belongs\. It is not deleted here/, true, undefined, DELETED]
+    ]) {
+        left = state;
+        page.vaOpenDelete(1);
+        await settled();
+        assert.match(part('va-delete-warn').textContent, text);
+        assert.equal(part('va-delete-warn').classList.warn, warn, state);
+        part('va-delete-password').value = 'made up';
+        await page.vaSubmitDelete({ preventDefault() {} });
+        assert.deepEqual([sent.at(-1), said.at(-1)], [{ password: 'made up', ...(gone && { gone }) }, end], state);
+    }
 });
 // <Jun Kai end>
