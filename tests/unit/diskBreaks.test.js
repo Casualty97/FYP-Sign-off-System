@@ -146,7 +146,7 @@ test('the speed of the newest 24 hours leads while it goes on, and a copy that i
     assert.deepEqual([old.stale, old.left.came], [true, '']);
     // 10 GB come while only the kiosk app is closed for 12 hours
     const closed = told((t) => 400 + 0.3 * (t - sgt('16T00:00')) / DAY + 10 * Math.max(0, Math.min(1, (t - sgt('15T21:00')) / (4 * HOUR))), sgt('16T09:30'), (t) => t < sgt('15T20:00') || t >= sgt('16T08:00'));
-    assert.equal(closed.left.came, '10 GB came in the last 24 hours');
+    assert.deepEqual([closed.left.came, closed.led], ['10 GB came in the last 24 hours', 'days']);
     // on a PC with office hours a copy of Friday is among the newest 24 hours of readings on Monday, but not among the last 24 hours
     const office = work(9, 17), friday = (t) => 400 + 0.3 * (t - sgt('14T00:00')) / DAY + 20 * Math.max(0, Math.min(1, (t - sgt('11T10:00')) / (2 * HOUR)));
     const monday = told(friday, sgt('14T10:30'), office);
@@ -159,6 +159,21 @@ test('the speed of the newest 24 hours leads while it goes on, and a copy that i
     assert.ok(since.disk.newestGb >= 7, String(since.disk.newestGb));
     const freed = told((t) => log(t) + (t < sgt('11T15:00') ? 20 : 0), sgt('14T11:50'), office);
     assert.deepEqual([freed.left.kind, freed.disk.lately.gb >= 7], ['now', true], JSON.stringify(freed.disk.lately));
+});
+
+test('a copy that is over does not lead again one day later, when it lies on the border of the two days', () => {
+    // 476 GB with 100 GB free, 0.3 GB a day, the PC is always on. The copy starts on Friday at 10:00
+    const bad = [];
+    let asked = 0;
+    for (const [gb, hours] of [[30, 0.5], [30, 1], [30, 3], [40, 4], [30, 6], [60, 2]]) {
+        const used = (t) => 376 + 0.3 * (t - sgt('11T10:00')) / DAY + gb * Math.max(0, Math.min(1, (t - sgt('11T10:00')) / (hours * HOUR)));
+        for (const now of at(sgt('11T10:00') + (hours + 4) * HOUR, sgt('13T00:00'), HOUR / 2)) {
+            const disk = atNow(diskOutlook(hourly(used, () => true, now), 476, now), now);
+            asked++;
+            if (risen(disk).left.kind !== 'days') bad.push(`${gb} GB in ${hours} h, ${new Date(now + 8 * HOUR).toISOString().slice(8, 16)}: ${risen(disk).left.text}`);
+        }
+    }
+    assert.deepEqual([asked > 300, bad.length, bad.slice(0, 3)], [true, 0, []]);
 });
 
 test('an old speed never hides a date that is over, and its date does not lie in the past', () => {

@@ -476,7 +476,8 @@ function shapeOf(incident) {
 // calm: none of these at any hour of the last day, also with a margin and at the speed since the last clean up, so an open one closes.
 //   Between soon and calm nothing opens and nothing closes, or a disk that wobbles around the limit opens one after the other.
 //   It is never calm on a full disk, right after a start or a clean up (newestOf), or without a new reading for 26 hours (stale)
-// text: the answer that the pages give while this incident is open, also when it is not soon. full: only its time
+// text: the answer that the pages give while this incident is open, also when it is not soon. full: only its time, or came: what
+//   the newest 24 hours brought, when only their speed is the reason and the pages do not go by it (a copy that is over)
 // disk: what detectDisk reads. Without it the averages themselves are read, on a disk of 100 %
 const MARGIN = 1.25;
 const CALM_HOURS = 24;
@@ -507,7 +508,10 @@ function diskRise({ disk, series, now, sensitivity }) {
                 : `${card.newestGb > 0 && !card.newestOn ? ' The newest 3 hours of these readings brought little more.' : ''} The disk forecast said then that the disk ${left.kind === 'none' ? 'is not growing' : left.kind === 'days' ? `may be full in ${left.text}` : 'may be full by now'}.`;
     const no = { soon: false, text, calm: paces[paces.length - 1].known && !lately && (habit || !card.lately) && last.v < FULL_SHARE * size && forecastDays > MARGIN * limit && !wasSoon() };
     // from before the PC was off ('before'): nothing opens for it before a new hour says that it goes on, and nothing closes either
-    if (card.state !== 'learning') return left.kind === 'now' || soon || forecastDays <= limit ? { soon: true, text, full: (left.rise || left).text } : no;
+    if (card.state !== 'learning') {
+        const far = !left.rise && (left.kind === 'none' || (left.kind === 'days' && card.days > D[5]));
+        return left.kind === 'now' || soon || forecastDays <= limit ? { soon: true, text, ...(far ? { came: `${Math.round(newest.gb) || 'less than 1'} ${used.length ? 'GB' : '%'}` } : { full: (left.rise || left).text }) } : no;
+    }
     if (soon) return { soon: true, text: bySpeed(hours, inTime(day)) };
     return now3 <= NOW_DAYS ? { soon: true, text: bySpeed(NOW_HOURS, inTime(now3)) } : no;
 }
@@ -522,7 +526,8 @@ function detectDrift({ series, metric, now, sensitivity, disk }) {
     const need = metric === 'disk' ? diskRise({ disk, series: points, now, sensitivity }) : { soon: true };
     // how an open rise of the disk is told while the averages do not show it: the time of the pages, and after a long break that they are too few
     const few = !points.length || points.length < MIN_DRIFT_POINTS || points[points.length - 1].t - points[0].t < DAY;
-    const told = () => ({ 'drift:rising:disk': !points.length || !need.text || (need.soon && !need.full) ? undefined : { title: need.full ? `Disk may be full in ${need.full}` : 'Disk use went up before a break in the readings',
+    const told = () => ({ 'drift:rising:disk': !points.length || !need.text || (need.soon && !need.full && !need.came) ? undefined : { value: round1(points[points.length - 1].v),
+        title: need.full ? `Disk may be full in ${need.full}` : need.came ? `Disk use went up by ${need.came} in 24 hours` : 'Disk use went up before a break in the readings',
         explanation: `${few ? 'The averages since the break in the readings are too few to show whether the rise goes on.' : 'The averages of disk use show no clear rise any more.'} The newest one is ${saidPct(points[points.length - 1].v)}.${need.text}` } });
     // the first hours after a long time with the PC off: an open rise of the disk is only closed by what these hours show
     const early = metric === 'disk' && !need.calm && !need.none ? { held: ['drift:rising:disk'], says: told() } : {};

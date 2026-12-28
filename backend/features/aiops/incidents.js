@@ -242,12 +242,13 @@ function createEngine({ store, detect, now = () => new Date(), settings, load, a
 
     // A disk gets emptier again, so its open incident is told anew at every check: the title, the text and the numbers are the ones
     // of now, as on the pages. most: the fullest level so far. The words of its first find stay in its 'opened' event, and the
-    // severity never goes down. Nothing is written when nothing changed. evidence null: only the words are new
+    // severity never goes down. Nothing is written when nothing changed. value without evidence: the level of the words, and the
+    // numbers of its first find stay
     const isDisk = ({ detector, subject }) => detector === 'disk' || (detector === 'drift' && subject === 'disk');
-    const toldNow = (incident, { title, explanation, evidence }) => {
+    const toldNow = (incident, { title, explanation, value = valueOf(incident.evidence), evidence = { ...incident.evidence, value } }) => {
         const old = incident.evidence;
-        if (title === incident.title && explanation === incident.explanation && (!evidence || valueOf(evidence) === valueOf(old))) return {};
-        return { title, explanation, ...(evidence ? { evidence: { ...evidence, most: Math.max(...[old && old.most, valueOf(old), valueOf(evidence)].filter(Number.isFinite)) } } : {}) };
+        if (title === incident.title && explanation === incident.explanation && valueOf(evidence) === valueOf(old)) return {};
+        return { title, explanation, evidence: { ...evidence, most: Math.max(...[old && old.most, valueOf(old), valueOf(evidence)].filter(Number.isFinite)) } };
     };
 
     const mergeIncident = async (incident, anomaly, at) => {
