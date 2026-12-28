@@ -439,6 +439,23 @@ test('an outage that both the checks and the question saw is one incident, and n
     } finally { s.cleanup(); }
 });
 
+test('the visitor path runs of an outage that only the question saw open no second incident', async () => {
+    let outage = null;
+    const runs = [];
+    const s = setup({}, { maintenance: () => ({ runs, intervalSeconds: 60, lastRunAt: runs.length ? runs[runs.length - 1].at : null, outage }) });
+    try {
+        await quietly(async () => {
+            await s.minutes(6);
+            const since = s.now() + 5000;
+            runs.push(pathRun(since + 2000, 'down'), pathRun(since + 80 * 1000, 'down'));
+            s.advance(120 * 1000);
+            outage = { since, until: s.now() - 5000, failures: 30, timedOut: 0, message: 'ECONNREFUSED', lastFailedAt: s.now() - 9000 };
+            await s.runner.runNow();
+            assert.deepEqual((await s.store.list({ status: 'all' })).map((i) => [i.fingerprint, i.status, i.evidence.pathFailures]), [['services:down:database', 'resolved', 2]]);
+        });
+    } finally { s.cleanup(); }
+});
+
 // two named tablets that report every minute while the database answers; silentSince: the time of the last report of one
 // that has a fault of its own
 function reporting(s, silentSince = {}) {
