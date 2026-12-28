@@ -21,19 +21,20 @@ const rm = (file) => fs.promises.rm(file, { maxRetries: 5 }); // Windows can hol
 // Tells two drives apart that get the same letter one after the other
 const placeOf = (folder) => fs.promises.stat(folder).then((stat) => `${stat.dev}:${stat.ino}`, () => null);
 
-// What zipOwner.js reads, or {} when it has no answer after 20 seconds. Nobody waits for a program that cannot be stopped either
+// What zipOwner.js reads, or only { late } when it has no answer after 20 seconds. Nobody waits for a program that cannot be stopped either
 const ownerOf = (file) => new Promise((resolve) => {
     let timer, child;
     const done = (error, text) => { timers.clearTimeout(timer); try { resolve(error ? {} : JSON.parse(text)); } catch { resolve({}); } };
     try { child = execFile(process.execPath, [path.join(__dirname, 'zipOwner.js'), file], { windowsHide: true }, done); } catch { return resolve({}); } // too little memory
-    timer = timers.setTimeout(() => { child.kill('SIGKILL'); child.unref(); done(true); }, LIMITS.ownMs);
+    timer = timers.setTimeout(() => { child.kill('SIGKILL'); child.unref(); done(null, '{"late":true}'); }, LIMITS.ownMs);
 });
 
-// own: whether the finished zip with this name is the one of this run. null: it cannot be read, so nobody knows. gone: no such file
+// own: whether the finished zip with this name is the one of this run. null: it cannot be read, so nobody knows. gone: no such file.
+// late: the drive gave no answer
 async function whose(row) {
-    const { archiveId, createdAt, sum, gone = false } = await ownerOf(zipOf(row));
-    if (!createdAt) return { gone, own: !!(sum && row.file_sha256 && sum.startsWith(row.file_sha256)) || null }; // damaged: its checksum file can tell it
-    return { gone, own: archiveId === row.id && Math.abs(new Date(createdAt) - new Date(row.started_at)) <= 1000 }; // the row has no milliseconds
+    const { archiveId, createdAt, sum, gone = false, late = false } = await ownerOf(zipOf(row));
+    if (!createdAt) return { gone, late, own: !!(sum && row.file_sha256 && sum.startsWith(row.file_sha256)) || null }; // damaged: its checksum file can tell it
+    return { gone, late, own: archiveId === row.id && Math.abs(new Date(createdAt) - new Date(row.started_at)) <= 1000 }; // the row has no milliseconds
 }
 const isOwn = async (row) => (await whose(row)).own;
 

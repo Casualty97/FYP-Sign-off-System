@@ -179,6 +179,64 @@ test('a file that was held does not bring the words back after a restart', async
     assert.deepEqual([fs.existsSync(FILE), fs.existsSync(NOTE), inTable()], [false, false, []]);
 });
 
+// how an older version left it: the records went, and nobody cleared what they typed
+const goneBefore = (id) => db.exec(`DELETE FROM feedback_answers WHERE feedback_id = ${id}; DELETE FROM feedback WHERE id = ${id}`);
+const places = () => [inFile(), inTable()];
+
+test('words that a deletion of an older version left go at the start of the server, in every storage mode', async (t) => {
+    for (const mode of ['both', 'json', 'database']) {
+        await fresh(mode);
+        db.exec('UPDATE feedback SET is_active = 0 WHERE id = 2'); // hidden is not deleted
+        goneBefore(1);
+        assert.deepEqual(places().map((words) => words.length), [4, 4], 'they are still there');
+        await restarted(async (next) => {
+            assert.deepEqual([await next.dropOrphans(), places()], [2, [OTHERS, OTHERS]], mode);
+            assert.equal((await next.getMany('qwen', 'qwen2.5:3b', [LONG])).size, 1, `${mode}: the answer of a record that exists is still used`);
+            goneBefore(2);
+            assert.deepEqual([await next.dropOrphans(), places()], [0, [OTHERS, OTHERS]], 'once for each start');
+        });
+    }
+    // no words of deleted records: nothing is written, and an unused store stays unused
+    await fresh();
+    let wrote = 0;
+    const write = fs.writeFileSync;
+    t.mock.method(fs, 'writeFileSync', (...all) => { wrote++; return write(...all); });
+    await restarted(async (next) => assert.deepEqual([await next.dropOrphans(), wrote, places().map((words) => words.length)], [0, 0, [4, 4]]));
+    fs.rmSync(paths.CACHE, { recursive: true });
+    db.exec('DELETE FROM feedback_analysis_cache');
+    await restarted(async (next) => assert.deepEqual([await next.dropOrphans(), fs.existsSync(paths.CACHE)], [0, false]));
+});
+
+test('the words of deleted records cannot be cleared at the start: the file is held, damaged, or the database is silent', async (t) => {
+    let held = true;
+    const write = fs.writeFileSync;
+    t.mock.method(fs, 'writeFileSync', (file, ...rest) => { if (file === FILE && held) throw errorOf('EBUSY'); return write(file, ...rest); });
+    holdDelete(t, () => held);
+    held = false;
+    await fresh();
+    goneBefore(1);
+    await restarted(async (next) => {
+        held = true;
+        await assert.rejects(next.dropOrphans(), { code: 'EBUSY' });
+        await assert.rejects(next.dropOrphans(), { code: 'EBUSY' }, 'the next look, still held');
+        held = false;
+        await next.dropOrphans();
+        assert.deepEqual([fs.existsSync(FILE) ? inFile() : [], inTable()], [[], OTHERS], 'the file goes as a whole');
+    });
+    await fresh();
+    goneBefore(1);
+    await restarted(async (next) => {
+        db.before = (sql) => (/FROM feedback UNION/.test(sql) ? errorOf('ECONNRESET') : null);
+        await assert.rejects(next.dropOrphans(), { code: 'ECONNRESET' });
+        assert.deepEqual(places().map((words) => words.length), [4, 4], 'nothing goes while nobody knows which records are there');
+        db.before = () => null;
+        assert.deepEqual([await next.dropOrphans(), places()], [2, [OTHERS, OTHERS]]);
+    });
+    await fresh('database');
+    fs.writeFileSync(FILE, '{"entries": {"a": {"normalizedText": "my teacher mei');
+    await restarted(async (next) => assert.deepEqual([await next.dropOrphans(), fs.existsSync(FILE), inTable().length], [0, false, 4], 'nobody can read it, so nobody knows whose words are in it'));
+});
+
 test('there never was a file: a folder that cannot be written is no reason to warn', async (t) => {
     await fresh();
     fs.rmSync(FILE);

@@ -407,8 +407,37 @@ test('files that hang when they are read: every delete is refused in time, and t
     // the disk answers with a fault: that is not "there is no such file"
     const loop = path.join(ZIPS, 'loop.zip');
     fs.symlinkSync(loop, loop);
-    assert.deepEqual(await leftFiles.whose({ folder: ZIPS, file_name: 'loop.zip' }), { gone: false, own: null });
-    assert.deepEqual(await leftFiles.whose({ folder: ZIPS, file_name: 'nothing.zip' }), { gone: true, own: null });
+    assert.deepEqual(await leftFiles.whose({ folder: ZIPS, file_name: 'loop.zip' }), { gone: false, late: false, own: null });
+    assert.deepEqual(await leftFiles.whose({ folder: ZIPS, file_name: 'nothing.zip' }), { gone: true, late: false, own: null });
+});
+
+test('the keep time of files on a drive that hangs is over: the drive is waited for once, and healthy files are not held back', { skip: process.platform === 'win32' }, async (t) => {
+    fresh();
+    const { execFileSync, ChildProcess } = require('node:child_process'), stop = ChildProcess.prototype.kill;
+    const other = path.join(folder, 'other stick', 'zips'), stick = path.join(ZIPS, 'zips'), keep = { amount: 1, unit: 'years' };
+    fs.writeFileSync(paths.dataFile('visitor-archive-settings.json'), JSON.stringify({ ...settings, keepFiles: keep }));
+    for (const dir of [stick, other]) fs.mkdirSync(dir, { recursive: true });
+    const old = (home, name) => db.add('visitor_archives', { started_at: WHEN, finished_at: WHEN, trigger_type: 'manual', started_by: 'staff', status: 'done', stage: 'finished', folder: home, file_name: name, file_state: 'present', file_sha256: 'abc', file_size: 5 });
+    const hanging = (name) => { execFileSync('mkfifo', [path.join(stick, name)]); return old(stick, name); };
+    // damaged, but the checksum file beside it is its own, so it goes
+    const healthy = (home, name) => { fs.writeFileSync(path.join(home, name), 'names'); fs.writeFileSync(path.join(home, `${name}.sha256`), 'abc'); return old(home, name); };
+    let asked = 0;
+    ChildProcess.prototype.kill = function (...more) { asked++; return stop.apply(this, more); };
+    leftFiles.LIMITS.ownMs = 2000;
+    try {
+        const first = hanging('1.zip'), second = hanging('2.zip'), beside = healthy(stick, '3.zip'), far = healthy(other, '4.zip');
+        assert.deepEqual([(await runner.expireFiles(keep)).count, asked], [1, 1], 'one wait for the stick, and the other folder goes on');
+        assert.deepEqual([first, second, beside, far].map((id) => row(id).file_state), ['present', 'present', 'present', 'expired']);
+        assert.deepEqual([(await runner.expireFiles(keep)).count, asked], [0, 2], 'the next one that hangs');
+        assert.deepEqual([(await runner.expireFiles(keep)).count, asked], [1, 3], 'both came last this time');
+        assert.deepEqual([first, second, beside].map((id) => row(id).file_state), ['present', 'present', 'expired']);
+        // the file could be read, and then its folder gives no answer
+        db.exec('DELETE FROM visitor_archives');
+        for (const name of ['5.zip', '6.zip']) healthy(stick, name);
+        let folders = 0;
+        t.mock.method(require('../../backend/features/archive/folderTest'), 'folderThere', async () => { folders++; throw Object.assign(new Error('no answer'), { late: true }); });
+        assert.deepEqual([(await runner.expireFiles(keep)).count, folders], [0, 1]);
+    } finally { leftFiles.LIMITS.ownMs = 20 * 1000; ChildProcess.prototype.kill = stop; }
 });
 
 // every question to the disk about the folder waits for ever, as with a stick that hangs

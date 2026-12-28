@@ -706,9 +706,35 @@ async function purgeTexts(texts, ask = async (sql, params) => (await db.pool.pro
     return removed;
 }
 
+// Words of records that are gone: deleted before 28 December 2026, when a deletion left them here, or by a script. Each start of
+// the server takes them out once. Nothing is loaded or written when there are none. The store is read before the records, so a text
+// that comes in meanwhile is not on the list. A file that nobody can read goes as a whole: it is only a store, the model answers again
+let orphansGone = false;
+async function dropOrphans() {
+    if (orphansGone) return 0;
+    dropHeldFile();
+    const words = new Set(), add = (entry) => words.add(normalizeAnalysisText(entry && (entry.normalizedText || entry.sourceText)));
+    cacheMap.forEach(add);
+    if (fs.existsSync(CACHE_FILE)) {
+        try { Object.values(JSON.parse(fs.readFileSync(CACHE_FILE, 'utf8')).entries || {}).forEach(add); } catch (error) {
+            if (error.code) throw error;
+            fs.unlinkSync(CACHE_FILE);
+        }
+    }
+    const ask = async (sql) => (await db.pool.promise().query(sql))[0];
+    (await ask(`SELECT normalized_text AS normalizedText FROM ${CACHE_TABLE}`).catch((error) => { if (error.code === 'ER_NO_SUCH_TABLE') return []; throw error; })).forEach(add);
+    if (words.size) for (const row of await ask('SELECT comment AS text FROM feedback UNION ALL SELECT answer_value FROM feedback_answers')) words.delete(normalizeAnalysisText(row.text));
+    words.delete('');
+    await purgeTexts(words);
+    orphansGone = true;
+    if (words.size) console.log(`Feedback analysis cache: the words of deleted records were removed (${words.size})`);
+    return words.size;
+}
+
 // For the one who deletes, when the file still has the texts
 const notClearedText = (code) => (code ? `Typed answers that the AI report may have stored could not be cleared (${code}). They may still be in the file ${path.basename(CACHE_FILE)} in the folder backend/cache on the server PC. Delete that file by hand. The next AI report makes a new one.` : '');
 
 module.exports.purgeTexts = purgeTexts;
+module.exports.dropOrphans = dropOrphans;
 module.exports.notClearedText = notClearedText;
 // <Jun Kai end>

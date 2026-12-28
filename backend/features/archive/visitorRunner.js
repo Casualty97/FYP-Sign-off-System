@@ -632,13 +632,13 @@ function progressFor(runId) {
 async function removeArchiveFile(row, fileState, limit, stillDue = () => true) {
     const file = archivePath(row);
     // <Jun Kai start> on another drive with the same letter, the file with this name can be the only copy of another archive
-    const { gone, own } = file ? await leftFiles.whose(row) : { gone: true };
+    const { gone, own, late } = file ? await leftFiles.whose(row) : { gone: true };
     if (own === false) throw httpError(409, `The file with this name in the folder ${row.folder} belongs to another archive, so it was not deleted. Connect the drive that holds the file of this archive, then open this window again.`);
     if (row.file_state === leftFiles.LEFT && !own) throw httpError(409, `The file of this archive is not in the folder ${row.folder} any more, or it cannot be read now. Nothing was deleted now. Close this window and look at the history.`);
-    if (!gone && !own) throw httpError(409, `The file ${row.file_name} in the folder ${row.folder} cannot be read now, so it is not known to which archive it belongs. It was not deleted. Try again later, or delete it by hand when you know what it is.`);
+    if (!gone && !own) throw Object.assign(httpError(409, `The file ${row.file_name} in the folder ${row.folder} cannot be read now, so it is not known to which archive it belongs. It was not deleted. Try again later, or delete it by hand when you know what it is.`), { late });
     // <Jun Kai end>
     if (file) {
-        const there = await folderTest.folderThere(row.folder, limit).catch((error) => { throw httpError(409, error.message); });
+        const there = await folderTest.folderThere(row.folder, limit).catch((error) => { throw Object.assign(httpError(409, error.message), { late: error.late }); });
         if (!there) throw httpError(409, MISSING_FOLDER_MESSAGE);
         if (!stillDue()) throw httpError(409, 'The keep time was made longer in the meantime.');
         await fs.promises.rm(file, { force: true, maxRetries: 5 });
@@ -654,20 +654,26 @@ async function filesToExpire(keepFiles, now = new Date()) {
     return rows.filter((row) => schedule.filesExpired(keepFiles, row.finished_at, now));
 }
 
-// Deletes those zips; one on a drive that is not plugged in is skipped and tried again at the next tick.
+const lateFiles = new Set(); // runs whose file gave no answer. They come last the next time, so a broken one does not hold back the others for good
+// Deletes those zips; one on a drive that is not plugged in is skipped and tried again at the next tick. The other files
+// beside one that gives no answer are not asked: each would wait as long.
 // by / req: who the audit log names ('system' for the scheduler). Returns { count, bytes } of the deleted files.
 async function expireFiles(keepFiles, now = new Date(), by = 'system', req = null) {
     let count = 0;
     let bytes = 0;
     // staff can save a longer keep time while a drive is waited for, and what is deleted is gone for good
     const stillDue = (row) => { const { settings, problem } = settingsStore.forRun(); return !problem && schedule.filesExpired(settings.keepFiles, row.finished_at, now); };
-    for (const row of await filesToExpire(keepFiles, now)) {
+    const silent = []; // folders that gave no answer
+    for (const row of (await filesToExpire(keepFiles, now)).sort((a, b) => lateFiles.has(a.id) - lateFiles.has(b.id))) {
         try {
+            if (silent.some((folder) => folderTest.isBeside(row.folder, folder))) throw new Error('its drive gave no answer for another file');
             await removeArchiveFile(row, 'expired', by === 'system' ? 60000 : undefined, () => stillDue(row)); // nobody waits for the timer, and a USB drive that sleeps needs up to 10 seconds
             logAudit('VISITOR_ARCHIVE_EXPIRE', by, 'visitor_archive', row.id, req);
             count++;
             bytes += Number(row.file_size) || 0;
+            lateFiles.delete(row.id);
         } catch (error) {
+            if (error.late) { silent.push(row.folder); lateFiles.add(row.id); }
             console.debug(`Visitor archive ${row.id}: expired file not removed (${error.message})`);
         }
     }
