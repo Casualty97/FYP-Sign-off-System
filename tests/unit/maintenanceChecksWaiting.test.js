@@ -212,6 +212,11 @@ test('a database that takes a check and never answers does not hold up the check
     await late.save(run(ago(-15)));
     await new Promise((resolve) => { setTimeout(resolve, 120); });
     assert.deepEqual([late.waiting().length, f.given], [1, given + 1]);
+    // and an answer that comes too late changes nothing: its connection is closed already
+    const ends = [], slow = log.createSaves({ file: FILE, answerMs: 30, pool: () => ({ getConnection: (done) => done(null, { query: (sql, params, answer) => setTimeout(answer, 90, null), release: () => ends.push('given back'), destroy: () => ends.push('closed') }) }) });
+    await slow.save(run(ago(-20)));
+    await new Promise((resolve) => { setTimeout(resolve, 120); });
+    assert.deepEqual(ends, ['closed']);
 });
 
 test('checks that end at the same time are saved once each, and one that the database refuses is left out', async () => {
@@ -263,6 +268,9 @@ test('a very long outage keeps the newest checks, and a disk that cannot be writ
     assert.deepEqual(sent, [4, 5, 6]);
     f.is = 'away';
     fs.mkdirSync(FILE);
+    const told = [];
+    assert.deepEqual(createWaiting({ file: FILE, report: (error) => told.push(error.code), send() {} }).list(), []);
+    assert.equal(told.length, 1, 'a file that is there and cannot be read is told');
     await log.save(run(ago(5), AWAY));
     await log.save(run(ago(4), AWAY));
     f.is = 'up';
@@ -306,7 +314,9 @@ test('one check says one of four things about signing off', () => {
 test('a check on a day without trouble is one statement and no file, and old checks go once an hour', async () => {
     const f = database(), log = start(f);
     f.add(NOW - 9 * DAY, 'ok', 'start:ok');
+    const clocks = () => process.getActiveResourcesInfo().filter((kind) => kind === 'Timeout').length, before = clocks();
     await log.save(run(ago(5)));
+    assert.equal(clocks(), before, 'the clock of the time limit ends with the answer');
     assert.deepEqual(f.sent.map((sql) => sql.split(' ')[0]), ['INSERT', 'DELETE']);
     assert.deepEqual(f.rows().map((row) => row.checked_at), [iso(ago(5))]);
     await log.save(run(ago(0)));
