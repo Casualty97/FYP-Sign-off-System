@@ -76,6 +76,31 @@ function answerOf(t, { leaf, email = {}, failed, now, wallFault, noSignOffs, sys
     return say(email.ok ? (leaf.ok ? 'Saved, on the tree and emailed' : 'Saved and emailed') : on);
 }
 
+// Under the title of a sign off that took 3 s or more: the step that held most of that time, from the numbers of its own row. usual:
+// the usual times that the page has read for it (rf.usual), and without them only that number is left out. It gives no reason
+const SO_UNREAD = { line: 'No turn in the line of saves is recorded.', gate: 'How long it waited at the save gate is not recorded.', save: 'How long the save took is not recorded.' };
+function slowSay(t, usual) {
+    const data = (usual && usual.state === 'ok' && usual.data) || {}, all = RF_STAGES.map(([key, field]) => ({ key, ms: rfMs(t[field]) }));
+    const steps = all.filter((s) => s.ms !== null).sort((a, b) => b.ms - a.ms), total = steps.reduce((sum, s) => sum + s.ms, 0), top = steps[0];
+    // who left has no reply. The first step without a time is where the record ends. A form that failed before the line has no turn either
+    const lost = all.find((s) => s.ms === null && s.key !== 'reply'), unread = lost ? [SO_UNREAD[lost.key]] : [];
+    // a save has no time only when the recorder gave up on it after a minute (submissionTrace.js), so that one was slow too
+    if (total < SO_SLOW_MS) return lost && lost.key === 'save' ? unread[0] : '';
+    const NAMES = { line: 'the wait in line', gate: 'the save gate', reply: 'the reply', save: rfSaveState(t) === 'saved' ? 'the save' : t.outcome === 'daily_limit' ? 'the check of the daily limit' : 'the try to save' };
+    const usually = ({ key, ms }) => { const j = rfJudged(key, t) && maintenanceTwinPlan.usual(ms, (data.steps || {})[key], Number.isFinite(data.min) ? data.min : 20); return j && Number.isFinite(j.median) ? ', usually ' + rfDur(j.median) : ''; };
+    const took = (list) => list.filter((s) => s.ms >= 1000).map((s) => 'T' + NAMES[s.key].slice(1) + ' took ' + rfDur(s.ms) + usually(s) + '.');
+    if (all.some((s) => s.ms === null)) return [...took(steps), ...unread].join(' ');
+    if (top.ms * 2 <= total) {
+        const parts = steps.filter((s) => s.ms >= 500).map((s) => NAMES[s.key] + ' ' + rfDur(s.ms));
+        return 'No single step took most of the ' + rfDur(total) + ': ' + parts.slice(0, -1).join(', ') + ' and ' + parts[parts.length - 1] + '.';
+    }
+    // waited_behind counts every form that had its turn, also one that failed or was refused
+    const n = rfMs(t.waited_behind), before = top.key !== 'line' || n === null ? [] : [n === 0 ? 'No other save was ahead of it.' : n === 1 ? '1 other form had its turn in that time.' : n.toLocaleString('en-SG') + ' other forms had their turn in that time.'];
+    // when it was nearly all of it, the two figures are the same
+    const share = rfDur(top.ms) === rfDur(total) ? took([top])[0] : rfDur(top.ms) + ' of the ' + rfDur(total) + ' was ' + NAMES[top.key] + usually(top) + '.';
+    return [share, ...before, ...took(steps.slice(1))].join(' ');
+}
+
 // ---- "Find a sign off" (maintenanceFind.js) ----
 
 const soFormat = (options) => { const format = new Intl.DateTimeFormat('en-SG', { timeZone: 'Asia/Singapore', ...options }); return (ms) => format.format(ms); };
