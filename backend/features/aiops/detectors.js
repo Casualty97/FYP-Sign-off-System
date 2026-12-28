@@ -864,7 +864,7 @@ function hourLevel(series, windowMs, now, { before = now, weekdayOnly = false } 
     const days = new Map(), start = now - (now % HOUR), begin = Math.min(start, now - windowMs);
     const ago = (t) => Math.floor((start + HOUR - 1 - t) / DAY);
     let from = 0, sum = 0;
-    const list = clean(series || []).filter((p) => p.t >= begin - ago(p.t) * DAY && sgtDayKey(p.t) < sgtDayKey(before));
+    const list = clean(series || []).filter((p) => ago(p.t) > 0 && p.t >= begin - ago(p.t) * DAY && sgtDayKey(p.t) < sgtDayKey(before));
     list.forEach((p, i) => {
         sum += p.v;
         while (list[from].t <= p.t - windowMs) sum -= list[from++].v;

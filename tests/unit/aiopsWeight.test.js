@@ -66,6 +66,9 @@ test('a job that ends every day on the hour is no alarm in the minutes after it,
     for (const minutes of [0, 1, 2, 3]) assert.deepEqual(found('cpu', job(10), TEN + minutes * MINUTE), [], `${minutes} minutes after it`);
     // past midnight the minutes before the hour are on the day before
     assert.deepEqual(found('cpu', job(24), Date.parse('2026-12-16T00:01:00+08:00')), []);
+    // and those of this night are no earlier day
+    const MIDNIGHT = Date.parse('2026-12-16T00:00:00+08:00'), nights = (t) => ([0, 7, 14].some((d) => Math.abs(t - MIDNIGHT + d * DAY) <= 10 * MINUTE) ? 88 : 6) + swing(t);
+    assert.deepEqual(found('cpu', nights, MIDNIGHT), ['spike']);
     // the job that does not end is found in the first minutes, and one that goes on a little lower a bit later
     assert.deepEqual(found('cpu', job(10, TEN), TEN + 2 * MINUTE), ['spike', 'timeOfDay']);
     assert.deepEqual(found('cpu', (t) => (t >= TEN ? 75 : job(10)(t)), TEN + 6 * MINUTE), ['spike', 'timeOfDay']);
