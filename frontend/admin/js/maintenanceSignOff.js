@@ -158,7 +158,7 @@ function rfBackTo(key) {
 // From the sheet, or from the file over it, on to the page behind it. That is a step of its own too, and the panel of this incident
 // has the way back, also after a refresh (rfCameFrom)
 function rfStepOn(to, incident) {
-    const { key, over } = rf, state = { overSheet: true, signOff: key, incident, place: over ? { part: over.part, id: over.id } : history.state.place };
+    const { key, over } = rf, state = { overSheet: true, signOff: key, incident, place: over ? { part: over.part, id: over.id } : history.state?.place };
     if (over && history.state?.overSheet) rfAddress(state, to);
     else {
         rfAddress(over ? { ...history.state, place: over } : history.state, 'signoff=' + key);
