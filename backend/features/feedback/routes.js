@@ -1269,7 +1269,9 @@ function saveFeedbackToDatabase(tx, userData, device, theme, retention, vipTable
     });
     
     // Find user by email
-    const lookup = emailLookup.where(userData.email); // <Jun Kai/>
+    // <Jun Kai start> without an email nobody is looked for, so MySQL is told to read nobody: every visitor was sent here for nothing
+    const lookup = userData.email ? emailLookup.where(userData.email) : { sql: ' AND FALSE', params: [] };
+    // <Jun Kai end>
     tx.all(`SELECT * FROM users WHERE email_encrypted IS NOT NULL${lookup.sql}`, lookup.params, (err, allUsers) => {
         if (err) {
             console.error('Error fetching users:', err);
