@@ -466,6 +466,8 @@ for (const [what, faults, then, after] of TOLD) test(`in words, a fault: ${what}
 const SAME = 'This sign off had the same trouble.', FOUND = 'A check found it. ', PAST = 'It was only found out then. ';
 const SAID = [
     ['between two checks', { faults: [on(KIOSK, 10, 5)], health: looks('kiosk', [-5, 'ok'], [5], [10]) }, {}, FOUND + 'It began between 10:25 am and 10:35 am, so ' + NOBODY],
+    ['the rows of its checks could not be read', { faults: [on(KIOSK, 9, -5)], health: looks('kiosk', [-5], [4], [9]), broken: ['FROM health_check_results'] }, {}, FOUND + 'It had begun by 10:25 am. Which check failed last could not be read. So ' + NOBODY],
+    ['the path checks could not be read', { faults: [on({ ...SAVE, subject: 'start' }, 9, -5)], walks: runs('start', [-5], [4], [9]), broken: ['FROM maintenance_checks'] }, {}, FOUND + 'It had begun by 10:25 am. Which check failed last could not be read. So ' + NOBODY],
     ['between two checks of the same minute', { faults: [on(KIOSK, 10, 0.5)], health: looks('kiosk', [-0.5, 'ok'], [0.5], [10]) }, {}, FOUND + 'It began between 10:29 am and 10:30 am, so ' + NOBODY],
     ['a good check after it', { faults: [on(KIOSK, 10, 5)], health: looks('kiosk', [2, 'ok'], [5], [10]) }, {}, FOUND + 'It began between 10:32 am and 10:35 am, after this sign off.'],
     ['two checks within one minute after it', { faults: [on(KIOSK, 10, 5.5)], health: looks('kiosk', [5.1, 'ok'], [5.5], [10]) }, {}, FOUND + 'It began at about 10:35 am, after this sign off.'],

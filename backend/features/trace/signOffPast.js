@@ -159,7 +159,9 @@ function placeOf(s, inc, read, T, saved) {
     if (works && saved !== null && (began > T || (open && began <= saved))) return { began, good, by, last, during: false, saved: true };
     if (T < by) return { began, good, by, during: null };
     if (!open) return { began, good, by, last, during: s.answeredBy !== null && T < s.answeredBy && !(works && saved !== null) ? null : false };
-    return { began, good, by, last, during: (s.to === null && s.past) || T > until + SEC ? null : true };
+    // unread: the rows of its checks did not come, which is not the same as no row
+    const unread = own && !s.past && (inc.detector === 'path' ? read.walks : read.health) === null ? { unread: true } : {};
+    return { began, good, by, last, during: (s.to === null && s.past) || T > until + SEC ? null : true, ...unread };
 }
 
 // Whether a check had judged a fault before it closed without anybody: the last one before that was fine. A System Health fault and
