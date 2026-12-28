@@ -100,10 +100,19 @@ test('an analysis that read the records before the deletion does not store them 
     assert.equal(await served(RUDE), 1);
 });
 
+test('a load that still reads the old rows of the table does not bring the words back', async () => {
+    for (const mode of ['both', 'database']) {
+        await fresh(mode);
+        await store.purgeTexts([RUDE], async () => [{}]); // the transaction of the deletion is still open, so others see the rows
+        await store.reloadCache();
+        assert.deepEqual([await served(RUDE), await served(LONG), inFile().includes('my teacher mei was rude')], [0, 1, false], mode);
+    }
+});
+
 test('a file that is held is tried again, and when it stays held the answer says so', async (t) => {
     await fresh();
     const write = fs.writeFileSync;
-    let held = 1, tries = 0;
+    let held = 2, tries = 0;
     t.mock.method(fs, 'writeFileSync', (file, ...rest) => { if (file === FILE && ++tries <= held) throw errorOf('EBUSY'); return write(file, ...rest); });
     assert.deepEqual(await remove([1]), [1, '']);
     assert.deepEqual([inFile(), inTable()], [OTHERS, OTHERS]);
