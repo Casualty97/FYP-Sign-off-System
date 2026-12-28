@@ -169,7 +169,7 @@ const LOGIN = /^(\W*(?:(?:User not found or inactive|IT_staff user attempted to 
 const PLACE = /^(\W*(?:Could not (?:read|write)|Uploads directory not found at:|Error deleting file:|[\w ]+ does not exist:) )(?:[A-Za-z]:)?[\\/].*?(?=: | \w*Error: |[\r\n]|$)/;
 const SIGN = '[^"<>|:*?\\r\\n\\\\/]', FOLDERS = `(?:(?<![A-Za-z])[A-Za-z]:(?:\\\\(?:${SIGN}*\\\\)*|/(?:Users/(?:${SIGN}*/)?)?)|(?<![\\w.:\\\\/])/(?:home|Users)/(?:${SIGN}*/)?)`;
 const PATH = new RegExp(`(?<=(["']))${FOLDERS}${SIGN}*?(?=\\1(?!\\w))|${FOLDERS}(?:${SIGN}{0,100} …$|(?:(?!\\.\\w{2,5}\\s)${SIGN}){1,255}?\\.(?:png|jpe?g|gif|webp)\\b|[^\\s"'\`<>|()[\\]{},;:]*)`, 'g');
-// Takes them out, and what a visitor typed. Longer lines than core/log.js keeps (400 signs) are cut first, because the rules take time. The mark behind a line that was cut, here or there, says that its last value can be cut in two
+// Takes them out, and the email addresses and photo names of visitors. A line longer than core/log.js keeps (400 signs) is cut first, because the rules take time. The mark behind a line that was cut, here or there, says that its last value can be cut in two
 const cutOf = (text) => (text.length > 600 ? `${text.slice(0, 600).replace(/\S{0,254}$/, '')} …` : text.length >= 390 && text.length <= 400 ? `${text} …` : text);
 const withoutPerson = (text) => cutOf(text).replace(MAY_NAME, (all) => {
     const clean = /uploads|\.(?:png|jpe?g|gif|webp)\b/i.test(all) ? withoutVisitor(all).replace(/(?<=photo-of-a-visitor)[^"<>|:*?\r\n\\/]{1,100} …$/, ' …') : withoutEmails(all); return clean.includes('@') ? clean.replace(EMAIL, '<email>') : clean;
