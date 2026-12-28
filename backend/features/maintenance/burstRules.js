@@ -64,7 +64,7 @@ function emailRow(f, g) {
 }
 function databaseRow({ now, db, open }, g) {
     const about = `${share(g)} about the database`, readAt = db.at, read = db.slow ? `it gave no answer within ${Math.round(db.ms / 1000)} seconds` : `it answered in ${db.ms} ms at ${stamp(db.at, now)}`;
-    if (open.database || db.slow || db.ms >= LATENCY_FLOOR_MS) return row(8, `${about}, and ${open.database ? 'an open incident says that it is slow' : `it is slow: ${read}`}.`, open.database ? openIncident('slow database', open.database) : { ...HEALTH, text: `${HEALTH.text} If it stays slow, look on this page for an incident about the database. It has the next steps.` },
+    if (open.database || db.slow || db.ms >= LATENCY_FLOOR_MS) return row(8, `${about}, and ${open.database ? 'an open incident says that it is slow' : `it is slow: ${read}`}.`, open.database ? openIncident('slow database', open.database) : { ...HEALTH, text: `${HEALTH.text} If it stays slow, look on the Maintenance page for an incident about the database, which has its own steps. If there is none, ask IT.` },
         `A slow database can cause such errors, and ${amount(g)} about the database.`, open.database ? seen('that incident closes') : QUICK, { readAt, shown: ['The errors come from a slow database', open.database ? 'The incident of the slow database is open' : `The kiosk asked a question: ${read}`, false], unknown: ['Whether the slow database causes the errors', 'other faults look the same'] });
     if (db.why) return row(null, `${about}. Whether it answers now could not be read.`, HEALTH, 'The kiosk could not ask the database a question.', QUICK);
     const shown = ['The database answers', `The kiosk asked a question: ${read}`, true], newest = stamp(g.at, now);
