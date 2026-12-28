@@ -434,7 +434,7 @@ const signOffPast = (() => {
                 : past ? `${past} ${many(past, 'fault was', 'faults were')} over before this sign off` : '';
         const noFault = head || instead ? '' : `no ${lines.length || some ? 'other ' : ''}fault was found${until === 'now' ? ' yet' : until}`;
         // one that began just before the sign off can have failed when no other one is recorded: "no check is recorded" beside it would deny it
-        const gap = !n && failed && /^no check is recorded/.test(instead) ? / yet$/.test(instead) ? '' : 'some checks are missing' : instead;
+        const gap = failed && /^no check is recorded/.test(instead) ? / yet$/.test(instead) ? '' : 'some checks are missing' : instead;
         return inShort([[own, OWN], [head, n || back || worse.size ? 0 : OVER], [noFault, 3, true], [!n && failed && many(failed, 'a check failed', 'checks failed')],
             [off && (off < n ? `${off} ${many(off, 'was marked as a false alarm', 'were marked as false alarms')}` : `staff marked ${many(n, 'it as a false alarm', 'them as false alarms')}`), 2],
             [n && past && `${past} more ${many(past, 'was', 'were')} over before this sign off`, 2], [there && `${each(there, 'it ', 'both ', 'all ')}had begun before this sign off`, 1], [head && beside ? beside : gap], ...notes]);

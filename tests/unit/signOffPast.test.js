@@ -615,10 +615,11 @@ function honestAfter({ lines, short, sub }) {
     assert.equal(says, ids.size, 'the number of faults that were found: ' + short);
     if (early.size && !ids.size && !/^(the|this) .*, and .*/.test(short)) assert.ok(short.includes(`${early.size} fault${early.size === 1 ? ' was' : 's were'} over before this sign off`), short); // it goes first when two lines are not enough
     if (/ more fault/.test(short)) assert.ok(before.size, short);
-    if (!ids.size && !early.size && found.length) assert.match(short, /came back/);
+    const inHour = early.size > 0 || found.some((l) => !/so it was over before this sign off/.test(l.text)); // an outage that was over, of a fault that the first part has, is no other fault
+    if (!ids.size && !early.size && inHour) assert.match(short, /came back/);
     // "no fault was found" is only said when the last line says it, and never alone beside something that is missing
     const none = /no (?:other )?fault was found/.test(short);
-    if (none) assert.ok(!found.length && !faults.some((l) => /^It got worse/.test(l.text)) && /no (?:other )?fault was found\./.test(end), short + ' | ' + end);
+    if (none) assert.ok(!inHour && !faults.some((l) => /^It got worse/.test(l.text)) && /no (?:other )?fault was found\./.test(end), short + ' | ' + end);
     if (!ids.size && lines.some((l) => l.name && !l.id)) assert.match(short, /checks? failed/);
     for (const why of ['could not be read', 'no history']) if (end.includes(why)) assert.ok(short.includes(why) || /not everything could be read/.test(short) || (why === 'no history' && /be read/.test(short)), why + ': ' + short);
     if (!ids.size && !own.length && /may be missing here/.test(end)) assert.match(short, /missing|not always on|no check|be read|no longer kept|no history|failed/);
@@ -1143,6 +1144,7 @@ const SHORT_THEN = [
     ['a failed check of the mail login, which has no line in this part', { ...GOOD, health: [...ALL, ...looks('email', [-2])] }, 'no fault was open'],
     ['no check and no snapshot', {}, 'no fault is recorded as open, but no check is recorded'],
     ['the only checks ran at about the same moment', { ...GOOD, health: ['database', 'kiosk'].flatMap((key) => looks(key, [-0.02, 'ok'])), walks: [walk(at(-0.02), 'ok', ['save', 'ok', 9000])] }, 'no fault was open, but no check had finished for certain'],
+    ['the same beside a false alarm: too long for one line', { ...GOOD, health: ['database', 'kiosk'].flatMap((key) => looks(key, [-0.02, 'ok'])), walks: [walk(at(-0.02), 'ok', ['save', 'ok', 9000])], faults: [OPEN_1(-20, 'a', {}, marked(at(-10)))] }, '1 fault was marked as a false alarm'],
     ['two results that the page has no word for, and one that was not recorded', { ...GOOD, health: looks('database', [-2, 'off']), walks: [walk(at(-3), 'odd', ['save', 'odd', 400])] }, 'no fault was open, but no result of a check is known'],
     ['one result that it has no word for', { ...GOOD, walks: [walk(at(-3), 'odd', ['save', 'odd', 400])] }, 'no fault was open'],
     ['a false alarm, and nobody looked', { snaps: [snap(at(-2))], faults: [OPEN_1(-20, 'a', {}, marked(at(-10)))] }, '1 fault was marked as a false alarm, and no check is recorded'],
@@ -1186,6 +1188,7 @@ const SHORT_AFTER = [
     ['two of them', { ...steady(), faults: [outage(at(-9), at(-7)), outage(at(-6), at(-5))] }, '2 faults were over before this sign off'],
     ['the same, and one that was found', { ...steady(), faults: [outage(at(-9), at(-5)), ...NEW(1)] }, '1 fault was found, and 1 more was over before this sign off'],
     ['an outage that was over, of a fault that the first part has', { ...steady(), faults: [fault([opened(at(-9), OUTAGE[0][1], OUTAGE[0][2]), closed(at(-5), OUTAGE[1]), again(at(-3), 'a')])] }, 'no other fault was found'],
+    ['the same, and it was written down after the closing', { ...steady(), faults: [fault([opened(at(-20), 'a'), closed(at(0, -5)), again(at(-9), OUTAGE[0][1], OUTAGE[0][2]), closed(at(-5), OUTAGE[1])])] }, 'no other fault was found'],
     ['the same, and the hour is not over', { ...steady(-18, 12), faults: [outage(at(-9), at(-5))] }, '1 fault was over before this sign off', {}, 14],
     ['an outage after it', { ...steady(), faults: [outage(at(3), at(9))] }, '1 fault was found'],
     ['one that was there at the sign off', THERE, '1 fault was found, and it had begun before this sign off'],
@@ -1216,6 +1219,7 @@ const SHORT_AFTER = [
     ['right after the sign off', steady(-18, -3), 'no check is recorded yet', {}, 1],
     ['a check that began just before the sign off failed, and no other one ran yet', { ...steady(-18, -3), health: [...steady(-18, -3).health, ...looks('kiosk', [-0.03])] }, 'a check failed', {}, 1],
     ['the same, and no other one ran in the whole hour', { ...steady(-18, -3), health: [...steady(-18, -3).health, ...looks('kiosk', [-0.03])] }, 'a check failed, and some checks are missing'],
+    ['a fault was found, and the only check that failed began before the sign off', { ...steady(-18, -3), health: [...steady(-18, -3).health, ...looks('kiosk', [-0.03])], faults: NEW(1) }, '1 fault was found, and some checks are missing'],
     ['the hour is not over', steady(-18, 12), 'no fault was found yet', {}, 14],
     ['and one was found', { ...steady(-18, 12), faults: NEW(1) }, '1 fault was found so far', {}, 14],
     ['not saved, and the hour is not over', { ...steady(-18, 12), faults: [OPEN_1(-20, 'a')] }, 'this sign off was not saved, and no other fault was found yet', FAILED, 14],
