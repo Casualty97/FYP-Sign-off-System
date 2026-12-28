@@ -697,6 +697,22 @@ Phone 390 x 844, light
 
 ### Larger view in a low window
 
+Window 1366 x 625, light
+
+![16. The live twin fills its card. Larger view in a low window. Window 1366 x 625, light. Today left, new right](16-live-twin/larger-view-low-window/1366x625-light.jpg)
+
+Window 1280 x 585, light
+
+![16. The live twin fills its card. Larger view in a low window. Window 1280 x 585, light. Today left, new right](16-live-twin/larger-view-low-window/1280x585-light.jpg)
+
+Window 1093 x 500, dark
+
+![16. The live twin fills its card. Larger view in a low window. Window 1093 x 500, dark. Today left, new right](16-live-twin/larger-view-low-window/1093x500-dark.jpg)
+
+Window 960 x 470, light
+
+![16. The live twin fills its card. Larger view in a low window. Window 960 x 470, light. Today left, new right](16-live-twin/larger-view-low-window/960x470-light.jpg)
+
 Window 1366 x 768, light
 
 ![16. The live twin fills its card. Larger view in a low window. Window 1366 x 768, light. Today left, new right](16-live-twin/larger-view-low-window/1366-light.jpg)
