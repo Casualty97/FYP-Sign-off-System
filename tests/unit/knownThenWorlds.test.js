@@ -196,11 +196,13 @@ test('whether a fault that was found later was there at the sign off is never to
 
 test('a read that fails is told, and never becomes a sentence that is not so', async () => {
     const sentences = (l) => l.text.split(/(?<=\.) /), CLOSED = 'The checks had not found it any more.';
-    let told = 0;
+    let told = 0, titles = 0;
     for (const { w, sign, name } of all.filter((_, i) => i % 6 === 0)) {
         const usual = linesOf(sign, await withAll(w, sign)), none = usual.some((l) => [NONE_OPEN, NONE_KNOWN, NONE_RECORDED].includes(l.text));
         for (const broken of ['FROM health_check_results WHERE check_key IN', 'state, run_trigger', 'step_detail IS NOT NULL', 'FROM maintenance_snapshots', 'FROM incidents', 'FROM incident_events', 'FROM reliability_episodes']) {
-            const lines = linesOf(sign, await answer(w, sign, { broken }));
+            const { lines, short } = partOf(sign, await answer(w, sign, { broken }));
+            // the title: "no fault" only where all rows say it too, and never without a word about the read when a line has one
+            if (/^no /.test(short)) { assert.ok(none, `${name}, without ${broken}: ${short}`); assert.ok(/could not be read/.test(short) || !lines.some((l) => /could not be read/.test(l.text)), `${name}, without ${broken}, nothing about the read: ${short}`); titles++; }
             for (const l of lines) for (const text of sentences(l)) {
                 const own = usual.filter((k) => k.label === l.label && k.id === l.id).flatMap(sentences);
                 if (/could not be read/.test(text)) { told++; continue; }
@@ -212,6 +214,6 @@ test('a read that fails is told, and never becomes a sentence that is not so', a
             assert.ok(!gone.length || lines.some((l) => l.label === 'Faults' && /could not be read/.test(l.text)), `${name}, without ${broken}: a fault is missing without a word`);
         }
     }
-    assert.ok(told > 300, `${told} sentences say that something could not be read`);
+    assert.ok(told > 300 && titles > 100, `${told} sentences say that something could not be read, ${titles} titles say that no fault was known`);
 });
 // <Jun Kai end>
