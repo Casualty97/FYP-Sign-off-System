@@ -24,7 +24,7 @@ const maintenanceVerdict = (() => {
         [/account is gone/i, 'Account gone', 'the saved mail account is gone'], // the account itself (backend/features/email/state.js)
         [/cannot be read/i, 'Not readable', 'the saved mail account cannot be read'],
         [/not complete/i, 'Not complete', 'the saved mail account is not complete'],
-        [/were not sent/i, 'Not sent', 'the newest visitor emails were not sent']
+        [/were not sent/i, 'Not sent', 'none of the newest 3 visitor emails went out']
     ];
     function mailFault(step) {
         const [, look, text] = MAIL_FAULTS.find(([word]) => word.test(String(step.summary || ''))) || [null, STEP.mail.look, 'the mail check failed'];

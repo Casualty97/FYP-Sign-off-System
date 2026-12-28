@@ -191,24 +191,26 @@ async function tryLogin(file) {
     return { status: 'down', summary: WORDS[code], detail: { code, sender, error: value.error || 'verification failed', hint: /Mail Account page/.test(value.error) ? null : broken ? ENTER : 'Check the Mail Account page' }, latencyMs: ms };
 }
 
-// A login that works does not prove that emails go out. from: when the login began to work, so that a repair counts at once
-const NEWEST_EMAILS = `SELECT /*+ MAX_EXECUTION_TIME(2000) */ t.email_state = 'failed' AND f.email_sent_at IS NULL AS lost FROM submission_traces t
-    LEFT JOIN feedback f ON f.id = t.feedback_id WHERE t.email_state IN ('sent', 'failed') AND t.received_at >= ? ORDER BY t.received_at DESC LIMIT 3`;
-async function sendsToo(answer, from) {
-    const rows = await withTimeout(query('all', NEWEST_EMAILS, [new Date(Math.max(from, Date.now() - 24 * 60 * 60 * 1000))]), 2000, 'MySQL').catch(() => null);
-    if (rows?.length === 3 && rows.every((row) => row.lost)) return { ...answer, status: 'warn', summary: WORDS['not-sent'], detail: { ...answer.detail, code: 'not-sent', hint: 'Press "Send test" on the Mail Account page to see whether the mail server takes an email' } };
-    const hint = !rows ? 'Whether the newest visitor emails went out could not be read' : rows[0]?.lost ? 'The newest visitor email was not sent' : null;
+// A login that works does not prove that emails go out. Only one that went out does, to a visitor or as the last test
+const NEWEST_EMAILS = `SELECT /*+ MAX_EXECUTION_TIME(2000) */ t.received_at AS at, t.email_state = 'failed' AND f.email_sent_at IS NULL AS lost FROM submission_traces t
+    LEFT JOIN feedback f ON f.id = t.feedback_id WHERE t.email_state IN ('sent', 'failed') AND t.received_at BETWEEN ? AND ? ORDER BY t.received_at DESC LIMIT 3`;
+async function sendsToo(answer, before) {
+    const now = Date.now(), test = require('../email/adminRoutes').lastTest(), tested = test?.ok && Date.parse(test.at) <= now ? Date.parse(test.at) : 0;
+    const rows = await withTimeout(query('all', NEWEST_EMAILS, [new Date(Math.max(tested, now - 30 * 24 * 60 * 60 * 1000)), new Date(now)]), 2000, 'MySQL').catch(() => null);
+    const lost = rows ? rows.length === 3 && rows.every((row) => row.lost) : before?.code === 'not-sent';
+    const held = lost && rows && Date.parse(require('../email/heldBack').lastDay({ now: +rows[0].at + 60000 }).lastAt) >= +rows[2].at; // these never reached the mail server
+    if (lost && !held) return { ...answer, status: 'warn', summary: WORDS['not-sent'], detail: { ...answer.detail, code: 'not-sent', hint: 'Press "Send test" on the Mail Account page to see whether the mail server takes an email' } };
+    const hint = held ? 'The kiosk itself held back some of the newest visitor emails' : !rows ? 'Whether the newest visitor emails went out could not be read' : rows[0]?.lost ? 'The newest visitor email was not sent' : null;
     return hint ? { ...answer, detail: { ...answer.detail, hint } } : answer;
 }
 
-let started = 0, worksFrom = 0;
+let started = 0;
 async function checkEmail(force = false) {
     const kept = mailAccount.newestCheck();
     if (!force && kept && Math.abs(Date.now() - kept.at) < EMAIL_CACHE_MS) return { ...kept.check, cached: true };
     const mark = emailConfigMark(), file = mailAccount.ofFile(), at = Date.now(), nr = ++started;
-    if (nr > 1 && !['ok', 'warn'].includes(kept?.status)) worksFrom = at;
     let answer = file === 'not-set-up' ? await neverOrLost() : await tryLogin(file);
-    if (answer.status === 'ok') answer = await sendsToo(answer, worksFrom);
+    if (answer.status === 'ok') answer = await sendsToo(answer, kept);
     if (emailConfigMark() !== mark) answer = notChecked('The mail account was changed during this check, so press the button again');
     const { status, summary, detail: { code } } = answer, check = { key: 'email', label: 'Email (SMTP)', latencyMs: null, ...answer };
     // "not checked" is no answer: the next one who asks gets a new check

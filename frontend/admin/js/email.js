@@ -202,7 +202,7 @@ async function loadEmailHealth(refresh) {
       'not-set-up': 'Pick a provider, enter the account and save, then send yourself a test.',
       'not-checked': `${s.login.hint || 'Click Check again to log in to the mail server'}.`,
       ready: `Sending as ${s.sender} through ${s.providerName}. ${checked}.${s.login.hint ? ` ${s.login.hint}.` : ''}`,
-      'not-sent': 'Press Send test to see whether the mail server takes an email.',
+      'not-sent': `Press Send test to see whether the mail server takes an email.${s.lastTest && !s.lastTest.ok ? ' The last test failed too.' : ''}`,
       gone: 'Enter the account again below and save.',
       unreadable: s.problem || 'Enter the account again below and save.',
       incomplete: 'A part of the login is missing. Enter the account again below and save.',

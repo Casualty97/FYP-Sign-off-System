@@ -144,7 +144,7 @@ async function questions({ request }) {
 // fault only needs a look
 function mail({ status, words, enter }) {
     if (enter) return result('warn', null, `${words.split('. ')[0]}. A System Admin has to enter it again on the Mail Account page`); // no incident says it yet
-    if (['down', 'warn'].includes(status)) return result('warn', null, status === 'warn' ? words : `Not ready: ${words}`);
+    if (['down', 'warn'].includes(status)) return result('warn', null, status === 'warn' ? `${words}. Press Send test on the Mail Account page` : `Not ready: ${words}`);
     return result(status === 'ok' ? 'ok' : 'unknown', null, words);
 }
 

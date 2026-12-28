@@ -149,7 +149,7 @@ test('a mail fault is named by what the check saw, and only a refused sign in is
         [WORDS.gone, 'Account gone', 'the saved mail account is gone'],
         [WORDS.unreadable, 'Not readable', 'the saved mail account cannot be read'],
         [WORDS.incomplete, 'Not complete', 'the saved mail account is not complete'],
-        [WORDS['not-sent'], 'Not sent', 'the newest visitor emails were not sent'],
+        [WORDS['not-sent'], 'Not sent', 'none of the newest 3 visitor emails went out'],
         ['', 'Not ready', 'the mail check failed']
     ];
     assert.equal(TABLE.length, Object.keys(FAULTS).length + FILE_FAULTS.length + 2, 'every fault the check can name has its words');
