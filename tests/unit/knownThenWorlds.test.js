@@ -176,7 +176,7 @@ async function answer(w, sign, options) {
 }
 const whole = new Map(), withAll = async (w, sign) => { if (!whole.has(sign)) whole.set(sign, await answer(w, sign)); return whole.get(sign); }; // read once for all three rules
 // the first part. Its folded line for a usual day (one) speaks about the hour after too, so it is checked with the numbers below
-const partOf = (sign, around) => { const { one, ...part } = plain(page.past.parts(rowOf(sign), around)[0]); return part; }, linesOf = (sign, around) => partOf(sign, around).lines; // the first part
+const partOf = (sign, around) => { const part = plain(page.past.parts(rowOf(sign), around)[0]); delete part.one; return part; }, linesOf = (sign, around) => partOf(sign, around).lines; // the first part
 
 const worlds = Array.from({ length: KIOSKS }, (_, i) => kiosk(i + 1)), all = worlds.flatMap((w, i) => w.signOffs.map((sign) => ({ w, sign, name: `kiosk ${i + 1}, sign off ${sign.id} at ${iso(sign.received_at)}` })));
 // "No fault was open then." is told weaker when one was found later that had begun by then. That is all that later rows may change.
