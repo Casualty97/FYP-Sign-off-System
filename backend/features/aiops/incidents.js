@@ -248,7 +248,9 @@ function createEngine({ store, detect, now = () => new Date(), settings, load, a
         return { title, explanation, evidence: { ...evidence, most: Math.max(...[old && old.most, valueOf(old), valueOf(evidence)].filter(Number.isFinite)) } };
     };
 
-    const mergeIncident = async (incident, anomaly, at) => {
+    // a CPU or memory level goes on with the usual level from its opening, also when the incident comes back (asOpened)
+    const mergeIncident = async (incident, found, at) => {
+        const anomaly = require('./detectors').asOpened(incident, found);
         const fields = { last_seen_at: at, occurrences: (Number(incident.occurrences) || 1) + 1 };
         const worse = rank(anomaly.severity) > rank(incident.severity);
         const higher = valueOf(anomaly.evidence) !== null && (valueOf(incident.evidence) === null || valueOf(anomaly.evidence) > valueOf(incident.evidence));
@@ -281,7 +283,8 @@ function createEngine({ store, detect, now = () => new Date(), settings, load, a
     };
 
     // the same problem came back within the cooldown: the incident describes the new episode; the verdict stays
-    const reopenIncident = async (incident, anomaly, at) => {
+    const reopenIncident = async (incident, found, at) => {
+        const anomaly = require('./detectors').asOpened(incident, found);
         await finishHistory(incident);
         const fields = {
             status: 'open', last_seen_at: at, occurrences: (Number(incident.occurrences) || 1) + 1,

@@ -322,7 +322,23 @@ function Remove-KioskRoot([string]$Root) {
     return (Remove-Tree $Root)
 }
 # The opened data file of an old PC, when loading it was cut off: visitor data that nobody should find in the temp folder
-function Remove-OpenedImport { foreach ($d in @(Get-ChildItem -Path (Join-Path $env:TEMP 'rpk-import-*') -Directory)) { [void](Remove-Tree $d.FullName) } }
+function Remove-OpenedImport {
+    foreach ($d in @(Get-ChildItem -Path (Join-Path $env:TEMP 'rpk-import-*') -Directory)) { [void](Remove-Tree $d.FullName) }
+    Remove-LeftExport
+}
+# What an export left that was stopped hard: visitor data, the encryption key and the database login, not locked. An export keeps
+# the file "running" in its folder open as long as it runs, and Windows closes it however the export ends. So a folder whose file
+# opens belongs to nobody. An older export made no such file: then nobody knows, and the folder is only named
+function Open-ExportMark([string]$Dir) { return [IO.File]::Open((Join-Path $Dir 'running'), [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None) }
+function Remove-LeftExport {
+    foreach ($d in @(Get-ChildItem -LiteralPath $env:TEMP -Filter 'rpk-export-*' -Directory)) {
+        if (Test-Path -LiteralPath (Join-Path $d.FullName 'running')) {
+            try { (Open-ExportMark $d.FullName).Dispose() } catch { continue } # that export still runs
+            if (Remove-Tree $d.FullName) { Write-Ok "$($d.FullName) was left from an export that was stopped, with visitor data that is not locked. It is deleted now"; continue }
+        } elseif ($d.CreationTime -gt [datetime]::Now.AddHours(-1)) { continue } # it can be one that starts at this moment
+        Write-Note "$($d.FullName) is left from an earlier export. It holds visitor data that is not locked. Delete it by hand when no export runs"
+    }
+}
 # A rename on the same drive: instant for any size. Antivirus or an open Explorer window can hold it for a moment.
 function Move-Folder([string]$From, [string]$To, [int]$Tries = 6) {
     for ($try = 1; $try -le $Tries; $try++) {
@@ -382,8 +398,9 @@ function Remove-AppFolder([string]$Path, [string]$KeepIn, [string]$Root) {
     Move-AppData $Path $KeepIn $Root
     return (Remove-Tree $Path)
 }
-# Files an admin uploaded into assets\ (overlays, backgrounds, tree leaves): every file the package did not ship
-function Get-UserAssets([string]$App, [string]$ListFile) {
+# Files an admin uploaded into assets\ (overlays, backgrounds, tree leaves): every file the package did not ship.
+# $Whole: a folder that cannot be opened is an error and not an empty one
+function Get-UserAssets([string]$App, [string]$ListFile, [switch]$Whole) {
     $assets = Join-Path $App 'assets'
     if (-not (Test-Path -LiteralPath $assets)) { return @() }
     $shipped = @{}
@@ -393,7 +410,9 @@ function Get-UserAssets([string]$App, [string]$ListFile) {
     $out = @()
     # the long form of the folder: a short name (RUNNER~1) in the path would make the cut below land wrong
     $assets = (Get-Item -LiteralPath $assets).FullName
-    foreach ($f in @(Get-ChildItem -LiteralPath $assets -Recurse -File -Force -ErrorAction SilentlyContinue)) {
+    $files = @(Get-ChildItem -LiteralPath $assets -Recurse -File -Force -ErrorAction SilentlyContinue -ErrorVariable closed)
+    if ($Whole -and $closed) { throw "could not look into every folder of $assets`: $($closed[0].Exception.Message)" }
+    foreach ($f in $files) {
         $rel = $f.FullName.Substring($assets.Length).TrimStart('\').Replace('\', '/')
         if (-not $shipped.ContainsKey($rel.ToLowerInvariant()) -and $rel -notlike '*.part') { $out += $rel }
     }
@@ -518,10 +537,10 @@ function Get-PortOwner([int]$Port) {
     if ($proc) { $path = "$($proc.ExecutablePath) $($proc.CommandLine)" }
     return [pscustomobject]@{ Port = $Port; ProcessId = $procId; Name = $(if ($proc) { $proc.Name } else { 'process ' + $procId }); Text = $path }
 }
-function Test-TcpOpen([int]$Port) {
+function Test-TcpOpen([int]$Port, [string]$Address = '127.0.0.1') {
     $client = New-Object Net.Sockets.TcpClient
     try {
-        $wait = $client.BeginConnect('127.0.0.1', $Port, $null, $null)
+        $wait = $client.BeginConnect($Address, $Port, $null, $null)
         if (-not $wait.AsyncWaitHandle.WaitOne(1500)) { return $false }
         $client.EndConnect($wait)
         return $true
@@ -654,7 +673,7 @@ function Stop-KioskMySql([string]$Root, [int]$Port, [string]$Mode) {
 }
 # Login details for the MySQL client tools in a file only this user can read, so the password is never an argument
 function New-ClientCnf([string]$User, [string]$Password, [int]$Port, [string]$HostName = '127.0.0.1') {
-    $path = Join-Path $env:TEMP ('rpk-' + [guid]::NewGuid().ToString('N') + '.cnf')
+    $path = Join-Path $(if ($script:CnfDir) { $script:CnfDir } else { $env:TEMP }) ('rpk-' + [guid]::NewGuid().ToString('N') + '.cnf') # CnfDir: the folder of an export
     $text = "[client]`r`nuser=$User`r`npassword=`"$Password`"`r`nhost=$HostName`r`nport=$Port`r`n"
     [IO.File]::WriteAllText($path, $text, [Text.Encoding]::ASCII)
     return $path
