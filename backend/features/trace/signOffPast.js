@@ -212,22 +212,22 @@ function placeOf(s, inc, read, T, saved, closed = null) {
         const until = Math.max(seen ?? s.to - Math.max(5 * MIN, 3 * SEC * (Number(settings.read().intervalSeconds) || 0)), row ? row.at : -Infinity);
         return { began, good, by, last, during: s.to === null || T > until ? null : true, ...unread(blind) };
     }
-    // looked: a check of the same part ran in the pause, whatever it found, so the page does not say that none is recorded there.
+    // pause: the hole that the sign off is in, and not one that came after it. looked: a check of the same part ran in the pause, whatever it found, so the page does not say that none is recorded there.
     // Without rows of its own the opening is the check after T, and the rounds of System Health show when the kiosk looked at all. A
     // wall page has one time for all of it, when it last loaded the leaves. An "ok" of the save without the time of its test can be a
     // good one
     const rounds = own ? [] : (read.health || []).map((r) => r.t);
     const a = own ? (before ? before.t : began) : Math.max(began, ...rounds.filter((t) => t <= T)), b = own ? after && after.t : Math.min(s.from, ...rounds.filter((t) => t > T));
     const untold = (from, to) => looks.some((r) => untoldOk(r) && r.t > from && r.t < to), all = [a, ...failed.map((r) => r.t).filter((t) => t > a && t < b), b];
-    const hole = wall || !b ? -1 : all.findIndex((t, i) => all[i + 1] - t > HOLE_MS), pause = own && hole >= 0 ? all.slice(hole, hole + 2) : null;
+    const holes = wall || !b ? [] : all.slice(1).map((t, i) => [all[i], t]).filter(([from, to]) => to - from > HOLE_MS), pause = own && holes.find(([from, to]) => from - SEC <= T && T <= to + SEC);
     const looked = pause && looks.some((r) => ['ok', 'warn', 'down'].includes(r.state) && r.t > pause[0] && r.t < pause[1]);
-    if (b && hole < 0 && !untold(a, b)) return { began, good, by, last, ...sure, during: true };
+    if (b && !holes.length && !untold(a, b)) return { began, good, by, last, ...sure, during: true };
     if (blind || cut || ((path ? read.walksLost : mail && read.mailLost) && s.to > read.to) || (!own && read.health === null)) return { began, good, by, last: null, ...sure, during: null, unread: true };
     // The last check that failed is only named when every check of the fault was read, up to its end or up to now, and none is missing
     // after that one, because an older time would be a wrong one. Without a failed row it is only "not recorded" when they were read
-    // from began on. No row says that a check after the opening was slow
+    // from began on. No row says that a check after the opening was slow, and one that surely ran after T explains nothing
     const close = s.to ?? read.at, then = row && looks.find((r) => r.t > row.t), tail = looks.filter((r) => r.bad && r.t <= close + SEC).pop();
-    const whole = inc.kind !== 'slow' && close <= readTo + SEC && (row ? row === tail && (then ? then.t : close) - row.t <= HOLE_MS : began >= read.from - playback.LEAD_MS);
+    const whole = inc.kind !== 'slow' && close <= readTo + SEC && (row ? row === tail && row.at - SEC <= T && (then ? then.t : close) - row.t <= HOLE_MS : began >= read.from - playback.LEAD_MS);
     return { began, good, by, ...(own && !whole ? {} : { last }), ...sure, during: null, ...(pause && !looked ? { gap: pause } : {}) };
 }
 

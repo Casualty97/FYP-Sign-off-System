@@ -328,6 +328,10 @@ const warnings = (key, ...list) => list.map(([m, tested = m]) => walk(at(m), 'wa
 const stepFault = (subject, severity, open, start) => on({ ...SAVE, subject, severity }, open, start, { events: [opened(at(open), 'x', { severity })] });
 const mixed = (subject, severity, failed, warned, more) => ({ faults: [stepFault(subject, severity, 11, 6)], walks: [...runs(subject, ...failed.map((m) => [m])), ...warnings(subject, ...warned)].sort((a, b) => a.t - b.t), ...more });
 PLACED.push(
+    ['the mail login fails, two quick tries, and then a pause that begins after the sign off', { faults: [on(MAILS, 0.75, -4.83)], health: looks('email', [-4.83], [0.17], [5.17], [35.25]) }, {}, [null, null, -4.83, { old: 5 }]],
+    ['the kiosk server failed right after the sign off, and then the PC slept', { faults: [on(KIOSK, 26, -4.83)], health: looks('kiosk', [-4.83], [0.17], [25.33], [30.33]) }, {}, [null, null, -4.83]],
+    ['the same, and it was closed: the last check that failed ran after the sign off and explains nothing', { faults: [shut(on(KIOSK, 26, -4.83), 36)], health: looks('kiosk', [-4.83], [0.17], [25.33], [30.33], [35.33, 'ok']) }, {}, [null, null, -4.83]],
+    ['the same, and it slept right before the sign off', { faults: [on(KIOSK, 26, -4.83)], health: looks('kiosk', [-4.83], [-0.01], [25.33], [30.33]) }, {}, [null, null, -4.83, { gap: [-0.01, 25.33] }]],
     ['no row of its checks since its start, which was before the hour and was read', { faults: [shut(on(KIOSK, 0.5, -60), 25)], health: [] }, FAILED, [null, null, -60, { last: null }]],
     ['a slow database, and the check in between got no answer', { faults: [shut(on(SLOW, 9, -14), 12)], health: looks('database', [-14, 'ok'], [-3], [4, 'ok'], [9, 'ok'], [12, 'ok']) }, FAILED, [null, null, -14]],
     ['a start screen that failed, and in between only a warning about the certificate', { faults: [stepFault('start', 'critical', 13, -9)], walks: runs('start', [-9], [-4, 'warn'], [8], [13]) }, FAILED, [null, null, -9]],
@@ -1167,7 +1171,7 @@ test('a failed path check after the hour does not show that a fault was there: t
 test('path checks after the hour that did not come: what they would tell is not told', async () => {
     const rows = { faults: [shut(on(START, 70, -5), 75)], walks: runs('start', [-5], [65], [70]) }, same = rowOf({ ...FAILED, outcome: 'error' });
     const good = await askedFor(rows, same), unread = await askedFor(rows, same, { fail: (text) => text.includes('run_trigger') });
-    assert.deepEqual([[good.s.during, good.s.last === at(70), good.s.unread], [unread.s.during, unread.s.last, unread.s.unread]], [[null, true, undefined], [null, null, true]]);
+    assert.deepEqual([[good.s.during, good.s.gap.map(minutes), good.s.unread], [unread.s.during, unread.s.gap, unread.s.unread]], [[null, [-5, 65], undefined], [null, undefined, true]]);
     // without the reasons nobody knows when a save was tested, so its check says nothing
     const tested = { faults: [on(SAVE, 200, 195)], walks: runs('save', [64, 'ok', 64], [195], [200]) };
     assert.equal((await askedFor(tested, same, { fail: (text) => text.includes('IS NOT NULL') })).s.during, null);
