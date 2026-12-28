@@ -15,9 +15,11 @@ const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'deleted-answers-'));
 const db = archiveDb(folder);
 // the only two statements of the store that SQLite does not know
 const { query } = db.pool.promise();
+let held = null; // an INSERT that is still open: nobody else sees its rows before this ends
 db.pool.promise = () => ({ query: async (sql, params) => {
     if (/CREATE TABLE IF NOT EXISTS/.test(sql)) return [[]];
     if (!/^\s*INSERT INTO feedback_analysis_cache/.test(sql)) return query(sql, params);
+    if (held) await held;
     for (const row of params[0]) db.exec(`INSERT OR REPLACE INTO feedback_analysis_cache VALUES (${row.map((value) => `'${String(value).replace(/'/g, "''")}'`).join(', ')})`);
     return [{}];
 } });
@@ -194,6 +196,56 @@ test('a report that saves other answers does not hold up a deletion, and what it
     assert.deepEqual(await remove([1]), [1, '']);
     db.before = () => null;
     assert.deepEqual([inTable(), seen.length > 1, seen.every((sql) => /WHERE cache_key IN/.test(sql))], [OTHERS, true, true], 'only the own rows are locked');
+});
+
+test('a record is deleted while the INSERT of a report is still open: its words do not stay in the table', async () => {
+    for (const mode of ['both', 'database']) {
+        await fresh(mode);
+        db.exec('DELETE FROM feedback_analysis_cache');
+        let commit;
+        held = new Promise((resolve) => { commit = resolve; });
+        const saving = store.saveMany([RUDE, LONG].map(answered));
+        await settle();
+        assert.deepEqual(await remove([1]), [1, ''], 'the deletion does not wait for the report');
+        // the connection is lost once in between: it is tried again
+        let lost = 1;
+        db.before = (sql) => (/^DELETE FROM feedback_analysis_cache/.test(sql) && lost-- > 0 ? errorOf('PROTOCOL_CONNECTION_LOST') : null);
+        held = null;
+        commit();
+        await saving;
+        db.before = () => null;
+        assert.deepEqual([inTable(), await served(RUDE), lost < 1], [['the queue was long'], 0, true], mode);
+    }
+});
+
+test('many texts at once: one look at the table, and only their rows go', async () => {
+    await fresh();
+    const many = Array.from({ length: 1201 }, (_, i) => `Answer number ${i}`);
+    await store.saveMany(many.map(answered));
+    const asked = [];
+    db.before = (sql) => { if (/feedback_analysis_cache/.test(sql)) asked.push(sql.split(' ')[0]); return null; };
+    assert.equal(await store.purgeTexts([...many, RUDE, 'Less plastic for Mei']), 1203);
+    db.before = () => null;
+    assert.deepEqual([inTable(), inFile(), asked], [OTHERS, OTHERS, ['SELECT', 'DELETE', 'DELETE', 'DELETE']]);
+});
+
+test('an older file that comes back does not bring the words back', async () => {
+    await fresh('json');
+    const older = fs.readFileSync(FILE);
+    await remove([1]);
+    fs.writeFileSync(FILE, older);
+    await store.reloadCache();
+    assert.deepEqual([await served(RUDE), await served(LONG)], [0, 1]);
+});
+
+test('the store is loaded before the transaction, so a deletion never holds one connection and waits for another', async () => {
+    await fresh();
+    store.setStorageMode('both'); // it has to load again
+    const order = [];
+    db.before = (sql) => { order.push(/analysis_mode/.test(sql) ? 'load' : /FROM feedback WHERE .* FOR UPDATE/.test(sql) ? 'lock' : ''); return null; };
+    await remove([1]);
+    db.before = () => null;
+    assert.deepEqual([...new Set(order.filter(Boolean))], ['load', 'lock']);
 });
 
 test('the hidden sign offs of a visitor who goes too leave no words either', async () => {

@@ -30,10 +30,11 @@ async function isOwn(row) {
 }
 
 // What is in the folder of a run that did not finish: 'whole' (its zip was finished after all), 'unfinished', 'unknown' (a zip
-// that cannot be read), 'other' (only the zip of another archive), 'missing', or null when nobody can look into the folder
+// that cannot be read), 'other' (only the zip of another archive), 'missing', 'unreadable' (the folder is there, but nobody can
+// look into it, like on a broken stick), or null when there is no such folder
 async function look(row) {
-    const names = await fs.promises.readdir(row.folder).catch(() => null);
-    if (!names) return null;
+    const names = await fs.promises.readdir(row.folder).catch(({ code }) => (code === 'ENOENT' ? null : 'unreadable'));
+    if (!names || names === 'unreadable') return names;
     const zip = names.includes(row.file_name);
     const own = zip && await isOwn(row);
     if (own) return 'whole';
@@ -64,7 +65,7 @@ async function removeNow(id, gone, log) {
     const [row] = await query('SELECT * FROM visitor_archives WHERE id = ?', [id]);
     if (!row || row.file_state !== LEFT) throw refusal('Somebody else has changed this line of the history. Close this window and look at the history.');
     const left = await look(row);
-    const away = `The unfinished file is not in the folder ${row.folder} now. Connect the drive that holds it, then open this window again.`;
+    const away = `The unfinished file was not found in the folder ${row.folder}. Connect the drive that holds it, then open this window again.`;
     if (left === 'unknown') throw refusal(`The file ${row.file_name} in the folder ${row.folder} cannot be read, so it is not known to which archive it belongs. It was not deleted. Delete it by hand when you know what it is.`);
     if (gone) {
         if (left === 'unfinished' || left === 'whole') throw refusal('The file is in its folder now. Close this window and open it again.');
@@ -107,5 +108,5 @@ async function findForgotten() {
     } finally { looking = false; }
 }
 
-module.exports = { LEFT, placeOf, clear, inDataFolder, look, remove, findForgotten };
+module.exports = { LEFT, isOwn, placeOf, clear, inDataFolder, look, remove, findForgotten };
 // <Jun Kai end>

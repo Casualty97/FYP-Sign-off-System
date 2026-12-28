@@ -1105,14 +1105,18 @@ function vaUseDefaultFolder() {
 
 // An archive that was cut off can leave a file with visitor data behind
 const vaIsLeft = (run) => VA_END_STATES.includes(run.status) && (run.file || {}).state === 'partial';
-const vaLeftText = (run) => `An unfinished file with visitor data may still be in the folder ${run.file.folder}. Its name starts with ${run.file.name}. Connect the drive of this folder if it is not there, then press Delete file.`;
+const vaLeftText = (run) => `This archive was cut off, and its file with visitor data may still be in the folder ${run.file.folder}. Its name starts with ${run.file.name}. Connect the drive of this folder if it is not there, then press Delete file.`;
 const VA_ONLY_WHEN_GONE = 'When the unfinished file is on another drive, connect that drive and open this window again. Press Delete file only when you know that it is gone already: nothing is deleted then, and the history no longer names it.';
 const VA_LEFT_TEXT = {
     unfinished: 'This file was never finished. It can hold names, pledges and photos. This archive deleted no records from the database.',
     unknown: 'The file with this name cannot be read now, so it is not known to which archive it belongs. It is not deleted here.',
     other: `The file with this name in the folder belongs to another archive, and it stays. ${VA_ONLY_WHEN_GONE}`,
-    missing: `The unfinished file is not in this folder now. ${VA_ONLY_WHEN_GONE}`
+    missing: `The unfinished file is not in this folder now. ${VA_ONLY_WHEN_GONE}`,
+    unreadable: `This folder cannot be read now, so it is not known whether the unfinished file is still there. ${VA_ONLY_WHEN_GONE}`
 };
+// The line under the title of the window: what the button really does
+const VA_DELETE_SUB = 'The zip file is removed from this PC. The line in the history stays. This cannot be undone.';
+const VA_DELETE_SUBS = { unfinished: VA_DELETE_SUB.replace('zip', 'unfinished'), unknown: 'This file can only be deleted by hand.' };
 
 function vaRunRow(run) {
     const c = run.counts || {};
@@ -1156,7 +1160,7 @@ function vaRenderHistory(failed) {
     const runs = Number(totals.runs || 0);
     vaSetText('va-history-totals', vaHistoryTotals(totals));
     const unfinished = Number((vaData && vaData.unfinishedFiles) || 0);
-    if (unfinished) vaSetText('va-history-totals', `${vaHistoryTotals(totals)} · ${vaPlural(unfinished, 'unfinished file')}`);
+    if (unfinished) vaSetText('va-history-totals', `${vaHistoryTotals(totals)} · ${vaPlural(unfinished, 'leftover file')}`);
     if (failed && !vaRuns.length) {
         const text = failed === 'overview' ? 'History not loaded yet.' : 'The history could not be loaded. The page tries again every 30 seconds.';
         body.innerHTML = `<tr><td colspan="6" class="ui-empty">${escapeHtmlSafe(text)}</td></tr>`;
@@ -2142,6 +2146,7 @@ function vaOpenDelete(runId) {
     const file = run.file || {};
     vaDeleteRunId = runId;
     vaDeleteSays = {};
+    vaSetText('va-delete-sub', VA_DELETE_SUB);
     vaSetText('va-delete-name', file.name || 'Archive file');
     vaSetText('va-delete-detail', [file.size ? vaBytes(file.size) : '', file.folder || ''].filter(Boolean).join(' · '));
     vaShowCopies(runId);
@@ -2161,13 +2166,14 @@ async function vaShowCopies(runId) {
     note.textContent = 'Checking whether the records in this file are still in the database. One moment.';
     const { there, total, left } = await vaRequest(`/api/admin/visitor-archive/runs/${runId}/copies`).catch(() => ({}));
     if (runId !== vaDeleteRunId) return; // the window shows another file by now
-    if (left === 'missing' || left === 'other') vaDeleteSays.gone = true;
+    if (['missing', 'other', 'unreadable'].includes(left)) vaDeleteSays.gone = true;
+    if (left) vaSetText('va-delete-sub', VA_DELETE_SUBS[left] || 'No file is deleted. Only the line in the history changes.');
     if (VA_LEFT_TEXT[left]) note.textContent = VA_LEFT_TEXT[left];
     else if (total === undefined) note.textContent = 'It could not be checked whether the records in this file are still in the database. This file may be the only copy left.';
     else if (there === total) note.textContent = 'The records in this file are still in the database. Photos and emails were not checked.';
     else note.textContent = there ? `Only ${there} of the ${total} records in this file ${there === 1 ? 'is' : 'are'} still in the database, so this file may be the only copy of the rest.` : 'The records in this file are not in the database any more, so this file may be the only copy left.';
     note.classList.toggle('ui-note-warn', left ? left !== 'unfinished' : total === undefined || there !== total);
-    button.disabled = false;
+    button.disabled = left === 'unknown'; // always refused
 }
 
 async function vaSubmitDelete(event) {

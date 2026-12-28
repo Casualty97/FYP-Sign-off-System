@@ -19,6 +19,7 @@ const paths = require('../../core/paths');
 const { writeJsonAtomic } = require('../../core/jsonFile'); // <Jun Kai/>
 
 const db = require('../../core/db');
+const { patient } = require('../archive/runLock'); // <Jun Kai/>
 
 // <Jun Kai start>
 // Part of every cache key. Version 2 (December 2026): an answer cached under version 1 may be a failed or unreadable
@@ -582,7 +583,11 @@ async function saveMany(entries, readAt = performance.now()) {
             ]);
 
             await db.pool.promise().query(sql, [values]);
-            // <Jun Kai start> the older copies replaced above
+            // <Jun Kai start>
+            // a record that was deleted while the INSERT was still open: its deletion could not see these rows
+            const gone = preparedEntries.filter((entry) => !mayStore(entry.normalizedText, readAt)).map((entry) => entry.cacheKey);
+            if (gone.length) await patient(() => db.pool.promise().query(`DELETE FROM ${CACHE_TABLE} WHERE cache_key IN (?)`, [gone]));
+            // the older copies replaced above
             for (let i = 0; i < staleKeys.length; i += 500) {
                 await db.pool.promise().query(`DELETE FROM ${CACHE_TABLE} WHERE cache_key IN (?)`, [staleKeys.slice(i, i + 500)]);
             }
@@ -687,11 +692,11 @@ async function purgeTexts(texts, ask = async (sql, params) => (await db.pool.pro
     }
     const code = await clearFile(isWanted);
     try {
-        const list = [...wanted];
-        for (let i = 0; i < list.length; i += 500) {
-            const rows = await ask(`SELECT cache_key FROM ${CACHE_TABLE} WHERE normalized_text IN (?)`, [list.slice(i, i + 500)]);
-            if (rows.length) await ask(`DELETE FROM ${CACHE_TABLE} WHERE cache_key IN (?)`, [rows.map((row) => row.cache_key)]);
-        }
+        // the texts have no index: for many of them one look at the whole table is quicker than one for every 500
+        const rows = wanted.size > 500
+            ? (await ask(`SELECT cache_key, normalized_text AS normalizedText FROM ${CACHE_TABLE}`, [])).filter(isWanted)
+            : await ask(`SELECT cache_key FROM ${CACHE_TABLE} WHERE normalized_text IN (?)`, [[...wanted]]);
+        for (let i = 0; i < rows.length; i += 500) await ask(`DELETE FROM ${CACHE_TABLE} WHERE cache_key IN (?)`, [rows.slice(i, i + 500).map((row) => row.cache_key)]);
     } catch (error) {
         if (error.code !== 'ER_NO_SUCH_TABLE') throw error; // json mode never creates the table
     }
