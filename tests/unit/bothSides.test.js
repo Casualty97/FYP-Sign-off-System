@@ -215,7 +215,9 @@ test('a save that nobody saw end and the feedback of that second are one sign of
     // two clocks that are set by the network can be some seconds apart
     for (const [ahead, pairs] of [[-4, 1], [-7, 0], [4, 1], [7, 0], [9 * 60, 0]]) assert.equal(file([row(T0 + MIN, 'save_unknown')], [alone(T0 + MIN + ahead * SEC)]).r.both.pairs, pairs, ahead + ' s');
     // created_at has whole seconds. One feedback is one of two at most, and one with its number is another sign off
-    assert.equal(file([row(T0 + MIN + 500, 'save_unknown')], [alone(T0 + MIN + 546)]).r.both.pairs, 1);
+    const { recorded, ...sides } = file([row(T0 + MIN + 500, 'save_unknown')], [alone(T0 + MIN + 546)]).r.both;
+    assert.equal(sides.pairs, 1);
+    for (const value of [...Object.values(sides), ...Object.values(recorded)]) assert.ok(value === null || ['number', 'boolean'].includes(typeof value), 'the file of an incident gets counts and no rows');
     assert.equal(file([row(END - 250)], [alone(END + 5 * MIN)]).r.after.endSecond, false, 'its own journey says when');
     for (const list of [[T0 + MIN, T0 + 20 * MIN], [T0 + MIN]]) assert.equal(file([row(T0 + MIN, 'save_unknown'), row(T0 + MIN + 9, 'save_unknown')], list.map((t) => alone(t))).r.both.pairs, 1);
     assert.equal(file([row(T0 + MIN, 'save_unknown')], [alone(T0 + MIN), alone(T0 + MIN + 9)]).r.both.pairs, 1);
