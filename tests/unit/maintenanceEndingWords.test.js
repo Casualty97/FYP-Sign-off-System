@@ -237,7 +237,7 @@ test('the number of an open incident is told as the worst one so far, because a 
         const engine = createEngine({ store, detect, now: () => new Date(Date.parse(at(minute))), load: async () => ({}), settings: () => ({ enabled: true, cooldownMinutes: 30, clearAfterMinutes: 10 }) });
         for (; minute < values.length; minute++) await engine.tick();
         const [row] = await store.list({});
-        return [row.evidence.value, (await onPage(store, row.id, values.length)).panel];
+        return [row.evidence.most || row.evidence.value, (await onPage(store, row.id, values.length)).panel]; // most: the disk, whose other numbers are the ones of now
     };
     for (const [metric, name, detector, more, words] of [
         ['memory', 'Memory', 'spike', { baseline: 40 }, 'Flagged: worst memory so far 86 %, usually 40 %'],

@@ -25,9 +25,8 @@ const keepOf = (part) => (part && part.enabled ? { amount: part.keep.amount, uni
 // null when that could not be told; uploads: { bytes, files, capped } of the whole photo folder, or null; disk: the
 // disk forecast (predict.diskOutlook) or null. Numbers only, the page writes the words.
 // state: off (no record type is switched on), unknown (the preview could not be read), none (no record is old enough),
-// ready (the sizes below are measured). fullAt and fullAfterAt are the full dates before and after, counted from the
-// newest disk reading (diskMeasuredAt); atNow counts daysNow and daysAfter from now each time the answer is given out
-function room({ settings, preview, sameDrive, uploads, disk }) {
+// ready (the sizes below are measured). withDisk adds the time until the disk is full before and after
+function room({ settings, preview, sameDrive, uploads, disk, now = Date.now() }) {
     const s = settings || {};
     const keepFiles = s.keepFiles && Number(s.keepFiles.amount) > 0 ? { amount: s.keepFiles.amount, unit: s.keepFiles.unit } : null;
     const base = {
@@ -37,17 +36,14 @@ function room({ settings, preview, sameDrive, uploads, disk }) {
         sameDrive: typeof sameDrive === 'boolean' ? sameDrive : null,
         keepFiles,
         uploadsBytes: uploads && Number.isFinite(uploads.bytes) ? uploads.bytes : null,
-        uploadsCapped: !!(uploads && uploads.capped),
-        diskState: disk && disk.state ? disk.state : null,
-        diskMeasuredAt: (disk && disk.measuredAt) || null,
-        daysNow: predict.daysWithExtra(disk, 0),
-        fullAt: fullWith(disk, 0)
+        uploadsCapped: !!(uploads && uploads.capped)
     };
-    if (!base.keep.feedback && !base.keep.lostFound) return { ...base, state: 'off' };
-    if (!preview || !preview.counts) return { ...base, state: 'unknown' };
+    const full = (value) => withDisk(value, disk, now);
+    if (!base.keep.feedback && !base.keep.lostFound) return full({ ...base, state: 'off' });
+    if (!preview || !preview.counts) return full({ ...base, state: 'unknown' });
     const c = preview.counts;
     const records = count(c.feedback) + count(c.lostFound);
-    if (!records) return { ...base, state: 'none', records: 0 };
+    if (!records) return full({ ...base, state: 'none', records: 0 });
     // a run deletes the photo files only when it deletes the records; a photo another kept row still uses stays,
     // so this is the most it can free
     const photoBytes = count(preview.photoBytes);
@@ -55,7 +51,7 @@ function room({ settings, preview, sameDrive, uploads, disk }) {
     const photosFreed = base.deleteAfter ? photoBytes : 0;
     const zipHere = base.sameDrive === true ? zipBytes : base.sameDrive === false ? 0 : null;
     const freedBytes = zipHere === null ? null : photosFreed - zipHere;
-    return {
+    return full({
         ...base,
         state: 'ready',
         records,
@@ -64,21 +60,19 @@ function room({ settings, preview, sameDrive, uploads, disk }) {
         photoBytes,
         zipBytes,
         photosFreedBytes: photosFreed,
-        freedBytes,
-        daysAfter: freedBytes === null ? null : predict.daysWithExtra(disk, freedBytes / GB),
-        fullAfterAt: freedBytes === null ? null : fullWith(disk, freedBytes / GB)
-    };
+        freedBytes
+    });
 }
 
-const fullWith = (disk, extraGb) => forecast.dateAfter(disk && disk.measuredAt, predict.daysWithExtra(disk, extraGb));
-
-// the kept answer at the time now: a disk forecast older than 3 days is not known (forecast.ageOf), like in windows.js
-function atNow(value, now) {
-    if (!value || !value.diskState || value.diskState === 'learning') return value;
-    const { stale, usable } = forecast.ageOf({ measuredAt: value.diskMeasuredAt }, now);
-    if (!usable) return { ...value, diskState: null, daysNow: null, daysAfter: null, fullAt: null, fullAfterAt: null };
-    const left = (date) => forecast.daysUntil(date, value.diskMeasuredAt, now);
-    return { ...value, diskStale: stale, daysNow: left(value.fullAt), daysAfter: left(value.fullAfterAt) };
+// The sizes with the disk forecast of now (predict.current), so this row says the same time as the card above it: leftNow and
+// leftAfter (predict.leftWith) before and after an archive. A forecast older than 3 days is not known, like in windows.js
+function withDisk(value, disk, now) {
+    if (!value || value.state === 'busy') return value;
+    const known = disk && (disk.state === 'learning' || forecast.ageOf(disk, now).usable), is = known ? disk : null;
+    return {
+        ...value, diskState: is ? is.state : null, diskMeasuredAt: is ? is.measuredAt : null, diskStale: !!(is && is.stale), diskKind: is && is.left ? is.left.kind : null,
+        leftNow: predict.leftWith(is, 0, now), leftAfter: Number.isFinite(value.freedBytes) ? predict.leftWith(is, value.freedBytes / GB, now) : null
+    };
 }
 
 async function nearestExisting(dir) {
@@ -99,10 +93,10 @@ async function nearestExisting(dir) {
 async function onProjectDrive(folder, defaultFolder) {
     try {
         const target = path.resolve(typeof folder === 'string' && folder.trim() ? folder.trim() : defaultFolder);
-        const existing = await nearestExisting(target);
-        if (!existing) return null;
-        const [a, b] = await Promise.all([fs.promises.stat(existing), fs.promises.stat(paths.ROOT)]);
-        if (!a.dev || !b.dev) return null;
+        // in the lane of its drive, so a drive that hangs holds one thread of the server and not one more for this page
+        const a = await require('../archive/folderTest').inTime(target, async () => { const dir = await nearestExisting(target); return dir && fs.promises.stat(dir); });
+        const b = await fs.promises.stat(paths.ROOT);
+        if (!a || !a.dev || !b.dev) return null;
         return a.dev === b.dev;
     } catch {
         return null;
@@ -158,15 +152,15 @@ function reader({
     async function load() {
         const settings = readSettings();
         const criteria = criteriaOf(settings);
-        const [preview, sameDrive, size, disk] = await Promise.all([
+        const [preview, sameDrive, size] = await Promise.all([
             // a failed preview fails the whole read, so it is asked again after a minute
             criteria.types.length ? runPreview(criteria) : null,
             onProjectDrive(settings.folder, defaultFolder()),
-            uploads().catch(() => null),
-            diskNow().catch(() => null)
+            uploads().catch(() => null)
         ]);
-        return { ...room({ settings, preview, sameDrive, uploads: size, disk }), measuredAt: new Date(clock()).toISOString() };
+        return { ...room({ settings, preview, sameDrive, uploads: size, disk: null }), measuredAt: new Date(clock()).toISOString() };
     }
+    const now = async (value) => withDisk(value, await diskNow().catch(() => null), clock());
     return async function current() {
         // nothing is read while an archive run is going on, and the sizes from before it are dropped, so the first
         // read after the run measures again
@@ -175,18 +169,18 @@ function reader({
             return { state: 'busy', measuredAt: new Date(clock()).toISOString() };
         }
         const kept = clock() - cache.at; // below 0: the clock was set back
-        if (kept >= 0 && kept < CACHE_MS) return atNow(cache.value, clock());
+        if (kept >= 0 && kept < CACHE_MS) return now(cache.value);
         if (!running) {
             running = load()
                 .then((value) => { if (!busy()) cache = { at: clock(), value }; return value; })
                 .catch(() => { cache = { at: clock() - CACHE_MS + RETRY_MS, value: cache.value }; return cache.value; })
                 .finally(() => { running = null; });
         }
-        return atNow(await running, clock());
+        return now(await running);
     };
 }
 
 const current = reader();
 
-module.exports = { room, atNow, onProjectDrive, uploadsSize, reader, current, CACHE_MS, MAX_FILES };
+module.exports = { room, withDisk, onProjectDrive, uploadsSize, reader, current, CACHE_MS, MAX_FILES };
 // <Jun Kai end>
