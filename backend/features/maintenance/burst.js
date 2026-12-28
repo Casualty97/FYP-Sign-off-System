@@ -1,12 +1,13 @@
 // Owner: Role 3, Jun Kai.
 // The facts behind an incident "120 server errors in 5 minutes": the error lines, how the mail account stands, which visitor emails went
-// out, how fast the database answers, the room on the drive and the other open incidents. burstRules.js makes the one next step of them.
+// out, how fast the database answers, whether sign offs are saved, the room on the drive and the other open incidents. burstRules.js makes the one next step of them.
 // Everything is only read. When the newest mail login is too old a new one is started, and nobody waits for it.
 // <Jun Kai start>
 const { createOneRead } = require('./oneRead'), { answerFor, needsCheck } = require('./burstRules'), { failedHalf } = require('../email/mailFault'), { latestStart } = require('../aiops/episodes'), { kindsOf, partOf } = require('../aiops/errorParts');
 const READ_MS = 3000, HOUR = 60 * 60 * 1000, BEFORE_MS = 5 * 60 * 1000; // for all the reads together. BEFORE_MS: a burst is counted over 5 minutes, so its first errors are older than the incident
 const DETAILS = /^\W*Error details:/, TO_STAFF = /^\W*(?:Error sending Lost & Found alert email|Error sending an admin account email|Password reset email to account)/; // the line that says why, and the emails that are not for visitors
 const detailsAt = (lines, at) => lines.find((e) => e.t <= at + 2000 && e.t > at - 60000 && DETAILS.test(e.message)); // of the minute before. The Audit Logs keep whole seconds
+const NOT_READ = { read: 'the read failed', clock: 'their times lie in the future', waiting: 'their newest end is not on record yet' }; // of realSaves.js. When nothing is recorded, or only long ago, the test sign off counts alone
 const ms = (value) => { const t = new Date(value ?? NaN).getTime(); return Number.isFinite(t) ? t : null; };
 const SENT_SQL = 'SELECT /*+ MAX_EXECUTION_TIME(2000) */ MIN(CASE WHEN email_sent_at >= ? THEN email_sent_at END) AS first, MAX(email_sent_at) AS last FROM feedback WHERE email_sent = 1 AND email_sent_at BETWEEN ? AND ?';
 // 0 ms: the kiosk held the email back itself. Without a stored address nobody can send it again, so it does not count
@@ -32,6 +33,7 @@ function createBurst(given = {}) { // it can replace every reader, the clock and
         // a small pool of its own, so these take no connection that a sign off waits for. The timed question waits for one like every page
         rows: async (sql, params) => (await db().sidePool('burst', 3).promise().query(sql, params))[0],
         ping: async () => { const from = performance.now(); await new Promise((resolve, reject) => { db().get('SELECT 1 AS ok', [], (error) => (error ? reject(error) : resolve())); }); return Math.max(1, Math.round(performance.now() - from)); },
+        saves: () => require('./realSaves').now(require('./runner').endedFaults()), run: () => require('./runner').lastRun(), shut: () => !require('../serverControl/openState').current().open,
         free: async () => { const s = await require('fs').promises.statfs(require('../../core/paths').ROOT); return s.bavail * s.bsize; }, ...given
     };
     const oneRead = createOneRead({ waitMs: d.readMs }), whyOf = (error) => ({ why: /^[A-Z][A-Z0-9_]+$/.test(error && error.code) ? `the read failed with ${error.code}` : 'the read failed' }); // never its text
@@ -45,18 +47,19 @@ function createBurst(given = {}) { // it can replace every reader, the clock and
         if (closed) return answerFor({ closed, now: began, lines }); // opened: when the clock was set back behind it, the lines of the last minutes count
         if (needsCheck(lines, mailNow(), began)) login = login || Promise.resolve().then(d.login).catch(() => null).finally(() => { login = null; });
         const span = (from) => [new Date(from), new Date(began)], about = (kind, none, read) => (lines.email ? part(`${kind} ${opened}`, read) : none);
-        const [sent, failed, tries, speed, free, open] = await Promise.all([
+        const inBase = lines.kinds.some((k) => k.part === 'database'), [sent, failed, tries, speed, free, open, saves] = await Promise.all([
             about('sent', {}, async () => (await d.rows(SENT_SQL, [new Date(again), ...span(opened)]))[0]),
             about('failed', {}, async () => (d.traced() ? (await d.rows(FAILED_SQL, span(opened - BEFORE_MS))).concat({ n: 0, id: null }).map((row) => ({ count: Number(row.n), newest: row.id }))[0] : { why: 'the recording of sign offs is switched off' })),
             about('tries', [], () => d.rows(TRIES_SQL, span(again))),
-            part('db', async () => ({ ms: await d.ping(), at: d.now() }), { slow: true, ms: d.readMs }), part('free', d.free), part('open', d.open)]);
+            part('db', async () => ({ ms: await d.ping(), at: d.now() }), { slow: true, ms: d.readMs }), part('free', d.free), part('open', d.open), inBase ? part('saves', d.saves) : {}]);
+        const run = inBase && d.run(), save = run && run.steps.find((s) => s.key === 'save'), trial = { state: save ? save.state : null, at: save ? ms(run.at) : null, savedAt: save && save.detail ? ms(save.detail.testedAt) : null }; // the test sign off of the path check
         const now = d.now(), email = mailNow(), test = d.test(), tested = test && ms(test.at);
         const tried = (at) => { const line = detailsAt(own, at); return { at, half: failedHalf(line), dropped: failedHalf(line) === 'login' && line.code !== 'EAUTH' }; }; // only the log says why
         const idOf = (...fingerprints) => (open.find((i) => fingerprints.includes(i.fingerprint)) || { id: null }).id;
         return answerFor({
             now, closed, lines, email, checking: Boolean(login) || needsCheck(lines, email, now), running: Boolean(login), failed, db: speed, free, sent: sent.why ? sent : { first: ms(sent.first), last: ms(sent.last) }, test: tested && tested <= now ? { ok: test.ok, at: tested } : null,
             tries: tries.why ? tries : tries.filter((t) => !Number(t.settled)).map((t) => ({ id: t.id, ...tried(ms(t.at)) })),
-            open: open.why ? open : { mail: idOf('services:down:email'), database: idOf('services:slow:database'), disk: idOf('disk:full:-', 'disk:filling:-') }
+            saves: { ...saves, trial, shut: inBase && d.shut(), why: saves.state ? NOT_READ[saves.why] : saves.why }, open: open.why ? open : { mail: idOf('services:down:email'), database: idOf('services:slow:database'), disk: idOf('disk:full:-', 'disk:filling:-'), save: idOf('path:fault:save') }
         });
     }
     // incident: a row of the engine, timeline: its events. null for every other kind of incident, and when the facts cannot be worked out: then the old steps stay

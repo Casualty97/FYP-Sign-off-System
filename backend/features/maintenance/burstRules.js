@@ -16,7 +16,7 @@ const seen = (what) => `You see that it worked when ${what}.`, EMAIL_OUT = seen(
 const NO_PART = 'a technician has to read them', NO_CHECK = 'The kiosk cannot check by itself whether it is repaired. This incident closes when no new errors come, but that does not prove a repair.', ONLY_LINES = 'the kiosk only has the error lines';
 // ---- the steps. admin: only a System Admin can do it, so the page asks everybody else to "Ask a System Admin to ..."
 const step = (text, button = null, more = {}) => ({ text, button, admin: false, steps: null, done: false, after: null, ...more }), button = (kind, label, id = null) => ({ kind, id, label });
-const NOTHING = step('Nothing to repair.', null, { done: true }), HEALTH = step('Open System Health and look at the card "MySQL database".', button('health', 'Open System Health'));
+const NOTHING = step('Nothing to repair.', null, { done: true }), AGAIN = step('Press "Check again".'), HEALTH = step('Open System Health and look at the card "MySQL database".', button('health', 'Open System Health'));
 const MAIL_PAGE = button('mail', 'Open Mail Account'), SEND_TEST = step('Press "Send test" on the Mail Account page.', MAIL_PAGE, { admin: true });
 const LOOK = step('Look for the newest sign offs whose email was not sent, and send each of these emails again.'), openIncident = (what, id) => step(`Open the incident of the ${what}.`, button('incident', 'Open that incident', id));
 const sendAgain = (id, more) => step(`Open sign off ${id} and press "Send the email again".${more}`, button('signoff', `Open sign off ${id}`, id)), toTeam = (after = null) => step('Give the error lines to the technical team. They are in the incident file, which you can print.', button('file', 'Open the incident file'), { after });
@@ -62,14 +62,24 @@ function emailRow(f, g) {
     return row(7, `The mail server accepts the login of the kiosk${lost ? ', but the newest visitor emails were not sent. Whether emails go out now' : '. Whether emails go out'} is not known.`, failed.why ? LOOK : left ? sendAgain(id, ' That shows whether emails go out.') : SEND_TEST,
         `${about}. ${login}. The newest error is from ${at(line.at)}, and ${since}.`, worked, { readAt: Math.max(readAt, line.at), shown: ['The mail server accepts the login of the kiosk', login, true], unknown: ['Whether emails go out', 'a login does not show it'] });
 }
-function databaseRow({ now, db, open }, g) {
+// The errors stopped and the database answers. That is no save: a lock lets a small question through and stops every sign off. So a sign off, or the test sign off
+// of the path check, has to be saved after the newest error and after the newest sign off without a save. Three of those in a row are a warning, and only a real one ends it
+function savedRow({ now, open, saves }, newest) {
+    const { trial, failedAt, n } = saves, at = (t) => stamp(t, now), after = (t) => t > Math.max(newest, failedAt) && t <= now, once = (why) => step(`${saves.shut ? 'When the kiosk is open, sign' : 'Sign'} off once on a tablet: a saved one ${why}.`);
+    if (trial.state === 'down' && trial.at > newest - FRESH_MS / 2 && !(after(saves.savedAt) && saves.savedAt > trial.at)) return [`, but a test sign off could not be saved at ${at(trial.at)}`, open.save ? openIncident('failed test sign off', open.save) : toTeam()]; // it writes its own error line some seconds after its start
+    if (after(saves.savedAt) || (after(trial.savedAt) && !saves.warns)) return [` again, and a ${after(saves.savedAt) ? '' : 'test '}sign off was saved at ${at(after(saves.savedAt) ? saves.savedAt : trial.savedAt)}`, NOTHING];
+    if (trial.savedAt > newest && trial.savedAt <= now && n) return saves.warns && after(trial.savedAt) ? [` and a test sign off was saved at ${at(trial.savedAt)}, but the newest ${n} sign offs of visitors have no save on record`, once('ends this warning')] : [', but the newest sign off of a visitor has no save on record', AGAIN];
+    if (['warn', 'skipped'].includes(trial.state) && !trial.savedAt && trial.at > newest) return [`, but the test sign off could not be tried at ${at(trial.at)}`, once('shows that it works again')];
+    return [saves.why ? '. Whether a sign off was saved since its newest error could not be read' : ', but no sign off was saved since its newest error', AGAIN];
+}
+function databaseRow({ now, db, open, saves }, g) {
     const about = `${share(g)} about the database`, readAt = db.at, read = db.slow ? `it gave no answer within ${Math.round(db.ms / 1000)} seconds` : `it answered in ${db.ms} ms at ${stamp(db.at, now)}`;
     if (open.database || db.slow || db.ms >= LATENCY_FLOOR_MS) return row(8, `${about}, and ${open.database ? 'an open incident says that it is slow' : `it is slow: ${read}`}.`, open.database ? openIncident('slow database', open.database) : { ...HEALTH, text: `${HEALTH.text} If it stays slow, look on the Maintenance page for an incident about the database, which has its own steps. If there is none, ask IT.` },
         `A slow database can cause such errors, and ${amount(g)} about the database.`, open.database ? seen('that incident closes') : QUICK, { readAt, shown: ['The errors come from a slow database', open.database ? 'The incident of the slow database is open' : `The kiosk asked a question: ${read}`, false], unknown: ['Whether the slow database causes the errors', 'other faults look the same'] });
     if (db.why) return row(null, `${about}. Whether it answers now could not be read.`, HEALTH, 'The kiosk could not ask the database a question.', QUICK);
-    const shown = ['The database answers', `The kiosk asked a question: ${read}`, true], newest = stamp(g.at, now);
+    const shown = ['The database answers', `The kiosk asked a question: ${read}`, true], newest = stamp(g.at, now), [what, next] = savedRow({ now, open, saves }, g.at);
     return fresh(g.at, now) ? row(10, 'The database answers, but its errors go on.', toTeam(), `${about}. It answered in ${db.ms} ms, so it is not slow. The newest error came at ${newest}, and a technician has to find out why.`, NO_CHECK, { readAt, shown, unknown: ['Why the errors of the database go on', ONLY_LINES] })
-        : row(9, `The database answers again, in ${db.ms} ms at ${stamp(db.at, now)}.`, NOTHING, `${about}. The newest is from ${newest}, and no new one came.`, QUICK, { readAt, shown, unknown: ['Why the database had these errors', ONLY_LINES] });
+        : row(9, `The database answers${what}.`, next, `${about}. The newest is from ${newest}, and no new one came. The database answered in ${db.ms} ms at ${stamp(db.at, now)}.`, seen('a sign off is saved'), { readAt, shown, unknown: next.done ? ['Why the database had these errors', ONLY_LINES] : saves.why ? null : ['Whether sign offs are saved now', 'an answer of the database does not show it'] });
 }
 // A full drive can stop every other part, so it comes first. MySQL can keep its data on another drive than the kiosk, so its own error counts
 function roomRow({ now, free }, g) {
@@ -84,8 +94,8 @@ const updateRow = (f, g, about = `${share(g)} about a missing table or column in
 const otherRow = (f, g) => row(12, `The kiosk does not know what ${g.count < g.total ? some(g) : g.total === 1 ? 'the newest error is' : `these ${g.total} errors are`} about.`, toTeam(), 'The kiosk does not know errors like these, so a technician has to read them.', NO_CHECK, { unknown: ['What went wrong', ONLY_LINES] });
 const ROWS = [['room', roomRow], ['email', emailRow], ['database', databaseRow], ['update', updateRow], [null, otherRow]]; // in this order when they have the same number of lines
 const UNREAD = { lines: 'When the newest errors came', free: 'How much is free on the drive of the kiosk', db: 'Whether the database answers in its usual time', open: 'Which other incidents are open',
-    email: 'How the mail account stands', sent: 'Whether an email went out', failed: 'How many visitor emails did not go out', tries: 'Whether an email was sent again' };
-// f: { now, closed, lines: { total, from, to, kinds, email, failedLoginAt, why }, email, checking, sent, failed, tries, test, db, free, open }, times in ms
+    email: 'How the mail account stands', sent: 'Whether an email went out', failed: 'How many visitor emails did not go out', tries: 'Whether an email was sent again', saves: 'Whether the sign offs of visitors are saved' };
+// f: { now, closed, lines: { total, from, to, kinds, email, failedLoginAt, why }, email, checking, sent, failed, tries, test, db, saves, free, open }, times in ms
 function answerFor(f) {
     const { now, lines, closed } = f, iso = (t) => (t ? new Date(t).toISOString() : null), at = (t) => stamp(t, now), timed = (kinds) => kinds.map((k) => ({ ...k, at: iso(k.at) })), facts = (list) => list.filter(Boolean).map(([what, fact, proven]) => ({ what, fact, ...(proven !== undefined && { proven }) }));
     const groups = ROWS.map(([part, rowOf]) => {
