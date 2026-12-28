@@ -43,7 +43,7 @@ function cleanOutage(raw) {
 
 // The error lines that only say that the database did not answer, for the "server errors" alarm (detectors.js detectLogs). Every
 // request that needs the database writes one then, so an outage opened a second incident when it was over, and a hiccup one of its own
-const SAYS_SO = new RegExp(`\\b(?:${NOT_ANSWERING.filter((code) => !['ENOTFOUND', 'EAI_AGAIN'].includes(code)).join('|')})\\b|[Tt]he database (?:does|did) not answer`);
+const SAYS_SO = new RegExp(`\\b(?:${NOT_ANSWERING.filter((code) => !['ENOTFOUND', 'EAI_AGAIN'].includes(code)).join('|')})\\b|[Tt]he database (?:does|did) not answer|MySQL gave no answer within|Connection lost: The server closed the connection`);
 const ADDRESS = /\b(?:connect|read|write) E[A-Z]+ \S*:(\d+)\b/; // the mail server and the kiosk server give the same codes, at another port
 const ofDatabase = (message, port) => SAYS_SO.test(message) && (ADDRESS.exec(message) || [0, port])[1] === port;
 const HICCUP_MS = 15 * 1000, HICCUP_LOOK_MS = 10 * 60 * 1000;

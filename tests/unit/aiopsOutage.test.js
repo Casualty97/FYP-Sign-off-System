@@ -154,7 +154,7 @@ test('error lines that only say that the database did not answer are left out fo
     assert.deepEqual([left(during), left(during, outage)], [4, 0], 'without an incident of its own a long one is told as errors');
     assert.equal(left([line(301), ...during, line(1)], outage), 2, 'before and after it, further apart than a hiccup');
     // what the time limits print, and what a server that goes away prints
-    for (const message of ['Login: the database did not answer in time', 'Error: The database does not answer', 'connect ETIMEDOUT', 'Error: read ECONNRESET', 'PROTOCOL_CONNECTION_LOST Connection lost'])
+    for (const message of ['Login: the database did not answer in time', 'Error: The database does not answer', 'connect ETIMEDOUT', 'Error: read ECONNRESET', 'PROTOCOL_CONNECTION_LOST', 'Error: MySQL gave no answer within 15 seconds', 'Heartbeat insert failed: Connection lost: The server closed the connection.'])
         assert.equal(left([line(100, message)], outage), 0, message);
     // another fault in the same minutes keeps its lines
     for (const message of ['TypeError: x is not a function', 'connect ECONNREFUSED 127.0.0.1:3000', 'connect ETIMEDOUT 142.250.1.108:587', 'getaddrinfo ENOTFOUND smtp.gmail.com', 'ER_NO_SUCH_TABLE: Table does not exist'])
