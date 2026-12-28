@@ -102,7 +102,7 @@ function page(reply) {
     const parts = {}, notes = [], opened = [];
     const part = (id) => (parts[id] ||= { id, value: '', textContent: '', innerHTML: '', hidden: false, disabled: false, checked: true, className: '', dataset: {}, open: true, style: {}, scrollIntoView() { this.seen = true; },
         classList: { toggle() {}, add() {}, remove() {}, contains: (name) => name === 'active' }, setAttribute() {}, removeAttribute() {}, focus() {}, select() {}, addEventListener() {}, querySelectorAll: () => [], querySelector: () => null, closest: () => null });
-    const context = vm.createContext({ window: { matchMedia: () => ({ matches: true }) }, console, setTimeout: () => 0, clearTimeout() {}, escapeHtmlSafe: String, showNotification: (text, kind) => notes.push(`${kind}: ${text}`), uiAlert: ({ title, message }) => notes.push(`error: ${title}. ${message}`), uiFileProblem() {}, sessionStorage: { getItem: () => 'system_admin' }, uiPill: (kind, text) => text, uiIcon: () => '', uiAlert() {},
+    const context = vm.createContext({ window: { matchMedia: () => ({ matches: true }) }, console, setTimeout: () => 0, clearTimeout() {}, escapeHtmlSafe: String, showNotification: (text, kind) => notes.push(`${kind}: ${text}`), uiFileProblem() {}, sessionStorage: { getItem: () => 'system_admin' }, uiPill: (kind, text) => text, uiIcon: () => '', uiAlert: ({ title, message }) => notes.push(`error: ${title}. ${message}`),
         document: { getElementById: part, querySelector: () => null, querySelectorAll: () => [], activeElement: null, addEventListener() {} },
         fetch: async (url, { method }) => {
             const answer = reply(url.split('/visitor-archive')[1], method);
