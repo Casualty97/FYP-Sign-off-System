@@ -49,7 +49,7 @@ const answer = (t = row(), more = {}) => {
     const at = Date.parse(t.received_at) + 75;
     return { success: true, at: at + 90 * MIN, id: t.id, moment: { at, kind: 'answered' }, data: { from: at - 75 * MIN, to: at + 60 * MIN, health: [{ key: 'database', t: at - 2 * MIN, status: 'ok', summary: 'Answered in 3 ms' }], walks: [], snaps: [], incidents: [], oldest: { database: 0, kiosk: 0, walk: 0, snap: 0 }, starts: {} }, ...more };
 };
-const READING = 'Reading what was known then and what happened after…', FAILED = 'What is saved about the time around this sign off could not be read.';
+const READING = 'Reading what was known then and in the hour after…', FAILED = 'What is saved about the time around this sign off could not be read.';
 
 test('asked once for each opened sheet, and nothing above the two parts changes when they arrive', async () => {
     const p = sheet();

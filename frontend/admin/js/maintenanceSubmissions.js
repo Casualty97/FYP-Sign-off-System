@@ -665,7 +665,7 @@ function rfBind() {
 // Nothing above them moves when they arrive
 
 function rfPast(t) {
-    const p = rf.past || {}, no = p.done ? signOffPast.notThis(t, p.data) : 'Reading what was known then and what happened after…';
+    const p = rf.past || {}, no = p.done ? signOffPast.notThis(t, p.data) : 'Reading what was known then and in the hour after…';
     // as high as one fold, so the one of a usual day takes its place without a move. Only a reading that failed can be tried again
     if (no) return '<section class="rf-steps rf-past rf-line"><p class="mt-soft">' + miEsc(no) + '</p>' + ((p.done && !p.data) || (p.again && !p.done)
         ? '<p class="mt-soft"><button type="button" class="mt-btn" data-rf="past-again"' + (p.done ? '>Try again' : ' aria-disabled="true">Reading again…') + '</button></p>' : '') + '</section>';
