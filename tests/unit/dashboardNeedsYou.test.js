@@ -21,6 +21,9 @@ async function dashboard(answers) {
     const context = vm.createContext({
         window: { matchMedia: () => ({ matches: true }) }, console: { error() {}, debug() {} }, setTimeout, performance,
         escapeHtmlSafe: esc, uiIcon: () => '', incidentAgoText: () => '5 min ago',
+        // a stand in for the letters of a browser: 6.3 px each, a Chinese one 13 px
+        document: { body: {}, createElement: () => ({ getContext: () => ({ measureText(text) { return { width: this.font === '600 13px Inter' ? [...text].reduce((sum, c) => sum + (c > '\u2e80' ? 13 : 6.3), 0) : NaN }; } }) }) },
+        getComputedStyle: () => ({ fontFamily: 'Inter' }),
         fetch: async (url) => {
             const key = url.includes('/aiops/incidents') ? 'incidents' : url.includes('intervention') ? 'alerts' : url.includes('server/status') ? 'kiosk' : url.includes('maintenance/overview') ? 'overview' : 'series';
             if (!answers[key]) throw new Error('no answer');
@@ -205,17 +208,19 @@ const FIVE = ['Kiosk server down', '14 server errors in 5 minutes'].map((title, 
 const ALERTS = [['a', 'high', 'Repeated concerns in feedback'], ['b', 'medium', 'Low pledge engagement'], ['c', 'medium', 'Uploads may fail']].map(([id, severity, title]) => ({ id, severity, title, message: 'Today' }));
 const card = (page, w, size = 'L', h = size === 'L' ? w : 137) => { const html = page.widgets.html({ type: 'needs', size }, { w, h }, 'Needs you'); return { rows: html.split('class="wg-item"').length - 1, count: Number(/wg-count">(\d+)</.exec(html)[1]), said: (/wg-note">([^<]*)</.exec(html) || [])[1] }; };
 
-test('the rows and the last line of Needs you add up to its count in every window', async () => {
+test('the rows and the last line of a large Needs you add up to its count in every window', async () => {
     const page = await dashboard({ incidents: FIVE, alerts: ALERTS });
     await page.load('needs');
-    assert.deepEqual(card(page, 289), { rows: 3, count: 5, said: '2 more need you' }, 'at 960 px');
+    assert.deepEqual(card(page, 289), { rows: 4, count: 5, said: '1 more is not shown here' }, 'at 960 px');
     for (const w of [311, 337, 362, 407, 522]) assert.deepEqual(card(page, w), { rows: 5, count: 5, said: undefined }, 'a card of ' + w + ' px');
     // a low card has room for one row and the line. A little higher it has room for two rows, and keeps them
-    assert.deepEqual(card(page, 289, 'M'), { rows: 1, count: 5, said: '4 more need you' });
+    assert.deepEqual(card(page, 289, 'M'), { rows: 1, count: 5, said: '4 more are not shown here' });
+    assert.deepEqual(card(page, 250, 'M', 120), { rows: 1, count: 5, said: undefined }, 'no room for the line, so it is not cut');
+    assert.equal(card(page, 250, 'M', 100).rows, 1, 'the worst one always shows');
     assert.deepEqual(card(page, 362, 'M', 173), { rows: 2, count: 5, said: undefined });
     page.answers.alerts = ALERTS.slice(0, 2);
     await page.load('needs', true);
-    assert.deepEqual(card(page, 289), { rows: 3, count: 4, said: '1 more needs you' });
+    assert.deepEqual(card(page, 289), { rows: 4, count: 4, said: undefined });
 });
 
 test('titles of two lines never push a row out of the card, and what is handled already is not said to need somebody', async () => {
@@ -223,20 +228,30 @@ test('titles of two lines never push a row out of the card, and what is handled 
     const page = await dashboard({ incidents: [1, 2, 3, 4, 5].map((id) => long({ id })), alerts: [] });
     await page.load('needs');
     // three rows of 66 px and the line of 24 px in 227 px
-    assert.deepEqual(card(page, 289), { rows: 3, count: 5, said: '2 more need you' });
+    assert.deepEqual(card(page, 289), { rows: 3, count: 5, said: '2 more are not shown here' });
     // a fourth row fits here only without the line, and then the count would say five beside four rows
-    assert.deepEqual(card(page, 337), { rows: 3, count: 5, said: '2 more need you' });
-    assert.deepEqual(card(page, 362), { rows: 4, count: 5, said: '1 more needs you' });
+    assert.deepEqual(card(page, 337), { rows: 3, count: 5, said: '2 more are not shown here' });
+    assert.deepEqual(card(page, 362), { rows: 4, count: 5, said: '1 more is not shown here' });
     assert.deepEqual(card(page, 362, 'M', 173), { rows: 2, count: 5, said: undefined }, 'in a medium card every title stays on one line');
     // the longer word on the right leaves less room: the same title takes one line beside "High" and maybe two beside "Medium"
-    for (const [severity, rows] of [['high', 5], ['medium', 3]]) {
+    for (const [severity, rows] of [['high', 4], ['medium', 3]]) {
         const other = await dashboard({ incidents: [], alerts: [1, 2, 3, 4, 5].map((id) => ({ id, severity, title: 'Repeated concerns in feedback', message: 'Today' })) });
         await other.load('needs');
-        assert.equal(card(other, 311).rows, rows, severity);
+        assert.equal(card(other, 285).rows, rows, severity);
     }
     page.answers.incidents = [1, 2, 3, 4, 5].map((id) => long({ id, status: id > 3 ? 'acknowledged' : 'open' }));
     await page.load('needs', true);
     assert.deepEqual(card(page, 289), { rows: 3, count: 3, said: undefined });
+});
+
+test('a title takes as many lines as its letters need, so no row is left out that has room and none is cut', async () => {
+    const REAL = ['Kiosk server down (3 checks in a row)', 'Database not answering for 14 minutes', 'Disk use went up by 80 GB in 24 hours', 'CPU at 97 %, far above the usual 12 %', 'Tablet Front door offline for 2 hours'];
+    const page = await dashboard({ incidents: REAL.map((title, id) => incident({ id, title })), alerts: [] });
+    await page.load('needs');
+    assert.deepEqual(card(page, 340), { rows: 5, count: 5, said: undefined }, 'a letter counted too wide made two lines of each');
+    page.answers.incidents = [1, 2, 3, 4, 5].map((id) => incident({ id, title: '前台平板电脑一号前台平板电脑一号前台平板' })); // 20 wide letters
+    await page.load('needs', true);
+    assert.deepEqual(card(page, 340), { rows: 3, count: 5, said: '2 more are not shown here' }, 'wide letters counted too narrow cut the last row');
 });
 
 test('the free space of the Disk forecast stands under its line where the card is too low for three texts', async () => {

@@ -185,14 +185,22 @@ const dashboardWidgets = (function () {
         (more ? '<span class="wg-item-more" title="' + esc(more) + '">' + esc(more) + '</span>' : '') + '</div>' + (side ? '<em>' + esc(side) + '</em>' : '') +
         (incident ? '<button type="button" class="ui-link" data-open-incident="' + esc(incident) + '" aria-label="Open ' + esc(title) + '">Open</button>' : '') + '</div>';
     const rowsThatFit = (box, rowHeight, used) => Math.max(1, Math.floor((box.h - CHROME - (used || 0)) / rowHeight));
+    // How wide a title of a list is drawn. Letters differ too much in width to count them
+    let pen = null;
+    function titleWidth(title) {
+        if (!pen) pen = document.createElement('canvas').getContext('2d');
+        pen.font = '600 13px ' + getComputedStyle(document.body).fontFamily; // .wg-item strong
+        return pen.measureText(title).width;
+    }
     // The rows of Needs you. In a large card (roomy) a title may take two lines, which makes only its own row higher. The count in the
     // title says how many need somebody, so a line says how many of them have no row. A lower card says it when that costs no row
     function needsRows(box, rows, roomy) {
-        const room = box.h - CHROME + 2, letters = (r) => (box.w - 52 - (r.side === 'Medium' ? 58 : 43)) / 7.2; // of a title, beside its dot and the word on its right
-        const fit = (space) => { let n = 0; for (const r of rows) { space -= roomy && r.title.length > letters(r) ? 66 : 49; if (space < 0) break; n++; } return Math.max(1, n); };
-        const most = fit(room), beside = fit(room - 24), waiting = (from) => rows.slice(from).filter((r) => !r.calm).length;
-        const shown = waiting(most) && (roomy || beside === most) ? beside : most, rest = shown === beside ? waiting(shown) : 0;
-        return rows.slice(0, shown).map((r) => r.html).join('') + (rest ? '<div class="wg-note">' + rest + ' more ' + (rest === 1 ? 'needs' : 'need') + ' you</div>' : '');
+        const free = (r) => box.w - 52 - (r.side === 'Medium' ? 58 : 43); // beside the dot of the row and the word on its right
+        const high = rows.map((r) => (roomy && titleWidth(r.title) > free(r) ? 66 : 49)), room = box.h - CHROME + 2;
+        const fit = (space) => { let n = 0; while (n < rows.length && (space -= high[n]) >= 0) n++; return n; };
+        const most = Math.max(1, fit(room)), beside = fit(room - 24), waiting = (from) => rows.slice(from).filter((r) => !r.calm).length;
+        const told = waiting(most) > 0 && (roomy || beside === most), shown = told ? beside : most, rest = told ? waiting(shown) : 0;
+        return rows.slice(0, shown).map((r) => r.html).join('') + (rest ? '<div class="wg-note">' + rest + ' more ' + (rest === 1 ? 'is' : 'are') + ' not shown here</div>' : '');
     }
 
     // ---------- reading the answers ----------
@@ -634,7 +642,7 @@ const dashboardWidgets = (function () {
                 // the rough range of the estimate always stands beside it, or at what speed it is. A copy that is over is named on
                 // the Hardware and Maintenance pages, this card has no room for it
                 const range = !time ? '' : left.range ? ' (' + (left.unit === 'days' ? left.range.replace(/ days$/, '') : left.range) + ')' : left.kind === 'days' ? '' : ' ' + left.brief;
-                return stat(it.size, head, (left.kind === 'none' ? 'the disk is not filling up' : left.kind === 'over' ? 'the estimated full date is over' : left.kind === 'due' ? 'the estimated full date is here' : 'until the disk is full') + range + (old ? ', ' + old : ''), used.length >= 2 ? line(used, 100, false, tips) : '', old ? '' : esc(free), box.h < 166); // the number and its note of two lines and this one take 102
+                return stat(it.size, head, (left.kind === 'none' ? 'the disk is not filling up' : left.kind === 'over' ? 'the estimated full date is over' : left.kind === 'due' ? 'the estimated full date is here' : 'until the disk is full') + range + (old ? ', ' + old : ''), used.length >= 2 ? line(used, 100, false, tips) : '', old ? '' : esc(free), box.h < 166); // the number and its note of two lines and this one take 108
             }
         },
         // the open incidents, the worst first, and the last one that closed. A closed incident is not always a fixed one
