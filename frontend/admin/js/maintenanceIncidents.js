@@ -199,8 +199,10 @@ function miOver(inc, o) {
     return stage && (stage[2] || stage[3]) ? (stage[3] !== 'back' ? '' : miServerUnread(inc, o || mt.overview || {}) ? 'old' : 'fixed') : miLook(inc, o);
 }
 // Somebody uses the step by step help of a slow database (maintenanceGuide.js), which can still ask for an answer or a check. So the
-// incident is not called over and counts. regularCheck: the row has it from the first reading of that help on
-const miHelped = (inc) => !!inc.regularCheck || (typeof maintenanceGuide !== 'undefined' && maintenanceGuide.begun(inc.id, miData(inc.id)));
+// incident is not called over and counts. regularCheck: the row has it from the first reading of that help on. The same for a burst
+// of errors while its answer still has a step (maintenanceBurst.js)
+const miHelped = (inc) => !!inc.regularCheck || (typeof maintenanceGuide !== 'undefined' && maintenanceGuide.begun(inc.id, miData(inc.id))) ||
+    (typeof maintenanceBurst !== 'undefined' && maintenanceBurst.left(inc, miData(inc.id)));
 const miIsOver = (inc, o) => ['gone', 'fixed'].includes(miOver(inc, o)) && !miHelped(inc);
 
 // what the header button was told last, or {} when that is too old
@@ -661,8 +663,12 @@ function miCauses(inc) {
 // whether the page may offer the AI adviser: it is switched on, and System Health does not say that its model is not running
 const miAiHere = () => incidentsAdvisorOn && !(mt.health || []).some((c) => c && c.key === 'ollama' && c.status === 'down');
 
+// The rules have answered a burst of errors already (maintenanceBurst.js), and their general causes can say something else than that answer
+const miAnswered = (inc, data) => (data ? !!data.burst : inc.kind === 'burst') && !(inc.advice && inc.advice.source === 'llm');
 function miAdviserHtml(inc) {
-    const advice = inc.advice, done = miDone(inc), on = miAiHere(), causes = miCauses(inc);
+    const answered = miAnswered(inc, miData(inc.id));
+    if (answered && (!miAiHere() || miDone(inc))) return '';
+    const advice = answered ? null : inc.advice, done = miDone(inc), on = miAiHere(), causes = miCauses(inc);
     let inner;
     if (inc.adviceBusy) inner = '<div class="mt-looking"><i></i>' + (advice ? 'Asking again' : 'Looking at the readings and earlier incidents like this one') + '</div>';
     else if (advice && causes.length) inner = (advice.summary ? '<p>' + miT(advice.summary) + '</p>' : '') + causes.map(miCauseHtml).join('') + incidentAiNote(advice);
@@ -670,7 +676,7 @@ function miAdviserHtml(inc) {
     else if (done) inner = '<p class="mt-soft">No advice was given for this one.</p>';
     // AI off or not running: the built in rules still answer
     else if (!on) inner = '<p class="mt-soft">Fixed rules look at the readings and at earlier incidents like this one.</p><div class="mt-btns"><button type="button" class="mt-btn" data-act="ask">Get advice from the rules</button></div>';
-    else inner = '<p class="mt-soft">The AI adviser has not looked at this one yet.</p><div class="mt-btns"><button type="button" class="mt-btn" data-act="ask">Ask the AI adviser</button></div>';
+    else inner = '<p class="mt-soft">' + (answered ? 'There is no answer from the AI adviser yet.' : 'The AI adviser has not looked at this one yet.') + '</p><div class="mt-btns"><button type="button" class="mt-btn" data-act="ask">Ask the AI adviser</button></div>';
     const again = advice && !done && on && !inc.adviceBusy ? '<button type="button" class="ui-link" data-act="ask">' + (advice.source === 'llm' ? 'Ask again' : 'Ask the AI adviser') + '</button>' : '';
     // the box is titled by where its advice came from, not by the feature
     const fromAi = advice ? advice.source === 'llm' : on;
@@ -876,7 +882,7 @@ function miFaultView(fault) {
     const seen = Number(inc.occurrences) || 0;
     miText(P.sub, (done ? (miEndUnknown(inc) ? 'Last failed check ' : 'Closed ') + miAt(inc.resolved_at) : 'Found ' + miAt(inc.opened_at)) + (seen > 1 ? ', seen ' + miTimes(seen) + (miIsOver(inc) && miMs(inc.last_seen_at) ? ', last ' + miAt(inc.last_seen_at) : '') + '.' : '.'));
     const canFalse = incidentsIsAdmin() && !inc.verdict && !done && !busy;
-    miSet(P.foot, '<div class="mt-foot-links"><button type="button" class="ui-link" data-act="file">Open the incident file</button>' + miTwinButton(inc, 'ui-link') +
+    miSet(P.foot, '<div class="mt-foot-links">' + (typeof rfCameFrom === 'function' && rfCameFrom(key) ? '<button type="button" class="ui-link" data-act="to-signoff" data-key="' + miEsc(rfCameFrom(key)) + '">Back to the sign off</button>' : '') + '<button type="button" class="ui-link" data-act="file">Open the incident file</button>' + miTwinButton(inc, 'ui-link') +
         (canFalse ? '<button type="button" class="ui-link mt-false" data-act="false" title="' + miEsc(miFalseHint(inc)) + '">False alarm</button>' : '') + '</div>');
     // Over: what it meant for visitors, and one sentence, or the box when a fix ran or something is left to do at the tablets.
     // The old causes are in the incident file. One that closes while it is shown like this stays small
@@ -894,7 +900,9 @@ function miFaultView(fault) {
     // One step on the left, what is known on the right. An incident of a slow database has its own step by step help
     // (maintenanceGuide.js), which takes the place of "What to try" and of the flagged line. It is worked out first,
     // because it can put a newer guide into data
-    const guide = typeof maintenanceGuide !== 'undefined' ? maintenanceGuide.parts(key, data) : { next: '', found: '', all: '', note: '' };
+    // A burst of errors has an answer of its own too (maintenanceBurst.js). An older server sends none, and then its steps are drawn as before
+    const burst = typeof maintenanceBurst !== 'undefined' ? maintenanceBurst.parts(key, data) : null;
+    const guide = burst || (typeof maintenanceGuide !== 'undefined' ? maintenanceGuide.parts(key, data) : { next: '', found: '', all: '', note: '' });
     const fixBlock = !done && !fix && (guide.next || look === 'gone') ? '' : '<div class="mt-go"><p class="mt-go-k">' + miFixTopic(inc, fix) + '</p>' + miFixHtml(inc, data) + '</div>';
     miSet(P.body, miEffectHtml(miEffectRows(inc, failed)) + '<div class="mt-todo">' + withItSupport(fixBlock + guide.next + guide.note, undefined, inc.test) + '</div>' +
         '<div class="mt-known">' + (guide.found || '<h4>What was found</h4>' + miFlagHtml(inc)) + miLinkedHtml(inc) + miAdviserHtml(inc) + '</div>' + guide.all);
@@ -1826,7 +1834,7 @@ function miChangesMarked(file, inc) {
         miCauses(inc).some((c) => MI_CHANGED.test(c.cause));
 }
 
-function miFileChanges(extra, inc) {
+function miFileChanges(extra, inc, data) {
     let body;
     if (extra.error) body = '<p class="mt-soft">What changed could not be read.</p>';
     else if (!extra.file) body = '<p class="mt-soft">Reading what changed.</p>';
@@ -1844,9 +1852,9 @@ function miFileChanges(extra, inc) {
         }
         body += miFold('never', 'What this list never holds', '<p class="mt-soft">' + miEsc(never) + '</p>');
     }
-    const causes = miCauses(inc), when = extra.file ? miClock(extra.file.to) : '';
-    const likely = causes.length ? '<div class="mt-gap">' + causes.map(miCauseHtml).join('') + incidentAiNote(inc.advice) + '</div>' : inc.advice ? '<p class="mt-soft mt-gap">No likely cause found.</p>' : '';
-    return '<section class="mt-fsec"><h4><i>' + miFileNo(inc).changes + '</i>What changed in the 30 minutes before' + miEsc(when && ' ' + when) + '</h4>' + body + likely + '</section>';
+    const answered = miAnswered(inc, data), causes = answered ? [] : miCauses(inc), when = extra.file ? miClock(extra.file.to) : '';
+    const likely = causes.length ? '<div class="mt-gap">' + causes.map(miCauseHtml).join('') + incidentAiNote(inc.advice) + '</div>' : inc.advice && !answered ? '<p class="mt-soft mt-gap">No likely cause found.</p>' : '';
+    return '<section class="mt-fsec"><h4><i>' + miFileNo(inc).changes + '</i>What changed in the 30 minutes before' + miEsc(when && ' ' + when) + '</h4>' + body + (typeof maintenanceBurst !== 'undefined' ? maintenanceBurst.file(data) : '') + likely + '</section>';
 }
 
 // a test incident has no part "What visitors met", so the two parts after it move up
@@ -2148,7 +2156,7 @@ function miFileShort(key, inc, extra, end) {
     const cause = seen.length ? 'The readings show: ' + miNoStop(miStr(seen[0].title)) + (seen.length > 1 ? ', and ' + (seen.length - 1) + ' more' : '') + '. That does not prove the cause.' : g && g.state === 'read' && !false0 ? 'The readings name no cause, so it is not known.' : '';
     const effect = miEffectRows(inc)[0][1];
     const met = test || !extra.file ? null : maintenanceImpact.during(extra.file.impact || null, miImpactCtx(inc));
-    const go = done ? '' : miBandFix(inc), rest = over === 'gone' || over === 'fixed' || go === 'over' || miTabletRests(inc), none = (done || rest) && miTabletsAfter(inc) || 'Nothing now.';
+    const go = done ? '' : miBandFix(inc), rest = miIsOver(inc) || go === 'over' || miTabletRests(inc), none = (done || rest) && miTabletsAfter(inc) || 'Nothing now.';
     const rows = [
         ['What happened', effect + (cause ? ' ' + cause : '')],
         ['Is it over', '<b>' + miEsc(over ? { gone: 'Not found any more', old: 'Not checked lately', fixed: 'Fix ran, checks passed' }[over] : end[1]) + '.</b> ' + miEsc(end[2]), true],
@@ -2163,9 +2171,12 @@ function miPaintFile() {
     const file = document.getElementById('mt-file');
     if (!file || !mi.fileId) return;
     const key = mi.fileId, inc = miIncident(key), data = miData(key);
+    // over the sheet of a sign off that names it: the way back stands first, as "Back to the list" does in the sheet (rfOver)
+    const over = miOverSheet();
     const close = '<button type="button" class="mt-x" data-act="close-file" aria-label="Close the incident file">' + uiIcon('close', 14) + '</button>';
+    const top = '<div class="mt-file-head">' + (over ? '<span class="mt-soft mt-file-back"><button type="button" class="ui-link" data-act="back-file">Back to the sign off</button></span>' + close : '') + '<span class="mt-file-kicker">Incident file</span>' + (over ? '' : close);
     if (!inc) {
-        miSet(file, '<div class="mt-file-head"><span class="mt-file-kicker">Incident file</span>' + close + '<h3 id="mt-file-title">Incident #' + miEsc(key) + '</h3></div><div class="mt-file-body"><div><p class="mt-soft">' +
+        miSet(file, top + '<h3 id="mt-file-title">Incident #' + miEsc(key) + '</h3></div><div class="mt-file-body"><div><p class="mt-soft">' +
             (mi.gone.has(key) ? 'This incident could not be found. It may have been removed.' : mi.loading.has(key) ? 'Reading the incident file.' : 'This incident could not be read.') + '</p></div><div></div></div>');
         return;
     }
@@ -2180,8 +2191,9 @@ function miPaintFile() {
         : run && run.by && !run.automatic ? 'Approved by ' + run.by
             : run && run.proof ? MI_WHO_LOST
             : fix && fix.by && !fix.automatic ? 'Approved by ' + fix.by : 'No fix was approved' + miSinceBack(inc);
-    const head = '<div class="mt-file-head"><span class="mt-file-kicker">Incident file</span>' + close + '<h3 id="mt-file-title">' + miT(inc.title || 'Incident #' + key) + '</h3>' +
-        '<div class="mt-file-meta"><span>' + miEsc(miStamp(inc.opened_at)) + '</span><span>' + miEsc(where) + '</span><span class="mt-end" data-s="' + end[0] + '">' + miEsc(end[1]) + '</span></div></div>';
+    const head = top + '<h3 id="mt-file-title">' + miT(inc.title || 'Incident #' + key) + '</h3>' +
+        '<div class="mt-file-meta"><span>' + miEsc(miStamp(inc.opened_at)) + '</span><span>' + miEsc(where) + '</span><span class="mt-end" data-s="' + end[0] + '">' + miEsc(end[1]) + '</span></div></div>' +
+        (over && over.part === 'then' ? '<p class="mt-soft mt-file-ep mt-file-later">This file tells what is known now, not what was known at that sign off.</p>' : '');
     // who logged it and what was approved stands under the answer
     const who = '<p class="mt-file-who"><span>' + miEsc(logged) + '</span><span>' + miEsc(approved) + '</span><span>' + miEsc(miFixResult(inc, data)) + '</span>' +
         (seen > 1 ? '<span>Seen ' + miTimes(seen) + ', last ' + miEsc(miAt(inc.last_seen_at)) + '</span>' : '') + '</p>';
@@ -2197,7 +2209,7 @@ function miPaintFile() {
     const foot = '<div class="mt-file-foot"><button type="button" class="ui-btn ui-btn-' + (short.includes('data-act="to-panel"') ? 'secondary' : 'primary') + '" data-act="print">Print the report</button>' +
         '<button type="button" class="ui-btn ui-btn-secondary" data-act="to-incidents">Copy incident link</button>' + miTwinButton(inc, 'ui-btn ui-btn-secondary') + '<span>Kept with the incident on this page</span></div>';
     // first what happened, then what could explain it
-    const html = head + short + who + '<div class="mt-file-body"><div>' + note + did + ended + miFileImpact(extra, inc) + '</div><div>' + miFileChanges(extra, inc) + miFileReads(extra, data, inc) + '</div>' + miFileHistory(extra, inc) + checked + '</div>' + foot;
+    const html = head + short + who + '<div class="mt-file-body"><div>' + note + did + ended + miFileImpact(extra, inc) + '</div><div>' + miFileChanges(extra, inc, data) + miFileReads(extra, data, inc) + '</div>' + miFileHistory(extra, inc) + checked + '</div>' + foot;
     if (miSet(file, html)) {
         file.querySelectorAll('.mt-read[data-v]').forEach((el) => {
             const bar = el.querySelector('u > i');
@@ -2235,11 +2247,23 @@ function miCloseFile() {
     if (from && from.isConnected && typeof from.focus === 'function') from.focus();
 }
 
-// the paper has no folds to open, so every part is open while it prints
+// the file lies over the sheet of a sign off: { part, id } of the fault that was pressed there (rfOver in maintenanceSignOff.js), or null
+const miOverSheet = () => (typeof rf === 'undefined' ? null : rf.over);
+
+// from the file on to the page behind it. to: what the address names then
+function miFileOn(to, incident) {
+    if (miOverSheet()) rfStepOn(to, incident);
+    miCloseFile();
+}
+
+// the paper has no folds to open, so every part is open while it prints. A file that lies over a sheet is on the page for that time
 function miPrint() {
+    const file = document.getElementById('mt-file'), sheet = miOverSheet() && file.parentNode, top = file.scrollTop;
+    if (sheet) document.getElementById('mt-shade').after(file);
     const root = document.documentElement, folded = [...document.querySelectorAll('#mt-file details:not([open])')];
     folded.forEach((d) => { d.open = true; });
-    const done = () => { folded.forEach((d) => { d.open = false; }); root.classList.remove('mt-print-file'); window.removeEventListener('afterprint', done); };
+    const done = () => { folded.forEach((d) => { d.open = false; }); root.classList.remove('mt-print-file'); window.removeEventListener('afterprint', done);
+        if (sheet && miOverSheet()) { sheet.append(file); file.scrollTop = top; file.querySelector('[data-act="print"]').focus({ preventScroll: true }); } };
     root.classList.add('mt-print-file');
     window.addEventListener('afterprint', done);
     window.print();
@@ -2247,7 +2271,7 @@ function miPrint() {
 
 async function miCopyLink() {
     if (!mi.fileId) return;
-    const link = location.origin + location.pathname + '#incident=' + encodeURIComponent(mi.fileId);
+    const link = location.origin + location.pathname + '#incident=' + encodeURIComponent(mi.fileId), sheet = miOverSheet() && document.getElementById('mt-journey');
     try {
         await navigator.clipboard.writeText(link);
         showNotification('Incident link copied', 'success');
@@ -2257,13 +2281,14 @@ async function miCopyLink() {
         field.value = link;
         field.setAttribute('readonly', '');
         field.className = 'mt-copy-field';
-        document.body.appendChild(field);
+        (sheet || document.body).appendChild(field); // outside an open dialog nothing can be selected
         field.select();
         let ok = false;
         try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
         field.remove();
         showNotification(ok ? 'Incident link copied' : 'The link could not be copied: ' + link, ok ? 'success' : 'error');
     }
+    if (sheet) sheet.append(document.querySelector('.notification')); // under a window nobody sees it
 }
 
 // ---- painting and clicks ----
@@ -2293,7 +2318,11 @@ function mtIncidentsRepaint() {
 
 // from a link, the header dot or the dashboard: this incident, or the worst open one, in the fault panel
 function mtShowIncident(id) {
-    if (id) { miShowFault(id); return; }
+    if (id) {
+        if (history.state?.incident === String(id)) rfAddress(history.state, 'incident=' + id); // showPage wrote the name of the page there
+        miShowFault(id);
+        return;
+    }
     const top = incidentsLoadedAt ? miOpen()[0] : null;
     if (top) miShowFault(top.id);
 }
@@ -2306,6 +2335,7 @@ function miAct(event) {
     const id = el.dataset.inc || mi.faultId;
     // every button of the step by step help is handled in maintenanceGuide.js
     if (typeof maintenanceGuide !== 'undefined' && maintenanceGuide.press(id, el)) return;
+    if (typeof maintenanceBurst !== 'undefined' && maintenanceBurst.press(id, el)) return;
     switch (el.dataset.act) {
         case 'hide-fault': miHideFault(); break;
         case 'feed-all': miFeedAll(); break;
@@ -2340,11 +2370,13 @@ function miAct(event) {
             else { mi.pop = true; mtIncidentsRepaint(); }
             break;
         case 'show-disk': mtlShowDisk(); break;
-        case 'close-file': miCloseFile(); break;
-        case 'to-panel': miCloseFile(); miShowFault(id); miGoToPanel(); break;
+        case 'back-file':
+        case 'close-file': if (miOverSheet()) rfOverClose(); else miCloseFile(); break;
+        case 'to-signoff': rfBackTo(el.dataset.key); break; // the key from the time when the panel was drawn, because another sheet can have been open since
+        case 'to-panel': miFileOn('incident=' + id, String(id)); miShowFault(id); miGoToPanel(); break;
         case 'twin': {
             const inc = miIncident(id), at = inc && miTwinAt(inc);
-            if (at) { miCloseFile(); mtPlayIncident(id, at); }
+            if (at) { miFileOn('maintenance'); mtPlayIncident(id, at); }
             break;
         }
         case 'print': miPrint(); break;

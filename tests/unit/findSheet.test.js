@@ -37,7 +37,7 @@ function browser() {
         let html = '', kids = new Map();
         const own = (key, pattern) => { if (!kids.has(key)) { const tag = pattern.exec(html); kids.set(key, tag ? child(e, tag[0], key) : null); } return kids.get(key); };
         const e = {
-            id, scrollTop: 0, dataset: {}, hidden: false, said: {}, inside: null, setAttribute: (k, v) => { e.said[k] = v; }, classList: { add() {}, remove() {}, toggle() {} }, addEventListener() {}, focus() { doc.activeElement = e; },
+            id, scrollTop: 0, dataset: {}, hidden: false, said: {}, inside: null, setAttribute: (k, v) => { e.said[k] = v; }, classList: { add() {}, remove() {}, toggle() {}, contains: () => false }, addEventListener() {}, focus() { doc.activeElement = e; },
             get innerHTML() { return html; },
             set innerHTML(v) {
                 if (e.contains(doc.activeElement)) doc.activeElement = null; // as in the browser: what is gone cannot have the keyboard

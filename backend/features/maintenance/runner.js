@@ -269,6 +269,7 @@ const runner = createRunner({
 });
 
 const mail = () => probes.mail(require('../email/state').current({ maxAgeMs: require('../aiops/healthRecorder').maxAgeMs('email') })); // the newest login of all
+const mailStep = async () => { let timer; await Promise.race([require('../health/checks').lookAgain(), new Promise((late) => { timer = setTimeout(late, probes.STEP_TIMEOUT_MS); })]).finally(() => clearTimeout(timer)); return mail(); }; // it can make a login of up to 15 seconds: then the last answer counts, and the step does not go down
 // server.js passes in how it listens; the steps then ask this server the way a kiosk would
 function startOnServer({ port, host, cert }) {
     const request = probes.makeRequester({ port, host, cert });
@@ -290,7 +291,7 @@ function startOnServer({ port, host, cert }) {
         db: () => probes.database({ pool: db.sidePool('maintenance', 1) }),
         questions: () => probes.questions({ request }),
         save: ({ trigger }) => save.run({ trigger }),
-        mail
+        mail: mailStep
     });
     watch.start(FIRST_RUN_DELAY_MS);
     require('./wallPresence').start();
@@ -298,5 +299,5 @@ function startOnServer({ port, host, cert }) {
     require('./checksLog').warm();
 }
 
-module.exports = { ...runner, startOnServer, mail, createRunner, STEPS, FIRST_RUN_DELAY_MS, TIMER_MS, KEEP_RUNS_MS, DEFAULT_EVERY_SECONDS, STEP_GUARD_MS };
+module.exports = { ...runner, startOnServer, mail, mailStep, createRunner, STEPS, FIRST_RUN_DELAY_MS, TIMER_MS, KEEP_RUNS_MS, DEFAULT_EVERY_SECONDS, STEP_GUARD_MS };
 // <Jun Kai end>
