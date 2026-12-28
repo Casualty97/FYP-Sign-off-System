@@ -613,7 +613,7 @@ function honestAfter({ lines, short, sub }) {
     early.forEach((id) => { if (!found.some((l) => l.id === id && !/so it was over before this sign off/.test(l.text))) ids.delete(id); else early.delete(id); });
     const says = Number((/(?:^|, |and )(\d+) (?:more )?faults? (?:was|were) found/.exec(short) || [])[1] || 0);
     assert.equal(says, ids.size, 'the number of faults that were found: ' + short);
-    if (early.size && !ids.size) assert.ok(short.includes(`${early.size} fault${early.size === 1 ? ' was' : 's were'} over before this sign off`), short);
+    if (early.size && !ids.size && !/^(the|this) .*, and .*/.test(short)) assert.ok(short.includes(`${early.size} fault${early.size === 1 ? ' was' : 's were'} over before this sign off`), short); // it goes first when two lines are not enough
     if (/ more fault/.test(short)) assert.ok(before.size, short);
     if (!ids.size && !early.size && found.length) assert.match(short, /came back/);
     // "no fault was found" is only said when the last line says it, and never alone beside something that is missing
@@ -1214,6 +1214,8 @@ const SHORT_AFTER = [
     ['the email failed, and faults', { ...steady(), faults: [OPEN_1(-20, 'a'), ...NEW(3)] }, 'the email failed, and 3 more faults were found', SPOIL],
     ['the email failed, and the checks stopped', { ...steady(-18, 20), faults: [OPEN_1(-20, 'a')] }, 'the email failed, and some checks are missing', SPOIL],
     ['the email failed, and nobody looked', steady(-18, -3), 'the email failed, and no check is recorded', SPOIL],
+    ['the email failed, an outage was over before it, and nobody looked', { ...steady(-18, -3), faults: [outage(at(-9), at(-5))] }, 'the email failed, and no check is recorded', SPOIL],
+    ['not saved, and an outage was over before it', { ...steady(), faults: [outage(at(-9), at(-5))] }, 'this sign off was not saved, and 1 fault was over before this sign off', FAILED],
     ['the email failed, and one was there', THERE, 'the email failed, and 1 fault was found', SPOIL],
     ['the kiosk did not send it', steady(), 'the kiosk did not send the email, and no fault was found', { email_state: 'failed', email_ms: 0 }],
     ['not saved, and the path checks after it used an older save test', { ...steady(), walks: runs('save', [-30, 'ok'], [2, 'ok', -30], [32, 'ok', -30], [62, 'ok', -30]) }, 'this sign off was not saved, and saving was not tested again', FAILED],
@@ -1222,6 +1224,8 @@ const SHORT_AFTER = [
     ['saved, and the path checks used an older test', { ...steady(), walks: runs('save', [-30, 'ok'], [2, 'ok', -30], [32, 'ok', -30], [62, 'ok', -30]) }, 'no fault was found'],
     ['the email failed, a fault was found, and the checks could not be read', { ...steady(), faults: NEW(1), broken: ['FROM health_check_results', 'FROM maintenance_'] }, 'the email failed, 1 fault was found, and the checks could not be read', SPOIL],
     ['not saved, a fault was found, and the checks could not be read: the title of the sheet says the first', { ...steady(), faults: NEW(1), broken: ['FROM health_check_results', 'FROM maintenance_'] }, '1 fault was found, and the checks could not be read', FAILED],
+    ['the kiosk did not send it, a fault came back, and the checks could not be read', { ...steady(), faults: [fault([opened(at(-20), 'a'), closed(at(5)), again(at(20), 'a')])], broken: ['FROM health_check_results', 'FROM maintenance_'] }, 'a fault came back, and the checks could not be read', { email_state: 'failed', email_ms: 0 }],
+    ['the same with one that got worse', { ...steady(), faults: [OPEN_1(-20, 'a', {}, ev(at(9), 'severity', { to: 'critical' }))], broken: ['FROM health_check_results', 'FROM maintenance_'] }, 'a fault got worse, and the checks could not be read', { email_state: 'failed', email_ms: 0 }],
     ['an email that went out', steady(), 'no fault was found', { email_state: 'sent', email_ms: 3000 }],
     ['saved late', steady(), 'this sign off was saved late, and no fault was found', LATE],
     ['not saved', steady(), 'this sign off was not saved, and no fault was found', FAILED]

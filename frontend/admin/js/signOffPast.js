@@ -168,12 +168,13 @@ const signOffPast = (() => {
     // The title of a part says the part in one line, because the part is folded (short in parts). It is made from what the lines are made
     // from, and never says more than they do. all: [text, drop, none]. Too long for the line: the ones with the highest drop are left
     // out, and one without drop never is, because without it the rest would mislead. none: it says that no fault was there.
-    // The bad news of the sign off itself (OWN) only goes when two lines are not enough: the title of the sheet has it too
-    const SHORT = 62, TWO_LINES = 78, OWN = 0.5, many = (n, one, more) => (n === 1 ? one : more);
+    // Two pieces only go when two lines are not enough: an outage that was over before the sign off (OVER), and after that the bad news
+    // of the sign off itself (OWN), because the title of the sheet has it too
+    const SHORT = 62, TWO_LINES = 78, OWN = 0.5, OVER = 0.7, many = (n, one, more) => (n === 1 ? one : more);
     function inShort(all) {
         const left = all.filter((p) => p && p[0]);
         const said = () => left.map(([text], i) => (i && i === left.length - 1 ? `${left[i - 1][2] ? 'but' : 'and'} ` : '') + text).join(', ');
-        for (let worst; (worst = Math.max(0, ...left.map((p) => p[1] || 0))) && said().length > (worst === OWN ? TWO_LINES : SHORT);) left.splice(left.findIndex((p) => p[1] === worst), 1);
+        for (let worst; (worst = Math.max(0, ...left.map((p) => p[1] || 0))) && said().length > (worst < 1 ? TWO_LINES : SHORT);) left.splice(left.findIndex((p) => p[1] === worst), 1);
         return said();
     }
     const stepFaults = (st, key) => (step) => st.open.some((f) => about(f, key, step)), CHECKED = ['database', 'kiosk'], NO_WORD = 'no-word'; // a result that this page has no word for
@@ -432,7 +433,7 @@ const signOffPast = (() => {
             : back ? many(back, 'a fault came back', `${back} faults came back`) : worse.size ? many(worse.size, 'a fault got worse', `${worse.size} faults got worse`)
                 : past ? `${past} ${many(past, 'fault was', 'faults were')} over before this sign off` : '';
         const noFault = head || instead ? '' : `no ${lines.length || some ? 'other ' : ''}fault was found${until === 'now' ? ' yet' : until}`;
-        return inShort([[own, OWN], [head], [noFault, 3, true], [!n && failed && many(failed, 'a check failed', 'checks failed')],
+        return inShort([[own, OWN], [head, n || back || worse.size ? 0 : OVER], [noFault, 3, true], [!n && failed && many(failed, 'a check failed', 'checks failed')],
             [off && (off < n ? `${off} ${many(off, 'was marked as a false alarm', 'were marked as false alarms')}` : `staff marked ${many(n, 'it as a false alarm', 'them as false alarms')}`), 2],
             [n && past && `${past} more ${many(past, 'was', 'were')} over before this sign off`, 2], [there && `${each(there, 'it ', 'both ', 'all ')}had begun before this sign off`, 1], [head && beside ? beside : instead], ...notes]);
     }
