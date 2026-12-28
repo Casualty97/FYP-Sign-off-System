@@ -97,9 +97,10 @@ const maintenancePlayback = (() => {
     }
     // the incident with this number as it was at its opening at, out of the loaded stretch, or null when the stretch does not hold it
     const openedAs = (data, id, at) => stateAt(data, at).incidents.find((inc) => String(inc.id) === String(id)) || null;
-    // The database counts as slow from this answer on (LATENCY_FLOOR_MS in detectors.js). Its System Health check stays "ok" up to 1000 ms,
-    // so the time in its words tells, and words without a time never say that it was quick
-    const SLOW_MS = 500, answerMs = (r) => { const m = /answered in (\d+) ms/.exec((r && r.summary) || ''); return m ? Number(m[1]) : NaN; };
+    // The detection has limits of its own (detectors.js): the database is slow from 500 ms on and the disk is full from 90% on. Their System
+    // Health checks can say "ok" above that, so the number in their words tells, and words without a number never say that it is over
+    const SLOW_MS = 500, FULL_PERCENT = 90, inWords = (r, find) => { const m = find.exec((r && r.summary) || ''); return m ? Number(m[1]) : NaN; };
+    const answerMs = (r) => inWords(r, /answered in (\d+) ms/), usedPercent = (r) => inWords(r, /\((\d+)% used\)/);
     // A check of its own part that began after the opening found it working. The incident stays open until that has lasted a while, but
     // the picture goes by the newest check, as on the live page. health and walk: the newest ones known at the moment (stateAt)
     function overAt(inc, health, walk) {
@@ -107,7 +108,8 @@ const maintenancePlayback = (() => {
         const c = health.find((x) => x.key === key), s = list(walk && walk.steps).find((x) => x.key === inc.subject), fine = !!c && since(Date.parse(c.checkedAt));
         if (inc.detector === 'services' && inc.kind === 'slow') return fine && answerMs(c) < SLOW_MS;
         if (inc.detector === 'services') return fine && (c.status === 'ok' || c.status === 'warn');
-        if (inc.detector === 'disk') return fine && c.status === 'ok';
+        // a disk that only fills up is judged by its growth, which no check tells
+        if (inc.detector === 'disk') return fine && inc.kind === 'full' && usedPercent(c) < FULL_PERCENT;
         return inc.detector === 'path' && !!s && s.state === 'ok' && since(num(walk.t));
     }
     const quietAt = (inc, t) => inc.verdict === 'false-alarm' && Number.isFinite(num(inc.verdictAt)) && num(inc.verdictAt) <= t;
@@ -214,16 +216,22 @@ const maintenancePlayback = (() => {
     }
 
     // The worst moment of an incident: the worst saved check or walk while it was open (up to end). An alarm needs two failed checks or
-    // more, so the only failed one can be from just before the opening: then that one counts, when it is of the incident's own part.
-    // how: 'lead' for such a one, 'fine' when no saved check of that time failed. null without any
+    // more, so the only failed one can be from just before the opening: then that one counts, when it is of the incident's own part and that
+    // part did not pass a check in between. how: 'lead' for such a one, 'fine' when no saved check of that time failed. null without any
     function peakOf(d, inc, from, end) {
-        const opened = num(inc.openedAt), failed = (r) => (r.key ? r.key === inc.subject && inc.detector === 'services' : inc.detector === 'path' && list(r.steps).some((s) => s.key === inc.subject && RANK[s.state])) && RANK[r.status || r.state] > 0;
+        const opened = num(inc.openedAt), rows = list(d.health).concat(list(d.walks)).filter(Boolean);
+        const rankOf = (r) => (inc.kind === 'slow' && r.key === inc.subject && r.status === 'ok' && answerMs(r) >= SLOW_MS ? RANK.warn : RANK[r.status || r.state]);
+        // how its own part was in a row: 0 passed, more is a fault, undefined when the row says nothing about it
+        const mine = (r) => {
+            if (r.key) return inc.detector === 'services' && r.key === inc.subject ? rankOf(r) : undefined;
+            const step = inc.detector === 'path' ? list(r.steps).find((s) => s.key === inc.subject) : null;
+            return step ? RANK[step.state] : undefined;
+        };
+        const passed = Math.max(...rows.filter((r) => mine(r) === 0 && knownOf(r) < opened).map(knownOf), opened - STOP_NEAR_MS);
         let best = null;
-        list(d.health).concat(list(d.walks)).forEach((r) => {
-            if (!r) return;
-            const slow = inc.kind === 'slow' && r.key === inc.subject && r.status === 'ok' && answerMs(r) >= SLOW_MS;
-            const t = knownOf(r), state = slow ? RANK.warn : RANK[r.status || r.state], lead = t < opened, own = slow || failed(r);
-            if (!Number.isFinite(t) || state === undefined || t >= end || t < (own && lead ? opened - STOP_NEAR_MS : from)) return;
+        rows.forEach((r) => {
+            const t = knownOf(r), state = rankOf(r), lead = t < opened, own = mine(r) > 0;
+            if (!Number.isFinite(t) || state === undefined || t >= end || t < (own && lead ? passed : from)) return;
             const rank = state * 4 + (own ? 2 : 0) + (lead ? 0 : 1);
             // the first one while it was open, the last one before it
             if (!best || rank > best.rank || (rank === best.rank && (lead ? t > best.t : t < best.t))) best = { t, rank, how: lead ? 'lead' : state ? '' : 'fine' };
@@ -257,14 +265,15 @@ const maintenancePlayback = (() => {
         // when a snapshot near it says how the kiosk was. The stop is the failed check, because the nearest snapshot can be from before it
         const end = Number.isFinite(closed) ? closed : to;
         const peak = Number.isFinite(opened) && Number.isFinite(from) ? peakOf(d, inc, Math.max(opened, from), end) : null;
+        // 'part': none failed, and the incident went on after the loaded stretch
         // the loaded stretch does not hold the beginning of the incident, and no saved check in it failed: the failed ones are earlier
-        const part = opened < from && end > from && (!peak || peak.how === 'fine');
+        const part = opened < from && (!peak || peak.how === 'fine');
         if (peak && !part) {
-            out.push({ ...stop('worst', peak.t, () => (snaps.some((t) => t >= Math.min(opened, peak.t) && t <= end && Math.abs(t - peak.t) <= STOP_NEAR_MS) ? peak.t : null)), how: peak.how });
+            out.push({ ...stop('worst', peak.t, () => (snaps.some((t) => t >= Math.min(opened, peak.t) && t <= end && Math.abs(t - peak.t) <= STOP_NEAR_MS) ? peak.t : null)), how: peak.how === 'fine' && (Number.isFinite(closed) ? closed : now - STOP_NEAR_MS) > to ? 'part' : peak.how });
         } else {
             const gone = Number.isFinite(opened) && (part ? opened : Number.isFinite(closed) ? closed : now) < now - KEEP_MS;
             // an incident outside the loaded stretch, or one that began before it, is looked for in the stretch around its opening
-            const away = !gone && Number.isFinite(opened) && (opened > to || end < from || part);
+            const away = !gone && Number.isFinite(opened) && (opened > to || part);
             out.push({ key: 'worst', want: away ? opened : null, t: null, state: gone ? 'too-old' : away ? 'elsewhere' : 'not-saved' });
         }
         if (!Number.isFinite(closed)) out.push({ key: 'after', want: null, t: null, state: 'open' });

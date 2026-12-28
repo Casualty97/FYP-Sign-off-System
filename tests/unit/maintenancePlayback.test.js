@@ -429,10 +429,15 @@ test('the worst moment of an incident is a failed check, also the one just befor
     // one from long before belongs to another time, and one that was saved when it closed is not of it
     assert.deepEqual(worst(kiosk, [at(-16, 'down'), at(4, 'ok'), at(12, 'down')]), ['saved', 4, 'fine']);
     assert.deepEqual(worst(kiosk, []), ['not-saved', null, undefined]);
+    // when its part passed a check in between, the failed one before that belongs to an earlier fault
+    assert.deepEqual(worst(kiosk, [at(-14, 'down'), at(-9, 'ok'), at(2, 'warn')]), ['saved', 2, '']);
+    assert.deepEqual(worst(kiosk, [at(-14, 'down'), at(-9, 'ok', 'email'), at(2, 'warn')]), ['saved', -14, 'lead'], 'another part that passed says nothing about it');
+    assert.deepEqual(worst(kiosk, [at(-14, 'ok'), at(-9, 'down'), at(4, 'ok')]), ['saved', -9, 'lead']);
     // a step of the visitor path: only a check in which that step failed
     const step = inc({ subject: 'db', openedAt: T0, closedAt: T0 + 12 * MIN }), walk = (m, state, change) => ({ ...okWalk(T0 + m * MIN, change), state });
     assert.deepEqual(worst(step, [], [walk(-1, 'down', { db: 'down' }), walk(4, 'ok')]), ['saved', -1, 'lead']);
     assert.deepEqual(worst(step, [], [walk(-1, 'warn', { mail: 'warn' }), walk(4, 'ok')]), ['saved', 4, 'fine']);
+    assert.deepEqual(worst(step, [], [walk(-14, 'down', { db: 'down' }), walk(-9, 'ok'), walk(4, 'ok')]), ['saved', 4, 'fine']);
     assert.deepEqual(worst({ ...step, detector: 'services' }, [], [walk(-1, 'down', { db: 'down' }), walk(4, 'ok')]), ['saved', 4, 'fine']);
     // a slow database: its check says "ok" up to a second, and the time in its words tells which one was slow
     const slow = { ...kiosk, kind: 'slow', subject: 'database' }, took = (m, ms, status = 'ok', key = 'database') => ({ ...at(m, status, key), summary: 'MySQL 8.4.3 answered in ' + ms + ' ms' });
@@ -462,6 +467,13 @@ test('the worst moment of a long incident stays in the loaded stretch, and is lo
     assert.deepEqual(worst(long(5), [at(now - 4 * 60 * MIN, 'ok')]).slice(0, 2), ['saved', now - 4 * 60 * MIN], 'it began in the stretch, so none failed');
 });
 
+test('that no check failed is only said of the whole incident when the loaded stretch holds all of it', () => {
+    const DAY = 24 * 60 * MIN, from = T0 - DAY / 2, to = T0 + DAY / 2, how = (closedAt, now) => pb.incidentStops({ from, to, snaps: fiveMin(from, to), health: [row('kiosk', T0 + 4 * MIN, 'ok')], walks: [] },
+        inc({ detector: 'tablets', kind: 'offline', subject: 'a01', openedAt: T0, closedAt }), now).find((x) => x.key === 'worst').how;
+    assert.deepEqual([how(T0 + 60 * MIN, to), how(to, to + DAY), how(to + MIN, to + DAY)], ['fine', 'fine', 'part']);
+    assert.deepEqual([how(null, to + 10 * MIN), how(null, to + DAY)], ['fine', 'part'], 'still open: the stretch ends now, or it is an older one');
+});
+
 test('a step whose newest check passed is no fault of that moment any more', () => {
     const at = (m, walks) => pb.stateAt({ from: T0 - 60 * MIN, to: T0 + 60 * MIN, health: [], walks, incidents: [inc()] }, T0 + m * MIN).o.faults.length;
     assert.deepEqual([at(1, []), at(5, [okWalk(T0 + 4 * MIN)]), at(5, [okWalk(T0 + 4 * MIN, { db: 'down' })])], [1, 0, 1]);
@@ -482,10 +494,11 @@ test('a box goes by the newest check when that found the fault gone, and its inc
     const slow = inc({ detector: 'services', kind: 'slow', subject: 'database', severity: 'warn' }), took = (m, status, ms) => ({ ...at(m, status, 'database'), summary: ms === null ? 'No answer' : 'MySQL 8.4.3 answered in ' + ms + ' ms' });
     assert.deepEqual([['ok', 499], ['ok', 500], ['ok', 700], ['warn', 1500], ['down', null], ['ok', null]].map(([status, ms]) => drawn([slow], [took(4, status, ms)], [], 5)[2][0]), [true, false, false, false, false, false]);
     assert.equal(drawn([{ ...slow, kind: 'down' }], [took(4, 'ok', 700)], [], 5)[2][0], true, 'it answers again, so it is not down');
-    // the disk of the server PC has a check of its own, whatever its incident names
-    const disk = inc({ detector: 'disk', kind: 'full', subject: 'percent', severity: 'warn' });
-    assert.deepEqual([[4, 'ok'], [4, 'warn'], [-1, 'ok']].map(([m, status]) => drawn([disk], [at(m, status, 'disk')], [], 5)[2][0]), [true, false, false]);
-    assert.deepEqual(drawn([inc({ detector: 'disk', kind: 'full', subject: 'kiosk' })], [at(4, 'ok')], [], 5)[2], [false], 'not the check of another part');
+    // the disk of the server PC has a check of its own, whatever its incident names. The alarm starts at 90%, whatever the Hardware page says
+    const disk = inc({ detector: 'disk', kind: 'full', subject: null, severity: 'warn' }), used = (m, percent, status = 'ok', key = 'disk') => ({ ...at(m, status, key), summary: '135.2 GB free of 475.0 GB (' + percent + '% used)' });
+    assert.deepEqual([used(4, 89), used(4, 90), used(4, 88, 'warn'), used(-1, 40), { ...at(4, 'unknown', 'disk'), summary: 'Could not read the disk' }].map((r) => drawn([disk], [r], [], 5)[2][0]), [true, false, true, false, false]);
+    assert.equal(drawn([{ ...disk, kind: 'filling' }], [used(4, 60)], [], 5)[2][0], false, 'one that only fills up is judged by its growth');
+    assert.deepEqual(drawn([{ ...disk, subject: 'kiosk' }], [used(4, 40, 'ok', 'kiosk')], [], 5)[2], [false], 'not the check of another part');
     assert.deepEqual(drawn([inc({ detector: 'tablets', kind: 'offline', subject: 'kiosk' })], [at(4, 'ok')], [], 5)[2], [false]);
     assert.deepEqual(drawn([inc({ detector: 'tablets', kind: 'offline' })], [], [okWalk(T0 + 4 * MIN)], 5)[2], [false]);
     assert.deepEqual([okWalk(T0 + 4 * MIN), okWalk(T0 + 4 * MIN, { db: 'warn' }), okWalk(T0 + 4 * MIN, { db: 'skipped' }), okWalk(T0 - MIN)].map((w) => drawn([inc()], [], [w], 5)[2]), [[true], [false], [false], [false]]);

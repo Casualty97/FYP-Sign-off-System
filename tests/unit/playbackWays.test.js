@@ -396,5 +396,8 @@ test('the line under the twin says when the newest check had not found the fault
     const fine = await opened({ ...snaps(-10, -5, 0, 5, 10, 15, 20), health: checks([5, 'ok']), incidents: [incident(12, 1, 13, 'Tablet A01 offline', { detector: 'tablets', kind: 'offline', subject: 'a01' })] });
     fine.page.mtPlayStop('worst');
     assert.match(fine.P.say.textContent, /^No check that was saved while the incident was open found a fault\. Saved moment 4 of 7/);
+    fine.mt.play.data.to = T + 12 * MIN;
+    fine.page.mtPlayStop('worst');
+    assert.match(fine.P.say.textContent, /^No saved check of these 24 hours found a fault, and the incident was open longer than that\. Saved moment 4 of 7/);
 });
 // <Jun Kai end>

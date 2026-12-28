@@ -838,7 +838,8 @@ const MT_STOP_KEYS = ['before', 'worst', 'after'];
 const MT_STOP_WORDS = { before: '5 min before', worst: 'Worst moment', after: '5 min after' };
 const MT_STOP_WHY = { 'not-saved': 'not saved then', 'too-old': 'older than the 8 days kept', open: 'still open', 'not-yet': 'not reached yet' };
 const MT_STOP_SAY = { before: '5 minutes before the incident opened. ', worst: 'The worst saved moment while the incident was open. ', opened: 'The first saved moment after the incident opened. ',
-    lead: 'The failed check just before the incident opened. ', fine: 'No check that was saved while the incident was open found a fault. ' };
+    lead: 'The failed check just before the incident opened. ', fine: 'No check that was saved while the incident was open found a fault. ',
+    part: 'No saved check of these 24 hours found a fault, and the incident was open longer than that. ' };
 const MT_PLAY_LOAD_MS = 1000; // a short load does not change the picture
 const mtPlayNow = () => Math.floor(typeof rfNow === 'function' ? rfNow() : Date.now());
 
