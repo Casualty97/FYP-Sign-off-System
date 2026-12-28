@@ -22,7 +22,7 @@ async function dashboard(answers) {
         window: { matchMedia: () => ({ matches: true }) }, console: { error() {}, debug() {} }, setTimeout, performance,
         escapeHtmlSafe: esc, uiIcon: () => '', incidentAgoText: () => '5 min ago',
         fetch: async (url) => {
-            const key = url.includes('/aiops/incidents') ? 'incidents' : url.includes('intervention') ? 'alerts' : url.includes('server/status') ? 'kiosk' : url.includes('maintenance/overview') ? 'overview' : url.includes('/health/') ? 'health' : 'series';
+            const key = url.includes('/aiops/incidents') ? 'incidents' : url.includes('intervention') ? 'alerts' : url.includes('server/status') ? 'kiosk' : url.includes('maintenance/overview') ? 'overview' : 'series';
             if (!answers[key]) throw new Error('no answer');
             return { ok: true, status: 200, json: async () => ({ success: true, [key]: answers[key], ...(Array.isArray(answers[key]) || key === 'overview' ? {} : answers[key]) }) };
         }
@@ -179,35 +179,20 @@ test('numbers that could not be read again say from when they are, until the nex
     assert.doesNotMatch(page.html('needs'), /From \d/);
 });
 
-test('while the lists cannot be read again no card says that all is well now', async () => {
-    const page = await dashboard({ incidents: [], alerts: [], health: { history: { slots: 48, slotMs: 1800000, from: 0, checks: { database: 'o'.repeat(48), disk: 'o'.repeat(47) + 'w' } } } });
+test('"nothing" has no green dot while one of its lists could not be read again', async () => {
+    const page = await dashboard({ incidents: [], alerts: [] });
     await page.load('needs');
-    await page.load('incidents');
     assert.match(page.html('needs'), /is-ok/);
-    assert.equal(words(page.html('needs')).includes(NONE), true);
-    assert.match(words(page.html('incidents')), /0 open incidents(?! at)/);
     for (const key of ['incidents', 'alerts']) {
         const kept = page.answers[key];
         delete page.answers[key];
         await page.load('needs', true);
         assert.doesNotMatch(page.html('needs'), /is-ok/, key);
-        assert.match(words(page.html('needs')), /No open incident and no alert at [^,]+, not read since\./, key);
+        assert.match(page.html('needs'), new RegExp('>From \\d.*' + NONE), key);
         page.answers[key] = kept;
         await page.load('needs', true);
         assert.match(page.html('needs'), /is-ok/, key);
     }
-    // what was open then stands under a line that says from when it is
-    page.answers.incidents = [incident()];
-    await page.load('incidents', true);
-    delete page.answers.incidents;
-    await page.load('incidents', true);
-    assert.match(words(page.html('incidents')), /1 open incident at [^,]+, not read since/);
-    await page.load('health');
-    assert.match(words(page.html('health')), /1 of 2 checks passing, 1 needs a look/);
-    delete page.answers.health;
-    await page.load('health', true);
-    assert.match(words(page.html('health')), /1 of 2 checks passing at [^,]+, not read since, 1 needs a look/);
-    assert.match(words(page.html('needs')), /What is listed was read at .+ Newer incidents and alerts could not be read .*Kiosk server down/);
 });
 
 test('a planned closing is told beside a kiosk server that does not answer', async () => {

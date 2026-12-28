@@ -111,8 +111,6 @@ const dashboardWidgets = (function () {
     }
     // The newest numbers could not be read: the time of the oldest ones still shown, or '' when every entry is new
     const oldSince = (names) => names.map((name) => held[name]).filter((e) => e && e.status === 'ok' && e.failed && e.good).map((e) => e.good).sort((a, b) => a - b)[0] || 0;
-    // the same as words behind a number or a sentence on a widget, '' while everything is new: how it was then is not how it is now
-    const oldAt = (...names) => { const at = oldSince(names); return at ? ' at ' + clock(at) + ', not read since' : ''; };
     const say = (text, kind) => '<p class="wg-state' + (kind ? ' is-' + kind : '') + '">' + esc(text) + '</p>';
     // the sentence a widget shows while its numbers load, or when they could not be read
     const instead = (state, what) => (state === 'error' ? say(what + ' could not be loaded. Press Refresh to try again.', 'error') : say('Loading...'));
@@ -530,14 +528,14 @@ const dashboardWidgets = (function () {
                 if (states.includes('loading')) return say('Checking...');
                 // a list that could not be read is said first: without it nothing here says that all is well
                 const unread = states[0] !== 'error' ? (states[1] === 'error' ? 'The alerts could not be read' : '') : states[1] === 'error' ? 'The incidents and the alerts could not be read' : 'The incidents could not be read';
-                const incidents = needsIncidents(), list = needsList(), old = oldAt('incidents', 'alerts');
-                if (!incidents.length && !list.length) return unread ? say(unread + '. Press Refresh to try again.', 'error') : old ? say('No open incident and no alert' + old + '.') : say('No open incident and no alert', 'ok');
+                const incidents = needsIncidents(), list = needsList();
+                if (!incidents.length && !list.length) return unread ? say(unread + '. Press Refresh to try again.', 'error') : say('No open incident and no alert', oldSince(['incidents', 'alerts']) ? '' : 'ok'); // how it was then is no green dot now
                 // a large widget has room for a title of two lines
                 const roomy = it.size === 'L';
                 const rows = incidents.map((i) => [i.calm, item(i.tone, i.title, i.sub, '', '', '', i.id)]).concat(list.map((a) => [false, item(DOT[severity(a)] || 'amber', a.title || 'Alert', a.message || '', LEVEL[severity(a)] || '')]));
                 // what somebody handles already stands below everything that waits
                 rows.sort((a, b) => a[0] - b[0]);
-                const drawn = (unread ? [item('soft', unread, 'Press Refresh to try again')] : old ? [item('soft', 'What is listed was read' + old.replace(', not read since', ''), 'Newer incidents and alerts could not be read')] : []).concat(rows.map((r) => r[1]));
+                const drawn = (unread ? [item('soft', unread, 'Press Refresh to try again')] : []).concat(rows.map((r) => r[1]));
                 return '<div class="wg-list' + (roomy ? ' is-roomy' : '') + '">' + drawn.slice(0, rowsThatFit(box, roomy ? 66 : 49, -2)).join('') + '</div>';
             }
         },
@@ -638,7 +636,7 @@ const dashboardWidgets = (function () {
                 if (state) return instead(state, 'The incidents');
                 const order = { critical: 0, warn: 1 };
                 const open = (got('incidents').value || []).filter(Boolean).sort((a, b) => (order[a.severity] ?? 2) - (order[b.severity] ?? 2));
-                const lead = value(open.length) + '<div class="wg-note">' + (open.length === 1 ? 'open incident' : 'open incidents') + esc(oldAt('incidents')) + '</div>';
+                const lead = value(open.length) + '<div class="wg-note">' + (open.length === 1 ? 'open incident' : 'open incidents') + '</div>';
                 if (it.size === 'S') return lead;
                 const closed = got('incidentsClosed').status === 'ok' ? (got('incidentsClosed').value || []).filter(Boolean)[0] : null;
                 // a click on a row opens that incident, a click beside it the page
@@ -669,7 +667,7 @@ const dashboardWidgets = (function () {
                 const wide = it.size === 'M' && ((box.w - 32) * 0.6) / 48 >= 4;
                 const strip = '<div class="wg-strip" role="img" aria-label="Health checks over the last 24 hours">' + healthBlocks(data.history, checks, wide ? 48 : 24)
                     .map((b) => '<i class="health-h-' + b.tone + '" data-tip="' + esc(b.tip) + '"></i>').join('') + '</div>';
-                const lead = value(latest.filter((l) => l === 'o').length, 'of ' + latest.length) + '<div class="wg-note">checks passing' + esc(oldAt('health')) + (troubled ? ', ' + troubled + (troubled === 1 ? ' needs' : ' need') + ' a look' : '') + (without ? ', ' + without + ' more gave no result' : '') + '</div>';
+                const lead = value(latest.filter((l) => l === 'o').length, 'of ' + latest.length) + '<div class="wg-note">checks passing' + (troubled ? ', ' + troubled + (troubled === 1 ? ' needs' : ' need') + ' a look' : '') + (without ? ', ' + without + ' more gave no result' : '') + '</div>';
                 if (it.size === 'S') return lead + '<div class="wg-fill is-strip">' + strip + '</div>';
                 return '<div class="wg-row is-health"><div class="wg-col is-lead">' + lead + '</div><div class="wg-col"><div class="wg-note">Last 24 hours</div><div class="wg-fill is-strip">' + strip + '</div>' +
                     '<div class="wg-day-x"><span>24 h ago</span><span>now</span></div></div></div>';
