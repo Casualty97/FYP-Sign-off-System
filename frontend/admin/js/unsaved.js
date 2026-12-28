@@ -2,7 +2,8 @@
 // <Jun Kai start>
 // Settings that were typed and not saved: one way for every admin page. Leaving the page and signing out ask in a window of the kit, a refresh and a closed tab ask with the question of the browser (docs/features/admin.md)
 // Values are compared, events are not counted. unsavedBase holds what the page itself wrote into its fields last: when it was opened, after each load, after a save that worked. A field that holds something else was changed by a person
-let unsavedBase = new Map(), unsavedOpen = ''; // only the open page can have changes
+let unsavedOpen = ''; // only the open page can have changes
+let unsavedBase = new Map();
 let unsavedSeen = new Map(); // what the fields held after the last click or key press of a person; a new one for each visit
 let unsavedDropped = false, unsavedPicked = false; // the person gave the changes up. Tree Settings: a picture was picked or a section was reset, which no field shows
 // load fills the fields. names: what is not saved, if the labels do not say it. drop gives up what the page would keep itself
@@ -201,7 +202,7 @@ function unsavedAround(name, around) {
 }
 for (const name of ['populateParameterForm', 'showTree3dMusicTracks']) unsavedAround(name, (inner, args) => unsavedFill(inner, args));
 // these show the answer of a save as well as a load. While a load is on its way nobody can tell which one it is, so then what was typed stays
-let unsavedGiven = null, unsavedLoads = 0;
+let unsavedGiven = null, unsavedLoads = 0, unsavedAgain, unsavedVisit;
 for (const name of ['fillTree3dForm', 'showTree3dStage', 'showTree3dMaxLeaves', 'showTree3dShowcase']) unsavedAround(name, (inner, args) => unsavedFill(inner, args, unsavedLoads ? null : unsavedGiven));
 for (const name of ['loadTree3dSettings', 'loadTree3dStage']) unsavedAround(name, async (inner, args) => { unsavedLoads++; try { await inner(...args); } finally { unsavedLoads--; } });
 for (const name of ['saveTree3dStage', 'saveTree3dVisualization', 'saveTree3dSettings']) unsavedAround(name, async (inner, args) => { unsavedGiven = unsavedValues(); try { await inner(...args); } finally { unsavedGiven = null; if (!treeAdjSaving) treeAdjReadSaved(); } }); // a reset saves at once
@@ -211,7 +212,6 @@ document.removeEventListener('DOMContentLoaded', window.loadTreeTitleSettings);
 for (const { load = '' } of Object.values(UNSAVED_PAGES)) for (const name of load.split(' ')) unsavedAround(name, unsavedAfter);
 document.addEventListener('DOMContentLoaded', () => loadTreeTitleSettings());
 // Between its parts a save of Tree Settings puts back what the form held at the click: only what was typed, also since then. The other fields show what the server made of it
-let unsavedAgain, unsavedVisit;
 unsavedAround('treeAdjSnapshot', (inner) => { const typed = () => inner().filter(([field]) => unsavedValue(field) !== unsavedWas(field)), kept = typed(); unsavedAgain = () => kept.splice(0, kept.length, ...typed()); return kept; });
 window.addEventListener('input', ({ isTrusted }) => { if (isTrusted && treeAdjSaving) unsavedAgain(); });
 // These saves fill their form again when they end, so its fields are locked until then
