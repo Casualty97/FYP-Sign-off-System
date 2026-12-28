@@ -46,6 +46,16 @@ test('a disk that fills up in months opens no incident at any level, and the car
     assert.equal(look({ series: disk((h) => 78 - 0.2 * (h / 24)).series }), null);
 });
 
+test('an open rise gets no new words when there is no average, no answer or no new reading', () => {
+    const world = disk((h) => 80 + 0.5 * Math.max(0, 10 - h)), two = world.series.slice(-2);
+    // no averages beside a disk that fills up, two days without a reading, and a kiosk that has two readings
+    for (const [what, given, now] of [['no averages', { ...world, series: [] }, NOW], ['old', { ...world, series: two }, NOW + 2 * DAY], ['learning', { series: two, disk: { ...world.disk, points: [70, 70].map((v, i) => ({ t: NOW - (1 - i) * HOUR, v })) } }, NOW]]) {
+        const { held, says } = detectors.detectDrift({ ...given, metric: 'disk', now, sensitivity: 3 });
+        assert.deepEqual([what, held, says && says['drift:rising:disk']], [what, ['drift:rising:disk'], undefined]);
+    }
+    assert.match(detectors.detectDrift({ ...world, series: two, metric: 'disk', now: NOW, sensitivity: 3 }).says['drift:rising:disk'].title, /^Disk may be full in about \d+ hours$/);
+});
+
 test('beside an open incident the card gives its days and the speed of now, and never says that the incident is no part of them', () => {
     const tone = (world, open) => { page.set({ given: answer(world, open), open }); return /data-s="(\w+)"/.exec(page.run('mtlDisk(given, open)'))[1]; };
     const flat = disk((h) => (h < 60 ? 82 : 78)), far = disk((h) => 80 - 0.2 * (h / 24)), last = 'An incident about the rise of disk use is open.';

@@ -153,6 +153,8 @@ test('the speed of the newest 24 hours leads while it goes on, and a copy that i
     assert.match(monday.left.came, /^2[01] GB came in the newest 24 hours of readings$/);
     // a small card has room for the days they lie in, and those are not 24 hours
     assert.match(monday.left.brief, /^2[01] GB came in 4 days$/);
+    const longer = told(friday, sgt('14T10:30'), work(8, 22));
+    assert.deepEqual([longer.disk.lately.inDays, longer.left.brief], [3.9, '20 GB came in 4 days']);
     assert.equal(closed.left.brief, '10 GB came in 24 h');
     // and a log that began this morning counts with what it brought today, not less
     const today = told((t) => 400 + 0.3 * (t - sgt('16T00:00')) / DAY + Math.max(0, (t - sgt('16T09:00')) / HOUR), sgt('16T16:30'), office);
