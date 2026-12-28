@@ -1050,17 +1050,90 @@ test('a slow list of faults still comes, and one from before a silence does not 
 });
 
 test('one overview that is refused or broken off while the PC readings fail does not empty the map', QUICK, async () => {
-    for (const how of [429, 404, 500, 'lost']) {
+    for (const live of [500, 429, 'lost']) for (const how of [429, 404, 500, 'lost']) {
         const p = await servedPage(), LOCALS = { [LOCAL]: () => local(p.t, true) };
-        await serve(p, (url) => (url.includes(LIVE) ? 500 : null), LOCALS);
+        await serve(p, (url) => (url.includes(LIVE) ? live : null), LOCALS);
         await p.pass(11000);
-        await serve(p, (url) => (url.includes(LIVE) ? 500 : url.includes(OVERVIEW) ? how : null), LOCALS);
+        assert.equal(p.asks(LOCAL).length, 0, 'the PC readings alone are no reason to ask about the database');
+        await serve(p, (url) => (url.includes(LIVE) ? live : url.includes(OVERVIEW) ? how : null), LOCALS);
         for (let i = 0; i < 11 && p.run('mt.failed') !== true; i++) await p.pass(1000);
         assert.equal(p.run('mt.failed'), true);
-        await serve(p, (url) => (url.includes(LIVE) ? 500 : null), LOCALS);
+        await serve(p, (url) => (url.includes(LIVE) ? live : null), LOCALS);
         await p.pass(1000);
-        assert.equal(p.map('kiosk'), 'ok: Running', how + ': the short check has answered, so the server does');
+        assert.equal(p.map('kiosk'), 'ok: Running', live + ', ' + how + ': the short check has answered, so the server does');
     }
+});
+
+test('what changed during a silence is never painted over with the state from before it', QUICK, async () => {
+    const back = { [STATUS]: () => ({ success: true, status: status(AT, 'db') }) };
+    const p = await servedPage();
+    await serve(p, () => 'lost');
+    await p.pass(26000);
+    p.leave();
+    const before = p.asks(STATUS).length;
+    p.run('refreshIncidentsBadge(true)');
+    await p.server(); await p.flush();
+    assert.equal(p.asks(STATUS).length, before, 'no answer about the incidents is no sign that the server is back');
+    // one lucky answer about the incidents, while the state still cannot be read
+    await serve(p, (url) => (url.includes('/aiops/') ? null : 'lost'));
+    p.run('refreshIncidentsBadge(true)');
+    await p.server(); await p.flush();
+    assert.notEqual(p.button()[0], 'ok');
+    await serve(p, (url) => (url.includes(STATUS) ? 'hangs' : null));
+    p.run('refreshIncidentsBadge(true)');
+    await p.server(); await p.flush();
+    assert.notEqual(p.button()[0], 'ok', 'the server is back, and the state is not here yet');
+    await serve(p, undefined, back);
+    await p.pass(8000); // the question that hangs is given up
+    p.run('refreshIncidentsBadge(true)');
+    await p.server(); await p.flush(); await p.server(); await p.flush();
+    assert.equal(p.button()[0], 'fault');
+    const asked = p.asks(STATUS).length;
+    p.run('refreshIncidentsBadge(true)');
+    await p.server(); await p.flush();
+    assert.equal(p.asks(STATUS).length, asked, 'a state that was read is not asked for with every number in the menu');
+});
+
+test('of two questions of the header the older one changes nothing when it ends last', QUICK, async () => {
+    const good = (p) => ({ success: true, status: status(p.t) }), bad = (p) => ({ success: true, status: status(p.t, 'db') });
+    for (const [newer, colour, older] of [[bad, 'fault', (ask, p) => ask.answer(good(p))], [good, 'ok', (ask) => ask.fail()], [null, 'off', (ask, p) => ask.answer(good(p))]]) {
+        const p = await goodPage();
+        p.leave();
+        const first = p.run('refreshMaintenanceDot(true)'), one = p.last(STATUS), second = p.run('refreshMaintenanceDot(true)');
+        await (newer ? p.last(STATUS).answer(newer(p)) : p.last(STATUS).fail());
+        await second;
+        assert.equal(p.button()[0], colour);
+        await older(one, p);
+        await first;
+        assert.equal(p.button()[0], colour);
+    }
+});
+
+test('a page that was never opened: after one lost state the header is not asked for again and again', QUICK, async () => {
+    const p = browser();
+    await serve(p, (url) => (url.includes(STATUS) ? 'lost' : null));
+    p.run('refreshMaintenanceDot(true)');
+    await p.server(); await p.flush();
+    await serve(p);
+    p.run('refreshIncidentsBadge(true)');
+    await p.server(); await p.flush(); await p.server(); await p.flush();
+    const asked = p.asks(STATUS).length;
+    p.run('refreshIncidentsBadge(true)');
+    await p.server(); await p.flush();
+    assert.deepEqual([asked, p.asks(STATUS).length], [2, 2]);
+});
+
+test('a button that waits for a new list of faults still gets it when a silence ends', QUICK, async () => {
+    const p = await servedPage();
+    await serve(p, (url) => (url.includes(LIST) ? 'hangs' : null));
+    p.run('loadIncidents(true); loadIncidents(true)');
+    await p.server();
+    const asked = p.asks(LIST).length;
+    p.asks(LIST).forEach((ask) => { ask.done = true; });
+    await serve(p);
+    p.run('loadIncidents(true, true)');
+    await p.server(); await p.flush(); await p.server(); await p.flush();
+    assert.equal(p.asks(LIST).length, asked + 2);
 });
 
 test('how long an answer about the database counts, and that a silence asks for the list of faults no more often', QUICK, async () => {
@@ -1093,6 +1166,17 @@ test('leaving the page in a hang and coming back shows no old green box, though 
     p.run("showPage('maintenance')");
     await p.flush();
     assert.deepEqual(boxes(p).filter((b) => b.startsWith('ok')), []);
+    // left and opened again before anything noticed the hang: only until the first question is given up
+    const q = await servedPage(), OLD = { [LOCAL]: () => local(q.t, true) };
+    await serve(q, (url) => (url.includes(OVERVIEW) ? 500 : null), OLD);
+    await q.pass(12000);
+    await serve(q, undefined, OLD);
+    await q.pass(1000);
+    q.leave();
+    await serve(q, () => 'hangs', OLD);
+    q.run("showPage('maintenance')");
+    await q.pass(8500);
+    assert.deepEqual(boxes(q).filter((b) => b.startsWith('ok')), []);
 });
 
 test('the tip of the server PC is made of whole sentences, with and without an answer', QUICK, async () => {

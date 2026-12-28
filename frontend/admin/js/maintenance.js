@@ -43,7 +43,7 @@ const mt = { built: false, loaded: false, overview: null, failed: false, failTex
     // whether the server gives the page no answer now (mtPaint), the last answer of System Health (health is empty while it
     // does not count), and whether the last request of System Health brought no answer
     silent: false, healthLast: null, healthStale: false };
-let mtTimer = null, mtTick = 0, mtDotTimer = null;
+let mtTimer = null, mtTick = 0, mtDotTimer = null, mtDotAsked = 0, mtDotSaid = 0; // the questions of the button in the header, and the newest one that ended
 
 // a steady clock for the waits and ages of the database panel: a computer clock that is set back or forward moves
 // Date.now(), but not this one
@@ -427,7 +427,7 @@ async function mtLocalSync(quick) {
     const soon = quick === true;
     // while nothing else answers, this answer also shows whether the server does (mtPaint), so it is asked as often as in a fault
     const alone = mt.failed && !mt.live;
-    if (!(soon || (alone && mt.liveStatus >= 500) || maintenanceLocal.hint(mtLocalSigns())) || !maintenanceLocal.due(alone && !soon ? null : mt.local, mtNow() - mt.localAsked, soon)) return;
+    if (!(soon || (alone && Number.isFinite(mt.liveStatus)) || maintenanceLocal.hint(mtLocalSigns())) || !maintenanceLocal.due(alone && !soon ? null : mt.local, mtNow() - mt.localAsked, soon)) return;
     mt.localBusy = true;
     const asked = mtNow();
     mt.localAsked = asked;
@@ -537,7 +537,7 @@ async function mtLoad(source) {
         if (source === 'overview') {
             mtLost(err);
             mt.overviewStale = true; mt.overviewFrom = from;
-        } else if (source === 'health') { mt.health = null; mt.healthStale = true; } else { mt.live = null; mt.liveStatus = err.status || null; }
+        } else if (source === 'health') { mt.health = null; mt.healthStale = true; } else { mt.live = null; mt.liveStatus = err.status || 0; }
     } finally {
         if (mine()) {
             mt.busy[source] = false;
@@ -550,6 +550,7 @@ async function mtLoad(source) {
 
 function loadMaintenance() {
     mtBuild();
+    mt.localHeard = false; // an answer from before the page was left does not show that the server answers now
     mtPaint();
     mtLoad('overview');
     mtLoad('health');
@@ -629,21 +630,24 @@ async function refreshMaintenanceDot(force, land) {
     // while the page is open, its own poll keeps the dot up to date
     const page = document.getElementById('maintenance-page');
     if (force !== true && page && page.classList.contains('active')) return;
-    const from = mtNow();
-    // the open page reads the state itself, and an overview that was asked later knows more than this answer
-    const old = () => (incidentsPageOpen() && mt.loaded) || (mt.overviewFrom !== null && mt.overviewFrom > from);
+    const from = mtNow(), ask = ++mtDotAsked;
+    // the open page reads the state itself, and an overview or a question here that was asked later knows more than this answer
+    const old = () => ask < mtDotSaid || (incidentsPageOpen() && mt.loaded) || (mt.overviewFrom !== null && mt.overviewFrom > from);
     try {
         const data = await mtAsk('/api/admin/maintenance/status', 8000);
         if (!old()) {
+            mtDotSaid = ask;
             mt.header = { ...data.status, readAt: Date.now() }; // the number in the menu goes by it too (miHeader in maintenanceIncidents.js)
             mtPaintHeader();
             if (typeof incidentsBadgeAgain === 'function') incidentsBadgeAgain();
             // the page opens with the overview it kept: a click on a red button must not show the old green one first
-            if (mt.overview) { mt.overview = Object.assign({}, mt.overview, data.status); mt.failed = false; mt.stateReadAt = Date.now(); }
+            if (mt.overview) { mt.overview = Object.assign({}, mt.overview, data.status); mt.stateReadAt = Date.now(); }
+            mt.failed = false;
         }
         if (land && mtShouldLand(data.status, land)) openIncidentsPage();
     } catch (err) {
         if (err.status === 401 || old()) return;
+        mtDotSaid = ask;
         mt.header = null;
         mtPaintDot(maintenanceVerdict.verdict(null, { failed: true }));
         mtLost(err);

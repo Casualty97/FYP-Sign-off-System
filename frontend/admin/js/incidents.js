@@ -715,8 +715,9 @@ function incidentsSay(ask, status, list) {
     incidentsBadgeAgain();
     // a list that could not be read is no news: in a silence the old state would turn the header green again
     if (!status || typeof mtPaintHeader !== 'function' || incidentsPageOpen()) return;
-    if (mt.header) mtPaintHeader();
-    else if (mt.failed) refreshMaintenanceDot(true); // the state could not be read, and the server answers again
+    // the state could not be read and the server answers again: it is asked now, because it can be another one since then
+    if (mt.failed) refreshMaintenanceDot(true);
+    else mtPaintHeader();
 }
 
 // The number once more. It also goes by the state of the server, which is read more often than the list
