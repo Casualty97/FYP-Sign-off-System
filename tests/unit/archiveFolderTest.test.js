@@ -53,6 +53,7 @@ const listed = (dir) => fs.readdirSync(dir, { recursive: true, withFileTypes: tr
 const refuse = (t, folder, code) => t.mock.method(files, 'prepareFolder', async (dir) => { if (inside(folder, dir)) throw errorOf(code); return 1e12; });
 const noted = () => (fs.existsSync(NOTE) ? JSON.parse(fs.readFileSync(NOTE, 'utf8')) : null);
 
+archive('leftFiles').whose = async () => ({ gone: false, own: true }); // the zips here are no real ones. Whose a zip is has its own tests: unfinishedArchive.test.js
 async function fresh(folder = OLD) {
     await until(() => !runner.isBusy()); // the archive of the test before still tidies up on a slow PC
     await turns();
