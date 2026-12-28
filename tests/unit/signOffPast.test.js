@@ -50,7 +50,9 @@ const database = ({ traces = [SIGN_OFF], health = [], walks = [], snaps = [], fa
     if (broken.some((word) => sql.includes(word))) throw new Error(`no answer: ${sql.slice(0, 60)}`);
     const times = params.filter((p) => p instanceof Date).map(Number), inside = (list) => list.filter((r) => r.t >= times[0] && r.t <= times[1]);
     const first = (list, key) => [{ t: key in oldest ? oldest[key] : Math.min(at(-9000), ...list.map((r) => r.t)) }];
-    if (sql.includes('FROM submission_traces')) return traces.filter((r) => (r.received_at || !sql.includes('received_at IS NOT NULL')) && (times.length ? Number(r.received_at) === times[0] : r.feedback_id === params[0]));
+    // only the columns that it asks for, as MySQL does
+    const only = (r) => Object.fromEntries(/^SELECT ([\w, ]+) FROM/.exec(sql)[1].split(', ').filter((name) => name in r).map((name) => [name, r[name]]));
+    if (sql.includes('FROM submission_traces')) return traces.filter((r) => (r.received_at || !sql.includes('received_at IS NOT NULL')) && (times.length ? Number(r.received_at) === times[0] : r.feedback_id === params[0])).map(only);
     if (sql.includes('MIN(')) return sql.includes('health') ? first(health.filter((r) => r.key === params[0]), params[0]) : sql.includes('checks') ? first(walks, 'walk') : first(snaps, 'snap');
     if (sql.includes('FROM health_check_results')) return inside(health).filter((r) => !sql.includes('check_key IN') || params[0].includes(r.key)).map((r) => ({ check_key: r.key, t: r.t, status: r.status }));
     if (sql.includes('step_detail IS NOT NULL')) return inside(walks).map((w) => ({ t: w.t, step_detail: JSON.stringify(w.steps.map(([key, state, ms, summary, tested = iso(w.t)]) => ({ key, ms, summary, ...(key === 'save' && (state === 'ok' || summary === WARNS.save) && tested ? { testedAt: tested } : {}) }))) }));
@@ -329,6 +331,12 @@ const stepFault = (subject, severity, open, start) => on({ ...SAVE, subject, sev
 const mixed = (subject, severity, failed, warned, more) => ({ faults: [stepFault(subject, severity, 11, 6)], walks: [...runs(subject, ...failed.map((m) => [m])), ...warnings(subject, ...warned)].sort((a, b) => a.t - b.t), ...more });
 PLACED.push(
     ['the email of this sign off went out some time after it, so it only shows that the login worked by then', { faults: [on(MAILS, 9, -2)], health: looks('email', [-2], [3], [9]) }, { email_state: 'sent' }, [null, null, -2, { old: 5, took: true }]],
+    ['a pause of the mail checks that ended right before the sign off', { faults: [on(MAILS, 9, -20)], health: looks('email', [-20], [-0.1], [6], [9]) }, {}, [null, null, -20, { old: 5 }]],
+    ['a check in the same second, and then nobody looked', { faults: [on(KIOSK, 26, -4.83)], health: looks('kiosk', [-4.83], [0.01], [25.33], [30.33]) }, {}, [null, null, -4.83, { gap: [0.01, 25.33] }]],
+    ['a check in the same second was the last one that failed', { faults: [shut(on(KIOSK, 5, -4.83), 12)], health: looks('kiosk', [-4.83], [0.01], [6, 'ok']) }, {}, [null, null, -4.83, { last: 0.01 }]],
+    ['a slow database that was over soon: no row says which check was the last slow one', { faults: [shut(on(SLOW, 5, -3), 8)], health: looks('database', [-3, 'ok'], [-1, 'ok']) }, {}, [null, null, -3]],
+    ['a tablet with the name of the kiosk server, and that server took the sign off', { faults: [on({ detector: 'tablets', kind: 'offline', subject: 'kiosk' }, 10, -4)], health: looks('database', [-5, 'ok'], [3, 'ok']) }, { server: 'kiosk' }, [true, null, -4, { last: null }]],
+    ['the kiosk server took a sign off that the database did not save', { ...away(-5, 4, { seen: at(3) }) }, { ...FAILED, server: 'kiosk' }, [true, null, -5, { last: 3 }]],
     ['the kiosk server that took this sign off was there', { faults: [on(KIOSK, 3, -2)], health: looks('kiosk', [-2], [3]) }, { server: 'kiosk' }, [false, null, -2, { took: true }]],
     ['the mail login fails, two quick tries, and then a pause that begins after the sign off', { faults: [on(MAILS, 0.75, -4.83)], health: looks('email', [-4.83], [0.17], [5.17], [35.25]) }, {}, [null, null, -4.83, { old: 5 }]],
     ['the kiosk server failed right after the sign off, and then the PC slept', { faults: [on(KIOSK, 26, -4.83)], health: looks('kiosk', [-4.83], [0.17], [25.33], [30.33]) }, {}, [null, null, -4.83]],
@@ -357,7 +365,7 @@ PLACED.push(
     ['the database test failed, and without its table it was not run', mixed('db', 'critical', [-14, 6, 11], [[-9], [-4], [1]]), FAILED, [null, null, 6]]
 );
 for (const [name, rows, t, [during, good, began, more = {}]] of PLACED) test(`whether a later fault was there: ${name}`, async () => {
-    const { data } = await around({ traces: [{ ...SIGN_OFF, ...t }], ...rows, health: rows.health || [] }, { of: t === FAILED ? `t9-${T0}` : '41' }), [s] = data.incidents[0].stretches, near = (ms) => (ms === null || ms === undefined ? ms ?? null : Math.round(minutes(ms) * 100) / 100);
+    const { data } = await around({ traces: [{ ...SIGN_OFF, ...t }], ...rows, health: rows.health || [] }, { of: t.feedback_id === null ? `t9-${T0}` : '41' }), [s] = data.incidents[0].stretches, near = (ms) => (ms === null || ms === undefined ? ms ?? null : Math.round(minutes(ms) * 100) / 100);
     assert.deepEqual([s.during, near(s.good), near(s.began), s.saved === true, 'last' in s ? near(s.last) : undefined, near(s.answeredBy), s.old && s.old / MIN, s.gap && s.gap.map(near), s.took],
         [during, good, Math.round(began * 100) / 100, more.saved === true, 'last' in more ? more.last : undefined, more.answeredBy ?? null, more.old, more.gap, more.took]);
 });
