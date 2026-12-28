@@ -241,6 +241,7 @@ test('two outages close together: the first sign off after the first one is name
     // the round that found this outage, one of another service, one that passed, and an outage after the hour
     assert.deepEqual([when([], [round(END)]), when([], [round(END + MIN, 'down', 'kiosk')]), when([], [round(END + MIN, 'ok')]), when([second(END + 61 * MIN, null)], [round(END + 61 * MIN)])], [null, null, null, null]);
     assert.equal(after([row(END + 90 * MIN)], [], [second(END + 100 * MIN, null)]).firstSignOff, null);
+    assert.equal(after([soon], [], [], [round(END - MIN), round(END)]).signOffsKnown, true, 'the rounds that found this outage are over at its end');
     // none before the second one: nothing after it is told as the proof for the first one
     const none = after([row(END + 20 * MIN)], [late], again);
     assert.deepEqual([none.signOffsKnown, none.firstSignOff, none.firstAlone], [false, null, null]);
