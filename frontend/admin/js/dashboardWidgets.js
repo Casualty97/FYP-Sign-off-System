@@ -172,10 +172,10 @@ const dashboardWidgets = (function () {
     const word = (text) => '<div class="wg-value ' + (String(text).length > 7 ? 'is-text' : 'is-word') + '">' + esc(text) + '</div>';
     // A number with a note: the drawing goes under them on a small widget and beside them on a medium one. more: a
     // line under the note on a medium widget.
-    function stat(size, head, note, drawing, more) {
+    function stat(size, head, note, drawing, more, spare) {
         const lead = head + '<div class="wg-note">' + note + '</div>';
         if (size === 'S') return lead + (drawing ? '<div class="wg-fill">' + drawing + '</div>' : '');
-        return '<div class="wg-row"><div class="wg-col is-lead">' + lead + (more ? '<div class="wg-note">' + more + '</div>' : '') + '</div><div class="wg-col"><div class="wg-fill is-first">' + (drawing || '') + '</div></div></div>';
+        return '<div class="wg-row"><div class="wg-col is-lead">' + lead + (more ? '<div class="wg-note">' + more + '</div>' : '') + (spare || '') + '</div><div class="wg-col"><div class="wg-fill is-first">' + (drawing || '') + '</div></div></div>';
     }
     // One row of a list: a dot (none without a tone), a title over one or two lines, and a few words on the right. A
     // text that is cut short shows whole when the pointer rests on it. tag: a small label before the second line.
@@ -614,15 +614,17 @@ const dashboardWidgets = (function () {
                     return say('Forecast not ready: needs ' + more + ' more ' + (more === 1 ? 'day' : 'days') + ' of disk readings (' + have + ' of ' + need + ' recorded).');
                 }
                 const left = disk.left, time = !['none', 'over', 'due'].includes(left.kind), up = left.text.charAt(0).toUpperCase() + left.text.slice(1);
-                // an estimate from readings more than a day old says from when it is (disk.stale, forecast.ageOf on the server)
-                const old = disk.stale ? 'last estimate from ' + shortDate(disk.measuredAt) : '';
+                // an estimate from readings more than a day old says when the disk was last read (disk.stale, forecast.ageOf on the server)
+                const old = disk.stale ? 'last read ' + shortDate(disk.measuredAt) : '';
                 const head = left.n === null ? word(up) : value(left.n, left.unit);
                 const free = count(disk.totalGb) ? Math.max(0, count(disk.totalGb) - count(disk.lastUsedGb)).toFixed(0) + ' of ' + count(disk.totalGb).toFixed(0) + ' GB free' : '';
                 const read = (series.points || []).filter((p) => typeof p.disk === 'number'), used = read.map((p) => p.disk);
                 const tips = read.map((p) => Math.round(p.disk) + '% used|' + shortDate(p.t) + ', ' + clock(p.t));
-                // what came today and is over, the rough range of the estimate, or at what speed it is
-                const range = !time || old ? '' : left.came ? '. ' + left.brief : left.range ? ' (' + left.range + ')' : left.kind === 'days' ? '' : ' ' + left.brief;
-                return stat(it.size, head, (left.kind === 'none' ? 'the disk is not filling up' : left.kind === 'over' ? 'the estimated full date is over' : left.kind === 'due' ? 'the estimated full date is here' : 'until the disk is full') + range + (old ? ', ' + old : ''), used.length >= 2 ? line(used, 100, false, tips) : '', old ? '' : esc(free));
+                // the rough range of the estimate always stands beside it, or at what speed it is. A copy that is over is named under
+                // the free space, where a low card leaves its line out (.wg-spare)
+                const range = !time ? '' : left.range ? ' (' + (left.unit === 'days' ? left.range.replace(/ days$/, '') : left.range) + ')' : left.kind === 'days' ? '' : ' ' + left.brief;
+                const came = left.came ? '<div class="wg-spare"><div class="wg-note">' + esc(left.brief) + '</div></div>' : '';
+                return stat(it.size, head, (left.kind === 'none' ? 'the disk is not filling up' : left.kind === 'over' ? 'the estimated full date is over' : left.kind === 'due' ? 'the estimated full date is here' : 'until the disk is full') + range + (old ? ', ' + old : ''), used.length >= 2 ? line(used, 100, false, tips) : '', old ? '' : esc(free), came);
             }
         },
         // the open incidents, the worst first, and the last one that closed. A closed incident is not always a fixed one
