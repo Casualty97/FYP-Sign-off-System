@@ -273,4 +273,14 @@ test('a database that does not answer now is told first, and the sign offs besid
         if (a.text) assert.doesNotMatch(top.sub, /They came/, at);
     }
 });
+
+test('a kiosk server incident that a person closed: the headline stays, and the line first tells how it ended', async () => {
+    await answers();
+    const { context, run, byId } = pageWith(), one = ANSWERS['one was not saved'];
+    context.incidents = [{ ...KIOSK, status: 'resolved', look: null, resolved_at: iso(NOW - 3 * MIN), resolved_by: 'mei', closing: { reason: 'person' } }];
+    context.status = statusOf({ change: PATHS['the check passed'], open: OPEN.open, ages: TABLETS.online, saves: one.saves, server: SERVER['the kiosk server works'], wall: { state: 'off' }, incidents: [] });
+    run('incidentsList = incidents; incidentsLoadedAt = clock.now; incidentsError = null; mt.overview = status; mt.failed = false; mt.checking = false; mt.stateReadAt = clock.now; mt.health = []; mt.subHtml = null; mtPaint();');
+    assert.equal(byId('mt-verdict').textContent, 'The sign off checks passed.');
+    assert.equal(plain(byId('mt-verdict-sub').innerHTML), 'Incident closed by mei after 57 min. ' + one.text);
+});
 // <Jun Kai end>
