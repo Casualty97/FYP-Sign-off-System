@@ -114,6 +114,12 @@ How a job that did not run is kept from looking green:
   runs turned red because of it). In the jobs that load all files, two settings of the checkout step make git give up such a
   download after 30 seconds, and the step tries it again. A job with a sparse checkout must not have these settings, because
   the step that loads its files is not repeated. A unit test looks at both.
+- On Windows git sometimes freezes altogether, and those two settings cannot end that (three jobs of 28 December 2026 stood
+  still for 15 to 38 minutes). So every checkout on Windows, in `ci.yml`, `capacity.yml` and `release.yml`, has a limit of
+  3 minutes and one second try. A good checkout took less than 40 seconds (412 of them from 26 to 28 December 2026). The second
+  try clears away what the first one left and loads everything again, and when it fails too, the job is red. A job that needed
+  it stays green and shows the error "has timed out after 3 minutes" on the page of the run. A unit test checks that both
+  tries are there and load the same files. A new job on Windows needs both.
 - Now and then the page scanner stops without a report (4 of about 1,900 scans from 23 to 26 December 2026). `.github/scripts/scan-pages.js` then
   prints the end of the scanner's own log and scans that one page once more. The table says "second try". A scan that gave
   an answer, good or bad, is never done again, and neither is one of a page that did not open. A page without an answer after
