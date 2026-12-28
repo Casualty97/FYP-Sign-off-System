@@ -173,7 +173,7 @@ test('an answer that cannot be read again says so, gives no old step, and is ask
     assert.match(words(html()), /Your next step \| Wait a moment\. \| If the top.*Why: This incident could not be read again since [^|]*pm, so its step.*What was found \| The database answers again/);
     assert.deepEqual([/Nothing to repair/.test(html()), /mt-flag is-past/.test(html()), asked.filter(Number).at(-1)], [false, true, 7000]);
     assert.match(draw({ ...burst }), /Your next step \| Nothing to repair/, 'a new answer ends it');
-    draw(answer([mail(38, 1), OTHER], { mail: 'refused' })); late(at.now, 2); assert.ok(/mt-flag is-past/.test(html()) && !/After your next step|burst-mail/.test(html()), 'an old answer has no red mark and no step at all');
+    draw(answer([mail(38, 1), OTHER], { mail: 'refused' })); late(at.now, 2); assert.ok(/mt-flag is-past/.test(html()) && !/After your next step|burst-mail|data-act="file"/.test(html()), 'an old answer has no red mark and no step at all');
     // the page itself: a request that hangs is given up, and the story that was read before stays
     real.set({ performance: { now: () => 5 }, AbortSignal: Object.assign(function () {}, { timeout: (ms) => ms }), incidentsFetch: (url, { signal }) => new Promise((done, stop) => { ends.push([() => stop(new Error('No answer in time')), signal]); }) });
     real.run("incidentsDetail.set('12', { data: 1 })"); const [again, first] = [real.run("loadIncidentDetail('12')"), real.run("loadIncidentDetail('13')")];
