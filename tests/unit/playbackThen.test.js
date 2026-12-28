@@ -387,6 +387,22 @@ test('a photo fault with nothing recorded of then keeps the box that fits the wo
     assert.equal((await loaded({ ...rows, row: { ...rows.row, subject: 'db' } })).incidents[0].evidence, undefined);
 });
 
+// Path checks once an hour: the first ones that the alarm counted can have run before the rows that are loaded. The title of the
+// opening says how many there were
+for (const [name, gone, steps] of [
+    ['two at its opening', [0], ['down', 'down', 'photo', 'photo', 'ok']],
+    ['a third one right after it', [0], ['down', 'down', 'down', 'photo', 'photo', 'photo', 'ok']],
+    ['and more photos than that', [0], ['down', 'down', 'photo', 'photo', 'photo', 'ok']],
+    ['two when it became worse', [0, 1, 2, 3], ['photo', 'photo', 'photo', 'down', 'down', 'photo', 'photo', 'ok']],
+    ['only one of the photos before it is there', [1, 2], ['photo', 'down', 'down', 'photo', 'photo', 'ok']],
+    ['all of them are there', [], ['photo', 'down', 'down', 'photo', 'photo', 'ok']]
+]) test('a save fault keeps its name when the first checks of its alarm are not loaded: ' + name, async () => {
+    const { seen, rows } = await lived(steps), data = await loaded({ ...rows, walks: rows.walks.filter((r, i) => !gone.includes(i)) }), from = rows.walks[gone.length ? gone[gone.length - 1] + 1 : 0].t + MIN;
+    const words = (list) => list.slice(2), after = seen.filter(([t]) => t >= from);
+    assert.ok(after.length > 4);
+    assert.deepEqual(after.map(([t]) => plain(words(played(data, t)))), after.map(words));
+});
+
 test('the load of a minute counts from its last sample', async () => {
     const { load } = await loaded({ load: [{ m: T / MIN - 1, last: T - 10 * SEC, cpu: 20 }, { m: T / MIN, last: T + 50 * SEC, cpu: 90 }] });
     assert.deepEqual([pb.loadAt({ load }, T + 10 * SEC).cpu, pb.loadAt({ load }, T + 50 * SEC).cpu], [20, 90]);
