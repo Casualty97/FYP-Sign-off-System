@@ -105,7 +105,7 @@ const maintenancePlayback = (() => {
     function overAt(inc, health, walk) {
         const since = (at) => at > num(inc.openedAt), key = inc.detector === 'disk' ? 'disk' : inc.subject;
         const c = health.find((x) => x.key === key), s = list(walk && walk.steps).find((x) => x.key === inc.subject), fine = !!c && since(Date.parse(c.checkedAt));
-        if (inc.detector === 'services' && inc.kind === 'slow') return fine && c.status !== 'down' && answerMs(c) < SLOW_MS;
+        if (inc.detector === 'services' && inc.kind === 'slow') return fine && answerMs(c) < SLOW_MS;
         if (inc.detector === 'services') return fine && (c.status === 'ok' || c.status === 'warn');
         if (inc.detector === 'disk') return fine && c.status === 'ok';
         return inc.detector === 'path' && !!s && s.state === 'ok' && since(num(walk.t));
