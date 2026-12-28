@@ -185,18 +185,19 @@ const dashboardWidgets = (function () {
         (more ? '<span class="wg-item-more" title="' + esc(more) + '">' + esc(more) + '</span>' : '') + '</div>' + (side ? '<em>' + esc(side) + '</em>' : '') +
         (incident ? '<button type="button" class="ui-link" data-open-incident="' + esc(incident) + '" aria-label="Open ' + esc(title) + '">Open</button>' : '') + '</div>';
     const rowsThatFit = (box, rowHeight, used) => Math.max(1, Math.floor((box.h - CHROME - (used || 0)) / rowHeight));
-    // How wide a title of a list is drawn. Letters differ too much in width to count them
+    // How wide a text is drawn. Letters differ too much in width to count them. font: its weight and size (.wg-item in admin.css)
     let pen = null;
-    function titleWidth(title) {
+    function textWidth(text, font) {
         if (!pen) pen = document.createElement('canvas').getContext('2d');
-        pen.font = '600 13px ' + getComputedStyle(document.body).fontFamily; // .wg-item strong
-        return pen.measureText(title).width;
+        pen.font = font + ' ' + getComputedStyle(document.body).fontFamily;
+        return pen.measureText(text).width;
     }
     // The rows of Needs you. In a large card (roomy) a title may take two lines, which makes only its own row higher. The count in the
     // title says how many need somebody, so a line says how many of them have no row. A lower card says it when that costs no row
     function needsRows(box, rows, roomy) {
-        const free = (r) => box.w - 52 - (r.side === 'Medium' ? 58 : 43); // beside the dot of the row and the word on its right
-        const high = rows.map((r) => (roomy && titleWidth(r.title) > free(r) ? 66 : 49)), room = box.h - CHROME + 2;
+        // what the edges, the dot and the word on the right leave for the title
+        const free = (r) => box.w - 52 - (r.button ? 10 + textWidth(r.button, '600 13px') : r.side ? 10 + textWidth(r.side, '650 12px') : 0);
+        const high = rows.map((r) => (roomy && textWidth(r.title, '600 13px') > free(r) ? 66 : 49)), room = box.h - CHROME + 3; // the last row has no gap, the first no line above it
         const fit = (space) => { let n = 0; while (n < rows.length && (space -= high[n]) >= 0) n++; return n; };
         const most = Math.max(1, fit(room)), beside = fit(room - 24), waiting = (from) => rows.slice(from).filter((r) => !r.calm).length;
         const told = waiting(most) > 0 && (roomy || beside === most), shown = told ? beside : most, rest = told ? waiting(shown) : 0;
@@ -550,7 +551,7 @@ const dashboardWidgets = (function () {
                 if (!incidents.length && !list.length) return unread ? say(unread + '. Press Refresh to try again.', 'error') : say('No open incident and no alert', 'ok');
                 // a large widget has room for a title of two lines
                 const roomy = it.size === 'L';
-                const rows = incidents.map((i) => ({ calm: i.calm, title: i.title, html: item(i.tone, i.title, i.sub, '', '', '', i.id) }))
+                const rows = incidents.map((i) => ({ calm: i.calm, button: 'Open', title: i.title, html: item(i.tone, i.title, i.sub, '', '', '', i.id) }))
                     .concat(list.map((a) => ({ calm: false, side: LEVEL[severity(a)], title: a.title || 'Alert', html: item(DOT[severity(a)] || 'amber', a.title || 'Alert', a.message || '', LEVEL[severity(a)] || '') })));
                 // what somebody handles already stands below everything that waits
                 rows.sort((a, b) => a.calm - b.calm);

@@ -21,8 +21,8 @@ async function dashboard(answers) {
     const context = vm.createContext({
         window: { matchMedia: () => ({ matches: true }) }, console: { error() {}, debug() {} }, setTimeout, performance,
         escapeHtmlSafe: esc, uiIcon: () => '', incidentAgoText: () => '5 min ago',
-        // a stand in for the letters of a browser: 6.3 px each, a Chinese one 13 px
-        document: { body: {}, createElement: () => ({ getContext: () => ({ measureText(text) { return { width: this.font === '600 13px Inter' ? [...text].reduce((sum, c) => sum + (c > '\u2e80' ? 13 : 6.3), 0) : NaN }; } }) }) },
+        // a stand in for the letters of a browser: 6.3 px each in a title, 6.8 in the word on the right, a Chinese one 13 px
+        document: { body: {}, createElement: () => ({ getContext: () => ({ measureText(text) { const px = { '600 13px Inter': 6.3, '650 12px Inter': 6.8 }[this.font]; return { width: [...text].reduce((sum, c) => sum + (c > '\u2e80' ? 13 : px), 0) }; } }) }) },
         getComputedStyle: () => ({ fontFamily: 'Inter' }),
         fetch: async (url) => {
             const key = url.includes('/aiops/incidents') ? 'incidents' : url.includes('intervention') ? 'alerts' : url.includes('server/status') ? 'kiosk' : url.includes('maintenance/overview') ? 'overview' : 'series';
@@ -233,11 +233,11 @@ test('titles of two lines never push a row out of the card, and what is handled 
     assert.deepEqual(card(page, 337), { rows: 3, count: 5, said: '2 more are not shown here' });
     assert.deepEqual(card(page, 362), { rows: 4, count: 5, said: '1 more is not shown here' });
     assert.deepEqual(card(page, 362, 'M', 173), { rows: 2, count: 5, said: undefined }, 'in a medium card every title stays on one line');
-    // the longer word on the right leaves less room: the same title takes one line beside "High" and maybe two beside "Medium"
-    for (const [severity, rows] of [['high', 4], ['medium', 3]]) {
+    // the longer the word on the right, the less room for the title: one line or two
+    for (const [severity, w, rows] of [['none', 260, 4], ['high', 260, 3], ['high', 283, 4], ['medium', 283, 3]]) {
         const other = await dashboard({ incidents: [], alerts: [1, 2, 3, 4, 5].map((id) => ({ id, severity, title: 'Repeated concerns in feedback', message: 'Today' })) });
         await other.load('needs');
-        assert.equal(card(other, 285).rows, rows, severity);
+        assert.equal(card(other, w, 'L', 283).rows, rows, severity + ' at ' + w);
     }
     page.answers.incidents = [1, 2, 3, 4, 5].map((id) => long({ id, status: id > 3 ? 'acknowledged' : 'open' }));
     await page.load('needs', true);
