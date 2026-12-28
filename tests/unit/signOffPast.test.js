@@ -882,7 +882,9 @@ const LOOKED = [
     ['the sheet was opened before the next check', { health: [check(at(-2))] }, at(14), NOT_YET_CHECKED],
     ['the same, and one kind of check cannot be read', { health: [check(at(-2))], broken: ['FROM maintenance_checks'] }, at(4), `The checks after it could not be read, ${LOST}`],
     ['the same, and nothing ran for longer than two checks are apart', { health: [check(at(-2))] }, at(40), `No check is recorded after this sign off, ${LOST}`],
-    ['a fault was found days later, and its start cannot be read', { ...steady(), faults: [fault([opened(at(2 * 24 * 60), 'x')])], broken: ['reliability_episodes'] }, T + 3 * DAY, `Whether faults found later had begun by then could not be read. ${QUIET}`]
+    ['a fault was found days later, and its start cannot be read', { ...steady(), faults: [fault([opened(at(2 * 24 * 60), 'x')])], broken: ['reliability_episodes'] }, T + 3 * DAY, `Whether faults found later had begun by then could not be read. ${QUIET}`],
+    ['a fault was found days later, and its history cannot be read', { ...steady(), faults: [fault([opened(at(2 * 24 * 60), 'x')])], broken: ['incident_events'] }, T + 3 * DAY, `Whether faults found later had begun by then could not be read. ${QUIET}`],
+    ['the same, and another one opened in the hour', { ...steady(), faults: [fault([opened(at(2 * 24 * 60), 'x')]), { ...fault([opened(at(20), 'y')]), id: 78 }], broken: ['incident_events'] }, T + 3 * DAY, `The history of some faults could not be read, so they are missing here. Whether faults found later had begun by then could not be read. ${MORE}`]
 ];
 for (const [what, rows, now, last] of LOOKED) test(`in words, until when somebody looked: ${what}`, async () => assert.deepEqual((await words(rows, rowOf(), { now })).after, [last]));
 

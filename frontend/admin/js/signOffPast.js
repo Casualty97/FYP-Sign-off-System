@@ -319,7 +319,9 @@ const signOffPast = (() => {
         if (keptFrom.faults > T) return line(`The faults of that time are no longer kept, so ${lost}`, 'none', keptOnly(keptFrom.faults, T));
         const bare = list(data.incidents).filter((inc) => !list(inc.stretches).length && inc.openedAt <= to), some = told.lines > 0 || bare.length > 0;
         if (bare.length) out.push(bare.some((inc) => inc.history !== 'none') ? 'The history of some faults could not be read, so they are missing here.' : `${NO_HISTORY}.`);
-        if (data.starts === false && list(data.incidents).some((inc) => list(inc.stretches).some((s) => s.from > to && s.began === null && s.during === null))) out.push('Whether faults found later had begun by then could not be read.');
+        // one that opened after the hour is only told when it can have been there, and that needs its history and its start
+        const untold = (inc) => (list(inc.stretches).length ? data.starts === false && inc.stretches.some((s) => s.from > to && s.began === null && s.during === null) : inc.openedAt > to && inc.history !== 'none');
+        if (list(data.incidents).some(untold)) out.push('Whether faults found later had begun by then could not be read.');
         const times = [].concat(...rows.map(list)).map((r) => r.t).filter((ms) => ms > T && ms <= to).sort((a, b) => a - b), holes = maintenancePlayback.gaps(times, T, to);
         const open = holes.length && holes[holes.length - 1][1] === to ? holes.pop()[0] : to; // the checks stopped here
         // Not one check after it: is that so, or are they only not there to read? The oldest rows of all four parts tell
