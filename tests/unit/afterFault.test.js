@@ -63,7 +63,9 @@ function signs(inc, o) {
 const mark = (gone) => ({ kioskDown: { id: 7, since: iso(NOW - 25 * MIN), gone } });
 const LONG_AGO = health(null, { stale: true, checkedAt: iso(NOW - 20 * MIN) });
 const questions = (more) => row({ detector: 'path', kind: 'fault', subject: 'questions', severity: 'critical', title: 'The questions do not load', ...more });
-const GOES = 'Nothing to do: the newest check did not find the fault any more.', CLOSES = GOES + ' The incident closes by itself once it has stayed away for 10 min.';
+const GOES = 'Nothing to do for this fault: the newest check did not find it any more.', CLOSES = GOES + ' The incident closes by itself once it has stayed away for 10 min.';
+// what the fault meant for visitors stands first in the small panel
+const PC = 'CPU use on the server PC was higher than usual. ', WALL = 'The wall screen on the server PC could not load its pages. ', TABLET = 'Visitors at a tablet may not have been able to give feedback. ', FORM = 'The feedback form showed no questions. ';
 const CAN = 'Visitors can sign off. | ', DOWN = 'Visitors can sign off, but the kiosk server does not answer. | ', BACK = 'Visitors can sign off, and the kiosk server is back up. | ', SEEN = '2 tablets are online. Checked 2 min ago.';
 const MISSED = 'The newest check did not find the last fault any more. ', UNREAD = (at) => `The last fault was found at ${at} and has not been checked lately. `, SERVER = ' The kiosk server was last checked 20 min ago, so its state now is not known.';
 const ALL_WELL = 'Visitors can sign off', RED = 'Fault: kiosk server', IS_BACK = 'Kiosk server is back up', PERSON = 'Your next step | A person has to look at this one | No fix can run for this one, so a person has to do it.', START = 'Your next step | Start the kiosk server | Fixes need approval, so it waits for you.';
@@ -74,18 +76,18 @@ const OVER = 'Fault is over (grey)', UNKNOWN = 'Not checked lately (grey)', NOW_
 // column ("What was found"), the row in Recent activity, and the number in the menu
 const STATES = {
     'there now': [cpu(), {}, CAN + SEEN, 'Fault open', ALL_WELL, 'Fault found (amber)', PERSON, true, 'bad: Open since 9:35 am', '1 amber'],
-    'over': [cpu({ look: 'gone' }), {}, CAN + MISSED + SEEN, 'Fault is over', ALL_WELL, OVER, CLOSES, false, 'over: Found 9:35 am. The newest check did not find it any more', 'none'],
+    'over': [cpu({ look: 'gone' }), {}, CAN + MISSED + SEEN, 'Fault is over', ALL_WELL, OVER, PC + CLOSES, false, 'over: Found 9:35 am. The newest check did not find it any more', 'none'],
     'not checked lately': [cpu(OLD), {}, CAN + UNREAD('8:30 am') + SEEN, 'Incident open', ALL_WELL, UNKNOWN, PERSON, true, 'look: Open since 9:35 am. Last found at 8:30 am, not checked lately', '1 amber'],
     'closed': [cpu(CLOSED), {}, CAN + SEEN, 'Ready', ALL_WELL, 'Closed (green)', 'How it ended', true, 'ok: Ended 9:58 am, closed by itself after 23 min', 'none'],
     'kiosk server there now': [kiosk(), { ...mark(false), ...health(false) }, DOWN + 'The fix "Start the kiosk server" waits for a System Admin to approve it.', 'Fault found', RED, NOW_THERE, START, true, 'bad: Open since 9:35 am. The fix "Start the kiosk server" waits for approval', '1 red'],
-    'kiosk server over': [kiosk({ look: 'gone' }), { ...mark(true), ...health(true) }, BACK + 'The newest check found it working. Its incident closes when it stays that way.', 'Checks passed', IS_BACK, OVER, CLOSES, false, 'over: Found 9:35 am. The newest check did not find it any more', 'none'],
+    'kiosk server over': [kiosk({ look: 'gone' }), { ...mark(true), ...health(true) }, BACK + 'The newest check found it working. Its incident closes when it stays that way.', 'Checks passed', IS_BACK, OVER, WALL + CLOSES, false, 'over: Found 9:35 am. The newest check did not find it any more', 'none'],
     'kiosk server fixed': [kiosk({ fix: FIXED }), { ...mark(false), ...health(true) }, BACK + 'The fix "Start the kiosk server" worked: the kiosk server answers and serves the wall page and its data (checked 3 times). Proof: level 3 of 5, no test sign off was tried after it.', 'Checks passed', IS_BACK, 'Fix ran, checks passed (grey)', 'What happened', false, 'over: Found 9:35 am. The checks after the fix passed', 'none'],
     // it was over, and then no check of the server came any more: not known, also after a fix whose checks passed
     'kiosk server not checked lately': [kiosk(OLD), LONG_AGO, CAN + UNREAD('8:30 am') + SEEN + SERVER, 'Incident open', ALL_WELL, UNKNOWN, START, true, 'look: Open since 9:35 am. Last found at 8:30 am, not checked lately', '1 amber'],
     'kiosk server over, then not checked': [kiosk({ look: 'gone', last_seen_at: iso(NOW - 24 * MIN) }), { ...mark(true), ...LONG_AGO }, CAN + UNREAD('9:36 am') + SEEN + SERVER, 'Incident open', ALL_WELL, UNKNOWN, START, true, 'look: Open since 9:35 am. Last found at 9:36 am, not checked lately', '1 amber'],
     'kiosk server fixed, then not checked': [kiosk({ fix: FIXED, last_seen_at: iso(NOW - 24 * MIN) }), { ...mark(false), ...LONG_AGO }, CAN + UNREAD('9:36 am') + SEEN + SERVER, 'Incident open', ALL_WELL, UNKNOWN, 'What happened', true, 'look: Open since 9:35 am. Last found at 9:36 am, not checked lately', '1 amber'],
     // nobody looks for the fault, but System Health saw the server answer: over, and nothing says when it closes
-    'kiosk server answers, nobody looks': [kiosk(OLD), health(true), CAN + MISSED + SEEN, 'Fault is over', ALL_WELL, OVER, GOES, false, 'over: Found 9:35 am. The newest check did not find it any more', 'none'],
+    'kiosk server answers, nobody looks': [kiosk(OLD), health(true), CAN + MISSED + SEEN, 'Fault is over', ALL_WELL, OVER, WALL + GOES, false, 'over: Found 9:35 am. The newest check did not find it any more', 'none'],
     // the look from before did not find it, and the newest check of System Health got no answer
     'kiosk server down again': [kiosk({ look: 'gone' }), { ...mark(false), ...health(false) }, DOWN + 'The fix "Start the kiosk server" waits for a System Admin to approve it.', 'Fault found', RED, NOW_THERE, START, true, 'bad: Open since 9:35 am. The fix "Start the kiosk server" waits for approval', '1 red'],
     'kiosk server, its fix runs': [kiosk({ look: 'gone', fix: { ...OFFER, state: 'running' } }), { ...mark(true), ...health(true) }, DOWN + 'The fix "Start the kiosk server" is running, about 30 seconds.', 'Fixing', RED, NOW_THERE, 'Being fixed', true, 'bad: Open since 9:35 am. The fix "Start the kiosk server" is running', '1 red'],
@@ -94,11 +96,11 @@ const STATES = {
     // a fix that failed, and then the server was started by hand
     // the checks after its fix failed later than the newest check of System Health. The next one that passes counts again
     'kiosk server, the checks after its fix failed': [kiosk({ look: 'gone', fix: UNPROVEN }), { ...mark(true), ...health(true) }, DOWN + 'The fix "Start the kiosk server" started. The kiosk server did not answer every time. This one needs a person.', 'Fault found', RED, NOW_THERE, 'What happened', true, 'bad: Open since 9:35 am', '1 red'],
-    'kiosk server over after checks that failed': [kiosk({ look: 'gone', fix: UNPROVEN }), { ...mark(true), ...health(true, { checkedAt: iso(NOW - 10000) }) }, BACK + 'The newest check found it working. Its incident closes when it stays that way.', 'Checks passed', IS_BACK, OVER, CLOSES, false, 'over: Found 9:35 am. The newest check did not find it any more', 'none'],
-    'kiosk server over after a fix that failed': [kiosk({ look: 'gone', fix: { ...FIXED, state: 'failed', found: 'start' } }), { ...mark(true), ...health(true) }, BACK + 'The newest check found it working. Its incident closes when it stays that way.', 'Checks passed', IS_BACK, OVER, CLOSES, false, 'over: Found 9:35 am. The newest check did not find it any more', 'none'],
+    'kiosk server over after checks that failed': [kiosk({ look: 'gone', fix: UNPROVEN }), { ...mark(true), ...health(true, { checkedAt: iso(NOW - 10000) }) }, BACK + 'The newest check found it working. Its incident closes when it stays that way.', 'Checks passed', IS_BACK, OVER, WALL + CLOSES, false, 'over: Found 9:35 am. The newest check did not find it any more', 'none'],
+    'kiosk server over after a fix that failed': [kiosk({ look: 'gone', fix: { ...FIXED, state: 'failed', found: 'start' } }), { ...mark(true), ...health(true) }, BACK + 'The newest check found it working. Its incident closes when it stays that way.', 'Checks passed', IS_BACK, OVER, WALL + CLOSES, false, 'over: Found 9:35 am. The newest check did not find it any more', 'none'],
     // the questions load again, but a tablet that showed none keeps its empty page until somebody opens it again
     'questions over': [questions({ look: 'gone' }), {}, CAN + MISSED + AGAIN + ' ' + SEEN, 'Fault is over', ALL_WELL, OVER, `Your next step | Look at each tablet | ${AGAIN} The newest check did not find the fault any more. When it stays that way, the incident closes by itself.`, false, 'over: Found 9:35 am. The newest check did not find it any more', '1 amber'],
-    'all tablets, one reports again': [row({ detector: 'tablets', kind: 'all-offline', title: 'All tablets offline', look: 'gone' }), {}, CAN + MISSED + SEEN, 'Fault is over', ALL_WELL, OVER, CLOSES + ' At least one tablet reports again. Each one that is still silent has an incident of its own.', false, 'over: Found 9:35 am. The newest check did not find it any more', 'none'],
+    'all tablets, one reports again': [row({ detector: 'tablets', kind: 'all-offline', title: 'All tablets offline', look: 'gone' }), {}, CAN + MISSED + SEEN, 'Fault is over', ALL_WELL, OVER, TABLET + CLOSES + ' At least one tablet reports again. Each one that is still silent has an incident of its own.', false, 'over: Found 9:35 am. The newest check did not find it any more', 'none'],
     'a test': [cpu({ test: true, look: null }), {}, CAN + SEEN, 'Test incident', ALL_WELL, 'Test incident (amber)', PERSON, true, 'test: Open since 9:35 am', '1 amber']
 };
 
@@ -108,6 +110,7 @@ test('every sign says the same in every state of an incident', () => {
         assert.deepEqual(said, { band, pill, header, tag, next, known, activity, menu, body: said.body }, name);
         // whatever the state: what needs nobody has no number and no old causes, and nothing over is called open
         if (menu === 'none' && inc.status === 'open') assert.doesNotMatch([pill, activity, said.body].join(' '), /\bopen\b|Open since|Flagged|Possible|Approve|Try again/, name);
+        if (/^(Fault is over|Fix ran)/.test(tag)) assert.ok([PC, WALL, TABLET, FORM].some((x) => said.body.startsWith(x)), name + ': ' + said.body);
         if (/Fault found|Not checked lately/.test(tag)) assert.notEqual(menu, 'none', name);
         assert.equal(/ red$/.test(menu), /\(red\)/.test(tag), name + ': red in the menu is red in the panel');
     }
@@ -161,9 +164,15 @@ test('what is not over has its next step, and no box about tablets', () => {
     assert.doesNotMatch(p.show(row({ detector: 'services', kind: 'slow', subject: 'database', title: 'Database slow', look: 'gone', regularCheck: { since: iso(NOW - MIN), was: 'quick' } })), /Look at each tablet|Nothing to do/);
 });
 
+test('the line under the title says how often and when the fault was last found once it is over', () => {
+    const sub = (inc) => { const p = pageOf([inc]); p.show(inc); return p.page.parts['mt-f-sub'].textContent; }, many = { occurrences: 1284, last_seen_at: iso(NOW - 9 * MIN) };
+    assert.deepEqual([sub(cpu({ ...many, look: 'gone' })), sub(cpu(many)), sub(cpu({ ...many, look: 'gone', occurrences: 1 })), sub(cpu({ ...many, look: 'gone', last_seen_at: null }))],
+        ['Found at 9:35 am, seen 1,284 times, last at 9:51 am.', 'Found at 9:35 am, seen 1,284 times.', 'Found at 9:35 am.', 'Found at 9:35 am, seen 1,284 times.']);
+});
+
 test('without the setting of the server the sentence gives no minutes', () => {
     const p = pageOf([cpu({ look: 'gone' })], overview(), {});
-    assert.equal(words(p.show()), GOES + ' The incident closes by itself when it stays that way.');
+    assert.equal(words(p.show()), PC + GOES + ' The incident closes by itself when it stays that way.');
 });
 
 test('the number counts what needs somebody, and is never hidden by an answer that did not come', () => {
@@ -247,8 +256,10 @@ test('a panel that gets small while somebody is there moves nothing, and gives t
     // it closes while it is shown: still one sentence
     wait(5 * MIN);
     const closed = { ...gone, ...CLOSED, resolved_at: iso(clock) };
-    assert.match(words(p.show(closed)), /^Closed by itself after 30 min\. .*The app cannot say what ended the fault\.$/);
+    assert.match(words(p.show(closed)), /^The wall screen on the server PC could not load its pages\. Closed by itself after 30 min\. .*The app cannot say what ended the fault\.$/);
     assert.deepEqual([small(), fault.dataset.tone], [true, 'green']);
+    assert.match(words(p.show({ ...closed, verdict: 'false-alarm', verdict_by: 'Jun Kai', verdict_at: closed.resolved_at })), /^(?!The wall)/, 'a false alarm did not happen');
+    p.show(closed);
     page.run('mi.pop = true');
     assert.match(p.show(closed), /How it ended.*mt-known/, 'opened from the list it is as before');
     page.run('mi.pop = false');

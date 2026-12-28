@@ -35,7 +35,7 @@ const miDone = (inc) => inc.status === 'resolved';
 const miLower = (text) => (/^[A-Z][a-z]/.test(text) ? text.charAt(0).toLowerCase() + text.slice(1) : text);
 const miUpper = (text) => text.charAt(0).toUpperCase() + text.slice(1);
 const miJoin = (items) => (items.length < 2 ? items.join('') : items.slice(0, -1).join(', ') + ' and ' + items[items.length - 1]);
-const miTimes = (n) => n + (n === 1 ? ' time' : ' times');
+const miTimes = (n) => Number(n).toLocaleString('en-SG') + (n === 1 ? ' time' : ' times');
 const miNoStop = (text) => {
     let t = miStr(text).trimEnd();
     while (t.endsWith('.')) t = t.slice(0, -1).trimEnd();
@@ -548,7 +548,7 @@ const miAtTablets = (inc) => (inc.detector === 'path' ? miTabletsAfter(inc) : ''
 function miOverSays(inc) {
     if (miDone(inc)) { const end = miEnding(inc); return end[1] + '. ' + end[2]; }
     const wait = Number((incidentsStatus || {}).clearAfterMinutes);
-    return 'Nothing to do: the newest check did not find the fault any more.' + (inc.look !== 'gone' ? '' : ' The incident closes by itself ' + (wait > 0 ? 'once it has stayed away for ' + incidentWait(wait) : 'when it stays that way') + '.') + (miTabletsAfter(inc) ? ' ' + miTabletsAfter(inc) : '');
+    return 'Nothing to do for this fault: the newest check did not find it any more.' + (inc.look !== 'gone' ? '' : ' The incident closes by itself ' + (wait > 0 ? 'once it has stayed away for ' + incidentWait(wait) : 'when it stays that way') + '.') + (miTabletsAfter(inc) ? ' ' + miTabletsAfter(inc) : '');
 }
 
 // the lines under "What it means": the effect, then what else the last path check says
@@ -561,7 +561,7 @@ function miEffectRows(inc, short) {
         rows.push(['off', 'It was last found ' + miAt(inc.last_seen_at) + ' and has not been checked lately, so whether it is still there is not known.' + (why ? ' ' + why[0] : '')]);
         if (why && why[1]) rows.push(['info', why[1]]);
     }
-    if (over === 'gone') rows.push(['ok', miOverSays(inc).replace('Nothing to do: the', 'The')]);
+    if (over === 'gone') rows.push(['ok', miOverSays(inc).replace('Nothing to do for this fault: the newest check did not find it', 'The newest check did not find the fault')]);
     if (done || over || short) return rows;
     const run = mt.overview && !mt.failed ? mt.overview.lastRun : null;
     const steps = run && Array.isArray(run.steps) ? run.steps : [];
@@ -861,16 +861,18 @@ function miFaultView(fault) {
     miSet(P.tag, '<i></i>' + tag);
     miText(P.title, incidentText(String(inc.title || 'Incident #' + key)));
     const seen = Number(inc.occurrences) || 0;
-    miText(P.sub, (done ? (miEndUnknown(inc) ? 'Last failed check ' : 'Closed ') + miAt(inc.resolved_at) : 'Found ' + miAt(inc.opened_at)) + (seen > 1 ? ', seen ' + miTimes(seen) + '.' : '.'));
+    miText(P.sub, (done ? (miEndUnknown(inc) ? 'Last failed check ' : 'Closed ') + miAt(inc.resolved_at) : 'Found ' + miAt(inc.opened_at)) + (seen > 1 ? ', seen ' + miTimes(seen) + (miIsOver(inc) && miMs(inc.last_seen_at) ? ', last ' + miAt(inc.last_seen_at) : '') + '.' : '.'));
     const canFalse = incidentsIsAdmin() && !inc.verdict && !done && !busy;
     miSet(P.foot, '<div class="mt-foot-links"><button type="button" class="ui-link" data-act="file">Open the incident file</button>' + miTwinButton(inc, 'ui-link') +
         (canFalse ? '<button type="button" class="ui-link mt-false" data-act="false" title="' + miEsc(miFalseHint(inc)) + '">False alarm</button>' : '') + '</div>');
-    // Over: one sentence, or the box when a fix ran or something is left to do at the tablets. The old causes are in the incident
-    // file. One that closes while it is shown like this stays small
+    // Over: what it meant for visitors, and one sentence, or the box when a fix ran or something is left to do at the tablets.
+    // The old causes are in the incident file. One that closes while it is shown like this stays small
     const was = mi.view && mi.view.key === key && !mi.pop ? mi.view : {}, small = done ? !!was.small : miIsOver(inc), box = done ? !!was.box : look === 'fixed' || !!miAtTablets(inc);
     const from = typeof keyboardHolder === 'function' ? keyboardHolder() : document.activeElement, inside = !!from && fault.contains(from);
     miHoldPanel(fault, { key, small, box }, () => {
-        if (small) miSet(P.body, box ? '<div class="mt-todo"><div class="mt-go"><p class="mt-go-k">' + miFixTopic(inc, fix) + '</p>' + miFixHtml(inc, data) + '</div></div>' : miEffectHtml([['ok', miOverSays(inc)]]));
+        // a false alarm and a test did nothing to a visitor
+        const meant = inc.test || inc.verdict === 'false-alarm' ? [] : miEffectRows(inc, true).slice(0, 1);
+        if (small) miSet(P.body, box ? (meant.length ? miEffectHtml(meant) : '') + '<div class="mt-todo"><div class="mt-go"><p class="mt-go-k">' + miFixTopic(inc, fix) + '</p>' + miFixHtml(inc, data) + '</div></div>' : miEffectHtml([...meant, ['ok', miOverSays(inc)]]));
     });
     if (small) {
         if (inside && !fault.contains(document.activeElement)) miGoToPanel();
@@ -1294,8 +1296,8 @@ function mtBandExtra(v) {
         const open = miOpen().filter((i) => !v.back || String(i.id) !== String(v.incidentId)), real = open.filter((i) => !i.test);
         // no check says that one of them is there now
         over = real.length > 0 && real.every((i) => miOver(i));
-        // beside a sentence about something else (the kiosk server that is back up, or a fault without an incident), the pill says so
-        const other = v.back || (v.alone && base === 'warn') ? 'Another ' : '', word = !over ? 'Fault open' : real.every((i) => miIsOver(i)) ? 'Fault is over' : 'Incident open';
+        // beside a sentence about something else (the kiosk server that is back up, a fault without an incident, or the disk that fills up), the pill says so
+        const other = v.back || (v.alone && base === 'warn') || (disk && !real.some((i) => i.detector === 'disk')) ? 'Another ' : '', word = !over ? 'Fault open' : real.every((i) => miIsOver(i)) ? 'Fault is over' : 'Incident open';
         if (real.length) pill = other + (other ? miLower(word) : word);
         else if (open.length) pill = 'Test incident';
         if (over && base === 'ok' && !busy && !disk) sub = (miLook(real[0]) === 'gone' ? 'The newest check did not find the last fault any more. ' + (miAtTablets(real[0]) ? miAtTablets(real[0]) + ' ' : '') : 'The last fault was found ' + miEsc(miAt(real[0].last_seen_at)) + (miWhyOld(real[0]) ? '. ' + miEsc(miWhyOld(real[0])[0]) : ' and has not been checked lately.') + ' ') + sub;

@@ -217,7 +217,7 @@ test('an incident that is over, or not found any more, sends nobody to a tablet'
     assert.doesNotMatch(none.panel + none.file, /inc-card|before you touch it/);
     // the incident of all tablets is over with the first one that reports, and the others are not forgotten
     const some = drawn({ kind: 'all-offline', subject: null, look: 'gone' }), others = 'At least one tablet reports again. Each one that is still silent has an incident of its own.';
-    assert.match(some.panel, /Nothing to do: the newest check did not find the fault any more\./);
+    assert.match(some.panel, /Nothing to do for this fault: the newest check did not find it any more\./);
     for (const html of [some.panel, some.file]) assert.ok(html.includes(others));
     for (const over of [{ look: 'gone' }, { kind: 'all-offline', look: 'old' }, { kind: 'all-offline', status: 'resolved', resolved_at: '2026-12-25T01:59:30Z' }]) assert.doesNotMatch(drawn(over, checks({}, true)).file, /reports again/);
     // a pause with another reason leaves the card where it is, and so does a check that found the tablet silent

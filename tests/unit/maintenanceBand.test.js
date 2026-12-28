@@ -74,7 +74,7 @@ test('a fault that the newest check no longer found is not told as there now', (
     // the step, the box on the map and the panel say the same
     assert.equal(page.run('Object.keys(miStepFaults([])).length'), 0);
     assert.equal(page.run('(() => { const nodes = { database: { s: "ok", line: "Answers", title: "" } }; mtIncidentTones(nodes); return nodes.database.s; })()'), 'ok');
-    assert.equal(page.run('miOverSays(incidents[0])'), 'Nothing to do: the newest check did not find the fault any more. The incident closes by itself when it stays that way.');
+    assert.equal(page.run('miOverSays(incidents[0])'), 'Nothing to do for this fault: the newest check did not find it any more. The incident closes by itself when it stays that way.');
     // one of two is still there
     const two = band({ incidents: [slow({ look: 'gone' }), tablet()] });
     assert.equal(two.text, 'Visitors can sign off, but Tablet 2 is offline.');
@@ -169,11 +169,11 @@ test('the panel and the list say it too, and nothing is offered to start for a f
     assert.deepEqual([now.tag, now.tone, now.start, now.feed], ['Fault found', 'red', true, 'bad: The fix "Start the kiosk server" waits for approval.']);
     const gone = said({ look: 'gone' });
     assert.deepEqual([gone.tag, gone.tone, gone.start, gone.feed], ['Fault is over', 'grey', false, 'over: The newest check did not find it any more.']);
-    assert.match(gone.body, /Nothing to do: the newest check did not find the fault any more\. The incident closes by itself when it stays that way\.<\/span>/);
+    assert.match(gone.body, /Nothing to do for this fault: the newest check did not find it any more\. The incident closes by itself when it stays that way\.<\/span>/);
     // System Health sees the server answer while the detection does not look: nothing says when the incident closes
     const back = said({ look: 'old' }, { answers: true, stale: false });
     assert.equal(back.start, false);
-    assert.ok(back.body.includes('did not find the fault any more.</span>') && !back.body.includes('closes'));
+    assert.ok(back.body.includes('did not find it any more.</span>') && !back.body.includes('closes'));
     // a fix that runs keeps its own words
     const runs = said({ look: 'gone', fix: { ...offer, state: 'running' } });
     assert.match(runs.body.replace(/<[^>]*>/g, ''), /The fix &quot;Start the kiosk server&quot; is running\./);
@@ -370,7 +370,9 @@ test('the button never serves another problem than the one in the sentence', () 
     const silent = overview({ kioskServer: { answers: false, open: true, checkedAt: iso(NOW - MIN), stale: false } });
     assert.deepEqual(act({ o: silent, incidents: [busy] }), [null, '', 'Another fault open'], '"No incident is open for it." has no button of another one, and the pill says so');
     assert.equal(act({ o: silent, incidents: [cpu({ look: 'gone' })] })[2], 'Another fault is over');
-    assert.deepEqual(act({ o: overview({ disk: FILLING }), incidents: [busy] }), ['show-disk', '', 'Fault open']);
+    assert.deepEqual(act({ o: overview({ disk: FILLING }), incidents: [busy] }), ['show-disk', '', 'Another fault open'], 'the sentence is about the disk, and the pill is not');
+    assert.equal(act({ o: overview({ disk: FILLING }), incidents: [cpu({ look: 'gone' })] })[2], 'Another fault is over');
+    assert.equal(act({ o: overview({ disk: FILLING }), incidents: [cpu({ detector: 'disk', kind: 'filling', subject: 'disk', title: 'Disk filling up', look: 'gone' })] })[2], 'Fault is over', 'the incident of the disk itself');
     // an answer that is missing or too old
     for (const code of ['mt.failed = true;', 'mt.stateReadAt = Date.now() - 4 * 60000;', 'mt.loaded = false;']) { const page = pageOf({ incidents: [busy] }); page.run(code); assert.equal(bandOf(page).act, null, code); }
     // Operating Hours is a page of the System Admin, and the words do not send anybody else there
