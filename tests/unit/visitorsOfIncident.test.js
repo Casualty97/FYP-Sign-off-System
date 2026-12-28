@@ -77,6 +77,7 @@ test('a saved one without a row, or a try in the memory of the server, can be of
     assert.equal(got.lead, '1 visitor sign off was saved while this incident was open, in at least 6 tries.');
     // of the second in which it opened: in no count, and it can be the retry
     assert.equal(file([row(T0 + MIN, 'a-1')], { saved: [{ id: 9000, t: T0 - 500 }], incident: { opened_at: new Date(T0 - 100).toISOString() } }).r.during.tries.sure, false);
+    assert.equal(file([row(T0 + MIN, 'a-1')], { saved: [{ id: 9001, t: END }], incident: { resolved_at: new Date(END + 300).toISOString() } }).r.during.tries.sure, false, 'the second in which it ended');
     assert.equal(file(five('a-1', F), { waiting: [T0 + MIN] }).lead, 'None of the 6 tries sent while this incident was open is known to be saved (at most 2 visitors).');
     assert.match(file(five('a-1', F), { waiting: [T0 + MIN] }).all, / 1 try is not in the records, /);
     assert.equal(file([], { waiting: [T0 + MIN] }).lead, 'The one sign off sent while this incident was open is not known to be saved.');
@@ -103,6 +104,13 @@ test('the tries that failed just before it opened are told, up to the last saved
     assert.equal(file([row(T0 - 60 * SEC, 'a-2', S, { committed_at: new Date(T0 - 5 * SEC) }), row(T0 - 9 * SEC, 'a-1', F)]).r.before, null);
     assert.equal(file([row(T0 - 9 * SEC, 'a-1', 'daily_limit')]).r.before, null);
     assert.equal(file([row(T0 - 17 * MIN, 'a-1', F)]).r.before, null);
+    // a sign off of the incident without a row can be the retry of the lost one, and it is no save from before it opened
+    const later = file([row(T0 - 9 * SEC, 'a-1', F), row(T0 + MIN, 'a-2', F)], { saved: [alone(T0 + 10 * MIN)] });
+    assert.deepEqual([later.r.before.failed, later.r.before.each], [1, false]);
+    assert.match(later.all, / 1 more try failed in the 9 s before it opened\./);
+    // nothing on record of the incident itself, because the database was down: nothing is said about the seconds before it either
+    const down = file([row(T0 - 9 * SEC, 'a-1', F)], { incident: { detector: 'services', kind: 'down', subject: 'database' } }).r;
+    assert.deepEqual([down.visitors, down.before], ['unrecorded', null]);
     // one that came in before and was saved in it is no loss, and does not hide the failed one
     assert.equal(file([row(T0 - 60 * SEC, 'a-2', S, { committed_at: new Date(T0 + 5 * SEC) }), row(T0 - 9 * SEC, 'a-1', F)]).r.before.failed, 1);
 });
@@ -140,6 +148,9 @@ test('the numbers are read for the rows of the incident only, and none of them l
     const got = await read(async (journeys) => { for (const r of journeys) r.visit = 'k3y-1'; });
     assert.deepEqual(got.during.tries, { tries: 2, signOffs: 1, sure: true });
     assert.doesNotMatch(JSON.stringify(got), /k3y|visit"/);
+    // without the rows nothing is asked
+    const none = { ...inc, id: 2 }, empty = { load: async () => ({ journeys: null, saved: null, walks: [], snaps: [], health: [], incidents: [] }), oldest: async () => null, events: async () => [], now: NOW, timing: null };
+    assert.equal((await impact.forIncident(none, { ...empty, visits: () => assert.fail('nothing to ask') })).visitors, 'unread');
     // it could not be read: the file opens, and is not sure
     assert.deepEqual((await read(async () => { throw new Error('gone'); })).during.tries, { tries: 2, signOffs: 2, sure: false });
 });
