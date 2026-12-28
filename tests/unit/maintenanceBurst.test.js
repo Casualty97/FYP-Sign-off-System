@@ -174,8 +174,8 @@ test('an answer that cannot be read again says so, gives no old step, and is ask
     assert.match(draw({ ...burst }), /Your next step \| Nothing to repair/, 'a new answer ends it');
     draw(answer([OTHER])); late(at.now); page.run("miFaultView(document.getElementById('mt-fault'))"); assert.match(html(), /mt-flag is-past/, 'an old answer has no red mark');
     // the page itself: a request that hangs is given up, and the story that was read before stays
-    real.set({ performance: { now: () => 5 }, ends, setTimeout: (run, ms) => ends.push([run, ms]), incidentsFetch: () => new Promise(() => {}) });
-    real.run(ASK + ";incidentsDetail.set('12', { data: 1 })"); const [again, first] = [real.run("loadIncidentDetail('12')"), real.run("loadIncidentDetail('13')")];
+    real.set({ performance: { now: () => 5 }, AbortSignal: Object.assign(function () {}, { timeout: (ms) => ms }), incidentsFetch: (url, { signal }) => new Promise((done, stop) => { ends.push([() => stop(new Error('No answer in time')), signal]); }) });
+    real.run("incidentsDetail.set('12', { data: 1 })"); const [again, first] = [real.run("loadIncidentDetail('12')"), real.run("loadIncidentDetail('13')")];
     assert.deepEqual(ends.map(([, ms]) => ms), [30000, 30000]); ends.forEach(([run]) => run()); await Promise.all([again, first]);
     assert.equal(real.run("JSON.stringify([incidentsDetail.get('12'), incidentsDetail.get('13'), incidentsDetailLoading.size])"), '[{"data":1,"lateAt":5},{"error":"No answer in time"},0]');
 });

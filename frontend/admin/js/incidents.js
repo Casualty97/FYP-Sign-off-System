@@ -505,7 +505,11 @@ async function loadIncidentDetail(id) {
     if (incidentsDetailLoading.has(key)) return;
     incidentsDetailLoading.add(key);
     try {
-        const data = await mtAsk(`/api/admin/aiops/incidents/${encodeURIComponent(key)}`, 30000); // <Jun Kai/> without an end the panel would never ask again
+        // <Jun Kai start>
+        // without an end a request that hangs would keep the panel from ever asking again
+        const limit = typeof AbortSignal === 'function' && AbortSignal.timeout ? { cache: 'no-store', signal: AbortSignal.timeout(30000) } : undefined;
+        const data = await incidentsFetch(`/api/admin/aiops/incidents/${encodeURIComponent(key)}`, limit);
+        // <Jun Kai end>
         incidentsDetail.set(key, { data });
     } catch (error) {
         // a refresh that fails keeps the story already shown
