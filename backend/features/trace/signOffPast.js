@@ -20,8 +20,18 @@ const LATER_PART = 3 / 8;               // of that for the checks after the hour
 const CHECKS = ['database', 'kiosk'], MAIL = 'email'; // the mail login only tells when a fault of it began
 const ROUND_MS = 20 * 1000;             // a health round has one time for all its checks, taken after the slowest one, which may take 15 s
 const ROUNDED_MS = 500;                 // a row has whole seconds
-// the mail check can give an answer again that is so old. Read when it is asked for, because that file brings the mail service along
-const mailAge = () => require('../health/checks').EMAIL_CACHE_MS;
+// How old the answer of a check of the mail login can be. One that is due takes an answer of the last 5 minutes again, and a round in
+// between saves what a page got since the round before (healthRecorder.js), which is at most 30 minutes, because then it is due. A
+// check that came without the other ones of its round has no round before it, and there the interval of the settings counts.
+// checks.js is read when it is asked for, because that file brings the mail service along
+const MAIL_EVERY_MS = 30 * MIN;
+function mailAges(health) {
+    const times = [...new Set((health || []).filter((r) => r.key !== MAIL).map((r) => r.t))], every = (Number(settings.read().healthEverySeconds) || 0) * SEC;
+    return (t) => {
+        const since = times.includes(t) ? t - Math.max(...times.filter((x) => x < t)) : every;
+        return Math.max(require('../health/checks').EMAIL_CACHE_MS, Math.min(since, MAIL_EVERY_MS));
+    };
+}
 const HOLE_MS = 15 * MIN;               // so long without a check, and nobody knows what happened in it (GAP_MS of the page)
 const WALL_MS = 190 * 1000;             // a wall page that runs asks for its leaves at least so often (wallPresence.js)
 
@@ -143,9 +153,9 @@ function foundBy(step, warned) {
 // A save test that passed is used again for an hour (maintenance/saveCheck.js), so it only counts with the time when it ran
 // (testedAt), and without that time it says nothing. The photo folders are tried in every check. s: one opening of the fault
 function looksAt({ detector, kind, subject }, { health, walks }, s) {
-    const mail = subject === MAIL, late = ROUND_MS + (mail ? mailAge() : 0);
+    const mail = subject === MAIL, ages = mail ? mailAges(health) : () => 0;
     const slow = (r) => (r.status !== 'down' && r.t <= s.from + SEC ? true : null);
-    if (detector === 'services' && ['down', 'slow'].includes(kind)) return (health || []).filter((r) => r.key === subject).map((r) => ({ t: r.t, ran: r.t, at: r.t - late, by: r.t + (mail ? ROUND_MS : ROUNDED_MS), bad: kind === 'slow' ? slow(r) : r.status === 'down' ? true : ['ok', 'warn'].includes(r.status) ? false : null, state: r.status }));
+    if (detector === 'services' && ['down', 'slow'].includes(kind)) return (health || []).filter((r) => r.key === subject).map((r) => [r, ages(r.t)]).map(([r, old]) => ({ t: r.t, ran: r.t, at: r.t - ROUND_MS - old, by: r.t + (mail ? ROUND_MS : ROUNDED_MS), old, bad: kind === 'slow' ? slow(r) : r.status === 'down' ? true : ['ok', 'warn'].includes(r.status) ? false : null, state: r.status }));
     if (detector !== 'path' || kind !== 'fault' || subject === 'wall') return null;
     const warned = isWarning(s), ranAt = (w, step, bad) => (step.key === 'save' && bad === false && !warned ? timeOf(step.testedAt) : w.t);
     return (walks || []).flatMap((w) => w.steps.filter((step) => step.key === subject).map((step) => { const bad = foundBy(step, warned), t = ranAt(w, step, bad); return { t: t ?? w.t, ran: w.t, at: t ?? w.t, by: Math.max(w.known, w.t), bad: t === null ? null : bad, untimed: t === null, state: step.state }; }));
@@ -232,15 +242,16 @@ function placeOf(s, inc, read, T, saved, took, closed = null) {
     const a = own ? (before ? when(before) : began) : Math.max(began, ...rounds.filter((t) => t <= T)), b = own ? after && after.t : Math.min(s.from, ...rounds.filter((t) => t > T));
     const untold = (from, to) => looks.some((r) => untoldOk(r) && r.t > from && r.t < to), all = [a, ...failed.map((r) => r.t).filter((t) => t > a && t < b), b];
     const holes = wall || !b ? [] : all.slice(1).map((t, i) => [all[i], t]).filter(([from, to]) => to - from > HOLE_MS), pause = own && holes.find(([from, to]) => from - SEC <= T && T <= to + SEC);
-    const looked = pause && looks.some((r) => ['ok', 'warn', 'down'].includes(r.state) && r.t > pause[0] && r.t < pause[1]);
+    // rowsFrom: when the rows that were read begin, because the check before a pause can be older than that
+    const rowsFrom = read.from - playback.LEAD_MS, looked = pause && looks.some((r) => ['ok', 'warn', 'down'].includes(r.state) && r.t > pause[0] && r.t < pause[1]);
     if (b && !holes.length && !untold(a, b)) return { began, good, by, last, ...sure, during: true, ...(own ? { found: [a, b] } : {}) };
     if (blind || cut || ((path ? read.walksLost : mail && read.mailLost) && s.to > read.to) || (!own && read.health === null)) return { began, good, by, last: null, ...sure, during: null, unread: true };
     // The last check that failed is only named when every check of the fault was read, up to its end or up to now, and none is missing
     // after that one, because an older time would be a wrong one. Without a failed row it is only "not recorded" when they were read
     // from began on. No row says that a check after the opening was slow, and one that surely ran after T explains nothing
     const close = s.to ?? read.at, then = row && looks.find((r) => r.t > row.t), tail = looks.filter((r) => r.bad && r.t <= close + SEC).pop();
-    const whole = inc.kind !== 'slow' && close <= readTo + SEC && (row ? row === tail && row.at - SEC <= T && (then ? then.t : close) - row.t <= HOLE_MS : began >= read.from - playback.LEAD_MS);
-    return { began, good, by, ...(own && !whole ? {} : { last }), ...sure, during: null, ...(pause && !looked ? { gap: pause } : {}) };
+    const whole = inc.kind !== 'slow' && close <= readTo + SEC && (row ? row === tail && row.at - SEC <= T && (then ? then.t : close) - row.t <= HOLE_MS : began >= rowsFrom);
+    return { began, good, by, ...(own && !whole ? {} : { last }), ...sure, during: null, ...(pause && !looked ? { gap: pause, ...(pause[0] < rowsFrom ? { gapFrom: rowsFrom } : {}) } : {}) };
 }
 
 // What the row of the sign off itself shows: the kiosk server that took it was there, and every email makes a login of its own. The
@@ -277,12 +288,20 @@ async function startsOf(incidents, moment, ask) {
     return !later.length ? new Map() : ask('SELECT event_id, UNIX_TIMESTAMP(started_at) * 1000 AS t FROM reliability_episodes WHERE event_id IN (?) AND started_at IS NOT NULL', [later.map((s) => s.id)])
         .then((rows) => new Map(rows.map((r) => [Number(r.event_id), Math.round(Number(r.t))])), () => null);
 }
+// How old the answers can be that the page names for a fault of the mail login, in whole minutes: the last good one, and the last one
+// that failed. The round itself is no part of it
+function oldest(s, inc, read) {
+    const old = looksAt(inc, read, s).filter((r) => r.t === s.good || r.t === s.last).map((r) => r.old);
+    return Math.ceil((Math.max(require('../health/checks').EMAIL_CACHE_MS, ...old) - ROUND_MS) / MIN) * MIN;
+}
+
 function addBegan(incidents, moment, saved, row, read, starts) {
     for (const inc of incidents) (inc.stretches || []).forEach((s, i, all) => {
         if (!s.past && s.from <= moment) return;
         const before = i ? all[i - 1].to : null, newest = i === all.length - 1 ? inc.since : null;
         s.began = s.past ? s.from : [starts && starts.get(s.id), newest].find((t) => Number.isFinite(t) && t <= s.from && (before === null || t >= before)) ?? null;
-        Object.assign(s, s.began === null ? withoutStart(s, inc, read, moment) : placeOf(s, inc, read, moment, saved, tookPart(row, inc), before), inc.detector === 'services' && inc.subject === MAIL ? { old: mailAge() } : {});
+        Object.assign(s, s.began === null ? withoutStart(s, inc, read, moment) : placeOf(s, inc, read, moment, saved, tookPart(row, inc), before));
+        if (inc.detector === 'services' && inc.subject === MAIL) s.old = oldest(s, inc, read);
     });
 }
 
