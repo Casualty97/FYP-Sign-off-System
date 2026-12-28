@@ -127,13 +127,15 @@ test('a big file that was there for a day is never growth, at whatever hour the 
 });
 
 test('an incident of a rise closes only when no hour of the last day would open it again', () => {
-    const used = (t) => stepAndFile(t), said = at(stepAt + 2 * HOUR, stepAt + 200 * HOUR, 2 * HOUR).map((now) => alarm(hourly(used, () => true, now), 250, now));
+    const said = at(stepAt + 2 * HOUR, stepAt + 200 * HOUR, 2 * HOUR).map((now) => alarm(hourly(stepAndFile, () => true, now), 250, now));
     const closed = said.indexOf('closes');
     assert.ok(said[0] === 'opens' && closed > 0 && !said.slice(closed).includes('opens'), said.join(','));
-    // days that differ: the forecast is over the limit in one hour and under it in the next one, and the incident waits for a whole day
-    const uneven = (t) => 176 + 2 * (t - sgt('10T00:00')) / DAY + (hourOf(t) >= 9 ? 4 : 0) * (Math.floor((t + 8 * HOUR) / DAY) % 2);
-    const month = at(sgt('10T00:00'), sgt('22T00:00'), 3 * HOUR).map((now) => { const points = hourly(uneven, () => true, now); return [alarm(points, 250, now), atNow(diskOutlook(points, 250, now), now).days]; });
-    month.forEach(([word], i) => { if (word === 'closes') assert.ok(month.slice(Math.max(0, i - 7), i + 1).every(([w]) => w !== 'opens'), JSON.stringify(month.slice(Math.max(0, i - 8), i + 1))); });
+    // the days wobble by 1 GB, so at some hours the forecast leaves the jump of 9 GB out and at others it counts it
+    const start = sgt('01T00:00'), wobble = (t) => 389.5 + 1.7 * (t - start) / DAY + (t >= start + 18 * DAY ? 9 : 0) + Math.sin((2 * Math.PI * (t - start)) / (53 * HOUR));
+    const all = Array.from({ length: 27 * 24 }, (_, h) => ({ t: start + h * HOUR, v: Math.round(wobble(start + h * HOUR) * 10) / 10 }));
+    const words = at(start + 18 * DAY + 3 * HOUR, start + 27 * DAY, 3 * HOUR).map((now) => alarm(all.filter((p) => p.t < now), 475, now - MINUTE));
+    assert.ok(words.includes('opens') && words.includes('stays'), words.join(','));
+    words.forEach((word, i) => assert.ok(word !== 'closes' || !words.slice(i, i + 9).includes('opens'), `closed at ${i}: ${words.join(',')}`));
 });
 
 test('when the open incidents cannot be read, the last answer about them counts', async () => {

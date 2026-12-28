@@ -11,7 +11,7 @@ Until 26 Dec 2026 the page drew one straight line through all readings of the la
 ## The new way in five sentences
 1. Each day gets one number: the middle reading of its 24 hours.
 2. Take the step from each day to the next, in GB.
-3. Leave out steps that are far out of line, because they are events and not growth: one jump (an install), up to three clean ups, and a big file that came and was gone again within 10 days.
+3. Leave out steps that are far out of line, because they are events and not growth: one jump (an install), up to three clean ups, and a big file that came and was gone again within 10 days (what the disk usually grows is taken off both steps first, or a 6 GB file on a disk that grows 1.6 GB a day looks like +7.6 and -4.4).
 4. Work out the average step twice, over all days and over the last 7 days, and use the faster of the two.
 5. Days until full is the free space divided by that step, and the range comes from how much the steps differ from each other.
 
