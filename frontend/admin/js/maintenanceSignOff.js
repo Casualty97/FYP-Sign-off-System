@@ -124,7 +124,9 @@ async function rfResend() {
     else if (answer.success) put('took', 'The mail server took it at ' + at + '.' + (answer.flagUpdated ? '' : ' That could not be written into its record.'));
     else if (answer.refused) put('not', 'At ' + at + ': ' + answer.error, { had });
     else put('not', 'The try at ' + at + ' did not work. Nothing confirmed that it was sent.', { had });
-    if (typeof mi !== 'undefined' && mi.fileId) miLoadFile(mi.fileId); // the incident file under the sheet counts this email
+    // an incident file counts this email: the one under the sheet is read again, and a read that was sent before does not count as new
+    if (typeof mi !== 'undefined') mi.files.forEach((entry) => { entry.sent = 0; });
+    if (typeof mi !== 'undefined' && mi.fileId) miLoadFile(mi.fileId);
     rfHoldFocus();
     if (rf.openTrace && !rf.asked && rfLink(rf.openTrace) === link) rfAsk(link, 'quiet');
 }
