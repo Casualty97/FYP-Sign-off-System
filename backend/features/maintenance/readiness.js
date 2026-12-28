@@ -6,6 +6,7 @@
 // <Jun Kai start>
 const probes = require('./probes');
 const policies = require('../serverControl/policies');
+const { WORDS } = require('../email/state');
 
 // what a visitor needs to sign off. Mail goes out after the visitor left, so without it a sign off still works
 const NEEDED = ['start', 'db', 'questions', 'save'];
@@ -19,7 +20,7 @@ const AHEAD_MS = 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const SGT_OFFSET = 8 * 60 * 60 * 1000;
 
-const WHY = { [probes.MAIL_NOT_SET_UP]: 'not-set-up', [probes.NOT_RECENT]: 'too-old', [probes.NOT_YET]: 'not-yet' };
+const WHY = { [WORDS['not-set-up']]: 'not-set-up', [probes.NOT_RECENT]: 'too-old', [probes.NOT_YET]: 'not-yet' };
 const day = (ms) => Math.floor((ms + SGT_OFFSET) / DAY_MS);
 const number = (value) => (value === null || value === undefined || value === '' ? NaN : Number(value));
 

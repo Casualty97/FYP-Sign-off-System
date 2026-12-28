@@ -8,6 +8,7 @@ const { clock } = require('../../core/clock');
 const forecast = require('../hardware/forecast');
 const { NOW_HOURS, NOW_DAYS, newestOf } = require('../hardware/diskTrend');
 const { diskOutlook, atNow } = require('../maintenance/predict');
+const mailAccount = require('../email/state');
 
 const K = { 1: 6, 2: 4.5, 3: 3.5, 4: 2.8, 5: 2.2 };          // robust z threshold
 const H = { 1: 8, 2: 6.5, 3: 5, 4: 4, 5: 3 };                // CUSUM limit, in sigmas
@@ -655,13 +656,15 @@ function detectServices({ runs, before, now, sensitivity, quiet, everySeconds })
         const latest = history[history.length - 1].result;
         const summary = cut(String(latest.summary || ''), 140);
         const service = SERVICES[key];
+        // an account that is gone or that cannot be used: no login failed and no mail server was out of reach
+        const mail = key === 'email' ? mailAccount.ofRow(latest) : null, account = mail && mailAccount.FILE_FAULTS.includes(mail.code) ? mail.words : null;
         // A database check that got no answer in time (checks.js marks it) proves no more than that: the database may be
         // running and too slow. With one of those in the row the words hold for both, and say neither down nor reach.
         const late = key === 'database' ? failed.all.filter((entry) => entry.result.detail && entry.result.detail.noAnswer === true).length : 0;
         const found = late
             ? `The health check got no answer from ${service.what} in the last ${n} runs, since ${sgtTime(since)} Singapore time: ${late === n ? 'each time' : `in ${late} of them`} no answer came in time${late === n ? '' : ', in the others the connection failed'}.`
-            : `The health check could not reach ${service.what} in the last ${n} runs, since ${sgtTime(since)} Singapore time.`;
-        out.push(anomaly('services', 'down', key, service.severity, `${late ? 'Database not answering' : service.title} (${n} checks in a row)`,
+            : `${account ? 'The mail check failed' : `The health check could not reach ${service.what}`} in the last ${n} runs, since ${sgtTime(since)} Singapore time.`;
+        out.push(anomaly('services', 'down', key, service.severity, account || `${late ? 'Database not answering' : service.title} (${n} checks in a row)`,
             `${found}${summary ? ` Last message: ${summary}` : ''}`,
             { metric: key, status: 'down', runs: n, since: new Date(since).toISOString(), summary, ...(late ? { noAnswer: late } : {}), ...(service.afterWake === true ? { rule: 2 } : {}) }));
     }
@@ -703,7 +706,7 @@ function detectServices({ runs, before, now, sensitivity, quiet, everySeconds })
 function stillBad(rounds, quiet) {
     const newest = (key, fits = () => true) => rounds.flatMap((run) => run.results.filter((r) => r && r.key === key && fits(r))).pop();
     const down = (r) => !!r && r.status === 'down', timed = (r) => r.latencyMs !== null && r.latencyMs !== undefined && Number.isFinite(Number(r.latencyMs));
-    const failing = Object.keys(SERVICES).filter((key) => !(key === 'kiosk' && quiet) && down(newest(key)));
+    const failing = Object.keys(SERVICES).filter((key) => !(key === 'kiosk' && quiet) && (down(newest(key)) || (key === 'email' && down(mailAccount.current())))); // a page can know it before the next round
     const last = newest('database', (r) => down(r) || timed(r));
     const slow = down(last) || (last && Number(last.latencyMs) >= LATENCY_FLOOR_MS);
     return [...failing.map((key) => `services:down:${key}`), ...(slow ? ['services:slow:database'] : [])];

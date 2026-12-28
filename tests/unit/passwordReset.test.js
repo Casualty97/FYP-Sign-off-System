@@ -38,7 +38,7 @@ test('cleanCode and cleanLink accept only what the page can send', () => {
 });
 
 // an in-memory store with the same calls as backend/features/passwordReset/store.js
-function fakeWorld({ mailReady = true, mailWorks = true } = {}) {
+function fakeWorld({ mailReady = true, mailWorks = true, mailBroken = false } = {}) {
     const accounts = [
         { id: 1, username: 'itadmin', email: 'it@example.test', password: 'old' },
         { id: 2, username: 'noemail', email: null, password: 'old' },
@@ -93,6 +93,7 @@ function fakeWorld({ mailReady = true, mailWorks = true } = {}) {
     };
     const mailer = {
         ready: async () => mailReady,
+        notSetUp: () => !mailBroken,
         sendReset: async (to, details) => { mails.push({ kind: 'reset', to, ...details }); return { success: mailWorks }; },
         sendChanged: async (to, details) => { mails.push({ kind: 'changed', to, ...details }); return { success: true }; },
     };
@@ -136,6 +137,10 @@ test('with email not set up, every name gets the same "not set up" answer', asyn
     assert.equal(a.status, 503);
     assert.deepEqual(a, b);
     assert.equal(a.error, TEXT.noMail);
+    // a fault of the mail account is not "not set up", and nobody who is not signed in learns more about it
+    const broken = await fakeWorld({ mailReady: false, mailBroken: true }).service.request({ identifier: 'itadmin' });
+    assert.deepEqual(broken, { ok: false, status: 503, error: TEXT.mailFault });
+    assert.doesNotMatch(TEXT.mailFault, /set up|account|login|file/i);
 });
 
 test('45 s between requests and at most 5 an hour per account', async () => {
