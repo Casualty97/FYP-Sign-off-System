@@ -30,7 +30,10 @@ async function isOwn(row) {
 }
 
 // The same for a drive that hangs: after 20 seconds nobody knows
-const ownInTime = (row) => Promise.race([isOwn(row), new Promise((resolve) => { setTimeout(resolve, 20 * 1000, null).unref(); })]);
+function ownInTime(row) {
+    let timer;
+    return Promise.race([isOwn(row), new Promise((resolve) => { timer = setTimeout(resolve, 20 * 1000, null); })]).finally(() => clearTimeout(timer));
+}
 
 // What is in the folder of a run that did not finish: 'whole' (its zip was finished after all), 'unfinished', 'unknown' (a zip
 // that cannot be read), 'other' (only the zip of another archive), 'missing', 'unreadable' (the folder is there, but nobody can

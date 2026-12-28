@@ -287,14 +287,14 @@ test('another drive is in the place of the first one: the finished zip there is 
         const files = fs.readdirSync(ZIPS);
         assert.deepEqual([files.length, records()], [2, 0], 'the zip of the second one is the only copy');
         if (how === 'by hand') {
-            const refused = await remove(first);
+            const refused = await remove(first, { there: 0 });
             assert.deepEqual([refused.status, refused.body.error], [409, `The file with this name in the folder ${ZIPS} belongs to another archive, so it was not deleted. Connect the drive that holds the file of this archive, then open this window again.`]);
         } else assert.deepEqual(await runner.expireFiles({ amount: 1, unit: 'years' }), { count: 0, bytes: 0 });
         assert.deepEqual([fs.readdirSync(ZIPS), row(first).file_state, row(second).file_state], [files, 'present', 'present']);
         // a damaged zip on its own line can be deleted, as before
         fs.writeFileSync(path.join(ZIPS, row(second).file_name), 'damaged');
         fs.rmSync(path.join(ZIPS, `${row(second).file_name}.sha256`));
-        assert.deepEqual([(await remove(second)).status, fs.readdirSync(ZIPS)], [200, []]);
+        assert.deepEqual([(await remove(second, { there: 0 })).status, fs.readdirSync(ZIPS)], [200, []]);
     }
 });
 
@@ -318,7 +318,7 @@ test('two admins delete a finished zip that was left behind: the second one is n
     const id = await run(ZIPS, { deleteAfter: false });
     db.exec(`UPDATE visitor_archives SET status = 'failed', file_state = 'partial' WHERE id = ${id}`);
     db.before = (sql) => { if (/^SELECT password_hash/.test(sql)) { db.before = () => null; for (const name of fs.readdirSync(ZIPS)) fs.rmSync(path.join(ZIPS, name)); } return null; };
-    const second = await remove(id);
+    const second = await remove(id, { there: 0 });
     assert.deepEqual([second.status, second.body.error], [409, `The file of this archive is not in the folder ${ZIPS} any more, or it cannot be read now. Nothing was deleted now. Close this window and look at the history.`]);
 });
 
@@ -345,7 +345,7 @@ test('a drive that hangs: the delete answers after a while, and nothing is calle
     let asked = 0;
     const read = writer.readArchiveData;
     t.mock.method(writer, 'readArchiveData', (file) => (++asked === 2 ? new Promise(() => {}) : read(file))); // the second look, after the password
-    const refused = await remove(id);
+    const refused = await remove(id, { there: 0 });
     assert.deepEqual([refused.status, how(id), fs.existsSync(path.join(ZIPS, row(id).file_name)), asked], [409, ['failed', 'partial'], true, 2]);
 });
 
