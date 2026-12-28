@@ -621,9 +621,9 @@ Phone 390 x 844, light
 
 ## 16. The live twin fills its card
 
-The scene was small in a wide card, and its labels lay on the tablets and the servers. Now it is nearly twice as wide, each label stands beside its part with a line to it, and "Larger view" stands beside Map and Live twin. In the larger view each label has one more line of values that the page already had.
+The scene was small in a wide card, and its labels lay on the tablets and the servers. Now it is nearly twice as wide, each label stands beside its part with a line to it, and "Larger view" stands beside Map and Live twin. In the larger view each label has one more line of values that the page already had. In a low window the labels go without that line when the scene would get much smaller.
 
-**The comparison:** The new page was preferred in all 16 pictures. The price: at some widths the label of the tree wall or of the email stands close to another part, so its line has to be read.
+**The comparison:** The new page was preferred in all 21 pictures. The price: at some widths the label of the tree wall or of the email stands close to another part, so its line has to be read. In a low window the bars of the PC load stand in front of the foot of the admin server.
 
 **The branch:** `look/live-twin-fills-its-card`
 
@@ -694,6 +694,12 @@ Phone 390 x 844, dark
 Phone 390 x 844, light
 
 ![16. The live twin fills its card. Larger view. Phone 390 x 844, light. Today left, new right](16-live-twin/larger-view/390-light.jpg)
+
+### Larger view in a low window
+
+Window 1366 x 768, light
+
+![16. The live twin fills its card. Larger view in a low window. Window 1366 x 768, light. Today left, new right](16-live-twin/larger-view-low-window/1366-light.jpg)
 
 ## 17. The Dashboard in a narrow window
 
