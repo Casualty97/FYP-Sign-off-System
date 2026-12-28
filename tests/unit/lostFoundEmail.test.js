@@ -68,6 +68,20 @@ test('without an address the email has the words and no link', async () => {
     }
 });
 
+test('a report without a mail account is saved, and leaves no line in the log', async () => {
+    const file = require('../../backend/core/paths').dataFile('emailConfig.json');
+    const saved = fs.readFileSync(file, 'utf8');
+    fs.writeFileSync(file, '{"provider":"gmail"}');
+    kiosk.mails.length = 0;
+    const capture = require('../../backend/core/log').captureEvents('unit', { dir: kiosk.folder });
+    const { body } = await request(kiosk, 'POST', '/api/feedback/lost-found', { body: { report: REPORT } });
+    await settle();
+    assert.equal((await service.sendLostFoundAlertEmail({ id: 1 })).error, 'The kiosk has no mail account, so no email was sent. It is entered on the Mail Account page.');
+    capture.stop();
+    assert.deepEqual([body.success, kiosk.mails.length, fs.readFileSync(capture.file, 'utf8')], [true, 0, '']);
+    fs.writeFileSync(file, saved);
+});
+
 test('the start of a server says that a mail account is loaded only when one is, and never that emails arrive', () => {
     const file = require('../../backend/core/paths').dataFile('emailConfig.json');
     const saved = fs.readFileSync(file, 'utf8');
@@ -75,6 +89,10 @@ test('the start of a server says that a mail account is loaded only when one is,
     assert.deepEqual(start(), ['📧 A mail account is loaded. System Health shows whether the mail server accepts it']);
     fs.writeFileSync(file, JSON.stringify({ provider: 'custom', custom: {} }));
     assert.deepEqual(start(), ['⚠️ No mail account is loaded, so no email goes out. It is entered on the Mail Account page of the admin page']);
+    assert.equal(said.length, 1, 'no account is no fault, so there is no error line');
+    fs.writeFileSync(file, JSON.stringify({ provider: 'custom', custom: { user: 'made-up' } }));
+    assert.equal(start().length, 1);
+    assert.match(said[0], /^❌ Failed to init email service: Custom config missing/, 'half an account is one');
     fs.writeFileSync(file, saved);
     // both servers send emails, so both start with it
     for (const server of ['server.js', 'kioskServer.js']) {
