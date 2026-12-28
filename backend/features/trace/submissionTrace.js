@@ -6,7 +6,7 @@
 //   line_left     the submission left the line of saves and asked the save gate (backend/features/archive/saveGate.js)
 //   gate_passed   the save gate let it through
 //   committed     the save's database transaction committed (backend/core/db.js), with the new feedback id
-//   commit_unknown  the connection broke before the database answered the commit, and nobody could find out in time
+//   commit_unknown  the database did not answer the commit (or the connection broke), and nobody could find out in time
 //                 whether it was saved (db.js). The row waits until the server has found out or stops looking
 //   same_again    the visitor sent a sign off again that commit_unknown is about (feedback/openSignOffs.js). It is the same
 //                 sign off, so it gets no row of its own, and its email goes into the row of the first one

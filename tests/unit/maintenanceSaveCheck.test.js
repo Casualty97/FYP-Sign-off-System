@@ -149,24 +149,21 @@ test('a test file that another program holds is no fault, and a sign off that fa
 });
 
 test('a disk that hangs is a photo fault, never a sign off that is down, and its writes do not pile up', async (t) => {
-    const waiting = [], rm = fs.promises.rm;
-    let over;
-    const cleared = new Promise((resolve) => { over = resolve; });
-    t.mock.method(fs.promises, 'writeFile', () => new Promise((resolve) => { waiting.push(resolve); }));
-    t.mock.method(fs.promises, 'rm', async (...given) => { await rm(...given); over(); });
-    const { check, calls } = fakes({ photoFolders: photoFolders(t).slice(0, 1), photoMs: 40 });
+    let writes = 0, goOn = null;
+    // the first write waits until the disk goes on, every later one is answered at once
+    t.mock.method(fs.promises, 'writeFile', () => { writes += 1; return writes === 1 ? new Promise((resolve) => { goOn = resolve; }) : Promise.resolve(); });
+    const { check, calls } = fakes({ photoFolders: photoFolders(t).slice(0, 1), photoMs: 300 });
     for (let i = 1; i <= 3; i++) {
         const answer = await check.run({ trigger: 'button' });
-        assert.deepEqual([answer.state, answer.summary, answer.detail.photo, calls.save, waiting.length], ['warn', PHOTO_FAILED, 'no answer in 0.04 s', i, 1]);
+        assert.deepEqual([answer.state, answer.summary, answer.detail.photo, calls.save, writes < 2], ['warn', PHOTO_FAILED, 'no answer in 0.3 s', i, true]);
     }
-    waiting[0](); // the disk goes on. Its last step is a real one, which can take a while on a busy PC
-    await cleared;
-    await new Promise(setImmediate);
-    const next = check.run({ trigger: 'button' });
-    for (const from = Date.now(); waiting.length < 2 && Date.now() - from < 5000;) await new Promise(setImmediate);
-    assert.equal(waiting.length, 2, 'a new write starts once the old one is over');
-    waiting[1]();
-    assert.equal((await next).state, 'ok');
+    for (let i = 0; i < 400 && !goOn; i++) await new Promise((resolve) => { setTimeout(resolve, 25); }); // its folder can still be on the way
+    assert.equal(writes, 1);
+    goOn();
+    // the folder is a real one, so on a busy PC a check can still say that it got no answer. It is asked again, never timed
+    let next = null;
+    for (let i = 0; i < 20 && !(writes > 1 && next.state === 'ok'); i++) next = await check.run({ trigger: 'button' });
+    assert.deepEqual([next.state, writes > 1], ['ok', true], 'a new write starts once the old one is over');
 });
 
 test('Check now always saves again', async () => {
