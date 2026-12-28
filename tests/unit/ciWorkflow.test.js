@@ -12,6 +12,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { JOBS, byHandOnBranch } = require('../../.github/scripts/ci-summary');
 const { readPages } = require('../../.github/scripts/scan-pages');
+const { makeCopy, removeCopy } = require('../../scripts/load-lab/parts');
 
 const FOLDER = path.join(__dirname, '..', '..', '.github', 'workflows');
 const linesOf = (name) => fs.readFileSync(path.join(FOLDER, name), 'utf8').split(/\r?\n/);
@@ -360,6 +361,15 @@ test('the package holds every file that the two servers load with a plain requir
     assert.ok(files.length > 150, `${files.length} files`);
 });
 
+test('the load lab copies every file that the two servers load, and its run on GitHub checks them out', () => {
+    const files = [...loadedBy(['backend/server.js', 'backend/kioskServer.js']).keys()], copy = makeCopy();
+    try {
+        assert.deepEqual(files.filter((file) => !fs.existsSync(path.join(copy, file))), [], 'makeCopy in scripts/load-lab/parts.js leaves them out, so the server of the lab would not start');
+    } finally { removeCopy(copy); }
+    const checkout = stepsOf('capacity', readJobs(linesOf('capacity.yml'))).find(isCheckout), folders = checkout.slice(checkout.indexOf('sparse-checkout: |') + 1);
+    assert.deepEqual(files.filter((file) => !folders.some((folder) => file.startsWith(`${folder}/`))), [], 'add their folder to the checkout of the job capacity');
+});
+
 // Every job, and the head of each file, with a fingerprint of all its lines except comments and the versions of the actions
 // (an action that is pinned to a commit counts with it).
 // The tests above know the known traps. This one makes sure that no other edit goes through without anybody looking:
@@ -390,7 +400,7 @@ const FINGERPRINTS = {
     },
     'capacity.yml': {
         'head': 'e8c5b9717d69',
-        'capacity': 'cfaeebe29c3c',
+        'capacity': 'aa3e1038b428',
         'long-run': '7729a15cd36a',
     },
     'maintenance.yml': {
