@@ -896,6 +896,7 @@ function openIncidentApprove(id) {
     go.textContent = fix.test ? 'Approve' : 'Approve and start';
     dialog.classList.remove('is-closing');
     if (!dialog.open) dialog.showModal();
+    if (typeof miPanelShows === 'function') uiAskAbout(dialog, () => miPanelShows(id), () => { if (!go.disabled) dialog.close(); }); // not while the server is asked
     document.getElementById('incidents-approve-cancel').focus();
 }
 
@@ -915,19 +916,24 @@ async function confirmIncidentApprove() {
     if (!pending) return;
     const go = document.getElementById('incidents-approve-go');
     const error = document.getElementById('incidents-approve-error');
+    const own = () => incidentsApproveFor === pending; // after Cancel the window can ask about another incident by now
     go.disabled = true;
     try {
         const result = await incidentsFetch(`/api/admin/aiops/incidents/${encodeURIComponent(pending.id)}/fix`, { method: 'POST', body: JSON.stringify({ fix: pending.fix }) });
-        closeIncidentApprove();
+        if (own()) closeIncidentApprove();
         incidentsDetailStale.add(pending.id);
         await loadIncidentDetail(pending.id);
         loadIncidents(true);
         if (result && result.done === false) incidentsWatchFix(pending.id);
     } catch (failure) {
-        // shown in the dialog itself: a toast would sit under it
-        error.textContent = failure.message;
-        error.hidden = false;
-        go.disabled = false;
+        if (own()) {
+            // shown in the dialog itself: a toast would sit under it
+            error.textContent = failure.message;
+            error.hidden = false;
+            go.disabled = false;
+            uiDropQuestions(); // the panel can show another incident by now
+        }
+        if (!own() || !document.getElementById('incidents-approve-dialog').open) showNotification(`Incident #${pending.id}: ${failure.message}`, 'error');
     }
 }
 
