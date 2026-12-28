@@ -5,10 +5,10 @@
 // <Jun Kai start>
 const fs = require('fs');
 const path = require('path');
-const { setTimeout: sleep } = require('timers/promises');
+const timers = require('timers'); // real time, also in the tests with a faster clock
+const { execFile } = require('child_process');
 const db = require('../../core/db');
 const paths = require('../../core/paths');
-const writer = require('./visitorWriter');
 const { patient } = require('./runLock');
 
 const LEFT = 'partial';
@@ -21,20 +21,19 @@ const rm = (file) => fs.promises.rm(file, { maxRetries: 5 }); // Windows can hol
 // Tells two drives apart that get the same letter one after the other
 const placeOf = (folder) => fs.promises.stat(folder).then((stat) => `${stat.dev}:${stat.ino}`, () => null);
 
+// What zipOwner.js reads, or {} when it has no answer after 20 seconds. Nobody waits for a program that cannot be stopped either
+const ownerOf = (file) => new Promise((resolve) => {
+    let timer;
+    const done = (error, text) => { timers.clearTimeout(timer); resolve(error ? {} : JSON.parse(text)); };
+    const child = execFile(process.execPath, [path.join(__dirname, 'zipOwner.js'), file], { windowsHide: true }, done);
+    timer = timers.setTimeout(() => { child.kill('SIGKILL'); child.unref(); done(true); }, LIMITS.ownMs);
+});
+
 // Whether the finished zip with this name is the one of this run. null: it cannot be read, so nobody knows
 async function isOwn(row) {
-    const manifest = await writer.readArchiveData(zipOf(row)).then((data) => data.manifest, () => null);
-    if (!manifest || !manifest.createdAt) { // damaged: then its checksum file can tell it, when the row has the checksum
-        const beside = row.file_sha256 ? await fs.promises.readFile(`${zipOf(row)}.sha256`, 'utf8').catch(() => '') : '';
-        return (beside && beside.startsWith(row.file_sha256)) || null;
-    }
-    return manifest.archiveId === row.id && Math.abs(new Date(manifest.createdAt) - new Date(row.started_at)) <= 1000; // the row has no milliseconds
-}
-
-// The same for a drive that hangs: after 20 seconds nobody knows
-function ownInTime(row) {
-    const done = new AbortController();
-    return Promise.race([isOwn(row), sleep(LIMITS.ownMs, null, { signal: done.signal })]).finally(() => done.abort());
+    const { archiveId, createdAt, sum } = await ownerOf(zipOf(row));
+    if (!createdAt) return !!(sum && row.file_sha256 && sum.startsWith(row.file_sha256)) || null; // damaged: its checksum file can tell it
+    return archiveId === row.id && Math.abs(new Date(createdAt) - new Date(row.started_at)) <= 1000; // the row has no milliseconds
 }
 
 // What is in the folder of a run that did not finish: 'whole' (its zip was finished after all), 'unfinished', 'unknown' (a zip
@@ -117,5 +116,5 @@ async function findForgotten() {
     } finally { looking = false; }
 }
 
-module.exports = { LEFT, LIMITS, ownInTime, placeOf, clear, inDataFolder, look, remove, findForgotten };
+module.exports = { LEFT, LIMITS, isOwn, placeOf, clear, inDataFolder, look, remove, findForgotten };
 // <Jun Kai end>

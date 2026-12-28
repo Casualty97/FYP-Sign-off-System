@@ -582,11 +582,13 @@ async function saveMany(entries, readAt = performance.now()) {
                 entry.lastUsedAt
             ]);
 
-            await db.pool.promise().query(sql, [values]);
             // <Jun Kai start>
-            // a record that was deleted while the INSERT was still open: its deletion could not see these rows
+            const noAnswer = await db.pool.promise().query(sql, [values]).then(() => null, (error) => error);
+            // a record that was deleted while the INSERT was still open: its deletion could not see these rows. They can also be
+            // there when the answer of the INSERT got lost
             const gone = preparedEntries.filter((entry) => !mayStore(entry.normalizedText, readAt)).map((entry) => entry.cacheKey);
             if (gone.length) await patient(() => db.pool.promise().query(`DELETE FROM ${CACHE_TABLE} WHERE cache_key IN (?)`, [gone]));
+            if (noAnswer) throw noAnswer;
             // the older copies replaced above
             for (let i = 0; i < staleKeys.length; i += 500) {
                 await db.pool.promise().query(`DELETE FROM ${CACHE_TABLE} WHERE cache_key IN (?)`, [staleKeys.slice(i, i + 500)]);

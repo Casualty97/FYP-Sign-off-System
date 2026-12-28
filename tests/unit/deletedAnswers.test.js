@@ -15,12 +15,14 @@ const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'deleted-answers-'));
 const db = archiveDb(folder);
 // the only two statements of the store that SQLite does not know
 const { query } = db.pool.promise();
+let noAnswer = null; // MySQL did the INSERT, but its answer got lost
 let held = null; // an INSERT that is still open: nobody else sees its rows before this ends
 db.pool.promise = () => ({ query: async (sql, params) => {
     if (/CREATE TABLE IF NOT EXISTS/.test(sql)) return [[]];
     if (!/^\s*INSERT INTO feedback_analysis_cache/.test(sql)) return query(sql, params);
     if (held) await held;
     for (const row of params[0]) db.exec(`INSERT OR REPLACE INTO feedback_analysis_cache VALUES (${row.map((value) => `'${String(value).replace(/'/g, "''")}'`).join(', ')})`);
+    if (noAnswer) throw noAnswer;
     return [{}];
 } });
 const stub = (file, exports) => { const name = require.resolve(file); require.cache[name] = { id: name, filename: name, loaded: true, exports, children: [], paths: [] }; };
@@ -216,6 +218,35 @@ test('a record is deleted while the INSERT of a report is still open: its words 
         db.before = () => null;
         assert.deepEqual([inTable(), await served(RUDE), lost < 1], [['the queue was long'], 0, true], mode);
     }
+});
+
+test('the connection breaks right after the INSERT of a report: the words of a deleted record do not stay in the table', async () => {
+    await fresh('database');
+    db.exec('DELETE FROM feedback_analysis_cache');
+    let answer;
+    held = new Promise((resolve) => { answer = resolve; });
+    const saving = store.saveMany([RUDE, LONG].map(answered));
+    await settle();
+    assert.deepEqual(await remove([1]), [1, '']);
+    held = null;
+    noAnswer = errorOf('ECONNRESET', { fatal: true });
+    answer();
+    await saving;
+    noAnswer = null;
+    assert.deepEqual(inTable(), ['the queue was long']);
+});
+
+test('the same words written again after the deletion are stored', async () => {
+    await fresh('database');
+    let answer;
+    held = new Promise((resolve) => { answer = resolve; });
+    await remove([1]);
+    await new Promise((resolve) => { setTimeout(resolve, 5); });
+    const saving = store.saveMany([answered(RUDE)], performance.now()); // another visitor wrote them, and the report read them just now
+    answer();
+    held = null;
+    await saving;
+    assert.deepEqual(inTable(), ['more trees', 'my teacher mei was rude', 'the queue was long']);
 });
 
 test('many texts at once: one look at the table, and only their rows go', async () => {
