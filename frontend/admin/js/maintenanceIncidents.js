@@ -517,7 +517,7 @@ function miEffect(inc) {
 }
 
 // The sign offs in the card of another fault: the last check, and beside it what is known about the sign offs of visitors
-// (maintenanceVerdict.signOffs, the same answer as in the band). closed: nobody can sign off now, so nothing in it is a fault of now
+// (maintenanceVerdict.signOffs, the same answer as in the band). Red only while that answer warns, green only with nothing to say
 function miSignOffRow(more = '') {
     const real = maintenanceVerdict.signOffs(mt.overview, Date.now());
     return real.warns ? ['bad', real.text + more] : [real.text ? 'off' : 'ok', 'The latest sign off checks passed.' + (real.text && ' ' + real.text) + more];
