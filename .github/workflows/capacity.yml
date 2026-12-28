@@ -58,6 +58,7 @@ jobs:
         with: &folders
           sparse-checkout: |
             backend
+            frontend/admin/js
             database
             tests
             scripts
