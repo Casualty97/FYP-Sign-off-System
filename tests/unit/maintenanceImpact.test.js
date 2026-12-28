@@ -130,6 +130,20 @@ test('the receipt counts only the stretch and finds the first saved sign off and
     assert.equal(r.after.walksKnown, true);
 });
 
+test('after an incident a check with only a mail problem has passed, as in the line of the Timeline', () => {
+    const inc = { opened_at: new Date(T0).toISOString(), resolved_at: new Date(T0 + HOUR).toISOString() }, now = T0 + 3 * HOUR;
+    const walk = (minutes, state, mail, save = 'ok') => ({ ...passed(T0 + HOUR + minutes * MIN, T0 + HOUR + minutes * MIN), state,
+        steps: [['start', 'ok'], ['db', 'ok'], ['questions', 'ok'], ['save', save], ['mail', mail]].map(([key, is]) => ({ key, state: is, testedAt: key === 'save' ? new Date(T0 + HOUR + minutes * MIN).toISOString() : undefined })) });
+    const after = (one, walks) => impact.receipt(one, { journeys: [], walks, snaps: [] }, impact.windowOf(one, now), now, T0 - DAY).after.firstPassedCheck;
+    assert.equal(after(inc, [walk(3, 'warn', 'ok', 'warn'), walk(8, 'warn', 'warn')]).afterMs, 8 * MIN);
+    assert.equal(after(inc, [walk(3, 'warn', 'ok', 'warn')]), null, 'a photo folder that needs a look is no pass');
+    assert.equal(after(inc, [{ ...walk(3, 'down', 'warn', 'down') }]), null);
+    // after a problem with email itself, a check that still found it does not say that it is over
+    const mail = { ...inc, detector: 'services', kind: 'down', subject: 'email' };
+    assert.equal(after(mail, [walk(8, 'warn', 'warn')]), null);
+    assert.equal(after(mail, [walk(8, 'warn', 'warn'), walk(13, 'ok', 'ok')]).afterMs, 13 * MIN);
+});
+
 test('an open incident has no after part', () => {
     const now = T0 + HOUR;
     const inc = { opened_at: new Date(T0).toISOString(), resolved_at: null };
