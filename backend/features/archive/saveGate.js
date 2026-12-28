@@ -19,13 +19,18 @@ const KIOSK_BUSY_MESSAGE = 'Visitors kept submitting at the kiosk while the arch
 // The gate has a small pool of its own: a delete step asks it while its transaction holds row locks, and main-pool
 // queries waiting on those locks must never leave it without a connection. Loaded on first use, so the logic below
 // can be tested without a database.
-const query = async (sql, params) => (await require('../../core/db').sidePool('visitor-save-gate', 3).promise().query(sql, params))[0];
+// Each question has a limit, or three without an answer keep these connections for ever. A visitor waits only for those of a save
+const query = (sql, params, ofSave = false) => new Promise((resolve, reject) => {
+    const pool = require('../../core/db').sidePool('visitor-save-gate', 3);
+    answerLimit.ask(pool, sql, params, answerLimit.LIMITS[ofSave ? 'gateMs' : 'otherCommitMs'], (error, rows) => (error ? reject(error) : resolve(rows)));
+});
+const answerLimit = require('../../core/answerLimit');
 // the live twin's trace of the feedback submission being saved (backend/features/trace/submissionTrace.js)
 const traceContext = require('../../core/traceContext');
 
 const sqlStore = {
     async add(holder, ttlMs) {
-        const result = await query('INSERT INTO visitor_save_gate (holder, expires_at) VALUES (?, UTC_TIMESTAMP(3) + INTERVAL ? SECOND)', [holder, Math.ceil(ttlMs / 1000)]);
+        const result = await query('INSERT INTO visitor_save_gate (holder, expires_at) VALUES (?, UTC_TIMESTAMP(3) + INTERVAL ? SECOND)', [holder, Math.ceil(ttlMs / 1000)], holder === 'save');
         return result.insertId;
     },
     async renew(id, ttlMs) {
@@ -35,7 +40,7 @@ const sqlStore = {
         await query('DELETE FROM visitor_save_gate WHERE id = ? OR expires_at < UTC_TIMESTAMP(3) - INTERVAL 1 DAY', [id]);
     },
     async active(holder) {
-        return (await query('SELECT 1 FROM visitor_save_gate WHERE holder = ? AND expires_at > UTC_TIMESTAMP(3) LIMIT 1', [holder])).length > 0;
+        return (await query('SELECT 1 FROM visitor_save_gate WHERE holder = ? AND expires_at > UTC_TIMESTAMP(3) LIMIT 1', [holder], holder === 'delete')).length > 0;
     }
 };
 
@@ -77,10 +82,14 @@ function createGate(store, { sleep = sleeper, now = () => Date.now(), every = re
         let id = null;
         let stopRenewing = () => {};
         try {
-            id = await store.add('save', TTL_MS);
-            stopRenewing = keepAlive(id, SAVE_MAX_MS);
-            const giveUpAt = now() + SAVE_WAIT_MS;
-            while (now() < giveUpAt && await store.active('delete')) await sleep(SAVE_POLL_MS);
+            // after a silence the gate is left out until MySQL has said that nothing hangs (answerLimit.js): a row of the gate
+            // is a commit too, and one more visitor would wait for it
+            if (!answerLimit.wasSilent()) {
+                id = await store.add('save', TTL_MS);
+                stopRenewing = keepAlive(id, SAVE_MAX_MS);
+                const giveUpAt = now() + SAVE_WAIT_MS;
+                while (now() < giveUpAt && await store.active('delete')) await sleep(SAVE_POLL_MS);
+            }
         } catch (error) {
             reportOnce(error);
         }
