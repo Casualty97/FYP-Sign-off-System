@@ -1157,7 +1157,7 @@ function mtIncidentTones(nodes, list) {
     for (const inc of Array.isArray(list) ? list : miOpen()) {
         const part = miPartOf(inc), node = part && nodes[part];
         // the newest check did not find it any more or did not look, so the box shows what the checks say
-        if (!node || (!list && miOver(inc))) continue;
+        if (!node || (list ? inc.over : miOver(inc))) continue;
         const tone = inc.severity === 'critical' && miPartDown(inc) ? 'fail' : 'warn';
         if (node.s === 'fail' || node.s === tone) continue;
         if (part !== 'pc' && (node.s === 'ok' || node.s === 'idle')) {
