@@ -244,7 +244,7 @@ test('the address opened directly shows the file over its sheet, and the way bac
         assert.deepEqual([p.seen(), p.hash(), p.asks.filter((a) => /signoff/.test(a.url)).map((a) => a.url)[0]], ['file over sheet', `#signoff=41&${part}=${id}`, '/api/admin/twin/signoff?of=41']);
         await p.escape(false);
         assert.deepEqual([p.seen(), p.hash(), p.key(), p.open(), p.at, p.entries.length], ['sheet', '#signoff=41', keyOf(p, re), ['part-' + part], 0, 1]);
-        assert.deepEqual(p.moved, ['nearest'], 'its line comes on the screen');
+        assert.deepEqual(p.moved, ['center'], 'its line comes on the screen');
         await p.escape();
         assert.deepEqual([p.seen(), p.hash()], ['page', '#maintenance']);
     }

@@ -182,7 +182,7 @@ function rfPutBack() {
     if (place.top !== undefined) inner.scrollTop = place.top;
     const el = find();
     el.focus({ preventScroll: true });
-    el.scrollIntoView({ block: 'nearest' }); // only moves when the lines have changed since then
+    el.scrollIntoView({ block: place.top === undefined ? 'center' : 'nearest' }); // nearest: only moves when the lines have changed since then
     const state = { ...history.state };
     delete state.place;
     history.replaceState(state, '');
