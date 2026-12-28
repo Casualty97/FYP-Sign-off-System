@@ -47,205 +47,11 @@ env:
 # The second try first removes what the stopped git left behind. When it fails as well, the job is red.
 # <Jun Kai end>
 jobs:
-  # ------------------------------------------------------------------ which areas changed
-  changes:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      pull-requests: read
-    outputs:
-      backend: ${{ steps.filter.outputs.backend }}
-      install: ${{ steps.filter.outputs.any == 'true' && steps.filter.outputs.install || 'true' }} # <Jun Kai/> without any changed file, or without an answer, the installer jobs run
-    steps:
-      - uses: actions/checkout@v7
-        env: { GIT_HTTP_LOW_SPEED_LIMIT: '1000', GIT_HTTP_LOW_SPEED_TIME: '30' } # <Jun Kai/>
-      - id: filter
-        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4, pinned to the commit
-        with:
-          ref: ${{ github.event_name == 'workflow_dispatch' && github.sha || '' }} # <Jun Kai/> the commit of this run, not what the branch holds by now
-          # <Jun Kai/> "unknown" is every file outside the areas that this line names. It counts for both lists below, so a new
-          # kind of file runs everything until somebody has looked what it can reach
-          filters: |
-            any:
-              - '**'
-            unknown: &unknown
-              - '!{frontend/**,backend/**,docs/**,tests/unit/**,tests/contracts/**,tests/smoke.js,scripts/load-lab/**,scripts/load-lab.js,.github/CODEOWNERS,.github/pull_request_template.md,*.md}'
-            backend:
-              - 'backend/**'
-              - 'database/**'
-              - 'startAll.js'
-              - 'package.json'
-              - 'package-lock.json'
-              - '.nvmrc' # <Jun Kai/>
-              - 'tests/**'
-              - 'scripts/**'
-              - '.github/workflows/ci.yml'
-              - '.github/scripts/scan-report.js' # <Jun Kai/>
-              - '.github/scripts/ci-summary.js' # <Jun Kai/>
-              - '.github/scripts/scan-pages.js' # <Jun Kai/>
-              - *unknown # <Jun Kai/>
-            # <Jun Kai start> what the offline package and its install test depend on
-            install:
-              - 'scripts/install/**'
-              - 'tests/install/**'
-              - 'database/**'
-              - 'backend/core/db.js'
-              - 'backend/core/dbHost.js'
-              - 'package.json'
-              - 'package-lock.json'
-              - '.nvmrc'
-              - 'startAll.js'
-              - 'restart-app.bat'
-              - 'hibernate.bat'
-              - 'startup-monitor.bat'
-              - 'scripts/cert.js'
-              - 'backend/features/assets/**' # the scanner, and the answer of the server that the install test asks for
-              - 'backend/features/maintenance/probes.js'
-              - '.github/workflows/ci.yml'
-              - '.github/workflows/release.yml'
-              # what these programs load (tests/unit/ciWorkflow.test.js follows the require calls), and what the install reads
-              - 'backend/core/starter.js'
-              - 'backend/core/starterPolicy.js'
-              - 'backend/core/stopNote.js'
-              - 'backend/core/httpsCert.js'
-              - 'backend/core/paths.js'
-              - 'backend/core/jsonFile.js'
-              - 'backend/core/dbErrors.js'
-              - 'backend/core/commitCheck.js'
-              - 'backend/core/answerLimit.js'
-              - 'backend/core/readGuard.js'
-              - 'backend/core/requestFaults.js'
-              - 'backend/core/traceContext.js'
-              - 'backend/core/auth.js'
-              - 'backend/core/log.js'
-              - 'backend/features/lostFound/contact.js'
-              - 'backend/.env.example'
-              - *unknown
-            # <Jun Kai end>
-
-  # ------------------------------------------------------------------ PR title, forbidden files, size
-  pr-rules:
-    if: github.event_name == 'pull_request' && github.actor != 'dependabot[bot]'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      pull-requests: read
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          sparse-checkout: .github
-      - uses: actions/setup-node@v7
-        with:
-          node-version-file: .nvmrc
-      - name: Check the pull request
-        env:
-          PR_TITLE: ${{ github.event.pull_request.title }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          HEAD_REF: ${{ github.head_ref }}
-          PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
-          GITHUB_TOKEN: ${{ github.token }}
-        run: node .github/scripts/check-pr.js
-
-  # ------------------------------------------------------------------ new secrets
-  secret-scan:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v7
-        env: { GIT_HTTP_LOW_SPEED_LIMIT: '1000', GIT_HTTP_LOW_SPEED_TIME: '30' } # <Jun Kai/>
-        with:
-          fetch-depth: 0
-      - name: Install gitleaks
-        # <Jun Kai/> the SHA-256 is the one of this file in gitleaks_8.30.1_checksums.txt of the same release. A file that
-        # differs stops the job before anything of it is unpacked or run. A new version needs its own value here.
-        run: |
-          curl -sSfL -o /tmp/gitleaks.tar.gz https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
-          echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  /tmp/gitleaks.tar.gz" | sha256sum --check --strict
-          tar -xzf /tmp/gitleaks.tar.gz -C /tmp gitleaks
-          sudo install /tmp/gitleaks /usr/local/bin/gitleaks
-          gitleaks version
-      - name: Scan the commits this change adds
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-        run: |
-          if [ -z "$BASE_SHA" ] || [ "$BASE_SHA" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "$BASE_SHA" 2>/dev/null; then
-            BASE_SHA=$(git rev-parse HEAD~1 2>/dev/null || git rev-parse HEAD)
-          fi
-          echo "scanning $BASE_SHA..$HEAD_SHA"
-          gitleaks git --redact --no-banner --exit-code 1 --config .gitleaks.toml --log-opts="--no-merges $BASE_SHA..$HEAD_SHA" .
-
-  # ------------------------------------------------------------------ syntax, lint, contracts
-  static:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          sparse-checkout: |
-            backend
-            frontend
-            database
-            tests
-            scripts
-            .github
-      - uses: actions/setup-node@v7
-        with:
-          node-version-file: .nvmrc
-          cache: npm
-      - run: npm ci
-      # <Jun Kai start> the exit code is passed on: 2 means that ESLint stopped before it had looked at the files
-      - name: ESLint (errors fail, warnings are listed)
-        run: |
-          code=0
-          npx --no-install eslint . -f json -o eslint-report.json || code=$?
-          node .github/scripts/scan-report.js eslint eslint-report.json "$code"
-      # <Jun Kai end>
-      - name: Contract checks
-        run: node tests/contracts/run.js
-
-  # ------------------------------------------------------------------ unit tests, in two parts at the same time
-  # <Jun Kai start>
-  # Node deals the test files out to the parts, so a new file needs no change here. Each part passes on the names of the
-  # files it ran, and ci-summary checks that the parts together are every test file there is.
-  unit:
-    strategy:
-      fail-fast: false
-      matrix:
-        part: [1, 2]
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    outputs:
-      part1: ${{ steps.tests.outputs.part1 }}
-      part2: ${{ steps.tests.outputs.part2 }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          sparse-checkout: |
-            backend
-            frontend
-            database
-            tests
-            scripts
-            .github
-      - uses: actions/setup-node@v7
-        with:
-          node-version-file: .nvmrc
-          cache: npm
-      - run: npm ci
-      - name: Unit tests
-        id: tests
-        run: npm run test:unit -- --part ${{ matrix.part }}/${{ strategy.job-total }}
-
-  # The same tests on Windows, the system of the kiosk PC. They start at once: waiting for the list of changed areas made
-  # them the last ones of nearly every run
   unit-windows:
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3, 4]
+        part: [4]
     runs-on: windows-latest
     timeout-minutes: 15
     outputs:
@@ -254,6 +60,28 @@ jobs:
       part3: ${{ steps.tests.outputs.part3 }}
       part4: ${{ steps.tests.outputs.part4 }}
     steps:
+      - name: Freeze git in the middle of its download
+        shell: pwsh
+        run: |
+          @'
+          param([string]$What, [int]$Times)
+          Add-Type -Namespace W -Name N -MemberDefinition '[DllImport("ntdll.dll")] public static extern int NtSuspendProcess(IntPtr h);'
+          $log = Join-Path $env:RUNNER_TEMP 'freeze.log'; $dot = Join-Path $env:GITHUB_WORKSPACE '.git'; $seen = @()
+          "$(Get-Date -Format HH:mm:ss.fff) waiting for: $What" | Add-Content $log
+          for ($n = 1; $n -le $Times; $n++) {
+            do {
+              $top = Get-CimInstance Win32_Process -Filter "Name = 'git.exe'" | Where-Object { $_.CommandLine -match $What -and $seen -notcontains $_.ProcessId } | Select-Object -First 1
+            } until ($top)
+            for ($i = 0; $i -lt 1000 -and -not (Get-ChildItem "$dot/objects/pack/tmp_pack_*" -ErrorAction SilentlyContinue | Where-Object Length -gt 50000); $i++) { Start-Sleep -Milliseconds 5 }
+            $all = @(Get-Process git, git-remote-https -ErrorAction SilentlyContinue)
+            foreach ($one in $all) { $seen += $one.Id; [void][W.N]::NtSuspendProcess($one.Handle) }
+            "$(Get-Date -Format HH:mm:ss.fff) frozen, number ${n}: $(($all | ForEach-Object { "$($_.Name) $($_.Id)" }) -join ', ')" | Add-Content $log
+            Get-ChildItem $dot -Recurse -File -Force | Where-Object { $_.Name -match 'lock$|^tmp_' } | ForEach-Object { "  left behind: $($_.FullName.Substring($dot.Length + 1)) $($_.Length) bytes" } | Add-Content $log
+          }
+          '@ | Set-Content "$env:RUNNER_TEMP/freeze.ps1"
+          Start-Process pwsh -WindowStyle Hidden -ArgumentList '-NoProfile', '-File', "$env:RUNNER_TEMP/freeze.ps1", '-What', '"checkout --progress"', '-Times', '1'
+          Start-Sleep 8
+          Get-Content "$env:RUNNER_TEMP/freeze.log"
       - id: checkout-first-try
         uses: actions/checkout@v7
         timeout-minutes: 3
@@ -270,6 +98,19 @@ jobs:
         uses: actions/checkout@v7
         timeout-minutes: 3
         with: *unit-folders
+      - name: What is there now
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          Get-Content "$env:RUNNER_TEMP/freeze.log"
+          "first try: ${{ steps.checkout-first-try.outcome }}"
+          "git processes still there: $(@(Get-Process git, git-remote-https -ErrorAction SilentlyContinue).Count)"
+          "locks and half files in .git: $(@(Get-ChildItem .git -Recurse -File -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -match 'lock$|^tmp_' }).Count)"
+          "commit $(git rev-parse HEAD), $(git rev-list --count HEAD) commits, shallow: $(git rev-parse --is-shallow-repository)"
+          $files = @(git ls-files -t)
+          "files in the index: $($files.Count), left out by the sparse list: $(@($files | Where-Object { $_ -like 'S *' }).Count), on the disk: $(@(Get-ChildItem . -Recurse -File -Force | Where-Object { $_.FullName -notlike "$PWD\.git\*" }).Count)"
+          "changed or missing files: $(@(git status --porcelain).Count)"
+          exit 0
       - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
@@ -285,332 +126,13 @@ jobs:
           python -c "import asyncio, json, sys, threading"
       - name: Unit tests
         id: tests
-        run: npm run test:unit -- --part ${{ matrix.part }}/${{ strategy.job-total }}
-  # <Jun Kai end>
+        run: npm run test:unit -- --part ${{ matrix.part }}/4
 
-  # ------------------------------------------------------------------ boot + endpoints, Linux and Windows
-  smoke:
-    needs: [changes] # <Jun Kai/>
-    strategy:
-      fail-fast: false
-      matrix:
-        # Windows minutes cost more: Windows runs on push to main and on PRs that touch server-side files
-        os: ${{ fromJSON((github.event_name != 'pull_request' || needs.changes.outputs.backend == 'true') && '["ubuntu-latest","windows-latest"]' || '["ubuntu-latest"]') }}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
-    # <Jun Kai start> one result stands for both systems, so each of them says that it reached its end
-    outputs:
-      Linux: ${{ steps.end.outputs.Linux }}
-      Windows: ${{ steps.end.outputs.Windows }}
-    # <Jun Kai end>
-    env:
-      DB_HOST: 127.0.0.1
-      DB_USER: kiosk_user
-      DB_PASSWORD: kiosk123
-      DB_NAME: dp_kiosk_db
-      ENCRYPTION_KEY: '0000000000000000000000000000000000000000000000000000000000000000' # gitleaks:allow
-      SESSION_SECRET: ci-only-session-secret
-      PLEDGE_SENTIMENT_MODE: rules
-      KIOSK_AUTOMATION: off
-    steps:
-      # <Jun Kai start>
-      - id: checkout-first-try
-        uses: actions/checkout@v7
-        timeout-minutes: 3
-        continue-on-error: true
-        with: &smoke-folders
-          sparse-checkout: |
-            backend
-            frontend
-            database
-            tests
-            scripts
-            assets/overlays
-            assets/static
-      - if: steps.checkout-first-try.outcome == 'failure'
-        uses: actions/checkout@v7
-        timeout-minutes: 3
-        with: *smoke-folders
-      # <Jun Kai end>
-      - uses: actions/setup-node@v7
-        with:
-          node-version-file: .nvmrc
-          cache: npm
-      # windows-latest (the windows-2025-vs2026 image, Oct 2026) ships the MySQL 8.4 binaries with no data folder
-      # and no service, and ankane/setup-mysql cannot install over that folder (EPERM). Start the shipped copy.
-      - id: win-mysql
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $bin = Join-Path $env:ProgramFiles 'MySQL\MySQL Server 8.4\bin'
-          if (-not (Test-Path (Join-Path $bin 'mysqld.exe'))) { 'started=false' >> $env:GITHUB_OUTPUT; exit 0 }
-          $data = Join-Path $env:RUNNER_TEMP 'mysql-data'
-          & (Join-Path $bin 'mysqld.exe') --no-defaults --initialize-insecure "--datadir=$data" --console
-          if ($LASTEXITCODE -ne 0) { throw "mysqld --initialize-insecure failed ($LASTEXITCODE)" }
-          $ini = Join-Path $env:RUNNER_TEMP 'my.ini'
-          $tmp = $env:RUNNER_TEMP -replace '\\', '/'
-          @('[mysqld]', "datadir=$($data -replace '\\', '/')", 'port=3306', 'mysqlx=OFF', "log-error=$tmp/mysql.err") | Set-Content $ini
-          & (Join-Path $bin 'mysqld.exe') --install MySQL "--defaults-file=$ini"
-          if ($LASTEXITCODE -ne 0) { throw "mysqld --install failed ($LASTEXITCODE)" }
-          net start MySQL
-          if ($LASTEXITCODE -ne 0) { Get-Content "$tmp/mysql.err"; throw "net start MySQL failed ($LASTEXITCODE)" }
-          for ($i = 0; $i -lt 60; $i++) { if ((& (Join-Path $bin 'mysqladmin.exe') --protocol=tcp -uroot ping 2>&1) -match 'alive') { break }; Start-Sleep 1 }
-          if ($i -ge 60) { Get-Content "$tmp/mysql.err"; throw 'MySQL did not answer within 60 s' }
-          'started=true' >> $env:GITHUB_OUTPUT
-      # Linux, and Windows only if the image stops shipping MySQL: the action, with one retry for the
-      # occasional EPERM while Defender scans the unzipped folder. Both attempts failing still fails the job.
-      - id: mysql-first-try
-        if: runner.os != 'Windows' || steps.win-mysql.outputs.started != 'true'
-        uses: ankane/setup-mysql@d771aa74d6ea539d50a55296b7d18ac9feb9fd23 # v1, pinned to the commit
-        continue-on-error: true
-        with:
-          mysql-version: '8.4'
-      - if: steps.mysql-first-try.outcome == 'failure'
-        uses: ankane/setup-mysql@d771aa74d6ea539d50a55296b7d18ac9feb9fd23 # v1, pinned to the commit
-        with:
-          mysql-version: '8.4'
-      - run: npm ci
-      - name: Folders the servers write to (the tracked photos are deliberately not checked out)
-        shell: bash
-        run: mkdir -p uploads/photos uploads/processed logs backend/cache
-      - name: Create the database and apply schema.sql twice
-        run: node tests/ci-db-setup.js
-      - name: Migrations apply cleanly and the schema snapshot is current
-        shell: bash # <Jun Kai/> stops at the first command that fails; the shell of Windows only looks at the last one
-        run: |
-          node database/migrate.js status
-          node database/migrate.js up
-          node database/migrate.js check
-      - name: Make sure no real email can be sent from a runner
-        shell: bash
-        run: |
-          cat > backend/config/defaults/emailConfig.json <<'EOF'
-          {"provider":"gmail","senderEmail":"","senderName":"CI","gmail":{"user":"","pass":""},"outlook":{"user":"","pass":""},"custom":{"host":"","port":587,"secure":false,"user":"","pass":""}}
-          EOF
-      - name: Boot both servers and run the smoke checks
-        shell: bash
-        # <Jun Kai start>
-        run: node tests/smoke.js --archive
-        # <Jun Kai end>
-      # <Jun Kai start>
-      # The install scripts on a clean Windows PowerShell 5.1: the read-only check, then dry runs that change nothing.
-      # backend/.env is not in the repository: it starts from the example, as install.cmd does on a new PC
-      - name: Install scripts (check and dry runs)
-        if: runner.os == 'Windows'
-        shell: powershell
-        run: |
-          Copy-Item backend\.env.example backend\.env
-          .\scripts\install\install.ps1 -Check -NonInteractive
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          .\scripts\install\install.ps1 -DryRun -Role WallPC -NonInteractive
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          .\scripts\install\uninstall.ps1 -DryRun -NonInteractive -RemoveData -ConfirmDatabase dp_kiosk_db
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Every step above passed on this system
-        id: end
-        shell: bash
-        run: echo "$RUNNER_OS=done" >> "$GITHUB_OUTPUT"
-      # <Jun Kai end>
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with:
-          name: server-log-${{ runner.os }}
-          path: logs/smoke-server.log
-          retention-days: 7
-          if-no-files-found: ignore
-
-  # ------------------------------------------------------------------ vulnerability scans
-  # <Jun Kai start>
-  # Scan 1 of 3, the packages: npm audit compares package-lock.json with the list of known vulnerabilities
-  # (nothing is installed). A high or critical finding fails the job, lower ones are listed in the run summary.
-  dependency-audit:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          sparse-checkout: .github
-      - uses: actions/setup-node@v7
-        with:
-          node-version-file: .nvmrc
-      - name: npm audit (high and critical fail)
-        run: |
-          for attempt in 1 2 3; do
-            npm audit --json > npm-audit.json || true
-            if grep -q '"metadata"' npm-audit.json; then break; fi
-            echo "no answer from the registry (attempt $attempt), trying again"; sleep 10
-          done
-          node .github/scripts/scan-report.js audit npm-audit.json
-
-  # Scan 2 of 3, the project's own code: CodeQL (GitHub's code scanner) follows the data through the code and
-  # reports security mistakes such as injection or a missing check. The findings go to the repository's Security
-  # tab (Code scanning) and are listed in the run summary. On a pull request GitHub marks the ones the change adds.
-  code-scan:
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    permissions:
-      contents: read
-      security-events: write
-    strategy:
-      fail-fast: false
-      matrix:
-        language: [javascript-typescript, actions]
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          sparse-checkout: |
-            backend
-            frontend
-            database
-            tests
-            scripts
-            .github
-      - uses: github/codeql-action/init@v4
-        with:
-          languages: ${{ matrix.language }}
-          queries: security-extended
-          # the tests and the CI scripts never run on the kiosk PC, so their findings would only hide the real ones
-          config: |
-            paths-ignore:
-              - tests
-      - uses: github/codeql-action/analyze@v4
-        with:
-          category: /language:${{ matrix.language }}
-          output: codeql-results
-      - name: List the findings
-        run: node .github/scripts/scan-report.js codeql codeql-results
-
-  # Scan 3 of 3, the running servers: both servers are started on the runner and OWASP ZAP (a web security
-  # scanner) opens the pages a visitor or an attacker can reach without signing in. It only reads the answers
-  # (missing security headers, weak cookies, leaked details); it sends no attacks. Listed in the run summary,
-  # full reports in the "zap-reports" download. ZAP_PAGES is the one list of the pages: scan-pages.js works through it and
-  # scan-report.js expects exactly one new report for each of them.
-  app-scan:
-    needs: [changes]
-    if: github.event_name != 'pull_request' || needs.changes.outputs.backend == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    env:
-      ZAP_PAGES: |
-        admin-login=https://localhost:3000/admin
-        admin-feedback=https://localhost:3000/feedback/
-        admin-pledgeboard=https://localhost:3000/pledgeboard/
-        admin-tree=https://localhost:3000/tree/
-        kiosk-feedback=http://localhost:3003/feedback
-      DB_HOST: 127.0.0.1
-      DB_USER: kiosk_user
-      DB_PASSWORD: kiosk123
-      DB_NAME: dp_kiosk_db
-      ENCRYPTION_KEY: '0000000000000000000000000000000000000000000000000000000000000000' # gitleaks:allow
-      SESSION_SECRET: ci-only-session-secret
-      PLEDGE_SENTIMENT_MODE: rules
-      KIOSK_AUTOMATION: off
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          sparse-checkout: |
-            backend
-            frontend
-            database
-            tests
-            scripts
-            assets/overlays
-            assets/static
-            .github
-      - uses: actions/setup-node@v7
-        with:
-          node-version-file: .nvmrc
-          cache: npm
-      - uses: ankane/setup-mysql@d771aa74d6ea539d50a55296b7d18ac9feb9fd23 # v1, pinned to the commit
-        with:
-          mysql-version: '8.4'
-      - run: npm ci
-      - name: Folders, database and blank email settings (the same as the smoke test)
-        run: |
-          mkdir -p uploads/photos uploads/processed logs backend/cache zap
-          node tests/ci-db-setup.js
-          node database/migrate.js up
-          cat > backend/config/defaults/emailConfig.json <<'EOF'
-          {"provider":"gmail","senderEmail":"","senderName":"CI","gmail":{"user":"","pass":""},"outlook":{"user":"","pass":""},"custom":{"host":"","port":587,"secure":false,"user":"","pass":""}}
-          EOF
-      - name: Start both servers
-        run: |
-          nohup node startAll.js > logs/scan-server.log 2>&1 &
-          for i in $(seq 1 60); do
-            if curl -sk -o /dev/null https://localhost:3000/admin && curl -s -o /dev/null http://localhost:3003/feedback; then echo "both servers answer"; exit 0; fi
-            sleep 2
-          done
-          cat logs/scan-server.log
-          echo "::error::the servers did not start within 2 minutes"; exit 1
-      # Three scans at a time. A page whose scan ended without an answer is scanned once more (scan-pages.js says when)
-      - name: Scan the pages that need no sign-in
-        run: |
-          docker pull --quiet ghcr.io/zaproxy/zaproxy:stable
-          # the scanner also gives a normal report for a page that answers with an error (404, 500), so each page is opened once first
-          for page in $ZAP_PAGES; do curl -skfL --max-time 20 -o /dev/null "${page#*=}" || { echo "::error::${page%%=*} does not answer"; exit 1; }; done
-          node .github/scripts/scan-pages.js zap zap-work
-          for log in zap-work/*/output.log; do echo "::group::$log"; cat "$log"; echo "::endgroup::"; done
-      - name: List the findings
-        if: always()
-        run: node .github/scripts/scan-report.js zap zap
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with:
-          name: zap-reports
-          path: |
-            zap/*.html
-            zap/*.json
-            zap/*.exit
-            zap/*.first
-            zap-work/*/*.log
-            logs/scan-server.log
-          retention-days: 14
-          if-no-files-found: ignore
-  # <Jun Kai end>
-
-  # ------------------------------------------------------------------ the offline package on Windows
-  # <Jun Kai start>
-  # The passphrase lock of the data file and the refusals of the installer. Both tests make their own small files in the
-  # temp folder and never look at the finished package, so they run beside the package job and not in the middle of it.
-  installer-checks:
-    needs: [changes]
-    if: needs.changes.outputs.install == 'true' || !(github.event_name == 'pull_request' || (inputs.scope == 'change' && startsWith(github.ref, 'refs/heads/') && github.ref != 'refs/heads/main'))
-    runs-on: windows-latest
-    timeout-minutes: 15
-    steps:
-      - &checkout
-        id: checkout-first-try
-        uses: actions/checkout@v7
-        env: { GIT_HTTP_LOW_SPEED_LIMIT: '1000', GIT_HTTP_LOW_SPEED_TIME: '30' }
-        timeout-minutes: 3
-        continue-on-error: true
-      - &checkout-again
-        if: steps.checkout-first-try.outcome == 'failure'
-        uses: actions/checkout@v7
-        env: { GIT_HTTP_LOW_SPEED_LIMIT: '1000', GIT_HTTP_LOW_SPEED_TIME: '30' }
-        timeout-minutes: 3
-      - name: Passphrase lock and installer checks (no install)
-        shell: powershell
-        run: |
-          .\tests\install\kiosk-data.test.ps1
-          if ($LASTEXITCODE -ne 0) { exit 1 }
-          .\tests\install\installer-checks.test.ps1
-          if ($LASTEXITCODE -ne 0) { exit 1 }
-
-  # Builds the offline zip, then does on a Windows runner what a PC at the centre would: the one command install
-  # from a download (Wall PC, MySQL service, firewall rule), a repair, an update, three failed updates that must put
-  # everything back, a refused older package, an export, an uninstall that keeps the data, a reinstall that finds
-  # it, a full uninstall, a laptop install that loads the exported data, and a failed fresh install. After every
-  # uninstall it checks that no folder, service, firewall rule, shortcut, scheduled task or program is left.
-  # On one runner this took up to 10 minutes, so three share the sections (the script says which part does what). Each part
-  # builds the package itself, so it waits for no other job. ci-summary proves that the parts together did every section.
   package:
-    needs: [changes]
-    if: needs.changes.outputs.install == 'true' || !(github.event_name == 'pull_request' || (inputs.scope == 'change' && startsWith(github.ref, 'refs/heads/') && github.ref != 'refs/heads/main'))
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3]
+        part: [1]
     runs-on: windows-latest
     timeout-minutes: 75
     outputs:
@@ -620,6 +142,28 @@ jobs:
     env:
       KIOSK_ADMIN_PASSWORD: ci-only-admin-password # gitleaks:allow
     steps:
+      - name: Freeze git in the middle of its download
+        shell: pwsh
+        run: |
+          @'
+          param([string]$What, [int]$Times)
+          Add-Type -Namespace W -Name N -MemberDefinition '[DllImport("ntdll.dll")] public static extern int NtSuspendProcess(IntPtr h);'
+          $log = Join-Path $env:RUNNER_TEMP 'freeze.log'; $dot = Join-Path $env:GITHUB_WORKSPACE '.git'; $seen = @()
+          "$(Get-Date -Format HH:mm:ss.fff) waiting for: $What" | Add-Content $log
+          for ($n = 1; $n -le $Times; $n++) {
+            do {
+              $top = Get-CimInstance Win32_Process -Filter "Name = 'git.exe'" | Where-Object { $_.CommandLine -match $What -and $seen -notcontains $_.ProcessId } | Select-Object -First 1
+            } until ($top)
+            for ($i = 0; $i -lt 1000 -and -not (Get-ChildItem "$dot/objects/pack/tmp_pack_*" -ErrorAction SilentlyContinue | Where-Object Length -gt 50000); $i++) { Start-Sleep -Milliseconds 5 }
+            $all = @(Get-Process git, git-remote-https -ErrorAction SilentlyContinue)
+            foreach ($one in $all) { $seen += $one.Id; [void][W.N]::NtSuspendProcess($one.Handle) }
+            "$(Get-Date -Format HH:mm:ss.fff) frozen, number ${n}: $(($all | ForEach-Object { "$($_.Name) $($_.Id)" }) -join ', ')" | Add-Content $log
+            Get-ChildItem $dot -Recurse -File -Force | Where-Object { $_.Name -match 'lock$|^tmp_' } | ForEach-Object { "  left behind: $($_.FullName.Substring($dot.Length + 1)) $($_.Length) bytes" } | Add-Content $log
+          }
+          '@ | Set-Content "$env:RUNNER_TEMP/freeze.ps1"
+          Start-Process pwsh -WindowStyle Hidden -ArgumentList '-NoProfile', '-File', "$env:RUNNER_TEMP/freeze.ps1", '-What', '"fetch --no-tags"', '-Times', '1'
+          Start-Sleep 8
+          Get-Content "$env:RUNNER_TEMP/freeze.log"
       - &checkout-all
         id: checkout-first-try
         uses: actions/checkout@v7
@@ -635,6 +179,19 @@ jobs:
         timeout-minutes: 3
         with:
           fetch-depth: 0
+      - name: What is there now
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          Get-Content "$env:RUNNER_TEMP/freeze.log"
+          "first try: ${{ steps.checkout-first-try.outcome }}"
+          "git processes still there: $(@(Get-Process git, git-remote-https -ErrorAction SilentlyContinue).Count)"
+          "locks and half files in .git: $(@(Get-ChildItem .git -Recurse -File -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -match 'lock$|^tmp_' }).Count)"
+          "commit $(git rev-parse HEAD), $(git rev-list --count HEAD) commits, shallow: $(git rev-parse --is-shallow-repository)"
+          $files = @(git ls-files -t)
+          "files in the index: $($files.Count), left out by the sparse list: $(@($files | Where-Object { $_ -like 'S *' }).Count), on the disk: $(@(Get-ChildItem . -Recurse -File -Force | Where-Object { $_.FullName -notlike "$PWD\.git\*" }).Count)"
+          "changed or missing files: $(@(git status --porcelain).Count)"
+          exit 0
       - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
@@ -650,7 +207,7 @@ jobs:
         id: flow
         shell: powershell
         run: |
-          .\tests\install\package-flow.ps1 -Dist C:\rpkb\dist -Part ${{ matrix.part }}/${{ strategy.job-total }}
+          .\tests\install\package-flow.ps1 -Dist C:\rpkb\dist -Part ${{ matrix.part }}/3
           if ($LASTEXITCODE -ne 0) { exit 1 }
       - name: Package size
         if: always()
@@ -677,131 +234,62 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
-  # An update, an uninstall and an install over kept data, cut off after every file operation, on made up folders. In one
-  # piece it takes about 14 minutes, so six runners share the work, and ci-summary proves that they did all of it. With
-  # three, one part had so little room left that a slow download made it run into its limit of 15 minutes.
-  power-cut:
-    needs: [changes]
-    if: needs.changes.outputs.install == 'true' || !(github.event_name == 'pull_request' || (inputs.scope == 'change' && startsWith(github.ref, 'refs/heads/') && github.ref != 'refs/heads/main'))
-    strategy:
-      fail-fast: false
-      matrix:
-        part: [1, 2, 3, 4, 5, 6]
+
+  installer-checks:
     runs-on: windows-latest
     timeout-minutes: 15
-    outputs:
-      part1: ${{ steps.cuts.outputs.part1 }}
-      part2: ${{ steps.cuts.outputs.part2 }}
-      part3: ${{ steps.cuts.outputs.part3 }}
-      part4: ${{ steps.cuts.outputs.part4 }}
-      part5: ${{ steps.cuts.outputs.part5 }}
-      part6: ${{ steps.cuts.outputs.part6 }}
     steps:
-      - *checkout
-      - *checkout-again
-      - name: Every state a power cut can leave (no install)
-        id: cuts
+      - name: Freeze git in the middle of its download
+        shell: pwsh
+        run: |
+          @'
+          param([string]$What, [int]$Times)
+          Add-Type -Namespace W -Name N -MemberDefinition '[DllImport("ntdll.dll")] public static extern int NtSuspendProcess(IntPtr h);'
+          $log = Join-Path $env:RUNNER_TEMP 'freeze.log'; $dot = Join-Path $env:GITHUB_WORKSPACE '.git'; $seen = @()
+          "$(Get-Date -Format HH:mm:ss.fff) waiting for: $What" | Add-Content $log
+          for ($n = 1; $n -le $Times; $n++) {
+            do {
+              $top = Get-CimInstance Win32_Process -Filter "Name = 'git.exe'" | Where-Object { $_.CommandLine -match $What -and $seen -notcontains $_.ProcessId } | Select-Object -First 1
+            } until ($top)
+            for ($i = 0; $i -lt 1000 -and -not (Get-ChildItem "$dot/objects/pack/tmp_pack_*" -ErrorAction SilentlyContinue | Where-Object Length -gt 50000); $i++) { Start-Sleep -Milliseconds 5 }
+            $all = @(Get-Process git, git-remote-https -ErrorAction SilentlyContinue)
+            foreach ($one in $all) { $seen += $one.Id; [void][W.N]::NtSuspendProcess($one.Handle) }
+            "$(Get-Date -Format HH:mm:ss.fff) frozen, number ${n}: $(($all | ForEach-Object { "$($_.Name) $($_.Id)" }) -join ', ')" | Add-Content $log
+            Get-ChildItem $dot -Recurse -File -Force | Where-Object { $_.Name -match 'lock$|^tmp_' } | ForEach-Object { "  left behind: $($_.FullName.Substring($dot.Length + 1)) $($_.Length) bytes" } | Add-Content $log
+          }
+          '@ | Set-Content "$env:RUNNER_TEMP/freeze.ps1"
+          Start-Process pwsh -WindowStyle Hidden -ArgumentList '-NoProfile', '-File', "$env:RUNNER_TEMP/freeze.ps1", '-What', '"fetch --no-tags"', '-Times', '2'
+          Start-Sleep 8
+          Get-Content "$env:RUNNER_TEMP/freeze.log"
+      - &checkout
+        id: checkout-first-try
+        uses: actions/checkout@v7
+        env: { GIT_HTTP_LOW_SPEED_LIMIT: '1000', GIT_HTTP_LOW_SPEED_TIME: '30' }
+        timeout-minutes: 3
+        continue-on-error: true
+      - &checkout-again
+        if: steps.checkout-first-try.outcome == 'failure'
+        uses: actions/checkout@v7
+        env: { GIT_HTTP_LOW_SPEED_LIMIT: '1000', GIT_HTTP_LOW_SPEED_TIME: '30' }
+        timeout-minutes: 3
+      - name: What is there now
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          Get-Content "$env:RUNNER_TEMP/freeze.log"
+          "first try: ${{ steps.checkout-first-try.outcome }}"
+          "git processes still there: $(@(Get-Process git, git-remote-https -ErrorAction SilentlyContinue).Count)"
+          "locks and half files in .git: $(@(Get-ChildItem .git -Recurse -File -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -match 'lock$|^tmp_' }).Count)"
+          "commit $(git rev-parse HEAD), $(git rev-list --count HEAD) commits, shallow: $(git rev-parse --is-shallow-repository)"
+          $files = @(git ls-files -t)
+          "files in the index: $($files.Count), left out by the sparse list: $(@($files | Where-Object { $_ -like 'S *' }).Count), on the disk: $(@(Get-ChildItem . -Recurse -File -Force | Where-Object { $_.FullName -notlike "$PWD\.git\*" }).Count)"
+          "changed or missing files: $(@(git status --porcelain).Count)"
+          exit 0
+      - name: Passphrase lock and installer checks (no install)
         shell: powershell
         run: |
-          .\tests\install\power-cut.test.ps1 -Part ${{ matrix.part }}/${{ strategy.job-total }}
+          .\tests\install\kiosk-data.test.ps1
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          .\tests\install\installer-checks.test.ps1
           if ($LASTEXITCODE -ne 0) { exit 1 }
 
-  # Updates whose database change fails or is killed, and the backup that is loaded back (tests/install/put-back.ps1). In
-  # three parts and with a package of its own for each, like the job "package".
-  put-back:
-    needs: [changes]
-    if: needs.changes.outputs.install == 'true' || !(github.event_name == 'pull_request' || (inputs.scope == 'change' && startsWith(github.ref, 'refs/heads/') && github.ref != 'refs/heads/main'))
-    strategy:
-      fail-fast: false
-      matrix:
-        part: [1, 2, 3]
-    runs-on: windows-latest
-    timeout-minutes: 60
-    outputs:
-      part1: ${{ steps.back.outputs.part1 }}
-      part2: ${{ steps.back.outputs.part2 }}
-      part3: ${{ steps.back.outputs.part3 }}
-    steps:
-      - *checkout-all
-      - *checkout-all-again
-      - uses: actions/setup-node@v7
-        with:
-          node-version-file: .nvmrc
-          cache: npm
-      - name: Cache the Node.js, MySQL and Python downloads
-        uses: actions/cache@v6
-        with:
-          path: C:\rpkb\cache
-          key: kiosk-runtime-${{ hashFiles('scripts/install/runtime.js') }}
-      - name: Build the offline package
-        run: node scripts/install/build-package.js --out C:\rpkb
-      - name: A database change that fails or is killed, and the backup loaded back
-        id: back
-        shell: powershell
-        run: |
-          .\tests\install\put-back.ps1 -Dist C:\rpkb\dist -Part ${{ matrix.part }}/${{ strategy.job-total }}
-          if ($LASTEXITCODE -ne 0) { exit 1 }
-      # the test puts its logs into this folder before it removes its kiosk. Only logs are taken: a settings file never is
-      - name: Collect the install logs
-        if: failure()
-        shell: powershell
-        run: |
-          $to = Join-Path $env:GITHUB_WORKSPACE 'install-logs'
-          New-Item -ItemType Directory -Path $to -Force | Out-Null
-          Copy-Item -Path "$env:TEMP\rp-xperience-kiosk\*.log", "$env:TEMP\rp-xperience-kiosk\*.err" -Destination $to -Force -ErrorAction SilentlyContinue
-      - uses: actions/upload-artifact@v7
-        if: failure()
-        with:
-          name: put-back-logs-${{ matrix.part }}
-          path: install-logs
-          retention-days: 7
-          if-no-files-found: ignore
-  # <Jun Kai end>
-
-  # ------------------------------------------------------------------ the one required check
-  # <Jun Kai start>
-  # Passes only when every job that had to run for this change passed. A job that was skipped, cancelled or is missing
-  # although it had to run turns this check red. code-scan and app-scan are not part of it: a merge does not wait for them.
-  ci-summary:
-    if: ${{ !cancelled() }}
-    needs: [changes, pr-rules, secret-scan, static, unit, unit-windows, smoke, dependency-audit, installer-checks, package, power-cut, put-back]
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          sparse-checkout: .github
-      - name: Every job that had to run must have passed
-        env:
-          NEEDS: ${{ toJSON(needs) }}
-          EVENT: ${{ github.event_name }}
-          ACTOR: ${{ github.actor }}
-          REF: ${{ github.ref }}
-          SCOPE: ${{ inputs.scope }}
-          RUN_ID: ${{ github.run_id }}
-          RUN_ATTEMPT: ${{ github.run_attempt }}
-          GITHUB_TOKEN: ${{ github.token }}
-        run: node .github/scripts/ci-summary.js required
-      # a second look without the script, because a pull request can also change the script
-      - name: No job failed or was cancelled
-        if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
-        run: exit 1
-
-  # The same look at the two scans, once both have ended. Not required for a merge, but a scan that was skipped by mistake
-  # makes the run red here, and a release is only made from a green run of main.
-  scan-summary:
-    if: ${{ !cancelled() }}
-    needs: [changes, code-scan, app-scan]
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          sparse-checkout: .github
-      - name: Every scan that had to run must have ended well
-        env:
-          NEEDS: ${{ toJSON(needs) }}
-          EVENT: ${{ github.event_name }}
-          ACTOR: ${{ github.actor }}
-        run: node .github/scripts/ci-summary.js scans
-  # <Jun Kai end>
