@@ -82,7 +82,7 @@ function questionEditIsDirty() {
     const saved = form && window.questionsDataMap.get(Number(form.dataset.questionId));
     if (!saved) return false;
     if (questionsSaving.has(saved.id)) return true; // its answer is not there yet
-    return document.getElementById('edit-question-text').value !== String(saved.question_text ?? '')
+    return document.getElementById('edit-question-text').value !== String(saved.question_text ?? '').replace(/\r\n/g, '\n') // <Jun Kai/> a field knows only one kind of line break
         || (parseInt(document.getElementById('edit-display-order').value) || 0) !== (Number(saved.display_order) || 0)
         || (document.getElementById('edit-is-required').value === '1') !== Boolean(saved.is_required)
         || document.getElementById('edit-is-active').checked !== Boolean(saved.is_active);

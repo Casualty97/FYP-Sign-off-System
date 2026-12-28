@@ -39,7 +39,7 @@ function open(saved = {}, more = {}) {
         const f = element(id, { type: 'text', name: '', inputMode: '', checked, defaultChecked: checked, defaultValue: text, selectionStart: null, labels: [{ textContent: label, querySelector: () => null }], matches: () => true,
             closest: (selector) => (selector === '.page.active' ? byId.get(`${p.run('unsavedOpen')}-page`) : selector.split(', ').map((one) => inside[one]).find(Boolean) || null), setSelectionRange(from) { f.selectionStart = from; },
             dispatchEvent: (event) => fire(event.type, { target: f, isTrusted: false }), ...rest });
-        Object.defineProperty(f, 'value', { get: () => text, set(next) { text = String(next); if (f.selectionStart !== null) f.selectionStart = text.length; } }); // a browser puts the caret at the end
+        Object.defineProperty(f, 'value', { get: () => text, set(next) { text = String(next).replace(/\r\n?/g, '\n'); if (f.selectionStart !== null) f.selectionStart = text.length; } }); // a browser knows one kind of line break and puts the caret at the end
         if (options) f.options = options.map((one) => ({ value: one, defaultSelected: one === text }));
         return f;
     };
@@ -54,13 +54,13 @@ function open(saved = {}, more = {}) {
     p.kiosk = [];
     p.tree = [];
     const document = {
-        get activeElement() { return p.focused || document.body; }, body: element('', { tagName: 'BODY' }), documentElement: { dataset: {} }, visibilityState: 'visible', getElementById: (id) => byId.get(id) || null, getElementsByName: (name) => [...byId.values()].filter((one) => one.name === name), createElement: () => element(''),
+        get activeElement() { return p.focused || document.body; }, body: element('', { tagName: 'BODY' }), documentElement: { dataset: {} }, visibilityState: 'visible', getElementById: (id) => byId.get(id) || null, getElementsByName: (name) => [...byId.values()].filter((one) => name && one.name === name), createElement: () => element(''),
         addEventListener: listen('document'), removeEventListener: forget('document'),
         querySelectorAll(selector) {
             if (selector === '.page') return pages;
             if (selector === 'dialog[open], .modal') return p.window ? [p.window] : [];
             if (selector.startsWith('#parameter-adjustment-page [data-pa-group]')) return p.kiosk;
-            if (selector.startsWith('#tree-adjustment-page :is(')) return p.tree;
+            if (selector.startsWith('#tree-adjustment-page :is(')) return p.tree.filter(({ id }) => !selector.includes(`:not(#${id})`));
             if (selector.includes('#email-fields :is(')) return [byId.get('email-provider'), byId.get('sender-email'), ...mail];
             if (p.locked && selector.startsWith(p.locked.box)) return p.locked.fields.filter((one) => !one.disabled);
             return /^#[\w-]+(, #[\w-]+)*$/.test(selector) ? selector.split(', ').map((id) => byId.get(id.slice(1))).filter(Boolean) : [];
@@ -92,13 +92,14 @@ function open(saved = {}, more = {}) {
     ctx.window = ctx;
     for (const name of FILES) vm.runInContext(fs.readFileSync(path.join(JS, `${name}.js`), 'utf8'), ctx, { filename: `${name}.js` });
     Object.assign(ctx, { uiConfirm: async (words) => { p.asked.push(words); return p.answer; }, uiFileProblem: none, uiFileIsBack: async () => null, uiPill: String, uiIcon: () => '', kioskPreviewDraft: none, loadEmailHealth: none, loadEmailPreview: none, stopAssetPolling: none, startAssetPolling: none, ...more });
-    const file = path.join(JS, 'unsaved.js'), others = (hears.document.DOMContentLoaded || []).length; // before this file was there, the pages asked nothing
+    if (more.loadTreeTitleSettings) document.addEventListener('DOMContentLoaded', ctx.loadTreeTitleSettings); // as treeSettings.js does
+    const file = path.join(JS, 'unsaved.js'), others = (hears.document.DOMContentLoaded || []).filter((run) => run !== more.loadTreeTitleSettings); // before this file was there, the pages asked nothing
     if (fs.existsSync(file)) vm.runInContext(fs.readFileSync(file, 'utf8'), ctx, { filename: 'unsaved.js' });
     for (const page of pages) page.classList.add('page');
     pages[0].classList.add('active');
     Object.assign(p, { ctx, fire, field, element, byId, settle, session,
         run: (code) => vm.runInContext(code, ctx), get: (id) => byId.get(id), value: (id) => byId.get(id).value,
-        ready: () => (hears.document.DOMContentLoaded || []).slice(others).forEach((run) => run()), // the page is read to its end
+        ready: () => (hears.document.DOMContentLoaded || []).filter((run) => !others.includes(run)).forEach((run) => run()), // the page is read to its end
         page: () => pages.find((one) => one.classList.contains('active')).id.slice(0, -5),
         show: async (name) => { ctx.showPage(name); await settle(); },
         names: () => (ctx.unsavedNames ? [...ctx.unsavedNames()] : 'nothing here compares'),

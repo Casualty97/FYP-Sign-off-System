@@ -28,7 +28,7 @@ function renderEmailFields() {
         </div>
         <div class="ui-field">
           <label class="ui-label" for="gmail-pass">Gmail App Password</label>
-          <input class="ui-input" id="gmail-pass" type="password" placeholder="16 letters, no spaces" autocomplete="off">
+          <input class="ui-input" id="gmail-pass" type="password" placeholder="16 letters, no spaces" autocomplete="new-password">
           <span class="ui-help">Made under Google Account, Security, App passwords. Gmail refuses the normal account password.</span>
         </div>
       </div>`;
@@ -41,7 +41,7 @@ function renderEmailFields() {
         </div>
         <div class="ui-field">
           <label class="ui-label" for="outlook-pass">Outlook password</label>
-          <input class="ui-input" id="outlook-pass" type="password" placeholder="Account password" autocomplete="off">
+          <input class="ui-input" id="outlook-pass" type="password" placeholder="Account password" autocomplete="new-password">
         </div>
       </div>`;
   } else {
@@ -68,7 +68,7 @@ function renderEmailFields() {
         </div>
         <div class="ui-field">
           <label class="ui-label" for="smtp-pass">SMTP password</label>
-          <input class="ui-input" id="smtp-pass" type="password" placeholder="Password" autocomplete="off">
+          <input class="ui-input" id="smtp-pass" type="password" placeholder="Password" autocomplete="new-password">
         </div>
       </div>`;
   }
@@ -402,6 +402,21 @@ function prepareBadgeEmailPage() {
         if (button) chooseBadgeEmailTemplate(button.dataset.badgeKey);
     });
 }
+
+// The texts of every badge stand behind one form. A part of one is changed when it differs from what this page got last
+const badgeTemplateText = (template, part) => [template?.[part] || []].flat().map(line => line.replace(/\r\n/g, '\n').trim()).filter(Boolean).join('\n');
+const badgeTemplateChanged = (mine, was) => ['subject', 'message', 'highlights'].filter(part => badgeTemplateText(mine, part) !== badgeTemplateText(was, part));
+function badgeTemplatesChanged() {
+    readCurrentBadgeTemplateForm();
+    return badgeTemplateState.badges.filter(({ key }) => badgeTemplateChanged(badgeTemplateState.templates[key], badgeTemplateState.loaded?.[key]).length).map(({ name }) => name);
+}
+// The texts the server has now. What was typed since `before` stays, also in a badge that is not open
+function takeBadgeTemplates(now, before) {
+    readCurrentBadgeTemplateForm();
+    const typed = badgeTemplateState.templates;
+    Object.assign(badgeTemplateState, { loaded: { ...now }, templates: { ...now } });
+    for (const key in typed) for (const part of badgeTemplateChanged(typed[key], before?.[key])) badgeTemplateState.templates[key] = { ...badgeTemplateState.templates[key], [part]: typed[key][part] };
+}
 // <Jun Kai end>
 
 function readCurrentBadgeTemplateForm() {
@@ -487,22 +502,6 @@ function populateBadgeTemplatePicker() {
 
     renderBadgeTemplateBadgeList();
 }
-
-// <Jun Kai start> The texts of every badge stand behind one form. A part of one is changed when it differs from what this page got last
-const badgeTemplateText = (template, part) => [template?.[part] || []].flat().map(line => line.trim()).filter(Boolean).join('\n');
-const badgeTemplateChanged = (mine, was) => ['subject', 'message', 'highlights'].filter(part => badgeTemplateText(mine, part) !== badgeTemplateText(was, part));
-function badgeTemplatesChanged() {
-    readCurrentBadgeTemplateForm();
-    return badgeTemplateState.badges.filter(({ key }) => badgeTemplateChanged(badgeTemplateState.templates[key], badgeTemplateState.loaded?.[key]).length).map(({ name }) => name);
-}
-// The texts the server has now. What was typed since `before` stays, also in a badge that is not open
-function takeBadgeTemplates(now, before) {
-    readCurrentBadgeTemplateForm();
-    const typed = badgeTemplateState.templates;
-    Object.assign(badgeTemplateState, { loaded: { ...now }, templates: { ...now } });
-    for (const key in typed) for (const part of badgeTemplateChanged(typed[key], before?.[key])) badgeTemplateState.templates[key] = { ...badgeTemplateState.templates[key], [part]: typed[key][part] };
-}
-// <Jun Kai end>
 
 async function loadBadgeEmailTemplates() {
     prepareBadgeEmailPage(); // <Jun Kai/>

@@ -1,9 +1,8 @@
 // Owner: Role 3, Jun Kai.
 // <Jun Kai start>
-// Settings that were typed and not saved: one way for every admin page. Leaving the page and signing out ask in a window of
-// the kit, a refresh and a closed tab ask with the question of the browser (docs/features/admin.md).
-// Values are compared, events are not counted. unsavedBase holds what the page itself wrote into its fields last: when it
-// was opened, after each load, after a save that worked. A field that holds something else was changed by a person.
+// Settings that were typed and not saved: one way for every admin page. Leaving the page and signing out ask in a window of the kit, a refresh and a closed
+// tab ask with the question of the browser (docs/features/admin.md). Values are compared, events are not counted. unsavedBase holds what the page itself
+// wrote into its fields last: when it was opened, after each load, after a save that worked. A field that holds something else was changed by a person.
 let unsavedOpen = ''; // only the open page can have changes
 let unsavedBase = new Map();
 let unsavedSeen = new Map(); // what the fields held after the last click or key press of a person; a new one for each visit
@@ -14,11 +13,11 @@ const UNSAVED_PAGES = {
     'form-management': { fields: '#fm-bg, #fm-title, #fm-subtitle', load: 'loadFormUISettings' },
     'Feedback-page-QR': { fields: '#qr-code-toggle', load: 'loadLandingPageQR' },
     'feedback-report': { fields: '#ai-cache-storage-mode', load: 'loadCacheStorageMode' },
-    'digital-tree': { fields: '#vip-name-input' },
+    'digital-tree': { fields: '#vip-name-input', names: (typed) => typed.filter((field) => !vipData.some(({ name }) => vipSameName(name, field.value))).map(unsavedLabel) }, // a name that is on the list is saved
     'email-management': { fields: '#email-provider, #sender-email, #email-fields :is(input, select)', load: 'loadEmailConfig' },
     'badge-email-templates': { load: 'loadBadgeEmailTemplates', names: () => badgeTemplatesChanged(), drop: () => { badgeTemplateState.templates = { ...badgeTemplateState.loaded }; renderBadgeTemplateForm(badgeTemplateState.selectedKey); } },
     'parameter-adjustment': { fields: '#parameter-adjustment-page [data-pa-group] :is(input, select, textarea)', load: 'loadParameters' },
-    'tree-adjustment': { fields: '#tree-adjustment-page :is(input, select, textarea)', load: 'loadTreeTitleSettings loadTreeStageSelection', names: (typed) => unsavedTree(typed) },
+    'tree-adjustment': { fields: '#tree-adjustment-page :is(input, select, textarea):not(#wall-selection)', load: 'loadTreeTitleSettings loadTreeStageSelection', names: (typed) => unsavedTree(typed) },
     'theme-settings': { fields: '#new-theme-name, #rename-theme-input', names: (typed) => [themeUnsaved && 'your colour changes', ...typed.map(unsavedLabel)] },
     health: { fields: '#health-tablets .health-rename input', names: (typed) => [typed.length && 'the tablet name'], drop: () => stopHealthRename() },
     overlay: { names: () => [[...document.querySelectorAll('#ov-add-form input')].some((field) => field.value) && 'the new overlay'], drop: () => closeAddOverlayModal(true) },
@@ -45,14 +44,13 @@ function unsavedLabel(field) {
 // by its key and not by the field, because the mail account draws its fields new
 function unsavedPut(key, value, quiet) {
     const field = unsavedFields().find((one) => parameterControlKey(one) === key);
-    if (!field || unsavedValue(field) === value) return;
+    if (!field || unsavedValue(field) === value || (field.options && ![...field.options].some((option) => option.value === value))) return; // or a choice that is gone
     field[unsavedTick(field) ? 'checked' : 'value'] = value;
     if (quiet) return;
     if (field === document.activeElement && Number.isInteger(field.selectionStart)) field.setSelectionRange(unsavedCaret, unsavedCaret);
     field.dispatchEvent(new Event(unsavedTick(field) || field.options ? 'change' : 'input', { bubbles: true })); // the previews follow
 }
-// A function that writes loaded settings into the fields at once. What was typed in the meantime is set aside, so the page
-// writes over its own values only, and is put back afterwards
+// A function that writes loaded settings into the fields at once. What was typed in the meantime is set aside, so the page writes over its own values only, and is put back afterwards
 function unsavedFill(inner, args) {
     if (!['parameter-adjustment', 'tree-adjustment'].includes(unsavedOpen)) return inner(...args);
     const typed = unsavedTyped().map((field) => [parameterControlKey(field), unsavedValue(field), unsavedWas(field)]);
@@ -94,7 +92,7 @@ function unsavedNames() {
 function unsavedDrop() {
     unsavedTyped().forEach((field) => unsavedPut(parameterControlKey(field), unsavedWas(field)));
     if (!unsavedDropped) UNSAVED_PAGES[unsavedOpen]?.drop?.();
-    [unsavedDropped, unsavedPicked, unsavedSeen] = [true, false, new Map()];
+    [unsavedDropped, unsavedPicked, unsavedSeen] = [true, false, new Map()]; unsavedHeld.clear();
 }
 // showPage has opened a page: what its fields hold now is no change, also when the browser put it back after a refresh
 function unsavedOpened(page) {
@@ -121,9 +119,8 @@ function unsavedHold(leave, page, stay) {
     return true;
 }
 
-// Back, Forward and a typed address: the browser is at the other step already. Leaving opens what the address names, Stay goes
-// back to the step of the open page. Not before the answer: the frames of a preview are still on their way back until then,
-// and a step that is made meanwhile gets lost
+// Back, Forward and a typed address: the browser is at the other step already. Leaving opens what the address names, Stay goes back to the step of
+// the open page. Not before the answer: the frames of a preview are still on their way back until then, and a step that is made meanwhile gets lost
 const unsavedPlace = () => window.navigation?.currentEntry?.index;
 let unsavedStep = unsavedPlace();
 window.addEventListener('hashchange', () => { unsavedStep = unsavedPlace(); });
@@ -147,8 +144,7 @@ async function unsavedReload(load) {
     unsavedDrop();
     load();
 }
-// The button that loads the page again (Reset, Refresh, Reload) and the two that sign out. The end of a session and a sign
-// out that the server asks for call handleLogout themselves, so they never wait
+// The button that loads the page again (Reset, Refresh, Reload) and the two that sign out. The end of a session and a sign out that the server asks for call handleLogout themselves, so they never wait
 document.addEventListener('click', (event) => {
     const action = event.target.closest('button[onclick]')?.getAttribute('onclick').replace('()', ''), out = action === 'handleLogout';
     if (!out && (!action || action !== UNSAVED_PAGES[unsavedOpen]?.load)) return;
@@ -158,11 +154,8 @@ document.addEventListener('click', (event) => {
     if (out) unsavedAsk(names, 'Sign out').then((yes) => { if (yes) handleLogout(); });
     else unsavedReload(window[action]);
 }, true);
-window.addEventListener('beforeunload', (event) => {
-    // a sign out empties the session storage first, so it never stops here
-    if (!sessionStorage.getItem('loggedUser') || !(unsavedNames().length || unsavedInWindow())) return;
-    event.preventDefault(); event.returnValue = '';
-});
+// a sign out empties the session storage first, so it never stops here
+window.addEventListener('beforeunload', (event) => { if (sessionStorage.getItem('loggedUser') && (unsavedNames().length || unsavedInWindow())) { event.preventDefault(); event.returnValue = ''; } });
 for (const type of ['pointerdown', 'keydown']) document.addEventListener(type, ({ target }) => { unsavedPointer = type === 'pointerdown'; if (target.closest?.('#nav-menu-btn')) unsavedTop = window.scrollY; else if (!target.closest?.('#admin-sidebar')) unsavedTop = null; }, true);
 // a click too: the quick picks and the colour samples fill a field without a word
 for (const type of ['input', 'change', 'click']) window.addEventListener(type, ({ target }) => {
@@ -210,9 +203,9 @@ function unsavedAround(name, around) {
     const inner = window[name];
     if (typeof inner === 'function') window[name] = (...args) => around(inner, args);
 }
-for (const name of ['populateParameterForm', 'fillTree3dForm', 'showTree3dStage']) unsavedAround(name, unsavedFill);
-// a save of the 3D tree hands these two the value of the field itself: that is no load
-for (const [name, id] of [['showTree3dMaxLeaves', 'tree3d-maxVisibleLeaves'], ['showTree3dShowcase', 'tree3d-leafShowcaseSeconds']]) unsavedAround(name, (inner, args) => (String(args[0]) === document.getElementById(id)?.value ? inner(...args) : unsavedFill(inner, args)));
+for (const name of ['populateParameterForm', 'fillTree3dForm', 'showTree3dStage', 'showTree3dMusicTracks']) unsavedAround(name, unsavedFill);
+// a save of the 3D tree hands these two the value of the field itself. That is no load: they show what the server keeps, 500 for 600, and the save must not put the 600 back
+for (const [name, id] of [['showTree3dMaxLeaves', 'tree3d-maxVisibleLeaves'], ['showTree3dShowcase', 'tree3d-leafShowcaseSeconds']]) unsavedAround(name, (inner, args) => { if (String(args[0]) !== document.getElementById(id)?.value) return unsavedFill(inner, args); const kept = inner(...args); if (treeAdjSaving) unsavedAgain(); return kept; });
 // Refresh Data keeps what was typed, but it draws the pictures new
 unsavedAround('refreshTreeData', (inner) => (unsavedPicked && unsavedNames().length ? unsavedReload(inner) : inner()));
 document.removeEventListener('DOMContentLoaded', window.loadTreeTitleSettings);

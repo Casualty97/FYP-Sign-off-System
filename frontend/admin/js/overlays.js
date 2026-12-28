@@ -314,7 +314,7 @@ function showAddOverlayModal() {
     }
     const panel = document.getElementById('overlay-panel');
     if (!panel) return;
-    if (overlayAdding) { document.getElementById('ov-add-name').focus(); return; } // the form is open and may hold text
+    if (overlayAdding) return document.getElementById('ov-add-name').focus(); // the form is open and may hold text
     overlayAddOpener = document.activeElement;
     if (overlayOpenId !== null) closeOverlayPanel(false);
     overlayAdding = true;

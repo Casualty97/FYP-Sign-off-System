@@ -59,6 +59,21 @@ test('the keyboard goes back to the field after Stay, and to the heading of the 
     assert.equal(p.heading, true);
 });
 
+test('the keyboard after Stay: the menu button when no field had it, and never a field that went away', async () => {
+    const p = await texts(''), button = p.element('nav-menu-btn');
+    p.ctx.navMenuButton = () => button;
+    p.type('fm-title', 'Typed title');
+    p.run('unsavedField = null');
+    p.focused = null; // the link of the narrow menu was hidden with it
+    await p.show('audit');
+    assert.equal(p.focused?.id, 'nav-menu-btn');
+    p.get('fm-title').isConnected = false;
+    p.run("unsavedField = document.getElementById('fm-title')");
+    p.focused = null;
+    await p.show('audit');
+    assert.deepEqual([p.focused?.id, p.page()], ['nav-menu-btn', 'form-management']);
+});
+
 test('the keyboard goes back to the field after Stay when the page search had it, because the search closes', async () => {
     const p = await texts();
     p.fire('keydown', {});
@@ -151,6 +166,25 @@ test('after a save that worked nothing is asked, after one that failed it is', a
     assert.deepEqual([p.asked.length, p.page()], [0, 'audit']);
 });
 
+test('the saves of the mail account, the QR code and the AI cache choice: no question after a yes, one after a no', async () => {
+    for (const [page, id, before, after, save] of [
+        ['email-management', 'sender-email', '', 'kiosk@example.com', 'saveEmailConfig()'],
+        ['Feedback-page-QR', 'qr-code-toggle', true, false, 'saveLandingPageQR()'],
+        ['feedback-report', 'ai-cache-storage-mode', 'both', 'file', 'saveCacheStorageMode()']]) {
+        const p = open(TEXTS, { loadCacheStorageMode: async () => {}, setCacheStorageStatus() {} });
+        if (page === 'feedback-report') { p.element('feedback-report-page'); p.field(id, { value: before, options: ['both', 'file'] }); p.run(`unsavedOpened('${page}')`); } else await p.show(page);
+        assert.deepEqual(p.names(), [], page);
+        p.type(id, after);
+        assert.deepEqual(p.names(), [id]);
+        p.fail = true;
+        await p.run(save);
+        assert.deepEqual(p.names(), [id], `${page}: refused`);
+        p.fail = false;
+        await p.run(save);
+        assert.deepEqual([p.names(), p.closing()], [[], false], `${page}: saved`);
+    }
+});
+
 test('while a save is on its way it is not saved yet, and what is typed then stays a change', async () => {
     const c = open(COUNTDOWN);
     await c.show('timer-countdown');
@@ -229,6 +263,124 @@ test('the two sign out buttons ask, the end of a session does not', async () => 
     assert.equal(read('admin.html').match(/<button[^>]*onclick="handleLogout\(\)"/g).length, 2, 'Logout, and Sign out now in the warning');
 });
 
+test('the small print of the questions', async () => {
+    const p = await texts();
+    await p.press('handleLogout()');
+    assert.equal(p.asked[0].message, 'Not saved yet: fm-title. Press Stay to go back and save.', 'no window is open');
+    assert.equal(p.fire('beforeunload', {}).returnValue, '', 'for browsers that read only this');
+    p.type('fm-title', 'Welcome');
+    await p.press('handleLogout()');
+    assert.deepEqual([p.asked.length, p.signedOut], [1, 1], 'nothing changed: it signs out at once');
+
+    const q = open({}, { questionEditIsDirty: () => true, questionAddIsDirty: () => false });
+    q.run("unsavedOpened('questions')");
+    q.fire('click', { target: { closest: () => null } }); // a page without a button that loads it again
+    await q.settle();
+    assert.equal(q.asked.length, 0);
+
+    const t = open();
+    t.run("themeUnsaved = true; unsavedOpened('theme-settings')");
+    assert.deepEqual(t.names(), ['your colour changes']);
+    t.run('themeUnsaved = false');
+    assert.deepEqual(t.names(), []);
+});
+
+test('Leave opens the new page at its top, and gives its heading the keyboard only when the keyboard was used', async () => {
+    const p = await texts(), places = [];
+    p.ctx.scrollTo = (x, y) => places.push(y);
+    p.ctx.scrollY = 300;
+    p.answer = true;
+    p.fire('pointerdown', {});
+    await p.show('audit');
+    assert.deepEqual([places.at(-1), p.heading, p.page()], [0, undefined, 'audit']);
+});
+
+test('a link of the menu: the page goes to its top at once only when nothing is asked', async () => {
+    const p = await texts(), places = [];
+    p.ctx.scrollTo = (x, y) => places.push(y);
+    p.ctx.Element = Object;
+    const click = () => p.fire('click', { target: { closest: (selector) => (selector.startsWith('a[href="#"]') ? {} : null) } });
+    click();
+    assert.deepEqual(places, []);
+    p.type('fm-title', 'Welcome');
+    click();
+    assert.deepEqual(places, [0]);
+});
+
+test('the address changes again while the question is open: Leave opens the newest one, Stay names the open page', async () => {
+    const p = await texts();
+    let say;
+    p.ctx.uiConfirm = () => new Promise((go) => { say = go; });
+    await p.address('#audit');
+    p.steps[p.at] = '#timer-countdown'; // the browser went on, its event was held as well
+    say(false);
+    await p.settle();
+    assert.deepEqual([p.page(), p.steps[p.at], p.went], ['form-management', '#form-management', undefined]);
+    await p.address('#audit');
+    p.steps[p.at] = '#timer-countdown';
+    say(true);
+    await p.settle();
+    assert.equal(p.steps[p.at], '#timer-countdown');
+});
+
+test('the step back after Stay asks nothing more', async () => {
+    const p = await texts();
+    await p.address('#audit');
+    assert.equal(p.asked.length, 1);
+    p.fire('hashchange', { oldURL: 'http://x/admin#audit', newURL: 'http://x/admin#form-management' });
+    await p.settle();
+    assert.deepEqual([p.steps[p.at], p.asked.length, p.page()], ['#form-management', 1, 'form-management']);
+});
+
+test('fields that are drawn later compare with how they were drawn, and a number by its worth', () => {
+    const p = open(TEXTS);
+    p.element('email-fields', { querySelectorAll: () => [] });
+    const all = p.ctx.document.querySelectorAll, drawn = [];
+    p.ctx.document.querySelectorAll = (selector) => (selector.includes('#email-fields :is(') ? drawn : all(selector));
+    p.run("unsavedOpened('email-management')");
+    drawn.push(p.field('one-tick', { type: 'checkbox', checked: true }), p.field('one-choice', { value: 'ssl', options: ['starttls', 'ssl'] }), p.field('one-text', { value: 'a' }), p.field('one-number', { type: 'number', value: '03' }), p.field('one-code', { inputMode: 'numeric', value: '7' }));
+    drawn[1].options.push({ value: 'none' });
+    const first = p.field('first-choice', { value: 'x', options: ['x', 'y'] });
+    first.options.forEach((option) => { option.defaultSelected = false; });
+    drawn.push(first);
+    p.run("unsavedBase.set('one-number', '3')");
+    assert.deepEqual(p.names(), []);
+    for (const [field, value, was] of [[drawn[1], 'none', 'ssl'], [drawn[2], 'b', 'a'], [drawn[3], '', '3'], [drawn[4], '08', '7'], [first, 'y', 'x']]) {
+        field.value = value;
+        assert.deepEqual(p.names(), [field.id]);
+        field.value = was;
+    }
+    drawn[4].value = '07';
+    assert.deepEqual(p.names(), [], '07 is 7');
+    drawn[4].value = '';
+    assert.deepEqual(p.names(), ['one-code'], 'empty is not 0');
+    drawn[4].value = '7';
+    drawn[0].checked = false;
+    assert.deepEqual(p.names(), ['one-tick']);
+});
+
+test('a tick that was typed before a late load stays, and the previews hear of what is put back', async () => {
+    const p = open({ 'form-ui': { ...TEXTS['form-ui'], showLandingPageQRCode: false } }), heard = [];
+    p.late = 1;
+    await p.show('Feedback-page-QR');
+    p.type('qr-code-toggle', true);
+    p.ctx.addEventListener('change', ({ target }) => heard.push(target.id));
+    await p.answers();
+    assert.deepEqual([p.get('qr-code-toggle').checked, p.names(), heard], [true, ['qr-code-toggle'], ['qr-code-toggle']]);
+
+    const k = kiosk();
+    await k.show('parameter-adjustment');
+    const file = k.field('param-picture', { type: 'file', inside: { '[data-pa-group]': { dataset: { paName: 'Photo' } } } });
+    k.kiosk.push(file);
+    k.type('param-title', 'Typed');
+    file.value = 'C:/fakepath/sky.png';
+    assert.deepEqual(k.names(), ['Start screen step'], 'a chosen file has its own button');
+    const seen = [];
+    for (const type of ['input', 'change']) k.ctx.addEventListener(type, ({ target }) => seen.push(`${type} ${target.id} ${target.value}`));
+    k.run("populateParameterForm({ 'param-title': 'Now' })");
+    assert.deepEqual(seen, ['input param-title Typed'], 'not of the value that is set aside for a moment');
+});
+
 test('a button that loads the saved settings again asks first', async () => {
     const p = await texts();
     await p.press('loadFormUISettings()');
@@ -240,6 +392,16 @@ test('a button that loads the saved settings again asks first', async () => {
     assert.equal(p.asked.length, 2, 'nothing typed, nothing asked');
     // the page has these buttons, written just so
     for (const name of ['loadFormUISettings', 'loadEmailConfig', 'loadBadgeEmailTemplates', 'loadParameters', 'loadTimerCountdownSetting', 'loadCacheStorageMode']) assert.match(read('admin.html'), new RegExp(`<button[^>]*onclick="${name}\\(\\)"`), name);
+});
+
+test('Mail Account: a browser with a saved login does not fill the password by itself', () => {
+    const p = open();
+    for (const provider of ['gmail', 'outlook', 'custom']) {
+        p.get('email-provider').value = provider;
+        p.run('renderEmailFields()');
+        const passwords = p.get('email-fields').innerHTML.match(/<input[^>]*type="password"[^>]*>/g);
+        assert.deepEqual([passwords.length, passwords.every((one) => one.includes('autocomplete="new-password"'))], [1, true], provider);
+    }
 });
 
 test('Mail Account: another provider and back loses nothing, and is no change', async () => {
@@ -281,6 +443,43 @@ test('Badge Emails: the texts of every badge count, not only the ones on the scr
     await p.show('badge-email-templates');
     p.run(`chooseBadgeEmailTemplate('${A}')`);
     assert.deepEqual([p.value('badge-template-subject'), p.names()], ['One', []], 'Leave gives up all of them');
+    p.type('badge-template-subject', 'Typed again');
+    p.late = 1;
+    await p.show('audit');
+    await p.show('badge-email-templates');
+    assert.deepEqual([p.value('badge-template-subject'), p.names()], ['One', []], 'also the one that is open, before the texts are loaded again');
+});
+
+test('Badge Emails: a text that the server cut is shown as it was saved, and an empty line is no change', async () => {
+    const p = open(BADGES), server = p.ctx.fetch, cut = structuredClone(BADGES['badge-email-templates'].templates);
+    await p.show('badge-email-templates');
+    p.type('badge-template-highlights', 'x\n\ny\n');
+    assert.deepEqual(p.names(), []);
+    p.type('badge-template-subject', 'A very long subject');
+    cut[A].subject = 'A very';
+    p.ctx.fetch = async (url, options) => (options?.method === 'PUT' ? { ok: true, json: async () => ({ success: true, templates: cut }) } : server(url, options));
+    await p.run('saveBadgeEmailTemplates()');
+    assert.deepEqual([p.value('badge-template-subject'), p.names()], ['A very', []]);
+});
+
+test('Badge Emails and Questions: a saved text with the line breaks of Windows is no change', async () => {
+    const p = open({ 'badge-email-templates': { badges: BADGES['badge-email-templates'].badges, templates: { [A]: { subject: 'One', message: 'Dear\r\nvisitor', highlights: ['x'] } } } });
+    await p.show('badge-email-templates');
+    assert.deepEqual([p.value('badge-template-message'), p.names()], ['Dear\nvisitor', []]);
+    p.type('badge-template-message', 'Dear\n\nvisitor');
+    assert.deepEqual(p.names(), ['Climate']);
+
+    const fields = { 'edit-question-form': { dataset: { questionId: '7' } }, 'edit-question-text': { value: 'One\ntwo' }, 'edit-display-order': { value: '1' }, 'edit-is-required': { value: '1' }, 'edit-is-active': { checked: true } };
+    const ctx = vm.createContext({ questionsSaving: new Set(), document: { getElementById: (id) => fields[id] }, window: { questionsDataMap: new Map([[7, { id: 7, question_text: 'One\r\ntwo', display_order: 1, is_required: 1, is_active: 1 }]]) } });
+    vm.runInContext(part('questions', 'questionEditIsDirty'), ctx);
+    assert.equal(ctx.questionEditIsDirty(), false);
+    for (const [id, part, value] of [['edit-question-text', 'value', 'One two'], ['edit-display-order', 'value', '2'], ['edit-is-required', 'value', '0'], ['edit-is-active', 'checked', false]]) {
+        const was = fields[id][part];
+        fields[id][part] = value;
+        assert.equal(ctx.questionEditIsDirty(), true, id);
+        fields[id][part] = was;
+    }
+    assert.equal(ctx.questionEditIsDirty(), false);
 });
 
 test('Badge Emails: a late load and a save keep what is typed meanwhile', async () => {
@@ -333,12 +532,15 @@ test('Tree Leaves: the next VIP name, typed while the first one is saved, stays 
     assert.deepEqual([p.value('vip-name-input'), p.names()], ['', []]);
 });
 
-test('Tree Leaves: a name that is on the VIP list already leaves the box', async () => {
+test('Tree Leaves: a name that is on the VIP list already stays in the box and is no change, another spelling is one', async () => {
     const p = open({}, { loadVipData() {}, setVipStatus() {}, vipAlready() {}, saveVipName: async () => ({ existing: 'Ada Tan' }) });
     await p.show('digital-tree');
-    p.type('vip-name-input', 'ADA TAN');
-    await p.run('addVip()');
-    assert.deepEqual([p.value('vip-name-input'), p.names()], ['', []]);
+    p.run("vipData = [{ name: 'Ada Tan' }]");
+    for (const [name, asks] of [['ADA TAN', []], ['Adá Tan', ['vip-name-input']]]) {
+        p.type('vip-name-input', name);
+        await p.run('addVip()');
+        assert.deepEqual([p.value('vip-name-input'), p.names()], [name, asks]);
+    }
 });
 
 // Kiosk Settings and Tree Settings share functions that fill many fields at once
@@ -438,6 +640,9 @@ test('a settings file that is good again after its page was left changes nothing
     p.type('timer-countdown-seconds', '9');
     assert.equal(good(), 'loaded');
     assert.deepEqual([p.value('timer-countdown-seconds'), p.names()], ['9', ['timer-countdown-seconds']]);
+    p.run("uiFileIsBack('x', '/x', () => 'loaded')");
+    good();
+    assert.deepEqual([p.value('timer-countdown-seconds'), p.names()], ['5', []], 'the page that asked shows the file, as its message says');
 });
 
 test('a long list of names is cut in the question', async () => {
@@ -569,6 +774,54 @@ test('Tree Settings: a section that somebody else saved is no change of this pag
     p.saved['tree3d-speed'] = '9';
     await p.run('treeAdjReadSaved()');
     assert.deepEqual(p.names(), [], 'a section that equals the server is saved');
+    p.type('tree3d-speed', '10');
+    p.type('param-size', '5');
+    p.saved['param-size'] = '5';
+    await p.run('treeAdjReadSaved()');
+    p.type('param-size', '5');
+    assert.deepEqual(p.names(), ['Section visual3d'], 'one section is saved, the other one is not');
+    p.type('tree3d-speed', '9');
+    assert.deepEqual(p.names(), []);
+    p.type('tree3d-speed', '10');
+    p.ctx.treeAdjSaved = null;
+    assert.deepEqual(p.names(), ['tree3d-speed'], 'without the saved settings the names of the fields');
+});
+
+test('Tree Settings: what the server has is not compared with a form that still loads, or with another page', async () => {
+    const p = tree({ TREEADJ_SETTLE_MS: 3000, treeAdjOpenedAt: Date.now() });
+    await p.show('tree-adjustment');
+    p.type('tree3d-speed', '9');
+    p.ctx.treeAdjPending = () => ({ folds: [] });
+    await p.run('treeAdjReadSaved()');
+    p.type('tree3d-speed', '9');
+    assert.equal(p.run('unsavedTyped().length'), 1, 'the form still loads');
+    p.ctx.treeAdjOpenedAt = 0;
+    p.ctx.treeAdjSaved = null;
+    await p.run('treeAdjReadSaved()');
+    assert.equal(p.run('unsavedTyped().length'), 1, 'the server did not answer');
+    p.ctx.treeAdjSaved = p.saved;
+    let answer;
+    const q = tree({ treeAdjReadSaved: () => new Promise((go) => { answer = go; }) });
+    await q.show('tree-adjustment');
+    const asking = q.run('treeAdjReadSaved()');
+    await q.show('form-management');
+    q.type('fm-title', 'Typed title');
+    answer();
+    await asking;
+    assert.deepEqual(q.names(), ['fm-title'], 'the answer came after its page was left');
+});
+
+test('Tree Settings: the title is loaded once when the page is read, and keeps what is typed before it is there', async () => {
+    let loads = 0;
+    const p = tree({ loadTreeTitleSettings: async () => { loads += 1; await settle(); p.get('param-size').value = '1'; } });
+    p.field('wall-engine-id');
+    for (const id of ['wall-preview', 'wall-library', 'save-tree-position']) p.element(id, { children: [], disabled: true });
+    p.run("unsavedOpened('tree-adjustment')");
+    p.fire('DOMContentLoaded', {});
+    p.type('param-size', '1.5');
+    await settle();
+    await settle();
+    assert.deepEqual([loads, p.value('param-size'), p.names()], [1, '1.5', ['Section canopy']]);
 });
 
 test('Tree Settings: a picked picture counts, and Refresh Data asks before it draws them new', async () => {
@@ -578,12 +831,21 @@ test('Tree Settings: a picked picture counts, and Refresh Data asks before it dr
     assert.deepEqual([p.refreshed, p.asked.length], [1, 0]);
     p.tile = true;
     assert.deepEqual(p.names(), [], 'a picture that nobody picked here');
+    p.fire('click', { target: { closest: () => null } });
+    assert.deepEqual(p.names(), [], 'a click somewhere else');
+    p.type('param-size', '1.5');
+    p.run('refreshTreeData()');
+    assert.deepEqual([p.refreshed, p.asked.length], [2, 0], 'Refresh Data keeps what was typed, so it does not ask');
+    p.type('param-size', '1');
     p.fire('click', { target: { closest: (selector) => (selector.includes('#param-existingLeafList') ? {} : null) } });
     assert.deepEqual(p.names(), ['Section leaf']);
     await p.run('refreshTreeData()');
-    assert.deepEqual([p.refreshed, p.asked[0].title], [1, 'Discard your changes?']);
+    assert.deepEqual([p.refreshed, p.asked[0].title], [2, 'Discard your changes?']);
     p.tile = false;
     assert.deepEqual(p.names(), [], 'the first picture is picked again');
+    await p.run('treeAdjReadSaved()');
+    p.tile = true;
+    assert.deepEqual(p.names(), [], 'it was saved, and then somebody else saved another one');
 });
 
 test('Tree Settings: what is typed while Save all runs is part of what it puts back', async () => {
@@ -594,9 +856,64 @@ test('Tree Settings: what is typed while Save all runs is part of what it puts b
     p.ctx.treeAdjSaving = true;
     p.type('tree3d-speed', '9');
     assert.deepEqual([...kept].map((one) => [...one]), [['param-size', '1.5'], ['tree3d-speed', '9']]);
+    p.get('tree3d-speed').value = '3';
+    p.fire('input', { target: p.get('tree3d-speed'), isTrusted: false });
+    assert.equal(kept[1][1], '9', 'a value that the page writes is not typed');
+    p.get('tree3d-speed').value = '9';
     p.ctx.treeAdjSaving = false;
     p.type('tree3d-speed', '8');
     assert.equal(kept[1][1], '9');
+});
+
+test('Tree Settings: picking a box of the wall is no change, also when somebody else saved a section', async () => {
+    const p = tree(), pick = p.field('wall-selection', { value: 'Clock', options: ['Clock', 'Tree'] });
+    p.tree.push(pick);
+    p.saved['wall-selection'] = 'Clock';
+    await p.show('tree-adjustment');
+    p.saved['tree3d-speed'] = '5';
+    p.type('wall-selection', 'Tree');
+    assert.deepEqual(p.names(), []);
+});
+
+test('Tree Settings: a list of music without the saved file is no change, and a choice that is gone is not put back', async () => {
+    const p = tree({ showTree3dMusicTracks(names) {
+        const field = p.get('tree3d-musicStyle'), chosen = field.value;
+        field.options = ['kalimba', 'rain', ...names].map((value) => ({ value }));
+        if (!field.options.some(({ value }) => value === chosen)) field.value = 'kalimba';
+    } });
+    p.tree.push(p.field('tree3d-musicStyle', { value: 'upload:gone.mp3', options: ['kalimba', 'rain', 'upload:gone.mp3'], inside: { '[data-treeadj-fold]': { dataset: { treeadjFold: 'scene3d' } } } }));
+    p.saved['tree3d-musicStyle'] = 'upload:gone.mp3';
+    await p.show('tree-adjustment');
+    p.run("showTree3dMusicTracks(['upload:other.mp3'])");
+    assert.deepEqual([p.value('tree3d-musicStyle'), p.names()], ['kalimba', []]);
+    p.type('tree3d-musicStyle', 'rain');
+    p.run("showTree3dMusicTracks(['upload:other.mp3'])");
+    assert.equal(p.value('tree3d-musicStyle'), 'rain', 'a choice that was not saved stays');
+    p.type('tree3d-musicStyle', 'upload:other.mp3');
+    p.run('showTree3dMusicTracks([])');
+    assert.equal(p.value('tree3d-musicStyle'), 'kalimba', 'its file was deleted');
+});
+
+test('Tree Settings: a number above the limit shows after the save what the server kept', async () => {
+    const p = tree({ showTree3dMaxLeaves(value) { p.get('tree3d-maxVisibleLeaves').value = Math.min(500, value); } }), leaves = p.get('tree3d-maxVisibleLeaves');
+    p.tree.push(leaves);
+    await p.show('tree-adjustment');
+    p.type('tree3d-maxVisibleLeaves', '600');
+    p.type('tree3d-speed', '9');
+    const kept = p.run('treeAdjSnapshot()');
+    p.ctx.treeAdjSaving = true;
+    p.run("showTree3dMaxLeaves('600')");
+    p.ctx.treeAdjSaving = false;
+    assert.deepEqual([leaves.value, [...kept].map((one) => [...one])], ['500', [['param-size', '1'], ['tree3d-speed', '9'], ['tree3d-maxVisibleLeaves', '500']]]);
+    p.type('tree3d-maxVisibleLeaves', '300');
+    p.run("showTree3dMaxLeaves('300')");
+    assert.equal(kept[2][1], '500', 'no save runs');
+    p.type('tree3d-maxVisibleLeaves', '500');
+    p.type('tree3d-speed', '2');
+    p.run('unsavedOpened("tree-adjustment")');
+    p.saved['tree3d-maxVisibleLeaves'] = '30';
+    p.run("showTree3dMaxLeaves('30')");
+    assert.deepEqual([leaves.value, p.names()], ['30', []], 'a number that the server gives is a load');
 });
 
 test('Tree Settings: the wall layout asks when a box stands somewhere else, not when it is put back', async () => {
@@ -619,6 +936,14 @@ test('Tree Settings: the wall layout asks when a box stands somewhere else, not 
     save.disabled = true;
     if (p.library) p.library();
     assert.deepEqual(p.names(), [], 'saved');
+    library.disabled = true; // a save runs
+    box.style.left = '20%';
+    if (p.library) p.library();
+    assert.deepEqual(p.names(), ['Wall layout'], 'not before the save has ended');
+    box.style.left = '9%';
+    assert.deepEqual(p.names(), []);
+    p.get('wall-preview').lines['wall-item-change']?.();
+    assert.deepEqual(p.names(), ['Wall layout'], 'another video in a box shows in no place of it');
 });
 
 test('the fields of a form that is filled again after its save are locked until then', async () => {
@@ -633,6 +958,17 @@ test('the fields of a form that is filled again after its save are locked until 
     end();
     await saving;
     assert.deepEqual([warn.disabled, off.disabled, p.focused?.id], [false, true, 'hw-warn']);
+    const third = p.run('hardwareSaveAll()'), other = p.element('other-button');
+    other.focus();
+    end();
+    await third;
+    assert.equal(p.focused.id, 'other-button', 'the keyboard that went on stays where it is');
+    const search = p.ctx.document.querySelector;
+    p.ctx.document.querySelector = (selector) => (selector === '#hardware-drawer [aria-invalid="true"]' ? warn : search(selector));
+    const fourth = p.run('hardwareSaveAll()');
+    end();
+    await fourth;
+    assert.equal(p.focused.id, 'hw-warn', 'a value that is not allowed gets it');
     failing = true;
     const again = p.run('hardwareSaveAll()');
     end();
@@ -663,12 +999,16 @@ test('Questions: a new question with only another number or choice counts too', 
     order.value = '4';
     required.value = '0';
     assert.deepEqual(p.names(), ['the new question']);
+    required.value = '1';
+    assert.deepEqual(p.names(), []);
+    p.ctx.questionAddIsDirty = () => true;
+    assert.deepEqual(p.names(), ['the new question'], 'its text or type');
 });
 
 test('Visitor Data Archive: a custom number that is not in use is no change', () => {
     const box = { hidden: true }, field = (value, inside) => ({ type: 'text', value, closest: () => (inside && box.hidden ? box : null) });
-    const [keep, custom] = [field('12 months'), field('5', true)];
-    const ctx = vm.createContext({ document: { getElementById: () => ({ querySelectorAll: () => [keep, custom] }) } });
+    const [keep, custom, tick, dot] = [field('12 months'), field('5', true), { ...field('on'), type: 'checkbox', checked: true }, { ...field('keep'), type: 'radio', checked: false }];
+    const ctx = vm.createContext({ document: { getElementById: () => ({ querySelectorAll: () => [keep, custom, tick, dot] }) } });
     vm.runInContext(part('visitorArchive', 'vaSnapshot'), ctx);
     const first = ctx.vaSnapshot();
     Object.assign(box, { hidden: false });
@@ -678,6 +1018,11 @@ test('Visitor Data Archive: a custom number that is not in use is no change', ()
     keep.value = '12 months';
     box.hidden = true;
     assert.equal(ctx.vaSnapshot(), first);
+    for (const one of [tick, dot]) {
+        one.checked = !one.checked;
+        assert.notEqual(ctx.vaSnapshot(), first, one.type);
+        one.checked = !one.checked;
+    }
 });
 
 test('Style & Theme: the name of the next theme, typed while the first one is saved, stays in the box', async () => {
@@ -704,9 +1049,83 @@ test('a window with a form asks on a refresh, a closed tab and Sign out now', as
     name.value = 'ada';
     assert.equal(p.closing(), false);
     name.value = 'ada tan';
+    name.getClientRects = () => [];
+    assert.equal(p.closing(), false, 'the window is hidden');
+    name.getClientRects = () => [1];
     p.window = null;
     p.fire('focusin', { target: p.get('fm-title') });
     assert.equal(p.closing(), false, 'the window was closed');
+    for (const box of [null, p.element('a-list')]) { // the search of the menu, and one in a window without a form
+        const search = p.field(`search-${box?.id}`, { closest: () => null });
+        p.window = box;
+        p.fire('focusin', { target: search });
+        search.value = 'mail';
+        assert.equal(p.closing(), false, 'a search is no setting');
+    }
+});
+
+test('a role that was taken away: the text of an open window does not stop the page', () => {
+    const p = open(TEXTS), name = p.field('user-name', { closest: (selector) => (selector.includes('.users-dialog') ? {} : null) });
+    let asked = null;
+    Object.assign(p.ctx, { updateUIForUser() {}, formatRoleName: String, adminPageStays: () => false, adminPageAccount: () => ({ name: 'ada', role: 'system_admin' }) });
+    p.ctx.location.reload = () => { asked = p.closing(); };
+    vm.runInContext(part('signedInAs', 'adminAccountIs'), p.ctx);
+    p.window = p.element('users-window');
+    p.fire('focusin', { target: name });
+    name.value = 'Ann';
+    assert.equal(p.closing(), true);
+    p.run("adminAccountIs('ada', 'IT_staff')");
+    assert.equal(asked, false);
+});
+
+test('"Leave without saving" gives up what a page would keep by itself, Stay and an unchanged page do not', async () => {
+    const calls = [], note = (name) => (...own) => { calls.push([name, ...own].join(' ')); };
+    const drops = { closeAddOverlayModal: note('overlay'), closeEditQuestionModal: note('edited question'), closeAddQuestionModal: note('new question'), vaDiscardSettings: note('archive'), resetAssetSettingsForm: note('asset'), stopHealthRename: note('tablet') };
+    for (const [page, change, name, given] of [
+        ['overlay', (p, on) => { p.overlay = [{ value: on ? 'My overlay' : '' }]; }, 'the new overlay', ['overlay true']],
+        ['questions', (p, on) => { p.ctx.questionEditIsDirty = () => on; }, 'the question you are editing', ['edited question', 'new question']],
+        ['visitor-archive', (p, on) => { p.ctx.vaIsDirty = () => on; }, 'the archive settings', ['archive']],
+        ['asset', (p, on) => { p.asset.threshold.value = on ? '-60' : '-75'; }, 'the asset settings', ['asset']],
+        ['health', (p, on) => { p.type('tablet-name', on ? 'Desk 7' : 'Desk 1'); }, 'the tablet name', ['tablet']]]) {
+        const p = open({}, { questionEditIsDirty: () => false, questionAddIsDirty: () => false, vaIsDirty: () => false });
+        p.asset = { threshold: { value: '-75' }, timeout: { value: '30' }, alertEnabled: { checked: true } };
+        const tablet = p.field('tablet-name', { value: 'Desk 1' }), all = p.ctx.document.querySelectorAll;
+        p.ctx.document.querySelectorAll = (selector) => (selector === '#ov-add-form input' ? p.overlay || [] : selector === '#health-tablets .health-rename input' ? [tablet] : all(selector));
+        Object.assign(p.ctx, drops, { getAssetSettingsElements: () => p.asset });
+        p.run(`assetSettingsSaved = { threshold: -75, timeoutSeconds: 30, alertEnabled: true }; unsavedOpened('${page}')`);
+        calls.length = 0;
+        assert.deepEqual(p.names(), [], page);
+        change(p, true);
+        assert.deepEqual(p.names(), [name]);
+        await p.show('audit');
+        assert.deepEqual([p.asked.length, calls], [1, []], `${page}: Stay`);
+        p.answer = true;
+        await p.show('audit');
+        assert.deepEqual([p.page(), calls], ['audit', given], `${page}: Leave`);
+        change(p, false);
+        p.run(`unsavedOpened('${page}')`);
+        await p.show('timer-countdown');
+        assert.equal(p.asked.length, 2, `${page}: nothing changed`);
+    }
+});
+
+test('the drawers of Maintenance and System Hardware count only while they are open', () => {
+    const p = open({}, { incidentsDrawerDirty: true, hardwareShown: { alerts: {} }, hardwareSamplingDirty: () => p.sampling, hardwareAlertsDiffer: () => p.alerts });
+    p.sampling = true;
+    for (const [page, id, name] of [['maintenance', 'incidents-drawer', 'the incident settings'], ['hardware', 'hardware-drawer', 'the hardware settings']]) {
+        const drawer = p.element(id, { open: true });
+        p.run(`unsavedOpened('${page}')`);
+        assert.deepEqual([p.names(), p.closing()], [[name], true]);
+        drawer.open = false;
+        assert.deepEqual([p.names(), p.closing()], [[], false]);
+        drawer.open = true;
+    }
+    [p.sampling, p.alerts] = [false, true];
+    assert.deepEqual(p.names(), ['the hardware settings'], 'the lines of the alerts count as well as the sampling');
+    p.alerts = false;
+    assert.deepEqual(p.names(), []);
+    p.run("incidentsDrawerDirty = false; unsavedOpened('maintenance')");
+    assert.deepEqual(p.names(), [], 'open and nothing changed');
 });
 
 test('the incident drawer asks when its link to AI Settings is clicked, and closes with its page', async () => {
@@ -731,6 +1150,13 @@ test('Asset settings are compared by value, because their own mark stays after a
     assert.deepEqual(p.names(), ['the asset settings']);
     els.threshold.value = '-75.0';
     assert.deepEqual(p.names(), []);
+    els.timeout.value = '31';
+    assert.deepEqual(p.names(), ['the asset settings']);
+    els.timeout.value = '30';
+    els.alertEnabled.checked = false;
+    assert.deepEqual(p.names(), ['the asset settings']);
+    p.run('assetSettingsSaved = null');
+    assert.deepEqual([p.names(), p.warned], [[], undefined], 'nothing is loaded yet');
 });
 
 test('a value that a button fills in is typed too: a late load does not take back a quick pick', async () => {
@@ -789,6 +1215,9 @@ test('Tree Settings: Discard gives the typed values up before the saved ones are
     vm.runInContext(part('treeAdjustment', 'treeAdjDiscard'), ctx);
     await ctx.treeAdjDiscard();
     assert.deepEqual(order, ['drop', 'load']);
+    ctx.uiConfirm = async () => false;
+    await ctx.treeAdjDiscard();
+    assert.deepEqual(order, ['drop', 'load'], 'Cancel gives nothing up');
 });
 
 test('a page that a role may not open any more is left without a question', () => {
@@ -804,6 +1233,10 @@ test('Overlays: "Add overlay" pressed again goes back to the open form and empti
     vm.runInContext(part('overlays', 'showAddOverlayModal'), ctx);
     ctx.showAddOverlayModal();
     assert.deepEqual([name.value, name.focused], ['My overlay', true]);
+    Object.assign(name, { value: 'old' });
+    ctx.overlayAdding = false;
+    try { ctx.showAddOverlayModal(); } catch { /* the rest of the form is not here */ }
+    assert.equal(ctx.overlayAdding, true, 'pressed the first time it opens the form');
 });
 
 test('a comparison that breaks never locks somebody in', async () => {
@@ -828,8 +1261,25 @@ test('Style & Theme: a colour that was changed back is no change, and a starter 
     await tab.run('useStarterTheme(0)');
     assert.deepEqual([asked, tab.colour('button-color')], [1, NAVY]);
     tab.run('globalThis').uiConfirm = async () => true;
+    tab.run("themeSettings['pulse-page'].useGlobal = false");
+    tab.pick('button-color', TEAL, 'pulse-page');
+    assert.equal(tab.colour('button-color', 'pulse-page'), TEAL);
     await tab.run('useStarterTheme(0)');
     assert.deepEqual([unsaved(), tab.colour('button-color')], [false, '#047857']);
+    tab.run("themeSettings['pulse-page'].useGlobal = false");
+    tab.pick('button-color', NAVY, 'pulse-page');
+    assert.equal(unsaved(), true);
+    tab.run("themeSettings['pulse-page'].useGlobal = true; themeMarkUnsaved(true)");
+    assert.equal(unsaved(), false, 'a page that follows the overall colours again shows the same as before');
+    tab.pick('button-color', NAVY);
+    asked = 0;
+    tab.run('globalThis').uiConfirm = async () => { asked += 1; return false; };
+    await tab.run('activateSavedTheme(1)');
+    assert.deepEqual([asked, unsaved(), tab.colour('button-color')], [1, true, NAVY], 'Apply asks in the same way');
+    tab.pick('button-color', '#047857');
+    await tab.run('activateSavedTheme(1)');
+    assert.equal(asked, 1, 'nothing would be lost');
+    assert.notEqual(tab.colour('button-color', 'pulse-page'), TEAL, 'the colour of one page that was not saved is gone too, as the question said');
 });
 
 test('the page loads this file after all the files it watches', () => {
