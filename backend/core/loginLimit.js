@@ -76,6 +76,14 @@ function hasPlace(limits, now) {
 // password. Any other error counts as one.
 const isWrongPassword = (err) => !err.code && !err.fatal && err.message !== 'Authentication failed';
 
+// For the routes that ask an admin for the password again. True when nobody could look at it: the answer is given then, and it
+// never says "Invalid password", because that is wrong and would count as a wrong try (requestLimit.passwordChecks)
+function notChecked(err, res) {
+    if (!err || isWrongPassword(err)) return false;
+    res.status(503).json({ success: false, error: NOT_CHECKED_TEXT });
+    return true;
+}
+
 // One try to sign in. look(answer) looks at the password and calls answer(err, user), as auth.loginUser does. answer
 // returns true when this wrong password started a lock, also when that is found out after ANSWER_MS.
 // Resolves with one of:
@@ -171,6 +179,7 @@ function message(retryAfterMs, byAddress = false) {
     return `Too many wrong passwords${byAddress ? ' from this network' : ''}. Try again in ${minutes} minute${minutes === 1 ? '' : 's'}.`;
 }
 
+const NOT_CHECKED_TEXT = 'The password could not be checked, because the database did not answer. Nothing was done. Please try again in a few minutes.';
 const LATE_TEXT = 'The sign in took too long to check, so nobody was signed in. Please try again in a minute.';
 
 // for the tests
@@ -181,5 +190,5 @@ function reset() {
 }
 const sizes = () => ({ tries: tries.size, running: running.size, lines: lines.size });
 
-module.exports = { signIn, isWrongPassword, message, reset, sizes, forgetName, LATE_TEXT, MAX_NAME_LENGTH, MAX_PER_NAME, MAX_PER_ADDRESS, WINDOW_MS, LOCK_MS, ANSWER_MS, MAX_KEYS };
+module.exports = { signIn, isWrongPassword, notChecked, message, reset, sizes, forgetName, LATE_TEXT, MAX_NAME_LENGTH, MAX_PER_NAME, MAX_PER_ADDRESS, WINDOW_MS, LOCK_MS, ANSWER_MS, MAX_KEYS };
 // <Jun Kai end>

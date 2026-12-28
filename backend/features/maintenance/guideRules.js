@@ -254,10 +254,11 @@ const JOBS = {
     DOWNLOAD_LOST_FOUND_CSV: 'download-done', RETENTION_CLEANUP_RUN: 'cleanup-started',
     DELETE_ARCHIVE_BY_DATE: 'delete-done', DELETE_ARCHIVE_SELECTED: 'delete-done'
 };
+// unended: the row of a delete that was in the middle when its server stopped has the time of its start
 // A data export writes its row at the start. Its unlock, refused and failed rows are no export. null for all other rows
-function kindOf(action) {
+function kindOf(action, unended = false) {
     if (/^DATA_EXPORT_(?!UNLOCK)\w+$/.test(action) && !/_(DENIED|FAILED)$/.test(action)) return 'export-started';
-    return Object.hasOwn(JOBS, action) ? JOBS[action] : null;
+    return Object.hasOwn(JOBS, action) ? (unended && JOBS[action] === 'delete-done' ? 'delete-started' : JOBS[action]) : null;
 }
 
 // the actions with a name of their own, so that the query asks for no row that never counts
@@ -273,7 +274,7 @@ function exportsOutcome({ asked, rows, keptFrom, damaged }) {
     const to = slowUntil(asked);
     const done = (job) => job.kind.endsWith('-done');
     const orderIn = (job) => { const order = orderOf(job.at, null, asked); return done(job) && nearStart(order) ? null : order; };
-    const all = (Array.isArray(rows) ? rows : []).map((row) => ({ at: timeOf(row && row.at), kind: kindOf(row && row.action) }))
+    const all = (Array.isArray(rows) ? rows : []).map((row) => ({ at: timeOf(row && row.at), kind: kindOf(row && row.action, Boolean(row && row.unended)) }))
         .filter((job) => job.kind);
     // a row written when the work was done can come after the slow answers it belongs to
     const jobs = all.filter((job) => job.at !== null && job.at >= asked.exportsFrom && job.at <= (done(job) ? asked.archiveTo : to))
@@ -681,7 +682,7 @@ const CODES = {
     check: CHECKS, did: DID, outcome: OUTCOMES,
     reason: ['unreadable', 'damaged', 'not-recorded', 'too-old', 'too-early', 'staff', 'not-asked'],
     ended: ['running', 'known', 'record', 'not-known', 'not-saved', 'not-recorded'], order: ['before', 'unclear', 'after', 'after-end', 'ended', 'during', 'later'],
-    kind: ['export-started', 'download-asked', 'download-done', 'cleanup-started', 'delete-done'], cause: CAUSES, over: ['cpu', 'memory'],
+    kind: ['export-started', 'download-asked', 'download-done', 'cleanup-started', 'delete-started', 'delete-done'], cause: CAUSES, over: ['cpu', 'memory'],
     backup: Object.keys(ANSWERS.backup), disk: Object.keys(ANSWERS.disk), restart: Object.keys(ANSWERS.restart),
     band: Object.keys(RANK), rounds: ['stopped', 'woke-up'], clock: ['changed', 'unknown'],
     pair: ['no-reading', 'restarted', 'out-of-order', 'no-line', 'woke-up', 'rounds-stopped', 'before-not-sure'],

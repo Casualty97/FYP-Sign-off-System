@@ -1327,6 +1327,25 @@ test('Tree Settings: a time and its unit are one setting, 60 minutes come back a
     assert.equal(p.light(), '120 minutes', 'a load keeps both of them too');
 });
 
+test('Tree Settings: the time of a turn with its unit, and Screen size with its width and height, are one setting each', async () => {
+    const turn = ['tree3d-orbitTime', 'tree3d-orbitUnit'], size = ['param-screenPreset', 'param-screenWidth', 'param-screenHeight'], area = ['param-ovalWidth', 'param-ovalHeight'];
+    const p = tree({ populateParameterForm(values) { for (const [id, value] of Object.entries(values)) p.get(id).value = value; } }), shows = (ids) => ids.map(p.value).join(' ');
+    const fill = (ids, values) => p.run('populateParameterForm')(Object.fromEntries(ids.map((id, i) => [id, values[i]])));
+    for (const [id, value, options] of [[turn[0], '24'], [turn[1], 'hours', ['minutes', 'hours']], [size[0], 'custom', ['auto', 'custom']], [size[1], '4'], [size[2], '3'], [area[0], '850'], [area[1], '300']]) p.tree.push(p.field(id, options ? { value, options } : { value, type: 'number' }));
+    await p.show('tree-adjustment');
+    p.type(turn[0], '60');
+    fill(turn, ['90', 'minutes']); // a load that ends late, with what somebody else saved
+    assert.equal(shows(turn), '60 hours', 'never 60 minutes');
+    p.type(size[1], '16');
+    fill(size, ['custom', '7', '2']);
+    assert.equal(shows(size), 'custom 16 3', 'never 16 and 2');
+    fill(size.slice(0, 1), ['auto']);
+    assert.equal(shows(size), 'custom 16 3', 'the typed width is not hidden behind Auto');
+    p.type(area[0], '900');
+    fill(area, ['700', '350']);
+    assert.equal(shows(area), '900 350', 'the width and the height of the leaf area are two settings');
+});
+
 test('Tree Settings: times that the server rounds are saved after one press', async () => {
     const p = await savingTree();
     p.type('tree3d-leafNewHours', '50');

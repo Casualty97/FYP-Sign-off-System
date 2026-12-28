@@ -61,7 +61,7 @@ function send(router, method, url, body = {}) {
         };
         const res = {
             statusCode: 200, headersSent: false,
-            set() { return res; }, setHeader() {}, getHeader() {}, clearCookie() {},
+            set() { return res; }, setHeader() {}, getHeader() {}, clearCookie() {}, once() {},
             status(code) { res.statusCode = code; return res; },
             json(value) { resolve({ status: res.statusCode, body: value }); return res; },
             send(value) { return res.json(value); }
