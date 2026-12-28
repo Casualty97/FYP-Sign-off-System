@@ -15,11 +15,12 @@ const swing = (t) => ((Math.round(t / MINUTE) * 7) % 5 - 2) * 0.05; // a still l
 
 // what the engine hands to the detectors at one moment. level(t): percent, NaN while the PC is off
 function readings(metric, level, now, days = detectors.HOUR_DAYS || 14) {
-    const samples = [], hours = [], means = new Map();
+    const samples = [], hours = [], lead = [], means = new Map();
     for (let t = now - DAY; t <= now; t += MINUTE) { const v = level(t); if (!Number.isNaN(v)) samples.push({ t, v }); }
     for (let d = days; d >= 0; d--) for (let t = now - d * DAY - (now % HOUR); t < now - d * DAY - (now % HOUR) + HOUR && t <= now; t += MINUTE) { const v = level(t); if (!Number.isNaN(v)) hours.push({ t, v }); }
+    for (let d = days; d >= 0; d--) for (let t = now - d * DAY - (now % HOUR) - 15 * MINUTE; t < now - d * DAY - (now % HOUR); t += MINUTE) { const v = level(t); if (!Number.isNaN(v)) lead.push({ t, v }); }
     for (const p of samples) { const t = Math.floor(p.t / (10 * MINUTE)) * 10 * MINUTE, one = means.get(t) || { sum: 0, n: 0 }; means.set(t, { sum: one.sum + p.v, n: one.n + 1 }); }
-    return { now, intervalSeconds: 60, awakeSeconds: DAY / 1000, samples: { [metric]: samples }, hourSeries: { [metric]: hours }, driftSeries: metric === 'memory' ? { memory: [...means].map(([t, one]) => ({ t, v: one.sum / one.n })) } : {} };
+    return { now, intervalSeconds: 60, awakeSeconds: DAY / 1000, samples: { [metric]: samples }, hourSeries: { [metric]: hours }, leadSeries: { [metric]: lead }, driftSeries: metric === 'memory' ? { memory: [...means].map(([t, one]) => ({ t, v: one.sum / one.n })) } : {} };
 }
 const look = (metric, level, { now = NOW, open } = {}) => detectors.runAll({ ...readings(metric, level, now), open }, { detectors: ONLY });
 const found = (metric, level, now) => look(metric, level, { now }).anomalies.map((a) => a.detector).sort();
@@ -54,6 +55,15 @@ test('a level that this hour reaches on many days is usual, also when the day be
     const backup = (t) => (new Date(t + 8 * HOUR).getUTCDay() === 1 && new Date(t + 8 * HOUR).getUTCHours() === 14 ? 78 : 6) + swing(t);
     assert.deepEqual(found('cpu', backup, monday), []);
     assert.deepEqual(found('cpu', (t) => (t < monday - 15 * DAY ? 6 : backup(t)), monday), ['spike'], 'two Mondays are too few');
+});
+
+test('a job that ends every day on the hour is no alarm in the minutes after it, but one that goes on is', () => {
+    const TEN = Date.parse('2026-12-16T10:00:00+08:00');
+    const job = (end, last) => (t) => { const hour = new Date(t + 8 * HOUR).getUTCHours(); return (hour >= end - 1 && hour < end ? 88 : t >= last && t < last + HOUR ? 88 : 6) + swing(t); };
+    for (const minutes of [0, 1, 2, 3]) assert.deepEqual(found('cpu', job(10), TEN + minutes * MINUTE), [], `${minutes} minutes after it`);
+    // past midnight the minutes before the hour are on the day before
+    assert.deepEqual(found('cpu', job(24), Date.parse('2026-12-16T00:01:00+08:00')), []);
+    assert.deepEqual(found('cpu', job(10, TEN), TEN + 5 * MINUTE), ['spike', 'timeOfDay']);
 });
 
 test('a fault of four days does not make itself usual: the same fault is found again a week later', () => {

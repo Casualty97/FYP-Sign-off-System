@@ -35,6 +35,7 @@ const MIN_BASELINE_HOURS = 2;
 const MIN_BASELINE_DAYS = 3;
 const HOUR_DAYS = 22; // days that are read for the usual level of an hour: three earlier Mondays, today is not one of them
 const WEEKDAY_SPAN_DAYS = HOUR_DAYS - 1.5;
+const LEAD_MINUTES = 15; // of the hour before are read too: a window that begins there is held against the same minutes of earlier days
 const ROOM = 0.25; // a rise needs somebody when it takes a quarter of the room that was left up to 100 %
 const FULL = 95; // critical, so close to the limit every alarm counts unless such a level is usual here
 const MIN_DRIFT_POINTS = 12;
@@ -856,27 +857,32 @@ const matters = (value, usual, reached, room = ROOM) => {
 
 // The level that this hour of the day usually reaches: on a third of the earlier days (3 or more), or on 3 earlier days of this
 // weekday. A fault of some days is less than that, so the same fault is found again a week later. Of each day the highest mean
-// over windowMs counts. series: samples of this hour. before: only days before the day of that moment count
+// over windowMs counts. A job that ends every day at 10:00 is still in the window at 10:02, so that window may begin in the hour
+// before on the other days as well. series: samples of this hour and of the minutes before it. before: only days before the day
+// of that moment count
 function hourLevel(series, windowMs, now, { before = now, weekdayOnly = false } = {}) {
-    const days = new Map();
+    const days = new Map(), start = now - (now % HOUR), begin = Math.min(start, now - windowMs);
+    const ago = (t) => Math.floor((start + HOUR - 1 - t) / DAY);
     let from = 0, sum = 0;
-    const list = clean(series || []).filter((p) => sgtDayKey(p.t) < sgtDayKey(before));
+    const list = clean(series || []).filter((p) => ago(p.t) > 0 && p.t >= begin - ago(p.t) * DAY && sgtDayKey(p.t) < sgtDayKey(before));
     list.forEach((p, i) => {
         sum += p.v;
         while (list[from].t <= p.t - windowMs) sum -= list[from++].v;
-        const day = sgtDayKey(p.t);
-        if (!i || sgtDayKey(list[i - 1].t) !== day) days.set(day, { first: p.t, top: -Infinity });
+        const day = ago(p.t);
+        if (!days.has(day)) days.set(day, { day, first: p.t, top: -Infinity });
         const one = days.get(day);
-        if (p.t - one.first >= 0.7 * windowMs) one.top = Math.max(one.top, sum / (i - from + 1));
+        if (p.t >= start - day * DAY && p.t - one.first >= 0.7 * windowMs) one.top = Math.max(one.top, sum / (i - from + 1));
     });
     const tops = [...days.values()].filter((one) => Number.isFinite(one.top)).sort((a, b) => b.top - a.top);
     const reached = (some, n) => (some.length < n ? -Infinity : some[n - 1].top);
-    const weekday = reached(tops.filter((one) => sgtWeekday(one.first) === sgtWeekday(now)), MIN_BASELINE_DAYS);
+    const weekday = reached(tops.filter((one) => one.day % 7 === 0), MIN_BASELINE_DAYS);
     return weekdayOnly ? weekday : Math.max(weekday, reached(tops, Math.max(MIN_BASELINE_DAYS, Math.ceil(tops.length / 3))));
 }
 
-// what the detectors of a CPU, memory or GPU level found, or null when it needs nobody. hours: the samples of this hour on
-// earlier days. A rise of the disk has its own rule (diskRise)
+// the samples of this hour on earlier days, with the minutes before it
+const hoursOf = (data, metric) => ['leadSeries', 'hourSeries'].flatMap((key) => (Array.isArray((data[key] || {})[metric]) ? data[key][metric] : []));
+
+// what the detectors of a CPU, memory or GPU level found, or null when it needs nobody. hours: see hoursOf. A rise of the disk has its own rule (diskRise)
 function weigh(result, hours, now) {
     if (!isAnomaly(result) || result.evidence.usual === undefined) return result;
     const { value, usual, windowSeconds = 600, baselineKind } = result.evidence;
@@ -893,7 +899,7 @@ function stillHigh(open, data, now, intervalSeconds) {
         if (!['spike', 'timeOfDay', 'drift'].includes(detector) || !FLOORS[metric] || typeof was !== 'number') continue;
         const recent = clean((data.samples || {})[metric] || []).filter((p) => p.t >= now - windowMs && p.t <= now), value = recent.length ? mean(recent.map((p) => p.v)) : null;
         if (value === null) held.push(fingerprint);
-        else if (value >= FLOORS[metric] && matters(value, was, hourLevel((data.hourSeries || {})[metric], windowMs, now, { before: toMs(openedAt) }), ROOM / 2)) still.push(fingerprint);
+        else if (value >= FLOORS[metric] && matters(value, was, hourLevel(hoursOf(data, metric), windowMs, now, { before: toMs(openedAt) }), ROOM / 2)) still.push(fingerprint);
     }
     return { still, held };
 }
@@ -920,7 +926,7 @@ function runAll(input, settings) {
     const unread = []; // prefixes this check did not judge and does not keep open either: nothing says that their fault is gone
     const calm = [];   // fingerprints of a rise that needs nobody at the speed of now: an open incident closes with that reason
     const metrics = (group, keys, detect, sensitivity, fault) => combine(keys.map((metric) => ({
-        metric, result: weigh(detect({ series: (group || {})[metric], metric, now, sensitivity, intervalSeconds, disk: data.disk }), (data.hourSeries || {})[metric], now)
+        metric, result: weigh(detect({ series: (group || {})[metric], metric, now, sensitivity, intervalSeconds, disk: data.disk }), hoursOf(data, metric), now)
     })), fault);
     const runners = {
         spike: (sensitivity) => (settling
@@ -1040,7 +1046,7 @@ function levels() {
 }
 
 module.exports = {
-    levels, K, H, D, M, B, FLOORS, DRIFT_FLOORS, SEVERITY_ORDER, DETECTOR_KEYS, SETTLE_SECONDS, LATENCY_FLOOR_MS, HOUR_DAYS,
+    levels, K, H, D, M, B, FLOORS, DRIFT_FLOORS, SEVERITY_ORDER, DETECTOR_KEYS, SETTLE_SECONDS, LATENCY_FLOOR_MS, HOUR_DAYS, LEAD_MINUTES,
     median, mad, robustZ, windowMean, sgtHour, sgtWeekday, sgtDayKey, templateOf, templateHash, firstLine, thin, namedTablets, markRounds, hoursText, shapeOf, levelsText, riseSpan,
     detectSpike, detectTimeOfDay, detectDrift, detectDisk, detectServices, detectTablets, detectLogs, runAll
 };

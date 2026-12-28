@@ -183,12 +183,13 @@ function createInput(world) {
         while (runStart < world.runs.length && Date.parse(world.runs[runStart].at) < dayAgo) runStart++;
         while (eventStart < world.events.length && world.eventMeta[eventStart].ms < dayAgo) known.add(world.eventMeta[eventStart++].template);
         const hour = detectors.sgtHour(t);
-        const hourSeries = {};
+        const hourSeries = {}, leadSeries = {};
         for (const metric of ['cpu', 'memory', 'gpu']) {
             const list = world.byHour[hour][metric];
             let k = 0;
             while (k < list.length && list[k].t < t - detectors.HOUR_DAYS * DAY) k++;
             hourSeries[metric] = list.slice(k);
+            leadSeries[metric] = world.byHour[(hour + 23) % 24][metric].filter((p) => p.t % HOUR >= HOUR - detectors.LEAD_MINUTES * MINUTE);
         }
         const memory = world.memory.slice(from, m + 1);
         const [beat1, beat2] = world.heartbeats[m];
@@ -198,6 +199,7 @@ function createInput(world) {
             intervalSeconds: 60,
             samples: { cpu: world.cpu.slice(from, m + 1), memory, gpu: world.gpu.slice(from, m + 1), disk: world.disk.slice(from, m + 1).map((p) => ({ t: p.t, v: p.v })) },
             hourSeries,
+            leadSeries,
             driftSeries: {
                 memory: forecast.bucketAverage(memory, 10 * MINUTE, ['v']),
                 disk: world.hourly.slice(-7 * 24).map((p) => ({ t: p.t, v: p.percent }))
