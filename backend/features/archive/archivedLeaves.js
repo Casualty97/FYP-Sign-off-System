@@ -41,20 +41,25 @@ function nameShown(retention) {
     return value === 'longterm' || value === 'indefinite';
 }
 
+// A name as the VIP list, the count and the deletion compare it. The tree folds a name the same way. Only JavaScript may fold it:
+// MySQL turns some letters (the Turkish I with a dot) into another small letter, so a VIP was not found and was deleted.
+// normalize: a letter with its accent can be written in two ways that look the same
+const vipKey = (name) => String(name || '').trim().toLowerCase().normalize('NFC');
+
 // A VIP leaf: the name is on the VIP list and the tree shows the name (mapRowsToVisitors in the tree routes). The tree
 // also draws the leaves of the VIP tablet in gold; those are archived like any other.
-// vipNames: the lower-case names of vip_management (vipNameSet).
+// vipNames: the keys of the names of vip_management (vipNameSet).
 function isVipLeaf(name, retention, vipNames) {
-    const shown = String(name || '').trim();
-    return nameShown(retention) && !!shown && vipNames.has(shown.toLowerCase());
+    const key = vipKey(name);
+    return nameShown(retention) && !!key && vipNames.has(key);
 }
 
 // rows of vip_management -> the names the way the tree compares them
-const vipNameSet = (rows) => new Set((rows || []).map((v) => String(v.name || '').trim().toLowerCase()).filter(Boolean));
+const vipNameSet = (rows) => new Set((rows || []).map((v) => vipKey(v.name)).filter(Boolean));
 
 // The ids of the VIP leaves among the feedback rows that match `where` (SQL about the table as f, with its params).
 // Used by everything that archives or bulk-deletes submissions, so that a VIP leaf never leaves the tree that way.
-// The SQL only narrows the rows down by name; isVipLeaf decides.
+// The SQL reads the names of all rows with long-term consent and compares none of them; isVipLeaf decides.
 async function vipLeafIds(where, params = []) {
     const query = async (sql, values) => (await db().pool.promise().query(sql, values))[0];
     let listed;
@@ -66,11 +71,9 @@ async function vipLeafIds(where, params = []) {
     }
     const vipNames = vipNameSet(listed);
     if (!vipNames.size) return [];
-    const names = [...vipNames];
     const rows = await query(
         `SELECT f.id, f.data_retention, u.name FROM feedback f JOIN users u ON u.id = f.user_id
-         WHERE (${where}) AND (${names.map(() => 'u.name LIKE ?').join(' OR ')})`,
-        [...params, ...names.map((name) => `%${name.replace(/[\\%_]/g, '\\$&')}%`)]);
+         WHERE (${where}) AND f.data_retention IN ('longterm', 'indefinite')`, params);
     return rows.filter((row) => isVipLeaf(row.name, row.data_retention, vipNames)).map((row) => row.id);
 }
 

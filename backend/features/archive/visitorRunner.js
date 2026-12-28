@@ -190,7 +190,8 @@ async function preview(criteria) {
         photoBytes: s.photoBytesOnDisk,
         estimatedBytes: s.estimatedBytes,
         oldest: s.oldest,
-        newest: s.newest
+        newest: s.newest,
+        leaves: settingsStore.read().leaves // the window shows it and sends it back with the start
     };
 }
 
@@ -246,6 +247,9 @@ async function startRun({ trigger, startedBy = null, criteria, deleteAfter, fold
         await ensureRecovered();
         const active = await query('SELECT id FROM visitor_archives WHERE status IN (?) LIMIT 1', [ACTIVE_STATUSES]);
         if (active.length) throw httpError(409, 'An archive is already running.');
+        // The window that was confirmed says what happens to the leaves. Somebody else can have saved another choice since then
+        const shown = deleteAfter && criteria.types.includes('feedback') && req && req.body ? req.body.leaves : undefined;
+        if (shown !== undefined && shown !== settings.leaves) throw httpError(409, 'Somebody else changed the setting Leaves on the tree. No archive was started and nothing was deleted. Look at this window again, then start.', 'leaves');
         // whole seconds, like the TIMESTAMP columns it is compared with before the delete
         const collectedAt = new Date(Math.floor(Date.now() / 1000) * 1000);
         const selection = await collect(criteria, true, collectedAt);
