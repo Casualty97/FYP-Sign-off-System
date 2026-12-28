@@ -224,6 +224,27 @@ test('a label stays where it stood until another place is a lot better', () => {
     assert.equal(code.match(/L\.stood = null/g).length, 3);
 });
 
+test('the labels choose again from where all of them stand, not as if the others were gone', () => {
+    // two labels and two places. Each would like the left one, and b has it
+    const page = stageOf({ shapes: {}, labels: {} }), left = { from: 0, out: 0, cost: 0 }, right = { from: 1, out: 0, cost: 130 };
+    const boxes = [{ l: 0, t: 0, r: 40, b: 20 }, { l: 100, t: 0, r: 140, b: 20 }], line = { x: 0, y: 200, ex: 1, ey: 201 };
+    const [a, b] = [['a', right], ['b', left]].map(([key, stood]) => ({ key, ways: [left, right], stood })), all = [left, right].map((way, i) => ({ box: boxes[i], line, cost: way.cost, cover: 0, side: null, way }));
+    const spot = (r, L) => all.indexOf(r.at.get(L).p);
+    const stay = page.arrangeOnce([a, b], (L, i) => all[i], true), anew = page.arrangeOnce([a, b], (L, i) => all[i]);
+    assert.deepEqual([spot(stay, a), spot(stay, b)], [1, 0], 'both stay');
+    assert.deepEqual([spot(anew, a), spot(anew, b)], [0, 1], 'one after the other they would change places');
+    // a place that is no longer in the list (another size of the stage) is no place to start from
+    a.stood = { from: 9, out: 9 };
+    assert.equal(spot(page.arrangeOnce([a, b], (L, i) => all[i], true), b), 0);
+    // the first look is that one, once the labels stand somewhere
+    const own = box(400, 180, 460, 240), whole = stageOf({ shapes: { own }, labels: { own: {} } }), asked = [], once = whole.arrangeOnce;
+    whole.arrangeOnce = (order, placeOf, from) => { asked.push(from === true); return once(order, placeOf, from); };
+    whole.arrange();
+    whole.LABELS.get('own').stood = whole.LABELS.get('own').ways[0];
+    whole.arrange();
+    assert.deepEqual(asked, [false, true, false]);
+});
+
 test('a line does not run under another label, and a label over a third of another part is no good place', () => {
     // the only free room for a's label is above b's label, so its line would cross that label
     const page = stageOf({ shapes: {}, labels: {} }), way = { from: 0, out: 0, cost: 0 };

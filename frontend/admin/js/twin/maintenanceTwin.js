@@ -1088,9 +1088,11 @@ function clash(a, b) {
     return x > 0 && y > 0 ? BAD + 1000 + x * y : 0;
 }
 // one round: each label in turn takes its cheapest place beside the ones before it, and then each one looks again with all
-// the others in place. Returns the places, their summed cost and the label worst off
-function arrangeOnce(vis, placeOf) {
-    const at = new Map();
+// the others in place. stay: it starts with all of them where they stand now. Returns the places, their summed cost and the
+// label worst off
+function arrangeOnce(vis, placeOf, stay) {
+    const at = new Map(), same = (way, L) => way.from === L.stood.from && way.out === L.stood.out;
+    if (stay) for (const L of vis) { const i = L.stood ? L.ways.findIndex((way) => same(way, L)) : -1; if (i >= 0) at.set(L, { p: placeOf(L, i), cost: 0 }); }
     const take = (L) => {
         let best = null, cost = Infinity;
         for (let i = 0; i < L.ways.length && L.ways[i].cost < cost; i++) {
@@ -1102,7 +1104,7 @@ function arrangeOnce(vis, placeOf) {
                 if (M !== L) c += clash(p.box, o.p.box) + (meetsBox(p.line, o.p.box) ? CROSS : 0) + (meetsBox(o.p.line, p.box) ? CROSS : 0);
                 if (p.side !== null && o.p.side !== null && p.side !== o.p.side) c += SIDE;
             }
-            if (L.stood && (p.way.from !== L.stood.from || p.way.out !== L.stood.out)) c += STAY;
+            if (L.stood && !same(p.way, L)) c += STAY;
             if (c < cost) { cost = c; best = p; }
         }
         const moved = !at.has(L) || at.get(L).p !== best;
@@ -1130,13 +1132,13 @@ function noteBoxes() {
     return out;
 }
 // picks a place for every label; a label left without a good place chooses first in the next round, and the best of
-// four rounds is kept. Returns the summed cost and whether every label found a good place
+// four rounds is kept, or the places from before when they are still as good. Returns the summed cost and whether every label found a good place
 function arrange(notes = noteBoxes(), kinds = KIND) {
     let order = [...ORDER.map((k) => LABELS.get(k)), ...[...LABELS.values()].filter((L) => !ORDER.includes(L.key))].filter((L) => L && L.on);
-    let keep = null;
     // a place is worked out the first time a label looks at it, and most labels find a good one early in their list
     const shapes = outlines(), known = new Map(order.map((L) => [L, { near: [], at: [] }]));
     const placeOf = (L, i) => { const k = known.get(L); return k.at[i] || (k.at[i] = placeAt(L, L.ways[i], k.near, notes, shapes, kinds)); };
+    let keep = order.some((L) => L.stood) ? arrangeOnce(order, placeOf, true) : null;
     for (let round = 0; round < 4; round++) {
         const r = arrangeOnce(order, placeOf);
         // a round where every label found a good place wins over one where some label did not, whatever the totals
