@@ -44,7 +44,13 @@ function kiosk(seed) {
         return out.sort((a, b) => a[0] - b[0]);
     };
     const truth = { kiosk: spans(2, 2 * MIN, 2 * HOUR), save: spans(2, 2 * MIN, 2 * HOUR), email: spans(1, 10 * MIN, 3 * HOUR), tablet: spans(1, 5 * MIN, HOUR), database: spans(chance(0.5) ? 1 : 0, 2 * MIN, 30 * MIN) };
-    const asleep = spans(chance(0.6) ? 1 : 0, 10 * MIN, 4 * HOUR), events = [], health = [], walks = [], snaps = [], faults = [];
+    // a time in which no check runs. In half of them the fault of the evening ends in it, and another one begins before the first check
+    const unwatched = spans(chance(0.6) ? 1 : 0, 10 * MIN, 4 * HOUR);
+    for (const [from, to] of unwatched.filter(([a, b]) => b - a > HOUR && chance(0.5))) {
+        const key = ['kiosk', 'save', 'email', 'tablet'][Math.floor(rand() * 4)], two = [[Math.round(from - pick(12, 60) * MIN), Math.round(from + pick(1, 20) * MIN)], [Math.round(to - pick(1, 20) * MIN), Math.round(to + pick(12, 60) * MIN)]];
+        truth[key] = truth[key].filter(([a, b]) => !two.some(([x, y]) => a < y + 20 * MIN && b > x - 20 * MIN)).concat(two).sort((a, b) => a[0] - b[0]);
+    }
+    const events = [], health = [], walks = [], snaps = [], faults = [];
     const bad = (key, t) => !!inside(truth[key], t), KINDS = { kiosk: ['services', 'down'], email: ['services', 'down'], save: ['path', 'fault'], tablet: ['tablets', 'quiet'], database: ['services', 'down'] };
     const tell = (fault, look, t, type, detail) => events.push({ fault, look, t: whole(t), type, detail });
     const open = {}, fails = {}, seen = {}, last = {};
@@ -67,7 +73,7 @@ function kiosk(seed) {
     let mailDue = 0, tested = null, away = null;
     const every = { health: 5 * MIN, walk: pick(0, 1) < 0.7 ? 5 * MIN : 30 * MIN, look: MIN }, due = { health: START + 20 * SEC, walk: START + MIN, look: START + 90 * SEC };
     for (;;) {
-        const what = Object.keys(due).sort((a, b) => due[a] - due[b])[0], slept = inside(asleep, due[what]), t = slept ? slept[1] + due[what] % 7000 : due[what];
+        const what = Object.keys(due).sort((a, b) => due[a] - due[b])[0], slept = inside(unwatched, due[what]), t = slept ? slept[1] + due[what] % 7000 : due[what];
         if (t > START + LONG) break;
         due[what] = t + every[what] + Math.round(pick(0, 900));
         const gone = bad('database', t);
@@ -101,7 +107,7 @@ function kiosk(seed) {
     faults.forEach((f, i) => { f.id = i + 1; });
     const signOffs = Array.from({ length: SIGN_OFFS }, (_, i) => {
         // half of them close to something that began or ended
-        const edges = Object.values(truth).flat(2).concat(events.map((e) => e.t)), near = chance(0.5) && edges.length ? edges[Math.floor(rand() * edges.length)] + pick(-6 * MIN, 6 * MIN) : pick(START + 2 * HOUR, START + LONG - HOUR), t = Math.round(near);
+        const edges = Object.values(truth).flat(2).concat(unwatched.flat(), events.map((e) => e.t)), near = chance(0.5) && edges.length ? edges[Math.floor(rand() * edges.length)] + pick(-3 * MIN, 4 * MIN) : pick(START + 2 * HOUR, START + LONG - HOUR), t = Math.round(near);
         const failed = bad('database', t) || bad('save', t);
         return { id: i + 1, feedback_id: failed ? null : 100 + i, received_at: new Date(t), line_ms: 5, gate_ms: 2, save_ms: 60, reply_ms: 8, committed_at: failed ? null : new Date(t + 67), outcome: failed ? 'error' : 'saved', email_state: failed ? null : 'none', server: 'admin' };
     });
