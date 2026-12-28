@@ -287,22 +287,32 @@ router.put('/settings', auth.requireAuth, auth.requireAdmin, async (req, res) =>
             await checkPassword(req, body.password, 'settings');
         }
         const { warnings } = settingsReview.review(previous, settings, { now, state: runner.readAutomationState() }); // <Jun Kai/>
-        const before = settingsStore.read(), known = !settingsStore.note().problem;
+        const before = settingsStore.read(), known = !settingsStore.note().problem, moved = settings.folder !== before.folder;
         if (older(before)) return; // saved by somebody else while the password was checked
+        const still = `Nothing was saved${known ? `, so the archive folder is still ${before.folder || `the default folder (${files.DEFAULT_FOLDER})`}` : ''}.`;
+        // the text of a name is asked before anything is written. A folder with such a name from before the rule stops no other setting
+        const name = moved ? files.nameProblem(settings.folder) : null;
+        if (name) throw httpError(400, `${name} ${still}`, 'folder');
         // after the password, because the test makes a new folder. The same folder as before may fail: automatic archiving can be
         // switched off while a drive is away
-        let tested = {};
-        const { stays, theirs, stuck } = await settingsStore.writeTested(settings, async ({ folder }) => {
+        let tested = {}, yes = false;
+        const { saved, why } = await settingsStore.writeTested(settings, async (folder) => {
             tested = await folderTest.tryFolder(folder);
-            return !tested.problem || (!tested.place && folder === before.folder);
+            yes = !tested.problem || (!tested.place && !moved);
+            return yes;
         });
-        const why = tested.problem ? `${tested.problem} ` : '';
-        if (theirs) return res.status(409).json({ success: false, changed: [], error: `${why}Somebody else changed the archive settings while the folder was tested. Those are kept, and nothing of yours was saved. Load the page again (F5) to see them.` });
-        if (!stays) throw httpError(400, `${why}Nothing was saved${known ? `, so the archive folder is still ${before.folder || `the default folder (${files.DEFAULT_FOLDER})`}` : ''}.`, 'folder');
-        logAudit('VISITOR_ARCHIVE_SETTINGS', req.session.user.username, 'visitor_archive', 'settings', req);
-        folderTest.note(tested);
-        const report = await folderTest.savedReport(), folder = { ...report, testedNow: !tested.problem, made: Boolean(tested.made), notTested: stuck ? `${why}${stuck}` : report.problem ? null : tested.problem };
-        if (stuck || !expiring.length) return res.json({ success: true, settings, warnings, folder });
+        const reason = why || tested.problem ? `${why || tested.problem} ` : '';
+        if (saved === 'theirs') return res.status(409).json({ success: false, changed: [], error: `${reason}Somebody else changed the archive settings while the folder was tested. Those are kept, and nothing of yours was saved. Load the page again (F5) to see them.` });
+        if (saved === 'nothing') throw yes ? httpError(500, `${reason}${still}`) : httpError(400, `${reason}${still}`, 'folder');
+        if (saved === 'all' || moved) logAudit('VISITOR_ARCHIVE_SETTINGS', req.session.user.username, 'visitor_archive', 'settings', req);
+        folderTest.note(tested, moved && !yes);
+        if (saved !== 'all') {
+            const [title, error] = saved === 'unknown' ? ['It is not known what is saved', 'The archive settings file cannot be opened just now, so it could not be checked what is saved. Load the page again (F5) in a minute and look at the settings.']
+                : ['Only the new folder was saved', yes ? 'The folder works, but your other changes could not be saved. Only the new folder is saved now.' : 'The folder was refused, but the old settings file could not be put back. So the new folder is saved now, and your other changes are not.'];
+            return res.status(500).json({ success: false, title, error: error + (known || saved === 'unknown' ? '' : ' All others are the built in ones now.'), settings: settingsStore.read(), folder: await folderTest.savedReport() });
+        }
+        const report = await folderTest.savedReport(), folder = { ...report, testedNow: !tested.problem, made: Boolean(tested.made), notTested: report.problem ? null : tested.problem };
+        if (!expiring.length) return res.json({ success: true, settings, warnings, folder });
         const expired = await runner.expireFiles(settings.keepFiles, now, req.session.user.username, req);
         viewCache = null;
         res.json({ success: true, settings, expired, warnings, folder });
@@ -326,12 +336,12 @@ router.post('/folder-check', auth.requireAuth, auth.requireAdmin, async (req, re
     try {
         const { folder, saved } = req.body || {};
         if (saved !== true) return res.json({ success: true, folder: await folderTest.lookTyped(folder) });
-        const { settings, problem } = settingsStore.forRun();
+        const { settings, problem } = settingsStore.forRun('the folder was not tested');
         if (problem) throw httpError(503, problem);
         const tested = await folderTest.tryFolder(settings.folder);
         folderTest.note(tested);
         const report = await folderTest.savedReport();
-        res.json({ success: true, folder: { ...report, problem: report.problem || tested.problem } });
+        res.json({ success: true, folder: { ...report, problem: (report.stayed && tested.problem) || report.problem || tested.problem } });
     } catch (error) { fail(res, error, 'folder check'); }
 });
 

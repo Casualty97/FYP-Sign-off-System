@@ -2,6 +2,7 @@
 // Settings of the Visitor Data Archive page, kept in backend/data/visitor-archive-settings.json (seeded from backend/config/defaults).
 // <Jun Kai start>
 const { isDeepStrictEqual } = require('util');
+const { readBytes } = require('../../core/jsonFile');
 const settingsFiles = require('../../core/settingsFile');
 const files = require('./visitorFiles');
 
@@ -95,19 +96,19 @@ function readFile() {
     };
 }
 
-// While the folder of a save is tested: the settings from before and their note. The file holds the new ones, which may still be taken back.
+// While the folder of a save is tested: the settings from before and their note. The file names the new folder, which may still be taken back.
 // So everybody else goes on with those from before, no archive starts, no old archive file is deleted, and nobody else saves
 let trial = null;
 
-// The settings for a run, or why no archive may be made and no archive file deleted now, in words for staff
-function forRun() {
+// The settings for a run, or why no archive may be made and no archive file deleted now, in words for staff. so: what was not done because of that
+function forRun(so = 'no archive was started and nothing was deleted') {
     const settings = read();
-    if (trial) return { settings, status: 409, problem: 'The archive settings are being saved just now, so no archive was started and nothing was deleted. Try again in a few seconds.' };
+    if (trial) return { settings, status: 409, problem: `The archive settings are being saved just now, so ${so}. Try again in a few seconds.` };
     const state = file.state();
     if (state === 'ok') return { settings, problem: null };
     const why = state === 'unreadable' ? 'could not be opened just now' : state === 'wrong' ? 'holds a value that cannot be used' : 'could not be read';
     const next = state === 'unreadable' ? 'Try again in a minute.' : 'Check the settings on the Visitor Data Archive page and save them, then start the archive again.';
-    return { settings, problem: `The archive settings file ${why}, so no archive was started and nothing was deleted. ${next}` };
+    return { settings, problem: `The archive settings file ${why}, so ${so}. ${next}` };
 }
 
 // Each check returns { value } or { error, field } (field is the dotted settings key the page highlights)
@@ -215,32 +216,49 @@ function write(settings) {
     return settings;
 }
 
-// Saves the settings and then asks test() about them as they are read back from the file: true when they stay. If not, the file from before
-// is put back, but only while it still holds exactly these settings. One save at a time, or a refused one could be the settings from before
-// of the next. Gives { stays }, { theirs } when somebody else changed the file meanwhile, or { stays, stuck } with the reason why they had to stay
-async function writeTested(settings, test) {
+// The bytes of the file, null when there is none, undefined when it cannot be opened now
+function bytesNow() {
+    try { return readBytes(file.entry.file); } catch (error) { return error.code === 'ENOENT' ? null : undefined; }
+}
+
+// Saves in two steps, because the server can end in between. First only a new folder is written, with all other values as they were, so a shorter
+// keep time never counts before anybody got an answer. Then accepts() gets the folder as the file names it. After a yes the other values are
+// written, after a no the file from before is put back. Each step only while the file holds exactly what this save left there. One save at a
+// time, or a refused folder could be the one from before of the next. Gives { saved: 'all', 'nothing', 'theirs' (somebody else changed the
+// file), 'folder' (only that one, because the old file could not be put back) or 'unknown' (the file cannot be opened), why: the words of a write that failed }
+async function writeTested(settings, accepts) {
     if (trial) throw Object.assign(new Error('Another save of the archive settings is being tested just now, so this one was not saved. Try again in a few seconds.'), { status: 409 });
-    const before = { settings: read(), note: file.note() }, { kept } = file.entry, ours = JSON.parse(JSON.stringify(settings));
-    const undo = file.save(settings);
+    const before = { settings: read(), note: file.note() }, { kept } = file.entry;
+    // nobody saved the values that a file which cannot be used seems to hold. With the built in ones no archive starts by itself and no file is deleted
+    const first = settings.folder === before.settings.folder ? null : { ...(before.note.problem ? DEFAULTS : before.settings), folder: settings.folder };
+    const undo = first ? file.save(first) : () => {};
+    const ours = first ? file.entry.kept : bytesNow();
+    if (ours === undefined) throw Object.assign(new Error('The archive settings file could not be saved, because another program has it open. Try again in a minute.'), { status: 500 });
+    // one step with the file. A virus scanner can hold a new file for a moment, so it is tried for about a second
+    const step = async (work) => {
+        for (const end = performance.now() + 1000; ; await new Promise((resolve) => setTimeout(resolve, 200))) {
+            const now = bytesNow();
+            let why = null;
+            if (now !== undefined) {
+                if (now && ours ? !now.equals(ours) : now !== ours) return { saved: 'theirs' };
+                try { work(); return { saved: 'all' }; } catch (error) { why = error.message; }
+            }
+            if (performance.now() > end) return why ? { saved: 'folder', why } : { saved: 'unknown' };
+        }
+    };
     trial = before;
     try {
-        let broken = null, stuck = null;
-        const stays = await test(readFile()).catch((error) => { broken = error; return false; });
-        for (let tries = 5; ; tries--) {
-            const now = file.lastGood(), state = file.state();
-            if (state !== 'unreadable' && !(state === 'ok' && isDeepStrictEqual(now, ours))) {
-                if (state !== 'ok') file.entry.kept = kept; // or the refused ones would count as the settings read last
-                return { theirs: true };
-            }
-            if (stays) return { stays };
-            stuck = state === 'unreadable' ? 'The archive settings file could not be opened just now, so the settings from before could not be put back. The new settings stay saved.' : null;
-            try { if (!stuck) undo(); } catch (error) { stuck = error.message; }
-            if (!stuck || !tries) break;
-            await new Promise((resolve) => setTimeout(resolve, 200)); // a virus scanner can hold a new file for a moment
+        let broken = null;
+        const yes = await accepts(readFile().folder).catch((error) => { broken = error; return false; });
+        let end = yes ? await step(isDeepStrictEqual(first, settings) ? () => {} : () => file.save(settings)) : null;
+        const why = end && end.why;
+        if (!yes || why) {
+            end = await step(undo);
+            if (end.saved === 'all') end.saved = 'nothing';
         }
-        if (stuck) return { stays: true, stuck };
-        if (broken) throw broken;
-        return { stays };
+        if (end.saved === 'theirs') file.entry.kept = kept; // or a refused folder would count as the one read last
+        if (end.saved === 'nothing' && broken) throw broken;
+        return { saved: end.saved, why };
     } finally { trial = null; }
 }
 

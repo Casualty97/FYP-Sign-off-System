@@ -896,6 +896,14 @@ async function vaConfirmRisk(settings) {
 }
 // <Jun Kai end>
 
+function vaShowSaved(settings, folder) {
+    if (vaSaveConfirm) vaEndConfirm();
+    vaData.settings = settings;
+    vaFillForm(settings);
+    vaData.folder = folder;
+    vaRenderFolderStatus(folder);
+}
+
 // a save that would delete archive files answers 409 with the count; the save bar then asks for the password
 async function vaPutSettings(settings, password) {
     const buttons = [document.getElementById('va-save-btn'), document.getElementById('va-confirm-btn')];
@@ -903,11 +911,7 @@ async function vaPutSettings(settings, password) {
     try {
         const data = await vaRequest('/api/admin/visitor-archive/settings', 'PUT', password ? { ...settings, password } : settings);
         const expired = data.expired ? Number(data.expired.count) || 0 : 0;
-        if (vaSaveConfirm) vaEndConfirm();
-        vaData.settings = data.settings || settings;
-        vaFillForm(vaData.settings);
-        vaData.folder = data.folder;
-        vaRenderFolderStatus(data.folder);
+        vaShowSaved(data.settings || settings, data.folder);
         const { problem, testedNow, notTested, made } = data.folder || {};
         const tested = notTested ? ` ${notTested}` : problem ? ' The archive folder has a problem, see Storage.' : made ? ` The archive folder was not there, so the server made it: ${data.folder.path}` : testedNow ? ' A test file was written into the archive folder.' : '';
         const text = `Archive settings saved.${expired ? ` ${vaPlural(expired, 'archive file')} deleted.` : ''}${tested}`;
@@ -916,7 +920,11 @@ async function vaPutSettings(settings, password) {
         vaLoad();
     } catch (error) {
         const target = vaFieldTarget(error.field);
-        if (error.status === 409 && error.body && error.body.expiring) {
+        if (error.body && error.body.settings) { // only a part was saved, or nobody knows
+            vaShowSaved(error.body.settings, error.body.folder);
+            uiAlert({ title: error.body.title, message: error.message });
+            vaLoad();
+        } else if (error.status === 409 && error.body && error.body.expiring) {
             vaStartConfirm(settings, error.body.expiring);
         } else if (vaSaveConfirm && (error.status === 403 || error.status === 429 || error.field === 'password')) {
             vaPasswordError('va-confirm-password', error.message);

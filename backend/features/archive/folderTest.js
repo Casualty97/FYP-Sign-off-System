@@ -7,6 +7,7 @@ const os = require('os');
 const path = require('path');
 const paths = require('../../core/paths');
 const db = require('../../core/db');
+const answerLimit = require('../../core/answerLimit');
 const { readJson, writeJsonAtomic } = require('../../core/jsonFile');
 const settingsStore = require('./visitorSettings');
 const files = require('./visitorFiles');
@@ -92,9 +93,11 @@ async function lookTyped(folder) {
 }
 
 // For staff. The code is for the person who looks after the kiosk
-function whyNot(folder, { code = 'no code', message, late, gone }) {
+function whyNot(folder, { code = 'no code', message, late, gone, link }) {
     if (late) return `it ${SILENT}`;
     if (gone) return message;
+    if (link) return `${link} leads to a folder that is not there any more (${code}). Connect its drive or put that folder back, or choose another folder.`;
+    if (code === 'EBUSY') return `another program has this folder or a file in it open (${code}). Close it and try again, or choose another folder.`;
     if (['EEXIST', 'ENOTDIR'].includes(code)) return `the path leads to a file and not to a folder (${code}). Choose another folder.`;
     if (code === 'ENOSPC') return `the drive is full (${code}). Make room on it, or choose a folder on another drive.`;
     if (code === 'CHANGED') return `a test file came back changed (${code}). The drive may be damaged, so choose a folder on another drive.`;
@@ -115,9 +118,18 @@ async function realWay(folder, turns = 100) {
 // The folders that are gone and still hold archive files, as the history says. unsure: its drive did not answer in time
 // limit: how long somebody waits for the database. An archive waits as long as it takes
 async function goneFolders(limit) {
-    const [rows] = await db.pool.promise().query({ sql: "SELECT DISTINCT folder FROM visitor_archives WHERE file_state = 'present' AND folder IS NOT NULL", timeout: limit });
+    const sql = "SELECT DISTINCT folder FROM visitor_archives WHERE file_state = 'present' AND folder IS NOT NULL";
+    const rows = limit ? await new Promise((resolve, reject) => { answerLimit.ask(db.pool, sql, [], limit, (error, found) => (error ? reject(error) : resolve(found))); }) : (await db.pool.promise().query(sql))[0];
     const answers = await askAll(rows.map((row) => row.folder), async (folder) => (await fs.promises.stat(folder).then(() => false, isGone) ? { folder, real: await realWay(folder) } : null));
     return rows.map(({ folder }) => (answers.has(folder) ? answers.get(folder) : { folder, real: path.resolve(folder), unsure: true })).filter(Boolean);
+}
+
+// The link in this path whose folder is gone, or null: a junction to a folder that was moved away
+async function deadLink(folder) {
+    for (let one = folder, up; (up = path.dirname(one)) !== one; one = up) {
+        if (await fs.promises.readlink(one).then(() => fs.promises.stat(one)).then(() => false, ({ code, syscall }) => syscall === 'stat' && isGone({ code }))) return one;
+    }
+    return null;
 }
 
 // Before a run and for a test: makes the folder when it is not there, and tries a small file. An empty new folder in the place of one
@@ -129,7 +141,11 @@ async function prepare(target, gone, job = {}) {
         if (!files.isInside(one.unsure ? target : real, one.real) || (one.unsure && await files.pathExists(one.folder))) continue;
         throw Object.assign(new Error(`${one.folder} is not there any more, and it held archive files. Connect its drive or put the folder back, then try again. Or choose another folder.`), { gone: true });
     }
-    return job.over ? null : files.prepareFolder(target);
+    if (job.over) return null;
+    try { return await files.prepareFolder(target); } catch (error) {
+        if (['EEXIST', 'ENOTDIR', 'ENOENT'].includes(error.code) && !job.over) error.link = await deadLink(target);
+        throw error;
+    }
 }
 
 // Writes a small file into the folder, reads it and deletes it. A system admin may choose any folder on a drive of this PC, so the server
@@ -159,10 +175,12 @@ async function tryFolder(folder) {
 const noteFile = () => paths.dataFile('visitor-archive-folder.json');
 let unwritten = null; // a try that could not be noted, so that an older note does not say Ready
 
-function note({ folder, error }) {
+// stayed: a save was refused because of this folder, but the one from before could not be put back
+const STAYED = 'The server refused this folder but could not put the old one back, so this one is saved now. Choose another folder and save, or press Check folder for the reason.';
+function note({ folder, error }, stayed = false) {
     const now = savedTarget();
-    if (folder !== now) return;
-    unwritten = { folder: now, at: new Date().toISOString(), problem: error ? whyNot(now, error) : null, pc: os.hostname() };
+    if (folder !== now && !stayed) return;
+    unwritten = { folder: now, at: new Date().toISOString(), problem: stayed ? STAYED : error ? whyNot(now, error) : null, pc: os.hostname(), ...(stayed && { stayed }) };
     try {
         writeJsonAtomic(noteFile(), unwritten);
         unwritten = null;
@@ -175,6 +193,7 @@ async function savedReport() {
     const last = unwritten || readJson(noteFile(), null) || {}, at = new Date(Date.parse(last.at));
     const counts = last.folder === target && last.pc === os.hostname() && at <= new Date() && [null, `${last.problem}`].includes(last.problem);
     const report = { ...await look(folder), saved: true, testedAt: counts && !last.problem ? at.toISOString() : null };
+    if (counts && last.problem && last.stayed === true) return { ...report, failed: true, stayed: true, problem: last.problem };
     if (report.problem || !counts || !last.problem) return report;
     const when = at.toLocaleString('en-SG', { timeZone: 'Asia/Singapore', day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true });
     return { ...report, failed: true, problem: `On ${when} the server could not use the folder ${target}: ${last.problem} Press Check folder to test it again.` };

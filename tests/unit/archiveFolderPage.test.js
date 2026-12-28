@@ -283,6 +283,19 @@ test('a save that lost against another one says so, and nothing looks saved', as
     }
 });
 
+test('a save of which only the folder stayed: the page shows what is saved now, says it in a box and keeps the words in Storage', async () => {
+    const STAYS = 'The server refused this folder but could not put the old one back, so this one is saved now.';
+    const folder = { ...saved('E:\\New'), testedAt: null, problem: STAYS, failed: true };
+    const page = await opened('C:\\Old', { [SETTINGS]: { status: 500, success: false, title: 'Only the new folder was saved', error: 'Your other changes are not.', settings: settingsWith('E:\\New'), folder }, [OVERVIEW]: [overview('C:\\Old'), overview('E:\\New', folder)] }), boxes = [];
+    page.ctx.uiAlert = (box) => boxes.push({ ...box });
+    await saveFolder(page, 'E:\\New');
+    assert.deepEqual([boxes, page.toasts], [[{ title: 'Only the new folder was saved', message: 'Your other changes are not.' }], []]);
+    for (let n = 0; n < 2; n++) {
+        assert.deepEqual([page.part('va-folder').value, page.part('va-savebar').hidden, vm.runInContext('vaData.settings.folder', page.ctx), page.status()[1]], ['E:\\New', true, 'E:\\New', STAYS]);
+        await page.load();
+    }
+});
+
 test('a refused folder stays in the box with the reason, through every refresh', async () => {
     const page = await opened('C:\\Old', { [CHECK]: { success: true, folder: typed('D:\\Archives') }, [SETTINGS]: { status: 400, success: false, field: 'folder', error: REFUSED } });
     page.type('D:\\Archives');
