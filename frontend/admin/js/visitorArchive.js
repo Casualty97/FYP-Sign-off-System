@@ -108,6 +108,8 @@ function vaDayText(day) {
     return m ? `${Number(m[3])} ${VA_MONTHS[Number(m[2]) - 1]} ${m[1]}` : '–';
 }
 
+// a date or a number stays with its words: a line only breaks after a comma, as in "26 Dec 2026," and "10:55 pm"
+const vaWhole = (text) => String(text).replace(/ /g, '\u00a0').replace(/,\u00a0/g, ', ');
 const vaToday = () => vaSgt(Date.now()).iso;
 const vaNum = (n) => Number(n || 0).toLocaleString('en-SG');
 const vaPlural = (n, one, many) => `${vaNum(n)} ${Number(n) === 1 ? one : many || `${one}s`}`;
@@ -411,12 +413,13 @@ function vaRenderSummary() {
     vaSetText('va-auto-hint', failing ? `Not working since ${vaDateTime(auto.failingSince)}. ${vaSentence((auto.lastResult || {}).error || 'The records were not archived')} ${next}` : next);
 
     const last = d.lastRun;
+    document.getElementById('va-last-value').classList.toggle('is-date', !!last); // a date needs more room in its tile than "None yet"
     if (!last) {
         vaSetText('va-last-value', 'None yet');
         vaSetText('va-last-hint', 'No archive has been made');
     } else {
         const size = last.file && last.file.size ? `, ${vaBytes(last.file.size)}` : '';
-        vaSetText('va-last-value', vaDateTime(last.finishedAt || last.startedAt));
+        vaSetText('va-last-value', vaWhole(vaDateTime(last.finishedAt || last.startedAt)));
         vaSetText('va-last-hint', `${vaRecordTotal(last.counts || {}).text}${size} · ${(VA_STATUS[last.status] || ['muted', last.status])[1]}`);
     }
 
@@ -1172,9 +1175,9 @@ function vaRunRow(run) {
     const when = vaDateTime(run.startedAt);
     const action = (name, icon, label, danger) => `<button type="button" class="ui-btn ui-btn-icon${danger ? ' ui-danger' : ''}" data-va-action="${name}" data-run="${escapeHtmlSafe(run.id)}" aria-label="${escapeHtmlSafe(`${label}, archive of ${when}`)}" title="${label}"${present || (danger && vaIsLeft(run)) ? '' : ' disabled'}>${vaIcon(icon)}</button>`;
     return `<tr data-run="${escapeHtmlSafe(run.id)}">`
-        + `<td class="ui-time va-nowrap">${escapeHtmlSafe(when)}</td>`
-        + `<td>${escapeHtmlSafe(run.trigger === 'automatic' ? 'Automatic' : run.startedBy || '–')}</td>`
-        + `<td class="va-nowrap" title="${escapeHtmlSafe(vaCountsText(c))}">${escapeHtmlSafe(vaRecordsText(c))}${leaves ? `<div class="ui-muted va-row-note">${escapeHtmlSafe(leaves)}</div>` : ''}</td>`
+        + `<td class="ui-time">${escapeHtmlSafe(vaWhole(when))}</td>`
+        + `<td class="va-who">${escapeHtmlSafe(run.trigger === 'automatic' ? 'Automatic' : run.startedBy || '\u2013').replace(/[._@-]/g, '$&<wbr>')}</td>`
+        + `<td title="${escapeHtmlSafe(vaCountsText(c))}">${escapeHtmlSafe(vaWhole(vaRecordsText(c)))}${leaves ? `<div class="ui-muted va-row-note">${escapeHtmlSafe(leaves)}</div>` : ''}</td>`
         + `<td class="va-num">${file.size ? escapeHtmlSafe(vaBytes(file.size)) : '<span class="ui-muted">–</span>'}</td>`
         + `<td>${uiPill(tone, word)}${fileNote ? `<div class="ui-muted va-row-note">${fileNote}</div>` : ''}${note}</td>`
         + `<td><div class="ui-actions">${action('view', 'eye', 'View records')}${action('download', 'download', 'Download')}${action('verify', 'search', 'Check file')}${action('delete', 'trash', 'Delete file', true)}</div></td>`
@@ -1259,7 +1262,7 @@ function vaShowMoreHistory() {
     vaLoad();
 }
 
-// on a phone the table scrolls sideways; a fade on the right edge shows there is more
+// in a narrow window the table scrolls sideways; a fade on the right edge shows there is more
 function vaUpdateTableFade() {
     const wrap = document.getElementById('va-history-wrap');
     wrap.classList.toggle('has-more', wrap.scrollWidth - wrap.clientWidth - wrap.scrollLeft > 2);
