@@ -4,6 +4,7 @@
 // are joined by two streams, so no port is opened and no real database can be reached.
 // answer(sql, tell) says what a statement gets: { code, message } is an error, a list gives rows, 'silent' is no answer (it
 // can still come with tell(answer)), anything else means "done". answer gets the number of the connection too, as MySQL's own.
+const { AsyncResource } = require('async_hooks');
 const { Duplex } = require('stream');
 const mysql = require('mysql2');
 
@@ -12,7 +13,9 @@ const column = (name, value) => ({ catalog: 'def', schema: 's', table: 't', orgT
 
 // What is written at one end comes out of the other a moment later, as on a real connection
 function joinedStreams() {
-    const end = () => new Duplex({ read() {}, write(bytes, encoding, done) { setImmediate(() => { this.other.bytesRead += bytes.length; this.other.push(bytes); }); done(); } });
+    // and, as there, everything that arrives belongs to the request that opened the connection, not to the one that asked
+    const arrive = AsyncResource.bind((end, bytes) => { end.bytesRead += bytes.length; end.push(bytes); });
+    const end = () => new Duplex({ read() {}, write(bytes, encoding, done) { setImmediate(() => arrive(this.other, bytes)); done(); } });
     const [driver, database] = [end(), end()].map((stream) => Object.assign(stream, { bytesRead: 0 }));
     driver.other = database;
     database.other = driver;

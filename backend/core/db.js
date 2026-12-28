@@ -140,6 +140,7 @@ function testConnection(waited = 0, refused = 0) {
 testConnection();
 
 // =================== 3. SQLITE-COMPATIBLE WRAPPER FUNCTIONS =================== 
+const requestFaults = require('./requestFaults'); // <Jun Kai/> an error in a callback ends its request, not the admin server
 // Execute query and return single row (mimics SQLite db.get)
 function get(sql, params, callback) {
     // Handle missing callback
@@ -147,6 +148,7 @@ function get(sql, params, callback) {
         console.error('⚠️ db.get() called without callback');
         return;
     }
+    callback = requestFaults.guard(callback); // <Jun Kai/>
     
     pool.query(sql, params, (error, results) => {
         if (error) {
@@ -164,6 +166,7 @@ function all(sql, params, callback) {
         console.error('⚠️ db.all() called without callback');
         return;
     }
+    callback = requestFaults.guard(callback); // <Jun Kai/>
     
     pool.query(sql, params, (error, results) => {
         if (error) {
@@ -186,6 +189,7 @@ function run(sql, params, callback) {
         });
         return;
     }
+    callback = requestFaults.guard(callback); // <Jun Kai/>
     
     pool.query(sql, params, function(error, results) {
         if (error) {
@@ -212,6 +216,8 @@ const answerLimit = require('./answerLimit'); // <Jun Kai/> how long a sign off 
 function withTransaction(work, done) {
     const trace = traceContext.current(); // <Jun Kai/> read here: a pooled connection calls back in the context of another request
     // <Jun Kai start>
+    const request = requestFaults.current(); // read here too
+    done = requestFaults.guard(done);
     let answerMs = answerLimit.LIMITS.answerMs;
     answerLimit.connectionOf(pool, answerMs, (connErr, connection) => {
         if (connErr) return done(connErr);
@@ -265,22 +271,29 @@ function withTransaction(work, done) {
             done(commitErr);
         };
         // <Jun Kai end>
-        // <Jun Kai start>
+        // <Jun Kai start> an error in a callback of a page's transaction takes the transaction back, so its connection is free
+        // again. It is told here, because not every caller prints the error it gets. Only for tx and work: an error in a callback of
+        // db.get() or of a second transaction ends the request, and the transaction it was asked in stays open. Nothing does that
+        const own = (callback) => requestFaults.guardFor(request, callback, (thrown) => {
+            if (finished) return requestFaults.fail(request, thrown);
+            requestFaults.tell(request, thrown);
+            finish(thrown);
+        });
         // answerWithin(ms): from now on each statement has a limit too. A sign off sets it. Other work can wait long for a lock
         // or delete many rows, so it has none
         const tx = {
             answerWithin: (ms) => { answerMs = ms; },
             run: (sql, params, callback) => connection.query(sql, params, limited((error, results) => {
-                if (error) return callback.call({ lastID: null, changes: 0 }, error);
-                callback.call({ lastID: results.insertId || null, changes: results.affectedRows || 0 }, null);
+                if (error) return own(callback).call({ lastID: null, changes: 0 }, error);
+                own(callback).call({ lastID: results.insertId || null, changes: results.affectedRows || 0 }, null);
             })),
-            get: (sql, params, callback) => connection.query(sql, params, limited((error, results) => callback(error, error ? null : (results[0] || null)))),
-            all: (sql, params, callback) => connection.query(sql, params, limited((error, results) => callback(error, error ? null : results)))
+            get: (sql, params, callback) => connection.query(sql, params, limited((error, results) => own(callback)(error, error ? null : (results[0] || null)))),
+            all: (sql, params, callback) => connection.query(sql, params, limited((error, results) => own(callback)(error, error ? null : results)))
         };
         connection.beginTransaction(limited((txErr) => {
             if (txErr) { giveBack(txErr); return done(txErr); }
             answerMs = 0;
-            try { work(tx, finish); } catch (thrown) { finish(thrown); }
+            try { own(work)(tx, finish); } catch (thrown) { finish(requestFaults.asError(thrown)); }
         }));
         // <Jun Kai end>
     });
@@ -293,7 +306,8 @@ module.exports = {
     get,            // SQLite-compatible get()
     all,            // SQLite-compatible all()
     run,            // SQLite-compatible run()
-    query: (sql, params, callback) => pool.query(sql, params, callback),
+    // <Jun Kai/> the callback is the last value, with or without params
+    query: (...args) => pool.query(...args.map((arg) => (typeof arg === 'function' ? requestFaults.guard(arg) : arg))),
 
     withTransaction,
     // <Jun Kai start>
@@ -306,7 +320,7 @@ module.exports = {
     late,
     answers,
     // the same questions as all() and get(), with the limit of a sign off (answerLimit.js)
-    allInTime: (sql, params, callback) => answerLimit.ask(pool, sql, params, answerLimit.LIMITS.answerMs, callback),
-    getInTime: (sql, params, callback) => answerLimit.ask(pool, sql, params, answerLimit.LIMITS.answerMs, (error, rows) => callback(error, error ? null : (rows[0] || null)))
+    allInTime: (sql, params, callback) => answerLimit.ask(pool, sql, params, answerLimit.LIMITS.answerMs, requestFaults.guard(callback)),
+    getInTime: (sql, params, callback) => answerLimit.ask(pool, sql, params, answerLimit.LIMITS.answerMs, requestFaults.guard((error, rows) => callback(error, error ? null : (rows[0] || null))))
     // <Jun Kai end>
 };

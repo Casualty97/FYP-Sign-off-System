@@ -245,6 +245,45 @@ test('other work may take as long as it needs for a statement: an archive that d
     assert.equal(await done, 1);
 });
 
+test('an error in a callback of an admin page while MySQL is silent: one answer, one line in the log, nothing saved, and the connection does not stay taken', async (t) => {
+    const log = t.mock.method(console, 'error', () => {}).mock;
+    const oops = () => { throw new Error('in the middle'); };
+    const insert = (then) => (tx, finish) => tx.run('INSERT INTO questions VALUES (1)', [], () => then(tx, finish));
+    for (const [name, mute, work, status, commits] of [
+        ['thrown at once, no answer to the ROLLBACK', /^ROLLBACK/, insert(oops), 500, 0],
+        ['thrown later, no answer to the ROLLBACK', /^ROLLBACK/, insert(async () => { await null; oops(); }), 500, 0],
+        ['no answer to the look for busy connections, so the work does not start', /PROCESSLIST/, insert(oops), 500, 0],
+        ['thrown after the end, no answer to the COMMIT', COMMIT, insert((tx, finish) => { finish(null, 1); oops(); }), 500, 1],
+        ['thrown in the last step, after a COMMIT without an answer', COMMIT, insert((tx, finish) => finish(null, 1)), 500, 1]
+    ]) {
+        const kiosk = open({ otherCommitMs: 80 });
+        const faults = require('../../backend/core/requestFaults');
+        const db = require('../../backend/core/db');
+        const ends = [];
+        kiosk.app.post('/page', faults.watch, (req, res) => db.withTransaction(work, (error) => {
+            ends.push(error?.message);
+            if (name.startsWith('thrown in the last step')) oops();
+            if (!res.headersSent) res.status(error ? 500 : 200).json({ error: error?.message });
+        }));
+        const looks = /PROCESSLIST/.test(mute);
+        if (looks) { // a silence before, so that MySQL is asked. Other work asks the same, so no such question is answered
+            Object.assign(kiosk.mysql, { mute: COMMIT, times: 1 });
+            await kiosk.signOff();
+        }
+        const before = kiosk.count(COMMIT);
+        Object.assign(kiosk.mysql, { mute, times: looks ? Infinity : 1 });
+        log.resetCalls();
+        const answer = await request(kiosk, 'POST', '/page', { body: {} });
+        await new Promise((resolve) => { setTimeout(resolve, 250); });
+        const failed = log.calls.filter((call) => String(call.arguments[0]).includes('/page failed:'));
+        assert.deepEqual([answer.hung, answer.status, ends.length, kiosk.count(COMMIT) - before], [undefined, status, 1, commits], `${name} ${answer.text}`);
+        assert.equal(failed.length, looks ? 0 : 1, `${name}: ${failed.length} lines`);
+        kiosk.mysql.mute = null;
+        kiosk.mysql.hangs.clear();
+        assert.equal((await kiosk.signOff()).status, 200, `${name}: the next sign off is saved`);
+    }
+});
+
 test('other work that is taken back: a ROLLBACK without an answer does not keep it open for ever', async () => {
     const kiosk = open({ otherCommitMs: 80 });
     const { withTransaction } = require('../../backend/core/db');

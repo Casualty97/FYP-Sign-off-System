@@ -323,7 +323,7 @@ test('the package holds every file that the two servers load with a plain requir
 const FINGERPRINTS = {
     'ci.yml': {
         'head': 'c97ba25f491b',
-        'changes': '53f459bef15e',
+        'changes': '4941c9eca7d5',
         'pr-rules': 'c0b55568ab76',
         'secret-scan': '097c3b5b069e',
         'static': 'cc4099492bb0',
