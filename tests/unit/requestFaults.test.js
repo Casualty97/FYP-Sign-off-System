@@ -163,6 +163,7 @@ test('every helper of the database is covered, also when the callback fails late
     const ways = {
         get: (callback) => db.get('SELECT 1', [], callback), all: (callback) => db.all('SELECT 1', [], callback), run: (callback) => db.run('UPDATE questions SET id = 1', [], callback),
         query: (callback) => db.query('SELECT 1', [], callback),
+        getInTime: (callback) => db.getInTime('SELECT 1', [], callback), allInTime: (callback) => db.allInTime('SELECT 1', [], callback),
         'tx.get': (callback) => db.withTransaction((tx) => tx.get('SELECT 1', [], callback), no),
         'tx.all': (callback) => db.withTransaction((tx) => tx.all('SELECT 1', [], callback), no),
         'tx.run': (callback) => db.withTransaction((tx) => tx.run('UPDATE questions SET id = 1', [], callback), no),
