@@ -570,7 +570,7 @@ test('the panel keeps the whole help while it has begun, also when one check doe
     look();
     assert.deepEqual(said(), ['Fault is over', '', false], 'nobody has begun it');
     const other = await openPage(await world());
-    other.next.POST.push('lost');
+    other.next.POST.push('fail');
     await other.go('guide-checks');
     assert.equal(other.run('maintenanceGuide.begun(id, miData(id))'), true, 'a press without a clear answer');
     // the first press is out: what it brings, or why it was refused, has its place

@@ -418,23 +418,24 @@ test('the number is worked out again with every newer state of the server, and a
     await (await ask(mail('found'))).answer({ success: true, incidents: [mail('found')] });
     await late.answer({ success: true, incidents: [mail('gone')] });
     assert.equal(number(p), '1 amber');
-    // the open page has the word there, and before the first status of another page there is nothing to say
-    await p.open();
-    p.run("mtLoad('overview')");
-    await p.last(OVERVIEW).answer({ error: 'x' }, 500);
-    const unread = p.button().join(), first = browser();
-    p.run('loadIncidents(true)');
-    await p.last('/aiops/status').answer({ success: true, status: {} });
-    await p.last(LIST).answer({ success: true, incidents: [] });
-    assert.equal(p.button().join(), unread);
-    p.leave();
-    first.run('refreshIncidentsBadge(true)');
-    await first.last('/aiops/status').answer({ success: true, status: { counts: { open: 0 } } });
-    assert.equal(first.button()[1], '');
     // a list that never comes: after 8 seconds the count of the status stands there
     await ask(gone);
     await p.pass(8000);
     assert.equal(number(p), '1 red');
+});
+
+test('a new list says nothing in the header button on the open page, nor before the first status of another page', QUICK, async () => {
+    const p = await goodPage(), first = browser();
+    p.run("mtLoad('overview')");
+    await p.last(OVERVIEW).answer({ error: 'x' }, 500);
+    const unread = p.button().join();
+    p.run('loadIncidents(true)');
+    await p.last('/aiops/status').answer({ success: true, status: {} });
+    await p.last(LIST).answer({ success: true, incidents: [] });
+    assert.deepEqual([p.button().join(), p.button()[0]], [unread, 'off']);
+    first.run('refreshIncidentsBadge(true)');
+    await first.last('/aiops/status').answer({ success: true, status: { counts: { open: 0 } } });
+    assert.equal(first.button()[1], '');
 });
 
 test('a health request that hangs or fails takes the green off its boxes at once', QUICK, async () => {
