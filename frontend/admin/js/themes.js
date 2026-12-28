@@ -1303,11 +1303,14 @@ function themeSay(text, kind = 'ok') {
     box.hidden = !text;
 }
 
+// what every page shows with these settings, to tell a changed colour from one that was changed back
+const themeShown = (all) => JSON.stringify(themeConfig.sections.map(({ id }) => [all[id]?.useGlobal !== false, { ...all.global?.colors, ...(all[id]?.useGlobal === false && all[id].colors) }])).toLowerCase().replace(/(#[0-9a-f]{6})ff"/g, '$1"');
 function themeMarkUnsaved(on) {
-    themeUnsaved = !!on;
+    themeUnsaved = !!on && themeShown(themeSettings) !== themeShown(JSON.parse(themeRead));
     const button = document.getElementById('theme-save-btn');
     if (button) button.classList.toggle('has-changes', themeUnsaved);
     if (themeUnsaved) themeSay('You have colour changes that are not saved yet. Save colour changes keeps them.', 'warn');
+    else if (on) themeSay('');
 }
 
 // the colours a page really shows: its own, or the overall ones while it follows the overall theme
@@ -2236,7 +2239,9 @@ async function loadSavedThemes() {
         console.log(`✅ Loaded ${savedThemesCache.length} saved themes`);
         
         // Update UI
+        const box = document.getElementById('rename-theme-input'), had = document.activeElement === box; // <Jun Kai/> a new name stays open when the list comes late
         updateSavedThemesUI();
+        if (box && box.value.trim() !== unsavedWas(box)) { document.querySelector(`.theme-saved-card[data-theme-id="${box.closest('[data-theme-id]').dataset.themeId}"] .theme-saved-foot`)?.replaceChildren(box.form); if (had) box.focus(); } // <Jun Kai/>
         
         return savedThemesCache;
         
@@ -2342,6 +2347,7 @@ async function useStarterTheme(index) {
         themeSay('All 6 places are used. Delete a saved theme first, then use the starter theme.', 'error');
         return;
     }
+    if (!(await themeMayReplace(starter.name))) return;
     const button = document.querySelector(`#starter-themes-list [data-starter="${index}"]`);
     if (button) button.disabled = true;
     const themeData = { global: { useGlobal: false, colors: { ...starter.colors } } };
@@ -2354,6 +2360,7 @@ async function useStarterTheme(index) {
         });
         const data = await response.json().catch(() => ({}));
         if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
+        loadThemeSettings(); // as in activateSavedTheme
         applyThemeData(themeData, data.theme_id);
         themeMarkUnsaved(false);
         renderSectionList();
@@ -2596,7 +2603,7 @@ async function saveCurrentTheme() {
             updatePreview(currentSection);
         }
         themeSay(`The theme "${themeName}" is saved${isActive ? ' and in use' : ''}.`, 'ok');
-        closeSaveThemeForm();
+        if (document.getElementById('new-theme-name').value.trim() === themeName) closeSaveThemeForm(); // not the next name, typed while this one was saved
         // <Jun Kai end>
         
         // Reload saved themes
@@ -2632,6 +2639,8 @@ function applyThemeData(themeData, themeId = null) {
 }
 // <Jun Kai end>
 
+// <Jun Kai/> another theme replaces the overall colours and saves them, so changes that are not saved would be lost
+const themeMayReplace = async (name) => !themeUnsaved || uiConfirm({ title: `Apply ${name}?`, message: 'You have colour changes that are not saved. They are lost when another theme is applied.', confirmText: 'Apply anyway', danger: true });
 // Set a saved theme as the active theme
 // This is now the ONLY way to apply a saved theme (Load button removed)
 async function activateSavedTheme(themeId) {
@@ -2643,9 +2652,7 @@ async function activateSavedTheme(themeId) {
             return;
         }
         
-        // <Jun Kai start> Apply replaces the overall colours and saves them, so unsaved changes would be lost
-        if (themeUnsaved && !(await uiConfirm({ title: `Apply ${theme.theme_name}?`, message: 'You have colour changes that are not saved. They are lost when another theme is applied.', confirmText: 'Apply anyway', danger: true }))) return;
-        // <Jun Kai end>
+        if (!(await themeMayReplace(theme.theme_name))) return; // <Jun Kai/>
         // Step 1: Show user what's about to happen
         console.log('🔄 Activating theme:', theme.theme_name);
         showNotification(`Applying "${theme.theme_name}"...`, 'info');
@@ -2716,6 +2723,7 @@ async function renameSavedTheme(themeId) {
             </form>`;
         const input = foot.querySelector('#rename-theme-input');
         input.value = theme.theme_name;
+        unsavedBase.set(input.id, theme.theme_name); // unsaved.js compares with it
         foot.querySelector('form').addEventListener('submit', (event) => { event.preventDefault(); performRename(theme.id); });
         foot.querySelector('[data-rename="cancel"]').addEventListener('click', () => updateSavedThemesUI());
         input.addEventListener('keydown', (event) => { if (event.key === 'Escape') updateSavedThemesUI(); });
@@ -2771,6 +2779,7 @@ async function performRename(themeId) {
         
         console.log('✅ Theme renamed successfully');
         showNotification('Theme renamed successfully!', 'success');
+        unsavedBase.set(input.id, newName); // <Jun Kai/>
         
         // Close modal
         closeRenameModal();

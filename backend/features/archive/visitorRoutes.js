@@ -5,18 +5,22 @@ const crypto = require('crypto');
 const express = require('express');
 const fs = require('fs');
 const path = require('path');
+const { isDeepStrictEqual } = require('util'); // <Jun Kai/>
 const auth = require('../../core/auth');
 const requestLimit = require('../../core/requestLimit'); // <Jun Kai/> request limits per address
 const db = require('../../core/db');
 const zip = require('../../core/zip');
-const { logAudit } = require('../../core/audit');
+const { logAudit, watchDownload } = require('../../core/audit'); // <Jun Kai/> watchDownload
 const { changedMeanwhile } = require('../../core/olderPage');
 const settingsStore = require('./visitorSettings');
 const schedule = require('./visitorSchedule');
 const files = require('./visitorFiles');
+const folderTest = require('./folderTest');
 const writer = require('./visitorWriter');
 const runner = require('./visitorRunner');
+const leftFiles = require('./leftFiles');
 const unusedPhotos = require('./unusedPhotos');
+const oneDeletion = require('./oneDeletion');
 const settingsReview = require('./settingsReview'); // <Jun Kai/> warnings for risky settings
 
 const router = express.Router();
@@ -128,6 +132,11 @@ function optionalBool(value, fallback, field) {
     return value;
 }
 
+// Only a save tests a folder and says why it is refused
+function onlySavedFolder(body) {
+    if (body.folder !== undefined) throw httpError(400, 'An archive goes into the folder that is saved in the settings. Save the folder there first.', 'folder');
+}
+
 // Request body -> archive criteria. Dates are 'YYYY-MM-DD': records submitted before the start of that Singapore day.
 function parseCriteria(body, settings) {
     const b = body && typeof body === 'object' ? body : {};
@@ -170,8 +179,11 @@ async function presentFile(row) {
     const file = runner.archivePath(row);
     if (row.file_state === 'deleted') throw httpError(404, 'The archive file was deleted.');
     if (row.file_state === 'expired') throw httpError(404, 'The archive file was deleted when its keep period ended.');
+    if (row.file_state === leftFiles.LEFT && await leftFiles.look(row) === 'whole') return file; // <Jun Kai/>
     if (row.file_state !== 'present' || !file) throw httpError(404, 'This run has no archive file.');
-    if (!(await files.pathExists(file))) throw httpError(404, 'The archive file is missing.');
+    const [there] = await folderTest.filesThere([file]);
+    if (there === null) throw httpError(503, `The server could not look into the folder ${row.folder}. An archive drive may not answer. Check the drives, then try again.`);
+    if (!there) throw httpError(404, 'The archive file is missing.');
     return file;
 }
 
@@ -261,12 +273,11 @@ router.put('/settings', auth.requireAuth, auth.requireAdmin, async (req, res) =>
         const older = (now) => !settingsStore.note().problem && changedMeanwhile(res, body, now); // a damaged file is written new
         if (older(previous)) return;
         const settings = result.settings;
-        const folderError = await files.folderRealProblem(settings.folder);
-        if (folderError) return res.status(400).json({ success: false, error: folderError, field: 'folder' });
         // a shorter "Keep archive files" deletes older zips for good, so it needs the admin's password
         const now = new Date();
         const alreadyDue = new Set((await runner.filesToExpire(previous.keepFiles, now)).map((row) => row.id));
-        const expiring = (await runner.filesToExpire(settings.keepFiles, now)).filter((row) => !alreadyDue.has(row.id));
+        const due = await runner.filesToExpire(settings.keepFiles, now);
+        const expiring = due.some((row) => !alreadyDue.has(row.id)) ? due : []; // all that go with this save, also the ones that were due before
         if (expiring.length) {
             if (typeof body.password !== 'string' || !body.password) {
                 const count = expiring.length;
@@ -281,13 +292,37 @@ router.put('/settings', auth.requireAuth, auth.requireAdmin, async (req, res) =>
             await checkPassword(req, body.password, 'settings');
         }
         const { warnings } = settingsReview.review(previous, settings, { now, state: runner.readAutomationState() }); // <Jun Kai/>
-        if (older(settingsStore.read())) return; // saved by somebody else while the folder and the password were checked
-        settingsStore.write(settings);
-        logAudit('VISITOR_ARCHIVE_SETTINGS', req.session.user.username, 'visitor_archive', 'settings', req);
-        if (!expiring.length) return res.json({ success: true, settings, warnings });
+        const before = settingsStore.read(), known = !settingsStore.note().problem, moved = settings.folder !== before.folder;
+        if (older(before)) return; // saved by somebody else while the password was checked
+        const still = `Nothing was saved${known ? `, so the archive folder is still ${before.folder || `the default folder (${files.DEFAULT_FOLDER})`}` : ''}.`;
+        // the text of a name is asked before anything is written. A folder with such a name from before the rule stops no other setting
+        const name = moved ? files.nameProblem(settings.folder) : null;
+        if (name) throw httpError(400, `${name} ${still}`, 'folder');
+        // after the password, because the test makes a new folder. The same folder as before may fail: automatic archiving can be
+        // switched off while a drive is away
+        let tested = {}, yes = false;
+        const { saved, why } = await settingsStore.writeTested(settings, before, async (folder) => {
+            tested = await folderTest.tryFolder(folder);
+            yes = !tested.problem || (!tested.place && !moved);
+            return yes;
+        });
+        const reason = why || tested.problem ? `${why || tested.problem} ` : '';
+        if (saved === 'theirs') return res.status(409).json({ success: false, changed: [], error: `${reason}Somebody else changed the archive settings while the folder was tested. Those are kept, and nothing of yours was saved. Load the page again (F5) to see them.` });
+        if (saved === 'nothing') throw yes ? httpError(500, `${reason}${still}`) : httpError(400, `${reason}${still}`, 'folder');
+        if (saved === 'all' || moved) logAudit('VISITOR_ARCHIVE_SETTINGS', req.session.user.username, 'visitor_archive', 'settings', req);
+        folderTest.note(tested, moved && !yes);
+        if (saved !== 'all') {
+            const [title, error] = saved === 'unknown' ? ['It is not known what is saved', 'The archive settings file cannot be opened just now, so it could not be checked what is saved. Load the page again (F5) in a minute and look at the settings.']
+                : ['Only the new folder was saved', yes ? 'The folder works, but your other changes could not be saved. Only the new folder is saved now.' : 'The folder was refused, but the old settings file could not be put back. So the new folder is saved now, and your other changes are not.'];
+            return res.status(500).json({ success: false, title, error: error + (known || saved === 'unknown' ? '' : ' All others are the built in ones now.'), settings: settingsStore.read(), folder: await folderTest.savedReport() });
+        }
+        const report = await folderTest.savedReport(), folder = { ...report, testedNow: !tested.problem, made: Boolean(tested.made), notTested: report.problem ? null : tested.problem };
+        if (!expiring.length) return res.json({ success: true, settings, warnings, folder });
         const expired = await runner.expireFiles(settings.keepFiles, now, req.session.user.username, req);
+        // the timer deletes the others later, unless somebody saved another keep time meanwhile
+        if (expiring.length > expired.count && isDeepStrictEqual(settingsStore.read().keepFiles, settings.keepFiles)) expired.left = expiring.length - expired.count; // <Jun Kai/>
         viewCache = null;
-        res.json({ success: true, settings, expired, warnings });
+        res.json({ success: true, settings, expired, warnings, folder });
     } catch (error) { fail(res, error, 'settings save'); }
 });
 
@@ -306,7 +341,14 @@ router.post('/settings/review', auth.requireAuth, auth.requireAdmin, (req, res) 
 
 router.post('/folder-check', auth.requireAuth, auth.requireAdmin, async (req, res) => {
     try {
-        res.json({ success: true, folder: await files.checkFolder(req.body ? req.body.folder : '') });
+        const { folder, saved } = req.body || {};
+        if (saved !== true) return res.json({ success: true, folder: await folderTest.lookTyped(folder) });
+        const { settings, problem } = settingsStore.forRun('the folder was not tested');
+        if (problem) throw httpError(503, problem);
+        const tested = await folderTest.tryFolder(settings.folder);
+        folderTest.note(tested);
+        const report = await folderTest.savedReport();
+        res.json({ success: true, folder: { ...report, problem: report.problem || tested.problem } });
     } catch (error) { fail(res, error, 'folder check'); }
 });
 
@@ -314,9 +356,9 @@ router.post('/preview', auth.requireAuth, auth.requireAdmin, async (req, res) =>
     try {
         const settings = settingsStore.read();
         const criteria = parseCriteria(req.body, settings);
+        onlySavedFolder(req.body);
         const result = await runner.preview(criteria);
-        const requested = req.body && typeof req.body.folder === 'string' && req.body.folder.trim() ? req.body.folder : settings.folder;
-        const folder = await files.checkFolder(requested);
+        const folder = await folderTest.look(settings.folder);
         res.json({ success: true, ...result, freeBytes: folder.freeBytes });
     } catch (error) { fail(res, error, 'preview'); }
 });
@@ -328,9 +370,12 @@ router.post('/runs', auth.requireAuth, auth.requireAdmin, async (req, res) => {
         if (problem) throw httpError(503, problem);
         const criteria = parseCriteria(body, settings);
         const deleteAfter = optionalBool(body.deleteAfter, settings.deleteAfterArchive, 'deleteAfter');
-        if (body.folder !== undefined && body.folder !== null && typeof body.folder !== 'string') throw httpError(400, 'Enter the folder as text.', 'folder');
+        onlySavedFolder(body);
         await checkPassword(req, body.password, 'run');
-        const runId = await runner.startRun({ trigger: 'manual', startedBy: req.session.user.username, criteria, deleteAfter, folder: body.folder, req });
+        // a run waits for its folder as long as it takes, so none is started on a drive that hangs
+        const folder = await folderTest.look(settings.folder, true);
+        if (folder.problem) throw httpError(400, folder.problem, 'folder');
+        const runId = await runner.startRun({ trigger: 'manual', startedBy: req.session.user.username, criteria, deleteAfter, req });
         res.status(202).json({ success: true, runId });
     } catch (error) { fail(res, error, 'run'); }
 });
@@ -382,6 +427,7 @@ router.get('/runs/:id/download', auth.requireAuth, auth.requireAdmin, requireUnl
         const row = await loadRun(req);
         const file = await presentFile(row);
         logAudit('VISITOR_ARCHIVE_DOWNLOAD', req.session.user.username, 'visitor_archive', row.id, req);
+        watchDownload(req, res, 'VISITOR_ARCHIVE_DOWNLOAD', req.session.user.username, 'visitor_archive', row.id); // <Jun Kai/>
         res.download(file, row.file_name, { dotfiles: 'allow', headers: { 'Content-Type': 'application/zip' } }, (error) => {
             if (error && !res.headersSent) fail(res, error, 'download');
         });
@@ -458,37 +504,90 @@ router.post('/runs/:id/decrypt', auth.requireAuth, auth.requireAdmin, requireUnl
     } catch (error) { fail(res, error, 'decrypt'); }
 });
 
-// How many records of the file are still in the database, by number and time (emptied tables give the same numbers again). A visitor counts alone only without a sign off here
-router.get('/runs/:id/copies', auth.requireAuth, auth.requireAdmin, async (req, res) => {
+// <Jun Kai start>
+// What an archive that was cut off left in its folder. A zip that was finished after all is the business of the two routes
+// below, like every archive file: it can be the only copy
+router.get('/runs/:id/copies', auth.requireAuth, auth.requireAdmin, async (req, res, next) => {
     try {
         const row = await loadRun(req);
-        const { feedback, lostFound, visitors } = await writer.readArchiveData(await presentFile(row));
-        if (feedback.length !== row.feedback_count || lostFound.length !== row.lost_found_count || visitors.length !== row.visitor_count) throw new Error('records are missing in the file');
-        const signedOff = new Set(feedback.map((f) => f.user_id));
-        const files = { feedback, lost_found_reports: lostFound, users: visitors.filter((v) => !signedOff.has(v.id)) };
-        let there = 0;
-        for (const [table, records] of Object.entries(files)) {
-            for (let i = 0; i < records.length; i += 500) {
-                const times = new Map(records.slice(i, i + 500).map((r) => [r.id, new Date(r.created_at).getTime()]));
-                const rows = await query(`SELECT id, created_at FROM ${table} WHERE id IN (?)`, [[...times.keys()]]);
-                there += rows.filter((row) => times.get(row.id) === new Date(row.created_at).getTime()).length;
-            }
+        const left = row.file_state === leftFiles.LEFT ? await leftFiles.look(row) || 'missing' : 'whole';
+        return left === 'whole' ? next() : res.json({ success: true, left });
+    } catch (error) { return fail(res, error, 'copies'); }
+});
+
+router.delete('/runs/:id/file', auth.requireAuth, auth.requireAdmin, async (req, res, next) => {
+    try {
+        const row = await loadRun(req), { password, gone } = req.body || {}; // gone: staff know that the file is gone, so nothing is deleted
+        if (row.file_state !== leftFiles.LEFT || runner.ACTIVE_STATUSES.includes(row.status)) return next();
+        res.locals.whole = gone !== true && await leftFiles.look(row) === 'whole';
+        if (res.locals.whole) return next();
+        await checkPassword(req, password, 'delete-file');
+        await leftFiles.remove(row, gone === true, () => logAudit(gone === true ? 'VISITOR_ARCHIVE_FILE_GONE' : 'VISITOR_ARCHIVE_DELETE_FILE', req.session.user.username, 'visitor_archive', row.id, req));
+        return res.json({ success: true, run: await runner.describeRun(await runner.getRunRow(row.id)) });
+    } catch (error) { return fail(res, error, 'file delete'); }
+});
+// <Jun Kai end>
+
+// How many records of the file are still in the database, by number and time (emptied tables give the same numbers again). A visitor counts alone only without a sign off here
+async function recordsIn(row) {
+    const { feedback, lostFound, visitors } = await writer.readArchiveData(await presentFile(row));
+    if (feedback.length !== row.feedback_count || lostFound.length !== row.lost_found_count || visitors.length !== row.visitor_count) throw new Error('records are missing in the file');
+    const signedOff = new Set(feedback.map((f) => f.user_id));
+    return { feedback, lost_found_reports: lostFound, users: visitors.filter((v) => !signedOff.has(v.id)) };
+}
+async function copiesOf(inFile) {
+    let there = 0;
+    for (const [table, records] of Object.entries(inFile)) {
+        for (let i = 0; i < records.length; i += 500) {
+            const times = new Map(records.slice(i, i + 500).map((r) => [r.id, new Date(r.created_at).getTime()]));
+            const rows = await query(`SELECT id, created_at FROM ${table} WHERE id IN (?)`, [[...times.keys()]]);
+            there += rows.filter((row) => times.get(row.id) === new Date(row.created_at).getTime()).length;
         }
-        res.json({ success: true, there, total: Object.values(files).flat().length });
+    }
+    return { there, total: Object.values(inFile).flat().length };
+}
+
+router.get('/runs/:id/copies', auth.requireAuth, auth.requireAdmin, async (req, res) => {
+    try {
+        res.json({ success: true, ...await copiesOf(await recordsIn(await loadRun(req))) });
     } catch (error) { fail(res, error, 'copies'); }
 });
+
+// Another admin can delete the records of the file while the delete window is open. So they are counted again right before the
+// file goes, in turn with every deletion of records (oneDeletion.js).
+// inFile: its records, null when they cannot be read. shown: how many records the window said are still in the database, 0
+// when it warned that this may be the only copy
+async function stillAsShown(row, inFile, shown) {
+    if ((await runner.getRunRow(row.id)).file_state !== row.file_state) throw httpError(409, 'This archive file was deleted a moment ago by somebody else, or by its keep time.', 'file');
+    if (shown === 0) return;
+    const now = inFile && await copiesOf(inFile).catch(() => null);
+    if (!now) throw httpError(409, 'It could not be checked whether the records in this file are still in the database. Nothing was deleted. Close this window and open it again.');
+    if (Number.isInteger(shown) && shown > 0 ? now.there >= shown : now.there === now.total) return;
+    throw httpError(409, `Records of this file are not in the database any more, so this file may be the only copy left. Nothing was deleted.${shown === undefined ? ' Close this window and open it again. If you see this again, load the page again.' : ''}`);
+}
 
 router.delete('/runs/:id/file', auth.requireAuth, auth.requireAdmin, async (req, res) => {
     try {
         const row = await loadRun(req);
+        if (['deleted', 'expired'].includes(row.file_state)) throw httpError(409, 'This archive file was deleted already, by somebody else or by its keep time.', 'file'); // <Jun Kai/>
         if (runner.ACTIVE_STATUSES.includes(row.status)) throw httpError(409, 'Wait until this archive has finished.');
-        if (row.file_state !== 'present') throw httpError(404, 'This archive has no file to delete.');
+        if (row.file_state !== 'present' && !res.locals.whole) throw httpError(404, 'This archive has no file to delete.'); // <Jun Kai/> whole
         await checkPassword(req, req.body ? req.body.password : undefined, 'delete-file');
-        await runner.removeArchiveFile(row, 'deleted'); // 409 when the drive of the folder is not plugged in
+        // the file is read before the turn, because a drive that hangs would hold up every other deletion
+        const shown = req.body.there, inFile = shown === 0 ? null : await recordsIn(row).catch(() => null);
+        await oneDeletion.ofFile(row.id, async (still) => {
+            await stillAsShown(row, inFile, shown);
+            await still();
+            // once more right before the file goes: reading whose it is can take 20 seconds
+            await runner.removeArchiveFile(row, 'deleted', undefined, () => still().then(() => true)); // 409 when the drive of the folder is not plugged in
+        }, () => files.pathExists(runner.archivePath(row)));
         if (viewCache && viewCache.key.startsWith(`${row.id}:`)) viewCache = null;
         logAudit('VISITOR_ARCHIVE_DELETE_FILE', req.session.user.username, 'visitor_archive', row.id, req);
         res.json({ success: true, run: await runner.describeRun(await runner.getRunRow(row.id)) });
-    } catch (error) { fail(res, error, 'file delete'); }
+    } catch (error) {
+        if (error.fileGone) logAudit('VISITOR_ARCHIVE_DELETE_FILE', req.session.user.username, 'visitor_archive', Number(req.params.id), req); // <Jun Kai/>
+        fail(res, error, 'file delete');
+    }
 });
 
 // Photos that belong to no sign off: how many there are, and the button that deletes them

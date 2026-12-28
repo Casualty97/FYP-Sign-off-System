@@ -1,6 +1,6 @@
 // Owner: Role 3, Jun Kai.
-// Unit tests for the words of the impact receipt (frontend/admin/js/maintenanceImpact.js): section 5 "What visitors
-// met" and the proof from visitors in section 4. They word the server's counts only, never a guess of missed visitors.
+// Unit tests for the words of the impact receipt (frontend/admin/js/maintenanceImpact.js): section 3 "What visitors
+// met" and the proof from visitors in section 2. They word the server's counts only, never a guess of missed visitors.
 // Run: npm run test:unit
 // <Jun Kai start>
 const test = require('node:test');
@@ -33,6 +33,15 @@ test('the counts are worded with what happened to each sign off', () => {
     const errors = (saved, answeredError) => words.during(base({ during: { ...base().during, received: saved, saved, answeredError } }), ctx).lines[0];
     assert.match(errors(3, 2), /^2 of the saved ones got an error as the answer after the save\. No thank you email is recorded for them, and/);
     assert.match(errors(3, 1), /^1 of the saved ones got .* is recorded for it, and/);
+    // staff sent the email of some of them later
+    const after = (answeredError, more) => words.during(base({ during: { ...base().during, received: 9, saved: 9, answeredError, ...more } }), ctx).lines[0].split(' after the save. ')[1];
+    const THINK = 'may think it was not saved or may have sent it again.';
+    assert.deepEqual([after(1, { answeredLater: 1 }), after(2, { answeredLater: 2 })], ['Its thank you email went out later.', 'Their thank you emails went out later.']);
+    assert.deepEqual([after(1, { answeredUnread: 1 }), after(2, { answeredUnread: 2 })], Array(2).fill('Whether a thank you email went out later is not known, and the visitor ' + THINK));
+    assert.equal(after(3, { answeredLater: 2 }), 'For 2 the thank you email went out later and for 1 none is recorded. A visitor without one ' + THINK);
+    assert.equal(after(6, { answeredLater: 3, answeredUnread: 1 }), 'For 3 the thank you email went out later, for 2 none is recorded and for 1 it is not known. A visitor without one ' + THINK);
+    const failed = (emailsFailed, emailsLater, emailsUnknown = 0) => words.during(base({ during: { ...base().during, received: 9, saved: 9, emailsSent: 4, emailsFailed, emailsLater, emailsUnknown } }), ctx).lines[0];
+    assert.deepEqual([failed(1, 1), failed(3, 3), failed(3, 1, 2)], ['Thank you emails: 4 sent, 1 failed. The failed one went out later.', 'Thank you emails: 4 sent, 3 failed. The failed ones went out later.', 'Thank you emails: 4 sent, 3 failed, 2 with no result recorded. 1 of the failed ones went out later.']);
     assert.equal(out.lines[0], '2 sign offs failed: the save went wrong, or the visitor left the screen before it went through.');
     assert.match(out.lines[1], /^1 sign off was stopped by the daily limit/);
     assert.equal(out.lines[2], 'Thank you emails: 2 sent, 1 failed.');

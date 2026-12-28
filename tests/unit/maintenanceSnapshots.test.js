@@ -6,7 +6,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { rowOf, tabletsOf, wallsOf, openOf, cleanReason, MAX_TABLETS } = require('../../backend/features/maintenance/snapshots');
-const { detailOf, insert } = require('../../backend/features/maintenance/checksLog');
+const { rowOf: checkRow, detailOf, insert } = require('../../backend/features/maintenance/checksLog');
 const { createRecorder } = require('../../backend/features/aiops/healthRecorder');
 
 const AT = '2026-12-14T13:00:00.000Z';
@@ -17,12 +17,13 @@ const device = (extra) => ({
     seconds_ago: 30, name: 'Front desk', online: true, ...extra
 });
 
-test('a tablet keeps only its name, online, last heartbeat and battery: no id, address, browser or page', () => {
+test('a tablet keeps only its name, whether staff gave it that name, online, last heartbeat and battery: no id, address, browser or page', () => {
     const { online, known, list } = tabletsOf(tabletCheck([device(), device({ name: null, label: null, online: false, charging: 0 })]));
     assert.equal(online, 1);
     assert.equal(known, 2);
-    assert.deepEqual(list[0], { name: 'Front desk', online: true, lastSeen: '2026-12-14T12:59:30.000Z', battery: 81, charging: true });
+    assert.deepEqual(list[0], { name: 'Front desk', named: true, online: true, lastSeen: '2026-12-14T12:59:30.000Z', battery: 81, charging: true });
     assert.equal(list[1].name, 'Tablet 2');
+    assert.deepEqual(tabletsOf(tabletCheck([device({ name: null })])).list.map((t) => [t.name, t.named]), [['Front desk', false]], 'a label of its own is no name');
     assert.equal(list[1].charging, false);
     const saved = JSON.stringify(list);
     for (const secret of ['abc-123', '10.0.0.9', 'Mozilla', '/feedback/']) assert.ok(!saved.includes(secret), secret);
@@ -130,15 +131,16 @@ test('a database without the step_detail column still saves the check, without i
         sent.push({ sql, params });
         if (sql.includes('step_detail')) throw Object.assign(new Error('Unknown column'), { code: 'ER_BAD_FIELD_ERROR' });
     };
-    await insert({ at: AT, state: 'ok', steps: [{ key: 'db', state: 'ok', ms: 3, summary: 'fine' }] }, exec);
+    const run = { at: AT, state: 'ok', steps: [{ key: 'db', state: 'ok', ms: 3, summary: 'fine' }] };
+    await insert([...checkRow(run), detailOf(run)], exec);
     assert.equal(sent.length, 2);
-    assert.equal(sent[1].params.length, 4);
+    assert.deepEqual(sent[1].params, [...checkRow(run), ...checkRow(run)], 'the four values, and once more to look whether the check is there already');
     assert.ok(!sent[1].sql.includes('step_detail'));
 });
 
 test('any other insert error is not hidden by the fallback', async () => {
     const exec = async () => { throw Object.assign(new Error('gone'), { code: 'ECONNREFUSED' }); };
-    await assert.rejects(insert({ at: AT, steps: [] }, exec), { code: 'ECONNREFUSED' });
+    await assert.rejects(insert([...checkRow({ at: AT, steps: [] }), null], exec), { code: 'ECONNREFUSED' });
 });
 
 // the recorder with fakes: one round of two checks, every SQL statement recorded

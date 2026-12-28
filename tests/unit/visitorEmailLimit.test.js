@@ -26,7 +26,7 @@ const standIn = (name, exports) => {
 };
 const account = { provider: 'gmail', senderEmail: 'kiosk@example.invalid', gmail: { user: 'kiosk@example.invalid', pass: 'made up' } };
 standIn('../../backend/features/email/configStore', {
-    getEmailConfig: () => account, getSafeEmailConfig: () => account, saveEmailConfig() {}, emailConfigProblem: () => null, emailConfigMark: () => 'the same file'
+    getEmailConfig: () => account, getSafeEmailConfig: () => account, saveEmailConfig() {}, emailConfigProblem: () => null, emailConfigState: () => 'ok', emailConfigMark: () => 'the same file'
 });
 let mails = []; // what the mail account was handed
 let transports = 0;
@@ -280,7 +280,7 @@ test('a sign off whose email was stopped still gets the start and the failed end
     earlier(MAX);
     const steps = [];
     await traceContext.runWith({ mark: (step, detail) => steps.push([step, detail]) }, () => visitor(451));
-    assert.deepEqual(steps, [['email_start', undefined], ['email_done', { success: false }]]);
+    assert.deepEqual(steps, [['email_start', undefined], ['email_done', { success: false, refused: true }]]);
 });
 
 // ---------------------------------------------------------------- the shares

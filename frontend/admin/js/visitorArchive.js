@@ -10,7 +10,7 @@ let vaHistoryLimit = 50;
 let vaHistoryMarkup = [];     // each history row as last drawn, so a refresh swaps only the rows that changed
 let vaFilledJson = '';        // the saved settings the form was last filled from
 let vaFormSnapshot = '';      // the form values right after that fill; anything different is an unsaved change
-let vaFolderCheck = null;     // { typed, folder } from the last Check folder
+let vaFolderCheck = null;     // { typed, folder } from the last Check folder of a typed one, or from a refused save
 let vaLiveRunId = null;       // the run the Archive dialog follows
 let vaRunTimer = null;
 let vaWatchRunId = null;      // a run started here: a toast says how it ended if the dialog is closed by then
@@ -23,6 +23,7 @@ let vaUnlockedUntil = 0;
 let vaUnlockedAt = 0;         // when the last password was accepted; an overview asked for before that is out of date
 let vaUnlockNext = null;      // { action: 'view' | 'download' | 'reload', runId } once the password is accepted
 let vaDeleteRunId = null;
+let vaDeleteSays = {};         // what the delete window said about the file; the server looks whether it is still true
 let vaUnused = null;          // the last answer about the photos that belong to no submission
 let vaUnusedAskedAt = 0;      // when it was asked for; 0 asks again with the next load of the page
 let vaUnusedAsking = false;
@@ -47,7 +48,7 @@ const VA_HISTORY_MAX = 1000;
 const VA_UNUSED_EVERY_MS = 10 * 60 * 1000;
 const VA_AUTO_NEEDS_DELETE = 'Automatic archiving needs Delete the records from the database. With export only, every run would save the same records again.';
 const VA_NETWORK_FOLDER = 'Choose a folder on this PC or on a drive plugged into it. Network folders are not supported.';
-const VA_KEY_ALERT = 'This archive was made with a different encryption key, so emails and contact details cannot be shown. Names, pledges and photos are still readable. To read them, the original key must be put back on this server.';
+const VA_KEY_ALERT = 'This archive was made with a different encryption key, so emails and contact details cannot be shown. Names, pledges and photos are still readable. Keep the old key in a safe place. Do not put it back on this server: the emails that are saved now would not open any more.';
 const VA_REDUCE_MOTION = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
 const VA_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const VA_WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -185,7 +186,7 @@ function vaVipText(n) {
     return count ? `${vaNum(count)} VIP ${count === 1 ? 'leaf is' : 'leaves are'} not archived and ${count === 1 ? 'stays' : 'stay'} on the tree as ${count === 1 ? 'it is' : 'they are'}` : '';
 }
 
-// the leaves of the previewed submissions under the saved "Leaves on the tree" choice; '' when nothing changes on the tree
+// the leaves of the previewed submissions under the "Leaves on the tree" choice that was saved when they were counted; '' when nothing changes on the tree
 function vaLeavesPlan(c, mode, deleting) {
     const leaves = Number(c.leaves || 0);
     if (!deleting || !leaves) return '';
@@ -233,12 +234,13 @@ async function vaRequest(url, method = 'GET', body) {
     try {
         response = await fetch(url, options);
     } catch {
-        throw new Error('The server did not answer. Check that it is running.');
+        throw Object.assign(new Error('The server did not answer. Check that it is running.'), { unknown: true });
     }
     const data = await response.json().catch(() => null);
     if (!response.ok || !data || data.success === false) {
         const error = new Error((data && data.error) || `The server answered with status ${response.status}.`);
         error.status = response.status;
+        error.unknown = response.ok && !data; // the answer broke off, so nobody knows here what the server did
         error.field = data ? data.field : undefined;
         error.body = data;
         throw error;
@@ -421,6 +423,7 @@ function vaRenderSummary() {
     const folder = d.folder || {};
     document.getElementById('va-folder-fact').classList.toggle('is-problem', !!folder.problem);
     vaSetText('va-folder-value', folder.problem ? 'Not usable' : folder.freeBytes === null || folder.freeBytes === undefined ? '–' : `${vaBytes(folder.freeBytes)} free`);
+    if (folder.failed) vaSetText('va-folder-value', 'Last test failed');
     vaSetText('va-folder-hint', folder.problem || folder.path || '–', folder.path || '');
 
     const running = d.running;
@@ -632,7 +635,7 @@ function vaSyncForm() {
 // only the settings fields count: the password and user name boxes in the save bar are not settings
 function vaSnapshot() {
     const fields = document.getElementById('va-settings-fields');
-    return JSON.stringify([...fields.querySelectorAll('input, select')].map((el) => (el.type === 'checkbox' || el.type === 'radio' ? el.checked : el.value)));
+    return JSON.stringify([...fields.querySelectorAll('input, select')].filter((el) => !el.closest('.hw-custom[hidden]')).map((el) => (el.type === 'checkbox' || el.type === 'radio' ? el.checked : el.value))); // <Jun Kai/> not a custom number that is not in use
 }
 
 function vaIsDirty() {
@@ -730,7 +733,8 @@ function vaErrorParts(name) {
 function vaShowError(name, message) {
     if (name === 'folder') {
         const input = document.getElementById('va-folder');
-        vaRenderFolderStatus({ problem: message });
+        vaFolderCheck = { typed: input.value.trim(), folder: { problem: message } }; // so the next refresh keeps these words
+        vaShowFolder();
         input.setAttribute('aria-invalid', 'true');
         input.focus();
         return;
@@ -894,29 +898,44 @@ async function vaConfirmRisk(settings) {
 }
 // <Jun Kai end>
 
+function vaShowSaved(settings, folder) {
+    if (vaSaveConfirm) vaEndConfirm();
+    vaData.settings = settings;
+    vaFillForm(settings);
+    vaData.folder = folder;
+    vaRenderFolderStatus(folder);
+}
+
 // a save that would delete archive files answers 409 with the count; the save bar then asks for the password
 async function vaPutSettings(settings, password) {
     const buttons = [document.getElementById('va-save-btn'), document.getElementById('va-confirm-btn')];
     for (const button of buttons) button.disabled = true;
     try {
         const data = await vaRequest('/api/admin/visitor-archive/settings', 'PUT', password ? { ...settings, password } : settings);
-        const expired = data.expired ? Number(data.expired.count) || 0 : 0;
-        if (vaSaveConfirm) vaEndConfirm();
-        vaData.settings = data.settings || settings;
-        vaFillForm(vaData.settings);
-        const text = expired ? `Archive settings saved. ${vaPlural(expired, 'archive file')} deleted.` : 'Archive settings saved.';
-        showNotification(text, 'success');
+        const expired = data.expired ? Number(data.expired.count) || 0 : 0, left = data.expired ? Number(data.expired.left) || 0 : 0; // <Jun Kai/> left
+        vaShowSaved(data.settings || settings, data.folder);
+        const { problem, testedNow, notTested, made } = data.folder || {};
+        const tested = notTested ? ` ${notTested}` : problem ? ' The archive folder has a problem, see Storage.' : made ? ` The archive folder was not there, so the server made it: ${data.folder.path}` : testedNow ? ' A test file was written into the archive folder.' : '';
+        const later = left ? ` ${vaPlural(left, 'archive file')} ${left === 1 ? 'is' : 'are'} not deleted yet. The server tries it again by itself.` : '';
+        const text = `Archive settings saved.${expired ? ` ${vaPlural(expired, 'archive file')} deleted.` : ''}${later}${tested}`;
+        showNotification(text, problem || notTested || left ? 'warning' : 'success');
         vaAnnounce(text);
         vaLoad();
     } catch (error) {
         const target = vaFieldTarget(error.field);
-        if (error.status === 409 && error.body && error.body.expiring) {
+        if (error.body && error.body.settings) { // only a part was saved, or nobody knows
+            vaShowSaved(error.body.settings, error.body.folder);
+            uiAlert({ title: error.body.title, message: error.message });
+            vaLoad();
+        } else if (error.status === 409 && error.body && error.body.expiring) {
             vaStartConfirm(settings, error.body.expiring);
         } else if (vaSaveConfirm && (error.status === 403 || error.status === 429 || error.field === 'password')) {
             vaPasswordError('va-confirm-password', error.message);
         } else if (error.status === 400 && target) {
             if (vaSaveConfirm) vaEndConfirm();
             vaShowError(target, vaSentence(error.message));
+        } else if (!error.status || error.unknown) { // <Jun Kai/> or only a part of the answer came
+            uiAlert({ title: 'It is not known what is saved', message: 'The server did not answer, so your changes may or may not be saved. When it runs again, load the page (F5) and look at the settings.' });
         } else if (error.body && error.body.changed) {
             uiAlert({ title: 'Nothing was saved', message: error.message });
         } else {
@@ -943,12 +962,14 @@ function vaFileExpired(keep, finishedAt, now) {
     return vaAddMonths(done, amount * (keep.unit === 'years' ? 12 : 1)) < now;
 }
 
-// archive files the chosen Keep archive files would delete that the saved choice keeps
+// the archive files that go with a save of this Keep archive files: when it deletes one more than the saved choice, the ones
+// that are due already go with it. The server counts them in the same way
 function vaExpiringFiles(keep) {
     const saved = vaData && vaData.settings ? vaData.settings.keepFiles : null;
     const files = vaData && Array.isArray(vaData.presentFiles) ? vaData.presentFiles : [];
     const now = Date.now();
-    return files.filter((f) => vaFileExpired(keep, f.finishedAt, now) && !vaFileExpired(saved, f.finishedAt, now));
+    const due = files.filter((f) => vaFileExpired(keep, f.finishedAt, now));
+    return due.some((f) => !vaFileExpired(saved, f.finishedAt, now)) ? due : [];
 }
 
 function vaRenderExpiring() {
@@ -1038,8 +1059,7 @@ function vaRenderFormMeta() {
     key.innerHTML = encryption.keyFingerprint ? `Key fingerprint <code class="va-code">${escapeHtmlSafe(encryption.keyFingerprint)}</code>` : '';
     document.getElementById('va-devkey-note').hidden = !encryption.developmentKey;
     document.getElementById('va-folder').placeholder = (vaData.defaults && vaData.defaults.folder) || 'Default folder';
-    const typed = document.getElementById('va-folder').value.trim();
-    if (typed === ((vaData.settings && vaData.settings.folder) || '') && !(vaFolderCheck && vaFolderCheck.typed === typed)) vaRenderFolderStatus(vaData.folder);
+    vaShowFolder();
     const everyHint = document.getElementById('va-auto-every-hint');
     if (!everyHint.classList.contains('is-error')) everyHint.textContent = `From ${vaLimits.everyDays[0]} to ${vaLimits.everyDays[1]} days.`;
     vaRenderNextRun();
@@ -1048,16 +1068,21 @@ function vaRenderFormMeta() {
 
 // ---- archive folder ----
 
+// Ready only after a file was really written there: Windows says that every folder can be written to, also one that refuses files
 function vaRenderFolderStatus(folder) {
     const pill = document.getElementById('va-folder-status-pill');
     const text = document.getElementById('va-folder-status-text');
-    const free = folder && folder.freeBytes !== null && folder.freeBytes !== undefined ? vaBytes(folder.freeBytes) : '';
-    let state = ['muted', 'Not checked', 'Press Check folder to test this folder.'];
-    if (folder && folder.checking) state = ['muted', 'Checking', 'Testing the folder.'];
-    else if (folder && folder.problem) state = ['down', 'Problem', vaSentence(folder.problem)];
-    else if (folder && folder.exists && folder.writable) state = ['ok', 'Ready', `${folder.isDefault ? 'Default folder. ' : ''}Writable${free ? `, ${free} free of ${vaBytes(folder.totalBytes)}` : ''}.`];
-    else if (folder && !folder.exists && folder.willCreate) state = ['info', 'Will be created', `The folder is created on the first archive.${free ? ` ${free} free.` : ''}`];
-    else if (folder) state = ['down', 'Not writable', 'This PC cannot write to the folder. Choose another one.'];
+    const f = folder || {};
+    const start = f.isDefault ? 'Default folder. ' : '';
+    const free = f.freeBytes === null || f.freeBytes === undefined ? '' : ` ${vaBytes(f.freeBytes)} free of ${vaBytes(f.totalBytes)}.`;
+    const seen = `${start}The folder is ${f.exists ? 'there' : f.testedAt ? 'not there any more' : 'not there yet'}.${free}`;
+    let state = ['muted', 'Not checked', 'Press Check folder to see how much room is free. The folder is tested when you save.'];
+    if (f.checking) state = ['muted', 'Checking', 'Checking the folder can take a few seconds.'];
+    else if (f.problem) state = ['down', 'Problem', vaSentence(f.problem)];
+    else if (f.saved && f.exists && f.testedAt) state = ['ok', 'Ready', `${start}The server last wrote a file here on ${vaDateTime(f.testedAt)}.${free}`];
+    else if (f.saved) state = ['muted', 'Not tested yet', `${seen} Press Check folder to test it.`];
+    else if (f.drive) state = ['info', 'Not tested yet', `${free ? `The drive ${f.drive} is there.${free}` : `It is not known how much room is free on the drive ${f.drive}.`} The folder is tested when you save.`];
+    else if (folder) state = ['info', f.exists ? 'Found' : 'Will be created', `${seen} It is tested when you save.`];
     // the box is a live region: rewriting the same words on every refresh would read them out again
     const key = state.join('|');
     if (key === vaFolderStatusKey) return;
@@ -1066,31 +1091,43 @@ function vaRenderFolderStatus(folder) {
     text.textContent = state[2];
 }
 
-function vaFolderEdited() {
-    const input = document.getElementById('va-folder');
-    const typed = input.value.trim();
-    input.removeAttribute('aria-invalid');
-    if (vaFolderCheck && vaFolderCheck.typed === typed) vaRenderFolderStatus(vaFolderCheck.folder);
-    else if (vaData && typed === ((vaData.settings && vaData.settings.folder) || '')) vaRenderFolderStatus(vaData.folder);
-    else vaRenderFolderStatus(null);
+function vaIsSavedFolder(typed) {
+    return !!vaData && typed === ((vaData.settings && vaData.settings.folder) || '');
 }
 
+function vaShowFolder() {
+    const typed = document.getElementById('va-folder').value.trim();
+    const known = vaFolderCheck && vaFolderCheck.typed === typed;
+    vaRenderFolderStatus(known ? vaFolderCheck.folder : vaIsSavedFolder(typed) ? vaData.folder : null);
+}
+
+function vaFolderEdited() {
+    document.getElementById('va-folder').removeAttribute('aria-invalid');
+    vaShowFolder();
+}
+
+// For a typed folder the server only looks at its drive. For the saved one no path is sent: the server writes a test file into its own saved folder
 async function vaCheckFolder() {
     const input = document.getElementById('va-folder');
     const button = document.getElementById('va-folder-check');
     const typed = input.value.trim();
+    const saved = vaIsSavedFolder(typed);
+    let folder;
     input.removeAttribute('aria-invalid');
     button.disabled = true;
-    vaRenderFolderStatus({ checking: true });
+    vaFolderCheck = { typed, folder: { checking: true } };
+    vaShowFolder();
     try {
-        const data = await vaRequest('/api/admin/visitor-archive/folder-check', 'POST', { folder: typed });
-        vaFolderCheck = { typed, folder: data.folder };
-        if (input.value.trim() === typed) vaRenderFolderStatus(data.folder);
+        folder = (await vaRequest('/api/admin/visitor-archive/folder-check', 'POST', saved ? { saved: true } : { folder: typed })).folder;
+        if (saved) vaLoad();
     } catch (error) {
-        vaRenderFolderStatus({ problem: `Could not check the folder: ${error.message}` });
+        folder = { ...vaData.folder, problem: `Could not check the folder: ${error.message}` }; // the Archive window still shows its path
     } finally {
         button.disabled = false;
     }
+    vaFolderCheck = saved ? null : { typed, folder };
+    if (saved) vaData.folder = folder;
+    vaShowFolder();
 }
 
 function vaUseDefaultFolder() {
@@ -1102,6 +1139,21 @@ function vaUseDefaultFolder() {
 
 // ---- history ----
 
+// An archive that was cut off can leave a file with visitor data behind
+const vaIsLeft = (run) => VA_END_STATES.includes(run.status) && (run.file || {}).state === 'partial';
+const vaLeftText = (run) => `This archive was cut off, and its file with visitor data may still be in the folder ${run.file.folder}. Its name starts with ${run.file.name}. Connect the drive of this folder if it is not there, then press Delete file.`;
+const VA_ONLY_WHEN_GONE = 'When the unfinished file is on another drive, connect that drive and open this window again. Press Delete file only when you know that it is gone already: nothing is deleted then, and the history no longer names it.';
+const VA_LEFT_TEXT = {
+    unfinished: 'This file was never finished. It can hold names, pledges and photos. This archive deleted no records from the database.',
+    unknown: 'The file with this name cannot be read now, so it is not known to which archive it belongs. It is not deleted here.',
+    other: `The file with this name in the folder belongs to another archive, and it stays. ${VA_ONLY_WHEN_GONE}`,
+    missing: `The unfinished file is not in this folder now. ${VA_ONLY_WHEN_GONE}`,
+    unreadable: `This folder cannot be read now, so it is not known whether the unfinished file is still there. ${VA_ONLY_WHEN_GONE}`
+};
+// The line under the title of the window: what the button really does
+const VA_DELETE_SUB = 'The zip file is removed from this PC. The line in the history stays. This cannot be undone.';
+const VA_DELETE_SUBS = { unfinished: VA_DELETE_SUB.replace('zip', 'unfinished'), unknown: 'This file can only be deleted by hand.' };
+
 function vaRunRow(run) {
     const c = run.counts || {};
     const file = run.file || {};
@@ -1112,12 +1164,13 @@ function vaRunRow(run) {
     if (file.state === 'deleted') fileNote = 'File deleted';
     else if (file.state === 'expired') fileNote = 'Expired';
     else if (file.state === 'present' && file.exists === false) fileNote = 'File missing';
+    else if (file.state === 'present' && file.exists === null) fileNote = 'Not known if the file is there';
     // a run that left leaves on the digital tree says how many under its records
     const leaves = vaLeavesText(c.leavesKept, c.leavesWithInitials);
-    let note = '';
-    if (run.error) note = `<div class="va-row-note" title="${escapeHtmlSafe(run.error)}">${escapeHtmlSafe(run.status === 'done' ? `With a warning: ${run.error}` : run.error)}</div>`;
+    let note = vaIsLeft(run) ? `<div class="va-row-note va-warn-text">${escapeHtmlSafe(vaLeftText(run))}</div>` : '';
+    if (run.error) note += `<div class="va-row-note" title="${escapeHtmlSafe(run.error)}">${escapeHtmlSafe(run.status === 'done' ? `With a warning: ${run.error}` : run.error)}</div>`;
     const when = vaDateTime(run.startedAt);
-    const action = (name, icon, label, danger) => `<button type="button" class="ui-btn ui-btn-icon${danger ? ' ui-danger' : ''}" data-va-action="${name}" data-run="${escapeHtmlSafe(run.id)}" aria-label="${escapeHtmlSafe(`${label}, archive of ${when}`)}" title="${label}"${present ? '' : ' disabled'}>${vaIcon(icon)}</button>`;
+    const action = (name, icon, label, danger) => `<button type="button" class="ui-btn ui-btn-icon${danger ? ' ui-danger' : ''}" data-va-action="${name}" data-run="${escapeHtmlSafe(run.id)}" aria-label="${escapeHtmlSafe(`${label}, archive of ${when}`)}" title="${label}"${present || (danger && vaIsLeft(run)) ? '' : ' disabled'}>${vaIcon(icon)}</button>`;
     return `<tr data-run="${escapeHtmlSafe(run.id)}">`
         + `<td class="ui-time va-nowrap">${escapeHtmlSafe(when)}</td>`
         + `<td>${escapeHtmlSafe(run.trigger === 'automatic' ? 'Automatic' : run.startedBy || '–')}</td>`
@@ -1129,11 +1182,13 @@ function vaRunRow(run) {
 }
 
 // the line over the history: how many archives there are, how many of their files are on the disk, and how many should be
-// there and are not
+// there and are not. unchecked: nobody knows whether these are there
 function vaHistoryTotals(totals) {
-    const runs = Number(totals.runs || 0), files = Number(totals.files || 0), missing = Number(totals.missing || 0);
+    const runs = Number(totals.runs || 0), files = Number(totals.files || 0), missing = Number(totals.missing || 0), unchecked = Number(totals.unchecked || 0);
     if (!runs) return '';
-    return `${vaPlural(runs, 'archive')} · ${files ? `${vaPlural(files, 'file')} kept (${vaBytes(totals.bytes)})` : 'no files kept'}${missing ? ` · ${vaPlural(missing, 'file')} not found on the disk` : ''}`;
+    const kept = files ? ` · ${vaPlural(files, 'file')} kept (${vaBytes(totals.bytes)})` : unchecked ? '' : ' · no files kept';
+    const unknown = unchecked ? ` · ${vaPlural(unchecked, 'file')} could not be checked` : '';
+    return `${vaPlural(runs, 'archive')}${kept}${missing ? ` · ${vaPlural(missing, 'file')} not found on the disk` : ''}${unknown}`;
 }
 
 // failed: 'overview' when the page itself did not load (the banner says why), 'runs' when only the history did not
@@ -1143,6 +1198,8 @@ function vaRenderHistory(failed) {
     const totals = (vaData && vaData.totals) || {};
     const runs = Number(totals.runs || 0);
     vaSetText('va-history-totals', vaHistoryTotals(totals));
+    const unfinished = Number((vaData && vaData.unfinishedFiles) || 0);
+    if (unfinished) vaSetText('va-history-totals', `${vaHistoryTotals(totals)} · ${vaPlural(unfinished, 'leftover file')}`);
     if (failed && !vaRuns.length) {
         const text = failed === 'overview' ? 'History not loaded yet.' : 'The history could not be loaded. The page tries again every 30 seconds.';
         body.innerHTML = `<tr><td colspan="6" class="ui-empty">${escapeHtmlSafe(text)}</td></tr>`;
@@ -1635,7 +1692,7 @@ function vaRenderPreview() {
     const photos = vaPhotoParts(c, d, deleting);
     document.getElementById('va-sum-photos').innerHTML = photos.join(', ');
     document.getElementById('va-sum-photos-row').hidden = !photos.length;
-    const leaves = types.includes('feedback') ? [vaLeavesPlan(c, s.leaves, deleting), vaVipText(c.vipLeaves)].filter(Boolean).join('. ') : '';
+    const leaves = types.includes('feedback') ? [vaLeavesPlan(c, d.leaves, deleting), vaVipText(c.vipLeaves)].filter(Boolean).join('. ') : '';
     vaSetText('va-sum-leaves', leaves);
     document.getElementById('va-sum-leaves-row').hidden = !leaves;
     document.getElementById('va-sum-file').innerHTML = escapeHtmlSafe(`About ${vaBytes(d.estimatedBytes)}, ${vaBytes(d.freeBytes)} free`)
@@ -1683,11 +1740,12 @@ async function vaStartRun(event) {
         vaPasswordError('va-run-password', 'Enter your password.');
         return;
     }
-    const body = { password: password.value, ...vaPreviewData.criteria, deleteAfter: document.getElementById('va-run-delete').checked };
+    const body = { password: password.value, ...vaPreviewData.criteria, deleteAfter: document.getElementById('va-run-delete').checked, leaves: vaPreviewData.leaves };
     vaRunStarting = true;
     vaRunUpdateSubmit();
     try {
-        const data = await vaRequest('/api/admin/visitor-archive/runs', 'POST', body);
+        const data = await vaRequest('/api/admin/visitor-archive/runs', 'POST', body).catch(vaStartNotKnown);
+        if (!data) return;
         password.value = '';
         vaWatchRunId = data.runId;
         // closed with Cancel or Escape, or another page opened, while the request was on its way: the strip and a toast take over
@@ -1701,7 +1759,14 @@ async function vaStartRun(event) {
         vaShowLive(data.runId);
         vaLoad();
     } catch (error) {
-        if (!vaArchiveDialogShown()) {
+        if (error.field === 'leaves') {
+            errorBox.textContent = vaSentence(error.message);
+            errorBox.hidden = false;
+            if (!vaArchiveDialogShown()) showNotification(errorBox.textContent, 'error');
+            vaLoad();
+            if (vaArchiveDialogShown()) await vaRunPreview(); // the window says what the new choice does
+            errorBox.scrollIntoView({ block: 'nearest' }); // it stands below the part of the window that small screens show
+        } else if (!vaArchiveDialogShown()) {
             showNotification(error.status === 409 ? 'An archive is already running.' : `The archive did not start: ${vaSentence(error.message)}`, error.status === 409 ? 'info' : 'error');
             if (error.status === 409) vaLoad();
         } else if (error.status === 403 || error.status === 429 || error.field === 'password') {
@@ -1719,6 +1784,18 @@ async function vaStartRun(event) {
         vaRunStarting = false;
         vaRunUpdateSubmit();
     }
+}
+
+// The start got no answer, so the archive may run. The page says that it is not known, and shows the archive when there is one
+async function vaStartNotKnown(error) {
+    if (!error.unknown) throw error;
+    const errorBox = document.getElementById('va-run-error');
+    errorBox.textContent = 'It is not known whether the archive started, because the server did not answer. Look at the list of archives before you start it again.';
+    errorBox.hidden = false;
+    errorBox.scrollIntoView({ block: 'nearest' }); // small screens show only a part of the window
+    if (!vaArchiveDialogShown()) showNotification(errorBox.textContent, 'error');
+    await vaLoad();
+    if (vaData && vaData.running && vaArchiveDialogShown()) vaShowLive(vaData.running.runId);
 }
 
 function vaArchiveDialogShown() {
@@ -1804,9 +1881,10 @@ function vaShowResult(run) {
     if (run.status === 'done' || run.status === 'saved') rows.push(['Records', vaCountsText(c)]);
     if (run.status === 'done' && Number(c.leavesKept)) rows.push(['Tree', vaLeavesText(c.leavesKept, c.leavesWithInitials)]);
     const note = run.error ? `<div class="ui-note ${run.status === 'failed' ? 'va-note-error' : 'ui-note-warn'}">${escapeHtmlSafe(vaSentence(run.error))}</div>` : '';
+    const left = vaIsLeft(run) ? `<div class="ui-note ui-note-warn">${escapeHtmlSafe(vaLeftText(run))}</div>` : '';
     document.getElementById('va-run-result').innerHTML = `<div class="va-result-head">${uiPill(tone, word)}<span class="va-result-lead">${escapeHtmlSafe(lead)}</span></div>`
         + (rows.length ? `<dl class="ui-kv va-result-kv">${rows.map(([k, v]) => `<dt>${escapeHtmlSafe(k)}</dt><dd>${escapeHtmlSafe(v)}</dd>`).join('')}</dl>` : '')
-        + note;
+        + note + left;
     // a checked file can be opened straight away, to see that the records are safe
     vaResultRun = (run.status === 'done' || run.status === 'saved') && file.state === 'present' && file.exists !== false ? run : null;
     vaSetArchiveMode('result');
@@ -2051,7 +2129,10 @@ function vaRenderRecords() {
     const type = vaView.type;
     if (!vaView.rows.length) {
         let empty = type === 'feedback' ? 'This archive holds no feedback.' : 'This archive holds no lost & found reports.';
-        if (vaView.q) empty = `No records match "${vaView.q}".`;
+        // the search asks for the records of one tab only
+        const names = { feedback: 'Feedback', lostFound: 'Lost & found' }, other = type === 'feedback' ? 'lostFound' : 'feedback';
+        const more = Number(((vaView.run || {}).counts || {})[other]) > 0 ? ` Look under ${names[other]} too.` : '';
+        if (vaView.q) empty = `No records match "${vaView.q}" under ${names[type]}.${more}`;
         body.innerHTML = `<tr><td colspan="${VA_VIEW_COLUMNS[type].length}" class="ui-empty">${escapeHtmlSafe(empty)}</td></tr>`;
     } else {
         body.innerHTML = vaView.rows.map(type === 'feedback' ? vaFeedbackRow : vaLostFoundRow).join('');
@@ -2126,8 +2207,10 @@ function vaOpenDelete(runId) {
     if (!run) return;
     const file = run.file || {};
     vaDeleteRunId = runId;
+    vaDeleteSays = {};
     vaSetText('va-delete-name', file.name || 'Archive file');
     vaSetText('va-delete-detail', [file.size ? vaBytes(file.size) : '', file.folder || ''].filter(Boolean).join(' · '));
+    vaSetText('va-delete-sub', VA_DELETE_SUB);
     vaShowCopies(runId);
     document.getElementById('va-delete-password').value = '';
     vaPasswordReset('va-delete-password');
@@ -2143,13 +2226,22 @@ async function vaShowCopies(runId) {
     button.disabled = true;
     note.className = 'ui-note';
     note.textContent = 'Checking whether the records in this file are still in the database. One moment.';
-    const { there, total } = await vaRequest(`/api/admin/visitor-archive/runs/${runId}/copies`).catch(() => ({}));
+    const { there, total, left } = await vaRequest(`/api/admin/visitor-archive/runs/${runId}/copies`).catch(() => ({}));
     if (runId !== vaDeleteRunId) return; // the window shows another file by now
-    if (total === undefined) note.textContent = 'It could not be checked whether the records in this file are still in the database. This file may be the only copy left.';
+    if (['missing', 'other', 'unreadable'].includes(left)) vaDeleteSays.gone = true;
+    if (left) vaSetText('va-delete-sub', VA_DELETE_SUBS[left] || 'No file is deleted. Only the line in the history changes.');
+    if (left === 'unknown') { // always refused, so the button stays off
+        note.textContent = VA_LEFT_TEXT.unknown;
+        note.classList.toggle('ui-note-warn', true);
+        return;
+    }
+    if (VA_LEFT_TEXT[left]) note.textContent = VA_LEFT_TEXT[left];
+    else if (total === undefined) note.textContent = 'It could not be checked whether the records in this file are still in the database. This file may be the only copy left.';
     else if (there === total) note.textContent = 'The records in this file are still in the database. Photos and emails were not checked.';
     else note.textContent = there ? `Only ${there} of the ${total} records in this file ${there === 1 ? 'is' : 'are'} still in the database, so this file may be the only copy of the rest.` : 'The records in this file are not in the database any more, so this file may be the only copy left.';
-    note.classList.toggle('ui-note-warn', total === undefined || there !== total);
+    note.classList.toggle('ui-note-warn', left ? left !== 'unfinished' : total === undefined || there !== total);
     button.disabled = false;
+    vaDeleteSays.there = total === undefined ? 0 : there;
 }
 
 async function vaSubmitDelete(event) {
@@ -2165,20 +2257,34 @@ async function vaSubmitDelete(event) {
     const runId = vaDeleteRunId;
     button.disabled = true;
     try {
-        const data = await vaRequest(`/api/admin/visitor-archive/runs/${runId}/file`, 'DELETE', { password: input.value });
+        const data = await vaRequest(`/api/admin/visitor-archive/runs/${runId}/file`, 'DELETE', { password: input.value, ...vaDeleteSays });
         input.value = '';
         // the row is redrawn first, so the focus lands on the history heading instead of a button that is gone
         vaReplaceRun(data.run);
         vaCloseDialog('va-delete-dialog', () => {
-            showNotification('The archive file was deleted', 'success');
-            vaAnnounce('The archive file was deleted.');
+            const text = vaDeleteSays.gone ? 'The history no longer names this file' : 'The archive file was deleted';
+            showNotification(text, 'success');
+            vaAnnounce(`${text}.`);
             vaLoad();
         });
     } catch (error) {
-        if (error.status === 403 || error.status === 429 || error.field === 'password') vaPasswordError('va-delete-password', error.message);
+        const dialog = document.getElementById('va-delete-dialog');
+        const isAway = () => runId !== vaDeleteRunId || !dialog.open || dialog.classList.contains('is-closing');
+        const say = () => showNotification(vaSentence(error.message), 'error');
+        if (isAway()) say();
+        else if (error.field === 'file') { // it is gone, so there is nothing left to decide here
+            input.value = '';
+            await vaLoad(); // the row is redrawn first, as above
+            if (isAway()) say(); else vaCloseDialog('va-delete-dialog', say);
+        } else if (error.status === 403 || error.status === 429 || error.field === 'password') vaPasswordError('va-delete-password', error.message);
         else {
             errorBox.textContent = vaSentence(error.message);
             errorBox.hidden = false;
+            if (error.status === 409) { // what the window says about the records can be old: it looks again, and the password is typed again
+                input.value = '';
+                vaDeleteSays = {};
+                await vaShowCopies(runId);
+            }
         }
     } finally {
         if (runId === vaDeleteRunId) button.disabled = false; // the window of another file waits for its own check
@@ -2333,12 +2439,6 @@ function vaBind() {
     }
     // each password form names its account, so password managers fill the right one
     for (const input of document.querySelectorAll('#visitor-archive-page .va-username')) input.value = sessionStorage.getItem('loggedUser') || '';
-    // a logout clears the session storage before it reloads, so it never stops at this question
-    window.addEventListener('beforeunload', (event) => {
-        if (!sessionStorage.getItem('loggedUser') || !vaIsDirty()) return;
-        event.preventDefault();
-        event.returnValue = '';
-    });
     document.getElementById('va-view-search').addEventListener('input', vaSearchChanged);
     // a photo that cannot load (the unlock ran out, or the entry is gone) becomes a quiet placeholder
     document.getElementById('va-view-rows').addEventListener('error', (event) => {

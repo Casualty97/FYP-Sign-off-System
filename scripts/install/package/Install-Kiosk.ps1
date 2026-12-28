@@ -520,7 +520,13 @@ function Open-ImportFile([string]$File) {
     Remove-Item -LiteralPath $tarFile -Force
     $manifest = Read-JsonFile (Join-Path $content 'manifest.json')
     if ($code -ne 0 -or -not $manifest -or -not (Test-Path -LiteralPath (Join-Path $content 'database.sql'))) { [void](Remove-Tree $work); Stop-Here 'the data file is not a complete kiosk export' $ExitRefused }
+    if (-not (Test-Path -LiteralPath (Join-Path $content 'env.txt'))) {
+        Write-Bad 'the data file has no encryption key of the old PC, so nobody can open the stored emails and the locked parts of the archives here. This kiosk then gets no key of its own either: it locks new emails with the key of the public program. Export again on the old PC'
+        if (-not (Confirm-Choice 'Go on without the key? Only when the old PC is gone' $false)) { [void](Remove-Tree $work); Stop-Here 'nothing was installed' $ExitRefused }
+    }
     Write-Ok "data file from $($manifest.computer), exported $($manifest.exported) ($($manifest.photos) photo file(s))"
+    if ($manifest.copied) { Write-Note "it holds the sign offs up to $($manifest.copied). Later ones on the old PC are not in it" }
+    else { Write-Note 'the file does not say up to when it holds sign offs, because an older package made it. Those that came during or after that export are not in it' }
     return [pscustomobject]@{ Work = $work; Content = $content; Manifest = $manifest }
 }
 function Import-DataFiles($Import, [string]$App) {
@@ -686,6 +692,10 @@ function Install-Fresh($Plan, $Pkg, $Admin, $Import) {
             Restore-KioskDatabase $root $new (Join-Path $Import.Content 'database.sql')
             Write-Ok 'the database of the old PC is loaded'
             Import-DataFiles $Import $new
+            $login = Get-AppDbLogin $new
+            $db = [pscustomobject]@{ Client = (Get-MySqlPaths $root).Client; User = $login.User; Password = $login.Password; Port = $login.Port; HostName = '127.0.0.1'; Database = $login.Database }
+            try { Update-ArchiveFolders $db (Join-Path $new 'backend\data') (Join-Path $app 'backend\data') "$($Import.Manifest.data)" }
+            catch { Write-Note "the folders in the list of archive files could not be looked at, so the page Visitor Data Archive can show files as missing: $($_.Exception.Message)" }
         }
         # the kept database can still wait for its backup: this install was cut off in its database changes, or an update was, and
         # an older uninstall.cmd did not know the note of it

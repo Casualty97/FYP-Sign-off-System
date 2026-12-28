@@ -35,6 +35,7 @@ function adminAccountIs(name, role) {
     if (before.name !== name) showNotification(`Your account is now called ${name}.`, 'info');
     if (before.role !== role) showNotification(`Your role is now ${formatRoleName(role)}. The menu shows the pages it can open.`, 'info');
     if (adminPageStays(role)) return;
+    unsavedDrop(); // the new role may not save here, so nothing waits for an answer
     if (adminWindow()) window.location.reload(); // an open window of a hidden page would block the whole screen
     else showPage('dashboard');
 }

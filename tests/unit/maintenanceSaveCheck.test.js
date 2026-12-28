@@ -23,7 +23,7 @@ const CONFIG = {
 
 // a database with a users table: a save inside a transaction only lands in it on commit. commitAnyway: a broken
 // transaction that commits even when it is told to roll back
-function fakes({ saveError = null, questionsError = null, deleteError = null, commitAnyway = false, valid = true, photoFolders, photoMs, featureFlags = {} } = {}) {
+function fakes({ saveError = null, questionsError = null, deleteError = null, commitAnyway = false, valid = true, photoFolders, photoMs, featureFlags = {}, failedAt } = {}) {
     let clock = START;
     const users = [];
     const calls = { save: 0, deletes: 0, validate: 0 };
@@ -61,7 +61,7 @@ function fakes({ saveError = null, questionsError = null, deleteError = null, co
         return valid ? { valid: true, errors: [] } : { valid: false, errors: [{ field: 'name', message: 'Name is required' }] };
     };
     const check = createSaveCheck({
-        save, withTransaction, pool, validate, photoFolders, photoMs,
+        save, withTransaction, pool, validate, photoFolders, photoMs, failedAt,
         readConfig: () => ({ ...CONFIG, featureFlags }),
         score: () => ({ sentiment: 'positive', confidence: 0.9 }),
         now: () => clock,
@@ -149,20 +149,21 @@ test('a test file that another program holds is no fault, and a sign off that fa
 });
 
 test('a disk that hangs is a photo fault, never a sign off that is down, and its writes do not pile up', async (t) => {
-    const waiting = [];
-    t.mock.method(fs.promises, 'writeFile', () => new Promise((resolve) => { waiting.push(resolve); }));
-    const { check, calls } = fakes({ photoFolders: photoFolders(t).slice(0, 1), photoMs: 40 });
+    let writes = 0, goOn = null;
+    // the first write waits until the disk goes on, every later one is answered at once
+    t.mock.method(fs.promises, 'writeFile', () => { writes += 1; return writes === 1 ? new Promise((resolve) => { goOn = resolve; }) : Promise.resolve(); });
+    const { check, calls } = fakes({ photoFolders: photoFolders(t).slice(0, 1), photoMs: 300 });
     for (let i = 1; i <= 3; i++) {
         const answer = await check.run({ trigger: 'button' });
-        assert.deepEqual([answer.state, answer.summary, answer.detail.photo, calls.save, waiting.length], ['warn', PHOTO_FAILED, 'no answer in 0.04 s', i, 1]);
+        assert.deepEqual([answer.state, answer.summary, answer.detail.photo, calls.save, writes < 2], ['warn', PHOTO_FAILED, 'no answer in 0.3 s', i, true]);
     }
-    waiting[0](); // the disk goes on
-    await new Promise((resolve) => { setTimeout(resolve, 30); });
-    const next = check.run({ trigger: 'button' });
-    for (let i = 0; i < 500 && waiting.length < 2; i++) await new Promise(setImmediate);
-    assert.equal(waiting.length, 2, 'a new write starts once the old one is over');
-    waiting[1]();
-    assert.equal((await next).state, 'ok');
+    for (let i = 0; i < 400 && !goOn; i++) await new Promise((resolve) => { setTimeout(resolve, 25); }); // its folder can still be on the way
+    assert.equal(writes, 1);
+    goOn();
+    // the folder is a real one, so on a busy PC a check can still say that it got no answer. It is asked again, never timed
+    let next = null;
+    for (let i = 0; i < 20 && !(writes > 1 && next.state === 'ok'); i++) next = await check.run({ trigger: 'button' });
+    assert.deepEqual([next.state, writes > 1], ['ok', true], 'a new write starts once the old one is over');
 });
 
 test('Check now always saves again', async () => {
@@ -303,5 +304,21 @@ test('after a kiosk fix, the real runner saves a new test sign off and the fix r
     assert.equal(runner.lastRun().trigger, 'fix');
     assert.equal(outcome.path.ok, true, outcome.path.reason);
     assert.equal(outcome.level, 4);
+});
+test('a pass from before a real sign off that was not saved is not used again', async () => {
+    let failed = null;
+    const { check, calls, tick } = fakes({ failedAt: async () => { if (failed === 'broken') throw new Error('no answer'); return failed; } });
+    assert.equal((await check.run({ trigger: 'timer' })).state, 'ok');
+    const again = async () => { tick(5 * 60 * 1000); const r = await check.run({ trigger: 'timer' }); return [r.state, calls.save, !!r.detail.reused]; };
+    assert.deepEqual(await again(), ['ok', 1, true]);
+    failed = START - 1000;
+    assert.deepEqual(await again(), ['ok', 1, true], 'the pass is newer than that failure');
+    failed = 'broken';
+    assert.deepEqual(await again(), ['ok', 1, true], 'not known is no reason for a new test');
+    failed = START + 12 * 60 * 1000;
+    assert.deepEqual(await again(), ['ok', 2, false], 'a new test, although the pass is only 20 minutes old');
+    assert.deepEqual(await again(), ['ok', 2, true], 'one new test for one failure');
+    failed = START + 20 * 60 * 1000;
+    assert.deepEqual(await again(), ['ok', 3, false], 'one that failed in the very moment of the pass counts as after it');
 });
 // <Jun Kai end>

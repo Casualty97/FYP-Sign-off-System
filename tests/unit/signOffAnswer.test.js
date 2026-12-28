@@ -18,10 +18,10 @@ const words = (html) => html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim(
 const mt = { overview: { wall: {} } };
 const parts = Object.fromEntries(['mt-journey-in', 'mt-journey-say'].map((id) => [id, { innerHTML: '', textContent: '', contains: () => false }]));
 const page = vm.createContext({
-    console, mt, AbortSignal, clearTimeout, window: {}, document: { getElementById: (id) => parts[id] || null, querySelector: () => null }, sessionStorage: { getItem: () => page.role }, role: 'system_admin', history: {}, location: {},
+    console, mt, maintenanceDependencies: require('../../backend/features/maintenance/dependencies'), AbortSignal, AbortController, setTimeout: () => 0, incidentsFetch: () => new Promise(() => {}), clearTimeout, window: {}, document: { getElementById: (id) => parts[id] || null, querySelector: () => null }, sessionStorage: { getItem: () => page.role }, role: 'system_admin', history: {}, location: {},
     miEsc: String, miMs: (v) => (v ? Date.parse(v) : null), miStamp: () => 'then', miClock: () => 'now', uiIcon: () => '', maintenanceTwinPlan: { usual: () => null, stages: () => ({ plays: [] }) }
 });
-for (const name of ['signOffWords', 'maintenanceSubmissions', 'maintenanceSignOff']) {
+for (const name of ['maintenanceVerdict', 'signOffWords', 'maintenanceSubmissions', 'maintenanceSignOff']) {
     const file = 'frontend/admin/js/' + name + '.js';
     if (fs.existsSync(path.join(__dirname, '../..', file))) vm.runInContext(source(file), page, { filename: file });
 }
@@ -49,7 +49,7 @@ function top(html) {
     return [part(/<h3 id="mt-journey-title"[^>]*>(.*?)<\/h3>/g), part(/<div class="rf-do">(.*?)<\/div>/g), part(/<button[^>]*class="ui-link"[^>]*>(.*?)<\/button>/g)].filter(Boolean).join(' | ');
 }
 
-const LOOK = " | Look at the wall screen. Its page may be closed, frozen, showing an earlier year, or opened at the admin server's address.", TELL = ' | Tell the visitor that the sign off is saved.', SEARCH = ' | Look on the Feedback page Look there for the sign off before this one, under the name of the visitor.';
+const LOOK = " | Look at the wall screen. Its page may be closed, frozen, showing an earlier year, or opened at the admin server's address.", TELL = ' | Tell the visitor that the sign off is saved.', SEARCH = ' | Look on the Feedback page Look there for the sign off before this one. It has the same email, and the name can be another one.';
 const none = { state: null, ms: null, sentAt: null }, failed = { state: 'failed', ms: 9000, sentAt: null }, not = { saved: 'not-saved', loaded: null, email: none };
 
 test('thirteen sign offs that an earlier version of the answer got wrong', () => {
@@ -117,6 +117,11 @@ test('every other end: the worst thing that is true comes first, and there is ne
     assert.equal(told({ ...not, outcome: 'error' }), 'Not saved, because the server hit an error | See why visitors may not be able to sign off');
     assert.match(told({ ...not, outcome: 'error', savedAt: NOW - 5 * DAY }), /\| Ask the visitor to sign off again, unless the name is on the Feedback page with a time near then\.$/, 'the checks of today say nothing about that day');
     mt.overview.state = 'ok';
+    // the same button while the newest sign offs of visitors are not saved, although the check passes
+    mt.overview.readiness = { saves: { state: 'unsaved', n: 3, warns: true, last: iso(NOW) } };
+    assert.equal(told({ ...not, outcome: 'error' }), 'Not saved, because the server hit an error | See why visitors may not be able to sign off');
+    mt.overview.readiness.saves.warns = false;
+    assert.match(told({ ...not, outcome: 'error' }), /\| Ask the visitor to sign off again/);
     // "today" is the day in Singapore, also at its first minute, when it is still the day before in UTC
     const at = (iso) => page.answerOf({ outcome: 'daily_limit', received_at: '2026-12-24T16:00:00.000Z' }, { leaf: { key: 'not-saved' }, now: Date.parse(iso) }).title.split(' ').slice(-2).join(' ');
     assert.deepEqual(['2026-12-25T15:59:59.000Z', '2026-12-25T16:00:00.000Z'].map(at), ['off today', 'that day']);
@@ -150,6 +155,7 @@ test('every key that the server can send has a title that says no more than its 
 test('"Send the email again": one question, one email, and what became of it', async () => {
     const asked = [], posts = [], quiet = [];
     let say, answer;
+    parts['mt-journey'] = { open: true, classList: { contains: () => false } };
     Object.assign(page, { rfAsk: (link) => { quiet.push(link); }, uiConfirm: (options) => { asked.push(options.message); return new Promise((resolve) => { say = resolve; }); }, fetch: (url, { method, signal }) => { posts.push(method + ' ' + url); assert.ok(signal instanceof AbortSignal, 'the page does not wait for ever'); return new Promise((resolve, reject) => { answer = (status, body) => (status ? resolve({ status, json: async () => body }) : reject(new Error('gone'))); }); } });
     const sheet = () => top(parts['mt-journey-in'].innerHTML), line = () => / Email (.*?) Leaf /.exec(words(parts['mt-journey-in'].innerHTML))[1];
     const LEFT = 'Saved and on the tree, but the email failed | Send the email again', TRY = 'Nothing confirmed that it was sent. The try ended after 9.0 s.';
@@ -159,7 +165,7 @@ test('"Send the email again": one question, one email, and what became of it', a
     page.rfResend(); page.rfResend();
     say(false);
     await settle();
-    assert.deepEqual([asked, posts], [['It goes to the address that is stored for this sign off. The visitor may get it twice. Check the address first, on the Feedback or the Archived Feedback page.'], []], 'Cancel sends nothing');
+    assert.deepEqual([asked, posts], [['It goes to the address that is stored for the sign off of then. The visitor may get it twice. Check the address first, on the Feedback or the Archived Feedback page.'], []], 'Cancel sends nothing');
     page.role = 'admin';
     page.rfResend();
     assert.match(asked[1], /twice\. Ask a system admin to check the address first\.$/);
@@ -175,6 +181,7 @@ test('"Send the email again": one question, one email, and what became of it', a
     await settle();
     assert.deepEqual([sheet(), other, parts['mt-journey-say'].textContent, quiet], [LEFT, LEFT, '', []]);
     assert.deepEqual([told(mine), told({ email: { ...failed, sentAt: NOW } })], ['Saved, on the tree and emailed', 'Saved, on the tree and emailed'], 'before and after the server knows it');
+    quiet.length = 0;
     await press(200, { success: true, flagUpdated: true });
     assert.deepEqual([sheet(), line(), quiet, parts['mt-journey-say'].textContent], ['Saved, on the tree and emailed', 'The mail server took it at now.', ['7'], 'The mail server took it at now.']);
     await press(200, { success: true, flagUpdated: false });
@@ -203,6 +210,16 @@ test('"Send the email again": one question, one email, and what became of it', a
     assert.deepEqual([sheet(), line()], ['Saved and on the tree, but the email failed', TRY + ' At now: The limit.']);
     rf.now.email = emailNow(facts({ email: { ...failed, tried: NOW } })); page.rfPaintSheet();
     assert.doesNotMatch(line(), /The limit/, 'or once a newer try is written down');
+    // the incident file under the sheet counts this email, so it is read again after every answer, and none is read when no file is open
+    const read = []; const file = { sent: 5 }; Object.assign(page, { mi: { fileId: '412', files: new Map([['412', file]]) }, miLoadFile: (id) => { read.push(id); } });
+    await press(200, { success: true, flagUpdated: true }); await press(200, { success: false, refused: true, error: 'x' }); await press(0, null);
+    page.mi.fileId = null;
+    await press(200, { success: true, flagUpdated: true });
+    assert.deepEqual([read, file.sent], [['412', '412', '412'], 0], 'and a read that was on its way is from before');
+    // the number was given again after the table was emptied: the new sign off has an email of its own
+    await press(200, { success: true, flagUpdated: true });
+    assert.equal(sheet(), 'Saved, on the tree and emailed');
+    assert.equal(told({ row: { received_at: iso(NOW - 4 * MIN) }, email: failed }), LEFT);
     // somebody else sends it while the question is open
     told({ email: failed }); rf.mails.clear(); const before = posts.length;
     page.rfResend(); rf.now.email = emailNow(facts({ email: { ...failed, sentAt: NOW } })); say(true); await settle();
@@ -211,6 +228,47 @@ test('"Send the email again": one question, one email, and what became of it', a
     assert.doesNotMatch(line(), /The limit/, 'and it goes once the mail server took one');
     // a number and its unit stay on one line, in the title and in the lines
     for (const text of ['9.0 s', '10:19 am', '52 ms']) assert.ok(server(NOW) && parts['mt-journey-in'].innerHTML.includes(text.replace(' ', String.fromCharCode(160))) && !parts['mt-journey-in'].innerHTML.includes(text), text);
+});
+
+test('the question about the email goes with its sign off: another one in the sheet gets nothing', async () => {
+    const asked = [], posts = [], notes = [], dropped = [];
+    let say;
+    Object.assign(page, { rfAsk() {}, uiConfirm: (options) => { asked.push(options); return new Promise((resolve) => { say = resolve; }); }, fetch: async (url) => { posts.push(url); return { status: 200, json: async () => ({ success: true, flagUpdated: true }) }; },
+        showNotification: (...told) => { notes.push(told); }, uiDropQuestions: () => { dropped.push(asked.at(-1).still()); }, miStamp: (at) => 'day of ' + at });
+    const added = [], sheet = parts['mt-journey'] = { open: true, closing: false, close() { this.open = false; }, append: (el) => { added.push(el); }, classList: { contains: (name) => name === 'is-closing' && sheet.closing, add() { sheet.closing = true; }, remove() {} } }, NOTE = ['Nothing was sent, because the page does not show this sign off any more.', 'warning'];
+    const cases = [
+        [() => {}, true], [() => { rf.asked = { quiet: true }; }, true, 'the sheet is read again by itself'],
+        [() => { told({ row: { feedback_id: 8 }, email: failed }); }, false, 'Back opened another sign off'],
+        [() => { told({ row: { received_at: iso(NOW - 40 * MIN) }, email: failed }); }, false, 'the number belongs to another one now'],
+        [() => { rf.asked = { done: true, other: true }; }, false, 'and the sheet says so'], [() => { rf.asked = { quiet: false }; rf.openTrace = null; }, false, 'another one is still being read'],
+        [() => { sheet.open = false; }, false, 'the sheet is closed'], [() => { sheet.closing = true; }, false, 'it is on its way out']
+    ];
+    page.document.querySelector = (selector) => (selector === '.notification' ? selector : null);
+    for (const [change, sends, name] of cases) {
+        Object.assign(rf, { asked: null }); Object.assign(sheet, { open: true, closing: false }); rf.mails.clear(); posts.length = notes.length = added.length = 0;
+        told({ email: failed });
+        page.rfResend();
+        assert.deepEqual([asked.at(-1).still(), asked.at(-1).message.includes('the sign off of day of ' + iso(NOW - 17 * MIN) + '. ')], [true, true], 'it says which one');
+        change();
+        assert.equal(asked.at(-1).still(), sends, name);
+        say(true);
+        await settle();
+        assert.deepEqual([posts, notes], sends ? [['/api/feedback/feedback/7/retry-email'], []] : [[], [NOTE]], name);
+        assert.deepEqual(added, !sends && sheet.open ? ['.notification'] : [], 'over an open sheet, or nobody sees it');
+    }
+    // pressed while the sheet goes away: no question
+    Object.assign(rf, { asked: null }); Object.assign(sheet, { open: true, closing: true });
+    told({ email: failed });
+    const before = asked.length;
+    page.rfResend();
+    assert.equal(asked.length, before);
+    sheet.closing = false;
+    // the sheet is left while the question is open: the question is told at once, before anything else looks for an open window
+    Object.assign(rf, { asked: null }); sheet.open = true;
+    told({ email: failed });
+    page.rfLeave();
+    assert.deepEqual([sheet.open, dropped], [false, [false]]);
+    rf.leaving = false;
 });
 
 test('the next action goes where it says, and each sheet starts folded and says nothing about the one before it', () => {

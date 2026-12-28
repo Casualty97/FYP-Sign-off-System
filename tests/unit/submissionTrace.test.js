@@ -28,7 +28,7 @@ const connection = () => ({
     beginTransaction(callback) { answer(() => callback(null)); },
     commit(callback) { answer(() => callback(null)); },
     rollback(callback) { answer(() => callback()); },
-    release() {}
+    release() {}, stream: { bytesRead: 0, destroy() {} }
 });
 let poolsMade = 0;
 let loaded = false;
@@ -208,6 +208,9 @@ test('an email that was switched off while it waited is none, not a failed one',
     trace.finish(200, false);
     await settle();
     assert.deepEqual([store.rows[0].emailState, store.rows[0].emailMs], ['none', null]);
+    const ended = async (took, detail) => { const next = tracer.newTrace('main', 'mobile'); for (const step of [['committed', { feedbackId: 10 }], ['email_start']]) next.mark(...step);
+        clock.t += took; next.mark('email_done', { success: false, ...detail }); next.finish(200, false); await settle(); const { emailState, emailMs } = store.rows.at(-1); return [emailState, emailMs]; };
+    assert.deepEqual([await ended(90, { refused: true }), await ended(90), await ended(0), await ended(-60000)], [['failed', 0], ['failed', 90], ['failed', 1], ['failed', 1]], '0 only when the kiosk held it back itself');
 });
 
 test('an email that ends after the reply is added once the row is written, and never without a row', async (t) => {

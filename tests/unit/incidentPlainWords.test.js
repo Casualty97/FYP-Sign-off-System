@@ -32,7 +32,7 @@ const incidentTile = (page, state) => page.run(`(({ label, value }) => ({ label,
 test('photos that cannot be saved stop only the visitors who took one', () => {
     const file = (state) => said(row({ subject: 'save', title: 'Photos cannot be saved (2 checks in a row)', evidence: { state, runs: 2, summary: 'x' } })), save = (state) => file(state).effect;
     assert.deepEqual([file('warn').part, file('down').part], ['pc', 'database']);
-    assert.deepEqual(save('warn'), ['Visitors with a photo may not be able to sign off. Without one it works.', 'Visitors with a photo may not have been able to sign off. Without one it worked.']);
+    assert.deepEqual(save('warn'), ['Visitors with a photo may not be able to sign off. Without one it works.', 'Visitors with a photo may not have been able to sign off.']);
     assert.deepEqual(save('down'), ['Visitors may not be able to save their sign off.', 'Visitors may not have been able to save their sign off.']);
 });
 
@@ -56,9 +56,11 @@ test('questions that load again: the tablets that opened the page during the fau
 });
 
 test('the line about the tablets stands only with the questions, and not for an alarm that was no fault', () => {
+    const MEANT = { save: 'Visitors may not have been able to save their sign off. ', start: 'Visitors may not have been able to start feedback on the tablets. ', db: 'Feedback from visitors may not have been saved. ' };
     for (const more of [{ subject: 'save' }, { subject: 'start' }, { subject: 'db' }, { test: true }]) {
         const gone = said(row({ look: 'gone', ...more }));
-        assert.ok(gone.panel.startsWith('Nothing to do now The newest check did not find the fault any more.'), gone.panel);
+        const shown = gone.page.run('mi.faultId = "7"; miFaultView(document.getElementById("mt-fault")); document.getElementById("mt-f-body").innerHTML');
+        assert.equal(words(shown), (more.test ? '' : MEANT[more.subject]) + 'Nothing to do for this fault: the newest check did not find it any more. The incident closes by itself when it stays that way.');
         if (!more.test) assert.equal(gone.todo, 'Nothing now.');
     }
     const alarm = said(ended(10 * MIN, { verdict: 'false-alarm', verdict_by: 'Jun Kai', verdict_at: iso(NOW - 5 * MIN) }));

@@ -379,6 +379,7 @@ test('an export, waiting requests and a busy PC are leads, worded by what their 
     const kind = (code) => guide.say('kind', code, FACTS, VIEW);
     hasNot(kind('download-asked'), 'started');
     hasNot(kind('delete-done'), 'started');
+    has(kind('delete-started'), 'A delete of archived records was started at', 'Its end is not known.');
     hasNot(kind('export-started'), 'ran ', 'running');
     // what was measured inside the servers, and what the readings leave open
     has(line(POOL), 'Possible cause, not proven The readings from inside the kiosk servers show that requests waited for a free database connection.');

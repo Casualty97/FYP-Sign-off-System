@@ -535,7 +535,7 @@ test('the wait figure names the pools it watched, and a moved PC clock or a read
         /, no request waited for a database connection \(pools watched: main, live twin, visitor save, submission trace, database check\)\.$/);
     assert.match(first({ poolsWatched: ['main', 'x', 'y'], poolsNotWatched: ['z'] }), /\(pools watched: main, 2 others; not watched: 1 other\)\.$/);
     assert.match(first({ poolsWatched: [], poolsNotWatched: ['outlook'] }), /\(pools watched: none; not watched: disk forecast\)\.$/);
-    assert.match(first({ poolsWatched: ['main', 'pending-audit'], poolsNotWatched: [] }), /\(pools watched: main, audit entries\)\.$/);
+    assert.match(first({ poolsWatched: ['main', 'pending-audit', 'maintenance-checks'], poolsNotWatched: [] }), /\(pools watched: main, audit entries, path checks\)\.$/);
     for (const pools of [{}, { poolsWatched: null, poolsNotWatched: 'main' }, { poolsWatched: [], poolsNotWatched: [] }, { poolsWatched: [7, null] }]) {
         assert.match(first(pools), /, no request waited for a database connection\.$/, JSON.stringify(pools));
     }
@@ -1263,7 +1263,7 @@ function pageThatPaints() {
     });
     vm.runInContext(`${read('maintenanceVerdict.js')}\nglobalThis.maintenanceVerdict = maintenanceVerdict;`, ctx, { filename: 'maintenanceVerdict.js' });
     vm.runInContext(read('maintenanceLocal.js'), ctx, { filename: 'maintenanceLocal.js' });
-    vm.runInContext(['mtNow', 'mtLocalSigns', 'mtStepCards', 'mtVerdict', 'mtPaintBandAct', 'mtPaint'].map(cut).join('\n'), ctx, { filename: 'maintenance.js' });
+    vm.runInContext(['mtNow', 'mtLocalSigns', 'mtStepCards', 'mtVerdict', 'mtPaintBandAct', 'mtTwinLargeSay', 'mtPaint'].map(cut).join('\n'), ctx, { filename: 'maintenance.js' });
     page.mt = ctx.mt;
     page.paint = () => vm.runInContext('mtPaint()', ctx);
     page.run = (code) => vm.runInContext(code, ctx);

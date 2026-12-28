@@ -9,6 +9,7 @@ const path = require('node:path');
 const { touchesSignOff } = require('../../backend/features/aiops/incidents');
 const { incidentPage } = require('./helpers/incidentPage');
 const { withReadiness } = require('./helpers/readiness');
+const diskAnswer = require('./helpers/diskAnswer');
 
 process.env.TZ = 'Asia/Singapore'; // the page writes its times in the zone of the PC
 
@@ -32,7 +33,8 @@ const slow = (more) => open({ detector: 'services', kind: 'slow', subject: 'data
 const cpu = (more) => open({ detector: 'spike', kind: 'high', subject: 'cpu', title: 'CPU higher than usual: 84%', evidence: { metric: 'cpu', value: 84 }, ...more });
 const tablet = (more) => open({ detector: 'tablets', kind: 'offline', subject: 'tab-1', title: 'Tablet 2 offline for 25 minutes', evidence: { name: 'Tablet 2' }, ...more });
 const kiosk = (more) => open({ detector: 'services', subject: 'kiosk', severity: 'critical', title: 'Kiosk server down (2 checks in a row)', ...more });
-const FILLING = { state: 'filling', days: 8.6, daysLow: 8, daysHigh: 10, earliestAt: iso(NOW + 8 * 86400000), latestAt: iso(NOW + 10 * 86400000) };
+const filling = (more) => diskAnswer({ state: 'filling', days: 9, daysLow: 8, daysHigh: 10, freeGb: 36, gbPerDay: 4, fullAt: iso(NOW + 9 * 86400000), earliestAt: iso(NOW + 8 * 86400000), latestAt: iso(NOW + 10 * 86400000), ...more }, NOW);
+const FILLING = filling();
 
 function pageOf({ o = overview(), incidents = [], role = 'system_admin' } = {}) {
     const page = incidentPage(NOW);
@@ -68,17 +70,18 @@ test('a busy server PC or a test incident does not change the sentence', () => {
 
 test('a fault that the newest check no longer found is not told as there now', () => {
     const page = pageOf({ incidents: [slow({ look: 'gone' })] }), said = bandOf(page);
-    assert.deepEqual([said.s, said.text, said.pill, said.tone], ['ok', 'Visitors can sign off.', 'Incident open', 'meant']);
+    assert.deepEqual([said.s, said.text, said.pill, said.tone], ['ok', 'Visitors can sign off.', 'Fault is over', 'meant']);
     assert.match(said.sub, /^The newest check did not find the last fault any more\. 2 tablets are online\./);
     assert.equal(said.act.label, 'See what happened');
     // the step, the box on the map and the panel say the same
     assert.equal(page.run('Object.keys(miStepFaults([])).length'), 0);
     assert.equal(page.run('(() => { const nodes = { database: { s: "ok", line: "Answers", title: "" } }; mtIncidentTones(nodes); return nodes.database.s; })()'), 'ok');
-    assert.deepEqual([...page.run('miEffectRows(incidents[0])')].map((row) => row.join(': ')), ['bad: Saving feedback was slower than usual.', 'ok: The newest check did not find it any more. The incident closes when it stays that way.']);
+    assert.equal(page.run('miOverSays(incidents[0])'), 'Nothing to do for this fault: the newest check did not find it any more. The incident closes by itself when it stays that way.');
     // one of two is still there
     const two = band({ incidents: [slow({ look: 'gone' }), tablet()] });
     assert.equal(two.text, 'Visitors can sign off, but Tablet 2 is offline.');
-    assert.match(two.sub, /1 more incident is open\./);
+    assert.doesNotMatch(two.sub, /more incident/, 'the one that is over needs nobody');
+    assert.match(band({ incidents: [cpu(), tablet()] }).sub, /1 more incident needs a look\./);
     assert.equal(band({ incidents: [slow({ look: 'gone' }), cpu()] }).pill, 'Fault open');
     // an answer this page does not know is no reason to say that the fault is over
     assert.equal(band({ incidents: [slow({ look: 'something new' })] }).text, 'Visitors can sign off, but the database is slow.');
@@ -98,6 +101,9 @@ test('a fault that nobody has looked for lately is not told as there now, and no
     // the playback of the live twin hands over the incidents of its own moment: what the newest check says now does not count then
     page.set({ then: [{ ...slow({ look: 'gone' }) }] });
     assert.equal(page.run('(() => { const nodes = { database: { s: "ok", line: "Answers", title: "" } }; mtIncidentTones(nodes, then); return nodes.database.s; })()'), 'warn');
+    // a check of that moment that had found it working does
+    page.set({ then: [{ ...slow(), over: true }] });
+    assert.equal(page.run('(() => { const nodes = { database: { s: "ok", line: "Answers", title: "" } }; mtIncidentTones(nodes, then); return nodes.database.s; })()'), 'ok');
 });
 
 test('a false alarm is told as what the alarm said, and the line at the top keeps the rest of what it knows', () => {
@@ -167,16 +173,16 @@ test('the panel and the list say it too, and nothing is offered to start for a f
     const now = said({});
     assert.deepEqual([now.tag, now.tone, now.start, now.feed], ['Fault found', 'red', true, 'bad: The fix "Start the kiosk server" waits for approval.']);
     const gone = said({ look: 'gone' });
-    assert.deepEqual([gone.tag, gone.tone, gone.start, gone.feed], ['Not found any more', 'grey', false, 'look: The newest check did not find it any more.']);
-    assert.match(gone.body, /Nothing to do now<\/p><p class="mt-go-why">The newest check did not find the fault any more\. When it stays that way, the incident closes by itself\./);
+    assert.deepEqual([gone.tag, gone.tone, gone.start, gone.feed], ['Fault is over', 'grey', false, 'over: The newest check did not find it any more.']);
+    assert.match(gone.body, /Nothing to do for this fault: the newest check did not find it any more\. The incident closes by itself when it stays that way\.<\/span>/);
     // System Health sees the server answer while the detection does not look: nothing says when the incident closes
     const back = said({ look: 'old' }, { answers: true, stale: false });
     assert.equal(back.start, false);
-    assert.ok(back.body.includes('did not find the fault any more.</p>') && !back.body.includes('closes'));
+    assert.ok(back.body.includes('did not find it any more.</span>') && !back.body.includes('closes'));
     // a fix that runs keeps its own words
     const runs = said({ look: 'gone', fix: { ...offer, state: 'running' } });
     assert.match(runs.body.replace(/<[^>]*>/g, ''), /The fix &quot;Start the kiosk server&quot; is running\./);
-    assert.ok(!runs.body.includes('Nothing to do now'));
+    assert.ok(!runs.body.includes('Nothing to do'));
     // nobody looked: the fix stays on offer
     const old = said({ look: 'old' });
     assert.deepEqual([old.tag, old.tone, old.start, old.feed], ['Not checked lately', 'grey', true, 'look: Last found at 8:30 am, not checked lately.']);
@@ -228,12 +234,16 @@ test('the button in the header follows a kiosk server that answers again', () =>
     assert.equal(el.dataset.s, 'warn');
     page.run("mtPaintDot({ base: 'fixing', text: 'x', dot: 'y' })");
     assert.equal(el.dataset.s, 'fault', 'red while a fix runs');
+    // the Dashboard hears whether it is about real sign offs that are not saved, not a note about them
+    const heard = []; page.set({ dashboardWidgets: { signOff: (said) => heard.push(said.unsaved) } });
+    for (const more of ["warns: true", "link: 'signoffs', mayNot: true"]) page.run('mtPaintDot({ s: "warn", text: "x", ' + more + ' })');
+    assert.deepEqual(heard, [true, false]);
 });
 
 test('while the detection does not look for the kiosk server, the newest System Health check decides', () => {
     const said = (answers, look = 'old') => band({ o: overview({ kioskServer: { answers, open: true, checkedAt: iso(NOW - 2 * MIN), stale: answers === null } }), incidents: [kiosk({ look })] });
     assert.deepEqual([said(false).s, said(false).text], ['fault', 'Visitors can sign off, but the kiosk server does not answer.']);
-    assert.deepEqual([said(true).s, said(true).text, said(true).pill], ['ok', 'Visitors can sign off.', 'Incident open']);
+    assert.deepEqual([said(true).s, said(true).text, said(true).pill], ['ok', 'Visitors can sign off.', 'Fault is over']);
     assert.match(said(true).sub, /^The newest check did not find the last fault any more./);
     assert.deepEqual([said(null).s, said(null).text], ['ok', 'Visitors can sign off.']);
     assert.match(said(null).sub, /has not been checked lately\. .* The kiosk server was last checked 2 min ago, so its state now is not known\./);
@@ -287,7 +297,7 @@ test('a kiosk server that is back up never stands in front of something that nee
     const busy = backWith({ incidents: [cpu()] });
     assert.deepEqual([busy.text, busy.pill, busy.tone, busy.act.inc], [BACK, 'Another fault open', '', String(busy.first.id)]);
     const quiet = backWith({ o: { ages: [4560, 4580] } });
-    assert.deepEqual([quiet.text, quiet.act.act, quiet.pill, quiet.tone], ['The sign off checks passed, but no tablet is reporting.', 'tablets', 'Incident open', 'meant']);
+    assert.deepEqual([quiet.text, quiet.act.act, quiet.pill, quiet.tone], ['The sign off checks passed, but no tablet is reporting.', 'tablets', 'Fault is over', 'meant']);
     assert.match(quiet.sub, / The kiosk server is back up\.$/);
     const missing = backWith({ o: { state: 'warn' }, change: { save: { state: 'warn', summary: 'A table is missing' } } });
     assert.equal(missing.text, 'It is not known if visitors can sign off: the save check needs a look.');
@@ -325,7 +335,7 @@ test('after a fix whose checks passed the whole page says that the kiosk server 
     for (const ks of [{ answers: true, checkedAt: iso(NOW - MIN) }, { answers: false, checkedAt: iso(NOW - 7 * MIN) }]) {
         const good = from(ks, { last_seen_at: iso(NOW) });
         assert.deepEqual([good.text, good.act.label, good.page.run('mtVerdict().kiosk')], [BACK, 'See what happened', 'back']);
-        assert.match(panel(good), /could not load its pages\. The checks after the fix found it working\..*Fix worked\..*look: The checks after the fix passed\..*fixed$/);
+        assert.match(panel(good), /could not load its pages\..*Fix worked\..*over: The checks after the fix passed\..*fixed$/);
     }
     const again = from({ answers: false, checkedAt: iso(NOW - MIN) });
     assert.deepEqual([again.s, again.text, again.act.label, again.page.run('mtVerdict().kiosk')], ['fault', 'Visitors can sign off, but the kiosk server does not answer.', 'Show the next step', 'down']);
@@ -333,7 +343,7 @@ test('after a fix whose checks passed the whole page says that the kiosk server 
     assert.match(panel(again), /cannot load its pages\..*The kiosk server stopped answering again\. The checks after the fix &quot;Start the kiosk server&quot; had passed at 9:55 am\. The check at 9:59 am got no answer from it\..*Try again/);
     // a busy server PC beside it still counts as open, and the fixed one does not
     const row = kiosk({ look: 'found', fix: FIXED }), o = overview({ ages: [4560, 4580], kioskServer: { answers: true, open: true, checkedAt: iso(NOW - MIN), stale: false } });
-    assert.equal(band({ o, incidents: [row] }).pill, 'Incident open');
+    assert.equal(band({ o, incidents: [row] }).pill, 'Fault is over');
     assert.equal(band({ o, incidents: [row, cpu()] }).pill, 'Fault open');
     assert.equal(pageOf({ incidents: [row, cpu()] }).run('miOpen()[0].detector'), 'spike', 'what needs somebody stands first');
 });
@@ -368,8 +378,10 @@ test('the button never serves another problem than the one in the sentence', () 
     assert.deepEqual(act({ o: hours, incidents: [busy] }), ['show-fault', String(busy.id), 'Fault open'], 'closed by the hours needs nobody');
     const silent = overview({ kioskServer: { answers: false, open: true, checkedAt: iso(NOW - MIN), stale: false } });
     assert.deepEqual(act({ o: silent, incidents: [busy] }), [null, '', 'Another fault open'], '"No incident is open for it." has no button of another one, and the pill says so');
-    assert.equal(act({ o: silent, incidents: [cpu({ look: 'gone' })] })[2], 'Another incident open');
-    assert.deepEqual(act({ o: overview({ disk: FILLING }), incidents: [busy] }), ['show-disk', '', 'Fault open']);
+    assert.equal(act({ o: silent, incidents: [cpu({ look: 'gone' })] })[2], 'Another fault is over');
+    assert.deepEqual(act({ o: overview({ disk: FILLING }), incidents: [busy] }), ['show-disk', '', 'Another fault open'], 'the sentence is about the disk, and the pill is not');
+    assert.equal(act({ o: overview({ disk: FILLING }), incidents: [cpu({ look: 'gone' })] })[2], 'Another fault is over');
+    assert.equal(act({ o: overview({ disk: FILLING }), incidents: [cpu({ detector: 'disk', kind: 'filling', subject: 'disk', title: 'Disk filling up', look: 'gone' })] })[2], 'Fault is over', 'the incident of the disk itself');
     // an answer that is missing or too old
     for (const code of ['mt.failed = true;', 'mt.stateReadAt = Date.now() - 4 * 60000;', 'mt.loaded = false;']) { const page = pageOf({ incidents: [busy] }); page.run(code); assert.equal(bandOf(page).act, null, code); }
     // Operating Hours is a page of the System Admin, and the words do not send anybody else there
@@ -389,7 +401,7 @@ test('a list of incidents that could not be read again is not told as the state 
     // what the older list says of its incidents is not repeated as the newest check, not on the pill and not on the button
     const kept = (incidents, o = {}) => { const page = pageOf({ incidents, o: overview({ openFaults: null, ...o }) }), read = bandOf(page); page.run("incidentsError = 'no answer';"); return [read, bandOf(page)]; };
     const [read, unread] = kept([slow({ look: 'gone' })]);
-    assert.deepEqual([read.pill, read.act.label, /^The newest check did not find the last fault any more\./.test(read.sub)], ['Incident open', 'See what happened', true]);
+    assert.deepEqual([read.pill, read.act.label, /^The newest check did not find the last fault any more\./.test(read.sub)], ['Fault is over', 'See what happened', true]);
     assert.deepEqual([unread.pill, unread.act, /newest check/.test(unread.sub)], ['', null, false]);
     const [, quiet] = kept([tablet()], { ages: [4560, 4580] });
     assert.deepEqual([quiet.text, quiet.pill, quiet.act.act], ['The sign off checks passed, but no tablet is reporting.', '', 'tablets']);
@@ -430,21 +442,33 @@ test('a disk that may be full soon is told with its range, unless something is w
     const with_ = (disk, more = {}) => band({ o: overview({ disk }), ...more });
     const said = with_(FILLING);
     assert.deepEqual([said.s, said.text, said.act.act], ['warn', 'Visitors can sign off, but the disk may be full in about 9 days.', 'show-disk']);
-    assert.match(said.sub, /^Between 8 and 10 days\. 2 tablets are online\./);
-    assert.match(with_({ ...FILLING, days: 0.4, daysLow: 0, daysHigh: 1 }).text, /the disk may be full within a day\.$/);
-    assert.match(with_({ ...FILLING, daysHigh: null }).sub, /^Not before 8 days\. The growth is too uneven to give a latest day\./);
-    assert.match(with_({ ...FILLING, daysHigh: 8 }).sub, /^Around Wed 30 Dec\./);
+    assert.match(said.sub, /^Rough range 8 to 10 days\. 2 tablets are online\./);
+    assert.match(with_(filling({ days: 0, daysLow: 0, daysHigh: 1 })).text, /the disk may be full in less than a day\.$/);
+    // beside a sign off that was not saved the headline names both, and the button leads to the sign offs
+    const o = overview({ disk: FILLING });
+    Object.assign(o.readiness, { level: 'passed', saves: { state: 'unsaved', n: 1, unknown: 0, warns: false, first: iso(NOW - 5 * MIN), last: iso(NOW - 5 * MIN), readAt: null } });
+    const both = band({ o });
+    assert.deepEqual([both.s, both.text, both.chip, both.act.act], ['warn', 'The newest sign off was not saved, and the disk may be full in about 9 days.', 'Newest sign off not saved', 'signoffs']);
+    assert.match(both.sub, /^It was at \d+:\d+ [ap]m\. The sign off checks passed\. The disk: rough range 8 to 10 days\. 2 tablets are online\./);
+    assert.match(with_(filling({ daysHigh: null })).sub, /^Not before 8 days\. The growth is too uneven to give a latest day\./);
+    assert.match(with_(filling({ daysHigh: 8 })).sub, /^Around Wed 30 Dec\./);
     // no words from an old estimate, from one without its range, or from a disk with time left
-    for (const disk of [null, { ...FILLING, stale: true }, { ...FILLING, daysLow: null }, { ...FILLING, days: null }, { ...FILLING, state: 'ok', days: 80 }, { state: 'steady' }, { state: 'learning' }]) {
+    for (const disk of [null, filling({ stale: true }), filling({ daysLow: null }), filling({ days: null }), filling({ state: 'far', days: 80 }), { state: 'steady' }, { state: 'learning' }]) {
         const calm = with_(disk);
         assert.deepEqual([calm.s, calm.text, calm.act], ['ok', 'Visitors can sign off.', null], JSON.stringify(disk));
     }
     assert.equal(with_(FILLING, { incidents: [slow()] }).text, 'Visitors can sign off, but the database is slow.');
     // "soon" goes by the middle estimate, and the card under the map tells of the earliest day before that
-    assert.match(with_({ ...FILLING, days: 14, daysLow: 6, daysHigh: 40 }).text, /in about 14 days\.$/);
-    assert.equal(with_({ ...FILLING, days: 14.1, daysLow: 6, daysHigh: 40 }).text, 'Visitors can sign off.');
-    // the state of the forecast decides first: a disk it does not call filling is never named, whatever the days say
-    for (const state of ['steady', 'learning', 'ok']) assert.equal(with_({ ...FILLING, state }).text, 'Visitors can sign off.', state);
+    assert.match(with_(filling({ days: 14, daysLow: 6, daysHigh: 40 })).text, /in about 14 days\.$/);
+    assert.equal(with_(filling({ days: 15, daysLow: 6, daysHigh: 40 })).text, 'Visitors can sign off.');
+    // a disk that grows no longer or is not known yet is never named, and one that something fills now is, at the speed of now
+    for (const state of ['steady', 'learning']) assert.equal(with_(filling({ state, days: null })).text, 'Visitors can sign off.', state);
+    const now = with_(filling({ state: 'steady', days: null, lately: { gb: 9, hours: 3, gbNow: 6, fresh: true, days: 0.75 } }));
+    assert.deepEqual([now.text, now.act.act], ['Visitors can sign off, but the disk may be full in about 18 hours.', 'show-disk']);
+    assert.match(now.sub, /^At the speed of the newest 3 hours of readings\. /);
+    // the speed of an open rise counts within 14 days as well: 36 GB at 6 GB and at 2 GB a day
+    const rise = (newestGb) => { const d = filling({ state: 'steady', days: null, newestGb, newestOn: true }); return with_({ ...d, left: d.left.rise }).text; };
+    assert.deepEqual([rise(6), rise(2)], ['Visitors can sign off, but the disk may be full in about 6 days.', 'Visitors can sign off.']);
     // the sentence stays while a check runs
     const checking = pageOf({ o: overview({ disk: FILLING }) });
     checking.run('mt.checking = true;');

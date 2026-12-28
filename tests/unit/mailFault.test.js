@@ -69,6 +69,7 @@ test('a mail server that stays silent is a fault, not an account that is not set
     const dbPath = require.resolve('../../backend/core/db');
     require.cache[dbPath] = { id: dbPath, filename: dbPath, loaded: true, exports: {} };
     const service = require('../../backend/features/email/service'), checks = require('../../backend/features/health/checks');
+    t.mock.method(require('../../backend/features/email/state'), 'ofFile', () => 'set'); // an account is entered
     t.mock.method(service, 'checkEmailService', () => new Promise(() => {}));
     t.mock.timers.enable({ apis: ['setTimeout'] });
     const asked = checks.checkEmail(true);
@@ -92,7 +93,7 @@ test('only a refused sign in asks for a new password, and every answer of the ch
         assert.match(all, /ask IT/i, fault);
         const plain = playbooks.helpFor(incident(summary), null).steps.filter((s) => !s.tell && !s.team).map((s) => s.text).join(' ');
         assert.doesNotMatch(plain, /App Password|port 465/, `${fault}: what only the owner of the account or IT can do is folded away`);
-        assert.match(playbooks.helpFor(incident(summary), null).steps.find((s) => s.tell).text, /sign off as usual/, fault);
+        assert.match(playbooks.helpFor(incident(summary), null).steps.find((s) => s.tell).text, /email may not arrive\. A sign off does not need it/, fault);
     }
     assert.deepEqual([seen.size, said.size], [5, 5]);
     assert.match(texts(playbooks.helpFor(incident(FAULTS.unreachable), null)), /nothing is known about the password/);

@@ -6,7 +6,7 @@
 //   line_left     the submission left the line of saves and asked the save gate (backend/features/archive/saveGate.js)
 //   gate_passed   the save gate let it through
 //   committed     the save's database transaction committed (backend/core/db.js), with the new feedback id
-//   commit_unknown  the connection broke before the database answered the commit, and nobody could find out in time
+//   commit_unknown  the database did not answer the commit (or the connection broke), and nobody could find out in time
 //                 whether it was saved (db.js). The row waits until the server has found out or stops looking
 //   same_again    the visitor sent a sign off again that commit_unknown is about (feedback/openSignOffs.js). It is the same
 //                 sign off, so it gets no row of its own, and its email goes into the row of the first one
@@ -60,6 +60,7 @@ function createTracer(store = traceStore.store, { now = Date.now, tracingOn = tr
 
     function newTrace(server, source) {
         const steps = { received: now() };
+        const closed = traceStore.stillOpen(steps.received);
         const releasesBefore = releases;
         let feedbackId = null;
         let waitedBehind = null;
@@ -83,7 +84,7 @@ function createTracer(store = traceStore.store, { now = Date.now, tracingOn = tr
             }
             if (emailStartedAt === null || email) return;
             // none: the emails were switched off after the route had promised one
-            email = detail && detail.none ? { state: 'none', ms: null } : { state: detail && detail.success ? 'sent' : 'failed', ms: Math.max(0, Math.round(now() - emailStartedAt)) };
+            email = detail && detail.none ? { state: 'none', ms: null } : { state: detail && detail.success ? 'sent' : 'failed', ms: detail && detail.refused ? 0 : Math.max(1, Math.round(now() - emailStartedAt)) }; // 0: the kiosk held it back itself
             addEmail(email);
         }
 
@@ -174,6 +175,7 @@ function createTracer(store = traceStore.store, { now = Date.now, tracingOn = tr
                 if (step === 'released') releases += 1;
             },
             finish(status, gone) {
+                closed();
                 if (finished || first) return;
                 finished = true;
                 ended = { status, gone };

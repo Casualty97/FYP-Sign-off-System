@@ -470,6 +470,9 @@ test('each audit row stands for the moment it is written at', () => {
     assert.deepEqual(kind('RETENTION_CLEANUP_RUN'), ['cleanup-started', 'after']);
     // one minute after the first slow check, and none of the three has a recorded start
     assert.deepEqual(['DELETE_ARCHIVE_BY_DATE', 'DELETE_ARCHIVE_SELECTED', 'DOWNLOAD_LOST_FOUND_CSV'].map(kind), [['delete-done', null], ['delete-done', null], ['download-done', null]]);
+    // the server stopped in the middle of these: the row has the time of the start
+    const unended = (action) => { const [one] = exported([{ ...row(at(15), action), unended: true }]).jobs; return [one.kind, one.order]; };
+    assert.deepEqual(['DELETE_ARCHIVE_BY_DATE', 'DELETE_ARCHIVE_SELECTED', 'DOWNLOAD_EXCEL'].map(unended), [['delete-started', 'after'], ['delete-started', 'after'], ['download-asked', 'after']]);
     for (const action of ['DATA_EXPORT_UNLOCK_FAILED', 'DATA_EXPORT_UNLOCK_DENIED', 'DATA_EXPORT_UNLOCKED', 'DATA_EXPORT_AUDIT_LOG_DENIED', 'DATA_EXPORT_PHOTOS_FAILED', 'VISITOR_ARCHIVE_RUN',
         'VISITOR_ARCHIVE_AUTO', 'VISITOR_ARCHIVE_EXPIRE', 'LOGIN', 'HEALTH_SETTINGS_UPDATE', 'constructor']) assert.equal(kind(action), 'clear', action);
 });

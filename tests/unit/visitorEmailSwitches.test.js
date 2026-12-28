@@ -22,9 +22,9 @@ const stub = (relative, exports) => {
 };
 let count = (done) => setImmediate(done, null, { n: 0 }); // the count every visitor email waits for
 stub('../../backend/core/db', { get: (sql, params, done) => count(done), all: (sql, params, done) => setImmediate(done, null, []) });
-stub('../../backend/features/email/configStore', {
-    getEmailConfig: () => ({ provider: 'custom', custom: { host: 'mail.example.test', port: 587, user: 'made-up', pass: 'made up' } }), emailConfigProblem: () => null, emailConfigMark: () => 'one'
-});
+const ACCOUNT = { provider: 'custom', custom: { host: 'mail.example.test', port: 587, user: 'made-up', pass: 'made up' } };
+let saved = ACCOUNT;
+stub('../../backend/features/email/configStore', { getEmailConfig: () => saved, emailConfigProblem: () => null, emailConfigState: () => 'ok', emailConfigMark: () => (saved === ACCOUNT ? 'one' : 'two') });
 let mails = [];
 require('nodemailer').createTransport = () => ({ sendMail: async (mail) => { mails.push(mail); return { messageId: 'x', accepted: [mail.to] }; } });
 for (const level of ['log', 'debug', 'warn', 'error']) console[level] = () => {};
@@ -88,11 +88,30 @@ test('an email that waits follows the switches of the moment it goes out', async
     assert.equal(mails.length, 0);
 });
 
-test('the preview of the Mail Account page can still be built with both switches off', async () => {
+test('without a mail account no email is tried, whatever the switches say, and the line in the log is no server error', async () => {
+    saved = { provider: 'gmail' };
+    test.after(() => { saved = ACCOUNT; });
+    for (const flags of [ON, { ...ON, badgeEmailEnabled: false }]) {
+        switches(flags);
+        const answer = await send();
+        assert.deepEqual([answer, mails.length], [{ success: false, refused: true, error: 'The kiosk has no mail account, so no email was sent. It is entered on the Mail Account page.' }, 0]);
+        assert.ok(onPurpose.has(answer.error));
+    }
+    saved = ACCOUNT;
+    assert.equal((await send()).success, true, 'an account that is entered counts at once');
+});
+
+test('the preview of the Mail Account page can still be built with both switches off, and without a mail account', async () => {
+    const preview = async () => {
+        const kept = [];
+        await service.sendThankYouEmail('Alex', 'alex@example.test', null, 'x', { previewTransport: { sendMail: async (mail) => { kept.push(mail); return { messageId: 'x', accepted: [] }; } } });
+        return inIt(kept[0]);
+    };
     switches({ thankYouEmailEnabled: false, badgeEmailEnabled: false });
-    const kept = [];
-    await service.sendThankYouEmail('Alex', 'alex@example.test', null, 'x', { previewTransport: { sendMail: async (mail) => { kept.push(mail); return { messageId: 'x', accepted: [] }; } } });
-    assert.deepEqual(inIt(kept[0]), [false, false]);
+    assert.deepEqual(await preview(), [false, false]);
+    switches(ON);
+    saved = { provider: 'gmail' };
+    try { assert.equal((await preview()).length, 2); } finally { saved = ACCOUNT; }
 });
 
 test('Kiosk Settings shows the email a visitor gets for each pair of switches', () => {

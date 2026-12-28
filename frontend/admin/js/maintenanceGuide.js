@@ -78,6 +78,7 @@ const maintenanceGuide = (() => {
             'download-asked': (f, t) => 'A download was asked for at ' + t(f.at) + '. Whether it ran is not recorded.',
             'download-done': (f, t) => 'A download was done at ' + t(f.at) + '. Its start is not recorded.',
             'cleanup-started': (f, t) => 'A clean up was started at ' + t(f.at) + '. Its end is not recorded.',
+            'delete-started': (f, t) => 'A delete of archived records was started at ' + t(f.at) + '. Its end is not known.',
             'delete-done': (f, t) => 'A delete of archived records ended at ' + t(f.at) + '. Its start is not recorded.'
         },
         cause: {
@@ -756,6 +757,12 @@ const maintenanceGuide = (() => {
         return filePart(guide, { day, clock: (ms) => (dayOf(ms) === dayOf(guide.opening) ? maintenanceVerdict.when(ms, ms) : clock(ms)) });
     }
 
+    // whether somebody is using this help: a step is saved, or a press is out or got no clear answer
+    function begun(id, data) {
+        const key = String(id), guide = data ? data.guide : null;
+        return isFull(guide) && (guide.summary.used === true || st.notice.has(key) || Boolean(st.out && st.out.key === key));
+    }
+
     // the parts of the guide for the fault panel, with what this page knows about its presses. data: the incident's detail from miData()
     function parts(id, data) {
         const key = String(id);
@@ -834,6 +841,6 @@ const maintenanceGuide = (() => {
         return true;
     }
 
-    return { VERSION, UNKNOWN, WORDS, say, checkLine, isFull, isSaved, panel, earlier, filePart, parts, file, press };
+    return { VERSION, UNKNOWN, WORDS, say, checkLine, isFull, isSaved, panel, earlier, filePart, parts, begun, file, press };
 })();
 // <Jun Kai end>

@@ -167,11 +167,11 @@ Who and where: the owner, first on the mail provider's website, then on the admi
 3. On the admin page open "Mail Account" (System Admins only). Type the new app password and press "Save". The
    password goes in through this page only. Never put it into `backend/config/defaults/emailConfig.json`, because
    that file is tracked.
-4. Press "Check again". The status must read "Connected: the kiosk can send email".
+4. Press "Check again". The status must not read "Cannot log in to the mail server" any more.
 5. Press "Send test" and check that the test email arrives.
 6. Stop the kiosk and start it again, to see that it also starts with the new login. The change itself needs no
    restart: both servers use the new login from the next email on (`docs/features/email.md`).
-7. Open "Mail Account" again and check that the status still reads "Connected: the kiosk can send email".
+7. Open "Mail Account" again and check that the status still reads "Ready to send".
 
 Check without showing the value: the status text, the test email, and the time of the save. This prints a time and
 no content:
@@ -180,12 +180,12 @@ no content:
 (Get-Item backend\data\emailConfig.json).LastWriteTime
 ```
 
-- Pass: the status reads "Connected" after the restart, the test email arrived, and the old app password is gone
+- Pass: the status reads "Ready to send" after the restart, the test email arrived, and the old app password is gone
   from the provider's list.
-- Fail: the status reads "The kiosk cannot send email".
+- Fail: the status reads "Cannot log in to the mail server".
 - Undo: there is no way back to the old app password and none is wanted. If the new one does not work, create
   another one and save it again.
-- Stop when the status still reads "The kiosk cannot send email" after a second new app password.
+- Stop when the status still reads "Cannot log in to the mail server" after a second new app password.
 
 ### Step B: the database login of the kiosk
 
@@ -326,8 +326,10 @@ The commands below are for a development copy. On an installed kiosk, replace `n
    'ENCRYPTION_KEY', 'DB_HOST', 'DB_PORT', 'DB_USER', 'DB_PASSWORD', 'DB_NAME' | Where-Object { Test-Path "Env:$_" }
    ```
 
-2. Make the backup, today. On an installed kiosk run `C:\RPXperienceKiosk\app\export-data.cmd`. It asks for a
-   passphrase and writes one file to the Desktop (`scripts/install/package/Export-KioskData.ps1`). On a development
+2. Make the backup, today. On an installed kiosk close the kiosk first: click into its window on the taskbar and press
+   Ctrl+C. Sign offs after the copy are not in the backup. Then run `C:\RPXperienceKiosk\app\export-data.cmd`. It asks
+   for a passphrase and writes one file to the Desktop (`scripts/install/package/Export-KioskData.ps1`). At the end it
+   must say that every sign off is in the file. On a development
    copy make a dump with the same options the installer uses (`Backup-KioskDatabase` in `KioskCommon.ps1`). Put a
    folder that only the owner can read in place of `BACKUP_FOLDER`. The client asks for the root password:
 

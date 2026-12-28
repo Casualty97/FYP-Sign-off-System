@@ -9,6 +9,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
+const diskAnswer = require('./helpers/diskAnswer');
 
 const FILE = path.join(__dirname, '../../frontend/admin/js/dashboardWidgets.js');
 const esc = (value) => String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
@@ -111,6 +112,18 @@ test('the answer under the title names the worst thing, whatever is on the board
     assert.deepEqual(await said({ incidents: [], alerts: [ALERT] }, DOWN), ['fault', 'Visitors cannot sign off.', 'Not confirmed yet. 1 more thing needs you.', '']);
     assert.equal((await said({ incidents: [], alerts: quiet }, { ...DOWN, s: 'warn' }))[0], 'warn');
     assert.deepEqual((await said({ incidents: [incident({ id: 9 })], alerts: [ALERT] }, OK)).slice(1), ['Kiosk server down', 'Visitors can sign off. Open incident, opened 5 min ago. 1 more thing needs you.', 9]);
+    // with the newest sign offs told as well the line stays one line: since when the incident is open stands in the card Needs you
+    assert.equal((await said({ incidents: [incident({ id: 9 })], alerts: [ALERT] }, { s: 'off', grey: true, text: 'The sign off checks passed.', sub: '', real: 'The newest sign offs could not be read.' }))[2], 'The sign off checks passed. The newest sign offs could not be read. 1 more thing needs you.');
+    // one or two that were not saved: the headline while nothing else needs somebody, and one sentence beside an incident or an alert
+    const TWO = { s: 'off', grey: true, text: 'The newest 2 sign offs were not saved.', sub: '2 tablets are online.', real: 'The newest 2 sign offs were not saved, the last one at 1:55 pm.', came: 'The last one was at 1:55 pm.', checks: 'The sign off checks passed.' };
+    assert.deepEqual(await said({ incidents: [], alerts: quiet }, TWO), ['calm', TWO.text, 'The last one was at 1:55 pm. The sign off checks passed. No open incident and no alert.', '']);
+    assert.deepEqual((await said({ incidents: [incident({ id: 9 })], alerts: quiet }, TWO)).slice(1, 3), ['Kiosk server down', 'The sign off checks passed. ' + TWO.real]);
+    assert.equal((await said({ incidents: [], alerts: [ALERT] }, TWO))[2], 'Only 2 today ' + TWO.real);
+    // real sign offs that are not saved stand before the worst incident
+    const UNSAVED = { s: 'warn', text: 'Visitors may not be able to sign off: the newest 3 sign offs were not saved.', sub: 'They came from 1:50 pm to 1:55 pm.', unsaved: true };
+    assert.deepEqual(await said({ incidents: [incident({ id: 9 })], alerts: [ALERT] }, UNSAVED), ['warn', UNSAVED.text, UNSAVED.sub + ' 2 more things need you.', '']);
+    assert.deepEqual((await said({ incidents: [incident({ id: 9 })], alerts: quiet }, { ...UNSAVED, unsaved: false })).slice(1), ['Kiosk server down', UNSAVED.text + ' Open incident, opened 5 min ago.', 9]);
+    assert.equal((await said({ incidents: [incident({ id: 9 })], alerts: quiet }, { ...UNSAVED, s: 'meant' }))[1], 'Kiosk server down', 'a closed kiosk is no fault');
     assert.equal((await said({ incidents: [incident()], alerts: quiet }, { s: 'off', text: 'Some checks gave no answer.', sub: '' }))[2], 'Open incident, opened 5 min ago.');
     assert.equal((await said({ alerts: quiet }, OK))[2], 'Visitors can sign off. Press Refresh to try again.');
     assert.deepEqual((await said({ alerts: quiet })).slice(0, 2), ['warn', 'The incidents could not be read.']);
@@ -175,17 +188,15 @@ test('a planned closing is told beside a kiosk server that does not answer', asy
     assert.match(words(page.html('kiosk')), /the kiosk server is not answering Kiosk server/);
 });
 
-test('the disk date has the rough range of the Maintenance page, and only for the same estimate', async () => {
-    const series = { points: [], forecast: { disk: { daysUntilFull: 187, totalGb: 475, lastUsedGb: 260 } } };
-    const text = async (overview, disk) => {
-        const page = await dashboard({ series: { ...series, forecast: { disk: { ...series.forecast.disk, ...disk } } }, overview });
+test('the disk date has the rough range of the same answer, and asks nobody else for it', async () => {
+    const far = { days: 187, daysLow: 176, daysHigh: 264, totalGb: 475, lastUsedGb: 260, freeGb: 215, gbPerDay: 1.1 };
+    const text = async (disk) => {
+        const page = await dashboard({ series: { points: [], forecast: { disk: diskAnswer({ ...far, ...disk }) } }, overview: { disk: { days: 90, daysLow: 80, daysHigh: 100 } } });
         await page.load('forecast');
         return words(page.html('forecast', 'S'));
     };
-    assert.match(await text({ disk: { days: 187, daysLow: 176, daysHigh: 264 } }), /187 days until the disk is full \(176 to 264\)/);
-    assert.match(await text({ disk: { days: 187, daysLow: 176, daysHigh: null } }), /until the disk is full \(not before 176\)/);
-    assert.doesNotMatch(await text({ disk: { days: 90, daysLow: 80, daysHigh: 100 } }), /until the disk is full \(/, 'another estimate');
-    assert.doesNotMatch(await text({ disk: { days: 187, daysLow: 176, daysHigh: 264 } }, { stale: true, measuredAt: '2026-12-01T00:00:00Z' }), /until the disk is full \(/);
-    assert.match(await text(null), /187 days until the disk is full/);
+    assert.match(await text({}), /187 days until the disk is full \(176 to 264\)/);
+    assert.match(await text({ daysHigh: null }), /187 days until the disk is full \(not before 176\)/);
+    assert.match(await text({ stale: true, measuredAt: '2026-12-01T00:00:00Z' }), /187 days until the disk is full \(176 to 264\), last read 1 Dec 2026/);
 });
 // <Jun Kai end>

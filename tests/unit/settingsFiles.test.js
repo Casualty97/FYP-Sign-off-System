@@ -61,7 +61,7 @@ function send(router, method, url, body = {}) {
         };
         const res = {
             statusCode: 200, headersSent: false,
-            set() { return res; }, setHeader() {}, getHeader() {}, clearCookie() {},
+            set() { return res; }, setHeader() {}, getHeader() {}, clearCookie() {}, once() {},
             status(code) { res.statusCode = code; return res; },
             json(value) { resolve({ status: res.statusCode, body: value }); return res; },
             send(value) { return res.json(value); }
@@ -933,8 +933,8 @@ test('the Email page says that the saved account cannot be read before it says t
         held = page.held;
         return page.said.slice(0, 3);
     };
-    assert.deepEqual(await shown({ configured: false, problem: 'The file could not be read.' }), ['warn', 'The saved mail account cannot be read', 'The file could not be read.']);
-    assert.equal((await shown({ configured: false, problem: null }))[1], 'No mail account set up');
+    assert.deepEqual(await shown({ configured: false, state: { code: 'unreadable', status: 'warn', words: 'The saved mail account cannot be read' }, login: {}, problem: 'The file could not be read.' }), ['warn', 'The saved mail account cannot be read', 'The file could not be read.']);
+    assert.deepEqual((await shown({ configured: false, state: { code: 'not-set-up', status: 'off', words: 'Mail is not set up' }, login: {}, problem: null })).slice(0, 2), ['muted', 'Mail is not set up']);
     const { status } = (await quiet(() => send(emailRoutes, 'GET', '/status'))).body;
     assert.deepEqual([typeof status.heldBack.known, status.heldBack.oneDevice], ['boolean', 225], 'the server says how many visitor emails were held back, or that it does not know');
     assert.deepEqual((await shown(status), held), status.heldBack, 'and the page is given it');
@@ -1136,7 +1136,8 @@ function openPage() {
     const page = vm.createContext({
         console: { error() {}, warn() {}, log() {} }, escapeHtmlSafe: (text) => String(text), kioskPreviewDraft() {}, setInterval() {}, setTimeout() {},
         uiAlert: async (options) => { windows.push(options); }, uiConfirm: async () => true,
-        document: { getElementById: (id) => (html.includes(`id="${id}"`) ? (elements[id] ??= { value: '', innerHTML: '', textContent: '', hidden: true, checked: false, addEventListener() {} }) : null) },
+        document: { getElementById: (id) => (html.includes(`id="${id}"`) ? (elements[id] ??= { value: '', innerHTML: '', textContent: '', hidden: true, checked: false, addEventListener() {} }) : null), addEventListener() {}, removeEventListener() {} },
+        addEventListener() {},
         fetch: async (url, options = {}) => {
             if (net.down) throw new TypeError('Failed to fetch');
             if (options.method) net.sent.push(url);
@@ -1149,7 +1150,7 @@ function openPage() {
     page.location = { reload() { net.reloads++; } };
     // the functions with these names, out of a file
     const parts = (file, ...names) => names.map((name) => new RegExp(`^(?:async )?(?:function ${name}\\([\\s\\S]*?\\n\\}|const ${name} = [\\s\\S]*?;)$`, 'm').exec(js(file).replace(/\r\n/g, '\n'))[0]).join('\n');
-    vm.runInContext(`${parts('uiKit.js', 'uiPill', 'uiFileProblem', 'UI_FILE_HELD', 'uiFileIsBack')}\n${js('formUi.js')}`, page);
+    vm.runInContext(`${parts('uiKit.js', 'uiPill', 'uiFileProblem', 'UI_FILE_HELD', 'uiFileIsBack')}\n${js('formUi.js')}\n${js('unsaved.js')}`, page);
     return { page, elements, windows, net, parts, run: (code) => vm.runInContext(code, page) };
 }
 
@@ -1170,7 +1171,7 @@ test('the settings pages say why they show the built in settings, and never save
         ${parts('parameters.js', 'loadParameters', 'saveParameters')}
         const badgeTemplateState = {}; const DEFAULT_BADGE_EMAIL_BADGES = []; function prepareBadgeEmailPage() {} function populateBadgeTemplatePicker() {} function renderBadgeTemplateForm() {}
         function readCurrentBadgeTemplateForm() {} function setBadgeTemplateStatus(type, text) { said.last = text; }
-        ${parts('email.js', 'loadBadgeEmailTemplates', 'saveBadgeEmailTemplates')}`, page);
+        ${parts('email.js', 'badgeTemplateText', 'badgeTemplateChanged', 'takeBadgeTemplates', 'loadBadgeEmailTemplates', 'saveBadgeEmailTemplates')}`, page);
     const views = [[PARAMS, 'pa-problem', 'loadParameters()', 'saveParameters()', () => vm.runInContext('said.last', page), 'saved successfully'],
         [STORES[2], 'be-problem', 'loadBadgeEmailTemplates()', 'saveBadgeEmailTemplates()', () => vm.runInContext('said.last', page), 'Badge email templates saved'],
         [FORM_UI, 'fm-problem', 'loadFormUISettings()', 'saveFormUISettings()', () => elements['fm-status'].innerHTML, 'Changes saved'],

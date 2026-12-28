@@ -29,7 +29,11 @@ function standInMysql(kiosk) {
     const rowsFor = (sql, params) => {
         const own = kiosk.answer && kiosk.answer(sql, params);
         if (own !== undefined && own !== null) return own;
-        if (/^\s*INSERT INTO feedback /i.test(sql)) kiosk.metadata.set(kiosk.nextId, params[2]);
+        if (/^\s*INSERT INTO feedback /i.test(sql)) {
+            kiosk.metadata.set(kiosk.nextId, params[2]);
+            kiosk.records.set(kiosk.nextId, { photo_path: params[3], processed_photo_path: params[4], email_sent: 0 });
+        }
+        if (/^SELECT email_sent, photo_path/.test(sql)) return [kiosk.records.get(params[0])].filter(Boolean);
         if (/^\s*(INSERT|UPDATE|DELETE|CREATE|ALTER)/i.test(sql)) return { insertId: kiosk.nextId++, affectedRows: 1 };
         if (/information_schema\.COLUMNS/i.test(sql)) return [{ n: 3 }];
         if (/FROM questions/i.test(sql)) return QUESTIONS;
@@ -57,7 +61,7 @@ function standInMysql(kiosk) {
             if (kiosk.onCommit) kiosk.onCommit(answer); else answer();
         },
         rollback(callback) { kiosk.rollbacks++; reply(callback); },
-        release() {}
+        release() {}, destroy() {}, stream: { bytesRead: 0, destroy() {} }
     });
     return {
         // a connection outside the pool only asks how a commit without an answer ended (core/commitCheck.js):
@@ -81,11 +85,15 @@ function standInMysql(kiosk) {
                 reply(callback, rows);
             });
         },
-        promise: () => ({ query: async (sql, params) => {
-            const rows = ask(sql.sql || sql, params); // { sql, timeout } is a statement too
-            if (rows instanceof Error) throw rows;
-            return [rows];
-        } })
+        promise: () => {
+            const query = async (sql, params) => {
+                if (/^SELECT GET_LOCK|IS_USED_LOCK|AS pressed_at$/.test(sql.sql || sql)) return [[{ got: 1, mine: 1, pressed_at: new Date() }]]; // nobody else deletes anything here
+                const rows = ask(sql.sql || sql, params); // { sql, timeout } is a statement too
+                if (rows instanceof Error) throw rows;
+                return [rows];
+            };
+            return { query, getConnection: async () => ({ query, release() {}, destroy() {} }) };
+        }
     };
 }
 
@@ -96,7 +104,7 @@ function create({ settings, answer, users = [], mysql } = {}) {
         if (file.startsWith(BACKEND + path.sep)) delete require.cache[file];
     }
     const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'kiosk-routes-'));
-    const kiosk = { folder, uploads: path.join(folder, 'uploads'), answer, users, nextId: 41, queries: [], metadata: new Map(), looks: [], mails: [], commits: 0, rollbacks: 0, ready: false, throwInCallback: false };
+    const kiosk = { folder, uploads: path.join(folder, 'uploads'), answer, users, nextId: 41, queries: [], metadata: new Map(), records: new Map(), looks: [], mails: [], commits: 0, rollbacks: 0, ready: false, throwInCallback: false };
 
     const paths = require('../../../backend/core/paths');
     fs.mkdirSync(path.join(folder, 'data'));
@@ -104,7 +112,7 @@ function create({ settings, answer, users = [], mysql } = {}) {
     paths.dataFile = (name) => path.join(folder, 'data', name);
     fs.writeFileSync(paths.dataFile('emailConfig.json'), JSON.stringify({ provider: 'custom', senderEmail: 'kiosk@example.com', custom: { host: 'mail.invalid', port: 587, user: 'nobody', pass: 'none' } }));
 
-    const transport = { sendMail: async (mail) => { kiosk.mails.push(mail); return { messageId: 'test', accepted: [mail.to] }; }, verify: async () => true };
+    const transport = { sendMail: async (mail) => { kiosk.mails.push(mail); await kiosk.mailing?.(mail); return { messageId: 'test', accepted: [mail.to] }; }, verify: async () => { if (kiosk.verify) await kiosk.verify(); return true; } }; // kiosk.verify may refuse or hold a login
     const load = Module._load;
     Module._load = function (request, ...rest) {
         if (request === 'mysql2') return mysql || { createPool: () => standInMysql(kiosk), createConnection: () => standInMysql(kiosk).createConnection(), format };

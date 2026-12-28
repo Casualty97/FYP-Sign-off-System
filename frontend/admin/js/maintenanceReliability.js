@@ -49,6 +49,9 @@ const maintenanceReliability = (() => {
         return (r >= 100 ? 99.9 : r <= 0 ? 0.1 : r) + '%';
     }
 
+    // before version 4 of the rules the mail step counted like the others
+    const mailIn = (d) => !!d.older_rules && !(num(d.rules_version) >= 4);
+
     // the cells of one day's column: { text, title, s } with s 'ok', 'bad', 'none' or ''
     function cells(d) {
         const w = num(d.watched_seconds), down = num(d.down_seconds);
@@ -77,23 +80,25 @@ const maintenanceReliability = (() => {
                 : { text: '100%', title: 'No down time in the ' + dur(w) + ' watched.' + openText, s: '' };
         }
 
-        // a check passed in full only when it was ok with every step known: one that needed a look (path_warn) or had a
-        // step whose result was not known (path_unknown) did not, and a day stored before those were counted (NULL)
-        // cannot say whether every check passed in full, so it never shows "all passed"
+        // the same rule as the line of the Timeline (dependencies.js signOffOf). A day stored before path_warn and path_unknown
+        // were counted (NULL) cannot say whether every check passed, so it never shows "all passed"
         const checks = num(d.path_checks), pathDown = num(d.path_down), pathWarn = num(d.path_warn), pathUnknown = num(d.path_unknown);
         const counted = pathWarn !== null && pathUnknown !== null;
         const full = counted ? checks - pathDown - pathWarn - pathUnknown : null;
-        const detail = !counted ? ' Checks that needed a look were not counted when this day was stored, so it is not known whether every check passed in full.'
-            : ' ' + full + ' of ' + checks + ' passed in full' + (pathWarn > 0 ? ', ' + pathWarn + ' needed a look' : '')
-                + (pathUnknown > 0 ? ', ' + pathUnknown + ' had a step whose result was not known (mail not set up or not checked recently, for example)' : '') + '.';
-        if (checks === null) out.path = { text: 'not kept', title: 'The visitor path checks of this day were already pruned when it was counted.', s: 'none' };
-        else if (checks === 0) out.path = { text: 'none ran', title: 'No timed visitor path check ran on this day.', s: 'none' };
+        // a day that counted the mail step too keeps the words it had
+        const old = mailIn(d), passed = old ? ' passed in full' : ' passed';
+        const only = old ? '' : ' Only the checks that ran by themselves count here, not the ones of Check now, and email is not part of it.';
+        const detail = (!counted ? ' Checks that needed a look were not counted when this day was stored, so it is not known whether every check' + passed + '.'
+            : ' ' + full + ' of ' + checks + passed + (pathWarn > 0 ? ', ' + pathWarn + ' needed a look' : '')
+                + (pathUnknown > 0 ? ', ' + pathUnknown + (old ? ' had a step whose result was not known (mail not set up or not checked recently, for example)' : ' left a step out') : '') + '.') + only;
+        if (checks === null) out.path = { text: 'not kept', title: 'The sign off checks of this day were already pruned when it was counted.', s: 'none' };
+        else if (checks === 0) out.path = { text: 'none ran', title: 'No sign off check ran by itself on this day.', s: 'none' };
         else if (pathDown > 0) {
-            out.path = { text: pathDown + ' of ' + checks + ' down', sub: pathWarn > 0 ? pathWarn + ' need a look' : '', title: plural(pathDown, 'timed check') + ' of ' + checks + ' found the path down.' + detail, s: 'bad' };
-        } else if (!counted) out.path = { text: 'none of ' + checks + ' down', title: 'No timed visitor path check found the path down.' + detail, s: '' };
+            out.path = { text: pathDown + ' of ' + checks + ' failed', sub: pathWarn > 0 ? pathWarn + ' need a look' : '', title: plural(pathDown, 'check') + ' of ' + checks + ' failed.' + detail, s: 'bad' };
+        } else if (!counted) out.path = { text: 'none of ' + checks + ' failed', title: 'No sign off check failed.' + detail, s: '' };
         else if (full < checks) {
-            out.path = { text: full + ' of ' + checks + ' passed', sub: pathWarn > 0 ? pathWarn + ' need a look' : pathUnknown + ' not fully known', title: 'No timed visitor path check found the path down.' + detail, s: pathWarn > 0 ? 'warn' : '' };
-        } else out.path = { text: 'all ' + checks + ' passed', title: 'Every timed visitor path check passed in full.', s: 'ok' };
+            out.path = { text: full + ' of ' + checks + ' passed', sub: pathWarn > 0 ? pathWarn + ' need a look' : pathUnknown + (old ? ' not fully known' : ' left a step out'), title: 'No sign off check failed.' + detail, s: pathWarn > 0 ? 'warn' : '' };
+        } else out.path = { text: checks === 1 ? '1 passed' : 'all ' + checks + ' passed', title: 'Every sign off check' + passed + '.' + only, s: 'ok' };
 
         const faults = num(d.faults_opened), warnings = num(d.warnings_opened), falseAlarms = num(d.false_alarms);
         const notKept = { text: 'not kept', title: 'The incidents of this day were already pruned when it was counted.', s: 'none' };
@@ -122,6 +127,7 @@ const maintenanceReliability = (() => {
         return {
             days: counted.length,
             older: days.filter((d) => !d.missing && d.older_rules).length,
+            withMail: days.filter((d) => !d.missing && mailIn(d)).length,
             missing: days.filter((d) => d.missing).length,
             unwatched: known.filter((d) => num(d.watched_seconds) === 0).length,
             known: known.length,
@@ -155,12 +161,14 @@ const maintenanceReliability = (() => {
     }
 
     // the notes under the table: what the numbers leave out, said once. quietMinutes: how long a fault has to stay away
-    // before its incident closes, null when the server did not say
-    function notes(t, quietMinutes = null) {
+    // before its incident closes, null when the server did not say. mail: the line of the Timeline says that email needed a
+    // look. No number of it here, because the Timeline counts other days: the past 7 days up to now
+    function notes(t, quietMinutes = null, mail = false) {
         const out = [];
         if (t.notKept) out.push(plural(t.notKept, 'day') + ' had no watched time kept, so ' + (t.notKept === 1 ? 'it is' : 'they are') + ' left out of the watched hours.');
         if (t.unwatched) out.push(plural(t.unwatched, 'day') + ' had no health check saved, so nothing is known about ' + (t.unwatched === 1 ? 'it' : 'them') + '.');
         if (t.older) out.push(plural(t.older, 'day') + ' worked out by older rules ' + (t.older === 1 ? 'is' : 'are') + ' shown but left out of the totals.');
+        if (mail && t.days) out.push('Email is not part of the sign off checks' + (t.withMail ? ', except on the days worked out by older rules' : '') + '. The Timeline says in how many checks it needed a look.');
         if (t.down > 0) out.push('Down for ' + dur(t.down) + ' in all.');
         if (t.recoverN) out.push('It took ' + dur(t.recoverSum / t.recoverN) + ' of watched time on average until a fault counted as recovered' + (t.recoverN > 1 ? ', the longest ' + dur(t.recoverMax) : '') + '.' + (num(quietMinutes) > 0 ? ' That includes the wait at the end: an incident only closes once the fault has stayed away for ' + plural(num(quietMinutes), 'minute') + ' (as it is set now).' : ''));
         if (t.faults && t.recoverN < t.faults) out.push('Time to recover is known for ' + t.recoverN + ' of ' + plural(t.faults, 'fault') + ': a fault that is still open, or that was written after it was over, has none.');
@@ -174,7 +182,7 @@ const maintenanceReliability = (() => {
 const MTR_KEY = 'mtRelOpen';
 const MTR_EVERY = 30 * 60000; // the recorder stores the days once an hour
 const MTR_RETRY = 60000;
-const MTR_ROWS = [['watched', 'Watched'], ['uptime', 'Uptime'], ['path', 'Visitor path'], ['faults', 'Faults'], ['warnings', 'Warnings'], ['falseAlarms', 'False alarms'], ['recover', 'Time to recover']];
+const MTR_ROWS = [['watched', 'Watched'], ['uptime', 'Uptime'], ['path', 'Sign off checks'], ['faults', 'Faults'], ['warnings', 'Warnings'], ['falseAlarms', 'False alarms'], ['recover', 'Time to recover']];
 const mtr = { built: false, open: false, data: null, error: '', at: 0, readAt: 0, busy: false, failed: false, key: '', el: {} };
 
 function mtrBuild() {
@@ -230,7 +238,7 @@ function mtrPaint(force) {
     E.body.hidden = !mtr.open;
     if (!mtr.data && !mtr.error) return;
     const days = mtr.data ? R.pick(mtr.data.days, Date.now()) : [];
-    const key = JSON.stringify([mtr.error, days, mtr.data && mtr.data.recorder]);
+    const mail = mtWeekMail() > 0, key = JSON.stringify([mtr.error, days, mtr.data && mtr.data.recorder, mail]);
     if (key === mtr.key && !force) return;
     mtr.key = key;
     if (!mtr.data) {
@@ -244,7 +252,7 @@ function mtrPaint(force) {
     const from = here.toLocaleTimeString([], { hour: 'numeric', minute: here.getMinutes() ? '2-digit' : undefined });
     const run = mtr.data.recorder && mtr.data.recorder.lastRun;
     const foot = ['The past ' + R.SPAN + ' days as UTC days (each from ' + from + ' to ' + from + ' here). Only the time the health checks ran is watched: time the PC was off or the admin server was stopped counts as neither up nor down. A stop that is shorter than two usual waits between the checks is not seen. A fault counts on the day it began.']
-        .concat(R.notes(t, mtr.data.recorder && mtr.data.recorder.quietMinutes))
+        .concat(R.notes(t, mtr.data.recorder && mtr.data.recorder.quietMinutes, mail))
         .concat(run ? ['Counted once an hour, last at ' + mtrStamp(run.at) + '.'] : []);
     // the recorder's own message stays in the server log; the card only says that the days may be out of date
     const warn = [];

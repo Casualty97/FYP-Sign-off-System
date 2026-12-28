@@ -13,6 +13,8 @@ const RF_SOON = ['wall-soon', 'landing', 'room-soon', 'on-its-way', 'not-yet']; 
 const RF_LATE_WALL_MS = 3600000; // a wall that was off loads the leaf when it comes on again, hours or weeks later: then the day is told
 const RF_SLOW_POLL_MS = 30000;   // while the live stream is open, a fetch now and then still catches a missed message
 const RF_POLL_MS = 5000;         // without the stream, or while a journey is open (the walls' last load has no message)
+const RF_PAST_MS = 300000;       // the part "What happened after" is read again this often, which is how often a check is saved
+const RF_OLD_MS = 120000;        // an answer that is older than this is not "now" any more
 // the four steps on the server, in order: key, field, name, what happened in that step
 const RF_STAGES = [
     ['line', 'line_ms', 'Line of saves', 'Waited for the saves ahead of it'],
@@ -26,11 +28,14 @@ const rf = {
     stageSeen: new Map(), stagePlays: [],
     all: false, busy: false, again: false, lastFetch: 0, stream: null, streamFailedAt: 0,
     openId: null, openTrace: null, replay: null, closeTimer: 0, leaving: false, downOut: false, html: new WeakMap(), bound: false,
+    find: null, // "Find a sign off" while its list is in the sheet, also under a journey that was opened from it (maintenanceFind.js)
     asked: null, look: null, way: '', // the open journey: the question to the server, when its own answer was read, and how it was opened
     steps: false, // the four steps of the open journey are unfolded
+    play: null, // the row whose moment the playback opens at once the sheet has closed (rfPlayButton)
+    past: null, // what was saved around the open journey: { data, done, again, folds, asked, read, kept } (rfPast). asked: the newest question, read: the one of data, kept: its two parts
     mails: new Map(), // feedback number: the email that was sent again from this page, { state: 'sending' | 'took' | 'not', text }
     tree: null, // the line about the newest leaves
-    now: null, // where its leaf is and what became of its email: { read, at, leaf, email }, and failed when the newest reading did not work
+    now: null, // where its leaf is and what became of its email: { read, at, leaf, email }, and failed when the newest reading did not work. last: the last one that had them
     usual: new Map() // trace id: the usual times before it, { state: 'loading' | 'ok' | 'failed', data }
 };
 
@@ -46,10 +51,13 @@ function rfDur(ms) {
     if (ms < 1000) return ms + ' ms';
     if (ms < 9950) return (ms / 1000).toFixed(1) + ' s';
     const s = Math.round(ms / 1000);
-    return s < 60 ? s + ' s' : Math.floor(s / 60) + ' min ' + (s % 60) + ' s';
+    return s < 60 ? s + ' s' : Math.floor(s / 60).toLocaleString('en-SG') + ' min ' + (s % 60) + ' s';
 }
 // "9.0 s" and "10:02 am" stay on one line
 const rfKeep = (text) => text.replace(/(\d) (?=(?:ms|s|min|am|pm)\b)/g, '$1\u00a0');
+
+// how long ago, also when the clock of this PC was put back since then
+const rfSince = (ms) => Math.abs(Date.now() - ms);
 
 // the time on the server from arrival to the answer, only when all four steps were recorded
 function rfTotal(t) {
@@ -71,7 +79,7 @@ function rfSaveState(t) {
 }
 
 // how a submission ended: the dot, the pill of the journey and the short line of the card. saved is null when nobody saw
-// how the save ended: the visitor's screen left while it was still going on, or the connection to the database broke
+// how the save ended: the visitor's screen left while it was still going on, or the database did not confirm it
 function rfOutcome(t) {
     const state = rfSaveState(t);
     const w2 = rfMs(t.wall2d_ms) !== null, w3 = rfMs(t.wall3d_ms) !== null;
@@ -166,7 +174,7 @@ function rfTake(data) {
 }
 
 function rfRow(t) {
-    const o = rfOutcome(t), total = rfTotal(t);
+    const end = rfOutcome(t), total = rfTotal(t), o = end.kind === 'ok' && t.email_state === 'failed' ? { kind: 'person', short: end.pill + ', but the first email failed' } : end;
     return '<button type="button" class="rf-row" data-kind="' + o.kind + '" data-trace="' + miEsc(t.id) + '" aria-haspopup="dialog" title="Open the journey of this feedback">'
         + '<i></i><time>' + miEsc(miClock(t.received_at)) + '</time><b>' + miEsc(o.short) + '</b>'
         + '<span>' + (total !== null ? miEsc(rfDur(total)) : '') + '</span></button>';
@@ -261,16 +269,26 @@ function rfPaintLive() {
 
 // the journey of one submission
 
+// numbers start over when a table is emptied: then the same number names a sign off that came at another time
+const rfSame = (a, b) => miMs(a.received_at) === miMs(b.received_at);
+
 // past: the row of a dot in the playback. A row that is not in the list is read from the server (maintenanceSignOff.js)
 function rfOpen(id, past) {
-    const t = rf.traces.get(id), how = past ? 'past' : 'row', link = rfLink(t || past || { id, received_at: rf.seen.get(id) });
-    if (!t) { rfAsk(link, how); return; }
+    const card = rf.traces.get(id), t = card && past && !rfSame(card, past) ? null : card, how = past ? 'past' : 'row', link = rfLink(t || past || { id, received_at: rf.seen.get(id) });
+    if (!t) { rfAsk(link, how, past); return; }
     rf.asked = null;
     rfShow(id, t, how, link);
     rfAsk(link, 'quiet');
 }
 
-const rfAloud = (text) => { const say = document.getElementById('mt-journey-say'); if (say) say.textContent = text; };
+const rfAloud = (text, more) => { const say = document.getElementById('mt-journey-say'); if (say) say.textContent = more && say.textContent ? say.textContent + ' ' + text : text; }; // more: what it said before stays
+
+// every way into the sheet. Its right margin stays as wide as the left one, with a scrollbar and without one (--rf-bar)
+function rfUnveil(dialog) {
+    const inner = document.getElementById('mt-journey-in');
+    dialog.showModal();
+    inner.style.setProperty('--rf-bar', inner.offsetWidth - inner.clientWidth + 'px');
+}
 
 // opens the sheet, with t null while the row is still being read. The address holds the link of the open journey
 function rfShow(id, t, how, link) {
@@ -284,12 +302,13 @@ function rfShow(id, t, how, link) {
     rf.now = null;
     rf.way = how;
     rf.leaving = false;
-    rf.replay = null;
+    rf.replay = rf.play = null;
     rf.steps = false;
+    rf.past = null;
     rfAloud(''); // it was about the sign off before this one
     if (t) rfLoadUsual(id, t);
     rfPaintSheet();
-    if (!dialog.open) dialog.showModal();
+    if (!dialog.open) rfUnveil(dialog);
     if (how !== 'link') rfAddress(null, 'signoff=' + link);
 }
 
@@ -337,6 +356,7 @@ function rfUsualText(j) {
 function rfClose() {
     const dialog = document.getElementById('mt-journey');
     if (!dialog || !dialog.open) return;
+    if (rf.find && rf.openId && !rf.replay && !rf.play) { rfFindBack(); return; }
     clearTimeout(rf.closeTimer);
     const end = () => { dialog.close(); rfClosed(); };
     if (matchMedia('(prefers-reduced-motion: reduce)').matches) { end(); return; }
@@ -350,32 +370,45 @@ function rfLeave() {
     if (!dialog || !dialog.open) return;
     rf.leaving = true;
     dialog.close();
+    if (typeof uiDropQuestions === 'function') uiDropQuestions(); // a question about it goes with it
 }
 
 // The browser sends its close event only with the next picture it draws, and by then another journey can be open: that
 // one stays. rfClose() does not wait for the event, which counts after rfLeave() and when Escape was pressed twice
 function rfClosed() {
     const dialog = document.getElementById('mt-journey');
-    if (!rf.openId || dialog.open) return;
+    if ((!rf.openId && !rf.find) || dialog.open) return;
     clearTimeout(rf.closeTimer);
     dialog.classList.remove('is-closing');
-    const id = rf.openId;
+    const id = rf.openId, find = rf.find;
     rf.openId = null;
     rf.openTrace = null;
     rf.asked = null;
-    const replay = rf.replay;
-    rf.replay = null;
+    rf.find = null;
+    if (find) clearTimeout(find.timer);
+    const { replay, play } = rf;
+    rf.replay = rf.play = null;
+    // "Show in the live twin" closed it: the playback has the page now. false: that moment is not kept any more
+    const plays = !!play && !rf.leaving && mtPlaySignOff(play, signOffPast.momentOf(play).at);
     // "Replay in the twin" closed the sheet: the page goes to the Live twin instead of back to the row
     if (replay && !rf.leaving && typeof mtTwinReplay === 'function') {
         mtTwinReplay(rfDotItem(replay), 'Replay · ' + miClock(replay.received_at));
-    } else if (!rf.leaving && id && rf.way !== 'link') {
+    } else if (!plays && !rf.leaving && find) find.opener.focus();
+    else if (!plays && !rf.leaving && id && rf.way !== 'link') {
         const row = document.querySelector(rf.way === 'past' ? '#maintenance-page .mt-play-range' : '#mt-sign-list [data-trace="' + CSS.escape(id) + '"]');
         if (row) row.focus();
     }
     // a link that was followed from another page goes back there (navigation.js)
-    if (!rf.leaving && !replay && history.state && history.state.signOffAway) history.back();
+    if (!rf.leaving && !replay && !plays && history.state && history.state.signOffAway) history.back();
     else if (!rf.leaving) rfAddress(null, 'maintenance');
     rf.leaving = false;
+}
+
+// The two buttons that close the sheet and go on in the twin (rfClosed). The sheet fades out first, and only the first press counts
+function rfPlay(what) {
+    if (rf.replay || rf.play) return;
+    rf[what] = rf.openTrace;
+    rfClose();
 }
 
 // the button under the four steps, shown while the Live twin can still open in this browser
@@ -393,31 +426,39 @@ function rfOpenRow() {
         const late = Array.from(rf.traces.values()).find((t) => t.outcome === 'saved_late' && t.server === was.server && t.received_at === was.received_at);
         if (late) rf.openId = String(late.id);
     }
-    return rf.traces.get(rf.openId) || was;
+    const now = rf.traces.get(rf.openId);
+    return now && (!was || rfSame(now, was)) ? now : was;
 }
 
 // repainted in place while open, from the newest list, or from the last copy once the row has left the list
 function rfPaintSheet() {
     const inner = document.getElementById('mt-journey-in');
+    if (inner && rf.find && !rf.openId) { rfPaintFind(); return; }
     if (!inner || !rf.openId) return;
     if (rf.asked && !rf.asked.quiet) { rfSet(inner, rfAskSheet(rf.asked)); return; }
     const t = rfOpenRow();
     if (!t) return;
     rf.openTrace = t;
     if (rf.look && rf.look.at <= rf.at && rf.traces.has(rf.openId)) rf.look = null;
-    rfSet(inner, rfKeep(rfSheet(t)));
+    rfSet(inner, rfKeep(rfSheet(t) + rfPast(t)));
+    rfAskPast(t);
 }
 
 function rfSheet(t) {
-    const o = rfOutcome(t), total = rfTotal(t), { leaf, failed } = rf.now || {}, mail = rfMail(t), overview = typeof mt === 'undefined' ? null : mt.overview;
-    const says = answerOf(t, { leaf, email: mail.email, failed, now: rfNow(), wallFault: overview && overview.wall && overview.wall.incidentId, noSignOffs: !!overview && overview.state === 'down', systemAdmin: sessionStorage.getItem('userRole') === 'system_admin' });
-    const meta = [miStamp(t.received_at), o.saved && t.feedback_id ? 'Feedback ' + t.feedback_id : ''].filter(Boolean).map((text) => '<span>' + miEsc(text) + '</span>').join('');
+    const o = rfOutcome(t), total = rfTotal(t), { leaf, failed, at, last } = rf.now || {}, mail = rfMail(t), overview = typeof mt === 'undefined' ? null : mt.overview;
+    const says = answerOf(t, { leaf, email: mail.email, failed, now: rfNow(), wallFault: overview && overview.wall && overview.wall.incidentId, noSignOffs: !!overview && (overview.state === 'down' || maintenanceVerdict.signOffs(overview, Date.now()).warns), systemAdmin: sessionStorage.getItem('userRole') === 'system_admin' });
     const act = says.act && (says.act.to === 'resend' ? rfMailButton('mt-btn is-main', says.act.label, mail)
         : '<button type="button" class="mt-btn is-main" data-rf="go" data-to="' + says.act.to + '"' + (says.act.id ? ' data-id="' + miEsc(says.act.id) + '"' : '') + '>' + miEsc(says.act.label) + '</button>');
     // the title can be about the leaf while the email did not go out either: then the line of the email has the link
     const link = mail.email && mail.email.again && !(says.act && says.act.to === 'resend') ? rfMailButton('ui-link', mail.email.key === 'not-started' ? 'Send it' : 'Send it again', mail) : '';
     const took = leaf && leaf.took;
-    return rfHead(says.title, meta) + (act || says.todo ? '<div class="rf-do">' + (act || '') + (says.todo || says.act.why ? '<p>' + miEsc(says.todo || says.act.why) + '</p>' : '') + '</div>' : '')
+    const slow = slowSay(t, rf.usual.get(rf.openId)), read = !!leaf || !!mail.email;
+    // what stands above the folds is true now, so the line of the date says when it was read, with the day when it is another one than
+    // the day of the sign off. A journey that was deleted before it was read has no time
+    const stamp = (ms) => (new Date(ms).toDateString() === new Date(t.received_at).toDateString() ? 'at ' : new Date(ms).toLocaleDateString('en-SG', { day: 'numeric', month: 'short' }) + ', ') + maintenanceVerdict.when(ms, ms);
+    const now = read ? (at ? ', read ' + stamp(at) : '') : last ? ', last read ' + stamp(last) : failed === 'gone' ? '' : ', not read yet';
+    const meta = [miStamp(t.received_at), o.saved && t.feedback_id ? 'Feedback ' + t.feedback_id : ''].filter(Boolean).map((text) => '<span>' + miEsc(text) + '</span>').join('') + '<span class="rf-now"><b>True now</b>' + now + '</span>';
+    return rfHead(says.title, meta) + (slow ? '<div class="mt-file-meta">' + miEsc(slow) + '</div>' : '') + (act || says.todo ? '<div class="rf-do">' + (act || '') + (says.todo || says.act.why ? '<p>' + miEsc(says.todo || says.act.why) + '</p>' : '') + '</div>' : '')
         + '<ul class="mt-log is-steps rf-next">'
         + rfItem(rfNowItem('Email', mail.email, 'is-bad', mail.email && mail.email.key === 'sent' ? rfUsual(rf.openId, t, 'email', rfMs(t.email_ms)) : null, mail.text), link)
         + rfItem(rfNowItem('Leaf', leaf, 'is-wait', took ? rfUsual(rf.openId, t, 'wall' + took.kind, took.ms) : null)) + '</ul>'
@@ -428,9 +469,12 @@ function rfSheet(t) {
         + ' "The wall" is any open page with the tree of this year at the address of the kiosk server. What its screen shows is not recorded.</p></details>' + rfReplayButton();
 }
 
+// what the page knows about an email belongs to one sign off. Its number can be given again after the table was emptied
+const rfMailKey = (t) => t.feedback_id + ' ' + miMs(t.received_at);
+
 // the line of the email, with what this page knows and the server's line does not say yet: an email that was sent again
 function rfMail(t) {
-    const { email } = rf.now || {}, mail = rf.mails.get(String(t.feedback_id));
+    const { email } = rf.now || {}, mail = rf.mails.get(rfMailKey(t));
     // what the server says by now comes first: it went out, or the failed try is written down. Why nothing was sent stays, also
     // when it cannot be sent again now
     if (!mail || !email || email.ok || (mail.had !== undefined && (email.tried || null) !== mail.had)) return { email };
@@ -439,9 +483,11 @@ function rfMail(t) {
 
 const rfMailButton = (cls, label, mail) => '<button type="button" class="' + cls + '" data-rf="resend"' + (mail.state === 'sending' ? ' aria-disabled="true">Sending…' : '>' + miEsc(label)) + '</button>';
 
-const rfHead = (title, meta) => '<div class="mt-file-head"><span class="mt-file-kicker">Feedback journey</span>'
-    + '<button type="button" class="mt-x" data-rf="close" aria-label="Close the feedback journey">' + uiIcon('close', 14) + '</button>'
-    + '<h3 id="mt-journey-title">' + miEsc(title) + '</h3><div class="mt-file-meta">' + meta + '</div></div>';
+// the row with the close button stays at the top while the rest of the sheet scrolls
+const rfHead = (title, meta, kicker = 'Feedback journey', close = 'Close the feedback journey') => '<div class="mt-file-head rf-top">'
+    + (rf.find && rf.openId ? '<span class="mt-soft"><button type="button" class="ui-link" data-rf="back">Back to the list</button></span>' : '<span class="mt-file-kicker">' + kicker + '</span>')
+    + '<button type="button" class="mt-x" data-rf="close" aria-label="' + close + '">' + uiIcon('close', 14) + '</button>'
+    + '</div><div class="mt-file-head"><h3 id="mt-journey-title">' + miEsc(title) + '</h3><div class="mt-file-meta">' + meta + '</div></div>';
 
 // folded: the four steps on one time line, each bar starting where the step before it ended
 function rfServer(t, total) {
@@ -450,7 +496,7 @@ function rfServer(t, total) {
     const steps = RF_STAGES.map(([key, field, name, hint]) => ({
         key, name, ms: rfMs(t[field]), none: key === 'reply' && gone ? 'not sent' : 'not recorded',
         hint: key === 'save' && t.outcome === 'daily_limit' ? 'Checked the daily limit, which was already reached'
-            : key === 'save' && t.outcome === 'save_unknown' ? 'The connection to the database broke before it confirmed the save'
+            : key === 'save' && t.outcome === 'save_unknown' ? 'The database did not confirm the save'
             : key === 'save' && state === 'not-saved' ? 'Ended without a save'
             : key === 'save' && state === 'unknown' ? 'How it ended was not recorded'
             : key === 'reply' && gone ? "The connection to the visitor's screen ended before the answer had gone out"
@@ -473,7 +519,7 @@ function rfServer(t, total) {
         const usual = rfUsualText(s.usual);
         return '<li data-k="' + s.key + '"' + (slow ? ' data-usual="slow"' : '') + '>'
             + '<span class="rf-fall-name">' + miEsc(s.name) + (s === longest ? '<em>longest</em>' : '')
-            + (slow ? '<em class="rf-slow">slower than usual</em>' : '') + '<small>' + miEsc(s.hint) + '</small>'
+            + (slow ? '<em class="rf-slow">slower than usual</em>' : '') + '<small>' + miEsc(s.hint + (slow && s.key === 'gate' ? '. The gate also writes its own row, so a slow database makes the gate slow too' : '')) + '</small>'
             + (usual ? '<small class="rf-usual">' + miEsc(usual) + '</small>' : '') + '</span>'
             + '<span class="rf-fall-track">' + bar + '</span>'
             + (s.ms !== null ? '<b>' + miEsc(rfDur(s.ms)) + '</b>' : '<b class="is-none">' + miEsc(s.none) + '</b>') + '</li>';
@@ -484,7 +530,7 @@ function rfServer(t, total) {
     const behind = rfMs(t.waited_behind);
     if (behind !== null) {
         lines.push('<p class="mt-soft">' + (behind === 0 ? 'No other save was ahead of it in the line.'
-            : behind === 1 ? '1 save was ahead of it in the line.' : behind + ' saves were ahead of it in the line.') + '</p>');
+            : behind === 1 ? '1 other form had its turn while it waited.' : behind.toLocaleString('en-SG') + ' other forms had their turn while it waited.') + '</p>');
     }
     lines.push(rfUsualNote(steps));
     return '<ol class="rf-fall">' + rows + '</ol>' + lines.join('');
@@ -604,17 +650,87 @@ function rfBind() {
     };
     dialog.addEventListener('pointerdown', (event) => { rf.downOut = outside(event); });
     dialog.addEventListener('click', (event) => {
-        if (event.target.closest('[data-rf="close"]')) rfClose();
+        if (event.target.closest('[data-rf="close"], [data-rf="back"]')) rfClose();
         else if (event.target.closest('[data-rf="again"]')) { if (rf.asked && !rf.asked.again) rfAsk(rf.asked.key, rf.way); }
         else if (event.target.closest('[data-rf="steps"]')) rf.steps = !event.target.closest('details').open;
         else if (event.target.closest('[data-rf="resend"]')) rfResend();
         else if (event.target.closest('[data-rf="go"]')) rfGo(event.target.closest('[data-rf="go"]').dataset);
-        else if (event.target.closest('[data-rf="replay"]')) { rf.replay = rf.openTrace; rfClose(); }
+        else if (event.target.closest('[data-rf="replay"]')) rfPlay('replay');
         else if (rf.downOut && outside(event)) rfClose();
     });
     document.addEventListener('visibilitychange', rfTick);
     setInterval(rfTick, 1000);
 }
 
+// the two past parts, last in the sheet: what the kiosk had found out when the answer went out, and what happened after. Their
+// words and times come from signOffPast.js. Each is one fold like "How long each step took", and on a usual day both stand in one.
+// Nothing above them moves when they arrive
+
+function rfPast(t) {
+    const p = rf.past || {}, no = p.done ? signOffPast.notThis(t, p.data) : 'Reading what was known then and after…';
+    // as high as one fold, so the one of a usual day takes its place without a move. Only a reading that failed can be tried again
+    if (no) return '<section class="rf-steps rf-past rf-line"><p class="mt-soft">' + miEsc(no) + '</p>' + ((p.done && !p.data) || (p.again && !p.done)
+        ? '<p class="mt-soft"><button type="button" class="mt-btn" data-rf="past-again"' + (p.done ? '>Try again' : ' aria-disabled="true">Reading again…') + '</button></p>' : '') + '</section>';
+    // the sheet is painted every second, and with many faults the parts take a while
+    const old = rfSince(p.read) >= RF_OLD_MS, of = JSON.stringify(t);
+    if (!p.kept || p.kept.data !== p.data || p.kept.old !== old || p.kept.of !== of) p.kept = { data: p.data, old, of, parts: signOffPast.parts(t, p.data, old) };
+    const fold = (key, title, inner) => '<details class="rf-steps"' + (p.folds[key] ? ' open' : '') + '><summary data-rf="' + key + '">' + miEsc(title) + '</summary>' + inner + '</details>';
+    // two folds never become one again while the sheet is open, so nothing moves up under the mouse. One that is open opens both
+    const all = p.kept.parts, one = p.two ? '' : all[0].one;
+    if (!one && !p.two) { p.two = true; p.folds['part-after'] = p.folds['part-then']; }
+    const part = ({ key, title, sub, lines, ask, how }) => '<section class="mt-known rf-past"><div class="mt-feed-top">' + (one ? '<h4>' + miEsc(title) + '</h4>' : '<p class="mt-soft">' + miEsc(sub) + '</p>') + (key === 'then' ? rfPlayButton(t) : '') + '</div>'
+        + (one ? '<p class="mt-soft">' + miEsc(sub) + '</p>' : '') + '<ul class="mt-log is-steps rf-next">' + lines.map(rfPastLine).join('') + '</ul>'
+        + fold('how-' + key, ask, (how ? '<p class="mt-soft">' + miEsc(how) + '</p>' : '') + lines.map((l) => '<p class="mt-soft"><b>' + miEsc(l.label) + '</b> ' + miEsc(l.proof) + '</p>').join('')) + '</section>';
+    return one ? fold('part-then', one, all.map(part).join('')) : all.map((x) => fold('part-' + x.key, x.title + (x.short ? ': ' + x.short : ''), part(x))).join('');
+}
+
+// "Show in the live twin" at the end of the first line of the first part, or beside its heading: the playback at that moment (maintenance.js). "Replay in the twin" runs the
+// dot of this sign off again now. '' when the moment is not kept any more, or when this browser draws no twin
+function rfPlayButton(t) {
+    const m = signOffPast.momentOf(t);
+    if (typeof mtPlayCan !== 'function' || !mtPlayCan(m.at)) return '';
+    return '<button type="button" class="ui-link" data-rf="twin" title="Shows how the parts looked when ' + (m.kind === 'arrived' ? 'it arrived' : 'the answer went out') + '">Show in the live twin</button>';
+}
+
+// what is not known has a hollow grey dot and grey words
+function rfPastLine(l) {
+    const text = (l.name ? '<b>' + miEsc(miSentence(l.name)) + '</b> ' : '') + (l.tone === 'none' ? '<small class="rf-usual">' + miEsc(l.text) + '</small>' : miEsc(l.text));
+    return '<li' + (l.tone ? ' class="is-' + l.tone + '"' : '') + '><i></i><em' + (l.name && l.label === 'Fault' ? ' class="rf-kind"' : '') + '>' + miEsc(l.label) + '</em><span>' + text + '</span></li>';
+}
+
+// Reads it when the journey is on the screen, and again every 5 minutes while that can still say more. A newer reading that fails keeps the answer before it. An answer that comes after another sheet was opened is dropped.
+// again: "Try again" was pressed
+async function rfAskPast(t, again = false) {
+    const had = rf.past, asked = Date.now(), later = !!had && !!had.data && document.visibilityState === 'visible' && rfSince(had.asked) >= RF_PAST_MS && signOffPast.canChange(had.data);
+    if (had && !again && !later) return;
+    const my = rf.past = Object.assign(later ? had : { again, folds: {} }, { asked }), stop = new AbortController(), timer = setTimeout(() => stop.abort(), RF_ASK_MS);
+    if (again) { rfAloud(''); rfPaintSheet(); }
+    let data = null;
+    try {
+        data = await incidentsFetch('/api/admin/twin/around?of=' + encodeURIComponent(rfLink(t)), { cache: 'no-store', signal: stop.signal });
+        if (data.moment && !data.data) data = null;
+    } catch { /* told in the sheet */ }
+    clearTimeout(timer);
+    if (rf.past !== my || my.asked !== asked) return;
+    const held = document.activeElement?.dataset?.rf === 'past-again';
+    Object.assign(my, data ? { data, read: asked } : {}, { done: true });
+    rfPaintSheet();
+    // once, also after "Try again", and not for what is read again later by itself
+    if (!later && rf.openId) rfAloud(signOffPast.notThis(rf.openTrace, my.data) || 'What was known then and what happened after can be read now.', true);
+    // the keyboard was on "Try again", which is gone now: it goes on from what came in its place, the title of the first part or a line
+    if (!held || !data) return;
+    const title = document.querySelector('#mt-journey [data-rf="part-then"]'), next = title || document.querySelector('#mt-journey .rf-past');
+    if (!title && next) next.tabIndex = -1;
+    if (next) next.focus({ preventScroll: true });
+}
+
+function rfPastClick(event) {
+    const on = event.target.closest('[data-rf]'), key = on ? on.dataset.rf : '';
+    if (key === 'past-again' && rf.past && rf.past.done) rfAskPast(rf.openTrace, true);
+    else if (key === 'twin') rfPlay('play');
+    else if (/^(part|how)-/.test(key) && rf.past) rf.past.folds[key] = !on.closest('details').open;
+}
+
 rfBind();
+document.getElementById('mt-journey')?.addEventListener('click', rfPastClick);
 // <Jun Kai end>

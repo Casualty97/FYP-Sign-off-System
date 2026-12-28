@@ -59,8 +59,12 @@ test('submissions are counted by what happened to them', () => {
         row(T0, 'error'),
         row(T0, 'daily_limit')
     ]);
-    assert.deepEqual(c, { received: 6, saved: 3, late: 0, answeredError: 0, limit: 1, failed: 2, unknown: 0, emailsSent: 1, emailsFailed: 1, emailsUnknown: 1, slowestMs: 5070, slowestAtLeast: false });
-    assert.deepEqual(impact.countJourneys([]), { received: 0, saved: 0, late: 0, answeredError: 0, limit: 0, failed: 0, unknown: 0, emailsSent: 0, emailsFailed: 0, emailsUnknown: 0, slowestMs: null, slowestAtLeast: false });
+    assert.deepEqual(c, { received: 6, saved: 3, late: 0, answeredError: 0, limit: 1, failed: 2, unknown: 0, emailsSent: 1, emailsFailed: 1, emailsLater: 0, emailsUnknown: 1, answeredLater: 0, answeredUnread: 0, slowestMs: 5070, slowestAtLeast: false });
+    assert.deepEqual(impact.countJourneys([]), { received: 0, saved: 0, late: 0, answeredError: 0, limit: 0, failed: 0, unknown: 0, emailsSent: 0, emailsFailed: 0, emailsLater: 0, emailsUnknown: 0, answeredLater: 0, answeredUnread: 0, slowestMs: null, slowestAtLeast: false });
+    // an email that went out later. null: none did, missing: not known
+    const at = new Date(T0 + HOUR), saved = (outcome, more) => row(T0, outcome, { feedback_id: 9, ...more });
+    const later = impact.countJourneys([saved('error', { emailed_at: at }), saved('error', { emailed_at: null }), saved('error'), saved('saved', { email_state: 'failed', emailed_at: at }), saved('saved', { email_state: 'failed', emailed_at: null }), saved('client_gone', { emailed_at: at }), saved('client_gone', { emailed_at: null })]);
+    assert.deepEqual([later.answeredError, later.answeredLater, later.answeredUnread, later.emailsFailed, later.emailsLater, later.emailsSent, later.emailsUnknown], [3, 1, 1, 2, 1, 1, 1]);
 });
 
 test('a saved sign off with a stage time missing only gives "at least" its total', () => {
@@ -124,6 +128,21 @@ test('the receipt counts only the stretch and finds the first saved sign off and
     assert.equal(r.after.firstSignOff.email, 'sent');
     assert.equal(r.after.firstPassedCheck.afterMs, 8 * MIN);
     assert.equal(r.after.walksKnown, true);
+});
+
+test('after an incident a check with only a mail problem has passed, as in the line of the Timeline', () => {
+    const inc = { opened_at: new Date(T0).toISOString(), resolved_at: new Date(T0 + HOUR).toISOString() }, now = T0 + 3 * HOUR;
+    const walk = (minutes, state, mail, save = 'ok') => ({ ...passed(T0 + HOUR + minutes * MIN, T0 + HOUR + minutes * MIN), state,
+        steps: [['start', 'ok'], ['db', 'ok'], ['questions', 'ok'], ['save', save], ['mail', mail]].map(([key, is]) => ({ key, state: is, testedAt: key === 'save' ? new Date(T0 + HOUR + minutes * MIN).toISOString() : undefined })) });
+    const after = (one, walks) => impact.receipt(one, { journeys: [], walks, snaps: [] }, impact.windowOf(one, now), now, T0 - DAY).after.firstPassedCheck;
+    assert.equal(after(inc, [walk(3, 'warn', 'ok', 'warn'), walk(8, 'warn', 'warn')]).afterMs, 8 * MIN);
+    assert.equal(after(inc, [walk(3, 'warn', 'ok', 'warn')]), null, 'a photo folder that needs a look is no pass');
+    assert.equal(after(inc, [{ ...walk(3, 'down', 'warn', 'down') }]), null);
+    assert.equal(after({ ...inc, detector: 'services', kind: 'down', subject: 'database' }, [walk(8, 'warn', 'warn')]).afterMs, 8 * MIN);
+    // after a problem with email itself, a check that still found it does not say that it is over
+    const mail = { ...inc, detector: 'services', kind: 'down', subject: 'email' };
+    assert.equal(after(mail, [walk(8, 'warn', 'warn')]), null);
+    assert.equal(after(mail, [walk(8, 'warn', 'warn'), walk(13, 'ok', 'ok')]).afterMs, 13 * MIN);
 });
 
 test('an open incident has no after part', () => {

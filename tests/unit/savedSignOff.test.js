@@ -65,7 +65,8 @@ function open(options = {}) {
     kiosk.store = store;
     const record = require('../../backend/features/trace/submissionTrace').createTracer(store, { tracingOn: () => options.tracing !== false, goneWaitMs: options.goneWaitMs || 60000 }).watchSubmissions('main');
     kiosk.recorder = (req, res, next) => { kiosk.res = res; kiosk.leave = () => res.emit('close'); record(req, res, next); }; // leave: the visitor's screen goes away
-    kiosk.impact = () => require('../../backend/features/maintenance/impact').countJourneys(kiosk.table);
+    // emailed_at: null, the saved feedback tells of no email that went out later
+    kiosk.impact = (emailed_at = null) => require('../../backend/features/maintenance/impact').countJourneys(kiosk.table.map((r) => ({ ...r, emailed_at })));
     return kiosk;
 }
 const form = (kiosk, more = {}) => {
@@ -94,6 +95,7 @@ test('a normal sign off is saved, answered, told to the walls and emailed', asyn
     assert.equal((await signOff(kiosk)).status, 200);
     assert.deepEqual([kiosk.commits, kiosk.told, kiosk.mails.length], [1, 1, 1]);
     assert.deepEqual(kiosk.table.map((r) => [r.outcome, r.feedback_id !== null, r.email_state]), [['saved', true, 'sent']]);
+    assert.ok(kiosk.queries.every(({ sql }) => !/^SELECT email_sent, photo_path/.test(sql)), 'only a second tap reads its record before the email');
     assert.deepEqual([kiosk.impact().saved, kiosk.impact().failed], [1, 0]);
 });
 
@@ -206,7 +208,7 @@ test('an email that was due and never ended is not known, and one that was not d
     await signOff(kiosk);
     assert.equal(kiosk.table[0].email_state, 'none');
     const line = async (email_state, since) => (await nowOf({ feedback_id: 1, outcome: 'saved', committed_at: 1500, email_state, email_ms: null }, since)).email.text;
-    assert.equal(await line('none'), 'None was due. The visitor gave no email address, or the thank you email is switched off.');
+    assert.equal(await line('none'), 'None was due. The visitor gave no email address, the thank you email is switched off, or no mail account was set up.');
     assert.equal(await line('queued', 1000), 'On its way to the mail server.');
     assert.equal(await line('queued', 629000), 'On its way to the mail server. The end of the try is not recorded yet.');
     assert.equal(await line('queued', 632000), 'One was due, but whether it was sent is not recorded.');
@@ -512,6 +514,198 @@ test('found not saved after the visitor was told that it is not known: the next 
     assert.equal(firstTry(tap, await askAgain(tap)), null);
 });
 
+test('the email of a second tap carries the photo of the record, not the one that the page saved again', async () => {
+    const session = { ownUploads: ['photos/one.png', 'photos/two.png', 'processed/one.gif', 'processed/two.gif'] };
+    for (const [first, second, mailed] of [
+        [{ photoId: 'one.png' }, { photoId: 'two.png' }, 'one.png'],
+        [{ photoId: 'one.png', processedPhotoId: 'one.gif' }, { photoId: 'two.png', processedPhotoId: 'two.gif' }, 'one.gif'],
+        [{ photoId: 'one.png' }, { photoId: 'two.png', processedPhotoId: 'two.gif' }, 'one.png']
+    ]) {
+        const kiosk = open();
+        for (const file of session.ownUploads) {
+            fs.mkdirSync(path.join(kiosk.uploads, path.dirname(file)), { recursive: true });
+            fs.writeFileSync(path.join(kiosk.uploads, file), 'the picture ' + file); // another photo, and with an email and a name still the same visitor
+        }
+        cut(kiosk);
+        await signOff(kiosk, { session, photoSkipped: false, ...first });
+        kiosk.look = HERE;
+        assert.equal((await signOff(kiosk, { session, photoSkipped: false, ...second })).status, 200);
+        assert.deepEqual([kiosk.commits, kiosk.mails.length], [1, 1]);
+        assert.ok(JSON.stringify(kiosk.mails[0]).includes(mailed), mailed);
+    }
+});
+
+test('staff sent the email before the visitor tapped again: thanked, and no second email', async () => {
+    const kiosk = open();
+    cut(kiosk);
+    await signOff(kiosk);
+    kiosk.look = HERE;
+    await until(() => kiosk.table.length);
+    kiosk.records.get(kiosk.looks[0]).email_sent = 1;
+    const again = await signOff(kiosk);
+    assert.deepEqual([again.status, kiosk.commits, kiosk.told, kiosk.mails.length], [200, 1, 1, 0]);
+});
+
+// a second tap that found its first try saved, and the button "Send the email" of staff for the same record
+async function secondTap(prepare = () => {}, options = {}) {
+    const kiosk = open(options);
+    cut(kiosk);
+    await signOff(kiosk);
+    kiosk.look = HERE;
+    await until(() => kiosk.table.length);
+    const [id] = kiosk.looks;
+    kiosk.record = (sql) => (/^\s*SELECT f\.\*, u\.name/.test(sql) ? [{ id, name: 'Siti', email_encrypted: kiosk.auth.encryptEmail(EMAIL), created_at: new Date(), metadata: '{}' }] : undefined);
+    kiosk.answer = kiosk.record;
+    kiosk.press = () => request(kiosk, 'POST', `/api/feedback/feedback/${id}/retry-email`, { body: {}, session: { user: { id: 1, username: 'staff', role: 'IT_staff' } } });
+    Object.assign(require('../../backend/features/feedback/openSignOffs').WAITS, { again: [5, 5], staff: 5 });
+    await prepare(kiosk);
+    assert.equal((await signOff(kiosk)).status, 200);
+    return kiosk;
+}
+
+test('a second tap while staff are sending the email waits for the end of that: none after one that went out, and one after one that did not', async () => {
+    const { emailIsDue, WAITS } = require('../../backend/features/feedback/openSignOffs');
+    const before = { ...WAITS };
+    WAITS.staff = 5;
+    for (const [sent, due] of [[1, false], [0, true]]) {
+        const record = { email_sent: 0, photo_path: null, processed_photo_path: null }, sending = new Map([[7, false], [8, true]]);
+        let end;
+        const answer = emailIsDue(7, {}, (sql, [id], callback) => callback(null, id === 7 ? record : null), sending).then((is) => { end = is; });
+        await new Promise((resolve) => setTimeout(resolve, 40));
+        assert.equal(end, undefined, 'it waits');
+        record.email_sent = sent;
+        sending.delete(7);
+        await answer;
+        assert.deepEqual([end, sending.has(7)], [due, due]);
+    }
+    assert.equal(await emailIsDue(7, {}, (sql, values, callback) => callback(null, null), new Map()), false, 'the record is gone');
+    assert.equal(await emailIsDue(7, {}, (sql, values, callback) => callback(null, { email_sent: 0 }), new Map([[7, true]])), false, 'theirs went out, and MySQL could not write that down');
+    Object.assign(WAITS, before);
+});
+
+test('the record cannot be read before the email of a second tap: it is asked again, and then staff can send it', async () => {
+    let fails = 2;
+    const once = await secondTap((kiosk) => { kiosk.answer = (sql) => (/^SELECT email_sent, photo_path/.test(sql) && fails-- > 0 ? new Error('Connection lost') : kiosk.record(sql)); });
+    await until(() => once.table[0].email_state === 'sent');
+    assert.equal(once.mails.length, 1);
+
+    const never = await secondTap((kiosk) => { kiosk.answer = (sql) => (/^SELECT email_sent, photo_path/.test(sql) ? new Error('Connection lost') : kiosk.record(sql)); });
+    await until(() => never.table[0].email_state === 'failed');
+    assert.deepEqual([never.told, never.mails.length, never.table[0].email_ms], [1, 0, 0], '0 ms: the mail server had no part in it');
+    assert.deepEqual([(await never.press()).status, never.mails.length], [200, 1]);
+});
+
+test('staff press "Send the email" while the email of a second tap is on its way: refused until it has ended, however long that takes', async () => {
+    for (const works of [true, false]) {
+        let end;
+        const kiosk = await secondTap((k) => { k.mailing = () => new Promise((resolve, reject) => { end = works ? resolve : () => reject(new Error('421 busy')); }); });
+        await until(() => end);
+        kiosk.table[0].email_state = null; // a kiosk whose rows cannot be written
+        const pressed = await kiosk.press();
+        assert.deepEqual([pressed.status, pressed.body.refused, kiosk.mails.length], [409, true, 1]);
+        kiosk.mailing = null;
+        end();
+        await settle();
+        kiosk.table[0].email_state = null;
+        assert.deepEqual([(await kiosk.press()).status, kiosk.mails.length], works ? [409, 1] : [200, 2], 'after one that went out not for 2 minutes, after one that failed at once');
+    }
+});
+
+test('the email of a second tap is waited for as long as it takes, and 2 minutes more', async (t) => {
+    let end;
+    const kiosk = await secondTap((k) => { k.mailing = () => new Promise((resolve) => { end = resolve; }); });
+    await until(() => end);
+    kiosk.mailing = null;
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const wait = async (ms) => { t.mock.timers.tick(ms); for (let i = 0; i < 50; i++) await new Promise(setImmediate); };
+    await wait(3 * 60000);
+    const status = async () => { kiosk.table[0].email_state = null; return (await kiosk.press()).status; }; // a kiosk whose rows cannot be written
+    assert.equal(await status(), 409, 'still on its way after 3 minutes');
+    end();
+    await wait(0);
+    await wait(119999);
+    assert.equal(await status(), 409);
+    await wait(1);
+    assert.equal(await status(), 200);
+});
+
+test('staff sent the email and MySQL could not write that down: the second tap right after it sends none', async () => {
+    const kiosk = await secondTap(async (k) => {
+        k.answer = (sql) => (/SET email_sent = 1/.test(sql) ? new Error('Connection lost') : k.record(sql));
+        assert.deepEqual([(await k.press()).status, k.mails.length], [200, 1]);
+    });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.deepEqual([kiosk.mails.length, kiosk.queries.filter(({ sql }) => /^SELECT email_sent, photo_path/.test(sql)).length], [1, 1], 'and it does not wait to send one later');
+});
+
+test('the first email of a normal sign off fails while staff are sending one: a second press is still refused', async () => {
+    const kiosk = open();
+    const ends = [];
+    kiosk.mailing = () => new Promise((resolve, reject) => { ends.push(() => reject(new Error('421 busy'))); });
+    assert.equal((await signOff(kiosk)).status, 200);
+    await until(() => ends.length === 1);
+    kiosk.table[0].email_state = null; // a kiosk whose rows cannot be written
+    const id = kiosk.table[0].feedback_id;
+    kiosk.answer = (sql) => (/^\s*SELECT f\.\*, u\.name/.test(sql) ? [{ id, name: 'Siti', email_encrypted: kiosk.auth.encryptEmail(EMAIL), created_at: new Date(), metadata: '{}' }] : undefined);
+    const press = () => request(kiosk, 'POST', `/api/feedback/feedback/${id}/retry-email`, { body: {}, session: { user: { id: 1, username: 'staff', role: 'IT_staff' } } });
+    const first = press();
+    await until(() => ends.length === 2);
+    ends[0]();
+    await settle();
+    kiosk.table[0].email_state = null;
+    assert.equal((await press()).status, 409);
+    ends[1]();
+    await first;
+    assert.equal(kiosk.mails.length, 2);
+});
+
+test('a second tap while the emails are switched off: nothing is asked, and once they are switched on nothing refuses staff', async () => {
+    const kiosk = await secondTap(() => {}, { settings: (config) => { config.featureFlags = { ...config.featureFlags, thankYouEmailEnabled: false, badgeEmailEnabled: false }; } });
+    assert.deepEqual([kiosk.told, kiosk.mails.length, kiosk.queries.filter(({ sql }) => /^SELECT email_sent, photo_path/.test(sql)).length], [1, 0, 0]);
+    Object.assign(kiosk.config.featureFlags, { thankYouEmailEnabled: true });
+    assert.deepEqual([(await kiosk.press()).status, kiosk.mails.length], [200, 1]);
+});
+
+test('no name or no email, and a photo: the same picture is the same visitor, another one is somebody else, and everybody who is thanked has a row', async () => {
+    // the page saves the raw photo again at every tap, and the framed one too when the visitor went back and forward
+    const files = { 'photos/raw1.png': 'mine', 'photos/raw2.png': 'mine', 'photos/raw3.png': 'other', 'processed/frame1.png': 'framed', 'processed/frame2.png': 'framed', 'processed/frame3.png': 'framed other' };
+    const [first, again, other] = [1, 2, 3].map((n) => ({ photoId: `raw${n}.png`, processedPhotoId: `frame${n}.png` }));
+    for (const who of [{ name: '' }, { email: '' }, { name: ' ', email: ' ' }]) {
+        const kiosk = open({ settings: (config) => { config.validationRules = { ...config.validationRules, emailRequired: false, nameRequired: false }; } });
+        for (const [file, text] of Object.entries(files)) {
+            fs.mkdirSync(path.join(kiosk.uploads, path.dirname(file)), { recursive: true });
+            fs.writeFileSync(path.join(kiosk.uploads, file), text);
+        }
+        const tap = (photo) => signOff(kiosk, { session: { ownUploads: Object.keys(files) }, photoSkipped: false, ...who, ...photo });
+        cut(kiosk);
+        assert.match((await tap(first)).body.message, GONE);
+        assert.match((await tap(again)).body.message, GONE);
+        assert.equal(kiosk.commits, 1);
+        assert.equal((await tap(other)).status, 200, 'somebody else does not wait for the first one');
+        assert.equal(kiosk.commits, 2);
+        kiosk.look = HERE;
+        await until(() => kiosk.table.length === 2);
+        const thanked = await tap(again);
+        assert.deepEqual([thanked.status, thanked.body.success, kiosk.commits], [200, true, 2], 'thanked, and not saved again');
+        assert.equal((await tap(other)).status, 200);
+        assert.equal(kiosk.commits, 3, 'that one was never unknown, so nothing is remembered of it');
+        assert.equal(kiosk.mails.length, 'email' in who ? 0 : 3);
+    }
+});
+
+test('no name, and the photo is gone from the disk: nobody is thanked for somebody else. A normal sign off reads no photo', async (t) => {
+    const kiosk = open({ settings: (config) => { config.validationRules = { ...config.validationRules, nameRequired: false }; } });
+    const reads = t.mock.method(fs, 'readFileSync');
+    assert.equal((await signOff(kiosk, { name: '', email: 'mei@example.com', session: { ownUploads: ['photos/raw1.png'] }, photoSkipped: false, photoId: 'raw1.png' })).status, 200);
+    assert.equal(reads.mock.calls.filter(({ arguments: [file] }) => /raw1\.png/.test(String(file))).length, 0);
+    const tap = () => signOff(kiosk, { name: '', session: { ownUploads: ['photos/raw1.png'] }, photoSkipped: false, photoId: 'raw1.png' });
+    cut(kiosk);
+    assert.match((await tap()).body.message, GONE);
+    kiosk.look = HERE;
+    await until(() => kiosk.table.length);
+    assert.deepEqual([(await tap()).status, kiosk.commits], [409, 2]);
+});
+
 test('without an email nobody is taken for an earlier visitor, or the next one with the same choices is thanked and not saved', async () => {
     for (const visitor of [{ email: '', name: '' }, { email: ' ', name: 'Siti' }]) {
         const kiosk = open({ settings: (config) => { config.validationRules = { ...config.validationRules, emailRequired: false, nameRequired: false }; } });
@@ -522,6 +716,43 @@ test('without an email nobody is taken for an earlier visitor, or the next one w
         await until(() => kiosk.table.length === 2);
         assert.equal((await signOff(kiosk, visitor)).status, 200, 'and after the first one was found saved');
         assert.deepEqual([kiosk.commits, kiosk.impact().saved], [3, 3], 'a row for everybody who was thanked, and one for the first');
+    }
+});
+
+test('names not required, and three visitors with the same email and answers: nobody is thanked for the sign off of another one, and with a name each one is saved', async () => {
+    for (const name of ['', ' ', undefined]) {
+        const kiosk = open({ settings: (config) => { config.validationRules = { ...config.validationRules, nameRequired: false }; } });
+        cut(kiosk);
+        assert.match((await signOff(kiosk, { name })).body.message, GONE);
+        assert.match((await signOff(kiosk, { name })).body.message, GONE, 'while the first one is not known');
+        assert.deepEqual([kiosk.commits, kiosk.mails.length], [1, 0]);
+        kiosk.look = HERE;
+        await until(() => kiosk.table.length);
+        for (let i = 0; i < 2; i++) {
+            const { status, body } = await signOff(kiosk, { name });
+            assert.deepEqual([status, body], [409, { success: false, message: 'This email address and these answers are saved already. If you sent them, you are done. If somebody else did, go back, use your own email address and submit again.' }]);
+        }
+        // the email belongs to the record, so it goes out once
+        assert.deepEqual([kiosk.commits, kiosk.told, kiosk.mails.length, kiosk.impact().saved], [1, 1, 1, 1]);
+        for (const own of [{ name, email: 'own@example.com' }, { name: 'Ben' }]) assert.equal((await signOff(kiosk, own)).status, 200);
+        assert.deepEqual([kiosk.commits, kiosk.mails.length, kiosk.impact().saved], [3, 3, 3]);
+    }
+});
+
+test('a second tap without a name: the row of the first try knows whether an email was due', async () => {
+    for (const [off, state] of [[true, 'none'], [false, 'sent']]) {
+        const kiosk = open({ settings: (config) => {
+            config.validationRules = { ...config.validationRules, nameRequired: false };
+            if (off) config.featureFlags = { ...config.featureFlags, thankYouEmailEnabled: false, badgeEmailEnabled: false };
+        } });
+        cut(kiosk);
+        await signOff(kiosk, { name: '' });
+        kiosk.look = HERE;
+        await until(() => kiosk.table.length);
+        assert.deepEqual(rows(kiosk)[0][2], null);
+        assert.equal((await signOff(kiosk, { name: '' })).status, 409);
+        await until(() => kiosk.table[0].email_state !== null && kiosk.table[0].email_state !== 'queued');
+        assert.deepEqual([rows(kiosk)[0][2], kiosk.table.length, kiosk.mails.length], [state, 1, off ? 0 : 1]);
     }
 });
 
@@ -681,10 +912,11 @@ test('the notes about the email of a second tap are tried again like the row, an
     assert.equal((await signOff(kiosk)).status, 200);
     assert.deepEqual([kiosk.mails.length, rows(kiosk)], [1, [['error', kiosk.looks[0], null]]], 'the email went out, and nothing says so yet');
     assert.equal(store().unrecorded(from, Date.now()), 0, 'the sign off itself is in the records');
-    const line = (await nowOf(kiosk.table[0])).email.text, during = () => words.during(
-        { visitors: 'ok', during: kiosk.impact(), open: true }, { short: String, clock: String }).lines.join(' ');
+    const line = (await nowOf(kiosk.table[0])).email.text, during = (later) => words.during(
+        { visitors: 'ok', during: kiosk.impact(later), open: true }, { short: String, clock: String }).lines.join(' ');
     assert.equal(line, 'None is recorded. The server answered this sign off with an error. After that an email goes out only when the visitor sends the same again or staff send it.');
     assert.match(during(), /^It got an error as the answer after the save\. No thank you email is recorded for it, and the visitor may think/);
+    assert.match(during(new Date()), /after the save\. Its thank you email went out later\./, 'the saved feedback says so, also before the row does');
     await store().tryAgain();
     await settle();
     assert.equal(rows(kiosk)[0][2], null, 'MySQL is still away');
@@ -834,12 +1066,12 @@ test('a visitor who left while waiting in the line of saves still gets a row, an
 });
 
 test('an open journey goes on with the row of the late save', () => {
-    const rf = vm.runInContext('rf', page), row = (id, outcome, more) => ({ id, outcome, server: 'main', received_at: 'x', ...more });
+    const rf = vm.runInContext('rf', page), row = (id, outcome, more) => ({ id, outcome, server: 'main', received_at: '2026-12-01T02:00:00.000Z', ...more });
     const list = (...rows) => { rf.traces = new Map(rows.map((t) => [String(t.id), t])); };
     try {
         rf.openId = '7';
         rf.openTrace = row(7, 'client_gone');
-        list(row(9, 'saved_late', { server: 'kiosk' }), row(10, 'saved_late', { received_at: 'y' }), row(11, 'saved'));
+        list(row(9, 'saved_late', { server: 'kiosk' }), row(10, 'saved_late', { received_at: '2026-12-01T02:00:01.000Z' }), row(11, 'saved'));
         assert.equal(page.rfOpenRow().id, 7, 'another sign off is never shown in its place');
         list(row(12, 'saved_late'));
         assert.deepEqual([page.rfOpenRow().id, rf.openId], [12, '12']);
@@ -993,13 +1225,14 @@ test('the journey says what the server sent, not what the visitor saw', async ()
     assert.match(await text({ outcome: 'saved', feedback_id: 43, email_state: 'failed' }), /Email Nothing confirmed that it was sent\. The try ended after 900 ms\./);
     assert.match(await text({ outcome: 'error', feedback_id: null, committed_at: null }), /Email None was due, because this sign off was not saved\. Leaf There is no leaf, because this sign off was not saved\./);
     const unknown = await text({ outcome: 'save_unknown', feedback_id: null, committed_at: null, email_state: null });
-    assert.match(unknown, /broke before it confirmed the save/);
+    assert.match(unknown, /The database did not confirm the save/);
     assert.match(unknown, /Leaf Not known, because it is not known whether this sign off was saved\./);
     assert.match(unknown, /It is not known whether this was saved .*Look on the Feedback page .*If the name is listed there with a time near today, it was saved\./);
     assert.match(unknown, /Email None was sent, because the visitor was not told/);
     assert.match(error, /Email None is recorded\. The server answered this sign off with an error\. After that an email goes out only when the visitor sends the same again or staff send it\./);
     assert.doesNotMatch(error, /Look on the Feedback page/);
     assert.equal(page.rfOutcome({ outcome: 'save_unknown', feedback_id: null }).kind, 'person', 'not red like a lost feedback');
+    assert.deepEqual([['saved', 'failed'], ['saved', 'sent'], ['error', 'failed']].map(([outcome, email]) => /data-kind="(\w+)".*<b>(.*)<\/b>/.exec(page.rfRow({ outcome, feedback_id: 7, email_state: email })).slice(1)), [['person', 'Saved, but the first email failed'], ['ok', 'Saved'], ['person', 'Saved, after a first answer that was an error']]);
     assert.doesNotMatch(unknown, /sign off was not saved|Feedback 43/);
     assert.match(await text({ outcome: 'save_unknown', feedback_id: null, reply_ms: null }), /Its connection ended before the answer had gone out/);
     rf.now = null;
@@ -1012,7 +1245,7 @@ test('the impact of an incident: a save answered with an error is no failure and
     const row = (t, outcome, more = {}) => ({ t, outcome, feedback_id: null, server: 'main', line_ms: 1, gate_ms: 1, save_ms: 20, reply_ms: 2, committed_at: new Date(t).toISOString(), wall2d_ms: null, wall3d_ms: null, ...more });
     const win = { from: end - 30 * MIN, to: end, realTo: end, open: false, cut: false, afterTo: end + 60 * MIN, reopened: false };
     const read = (journeys, incident = {}, more = {}) => impact.receipt(incident, { journeys, saved: { rows: [], cut: null }, walks: [], snaps: [] }, win, end + 120 * MIN, end - 100 * MIN, more);
-    const saved = (t, more) => row(t, 'saved', { feedback_id: 50, ...more }), erred = (t, more) => row(t, 'error', { feedback_id: 43, ...more });
+    const saved = (t, more) => row(t, 'saved', { feedback_id: 50, ...more }), erred = (t, more) => row(t, 'error', { feedback_id: 43, emailed_at: null, ...more });
 
     const only = read([erred(end - 5 * MIN), row(end - 4 * MIN, 'save_unknown'), erred(end + 5 * MIN), row(end + 6 * MIN, 'saved_late', { feedback_id: 44 }), row(end + 7 * MIN, 'save_unknown')]);
     assert.deepEqual([only.after.firstSignOff, only.after.failedBefore, only.after.unknownBefore, only.after.savedOnlyBefore], [null, 0, 1, 2]);

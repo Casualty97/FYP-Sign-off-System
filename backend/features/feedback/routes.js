@@ -70,9 +70,11 @@ const paths = require('../../core/paths');
 const fs = require('fs');
 const db = require('../../core/db'); // Import database connection
 const emailService = require('../email/service');
+const mailAccount = require('../email/state'); // <Jun Kai/>
 const auth = require('../../core/auth');
 const { forLog, emailForLog } = require('../../core/log'); // <Jun Kai/> no line breaks from requests, emails masked
 const requestLimit = require('../../core/requestLimit'); // <Jun Kai/> request limits per address
+const answerLimit = require('../../core/answerLimit'); // <Jun Kai/> how long a sign off waits for MySQL
 const { plainName, insideUploads, isPngOrJpeg, isPicture } = require('../../core/photoFiles'); // <Jun Kai/> photo names from the kiosk are plain file names only
 const parametersConfigStore = require('../parameters/store');
 const { validateFeedbackSubmission } = require('./validationRules');
@@ -754,6 +756,7 @@ router.post('/submit-feedback', requestLimit.kioskForms, async (req, res) => {
         
         // Check if the combined visitor email should be queued. Photo is optional; badge/passport details still send without it.
         const shouldQueueEmail = isValidEmail(userData.email) &&
+            mailAccount.ofFile() !== 'not-set-up' && // <Jun Kai/> every other state is tried: this server can still hold the login that worked last
             (featureFlags.thankYouEmailEnabled !== false || featureFlags.badgeEmailEnabled !== false);
         
         if (shouldQueueEmail) {
@@ -762,6 +765,14 @@ router.post('/submit-feedback', requestLimit.kioskForms, async (req, res) => {
             responseData.data.combinedEmailQueued = true;
         }
         
+        // <Jun Kai start> a second tap without a name: what is saved can be the sign off of somebody else
+        if (result.anybody) {
+            result.entry.trace?.answered(responseData); // the row of the first try still learns whether an email is due
+            res.status(409);
+            Object.assign(responseData, { success: false, message: openSignOffs.ALREADY_SAVED });
+            delete responseData.data;
+        }
+        // <Jun Kai end>
         if (!openSignOffs.firstThanks(result)) return res.json(responseData); // <Jun Kai/> one more tap: the walls and the email are done
         // The save is committed before the kiosk shows success.
         res.json(responseData);
@@ -771,6 +782,7 @@ router.post('/submit-feedback', requestLimit.kioskForms, async (req, res) => {
         } catch (error) {
             console.warn('Tree screens not told of the new feedback:', error.message);
         }
+        if (result.entry && (!shouldQueueEmail || !await openSignOffs.emailIsDue(result.feedbackId, userData, db.getInTime, sendingAgain))) return; // <Jun Kai/> a second tap: staff can have sent it
 
         // Send combined visitor email AFTER database is committed.
         if (shouldQueueEmail && result && result.feedbackId) {
@@ -779,6 +791,7 @@ router.post('/submit-feedback', requestLimit.kioskForms, async (req, res) => {
             console.debug(`📧 Starting thank-you email for ${emailForLog(userData.email)}...`); // <Jun Kai/>
 
             setImmediate(async () => {
+                let wentOut = false; // <Jun Kai/>
                 try {
                     const emailResult = await emailService.sendThankYouEmail(
                         userData.name,
@@ -800,6 +813,7 @@ router.post('/submit-feedback', requestLimit.kioskForms, async (req, res) => {
                             treeLeafMessage: 'Your virtual leaf has been added to the RP Xperience Centre digital tree.'
                         }
                     );
+                    wentOut = emailResult.success; // <Jun Kai/>
 
                     if (emailResult.success) {
                         console.log(`✅ Thank-you email sent to ${emailForLog(userData.email)}`); // <Jun Kai/>
@@ -821,6 +835,8 @@ router.post('/submit-feedback', requestLimit.kioskForms, async (req, res) => {
                     }
                 } catch (emailError) {
                     console.error(`❌ Thank-you email exception:`, emailError.message);
+                } finally {
+                    if (result.entry) againIn(result.feedbackId, wentOut); // <Jun Kai/> a second tap: from now on staff can send it
                 }
             });
         }
@@ -892,8 +908,14 @@ router.post('/send-email', auth.requireAuth, async (req, res) => { // <Jun Kai/>
 // <Jun Kai start> signed-in admins only. "Send the email again" on the journey sheet (frontend/admin/js/maintenanceSignOff.js)
 // refused: nothing was sent, and error is a sentence for staff. Without it nobody knows whether it was sent, and error is what
 // the mail server said, which can hold the address of the visitor
-const sendingAgain = new Set(); // the records whose email is on its way or went out in the last 2 minutes, so a second press or a second PC does not send another one
+const sendingAgain = new Map(); // the records whose email is on its way (false) or went out in the last 2 minutes (true), so a second press or a second PC does not send another one
 const AGAIN_MS = 2 * 60 * 1000;
+// the email of this record has ended: one that failed can be sent again at once
+function againIn(id, wentOut) {
+    if (!wentOut) return sendingAgain.delete(id);
+    sendingAgain.set(id, true);
+    return setTimeout(() => sendingAgain.delete(id), AGAIN_MS).unref();
+}
 router.post('/feedback/:id/retry-email', auth.requireAuth, async (req, res) => {
     const refuse = (status, why) => res.status(status).json({ success: false, refused: true, error: `${why}, so nothing was sent.` });
     // <Jun Kai end>
@@ -923,7 +945,7 @@ router.post('/feedback/:id/retry-email', auth.requireAuth, async (req, res) => {
         }
         // <Jun Kai start>
         if (sendingAgain.has(feedback.id)) return res.status(409).json({ success: false, refused: true, error: 'Another try is running, or one went out in the last 2 minutes, so it was not sent a second time.' });
-        sendingAgain.add(feedback.id); // before the next wait, so a press at the same moment is refused
+        sendingAgain.set(feedback.id, false); // before the next wait, so a press at the same moment is refused
         const stop = await require('../trace/signOffNow').noResend(feedback).catch((error) => {
             console.error('❌ An email was not sent again, because the first try could not be read:', error.code || error.name);
             return [500, 'Whether an email went out already could not be read'];
@@ -1012,8 +1034,7 @@ router.post('/feedback/:id/retry-email', auth.requireAuth, async (req, res) => {
             });
         } finally {
             // <Jun Kai start>
-            if (wentOut) setTimeout(() => sendingAgain.delete(feedback.id), AGAIN_MS).unref();
-            else sendingAgain.delete(feedback.id);
+            againIn(feedback.id, wentOut);
             // <Jun Kai end>
         }
     });
@@ -1137,19 +1158,20 @@ function isValidEmail(email) {
 }
 
 // Count active feedback rows to estimate the current visitor number - changes made by nick
-function getActiveFeedbackCountForVisitorNumber() {
+// <Jun Kai/> get: a sign off asks with a limit, because visitors stand in line behind it
+function getActiveFeedbackCountForVisitorNumber(get = db.getInTime) {
     return new Promise((resolve) => {
         // <Jun Kai start>
         // live feedback plus the feedback that archives and deletes removed, read in one statement (deletedCounts.js), so a
         // delete never hands a visitor number out twice; without the deleted_record_counts table it falls back to the count below
-        db.get(deletedCounts.VISITOR_NUMBER_SQL, [], (totalErr, totalRow) => {
+        get(deletedCounts.VISITOR_NUMBER_SQL, [], (totalErr, totalRow) => {
             const total = Number(totalRow?.count);
             if (!totalErr && Number.isFinite(total)) return resolve(total + 1);
             if (totalErr && !['ER_NO_SUCH_TABLE', 'ER_BAD_FIELD_ERROR'].includes(totalErr.code)) return resolve(null);
         // <Jun Kai end>
-        db.get('SELECT COUNT(*) AS count FROM feedback WHERE is_active = 1', [], (err, row) => {
+        get('SELECT COUNT(*) AS count FROM feedback WHERE is_active = 1', [], (err, row) => { // <Jun Kai/>
             if (err) {
-                db.get('SELECT COUNT(*) AS count FROM feedback', [], (fallbackErr, fallbackRow) => {
+                get('SELECT COUNT(*) AS count FROM feedback', [], (fallbackErr, fallbackRow) => { // <Jun Kai/>
                     if (fallbackErr) {
                         console.warn('Visitor number count unavailable:', fallbackErr.message);
                         resolve(null);
@@ -1173,7 +1195,7 @@ function getActiveFeedbackCountForVisitorNumber() {
 
 function dbAllAsync(sql, params = []) {
     return new Promise((resolve, reject) => {
-        db.all(sql, params, (err, rows) => {
+        db.allInTime(sql, params, (err, rows) => { // <Jun Kai/> with a limit, visitors stand in line behind this
             if (err) reject(err);
             else resolve(rows || []);
         });
@@ -1182,7 +1204,7 @@ function dbAllAsync(sql, params = []) {
 
 function dbGetAsync(sql, params = []) {
     return new Promise((resolve, reject) => {
-        db.get(sql, params, (err, row) => {
+        db.getInTime(sql, params, (err, row) => { // <Jun Kai/>
             if (err) reject(err);
             else resolve(row || null);
         });
@@ -1266,8 +1288,11 @@ function saveFeedbackToDatabase(tx, userData, device, theme, retention, vipTable
         pledgeLength: userData.pledge ? userData.pledge.length : 0
     });
     
+    tx.answerWithin?.(answerLimit.LIMITS.answerMs); // <Jun Kai/> visitors stand in line behind this save
     // Find user by email
-    const lookup = emailLookup.where(userData.email); // <Jun Kai/>
+    // <Jun Kai start> without an email nobody is looked for, so MySQL is told to read nobody: every visitor was sent here for nothing
+    const lookup = userData.email ? emailLookup.where(userData.email) : { sql: ' AND FALSE', params: [] };
+    // <Jun Kai end>
     tx.all(`SELECT * FROM users WHERE email_encrypted IS NOT NULL${lookup.sql}`, lookup.params, (err, allUsers) => {
         if (err) {
             console.error('Error fetching users:', err);
@@ -1559,7 +1584,7 @@ router.get('/form-ui', (req, res) => {
 // Live visitor count for the feedback start screen (DONE BY NICK)
 router.get('/visitor-count', async (req, res) => {
     try {
-        const nextVisitorNumber = await getActiveFeedbackCountForVisitorNumber();
+        const nextVisitorNumber = await getActiveFeedbackCountForVisitorNumber(db.get); // <Jun Kai/> no limit, nobody waits behind this
         const totalVisitors = Number.isFinite(Number(nextVisitorNumber))
             ? Math.max(0, Number(nextVisitorNumber) - 1)
             : null;

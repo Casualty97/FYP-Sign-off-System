@@ -62,8 +62,8 @@ function createRecorder({ checks, db, now = () => Date.now(), getSettings = () =
         console.warn(code === 'ER_NO_SUCH_TABLE' ? MISSING_TABLE : `[aiops] health results ${what} failed: ${error.message}`);
     }
 
-    // a mail account that is not set up is 'unknown' (nothing to watch), not 'down'
-    const mailNotSetUp = (check) => (!!check.detail && !check.detail.sender) || /not set up/i.test(check.summary || '');
+    // a mail account that nobody set up is saved as 'unknown' (nothing to watch): the strip of 24 hours has no 'off'
+    const mailNotSetUp = (check) => check.detail?.code === 'not-set-up';
     function toResult(check) {
         return {
             key: check.key,
@@ -147,14 +147,19 @@ function createRecorder({ checks, db, now = () => Date.now(), getSettings = () =
                 state.emailDueAt = startedAt + EMAIL_EVERY_MS;
                 state.emailFresh = false;
             }
+            // a page saw it work again, fail again or fail in another way: taken in at once, so the incident says what the pages say
+            const last = latest('email'), paged = checks().newestEmail?.(), news = paged?.status === 'down' ? paged.summary !== last?.summary : last?.status === 'down';
             const [all, email] = await Promise.all([
                 checks().runAll({ skip: SKIP }),
-                emailDue ? Promise.resolve().then(() => checks().checkEmail(fresh)).catch(() => null) : null
+                emailDue ? Promise.resolve().then(() => checks().checkEmail(fresh)).catch(() => null) : paged && news ? paged : null
             ]);
             const results = (all.checks || []).map(toResult);
             if (email) {
                 results.push(toResult(email));
+                if (email.cached) state.emailDueAt -= 5 * 60 * 1000; // a page asked up to 5 minutes ago, so that answer gets too old earlier
                 retryEmail(results[results.length - 1], startedAt);
+                // no answer, for example because the database did not say whether an account got lost: asked again in the next round
+                if (email.detail?.code === 'not-checked') state.emailDueAt = 0;
             }
             const at = Number.isNaN(Date.parse(all.checkedAt)) ? new Date(now()).toISOString() : all.checkedAt;
             const entry = { at, results };

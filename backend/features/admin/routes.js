@@ -563,7 +563,7 @@ router.get('/journey-passport', auth.requireAuth, (req, res) => {
 // <Jun Kai start> every row goes through core/audit.js, which keeps it on this PC while the database is down. The routes that
 // add, edit or delete a user, an overlay or a question have no call here: core/auditActions.js writes their row when the
 // answer says that it worked
-const { logAudit } = require('../../core/audit');
+const { logAudit, beforeDelete } = require('../../core/audit');
 const { changedMeanwhile } = require('../../core/olderPage'); // <Jun Kai/>
 // <Jun Kai end>
 
@@ -593,6 +593,7 @@ router.post('/lost-found-reports/:id/contact', auth.requireAuth, auth.requireAdm
     if (!password) return res.status(400).json({ success: false, error: 'Password required' });
     auth.loginUser(username, password, (loginErr, user) => {
         logWrongPassword(loginErr, username, req);
+        if (loginLimit.notChecked(loginErr, res)) return;
         if (loginErr || !user) return res.status(401).json({ success: false, error: 'Invalid password' });
         if (user.role !== 'system_admin') return res.status(403).json({ success: false, error: 'Only System Admins can see a contact.' });
         lostFoundStore.getLostFoundContact(id, (err, contact) => {
@@ -615,6 +616,7 @@ router.post('/lost-found-reports/export.csv', auth.requireAuth, auth.requireAdmi
     if (!password) return res.status(400).json({ success: false, error: 'Password required' });
     auth.loginUser(username, password, (loginErr, user) => {
         logWrongPassword(loginErr, username, req);
+        if (loginLimit.notChecked(loginErr, res)) return;
         if (loginErr || !user) return res.status(401).json({ success: false, error: 'Invalid password' });
         if (user.role !== 'system_admin') return res.status(403).json({ success: false, error: 'Only System Admins can export the contacts.' });
         exportLostFoundCsv(req, res, username);
@@ -1511,8 +1513,9 @@ router.delete('/feedback/:id', auth.requireAuth, requestLimit.passwordChecks, as
             // <Jun Kai start>
             // both deletes are counted (deleted_record_counts, so the visitor number never repeats) and take turns with
             // kiosk saves, like the archive's
+            beforeDelete(req, res, 'DELETE_FEEDBACK', 'feedback', id);
             const photos = photosOfDeleted([feedback]);
-            deletedCounts.deleteWhere('feedback', 'id = ?', [feedback.id], (err, deletedCount) => {
+            deletedCounts.deleteWhere('feedback', 'id = ?', [feedback.id], (err, deletedCount, ids, notCleared) => {
                 const refused = deletedCounts.deleteFailure(err);
                 if (refused && refused.unknown) logAudit('DELETE_FEEDBACK', username, 'feedback:not known if deleted', id, req);
                 else if (refused || deletedCount === 0) photos.cancel();
@@ -1527,15 +1530,18 @@ router.delete('/feedback/:id', auth.requireAuth, requestLimit.passwordChecks, as
 
                 // Step 3: Delete associated photos from filesystem
                 // the audit line comes after them, because it says how many could not be deleted
-                photos.finish(photoQuery).finally(() => logAudit('DELETE_FEEDBACK', username, photos.auditType('feedback'), id, req)).then(({ left }) => res.json({
-                    success: true,
-                    message: left ? `Feedback deleted. ${photos.answer()}` : 'Feedback and all associated data deleted successfully',
-                    photosLeft: left,
-                    photoNote: photos.answer(),
-                    changes: deletedCount
-                }));
+                photos.finish(photoQuery).finally(() => logAudit('DELETE_FEEDBACK', username, photos.auditType('feedback'), id, req)).then(({ left }) => {
+                    const photoNote = [photos.answer(), feedbackAnalysisCacheStore.notClearedText(notCleared)].filter(Boolean).join(' ');
+                    res.json({
+                        success: true,
+                        message: photoNote ? `Feedback deleted. ${photoNote}` : 'Feedback and all associated data deleted successfully',
+                        photosLeft: left,
+                        photoNote,
+                        changes: deletedCount
+                    });
+                });
                 // <Jun Kai end>
-            }, 'NOT EXISTS (SELECT 1 FROM feedback WHERE user_id = users.id FOR SHARE)'); // <Jun Kai/>
+            }, 'NOT EXISTS (SELECT 1 FROM feedback WHERE user_id = users.id FOR SHARE)', req.cameAt); // <Jun Kai/>
         });
     } catch (error) {
         console.error('❌ Unexpected error:', error);
@@ -1959,6 +1965,7 @@ router.get('/feedback-insight-summary', auth.requireAuth, async(req, res) => {
         ORDER BY created_at DESC;
     `;
 
+    const readAt = performance.now(); // <Jun Kai/>
     db.all(query, [], async (err, rows) => {
         if (signal.aborted) return; // <Jun Kai/>
 
@@ -2016,7 +2023,7 @@ router.get('/feedback-insight-summary', auth.requireAuth, async(req, res) => {
 
             // the answers that did come back are kept, so the next try only asks the model about the rest
             if (cacheWrites.length > 0) {
-                await feedbackAnalysisCacheStore.saveMany(cacheWrites);
+                await feedbackAnalysisCacheStore.saveMany(cacheWrites, readAt); // <Jun Kai/> without the texts of a record that was deleted meanwhile
             }
             throwIfAnalysisAborted(signal);
             if (run.switchedOff) {
@@ -2275,6 +2282,7 @@ router.post('/archive/delete-selected', auth.requireAuth, requestLimit.passwordC
         if (authErr) {
             // Log failed attempt
             logAudit('DELETE_ARCHIVE_FAILED', username, 'archived_feedback', null, req);
+            if (loginLimit.notChecked(authErr, res)) return; // <Jun Kai/>
             return res.status(401).json({
                 success: false,
                 error: 'Invalid password'
@@ -2323,13 +2331,14 @@ router.post('/archive/delete-selected', auth.requireAuth, requestLimit.passwordC
                 return res.status(409).json({ success: false, vipKept, error: `Nothing was deleted. ${archivedLeaves.vipKeptText(vipKept)}` });
             }
             const deleteIds = feedbackData.map((feedback) => feedback.id);
+            beforeDelete(req, res, 'DELETE_ARCHIVE_SELECTED', 'archived_feedback', deleteIds.length);
             const photos = photosOfDeleted(feedbackData); // they go after the rows
             // <Jun Kai end>
 
             // Hard delete feedback (CASCADE will delete feedback_answers)
             // <Jun Kai start>
             // one transaction with the deleted record counts, so running totals (visitor number, tree year book) keep counting them
-            deletedCounts.deleteWhere('feedback', "id IN (?) AND archive_status = 'archived'", [deleteIds], async (deleteErr, deletedCount) => {
+            deletedCounts.deleteWhere('feedback', "id IN (?) AND archive_status = 'archived'", [deleteIds], async (deleteErr, deletedCount, ids, notCleared) => {
                 const refused = deletedCounts.deleteFailure(deleteErr);
                 if (refused && refused.unknown) logAudit('DELETE_ARCHIVE_SELECTED', username, 'archived_feedback:not known if deleted', deleteIds.length, req);
                 else if (refused) photos.cancel();
@@ -2345,7 +2354,7 @@ router.post('/archive/delete-selected', auth.requireAuth, requestLimit.passwordC
 
                 // Log deletion after the photos, because the line says how many could not be deleted
                 const { left: photosLeft } = await photos.finish(photoQuery).finally(() => logAudit('DELETE_ARCHIVE_SELECTED', username, photos.auditType('archived_feedback'), deletedCount, req)); // <Jun Kai/>
-                const photoNote = photos.answer(); // <Jun Kai/>
+                const photoNote = [photos.answer(), feedbackAnalysisCacheStore.notClearedText(notCleared)].filter(Boolean).join(' '); // <Jun Kai/>
 
                 console.log(`✅ Successfully deleted ${deletedCount} archived feedback entries`);
                 res.json({
@@ -2355,7 +2364,7 @@ router.post('/archive/delete-selected', auth.requireAuth, requestLimit.passwordC
                     photosLeft, photoNote, // <Jun Kai/>
                     message: `Successfully deleted ${deletedCount} archived feedback ${deletedCount === 1 ? 'entry' : 'entries'}${vipKept ? `. ${archivedLeaves.vipKeptText(vipKept)}` : ''}${photoNote ? `. ${photoNote}` : ''}`
                 });
-            }, 'NOT EXISTS (SELECT 1 FROM feedback WHERE user_id = users.id AND is_active = 1 FOR SHARE)'); // <Jun Kai/> a visitor with no active feedback left goes too
+            }, 'NOT EXISTS (SELECT 1 FROM feedback WHERE user_id = users.id AND is_active = 1 FOR SHARE)', req.cameAt); // <Jun Kai/> a visitor with no active feedback left goes too
         });
     });
 });
@@ -2395,6 +2404,7 @@ router.post('/archive/delete-by-date', auth.requireAuth, requestLimit.passwordCh
         if (authErr) {
             // Log failed attempt
             logAudit('DELETE_ARCHIVE_BY_DATE_FAILED', username, 'archived_feedback', null, req);
+            if (loginLimit.notChecked(authErr, res)) return; // <Jun Kai/>
             return res.status(401).json({
                 success: false,
                 error: 'Invalid password'
@@ -2447,6 +2457,7 @@ router.post('/archive/delete-by-date', auth.requireAuth, requestLimit.passwordCh
                 return res.status(409).json({ success: false, count: feedbackData.length, error: `Nothing was deleted. The number has changed to ${feedbackData.length} since it was counted. Close this window and press Preview how many again.` });
             }
             const deleteIds = feedbackData.map((feedback) => feedback.id);
+            beforeDelete(req, res, 'DELETE_ARCHIVE_BY_DATE', 'archived_feedback', deleteIds.length);
             const photos = photosOfDeleted(feedbackData); // they go after the rows
             // <Jun Kai end>
 
@@ -2454,7 +2465,7 @@ router.post('/archive/delete-by-date', auth.requireAuth, requestLimit.passwordCh
             // <Jun Kai start>
             // one transaction with the deleted record counts, so running totals (visitor number, tree year book) keep counting them
             // by id, not by date again: the rows found above, without the VIP leaves
-            deletedCounts.deleteWhere('feedback', "id IN (?) AND archive_status = 'archived'", [deleteIds], async (deleteErr, deletedCount) => {
+            deletedCounts.deleteWhere('feedback', "id IN (?) AND archive_status = 'archived'", [deleteIds], async (deleteErr, deletedCount, ids, notCleared) => {
                 const refused = deletedCounts.deleteFailure(deleteErr);
                 if (refused && refused.unknown) logAudit('DELETE_ARCHIVE_BY_DATE', username, 'archived_feedback:not known if deleted', deleteIds.length, req);
                 else if (refused) photos.cancel();
@@ -2470,7 +2481,7 @@ router.post('/archive/delete-by-date', auth.requireAuth, requestLimit.passwordCh
 
                 // Log deletion after the photos, because the line says how many could not be deleted
                 const { deleted: photosDeleted, left: photosLeft } = await photos.finish(photoQuery).finally(() => logAudit('DELETE_ARCHIVE_BY_DATE', username, photos.auditType('archived_feedback'), deletedCount, req)); // <Jun Kai/>
-                const photoNote = photos.answer(); // <Jun Kai/>
+                const photoNote = [photos.answer(), feedbackAnalysisCacheStore.notClearedText(notCleared)].filter(Boolean).join(' '); // <Jun Kai/>
 
                 console.log(`✅ Successfully deleted ${deletedCount} archived feedback entries before ${forLog(beforeDate)}`); // <Jun Kai/>
                 console.log(`🗑️ Total photos deleted: ${photosDeleted}`);
@@ -2483,7 +2494,7 @@ router.post('/archive/delete-by-date', auth.requireAuth, requestLimit.passwordCh
                     photosLeft, photoNote, // <Jun Kai/>
                     message: `Successfully deleted ${deletedCount} archived feedback ${deletedCount === 1 ? 'entry' : 'entries'}${vipKept ? `. ${archivedLeaves.vipKeptText(vipKept)}` : ''}${photoNote ? `. ${photoNote}` : ''}`
                 });
-            }, 'NOT EXISTS (SELECT 1 FROM feedback WHERE user_id = users.id AND is_active = 1 FOR SHARE)'); // <Jun Kai/> a visitor with no active feedback left goes too
+            }, 'NOT EXISTS (SELECT 1 FROM feedback WHERE user_id = users.id AND is_active = 1 FOR SHARE)', req.cameAt); // <Jun Kai/> a visitor with no active feedback left goes too
         });
     });
 });
@@ -2501,6 +2512,7 @@ router.post('/verify-photo-access', auth.requireAuth, auth.requireAdmin, request
     
     auth.loginUser(username, password, (err, user) => {
         logWrongPassword(err, username, req); // <Jun Kai/>
+        if (loginLimit.notChecked(err, res)) return; // <Jun Kai/>
         if (err) {
             return res.status(401).json({ error: 'Invalid password' });
         }
@@ -2535,6 +2547,7 @@ router.post('/decrypt-email', auth.requireAuth, requestLimit.passwordChecks, (re
     // Verify the user's password first
     auth.loginUser(username, password, (err, user) => {
         logWrongPassword(err, username, req); // <Jun Kai/>
+        if (loginLimit.notChecked(err, res)) return; // <Jun Kai/>
         if (err) {
             console.error('❌ Password verification failed:', err);
             return res.status(401).json({ error: 'Invalid password' });
@@ -3376,6 +3389,7 @@ router.post('/download-excel', auth.requireAuth, auth.requireAdmin, requestLimit
     // Verify the user's password and role
     auth.loginUser(username, password, (err, user) => {
         logWrongPassword(err, username, req); // <Jun Kai/>
+        if (loginLimit.notChecked(err, res)) return; // <Jun Kai/>
         if (err || user.role !== 'system_admin') {
             return res.status(401).json({ error: 'Invalid password or insufficient permissions' });
         }
@@ -3468,6 +3482,7 @@ router.post('/download-archive-excel', auth.requireAuth, auth.requireAdmin, requ
     // Verify the user's password and role
     auth.loginUser(username, password, (err, user) => {
         logWrongPassword(err, username, req); // <Jun Kai/>
+        if (loginLimit.notChecked(err, res)) return; // <Jun Kai/>
         if (err || user.role !== 'system_admin') {
             return res.status(401).json({ error: 'Invalid password or insufficient permissions' });
         }
@@ -4462,15 +4477,21 @@ Backup includes all files in the uploads directory.`;
 // <Jun Kai start> A theme is an object of colours. The database gives a JSON column back already read, so a theme that was
 // saved as a text comes back as a text, and reading that text once more threw inside the callback and ended the server.
 const isThemeData = (data) => data !== null && typeof data === 'object' && !Array.isArray(data);
-// a damaged theme comes back without colours: the page opens and the theme can be deleted
+// The same rule as themeSafeColor() of the page. Another value stopped the page of its account at every refresh (a number),
+// or got into the style sheet of the page as it is (a text)
+const isThemeColour = (value) => typeof value === 'string' && /^#(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(value.trim());
+const hasColours = (own) => isThemeData(own?.colors); // own: what a theme holds for one page, or for all
+// a damaged theme comes back without colours, and one with a damaged colour without that one: the page opens and the theme can be deleted
 function readThemeData(stored) {
     let data = stored;
     if (typeof stored === 'string') { try { data = JSON.parse(stored); } catch { data = null; } }
-    return isThemeData(data) ? data : {};
+    if (!isThemeData(data)) return {};
+    return Object.fromEntries(Object.entries(data).map(([page, own]) => [page, hasColours(own)
+        ? { ...own, colors: Object.fromEntries(Object.entries(own.colors).filter(([, value]) => isThemeColour(value)).map(([key, value]) => [key, value.trim()])) } : own]));
 }
 // the text to save, or null for anything that is no theme. An object nested thousands of levels deep cannot be written
 function writeThemeData(data) {
-    if (!isThemeData(data)) return null;
+    if (!isThemeData(data) || !Object.values(data).filter(hasColours).every((own) => Object.values(own.colors).every(isThemeColour))) return null;
     try { return JSON.stringify(data); } catch { return null; }
 }
 // <Jun Kai end>
