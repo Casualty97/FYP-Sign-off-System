@@ -99,6 +99,8 @@ test('a rise that the averages do not show any more is told by the time that is 
     assert.equal(told.title, `Disk may be full in ${cleaned.page.left.text}`);
     assert.match(told.explanation, /^The averages of disk use show no clear rise any more\. The newest one is \d\d(\.\d)? %\. /);
     assert.equal(told.evidence, undefined, 'the numbers of its rise stay');
+    const resting = ask((d) => 235 - 4 * Math.max(d, 1) + (d > 2 ? 20 : 0), 250); // the same, and the last day brought nothing
+    assert.deepEqual([resting.page.left.kind, resting.page.left.rise, resting.says[RISE].title], ['days', undefined, `Disk may be full in ${resting.page.left.text}`]);
     const little = / The newest 3 hours of these readings brought little more\./;
     assert.doesNotMatch(told.explanation, little);
     const steady = ask((d) => (d < 1 ? 235 - 3 * d : 236 - 4 * d), 250).anomalies[0]; // the last day a bit slower, so the forecast is sooner

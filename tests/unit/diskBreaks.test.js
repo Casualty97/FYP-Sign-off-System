@@ -146,7 +146,7 @@ test('the speed of the newest 24 hours leads while it goes on, and a copy that i
     assert.deepEqual([old.stale, old.left.came], [true, '']);
     // 10 GB come while only the kiosk app is closed for 12 hours
     const closed = told((t) => 400 + 0.3 * (t - sgt('16T00:00')) / DAY + 10 * Math.max(0, Math.min(1, (t - sgt('15T21:00')) / (4 * HOUR))), sgt('16T09:30'), (t) => t < sgt('15T20:00') || t >= sgt('16T08:00'));
-    assert.equal(closed.left.came, '10 GB came in the last 24 hours');
+    assert.deepEqual([closed.left.came, closed.led], ['10 GB came in the last 24 hours', 'days']);
     // on a PC with office hours a copy of Friday is among the newest 24 hours of readings on Monday, but not among the last 24 hours
     const office = work(9, 17), friday = (t) => 400 + 0.3 * (t - sgt('14T00:00')) / DAY + 20 * Math.max(0, Math.min(1, (t - sgt('11T10:00')) / (2 * HOUR)));
     const monday = told(friday, sgt('14T10:30'), office);
