@@ -29,7 +29,11 @@ function standInMysql(kiosk) {
     const rowsFor = (sql, params) => {
         const own = kiosk.answer && kiosk.answer(sql, params);
         if (own !== undefined && own !== null) return own;
-        if (/^\s*INSERT INTO feedback /i.test(sql)) kiosk.metadata.set(kiosk.nextId, params[2]);
+        if (/^\s*INSERT INTO feedback /i.test(sql)) {
+            kiosk.metadata.set(kiosk.nextId, params[2]);
+            kiosk.records.set(kiosk.nextId, { photo_path: params[3], processed_photo_path: params[4], email_sent: 0 });
+        }
+        if (/^SELECT email_sent, photo_path/.test(sql)) return [kiosk.records.get(params[0])].filter(Boolean);
         if (/^\s*(INSERT|UPDATE|DELETE|CREATE|ALTER)/i.test(sql)) return { insertId: kiosk.nextId++, affectedRows: 1 };
         if (/information_schema\.COLUMNS/i.test(sql)) return [{ n: 3 }];
         if (/FROM questions/i.test(sql)) return QUESTIONS;
@@ -96,7 +100,7 @@ function create({ settings, answer, users = [], mysql } = {}) {
         if (file.startsWith(BACKEND + path.sep)) delete require.cache[file];
     }
     const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'kiosk-routes-'));
-    const kiosk = { folder, uploads: path.join(folder, 'uploads'), answer, users, nextId: 41, queries: [], metadata: new Map(), looks: [], mails: [], commits: 0, rollbacks: 0, ready: false, throwInCallback: false };
+    const kiosk = { folder, uploads: path.join(folder, 'uploads'), answer, users, nextId: 41, queries: [], metadata: new Map(), records: new Map(), looks: [], mails: [], commits: 0, rollbacks: 0, ready: false, throwInCallback: false };
 
     const paths = require('../../../backend/core/paths');
     fs.mkdirSync(path.join(folder, 'data'));

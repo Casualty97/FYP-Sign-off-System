@@ -513,6 +513,87 @@ test('found not saved after the visitor was told that it is not known: the next 
     assert.equal(firstTry(tap, await askAgain(tap)), null);
 });
 
+test('the email of a second tap carries the photo of the record, not the one that the page saved again', async () => {
+    const session = { ownUploads: ['photos/one.png', 'photos/two.png', 'processed/one.gif', 'processed/two.gif'] };
+    for (const [first, second, mailed] of [
+        [{ photoId: 'one.png' }, { photoId: 'two.png' }, 'one.png'],
+        [{ photoId: 'one.png', processedPhotoId: 'one.gif' }, { photoId: 'two.png', processedPhotoId: 'two.gif' }, 'one.gif'],
+        [{ photoId: 'one.png' }, { photoId: 'two.png', processedPhotoId: 'two.gif' }, 'one.png']
+    ]) {
+        const kiosk = open();
+        for (const file of session.ownUploads) {
+            fs.mkdirSync(path.join(kiosk.uploads, path.dirname(file)), { recursive: true });
+            fs.writeFileSync(path.join(kiosk.uploads, file), 'a picture');
+        }
+        cut(kiosk);
+        await signOff(kiosk, { session, photoSkipped: false, ...first });
+        kiosk.look = HERE;
+        assert.equal((await signOff(kiosk, { session, photoSkipped: false, ...second })).status, 200);
+        assert.deepEqual([kiosk.commits, kiosk.mails.length], [1, 1]);
+        assert.ok(JSON.stringify(kiosk.mails[0]).includes(mailed), mailed);
+    }
+});
+
+test('staff sent the email before the visitor tapped again: thanked, and no second email', async () => {
+    const kiosk = open();
+    cut(kiosk);
+    await signOff(kiosk);
+    kiosk.look = HERE;
+    await until(() => kiosk.table.length);
+    kiosk.records.get(kiosk.looks[0]).email_sent = 1;
+    const again = await signOff(kiosk);
+    assert.deepEqual([again.status, kiosk.commits, kiosk.told, kiosk.mails.length], [200, 1, 1, 0]);
+});
+
+test('no second email either while staff are sending one, when the record is gone or when it cannot be read', async () => {
+    const { emailIsDue } = require('../../backend/features/feedback/openSignOffs');
+    const due = (row, sending = []) => emailIsDue(7, {}, (sql, [id], callback) => callback(row instanceof Error ? row : null, id === 7 ? row : null), new Set(sending));
+    const record = { email_sent: 0, photo_path: null, processed_photo_path: null };
+    assert.deepEqual([await due(record), await due(record, [8]), await due(record, [7]), await due(null)], [true, true, false, false]);
+    await assert.rejects(due(new Error('Connection lost')));
+
+    const kiosk = open();
+    cut(kiosk);
+    await signOff(kiosk);
+    kiosk.look = HERE;
+    await until(() => kiosk.table.length);
+    kiosk.answer = (sql) => (/^SELECT email_sent, photo_path/.test(sql) ? new Error('Connection lost') : undefined);
+    assert.deepEqual([(await signOff(kiosk)).status, kiosk.told, kiosk.mails.length], [200, 1, 0]);
+});
+
+test('staff press "Send the email" while the email of a second tap is on its way: refused, one email, and free again after 2 minutes', async (t) => {
+    const kiosk = open();
+    cut(kiosk);
+    await signOff(kiosk);
+    kiosk.look = HERE;
+    await until(() => kiosk.table.length);
+    assert.equal((await signOff(kiosk)).status, 200);
+    const [id] = kiosk.looks;
+    kiosk.answer = (sql) => (/^\s*SELECT f\.\*, u\.name/.test(sql) ? [{ id, name: 'Siti', email_encrypted: kiosk.auth.encryptEmail(EMAIL), created_at: new Date(), metadata: '{}' }] : undefined);
+    const press = () => request(kiosk, 'POST', `/api/feedback/feedback/${id}/retry-email`, { body: {}, session: { user: { id: 1, username: 'staff', role: 'IT_staff' } } });
+    const pressed = await press();
+    assert.deepEqual([pressed.status, pressed.body.refused, kiosk.mails.length], [409, true, 1]);
+
+    const { emailIsDue } = require('../../backend/features/feedback/openSignOffs');
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const sending = new Set();
+    assert.equal(await emailIsDue(7, {}, (sql, values, callback) => callback(null, { email_sent: 0 }), sending), true);
+    t.mock.timers.tick(119999);
+    assert.equal(sending.has(7), true);
+    t.mock.timers.tick(1);
+    assert.equal(sending.has(7), false);
+});
+
+test('a second tap while the thank you email is switched off: staff can send one at once', async () => {
+    const kiosk = open({ settings: (config) => { config.featureFlags = { ...config.featureFlags, thankYouEmailEnabled: false, badgeEmailEnabled: false }; } });
+    cut(kiosk);
+    await signOff(kiosk);
+    kiosk.look = HERE;
+    await until(() => kiosk.table.length);
+    assert.equal((await signOff(kiosk)).status, 200);
+    assert.deepEqual([kiosk.told, kiosk.mails.length, kiosk.queries.filter(({ sql }) => /^SELECT email_sent, photo_path/.test(sql)).length], [1, 0, 0]);
+});
+
 test('without an email nobody is taken for an earlier visitor, or the next one with the same choices is thanked and not saved', async () => {
     for (const visitor of [{ email: '', name: '' }, { email: ' ', name: 'Siti' }]) {
         const kiosk = open({ settings: (config) => { config.validationRules = { ...config.validationRules, emailRequired: false, nameRequired: false }; } });
@@ -523,6 +604,26 @@ test('without an email nobody is taken for an earlier visitor, or the next one w
         await until(() => kiosk.table.length === 2);
         assert.equal((await signOff(kiosk, visitor)).status, 200, 'and after the first one was found saved');
         assert.deepEqual([kiosk.commits, kiosk.impact().saved], [3, 3], 'a row for everybody who was thanked, and one for the first');
+    }
+});
+
+test('names not required, and three visitors with the same email and answers: nobody is thanked for the sign off of another one, and with a name each one is saved', async () => {
+    for (const name of ['', ' ', undefined]) {
+        const kiosk = open({ settings: (config) => { config.validationRules = { ...config.validationRules, nameRequired: false }; } });
+        cut(kiosk);
+        assert.match((await signOff(kiosk, { name })).body.message, GONE);
+        assert.match((await signOff(kiosk, { name })).body.message, GONE, 'while the first one is not known');
+        assert.deepEqual([kiosk.commits, kiosk.mails.length], [1, 0]);
+        kiosk.look = HERE;
+        await until(() => kiosk.table.length);
+        for (let i = 0; i < 2; i++) {
+            const { status, body } = await signOff(kiosk, { name });
+            assert.deepEqual([status, body], [409, { success: false, message: 'This email address and these answers are saved already. If you sent them, you are done. If somebody else did, go back, use your own email address and submit again.' }]);
+        }
+        // the email belongs to the record, so it goes out once
+        assert.deepEqual([kiosk.commits, kiosk.told, kiosk.mails.length, kiosk.impact().saved], [1, 1, 1, 1]);
+        for (const own of [{ name, email: 'own@example.com' }, { name: 'Ben' }]) assert.equal((await signOff(kiosk, own)).status, 200);
+        assert.deepEqual([kiosk.commits, kiosk.mails.length, kiosk.impact().saved], [3, 3, 3]);
     }
 });
 

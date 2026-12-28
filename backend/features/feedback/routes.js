@@ -765,6 +765,13 @@ router.post('/submit-feedback', requestLimit.kioskForms, async (req, res) => {
             responseData.data.combinedEmailQueued = true;
         }
         
+        // <Jun Kai start> a second tap without a name: what is saved can be the sign off of somebody else
+        if (result.anybody) {
+            res.status(409);
+            Object.assign(responseData, { success: false, message: openSignOffs.ALREADY_SAVED });
+            delete responseData.data;
+        }
+        // <Jun Kai end>
         if (!openSignOffs.firstThanks(result)) return res.json(responseData); // <Jun Kai/> one more tap: the walls and the email are done
         // The save is committed before the kiosk shows success.
         res.json(responseData);
@@ -774,6 +781,7 @@ router.post('/submit-feedback', requestLimit.kioskForms, async (req, res) => {
         } catch (error) {
             console.warn('Tree screens not told of the new feedback:', error.message);
         }
+        if (result.entry && (!shouldQueueEmail || !await openSignOffs.emailIsDue(result.feedbackId, userData, db.get, sendingAgain))) return; // <Jun Kai/> a second tap: staff can have sent it
 
         // Send combined visitor email AFTER database is committed.
         if (shouldQueueEmail && result && result.feedbackId) {

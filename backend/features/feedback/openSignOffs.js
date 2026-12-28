@@ -15,6 +15,7 @@ const traceContext = require('../../core/traceContext');
 const { answerText } = require('./formInput');
 
 const KEPT_MS = 15 * 60 * 1000;
+const SENDING_MS = 2 * 60 * 1000; // as long as a press of "Send the email" keeps the next one away
 const key = crypto.randomBytes(32);
 const open = new Map(); // hash of the visitor -> { words, visitorNumber, trace, commit, thanked }, commit from commitCheck.js follow()
 
@@ -35,6 +36,11 @@ async function askAgain(userData) {
     return entry ? { entry, answer: await entry.commit.look() } : null;
 }
 
+// A sign off without a name can come from somebody else with the same email, a family for example, and nothing in it says so.
+// It is not saved twice and nobody is thanked for the sign off of another one: the visitor reads what is true for both.
+// Another email and not a name: with the normal limit of 1 a day for each email, a name would only lead to "try again tomorrow"
+const ALREADY_SAVED = 'This email address and these answers are saved already. If you sent them, you are done. If somebody else did, go back, use your own email address and submit again.';
+
 // Called in the line of saves, before anything is saved, with what askAgain() gave. Null for a sign off that is new. Gives
 // the first try when it is saved and these are the same words. Throws commitUnknown while it is not known, also for an entry
 // that is younger than the question
@@ -46,13 +52,28 @@ function firstTry(userData, asked) {
     if (answer === 'not-saved' || (answer === 'saved' && entry.words !== words)) return null;
     traceContext.note(traceContext.current(), 'same_again', entry.trace);
     if (!answer) throw Object.assign(new Error('It is still not known whether the first try of this sign off was saved'), { commitUnknown: true });
-    return { feedbackId: entry.commit.feedbackId, visitorNumber: entry.visitorNumber, entry };
+    return { feedbackId: entry.commit.feedbackId, visitorNumber: entry.visitorNumber, entry, anybody: !small(userData.name) };
 }
 
 // True for the first answer that says "saved": only that one tells the walls and sends the email
 function firstThanks({ entry }) {
     if (entry?.thanked) return false;
     if (entry) entry.thanked = true;
+    return true;
+}
+
+// Whether the first of these taps sends the thank you email, asked after its answer went out. Not when staff have sent it, or
+// are sending it now (sending: the ids of routes.js), or when that cannot be read. The page saves the photo again at every tap,
+// so the names in userData become those of the record
+async function emailIsDue(id, userData, get, sending) {
+    const record = await new Promise((resolve, reject) => {
+        get('SELECT email_sent, photo_path, processed_photo_path FROM feedback WHERE id = ?', [id], (error, row) => (error ? reject(error) : resolve(row)));
+    });
+    if (!record || Number(record.email_sent) || sending.has(id)) return false;
+    sending.add(id); // and staff cannot send it while this one is on its way
+    setTimeout(() => sending.delete(id), SENDING_MS).unref?.();
+    const nameOf = (file) => (file ? file.split('/').pop() : null);
+    Object.assign(userData, { photoId: nameOf(record.photo_path), processedPhotoId: nameOf(record.processed_photo_path) });
     return true;
 }
 
@@ -68,5 +89,5 @@ function remember(userData, error) {
     error.later.end.then((answer) => { if (answer === 'saved') setTimeout(forget, KEPT_MS).unref(); else forget(); });
 }
 
-module.exports = { askAgain, firstTry, firstThanks, remember };
+module.exports = { ALREADY_SAVED, askAgain, firstTry, firstThanks, emailIsDue, remember };
 // <Jun Kai end>
