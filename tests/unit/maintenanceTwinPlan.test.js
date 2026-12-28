@@ -98,7 +98,8 @@ test('step 1 failing shows on the admin server, because the tablets ask it for t
 });
 
 test('the admin server is not answering when the page cannot read the check', () => {
-    assert.deepEqual(build({ failed: true }).parts.admin, { s: 'bad', sub: 'Not answering' });
+    // grey, not red: the network of the person who reads can be down while the server is fine
+    assert.deepEqual(build({ failed: true }).parts.admin, { s: 'off', sub: 'Not answering' });
 });
 
 test('while the server gives no answer the parts keep their names and places, and none says how it is now', () => {
@@ -118,7 +119,7 @@ test('while the server gives no answer the parts keep their names and places, an
     // the count of the tablets without a stand is as old as the rest
     assert.equal(silent([...devices, tablet('Tablet C', true), tablet('Tablet D', true)]).parts.t3.em, '');
     // a request that failed still shows who does not answer
-    assert.deepEqual(silent(devices, { failed: true }).parts.admin, { s: 'bad', sub: 'Not answering' });
+    assert.deepEqual(silent(devices, { failed: true }).parts.admin, { s: 'off', sub: 'Not answering' });
 });
 
 test('while only System Health has no answer its last one names the tablets and says nothing more', () => {

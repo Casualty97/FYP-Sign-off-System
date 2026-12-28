@@ -191,7 +191,8 @@ const maintenanceLocal = (() => {
     // Whether the server gives the page no answer at all (mtPaint). Then nothing is known of a box that a check watches, on
     // the map and in the panel that a click on the box opens: both of them come to tone()
     const WATCHED = ['tablets', 'admin', 'ai', 'kiosk', 'database', 'email', 'tree', 'pc'];
-    // away: the last question got no answer at all, so the admin server is not answering, in the words of the live twin
+    // away: the last question got no answer at all, so the admin server is not answering, in the words of the live twin. It
+    // stays grey like the header: the network of the person who reads can be down too, and then the server is fine
     let silent = false, away = false;
     const silence = (on, lost) => { silent = on === true; away = lost === true; };
 
@@ -202,7 +203,7 @@ const maintenanceLocal = (() => {
         const node = isObj(nodes) ? nodes.database : null, w = wordsOf(modeOf(local, mode), local);
         // own: the box brings its words for the panel too. k: the dashed frame is only for a box that no check watches
         if (silent && isObj(nodes)) WATCHED.forEach((id) => { if (isObj(nodes[id])) Object.assign(nodes[id], { s: 'idle', line: 'Not known', title: 'The page has no new answer from the server.', own: true, k: null }); });
-        if (away && isObj(nodes) && isObj(nodes.admin)) Object.assign(nodes.admin, { s: 'fail', line: 'Not answering' });
+        if (away && isObj(nodes) && isObj(nodes.admin)) nodes.admin.line = 'Not answering';
         if (!w || !isObj(node) || node.s === 'fail' || (node.s === 'warn' && !node.signOffs)) return;
         node.s = 'warn';
         node.line = w.box;

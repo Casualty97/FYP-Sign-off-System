@@ -652,8 +652,9 @@ async function servedPage(more) {
     return p;
 }
 const boxes = (p) => WATCHED.map((id) => p.map(id));
-// what the boxes say in the silence: the admin server is the one that gives no answer. An answer with an error is an answer
-const silent = (how) => WATCHED.map((id) => (id === 'admin' && how !== 500 ? 'fail: Not answering' : 'idle: Not known'));
+// what the boxes say in the silence: the admin server is the one that gives no answer. An answer with an error is an answer.
+// None of them is red: whether the server or the network of the person who reads is down is not known
+const silent = (how) => WATCHED.map((id) => (id === 'admin' && how !== 500 ? 'idle: Not answering' : 'idle: Not known'));
 const NO_ANSWER = /: the server did not answer\.$/;
 
 test('when the server gives no answer, every box that a check watches is not known, from the same moment as the line at the top', QUICK, async () => {
@@ -844,7 +845,7 @@ test('the live twin follows the map while the server is silent, and a past momen
     const named = (p) => { const h = healthy(p.t); Object.assign(h.health.checks.find((c) => c.key === 'tablets'), { detail: { devices } }); return h; };
     const p = browser();
     await p.open();
-    p.run("mt.twin = { paint: (m) => { mt.seen = m; }, setBars() {}, stopMotion() {}, play: (list) => { mt.lines = (mt.lines || 0) + list.length; }, dotsBusy: () => [], dotIds: () => [], setAvoid() {} }");
+    p.run("mt.twin = { paint: (m) => { mt.seen = m; }, setBars() {}, stopMotion() {}, play: (list) => { mt.lines = (mt.lines || 0) + list.length; }, dotsBusy: () => [], dotIds: () => [], setAvoid() {}, setMore() {} }");
     await serve(p, undefined, { [HEALTH]: () => named(p) });
     await p.pass(1000);
     const said = (id) => p.run(`[mt.seen.parts.${id}.s, mt.seen.parts.${id}.title || '', mt.seen.parts.${id}.sub].join(' | ')`);
@@ -857,7 +858,7 @@ test('the live twin follows the map while the server is silent, and a past momen
     for (const ms of [15000, 60000]) {
         await p.pass(ms);
         assert.deepEqual([said('t1'), said('t2'), said('kiosk'), said('db'), said('tree')], ['off | Front desk | Not known', 'off | Garden | Not known', 'off |  | Not known', 'off |  | Not known', 'off |  | Not known'], ms + ' ms');
-        assert.deepEqual([said('admin'), p.map('admin')], ['bad |  | Not answering', 'fail: Not answering'], 'the one that does not answer');
+        assert.deepEqual([said('admin'), p.map('admin')], ['off |  | Not answering', 'idle: Not answering'], 'the one that does not answer');
         // a view that is opened now draws no coloured line for checks and heartbeats from before
         p.run('mt.twinSeen = null; mt.lines = 0; mtTwinRepaint()');
         assert.equal(p.run('mt.lines'), 0, ms + ' ms');
@@ -906,7 +907,7 @@ test('a second silence says that the server did not answer, and no old answer ab
             for (let s = 0; s < 30; s++) {
                 await p.pass(1000);
                 assert.match(p.head(), NO_ANSWER, name + ', second ' + s);
-                assert.deepEqual([p.map('admin'), p.map('database')], ['fail: Not answering', 'idle: Not known'], name);
+                assert.deepEqual([p.map('admin'), p.map('database')], ['idle: Not answering', 'idle: Not known'], name);
             }
         }
     }
@@ -919,13 +920,13 @@ test('while the question about the database is still answered, the server is not
     await p.pass(30000);
     for (let s = 0; s < 40; s++) {
         await p.pass(1000);
-        assert.notEqual(p.map('admin'), 'fail: Not answering', 'second ' + s);
+        assert.notEqual(p.map('admin'), 'idle: Not answering', 'second ' + s);
         assert.equal(p.run('mt.silent'), false);
     }
     // and when that one stops too, it is, with the first of its questions that brings no answer
     await serve(p, () => 'lost');
     const at = p.mono;
-    while (p.map('admin') !== 'fail: Not answering' && p.mono < at + 30000) await p.pass(100);
+    while (p.map('admin') !== 'idle: Not answering' && p.mono < at + 30000) await p.pass(100);
     assert.ok(p.mono - at <= 9100, p.mono - at + ' ms');
 });
 
@@ -1092,6 +1093,24 @@ test('what changed during a silence is never painted over with the state from be
     p.run('refreshIncidentsBadge(true)');
     await p.server(); await p.flush();
     assert.equal(p.asks(STATUS).length, asked, 'a state that was read is not asked for with every number in the menu');
+});
+
+test('while the new state is still on its way after a hang, the header does not show the old green in between', QUICK, async () => {
+    for (let wait = 0; wait < 12; wait += 2) {
+        const p = await servedPage();
+        await p.pass(wait * 1000);
+        await serve(p, () => 'hangs');
+        await p.pass(26000);
+        p.leave();
+        // the server is back and answers about the incidents first
+        await serve(p, (url) => (url.includes(STATUS) ? 'hangs' : null));
+        p.run('refreshIncidentsBadge(true)');
+        await p.server(); await p.flush();
+        for (let s = 0; s < 8; s++) {
+            assert.notEqual(p.button()[0], 'ok', `after ${wait} s, second ${s}`);
+            await p.pass(1000);
+        }
+    }
 });
 
 test('of two questions of the header the older one changes nothing when it ends last', QUICK, async () => {

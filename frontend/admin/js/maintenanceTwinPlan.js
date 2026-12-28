@@ -65,9 +65,9 @@ const maintenanceTwinPlan = (() => {
 
     // Step 1 asks this server for the start screen. The map's Admin server box already counts it, so the colour comes
     // from that box and only the words name the start screen. When the page cannot read the check at all, the admin
-    // server is the one not answering.
+    // server is the one not answering. That is no proof of a fault: the network of the person who reads can be down too.
     function admin(node, chips, failed) {
-        if (failed) return { s: 'bad', sub: 'Not answering' };
+        if (failed) return { s: 'off', sub: 'Not answering' };
         const out = part(node);
         const start = chips.find((c) => c && c.key === 'start');
         if (start && (start.s === 'fail' || start.s === 'warn')) {
