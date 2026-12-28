@@ -200,6 +200,9 @@ test('the page names the usual level from the opening, also when a later find is
     // a lower usual level in the later find is the better one, with the words of that find
     const later = { title: 'CPU at 90 %, far above the usual 20 %', explanation: 'x', evidence: { metric: 'cpu', value: 90, usual: 20, baseline: 20, z: 50, windowSeconds: 300 } };
     assert.equal(detectors.asOpened({ title: 'CPU at 80 %, far above the usual 40 %', evidence: { usual: 40, z: 30 } }, later), later);
+    // a climb still says since when, and it goes on as a climb
+    const climbs = detectors.asOpened({ title: 'Memory at 86 %, up from about 71 % on 25 Nov', evidence: { usual: 71, spread: 0.5, z: 30, baselineKind: 'climb' } }, { title: 'x', evidence: { metric: 'memory', value: 90, usual: 80, z: 9, windowSeconds: 900, baselineKind: 'weekday' } });
+    assert.deepEqual([climbs.title, climbs.evidence.baselineKind, climbs.evidence.baseline, climbs.evidence.z], ['Memory at 90 %, up from about 71 % on 25 Nov', 'climb', 71, 38]);
     // never fewer times its usual swing than at the opening, because the saved swing is rounded
     assert.equal(detectors.asOpened({ title: 'x', evidence: { usual: 18, spread: 0, z: 400 } }, later).evidence.z, 400);
 });
@@ -212,7 +215,8 @@ test('an incident from before the update goes on with the usual level in its wor
     await engine.tick();
     const one = (await store.list({ status: 'all', limit: 10 })).find((row) => row.detector === 'spike');
     assert.deepEqual([one.title, one.evidence.usual], ['CPU at 99 %, far above the usual 6 %', usual]);
-    assert.equal(detectors.asOpened({ title: 'x', evidence: { before: 60, after: 88 } }, { title: 'y', evidence: { metric: 'memory', value: 90, usual: 85 } }).evidence.usual, 60, 'a sudden rise names it as before');
+    const rise = detectors.asOpened({ title: 'x', evidence: { before: 60, after: 88 } }, { title: 'y', evidence: { metric: 'memory', value: 90, usual: 85 } });
+    assert.deepEqual([rise.title, rise.evidence.usual], ['y', 60], 'a sudden rise names it as before, and a later rise keeps its own words');
 });
 
 test('a memory level that went up stays an incident until it goes down, as its steps say', async () => {
@@ -237,6 +241,11 @@ test('a slow leak of weeks is told before 90 % and stays, because weeks that cli
     // without three earlier Wednesdays: six earlier days, two for each third
     const young = (days, day = 2) => { const one = detectors.detectTimeOfDay({ series: readings('memory', (t) => 90 - day * Math.floor((NOW + HOUR - t) / DAY) + swing(t), NOW, days).hourSeries.memory, metric: 'memory', now: NOW, sensitivity: 3, intervalSeconds: 60 }); return one && [one.evidence.baselineKind, Math.round(one.evidence.usual)]; };
     assert.deepEqual([young(6), young(5)], [['climb', 79], null]);
+    // a slower one is told at 85 % too, although last week was nearly as high, and it stays when a check does not find it
+    const slow = (t) => 85.6 - 0.4 * (NOW - t) / DAY + swing(t), row = (kind) => ({ fingerprint: 'spike:high:memory', evidence: { usual: 77, baselineKind: kind }, opened_at: new Date(NOW - DAY).toISOString() });
+    assert.ok(found('memory', slow).includes('timeOfDay'));
+    assert.deepEqual(look('memory', slow, { open: [row('climb')] }).still, ['spike:high:memory']);
+    assert.deepEqual(look('memory', slow, { open: [row('weekday')] }).still, []);
     const hour = look('memory', (t) => 98 - 0.7 * (NOW - t) / DAY + swing(t)).anomalies.find((a) => a.detector === 'timeOfDay');
     assert.equal(hour.title, 'Memory at 98 %, up from about 83 % on 25 Nov');
     assert.equal(tile(hour), `Before the climb: about ${hour.evidence.baseline} %`);
