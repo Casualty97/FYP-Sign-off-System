@@ -26,7 +26,7 @@ const works = (mail) => mail.code === 'ready' || mail.code === 'not-sent', faile
 // or it worked and a newer line has the code of a failed login. Then burst.js starts a login. A line without a code never asks for one
 const needsCheck = (lines, mail, now) => Boolean(lines.email && !mail.why && mail.code !== 'not-set-up') && (!(mail.at <= now && now - mail.at <= LOGIN_OLD_MS) || failedAfter(lines, mail));
 // ---- the rows. shown: [what, fact, proven], unknown: [what, why], readAt: when the fact that decides was read. g: { count, total, at }
-const row = (nr, found, next, reason, worked, more) => ({ row: nr, found, step: next, reason, works: next.done ? null : worked, ...more }); // nothing to repair: nothing to look out for
+const row = (nr, found, next, reason, worked, more) => ({ row: nr, found, step: next, reason, works: next.done ? 'The incident closes by itself when no new errors come.' : worked, ...more });
 function emailRow(f, g) {
     const { now, email: mail, sent, failed, test, lines: { email: line } } = f, at = (t) => stamp(t, now), about = `${share(g)} about the email`, readAt = mail.at;
     if (mail.code === 'not-set-up') return row(12, `${about}. ${WORDS[mail.code]}.`, toTeam(), 'No email is tried then, so this does not explain these lines.', NO_CHECK);
@@ -69,7 +69,7 @@ function databaseRow({ now, db, open }, g) {
     if (db.why) return row(null, `${about}. Whether it answers now could not be read.`, HEALTH, 'The kiosk could not ask the database a question.', QUICK);
     const shown = ['The database answers', `The kiosk asked a question: ${read}`, true], newest = stamp(g.at, now);
     return fresh(g.at, now) ? row(10, 'The database answers, but its errors go on.', toTeam(), `${about}. It answered in ${db.ms} ms, so it is not slow. The newest error came at ${newest}, and a technician has to find out why.`, NO_CHECK, { readAt, shown, unknown: ['Why the errors of the database go on', ONLY_LINES] })
-        : row(9, `The database answers again, in ${db.ms} ms at ${stamp(db.at, now)}.`, NOTHING, `${about}. The newest error is from ${newest}.`, QUICK, { readAt, shown, unknown: ['Why the database had these errors', ONLY_LINES] });
+        : row(9, `The database answers again, in ${db.ms} ms at ${stamp(db.at, now)}.`, NOTHING, `${about}. The newest is from ${newest}, and no new one came.`, QUICK, { readAt, shown, unknown: ['Why the database had these errors', ONLY_LINES] });
 }
 // A full drive can stop every other part, so it comes first. MySQL can keep its data on another drive than the kiosk, so its own error counts
 function roomRow({ now, free }, g) {
