@@ -148,7 +148,7 @@ const risen = (disk) => (disk && disk.left && disk.left.rise ? { ...disk, left: 
 
 // whether such an incident is open ("Slow creep"). When that cannot be read in time, the last answer counts
 const oneRead = createOneRead({ waitMs: WAIT_MS });
-const riseOpen = async () => Boolean(await oneRead('open rise of the disk', async () => (await require('../aiops/engine').store.listOpen()).some((i) => i.fingerprint === 'drift:rising:disk')));
+const riseOpen = () => oneRead('open rise of the disk', async () => (await require('../aiops/engine').store.listOpen()).some((i) => i.fingerprint === 'drift:rising:disk')); // null: not known
 
 // the newest prediction: the readings are read again every 10 minutes, and a slow or failed read gives the last answer
 // with the dates it had
@@ -169,7 +169,8 @@ function predictor({ load = hourlyDisk, clock = () => Date.now(), waitMs = WAIT_
     return async function current() {
         const disk = await newest();
         if (!disk || !disk.left || !disk.left.rise) return disk;
-        wasOpen = await rise().catch(() => wasOpen);
+        const open = await rise().catch(() => null);
+        if (typeof open === 'boolean') wasOpen = open;
         return wasOpen ? risen(disk) : disk;
     };
     async function newest() {

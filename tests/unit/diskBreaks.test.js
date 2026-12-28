@@ -138,16 +138,24 @@ test('an incident of a rise closes only when no hour of the last day would open 
     words.forEach((word, i) => assert.ok(word !== 'closes' || !words.slice(i, i + 9).includes('opens'), `closed at ${i}: ${words.join(',')}`));
 });
 
-test('when the open incidents cannot be read, the last answer about them counts', async () => {
-    const now = sgt('11T17:30'), used = (t) => 440 + 0.3 * (t - now) / DAY + 8 * Math.max(-1, Math.min(0, (t - now) / DAY));
-    let open = async () => { throw new Error('down'); };
-    const current = predictor({ clock: () => now, load: async () => ({ points: hourly(used, () => true, now), totalGb: 500 }), rise: () => open() });
+test('when the open incidents cannot be read, the last answer about them counts', async (t) => {
+    const now = sgt('11T17:30'), used = (at) => 440 + 0.3 * (at - now) / DAY + 8 * Math.max(-1, Math.min(0, (at - now) / DAY));
+    const engine = require('../../backend/features/aiops/engine'), was = engine.store.listOpen;
+    t.after(() => { engine.store.listOpen = was; });
+    const list = (...open) => async () => open.map((fingerprint) => ({ fingerprint })), down = async () => { throw new Error('down'); };
+    const current = predictor({ clock: () => now, load: async () => ({ points: hourly(used, () => true, now), totalGb: 500 }) });
+    engine.store.listOpen = down;
     assert.equal((await current()).left.kind, 'days', 'none is known yet');
-    open = async () => true;
+    engine.store.listOpen = list(RISE);
     assert.equal((await current()).left.kind, 'rise');
-    open = async () => { throw new Error('down'); };
-    assert.equal((await current()).left.kind, 'rise');
-    open = async () => false;
+    engine.store.listOpen = down;
+    assert.equal((await current()).left.kind, 'rise', 'the read failed');
+    let late;
+    engine.store.listOpen = () => new Promise((resolve) => { late = resolve; });
+    assert.equal((await current()).left.kind, 'rise', 'the read takes too long');
+    late([]);
+    await new Promise((resolve) => { setImmediate(resolve); });
+    engine.store.listOpen = list('spike:high:cpu');
     assert.equal((await current()).left.kind, 'days');
 });
 // <Jun Kai end>
