@@ -8050,6 +8050,7 @@ html:has(.inc-drawer[open]) { overflow: hidden; }
     .va-dialog-wide { height: calc(100vh - 32px); }
     .va-alert, .va-view-alert { flex-direction: column; align-items: flex-start; }
     .va-history-head { flex-wrap: wrap; row-gap: 8px; }
+    #va-history-totals { white-space: normal; }
     /* viewer head on a phone: title and close on the first line, the key pill under them */
     .va-dialog-wide .va-dialog-head { flex-wrap: wrap; row-gap: 10px; }
     .va-view-side { display: contents; }

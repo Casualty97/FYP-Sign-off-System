@@ -28,7 +28,7 @@ function database(sql, params, done) {
 const first = (sql, params, done) => database(sql, params, function (error, rows) { (done || params).call(this, error, Array.isArray(rows) ? rows[0] : rows); });
 const promised = { query: async () => [[]] };
 const db = require.resolve('../../backend/core/db');
-require.cache[db] = { id: db, filename: db, loaded: true, exports: { all: database, get: first, run: database, query: database, pool: { query: database, promise: () => promised, on() {} }, sidePool: () => ({ promise: () => promised }), onNewPool() {} } };
+require.cache[db] = { id: db, filename: db, loaded: true, exports: { all: database, get: first, run: database, query: database, pool: { getConnection: (done) => done(null, { stream: {}, release() {}, query: (sql, params, then) => then(null, []) }), query: database, promise: () => promised, on() {} }, sidePool: () => ({ promise: () => promised }), onNewPool() {} } };
 Object.assign(require('../../backend/core/paths'), { dataFile: at, DATA: DIR, UPLOADS: at('uploads') });
 const features = (name) => require(`../../backend/features/${name}`);
 const routes = features('admin/routes'), archive = features('archive/visitorRoutes'), detection = features('aiops/routes'), hardware = features('hardware/routes'), pledges = features('pledgeboard/routes');
