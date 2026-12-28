@@ -238,7 +238,7 @@ const runner = createRunner({
 });
 
 const mail = () => probes.mail(require('../email/state').current({ maxAgeMs: require('../aiops/healthRecorder').maxAgeMs('email') })); // the newest login of all
-const mailStep = async () => { await require('../health/checks').lookAgain(); return mail(); };
+const mailStep = async () => { let timer; await Promise.race([require('../health/checks').lookAgain(), new Promise((late) => { timer = setTimeout(late, probes.STEP_TIMEOUT_MS); })]).finally(() => clearTimeout(timer)); return mail(); }; // it can make a login of up to 15 seconds: then the last answer counts, and the step does not go down
 // server.js passes in how it listens; the steps then ask this server the way a kiosk would
 function startOnServer({ port, host, cert }) {
     const request = probes.makeRequester({ port, host, cert });

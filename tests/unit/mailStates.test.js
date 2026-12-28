@@ -25,7 +25,7 @@ const wentOut = (sql) => (/FROM feedback WHERE email_sent_at/.test(sql) ? [{ fou
 function start(t, { file, verify, sent, emails = [] }) {
     t.mock.timers.reset();
     t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: MORNING });
-    const kiosk = create({ answer: (sql, params) => (/FROM submission_traces t/.test(sql) ? (Object.assign(kiosk, { sql, asked: params }).emails) : /AS went$/.test(sql) ? (kiosk.went instanceof Error ? kiosk.went : [{ went: kiosk.went >= +params[0] && kiosk.went <= +params[1] ? 1 : 0 }]) : sent ? wentOut(sql) : undefined) });
+    const kiosk = create({ answer: (sql, params) => (/FROM submission_traces t/.test(sql) ? (Object.assign(kiosk, { sql, asked: params }).emails) : /AS went$/.test(sql) ? (kiosk.went instanceof Error ? kiosk.went : [{ went: kiosk.went > +params[0] && kiosk.went <= +params[1] ? 1 : 0 }]) : sent ? wentOut(sql) : undefined) });
     t.after(() => kiosk.remove());
     const at = path.join(kiosk.folder, 'data', 'emailConfig.json');
     Object.assign(kiosk, { verify, emails });
@@ -152,6 +152,13 @@ test('an email that went out after the newest failed one ends "not sent" for eve
     kiosk.went = MORNING + MINUTE / 2; assert.deepEqual([(await mailStep()).summary, now(), kiosk.maintenance().state], ['Ready to send', ['ready', 0, 0.75, 1], 'ok'], 'the visitor path check asks the database itself');
     assert.deepEqual([(await mailPage(kiosk, '?refresh=1')).line, (await checkEmail(true)).summary.replace(/\d+ ms/, 'x'), logins], ['Ready to send', 'Ready to send: custom login works, x', 1]);
     Object.assign(kiosk, { went: null }); assert.deepEqual([(await mailPage(kiosk)).code, now()], ['not-sent', ['not-sent', 0, 0.75, 1]], 'and the other way round: three that failed since'); kiosk.went = MORNING + MINUTE; t.mock.timers.tick(MINUTE); assert.deepEqual([(await checkEmail(true)).status, Date.parse(current().nextAt) - Date.now()], ['ok', 5 * MINUTE], 'the login gave the same answer again'); kiosk.verify = refuse; t.mock.timers.tick(5 * MINUTE); await checkEmail(true); await lookAgain(); assert.equal(current().code, 'refused', 'a login that fails is no question for the database'); });
+
+// the login was refused, the mail server was repaired, and emails went out again: the pages said for more than 5 minutes that the login fails
+test('an email that went out after a failed login ends its pause with a new login, and only once while the login keeps failing', async (t) => {
+    let at = [], went = null; const kiosk = start(t, { file: ACCOUNT }), { checkEmail } = real('health/checks'), { current, forget } = real('email/state'), { mailStep } = real('maintenance/runner'), login = (answer) => { kiosk.verify = async () => { at.push(Date.now()); return answer(); }; }, wait = (seconds) => { t.mock.timers.tick(seconds * 1000); kiosk.went = went === 'now' ? Date.now() : went; };
+    for (const ask of [() => checkEmail(true), () => checkEmail(), mailStep, () => mailPage(kiosk), () => mailPage(kiosk, '?refresh=1')]) { forget(); at = []; login(refuse); await checkEmail(true); went = at[0]; wait(10); await ask(); login(() => true); await ask(); assert.deepEqual([at.length, current().code], [1, 'refused'], 'no email went out after it'); went = Date.now(); wait(1); await Promise.all([ask(), ask()]); assert.deepEqual([at.length, current().code], [2, 'ready'], String(ask)); }
+    forget(); at = []; went = 'now'; login(refuse); const from = Date.now(); while (Date.now() < from + 60 * MINUTE) { await Promise.all([checkEmail(true), mailStep(), mailPage(kiosk)]); wait(30); } assert.deepEqual(at.map((time) => (time - from) / MINUTE), [0, 0.5, 5.5, 20.5, 35.5, 50.5], 'the other server sends all the time, and the pauses count on');
+    forget(); login(refuse); await checkEmail(true); wait(1); login(() => new Promise(() => {})); const step = mailStep(); await settle(3); t.mock.timers.tick(5000); assert.equal((await step).summary, 'Not ready: Cannot log in to the mail server', 'a login that hangs does not hold the check of the visitor path'); });
 
 test('an account that changes while a login runs gets no answer of the old one, and a slow login does not hide a newer one', async (t) => {
     const kiosk = start(t, { file: ACCOUNT }), { checkEmail } = real('health/checks'), { current } = real('email/state');
