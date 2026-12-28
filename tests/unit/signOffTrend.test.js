@@ -33,7 +33,7 @@ test('a sign off time is the three steps up to the save added up, and a missing 
 
 test('not ready below 20 sign offs or 3 days, and one that was not saved has no time but is counted', () => {
     const none = signoffOutlook([]);
-    assert.deepEqual([none.state, none.n, none.need, none.days, none.unsaved], ['learning', 0, 20, 0, null]);
+    assert.deepEqual([none.state, none.n, none.need, none.days, none.leftOut], ['learning', 0, 20, 0, 0]);
     assert.equal(signoffOutlook(days(2, 15, () => 100)).state, 'learning', '30 sign offs on 2 days are not enough');
     assert.equal(signoffOutlook(days(3, 6, () => 100)).state, 'learning', '18 sign offs on 3 days are not enough');
     assert.equal(signoffOutlook(days(3, 7, () => 100)).state, 'untested');
@@ -151,17 +151,10 @@ test('a step is no rise of so many ms a day, and neither is a rise of nothing', 
     assert.equal(settled.state, 'changed');
 });
 
-test('the newest sign offs without a save are named, whatever the earlier ones say', () => {
+test('sign offs without a save are counted beside the times, and the ones over the daily limit are not (realSaves.js tells of the newest)', () => {
     const failed = (n, outcome = 'error') => Array.from({ length: n }, (_, i) => ({ ...row(T0 + 10 * DAY + i * 60000, 0), outcome, feedback_id: null, save_ms: null }));
-    const rows = days(10, 5, () => 100);
-    assert.deepEqual(signoffOutlook([...rows, ...failed(3)]).unsaved, { n: 3, unknown: 0, since: '2026-12-11T02:00:00.000Z' });
-    // the visitor's screen left: with a time for the save step it ended without a save, without one nobody saw the end
-    const left = (n, saveMs) => failed(n, 'client_gone').map((r) => ({ ...r, save_ms: saveMs }));
-    assert.deepEqual([signoffOutlook([...rows, ...left(3, 40)]).unsaved.unknown, signoffOutlook([...rows, ...failed(1), ...left(2, null)]).unsaved.unknown], [0, 2]);
-    assert.equal(signoffOutlook([...rows, ...failed(2)]).unsaved, null, 'two can be chance');
-    assert.equal(signoffOutlook([...rows, ...failed(5), row(T0 + 11 * DAY, 100)]).unsaved, null, 'the newest one was saved');
-    assert.equal(signoffOutlook([...rows, ...failed(5, 'daily_limit')]).unsaved, null, 'over the daily limit is no failed save');
-    assert.equal(signoffOutlook(failed(4)).unsaved.n, 4, 'also before there is a usual time');
+    const rows = days(10, 5, () => 100), left = (...more) => signoffOutlook([...rows, ...more.flat()]).leftOut;
+    assert.deepEqual([left(), left(failed(3)), left(failed(5), row(T0 + 11 * DAY, 100)), left(failed(5, 'daily_limit')), left(failed(2, 'client_gone'))], [0, 3, 5, 0, 2]);
 });
 
 test('one or two sign offs of the newest day are taken together with the day before', () => {
