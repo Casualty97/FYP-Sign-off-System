@@ -14,17 +14,18 @@ function tracingOn() {
 // A submission's own row. Feedback ids only start over when the feedback table is emptied by truncation or rebuilt (a
 // fresh install or a cleared database), so the same id can come back: a wall time older than this submission belongs
 // to the old one and is cleared.
-const ADD_TRACE_SQL = `INSERT INTO submission_traces
+// visit: the number of the sign off (visitNumbers.js). A table from before migration 028 has no such column
+const addTraceSql = (visit) => `INSERT INTO submission_traces
     (feedback_id, server, source, received_at, line_ms, gate_ms, save_ms, reply_ms, committed_at, outcome,
-     waited_behind, email_state, email_ms)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) AS added
+     waited_behind, email_state, email_ms${visit ? ', visit' : ''})
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?${visit ? ', ?' : ''}) AS added
     ON DUPLICATE KEY UPDATE
     wall2d_at = IF(submission_traces.wall2d_at >= added.received_at, submission_traces.wall2d_at, NULL),
     wall3d_at = IF(submission_traces.wall3d_at >= added.received_at, submission_traces.wall3d_at, NULL),
     server = added.server, source = added.source, received_at = added.received_at, line_ms = added.line_ms,
     gate_ms = added.gate_ms, save_ms = added.save_ms, reply_ms = added.reply_ms, committed_at = added.committed_at,
     outcome = added.outcome, waited_behind = added.waited_behind, email_state = added.email_state,
-    email_ms = added.email_ms`;
+    email_ms = added.email_ms${visit ? ', visit = added.visit' : ''}`;
 
 // The thank you email ends after the reply, so it is added to the row afterwards
 const SET_EMAIL_SQL = `UPDATE submission_traces SET email_state = ?, email_ms = ?
@@ -58,6 +59,17 @@ const WALL_SCREEN_SQL = `INSERT INTO twin_wall_screens (kind, watching_since, la
     watching_since = IF(?, fresh.watching_since, twin_wall_screens.watching_since),
     last_load_at = fresh.last_load_at`;
 
+// When staff or the archive delete a sign off, its number goes from its row and from the rows of its earlier tries. tx: the
+// transaction of the delete (archive/deletedCounts.js), so both happen or none does
+async function forgetVisits(tx, feedbackIds) {
+    try {
+        const rows = await tx.all('SELECT DISTINCT visit FROM submission_traces WHERE feedback_id IN (?) AND visit IS NOT NULL', [feedbackIds]);
+        if (rows.length) await tx.run('UPDATE submission_traces SET visit = NULL WHERE visit IN (?)', [rows.map((row) => row.visit)]);
+    } catch (error) {
+        if (!['ER_BAD_FIELD_ERROR', 'ER_NO_SUCH_TABLE'].includes(error.code)) throw error; // before migration 028 there is no number
+    }
+}
+
 const KEEP_DAYS = 30;
 const CLEAN_UP_SQL = `DELETE FROM submission_traces
     WHERE COALESCE(received_at, wall2d_at, wall3d_at) < NOW(3) - INTERVAL ${KEEP_DAYS} DAY`;
@@ -65,8 +77,14 @@ const CLEAN_UP_SQL = `DELETE FROM submission_traces
 const store = {
     async addTrace(row, again = false) {
         if (again && !row.feedbackId && (await query(HAS_ROW_SQL, [row.server, row.receivedAt, row.outcome, row.lineMs])).length) return undefined;
-        return query(ADD_TRACE_SQL, [row.feedbackId, row.server, row.source, row.receivedAt, row.lineMs, row.gateMs,
-            row.saveMs, row.replyMs, row.committedAt, row.outcome, row.waitedBehind, row.emailState, row.emailMs]);
+        const values = [row.feedbackId, row.server, row.source, row.receivedAt, row.lineMs, row.gateMs,
+            row.saveMs, row.replyMs, row.committedAt, row.outcome, row.waitedBehind, row.emailState, row.emailMs];
+        try {
+            return await query(addTraceSql(true), [...values, row.visit || null]);
+        } catch (error) {
+            if (error.code !== 'ER_BAD_FIELD_ERROR') throw error;
+            return query(addTraceSql(false), values);
+        }
     },
     setEmail(key, email) {
         return query(SET_EMAIL_SQL, [email.state, email.ms, key.feedbackId, key.receivedAt]);
@@ -170,5 +188,5 @@ function stillOpen(at) {
 }
 const unanswered = (from, to) => [...open].filter(({ at }) => at >= from && at <= to).length;
 
-module.exports = { store, safely, reportOnce, tracingOn, rowFor, tryAgain, unrecorded, stillOpen, unanswered, KEEP_DAYS, MAX_WAITING };
+module.exports = { store, forgetVisits, safely, reportOnce, tracingOn, rowFor, tryAgain, unrecorded, stillOpen, unanswered, KEEP_DAYS, MAX_WAITING };
 // <Jun Kai end>

@@ -17,12 +17,14 @@
 // 'queued', then 'sent' or 'failed'. No email state at all means that it was not recorded.
 // What the outcome says about the save is worked out in one place (saveState.js): a feedback id only comes from a
 // confirmed commit, so a row that has one is a saved feedback, even when the answer was an error.
+// Each row also gets the number of its sign off (visitNumbers.js), which the further taps of the same visitor share.
 // Only the first time of each step counts. Recording never stops or slows a submission: the row is written after the
 // reply, and one that cannot be written is tried again later (traceStore.js). Any problem is reported once.
 const traceStore = require('./traceStore');
 const traceContext = require('../../core/traceContext');
 const { untilAnswered, AGAIN_MS } = require('../../core/untilAnswered');
 const clockCheck = require('../../core/clockCheck');
+const { createVisits } = require('./visitNumbers');
 
 const GONE_WAIT_MS = 60 * 1000;       // a submission whose tablet left is followed this long for its save to end
 const CLEAN_UP_EVERY_MS = 6 * 60 * 60 * 1000;
@@ -55,11 +57,17 @@ function outcomeFor(status, gone, reachedLine, commitUnknown = false) {
 }
 
 // store and the options are swapped in by the tests
-function createTracer(store = traceStore.store, { now = Date.now, tracingOn = traceStore.tracingOn, goneWaitMs = GONE_WAIT_MS } = {}) {
+function createTracer(store = traceStore.store, { now = Date.now, tracingOn = traceStore.tracingOn, goneWaitMs = GONE_WAIT_MS, visits = createVisits() } = {}) {
     let releases = 0; // how many saves have ended, to count how many submissions one waited behind
 
-    function newTrace(server, source) {
+    function newTrace(server, source, userData = null) {
         const steps = { received: now() };
+        const tap = visits.tap(userData, traceStore.reportOnce);
+        // the row with its number, which can still wait for the photo. The visitor has the answer by then
+        function numbered(values, into) {
+            const go = () => into({ ...values, visit: tap.visit() });
+            return tap.ready ? tap.ready.then(go) : go();
+        }
         const closed = traceStore.stillOpen(steps.received);
         const releasesBefore = releases;
         let feedbackId = null;
@@ -115,7 +123,7 @@ function createTracer(store = traceStore.store, { now = Date.now, tracingOn = tr
                 saveMs: gap('gate_passed', 'committed'), committedAt: new Date(steps.committed), outcome: 'saved_late', waitedBehind
             };
             // also when the first write failed: this one holds the whole row
-            written = write(() => store.savedLate(late));
+            written = write(() => numbered(late, (values) => store.savedLate(values)));
         }
 
         // Nobody could check the commit in time. answer: 'saved', 'not-saved', or null when it stays not known
@@ -123,6 +131,7 @@ function createTracer(store = traceStore.store, { now = Date.now, tracingOn = tr
             looking = false;
             if (answer === 'saved') {
                 steps.committed = steps.commit_unknown - waitedMs; // saved when the commit was sent, not when it was found
+                tap.saved();
                 if (written) return savedLate(id);
                 feedbackId = id;
             }
@@ -151,7 +160,7 @@ function createTracer(store = traceStore.store, { now = Date.now, tracingOn = tr
                 emailState: email ? email.state : emailDue,
                 emailMs: email ? email.ms : null
             };
-            written = write((again) => store.addTrace(row, again));
+            written = write((again) => numbered(row, (values) => store.addTrace(values, again)));
         }
 
         return {
@@ -163,6 +172,7 @@ function createTracer(store = traceStore.store, { now = Date.now, tracingOn = tr
                 if (step === 'committed') {
                     const id = detail && detail.feedbackId;
                     if (!Number.isInteger(id) || id <= 0) return;
+                    tap.saved();
                     if (!finished) feedbackId = id;
                 }
                 steps[step] = now();
@@ -223,7 +233,7 @@ function createTracer(store = traceStore.store, { now = Date.now, tracingOn = tr
             let trace;
             try {
                 const device = req.body && req.body.device;
-                trace = newTrace(server, typeof device === 'string' && device ? device.slice(0, 16) : null);
+                trace = newTrace(server, typeof device === 'string' && device ? device.slice(0, 16) : null, req.body && req.body.userData);
                 follow(trace, res);
             } catch (error) {
                 traceStore.reportOnce(error);

@@ -350,6 +350,23 @@ test('a permanent deletion of many: every visitor goes along and is counted, and
     assert.equal(db.asked.find(({ sql }) => / FOR SHARE NOWAIT$/.test(sql)).timeout, 5000, 'a database that never answers does not hold the admin for ever');
 });
 
+test('a sign off that is deleted for good takes its number off its earlier tries, and nobody else loses one', async () => {
+    fresh(0);
+    db.exec('DELETE FROM submission_traces');
+    for (let n = 1; n <= 3; n++) db.add('users', { id: n, name: `Visitor ${n}`, created_at: OLD, last_visit: OLD });
+    // the visitor of 1 has a hidden sign off as well (4), which goes with the visitor
+    for (const [id, visitor, active] of [[1, 1, 1], [2, 2, 1], [3, 3, 1], [4, 1, 0]]) db.add('feedback', { id, user_id: visitor, comment: 'x', metadata: '{}', is_active: active, created_at: OLD });
+    for (const [visit, feedback] of [['a-1', null], ['a-2', null], ['a-1', null], ['a-1', 1], ['a-2', 2], ['a-3', 3], ['a-4', null], ['a-5', null], ['a-5', 4], [null, null]]) db.add('submission_traces', { feedback_id: feedback, server: 'main', outcome: feedback ? 'saved' : 'error', visit });
+    const deletedCounts = require('../../backend/features/archive/deletedCounts');
+    const gone = (where, params, visitors) => new Promise((resolve, reject) => { deletedCounts.deleteWhere('feedback', where, params, (error, deleted) => (error ? reject(error) : resolve(deleted)), visitors); });
+    const numbers = () => db.rows('SELECT visit FROM submission_traces ORDER BY id').map((row) => row.visit);
+    assert.equal(await gone('id = ?', [2]), 1);
+    assert.deepEqual(numbers(), ['a-1', null, 'a-1', 'a-1', null, 'a-3', 'a-4', 'a-5', 'a-5', null]);
+    await gone('id = ?', [1], '1 = 1');
+    assert.deepEqual(numbers(), [null, null, null, null, null, 'a-3', 'a-4', null, null, null], 'the journeys stay, without the number');
+    assert.equal(db.rows('SELECT id FROM submission_traces').length, 10);
+});
+
 test('a checked file is not thrown away when only the last line of the run was not saved', async () => {
     fresh();
     let id = await leftOver('running', { stage: 'verifying', deletes: false });
