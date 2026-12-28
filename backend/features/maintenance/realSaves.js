@@ -143,7 +143,7 @@ async function others({ run, own, at, until, now, savedAlone = here.savedAlone, 
             if (missed.length < UNSAVED_IN_A_ROW && held(list[0].t + 1, at - HELD_MS) > 0) return unread('waiting');
             const oldest = missed.length ? missed[missed.length - 1].t : at;
             inRow = new Set(missed.map((r) => r.t));
-            return { ...answer(missed, true), warns: missed.length + mineToo >= UNSAVED_IN_A_ROW && missed.length > 0, gap: all.some((r) => r.t > oldest && !known(r)) || held(oldest + 1, at) > 0 };
+            return { ...answer(missed, true), warns: missed.length + mineToo >= UNSAVED_IN_A_ROW, gap: all.some((r) => r.t > oldest && !known(r)) || held(oldest + 1, at) > 0 };
         }
 
         async function afterIt(all) {

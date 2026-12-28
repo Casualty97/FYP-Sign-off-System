@@ -95,6 +95,7 @@ test('this sign off counts in the row for the warning when it was not saved eith
     assert.deepEqual([await warns([-2, -1], failed()), await warns([-2, -1]), await warns([-1, 1], failed()), await warns([-1, 1]), await warns([-1], failed())], [[2, true, 0, false], [2, false, 0, false], [1, false, 1, true], [1, false, 1, false], [1, false, 0, false]]);
     // one between them that was saved after all, one that the daily limit stopped, and a row that ends before the second part
     assert.deepEqual(await warns([-3, 1], failed(), [error(at(-2), { feedback_id: 79, committed_at: at(-2, 1) })]), [1, false, 1, false]);
+    assert.deepEqual(await warns([-4, 1], { ...failed(), alone: [at(-3)] }), [0, false, 1, false], 'a saved one without a journey ended the row before this one');
     assert.deepEqual([await warns([-2, -1, 1], failed({ outcome: 'daily_limit' })), await warns([-2, 1], failed({ outcome: 'daily_limit' }))], [[2, false, 1, true], [1, false, 1, false]]);
     assert.deepEqual(await warns([-5, -4, -3, 9], undefined), [3, true, 1, false], 'this one was saved');
     // its screen had left: nobody knew then that it was not saved
