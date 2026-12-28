@@ -418,6 +418,15 @@ test('a folded part says in its title what is in it, as text, and a part without
     assert.deepEqual(titles(), ['Known at 10:30 am: a &lt;b&gt; &amp; c', 'What happened after']);
 });
 
+test('a journey that was deleted before it was read has no line of a reading beside "True now", and no empty one', () => {
+    const p = sheet(), top = () => /<div class="mt-feed-top">(<h4>True now.*?)<\/div>/.exec(p.html())[1];
+    p.show(row());
+    assert.equal(top(), '<h4>True now</h4><p class="mt-soft">Not read yet.</p>');
+    p.run('rf.now = { failed: "gone" }');
+    p.paint();
+    assert.equal(top(), '<h4>True now</h4>');
+});
+
 test('a record that is gone is one line without headings and without "Try again"', async () => {
     const p = sheet();
     p.show(row());
