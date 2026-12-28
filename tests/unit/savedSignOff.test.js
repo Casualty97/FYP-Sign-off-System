@@ -627,6 +627,23 @@ test('names not required, and three visitors with the same email and answers: no
     }
 });
 
+test('a second tap without a name: the row of the first try knows whether an email was due', async () => {
+    for (const [off, state] of [[true, 'none'], [false, 'sent']]) {
+        const kiosk = open({ settings: (config) => {
+            config.validationRules = { ...config.validationRules, nameRequired: false };
+            if (off) config.featureFlags = { ...config.featureFlags, thankYouEmailEnabled: false, badgeEmailEnabled: false };
+        } });
+        cut(kiosk);
+        await signOff(kiosk, { name: '' });
+        kiosk.look = HERE;
+        await until(() => kiosk.table.length);
+        assert.deepEqual(rows(kiosk)[0][2], null);
+        assert.equal((await signOff(kiosk, { name: '' })).status, 409);
+        await until(() => kiosk.table[0].email_state !== null && kiosk.table[0].email_state !== 'queued');
+        assert.deepEqual([rows(kiosk)[0][2], kiosk.table.length, kiosk.mails.length], [state, 1, off ? 0 : 1]);
+    }
+});
+
 test('a visitor who left before anybody could check: found saved later, and never "the server answered"', async () => {
     const kiosk = open();
     cut(kiosk);

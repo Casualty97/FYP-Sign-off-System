@@ -767,6 +767,7 @@ router.post('/submit-feedback', requestLimit.kioskForms, async (req, res) => {
         
         // <Jun Kai start> a second tap without a name: what is saved can be the sign off of somebody else
         if (result.anybody) {
+            result.entry.trace?.answered(responseData); // the row of the first try still learns whether an email is due
             res.status(409);
             Object.assign(responseData, { success: false, message: openSignOffs.ALREADY_SAVED });
             delete responseData.data;
