@@ -115,13 +115,10 @@ test('the steps send nobody to the wrong server, the wrong log file or a cause t
 test('a burst has the step of the part its errors come from, and the log files are only for the technical team', () => {
     const help = (burst, advice = null) => playbooks.helpFor(incident('logs', 'burst'), advice, { burst }).steps, main = (text, more) => ({ row: 7, step: { text, ...more } });
     assert.deepEqual(help(main('Look.', { admin: true, after: { text: 'Then send it.' } }), { action: 'check-mysql' }).map((s) => s.text), ['Look. (System Admin only)', 'Then send it.'], 'no advice changes the step');
-    assert.match(texts(help(main('', { steps: 'disk' }))), /Empty the Recycle Bin.*the drive the kiosk is on.*Archive/s);
-    assert.match(texts(help(main('', { steps: 'drive' }))), /^(?!.*(?:Archive|the kiosk is on)).*look for a drive that is nearly full.*choose that drive/s, 'another drive can be the full one');
+    assert.match(texts(help(main('', { steps: 'disk' }))), /Empty the Recycle Bin.*the drive the kiosk is on.*Archive/s); assert.match(texts(help(main('', { steps: 'drive' }))), /^(?!.*(?:Archive|the kiosk is on)).*look for a drive that is nearly full.*choose that drive/s, 'another drive can be the full one');
     assert.match(texts(help({ ...main('', { steps: 'mail' }), found: '3 of 4 errors are about the email: Cannot reach the mail server.' })), /Leave the password as it is/);
-    const [first, ...files] = help({ ...main('Give the lines.'), row: 12 });
-    assert.deepEqual([first.text, files.length, files.every((s) => s.team)], ['Give the lines.', 4, true]);
-    assert.deepEqual([help({ row: null, step: null }), texts(playbooks.helpFor(incident('logs', 'burst', null, { test: true }), null).steps)], [[], 'This is a test, so there is no error to look for. For a real one the part that fails and one next step stand here.']);
-});
+    const [first, ...files] = help({ ...main('Give the lines.'), row: 12 }); assert.deepEqual([first.text, files.length, files.every((s) => s.team)], ['Give the lines.', 4, true]);
+    assert.deepEqual([help({ row: null, step: null }), texts(playbooks.helpFor(incident('logs', 'burst', null, { test: true }), null).steps)], [[], 'This is a test, so there is no error to look for. For a real one the part that fails and one next step stand here.']); });
 
 const everyStep = () => ALL_CASES.flatMap((one) => [true, false].flatMap((localAi) => playbooks.allowedFor(one).flatMap((action) => {
     const help = playbooks.helpFor(one, { action }, { localAi });
