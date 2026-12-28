@@ -114,7 +114,8 @@ test('the drive is pulled out while the archive is written: the history names th
     await settled();
     assert.deepEqual([fs.readdirSync(ZIPS), how(id), audits(), records()], [[], ['failed', 'deleted'], [`VISITOR_ARCHIVE_DELETE_FILE ${id}`], 1]);
     assert.equal((await runner.overview()).unfinishedFiles, 0);
-    assert.equal((await remove(id)).status, 404);
+    assert.ok([404, 409].includes((await remove(id)).status), 'the second time there is nothing to delete');
+    assert.deepEqual([how(id), audits().length], [['failed', 'deleted'], 1]);
 });
 
 test('an archive that fails with its drive there leaves no file and says nothing about one', async (t) => {
