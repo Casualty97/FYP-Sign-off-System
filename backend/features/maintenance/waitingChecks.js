@@ -9,8 +9,9 @@ const path = require('path');
 
 const MOST = 2000; // rows that can wait: a week of checks at the usual 5 minutes. Then the oldest ones go
 
-// The values of the row are the trouble (SQL states 22 and 23), so sending it again cannot help
-const refused = (error) => /^2[23]/.test(String(error.sqlState));
+// The values of the row are the trouble, so sending it again cannot help: the SQL states 22 and 23, and error 1366, a sign
+// that the column cannot hold (it has the general state HY000)
+const refused = (error) => /^2[23]/.test(String(error.sqlState)) || error.errno === 1366;
 
 // file: where the rows wait. send(row) saves one row and fails when the database did not take it. A row can be sent twice,
 // when only the answer got lost, so send must not write it twice. report(error) is told why a row did not go in.

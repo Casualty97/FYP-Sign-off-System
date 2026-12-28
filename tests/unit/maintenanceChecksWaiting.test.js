@@ -235,6 +235,15 @@ test('checks that end at the same time are saved once each, and one that the dat
     await log.save(run(ago(-4)));
     assert.deepEqual(f.rows().slice(6).map((row) => row.checked_at), [-1, -3, -4].map((m) => iso(ago(m))));
     assert.equal((await log.week(NOW)).checks, 9);
+    // a sign that the column cannot hold, as MySQL says it. A full disk has the same general state, and then the check waits
+    f.refuse = (params) => (text(params[0]) === iso(ago(-5)) ? Object.assign(new Error('Incorrect string value'), { code: 'ER_TRUNCATED_WRONG_VALUE_FOR_FIELD', errno: 1366, sqlState: 'HY000' }) : null);
+    await log.save(run(ago(-5)));
+    await log.save(run(ago(-6)));
+    f.refuse = () => Object.assign(new Error('Disk full'), { code: 'ER_DISK_FULL', errno: 1021, sqlState: 'HY000' });
+    await log.save(run(ago(-7)));
+    f.refuse = () => null;
+    await log.save(run(ago(-8)));
+    assert.deepEqual(f.rows().slice(9).map((row) => row.checked_at), [-6, -7, -8].map((m) => iso(ago(m))));
 });
 
 test('a database without the table or without the reasons of migration 018', async (t) => {
