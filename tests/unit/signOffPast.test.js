@@ -331,6 +331,7 @@ const warnings = (key, ...list) => list.map(([m, tested = m]) => walk(at(m), 'wa
 const stepFault = (subject, severity, open, start) => on({ ...SAVE, subject, severity }, open, start, { events: [opened(at(open), 'x', { severity })] });
 const mixed = (subject, severity, failed, warned, more) => ({ faults: [stepFault(subject, severity, 11, 6)], walks: [...runs(subject, ...failed.map((m) => [m])), ...warnings(subject, ...warned)].sort((a, b) => a.t - b.t), ...more });
 PLACED.push(
+    ['a check that only warned shows that the mail login worked', { faults: [on(MAILS, 17, 12)], health: looks('email', [7, 'warn'], [12], [17]) }, {}, [false, 7, 12, { old: 5 }]],
     ['the email of this sign off went out some time after it, so it only shows that the login worked by then', { faults: [on(MAILS, 9, -2)], health: looks('email', [-2], [3], [9]) }, { email_state: 'sent' }, [null, null, -2, { old: 5, took: true }]],
     ['a pause of the mail checks that ended right before the sign off', { faults: [on(MAILS, 9, -20)], health: looks('email', [-20], [-0.1], [6], [9]) }, {}, [null, null, -20, { old: 5 }]],
     ['a check in the same second, and then nobody looked', { faults: [on(KIOSK, 26, -4.83)], health: looks('kiosk', [-4.83], [0.01], [25.33], [30.33]) }, {}, [null, null, -4.83, { gap: [0.01, 25.33] }]],
@@ -386,6 +387,28 @@ test('a save fault that became a photo fault: the words of then, and only the on
     // what its own events say stays: a photo fault that became a save fault
     const grew = { ...save(-30), events: [opened(at(-30), 'Photos cannot be saved'), ev(at(-12), 'severity', { to: 'critical', title: 'Sign offs are not saved (3 checks in a row)' })] };
     assert.deepEqual(await read({ faults: [grew], walks: [], oldest: { walk: at(600) } }), [['Sign offs are not saved (3 checks in a row)', -12, 'critical', null]]);
+});
+
+// A round of System Health that is not due for the mail login saves what a page got since the round before (healthRecorder.js), so
+// that answer can be as old as the time between two rounds, which is 60 seconds to an hour
+test('how old the answer of a check of the mail login can be: 5 minutes, or the time since the round before', async () => {
+    const rounds = (...list) => looks('database', ...list.map((m) => [m, 'ok'])), fails = [[50], [55]];
+    const told = async (health) => { const { s } = await askedFor({ faults: [on(MAILS, 55.75, 50)], health }, rowOf({ email_state: 'failed' })); return [s.during, s.old / MIN]; };
+    assert.deepEqual(await told([...rounds(-10, -5, 0, 5, 10, 15, 50, 55), ...looks('email', [10, 'ok'], ...fails)]), [false, 5], 'a round every 5 minutes');
+    assert.deepEqual(await told([...rounds(-30, -10, 10, 30, 50, 55), ...looks('email', [-10], [10, 'ok'], ...fails)]), [null, 20], 'every 20 minutes');
+    assert.deepEqual(await told([...rounds(-30, -10, 10, 30, 50, 55), ...looks('email', [-10], [30, 'ok'], ...fails)]), [false, 20], 'and one that is surely from after it');
+    assert.deepEqual(await told([...rounds(-2, 20, 50, 55), ...looks('email', [20, 'ok'], ...fails)]), [null, 22], 'the PC slept in between');
+    assert.deepEqual(await told([...rounds(-60, 20, 50, 55), ...looks('email', [20, 'ok'], ...fails)]), [null, 30], 'after 30 minutes every round asks for itself');
+    assert.deepEqual(await told([...rounds(20, 50, 55), ...looks('email', [20, 'ok'], ...fails)]), [null, 30], 'no round before it is here');
+    assert.deepEqual(await told([...rounds(1, 2, 3, 4, 5, 50, 55), ...looks('email', [5, 'ok'], ...fails)]), [null, 5], 'a round every minute: one that is due takes an answer of the last 5 minutes');
+    // the checks after the hour come without the other ones, so the interval of the settings counts
+    const settings = require('../../backend/features/aiops/settings'), { read } = settings;
+    try {
+        for (const [seconds, old] of [[300, 5], [1200, 20], [3600, 30], [undefined, 5]]) {
+            settings.read = () => ({ ...read(), healthEverySeconds: seconds });
+            assert.equal((await told(looks('email', [20, 'ok'], ...fails)))[1], old, String(seconds));
+        }
+    } finally { settings.read = read; }
 });
 
 // ---- the reads ----
@@ -977,7 +1000,7 @@ test('the checks of the mail login after the hour are read too, and the page doe
     const many = await read({ health: looks('email', ...Array.from({ length: 2000 }, (none, i) => [595 - (1999 - i) / 4, 'ok'])) });
     assert.deepEqual([many.s[0].during, minutes(many.s[0].good), many.s[0].first], [false, 595, undefined]);
     // opened in the hour and closed after it. The fault of another part does not wait for these checks
-    const pair = { faults: [shut(on(MAILS, 9, -14), 100), { ...shut(on(KIOSK, 9, -14), 100), id: 79 }], health: [...looks('email', [-14], [9], [100, 'ok']), ...looks('kiosk', [-14], [9])] };
+    const pair = { faults: [shut(on(MAILS, 9, -14), 100), { ...shut(on(KIOSK, 9, -14), 100), id: 79 }], health: [...looks('email', [-14], [9], [100, 'ok']), ...looks('kiosk', [-14], [9]), ...looks('database', [4, 'ok'])] };
     const came = await read(pair), lost = await read(pair, (text) => text.includes('health'), 160), says = ({ s }) => s.map((x) => [x.during, !!x.gap, x.unread === true]);
     assert.deepEqual([says(came), says(lost)], [[[null, true, false], [null, true, false]], [[null, false, true], [null, true, false]]]);
     // they hang: the answer comes all the same, with the starts, with the path checks and with the reason
