@@ -35,6 +35,8 @@ const rf = {
     past: null, // what was saved around the open journey: { data, done, again, folds, asked, read, kept } (rfPast). asked: the newest question, read: the one of data, kept: its two parts
     mails: new Map(), // feedback number: the email that was sent again from this page, { state: 'sending' | 'took' | 'not', text }
     tree: null, // the line about the newest leaves
+    from: null, cameAt: 0, // the sign off that the open fault panel was opened from, { id of the incident, key } (rfCameFrom), and when a sheet was opened or a file over it was closed
+    key: null, over: null, place: null, // the link of the open journey, the incident whose file lies over it, { part, id }, and where to go back to in it (rfPutBack)
     now: null, // where its leaf is and what became of its email: { read, at, leaf, email }, and failed when the newest reading did not work. last: the last one that had them
     usual: new Map() // trace id: the usual times before it, { state: 'loading' | 'ok' | 'failed', data }
 };
@@ -297,6 +299,8 @@ function rfShow(id, t, how, link) {
     clearTimeout(rf.closeTimer);
     dialog.classList.remove('is-closing');
     rf.openId = id;
+    rf.key = link;
+    rf.place = null;
     rf.openTrace = t;
     rf.look = null;
     rf.now = null;
@@ -356,6 +360,7 @@ function rfUsualText(j) {
 function rfClose() {
     const dialog = document.getElementById('mt-journey');
     if (!dialog || !dialog.open) return;
+    if (rf.over) { rfOverClose(); return; } // the incident file over it goes first
     if (rf.find && rf.openId && !rf.replay && !rf.play) { rfFindBack(); return; }
     clearTimeout(rf.closeTimer);
     const end = () => { dialog.close(); rfClosed(); };
@@ -369,6 +374,7 @@ function rfLeave() {
     const dialog = document.getElementById('mt-journey');
     if (!dialog || !dialog.open) return;
     rf.leaving = true;
+    rfOverDrop();
     dialog.close();
     if (typeof uiDropQuestions === 'function') uiDropQuestions(); // a question about it goes with it
 }
@@ -379,7 +385,8 @@ function rfClosed() {
     const dialog = document.getElementById('mt-journey');
     if ((!rf.openId && !rf.find) || dialog.open) return;
     clearTimeout(rf.closeTimer);
-    dialog.classList.remove('is-closing');
+    rfOverDrop();
+    dialog.classList.remove('is-closing', 'is-still');
     const id = rf.openId, find = rf.find;
     rf.openId = null;
     rf.openTrace = null;
@@ -442,6 +449,7 @@ function rfPaintSheet() {
     if (rf.look && rf.look.at <= rf.at && rf.traces.has(rf.openId)) rf.look = null;
     rfSet(inner, rfKeep(rfSheet(t) + rfPast(t)));
     rfAskPast(t);
+    if (rf.place) rfPutBack();
 }
 
 function rfSheet(t) {
@@ -649,15 +657,23 @@ function rfBind() {
         return event.clientX < r.left || event.clientX > r.right || event.clientY < r.top || event.clientY > r.bottom;
     };
     dialog.addEventListener('pointerdown', (event) => { rf.downOut = outside(event); });
+    // The X of the sheet lies under the X of the incident file, and the dimmed page under its way back. So the second press of a double
+    // click there does nothing: it would close the sheet too, or take the keyboard away from the fault
+    const second = () => rfSince(rf.cameAt) < RF_TWICE_MS;
+    dialog.addEventListener('mousedown', (event) => { if (second()) event.preventDefault(); });
+    // somebody goes on in the sheet while its past parts are still read, so nothing moves it to the place of before any more
+    ['pointerdown', 'keydown', 'wheel'].forEach((kind) => dialog.addEventListener(kind, () => { if (rf.past && !rf.past.done && !rf.past.again && !(kind === 'pointerdown' && second())) rf.place = null; }, { passive: true }));
     dialog.addEventListener('click', (event) => {
-        if (event.target.closest('[data-rf="close"], [data-rf="back"]')) rfClose();
+        const twice = event.detail > 0 && second(); // 0: pressed with the keyboard
+        if (event.target.closest('[data-rf="close"], [data-rf="back"]')) { if (!twice) rfClose(); }
         else if (event.target.closest('[data-rf="again"]')) { if (rf.asked && !rf.asked.again) rfAsk(rf.asked.key, rf.way); }
         else if (event.target.closest('[data-rf="steps"]')) rf.steps = !event.target.closest('details').open;
         else if (event.target.closest('[data-rf="resend"]')) rfResend();
         else if (event.target.closest('[data-rf="go"]')) rfGo(event.target.closest('[data-rf="go"]').dataset);
         else if (event.target.closest('[data-rf="replay"]')) rfPlay('replay');
-        else if (rf.downOut && outside(event)) rfClose();
+        else if (rf.downOut && outside(event) && !twice) rfClose();
     });
+    document.addEventListener('keydown', (event) => rfEscape(event));
     document.addEventListener('visibilitychange', rfTick);
     setInterval(rfTick, 1000);
 }
@@ -677,9 +693,9 @@ function rfPast(t) {
     const fold = (key, title, inner) => '<details class="rf-steps"' + (p.folds[key] ? ' open' : '') + '><summary data-rf="' + key + '">' + miEsc(title) + '</summary>' + inner + '</details>';
     // two folds never become one again while the sheet is open, so nothing moves up under the mouse. One that is open opens both
     const all = p.kept.parts, one = p.two ? '' : all[0].one;
-    if (!one && !p.two) { p.two = true; p.folds['part-after'] = p.folds['part-then']; }
+    if (!one && !p.two) { p.two = true; p.folds['part-after'] ??= !!p.folds['part-then']; }
     const part = ({ key, title, sub, lines, ask, how }) => '<section class="mt-known rf-past"><div class="mt-feed-top">' + (one ? '<h4>' + miEsc(title) + '</h4>' : '<p class="mt-soft">' + miEsc(sub) + '</p>') + (key === 'then' ? rfPlayButton(t) : '') + '</div>'
-        + (one ? '<p class="mt-soft">' + miEsc(sub) + '</p>' : '') + '<ul class="mt-log is-steps rf-next">' + lines.map(rfPastLine).join('') + '</ul>'
+        + (one ? '<p class="mt-soft">' + miEsc(sub) + '</p>' : '') + '<ul class="mt-log is-steps rf-next">' + lines.map((l, i) => rfPastLine(l, key, lines.slice(0, i).filter(({ id }) => id === l.id).length)).join('') + '</ul>'
         + fold('how-' + key, ask, (how ? '<p class="mt-soft">' + miEsc(how) + '</p>' : '') + lines.map((l) => '<p class="mt-soft"><b>' + miEsc(l.label) + '</b> ' + miEsc(l.proof) + '</p>').join('')) + '</section>';
     return one ? fold('part-then', one, all.map(part).join('')) : all.map((x) => fold('part-' + x.key, x.title + (x.short ? ': ' + x.short : ''), part(x))).join('');
 }
@@ -692,9 +708,12 @@ function rfPlayButton(t) {
     return '<button type="button" class="ui-link" data-rf="twin" title="Shows how the parts looked when ' + (m.kind === 'arrived' ? 'it arrived' : 'the answer went out') + '">Show in the live twin</button>';
 }
 
-// what is not known has a hollow grey dot and grey words
-function rfPastLine(l) {
-    const text = (l.name ? '<b>' + miEsc(miSentence(l.name)) + '</b> ' : '') + (l.tone === 'none' ? '<small class="rf-usual">' + miEsc(l.text) + '</small>' : miEsc(l.text));
+// what is not known has a hollow grey dot and grey words. The name of a fault opens its incident file over the sheet (rfOver in
+// maintenanceSignOff.js). It is a real link, so it breaks like text, and Back, a refresh and a copied address come back to this sign off.
+// nr: how many lines of this incident stand before it in its part. The keyboard finds the line by it, because the time of a line can move
+function rfPastLine(l, part, nr) {
+    const name = l.name ? miEsc(miSentence(l.name)) : '';
+    const text = (l.id ? '<a class="ui-link" href="#signoff=' + miEsc(rf.key) + '&amp;' + part + '=' + miEsc(l.id) + '" data-rf="fault-' + part + '-' + miEsc(l.id) + '-' + nr + '" title="Open the incident file">' + name + '</a> ' : name ? '<b>' + name + '</b> ' : '') + (l.tone === 'none' ? '<small class="rf-usual">' + miEsc(l.text) + '</small>' : miEsc(l.text));
     return '<li' + (l.tone ? ' class="is-' + l.tone + '"' : '') + '><i></i><em' + (l.name && l.label === 'Fault' ? ' class="rf-kind"' : '') + '>' + miEsc(l.label) + '</em><span>' + text + '</span></li>';
 }
 
@@ -703,7 +722,7 @@ function rfPastLine(l) {
 async function rfAskPast(t, again = false) {
     const had = rf.past, asked = Date.now(), later = !!had && !!had.data && document.visibilityState === 'visible' && rfSince(had.asked) >= RF_PAST_MS && signOffPast.canChange(had.data);
     if (had && !again && !later) return;
-    const my = rf.past = Object.assign(later ? had : { again, folds: {} }, { asked }), stop = new AbortController(), timer = setTimeout(() => stop.abort(), RF_ASK_MS);
+    const my = rf.past = Object.assign(later ? had : { again, folds: { ...had?.folds } }, { asked }), stop = new AbortController(), timer = setTimeout(() => stop.abort(), RF_ASK_MS);
     if (again) { rfAloud(''); rfPaintSheet(); }
     let data = null;
     try {
@@ -712,11 +731,11 @@ async function rfAskPast(t, again = false) {
     } catch { /* told in the sheet */ }
     clearTimeout(timer);
     if (rf.past !== my || my.asked !== asked) return;
-    const held = document.activeElement?.dataset?.rf === 'past-again';
+    const held = document.activeElement?.dataset?.rf === 'past-again' && !rf.place;
     Object.assign(my, data ? { data, read: asked } : {}, { done: true });
     rfPaintSheet();
     // once, also after "Try again", and not for what is read again later by itself
-    if (!later && rf.openId) rfAloud(signOffPast.notThis(rf.openTrace, my.data) || 'What was known then and what happened after can be read now.', true);
+    if (!later && rf.openId && !rf.over) rfAloud(signOffPast.notThis(rf.openTrace, my.data) || 'What was known then and what happened after can be read now.', true);
     // the keyboard was on "Try again", which is gone now: it goes on from what came in its place, the title of the first part or a line
     if (!held || !data) return;
     const title = document.querySelector('#mt-journey [data-rf="part-then"]'), next = title || document.querySelector('#mt-journey .rf-past');
@@ -728,6 +747,7 @@ function rfPastClick(event) {
     const on = event.target.closest('[data-rf]'), key = on ? on.dataset.rf : '';
     if (key === 'past-again' && rf.past && rf.past.done) rfAskPast(rf.openTrace, true);
     else if (key === 'twin') rfPlay('play');
+    else if (/^fault-/.test(key)) rfKeepPlace(key);
     else if (/^(part|how)-/.test(key) && rf.past) rf.past.folds[key] = !on.closest('details').open;
 }
 
