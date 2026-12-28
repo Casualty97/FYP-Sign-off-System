@@ -145,7 +145,7 @@ function Get-CopiedRows([string]$SqlFile, [string[]]$Tables) {
     $reader = New-Object IO.StreamReader($SqlFile, [Text.Encoding]::GetEncoding(28591))
     try {
         while ($null -ne ($line = $reader.ReadLine())) {
-            if ($line -cnotmatch '^(CREATE TABLE|INSERT INTO) `(\w+)` \(' -or $Tables -notcontains $Matches[2]) { continue }
+            if ($line -cnotmatch '^(CREATE TABLE|INSERT INTO) `(\w+)` ' -or $Tables -notcontains $Matches[2]) { continue }
             $table = $Matches[2]
             if ($Matches[1] -ceq 'CREATE TABLE') { $rows[$table] = New-Object 'Collections.Generic.HashSet[string]'; continue }
             $at = $line.IndexOf(') VALUES ', [StringComparison]::Ordinal)

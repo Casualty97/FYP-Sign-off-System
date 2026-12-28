@@ -69,6 +69,9 @@ try {
         try { [void](Get-CopiedRows $sql @('feedback')) } catch { $end = 'refused' }
         Test-That "a copy that cannot be read whole gives no number ($bad)" ($end -eq 'refused') $end
     }
+    Write-Dump ($made + @("INSERT INTO ``feedback`` VALUES (1,1,'x',NULL,'2026-12-01 01:00:00',1);")); $end = 'read'
+    try { [void](Get-CopiedRows $sql @('feedback')) } catch { $end = 'refused' }
+    Test-That 'a copy that does not name its columns gives no number' ($end -eq 'refused') $end
     Write-Dump @('CREATE TABLE `users` ('); $end = 'read'; try { [void](Get-CopiedRows $sql @('feedback')) } catch { $end = 'refused' }
     Test-That 'a copy without the table of the sign offs gives no number' ($end -eq 'refused') $end
 
@@ -147,7 +150,8 @@ try {
         if ($Exe -like '*mysqldump.exe') {
             $script:dumped++
             $values = @($world.feedback | ForEach-Object { $n, $t = $_ -split "`t"; "($n,'$t')" }) -join ','
-            [IO.File]::WriteAllText((@($Arguments -like '--result-file=*')[0] -replace '^--result-file='), "CREATE TABLE ``feedback`` (`nINSERT INTO ``feedback`` (``id``, ``created_at``) VALUES $values;`n")
+            $columns = $(if ($Arguments -contains '--complete-insert') { ' (`id`, `created_at`)' })
+            [IO.File]::WriteAllText((@($Arguments -like '--result-file=*')[0] -replace '^--result-file='), "CREATE TABLE ``feedback`` (`nINSERT INTO ``feedback``$columns VALUES $values;`n")
             if ($script:afterDump) { & $script:afterDump }
             return $script:dumpCode
         }
@@ -232,6 +236,17 @@ try {
     Test-That 'without mysql.exe the export works and says three times what is not known' ($code -eq 0 -and $made -eq 'new' -and @($said | Where-Object { $_ -like 'it is not known*' }).Count -eq 3 -and -not (Test-Said 'every sign off*') -and -not (Test-Said 'every archive file*')) "exit $code, $($said -join ' / ')"
     Test-That 'a database on another PC: the kiosk can be open there too' (Test-Said 'the database is on another PC (10.9.8.7)*') ($said -join ' / ')
     Set-Item function:Read-KioskRows $standIn
+
+    # ---- the lines of a new install that load the data: the files lie in app.new then, and the list gets the name after the install
+    $load = $ast.Find({ param($n) $n -is [Management.Automation.Language.IfStatementAst] -and $n.Extent.Text -match '^if \(\$Import\) \{\s+Restore-KioskDatabase' }, $true)
+    $done = New-Object Collections.ArrayList
+    function Restore-KioskDatabase { [void]$done.Add('database') }
+    function Import-DataFiles { [void]$done.Add('files') }
+    $Import = [pscustomobject]@{ Content = $dir }; $new = $app; $app = Join-Path $dir 'installed\app'
+    $world = @{ archives = @((Get-Archive 1 $old 'in.zip' 5)) }; . ([scriptblock]::Create($load.Extent.Text))
+    Test-That 'a new install loads the database and the files, and then writes the folder that they have after the install' (($done -join ',') -eq 'database,files' -and $world.asked -like "*UPDATE*0x$(Get-Hex ((Join-Path $app 'backend\data') + '\archives')) *IN (1)*") "$done $($world.asked)"
+    $said.Clear(); $world = @{ down = $true }; . ([scriptblock]::Create($load.Extent.Text))
+    Test-That 'the install goes on when the list cannot be read, and says so' (Test-Said 'the folders in the list of archive files could not be looked at*') ($said -join ' / ')
 } catch { "FAIL the test itself stopped: $($_.Exception.Message) at line $($_.InvocationInfo.ScriptLineNumber)"; $fails++ }
 finally { $env:TEMP = $temp; $env:KIOSK_DATA_PASSPHRASE = $null; Remove-Item $dir -Recurse -Force }
 "$fails failure(s) in PowerShell $($PSVersionTable.PSVersion)"
