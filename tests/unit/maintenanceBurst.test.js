@@ -65,6 +65,7 @@ test('what follows a step, the newest line and the lists of steps stand in the p
     has(answer([mail(9, 4)], { ...FAILED, ...out(2) }), 'press "Send the email again". | Then do the same for the other 3. | Why: ', 'The error linesall the same |', 'Ruled out The drive of the kiosk is full 212.0 GB free');
     has(answer([OTHER, db(9, 3)]), 'The newest line: A line about nothing known |', 'The error lines2 different errors |', 'in 12 ms at 2:00 pm. Nothing to repair. |');
     has(answer([mail(38, 1), OTHER, db(2, 1)], { mail: 'refused' }), 'Not known: what 3 of the errors mean. A technician has to read them. After your next step: give the error lines to the technical team. They are in the incident file, which you can print.', 'its errors go on. After your next step: give the error lines');
+    const both = pageOf(); both.draw(answer([db(38, 1), OTHER])); assert.deepEqual(['technical team', 'data-act="file"'].map((part) => both.html().split('<details')[0].split(part).length), [3, 3], 'the step of the unknown lines stands at the first of the two that are not known'); // and once on the left
     const once = pageOf(); assert.ok(!once.draw(answer([mail(38, 1), OTHER], { mail: 'refused' })).includes('The kiosk does not know'), 'the lines of no part are named once');
     assert.match(once.html(), /which you can print\.<\/small><button[^>]*data-act="file"/);
     has(answer([kind('room', 3, 1)]), 'look for a drive that is nearly full');
@@ -118,6 +119,7 @@ test('the errors can stop while a step is left, and then nobody reads "Nothing t
     // before the answer is there, and when it could not be read
     page.run("incidentsDetail.clear(); mi.seen.clear(); mi.faultId = '12'"); page.set({ row: gone });
     assert.deepEqual([page.run('miIsOver(row)'), words(page.run("maintenanceBurst.parts('12', null).next"))], [false, 'Your next step | Reading the incident. |']);
+    assert.equal(page.run('miAdviserHtml(row)'), '', 'the box of the rules does not come and go');
     page.run("incidentsDetail.set('12', { error: 'x' })");
     assert.match(page.run("maintenanceBurst.parts('12', null).next"), /could not be read\. Reload the page/);
     page.run("mi.faultId = '13'");
