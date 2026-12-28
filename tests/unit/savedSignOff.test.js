@@ -524,7 +524,7 @@ test('the email of a second tap carries the photo of the record, not the one tha
         const kiosk = open();
         for (const file of session.ownUploads) {
             fs.mkdirSync(path.join(kiosk.uploads, path.dirname(file)), { recursive: true });
-            fs.writeFileSync(path.join(kiosk.uploads, file), 'a picture');
+            fs.writeFileSync(path.join(kiosk.uploads, file), 'the picture ' + file); // another photo, and with an email and a name still the same visitor
         }
         cut(kiosk);
         await signOff(kiosk, { session, photoSkipped: false, ...first });
