@@ -32,7 +32,7 @@ function pageOf({ role = 'system_admin', ai = false } = {}) {
 }
 const mail = (count, m, more) => kind('email', count, m, more), db = (count, m) => kind('database', count, m), OTHER = kind(null, 3, 1), FAILED = { failed: { count: 4, sure: 4, newest: 812 } }, GB = 1024 ** 3;
 const TEAM = 'Give the error lines to the technical team.', FILE = 'data-act="file">Open the incident file', SEND = 'Open sign off 812 and press "Send the email again".', SIGN_OFF = 'data-act="burst-signoff" data-inc="812">Open sign off 812', NOTHING = 'Nothing to repair.';
-const out = (first, last = first) => ({ sent: { first: NOW - first * MIN, last: NOW - last * MIN } }), WORKED = 'You see that it worked when';
+const out = (first, last = first) => ({ sent: { first: NOW - first * MIN, last: NOW - last * MIN } }), WORKED = 'You see that it worked when', UNSAVED_FACTS = { ...SAVED, savedAt: NOW - 4 * MIN }, UNSAVED = answer([db(38, 3)], { saves: UNSAVED_FACTS });
 
 // row: the step, the main button, what was found, and how staff see that it worked
 for (const [row, burst, step, button, found, worked] of [
@@ -49,7 +49,7 @@ for (const [row, burst, step, button, found, worked] of [
     [8, answer([db(38, 1), OTHER], { open: { database: 5 } }), 'Open the incident of the slow database.', 'data-act="open-inc" data-inc="5">Open that incident', '38 of 41 errors are about the database, and an open incident says that it is slow.', WORKED],
     [8, answer([db(38, 1)], { db: { ms: 900, at: NOW } }), 'Open System Health and look at the card "MySQL database".', 'data-act="burst-health">Open System Health', 'it answered in 900 ms at 2:00 pm.', 'It is over when the database answers in less than 500 ms again.'],
     [9, answer([db(38, 3)]), NOTHING, null, 'The database answers again, and a sign off was saved at 2:00 pm.', 'The newest is from 1:57 pm, and no new one came. The database answered in 12 ms at 2:00 pm. | This incident closes by itself when no new errors come.'],
-    [9, answer([db(38, 3)], { saves: { ...SAVED, savedAt: NOW - 4 * MIN } }), 'Press "Check again".', 'data-act="again">Check again', 'The database answers, but no sign off was saved since its newest error.', 'You see that it worked when a sign off is saved.'],
+    [9, UNSAVED, 'Press "Check again".', 'data-act="again">Check again', 'The database answers, but no sign off was saved since its newest error.', 'You see that it worked when a sign off is saved.'],
     [10, answer([db(38, 1)]), TEAM, FILE, 'The database answers, but its errors go on.', 'The kiosk cannot check by itself whether it is repaired.'],
     [11, answer([kind('update', 38, 1)]), TEAM, FILE, 'All 38 errors are about a missing table or column in the database.', 'The kiosk cannot check by itself'],
     [12, answer([OTHER]), TEAM, FILE, 'The kiosk does not know what these 3 errors are about.', 'The kiosk cannot check by itself whether it is repaired. This incident closes when no new errors come, but that does not prove a repair.']
@@ -187,7 +187,7 @@ test('an answer that cannot be read again says so, gives no old step, and is ask
 });
 
 test('"Check again" runs the check of the visitor path, asks the mail server when the email has errors, and reads the incident again', async () => {
-    const { draw, press, page, asked } = pageOf();
+    const { draw, press, page, asked, at, html } = pageOf();
     draw(answer([mail(9, 4), OTHER], FAILED));
     assert.deepEqual(await press('again'), [true, 30000, '/api/admin/email/status?refresh=1', 'path', 'list', 'incident 12'], 'the mail server has 30 seconds to answer, and the check of the visitor path takes in its answer');
     draw(answer([OTHER, db(9, 1)]));
@@ -214,12 +214,16 @@ test('"Check again" runs the check of the visitor path, asks the mail server whe
     await press('again');
     assert.match(draw(answer([mail(9, 4)], FAILED)), /\| Checking \|/);
     assert.deepEqual(await press('again'), [true], 'a second press asks nothing');
+    page.set({ mtPaint: () => asked.push('paint') }); assert.match(draw(UNSAVED), /Your next step \| Press "Check again"\. \|.*\| Checking \|/); assert.match(html(), /class="mt-btn is-main" data-act="again" aria-disabled="true">Checking/, 'the button of the step waits too');
     ended(); await new Promise(setImmediate);
-    assert.match(draw(answer([mail(9, 4)], FAILED)), /\| Check again \|/);
+    assert.match(draw(answer([mail(9, 4)], FAILED)), /\| Check again \|/); page.set({ incidentsFetch: async () => { throw new Error('away'); } });
+    assert.deepEqual(await press('again'), [true, 'paint', 'path', 'paint', 'list', 'incident 12'], 'the page shows at once that it checks, and a mail server that cannot be asked does not stop the rest'); page.set({ mtPaint() {} });
+    const both = answer([OTHER, db(1, 3)], { saves: UNSAVED_FACTS }); draw(both); assert.deepEqual([both.others[0].step, html().split('data-act="again"').length], ['Press "Check again".', 2], 'also when another part asks for it');
+    draw(UNSAVED); at.now += 1; page.run("incidentsDetail.set('12', { ...incidentsDetail.get('12'), late: 2, lateAt: 1 }); miFaultView(document.getElementById('mt-fault'))"); assert.equal(html().split('data-act="again"').length, 2, 'an old answer has no step, so the button stands beside what was found');
     draw(undefined);
     assert.deepEqual(await press('again'), [false], 'an older server: as before');
     asked.length = 0; for (const burst of [undefined, answer([OTHER])]) { draw(burst); page.run("mi.faultId = '12'; maintenanceBurst.sent(); maintenanceBurst.sent()"); await new Promise(setImmediate); }
     assert.deepEqual(asked.filter((one) => !Number(one)), ['path', 'list', 'incident 12'], 'an email that was sent again: the same check, once, and nothing for an older server');
-    draw(answer([mail(9, 4)], { closed: true })); asked.length = 0; page.run('maintenanceBurst.sent()'); assert.deepEqual(asked, [], 'nor for a closed incident');
+    draw(answer([mail(9, 4)], { closed: true })); asked.length = 0; page.run('maintenanceBurst.sent()'); await new Promise(setImmediate); assert.deepEqual(asked, [], 'nor for a closed incident');
 });
 // <Jun Kai end>

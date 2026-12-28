@@ -9,7 +9,7 @@ const maintenanceBurst = (() => {
     const st = new Map(); // of each incident: { data, at and time (when it came), since (the check that runs), shown (the answer on the page and its steps), painted, timer }
     const TAGS = { shown: ['shown', 'Shown'], points: ['supported', 'Points to it'], out: ['ruled-out', 'Ruled out'], unknown: ['not-checked', 'Not known'] };
     // the buttons of the answer: data-act of maintenanceIncidents.js, or of press() below
-    const ACTS = { incident: 'open-inc', file: 'file', disk: 'hardware', health: 'burst-health', mail: 'burst-mail', signoff: 'burst-signoff', again: 'again' };
+    const ACTS = { incident: 'open-inc', file: 'file', disk: 'hardware', health: 'burst-health', mail: 'burst-mail', signoff: 'burst-signoff' };
     const list = (v) => (Array.isArray(v) ? v.filter(Boolean) : []);
     const p = (text, cls) => (text ? '<p' + (cls ? ' class="' + cls + '"' : '') + '>' + miEsc(text) + '</p>' : '');
     const fold = (key, title, more, inner) => '<details class="mt-fold" data-k="burst:' + key + '"><summary data-act="fold" data-h="burst-' + key + '"><b>' + title + '</b>' + (more ? '<span>' + miEsc(more) + '</span>' : '') + '</summary>' + inner + '</details>';
