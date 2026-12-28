@@ -53,17 +53,16 @@ const FILE_FAULTS = ['gone', 'unreadable', 'incomplete'];
 const isFault = (code) => code === 'not-sent' || FILE_FAULTS.includes(code) || Object.hasOwn(FAULTS, code);
 
 // The newest answer of the mail check (health/checks.js), for the file it was about. nr: the order they began in, a slow one can end last
-// Many logins can make the mail server lock the account. So with the same answer again (again: how often) the next login waits 1, 5 and then 15
-// minutes, for every page. Another answer, another account, a test email that went out and a quiet time start with a minute again. The checks in the background do not count. early: an email that went out ended a pause (lookAgain in health/checks.js), and the login failed all the same
+// Many logins can make the mail server lock the account. So with the same answer again (again: how often) the next login waits 1, 5 and then 15 minutes, for every page. Another answer, another account, a test email that went out and a quiet time start with a minute again. The checks in the background do not count, and no login to a server that cannot be reached: it never sees one. lost: this login ended a wait because of an error line, so its own wait stays (nextLogin). early: an email that went out ended a pause (lookAgain in health/checks.js), and the login failed all the same
 const PAUSES = [1, 5, 15].map((minutes) => minutes * 60 * 1000), QUIET_MS = 16 * 60 * 1000, loginOf = ({ code }) => (code === 'not-sent' ? 'ready' : code); // a minute more than the longest pause, else an open page that asks all the time would look quiet
 let newest = null;
 function keep(answer) {
     const same = newest && newest.mark === answer.mark && loginOf(newest) === loginOf(answer) && answer.at >= newest.at && answer.at - newest.at < QUIET_MS;
-    if (!newest || newest.mark !== answer.mark || answer.nr > newest.nr) newest = { ...answer, again: same ? newest.again + (answer.background ? 0 : 1) : 0, early: Boolean(answer.early || (same && newest.early)) };
+    if (!newest || newest.mark !== answer.mark || answer.nr > newest.nr) newest = { ...answer, again: same ? newest.again + (answer.background || answer.code === 'unreachable' ? 0 : 1) : 0, early: Boolean(answer.early || (same && newest.early)) };
 }
-// From when a new login can be made, or null: now. An answer from later than now says nothing, because the clock was set back
-function nextLogin(check, now = Date.now()) {
-    const next = check && check.file !== 'not-set-up' && check.at - now < PAUSES[0] ? check.at + PAUSES[Math.min(check.again, PAUSES.length - 1)] : 0;
+// From when a new login can be made, or null: now. An answer from later than now says nothing, because the clock was set back. lost: when an email last lost its connection to the mail server. After that the last answer can be wrong, so one login has to wait only a minute
+function nextLogin(check, now = Date.now(), lost = 0) {
+    const next = check && check.file !== 'not-set-up' && check.at - now < PAUSES[0] ? check.at + PAUSES[lost > check.at && !check.lost ? 0 : Math.min(check.again, PAUSES.length - 1)] : 0;
     return next > now ? new Date(next).toISOString() : null;
 }
 function newestCheck() {
@@ -73,9 +72,9 @@ function newestCheck() {
 
 // How the mail account stands now, for every page: { code, fault, enter (the account has to be entered again), status (as on
 // System Health), at, words, nextAt (nextLogin), seenAt (when the database last said how the newest emails ended) }. The file is asked first, then the newest check. A login older than maxAgeMs shows nothing now
-function current({ maxAgeMs = Infinity, now = Date.now() } = {}) {
+function current({ maxAgeMs = Infinity, now = Date.now(), lost = 0 } = {}) {
     const file = ofFile(), check = newestCheck();
-    const say = (code, status, words = WORDS[code]) => ({ code, fault: isFault(code), enter: FILE_FAULTS.includes(code), status, at: check ? new Date(check.at).toISOString() : null, words, nextAt: nextLogin(check, now), seenAt: check?.seenAt ? new Date(check.seenAt).toISOString() : null });
+    const say = (code, status, words = WORDS[code]) => ({ code, fault: isFault(code), enter: FILE_FAULTS.includes(code), status, at: check ? new Date(check.at).toISOString() : null, words, nextAt: nextLogin(check, now, lost), seenAt: check?.seenAt ? new Date(check.seenAt).toISOString() : null });
     if (check) return file === 'set' && Math.abs(now - check.at) > maxAgeMs ? say('too-old', 'unknown') : say(check.code, check.status, check.words);
     return FILE_FAULTS.includes(file) ? say(file, 'warn') : say('not-checked', 'unknown'); // warn: this server may still hold a login that works
 }

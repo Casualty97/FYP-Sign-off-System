@@ -334,8 +334,7 @@ const STEPS = {
     ],
     'check-mail-login': (incident) => { const { steps, team = [] } = mailSteps(incident); return marked({ tell: MAIL_TELL, steps: steps.concat(MAIL_CLOSES), team }); },
     'check-tablet': (incident) => tabletSteps(incident, evidenceOf(incident)),
-    // burst: the answer of maintenance/burst.js for a burst of errors, or null. It names the part the errors come from, so staff get the
-    // step of that part. The log files stay for the technical team, and only for errors of no part
+    // burst: the answer of maintenance/burst.js for a burst of errors, or null. It names the part the errors come from, so staff get the step of that part. The log files stay for the technical team, and only for errors of no part
     'review-server-log': (incident, { burst = null } = {}) => {
         const evidence = incident.evidence && typeof incident.evidence === 'object' ? incident.evidence : {}, main = burst && burst.step;
         if (evidence.test) return [step('This is a test, so there is no error to look for. For a real one the part that fails and one next step stand here.')];

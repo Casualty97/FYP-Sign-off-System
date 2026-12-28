@@ -67,7 +67,6 @@ test('a failure without a clear code is never called a refused password', () => 
 test('a code says whether the login failed or the email itself, and no code counts as the email', () => {
     const { failedHalf } = require('../../backend/features/email/mailFault'), LOGIN = ['EAUTH', 'ENOAUTH', 'ETLS', 'EPROTOCOL', 'EPROXY', 'ETIMEDOUT', 'ECONNECTION', 'ESOCKET', 'EDNS', 'ECONNREFUSED', 'ECONNRESET', 'ENOTFOUND', 'EHOSTUNREACH', 'ENETUNREACH', 'CERT_HAS_EXPIRED', 'DEPTH_ZERO_SELF_SIGNED_CERT'];
     for (const code of LOGIN) assert.deepEqual([failedHalf({ code }), failedHalf({ code: 'ESTREAM', originalCode: 'CERT_HAS_EXPIRED' })], ['login', 'login'], code); for (const code of ['EENVELOPE', 'EMESSAGE', 'ESTREAM', 'EABORT', 'ENOENT', undefined]) assert.deepEqual([failedHalf({ code, responseCode: 552 }), failedHalf()], ['email', 'email'], code); });
-
 test('a mail server that stays silent is a fault, not an account that is not set up', async (t) => {
     // checks.js loads db.js, which connects at once; a stand-in keeps this test away from every database
     const dbPath = require.resolve('../../backend/core/db');
