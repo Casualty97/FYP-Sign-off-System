@@ -335,8 +335,10 @@ exit 0
         $name = $case.Name; $case.Remove('Name'); $code = Invoke-Try $case
         Test-That "no export when somebody deletes $name and another table gives no answer" ($code -eq 3 -and $made -eq 'old' -and -not $left -and (Test-Said "$name*deleted*nothing was exported*again*")) "exit $code, $made, $left, $($said -join ' / ')"
     }
-    $code = Invoke-Try @{ whileLocked = { $world.feedback += $c; $world.noAnswer = 'lost_found_reports' } }
-    Test-That 'one table without an answer: the number is not known, and no number of the others looks like all of them' ($code -eq 0 -and $made -eq 'new' -and (Test-Said 'it is not known how many sign offs came after*') -and -not (Test-Said '*1 sign off(s)*') -and -not (Test-Said 'every sign off*')) "exit $code, $($said -join ' / ')"
+    foreach ($silent in @('lost_found_reports', 'visitor_archives')) {
+        $code = Invoke-Try @{ whileLocked = { $world.feedback += $c; $world.noAnswer = $silent } }
+        Test-That "$silent gives no answer: the number is not known, and no number of the others looks like all of them" ($code -eq 0 -and $made -eq 'new' -and (Test-Said 'it is not known how many sign offs came after*') -and -not (Test-Said '*1 sign off(s)*') -and -not (Test-Said 'every sign off*')) "exit $code, $($said -join ' / ')"
+    }
     $code = Invoke-Try @{ whileLocked = { $world.archives[1].status = 'failed'; $world.archives[1].state = 'none' } }
     Test-That 'a file that was deleted before the copy, and another word for an archive without a file, change nothing' ($code -eq 0 -and $made -eq 'new' -and (Test-Said 'every sign off*')) "exit $code, $($said -join ' / ')"
     $code = Invoke-Try @{ afterDump = { $world.pledge_likes = @() } }
