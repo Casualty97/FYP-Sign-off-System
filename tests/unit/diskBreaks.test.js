@@ -116,6 +116,26 @@ test('the speed from before the break is the same until it is known whether the 
     assert.deepEqual([...new Set(said.map((l) => `${l.kind} ${l.text} ${l.gbPerDay}`))], [`before ${said[0].text} ${said[0].gbPerDay}`]);
 });
 
+// 250 GB at 79 %, 1.6 GB a day, 5 GB that stay, and 43 hours later a file of 6 GB for one day
+const stepAt = sgt('10T09:00');
+const stepAndFile = (t) => 197.5 + 1.6 * (t - stepAt) / DAY + (t >= stepAt ? 5 : 0) + (t >= stepAt + 43 * HOUR && t < stepAt + 67 * HOUR ? 6 : 0);
+
+test('a big file that was there for a day is never growth, at whatever hour the page is asked', () => {
+    const points = hourly(stepAndFile, () => true, stepAt + 200 * HOUR), days = [];
+    for (let h = 92; h < 200; h++) { const now = stepAt + h * HOUR; days.push(atNow(diskOutlook(points.filter((p) => p.t < now), 250, now), now).days); }
+    assert.ok(Math.min(...days) >= 20 && Math.max(...days) <= 27, days.join(','));
+});
+
+test('an incident of a rise closes only when no hour of the last day would open it again', () => {
+    const used = (t) => stepAndFile(t), said = at(stepAt + 2 * HOUR, stepAt + 200 * HOUR, 2 * HOUR).map((now) => alarm(hourly(used, () => true, now), 250, now));
+    const closed = said.indexOf('closes');
+    assert.ok(said[0] === 'opens' && closed > 0 && !said.slice(closed).includes('opens'), said.join(','));
+    // days that differ: the forecast is over the limit in one hour and under it in the next one, and the incident waits for a whole day
+    const uneven = (t) => 176 + 2 * (t - sgt('10T00:00')) / DAY + (hourOf(t) >= 9 ? 4 : 0) * (Math.floor((t + 8 * HOUR) / DAY) % 2);
+    const month = at(sgt('10T00:00'), sgt('22T00:00'), 3 * HOUR).map((now) => { const points = hourly(uneven, () => true, now); return [alarm(points, 250, now), atNow(diskOutlook(points, 250, now), now).days]; });
+    month.forEach(([word], i) => { if (word === 'closes') assert.ok(month.slice(Math.max(0, i - 7), i + 1).every(([w]) => w !== 'opens'), JSON.stringify(month.slice(Math.max(0, i - 8), i + 1))); });
+});
+
 test('when the open incidents cannot be read, the last answer about them counts', async () => {
     const now = sgt('11T17:30'), used = (t) => 440 + 0.3 * (t - now) / DAY + 8 * Math.max(-1, Math.min(0, (t - now) / DAY));
     let open = async () => { throw new Error('down'); };

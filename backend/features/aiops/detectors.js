@@ -491,7 +491,9 @@ function diskRise({ disk, series, now, sensitivity }) {
     // the speeds at each hour of the last day, since the clean up before it, so freed space does not hide what goes on
     const paces = points.flatMap((p, i) => (p.t > last.t - CALM_HOURS * HOUR ? [newestOf(points.slice(0, i + 1), size / 100)] : []));
     const lately = paces.some((p) => p.known && (full(p.gbNow, NOW_HOURS) <= MARGIN * NOW_DAYS || (!habit && full(p.gb, p.hours) <= MARGIN * limit)));
-    const no = { soon: false, calm: paces[paces.length - 1].known && !lately && (habit || !card.lately) && last.v < FULL_SHARE * size && forecastDays > MARGIN * limit };
+    // and the forecast at every third hour of that day, with the space that is free now: one hour can leave out a jump that another one counts
+    const wasSoon = () => points.some((p, i) => p.t > last.t - CALM_HOURS * HOUR && Math.floor(p.t / HOUR) % 3 === 0 && full(diskOutlook(points.slice(0, i + 1), size, p.t + HOUR).gbPerDay, 24) <= MARGIN * limit);
+    const no = { soon: false, calm: paces[paces.length - 1].known && !lately && (habit || !card.lately) && last.v < FULL_SHARE * size && forecastDays > MARGIN * limit && !wasSoon() };
     const inTime = (days) => timeWords(days * 24).text, { left } = card; // the words of every page
     const bySpeed = (hours, time) => ({ soon: true, text: ` At the speed of the newest ${hoursText(hours)} of these readings the disk would be full in ${time}.` });
     if (card.state !== 'learning') {

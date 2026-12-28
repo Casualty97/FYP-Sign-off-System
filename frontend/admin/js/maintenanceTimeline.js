@@ -26,6 +26,8 @@ const MTL_RES_RETRY = 60000;
 const MTL_BAND_MIN = 4;
 
 const mtlDay = (ms) => { const d = new Date(ms); return MTL_DOW[d.getDay()] + ' ' + d.getDate() + ' ' + MTL_MON[d.getMonth()]; };
+// with the year when the day is nearly a year or more after the time in from: "Fri 31 Dec 2027"
+const mtlYear = (ms, from) => mtlDay(ms) + (ms - from > 330 * 86400000 ? ' ' + new Date(ms).getFullYear() : '');
 const mtlDays = (n) => (n > 3650 ? '10+ years' : n + (n === 1 ? ' day' : ' days'));
 const mtlGb = (x) => { const a = Math.abs(x); return (a >= 100 ? String(Math.round(x)) : a >= 1 ? x.toFixed(1) : x.toFixed(2)) + ' GB'; };
 const mtlNum = (x) => (x === null || x === undefined || x === '' || !Number.isFinite(Number(x)) ? null : Number(x));
@@ -52,10 +54,10 @@ function mtlFixWord(inc) {
 }
 
 // "Mon 14 to Thu 17 Dec"
-function mtlRange(from, to) {
+function mtlRange(from, to, now) {
     const a = new Date(from), b = new Date(to);
     const same = a.getMonth() === b.getMonth() && a.getFullYear() === b.getFullYear();
-    return (same ? MTL_DOW[a.getDay()] + ' ' + a.getDate() : mtlDay(a.getTime())) + ' to ' + mtlDay(b.getTime());
+    return (same ? MTL_DOW[a.getDay()] + ' ' + a.getDate() : mtlYear(a.getTime(), now)) + ' to ' + mtlYear(b.getTime(), now);
 }
 
 // one CPU, Memory or Disk lane: the bands of its incidents at the back, the hourly line over them (it takes no clicks,
@@ -445,7 +447,7 @@ const mtlPart = (k, html) => `<div class="mt-fc-more" id="mt-out-${k}"${mtlOpenR
 // text without HTML. More than one jump is growth, so these are named: staff know whether they were installs
 const MTL_FRESH_DAYS = 6; // a jump or a clean up this close to the newest reading can still turn out to be something else
 function mtlDiskNews(d) {
-    const list = (key) => (Array.isArray(d[key]) ? d[key] : []), out = [], left = list('leftOut'), f = d.faster, on = (iso) => mtlDay(Date.parse(iso)), size = (gb) => Math.round(Math.abs(gb)) + ' GB';
+    const list = (key) => (Array.isArray(d[key]) ? d[key] : []), out = [], left = list('leftOut'), f = d.faster, on = (iso) => mtlDay(Date.parse(iso)), size = (gb) => (Math.abs(gb) < 1 ? mtlGb(Math.abs(gb)) : Math.round(Math.abs(gb)) + ' GB');
     if (f) out.push(`It fills faster now: ${mtlGb(f.gbPerDay)} a day in the last ${mtlDays(f.days)}, ${f.before > 0 ? mtlGb(f.before) + ' a day' : 'no growth'} before that.`);
     if (d.lately && !d.lately.told && d.lately.days === null && d.left.kind !== 'rise') out.push(`About ${size(d.lately.gb)} came in the newest 24 hours of readings. That is not counted yet.`);
     const jumps = list('jumps').slice(-3);
@@ -512,15 +514,15 @@ function mtlDisk(disk, watched = mtlDiskWatched()) {
     const next = !mtlIsSysAdmin() ? 'Tell a System Admin, so that space can be freed in time.' : frees === false ? 'An archive now would free nothing. Ask IT to free space on the server PC.'
         : (frees === 'settings' ? '<span>With the current Archive settings an archive would free nothing.</span>' : '') + '<button type="button" class="ui-btn ui-btn-secondary" data-act="outlook-archive">Review archive options</button>';
     const news = mtlDiskNews(d), warn = { tone: 'warn', facts, news, act: typeof withItSupport === 'function' ? withItSupport(`<p class="mt-fc-act">${next}</p>`) : `<p class="mt-fc-act">${next}</p>` };
-    const was = `It was estimated to be full around <b>${mtlDay(Date.parse(d.fullAt))}</b>`;
+    const day = (at) => mtlYear(at, Date.parse(d.measuredAt)), was = `It was estimated to be full around <b>${day(Date.parse(d.fullAt))}</b>`;
     if (left.kind === 'over') return part('The estimated full date has passed.', was + '.', warn);
     // the speed of the newest 24 hours, while an incident about that rise is open
     if (left.kind === 'rise') return part(`The disk may be full in ${left.text}.`, `${mtlGb(num('newestGb'))} came in the newest 24 hours of readings, and this is that speed. By whole days it is ${left.byDays}.`, warn);
     // an old estimate whose date is over while its range is not: nobody knows yet, so no "less than a day"
-    if (left.kind === 'due') return part('The disk may be full by now.', was + (Number.isFinite(to) ? ', at the latest ' + mtlDay(to) : '') + '.', warn);
+    if (left.kind === 'due') return part('The disk may be full by now.', was + (Number.isFinite(to) ? ', at the latest ' + day(to) : '') + '.', warn);
     if (d.state === 'filling' || watched) {
-        const sub = !left.range ? (Number.isFinite(from) ? `Around <b>${mtlDay(from)}</b>.` : '') : left.range.startsWith('not') ? `<b>${mtlUp(left.range)}</b>, ${mtlDay(from)}. The growth is too uneven to give a latest day.`
-            : `Rough range <b>${left.range}</b>, ${mtlRange(from, to)}.`;
+        const sub = !left.range ? (Number.isFinite(from) ? `Around <b>${day(from)}</b>.` : '') : left.range.startsWith('not') ? `<b>${mtlUp(left.range)}</b>, ${day(from)}. The growth is too uneven to give a latest day.`
+            : `Rough range <b>${left.range}</b>, ${mtlRange(from, to, Date.parse(d.measuredAt))}.`;
         return part(`The disk may be full in ${left.text}.`, sub, watched && d.state === 'far' ? { ...warn, news: ['An incident about the rise of disk use is open.', ...news] } : warn);
     }
     return part(`Not expected to fill within ${mtlDays(num('aheadDays') || 14)}.`, `<b>${mtlUp(left.text)}</b> left${left.range ? ` (${left.range})` : ''}.`, { facts, news });

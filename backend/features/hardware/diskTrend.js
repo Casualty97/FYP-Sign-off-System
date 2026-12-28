@@ -85,9 +85,9 @@ function events(steps, totalGb, newest) {
     const over = (s) => (s.gb - usual * s.days) / Math.sqrt(s.days);
     let jumps = steps.filter((s) => s.gb > 0 && over(s) > limit);
     let drops = steps.filter((s) => s.gb < -OUT_OF_LINE_SHARE * totalGb && over(s) < -limit); // a slow day on a fast disk is no clean up
-    const files = [];
+    const files = [], more = (s) => s.gb - usual * s.days; // the disk grew as usual beside the file
     for (const up of jumps) {
-        const down = drops.find((s) => s.to.t > up.to.t && (s.to.t - up.to.t) / DAY_MS <= FILE_DAYS && Math.abs(s.gb + up.gb) <= FILE_SHARE * up.gb && !files.some((f) => f.down === s));
+        const down = drops.find((s) => s.to.t > up.to.t && (s.to.t - up.to.t) / DAY_MS <= FILE_DAYS && Math.abs(more(s) + more(up)) <= FILE_SHARE * more(up) && !files.some((f) => f.down === s));
         if (down) files.push({ up, down });
     }
     jumps = jumps.filter((s) => !files.some((f) => f.up === s));

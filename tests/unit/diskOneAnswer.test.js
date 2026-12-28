@@ -25,7 +25,7 @@ const HOUR = 3600000, DAY = 24 * HOUR, LAST = Date.parse('2026-12-16T04:00:00Z')
 const plain = (html) => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').replace(/ ([.,])/g, '$1').trim();
 const page = (files, give, box) => vm.runInNewContext(files.map((f) => read('frontend/admin/js/' + f)).join('\n') + `\n;({ ${give} })`, box);
 const quiet = { log() {}, error() {}, debug() {} };
-const card = page(['maintenanceTimeline.js'], 'mtlDisk, mtlDiskSoon, mtlWindow, mtlRoom, mtlWin, mtlRoomState', { mtClamp: (v, lo, hi) => Math.max(lo, Math.min(hi, v)), uiIcon: () => '', INCIDENTS_LIST_LIMIT: 500, miEsc: String, sessionStorage: { getItem: () => 'system_admin' } });
+const card = page(['maintenanceTimeline.js'], 'mtlDisk, mtlDiskNews, mtlDiskSoon, mtlWindow, mtlRoom, mtlWin, mtlRoomState', { mtClamp: (v, lo, hi) => Math.max(lo, Math.min(hi, v)), uiIcon: () => '', INCIDENTS_LIST_LIMIT: 500, miEsc: String, sessionStorage: { getItem: () => 'system_admin' } });
 const shown = {};
 const hardware = page(['hardware.js'], 'renderHardwareForecast, hardwareForecastInfo, hardwareForecastFacts, setMode: (m) => { hardwareMode = m; }, underGraph: () => hardwareDiskForecastText', {
     document: { addEventListener() {}, getElementById: (id) => (shown[id] = shown[id] || {}) }, window: { addEventListener() {} }, localStorage: { getItem: () => null }, console: quiet, escapeHtmlSafe: String
@@ -143,6 +143,15 @@ test('the growth and the 24 hours on the Hardware page go by the speed of the an
     const goesOn = /The next hours of readings show whether it goes on/;
     assert.match((await places(WORLDS['the PC was off for a night'])).out['Maintenance: the card'], goesOn);
     assert.doesNotMatch(out['Maintenance: the card'], goesOn);
+});
+
+test('a day that is a year away has its year, and a small amount is not 0 GB', async () => {
+    const far = plain(card.mtlDisk((await places({ used: slow(0.3, 380) })).answer, true));
+    assert.match(far, /Rough range \d+ to \d+ days, \w{3} \d+( \w{3})?( 202[78])? to \w{3} \d+ \w{3} 202[78]\.|Around \w{3} \d+ \w{3} 202[78]\./, far);
+    assert.doesNotMatch(plain(card.mtlDisk((await places(WORLDS['days with a range'])).answer, false)), /202\d/);
+    const now = LAST, tiny = readings((h) => 20 + 0.01 * (100 - h / 24) + (h < 12 * 24 ? 0.45 : 0)), outlook = predict.atNow(predict.diskOutlook(tiny, 40, now), now);
+    assert.equal(outlook.leftOut.length, 1, JSON.stringify(outlook.leftOut));
+    assert.match(card.mtlDiskNews(outlook).join(' '), /About 0\.[45]\d GB came at once/);
 });
 
 test('a page that is newer than the server it asks has no time, and it does not break', async () => {
