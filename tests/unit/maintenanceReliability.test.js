@@ -73,7 +73,7 @@ test('the visitor path keeps not kept apart from none ran', () => {
     assert.equal(card.cells(stored('2026-12-15', { path_checks: null, path_down: null, path_uptime_pct: null })).path.text, 'not kept');
     assert.equal(card.cells(stored('2026-12-15', { path_checks: 0, path_uptime_pct: null })).path.text, 'none ran');
     const down = card.cells(stored('2026-12-15', { path_checks: 11, path_down: 1, path_uptime_pct: '90.909' })).path;
-    assert.deepEqual([down.text, down.s], ['1 of 11 down', 'bad']);
+    assert.deepEqual([down.text, down.s], ['1 of 11 failed', 'bad']);
 });
 
 test('time to recover says when only some faults of a day were measured', () => {
@@ -153,23 +153,25 @@ test('the line says how many faults have a recover time and the notes say the sa
     assert.ok(notes.some((s) => s.startsWith('Time to detect is known for 1 of 3 faults (40 s on average)')));
 });
 
-test('the visitor path says all passed only when every check passed in full', () => {
+test('a day says that all sign off checks passed only when every one of them did', () => {
     const cell = (x) => card.cells(stored('2026-12-15', { path_checks: 87, path_uptime_pct: '100.000', ...x })).path;
     const all = cell({});
     assert.deepEqual([all.text, all.s], ['all 87 passed', 'ok']);
+    assert.equal(cell({ path_checks: 1 }).text, '1 passed');
     const warn = cell({ path_warn: 3 });
     assert.deepEqual([warn.text, warn.sub, warn.s], ['84 of 87 passed', '3 need a look', 'warn']);
-    assert.match(warn.title, /84 of 87 passed in full, 3 needed a look\./);
+    assert.match(warn.title, /84 of 87 passed, 3 needed a look\./);
     const partial = cell({ path_unknown: 2 });
-    assert.deepEqual([partial.text, partial.sub, partial.s], ['85 of 87 passed', '2 not fully known', '']);
+    assert.deepEqual([partial.text, partial.sub, partial.s], ['85 of 87 passed', '2 left a step out', '']);
     const down = cell({ path_checks: 11, path_down: 1, path_warn: 1, path_uptime_pct: '90.909' });
-    assert.deepEqual([down.text, down.sub, down.s], ['1 of 11 down', '1 need a look', 'bad']);
-    assert.match(down.title, /9 of 11 passed in full, 1 needed a look\./);
+    assert.deepEqual([down.text, down.sub, down.s], ['1 of 11 failed', '1 need a look', 'bad']);
+    assert.match(down.title, /9 of 11 passed, 1 needed a look\./);
     // a day stored before migration 024 never counted the checks that needed a look
     const old = cell({ path_warn: null, path_unknown: null });
-    assert.deepEqual([old.text, old.s], ['none of 87 down', '']);
-    assert.match(old.title, /not known whether every check passed in full/);
-    for (const c of [warn, partial, down, old]) assert.doesNotMatch(c.title, /Every timed visitor path check passed/);
+    assert.deepEqual([old.text, old.s], ['none of 87 failed', '']);
+    assert.match(old.title, /not known whether every check passed\./);
+    for (const c of [warn, partial, down, old]) assert.doesNotMatch(c.title, /Every sign off check passed/);
+    for (const c of [all, warn, partial, down, old]) assert.match(c.title, /not the ones of Check now, and email is not part of it\.$/);
 });
 
 test('the watched time says how long a health check ran with a result that was not known', () => {

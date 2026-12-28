@@ -77,23 +77,23 @@ const maintenanceReliability = (() => {
                 : { text: '100%', title: 'No down time in the ' + dur(w) + ' watched.' + openText, s: '' };
         }
 
-        // a check passed in full only when it was ok with every step known: one that needed a look (path_warn) or had a
-        // step whose result was not known (path_unknown) did not, and a day stored before those were counted (NULL)
-        // cannot say whether every check passed in full, so it never shows "all passed"
+        // the same rule as the line of the Timeline (dependencies.js signOffOf). A day stored before path_warn and path_unknown
+        // were counted (NULL) cannot say whether every check passed, so it never shows "all passed"
         const checks = num(d.path_checks), pathDown = num(d.path_down), pathWarn = num(d.path_warn), pathUnknown = num(d.path_unknown);
         const counted = pathWarn !== null && pathUnknown !== null;
         const full = counted ? checks - pathDown - pathWarn - pathUnknown : null;
-        const detail = !counted ? ' Checks that needed a look were not counted when this day was stored, so it is not known whether every check passed in full.'
-            : ' ' + full + ' of ' + checks + ' passed in full' + (pathWarn > 0 ? ', ' + pathWarn + ' needed a look' : '')
-                + (pathUnknown > 0 ? ', ' + pathUnknown + ' had a step whose result was not known (mail not set up or not checked recently, for example)' : '') + '.';
-        if (checks === null) out.path = { text: 'not kept', title: 'The visitor path checks of this day were already pruned when it was counted.', s: 'none' };
-        else if (checks === 0) out.path = { text: 'none ran', title: 'No timed visitor path check ran on this day.', s: 'none' };
+        const only = ' Only the checks that ran by themselves count here, not the ones of Check now, and email is not part of it.';
+        const detail = (!counted ? ' Checks that needed a look were not counted when this day was stored, so it is not known whether every check passed.'
+            : ' ' + full + ' of ' + checks + ' passed' + (pathWarn > 0 ? ', ' + pathWarn + ' needed a look' : '')
+                + (pathUnknown > 0 ? ', ' + pathUnknown + ' left a step out' : '') + '.') + only;
+        if (checks === null) out.path = { text: 'not kept', title: 'The sign off checks of this day were already pruned when it was counted.', s: 'none' };
+        else if (checks === 0) out.path = { text: 'none ran', title: 'No sign off check ran by itself on this day.', s: 'none' };
         else if (pathDown > 0) {
-            out.path = { text: pathDown + ' of ' + checks + ' down', sub: pathWarn > 0 ? pathWarn + ' need a look' : '', title: plural(pathDown, 'timed check') + ' of ' + checks + ' found the path down.' + detail, s: 'bad' };
-        } else if (!counted) out.path = { text: 'none of ' + checks + ' down', title: 'No timed visitor path check found the path down.' + detail, s: '' };
+            out.path = { text: pathDown + ' of ' + checks + ' failed', sub: pathWarn > 0 ? pathWarn + ' need a look' : '', title: plural(pathDown, 'check') + ' of ' + checks + ' failed.' + detail, s: 'bad' };
+        } else if (!counted) out.path = { text: 'none of ' + checks + ' failed', title: 'No sign off check failed.' + detail, s: '' };
         else if (full < checks) {
-            out.path = { text: full + ' of ' + checks + ' passed', sub: pathWarn > 0 ? pathWarn + ' need a look' : pathUnknown + ' not fully known', title: 'No timed visitor path check found the path down.' + detail, s: pathWarn > 0 ? 'warn' : '' };
-        } else out.path = { text: 'all ' + checks + ' passed', title: 'Every timed visitor path check passed in full.', s: 'ok' };
+            out.path = { text: full + ' of ' + checks + ' passed', sub: pathWarn > 0 ? pathWarn + ' need a look' : pathUnknown + ' left a step out', title: 'No sign off check failed.' + detail, s: pathWarn > 0 ? 'warn' : '' };
+        } else out.path = { text: checks === 1 ? '1 passed' : 'all ' + checks + ' passed', title: 'Every sign off check passed.' + only, s: 'ok' };
 
         const faults = num(d.faults_opened), warnings = num(d.warnings_opened), falseAlarms = num(d.false_alarms);
         const notKept = { text: 'not kept', title: 'The incidents of this day were already pruned when it was counted.', s: 'none' };
@@ -174,7 +174,7 @@ const maintenanceReliability = (() => {
 const MTR_KEY = 'mtRelOpen';
 const MTR_EVERY = 30 * 60000; // the recorder stores the days once an hour
 const MTR_RETRY = 60000;
-const MTR_ROWS = [['watched', 'Watched'], ['uptime', 'Uptime'], ['path', 'Visitor path'], ['faults', 'Faults'], ['warnings', 'Warnings'], ['falseAlarms', 'False alarms'], ['recover', 'Time to recover']];
+const MTR_ROWS = [['watched', 'Watched'], ['uptime', 'Uptime'], ['path', 'Sign off checks'], ['faults', 'Faults'], ['warnings', 'Warnings'], ['falseAlarms', 'False alarms'], ['recover', 'Time to recover']];
 const mtr = { built: false, open: false, data: null, error: '', at: 0, readAt: 0, busy: false, failed: false, key: '', el: {} };
 
 function mtrBuild() {
