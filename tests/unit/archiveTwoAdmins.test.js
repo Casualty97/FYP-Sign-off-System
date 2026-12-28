@@ -262,7 +262,7 @@ test('how long each deletion waits for its turn', async (t) => {
     pass(200);
     assert.equal(await open(run), true);
     pass(60);
-    assert.equal(await run, 'Another deletion did not end.', '5 minutes');
+    assert.deepEqual([await open(run), await run], [false, 'Another deletion did not end.'], '5 minutes');
     turn.end();
 });
 
