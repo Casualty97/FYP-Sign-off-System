@@ -166,10 +166,10 @@ test('while the email is checked again the panel keeps its row and asks every 3 
 });
 
 test('an answer that cannot be read again says so, gives no old step, and is asked for every 10 seconds', async () => {
-    const { page, draw, asked, at, html } = pageOf(), burst = answer([db(38, 3), mail(1, 4)], out(2)), real = incidentPage(NOW), ends = [], late = (ms, times) => page.run(`incidentsDetail.set('12', { ...incidentsDetail.get('12'), late: ${times}, lateAt: ${ms} }); miFaultView(document.getElementById('mt-fault'))`);
-    assert.match(draw(burst), /Your next step \| Nothing to repair/);
-    const good = html(); late(at.now, 1); assert.deepEqual([html() === good, asked.at(-1)], [true, 10000], 'one failed read changes nothing for the reader');
-    asked.length = 0; at.now += 7000; late(at.now - 3000, 2);
+    const { page, draw, asked, at, html } = pageOf(), burst = answer([db(38, 3), mail(1, 4)], out(2)), waits = answer([mail(9, 4)], FAILED), real = incidentPage(NOW), ends = [], late = (ms, times) => page.run(`incidentsDetail.set('12', { ...incidentsDetail.get('12'), late: ${times}, lateAt: ${ms} }); miFaultView(document.getElementById('mt-fault'))`);
+    draw(waits); const good = html(); late(at.now, 1); assert.deepEqual([html() === good, asked.at(-1)], [true, 10000], 'one failed read changes nothing for the reader');
+    late(at.now, 2); assert.match(words(html()), /Your next step \| Wait a moment\. \| If/); assert.match(draw(burst), /Your next step \| Nothing to repair/);
+    asked.length = 0; at.now += 7000; late(at.now - 3000, 1); // but "Nothing to repair" goes at once
     assert.match(words(html()), /Your next step \| Wait a moment\. \| If the top.*Why: This incident could not be read again since [^|]*pm, so its step.*What was found \| The database answers again/);
     assert.deepEqual([/Nothing to repair/.test(html()), /mt-flag is-past/.test(html()), asked.filter(Number).at(-1)], [false, true, 7000]);
     assert.match(draw({ ...burst }), /Your next step \| Nothing to repair/, 'a new answer ends it');

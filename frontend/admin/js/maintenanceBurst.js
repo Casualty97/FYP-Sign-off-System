@@ -5,7 +5,7 @@
 // and with the look of the step by step help (maintenanceGuide.js), and asks for them again when something can have changed.
 const maintenanceBurst = (() => {
     const AGAIN_MS = 3000, AGAIN_FOR_MS = 20000; // while the email is being checked the panel asks every 3 seconds, for at most 20
-    const LATE_MS = 10000, OLD_MS = 60000; // after a read that failed the panel asks again in 10 seconds (one failed read changes nothing on the page), else after a minute: the entry in the list can stay the same while the email or the database works again
+    const LATE_MS = 10000, OLD_MS = 60000; // after a read that failed the panel asks again in 10 seconds (one failed read only takes away "Nothing to repair"), else after a minute: the entry in the list can stay the same while the email or the database works again
     const st = new Map(); // of each incident: { data, at and time (when it came), since (the check that runs), shown (the answer on the page and its steps), painted, timer }
     const TAGS = { shown: ['shown', 'Shown'], points: ['supported', 'Points to it'], out: ['ruled-out', 'Ruled out'], unknown: ['not-checked', 'Not known'] };
     // the buttons of the answer: data-act of maintenanceIncidents.js, or of press() below
@@ -86,7 +86,7 @@ const maintenanceBurst = (() => {
         if (!burst.closed) plan(s, key, entry.lateAt ? LATE_MS - (now - entry.lateAt) : waits ? AGAIN_MS : OLD_MS - (now - s.at));
         const draw = kept || { burst, steps };
         return panel(draw.burst, {
-            admin: incidentsIsAdmin(), late: entry.late > 1 ? s.time : '', again: waits && burst.row !== 5 || kept ? 'The email is being checked again.' : '', flag: miFlagHtml(data.incident), steps: draw.steps,
+            admin: incidentsIsAdmin(), late: entry.late > (burst.step && burst.step.done ? 0 : 1) ? s.time : '', again: waits && burst.row !== 5 || kept ? 'The email is being checked again.' : '', flag: miFlagHtml(data.incident), steps: draw.steps,
             check: '<button type="button" class="mt-btn" data-act="again"' + (mt.checking || busy ? ' aria-disabled="true">Checking' : '>Check again') + '</button>'
         });
     }
