@@ -7888,7 +7888,8 @@ html:has(.inc-drawer[open]) { overflow: hidden; }
 #va-settings-title:focus { outline: none; }
 .va-code { padding: 1px 6px; border: 1px solid var(--theme-border-color); border-radius: 5px; background: var(--theme-card-bg); font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 12px; color: var(--theme-text-color); }
 /* the content column is a scroll container that never scrolls (the window does), which would stop the save bar from sticking */
-.page-content:has(> #visitor-archive-page.active) { overflow: visible; }
+/* min-width: without it one long value could make this column, and so the page, wider than the window */
+.page-content:has(> #visitor-archive-page.active) { min-width: 0; overflow: visible; }
 .va-savebar { position: sticky; bottom: 16px; z-index: 6; margin-top: 16px; padding: 10px 12px 10px 18px; border: 1px solid var(--theme-border-color); border-radius: 12px; background: var(--theme-card-bg); box-shadow: 0 12px 32px rgba(15, 23, 42, 0.14), 0 1px 2px rgba(15, 23, 42, 0.06); animation: vaRise 0.22s cubic-bezier(0.23, 1, 0.32, 1); }
 .va-savebar-main { display: flex; justify-content: space-between; align-items: center; gap: 16px; }
 .va-savebar-text { display: inline-flex; align-items: center; gap: 10px; font-size: 14px; font-weight: 600; color: var(--theme-text-color); }
@@ -7909,19 +7910,31 @@ html:has(.inc-drawer[open]) { overflow: hidden; }
 .va-history th.va-num, .va-num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .va-nowrap { white-space: nowrap; }
 .va-history .ui-th-actions { width: 156px; }
-.va-row-note { max-width: 280px; margin-top: 5px; overflow: hidden; font-size: 12px; line-height: 1.4; color: var(--color-muted); white-space: nowrap; text-overflow: ellipsis; }
+.va-row-note { min-width: 130px; max-width: 280px; margin-top: 5px; font-size: 12px; line-height: 1.4; color: var(--color-muted); overflow-wrap: anywhere; }
 .va-empty-title { display: block; font-size: 14px; font-weight: 600; color: var(--theme-text-color); }
 .va-empty-line { display: block; margin-top: 4px; }
 .va-history-foot { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding-top: 12px; padding-bottom: 12px; }
 .va-history-foot[hidden] { display: none; }
 #flagged-foot { border-top: 1px solid var(--theme-border-color); }
-#va-history-totals { margin-top: 0; white-space: nowrap; }
+#va-history-totals { flex: 0 0 auto; max-width: 55%; margin-top: 0; }
 #va-history-title:focus { outline: none; }
 #va-history-title:focus-visible { outline: 2px solid var(--theme-btn-primary-bg); outline-offset: 3px; border-radius: 3px; }
-/* on a phone the table scrolls sideways: the right edge fades while there is more to the right */
-@media (max-width: 640px) {
-    #va-history-wrap.has-more { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 40px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 40px), transparent); }
+/* in a card of 920 px or less (a laptop at 125 % zoom) a row still fits: narrower gaps, and a long account name may break */
+#va-history-wrap { container-type: inline-size; }
+.va-who wbr { display: none; }
+@container (max-width: 920px) {
+    .va-history:has(.va-who) :is(th, td) { padding-left: 8px; padding-right: 8px; }
+    .va-history:has(.va-who) tr > :first-child { padding-left: 16px; }
+    .va-history .va-who { min-width: 106px; overflow-wrap: anywhere; }
+    .va-who wbr { display: inline; }
 }
+@container (max-width: 760px) {
+    .va-history:has(.va-who) :is(th, td) { padding-left: 6px; padding-right: 6px; }
+    .va-history .ui-actions { gap: 0; }
+    .va-history:has(.va-who) .ui-th-actions { width: 0; }
+}
+/* when the table scrolls sideways, the right edge fades while there is more to the right */
+#va-history-wrap.has-more { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 40px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 40px), transparent); }
 .ui-btn-icon.is-busy svg { animation: vaSpin 0.9s linear infinite; }
 @keyframes vaSpin { to { transform: rotate(360deg); } }
 
@@ -7957,7 +7970,7 @@ html:has(.inc-drawer[open]) { overflow: hidden; }
 .va-summary dd { min-width: 0; margin: 0; color: var(--theme-text-color); overflow-wrap: break-word; }
 .va-sum-folder { display: block; font-size: 12px; color: var(--color-dark-gray); }
 .va-warn-text { font-weight: 600; color: #92400e; }
-.va-row-note.va-warn-text { font-weight: 400; white-space: normal; overflow-wrap: anywhere; } /* the whole folder and name of an unfinished file */
+.va-row-note.va-warn-text { font-weight: 400; } /* the whole folder and name of an unfinished file */
 .va-change { margin-top: 14px; border: 1px solid var(--theme-border-color); border-radius: 10px; }
 .va-change > summary { display: flex; align-items: center; gap: 10px; padding: 11px 14px; border-radius: 10px; font-size: 13px; font-weight: 600; color: var(--color-dark-gray); list-style: none; cursor: pointer; }
 .va-change > summary::-webkit-details-marker { display: none; }
@@ -8018,7 +8031,7 @@ html:has(.inc-drawer[open]) { overflow: hidden; }
 .va-pledge { display: -webkit-box; max-width: 380px; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-height: 1.45; overflow-wrap: break-word; }
 .va-encrypted { display: inline-block; padding: 1px 8px; border: 1px solid var(--theme-border-color); border-radius: 999px; background: var(--theme-bg-color); font-size: 12px; font-weight: 600; color: var(--color-dark-gray); white-space: nowrap; }
 .va-secret { color: var(--theme-text-color); overflow-wrap: anywhere; }
-.va-answers summary { display: inline-block; border-radius: 3px; font-size: 13px; font-weight: 600; color: var(--theme-btn-primary-bg); list-style: none; cursor: pointer; }
+.va-answers summary { display: inline-block; border-radius: 3px; font-size: 13px; font-weight: 600; color: var(--l3-link, var(--theme-btn-primary-bg)); list-style: none; cursor: pointer; }
 .va-answers summary::-webkit-details-marker { display: none; }
 .va-answers summary:focus-visible { outline: 2px solid var(--theme-btn-primary-bg); outline-offset: 2px; }
 .va-answers dl { max-width: 340px; margin: 6px 0 0; font-size: 12px; line-height: 1.45; }
@@ -8051,7 +8064,7 @@ html:has(.inc-drawer[open]) { overflow: hidden; }
     .va-dialog-wide { height: calc(100vh - 32px); }
     .va-alert, .va-view-alert { flex-direction: column; align-items: flex-start; }
     .va-history-head { flex-wrap: wrap; row-gap: 8px; }
-    #va-history-totals { white-space: normal; }
+    #va-history-totals { max-width: 100%; }
     /* viewer head on a phone: title and close on the first line, the key pill under them */
     .va-dialog-wide .va-dialog-head { flex-wrap: wrap; row-gap: 10px; }
     .va-view-side { display: contents; }
@@ -8348,13 +8361,16 @@ button.policy-cal-day:hover { border-color: #b8c4d3; }
 .va-tile .ui-fact-label { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin: 0; font-size: 12px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--color-dark-gray); }
 .va-tile .va-fact-change { margin-left: 0; font-size: 12px; letter-spacing: 0.06em; text-transform: uppercase; }
 .va-tile .ui-fact-value { font-size: 26px; font-weight: 600; line-height: 1.2; letter-spacing: -0.01em; }
-.va-tile .ui-fact-hint { margin-top: 2px; }
+.va-tile .ui-fact-hint { margin-top: 2px; overflow-wrap: anywhere; } /* a reason can name a long folder */
 .va-run-card { margin-bottom: 20px; }
 .va-types-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
 .va-types-3 > .va-type { padding: 16px; border: 1px solid var(--theme-border-color); border-radius: 12px; }
 #va-feedback-type { background: #f0f6ff; border-color: #c7dcfb; }
 #va-lostfound-type { background: #effaf6; border-color: #b9e8d9; }
 #va-photos-type { background: #fbf3f9; border-color: #ecc9e2; }
+/* "26 Dec 2026," stays whole in its tile: less room at the sides, and two tiles in a row where that is not enough */
+@media (min-width: 1151px) and (max-width: 1215px) { .va-tiles:has(.is-date) .va-tile { padding-left: 11px; padding-right: 11px; } }
+@media (min-width: 1101px) and (max-width: 1150px) { .va-tiles:has(.is-date) { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 1100px) {
     .va-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .va-types-3 { grid-template-columns: 1fr; }
