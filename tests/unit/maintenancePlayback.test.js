@@ -435,7 +435,7 @@ test('the worst moment of an incident is a failed check, also the one just befor
     assert.deepEqual(worst(step, [], [walk(-1, 'warn', { mail: 'warn' }), walk(4, 'ok')]), ['saved', 4, 'fine']);
     assert.deepEqual(worst({ ...step, detector: 'services' }, [], [walk(-1, 'down', { db: 'down' }), walk(4, 'ok')]), ['saved', 4, 'fine']);
     // no snapshot was saved near it, so there is no picture of it
-    const far = pb.incidentStops({ ...data([at(-1, 'down'), at(4, 'down')]), snaps: [T0 - 40 * MIN, T0 + 30 * MIN] }, { ...kiosk, closedAt: T0 + 40 * MIN }, now).find((x) => x.key === 'worst');
+    const far = pb.incidentStops({ ...data([at(-1, 'down'), at(4, 'down')]), snaps: [{ t: T0 - 40 * MIN }, { t: T0 + 30 * MIN }] }, { ...kiosk, closedAt: T0 + 40 * MIN }, now).find((x) => x.key === 'worst');
     assert.deepEqual([far.state, far.t], ['not-saved', null]);
 });
 
