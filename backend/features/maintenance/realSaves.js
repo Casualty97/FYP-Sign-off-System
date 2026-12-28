@@ -116,6 +116,16 @@ function count(got, faults = []) {
 const msOf = (v) => (v === null || v === undefined ? null : new Date(v).getTime());
 // When the kiosk knew how a sign off ended. Without the time of its save nobody saw the end, and from HELD_MS on it counts as not known
 const endOf = (r) => (r.save_ms === null || r.save_ms === undefined ? r.t + HELD_MS : r.t + ['line_ms', 'gate_ms', 'save_ms'].reduce((sum, key) => sum + Number(r[key] || 0), 0));
+// The longest row without a save in a list of { t, saved, here }. Only a row that reaches one with here counts
+function longest(line) {
+    let row = 0, most = 0, reached = false;
+    for (const r of [...line].sort((a, b) => a.t - b.t)) {
+        row = r.saved ? 0 : row + 1;
+        reached = !r.saved && (reached || !!r.here);
+        if (reached) most = Math.max(most, row);
+    }
+    return most;
+}
 // The server looks for the end of a commit for up to STILL_MS, and no row says when it was found: a feedback that was saved
 // although its answer did not say so, and an error, or a screen that left, after the time that the visitor waits for it
 const foundLater = (r) => (['error', 'client_gone'].includes(r.outcome) && Number(r.save_ms) >= LIMITS.visitor.forMs) || (r.save === 'saved' && ['error', 'saved_late', 'save_unknown'].includes(r.outcome));
@@ -143,9 +153,11 @@ async function others({ run, own, at, until, now, savedAlone = here.savedAlone, 
             if (missed.length < UNSAVED_IN_A_ROW && held(list[0].t + 1, at - HELD_MS) > 0) return unread('waiting');
             const oldest = missed.length ? missed[missed.length - 1].t : at;
             inRow = new Set(missed.map((r) => r.t));
-            // one that came while this one was being saved: when this one was saved, it is in no row with the ones that came before this one
-            const during = missed.filter((r) => r.t > msOf(own.received_at)).length, most = mine.length && mine[0].saved ? Math.max(during, missed.length - during) : missed.length + mineToo;
-            return { ...answer(missed, true), warns: most >= UNSAVED_IN_A_ROW, gap: during > 0 || all.some((r) => r.t > oldest && !known(r)) || held(oldest + 1, at) > 0 };
+            // one that came while this one was being saved did not come before it
+            const during = missed.filter((r) => r.t > msOf(own.received_at)).length;
+            // one that was saved ends the row, also when that was only known later
+            const line = [...missed.map((r) => ({ t: r.t, here: true, saved: false })), ...mine.filter((r) => r.saved || mineToo), ...all.filter((r) => r.save === 'saved').map((r) => ({ t: r.t, saved: true }))];
+            return { ...answer(missed, true), warns: longest(line) >= UNSAVED_IN_A_ROW, gap: during > 0 || all.some((r) => r.t > oldest && !known(r)) || held(oldest + 1, at) > 0 };
         }
 
         async function afterIt(all) {
@@ -160,14 +172,8 @@ async function others({ run, own, at, until, now, savedAlone = here.savedAlone, 
             if (!left.length) return why ? unread(why) : answer([], came.length > 0);
             // the longest row without a save that has one of this part. It can begin in the first part and go over this sign off. A
             // saved one without a journey ends it, with the room of inARow
-            const line = [...all.map((r) => { const here = came.includes(r); return { t: r.t, here, saved: here ? r.save === 'saved' || late.has(r) : !inRow.has(r.t) }; }), ...mine, ...both.alone.flatMap((f) => [f.t, f.t + NEAR_MS]).map((t) => ({ t, saved: true }))].sort((a, b) => a.t - b.t);
-            let row = 0, most = 0, reached = false;
-            for (const r of line) {
-                row = r.saved ? 0 : row + 1;
-                reached = !r.saved && (reached || !!r.here);
-                if (reached) most = Math.max(most, row);
-            }
-            return { ...answer(left.map((r) => ({ t: r.t, unknown: r.save === 'unknown' })), true), why, warns: most >= UNSAVED_IN_A_ROW };
+            const line = [...all.map((r) => { const here = came.includes(r); return { t: r.t, here, saved: here ? r.save === 'saved' || late.has(r) : !inRow.has(r.t) }; }), ...mine, ...both.alone.flatMap((f) => [f.t, f.t + NEAR_MS]).map((t) => ({ t, saved: true }))];
+            return { ...answer(left.map((r) => ({ t: r.t, unknown: r.save === 'unknown' })), true), why, warns: longest(line) >= UNSAVED_IN_A_ROW };
         }
     } catch { return null; }
 }

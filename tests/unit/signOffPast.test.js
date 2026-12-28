@@ -655,7 +655,7 @@ function honestAfter({ lines, short, sub }) {
     if (!ids.size && lines.some((l) => l.name && !l.id && !OTHERS(l) && !looked.includes(l))) assert.match(short, /checks? failed/);
     // a check that needed a look is no fault, and the title has it only when nothing worse is there
     if (/needed a look/.test(short)) assert.ok(looked.length && !ids.size && !/failed|not saved/.test(short), short);
-    if (none && looked.length) assert.match(short, /needed a look/);
+    if (none && looked.length) assert.match(short, /needed a look|checks? failed/); // the worse one takes the title
     for (const why of ['could not be read', 'no history']) if (end.includes(why)) assert.ok(short.includes(why) || /not everything could be read/.test(short) || (why === 'no history' && /be read/.test(short)), why + ': ' + short);
     if (!ids.size && !own.length && /may be missing here/.test(end)) assert.match(short, /missing|not always on|no check|be read|no longer kept|no history|failed/);
     if (!ids.size && /Saving was not tested again/.test(end)) assert.ok(/saving was not tested again|missing|be read/.test(short) || !/no fault was found/.test(short), short);
@@ -1247,6 +1247,7 @@ const SHORT_AFTER = [
     ['both', { ...steady(), faults: [1, 2].map(() => OPEN_1(10, 'a', {}, marked(at(20)))) }, '2 faults were found, and staff marked them as false alarms'],
     ['a check failed and opened nothing', { ...steady(), health: [...steady().health, ...looks('kiosk', [5], [10, 'ok'])] }, 'no fault was found, but a check failed'],
     ['two did', { ...steady(), health: [...steady().health, ...looks('kiosk', [5], [10])] }, 'no fault was found, but checks failed'],
+    ['one failed, and another one needed a look', { ...steady(), health: [...steady().health, ...looks('kiosk', [5], [10, 'ok']), ...looks('database', [12, 'warn'], [17, 'ok'])] }, 'no fault was found, but a check failed'],
     ['a check failed beside a fault', { ...steady(), health: [...steady().health, ...looks('kiosk', [5], [10, 'ok'])], faults: NEW(1) }, '1 fault was found'],
     ['the checks stopped', steady(-18, 20), 'no fault was found, but some checks are missing'],
     ['a hole between them', { health: [...steady(-18, 12).health, ...steady(47, 90).health], snaps: [...steady(-18, 12).snaps, ...steady(47, 90).snaps] }, 'no fault was found, but some checks are missing'],
