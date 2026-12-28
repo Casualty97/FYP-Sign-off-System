@@ -148,6 +148,39 @@ test('the two parts as they are drawn: a hollow grey dot only for what is not kn
         '<li class="is-none"><i></i><em>Kiosk server</em><span><small class="rf-usual">No check is recorded in the 15 minutes before.</small></span></li>']) assert.ok(html.includes(line), line);
 });
 
+test('long titles and large numbers are drawn whole, and every fault has its row in the order of time', async () => {
+    const LONG = 'Database slow: 1,284 min of slow answers in a row, and the usual answer of this hour took 12,840 ms or so';
+    const WORD = 'C:/kiosk/archive/2026-12/feedback-photos-and-leaves-of-the-week.zip', t = row(), at = T0 + 75;
+    assert.ok(LONG.length >= 100 && WORD.length >= 60 && !WORD.includes(' '));
+    const fault = (id, title, from, to = null) => ({ id, detector: 'services', kind: 'slow', subject: 'database', openedAt: from, closedAt: to, lastSeen: null, stretches: [{ id, title, severity: 'warn', from, to, toldAt: from, endToldAt: to, answeredBy: null, how: to && 'gone', marks: [], pauses: [], began: from > at ? null : undefined, during: null }] });
+    const p = sheet(), a = answer(t), open = [LONG, WORD, 'Open 3', 'Open 4', 'Open 5'], later = Array.from({ length: 20 }, (none, i) => [LONG, WORD][i] || 'Later ' + (i + 1));
+    a.data.health = Array.from({ length: 12 }, (none, i) => ({ key: 'kiosk', t: at + 5 * (i + 1) * MIN, status: 'ok', summary: '' }));
+    // the rows of the database come in the order of their numbers, which is not the one of time
+    a.data.incidents = [...later.map((title, i) => fault(100 + i, title, at + (2 * i + 1) * MIN, at + 55 * MIN)).reverse(), ...open.map((title, i) => fault(i + 1, title, at - (60 - i) * MIN, at + 50 * MIN))];
+    p.show(t);
+    await p.asks[0].ok(a);
+    const [then, after] = p.past().split('<h4>What happened after</h4>').map((html) => [...html.replace(/<details[\s\S]*$/, '').matchAll(/<li[^>]*><i><\/i><em>(.*?)<\/em><span>(?:<b>(.*?)<\/b>)?/g)].map((m) => [m[1].replace(/\s/g, ' '), (m[2] || '').replace(/\s/g, ' ')]));
+    assert.deepEqual(then.filter(([label]) => label === 'Fault').map(([, title]) => title), open.map((title) => title + '.'));
+    const found = after.filter(([, title]) => title), clock = (min) => (min < 30 ? '10:' + (30 + min) : '11:' + String(min - 30).padStart(2, '0')) + ' am';
+    assert.deepEqual(found.slice(0, 20), later.map((title, i) => [clock(2 * i + 1), title + '.']));
+    assert.deepEqual(found.slice(20).map(([label]) => label), Array(5).fill('11:20 am'), 'the five that were open have the row of their closing after them');
+    assert.match(words(p.past()).replace(/\s/g, ' '), /Until 11:30 am no other fault was found\./);
+    // a visitor whose save came through after 21 hours
+    const late = row({ id: 10, outcome: 'saved_late', reply_ms: null, committed_at: iso(T0 + 1284 * MIN) }), b = answer(late), q = sheet();
+    q.show(late);
+    await q.asks[0].ok({ ...b, at: T0 + 2000 * MIN, moment: { at: T0, kind: 'arrived' } });
+    assert.match(words(q.past()).replace(/\s/g, ' '), /It was saved, 1,284 min 0 s after it arrived\./);
+});
+
+test('nothing in the past parts cuts a text, and a word without a space breaks inside its column', () => {
+    const { css, pageStyle } = require('./helpers/pageStyle'), say = pageStyle(['.mt-log li > span', '.rf-past .mt-log', '.rf-next em', '.rf-past em'])(1440);
+    assert.deepEqual([say('.mt-log li > span', 'overflow-wrap'), say('.mt-log li > span', 'min-width'), say('.rf-past .mt-log', 'grid-template-columns')], ['anywhere', '0', '13px 88px minmax(0, 1fr)']);
+    assert.equal(say(['.rf-next em', '.rf-past em'], 'white-space'), 'normal', 'the label takes two lines');
+    const own = [...css.matchAll(/([^{}]*)\{([^{}]*)\}/g)].filter(([, head]) => /\.(rf-past|rf-next|rf-steps|rf-sheet-in|mt-known|mt-log)(?![\w-])/.test(head));
+    assert.ok(own.length > 20);
+    assert.deepEqual(own.filter(([, , says]) => /text-overflow|line-clamp|max-height/.test(says)).map(([, head]) => head.trim()), []);
+});
+
 test('a record that is gone is one line without headings and without "Try again"', async () => {
     const p = sheet();
     p.show(row());

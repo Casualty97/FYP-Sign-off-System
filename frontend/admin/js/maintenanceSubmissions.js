@@ -48,7 +48,7 @@ function rfDur(ms) {
     if (ms < 1000) return ms + ' ms';
     if (ms < 9950) return (ms / 1000).toFixed(1) + ' s';
     const s = Math.round(ms / 1000);
-    return s < 60 ? s + ' s' : Math.floor(s / 60) + ' min ' + (s % 60) + ' s';
+    return s < 60 ? s + ' s' : Math.floor(s / 60).toLocaleString('en-SG') + ' min ' + (s % 60) + ' s';
 }
 // "9.0 s" and "10:02 am" stay on one line
 const rfKeep = (text) => text.replace(/(\d) (?=(?:ms|s|min|am|pm)\b)/g, '$1\u00a0');
