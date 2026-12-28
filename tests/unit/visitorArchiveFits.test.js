@@ -61,7 +61,10 @@ test('a note in the History table is read whole and is not cut with dots', () =>
 test('a reason with a long folder stays inside its tile, and a long line of totals leaves room for the words beside it', () => {
     assert.match(says('.va-tile .ui-fact-hint'), /overflow-wrap: anywhere;/);
     assert.match(says('#va-history-totals'), /flex: 0 0 auto; max-width: 55%;/);
-    assert.match(css, /    #va-history-totals \{ max-width: 100%; \}/, 'on a phone it stands in a row of its own');
+    assert.doesNotMatch(says('#va-history-totals'), /nowrap/);
+    const phone = css.indexOf('    #va-history-totals { max-width: 100%; }');
+    assert.ok(phone > css.indexOf('\n#va-history-totals {') && css.includes('\n#va-history-totals {'), 'the first rule stands in no @media block');
+    assert.match(css.slice(phone - 300, phone), /    \.va-history-head \{ flex-wrap: wrap;/, 'on a phone it stands in a row of its own');
 });
 
 test('the row gets narrower with its card and not only with the window', () => {
