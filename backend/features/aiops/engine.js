@@ -585,7 +585,8 @@ function createRunner(overrides = {}) {
         // whether the kiosk server may be started by itself now (the same answer the automatic fixes get)
         kioskWanted: () => kioskWanted(d.now()),
         // the saved warnings and errors of the past hours, for the incident file on the Maintenance page
-        logs: (hours) => reader.events(hours)
+        // fresh: with the lines of this moment. The checks read them once a minute only
+        logs: (hours, fresh) => { if (fresh) reader.readNew(); return reader.events(hours); }
     };
 }
 

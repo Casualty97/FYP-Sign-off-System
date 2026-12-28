@@ -95,6 +95,19 @@ function setup(world = {}, overrides = {}, from = START) {
     };
 }
 
+test('the lines of this moment can be read between two checks, and each one counts once', async () => {
+    const s = setup();
+    try {
+        await s.minutes(1);
+        fs.appendFileSync(path.join(path.dirname(s.restartsFile), 'app-events-server.jsonl'), JSON.stringify({ at: new Date(s.now()).toISOString(), process: 'server', level: 'error', message: 'x' }) + '\n');
+        const seen = [s.runner.logs(1).length, s.runner.logs(1, true).length, s.runner.logs(1, true).length];
+        await s.minutes(1);
+        assert.deepEqual([...seen, s.runner.logs(1).length], [0, 1, 1, 1]);
+    } finally {
+        s.cleanup();
+    }
+});
+
 test('the disk alarm looks only at readings up to now, and a percent from an old row is no alarm', async () => {
     const hours = { ago: 1 };
     const s = setup({ sql: [], newest: (now) => ({ percent: 96, totalGb: 200, readAt: now - hours.ago * 60 * MINUTE }) });

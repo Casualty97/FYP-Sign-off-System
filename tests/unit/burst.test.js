@@ -22,10 +22,10 @@ const show = (a) => `${a.row} ${a.step.button ? a.step.button.kind : 'none'}: ${
 for (const [words, lines, given, over] of [ // row, button: what was found, the step and more. | : later in the answer
     ['1 none: | Nothing to repair.', { room: [3, 4] }], ['1 disk: The drive of the kiosk is full: 212 MB free. Free some space on this drive', { none: [3, 1] }, { free: 212 * 1024 ** 2 }], ['1 disk: | could not be read. Free', { room: [3, 4] }, { free: fail }],
     ['1 disk: An error of 1:59 pm says | has 212.0 GB free. Free some space on the drive that is full', { room: [3, 1] }], ['2 mail: | Open the Mail Account page. It shows what is wrong.', { login: [9, 1] }, { mail: 'refused', sent: [2], login: 3 }],
-    ['1 disk: The database said at 1:56 pm that it has no space.', { mysql: [3, 4], none: [9, 1] }], ['2 mail: ', OLD, { mail: 'gone', sent: [0.5] }], ['4 mail: | The newest visitor emails were not sent. Press "Send test"', OLD, { mail: 'not-sent', sent: [2] }],
+    ['1 disk: The database said at 1:56 pm that it has no space. | NOT KNOWN: What the other 9 lines mean (they are about no part that the kiosk knows), Which drive is full (the', { mysql: [3, 4], none: [9, 1] }], ['2 mail: ', OLD, { mail: 'gone', sent: [0.5] }], ['4 mail: | The newest visitor emails were not sent. Press "Send test"', OLD, { mail: 'not-sent', sent: [2] }],
     ['2 incident: 38 of 41 errors are about the email: Cannot log in to the mail server. Open the incident of the email.', { login: [38, 1], none: [3, 1] }, { mail: 'refused', open: down }], ['2 mail: ', OLD, { mail: 'refused', sent: [2] }],
     ['3 file: Some emails go out, others do not: 4 did not go out. Give the error lines to the technical team.', { email: [9, 4] }, { sent: [15, 3], tries: [4], failed: LEFT(4) }], ['5 none: ', { email: [9, 4] }, { sent: [15, 3], tries: [4], login: 20 }],
-    ['4 signoff: An email went out again at 1:58 pm. 19 did not go out. Open sign off 812 and press "Send the email again".', OLD, { sent: [2], failed: LEFT(19) }], ['4 none: A test email went out at 1:58 pm. | Nothing to repair.', OLD, { tested: [true, 2] }],
+    ['4 signoff: An email went out again at 1:58 pm. 19 visitor emails did not go out. Open sign off 812 and press "Send the email again". Then do the same for the other 18.', OLD, { sent: [2], failed: LEFT(19) }], ['4 none: A test email went out at 1:58 pm. | Nothing to repair.', OLD, { tested: [true, 2] }],
     ['4 none: | Whether others did not go out could not be read.', OLD, { sent: [2], failed: fail }], ['5 none: ', OLD, { login: -30 }], ['6 file: The mail server takes the login, but emails do not go out. Give the error lines', { email: [9, 1] }],
     ['5 none: The email is being checked now. Wait a moment. | kiosk is full (212.0 GB free at 2:00 pm), The database is slow now (It answered in 12 ms at 2:00 pm) NOT', { login: [9, 0.5] }], ['6 file: ', { email: [9, 4] }, { mail: 'not-sent' }],
     ['6 file: | but the email of sign off 812 did not go out.', { email: [9, 4] }, { tries: [4] }], ['7 mail: ', OLD, { tested: [true, -5] }], ['7 signoff: | Open sign off 812', { login: [9, 4] }, { tested: [false, 4], failed: LEFT(4) }],
@@ -35,8 +35,8 @@ for (const [words, lines, given, over] of [ // row, button: what was found, the 
     ['7 mail: | WHY: A login worked at 11:59 pm on 28 Dec. The newest error about the email is from 11:58 pm on 28 Dec, and no visitor email has gone out since.', { login: [9, 5] }, { at: Date.parse('2026-12-28T16:03:00Z'), login: 4 }],
     [`7 none: | Look at the newest | since is not known. | drive of the kiosk ${BAD}| incidents are open ${BAD}| an email went out ${BAD}| did not go out ${BAD}| sent again (the read failed).`, OLD, { free: fail, open: fail, sent: fail, failed: fail, tries: oops }],
     ['8 health: | it gave no answer within', { db: [9, 1] }, { ms: hang }], ['8 incident: | Open the incident of the slow database.', { db: [38, 1], none: [3, 1] }, { open: slow }], ['9 none: | Press "Check again".', { db: [9, 2] }, { free: fail }],
-    ['8 health: All 9 errors are about the database, and it is slow: it answered in 500 ms at 2:00 pm. Open System Health', { db: [9, 1] }, { ms: 500 }], ['11 file: All 9 errors are about a missing table or column. Give the', { column: [9, 4] }],
-    ['9 none: The database answers again, in 499 ms at 2:00 pm. Nothing to repair.', { db: [9, 2] }, { ms: 499 }], ['10 file: The database answers, but its errors go on. Give the | OTHERS: 9 room: | OUT:  NOT', { db: [10, 1], room: [9, 4] }],
+    ['8 health: All 9 errors are about the database, and it is slow: it answered in 500 ms at 2:00 pm. Open System Health | NOT KNOWN: Whether the slow database causes the errors (other', { db: [9, 1] }, { ms: 500 }], ['11 file: All 9 errors are about a missing table or column. Give the | NOT KNOWN: Whether an update is the cause (other', { column: [9, 4] }],
+    ['9 none: The database answers again, in 499 ms at 2:00 pm. Nothing to repair. | NOT KNOWN: Why the database had these errors (the', { db: [9, 2] }, { ms: 499 }], ['10 file: The database answers, but its errors go on. Give the | so it is not slow. | OTHERS: 9 room: | OUT:  NOT', { db: [10, 1], room: [9, 4] }],
     ['12 file: 40 of 41 errors are about no part that the kiosk knows. Give the', { none: [40, 1], login: [1, 3] }], [`12 file: The newest error is about the email. ${WORDS['not-set-up']}.`, { login: [1, 3] }, { mail: 'not-set-up' }],
     ['12 file: | OTHERS:  OUT', { none: [9, 1], email: [9, 30], room: [9, -30] }], ['12 file: | OTHERS: 0 email: Earlier errors are about the email: Cannot', { none: [9, 1], email: [9, 22] }, { mail: 'refused' }]
 ]) test(`row ${words}`, async () => { const said = show(await kiosk(lines, given, over).ask()); assert.ok(!/secret/.test(said) && words.split('| ').every((part, i) => (i ? said.includes(part) : said.startsWith(part))), said); });
@@ -59,6 +59,12 @@ test('ten panels make one read and one login, and an hour of refused emails with
         for (; t < NOW + 3600000; t += 5000) rows.add((await hour.ask()).row);
         assert.ok(logins >= 11 && logins <= 13 && !rows.has(5), `${logins} logins, rows ${[...rows]}`); // a login that ends during the reads counts at once
     }
+});
+test('the error lines are the ones of this moment, not of the last check a minute ago', async () => {
+    const asked = [], none = async () => [], burst = createBurst({ now: () => NOW, opened: () => new Date(NOW - 20 * 60000), rows: none, ping: async () => 12, free: async () => 1e12, open: none, test: () => null, mail: () => ({ code: 'ready', at: NOW }), traced: () => true });
+    require('../../backend/features/aiops/engine').logs = (...given) => { asked.push(given); return []; };
+    await burst.forIncident(BURST, []);
+    assert.deepEqual(asked, [[1, true]]);
 });
 test('a closed incident has its saved kinds and no step, and another kind of incident no answer', async () => {
     const k = kiosk({ none: [9, 1] }), { main, step, lines } = await k.ask({ ...BURST, status: 'resolved' }), others = [await k.ask({ ...BURST, kind: 'new' }), await k.ask({ ...BURST, detector: 'disk' }), await kiosk({}, {}, { opened: fail }).ask()];

@@ -27,7 +27,7 @@ function linesOf({ incident, events, opened, now }) {
 // given can replace every reader, the clock and the time limit (the unit tests)
 function createBurst(given = {}) {
     const db = () => require('../../core/db'), engine = () => require('../aiops/engine'), d = {
-        readMs: READ_MS, now: Date.now, opened: (...asked) => require('./serverDiagnosis').startedAt(...asked), events: (hours) => engine().logs(hours), open: () => engine().store.listOpen(),
+        readMs: READ_MS, now: Date.now, opened: (...asked) => require('./serverDiagnosis').startedAt(...asked), events: (hours) => engine().logs(hours, true), open: () => engine().store.listOpen(),
         mail: () => require('../email/state').current(), login: () => require('../health/checks').checkEmail(true), test: () => require('../email/adminRoutes').lastTest(), traced: () => require('../trace/traceStore').tracingOn(),
         // a small pool of its own, so these take no connection that a sign off waits for. The timed question waits for one like every page
         rows: async (sql, params) => (await db().sidePool('burst', 3).promise().query(sql, params))[0],

@@ -26,7 +26,8 @@ test('a code names its part, and a connection that failed names none unless the 
     for (const code of ['ECONNREFUSED', 'ETIMEDOUT', 'ECONNRESET']) assert.deepEqual([part(code), part(code, { fatal: true }), partOf({ message: '❌ Thank-you email failed: words', code })], [null, 'database', 'email'], code);
     const LINES = [['Error details: words', 'room', 'ENOSPC'], ['Error details: words', 'email', 'ER_NO_SUCH_TABLE'], ['⚠️ Email flag update failed: words', 'update', 'ER_BAD_FIELD_ERROR'], ['❌ ER_NO_SUCH_TABLE: words', 'update'], ['Error: ENOSPC: no space left', 'room'], ['Saving failed: ER_NO_SUCH_TABLE: words', null],
         ['Error fetching users: Failed to send email: words', null], ['', null], [/❌ Error connecting to MySQL database \(/.exec(read('core/db.js'))[0], 'database']];
-    const own = ['does not answer', 'did not answer within', 'has not yet answered'].map((text) => new RegExp(`The database ${text}`).exec(read('core/readGuard.js'))[0]);
+    const own = ['does not answer', 'did not answer within', 'has not yet answered'].map((text) => new RegExp(`The database ${text}`).exec(read('core/readGuard.js'))[0]).concat(/MySQL gave no answer within/.exec(read('core/answerLimit.js'))[0]);
+    LINES.push([`Error: 10 ${/statements hang in MySQL, so/.exec(read('core/answerLimit.js'))[0]} nothing more was sent`, 'database']);
     for (const text of own) LINES.push([`❌ Error fetching users: Error: ${text}`, 'database', 'ETIMEDOUT'], [`❌ Error fetching users: "${text}"`, null, 'ETIMEDOUT'], [text, null]);
     for (const [message, name, code] of LINES) assert.equal(partOf({ message, code }), name, message);
 });

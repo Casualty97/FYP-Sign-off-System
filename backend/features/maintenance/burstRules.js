@@ -44,11 +44,11 @@ function emailRow(f, g) {
     if (odd && !old) return row(3, `Some emails go out, others do not${left ? `: ${left} did not go out` : ''}.`, thenSend(odd.id), `One went out at ${at(sent.first)}. The email of sign off ${odd.id} was sent again and failed at ${at(odd.at)}.`, EMAIL_OUT,
         { shown: ['Some emails go out, others do not', `One went out at ${at(sent.first)}, another one failed at ${at(odd.at)}`, true], unknown: ['Why this email does not go out', ONLY_LINES] });
     const what = `${went === tested ? 'A test email went out' : 'An email went out again'} at ${at(went)}`, older = lost && mail.at > went; // the newest visitor emails failed before this incident
-    const [rest, next] = failed.why ? ['Whether others did not go out could not be read.', LOOK] : left ? [`${left} did not go out.`, sendAgain(failed.newest, left > 1 ? ` Then do the same for the other ${left - 1}.` : '')]
+    const [rest, next] = failed.why ? ['Whether others did not go out could not be read.', LOOK] : left ? [`${left} visitor ${left === 1 ? 'email' : 'emails'} did not go out.`, sendAgain(failed.newest, left > 1 ? ` Then do the same for the other ${left === 2 ? 'one' : left - 1}.` : '')]
         : older ? ['The newest visitor emails were not sent.', SEND_TEST] : ['No failed visitor email is left.', NOTHING];
     if (line.at && went > line.at && !odd) return row(4, `${what}. ${rest}`, next, `The newest error about the email is older: ${at(line.at)}.${left ? ' Emails that failed are not sent again by themselves.' : ''}`,
         left ? seen('no failed visitor email is left') : EMAIL_OUT, { readAt: went, shown: ['Emails go out again', what, true] });
-    if (old) return row(5, 'The email is being checked now.', step('Wait a moment. The answer comes by itself.'), failedAfter(f.lines, mail) ? 'An error about the login is newer than the last login that worked.' : 'The last answer of the mail check is too old.',
+    if (old) return row(5, 'The email is being checked now.', step('Wait a moment.'), failedAfter(f.lines, mail) ? 'An error about the login is newer than the last login that worked.' : 'The last answer of the mail check is too old.',
         'The answer comes here by itself.', { unknown: ['Whether the mail server takes the login', 'the check has not ended yet'] });
     if (mail.why) return row(null, `${about}. How the mail account stands could not be read.`, step('Press "Check again" on the Mail Account page.', MAIL_PAGE, { admin: true }), 'The state of the mail account decides what to do next.', EMAIL_OUT);
     // the newest try of a person, when it was the last email that failed. Then that email is named, and not "emails"
@@ -64,24 +64,24 @@ function emailRow(f, g) {
 function databaseRow({ now, db, open }, g) {
     const about = `${share(g)} about the database`, readAt = db.at, read = db.slow ? `it gave no answer within ${Math.round(db.ms / 1000)} seconds` : `it answered in ${db.ms} ms at ${stamp(db.at, now)}`;
     if (open.database || db.slow || db.ms >= LATENCY_FLOOR_MS) return row(8, `${about}, and ${open.database ? 'an open incident says that it is slow' : `it is slow: ${read}`}.`, open.database ? openIncident('slow database', open.database) : HEALTH,
-        `A slow database can cause such errors, and ${amount(g)} about the database.`, USUAL, { readAt, shown: ['The errors come from a slow database', open.database ? 'The incident of the slow database is open' : `The kiosk asked a question: ${read}`, false] });
+        `A slow database can cause such errors, and ${amount(g)} about the database.`, USUAL, { readAt, shown: ['The errors come from a slow database', open.database ? 'The incident of the slow database is open' : `The kiosk asked a question: ${read}`, false], unknown: ['Whether the slow database causes the errors', 'other faults look the same'] });
     if (db.why) return row(null, `${about}. Whether it answers now could not be read.`, HEALTH, 'The kiosk could not ask the database a question.', USUAL);
     const shown = ['The database answers', `The kiosk asked a question: ${read}`, true], newest = stamp(g.at, now);
-    return fresh(g.at, now) ? row(10, 'The database answers, but its errors go on.', toTeam(), `It answered in ${db.ms} ms, and an error about it came at ${newest}.`, NO_CHECK, { readAt, shown, unknown: ['Why the errors of the database go on', ONLY_LINES] })
-        : row(9, `The database answers again, in ${db.ms} ms at ${stamp(db.at, now)}.`, NOTHING, `The newest error about the database is from ${newest}.`, USUAL, { readAt, shown });
+    return fresh(g.at, now) ? row(10, 'The database answers, but its errors go on.', toTeam(), `It answered in ${db.ms} ms, so it is not slow. Its newest error came at ${newest}, and a technician has to find out why.`, NO_CHECK, { readAt, shown, unknown: ['Why the errors of the database go on', ONLY_LINES] })
+        : row(9, `The database answers again, in ${db.ms} ms at ${stamp(db.at, now)}.`, NOTHING, `The newest error about the database is from ${newest}.`, USUAL, { readAt, shown, unknown: ['Why the database had these errors', ONLY_LINES] });
 }
 // A full drive can stop every other part, so it comes first. MySQL can keep its data on another drive than the kiosk, so its own error counts
 function roomRow({ now, free }, g) {
     const low = free < NO_ROOM_BYTES, when = g && stamp(g.at, now), mysql = g && g.kinds.find((k) => /^ER_/.test(k.code));
     const left = free.why ? `${UNREAD.free} could not be read.` : `The drive of the kiosk has ${size(free)} free.`, now0 = `${size(free)} free at ${stamp(now, now)}`;
-    const act = (text, found, worked, ...shown) => row(1, found, step(text, button('disk', 'Open Hardware'), { steps: 'disk' }), 'A full drive can stop the database, the photos and the emails, so this comes first.', worked, { shown: [...shown, true] });
+    const act = (text, found, worked, ...shown) => row(1, found, step(text, button('disk', 'Open Hardware'), { steps: 'disk' }), 'A full drive can stop the database, the photos and the emails, so this comes first.', worked, { shown: [...shown, true], unknown: low ? null : ['Which drive is full', 'the error lines do not name it'] });
     const other = 'Free some space on the drive that is full with the steps below. Ask IT if you do not know which drive that is.';
     if (low) return act('Free some space on this drive with the steps below.', `The drive of the kiosk is full: ${size(free)} free.`, seen('the card "Disk space" in System Health shows more free space'), 'The drive of the kiosk is full', now0);
     if (mysql) return act(other, `The database said at ${stamp(mysql.at, now)} that it has no space. ${left}`, NO_CHECK, 'The database has no space', `Its own error of ${stamp(mysql.at, now)}`);
     if (g && (free.why || fresh(g.at, now))) return act(other, `An error of ${when} says that a drive has no space. ${left}`, NO_CHECK, 'A drive has no space', `The error of ${when}`);
     return g ? row(1, `An error of ${when} said that a drive has no space. ${left}`, NOTHING, 'No such error came in the last 2 minutes, and the drive of the kiosk has room.', null, { shown: ['The drive of the kiosk has room', now0, true] }) : null;
 }
-const updateRow = (f, g, about = `${share(g)} about a missing table or column`) => row(11, `${about}.`, toTeam(), 'This happens when an update of the database is not complete.', NO_CHECK, { shown: ['An update of the database is not complete', about, false] });
+const updateRow = (f, g, about = `${share(g)} about a missing table or column`) => row(11, `${about}.`, toTeam(), 'An update of the database that was not finished gives such errors.', NO_CHECK, { shown: ['An update of the database is not complete', about, false], unknown: ['Whether an update is the cause', 'other mistakes look the same'] });
 const otherRow = (f, g) => row(12, `${share(g)} about no part that the kiosk knows.`, toTeam(), 'The kiosk does not know what these lines mean, so a technician has to read them.', NO_CHECK, { unknown: ['What went wrong', NO_PART] });
 const ROWS = [['room', roomRow], ['email', emailRow], ['database', databaseRow], ['update', updateRow], [null, otherRow]]; // in this order when they have the same number of lines
 const UNREAD = { lines: 'When the newest errors came', free: 'How much is free on the drive of the kiosk', db: 'Whether the database answers in its usual time', open: 'Which other incidents are open',
