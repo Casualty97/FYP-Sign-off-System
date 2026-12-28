@@ -6,6 +6,9 @@ process.env.TZ = 'Asia/Singapore';
 // <Jun Kai start>
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
 const { DatabaseSync } = require('node:sqlite');
 const { others, read, count, NEWEST, WINDOW_MAX } = require('../../backend/features/maintenance/realSaves');
 
@@ -131,5 +134,131 @@ test('a read that fails gives no answer, and lists that are full are not known',
     assert.deepEqual(await both(many(NEWEST + 50, at(-60), 1000, error)), [[NEWEST, 0], 'none'], 'as many as Maintenance counts');
     assert.deepEqual(await both([error(at(-5))], { cut: at(-4) }), ['read', 'none']);
     assert.deepEqual(await both([left(at(5))], { cut: at(6) }), ['none', 'read']);
+});
+
+// ---- in words: the sheet, and Maintenance on the same rows ----
+
+const js = (name) => fs.readFileSync(path.join(__dirname, '..', '..', 'frontend', 'admin', 'js', `${name}.js`), 'utf8');
+const page = vm.createContext({ console, maintenanceTwinPlan: {}, document: { getElementById: () => null, querySelector: () => null }, window: {}, maintenanceDependencies: require('../../backend/features/maintenance/dependencies') });
+vm.runInContext(`${['maintenanceVerdict', 'maintenancePlayback', 'maintenanceSubmissions', 'signOffPast'].map(js).join('\n')}\n;globalThis.past = signOffPast; globalThis.verdict = maintenanceVerdict;`, page);
+const plain = (v) => JSON.parse(JSON.stringify(v).replace(/\u202f|\u00a0/g, ' '));
+
+// a day on which every check was fine. to: until when it was read
+const STEPS = (state = 'ok') => ['start', 'db', 'questions', 'save', 'mail'].map((key) => ({ key, state: key === 'start' ? state : 'ok', testedAt: null }));
+const day = (to, { looks = [], ...more } = {}) => {
+    const times = Array.from({ length: 28 }, (_, i) => at(-18 + 5 * i)).filter((t) => t <= to);
+    return {
+        from: at(-20), to, incidents: [], starts: true, stepTimes: true, keptFrom: {}, oldest: { database: 0, kiosk: 0, walk: 0, snap: 0 },
+        health: times.flatMap((t) => ['database', 'kiosk'].map((key) => ({ key, t, status: looks.includes(`${key} ${(t - T0) / MIN}`) ? 'warn' : 'ok', summary: '' }))),
+        walks: [-3, 27, 57].map((m) => at(m)).filter((t) => t <= to).map((t) => ({ t, state: looks.includes(`walk ${(t - T0) / MIN}`) ? 'warn' : 'ok', steps: STEPS(looks.includes(`walk ${(t - T0) / MIN}`) ? 'warn' : 'ok').map((s) => ({ ...s, testedAt: iso(t) })) })),
+        snaps: times.map((t) => ({ t, alarms: 'on', open: true, tablets: { known: 2, online: 2 } })), ...more
+    };
+};
+const FEEDBACK = { id: 1, feedback_id: 1, received_at: iso(T0), line_ms: 5, gate_ms: 2, save_ms: 60, reply_ms: 8, committed_at: iso(T0 + 67), outcome: 'saved', email_state: 'none', email_ms: null };
+async function sheet(rows, { now = T0 + 5 * DAY, own = {}, data = {}, old = false, got, ...more } = {}) {
+    const others = got === undefined ? await look(rows, { now, ...more }) : got;
+    const [then, after] = plain(page.past.parts({ ...FEEDBACK, ...own }, { at: now, id: 1, moment: { at: T, kind: 'answered' }, data: { ...day(Math.min(now, T + HOUR), data), others } }, old));
+    const pick = (part) => part.lines.filter((l) => l.label === 'Sign offs' || l.name === 'Sign offs').map(({ label, text, tone }) => [label, text, tone]);
+    return { one: then.one, then: then.short, after: after.short, thenLines: pick(then), afterLines: pick(after), proofs: [then, after].flatMap((p) => p.lines).filter((l) => l.label === 'Sign offs' || l.name === 'Sign offs').map((l) => l.proof), all: after.lines };
+}
+const ONE_LINE = 'Known at 10:30 am and in the hour after: no fault', USUAL = { one: ONE_LINE, then: 'no fault was open', after: 'no fault was found', thenLines: [], afterLines: [], proofs: [] };
+const parted = ({ all, ...rest }) => rest;
+
+test('a usual day stays one line and says nothing about the others', async () => {
+    for (const rows of [[], [saved(at(-5)), saved(at(5))], [error(at(-9)), saved(at(-5))], [saved(at(-5)), error(at(61))]]) assert.deepEqual(parted(await sheet(rows)), USUAL);
+});
+
+test('in words, the ones that were not saved, in the lines and in the title of their part', async () => {
+    const thirteen = Array.from({ length: 13 }, (_, i) => error(at(4 * i + 3)));
+    assert.deepEqual(parted(await sheet([error(at(-40)), saved(at(-30)), error(at(-9)), error(at(-8)), error(at(-7)), left(at(-6)), ...thirteen])), {
+        one: '', then: 'the 4 sign offs before it have no save on record', after: '13 sign offs were not saved',
+        thenLines: [['Sign offs', 'The 4 sign offs before it have no save on record, the last one at 10:24 am.', 'wait']],
+        afterLines: [['10:33 am', '13 others were not saved, the last one at 11:21 am.', 'wait']],
+        proofs: ['The journey records of these 4 sign offs. The first one came in at 10:21:00 am, the last one at 10:24:00 am.', 'The journey records of these 13 sign offs. The first one came in at 10:33:00 am, the last one at 11:21:00 am.']
+    });
+    // one alone is no warning, and it still ends the one line
+    const single = await sheet([error(at(-9)), left(at(20))]);
+    assert.deepEqual(parted(single), {
+        one: '', then: 'the sign off before it was not saved', after: 'another sign off has no save on record',
+        thenLines: [['Sign offs', 'The one before it, at 10:21 am, was not saved.', 'none']], afterLines: [['10:50 am', 'Another one has no save on record.', 'none']],
+        proofs: ['The journey record of that sign off, which came in at 10:21:00 am.', 'The journey record of that sign off, which came in at 10:50:00 am.']
+    });
+    // its end was only known after this one was answered
+    assert.deepEqual((await sheet([left(at(0, -10))])).afterLines, [['Sign offs', 'One that came in before it, at 10:29 am, has no save on record. That was only known later.', 'none']]);
+    // the one before it can be of another day, and a long row is counted like on Maintenance
+    assert.match((await sheet([error(at(-14 * 60))])).thenLines[0][1], /^The one before it, on Mon.* 8:30 pm, was not saved\.$/);
+    assert.equal((await sheet(Array.from({ length: 1284 }, (_, i) => error(T + 1 + i * 2000)))).after, '1,284 sign offs were not saved');
+});
+
+test('in words, until when it was read, and what stands beside it', async () => {
+    const rows = [error(at(3)), error(at(4))], NOW = { now: at(20) };
+    assert.deepEqual([(await sheet(rows, NOW)).after, (await sheet(rows, { ...NOW, old: true })).after, (await sheet(rows.slice(1), NOW)).after], ['2 sign offs were not saved so far', '2 sign offs were not saved by 10:50 am', 'another sign off was not saved']);
+    assert.equal((await sheet(rows, { own: { outcome: 'error', committed_at: null, feedback_id: null } })).after, 'this sign off was not saved, and 2 more sign offs were not saved');
+    assert.equal((await sheet(rows, { own: { email_state: 'failed', email_ms: 900 } })).after, 'the email failed, and 2 sign offs were not saved');
+    assert.equal((await sheet(rows, { held: [at(5)], ...NOW })).afterLines[0][1], '2 others were not saved, the last one at 10:34 am. Some more are not in the record yet.');
+    assert.equal((await sheet(rows, { recording: false })).afterLines[0][1], '2 others were not saved, the last one at 10:34 am. The server keeps no record of sign offs now, so more can be missing.');
+});
+
+test('in words, when it is not known: the title says so, and never "no fault"', async () => {
+    const NONE = { state: 'none', why: null, n: 0, unknown: 0, warns: false, first: null, last: null }, no = (why) => ({ ...NONE, state: 'unread', why });
+    // an answer without this part, from a read that failed, counts the same
+    for (const got of [null, undefined, {}]) {
+        const s = await sheet([], got === undefined ? { broken: ['submission_traces'] } : { got });
+        assert.deepEqual([s.one, s.then, s.after, s.thenLines, s.afterLines], ['', 'the sign offs before it could not be read', 'the other sign offs could not be read',
+            [['Sign offs', 'Whether the sign offs before it were saved could not be read.', 'none']], [['Sign offs', 'Whether others were saved after it could not be read.', 'none']]]);
+    }
+    const said = async (why) => { const s = await sheet([], { got: { before: NONE, after: no(why) } }); return [s.one, s.then, s.after, s.afterLines[0][1]]; };
+    assert.deepEqual(await said('waiting'), ['', 'no fault was open', 'the other sign offs are not known', 'Some sign offs after it are not in the record yet, so whether they were saved is not known.']);
+    assert.deepEqual(await said('clock'), ['', 'no fault was open', 'the other sign offs are not known', 'The clock of the server was put back, so whether others were saved after it is not known.']);
+    assert.deepEqual(await said('off'), ['', 'no fault was open', 'the other sign offs are not known', 'The server keeps no record of sign offs now, so whether others were saved after it is not known.']);
+    const before = async (why) => { const s = await sheet([], { got: { before: no(why), after: NONE } }); return [s.one, s.then, s.after, s.thenLines[0][1]]; };
+    assert.deepEqual(await before('waiting'), ['', 'the sign offs before it are not known', 'no fault was found', 'Some sign offs before it are not in the record yet, so whether they were saved is not known.']);
+    assert.deepEqual(await before('old'), ['', 'the sign offs before it are no longer kept', 'no fault was found', 'The sign offs before it are no longer kept.']);
+    // the same words only once
+    const lost = await sheet([], { got: null, data: { incidents: null, health: null, walks: null, snaps: null, oldest: {} } });
+    assert.deepEqual([lost.then, lost.after], ['the faults and the sign offs before it could not be read', 'the faults and the other sign offs could not be read']);
+});
+
+test('a check that needed a look without an alarm has a line of its own, and the title only when nothing else is there', async () => {
+    const looked = (s) => s.all.filter((l) => /look/.test(l.text)).map(({ label, name, text, tone, proof }) => [label, name, text, tone, proof]);
+    const path = await sheet([], { data: { looks: ['walk 27', 'walk 57'] } });
+    assert.deepEqual([path.one, path.then, path.after], ['', 'no fault was open', 'no fault was found, but checks needed a look']);
+    assert.deepEqual(looked(path), [['10:57 am', 'Visitor path', '2 checks needed a look at "Start screen".', 'wait', 'The visitor path checks between 10:57:00 am and 11:27:00 am say so.']]);
+    const db = await sheet([], { data: { looks: ['database 2'] } });
+    assert.deepEqual([db.after, looked(db)], ['no fault was found, but a check needed a look', [['10:32 am', 'Database', 'A check needed a look.', 'wait', 'The System Health check of 10:32:00 am says so.']]]);
+    // beside the ones that were not saved it keeps its line and leaves the title
+    const both = await sheet([error(at(9)), error(at(10))], { data: { looks: ['walk 27'] } });
+    assert.deepEqual([both.after, looked(both).length], ['2 sign offs were not saved', 1]);
+    // one of before it belongs to the first part
+    assert.deepEqual([(await sheet([], { data: { looks: ['walk -3'] } })).after, (await sheet([], { data: { looks: ['walk -3'] } })).then], ['no fault was found', 'no fault was open, but a check needed a look']);
+});
+
+test('Maintenance and the sheet say the same about the same rows', async () => {
+    // what Maintenance says when the page is opened at this time
+    const maintenance = async (rows, now, own) => {
+        const saves = count(await read({ run: table(rows, { own }), savedAlone: async () => ({ rows: [], cut: null }), now }));
+        return { saves, ...plain(page.verdict.signOffs({ readiness: { saves } }, now)) };
+    };
+    // the 13 of the review, read an hour later: both have the number, the last time and the amber mark
+    const rows = Array.from({ length: 13 }, (_, i) => error(at(4 * i + 3))), real = await maintenance(rows, T + HOUR), its = await sheet(rows, { now: T + HOUR });
+    assert.deepEqual([real.text, real.warns, its.after, its.afterLines[0]], ['The newest 13 sign offs were not saved, the last one at 11:21 am.', true, '13 sign offs were not saved', ['10:33 am', '13 others were not saved, the last one at 11:21 am.', 'wait']]);
+    // every mix of up to five sign offs after it, at the end of the hour
+    const KINDS = [saved, error, left, unsure], seen = new Set();
+    for (let mix = 0; mix < KINDS.length ** 5; mix++) {
+        const list = [0, 1, 2, 3, 4].map((i) => KINDS[Math.floor(mix / KINDS.length ** i) % KINDS.length](at(6 * i + 5))), m = await maintenance(list, T + HOUR), { after } = await look(list, { now: T + HOUR }), why = `mix ${mix}`;
+        seen.add(m.saves.state + m.warns);
+        assert.ok(after.n >= m.n, why);
+        if (m.warns) assert.equal(after.warns, true, why);
+        if (after.state === 'saved') assert.equal(m.saves.state, 'saved', why);
+        if (m.n) assert.deepEqual([after.last, after.unknown >= m.saves.unknown], [m.saves.last, true], why);
+    }
+    assert.deepEqual([...seen].sort(), ['savedfalse', 'unsavedfalse', 'unsavedtrue']);
+    // the ones that came after the hour are not of this sheet: Maintenance warns, and the sheet names its own time
+    const later = [1, 2, 3].map((i) => error(at(70 + i)));
+    assert.deepEqual([(await maintenance(later, at(80))).warns, (await sheet(later, { now: at(80) })).one], [true, ONE_LINE]);
+    // and the first part has what Maintenance said just before this one came in
+    const run = [saved(at(-30)), error(at(-9)), left(at(-8)), unsure(at(-7))], then = await maintenance(run, T0 - 1, null), { before } = await look(run);
+    assert.deepEqual([before.n, before.unknown, before.warns, before.last], [3, 2, true, iso(at(-7))]);
+    assert.deepEqual([then.n, then.saves.unknown, then.warns, then.saves.last], [3, 2, true, iso(at(-7))]);
 });
 // <Jun Kai end>

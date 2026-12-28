@@ -45,9 +45,10 @@ function sheet() {
     return p;
 }
 const row = (more) => ({ id: 9, feedback_id: 41, server: 'main', outcome: 'saved', received_at: iso(T0), committed_at: iso(T0 + 67), line_ms: 5, gate_ms: 2, save_ms: 60, reply_ms: 8, email_state: 'sent', email_ms: 3000, wall3d_at: null, ...more });
+const ALL_SAVED = { before: { state: 'saved' }, after: { state: 'saved' } }; // the other sign offs of that time
 const answer = (t = row(), more = {}) => {
     const at = Date.parse(t.received_at) + 75;
-    return { success: true, at: at + 90 * MIN, id: t.id, moment: { at, kind: 'answered' }, data: { from: at - 75 * MIN, to: at + 60 * MIN, health: [{ key: 'database', t: at - 2 * MIN, status: 'ok', summary: 'Answered in 3 ms' }], walks: [], snaps: [], incidents: [], oldest: { database: 0, kiosk: 0, walk: 0, snap: 0 }, starts: {} }, ...more };
+    return { success: true, at: at + 90 * MIN, id: t.id, moment: { at, kind: 'answered' }, data: { from: at - 75 * MIN, to: at + 60 * MIN, health: [{ key: 'database', t: at - 2 * MIN, status: 'ok', summary: 'Answered in 3 ms' }], walks: [], snaps: [], incidents: [], oldest: { database: 0, kiosk: 0, walk: 0, snap: 0 }, starts: {}, others: ALL_SAVED }, ...more };
 };
 const READING = 'Reading what was known then and after…', FAILED = 'What is saved about the time around this sign off could not be read.';
 
@@ -224,6 +225,8 @@ test('the last line of an old answer has the time without "now" too, and a first
 test('which answers can still change, and only the newest question counts', async () => {
     const p = aging(), changes = (a) => p.run('signOffPast.canChange(' + JSON.stringify(a) + ')'), of = (stretch) => changes(readAt(90, { incidents: [{ ...fault(null), stretches: [{ ...fault(null).stretches[0], ...stretch }] }] }));
     assert.deepEqual([changes(readAt(59.9)), changes(readAt(60)), changes({ at: 1, moment: null }), changes(readAt(90, { incidents: null }))], [true, false, false, false]);
+    const waits = (why) => changes(readAt(90, { others: { before: { state: 'saved' }, after: { state: 'unread', why } } }));
+    assert.deepEqual([waits('waiting'), waits('read'), waits('off'), changes(readAt(90, { others: null }))], [true, false, false, false], 'one that is not in the record yet can still come');
     assert.deepEqual([of({}), of({ to: T0 + 80 * MIN }), of({ past: true })], [true, false, false], 'an outage without an end in the record is not open');
     // the clock of this PC was put on while a question is on its way
     p.show(row());

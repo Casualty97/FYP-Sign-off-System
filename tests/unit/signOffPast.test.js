@@ -44,7 +44,7 @@ const walk = (t, state, ...steps) => ({ t, state, steps }); // steps: [key, stat
 const snap = (t, alarms = 'on') => ({ t, alarms });
 
 // the rows as MySQL gives them for each statement: by the stretch, the checks and the kinds of events that it names
-const database = ({ traces = [SIGN_OFF], health = [], walks = [], snaps = [], faults = [], episodes = [], oldest = {}, broken = [] }, asked = []) => async (sql, params = []) => {
+const database = ({ traces = [SIGN_OFF], others = [], alone = [], health = [], walks = [], snaps = [], faults = [], episodes = [], oldest = {}, broken = [] }, asked = []) => async (sql, params = []) => {
     asked.push([sql, params]);
     if (params.some((p) => Array.isArray(p) && !p.length)) throw new Error('MySQL takes no IN ()');
     if (broken.some((word) => sql.includes(word))) throw new Error(`no answer: ${sql.slice(0, 60)}`);
@@ -52,6 +52,9 @@ const database = ({ traces = [SIGN_OFF], health = [], walks = [], snaps = [], fa
     const first = (list, key) => [{ t: key in oldest ? oldest[key] : Math.min(at(-9000), ...list.map((r) => r.t)) }];
     // only the columns that it asks for, as MySQL does
     const only = (r) => Object.fromEntries(/^SELECT ([\w, ]+) FROM/.exec(sql)[1].split(', ').filter((name) => name in r).map((name) => [name, r[name]]));
+    // the sign offs around it (maintenance/realSaves.js), newest first. Its own row is one of them
+    if (sql.includes('FROM feedback f')) return alone.filter((t) => t >= times[0] && t <= times[1]).sort((a, b) => b - a).map((t, i) => ({ id: 9000 + i, created_at: new Date(t), meta: 'visitor' }));
+    if (/received_at (<=|>) \?/.test(sql)) return [...traces, ...others].filter((r) => r.received_at && (sql.includes('received_at <=') && !sql.includes('received_at >') ? +r.received_at <= times[0] : +r.received_at > times[0] && !(+r.received_at > times[1]))).sort((a, b) => b.received_at - a.received_at || b.id - a.id);
     if (sql.includes('FROM submission_traces')) return traces.filter((r) => (r.received_at || !sql.includes('received_at IS NOT NULL')) && (times.length ? Number(r.received_at) === times[0] : r.feedback_id === params[0])).map(only);
     if (sql.includes('MIN(')) return sql.includes('health') ? first(health.filter((r) => r.key === params[0]), params[0]) : sql.includes('checks') ? first(walks, 'walk') : first(snaps, 'snap');
     if (sql.includes('FROM health_check_results')) return inside(health).filter((r) => !sql.includes('check_key IN') || params[0].includes(r.key)).map((r) => ({ check_key: r.key, t: r.t, status: r.status }));
@@ -188,6 +191,20 @@ test('each part that cannot be read is told on its own, and the others stay', as
     assert.deepEqual(await without('FROM maintenance_checks'), [false, false, true, false, false]);
     assert.deepEqual(await without('FROM maintenance_snapshots'), [false, false, false, true, false]);
     assert.deepEqual(await without('FROM incidents'), [false, false, false, false, true]);
+});
+
+test('the answer has the other sign offs that were not saved, up to its moment and in the hour after it, and null when that read failed', async () => {
+    let id = 500;
+    const lost = (t, more = {}) => ({ id: id++, server: 'main', received_at: new Date(t), outcome: 'error', feedback_id: null, line_ms: 5, gate_ms: 2, save_ms: 40, reply_ms: 3, committed_at: null, ...more }), part = (o) => o && [o.before, o.after].map((x) => [x.state, x.why, x.n]);
+    const others = [lost(at(-9)), lost(at(-3)), lost(at(4)), lost(at(59)), lost(at(61))], of = async (rows, options) => part((await around(rows, options)).data.others);
+    assert.deepEqual(await of({ others }), [['unsaved', null, 2], ['unsaved', null, 2]]);
+    assert.deepEqual(await of({ others: others.slice(0, 3) }, { now: at(20) }), [['unsaved', null, 2], ['unsaved', null, 1]]);
+    assert.deepEqual(await of({ others, alone: [at(-5)] }), [['unsaved', null, 1], ['unsaved', null, 2]], 'a saved feedback without a journey ends the row');
+    assert.deepEqual(await of({}), [['none', null, 0], ['none', null, 0]], 'its own row is no other one');
+    // the journeys of that time, and the feedback that is only needed when one was not saved
+    const broken = await around({ others, broken: ['received_at >'] });
+    assert.deepEqual([broken.data.others, broken.moment.at], [null, T]);
+    assert.deepEqual([await of({ others, broken: ['FROM feedback f'] }), await of({ broken: ['FROM feedback f'] })], [null, [['none', null, 0], ['none', null, 0]]]);
 });
 
 test('without known the twin draws what was there, and gets nothing of the first part', async () => {
@@ -589,6 +606,15 @@ const text = (lines) => plain(lines).map((l) => { texts.push(l.text, l.proof); r
 // The title of a part says it in one line while it is folded (short). It never says more than the lines under it: this reads both as
 // somebody at the sheet does, for every made up record of this file
 const shorts = new Set(), some = (lines, re) => lines.some((l) => re.test(l.text));
+// The other sign offs: the title has the ones that were not saved, and says "no fault" only when there is no line about them
+const OTHERS = (l) => l.label === 'Sign offs' || l.name === 'Sign offs';
+function honestOthers({ lines, short }) {
+    const [line] = lines.filter(OTHERS);
+    if (!line) return assert.ok(!/other sign off|sign offs? before/.test(short), short);
+    assert.ok(!/no (open |other )?fault/.test(short), short);
+    const n = /(\d[\d,]*) (?:sign offs|others)/.exec(line.text), what = /no save on record|not saved/.exec(line.text);
+    if (what && !/are not in the record yet, so/.test(line.text)) assert.ok(short.includes(what[0]) && /sign off/.test(short) && (!n || short.includes(n[1])), line.text + ' | ' + short);
+}
 function honestThen({ lines, short }) {
     const named = lines.filter((l) => l.label === 'Fault'), quiet = named.filter((l) => /^Open since/.test(l.text) && /marked as a false alarm/.test(l.text)), live = named.filter((l) => !quiet.includes(l));
     const doubt = live.filter((l) => /not certain/.test(l.text)).length, open = live.filter((l) => /^Open since/.test(l.text)).length - doubt, says = Number((/^(\d+) faults? (?:was|were) open/.exec(short) || [])[1] || 0);
@@ -606,8 +632,8 @@ function honestThen({ lines, short }) {
     if (none && !record.some((l) => l.tone === 'none') && checks.every((l) => l.tone === 'none')) assert.match(short, /check|be read|a false alarm/);
 }
 function honestAfter({ lines, short, sub }) {
-    const faults = lines.filter((l) => l.id), isFound = (l) => /^(?:A check found it|It was only found out)/.test(l.text), end = lines.at(-1).text, own = lines.filter((l) => !l.name).slice(0, -1);
-    const before = new Set(faults.filter((l) => !isFound(l) && !/^Staff marked it/.test(l.text)).map((l) => l.id)), found = faults.filter(isFound), ids = new Set(found.map((l) => l.id).filter((id) => !before.has(id)));
+    const faults = lines.filter((l) => l.id), isFound = (l) => /^(?:A check found it|It was only found out)/.test(l.text), end = lines.at(-1).text, own = lines.filter((l) => !l.name && !OTHERS(l)).slice(0, -1);
+    const before = new Set(faults.filter((l) => !isFound(l) && !/^Staff marked it/.test(l.text)).map((l) => l.id)), found = faults.filter(isFound), ids = new Set(found.map((l) => l.id).filter((id) => !before.has(id))), looked = lines.filter((l) => l.name && !l.id && !OTHERS(l) && /needed a look/.test(l.text));
     // an outage that was over by then can have been found before the sign off too: nothing shows when it was written down
     const early = new Set(found.filter((l) => /so it was over before this sign off/.test(l.text)).map((l) => l.id).filter((id) => ids.has(id)));
     early.forEach((id) => { if (!found.some((l) => l.id === id && !/so it was over before this sign off/.test(l.text))) ids.delete(id); else early.delete(id); });
@@ -620,7 +646,10 @@ function honestAfter({ lines, short, sub }) {
     // "no fault was found" is only said when the last line says it, and never alone beside something that is missing
     const none = /no (?:other )?fault was found/.test(short);
     if (none) assert.ok(!inHour && !faults.some((l) => /^It got worse/.test(l.text)) && /no (?:other )?fault was found\./.test(end), short + ' | ' + end);
-    if (!ids.size && lines.some((l) => l.name && !l.id)) assert.match(short, /checks? failed/);
+    if (!ids.size && lines.some((l) => l.name && !l.id && !OTHERS(l) && !looked.includes(l))) assert.match(short, /checks? failed/);
+    // a check that needed a look is no fault, and the title has it only when nothing worse is there
+    if (/needed a look/.test(short)) assert.ok(looked.length && !ids.size && !/failed|not saved/.test(short), short);
+    if (none && looked.length) assert.match(short, /needed a look/);
     for (const why of ['could not be read', 'no history']) if (end.includes(why)) assert.ok(short.includes(why) || /not everything could be read/.test(short) || (why === 'no history' && /be read/.test(short)), why + ': ' + short);
     if (!ids.size && !own.length && /may be missing here/.test(end)) assert.match(short, /missing|not always on|no check|be read|no longer kept|no history|failed/);
     if (!ids.size && /Saving was not tested again/.test(end)) assert.ok(/saving was not tested again|missing|be read/.test(short) || !/no fault was found/.test(short), short);
@@ -637,6 +666,7 @@ function honest(made) {
     }
     honestThen(made[0]);
     honestAfter(made[1]);
+    made.forEach(honestOthers);
 }
 async function words(rows, t = rowOf(), options) {
     const answer = JSON.parse(JSON.stringify(await around({ traces: [sql(t)], ...rows }, options))); // as the page gets it
@@ -1172,9 +1202,9 @@ test('the title of the first part says in one line what its lines say, and never
     assert.deepEqual([live, bare('none'), bare('unread'), bare('none', with1), bare('unread', with1)], [[], 'some faults have no history in the record', 'the faults could not be read', '1 fault was open, and some have no history', '1 fault was open, and some could not be read']);
     // the rows of that time are deleted by now
     const late = { now: T + 200 * DAY }, gone = async (rows) => plain(page.past.parts(rowOf(), (await words(rows, rowOf(), late)).answer))[0].short, OLD = { oldest: { database: at(100000), kiosk: at(100000), walk: at(100000), snap: at(100000) } };
-    assert.deepEqual([await gone(OLD), await gone({ ...OLD, faults: [OPEN_1(-20, 'a')] })], ['the faults of that time are no longer kept', '1 fault was open, and others are no longer kept']);
+    assert.deepEqual([await gone(OLD), await gone({ ...OLD, faults: [OPEN_1(-20, 'a')] })], ['the faults of that time and the sign offs before it are no longer kept', '1 fault was open, and others are no longer kept']);
     late.now = T + 40 * DAY; // the checks are deleted earlier than the faults
-    assert.equal(await gone({ oldest: { ...OLD.oldest } }), 'the checks are no longer kept');
+    assert.equal(await gone({ oldest: { ...OLD.oldest } }), 'the checks and the sign offs before it are no longer kept');
 });
 
 // name, the rows, the title of the second part after "What happened after: ", the row, when it was read

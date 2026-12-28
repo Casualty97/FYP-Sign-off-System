@@ -44,6 +44,13 @@ async function inARow(rows, ever, to, savedAlone, run) {
     return { missed: last === null ? missed : missed.filter((row) => row.t > last + NEAR_MS), none, last, cut: !alone.rows.length && alone.cut !== null };
 }
 
+// what this server knows besides the table
+const here = {
+    recording: () => require('../trace/traceStore').tracingOn(),
+    savedAlone: (...args) => require('../trace/bothSides').savedAlone(...args),
+    held: (from, to) => ['unrecorded', 'unanswered'].reduce((sum, name) => sum + require('../trace/traceStore')[name](from, to), 0)
+};
+
 // The newest sign offs up to the last one that was saved. state:
 //   read    missed: the ones in a row without a save, newest first: [{ t, unknown }], at most 200. unknown: nobody saw the end, so
 //           it may be saved after all. any: whether there is any sign off on record. failedAt: the newest one without a save in ms,
@@ -112,7 +119,7 @@ const endOf = (r) => (r.save_ms === null || r.save_ms === undefined ? r.t + HELD
 // although its answer did not say so, and an error after the time that the visitor waits for it
 const foundLater = (r) => (r.save === 'saved' ? ['error', 'saved_late', 'save_unknown'].includes(r.outcome) : r.outcome === 'error' && Number(r.save_ms) >= LIMITS.visitor.forMs);
 
-async function others({ run, savedAlone, held, recording, own, at, until, now }) {
+async function others({ run, own, at, until, now, savedAlone = here.savedAlone, held = here.held, recording = here.recording }) {
     try {
         const to = Math.min(now, until), isOwn = (r) => r.id === own.id || (r.server === own.server && r.t === msOf(own.received_at));
         // while the hour is not over, a row ahead of now shows that the clock was set back
@@ -181,12 +188,7 @@ function createRealSaves({ recording, run, savedAlone, held, clock = Date.now, w
 }
 
 // on the pool of the Recent feedback list, so a save never waits for a connection because of it
-const { now } = createRealSaves({
-    recording: () => require('../trace/traceStore').tracingOn(),
-    run: async (sql, params) => (await require('../../core/db').sidePool('twin-feed', 2).promise().query(sql, params))[0],
-    savedAlone: (...args) => require('../trace/bothSides').savedAlone(...args),
-    held: (from, to) => ['unrecorded', 'unanswered'].reduce((sum, name) => sum + require('../trace/traceStore')[name](from, to), 0)
-});
+const { now } = createRealSaves({ ...here, run: async (sql, params) => (await require('../../core/db').sidePool('twin-feed', 2).promise().query(sql, params))[0] });
 
 module.exports = { read, count, others, createRealSaves, now, NEWEST, NEWEST_SQL, WINDOW_MAX };
 // <Jun Kai end>
