@@ -7919,19 +7919,19 @@ html:has(.inc-drawer[open]) { overflow: hidden; }
 #va-history-totals { margin-top: 0; white-space: nowrap; }
 #va-history-title:focus { outline: none; }
 #va-history-title:focus-visible { outline: 2px solid var(--theme-btn-primary-bg); outline-offset: 3px; border-radius: 3px; }
-/* in a card of 920 px or less (a laptop at 125 % zoom) the row still fits: narrower gaps, and a long account name may break */
+/* in a card of 920 px or less (a laptop at 125 % zoom) a row still fits: narrower gaps, and a long account name may break */
 #va-history-wrap { container-type: inline-size; }
 .va-who wbr { display: none; }
 @container (max-width: 920px) {
-    .va-history :is(th, td) { padding-left: 8px; padding-right: 8px; }
-    .va-history tr > :first-child { padding-left: 16px; }
+    .va-history:has(.va-who) :is(th, td) { padding-left: 8px; padding-right: 8px; }
+    .va-history:has(.va-who) tr > :first-child { padding-left: 16px; }
     .va-history .va-who { min-width: 106px; overflow-wrap: anywhere; }
     .va-who wbr { display: inline; }
 }
 @container (max-width: 760px) {
-    .va-history :is(th, td) { padding-left: 6px; padding-right: 6px; }
+    .va-history:has(.va-who) :is(th, td) { padding-left: 6px; padding-right: 6px; }
     .va-history .ui-actions { gap: 0; }
-    .va-history .ui-th-actions { width: 0; }
+    .va-history:has(.va-who) .ui-th-actions { width: 0; }
 }
 /* when the table scrolls sideways, the right edge fades while there is more to the right */
 #va-history-wrap.has-more { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 40px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 40px), transparent); }

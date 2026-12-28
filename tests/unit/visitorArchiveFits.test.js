@@ -60,8 +60,8 @@ test('a note in the History table is read whole and is not cut with dots', () =>
 test('the row gets narrower with its card and not only with the window', () => {
     assert.match(says('#va-history-wrap'), /container-type: inline-size;/);
     const inCard = (px) => new RegExp('@container \\(max-width: ' + px + 'px\\) \\{((?:[^{}]*\\{[^{}]*\\})*)').exec(css)[1].split('}').map((r) => r.replace(/\s+/g, ' ').trim()).filter(Boolean);
-    assert.deepEqual(inCard(920), ['.va-history :is(th, td) { padding-left: 8px; padding-right: 8px;', '.va-history tr > :first-child { padding-left: 16px;', '.va-history .va-who { min-width: 106px; overflow-wrap: anywhere;', '.va-who wbr { display: inline;']);
-    assert.deepEqual(inCard(760), ['.va-history :is(th, td) { padding-left: 6px; padding-right: 6px;', '.va-history .ui-actions { gap: 0;', '.va-history .ui-th-actions { width: 0;']);
+    assert.deepEqual(inCard(920), ['.va-history:has(.va-who) :is(th, td) { padding-left: 8px; padding-right: 8px;', '.va-history:has(.va-who) tr > :first-child { padding-left: 16px;', '.va-history .va-who { min-width: 106px; overflow-wrap: anywhere;', '.va-who wbr { display: inline;']);
+    assert.deepEqual(inCard(760), ['.va-history:has(.va-who) :is(th, td) { padding-left: 6px; padding-right: 6px;', '.va-history .ui-actions { gap: 0;', '.va-history:has(.va-who) .ui-th-actions { width: 0;']);
     // a wide card has the room, so a name is not split there
     assert.match(css, /\}\s*\.va-who wbr \{ display: none; \}\s*@container/);
 });
