@@ -168,6 +168,7 @@ const EMOJI = /[\p{Extended_Pictographic}\u{FE0F}\u{200D}]+\s*/gu;
 const inside = (sign, or = '') => `(?:[^${sign}\\n]|${sign}(?=[^"${sign}\\n]*[^\\s"'([{=:,@]${sign}(?!\\w)${or})){0,300}`, MYSQL = "'(?<=(?:Duplicate entry|value:|near) ').*";
 const QUOTED = new RegExp(`(?:${MYSQL}'(?= for (?:key|column|function)\\b| at line\\b|(?<=value: '.*)(?:\\n|$))|"${inside('"')}"|'(?<!\\w')${inside("'", "|(?<=\\w')\\w")}'(?!\\w))(?:(?:[^"'\\n]|(?<=\\w)'(?=\\w)){0,100} …$)?|${MYSQL}|["'](?<=^(?:.*\\W)?.)(?:.{100,}|.* …)$`, 'g');
 const MAY_NAME = /^(?=[^]*(?:@|%40|uploads|\.(?:png|jpe?g|gif|webp)\b))[^]*$/i; // the whole text, when it can hold an email address or a photo. Most have none, and the search takes long
+const BAD_JSON = /(?<=^.{0,300}, )(?:\.{3})?".*"(?:\.{3})?(?= is not valid JSON)/; // a piece of the text that was read, whose quotes can be cut in two
 const WIN_PATH = /(?<![A-Za-z])[A-Za-z]:[\\/][^\s"'`<>|()[\]{},;:]*/g;
 const POSIX_PATH = /(?<![\w.:/\\])\/(?:[\w.@%+-]+\/)+[\w.@%+-]*/g;
 // The lines of the kiosk that print a login name or a whole path, each up to the end that its kind has. Windows has the name of a person in a path, also with a blank in it, so any other path goes on up to its last \
@@ -186,12 +187,13 @@ const HEX_ID = /\b(?:0x[0-9a-f]+|(?=[0-9a-f]*[a-f])[0-9a-f]{8,})\b/gi;
 const ISO_TIME = /\b\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?\b|\b\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?\b/g;
 const NUMBER = /\d+(?:\.\d+)?/g;
 
+// what withoutPerson or firstLine gives, also without the quoted values, which can be of a visitor
+const withoutNames = (text) => text.replace(BAD_JSON, '"..."').replace(QUOTED, '"..."');
+
 // "Cannot open 'C:\x\y.txt' (code 42)" -> 'Cannot open "..." (code #)': the same kind of message always gives
 // the same template, so the log detector can count and recognise it
 function templateOf(message) {
-    return withoutPerson(String(message === undefined || message === null ? '' : message))
-        .replace(EMOJI, '')
-        .replace(QUOTED, '"..."')
+    return withoutNames(withoutPerson(String(message === undefined || message === null ? '' : message)).replace(EMOJI, ''))
         .replace(WIN_PATH, '<path>')
         .replace(POSIX_PATH, '<path>')
         .replace(UUID, '<id>')
@@ -1133,7 +1135,7 @@ function levels() {
 
 module.exports = {
     levels, K, H, D, M, B, FLOORS, DRIFT_FLOORS, SEVERITY_ORDER, DETECTOR_KEYS, SETTLE_SECONDS, LATENCY_FLOOR_MS, HOUR_DAYS, LEAD_MINUTES,
-    median, mad, robustZ, windowMean, sgtHour, sgtWeekday, sgtDayKey, templateOf, templateHash, firstLine, thin, namedTablets, markRounds, hoursText, shapeOf, levelsText, riseSpan,
+    median, mad, robustZ, windowMean, sgtHour, sgtWeekday, sgtDayKey, templateOf, templateHash, firstLine, thin, withoutNames, namedTablets, markRounds, hoursText, shapeOf, levelsText, riseSpan,
     asOpened, detectSpike, detectTimeOfDay, detectDrift, detectDisk, detectServices, detectTablets, detectLogs, runAll
 };
 // <Jun Kai end>

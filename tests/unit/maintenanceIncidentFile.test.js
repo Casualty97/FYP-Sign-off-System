@@ -74,6 +74,12 @@ test('a log entry shows only its first line, without the stack trace, the folder
     ]);
 });
 
+test('a log entry shows nothing that a visitor typed, because staff give the incident file to others', () => {
+    const lines = ["Error saving a visit: Duplicate entry 'Mary O'Brien' for key 'users.name'", 'Failed to send email to mary@visitor.test', "ENOENT: open 'uploads/photos/Mary_2026-01-02T10-11-12-123Z.png'", 'The email of sign off 812 failed after 30 seconds'];
+    const text = changesOf([], lines.map((message) => ({ at: at(10).toISOString(), level: 'error', message })), FROM, TO).map((r) => r.text).join(' | ');
+    assert.ok(!/Mary|Brien|visitor\.test/i.test(text) && text.includes('Error saving a visit: Duplicate entry "..."') && text.includes('sign off 812 failed after 30 seconds'), text);
+});
+
 test('a flood keeps only the newest 12 rows', () => {
     const logs = Array.from({ length: 20 }, (_, i) => ({ at: at(i).toISOString(), level: 'error', message: `Error ${i}` }));
     const rows = changesOf([], logs, FROM, TO);

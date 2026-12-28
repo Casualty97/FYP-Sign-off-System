@@ -215,6 +215,15 @@ test('the wait after logins that worked ends for one login when an email loses i
     const later = async () => { t.mock.timers.tick(MINUTE); const asked = checkEmail(true); await settle(3); t.mock.timers.tick(8000); return (await asked).cached; }; assert.deepEqual([await later(), await later(), await later(), login(() => true), await later(), current().code], [undefined, undefined, undefined, undefined, undefined, 'ready'], 'a repair shows after a minute too');
     assert.equal(nextLogin({ at: MORNING, again: 2 }, MORNING + 2 * MINUTE, MORNING - 1), new Date(MORNING + 15 * MINUTE).toISOString(), 'a line from before the login ends no wait'); });
 
+test('a login that ends late does not hide the one that runs, and a test email that failed asks for no new one', async (t) => {
+    const ends = [], kiosk = start(t, { file: ACCOUNT, verify: () => new Promise((resolve) => { ends.push(resolve); }) }), { checkEmail } = real('health/checks'), asked = [checkEmail(true)];
+    await settle(3); kiosk.write(account('second')); asked.push(checkEmail(true)); await settle(3);
+    ends[0](); await asked[0];
+    asked.push(checkEmail(true)); real('email/adminRoutes').recordTest(false); asked.push(checkEmail(true)); await settle(3);
+    assert.equal(ends.length, 2);
+    ends.forEach((end) => end()); await Promise.all(asked);
+});
+
 test('a mail server that says nothing for 15 seconds is a fault', async (t) => {
     const kiosk = start(t, { file: ACCOUNT, verify: () => new Promise(() => {}) }), asked = real('health/checks').checkEmail();
     await settle(3);
