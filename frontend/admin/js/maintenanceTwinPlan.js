@@ -133,6 +133,8 @@ const maintenanceTwinPlan = (() => {
             db: Object.assign(part(n.database), { em: 'MySQL' }),
             ai: part(n.ai),
             archive: part(n.archive),
+            // the server PC shows its load. It has words only when something is wrong with it, for example photos that cannot be saved
+            hw: ['warn', 'fail'].includes(n.pc && n.pc.s) ? { s: tone(n.pc.s), sub: n.pc.line && n.pc.line !== 'Unknown' ? n.pc.line : 'Needs a look' } : { s: 'off', sub: '' },
             email: part(n.email),
             // both screens come from the kiosk server, so they cannot load while it is down
             pledge: lost.has('pledge') ? { s: 'warn', sub: 'Kiosk server down' } : part(n.pledge),

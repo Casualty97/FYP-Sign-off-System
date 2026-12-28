@@ -304,9 +304,14 @@ async function lived(steps, late = 0) {
     const runs = [], seen = [], health = [{ check_key: 'disk', t: T - MIN, status: 'ok', summary: '' }], store = memoryStore();
     const engine = createEngine({ store, now: () => new Date(now), settings: () => ({ clearAfterMinutes: 10, cooldownMinutes: 30, intervalSeconds: 60, detectors: DETECTORS }),
         load: async () => ({ now, path: { runs, intervalSeconds: 300, lastRunAt: runs[runs.length - 1].at } }) });
-    const look = async (t) => {
+    const look = async (t, looked) => {
         const open = await store.listOpen(), run = runs[runs.length - 1];
         const nodes = verdict.nodes({ lastRun: run, faults: [] }, [{ key: 'disk', status: 'ok', summary: '' }], t);
+        // a check that passed since: the box goes by it, on the live page from the next look of the alarms on (miLook)
+        for (const inc of open) {
+            inc.over = run.steps[1].state === 'ok' && run.at > inc.opened_at;
+            if (inc.over && looked) assert.equal(engine.lookOf(inc), 'gone');
+        }
         tones(nodes, open);
         seen.push([t, boxes(nodes), ...open.map((inc) => noCount(inc.title) + ', ' + inc.severity)]);
     };
@@ -318,7 +323,7 @@ async function lived(steps, late = 0) {
         now = at + 40 * SEC;
         if (i >= late) await engine.tick();
         health.push({ check_key: 'disk', t: at + MIN, status: 'ok', summary: '' });
-        await look(at + MIN);
+        await look(at + MIN, i >= late);
     }
     const [inc] = await store.list({ status: 'all' }), saved = runs.map((r) => ({ t: Date.parse(r.at), row: checksLog.rowOf(r), step_detail: checksLog.detailOf(r) }));
     return { seen, rows: {

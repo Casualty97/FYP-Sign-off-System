@@ -23,10 +23,10 @@ function pageAt(now, answer) {
     const el = (name, more) => ({ name, hidden: true, disabled: false, textContent: '', innerHTML: '', dataset: {}, style: {}, classList: { toggle() {} }, on: {}, attr: {},
         setAttribute(k, v) { this.attr[k] = v; }, addEventListener(k, f) { this.on[k] = f; }, appendChild() {}, scrollIntoView() { log.push(`to ${name}`); },
         focus() { if (!this.disabled && !this.hidden) page.document.activeElement = this; }, querySelector: () => null, ...more });
-    const keys = Object.fromEntries(['before', 'worst', 'after'].map((k) => [k, el(k)]));
+    const keys = Object.fromEntries(['before', 'worst', 'after'].map((k) => [k, el(k)])), large = { 'mt-twin-large-title': el('title'), 'mt-twin-large-say': el('say'), 'mt-verdict': el('verdict', { textContent: 'Visitors can sign off.' }) };
     const page = vm.createContext({ console, matchMedia: () => ({ matches: true }), setInterval() {}, addEventListener() {}, clearTimeout() {}, setTimeout: (f) => waits.push(f),
         maintenanceDependencies: require('../../backend/features/maintenance/dependencies'), incidentText: String, incidentFind: () => null, incidentsDetail: new Map(), incidentsPageOpen: () => false,
-        document: { activeElement: null, addEventListener() {}, createElement: () => el('tag'), getElementById: () => null, querySelector: () => null },
+        document: { activeElement: null, addEventListener() {}, createElement: () => el('tag'), getElementById: (id) => large[id] || null, querySelector: () => null },
         incidentsFetch: async (url) => { const [, from, to] = /from=(\d+)&to=(\d+)/.exec(url).map(Number); log.push('read'); return { playback: { from, to, ...answer(from, to) } }; } });
     vm.runInContext(`Date = class extends Date { constructor(...given) { super(...(given.length ? given : [${now}])); } static now() { return ${now}; } };
         ${['maintenanceVerdict', 'maintenanceTwinPlan', 'maintenanceLanes', 'maintenancePlayback', 'signOffWords', 'maintenanceSubmissions', 'maintenanceIncidents', 'maintenance'].map(read).join('\n;\n')}
@@ -36,12 +36,12 @@ function pageAt(now, answer) {
     P.box = el('box');
     P.inc = el('inc', { querySelector: (s) => keys[/data-stop="(\w+)"/.exec(s)[1]] });
     mt.el = { play: P, twin: el('twin', { querySelector: () => el('stage') }), turn: el('turn'), note: el('note'), views: el('views'), view: { map: part('map'), twin: part('twin button') } };
-    const dots = [];
-    mt.twin = { stopMotion() {}, setBars() {}, setAvoid() {}, isShown: () => true, dotsBusy: () => [], dotIds: () => [], pulse: (plans, click) => { dots.push(plain(plans)); page.click = click; } };
+    const dots = [], painted = [];
+    mt.twin = { paint: (model) => painted.push(plain(model.parts)), stopMotion() {}, setBars() {}, setAvoid() {}, isShown: () => true, dotsBusy: () => [], dotIds: () => [], pulse: (plans, click) => { dots.push(plain(plans)); page.click = click; } };
     mt.twinLoad = Promise.resolve();
     page.mtFitHead = page.mtTwinStep = () => {};
     page.mtPlayWire();
-    return { page, mt, P, keys, log, dots, at: () => mt.play && mt.play.t, settle: () => waits.splice(0).forEach((f) => f()), focus: () => page.document.activeElement && page.document.activeElement.name };
+    return { page, mt, P, keys, log, dots, painted, large, at: () => mt.play && mt.play.t, settle: () => waits.splice(0).forEach((f) => f()), focus: () => page.document.activeElement && page.document.activeElement.name };
 }
 
 // ---- the incident ----
@@ -343,5 +343,54 @@ test('the buttons hand over the number of their own incident and its newest open
     f.page.run('mtPlayCan = () => false;');
     press(f.panel);
     assert.equal(f.page.run('went').length, 2, 'the 8 days ran out while the page was open');
+});
+
+// ---- what stands on the twin while there is no past moment to show, and in its larger view ----
+
+test('a playback that cannot be read, or that holds nothing, leaves no picture of now under the name of a past moment', async () => {
+    const words = (parts) => [...new Set(Object.values(parts).map((v) => v.s + ' ' + v.sub))], at = (answer) => { const p = pageAt(T, answer); p.mt.twinIn = {}; return p; }, end = async (answer) => { const p = at(answer); await p.page.mtPlayStart(); return p; };
+    const lost = await end(() => { throw new Error('no answer'); });
+    assert.equal(lost.P.say.textContent, 'Cannot reach the server. Go back to live and try again.');
+    assert.deepEqual(words(lost.painted.pop()), ['off Could not be read']);
+    lost.page.mtTwinRepaint(); // a poll that paints the page again
+    assert.deepEqual(words(lost.painted.pop()), ['off Could not be read']);
+    assert.deepEqual(words((await end(() => ({}))).painted.pop()), ['off Not recorded then']);
+    // a load that takes more than a moment
+    const slow = at(() => ({})); let go; slow.page.incidentsFetch = () => new Promise((done) => { go = done; });
+    const started = slow.page.mtPlayStart();
+    assert.equal(slow.painted.length, 0);
+    slow.settle();
+    assert.deepEqual(words(slow.painted.pop()), ['off Loading']);
+    go({ playback: { from: T - DAY, to: T, ...snaps(-10, -5) } });
+    await started;
+    assert.ok(!words(slow.painted.pop()).includes('off Loading'));
+    // the time is over after the playback was left, or after its answer came
+    for (const how of ['left', 'read']) {
+        const p = at(() => snaps(-10, -5)), run = p.page.mtPlayStart();
+        if (how === 'left') p.page.mtPlayEnd(); else await run;
+        p.painted.length = 0; p.settle();
+        assert.ok(!p.painted.some((parts) => words(parts).includes('off Loading')), how);
+    }
+});
+
+test('the larger view says that it shows a past moment, and that the sentence of the band is about now', async () => {
+    const p = pageAt(T, () => snaps(-10, -5)), said = () => [p.large['mt-twin-large-title'].textContent, p.large['mt-twin-large-say'].textContent];
+    p.page.mtTwinLargeSay();
+    assert.deepEqual(said(), ['Live twin', 'Visitors can sign off.']);
+    await p.page.mtPlayStart();
+    assert.deepEqual(said(), ['Playback of a past moment', 'Now: Visitors can sign off.']);
+    p.page.mtPlayEnd();
+    assert.deepEqual(said(), ['Live twin', 'Visitors can sign off.']);
+});
+
+test('the line under the twin says when the newest check had not found the fault any more, and what its worst moment is', async () => {
+    const kiosk = incident(12, 1, 13, 'Kiosk server down (2 checks in a row)', { kind: 'down', subject: 'kiosk' }), checks = (...list) => list.map(([m, status]) => ({ key: 'kiosk', t: T + m * MIN, status }));
+    const p = await opened({ ...snaps(-10, -5, 0, 5, 10, 15, 20), health: checks([-5, 'down'], [0, 'down'], [5, 'ok'], [10, 'ok']), incidents: [kiosk] });
+    assert.equal(p.P.say.textContent, 'The first saved moment after the incident opened. The newest check then did not find the fault any more. Saved moment 4 of 7 · Feedback could not be read');
+    p.page.mtPlayStop('worst');
+    assert.deepEqual([(p.at() - T) / MIN, p.P.say.textContent], [0, 'The failed check just before the incident opened. Saved moment 3 of 7 · Feedback could not be read']);
+    const fine = await opened({ ...snaps(-10, -5, 0, 5, 10, 15, 20), health: checks([5, 'ok']), incidents: [incident(12, 1, 13, 'Tablet A01 offline', { detector: 'tablets', kind: 'offline', subject: 'a01' })] });
+    fine.page.mtPlayStop('worst');
+    assert.match(fine.P.say.textContent, /^No check that was saved while the incident was open found a fault\. Saved moment 4 of 7/);
 });
 // <Jun Kai end>

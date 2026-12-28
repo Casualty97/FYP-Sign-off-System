@@ -97,6 +97,13 @@ const maintenancePlayback = (() => {
     }
     // the incident with this number as it was at its opening at, out of the loaded stretch, or null when the stretch does not hold it
     const openedAs = (data, id, at) => stateAt(data, at).incidents.find((inc) => String(inc.id) === String(id)) || null;
+    // A check of its own part that began after the opening found it working. The incident stays open until that has lasted a while, but
+    // the picture goes by the newest check, as on the live page. health and walk: the newest ones known at the moment (stateAt)
+    function overAt(inc, health, walk) {
+        const since = (at) => at > num(inc.openedAt), c = health.find((x) => x.key === inc.subject), s = list(walk && walk.steps).find((x) => x.key === inc.subject);
+        if (inc.detector === 'services') return !!c && since(Date.parse(c.checkedAt)) && (c.status === 'ok' || (inc.kind === 'down' && c.status === 'warn'));
+        return inc.detector === 'path' && !!s && s.state === 'ok' && since(num(walk.t));
+    }
     const quietAt = (inc, t) => inc.verdict === 'false-alarm' && Number.isFinite(num(inc.verdictAt)) && num(inc.verdictAt) <= t;
 
     // The state at t, in the shapes the live page uses: o (the overview: the last walk, the faults on the visitor path
@@ -120,10 +127,12 @@ const maintenancePlayback = (() => {
             const ep = inc && episodeAt(inc, t);
             if (ep) open.push(Object.assign({}, inc, { openedAt: ep.from, closedAt: ep.to }, saidAt(inc, t)));
         });
+        open.forEach((inc) => { inc.over = overAt(inc, health, walk); });
         // the same rules as the live faults (runner.js faults()): path incidents, one for each step
         const faults = open.filter((inc) => inc.detector === 'path' && inc.kind === 'fault' && inc.subject !== 'wall')
             .map((inc) => ({ step: inc.subject, severity: inc.severity, title: inc.title, since: new Date(num(inc.openedAt)).toISOString(), quiet: quietAt(inc, t) }));
         const kiosk = open.find((inc) => inc.detector === 'services' && inc.kind === 'down' && inc.subject === 'kiosk' && !quietAt(inc, t));
+        const kioskDown = kiosk ? { id: kiosk.id, since: new Date(num(kiosk.openedAt)).toISOString(), gone: kiosk.over } : null;
         // the snapshot of the health round then: the tablets, the wall screens and whether the kiosk was meant to be open
         const snap = latest(list(d.snaps).filter(Boolean), t, HEALTH_FOR_MS);
         const openKnown = !!(snap && (snap.open === true || snap.open === false));
@@ -142,10 +151,8 @@ const maintenancePlayback = (() => {
             state: walk.state,
             // the step, its state and (from migration 018 on) its reason were saved, but no times
             lastRun: { at: new Date(num(walk.t)).toISOString(), trigger: walk.trigger, state: walk.state, steps: list(walk.steps).map(stepOf) },
-            faults,
-            kioskDown: kiosk ? { id: kiosk.id, since: new Date(num(kiosk.openedAt)).toISOString() } : null,
-            alarms
-        } : { state: 'unknown', lastRun: null, faults, kioskDown: kiosk ? { id: kiosk.id, since: new Date(num(kiosk.openedAt)).toISOString() } : null, alarms };
+            faults, kioskDown, alarms
+        } : { state: 'unknown', lastRun: null, faults, kioskDown, alarms };
         return { at: t, o, health, missing, walk: !!walk, snap, openKnown, incidents: open.filter((inc) => !quietAt(inc, t)) };
     }
 
@@ -200,6 +207,23 @@ const maintenancePlayback = (() => {
         return best ? best.t : null;
     }
 
+    // The worst moment of an incident: the worst saved check or walk while it was open (up to end). An alarm needs two failed checks or
+    // more, so the only failed one can be from just before the opening: then that one counts, when it is of the incident's own part.
+    // how: 'lead' for such a one, 'fine' when no saved check of that time failed. null without any
+    function peakOf(d, inc, from, end) {
+        const opened = num(inc.openedAt), failed = (r) => (r.key ? r.key === inc.subject && inc.detector === 'services' : inc.detector === 'path' && list(r.steps).some((s) => s.key === inc.subject && RANK[s.state])) && RANK[r.status || r.state] > 0;
+        let best = null;
+        list(d.health).concat(list(d.walks)).forEach((r) => {
+            if (!r) return;
+            const t = knownOf(r), state = RANK[r.status || r.state], lead = t < opened, own = failed(r);
+            if (!Number.isFinite(t) || state === undefined || t >= end || t < from - (own ? STOP_NEAR_MS : 0)) return;
+            const rank = state * 4 + (own ? 2 : 0) + (lead ? 0 : 1);
+            // the first one while it was open, the last one before it
+            if (!best || rank > best.rank || (rank === best.rank && (lead ? t > best.t : t < best.t))) best = { t, rank, how: lead ? 'lead' : state ? '' : 'fine' };
+        });
+        return best;
+    }
+
     // The three fixed stops of an incident, to compare the time before, during and after it: 5 minutes before it
     // opened, its worst saved moment while it was open, and 5 minutes after it closed. Each one lands on a saved
     // snapshot on its own side of the incident, at most STOP_NEAR_MS from the time it aims at, so a gap in the saving
@@ -225,15 +249,9 @@ const maintenancePlayback = (() => {
         // the worst saved check or walk while it was open (up to the end of the loaded stretch while it is still open),
         // when a snapshot near it says how the kiosk was. The stop is the failed check, because the nearest snapshot can be from before it
         const end = Number.isFinite(closed) ? closed : to;
-        const peak = Number.isFinite(opened) && Number.isFinite(from) ? worst(d, Math.max(opened, from), end, knownOf) : null;
-        if (Number.isFinite(peak)) {
-            out.push(stop('worst', peak, () => {
-                let best = null;
-                for (const t of snaps) {
-                    if (t >= opened && t <= end && Math.abs(t - peak) <= STOP_NEAR_MS && (best === null || Math.abs(t - peak) < Math.abs(best - peak))) best = t;
-                }
-                return best === null ? null : peak;
-            }));
+        const peak = Number.isFinite(opened) && Number.isFinite(from) ? peakOf(d, inc, Math.max(opened, from), end) : null;
+        if (peak) {
+            out.push({ ...stop('worst', peak.t, () => (snaps.some((t) => t >= Math.min(opened, peak.t) && t <= end && Math.abs(t - peak.t) <= STOP_NEAR_MS) ? peak.t : null)), how: peak.how });
         } else {
             const gone = Number.isFinite(opened) && (Number.isFinite(closed) ? closed : now) < now - KEEP_MS;
             // an incident wholly outside the loaded stretch is looked for in the stretch around its opening
@@ -252,6 +270,14 @@ const maintenancePlayback = (() => {
     // The twin model at t: the map's boxes from maintenanceVerdict.nodes with t as now, coloured by the incidents open
     // then (tones is the page's mtIncidentTones, given that list), then the same model as the live twin. The parts with
     // nothing saved say so.
+    // the twin while there is no past moment to draw: every part grey with the same word, so the picture of now does not stand there
+    // under the name of a past one
+    function blank(word) {
+        const parts = model({}, 0).twin.parts;
+        Object.keys(parts).forEach((k) => { parts[k] = { ...parts[k], s: 'off', sub: word }; });
+        return { parts, cut: false };
+    }
+
     // the snapshot's tablets as the tablet check the live twin reads (health/checks.js), with "last seen" counted from t
     function snapTablets(tab, t) {
         const devices = list(tab.stands).filter((d) => d && typeof d === 'object').map((d) => {
@@ -345,6 +371,6 @@ const maintenancePlayback = (() => {
             : alarms === 'detector-off' ? 'The Visitor path check alarm was off then'
                 : 'Whether fault alarms were on was not saved then';
 
-    return { stateAt, loadAt, stops, withStop, gaps, nearest, worst, incidentStops, model, faultName, pinAt, openedAs, journeysAt, journeysSay, journeyTimes, alarmsSay, NOT_SAVED, LOAD_FOR_MS, HEALTH_FOR_MS, MAIL_FOR_MS, WALK_FOR_MS, GAP_MS };
+    return { stateAt, loadAt, blank, stops, withStop, gaps, nearest, worst, incidentStops, model, faultName, pinAt, openedAs, journeysAt, journeysSay, journeyTimes, alarmsSay, NOT_SAVED, LOAD_FOR_MS, HEALTH_FOR_MS, MAIL_FOR_MS, WALK_FOR_MS, GAP_MS };
 })();
 // <Jun Kai end>
