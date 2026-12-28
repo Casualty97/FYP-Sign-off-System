@@ -368,4 +368,4 @@ async function runAll({ refreshEmail = false, skip = [] } = {}) {
     };
 }
 
-module.exports = { runAll, checkDatabase, checkOllama, checkDisk, checkKiosk, checkEmail, newestEmail: () => mailAccount.newestCheck()?.check, checkServer, checkTablets, checkAutomation, OLLAMA_URL };
+module.exports = { runAll, checkDatabase, checkOllama, checkDisk, checkKiosk, checkEmail, newestEmail: () => mailAccount.newestCheck()?.check, checkServer, checkTablets, checkAutomation, OLLAMA_URL, EMAIL_CACHE_MS };

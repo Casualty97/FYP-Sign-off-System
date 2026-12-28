@@ -836,6 +836,11 @@ async function archiveStep(cookie) {
           const right = said !== '' && /^(wall-[a-z]+|landing|not-seen|on-tree|was-on|bare|hidden|no-tree)$/.test(now.leaf.key);
           return (right && !/could not be read|not in the database|word list|not saved|undefined/.test(said)) || said || r.text.slice(0, 160);
         }, { headers: { cookie } });
+        // every read of the time around it runs on this database: one that fails would be null, or missing in oldest and starts
+        if (cookie && leaf) await expect('the time around the new visitor can be read, each part of it', `${BASE}/api/admin/twin/around?of=${leaf.id}`, (r) => {
+          const d = r.body && r.body.moment && r.body.data;
+          return (d && ['health', 'walks', 'snaps', 'incidents'].every((key) => Array.isArray(d[key])) && Object.keys(d.oldest).length === 4 && d.starts === true) || r.text.slice(0, 200);
+        }, { headers: { cookie } });
         // <Jun Kai end>
       }
       // <Jun Kai start>
