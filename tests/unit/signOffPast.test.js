@@ -296,8 +296,11 @@ const FOUND_BY = [
     ['a round that can have begun before it is not one after it', { faults: [on(KIOSK, 9, -5)], health: looks('kiosk', [-5], [0.2], [9]) }, [-5, 9]],
     ['a mail answer that can be from before it', { faults: [on(MAILS, 9, -10)], health: looks('email', [-10], [3], [9]) }, [-10, 9]],
     ['a check every 30 minutes', { faults: [on({ ...SAVE, subject: 'start' }, 31, -29)], walks: runs('start', [-29], [1], [31]) }, [-29, 1]],
+    ['one that ran in the second of the sign off is one check, not two', { faults: [on({ ...SAVE, subject: 'start' }, 31, -29)], walks: runs('start', [-29], [-0.01], [31]) }, [-0, 31]],
+    ['one that began in the second before it and ended after it', { faults: [on({ ...SAVE, subject: 'start' }, 31, -29)], walks: runs('start', [-29], [-0.005], [31]) }, [-29, -0]],
     ['the row of the first one was not written', { faults: [on(KIOSK, 9, -5)], health: looks('kiosk', [4], [9]) }, [-5, 4]],
     ['a slow database, and a check that got no answer in between', { faults: [on(SLOW, 9, -3)], health: looks('database', [-3, 'ok'], [2], [4, 'ok'], [9, 'ok']) }, [-3, 4]],
+    ['a slow database, and its opening is stored with the next full second', { faults: [on(SLOW, 4, -3)], health: looks('database', [-3, 'ok'], [4 + 0.5 / 60, 'ok']) }, [-3, 4]],
     ['an outage has its first and its last one', away(-5, 4, { seen: at(3) }), [-5, 3]],
     ['an outage whose last one is not known', away(-5, 14, { seen: at(30) }), [-5, null]],
     ['a wall has one time for all of it', { faults: [on(WALL, 5, -6)] }, undefined]
@@ -305,6 +308,11 @@ const FOUND_BY = [
 for (const [name, rows, want] of FOUND_BY) test(`the checks before and after the sign off that found a fault: ${name}`, async () => {
     const { data } = await around({ traces: [{ ...SIGN_OFF, ...FAILED }], health: [], ...rows }, { of: `t9-${T0}` }), [s] = data.incidents[0].stretches;
     assert.deepEqual([s.during, s.found && s.found.map((t) => t && Math.round(minutes(t) * 10) / 10)], [true, want]);
+});
+
+test('one check in the second of the sign off, and the one after it left no row: nobody knows', async () => {
+    const { after } = await words({ faults: [on({ ...SAVE, subject: 'start' }, 31, -29)], walks: runs('start', [-29], [-0.01]) });
+    assert.match(after.find((l) => l.includes('A check found it.')), /It had begun by 10:01 am\. The last check that failed ran at 10:29 am\. So nobody knows whether it was there at this sign off\. It is not closed\.$/);
 });
 
 // a start that was not kept: only a check of the same part that was fine after the sign off shows that the fault came later
@@ -602,6 +610,8 @@ test('in words, a fault that closed by itself: the checks had not found it any m
     for (const detector of ['tablets', 'logs', 'spike']) assert.equal(await ended({ detector }), SELF, detector);
     assert.equal(await ended(WALL), SELF);
     for (const what of [KIOSK, { kind: 'slow' }, { detector: 'disk' }]) assert.equal(await ended(what), GONE, 'it stays open until a check has looked');
+    const staff = await words({ faults: [fault([opened(at(-20), 'x'), ev(at(20), 'resolved', {})], { detector: 'tablets' })] });
+    assert.equal(staff.after[0], 'x | Staff closed it.', 'only a closing by the checks needs one that looked');
     const before = await words({ faults: [fault([opened(at(-20), 'x'), closed(at(-5))], { detector: 'tablets' })] });
     assert.equal(before.faults[0], 'x | It had been closed at 10:25 am by the kiosk itself.');
 });
@@ -825,6 +835,8 @@ test('the time of the second part: until now with its clock, and what came later
     assert.deepEqual([await sub(rowOf(), at(5)), await sub(rowOf(), at(60)), await sub(rowOf(), at(62))], ['Until now, 10:35 am.', 'Until now, 11:30 am.', 'Until 11:30 am.']);
     assert.equal(await sub(rowOf({ wall3d_at: iso(at(90)) })), 'Until 11:30 am, and what came later about this sign off.');
     const [then] = await parts(steady(), rowOf(LATE));
+    const CAUSE = 'Whether a fault was there at this sign off comes from its times. It does not say that one led to the other.';
+    assert.deepEqual([(await parts({ ...steady(), faults: [on(KIOSK, 10, 5)] }))[1].how, (await parts(steady()))[1].how], [CAUSE, '']);
     assert.deepEqual([then.sub, then.lines[0].tone, /the time the sign off arrived\. /.test(then.how)], ['What the kiosk had found out when the sign off arrived.', 'none', true]);
 });
 
