@@ -102,7 +102,8 @@ function slowSay(t, usual) {
 // ---- "Find a sign off" (maintenanceFind.js) ----
 
 const soFormat = (options) => { const format = new Intl.DateTimeFormat('en-SG', { timeZone: 'Asia/Singapore', ...options }); return (ms) => format.format(ms); };
-const soDate = soFormat({ day: 'numeric', month: 'short' }), soTime = soFormat({ hour: 'numeric', minute: '2-digit', hour12: true });
+const soDate = soFormat({ day: 'numeric', month: 'short' });
+const soTime = soFormat({ hour: 'numeric', minute: '2-digit', hour12: true });
 const soSeconds = soFormat({ hour: 'numeric', minute: '2-digit', second: '2-digit', hour12: true });
 // a time of the day that is looked at (ref) needs no date
 const soDateOf = (ms, ref) => (soDay(ms) === soDay(ref) ? '' : soDate(ms));
@@ -132,9 +133,22 @@ const SO_HOLE = {
     update: 'an update ran and was put back. The kiosk was stopped for a part of it, and a form sent while it was stopped did not arrive.',
     nothing: 'nothing was recorded. The kiosk may have been off or without its database, or its clock was changed. So a form sent then may have left no record.'
 };
-function holeText(hole, ref) {
+// told: the reason stands above the list already (soFold), so it is not said again
+function holeText(hole, ref, told) {
     const from = soWhen(hole.from, ref), to = soWhen(hole.to, ref);
-    return (from === to ? 'Around ' + from : from + ' to ' + to) + ': ' + SO_HOLE[hole.why];
+    return (from === to ? 'Around ' + from : from + ' to ' + to) + ': ' + (told && hole.why === 'nothing' ? 'nothing was recorded.' : SO_HOLE[hole.why]);
+}
+
+// More than SO_FEW stretches of which only the missing checks are known: one sentence for all of them, and only the longest one stays
+// in the list, and the one that was asked about: at is in it, or it is the nearest one within 15 minutes. Gives [the sentence or '',
+// the stretches of the list]
+const SO_FEW = 3;
+function soFold(holes, ref, at) {
+    const bare = holes.filter((h) => h.why === 'nothing'), long = Math.max(...bare.map((h) => h.to - h.from)), most = bare.find((h) => h.to - h.from === long);
+    const off = (h) => Math.max(h.from - at, at - h.to), here = bare.find((h) => off(h) <= 15 * 60000 && bare.every((o) => off(h) <= off(o)));
+    if (bare.length <= SO_FEW) return ['', holes];
+    return [bare.length + ' stretches between ' + soWhen(Math.min(...bare.map((h) => h.from)), ref) + ' and ' + soWhen(Math.max(...bare.map((h) => h.to)), ref) + ' have no record, the longest of '
+        + (long < 90 * 60000 ? Math.ceil(long / 60000) + ' min.' : Math.ceil(long / 3600000) + ' h.') + SO_HOLE.nothing.slice(SO_HOLE.nothing.indexOf('.') + 1), holes.filter((h) => h.why !== 'nothing' || h === most || h === here)];
 }
 
 // what is not known about the stretches without a record
@@ -142,7 +156,8 @@ const soRecording = (recording) => (!recording ? 'Whether the kiosk was recordin
 
 const SO_OFF = 'The steps of new sign offs are not written down now, because that is switched off on the server. The feedback itself is still saved.';
 // The row of a sign off is written when it is over, up to a minute after the screen of the visitor left
-const soSaving = ({ at, to, off }) => (!off && miMs(at) - to < 120000 ? 'A sign off that is still being saved is not listed yet. Search again in a minute.' : '');
+const SO_AGAIN = 'search again'; // a button in the sheet
+const soSaving = ({ at, to, off }) => (!off && miMs(at) - to < 120000 ? 'A sign off is listed once it is saved. If the visitor has only just signed off, ' + SO_AGAIN + ' in a minute.' : '');
 // The answer when no sign off is recorded between from and to, from the answer of the server (GET /api/admin/twin/find). It
 // tells what is recorded about that time, says what could not be read, and never that nobody came. moment: the time that was
 // asked for, or the end of a stretch

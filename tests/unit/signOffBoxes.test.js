@@ -262,6 +262,23 @@ test('"Show in the live twin" closes the sheet and opens the playback at that mo
     assert.deepEqual([p.told()[0].length, p.run('rf.play')], [2, null]);
 });
 
+test('"Show in the live twin" in a journey that was opened from the search closes the search too', async () => {
+    const p = withPlayer(), at = T0 + 75, open = async (n) => { p.show(row()); p.run("rf.find = { opener: { focus() { went2.push('the button of the search'); } } }"); await p.asks[n].ok(answer()); };
+    const after = () => [p.dialog.open, p.told()[0].length, ...JSON.parse(p.run('JSON.stringify([went2.splice(0), rf.find === null, rf.play])'))];
+    p.run("var went2 = []; function rfFindBack() { went2.push('the list'); }");
+    await open(0);
+    p.click('twin');
+    assert.deepEqual([after(), p.told()[0]], [[false, 1, [], true, null], [[9, at]]]);
+    // the moment is not kept any more: nothing opens, and the keyboard goes back to where the search was opened
+    await open(1);
+    p.run('can = false');
+    p.click('twin');
+    assert.deepEqual(after(), [false, 2, ['the button of the search'], true, null]);
+    await open(2);
+    p.run('rfClose()');
+    assert.deepEqual(after(), [true, 2, ['the list'], false, null]);
+});
+
 test('the clock of this PC changes nothing in the two parts, and the page loads their words after the ones they need', async () => {
     const p = sheet();
     p.show(row());
