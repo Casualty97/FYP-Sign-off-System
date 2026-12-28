@@ -210,8 +210,9 @@ const keptOf = ({ seen, ...answer }, at) => ({ code: answer.detail.code, status:
 async function lookAgain(kept = mailAccount.newestCheck(), at = Date.now()) { if (kept?.login) return Object.assign(kept, keptOf(await sendsToo(kept.login, kept), at));
     // After a login that failed an email of a visitor can go out all the same: then the mail server may work again, and a new login tells it at once. It ends a pause only once (early in email/state.js), because the other server can still send all the time while this login keeps failing
     const pause = mailAccount.nextLogin(kept), went = kept && Object.hasOwn(FAULTS, kept.code) && !(pause && kept.early) && await wentSince(kept.at);
-    if (went && mailAccount.newestCheck() === kept) await loginNow(kept, false, Boolean(pause)); return went ? mailAccount.newestCheck() || kept : kept; }
-let started = 0, running = null;
+    if (went && mailAccount.newestCheck() === kept) await loginNow(kept, false, Boolean(pause)); return went ? mailAccount.newestCheck() || kept : kept; } let running = null; // running: a login that has not ended yet
+
+let started = 0;
 async function checkEmail(force = false, background = false) {
     const kept = mailAccount.newestCheck();
     // nextAt: while it waits (nextLogin in email/state.js) also a forced call gets the last answer
