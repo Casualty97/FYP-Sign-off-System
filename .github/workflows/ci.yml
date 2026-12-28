@@ -110,6 +110,7 @@ jobs:
               - 'backend/core/jsonFile.js'
               - 'backend/core/dbErrors.js'
               - 'backend/core/commitCheck.js'
+              - 'backend/core/answerLimit.js'
               - 'backend/core/readGuard.js'
               - 'backend/core/requestFaults.js'
               - 'backend/core/traceContext.js'

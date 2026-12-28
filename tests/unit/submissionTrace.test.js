@@ -28,7 +28,7 @@ const connection = () => ({
     beginTransaction(callback) { answer(() => callback(null)); },
     commit(callback) { answer(() => callback(null)); },
     rollback(callback) { answer(() => callback()); },
-    release() {}
+    release() {}, stream: { bytesRead: 0, destroy() {} }
 });
 let poolsMade = 0;
 let loaded = false;

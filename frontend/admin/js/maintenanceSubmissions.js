@@ -72,7 +72,7 @@ function rfSaveState(t) {
 }
 
 // how a submission ended: the dot, the pill of the journey and the short line of the card. saved is null when nobody saw
-// how the save ended: the visitor's screen left while it was still going on, or the connection to the database broke
+// how the save ended: the visitor's screen left while it was still going on, or the database did not confirm it
 function rfOutcome(t) {
     const state = rfSaveState(t);
     const w2 = rfMs(t.wall2d_ms) !== null, w3 = rfMs(t.wall3d_ms) !== null;
@@ -355,6 +355,7 @@ function rfLeave() {
     if (!dialog || !dialog.open) return;
     rf.leaving = true;
     dialog.close();
+    if (typeof uiDropQuestions === 'function') uiDropQuestions(); // a question about it goes with it
 }
 
 // The browser sends its close event only with the next picture it draws, and by then another journey can be open: that
@@ -438,9 +439,12 @@ function rfSheet(t) {
         + ' "The wall" is any open page with the tree of this year at the address of the kiosk server. What its screen shows is not recorded.</p></details>' + rfReplayButton();
 }
 
+// what the page knows about an email belongs to one sign off. Its number can be given again after the table was emptied
+const rfMailKey = (t) => t.feedback_id + ' ' + miMs(t.received_at);
+
 // the line of the email, with what this page knows and the server's line does not say yet: an email that was sent again
 function rfMail(t) {
-    const { email } = rf.now || {}, mail = rf.mails.get(String(t.feedback_id));
+    const { email } = rf.now || {}, mail = rf.mails.get(rfMailKey(t));
     // what the server says by now comes first: it went out, or the failed try is written down. Why nothing was sent stays, also
     // when it cannot be sent again now
     if (!mail || !email || email.ok || (mail.had !== undefined && (email.tried || null) !== mail.had)) return { email };
@@ -461,7 +465,7 @@ function rfServer(t, total) {
     const steps = RF_STAGES.map(([key, field, name, hint]) => ({
         key, name, ms: rfMs(t[field]), none: key === 'reply' && gone ? 'not sent' : 'not recorded',
         hint: key === 'save' && t.outcome === 'daily_limit' ? 'Checked the daily limit, which was already reached'
-            : key === 'save' && t.outcome === 'save_unknown' ? 'The connection to the database broke before it confirmed the save'
+            : key === 'save' && t.outcome === 'save_unknown' ? 'The database did not confirm the save'
             : key === 'save' && state === 'not-saved' ? 'Ended without a save'
             : key === 'save' && state === 'unknown' ? 'How it ended was not recorded'
             : key === 'reply' && gone ? "The connection to the visitor's screen ended before the answer had gone out"
