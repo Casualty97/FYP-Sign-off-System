@@ -89,7 +89,8 @@ test('nothing changed since the window looked: the file goes', async () => {
     assert.deepEqual([(await removeFile(id, { there: 3 })).status, stateOf(id), zips()], [200, 'deleted', 0]);
 });
 
-test('the records are being deleted at this moment: the file waits for the end of that deletion', async () => {
+test('the records are being deleted at this moment: the file waits for the end of that deletion', async (t) => {
+    clockStands(t);
     const id = await saved();
     let end;
     const held = new Promise((resolve) => { db.onCommit = (commit, rollback) => { end = { commit, rollback }; resolve(); }; });
@@ -122,6 +123,8 @@ async function takeTurn(kind) {
     return { end };
 }
 const deleteRecords = (ids = [1, 2, 3]) => new Promise((resolve) => { deletedCounts.deleteWhere('feedback', 'id IN (?)', [ids], (error, count) => resolve(error ? deletedCounts.deleteFailure(error) || error : count)); });
+// a slow PC is no long wait: the clock of the waits stands still
+const clockStands = (t) => { const now = performance.now(); t.mock.method(performance, 'now', () => now); };
 const signOffs = () => db.rows('SELECT id FROM feedback').length;
 
 test('a deletion that takes long: the file is not deleted, and the answer says why', async () => {
@@ -137,7 +140,8 @@ test('a deletion that takes long: the file is not deleted, and the answer says w
     assert.deepEqual([await deleteRecords(), signOffs()], [3, 0]);
 });
 
-test('the file and its records are deleted at the same moment: one of them always stays', async () => {
+test('the file and its records are deleted at the same moment: one of them always stays', async (t) => {
+    clockStands(t);
     const seen = new Set();
     for (let trial = 0; trial < 24; trial++) {
         const id = await saved();
@@ -305,7 +309,8 @@ test('how long each deletion waits for its turn', async (t) => {
     turn.end();
 });
 
-test('two admins delete the same file: the second one is told that it is gone, and nothing else', async () => {
+test('two admins delete the same file: the second one is told that it is gone, and nothing else', async (t) => {
+    clockStands(t);
     for (const there of [3, 0]) {
         const id = await saved();
         const answers = await Promise.all([removeFile(id, { there }), removeFile(id, { there })]);
