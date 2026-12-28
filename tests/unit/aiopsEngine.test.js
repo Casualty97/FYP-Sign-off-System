@@ -409,6 +409,16 @@ test('an outage too short for two failed checks gets its incident from the quest
             await s.minutes(3);
             assert.deepEqual(await all(), one);
             assert.deepEqual((await s.store.list({ status: 'all' })).map((i) => i.occurrences), [1]);
+            // with the detection or its Services detector off nothing is written, and not later either
+            for (const off of [conf, conf.detectors.services]) {
+                const t = s.now() + 10 * 1000;
+                off.enabled = false;
+                outage = { ...outage, since: t, until: t + 40 * 1000, lastFailedAt: t + 37 * 1000 };
+                await s.minutes(2);
+                off.enabled = true;
+                await s.minutes(1);
+                assert.deepEqual(await all(), one);
+            }
         });
     } finally { s.cleanup(); }
 });
