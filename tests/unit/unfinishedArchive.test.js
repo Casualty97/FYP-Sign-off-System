@@ -372,7 +372,7 @@ test('the records in the zip cannot be read: its manifest still says whose it is
 test('files that hang when they are read: every delete is refused in time, and the server still reads its other files', { skip: process.platform === 'win32' }, async () => {
     fresh();
     const { execFileSync } = require('node:child_process');
-    leftFiles.LIMITS.ownMs = 1500;
+    leftFiles.LIMITS.ownMs = 400;
     try {
         for (const [status, state] of [['done', 'present'], ['failed', 'partial']]) {
             for (let i = 0; i < 5; i++) {
@@ -386,14 +386,14 @@ test('files that hang when they are read: every delete is refused in time, and t
                 assert.throws(() => fs.openSync(path.join(ZIPS, name), fs.constants.O_WRONLY | fs.constants.O_NONBLOCK), { code: 'ENXIO' }, 'nobody reads it any more');
             }
         }
-        // the disk answers with a fault: that is not "there is no such file"
-        const loop = path.join(ZIPS, 'loop.zip');
-        fs.symlinkSync(loop, loop);
-        assert.deepEqual(await leftFiles.whose({ folder: ZIPS, file_name: 'loop.zip' }), { gone: false, own: null });
-        assert.deepEqual(await leftFiles.whose({ folder: ZIPS, file_name: 'nothing.zip' }), { gone: true, own: null });
         const read = await Promise.race([fs.promises.readFile(__filename, 'utf8'), new Promise((done) => { setTimeout(done, 3000, 'no answer').unref(); })]);
         assert.match(read, /^\/\/ Owner/);
     } finally { leftFiles.LIMITS.ownMs = 20 * 1000; }
+    // the disk answers with a fault: that is not "there is no such file"
+    const loop = path.join(ZIPS, 'loop.zip');
+    fs.symlinkSync(loop, loop);
+    assert.deepEqual(await leftFiles.whose({ folder: ZIPS, file_name: 'loop.zip' }), { gone: false, own: null });
+    assert.deepEqual(await leftFiles.whose({ folder: ZIPS, file_name: 'nothing.zip' }), { gone: true, own: null });
 });
 
 // every question to the disk about the folder waits for ever, as with a stick that hangs
