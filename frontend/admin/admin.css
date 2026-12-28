@@ -11431,6 +11431,12 @@ dialog.rf-sheet.is-closing::backdrop { animation: rf-fade-out 0.15s ease-in forw
 }
 /* two links in the head of a card: the last one keeps its place at the right edge */
 .mt-feed-top .ui-link ~ .ui-link { margin-left: 8px; }
+/* a phone: the two links of Recent feedback stand on a line of their own, so the heading stays in one line */
+@media (max-width: 420px) {
+    .mt-sign .mt-feed-top { flex-wrap: wrap; row-gap: 2px; }
+    .mt-sign .rf-live { flex: 1 0 calc(100% - 140px); }
+    #mt-sign-find { margin-left: 0; }
+}
 /* "Show all 40" beside the words of the playback that count them */
 .mt-play-open.mt-play-all { margin-left: 0; }
 /* the step by step help for a slow database (maintenanceGuide.js). A lead is amber and never red. A check without a

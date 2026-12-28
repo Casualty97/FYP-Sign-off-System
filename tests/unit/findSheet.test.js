@@ -802,6 +802,7 @@ test('nothing about the visitor is in the list, and the page has the two buttons
     const css = fs.readFileSync(path.join(ROOT, 'frontend/admin/admin.css'), 'utf8').replace(/\r\n/g, '\n');
     assert.match(css, /\n@media \(max-width: 1340px\) \{\n(?: {4}.*\n)* {4}#mt-find \{ display: none; \}\n\}/);
     assert.doesNotMatch(css, /#mt-sign-find[^{]*\{[^}]*display/);
+    assert.match(css, /\n@media \(max-width: 420px\) \{\n {4}\.mt-sign \.mt-feed-top \{ flex-wrap: wrap;/, 'a phone gives the two links a line of their own');
     const at = ['signOffWords', 'maintenanceSubmissions', 'maintenanceSignOff', 'maintenanceFind'].map((name) => html.indexOf(`/${name}.js"`));
     assert.ok(at.every((i) => i > 0) && at.join() === [...at].sort((a, b) => a - b).join(), 'in the order they need each other');
 });
