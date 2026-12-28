@@ -179,5 +179,5 @@ function emailForLog(value) {
     return `${text.slice(0, Math.min(2, at))}***${text.slice(at)}`;
 }
 
-module.exports = { setupLogging, captureEvents, keep, onPurpose, eventFile, withoutVisitor, codesOf, forLog, emailForLog };
+module.exports = { setupLogging, captureEvents, keep, onPurpose, eventFile, withoutVisitor, withoutEmails, codesOf, forLog, emailForLog };
 // <Jun Kai end>

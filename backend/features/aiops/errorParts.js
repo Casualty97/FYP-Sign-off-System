@@ -15,7 +15,7 @@ const DATABASE = ['ER_ACCESS_DENIED_ERROR', 'ER_DBACCESS_DENIED_ERROR', 'ER_NOT_
 // event: as core/log.js keeps it. An older line has no code of its own, but its text can begin with one ("ER_NO_SUCH_TABLE: ...")
 function partOf(event) {
     const text = String(event.message || '').replace(/^[^A-Za-z]+/, ''), code = event.code || /^(?:Error: )?([A-Z][A-Z0-9_]{2,60}):/.exec(text)?.[1] || '';
-    if (ROOM.includes(code) || FULL.test(text)) return 'room'; // also while an email is sent: the full drive is the cause
+    if (ROOM.includes(code) || (/ENOSPC|full|space|28/i.test(text) && FULL.test(text))) return 'room'; // also while an email is sent: the full drive is the cause
     if (EMAIL_LINES.some((start) => text.startsWith(start))) return 'email'; if (UPDATE.includes(code)) return 'update';
     // the kiosk's own words for it (core/readGuard.js and answerLimit.js). The mail server and others have the same code
     if (code === 'ETIMEDOUT' && /(?:^|: )(?:The database (?:does not answer|did not answer|has not yet answered)|MySQL gave no answer)/.test(text)) return 'database';
@@ -25,11 +25,11 @@ function partOf(event) {
 }
 // The kinds of error lines, the biggest first: { line (cleaned), count, part, at (the newest one, ms), code (the newest one, "EMESSAGE 552", or null) }
 function kindsOf(events) {
-    const { templateOf, firstLine } = require('./detectors'), seen = new Map(), kinds = new Map(); // here, because detectors.js uses this file too
+    const { templateOf } = require('./detectors'), seen = new Map(), kinds = new Map(); // here, because detectors.js uses this file too
     for (const event of [...events].sort((a, b) => (a.at > b.at) - (a.at < b.at))) {
-        const first = firstLine(event.message), key = `${first.replace(/\d/g, '0')}\n${event.code} ${event.fatal} ${first.includes(' 28')}`; // a flood has 50,000 lines: those that differ only in their digits are cleaned once, but the number 28 is a full drive
+        const text = String(event.message || '').trim(), first = text.split(/[\r\n]/, 1)[0], key = `${first.replace(/\d/g, '0')}\n${event.code} ${event.fatal} ${first.includes(' 28')}`; // a flood has 50,000 lines: those that differ only in their digits are cleaned once, but the number 28 is a full drive
         if (!seen.has(key)) {
-            const kind = { line: templateOf(first), count: 0, part: partOf(event), at: 0, code: null }, name = `${kind.part} ${kind.line}`; seen.set(key, kinds.get(name) || kinds.set(name, kind).get(name));
+            const kind = { line: first === text && event.template !== undefined ? event.template : templateOf(first), count: 0, part: partOf(event), at: 0, code: null }, name = `${kind.part} ${kind.line}`; seen.set(key, kinds.get(name) || kinds.set(name, kind).get(name));
         }
         const kind = Object.assign(seen.get(key), { at: new Date(event.at).getTime() }); kind.count++; if (event.code) kind.code = [event.code, event.responseCode].filter(Boolean).join(' ');
     }

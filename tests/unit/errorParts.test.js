@@ -3,10 +3,10 @@
 // email are real: the mail library talks to a small mail server on 127.0.0.1, and nothing is ever sent. Run: npm run test:unit
 // <Jun Kai start>
 const test = require('node:test'), assert = require('node:assert/strict'), fs = require('fs'), net = require('node:net'), os = require('os'), path = require('path');
-const BACKEND = path.join(__dirname, '..', '..', 'backend'), read = (file) => fs.readFileSync(path.join(BACKEND, file), 'utf8'), { partOf, kindsOf, EMAIL_LINES } = require('../../backend/features/aiops/errorParts');
+const BACKEND = path.join(__dirname, '..', '..', 'backend'), read = (file) => fs.readFileSync(path.join(BACKEND, file), 'utf8'), FILES = fs.readdirSync(BACKEND, { recursive: true }).filter((file) => /\.js$/.test(file)), { partOf, kindsOf, EMAIL_LINES } = require('../../backend/features/aiops/errorParts');
 test('every line about sending an email is known by its beginning, and no other line about emails is', () => {
     // every error line of the backend that names an email, and all of the file that sends them, as they begin in the code
-    const lines = fs.readdirSync(BACKEND, { recursive: true }).filter((file) => /\.js$/.test(file)).flatMap((file) => [...read(file).matchAll(/(?:console|log)\.error\(\s*(['"`])(.+?)\1/g)].map((found) => found[2].replace(/\$\{.*/, ''))
+    const lines = FILES.flatMap((file) => [...read(file).matchAll(/(?:console|log)\.error\(\s*(['"`])(.+?)\1/g)].map((found) => found[2].replace(/\$\{.*/, ''))
         .filter((text) => /mail/i.test(text) || /email.service\.js$/.test(file)));
     for (const start of EMAIL_LINES) assert.ok(lines.some((text) => text.replace(/^[^A-Za-z]+/, '').startsWith(start)), `"${start}" is not in the code any more`);
     const OTHER = ['❌ Error encrypting email:', '❌ Error decrypting email:', 'Could not add the admin_users.email column:', '🚫 Non-admin user attempted to decrypt email:', '❌ Error fetching encrypted email:', '⚠️ Email appears to be plain text, not encrypted',
@@ -28,6 +28,19 @@ test('a code names its part, and a connection that failed names none unless the 
     for (const words of [/Connection lost: The server closed the connection/, /Can't add new command when connection is in closed state/]) LINES.push([`❌ Heartbeat insert failed: ${words.exec(read('../node_modules/mysql2/lib/base/connection.js'))[0]}`, 'database']); // only its text was printed
     for (const text of own) LINES.push([`❌ Error fetching users: Error: ${text}`, 'database', 'ETIMEDOUT'], [`❌ Error fetching users: "${text}"`, null, 'ETIMEDOUT'], [text, null]);
     for (const [message, name, code] of LINES) assert.equal(partOf({ message, code }), name, message);
+});
+test('no line of the code shows a login name or the name in a path, and each one keeps the words that say what went wrong', () => {
+    const { templateOf, firstLine, detectLogs } = require('../../backend/features/aiops/detectors'), { changesOf } = require('../../backend/features/maintenance/incidentFile'), HOLDS = /(?:\$\{|, |\()(?:forLog\()?(?:[\w.]*(?:username|Path|Dir|stateFile)|file)(?:[,})]|$)/i;
+    const calls = FILES.flatMap((file) => [...read(file).matchAll(/(?:console|log)\.(?:error|warn)\((.*)\);/g)].map((found) => found[1])).filter((values) => HOLDS.test(values)), denied = 'EPERM: operation not permitted, open "..."'; // as they stand in the code
+    const SHOWN = ['User not found or inactive: <name>', 'IT_staff user attempted to delete feedback: <name>', 'Non-admin user attempted to decrypt email: <name> ( IT_staff )', `Could not keep <name> signed in: ${denied}`, 'Could not read <path>: EPERM', `Could not read <path>: ${denied}`, `Could not write <path>: ${denied}`, 'Uploads directory not found at: <path>', `Error deleting file: <path> Error: ${denied}`, 'Leaf image file does not exist: <path>', 'Tree background directory does not exist: <path>'].sort();
+    for (const place of ['C:\\Users\\Mei Ling\\kiosk\\data\\Mei Ling.json', "C:\\Users\\Mei 'Mimi' Ling (old)\\x.png", 'C:\\Users\\Mei Ling', 'C:/Users/Mei Ling/x y.json', '/home/mei ling/kiosk/x y.json', 'D:\\kiosk\\x.json']) {
+        const error = Object.assign(new Error(`EPERM: operation not permitted, open '${place}'`), { code: 'EPERM' }), values = { username: 'tan.wei ling', user: { username: 'tan.wei ling', role: 'IT_staff' }, file: place, uploadsPath: place, filePath: place, fullPath: place, backgroundDir: place, run: { stateFile: place }, forLog: String, error, rememberErr: error };
+        const events = calls.map((call) => ({ at: new Date(1000).toISOString(), level: 'error', message: new Function('util', ...Object.keys(values), `return util.format(${call})`)(require('util'), ...Object.values(values)) }));
+        assert.deepEqual(events.map(({ message }) => templateOf(firstLine(message))).sort(), SHOWN, `${place}: a new line that prints a login name or a path has to be put into this list, and maybe into the rules`);
+        assert.doesNotMatch(JSON.stringify([kindsOf(events), detectLogs({ events, now: 2000, sensitivity: 3, known: [], historyHours: 48 }).anomalies, changesOf([], events, 0, 2000)]), /tan|wei|ling|mei|mimi/i, 'the panel, the saved incident and the incident file');
+    }
+    for (const [line, shown] of [['[Bluetooth] spawn C:\\Users\\Mei Ling\\venv\\python.exe ENOENT', '[Bluetooth] spawn <path> ENOENT'], ['Command failed: C:\\Users\\Mei Ling\\python.exe -u C:\\Users\\Mei Ling\\scan.py', 'Command failed: <path> -u <path>'], ['Input file is missing: C:\\Users\\Mei Ling\\leaf\\Mei Ling.png', 'Input file is missing: <path>'], ['Failed to copy C:\\a\\b.txt to D:\\c d\\e.txt because the drive is gone', 'Failed to copy <path> to <path> because the drive is gone'],
+        ...['C:\\Users\\Mei Ling\\list.json', '/home/mei ling/list.json'].map((place) => [`Error: ${place} not found and/or empty`, 'Error: <path> not found and/or empty']), ...['Could not keep the last email test: ENOSPC: no space left', 'GET /api/admin/incidents/42 failed', 'Could not open https://192.168.1.5:3000/admin: spawn xdg-open ENOENT'].map((text) => [text, text])]) assert.equal(firstLine(line), shown);
 });
 async function refused(login) { // by a mail server that gives this answer to the login, and then refuses the email
     const SAYS = [[/^EHLO/, '250-test\r\n250 AUTH PLAIN'], [/^AUTH/, login], [/^(?:MAIL|RCPT)/, '250 OK'], [/^DATA/, '354 go'], [/(?:^|\r\n)\.\r\n$/, '552 5.3.4 Message size exceeds fixed limit']];
