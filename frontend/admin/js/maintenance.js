@@ -910,7 +910,7 @@ async function mtPlayStart(at, block, pin) {
     P.range.focus({ preventScroll: true });
     // no past moment is drawn: the word stands at every part instead of the state of now
     const blank = (word) => { my.word = word; mtTwinRepaint(); };
-    setTimeout(() => { if (mt.play === my && !my.data && !my.word) blank('Loading'); }, MT_PLAY_LOAD_MS);
+    setTimeout(() => { if (!my.data && !my.word) blank('Loading'); }, MT_PLAY_LOAD_MS);
     try {
         const data = await incidentsFetch('/api/admin/maintenance/playback?from=' + from + '&to=' + to);
         if (mt.play !== my) return;

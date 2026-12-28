@@ -352,6 +352,7 @@ test('a playback that cannot be read, or that holds nothing, leaves no picture o
     const lost = await end(() => { throw new Error('no answer'); });
     assert.equal(lost.P.say.textContent, 'Cannot reach the server. Go back to live and try again.');
     assert.deepEqual(words(lost.painted.pop()), ['off Could not be read']);
+    lost.settle(); // the second in which a load may last without a word is over
     lost.page.mtTwinRepaint(); // a poll that paints the page again
     assert.deepEqual(words(lost.painted.pop()), ['off Could not be read']);
     assert.deepEqual(words((await end(() => ({}))).painted.pop()), ['off Not recorded then']);
@@ -369,7 +370,7 @@ test('a playback that cannot be read, or that holds nothing, leaves no picture o
         const p = at(() => snaps(-10, -5)), run = p.page.mtPlayStart();
         if (how === 'left') p.page.mtPlayEnd(); else await run;
         p.painted.length = 0; p.settle();
-        assert.ok(!p.painted.some((parts) => words(parts).includes('off Loading')), how);
+        assert.ok(!p.painted.some((parts) => words(parts).includes('off Loading')) && !(p.mt.play && p.mt.play.word), how);
     }
 });
 
