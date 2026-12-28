@@ -45,9 +45,10 @@ function sheet() {
     return p;
 }
 const row = (more) => ({ id: 9, feedback_id: 41, server: 'main', outcome: 'saved', received_at: iso(T0), committed_at: iso(T0 + 67), line_ms: 5, gate_ms: 2, save_ms: 60, reply_ms: 8, email_state: 'sent', email_ms: 3000, wall3d_at: null, ...more });
+const ALL_SAVED = { before: { state: 'saved' }, after: { state: 'saved' } }; // the other sign offs of that time
 const answer = (t = row(), more = {}) => {
     const at = Date.parse(t.received_at) + 75;
-    return { success: true, at: at + 90 * MIN, id: t.id, moment: { at, kind: 'answered' }, data: { from: at - 75 * MIN, to: at + 60 * MIN, health: [{ key: 'database', t: at - 2 * MIN, status: 'ok', summary: 'Answered in 3 ms' }], walks: [], snaps: [], incidents: [], oldest: { database: 0, kiosk: 0, walk: 0, snap: 0 }, starts: {} }, ...more };
+    return { success: true, at: at + 90 * MIN, id: t.id, moment: { at, kind: 'answered' }, data: { from: at - 75 * MIN, to: at + 60 * MIN, health: [{ key: 'database', t: at - 2 * MIN, status: 'ok', summary: 'Answered in 3 ms' }], walks: [], snaps: [], incidents: [], oldest: { database: 0, kiosk: 0, walk: 0, snap: 0 }, starts: {}, others: ALL_SAVED }, ...more };
 };
 const READING = 'Reading what was known then and after…', FAILED = 'What is saved about the time around this sign off could not be read.';
 
@@ -224,6 +225,8 @@ test('the last line of an old answer has the time without "now" too, and a first
 test('which answers can still change, and only the newest question counts', async () => {
     const p = aging(), changes = (a) => p.run('signOffPast.canChange(' + JSON.stringify(a) + ')'), of = (stretch) => changes(readAt(90, { incidents: [{ ...fault(null), stretches: [{ ...fault(null).stretches[0], ...stretch }] }] }));
     assert.deepEqual([changes(readAt(59.9)), changes(readAt(60)), changes({ at: 1, moment: null }), changes(readAt(90, { incidents: null }))], [true, false, false, false]);
+    const waits = (why) => changes(readAt(90, { others: { before: { state: 'saved' }, after: { state: 'unread', why } } }));
+    assert.deepEqual([waits('waiting'), waits('read'), waits('off'), changes(readAt(90, { others: null }))], [true, false, false, false], 'one that is not in the record yet can still come');
     assert.deepEqual([of({}), of({ to: T0 + 80 * MIN }), of({ past: true })], [true, false, false], 'an outage without an end in the record is not open');
     // the clock of this PC was put on while a question is on its way
     p.show(row());
@@ -430,6 +433,13 @@ test('a journey that was deleted before it was read has no time beside "True now
     p.run('rf.now = { failed: "gone" }');
     p.paint();
     assert.equal(top(), '<b>True now</b>');
+});
+
+test('the time beside "True now" has its day when it was read on another day than the day of the sign off', () => {
+    const p = sheet(), top = (now) => { p.run('rf.now = ' + JSON.stringify(now)); p.paint(); return /<\/b>(.*?)<\/span>/.exec(p.html())[1].replace(/\s/g, ' '); }, leaf = { key: 'wall', text: 'x', ok: true };
+    p.show(row()); // it came in on 18 December at 10:30 am in Singapore
+    assert.deepEqual([top({ leaf, at: T0 + 6 * MIN }), top({ leaf, at: T0 + 13.4 * 60 * MIN }), top({ leaf, at: T0 + 13.5 * 60 * MIN }), top({ leaf, at: T0 + 20 * DAY })], [', read at 10:36 am', ', read at 11:54 pm', ', read 19 Dec, 12:00 am', ', read 7 Jan, 10:30 am']);
+    assert.deepEqual([top({ last: T0 + 6 * MIN }), top({ last: T0 + 2 * DAY })], [', last read at 10:36 am', ', last read 20 Dec, 10:30 am']);
 });
 
 // a usual day: every check of the hour before and after is fine. more: what is other than that
