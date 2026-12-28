@@ -115,6 +115,7 @@ async function archiveStep(cookie) {
   const send = (body) => ({ method: 'POST', headers: { 'Content-Type': 'application/json', cookie }, body: JSON.stringify(body) });
   const put = (body) => ({ ...send(body), method: 'PUT' });
   let savedLeaves = null; // the "Leaves on the tree" choice to put back
+  let savedFolder = null; // the archive folder to put back
   let leafId = null;      // the seeded feedback id, whose kept leaf is removed at the end
   let vipName = null;     // the seeded VIP: its name on the VIP list and its visitor row are removed at the end
   let vipUserId = null;
@@ -243,7 +244,20 @@ async function archiveStep(cookie) {
       send({ ...criteria, types: ['feedback'], only: { feedbackIds: [vipFeedback.insertId] }, password: ADMIN_PASS, deleteAfter: true }));
 
     archiveDir = fs.mkdtempSync(path.join(process.env.RUNNER_TEMP || os.tmpdir(), 'kiosk-archive-'));
-    const started = await get(`${API}/runs`, send({ ...criteria, password: ADMIN_PASS, deleteAfter: true, folder: archiveDir }));
+    await expect('POST /api/admin/visitor-archive/runs takes no folder from the request', `${API}/runs`, (r) => r.status === 400 && r.body && r.body.field === 'folder' || r.text.slice(0, 160), send({ ...criteria, password: ADMIN_PASS, deleteAfter: true, folder: archiveDir }));
+    // the folder of a developer may be on a drive that is away. Then it could not be put back, so nothing is changed
+    const nowSaved = await get(`${API}/folder-check`, send({ saved: true }));
+    check(nowSaved.body && nowSaved.body.folder && !nowSaved.body.folder.problem, 'POST /api/admin/visitor-archive/folder-check writes into the saved folder', nowSaved.text.slice(0, 160));
+    if (!nowSaved.body || !nowSaved.body.folder || nowSaved.body.folder.problem) return;
+    savedFolder = overview.body.settings.folder;
+    // a path that leads to a file is refused, and the settings from before are back in the file of the real server
+    const noFolder = path.join(archiveDir, 'a file');
+    fs.writeFileSync(noFolder, 'x');
+    await expect('PUT /api/admin/visitor-archive/settings refuses a path that leads to a file', `${API}/settings`, (r) => r.status === 400 && r.body && r.body.field === 'folder' && /Nothing was saved, so the archive folder is still /.test(r.body.error) || r.text.slice(0, 200), put({ folder: noFolder, leaves: 'remove' }));
+    await expect('GET /api/admin/visitor-archive/overview still has the settings from before', `${API}/overview`, (r) => r.body && r.body.settings && r.body.settings.folder === savedFolder && r.body.settings.leaves === 'initials' || r.text.slice(0, 160), { headers: { cookie } });
+    fs.rmSync(noFolder);
+    await expect('PUT /api/admin/visitor-archive/settings saves the new folder and writes into it', `${API}/settings`, (r) => r.body && r.body.success === true && r.body.settings.folder === archiveDir && !!r.body.folder && !!r.body.folder.testedAt && !fs.readdirSync(archiveDir).length || r.text.slice(0, 160), put({ folder: archiveDir }));
+    const started = await get(`${API}/runs`, send({ ...criteria, password: ADMIN_PASS, deleteAfter: true }));
     const runId = started.body && started.body.runId;
     check(started.status === 202 && runId, `POST /api/admin/visitor-archive/runs starts the archive (${started.status})`, !runId && started.text.slice(0, 160));
     if (!runId) return;
@@ -261,6 +275,9 @@ async function archiveStep(cookie) {
       const listed = ((r.body && r.body.runs) || []).find((item) => item.id === runId);
       return listed && listed.counts && listed.counts.leavesKept === 1 || r.text.slice(0, 200);
     }, { headers: { cookie } });
+    const folderBack = await get(`${API}/settings`, put({ folder: savedFolder }));
+    check(folderBack.body && folderBack.body.success === true && folderBack.body.settings.folder === savedFolder, 'the archive folder is put back', folderBack.text.slice(0, 160));
+    if (folderBack.body && folderBack.body.success === true) savedFolder = null;
     if (savedLeaves) {
       const restored = await get(`${API}/settings`, put({ leaves: savedLeaves }));
       check(restored.body && restored.body.success === true && restored.body.settings.leaves === savedLeaves, `the "Leaves on the tree" setting is put back (${savedLeaves})`, restored.text.slice(0, 160));
@@ -371,6 +388,7 @@ async function archiveStep(cookie) {
   } finally {
     // a step that stopped early still puts the setting back, and the seeded leaf never stays on a developer's tree
     if (savedLeaves) await get(`${API}/settings`, put({ leaves: savedLeaves })).catch(() => {});
+    if (savedFolder !== null) await get(`${API}/settings`, put({ folder: savedFolder })).catch(() => {});
     if (leafId) await conn.query('DELETE FROM archived_leaves WHERE feedback_id = ?', [leafId]).catch(() => {});
     if (vipUserId) await conn.query('DELETE FROM feedback WHERE user_id = ?', [vipUserId]).then(() => conn.query('DELETE FROM users WHERE id = ?', [vipUserId])).catch(() => {});
     if (vipName) await conn.query('DELETE FROM vip_management WHERE name = ?', [vipName]).catch(() => {});
