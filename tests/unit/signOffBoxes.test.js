@@ -19,7 +19,7 @@ const words = (html) => html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim(
 function sheet() {
     const p = { asks: [], timers: [], clicks: [], active: null, rows: 0, say: { textContent: '' } }; // say: what a screen reader reads out
     // rows: how often the keyboard went back to the row of the list
-    const body = { html: '', scrollTop: 0, writes: 0, contains: (el) => !!el && el.home === body, get innerHTML() { return body.html; }, set innerHTML(html) { body.html = html; body.writes += 1; if (body.contains(p.active)) p.active = null; },
+    const body = { html: '', scrollTop: 0, get offsetWidth() { return dialog.open ? 500 : 0; }, get clientWidth() { return dialog.open ? 485 : 0; }, style: { setProperty(name, value) { this[name] = value; } }, writes: 0, contains: (el) => !!el && el.home === body, get innerHTML() { return body.html; }, set innerHTML(html) { body.html = html; body.writes += 1; if (body.contains(p.active)) p.active = null; },
         querySelector: (q) => { const key = /^\[data-rf="(.*)"\]$/.exec(q); return key && body.html.includes('data-rf="' + key[1] + '"') ? node(key[1]) : null; } };
     const node = (key) => { const el = { home: body, dataset: key ? { rf: key } : {}, focus(options) { p.active = el; p.focused = options; }, closest: (q) => (q === '[data-rf]' || q === '[data-rf="' + key + '"]' ? el : q === 'details' ? { open: p.unfolded } : null) }; return el; };
     const dialog = { open: false, classList: { remove() {} }, showModal() { dialog.open = true; }, addEventListener: (type, run) => { if (type === 'click') p.clicks.push(run); } };
@@ -55,6 +55,7 @@ test('asked once for each opened sheet, and nothing above the two parts changes 
     const p = sheet();
     p.show(row());
     assert.deepEqual([p.asks.map((a) => a.url), words(p.past()), p.timers.map((t) => t.ms)], [['/api/admin/twin/around?of=41'], READING, [12000]]);
+    assert.equal(p.body.style['--rf-bar'], '15px', 'the room of the scrollbar, measured once the sheet is on the page');
     const above = p.above();
     assert.ok(words(above).includes('How long each step took'));
     // painted again every second while the answer is on its way, 1.5 s or 8 s: nothing is written at all
