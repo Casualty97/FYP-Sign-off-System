@@ -35,7 +35,7 @@ const rf = {
     past: null, // what was saved around the open journey: { data, done, again, folds, asked, read } (rfPast). asked: the newest question, read: the one of data
     mails: new Map(), // feedback number: the email that was sent again from this page, { state: 'sending' | 'took' | 'not', text }
     tree: null, // the line about the newest leaves
-    now: null, // where its leaf is and what became of its email: { read, at, leaf, email }, and failed when the newest reading did not work
+    now: null, // where its leaf is and what became of its email: { read, at, leaf, email }, and failed when the newest reading did not work. last: the last one that had them
     usual: new Map() // trace id: the usual times before it, { state: 'loading' | 'ok' | 'failed', data }
 };
 
@@ -431,7 +431,7 @@ function rfPaintSheet() {
 }
 
 function rfSheet(t) {
-    const o = rfOutcome(t), total = rfTotal(t), { leaf, failed, at } = rf.now || {}, mail = rfMail(t), overview = typeof mt === 'undefined' ? null : mt.overview;
+    const o = rfOutcome(t), total = rfTotal(t), { leaf, failed, at, last } = rf.now || {}, mail = rfMail(t), overview = typeof mt === 'undefined' ? null : mt.overview;
     const says = answerOf(t, { leaf, email: mail.email, failed, now: rfNow(), wallFault: overview && overview.wall && overview.wall.incidentId, noSignOffs: !!overview && overview.state === 'down', systemAdmin: sessionStorage.getItem('userRole') === 'system_admin' });
     const meta = [miStamp(t.received_at), o.saved && t.feedback_id ? 'Feedback ' + t.feedback_id : ''].filter(Boolean).map((text) => '<span>' + miEsc(text) + '</span>').join('');
     const act = says.act && (says.act.to === 'resend' ? rfMailButton('mt-btn is-main', says.act.label, mail)
@@ -439,9 +439,11 @@ function rfSheet(t) {
     // the title can be about the leaf while the email did not go out either: then the line of the email has the link
     const link = mail.email && mail.email.again && !(says.act && says.act.to === 'resend') ? rfMailButton('ui-link', mail.email.key === 'not-started' ? 'Send it' : 'Send it again', mail) : '';
     const took = leaf && leaf.took;
-    const slow = slowSay(t, rf.usual.get(rf.openId));
+    const slow = slowSay(t, rf.usual.get(rf.openId)), read = !!leaf || !!mail.email, stamp = (ms) => miClock(new Date(ms).toISOString()) + '.';
+    // a journey that was deleted before it was read has no line: nothing is on its way any more
+    const now = read ? (at ? 'Read at ' + stamp(at) : '') : last ? 'Last read at ' + stamp(last) : failed === 'gone' ? '' : 'Not read yet.';
     return rfHead(says.title, meta) + (slow ? '<div class="mt-file-meta">' + miEsc(slow) + '</div>' : '') + (act || says.todo ? '<div class="rf-do">' + (act || '') + (says.todo || says.act.why ? '<p>' + miEsc(says.todo || says.act.why) + '</p>' : '') + '</div>' : '')
-        + '<section class="mt-known"><h4>True now</h4><p class="mt-soft">' + (at && (leaf || mail.email) ? 'Read at ' + miClock(new Date(at).toISOString()) + '.' : 'Not read yet.') + '</p><ul class="mt-log is-steps rf-next">'
+        + '<section class="mt-known"><h4>True now</h4>' + (now ? '<p class="mt-soft">' + now + '</p>' : '') + '<ul class="mt-log is-steps rf-next">'
         + rfItem(rfNowItem('Email', mail.email, 'is-bad', mail.email && mail.email.key === 'sent' ? rfUsual(rf.openId, t, 'email', rfMs(t.email_ms)) : null, mail.text), link)
         + rfItem(rfNowItem('Leaf', leaf, 'is-wait', took ? rfUsual(rf.openId, t, 'wall' + took.kind, took.ms) : null)) + '</ul></section>'
         + (rf.failed && rfYoung(t) ? '<p class="rf-foot">Last read at ' + miClock(new Date((rf.look || rf).at).toISOString()) + ', newer readings could not be read.</p>' : '')

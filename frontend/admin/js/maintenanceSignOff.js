@@ -55,7 +55,7 @@ async function rfAsk(key, how, row) {
         rf.seen.set(id, t.received_at);
         if (rf.traces.has(id) && miMs(data.at) >= rf.at) rf.traces.set(id, t); // a list that was read later knows more
         rf.look = { at: miMs(data.at) };
-        rf.now = { failed: data.now ? '' : 'unread', ...data.now, read: Date.now(), at: rf.look.at };
+        rf.now = { failed: data.now ? '' : 'unread', ...data.now, read: Date.now(), at: rf.look.at, last: data.now && (data.now.leaf || data.now.email) ? rf.look.at : rf.now?.last };
         rfLoadUsual(id, t);
     }
     rfPaintSheet();

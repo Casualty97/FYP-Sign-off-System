@@ -431,6 +431,38 @@ test('the newest reading of a journey wins, from the list or from its own questi
     assert.match(p.sheet(), /Last read at 2026-12-26T02:12:00\.000Z, newer readings could not be read\. How long each step took/);
 });
 
+test('the time above the two lines of now: "Not read yet." only while nothing was read, and then the last time that worked', async () => {
+    const p = browser('#maintenance'), t = row({ id: 1 }), said = () => /True now (.*?) ?Email /.exec(p.sheet())[1];
+    const list = (at, ...traces) => p.run(`rfTake(${JSON.stringify({ at: iso(at), traces, walls: {}, display: '3d' })}); rfPaint(); rfFollow()`), next = (ms) => p.run(`Date.now = () => ${NOW + ms}; rfFollow()`);
+    await p.start();
+    list(NOW, t);
+    p.run("rfOpen('1')");
+    assert.equal(said(), 'Not read yet.');
+    // the server had the row and no line about the leaf or the email
+    await p.asks[0].ok({ trace: t, now: {} });
+    assert.equal(said(), 'Not read yet.');
+    next(MIN);
+    await p.asks[1].ok({ at: iso(NOW + MIN), trace: t });
+    assert.equal(said(), 'Read at 2026-12-26T02:01:00.000Z.');
+    // the next answer has the row without the two lines, and the one after that does not come at all
+    next(2 * MIN);
+    await p.asks[2].ok({ at: iso(NOW + 2 * MIN), trace: t, now: null });
+    assert.deepEqual([said(), lines(p)[0]], ['Last read at 2026-12-26T02:01:00.000Z.', 'Could not be read. It tries again by itself.']);
+    p.run('rfFollow()');
+    await p.asks[3].no(500);
+    assert.equal(said(), 'Last read at 2026-12-26T02:01:00.000Z.');
+    p.run('rfFollow()');
+    await p.asks[4].ok({ at: iso(NOW + 3 * MIN), trace: t });
+    assert.equal(said(), 'Read at 2026-12-26T02:03:00.000Z.');
+    // deleted before it was read, and an answer without its own time: there is nothing true to say
+    p.run('rf.now = null; rfFollow()');
+    await p.asks[5].ok({ trace: null });
+    assert.deepEqual([said(), lines(p)[0]], ['', 'Not known, because this journey is not kept any more.']);
+    p.run('rf.now = null; rfFollow()');
+    await p.asks[6].ok({ at: undefined, trace: t });
+    assert.deepEqual([said(), lines(p)[0]], ['', 'The mail server took it.']);
+});
+
 test('an open journey is read again by itself: with each list while it is young, and every 30 seconds later', async () => {
     const p = browser('#maintenance'), young = row({ id: 1, received_at: iso(NOW - 20000), committed_at: iso(NOW - 19000), email_state: 'queued', email_ms: null });
     const list = (q, at, ...traces) => q.run(`rfTake(${JSON.stringify({ at: iso(at), traces, walls: {}, display: '3d' })}); rfPaint(); rfFollow()`);
