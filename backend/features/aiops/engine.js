@@ -307,7 +307,7 @@ function createRunner(overrides = {}) {
     // goes") until it has answered for a minute, so nothing is written or forgotten before that
     function comesAndGoes() {
         const seen = seenOutage();
-        return seen && !seen.until && seen.repeats && seen.pathFailures ? seen : null;
+        return seen && seen.repeats ? seen : null;
     }
     function seenSince() {
         const seen = seenOutage(), passed = state.lastResult ? Date.parse(state.lastResult.at) : 0; // a check that passed after it was an answer
@@ -369,7 +369,8 @@ function createRunner(overrides = {}) {
         const told = state.outages.some((o) => o.from <= until && o.to >= seen.since);
         if (!told && conf.enabled !== false && !(services && services.enabled === false)) {
             try {
-                await engine.recordOutage({ ...seen, until, lastFailedAt: Math.min(seen.lastFailedAt, until), about: early, endKnown: true });
+                const stretches = seen.stretches.map(([from, to]) => [from, Math.min(to ?? until, until)]).filter(([from, to]) => from < to);
+                await engine.recordOutage({ ...seen, until, stretches, lastFailedAt: Math.min(seen.lastFailedAt, until), about: early, endKnown: true });
                 state.outages = [...state.outages, { from: seen.since - SEEN_EARLIER_MS, to: until }].slice(-outageTracker.KEEP_FINISHED);
             } catch (error) {
                 if (outageTracker.notThrough(error)) throw error;

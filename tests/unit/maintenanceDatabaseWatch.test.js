@@ -75,6 +75,7 @@ test('one good answer in the middle starts the count again, on the way down and 
     await back.until(60000);
     assert.deepEqual(back.told.map((x) => x[0]), ['down', 'back']);
     assert.ok(back.told[1][1] > 31000);
+    assert.deepEqual([back.watch.outage().times, back.watch.outage().stretches.length], [1, 1], 'and it is one stretch');
 });
 
 test('a PC that slept between two failed questions is not an outage of that length', async () => {
@@ -123,7 +124,9 @@ test('the third stretch of failed questions within a minute of the one before it
     await until(60000);
     assert.deepEqual(told, [['down', 37000]], 'its first failed question tells it');
     const o = watch.outage();
-    assert.deepEqual([o.since - DAY, o.times, o.repeats, o.stretches.length, o.until], [10000, 3, true, 3, null]);
+    assert.deepEqual([o.since - DAY, o.times, o.repeats, o.stretches.length, o.until], [10000, 3, false, 3, null]);
+    watch.pathFailed();
+    assert.equal(watch.outage().repeats, true);
     assert.deepEqual([o.stretches[0], o.failures], [[DAY + 10000, DAY + 13500], 3]);
     // the same three with more than a minute in between are three hiccups
     const apart = failsAt(10000, 83500, 157000, 230500);
@@ -193,8 +196,13 @@ test('one good answer turns nothing green while the database comes and goes, onc
     await until(150000);
     const ago = watch.shaky();
     assert.ok(ago >= 18 && ago <= 24, `${ago} s ago`);
+    // from then on every path check passes, so only this question still fails
+    await until(110000 + REPEAT_MS - 1000);
+    assert.deepEqual([watch.shaky() !== null, watch.outage().repeats], [true, true]);
+    await until(110000 + REPEAT_MS + 1000);
+    assert.deepEqual([watch.shaky(), watch.outage().repeats, watch.outage().until, watch.isDown()], [null, false, null, true]);
     await until(5000000);
-    assert.equal(watch.shaky(), null);
+    assert.deepEqual([watch.shaky(), watch.isDown()], [null, false]);
 });
 
 test('a database that comes and goes for hours keeps the times of 50 stretches, and the count and the time of all', async () => {
@@ -206,13 +214,30 @@ test('a database that comes and goes for hours keeps the times of 50 stretches, 
     assert.ok(o.awayMs > 1500000 && o.awayMs < 2300000, `${o.awayMs} ms`);
 });
 
-test('what was near before the PC slept is not near after it', async () => {
-    const bad = (t) => (t >= 10000 && t < 13000) || (t >= 25000 && t < 28000);
-    const { told, until } = lab({ works: (t) => !bad(t) && !(t >= 3640000 && t < 3643000) });
-    await until(40000);
-    await until(3650000, 3590000);
-    await until(3680000);
-    assert.deepEqual(told, []);
+test('an outage that comes and goes begins at the first of its own stretches', async () => {
+    const failsAt = (...bad) => lab({ works: (t) => !bad.includes(t) });
+    // a hiccup long before, then three near ones
+    const long = failsAt(10000, 503500, 517000, 530500);
+    await long.until(540000);
+    assert.deepEqual([long.told, long.watch.outage().since - DAY, long.watch.outage().times], [[['down', 530500]], 503500, 3]);
+    // a hiccup, then an outage that was told, then it fails again: the outage that was told is not in the new one
+    const after = failsAt(10000, 23500, 27000, 30500, 47500);
+    await after.until(37500);
+    assert.deepEqual([after.told.map((x) => x[0]), after.watch.outage().since - DAY, after.watch.outage().times], [['down', 'back'], 23500, 1]);
+    await after.until(47500);
+    assert.deepEqual([after.told.length, after.watch.outage().since - DAY, after.watch.outage().times], [3, 47500, 1]);
+    // a path check that failed in one of its first stretches counts for it
+    const checked = failsAt(10000, 23500, 37000);
+    await checked.until(24000);
+    checked.watch.pathFailed();
+    await checked.until(37000);
+    assert.equal(checked.watch.outage().pathFailures, 1);
+    // the PC slept in the first one: what was asked before that is not in it
+    const slept = failsAt(10000, 53500, 67000);
+    await slept.until(10000);
+    await slept.until(53500, 40000);
+    await slept.until(67000);
+    assert.deepEqual([slept.told, slept.watch.outage().since - DAY, slept.watch.outage().awayMs], [[['down', 67000]], 53500, 3500]);
 });
 
 test('no outage is kept of a database that was not there since the start, nor of one in which the PC slept', async () => {

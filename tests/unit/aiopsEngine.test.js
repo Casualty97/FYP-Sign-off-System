@@ -398,7 +398,7 @@ test('an outage too short for two failed checks gets its incident from the quest
             errors(since - 200 * 1000, since - 192 * 1000); // an earlier hiccup
             errors(since - 10 * 1000, until);
             // the timer's check comes when the database answers again, and before the second good answer says so
-            outage = { since, until: null, failures: 9, timedOut: 0, message: 'ECONNREFUSED', lastFailedAt: until - 3000, pathFailures: 1 };
+            outage = { since, until: null, failures: 9, timedOut: 0, message: 'ECONNREFUSED', lastFailedAt: until - 3000, pathFailures: 1, stretches: [] };
             await s.minutes(1);
             assert.deepEqual(await all(), [], 'not told as server errors, and not told as over');
             outage = { ...outage, until };
@@ -466,6 +466,13 @@ test('when only new connections go on failing, the outage ended at the first che
         await s.minutes(65);
         assert.equal((await s.store.list({ status: 'all' })).length, 1);
         assert.equal((await s.store.list({ status: 'all' }))[0].resolved_at, iso(t0 + 120000));
+        // the same for one that came and went: its last stretch ends there too
+        const went = withOutage(), t1 = await went.s.minutes(6).then(() => went.s.now());
+        went.outage = sawOutage(t1, 1, null, { times: 2, awayMs: 60000, stretches: [[t1 + 1000, t1 + 20000], [t1 + 30000, null]] });
+        await went.s.minutes(2);
+        const [gone] = await went.s.store.list({ status: 'all' });
+        assert.deepEqual([gone.title, gone.evidence.stretches], ['Database came and went for less than a minute', [[t1 + 1000, t1 + 20000], [t1 + 30000, t1 + 60000]]]);
+        went.s.cleanup();
         // the question gets an answer a minute later than the first check: the time of the check stands. A few seconds later: its own
         for (const [until, title] of [[190, 'Database down for about 2 minutes'], [130, 'Database down for 2 minutes']]) {
             const one = withOutage(), from = await one.s.minutes(6).then(() => one.s.now());
@@ -725,7 +732,7 @@ test('the visitor path runs of an outage that only the question saw open no seco
             const since = s.now() + 5000;
             runs.push(pathRun(since + 2000, 'down'), pathRun(since + 80 * 1000, 'down'));
             s.advance(120 * 1000);
-            outage = { since, until: s.now() - 5000, failures: 30, timedOut: 0, message: 'ECONNREFUSED', lastFailedAt: s.now() - 9000, pathFailures: 2 };
+            outage = { since, until: s.now() - 5000, failures: 30, timedOut: 0, message: 'ECONNREFUSED', lastFailedAt: s.now() - 9000, pathFailures: 2, stretches: [] };
             await s.runner.runNow();
             assert.deepEqual((await s.store.list({ status: 'all' })).map((i) => [i.fingerprint, i.status, i.evidence.pathFailures]), [['services:down:database', 'resolved', 2]]);
         });

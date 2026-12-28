@@ -30,7 +30,7 @@ function createDatabaseWatch({ ask, onDown, onBack, now = () => performance.now(
     // outage they become when it is the third one. repeats: it comes and goes. toldAt and backAt: when onDown and onBack were called last
     const state = {
         on: false, timer: null, down: false, failedAt: null, good: 0, askedAt: null, known: false, goodAt: null, failing: null, outage: null,
-        missedAt: null, near: 0, chain: null, repeats: false, toldAt: null, backAt: null
+        missedAt: null, near: 0, chain: null, repeats: false, toldAt: null, backAt: null, pathFailedAt: null
     };
 
     const tell = (fn) => Promise.resolve().then(fn).catch((error) => console.debug(`[maintenance] after the database question: ${error.message}`));
@@ -76,7 +76,7 @@ function createDatabaseWatch({ ask, onDown, onBack, now = () => performance.now(
     async function look() {
         const at = now();
         if (state.askedAt !== null && at - state.askedAt > PAUSE_MS) {
-            Object.assign(state, { failedAt: null, good: 0, failing: null, chain: null, missedAt: null, near: 0, backAt: null });
+            Object.assign(state, { failedAt: null, good: 0, failing: null, chain: null });
             if (state.down) state.outage = null; // nobody saw when it ended
         }
         state.askedAt = at;
@@ -87,7 +87,7 @@ function createDatabaseWatch({ ask, onDown, onBack, now = () => performance.now(
             Object.assign(state, { failedAt: null, good: state.good + 1 });
             if (state.good === 1) state.goodAt = at;
             if (state.good === BACK_AFTER || !state.down) both().forEach((outage) => answered(outage, state.goodAt));
-            const quiet = !state.repeats || state.missedAt === null || at - state.missedAt >= QUIET_MS;
+            const quiet = !state.repeats || at - state.missedAt >= QUIET_MS;
             if (state.down && state.good >= BACK_AFTER && quiet) {
                 Object.assign(state, { down: false, backAt: at });
                 if (state.outage) state.outage.until = timeOf(state.outage, state.goodAt);
@@ -128,18 +128,23 @@ function createDatabaseWatch({ ask, onDown, onBack, now = () => performance.now(
     // The path check found no database either. Only then an outage gets an incident: this question alone can fail while every sign
     // off is saved, because it needs a new connection each time (none is free, the password was changed, the line is slow)
     function pathFailed() {
+        state.pathFailedAt = now();
         both().forEach((outage) => { outage.pathFailures += 1; });
     }
 
-    // the seconds since the newest failed question while the database comes and goes and a path check failed too, or else null
-    const shaky = () => (state.down && state.repeats && state.outage && state.outage.pathFailures ? Math.round((now() - state.missedAt) / 1000) : null);
+    // It comes and goes, and a path check of the last 5 minutes failed too. One runs every minute then, at a failed question, so
+    // without one only this question still fails
+    const goes = () => state.down && state.repeats && !!state.outage && state.outage.pathFailures > 0 && now() - state.pathFailedAt < REPEAT_MS;
+
+    // the seconds since the newest failed question while the database comes and goes, or else null
+    const shaky = () => (goes() ? Math.round((now() - state.missedAt) / 1000) : null);
 
     // the newest outage: { since, until, lastFailedAt, failures, timedOut, message, pathFailures, times, awayMs, stretches, repeats }, or
     // null when there was none. until is null while it goes on. times, awayMs and stretches: how often and how long it did not answer
     function outage() {
         if (!state.outage) return null;
         const { began, from, ...told } = state.outage;
-        return { ...told, stretches: told.stretches.map((s) => [...s]), repeats: told.until === null && state.repeats };
+        return { ...told, stretches: told.stretches.map((s) => [...s]), repeats: goes() };
     }
     return { start, stop, isDown: () => state.down, pathFailed, shaky, outage };
 }
