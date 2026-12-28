@@ -56,7 +56,7 @@ function aloneOf(journeys, saved) {
 // saved: how many were saved in it for certain. sent: at least so many came in during it. alone: the saved ones without a journey. fresh: of
 // those, the ones whose journey can still come. early: came in before the stretch and were saved in it. after: came in
 // during it and were saved after it. pairs: at most so many
-// sign offs that stand on both sides. orFailed: one of these can be such an older error. recorded: the journeys of the saved ones
+// sign offs that stand on both sides, and can: the journeys that can be one of them. orFailed: one of these can be such an older error. recorded: the journeys of the saved ones
 function stretch(journeys, saved, from, to, { waiting = 0, now = null } = {}) {
     const own = journeys.filter((r) => r.t >= from && r.t <= to), isSaved = (r) => saveState(r) === 'saved';
     const alone = aloneOf(journeys, saved).filter((f) => f.t >= whole(from) && f.t <= to);
@@ -64,7 +64,7 @@ function stretch(journeys, saved, from, to, { waiting = 0, now = null } = {}) {
     // anywhere in STILL_MS
     const unsure = own.filter((r) => !has(r.feedback_id) && (saveState(r) === 'unknown' || (r.outcome === 'error' && r.t < SURE_FROM))).map((r) => {
         const steps = [r.line_ms, r.gate_ms, r.save_ms];
-        return { a: whole(r.t) - NEAR_MS, b: r.t + (steps.every(has) ? steps.reduce((sum, ms) => sum + Number(ms), NEAR_MS) : STILL_MS), error: r.outcome === 'error' };
+        return { r, a: whole(r.t) - NEAR_MS, b: r.t + (steps.every(has) ? steps.reduce((sum, ms) => sum + Number(ms), NEAR_MS) : STILL_MS), error: r.outcome === 'error' };
     });
     const fits = (f, { a, b }) => f.t >= a && f.t <= b, found = unsure.filter((u) => alone.some((f) => fits(f, u)));
     const pairs = Math.min(alone.filter((f) => unsure.some((u) => fits(f, u))).length, found.length);
@@ -76,6 +76,7 @@ function stretch(journeys, saved, from, to, { waiting = 0, now = null } = {}) {
         alone: alone.length,
         fresh: alone.filter((f) => now - f.t < STILL_MS && now - f.t >= -2 * SEC).length, // now null gives 0: it is far below that
         pairs,
+        can: found.map((u) => u.r),
         orFailed: found.some((u) => u.error),
         early: savedIn.filter((r) => r.t < from).length,
         after: own.filter((r) => end(r) > to).length, // only a saved one has its own end

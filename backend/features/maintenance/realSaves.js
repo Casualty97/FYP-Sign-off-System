@@ -145,13 +145,12 @@ async function others({ run, own, at, until, now, savedAlone = here.savedAlone, 
             // one whose end nobody saw can be a saved feedback without a journey
             const alone = missed.length ? await savedAlone(missed[missed.length - 1].t - NEAR_MS, to + STILL_MS, run) : { rows: [], cut: null };
             if (alone.cut !== null) return unread('read');
-            const pairs = stretch(came, alone.rows, missed.length ? missed[missed.length - 1].t - NEAR_MS : at, to + STILL_MS).pairs, n = missed.length - pairs;
+            const both = stretch(came, alone.rows, missed.length ? missed[missed.length - 1].t - NEAR_MS : at, to + STILL_MS), late = new Set(both.can.slice(0, both.pairs)), left = missed.filter((r) => !late.has(r));
             const why = !recording() && !(await run(LATER_SQL, [new Date(to)])).length ? 'off' : held(at - HELD_MS + 1, Math.min(to, now - HELD_MS)) > 0 ? 'waiting' : null;
-            if (!n) return why ? unread(why) : answer([], came.length > 0);
+            if (!left.length) return why ? unread(why) : answer([], came.length > 0);
             let run3 = 0, most = 0;
-            for (const r of came) { run3 = r.save === 'saved' ? 0 : run3 + 1; most = Math.max(most, run3); }
-            const said = answer(missed.map((r) => ({ t: r.t, unknown: r.save === 'unknown' })), true);
-            return { ...said, why, n, unknown: Math.max(0, said.unknown - pairs), warns: Math.min(n, most) >= UNSAVED_IN_A_ROW };
+            for (const r of came) { run3 = r.save === 'saved' || late.has(r) ? 0 : run3 + 1; most = Math.max(most, run3); }
+            return { ...answer(left.map((r) => ({ t: r.t, unknown: r.save === 'unknown' })), true), why, warns: most >= UNSAVED_IN_A_ROW };
         }
     } catch { return null; }
 }

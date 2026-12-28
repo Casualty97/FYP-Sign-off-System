@@ -103,6 +103,11 @@ test('a saved feedback without a journey counts on both sides', async () => {
     assert.deepEqual(await both([left(at(10)), error(at(20))], { alone: [at(10, 30)] }), ['none', [1, 0]], 'the one whose end nobody saw can be that one');
     assert.deepEqual(await both([left(at(10))], { alone: [at(10, 30)] }), ['none', 'saved']);
     assert.deepEqual(await both([error(at(20))], { alone: [at(20, 1)] }), ['none', [1, 0]], 'an error is never one that was saved');
+    // the times are the ones of the sign offs that are left
+    const left3 = async (rows, alone) => { const { after: a } = await look(rows, { alone }); return [a.n, a.unknown, a.warns, (Date.parse(a.first) - T0) / MIN, (Date.parse(a.last) - T0) / MIN]; };
+    assert.deepEqual([await left3([error(at(10)), left(at(20))], [at(20, 30)]), await left3([left(at(10)), error(at(20))], [at(10, 30)])], [[1, 0, false, 10, 10], [1, 0, false, 20, 20]]);
+    assert.deepEqual([await left3([left(at(10)), left(at(20))], [at(10, 30)]), await left3([left(at(10)), left(at(20)), error(at(30))], [])], [[1, 1, false, 20, 20], [3, 2, true, 10, 30]]);
+    assert.deepEqual(await left3([error(at(5)), error(at(6)), left(at(10)), error(at(20))], [at(10, 30)]), [3, 0, false, 5, 20], 'the saved one stands between them, so they are not in a row');
     const asked = [];
     await look([saved(at(-5)), saved(at(5))], { asked });
     assert.equal(asked.filter((sql) => sql.startsWith('alone')).length, 0, 'a usual day does not ask for it');
