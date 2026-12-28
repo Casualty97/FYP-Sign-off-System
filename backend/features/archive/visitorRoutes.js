@@ -474,11 +474,11 @@ router.get('/runs/:id/copies', auth.requireAuth, auth.requireAdmin, async (req, 
 router.delete('/runs/:id/file', auth.requireAuth, auth.requireAdmin, async (req, res, next) => {
     try {
         const row = await loadRun(req), { password, gone } = req.body || {}; // gone: staff know that the file is gone, so nothing is deleted
-        if (row.file_state !== leftFiles.LEFT) return next();
+        if (row.file_state !== leftFiles.LEFT || runner.ACTIVE_STATUSES.includes(row.status)) return next();
         res.locals.whole = gone !== true && await leftFiles.look(row) === 'whole';
         if (res.locals.whole) return next();
         await checkPassword(req, password, 'delete-file');
-        await leftFiles.remove(row, gone === true, (action) => logAudit(action, req.session.user.username, 'visitor_archive', row.id, req));
+        await leftFiles.remove(row, gone === true, () => logAudit(gone === true ? 'VISITOR_ARCHIVE_FILE_GONE' : 'VISITOR_ARCHIVE_DELETE_FILE', req.session.user.username, 'visitor_archive', row.id, req));
         return res.json({ success: true, run: await runner.describeRun(await runner.getRunRow(row.id)) });
     } catch (error) { return fail(res, error, 'file delete'); }
 });

@@ -101,6 +101,9 @@ test('the drive is pulled out while the archive is written: the history names th
     assert.notEqual((await remove(id, {}, 'a wrong one')).status, 200);
     assert.ok(fs.existsSync(path.join(ZIPS, partial(id))), 'only with the password');
     assert.equal((await ask('DELETE', `${id}/file`, { password: PASSWORD }, 'viewer')).status, 403);
+    db.exec(`UPDATE visitor_archives SET status = 'running' WHERE id = ${id}`);
+    assert.equal((await remove(id)).status, 409, 'an archive that runs keeps its file');
+    db.exec(`UPDATE visitor_archives SET status = 'failed' WHERE id = ${id}`);
     await settled();
     db.exec('DELETE FROM audit_logs');
     assert.equal((await remove(id)).status, 200);
@@ -241,12 +244,15 @@ async function sameName(more = {}) {
     return { done, cut, files: [row(done).file_name, `${row(done).file_name}.sha256`] };
 }
 
-test('the finished zip of another archive with the same name is never deleted', async () => {
+test('the finished zip of another archive with the same name is never deleted', async (t) => {
     fresh();
     const { done, cut, files } = await sameName();
     assert.deepEqual((await ask('GET', `${cut}/copies`)).body, { success: true, left: 'other' });
+    const tried = cannot(t, () => false);
     const refused = await remove(cut);
     assert.deepEqual([refused.status, how(cut), how(done), fs.readdirSync(ZIPS)], [409, ['failed', 'partial'], ['done', 'present'], files]);
+    assert.deepEqual([tried.mock.callCount(), audits().filter((line) => /DELETE_FILE/.test(line))], [0, []], 'nothing is tried');
+    t.mock.restoreAll();
     // another PC started its archive in the same second: only the number tells them apart
     db.exec(`UPDATE visitor_archives SET started_at = (SELECT started_at FROM visitor_archives WHERE id = ${done}) WHERE id = ${cut}`);
     assert.deepEqual([(await remove(cut)).status, fs.readdirSync(ZIPS)], [409, files]);
@@ -285,7 +291,21 @@ test('the server was stopped right after the zip got its name: its own zip goes,
     await recover();
     assert.deepEqual([fs.readdirSync(ZIPS), how(id)], [[], ['interrupted', 'none']]);
 
-    fs.writeFileSync(zip, whole.subarray(0, 100)); // a power cut
+    // damaged, but the checksum file beside it is the one of this run
+    const sum = `${row(id).file_sha256}  ${row(id).file_name}\n`;
+    fs.writeFileSync(zip, whole.subarray(0, 100));
+    fs.writeFileSync(`${zip}.sha256`, sum);
+    cut();
+    await recover();
+    assert.deepEqual([fs.readdirSync(ZIPS), how(id)], [[], ['interrupted', 'none']]);
+    // another checksum, or none in the row: nobody knows
+    fs.writeFileSync(zip, whole.subarray(0, 100));
+    fs.writeFileSync(`${zip}.sha256`, `0${sum}`);
+    cut();
+    await recover();
+    assert.deepEqual([fs.readdirSync(ZIPS).length, how(id)], [2, ['interrupted', 'partial']]);
+    fs.rmSync(`${zip}.sha256`);
+    db.exec(`UPDATE visitor_archives SET file_sha256 = NULL WHERE id = ${id}`); // a power cut before the row knew it
     cut();
     await recover();
     assert.deepEqual([fs.readdirSync(ZIPS), how(id)], [[row(id).file_name], ['interrupted', 'partial']]);

@@ -22,7 +22,10 @@ const placeOf = (folder) => fs.promises.stat(folder).then((stat) => `${stat.dev}
 // Whether the finished zip with this name is the one of this run. null: it cannot be read, so nobody knows
 async function isOwn(row) {
     const manifest = await writer.readArchiveData(zipOf(row)).then((data) => data.manifest, () => null);
-    if (!manifest || !manifest.createdAt) return null;
+    if (!manifest || !manifest.createdAt) { // damaged: then its checksum file can tell it, when the row has the checksum
+        const beside = row.file_sha256 ? await fs.promises.readFile(`${zipOf(row)}.sha256`, 'utf8').catch(() => '') : '';
+        return (beside && beside.startsWith(row.file_sha256)) || null;
+    }
     return manifest.archiveId === row.id && Math.abs(new Date(manifest.createdAt) - new Date(row.started_at)) <= 1000; // the row has no milliseconds
 }
 
@@ -56,7 +59,7 @@ const inDataFolder = (folder) => !path.relative(paths.DATA, folder).startsWith('
 
 // Deletes the unfinished file of a run. gone: the one at the page knows that it does not exist any more (the drive is broken,
 // or somebody deleted it by hand). Nothing was deleted then, so the row says "none", and findForgotten() still finds the file
-// later. log(action): the line for the audit log
+// later. log(): writes the line for the audit log
 async function removeNow(id, gone, log) {
     const [row] = await query('SELECT * FROM visitor_archives WHERE id = ?', [id]);
     if (!row || row.file_state !== LEFT) throw refusal('Somebody else has changed this line of the history. Close this window and look at the history.');
@@ -66,10 +69,11 @@ async function removeNow(id, gone, log) {
     if (gone) {
         if (left === 'unfinished' || left === 'whole') throw refusal('The file is in its folder now. Close this window and open it again.');
         await mark(id, { file_state: 'none' }, 'The history');
-        return log('VISITOR_ARCHIVE_FILE_GONE');
+        return log();
     }
+    if (left !== 'unfinished') throw refusal(away);
     await rm(`${zipOf(row)}.partial`).catch(({ code, message }) => { throw refusal(code === 'ENOENT' ? away : `The unfinished file could not be deleted (${code || message}). Another program may have it open. Try again in a minute.`); });
-    log('VISITOR_ARCHIVE_DELETE_FILE'); // it is gone, also when the history cannot be changed now
+    log(); // it is gone, also when the history cannot be changed now
     return mark(id, { file_state: 'deleted', file_deleted_at: new Date() }, 'The unfinished file was deleted, but the history');
 }
 
@@ -91,7 +95,7 @@ async function findForgotten() {
     looking = true;
     try {
         // taken: a zip with this name that cannot be read just now is more likely the one of that finished archive
-        const rows = await query(`SELECT id, folder, file_name, started_at, EXISTS (SELECT 1 FROM visitor_archives p WHERE p.file_state = 'present' AND p.file_name = v.file_name) AS taken
+        const rows = await query(`SELECT id, folder, file_name, file_sha256, started_at, EXISTS (SELECT 1 FROM visitor_archives p WHERE p.file_state = 'present' AND p.file_name = v.file_name) AS taken
             FROM visitor_archives v WHERE file_state = 'none' AND status IN ('failed', 'interrupted') AND folder IS NOT NULL AND file_name IS NOT NULL
             AND NOT EXISTS (SELECT 1 FROM visitor_archives r WHERE r.file_name = v.file_name AND r.status NOT IN ('done', 'saved', 'failed', 'interrupted'))`, []);
         for (const row of rows) {
