@@ -212,7 +212,8 @@ function Invoke-Export {
         if ($unsure) { Write-Note "it is not known whether $unsure archive file(s) of the page Visitor Data Archive are in the file, because their names are there more than once. Keep the files on this PC until you have looked at that page on the new PC" }
     } finally {
         if (-not (Remove-Tree $work)) { Write-Bad "$work could not be deleted. It holds visitor data that is not locked, so delete it by hand" }
-        if ($half) { Remove-File $half }
+        # not thrown on, because then nobody would read what went wrong first
+        if ($half) { try { Remove-File $half } catch { Write-Bad "$half is the file of this export and could not be deleted. Delete it by hand" } }
     }
     Write-Host ''
     Write-Note "The file holds the sign offs up to $copied. Later ones on this PC are not in it, so keep the kiosk closed from now on, or export again before you move."

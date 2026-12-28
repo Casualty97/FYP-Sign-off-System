@@ -48,6 +48,7 @@ try {
     }
     $real = @{}
     foreach ($n in @('Read-KioskRows', 'Invoke-Native', 'Protect-KioskFile', 'Move-File', 'Save-ToDisk', 'Remove-Tree', 'Test-TcpOpen', 'Get-Date')) { $real[$n] = (Get-Item "function:$n" -ErrorAction SilentlyContinue).ScriptBlock }
+    $removeFile = (Get-Item function:Remove-File).ScriptBlock
     $said = New-Object Collections.ArrayList
     foreach ($n in @('Write-Step', 'Write-Ok', 'Write-Info', 'Write-Note', 'Write-Bad')) { Set-Item "function:$n" { param($Text) [void]$said.Add("$Text") } }
     function Test-Said([string]$Like) { return (@($said | Where-Object { $_ -like $Like }).Count -gt 0) }
@@ -328,8 +329,8 @@ exit 0
         $name = $case.Name; $case.Remove('Name'); $code = Invoke-Try $case
         Test-That "no export when an archive file is deleted meanwhile: $name" ($code -eq 3 -and $made -eq 'old' -and -not $left -and (Test-Said '1 archive file(s)*deleted*nothing was exported*again*')) "exit $code, $made, $left, $($said -join ' / ')"
     }
-    $code = Invoke-Try @{ whileLocked = { $world.archives[1].status = 'failed' } }
-    Test-That 'a file that was deleted before the copy, and another status, change nothing' ($code -eq 0 -and $made -eq 'new' -and (Test-Said 'every sign off*')) "exit $code, $($said -join ' / ')"
+    $code = Invoke-Try @{ whileLocked = { $world.archives[1].status = 'failed'; $world.archives[1].state = 'none' } }
+    Test-That 'a file that was deleted before the copy, and another word for an archive without a file, change nothing' ($code -eq 0 -and $made -eq 'new' -and (Test-Said 'every sign off*')) "exit $code, $($said -join ' / ')"
     $code = Invoke-Try @{ afterDump = { $world.pledge_likes = @() } }
     Test-That 'a like that is taken back changes nothing' ($code -eq 0 -and $made -eq 'new' -and (Test-Said 'every sign off*')) "exit $code, $($said -join ' / ')"
 
@@ -358,6 +359,10 @@ exit 0
     Test-That 'the new file is on the disk before it takes the place of the older one' ($steps -eq 'half saved named saved ') $steps
     $code = Invoke-Try @{ renameFails = 'yes' }
     Test-That 'the new file cannot get its name: the older one is still there' ($code -eq 1 -and $made -eq 'old' -and -not $left) "exit $code, $made, $left"
+    function Remove-File { throw 'the folder is locked too' }
+    $code = Invoke-Try @{ renameFails = 'yes' }; . ([scriptblock]::Create("function Remove-File { $removeFile }"))
+    Test-That 'and it cannot be deleted either: both are said' ($code -eq 1 -and $made -eq 'old' -and $left -like '*.part' -and (Test-Said "*$left*by hand*") -and (Test-Said 'the file could not get its name')) "exit $code, $made, $left, $($said -join ' / ')"
+    Remove-Item (Join-Path $dir '*.part')
     $code = Invoke-Try @{ renameFails = 'and the older file is lost'; whileLocked = { $world.feedback += $c, $d } }
     Test-That 'the older file is lost as well: the new one stays under the name that is said' ($code -eq 1 -and $made -eq 'none' -and $left -like 'out.rpxkdata.*.part' -and (Test-Said "*$left*")) "exit $code, $made, $left, $($said -join ' / ')"
     Test-That 'and what is not in it is still said, with the name for the new PC' ((Test-Said '2 sign off(s) came after*') -and (Test-Said "*install.cmd -ImportData*$left*")) ($said -join ' / ')
