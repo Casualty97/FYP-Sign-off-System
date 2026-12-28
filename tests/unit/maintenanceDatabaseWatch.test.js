@@ -371,6 +371,7 @@ test('the admin server runs a check at the change, and the anomaly detection aft
     stub('maintenance/wallPresence', { start() {}, state: () => null });
     stub('maintenance/checksLog', { warm() {}, save: (entry) => told.push(entry.trigger + ' ' + entry.steps.map((s) => s.key + ' ' + s.state).slice(0, 2).join(', ')) });
     stub('maintenance/realSaves', { now: async () => null });
+    stub('maintenance/saveCheck', { GUARD_MS: 1000, createSaveCheck: () => async () => ({ state: 'ok', summary: '' }) });
     stub('aiops/engine', { quiet: () => ({}), runNow: async (options) => { told.push('detection ' + JSON.stringify(options)); } });
     let asked = 0;
     const good = async () => ({ state: 'ok', summary: '' });
