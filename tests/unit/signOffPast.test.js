@@ -495,6 +495,9 @@ test('how old the answer of a check of the mail login can be: 5 minutes, or the 
     assert.deepEqual(await told([...rounds(-60, 20, 50, 55), ...looks('email', [20, 'ok'], ...fails)]), [null, 30], 'after 30 minutes every round asks for itself');
     assert.deepEqual(await told([...rounds(20, 50, 55), ...looks('email', [20, 'ok'], ...fails)]), [null, 30], 'no round before it is here');
     assert.deepEqual(await told([...rounds(1, 2, 3, 4, 5, 50, 55), ...looks('email', [5, 'ok'], ...fails)]), [null, 5], 'a round every minute: one that is due takes an answer of the last 5 minutes');
+    // the last check that failed can have the older answer
+    const { s } = await askedFor({ faults: [shut(on(MAILS, 5, -10), 12)], health: [...rounds(-15, -10, 4, 12), ...looks('email', [-10], [4], [12, 'ok'])] }, rowOf());
+    assert.deepEqual([s.during, minutes(s.last), s.old / MIN], [null, 4, 14]);
     // the checks after the hour come without the other ones, so the interval of the settings counts
     const settings = require('../../backend/features/aiops/settings'), { read } = settings;
     try {
