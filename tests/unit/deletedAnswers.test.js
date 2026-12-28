@@ -148,7 +148,7 @@ test('a file that was held does not bring the words back after a restart', async
         assert.deepEqual(await remove([1]), [1, 'EBUSY']);
         assert.equal(fs.readFileSync(NOTE, 'utf8'), '', 'the note holds no words');
         await restarted(async (next) => {
-            await next.ensureReady().catch(() => {});
+            await next.ensureReady().catch((error) => assert.equal(mode, 'both', error.message)); // that mode writes the file at once, so it tries again later
             assert.equal((await next.getMany('qwen', 'qwen2.5:3b', [RUDE]).catch(() => new Map())).size, 0, `${mode}, held after the start too`);
         });
         held = false;
