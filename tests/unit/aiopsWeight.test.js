@@ -48,6 +48,9 @@ test('a level that this hour reaches on many days is usual, also when the day be
     const work = (t, from) => { const d = new Date(t + 8 * HOUR); return d.getUTCDay() % 6 > 0 && d.getUTCHours() * 60 + d.getUTCMinutes() >= from; };
     const monday = Date.parse('2026-12-14T14:50:00+08:00'), day = (t) => (work(t, 14 * 60 + 20) ? 88 : 74) + swing(t);
     assert.deepEqual(found('memory', day, monday), []);
+    // calm at this hour, but the day around it is that high: above the hour, and no sudden rise
+    const lunch = (t) => (new Date(t + 8 * HOUR).getUTCHours() === 14 && t < NOW - HOUR ? 66 : 81) + swing(t);
+    assert.deepEqual(found('memory', lunch), ['timeOfDay']);
     // the same rise on a Sunday is not
     const sunday = Date.parse('2026-12-13T14:50:00+08:00');
     assert.ok(found('memory', (t) => (t >= sunday - 30 * MINUTE ? 88 : day(t)), sunday).includes('timeOfDay'));
@@ -63,12 +66,20 @@ test('a job that ends every day on the hour is no alarm in the minutes after it,
     for (const minutes of [0, 1, 2, 3]) assert.deepEqual(found('cpu', job(10), TEN + minutes * MINUTE), [], `${minutes} minutes after it`);
     // past midnight the minutes before the hour are on the day before
     assert.deepEqual(found('cpu', job(24), Date.parse('2026-12-16T00:01:00+08:00')), []);
-    assert.deepEqual(found('cpu', job(10, TEN), TEN + 5 * MINUTE), ['spike', 'timeOfDay']);
+    // the job that does not end is found in the first minutes, and one that goes on a little lower a bit later
+    assert.deepEqual(found('cpu', job(10, TEN), TEN + 2 * MINUTE), ['spike', 'timeOfDay']);
+    assert.deepEqual(found('cpu', (t) => (t >= TEN ? 75 : job(10)(t)), TEN + 6 * MINUTE), ['spike', 'timeOfDay']);
+    // one reading at the full hour is no level of the hour
+    const tick = (t) => (t >= NOW - 20 * MINUTE ? 85 : t % HOUR === 0 ? 100 : 6) + swing(t);
+    assert.ok(found('cpu', tick).includes('spike'));
 });
 
 test('a fault of four days does not make itself usual: the same fault is found again a week later', () => {
     const stuck = (t) => ((t > NOW - 12 * DAY && t < NOW - 8 * DAY) || t >= NOW - 20 * MINUTE ? 85 : 6) + swing(t);
     assert.ok(found('cpu', stuck).includes('spike'));
+    // with few days of readings three of them are a third, and today is not one
+    const young = (t) => (t < NOW - 4.5 * DAY ? NaN : (t > NOW - 2.5 * DAY && t < NOW - 0.6 * DAY) || t >= NOW - 20 * MINUTE ? 85 : 6) + swing(t);
+    assert.ok(found('cpu', young).includes('spike'));
 });
 
 test('"usually on Wednesdays" needs three earlier Wednesdays, and today is not one of them', () => {
@@ -101,6 +112,15 @@ test('a CPU that is stuck for three days is one open incident until it is over',
     assert.deepEqual(said.all.map((one) => Math.round(one.evidence.usual)), [6, 6]);
 });
 
+test('a fault that gets worse for a while, or stops for a quarter of an hour, keeps the usual level from its start', async () => {
+    const start = NOW - 30 * HOUR, worse = (t) => (t < start ? 6 : t < start + 20 * HOUR ? 82 : t < start + 21 * HOUR ? 98 : 82) + swing(t);
+    const stops = (t) => (t >= start + 19.7 * HOUR && t < start + 20 * HOUR ? 6 : worse(t));
+    for (const level of [worse, stops]) {
+        const spike = (await days('cpu', level, start - HOUR, NOW)).all.filter((one) => one.detector === 'spike');
+        assert.deepEqual(spike.map((one) => [one.status, one.severity, Math.round(one.evidence.usual)]), [['open', 'critical', 6]]);
+    }
+});
+
 test('an incident is over when half of the rise that opens one is gone, or when this hour usually reaches that', () => {
     const open = (usual, more = {}) => [{ fingerprint: 'spike:high:memory', opened_at: new Date(NOW - 2 * DAY).toISOString(), evidence: { usual, baseline: 70, ...more } }];
     const stays = (level, usual) => look('memory', (t) => (t > NOW - 2.1 * DAY ? level : usual) + swing(t), { open: open(usual) }).still.includes('spike:high:memory');
@@ -109,6 +129,9 @@ test('an incident is over when half of the rise that opens one is gone, or when 
     assert.deepEqual([stays(95.4, 94.9), stays(95.4, 95.1)], [true, false]);
     // an incident from before this rule has only the usual level that it shows
     assert.ok(look('memory', (t) => (t > NOW - 2.1 * DAY ? 82 : 70) + swing(t), { open: open(undefined) }).still.includes('spike:high:memory'));
+    // the days of the incident itself never count, however many they are
+    const old = [{ ...open(60)[0], opened_at: new Date(NOW - 12 * DAY).toISOString() }];
+    assert.deepEqual(look('memory', (t) => (t > NOW - 12.1 * DAY ? 88 : 60) + swing(t), { open: old }).still, ['spike:high:memory']);
     // every afternoon before it was like that too
     const night = [{ ...open(60)[0], opened_at: new Date(NOW - 11 * HOUR).toISOString() }];
     const noon = (t) => (new Date(t + 8 * HOUR).getUTCHours() >= 12 || t > NOW - 11 * HOUR ? 88 : 60) + swing(t);

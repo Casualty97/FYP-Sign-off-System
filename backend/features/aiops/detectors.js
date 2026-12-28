@@ -879,13 +879,14 @@ function hourLevel(series, windowMs, now, { before = now, weekdayOnly = false } 
     return weekdayOnly ? weekday : Math.max(weekday, reached(tops, Math.max(MIN_BASELINE_DAYS, Math.ceil(tops.length / 3))));
 }
 
-// the samples of this hour on earlier days, with the minutes before it
+// the samples of this hour on earlier days, with the minutes before it for a window that can begin there
 const hoursOf = (data, metric) => ['leadSeries', 'hourSeries'].flatMap((key) => (Array.isArray((data[key] || {})[metric]) ? data[key][metric] : []));
 
-// what the detectors of a CPU, memory or GPU level found, or null when it needs nobody. hours: see hoursOf. A rise of the disk has its own rule (diskRise)
-function weigh(result, hours, now) {
+// what the detectors of a CPU, memory or GPU level found, or null when it needs nobody. Only the window of a
+// spike can begin in the hour before. A rise of the disk has its own rule (diskRise)
+function weigh(result, data, now) {
     if (!isAnomaly(result) || result.evidence.usual === undefined) return result;
-    const { value, usual, windowSeconds = 600, baselineKind } = result.evidence;
+    const { metric, value, usual, windowSeconds = 600, baselineKind } = result.evidence, hours = result.detector === 'spike' ? hoursOf(data, metric) : (data.hourSeries || {})[metric];
     return matters(value, usual, hourLevel(hours, windowSeconds * 1000, now, { weekdayOnly: baselineKind === 'weekday' })) ? result : null;
 }
 
@@ -895,8 +896,8 @@ function weigh(result, hours, now) {
 function stillHigh(open, data, now, intervalSeconds) {
     const still = [], held = [], windowMs = Math.max(300, 3 * intervalSeconds) * 1000;
     for (const { fingerprint, evidence, opened_at: openedAt } of open || []) {
-        const [detector, , metric] = String(fingerprint).split(':'), was = evidence && (evidence.usual === undefined ? evidence.baseline : evidence.usual);
-        if (!['spike', 'timeOfDay', 'drift'].includes(detector) || !FLOORS[metric] || typeof was !== 'number') continue;
+        const metric = String(fingerprint).split(':')[2], was = evidence && (evidence.usual === undefined ? evidence.baseline : evidence.usual);
+        if (!FLOORS[metric] || typeof was !== 'number') continue;
         const recent = clean((data.samples || {})[metric] || []).filter((p) => p.t >= now - windowMs && p.t <= now), value = recent.length ? mean(recent.map((p) => p.v)) : null;
         if (value === null) held.push(fingerprint);
         else if (value >= FLOORS[metric] && matters(value, was, hourLevel(hoursOf(data, metric), windowMs, now, { before: toMs(openedAt) }), ROOM / 2)) still.push(fingerprint);
@@ -926,7 +927,7 @@ function runAll(input, settings) {
     const unread = []; // prefixes this check did not judge and does not keep open either: nothing says that their fault is gone
     const calm = [];   // fingerprints of a rise that needs nobody at the speed of now: an open incident closes with that reason
     const metrics = (group, keys, detect, sensitivity, fault) => combine(keys.map((metric) => ({
-        metric, result: weigh(detect({ series: (group || {})[metric], metric, now, sensitivity, intervalSeconds, disk: data.disk }), hoursOf(data, metric), now)
+        metric, result: weigh(detect({ series: (group || {})[metric], metric, now, sensitivity, intervalSeconds, disk: data.disk }), data, now)
     })), fault);
     const runners = {
         spike: (sensitivity) => (settling
