@@ -411,9 +411,10 @@ test('a kiosk server that is down as well stands beside it, and the button stays
     const shut = verdict({ ...answer({ saves: FAILED, open: { open: false } }), kioskServer: { answers: false, open: false, checkedAt: iso(NOW - MIN) } });
     assert.equal(shut.note, 'The kiosk server is not running now.');
     assert.ok(shut.sub.startsWith(shut.note + ' Visitors see the closed screen') && shut.real, shut.sub);
-    // the line has room for one fact more, so the time of the next check makes way
-    const timed = (saves) => verdict({ ...answer({ saves, open: { open: false } }), nextRunAt: iso(NOW + 3 * MIN) }).sub;
-    assert.deepEqual([/Checked .* ago\.$/.test(timed(FAILED)), /next check in 3 minutes\.$/.test(timed())], [true, true]);
+    // the line has room for one fact more, so the time of the check makes way
+    const timed = (saves, byAdmin) => verdict({ ...answer({ saves, open: { open: false, byAdmin } }), nextRunAt: iso(NOW + 3 * MIN) }).sub;
+    assert.deepEqual([timed(FAILED), timed()], ['Visitors see the closed screen.', 'Visitors see the closed screen. Checked 2 min ago, next check in 3 minutes.']);
+    assert.deepEqual([timed(FAILED, true), timed(undefined, true)], ['Start kiosk on Operating Hours opens it.', 'Visitors see the closed screen. Start kiosk on Operating Hours opens it. Checked 2 min ago.']);
 });
 
 test('once a tablet has a name, the phone of a visitor does not count as a tablet, in the sentence and on the map', () => {
