@@ -29,4 +29,46 @@ test('the links that open the answers have the link colour of the page, which is
     assert.equal(colour('.va-answers summary'), colour('.va-link'));
     assert.match(css, /html\[data-theme="dark"\] \{ --l3-link: #60a5fa; \}/);
 });
+
+// the page's own functions, without a browser: only what one row of the History table needs
+const vm = require('node:vm');
+const page = vm.createContext({ console, Intl, Date, escapeHtmlSafe: (v) => String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'), uiPill: (tone, word) => `<span>${word}</span>`, uiIcon: () => '', document: { getElementById: () => null, addEventListener() {} }, window: { addEventListener() {} } });
+vm.runInContext(fs.readFileSync(path.join(__dirname, '..', '..', 'frontend', 'admin', 'js', 'visitorArchive.js'), 'utf8'), page);
+const row = (o) => { page.run = { id: 4, startedAt: '2026-12-26T14:55:34.000Z', startedBy: 'visitor.centre.duty_staff', status: 'done', counts: { feedback: 3775, lostFound: 128, leavesKept: 3775 }, file: { size: 1288490188 }, ...o }; return vm.runInContext('vaRunRow(run)', page); };
+
+test('a date breaks only after its comma, so no line of it says just "pm" or "2026"', () => {
+    assert.equal(vm.runInContext("vaWhole('26 Dec 2026, 10:55 pm')", page), '26\u00a0Dec\u00a02026, 10:55\u00a0pm');
+    assert.match(row(), /<td class="ui-time">26\u00a0Dec\u00a02026, 10:55\u00a0pm<\/td>/);
+    assert.doesNotMatch(row(), /va-nowrap/, 'a cell that may not break makes the table wider than its card');
+});
+
+test('a long account name may break after a dot or a dash, and nothing of it is lost', () => {
+    const cell = /<td class="va-who">(.*?)<\/td>/.exec(row())[1];
+    assert.equal(cell, 'visitor.<wbr>centre.<wbr>duty_<wbr>staff');
+    assert.equal(cell.replace(/<wbr>/g, ''), 'visitor.centre.duty_staff');
+    assert.match(row({ startedBy: '<b>x</b>' }), /&lt;b&gt;x&lt;\/b&gt;/);
+    assert.match(row({ trigger: 'automatic', startedBy: null }), /<td class="va-who">Automatic<\/td>/);
+});
+
+test('a note in the History table is read whole and is not cut with dots', () => {
+    const note = says('.va-row-note');
+    assert.doesNotMatch(note, /ellipsis|nowrap|overflow: hidden/);
+    assert.match(note, /overflow-wrap: anywhere;/);
+});
+
+test('the row gets narrower with its card and not only with the window', () => {
+    assert.match(says('#va-history-wrap'), /container-type: inline-size;/);
+    assert.match(css, /@container \(max-width: 920px\) \{\s*\.va-history :is\(th, td\) \{ padding-left: 8px; padding-right: 8px; \}/);
+    assert.match(css, /@container \(max-width: 760px\) \{\s*\.va-history :is\(th, td\) \{ padding-left: 6px; padding-right: 6px; \}/);
+});
+
+test('the fade that says "there is more to the right" is there at every width', () => {
+    const before = css.slice(0, css.indexOf('#va-history-wrap.has-more'));
+    assert.equal((before.match(/\{/g) || []).length, (before.match(/\}/g) || []).length, 'the rule stands in no @media block');
+});
+
+test('the date of the last archive keeps a whole line in its tile', () => {
+    assert.match(css, /@media \(max-width: 1150px\) \{\s*\.va-tiles \{ grid-template-columns: repeat\(2, minmax\(0, 1fr\)\); \}/);
+    assert.match(fs.readFileSync(path.join(__dirname, '..', '..', 'frontend', 'admin', 'js', 'visitorArchive.js'), 'utf8'), /vaSetText\('va-last-value', vaWhole\(/);
+});
 // <Jun Kai end>
