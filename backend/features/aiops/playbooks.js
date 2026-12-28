@@ -70,11 +70,11 @@ function evidenceOf(incident) {
     return evidence && typeof evidence === 'object' ? evidence : {};
 }
 
-// detectDrift looks at the whole rise, so its alarm goes on after the level went flat: for memory while the rise is in the
-// last 24 hours. An incident of disk use stays until no hour of the last 24 says that the disk can be full soon (diskRise)
+// detectDrift looks at the whole rise, so its alarm goes on after the level went flat. For memory until most of the rise is gone
+// (stillHigh). An incident of disk use stays until no hour of the last 24 says that the disk can be full soon (diskRise)
 const riseStays = (subject) => (subject === 'disk'
     ? 'This incident can stay open for about two days after disk use stopped going up, and longer while the disk may be full soon. **Hardware** in the sidebar shows the level now.'
-    : 'This incident can stay open for hours after memory use stopped going up, because it looks at the whole rise. **Hardware** in the sidebar shows the level now.');
+    : 'This incident stays open until memory use goes down again, or until a System Admin presses **False alarm** on it. **Hardware** in the sidebar shows the level now.');
 
 // CPU, memory or GPU: find the programme in Task Manager, and close it only when it is known not to be needed
 function busySteps(part, localAi = true, last = null) {

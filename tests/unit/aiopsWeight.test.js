@@ -150,4 +150,90 @@ test('without a reading nobody knows whether it is over, and other incidents are
     const broken = detectors.runAll({ now: NOW, samples: { memory: 'not a series' }, open: [row('spike:high:memory', { usual: 60 })] }, { detectors: ONLY });
     assert.ok(broken.held.includes('spike:high:memory') && broken.states.timeOfDay);
 });
+
+test('a reading that is gone for good while the others come in closes its incident, as before', async () => {
+    const said = async (others) => {
+        const store = memoryStore(), start = NOW - 3 * HOUR, open = [];
+        let now = NOW - 4 * HOUR;
+        const card = (t) => (t < start ? 8 : t < start + 40 * MINUTE ? 92 : NaN) + swing(t), engine = createEngine({
+            store, detect: detectors.runAll, settings: () => ({ enabled: true, intervalSeconds: 60, clearAfterMinutes: 10, cooldownMinutes: 30, detectors: ONLY }), now: () => new Date(now),
+            load: async () => { const gpu = readings('gpu', card, now), cpu = readings('cpu', (t) => 10 + swing(t), now); return others ? { ...gpu, samples: { ...gpu.samples, ...cpu.samples } } : gpu; }
+        });
+        for (; now <= NOW; now += 5 * MINUTE) { await engine.tick(); open.push((await store.listOpen()).length); }
+        return [Math.max(...open), open[Math.round((HOUR + 60 * MINUTE) / (5 * MINUTE))]];
+    };
+    assert.deepEqual([await said(true), await said(false)], [[2, 0], [2, 2]]);
+});
+
+test('a detector that is made less sensitive closes what it would not have opened', () => {
+    const row = (fingerprint, evidence) => ({ fingerprint, evidence, opened_at: new Date(NOW - 26 * HOUR).toISOString() }), memory = (t) => (t > NOW - 26 * HOUR ? 88 : 60) + swing(t);
+    const kept = (one, sensitivity) => detectors.runAll({ ...readings('memory', memory, NOW), open: [one] }, { detectors: { ...ONLY, [one.fingerprint.split(':')[0]]: { enabled: true, sensitivity } } }).still.length;
+    // 4 times its usual swing: found at the levels 3 to 5. A climb of 4.5 spreads: at 4 and 5
+    const levels = (one) => [1, 2, 3, 4, 5].map((sensitivity) => kept(one, sensitivity));
+    assert.deepEqual(levels(row('spike:high:memory', { usual: 60, z: 4 })), [0, 0, 1, 1, 1]);
+    assert.deepEqual(levels(row('drift:rising:memory', { usual: 60, sigmas: 4.5 })), [0, 0, 0, 1, 1]);
+    assert.deepEqual(levels(row('drift:rising:memory', { usual: 60 })), [1, 1, 1, 1, 1], 'an older incident does not say it');
+    const climb = look('memory', (t) => 70 + 20 * Math.max(0, (t - NOW + 10 * HOUR) / (10 * HOUR)) + swing(t)).anomalies.find((a) => a.detector === 'drift');
+    assert.ok(climb.evidence.sigmas >= detectors.H[3] && Number.isFinite(climb.evidence.sigmas), String(climb.evidence.sigmas));
+});
+
+test('the page names the usual level from the opening, also when a later find is worse or the incident comes back', async () => {
+    const start = NOW - 50 * HOUR, stuck = (t) => (t < start ? 6 : t >= NOW - 20 * MINUTE ? 99 : 82) + swing(t);
+    for (const back of [false, true]) {
+        const level = (t) => (back && t >= NOW - 50 * MINUTE && t < NOW - 20 * MINUTE ? 6 : stuck(t));
+        const all = (await days('cpu', level, start - HOUR, NOW, 5)).all;
+        assert.deepEqual(all.map((one) => [one.detector, one.status]).sort(), [['spike', 'open'], ['timeOfDay', 'open']]);
+        for (const { detector, title, explanation, evidence } of all) {
+            assert.match(title, /^CPU at 99 %, .*\b6 %/);
+            assert.deepEqual([Math.round(evidence.baseline), Math.round(evidence.usual)], [6, 6]);
+            if (detector !== 'spike') continue; // the earlier Wednesdays were calm, so this one names them
+            assert.equal(title, 'CPU at 99 %, far above the usual 6 %');
+            assert.match(explanation, /^CPU use averaged 99 % over the last (5|15) minutes\. When this incident opened, the usual level was 6 % \((usual swing ± 0\.1 %\), so this is \d+ times its usual swing above normal|it almost never moves\), so this is far above normal)\.$/);
+            assert.ok(evidence.sinceOpening && evidence.z > 100);
+        }
+    }
+    // a lower usual level in the later find is the better one, with the words of that find
+    const later = { title: 'CPU at 90 %, far above the usual 20 %', explanation: 'x', evidence: { metric: 'cpu', value: 90, usual: 20, baseline: 20, z: 50, windowSeconds: 300 } };
+    assert.equal(detectors.asOpened({ title: 'CPU at 80 %, far above the usual 40 %', evidence: { usual: 40, z: 30 } }, later), later);
+    // never fewer times its usual swing than at the opening, because the saved swing is rounded
+    assert.equal(detectors.asOpened({ title: 'x', evidence: { usual: 18, spread: 0, z: 400 } }, later).evidence.z, 400);
+});
+
+test('an incident from before the update goes on with the usual level in its words, so it does not close while the CPU is stuck', async () => {
+    const { usual, ...before } = { metric: 'cpu', value: 82, baseline: 6, spread: 0.1, z: 760, usual: 6 }, store = memoryStore(), now = new Date(NOW);
+    await store.insert({ detector: 'spike', kind: 'high', subject: 'cpu', fingerprint: 'spike:high:cpu', severity: 'warn', title: 'CPU at 82 %, far above the usual 6 %', explanation: 'x', evidence: before, status: 'open', opened_at: new Date(NOW - 3 * HOUR).toISOString(), last_seen_at: new Date(NOW - 5 * MINUTE).toISOString(), occurrences: 1 });
+    // the fault is most of the last 24 hours, and now it is worse
+    const engine = createEngine({ store, detect: detectors.runAll, load: async () => readings('cpu', (t) => (t < NOW - 20 * HOUR ? 6 : t > NOW - 10 * MINUTE ? 99 : 82) + swing(t), NOW), settings: () => ({ enabled: true, intervalSeconds: 60, clearAfterMinutes: 10, cooldownMinutes: 30, detectors: ONLY }), now: () => now });
+    await engine.tick();
+    const one = (await store.list({ status: 'all', limit: 10 })).find((row) => row.detector === 'spike');
+    assert.deepEqual([one.title, one.evidence.usual], ['CPU at 99 %, far above the usual 6 %', usual]);
+    assert.equal(detectors.asOpened({ title: 'x', evidence: { before: 60, after: 88 } }, { title: 'y', evidence: { metric: 'memory', value: 90, usual: 85 } }).evidence.usual, 60, 'a sudden rise names it as before');
+});
+
+test('a memory level that went up stays an incident until it goes down, as its steps say', async () => {
+    const start = NOW - 60 * HOUR, end = NOW - 2 * HOUR, said = await days('memory', (t) => (t >= start && t < end ? 90 : 62) + swing(t), start - HOUR, NOW);
+    assert.ok(said.all.some((one) => one.detector === 'drift') && said.at(end - 10 * MINUTE));
+    assert.equal(said.at(NOW), false);
+});
+
+test('a slow leak of weeks is told before 90 % and stays, because weeks that climb are no usual level', async () => {
+    for (const [slope, more] of [[0.7, 0], [0.7, 2], [1, 4]]) {
+        // the last value of today is 98 %; more: points that a working hour takes
+        const leak = (t) => 98 - slope * (NOW - t) / DAY - (new Date(t + 8 * HOUR).getUTCHours() >= 9 && new Date(t + 8 * HOUR).getUTCHours() < 18 ? 0 : more) + swing(t);
+        const from = NOW - Math.ceil(12 / slope) * DAY, said = await days('memory', leak, from, NOW, 60), first = said.open.indexOf(true), name = `${slope} a day, ${more} more by day`;
+        assert.ok(first >= 0 && leak(from + first * HOUR) < 90, `${name}: ${first < 0 ? 'never' : leak(from + first * HOUR).toFixed(1)}`);
+        const over = said.open.slice(Math.round((NOW - 8 / slope * DAY - from) / HOUR));
+        assert.ok(over.every(Boolean), `${name}: open at ${over.filter(Boolean).length} of ${over.length} checks from 90 % on`);
+    }
+    // a level per week, the newest first. A part of the rise in each week, up to now, and from 85 % on
+    const weeks = (now, ...levels) => { const one = detectors.detectTimeOfDay({ series: readings('memory', (t) => (t > NOW - 20 * MINUTE ? now : levels[Math.min(2, Math.floor((NOW - t) / (7.1 * DAY)))]) + swing(t), NOW).hourSeries.memory, metric: 'memory', now: NOW, sensitivity: 3, intervalSeconds: 60 }); return one && [one.evidence.baselineKind, Math.round(one.evidence.usual)]; };
+    assert.deepEqual([weeks(86, 82, 78, 74), weeks(84.5, 81, 77, 73)], [['climb', 74], null]);
+    assert.deepEqual([weeks(86, 74, 74, 74), weeks(86, 84, 74, 73.5), weeks(86, 83.9, 83.8, 74), weeks(86, 74, 78, 82), weeks(86, 88, 80, 74)], [['weekday', 74], ['weekday', 74], ['weekday', 84], null, null]);
+    // without three earlier Wednesdays: six earlier days, two for each third
+    const young = (days, day = 2) => { const one = detectors.detectTimeOfDay({ series: readings('memory', (t) => 90 - day * Math.floor((NOW + HOUR - t) / DAY) + swing(t), NOW, days).hourSeries.memory, metric: 'memory', now: NOW, sensitivity: 3, intervalSeconds: 60 }); return one && [one.evidence.baselineKind, Math.round(one.evidence.usual)]; };
+    assert.deepEqual([young(6), young(5)], [['climb', 79], null]);
+    const hour = look('memory', (t) => 98 - 0.7 * (NOW - t) / DAY + swing(t)).anomalies.find((a) => a.detector === 'timeOfDay');
+    assert.equal(hour.title, 'Memory at 98 %, up from about 83 % on 25 Nov');
+    assert.match(hour.explanation, /This hour \(2:00 pm to 3:00 pm Singapore time\) has climbed for weeks: about 83 % on 25 Nov, 88 % on 2 Dec, 93 % on 9 Dec\.$/);
+});
 // <Jun Kai end>

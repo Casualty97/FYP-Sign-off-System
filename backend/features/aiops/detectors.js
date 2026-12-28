@@ -38,6 +38,7 @@ const WEEKDAY_SPAN_DAYS = HOUR_DAYS - 1.5;
 const LEAD_MINUTES = 15; // of the hour before are read too: a window that begins there is held against the same minutes of earlier days
 const ROOM = 0.25; // a rise needs somebody when it takes a quarter of the room that was left up to 100 %
 const FULL = 95; // critical, so close to the limit every alarm counts unless such a level is usual here
+const CLIMB_FROM = 85; // a climb over weeks is told from here: early enough before 100 %, and a level that settles before it is no news
 const MIN_DRIFT_POINTS = 12;
 const SHAPE_GAPS = 7; // averages: a shorter rise can be a jump or a climb
 const JUMP_TIMES = 6; // a jump is more than this many times the usual change between two averages
@@ -134,6 +135,7 @@ function sgtStamp(t, now) {
     return sgtDayKey(t) === sgtDayKey(now) ? sgtTime(t) : `${sgtTime(t)} on ${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}`;
 }
 
+const dayText = (t) => { const d = new Date(toMs(t) + SGT_OFFSET); return `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}`; };
 const gapOf = (points) => median(points.slice(1).map((p, i) => p.t - points[i].t)); // the usual time between two averages
 const hoursText = (h) => (h < 1 ? 'under an hour' : h < 1.5 ? 'about an hour' : `${h < 3 ? round1(h) : Math.round(h)} hours`);
 const daysText = (d) => (d < 1 ? 'less than a day' : d === 1 ? '1 day' : `${d} days`);
@@ -252,6 +254,20 @@ function detectSpike({ series, metric, now, sensitivity, intervalSeconds }) {
         });
 }
 
+// Earlier days that climb all the way up to now are no usual level: the middle one climbs with them, so a slow leak would never be
+// far above it. From CLIMB_FROM % on the oldest third of them counts then. Each third has to bring a part of the rise, so one busy
+// week is no climb. Gives the samples of the oldest third and the level of each third with its middle day, or null. least: days that are needed
+function climbOf(list, value, least) {
+    const keys = [...new Set(list.map((p) => sgtDayKey(p.t)))], size = Math.floor(keys.length / 3);
+    if (value < CLIMB_FROM || keys.length < least) return null;
+    const thirds = [0, Math.floor((keys.length - size) / 2), keys.length - size].map((from) => {
+        const some = keys.slice(from, from + size), points = list.filter((p) => some.includes(sgtDayKey(p.t)));
+        return { points, level: median(points.map((p) => p.v)), t: points[points.length >> 1].t };
+    });
+    const [a, b, c] = thirds.map((one) => one.level), part = (value - a) / 6;
+    return part > 0 && b - a >= part && c - b >= part && value >= c ? thirds : null;
+}
+
 // series: up to 22 days of samples of the same Singapore hour as now. The last 15 minutes against the earlier days
 // of that hour; once 3 earlier days of the same weekday are in, against that weekday only.
 function detectTimeOfDay({ series, metric, now, sensitivity, intervalSeconds }) {
@@ -271,7 +287,8 @@ function detectTimeOfDay({ series, metric, now, sensitivity, intervalSeconds }) 
     const windowSeconds = Math.max(900, 3 * (Number(intervalSeconds) || 60));
     const recent = points.filter((p) => p.t >= nowMs - windowSeconds * 1000 && p.t <= nowMs);
     if (!recent.length) return noData(`No new ${label(metric)} samples for this hour`);
-    const result = compare(recent, baseline.map((p) => p.v), metric, sensitivity);
+    const climb = climbOf(baseline, mean(recent.map((p) => p.v)), useWeekday ? MIN_BASELINE_DAYS : 2 * MIN_BASELINE_DAYS);
+    const result = compare(recent, (climb ? climb[0].points : baseline).map((p) => p.v), metric, sensitivity);
     if (!result.fires) return null;
     const { value, stats } = result;
     const hour = sgtHour(nowMs);
@@ -287,13 +304,14 @@ function detectTimeOfDay({ series, metric, now, sensitivity, intervalSeconds }) 
     }
     const dayPoints = [...byDay.values()].map((b) => ({ t: b.t, v: b.sum / b.n })).concat([{ t: recent[0].t, v: value }]);
     return anomaly('timeOfDay', 'unusual', metric, result.severity,
-        useWeekday
+        climb ? `${label(metric)} at ${pct(value)}, up from about ${pct(stats.median)} on ${dayText(climb[0].t)}` : useWeekday
             ? `${label(metric)} at ${pct(value)}, usually ${pct(stats.median)} on ${WEEKDAYS[weekday]}s at ${hourText}`
             : `${label(metric)} at ${pct(value)}, usually ${pct(stats.median)} at ${hourText}`,
-        `${label(metric)} use averaged ${pct(value)} over the last ${minutesText(windowSeconds)}. ${when} with samples, this hour (${hourText} to ${clock(hourStart + HOUR)} Singapore time) usually ran at ${pct(stats.median)} ${spreadText(stats)}.`,
+        climb ? `${label(metric)} use averaged ${pct(value)} over the last ${minutesText(windowSeconds)}. This hour (${hourText} to ${clock(hourStart + HOUR)} Singapore time) has climbed for weeks: about ${climb.map((one) => `${pct(one.level)} on ${dayText(one.t)}`).join(', ')}.`
+            : `${label(metric)} use averaged ${pct(value)} over the last ${minutesText(windowSeconds)}. ${when} with samples, this hour (${hourText} to ${clock(hourStart + HOUR)} Singapore time) usually ran at ${pct(stats.median)} ${spreadText(stats)}.`,
         {
             metric, value: round1(value), baseline: round1(stats.median), spread: round1(stats.mad), z: round1(stats.z), unit: '%',
-            windowSeconds, samples: recent.length, above: result.above, hour, baselineKind: useWeekday ? 'weekday' : 'hour',
+            windowSeconds, samples: recent.length, above: result.above, hour, baselineKind: climb ? 'climb' : useWeekday ? 'weekday' : 'hour',
             baselineDays, usual: round1(stats.median), points: thin(dayPoints)
         });
 }
@@ -562,7 +580,7 @@ function detectDrift({ series, metric, now, sensitivity, disk }) {
     const said = riseText(metric, rise, { points, start, now: toMs(now) });
     const found = anomaly('drift', 'rising', metric, 'warn', said.title, said.text + (need.text || ''), {
         metric, value: round1(last), shape: rise.shape, ...said.facts,
-        cusum: round1(s), limit: round1(h), unit: '%', ...(metric === 'disk' ? {} : { usual: round1(mu0) }), points: thin(points)
+        cusum: round1(s), limit: round1(h), unit: '%', ...(metric === 'disk' ? {} : { usual: round1(mu0), sigmas: round1(s / sigma) }), points: thin(points)
     });
     return need.soon ? found : stays({ 'drift:rising:disk': found });
 }
@@ -902,20 +920,41 @@ const hoursOf = (data, metric) => ['leadSeries', 'hourSeries'].flatMap((key) => 
 function weigh(result, data, now) {
     if (!isAnomaly(result) || result.evidence.usual === undefined) return result;
     const { metric, value, usual, windowSeconds = 600, baselineKind } = result.evidence, hours = result.detector === 'spike' ? hoursOf(data, metric) : (data.hourSeries || {})[metric];
-    return matters(value, usual, hourLevel(hours, windowSeconds * 1000, now, { weekdayOnly: baselineKind === 'weekday' })) ? result : null;
+    return matters(value, usual, baselineKind === 'climb' ? usual : hourLevel(hours, windowSeconds * 1000, now, { weekdayOnly: baselineKind === 'weekday' })) ? result : null;
 }
 
-// An open incident about such a level stays while it still matters against the usual one from when it opened (evidence.usual),
-// because after half a day a fault is a part of its own readings and looks usual. It is over at half of the rise that opens
-// one. What this hour reached on days before the opening is usual too. No reading: nobody knows
-function stillHigh(open, data, now, intervalSeconds) {
+// The level that was usual when the incident opened. One from before that level was saved has only the numbers of its words
+const usualOf = (evidence) => (evidence ? [evidence.usual, evidence.baseline, evidence.before].find(Number.isFinite) : undefined);
+
+// After half a day a fault is a part of its own readings, so a later find names the fault as the usual level. The incident goes on
+// with the level from its opening then: in its title, in its text and in its numbers. A rise in memory names its own two levels
+function asOpened({ title, evidence: old }, found) {
+    const was = usualOf(old), { metric, value, usual, windowSeconds, z } = found.evidence || {};
+    if (was === undefined || !Number.isFinite(usual) || usual <= was) return found;
+    if (!Number.isFinite(z)) return { ...found, evidence: { ...found.evidence, usual: was } };
+    const { spread = 0, baselineKind } = old, far = round1(Math.max(old.z || 0, (value - was) / (spread || 1)));
+    return {
+        ...found,
+        title: `${label(metric)} at ${pct(value)}${baselineKind === 'climb' ? title.slice(title.indexOf(', ')) : `, far above the usual ${pct(was)}`}`,
+        explanation: `${label(metric)} use averaged ${pct(value)} over the last ${minutesText(windowSeconds)}. When this incident opened, the usual level was ${pct(was)} ${spreadText({ mad: spread, z: far })}.`,
+        evidence: { ...found.evidence, baseline: was, spread, z: far, usual: was, baselineKind, sinceOpening: true }
+    };
+}
+
+// An open incident about such a level stays while it still matters against the usual one from when it opened, because after
+// half a day a fault looks usual. It is over at half of the rise that opens one, and when the detector was made less sensitive
+// than this rise needs. What this hour reached on days before the opening is usual too. Without any reading nobody knows; when
+// only this one is gone (a graphics card that was taken out), nothing keeps the incident
+function stillHigh(open, data, now, intervalSeconds, config) {
     const still = [], held = [], windowMs = Math.max(300, 3 * intervalSeconds) * 1000;
+    const recent = (metric) => { const list = (data.samples || {})[metric]; return clean(Array.isArray(list) ? list : []).filter((p) => p.t >= now - windowMs && p.t <= now); };
+    const awake = Object.keys(FLOORS).some((metric) => recent(metric).length);
     for (const { fingerprint, evidence, opened_at: openedAt } of open || []) {
-        const metric = String(fingerprint).split(':')[2], was = evidence && (evidence.usual === undefined ? evidence.baseline : evidence.usual);
-        if (!FLOORS[metric] || typeof was !== 'number') continue;
-        const list = (data.samples || {})[metric], recent = clean(Array.isArray(list) ? list : []).filter((p) => p.t >= now - windowMs && p.t <= now), value = recent.length ? mean(recent.map((p) => p.v)) : null;
-        if (value === null) held.push(fingerprint);
-        else if (value >= FLOORS[metric] && matters(value, was, hourLevel(hoursOf(data, metric), windowMs, now, { before: toMs(openedAt) }), ROOM / 2)) still.push(fingerprint);
+        const [detector, , metric] = String(fingerprint).split(':'), was = usualOf(evidence), level = sens((config[detector] || {}).sensitivity);
+        if (!FLOORS[metric] || was === undefined || evidence.z < K[level] || evidence.sigmas < H[level]) continue;
+        const list = recent(metric), value = list.length ? mean(list.map((p) => p.v)) : null;
+        if (value === null) { if (!awake) held.push(fingerprint); }
+        else if (value >= FLOORS[metric] && matters(value, was, evidence.baselineKind === 'climb' ? was : hourLevel(hoursOf(data, metric), windowMs, now, { before: toMs(openedAt) }), ROOM / 2)) still.push(fingerprint);
     }
     return { still, held };
 }
@@ -1030,7 +1069,7 @@ function runAll(input, settings) {
             held.push(`${key}:`);
         }
     }
-    const high = stillHigh(data.open, data, now, intervalSeconds);
+    const high = stillHigh(data.open, data, now, intervalSeconds, config);
     return { anomalies, states, notes, held: held.concat(high.held), closed, still: still.concat(high.still), unread, calm, says };
 }
 
@@ -1067,6 +1106,6 @@ function levels() {
 module.exports = {
     levels, K, H, D, M, B, FLOORS, DRIFT_FLOORS, SEVERITY_ORDER, DETECTOR_KEYS, SETTLE_SECONDS, LATENCY_FLOOR_MS, HOUR_DAYS, LEAD_MINUTES,
     median, mad, robustZ, windowMean, sgtHour, sgtWeekday, sgtDayKey, templateOf, templateHash, firstLine, thin, namedTablets, markRounds, hoursText, shapeOf, levelsText, riseSpan,
-    detectSpike, detectTimeOfDay, detectDrift, detectDisk, detectServices, detectTablets, detectLogs, runAll
+    asOpened, detectSpike, detectTimeOfDay, detectDrift, detectDisk, detectServices, detectTablets, detectLogs, runAll
 };
 // <Jun Kai end>

@@ -237,8 +237,11 @@ function createEngine({ store, detect, now = () => new Date(), settings, load, a
 
     const valueOf = (evidence) => (evidence && typeof evidence.value === 'number' ? evidence.value : null);
 
-    // the usual level from when the incident opened, before the fault became a part of its own readings
-    const keepUsual = ({ evidence: old }, { evidence }) => (old && typeof old.usual === 'number' && evidence && typeof evidence.usual === 'number' ? { ...evidence, usual: Math.min(old.usual, evidence.usual) } : evidence);
+    // what a later find says about an incident that is there already: a CPU or memory level goes on with the usual level from its opening
+    const toldAgain = (incident, anomaly) => {
+        const { title, explanation, evidence } = require('./detectors').asOpened(incident, anomaly);
+        return { title, explanation, evidence };
+    };
 
     // A disk gets emptier again, so its open incident is told anew at every check: the title, the text and the numbers are the ones
     // of now, as on the pages. most: the fullest level so far. The words of its first find stay in its 'opened' event, and the
@@ -263,7 +266,7 @@ function createEngine({ store, detect, now = () => new Date(), settings, load, a
         // once a sign in was refused, a later answer about the network does not make the password right again
         const refused = otherFault && ((incident.evidence && incident.evidence.refused === true) || summaryOf(incident.evidence) === FAULTS.refused);
         if (isDisk(anomaly)) Object.assign(fields, toldNow(incident, anomaly));
-        else if (worse || higher || otherFault) Object.assign(fields, { title: anomaly.title, explanation: anomaly.explanation, evidence: refused ? { ...anomaly.evidence, refused: true } : keepUsual(incident, anomaly) });
+        else if (worse || higher || otherFault) Object.assign(fields, refused ? { title: anomaly.title, explanation: anomaly.explanation, evidence: { ...anomaly.evidence, refused: true } } : toldAgain(incident, anomaly));
         if (worse) {
             fields.severity = anomaly.severity;
             await store.addEvent(incident.id, 'severity', { from: incident.severity, to: anomaly.severity, title: anomaly.title }, at);
@@ -288,7 +291,7 @@ function createEngine({ store, detect, now = () => new Date(), settings, load, a
         await finishHistory(incident);
         const fields = {
             status: 'open', last_seen_at: at, occurrences: (Number(incident.occurrences) || 1) + 1,
-            severity: anomaly.severity, title: anomaly.title, explanation: anomaly.explanation, evidence: keepUsual(incident, anomaly),
+            severity: anomaly.severity, ...toldAgain(incident, anomaly),
             acknowledged_at: null, acknowledged_by: null, resolved_at: null, resolved_by: null, resolve_note: null
         };
         await store.update(incident.id, fields);
