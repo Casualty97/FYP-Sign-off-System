@@ -31,12 +31,12 @@ const WORDS = {
 };
 const wordOf = (value) => (typeof value === 'string' && Object.hasOwn(WORDS, value) ? value : null);
 
-// an address that is not taken for good: the server said 5.1.x about it (5.1.7 and 5.1.8 are about the sender), or the mail library itself
-// found that it is none. In the text of the error, or in the line of the log about it
-const REFUSED = /(?:^|: (?:Error: )?)Can't send mail - (?:all recipients were rejected: 5\d\d[ -]5\.1\.(?![78]\b)\d|none of the recipients is (a valid address))/;
+// an address that is not taken for good: the server said 5.1.x about it (5.1.0, 5.1.7, 5.1.8 and 5.1.20 can be about the sender), or the mail
+// library itself found that it is none. In the text of the error, or in the line of the log about it
+const REFUSED = /(?:^|: (?:Error: )?)Can't send mail - (?:all recipients were rejected: 5\d\d[ -]5\.1\.(?:[1-69]|10)\b|none of the recipients is (a valid address))/;
 const addressOf = (text) => { const found = REFUSED.exec(String(text || '')); return found && (found[1] ? 'own' : 'address'); };
-// the mail server says itself for how long it takes no emails
-const holdOf = ({ message, responseCode }) => (responseCode && /\bdaily\b[^.\n]{0,40}\b(?:limit|quota)\b/i.test(message) ? 'day' : responseCode === 421 ? 'hour' : null);
+// the mail server says itself for how long it takes no emails. An address can hold the same words, so it is left out
+const holdOf = ({ message, responseCode }) => (responseCode && /\bdaily\b[^.\n]{0,40}\b(?:limit|quota)\b/i.test(String(message).replace(/\S+@\S+/g, '')) ? 'day' : responseCode === 421 ? 'hour' : null);
 
 // error: the one of the mail library. begun, whole: how far the email came (watch)
 function whyOf(error, { begun = false, whole = false } = {}) {

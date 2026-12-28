@@ -106,7 +106,7 @@ test('no text of an error becomes a word, and only words of the list are kept or
 
 test('"ends the same way" is only said when the server refused the address for good', () => {
     const at = (response) => mailWhy.whyOf({ code: 'EENVELOPE', command: 'RCPT TO', responseCode: Number(response.slice(0, 3)), message: `Can't send mail - all recipients were rejected: ${response}` }, { begun: true });
-    for (const [response, want] of [['550 5.1.1 x', 'address'], ['550-5.1.1 x', 'address'], ['553 5.1.3 x', 'address'], ['450 4.1.1 x', 'later'], ['421 4.7.0 x', 'later'], ['550 5.1.8 sender', 'no'], ['550 5.1.7 sender', 'no'], ['550 5.7.1 policy', 'no'], ['550 x', 'no']]) assert.equal(at(response), want, response);
+    for (const [response, want] of [['550 5.1.1 x', 'address'], ['550-5.1.1 x', 'address'], ['553 5.1.3 x', 'address'], ['450 4.1.1 x', 'later'], ['421 4.7.0 x', 'later'], ['550 5.1.8 sender', 'no'], ['550 5.1.7 sender', 'no'], ['550 5.1.0 sender', 'no'], ['550 5.1.20 two senders', 'no'], ['550 5.1.10 x', 'address'], ['550 5.7.1 policy', 'no'], ['550 x', 'no'], ['550 5.1.1 <daily-limit@example.invalid>: unknown', 'address'], ['550 5.7.1 daily.limit@example.invalid', 'no'], ['550 5.4.5 Daily user sending limit exceeded', 'day']]) assert.equal(at(response), want, response);
     for (const word of mailWhy.WORDS) assert.equal(/ends the same way/.test(mailWhy.next(word) || ''), ['address', 'own'].includes(word), word);
 });
 
