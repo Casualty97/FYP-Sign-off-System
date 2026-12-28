@@ -597,7 +597,7 @@ function honestThen({ lines, short }) {
     const record = lines.filter((l) => l.label === 'Faults'), checks = lines.filter((l) => ['Database', 'Kiosk server', 'Visitor path'].includes(l.label)), none = !open && !doubt;
     for (const why of ['could not be read', 'no longer kept', 'no history']) if (record.some((l) => l.text.includes(why))) assert.ok(short.includes(why), why + ': ' + short);
     // "no fault was open" is only said by a snapshot with the alarms on, and never beside a line that says less
-    if (/no fault was (?:still )?open/.test(short)) assert.ok(!named.some((l) => /^Open since/.test(l.text)) && !lines.some((l) => l.label === 'Fault alarms') && !record.some((l) => l.text !== 'No fault was open then.'), short);
+    if (/no fault was open/.test(short)) assert.ok(!named.some((l) => /^Open since/.test(l.text)) && !lines.some((l) => l.label === 'Fault alarms') && !record.some((l) => l.text !== 'No fault was open then.'), short);
     if (some(record, /No open fault was known/)) assert.match(short, /no open fault was known|failed|look|be read/);
     // whoever only reads the title must not think that all was well
     if (none && some(checks, /It failed.* No fault was open for it then/)) assert.match(short, /a check had failed/);
@@ -1118,7 +1118,7 @@ const SHORT_THEN = [
     ['one that staff had marked as a false alarm', { ...GOOD, faults: [OPEN_1(-20, 'a', {}, marked(at(-10)))] }, '1 open fault was marked as a false alarm'],
     ['two of them', { ...GOOD, faults: [-20, -30].map((m) => OPEN_1(m, 'a', {}, marked(at(-10)))) }, '2 open faults were marked as false alarms'],
     ['a false alarm beside a fault', { ...GOOD, faults: [OPEN_1(-20, 'a', {}, marked(at(-10))), OPEN_1(-30, 'b')] }, '1 fault was open'],
-    ['one that had just been closed', { ...GOOD, faults: [fault([opened(at(-20), 'a'), closed(at(-5))])] }, 'no fault was still open'],
+    ['one that had just been closed', { ...GOOD, faults: [fault([opened(at(-20), 'a'), closed(at(-5))])] }, 'no fault was open any more'],
     ['the same without a snapshot', { ...GOOD, snaps: [], faults: [fault([opened(at(-20), 'a'), closed(at(-5))])] }, 'no fault is recorded as still open'],
     ['the alarms are not known', { ...GOOD, snaps: [] }, 'no fault is recorded as open'],
     ['the alarms were off', { ...GOOD, snaps: [snap(at(-2), 'detection-off')] }, 'no fault is recorded as open, but fault alarms were off'],
@@ -1196,6 +1196,7 @@ const SHORT_AFTER = [
     ['right after the sign off', steady(-18, -3), 'no check is recorded yet', {}, 1],
     ['the hour is not over', steady(-18, 12), 'no fault was found yet', {}, 14],
     ['and one was found', { ...steady(-18, 12), faults: NEW(1) }, '1 fault was found so far', {}, 14],
+    ['not saved, and the hour is not over', { ...steady(-18, 12), faults: [OPEN_1(-20, 'a')] }, 'this sign off was not saved, and no other fault was found yet', FAILED, 14],
     ['the email failed', steady(), 'the email failed, and no fault was found', SPOIL],
     ['the email failed, and faults', { ...steady(), faults: [OPEN_1(-20, 'a'), ...NEW(3)] }, 'the email failed, and 3 more faults were found', SPOIL],
     ['the email failed, and the checks stopped', { ...steady(-18, 20), faults: [OPEN_1(-20, 'a')] }, 'the email failed, and some checks are missing', SPOIL],

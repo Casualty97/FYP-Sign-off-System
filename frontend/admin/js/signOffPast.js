@@ -169,7 +169,7 @@ const signOffPast = (() => {
     // from, and never says more than they do. all: [text, drop, none]. Too long for the line: the ones with the highest drop are left
     // out, and one without drop never is, because without it the rest would mislead. none: it says that no fault was there.
     // The bad news of the sign off itself (OWN) only goes when two lines are not enough: the title of the sheet has it too
-    const SHORT = 60, TWO_LINES = 78, OWN = 0.5, many = (n, one, more) => (n === 1 ? one : more);
+    const SHORT = 62, TWO_LINES = 78, OWN = 0.5, many = (n, one, more) => (n === 1 ? one : more);
     function inShort(all) {
         const left = all.filter((p) => p && p[0]);
         const said = () => left.map(([text], i) => (i && i === left.length - 1 ? `${left[i - 1][2] ? 'but' : 'and'} ` : '') + text).join(', ');
@@ -188,13 +188,13 @@ const signOffPast = (() => {
             silent.includes('unread') ? `${all ? 'the' : 'some'} checks could not be read` : !all ? '' : silent.includes('running') ? 'no check had finished for certain' : silent.includes('no-longer-kept') ? 'the checks are no longer kept' : silent.includes(NO_WORD) ? 'no result of a check is known' : 'no check is recorded'];
     }
     function thenShort(st, T) {
-        const real = st.open.filter((f) => !f.quiet), unsure = real.filter((f) => doubt(f, T)).length, n = real.length - unsure, quiet = st.open.length - real.length, over = st.over.length ? 'still ' : '', alarms = st.snap ? st.snap.alarms : null;
+        const real = st.open.filter((f) => !f.quiet), unsure = real.filter((f) => doubt(f, T)).length, n = real.length - unsure, quiet = st.open.length - real.length, over = st.over.length > 0, alarms = st.snap ? st.snap.alarms : null;
         const open = n ? [[`${n} ${many(n, 'fault was', 'faults were')} open`], unsure && [`for ${unsure} more it is not certain`]] : unsure ? [[`whether ${many(unsure, '1 fault was', `${unsure} faults were`)} open is not certain`]] : [];
         const some = open.length > 0, why = { unread: some ? 'some could not be read' : 'the faults could not be read', 'no-longer-kept': some ? 'others are no longer kept' : 'the faults of that time are no longer kept', 'not-recorded': some ? 'some have no history' : 'some faults have no history in the record' }[st.reasons.faults];
         if (some || why) return inShort([...open, why && [why]]);
         const [needs, silent] = checksShort(st), off = alarms === 'detection-off' ? 'fault alarms were off' : alarms === 'detector-off' ? 'one fault alarm was off' : '';
         if (quiet) return inShort([[many(quiet, '1 open fault was marked as a false alarm', `${quiet} open faults were marked as false alarms`)], [needs, 1], [silent, silent.includes('read') ? 0 : 2]]);
-        const none = st.untoldYet ? 'no open fault was known' : alarms === 'on' ? `no fault was ${over}open` : `no fault is recorded as ${over}open`;
+        const none = st.untoldYet ? 'no open fault was known' : alarms === 'on' ? `no fault was open${over ? ' any more' : ''}` : `no fault is recorded as ${over ? 'still ' : ''}open`;
         return inShort([[none, 1, true], [needs], [silent, silent.includes('read') ? 0 : 2], [off, 3]]);
     }
 
