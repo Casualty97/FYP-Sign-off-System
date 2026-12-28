@@ -5,11 +5,12 @@ const crypto = require('crypto');
 const express = require('express');
 const fs = require('fs');
 const path = require('path');
+const { isDeepStrictEqual } = require('util'); // <Jun Kai/>
 const auth = require('../../core/auth');
 const requestLimit = require('../../core/requestLimit'); // <Jun Kai/> request limits per address
 const db = require('../../core/db');
 const zip = require('../../core/zip');
-const { logAudit } = require('../../core/audit');
+const { logAudit, watchDownload } = require('../../core/audit'); // <Jun Kai/> watchDownload
 const { changedMeanwhile } = require('../../core/olderPage');
 const settingsStore = require('./visitorSettings');
 const schedule = require('./visitorSchedule');
@@ -275,7 +276,8 @@ router.put('/settings', auth.requireAuth, auth.requireAdmin, async (req, res) =>
         // a shorter "Keep archive files" deletes older zips for good, so it needs the admin's password
         const now = new Date();
         const alreadyDue = new Set((await runner.filesToExpire(previous.keepFiles, now)).map((row) => row.id));
-        const expiring = (await runner.filesToExpire(settings.keepFiles, now)).filter((row) => !alreadyDue.has(row.id));
+        const due = await runner.filesToExpire(settings.keepFiles, now);
+        const expiring = due.some((row) => !alreadyDue.has(row.id)) ? due : []; // all that go with this save, also the ones that were due before
         if (expiring.length) {
             if (typeof body.password !== 'string' || !body.password) {
                 const count = expiring.length;
@@ -317,6 +319,8 @@ router.put('/settings', auth.requireAuth, auth.requireAdmin, async (req, res) =>
         const report = await folderTest.savedReport(), folder = { ...report, testedNow: !tested.problem, made: Boolean(tested.made), notTested: report.problem ? null : tested.problem };
         if (!expiring.length) return res.json({ success: true, settings, warnings, folder });
         const expired = await runner.expireFiles(settings.keepFiles, now, req.session.user.username, req);
+        // the timer deletes the others later, unless somebody saved another keep time meanwhile
+        if (expiring.length > expired.count && isDeepStrictEqual(settingsStore.read().keepFiles, settings.keepFiles)) expired.left = expiring.length - expired.count; // <Jun Kai/>
         viewCache = null;
         res.json({ success: true, settings, expired, warnings, folder });
     } catch (error) { fail(res, error, 'settings save'); }
@@ -423,6 +427,7 @@ router.get('/runs/:id/download', auth.requireAuth, auth.requireAdmin, requireUnl
         const row = await loadRun(req);
         const file = await presentFile(row);
         logAudit('VISITOR_ARCHIVE_DOWNLOAD', req.session.user.username, 'visitor_archive', row.id, req);
+        watchDownload(req, res, 'VISITOR_ARCHIVE_DOWNLOAD', req.session.user.username, 'visitor_archive', row.id); // <Jun Kai/>
         res.download(file, row.file_name, { dotfiles: 'allow', headers: { 'Content-Type': 'application/zip' } }, (error) => {
             if (error && !res.headersSent) fail(res, error, 'download');
         });

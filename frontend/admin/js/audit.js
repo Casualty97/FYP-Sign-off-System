@@ -244,15 +244,16 @@ const AUDIT_SENTENCES = {
     DATA_EXPORT_UNLOCKED: 'unlocked Data Export',
     DATA_EXPORT_UNLOCK_FAILED: 'typed a wrong password to unlock Data Export',
     DATA_EXPORT_UNLOCK_DENIED: 'was not allowed to unlock Data Export',
-    DATA_EXPORT_FEEDBACK_FULL: 'exported all feedback',
-    DATA_EXPORT_FEEDBACK_NOT_ARCHIVED: 'exported the feedback that is not archived',
-    DATA_EXPORT_FEEDBACK_ARCHIVED: 'exported the archived feedback',
-    DATA_EXPORT_PHOTOS_ALL: 'exported all photos',
-    DATA_EXPORT_PHOTOS_NOT_ARCHIVED: 'exported the photos that are not archived',
-    DATA_EXPORT_PHOTOS_ARCHIVED: 'exported the archived photos',
-    DATA_EXPORT_AUDIT_LOG: 'exported the audit log',
-    DATA_EXPORT_SCHOOL_IMPACT_CSV: 'exported the school impact report as CSV',
-    DATA_EXPORT_SCHOOL_IMPACT_PDF: 'exported the school impact report as PDF',
+    // written when the download starts. A second row, with _FAILED behind it, says that the whole file did not go out
+    DATA_EXPORT_FEEDBACK_FULL: 'asked for all feedback',
+    DATA_EXPORT_FEEDBACK_NOT_ARCHIVED: 'asked for the feedback that is not archived',
+    DATA_EXPORT_FEEDBACK_ARCHIVED: 'asked for the archived feedback',
+    DATA_EXPORT_PHOTOS_ALL: 'asked for all photos',
+    DATA_EXPORT_PHOTOS_NOT_ARCHIVED: 'asked for the photos that are not archived',
+    DATA_EXPORT_PHOTOS_ARCHIVED: 'asked for the archived photos',
+    DATA_EXPORT_AUDIT_LOG: 'asked for the audit log',
+    DATA_EXPORT_SCHOOL_IMPACT_CSV: 'asked for the school impact report as CSV',
+    DATA_EXPORT_SCHOOL_IMPACT_PDF: 'asked for the school impact report as PDF',
     VISITOR_ARCHIVE_SETTINGS: 'changed the Visitor Data Archive settings',
     VISITOR_ARCHIVE_UNLOCK: 'unlocked the Visitor Data Archive',
     VISITOR_ARCHIVE_UNLOCK_FAILED: 'typed a wrong Visitor Data Archive password',
@@ -278,7 +279,8 @@ function auditTargetText(log) {
 
 // { text, known }: the sentence for a known action, or for an unknown one the target only. Plain text, not escaped.
 function auditSentence(log) {
-    const template = AUDIT_SENTENCES[log.action];
+    const download = /^(DATA_EXPORT_\w+|VISITOR_ARCHIVE_DOWNLOAD)_FAILED$/.exec(log.action);
+    const template = AUDIT_SENTENCES[log.action] || (download && AUDIT_SENTENCES[download[1]] && `${AUDIT_SENTENCES[download[1]]}, but the whole file did not go out`);
     if (!template) return { text: auditTargetText(log), known: false };
     const hasId = log.target_id !== null && log.target_id !== undefined;
     const name = String(log.target_type || '').split(':')[1] || '';
@@ -288,9 +290,11 @@ function auditSentence(log) {
         .replace(/\{n\} /g, hasId ? `${log.target_id} ` : '')
         .replace(/\{name\}/g, AUDIT_NAMES[name] || name.replace(/[-_.]/g, ' ') || 'a setting')
         .replace(/ "\{text\}"/g, () => (typed ? ` "${typed}"` : ''));
-    // a delete whose photo stayed: "feedback:1 photo not deleted (EBUSY)"
-    const photos = /^(\d+ photos? not deleted |not known if deleted$)/.test(name) ? `, ${name}` : '';
-    return { text: (name.startsWith('not known') ? text.replace('deleted', 'tried to delete') : text) + photos, known: true };
+    // a delete whose photo stayed: "feedback:1 photo not deleted (EBUSY)", an archive: "visitor_archive:records kept"
+    const more = /^(\d+ photos? not deleted |not known if deleted$|records (deleted|kept)$)/.test(name) ? `, ${name}` : '';
+    // a question with answers: "question:turned off, its answers are kept"
+    if (name.startsWith('turned off, ')) return { text: text.replace('deleted', 'turned off') + name.slice('turned off'.length), known: true };
+    return { text: (name.startsWith('not known') ? text.replace('deleted', 'tried to delete') : text) + more, known: true };
 }
 
 // tag colour: amber for refusals and failures, red for deletes, green for adds, purple for downloads, exports and

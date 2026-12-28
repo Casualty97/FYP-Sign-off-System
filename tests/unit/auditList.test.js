@@ -195,7 +195,7 @@ const NAMES = Object.keys(vm.runInNewContext(`${/const AUDIT_SENTENCES = \{[^]*?
 
 test('Download holds every file that leaves the kiosk, and each group holds what its name says', () => {
     const said = vm.runInNewContext(`${/const AUDIT_SENTENCES = \{[^]*?\n\};/.exec(script('audit.js'))[0]} AUDIT_SENTENCES`);
-    const downloads = NAMES.filter((name) => /^(downloaded|exported|asked for the (archived )?(feedback|visitor photos)) ?/.test(said[name]));
+    const downloads = NAMES.filter((name) => /^(downloaded|exported|asked for (all|the) (archived )?(feedback|visitor photos|photos|audit log|school impact report)) ?/.test(said[name]));
     assert.ok(downloads.length >= 12, `${downloads.length} kinds of download`);
     assert.deepEqual(actionsOf('DOWNLOAD', NAMES).sort(), downloads.sort());
     const starts = (words) => NAMES.filter((name) => new RegExp(`^(${words}) `).test(said[name]));
@@ -207,7 +207,7 @@ test('Download holds every file that leaves the kiosk, and each group holds what
     const holds = (group, pattern) => { const names = NAMES.filter((name) => pattern.test(name)); assert.ok(names.length, String(pattern)); assert.deepEqual(actionsOf(group, names), names, group); };
     holds('DELETE', /CLEANUP/); holds('DELETE', /EXPIRE/); holds('ADD', /UPLOADED/);
     assert.deepEqual(actionsOf('EDIT', ['ADD_POLICY', 'DELETE_POLICY', 'EDIT_POLICY']), ['EDIT_POLICY'], 'what was added or deleted was not edited');
-    assert.deepEqual(actionsOf('DOWNLOAD', ['DATA_EXPORT_UNLOCKED', 'DATA_EXPORT_UNLOCK_FAILED', 'EXPORT_DATA', 'DATA_EXPORT_AUDIT_LOG', 'VISITOR_ARCHIVE_DOWNLOAD']), ['EXPORT_DATA', 'DATA_EXPORT_AUDIT_LOG', 'VISITOR_ARCHIVE_DOWNLOAD']);
+    assert.deepEqual(actionsOf('DOWNLOAD', ['DATA_EXPORT_UNLOCKED', 'DATA_EXPORT_UNLOCK_FAILED', 'EXPORT_DATA', 'DATA_EXPORT_AUDIT_LOG', 'DATA_EXPORT_AUDIT_LOG_FAILED', 'VISITOR_ARCHIVE_DOWNLOAD']), ['EXPORT_DATA', 'DATA_EXPORT_AUDIT_LOG', 'DATA_EXPORT_AUDIT_LOG_FAILED', 'VISITOR_ARCHIVE_DOWNLOAD']);
     assert.deepEqual(actionsOf('VIEW', ['VIEW_LAYOUT_HEALTH', 'VIEW_ENCRYPTED_EMAIL', 'ARCHIVE_BULK_DECRYPT']), ['VIEW_ENCRYPTED_EMAIL', 'ARCHIVE_BULK_DECRYPT']);
     assert.deepEqual(actionsOf('ARCHIVE', ['DATA_EXPORT_PHOTOS_NOT_ARCHIVED', 'DATA_EXPORT_PHOTOS_ARCHIVED', 'UPDATE_ARCHIVE_STATUS']), ['DATA_EXPORT_PHOTOS_ARCHIVED', 'UPDATE_ARCHIVE_STATUS']);
 });
