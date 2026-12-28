@@ -95,6 +95,15 @@ test('the command line options are read', () => {
     assert.equal(setup.parseArgs(['remove-data', '--database', 'dp_kiosk_db', '--non-interactive']).database, 'dp_kiosk_db');
 });
 
+test('a database that lost some of its tables is not called ready', () => {
+    const now = new Set([...fs.readFileSync(path.join(ROOT, 'database', 'schema.snapshot.sql'), 'utf8').matchAll(/CREATE TABLE (?:IF NOT EXISTS )?`?(\w+)/g)].map((match) => match[1]));
+    assert.ok(now.size > 30);
+    assert.deepEqual(setup.missingTables(now), [], 'every table of the first install is still in use after all migrations');
+    for (const name of ['feedback', 'users']) now.delete(name);
+    assert.deepEqual(setup.missingTables(now).sort(), ['feedback', 'users']);
+    assert.equal(setup.missingTables(new Set()).length, 14);
+});
+
 test('removing the data never deletes the archive zips or the old keys that open them', () => {
     const steps = setup.dataRemoval(['backend/data', 'logs']);
     assert.deepEqual(steps.map((x) => x.folder), ['backend/data', 'logs'], 'only folders that exist');

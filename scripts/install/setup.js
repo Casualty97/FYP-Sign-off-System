@@ -139,8 +139,12 @@ function readEnvFile() {
 }
 
 // Read-only look at the database: can the app user log in, does the database exist, what is in it
+// The tables of the first install that are not there. A database with some of them gone still has tables, an admin account
+// and every migration, but no visitor can sign off
+const missingTables = (tables, schema = fs.readFileSync(FILES.schema, 'utf8')) => [...schema.matchAll(/^CREATE TABLE (?:IF NOT EXISTS )?`?(\w+)/gm)].map((match) => match[1]).filter((name) => !tables.has(name));
+
 async function inspect(cfg, mysql) {
-    const stats = { reachable: false, appUser: false, databaseExists: false, tables: 0, admins: 0, encryptedEmails: 0, archives: 0, encryptedContacts: 0, plainContacts: 0, pending: [], error: null };
+    const stats = { reachable: false, appUser: false, databaseExists: false, tables: 0, admins: 0, encryptedEmails: 0, archives: 0, encryptedContacts: 0, plainContacts: 0, pending: [], missing: [], error: null };
     let conn;
     try {
         conn = await mysql.createConnection({ host: cfg.host, port: cfg.port, user: cfg.user, password: cfg.password, ...keyOption(cfg) });
@@ -158,6 +162,7 @@ async function inspect(cfg, mysql) {
         const [rows] = await conn.query('SELECT TABLE_NAME AS name FROM information_schema.TABLES WHERE TABLE_SCHEMA = ?', [cfg.database]);
         const tables = new Set(rows.map((r) => r.name));
         stats.tables = tables.size;
+        stats.missing = missingTables(tables);
         const count = async (table, where = '') => {
             if (!tables.has(table)) return 0;
             const [[r]] = await conn.query(`SELECT COUNT(*) AS n FROM ??.?? ${where}`, [cfg.database, table]);
@@ -364,8 +369,8 @@ async function install(opts) {
     runMigrations(cfg);
 
     stats = await inspect(cfg, mysql);
-    if (stats.tables < 14 || stats.admins < 1 || stats.pending.length) {
-        say.bad(`the database check failed: ${stats.tables} tables, ${stats.admins} admin(s), ${stats.pending.length} migration(s) pending`);
+    if (stats.tables < 14 || stats.missing.length || stats.admins < 1 || stats.pending.length) {
+        say.bad(`the database check failed: ${stats.tables} tables, ${stats.missing.length} missing, ${stats.admins} admin(s), ${stats.pending.length} migration(s) pending`);
         return 1;
     }
     say.ok(`database ${cfg.database}: ${stats.tables} tables, ${stats.admins} admin account(s), every migration applied`);
@@ -401,6 +406,7 @@ async function check() {
     if (!stats.appUser) { say.bad(`MySQL answers, but ${cfg.user} cannot log in: run install.cmd`); return 1; }
     if (!stats.databaseExists || !stats.tables) { say.bad(`the database ${cfg.database} is missing or empty: run install.cmd`); return 1; }
     say.ok(`database ${cfg.database}: ${stats.tables} tables, ${stats.admins} admin account(s)`);
+    if (stats.missing.length) { say.bad(`tables are missing: ${stats.missing.join(', ')}. No visitor can sign off. Put the database back from a backup`); problems++; }
     if (stats.pending.length) { say.bad(`${stats.pending.length} migration(s) not applied yet: npm run db:migrate`); problems++; }
     else say.ok('every migration applied');
     return problems ? 1 : 0;
@@ -570,5 +576,5 @@ if (require.main === module) {
     run(opts).then((code) => process.exit(code), (e) => { say.bad(e.message); process.exit(1); });
 }
 
-module.exports = { parseEnv, effective, dbConfig, keySafe, encryptOldContacts, planEnv, applyEnv, parseArgs, pendingMigrations, dataRemoval, emptyFolder, loadMysql, nodeOk, rawEnvLines, adminProblem, AUTOMATION, FOLDERS, DATA_FOLDERS, KEEP_IN_DATA };
+module.exports = { parseEnv, effective, dbConfig, keySafe, encryptOldContacts, planEnv, applyEnv, parseArgs, pendingMigrations, missingTables, dataRemoval, emptyFolder, loadMysql, nodeOk, rawEnvLines, adminProblem, AUTOMATION, FOLDERS, DATA_FOLDERS, KEEP_IN_DATA };
 // <Jun Kai end>
