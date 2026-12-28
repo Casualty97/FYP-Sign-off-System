@@ -201,7 +201,7 @@ function placeOf(s, inc, read, T, saved, closed = null) {
     if (!open) return { began, good, by, last, ...sure, during: s.answeredBy !== null && T < s.answeredBy && !(works && saved !== null) ? null : false };
     if (s.past) {
         const until = Math.max(seen ?? s.to - Math.max(5 * MIN, 3 * SEC * (Number(settings.read().intervalSeconds) || 0)), row ? row.at : -Infinity);
-        return { began, good, by, last, during: s.to === null || T > until + SEC ? null : true, ...unread(blind && last === null) };
+        return { began, good, by, last, during: s.to === null || T > until ? null : true, ...unread(blind && last === null) };
     }
     // Without rows of its own the opening is the check after T, and the rounds of System Health show when the kiosk looked at all. A
     // wall page has one time for all of it, when it last loaded the leaves. An "ok" of the save without the time of its test can be a
@@ -220,14 +220,13 @@ function placeOf(s, inc, read, T, saved, closed = null) {
     return { began, good, by, ...(own && !whole ? {} : { last }), ...sure, during: null, ...(pause && !untold(...pause) ? { gap: pause } : {}) };
 }
 
-// Whether a check had judged a fault before it closed without anybody: the last one before that was fine, and it ran shortly
-// before. A System Health fault and one of the disk stay open until a check has looked. The others can also close when nobody
-// looks at their part any more
+// Whether a check had judged a fault before it closed without anybody: the last one before that was fine. A System Health fault and
+// one of the disk stay open until a check has looked. The others can also close when nobody looks at their part any more
 function judged(inc, read, s) {
     if (['services', 'disk'].includes(inc.detector)) return true;
     if (s.to > read.walksTo) return false;
     const own = (looksAt(inc, read, s) || []).filter((r) => r.bad !== null && r.t <= s.to + SEC).pop();
-    return !!own && !own.bad && own.t > s.from && s.to - own.ran <= HOLE_MS;
+    return !!own && !own.bad && own.t > s.from;
 }
 
 // The checks after the hour, up to the last opening or closing there of a fault that can belong to the sign off by its own words:

@@ -923,12 +923,17 @@ test('the checks of the mail login after the hour are read too, and the page doe
     assert.deepEqual(other.s.map((s) => s.during), [false, null], 'only the ones that hang are missing');
 });
 
+test('an outage whose last failed check ran in the second before the sign off: its time is exact, so nobody knows', async () => {
+    const during = async (m) => (await askedFor({ health: [], ...away(-5, 4, { seen: at(m) }) }, rowOf(FAILED))).s.during;
+    assert.deepEqual([await during(-0.005), await during(0.005)], [null, true]);
+});
+
 test('how a path fault closed after the hour goes by the last check before that', async () => {
     const closing = async (list, options) => (await askedFor({ faults: [fault([opened(at(50), 'x'), closed(at(100))], START)], walks: runs('start', [45], [50], ...list) }, rowOf(), options)).s.how;
     assert.equal(await closing([[90, 'ok'], [95, 'ok']]), 'gone');
     assert.equal(await closing([[90, 'ok'], [95, 'ok']], { fail: (text) => text.includes('IS NOT NULL') }), 'gone', 'only the reasons of the steps could not be read');
     assert.equal(await closing([[55, 'ok'], [95]]), 'by-itself', 'the last one failed');
-    assert.deepEqual([await closing([[80, 'ok'], [85, 'ok']]), await closing([[80, 'ok'], [84, 'ok']])], ['gone', 'by-itself'], 'nobody looked for more than 15 minutes before it closed');
+    assert.equal(await closing([[70, 'ok'], [75, 'ok']]), 'gone', 'the last one was fine, however long before');
     const save = await askedFor({ faults: [fault([opened(at(50), 'x', { severity: 'critical' }), closed(at(100))], SAVE)], walks: runs('save', [45], [50], [62, 'ok'], [95, 'ok', 62]) }, rowOf());
     assert.equal(save.s.how, 'gone', 'a save test that is used again is looked at in every check');
     assert.equal(await closing([[55, 'ok'], [101, 'ok']], { fail: () => true }), 'by-itself', 'the later ones could not be read');
