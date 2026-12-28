@@ -195,18 +195,20 @@ async function loadEmailHealth(refresh) {
     if (s.sent7d !== null && s.sent7d !== undefined) counts.push([s.sent7d, 'sent in 7 days']);
     if (s.lastSentAt) counts.push([emailAgo(s.lastSentAt), 'last sent']);
     const time = s.lastTest ? `Last test ${emailAgo(s.lastTest.at)}: ${s.lastTest.ok ? 'sent' : 'failed'}` : 'No test sent yet';
-    if (s.problem) {
-      setEmailHealth('warn', 'The saved mail account cannot be read', s.problem, counts, time);
-    } else if (!s.configured) {
-      setEmailHealth('warn', 'No mail account set up', 'Pick a provider, enter the account and save, then send yourself a test.', counts, time);
-    } else if (!s.login || s.login.status === 'unknown') {
-      setEmailHealth('muted', 'Mail account not checked', (s.login && s.login.summary) || 'Click Check again to log in to the mail server.', counts, time);
-    } else if (s.login.status === 'ok') {
-      const checked = s.login.cached ? 'Login checked in the last 5 minutes' : `Login checked just now (${Number(s.login.latencyMs || 0).toLocaleString('en-SG')} ms)`;
-      setEmailHealth('ok', 'Connected: the kiosk can send email', `Sending as ${s.sender} through ${s.providerName}. ${checked}.`, counts, time);
-    } else {
-      setEmailHealth('down', 'The kiosk cannot send email', `${s.login.summary || 'The mail check failed'}. ${/log in/i.test(s.login.summary || '') ? 'Check the account below, save, then Check again.' : 'The login itself may be fine, so leave it as it is. If this goes on, the Maintenance & Diagnostics page says what to do.'}`, counts, time);
-    }
+    // the server decides the state and its words, the same on every page (backend/features/email/state.js). Only what to do next is written here
+    const checked = s.login.cached ? 'Login checked in the last 5 minutes' : `Login checked just now (${Number(s.login.latencyMs || 0).toLocaleString('en-SG')} ms)`;
+    const [headline, ...more] = s.state.words.split('. ');
+    const next = {
+      'not-set-up': 'Pick a provider, enter the account and save, then send yourself a test.',
+      'not-checked': `${s.login.hint || 'Click Check again to log in to the mail server'}.`,
+      ready: `Sending as ${s.sender} through ${s.providerName}. ${checked}.${s.login.hint ? ` ${s.login.hint}.` : ''}`,
+      'not-sent': `Press Send test to see whether the mail server takes an email.${s.lastTest && !s.lastTest.ok ? ' The last test failed too.' : ''}`,
+      gone: 'Enter the account again below and save.',
+      unreadable: s.problem || 'Enter the account again below and save.',
+      incomplete: 'A part of the login is missing. Enter the account again below and save.',
+      refused: 'The kiosk cannot send email. Check the account below, save, then Check again.'
+    }[s.state.code] || 'The kiosk cannot send email just now. The login itself may be fine, so leave it as it is. If this goes on, the Maintenance & Diagnostics page says what to do.';
+    setEmailHealth({ ok: 'ok', warn: 'warn', down: 'down' }[s.state.status] || 'muted', headline, [...more, next].join('. '), counts, time);
   } catch (err) {
     console.error(err);
     setEmailHeld(null);

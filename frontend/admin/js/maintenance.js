@@ -496,6 +496,7 @@ async function mtLoad(source) {
         if (source === 'overview') {
             // overviewFrom: the database panel ends only on an overview asked after the database answered again
             mt.overview = data.overview; mt.failed = false; mt.overviewStale = false; mt.failStatus = null; mt.overviewFrom = from; mt.overviewReadAt = mt.stateReadAt = Date.now();
+            mt.header = { ...data.overview, readAt: mt.stateReadAt };
         } else if (source === 'health') {
             mt.health = data.health && data.health.checks;
             mt.healthAt = data.health ? data.health.checkedAt || null : null;
@@ -583,6 +584,13 @@ function mtPaintDot(v) {
     if (s === 'fault' && was && was !== 'fault') { dot.classList.remove('is-new'); void dot.offsetWidth; dot.classList.add('is-new'); }
 }
 
+// The same button on the other pages, painted again when the status or the list of open incidents there is new. The list tells
+// where the fix of a kiosk server that is down stands
+function mtPaintHeader() {
+    if (typeof miHeader === 'function' && miHeader() !== mt.header) return; // no status, or one that is too old
+    mtPaintDot(maintenanceVerdict.verdict(mt.header, { kiosk: typeof miHeaderKiosk === 'function' ? miHeaderKiosk(mt.header) : undefined }));
+}
+
 // land is 'sign-in' (also a kept sign-in in a new tab), or 'load' when the admin address is opened again in the same
 // tab while still signed in: then an open fault takes every role to this page instead of the Dashboard (mtShouldLand)
 async function refreshMaintenanceDot(force, land) {
@@ -597,13 +605,16 @@ async function refreshMaintenanceDot(force, land) {
     try {
         const data = await mtAsk('/api/admin/maintenance/status', 8000);
         if (!old()) {
-            mtPaintDot(maintenanceVerdict.verdict(data.status, {}));
+            mt.header = { ...data.status, readAt: Date.now() }; // the number in the menu goes by it too (miHeader in maintenanceIncidents.js)
+            mtPaintHeader();
+            if (typeof incidentsBadgeAgain === 'function') incidentsBadgeAgain();
             // the page opens with the overview it kept: a click on a red button must not show the old green one first
             if (mt.overview) { mt.overview = Object.assign({}, mt.overview, data.status); mt.failed = false; mt.stateReadAt = Date.now(); }
         }
         if (land && mtShouldLand(data.status, land)) openIncidentsPage();
     } catch (err) {
         if (err.status === 401 || old()) return;
+        mt.header = null;
         mtPaintDot(maintenanceVerdict.verdict(null, { failed: true }));
         mtLost(err);
     }

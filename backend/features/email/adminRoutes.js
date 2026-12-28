@@ -10,6 +10,7 @@ const db = require('../../core/db');
 const paths = require('../../core/paths');
 const { readJson, writeJsonAtomic } = require('../../core/jsonFile');
 const configStore = require('./configStore');
+const mailAccount = require('./state');
 const heldBack = require('./heldBack');
 const { ONE_ADDRESS } = require('./visitorLimit');
 
@@ -20,7 +21,8 @@ const PROVIDERS = { gmail: 'Gmail', outlook: 'Outlook', custom: 'custom SMTP' };
 // Called by POST /api/admin/email-config/test: when the last test ran and whether it went out (no address is kept)
 function recordTest(ok, error) {
     try {
-        writeJsonAtomic(paths.dataFile(LAST_TEST_FILE), { at: new Date().toISOString(), ok: !!ok, error: ok ? null : String(error || '').slice(0, 200) });
+        writeJsonAtomic(paths.dataFile(LAST_TEST_FILE), { at: new Date().toISOString(), ok: !!ok, error: ok ? null : String(error || '').slice(0, 200), sentAt: lastTest()?.ok ? lastTest().at : lastTest()?.sentAt }); // the last one that went out before
+        if (ok) mailAccount.forget(); // the next page asks again
     } catch (err) {
         console.warn(`Could not keep the last email test: ${err.message}`);
     }
@@ -35,12 +37,14 @@ const one = (sql) => new Promise((resolve, reject) => db.all(sql, [], (err, rows
 
 router.get('/status', auth.requireAuth, async (req, res) => {
     try {
-        const cfg = configStore.getSafeEmailConfig();
-        const problem = configStore.emailConfigProblem(); // a file that cannot be read is not "no account set up"
+        const read = () => ({ mark: configStore.emailConfigMark(), cfg: configStore.getSafeEmailConfig(), problem: configStore.emailConfigProblem() });
+        let saved = read();
+        const login = await require('../health/checks').checkEmail(req.query.refresh === '1');
+        if (configStore.emailConfigMark() !== saved.mark) saved = read(); // another account was saved during the login
+        const { cfg, problem } = saved; // a file that cannot be read is not "no account set up"
         const provider = cfg.provider || 'gmail';
         const account = (cfg[provider] && cfg[provider].user) || '';
         const configured = !!account && (provider !== 'custom' || !!cfg.custom.host);
-        const login = configured ? await require('../health/checks').checkEmail(req.query.refresh === '1') : null;
         let sent = { n: null, last: null };
         try {
             sent = await one("SELECT COUNT(*) AS n, MAX(email_sent_at) AS last FROM feedback WHERE email_sent = 1 AND email_sent_at >= NOW() - INTERVAL 7 DAY");
@@ -55,7 +59,8 @@ router.get('/status', auth.requireAuth, async (req, res) => {
                 sender: cfg.senderEmail || account,
                 configured,
                 problem,
-                login: login && { status: login.status, summary: login.summary, latencyMs: login.latencyMs, cached: !!login.cached },
+                state: mailAccount.current(), // the code and the words that every page uses
+                login: { status: login.status, summary: login.summary, hint: login.detail.hint || null, latencyMs: login.latencyMs, cached: !!login.cached },
                 sent7d: sent.n === null || sent.n === undefined ? null : Number(sent.n),
                 lastSentAt: sent.last ? new Date(sent.last).toISOString() : null,
                 heldBack: { ...heldBack.lastDay(), oneDevice: ONE_ADDRESS },
@@ -88,4 +93,5 @@ router.get('/preview', auth.requireAuth, async (req, res) => {
 
 module.exports = router;
 module.exports.recordTest = recordTest;
+module.exports.lastTest = lastTest;
 // <Jun Kai end>

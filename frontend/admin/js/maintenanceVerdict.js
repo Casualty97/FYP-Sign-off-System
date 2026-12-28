@@ -20,12 +20,18 @@ const maintenanceVerdict = (() => {
         [/log in/i, 'Login fails', 'the mail login fails'],
         [/reach/i, 'Not reached', 'the mail server cannot be reached'],
         [/later/i, 'Try later', 'the mail server asks to try again later'],
-        [/certificate/i, 'Not trusted', 'the certificate of the mail server was not accepted']
+        [/certificate/i, 'Not trusted', 'the certificate of the mail server was not accepted'],
+        [/account is gone/i, 'Account gone', 'the saved mail account is gone'], // the account itself (backend/features/email/state.js)
+        [/cannot be read/i, 'Not readable', 'the saved mail account cannot be read'],
+        [/not complete/i, 'Not complete', 'the saved mail account is not complete'],
+        [/were not sent/i, 'Not sent', 'none of the newest 3 visitor emails went out']
     ];
     function mailFault(step) {
         const [, look, text] = MAIL_FAULTS.find(([word]) => word.test(String(step.summary || ''))) || [null, STEP.mail.look, 'the mail check failed'];
         return { look, text };
     }
+    // A mail step without an answer: nobody set an account up, or nothing was checked. A saved run only has the words
+    const unsaid = (step) => (/^Mail is not set up/.test(String(step.summary || '')) ? 'Not set up' : 'Not checked');
     // The sentence at the top answers one question first: can visitors sign off now? MAY_NOT when a step that a sign off needs
     // failed in the check. Never "cannot": the check is one try, made by the server itself, not by a visitor.
     // NOT_KNOWN when no check shows it
@@ -128,7 +134,7 @@ const maintenanceVerdict = (() => {
             : tab.state === 'other' ? 'Only a device without a name is reporting.' : tab.state === 'stopped' ? 'The last one reported at ' + when(last, now) + '.' : ['none-today', 'never'].includes(tab.state) ? 'No tablet has reported today.' : '';
         // amber only while Operating Hours say that a tablet should be on. Without them every evening would be a warning
         const tone = tab.gone && tab.expected ? 'warn' : 'off';
-        const mail = missing.find((m) => m.step === 'mail'), email = !mail ? '' : mail.why === 'not-set-up' ? 'Email is not set up.' : 'Email could not be checked.';
+        const mail = missing.find((m) => m.step === 'mail'), email = !mail ? '' : mail.why === 'not-set-up' ? 'Mail is not set up.' : 'Email could not be checked.';
         const quietAlarms = !!o.alarms && o.alarms !== 'on';
         const real = signOffs(o, now);
         // the band shows two lines, so the time comes last and gets shorter the more there is to say. The map has it too ("Last checked")
@@ -351,7 +357,7 @@ const maintenanceVerdict = (() => {
             if (st.state === 'down') return say('Failed', 'fail');
             if (st.state === 'warn') return say('Needs a look', 'warn');
             if (st.state === 'skipped') return say('', 'blocked');
-            if (st.state === 'unknown') return say(/not set up/i.test(st.summary) ? 'Not set up' : 'Not checked', 'idle');
+            if (st.state === 'unknown') return say(unsaid(st), 'idle');
             if (key === 'start' && closedNow(o)) return say('Closed by ' + closer(o), 'closed');
             if (key === 'mail') return say('Ready', 'ok');
             return say(Number.isFinite(st.ms) ? msText(st.ms) : 'Passed', 'ok');
@@ -431,7 +437,7 @@ const maintenanceVerdict = (() => {
         const real = signOffs(o, now || Date.now());
         if (real.warns && out.database.s === 'ok') out.database = { s: 'warn', signOffs: true, line: real.card, title: real.text + ' The database answered its own check, so this does not show that the database is the reason.' };
         const mail = stepOf(o, 'mail');
-        out.email = !mail ? { s: 'idle', line: 'Not checked', title: '' } : mail.state === 'ok' ? { s: 'ok', line: 'Ready to send', title: mail.summary } : mail.state === 'warn' ? { s: 'warn', line: mailFault(mail).look, title: mail.summary } : { s: 'idle', line: /not set up/i.test(mail.summary) ? 'Not set up' : 'Not checked', title: mail.summary };
+        out.email = !mail ? { s: 'idle', line: 'Not checked', title: '' } : mail.state === 'ok' ? { s: 'ok', line: 'Ready to send', title: mail.summary } : mail.state === 'warn' ? { s: 'warn', line: mailFault(mail).look, title: mail.summary } : { s: 'idle', line: unsaid(mail), title: mail.summary };
         // the boxes no check watches: their state is only ever expected from the parts they need (the walk of the one
         // table), never seen. Only the tree wall can say more (wallBox), as long as nothing it needs is down. k: 'expected' or 'unknown' tells the page to draw them apart from a box a check saw.
         // What counts as seen: the database step of a run that is not too old (state 'unknown' past 3 intervals), and
@@ -484,7 +490,7 @@ const maintenanceVerdict = (() => {
             else if (st.state === 'down') say('fail', info.down || 'Failed', st.summary);
             else if (st.state === 'warn') say('warn', key === 'mail' ? mailFault(st).look : noPhoto(st) ? PHOTOS_FAIL : info.look || 'Needs a look', st.summary + (real.text && '. ' + real.text));
             else if (st.state === 'skipped') say('idle', 'Not tried', st.summary);
-            else if (st.state !== 'ok') say('idle', /not set up/i.test(st.summary) ? 'Not set up' : 'Not checked', st.summary);
+            else if (st.state !== 'ok') say('idle', unsaid(st), st.summary);
             else if (key === 'start' && closedNow(o)) say('closed', 'Closed now', closedText(o));
             else {
                 const count = key === 'questions' && st.detail ? Number(st.detail.count) : NaN, checked = st.summary + (Number.isFinite(st.ms) ? ', ' + msText(st.ms) : '');

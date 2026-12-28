@@ -1002,6 +1002,7 @@ test('the journey says what the server sent, not what the visitor saw', async ()
     assert.match(error, /Email None is recorded\. The server answered this sign off with an error\. After that an email goes out only when the visitor sends the same again or staff send it\./);
     assert.doesNotMatch(error, /Look on the Feedback page/);
     assert.equal(page.rfOutcome({ outcome: 'save_unknown', feedback_id: null }).kind, 'person', 'not red like a lost feedback');
+    assert.deepEqual([['saved', 'failed'], ['saved', 'sent'], ['error', 'failed']].map(([outcome, email]) => /data-kind="(\w+)".*<b>(.*)<\/b>/.exec(page.rfRow({ outcome, feedback_id: 7, email_state: email })).slice(1)), [['person', 'Saved, but the first email failed'], ['ok', 'Saved'], ['person', 'Saved, after a first answer that was an error']]);
     assert.doesNotMatch(unknown, /sign off was not saved|Feedback 43/);
     assert.match(await text({ outcome: 'save_unknown', feedback_id: null, reply_ms: null }), /Its connection ended before the answer had gone out/);
     rf.now = null;

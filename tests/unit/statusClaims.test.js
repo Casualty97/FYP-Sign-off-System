@@ -26,7 +26,7 @@ test('a passed path check without a tablet, and one whose email step gave no ans
     assert.deepEqual([none.text, none.dot], ['The sign off checks passed.', 'Checks passed']);
     const mail = mv.verdict(status({ mail: { state: 'unknown', summary: 'Mail is not set up' } }, { readiness: ready({ noAnswer: [{ step: 'mail', why: 'not-set-up' }] }) }), { now: NOW });
     assert.equal(mail.text, 'The sign off checks passed.');
-    assert.match(mail.sub, /^No tablet has reported today\. Email is not set up\. /);
+    assert.match(mail.sub, /^No tablet has reported today\. Mail is not set up\. /);
 });
 
 // the incident part of the page, with stand-ins for what it reads and draws
@@ -195,6 +195,8 @@ test('the warnings of a healthy check stand on their own and the top of System H
     assert.deepEqual([...notes], ['<p class="ui-note ui-note-warn health-card-warn">The first &lt;warning>.</p>', '<p class="ui-note ui-note-warn health-card-warn">The second.</p>']);
     assert.ok(page.html.indexOf('health-card-warn') < page.html.indexOf('health-card-detail'));
     assert.ok(!page.html.slice(page.html.indexOf('health-card-detail')).includes('The second.'));
+    const lead = [true, false].map((systemAdmin) => { page.healthIsSystemAdmin = () => systemAdmin; return vm.runInContext("healthDetailLines({ key: 'email', detail: { code: 'not-set-up' } }).filter(Boolean)", page); });
+    assert.deepEqual([lead[0][0].page, lead[1][0]], ['email-management', 'A System Admin can enter an account on the Mail Account page.'], 'no way to a page that the role cannot open');
 });
 
 test('System Health keeps the open incidents in sight while the detection is off, and counts the ones not found any more apart', () => {

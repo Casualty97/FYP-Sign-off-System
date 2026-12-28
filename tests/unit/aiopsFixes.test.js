@@ -99,6 +99,14 @@ test('fixStatus: on offer, starting, started (until the incident can close), fai
     const later = fixes.fixStatus({ lastFix: fixAt(0), lastDone: doneAt(0.5, { ok: true }), nowMs: now(20), confirmMs: 15 * MINUTE });
     assert.equal(later.state, 'offer', 'still open long after a good start: offered again');
     assert.equal(later.last.by, 'systemadmin');
+    // the checks after it: the server answered and the wall page did not load. Nothing looks at that page again while the kiosk is
+    // closed, so it stays the result
+    const checked = (detail, minutes) => fixes.fixStatus({ lastFix: fixAt(0), lastDone: doneAt(0.5, { ok: true }), lastVerified: doneAt(2, { action: true, ...detail }), nowMs: now(minutes), confirmMs: 15 * MINUTE });
+    for (const minutes of [5, 20, 600]) {
+        const wall = checked({ ok: false, service: true, wall: false }, minutes);
+        assert.deepEqual([wall.state, wall.check && wall.check.state, wall.check && wall.check.service, wall.check && wall.check.wall], ['started', 'not-verified', true, false], String(minutes));
+    }
+    for (const detail of [{ ok: true, service: true, wall: true }, { ok: false, service: false, wall: false }]) assert.equal(checked(detail, 20).state, 'offer', JSON.stringify(detail));
 
     const bad = fixes.fixStatus({ lastFix: fixAt(0, { by: 'automatic (approved in Settings)', automatic: true }), lastDone: doneAt(0.5, { ok: false, message: 'did not come up' }), nowMs: now(1) });
     assert.equal(bad.state, 'failed');
