@@ -90,11 +90,11 @@ test('an email that waits follows the switches of the moment it goes out', async
 
 test('why an email did not go out reaches the record of the sign off as one word, and never as a text', async () => {
     switches(ON);
-    let files = 0;
+    let files = 0, watched = null;
     const { createTransport } = require('nodemailer'), notes = [], refused = Object.assign(new Error("Can't send mail - all recipients were rejected: 550 5.1.1 <alex@example.test>"), { code: 'EENVELOPE', responseCode: 550 });
     const sent = async (fail, email = 'alex@example.test') => {
         saved = { ...ACCOUNT, mark: `file ${files += 1}` }; // another file, so the next email makes its login again
-        require('nodemailer').createTransport = () => ({ sendMail: async (mail) => { fail(mail.stages); return { messageId: 'x', accepted: [] }; } });
+        require('nodemailer').createTransport = () => ({ use: (step) => { watched = step; }, sendMail: async (mail) => { fail(mail.stages); return { messageId: 'x', accepted: [] }; } });
         const { why } = await traceContext.runWith({ mark: (step, detail) => notes.push([step, detail]) }, () => service.sendThankYouEmail('Alex', email, 'made-up.jpg', 'x', {}));
         return [why, notes.pop()[1]];
     };
@@ -105,6 +105,7 @@ test('why an email did not go out reaches the record of the sign off as one word
         assert.deepEqual(await sent(() => { throw new Error('odd'); }), [null, { success: false }]);
         assert.deepEqual(await sent(() => {}, 'no address'), ['own', { success: false, why: 'own' }]);
         assert.deepEqual(await sent(() => {}), [undefined, { success: true }]);
+        assert.equal(watched, 'stream', 'every login is watched, else "unsure" would never be said');
     } finally { require('nodemailer').createTransport = createTransport; saved = ACCOUNT; }
 });
 
