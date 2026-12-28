@@ -367,7 +367,6 @@ const signOffPast = (() => {
         const bare = list(data.incidents).filter((inc) => !list(inc.stretches).length && inc.openedAt <= to), some = told.lines > 0 || bare.length > 0;
         const lostOne = bare.some((inc) => inc.history !== 'none'), unreadIs = []; // what could not be read, the weightiest first
         if (bare.length) out.push(lostOne ? 'The history of some faults could not be read, so they are missing here.' : `${NO_HISTORY}.`);
-        if (lostOne) unreadIs.push('some could not be read');
         // one that opened after the hour is only told when it can have been there, and that needs its history and its start
         const untold = (inc) => (list(inc.stretches).length ? data.starts === false && inc.stretches.some((s) => s.from > to && s.began === null && s.during === null) : inc.openedAt > to && inc.history !== 'none');
         const lostStart = list(data.incidents).some(untold);
@@ -378,8 +377,9 @@ const signOffPast = (() => {
         const gone = oldest.length === 4 && !oldest.some(([key, ms]) => known(ms, T) || known(keptFrom[key], T)), empty = !times.length && open < to;
         const unread = !gone && ((!times.length && rows.includes(null)) || (empty && oldest.length < 4)), nobody = gone || unread || empty;
         // right after a sign off, before the next check
-        const early = !nobody && !times.length && !told.found && to >= now;
-        if (early) return line(['No check is recorded since this sign off yet.', ...out].join(' '), 'none', `No reading after ${of(T, T)} could be found. Readings are the System Health checks, the visitor path checks and the snapshots.`, { instead: 'no check is recorded yet', notes: [[unreadIs[0]], [lostStart && !unreadIs[0] && 'not everything could be read'], [bare.length && !lostOne && 'some have no history']] });
+        const early = !nobody && !times.length && !told.found && to >= now, few = nobody || early ? 'some faults' : 'some'; // not "some" alone beside a line about the checks
+        if (lostOne) unreadIs.push(`${few} could not be read`);
+        if (early) return line(['No check is recorded since this sign off yet.', ...out].join(' '), 'none', `No reading after ${of(T, T)} could be found. Readings are the System Health checks, the visitor path checks and the snapshots.`, { instead: 'no check is recorded yet', notes: [[unreadIs[0]], [lostStart && !unreadIs[0] && 'not everything could be read'], [bare.length && !lostOne && `${few} have no history`]] });
         // one kind of check that did not come: the others say until when somebody looked
         const missing = data.health === null ? 'System Health' : data.walks === null ? 'visitor path' : '', NONE = missing ? 'No other check' : 'No check';
         if (!nobody && missing) out.push(`The ${missing} checks after it could not be read, so a failed one may be missing here.`);
@@ -408,7 +408,7 @@ const signOffPast = (() => {
         if (!nobody && missing) unreadIs.push('some checks could not be read');
         if (lostStart || (!nobody && !off && data.snaps === null)) unreadIs.push('not everything could be read');
         const short = { instead: !nobody ? '' : unread ? 'the checks could not be read' : gone ? 'the checks are no longer kept' : 'no check is recorded', some: bare.length > 0,
-            notes: [[!unread && unreadIs[0]], [bare.length && !lostOne && 'some have no history'], [!nobody && (holes.length || open < to) && 'some checks are missing', 2], [saving, 2], [off && 'alarms were not always on', 4]] };
+            notes: [[(!unread || lostOne) && unreadIs[0]], [bare.length && !lostOne && `${few} have no history`], [!nobody && (holes.length || open < to) && 'some checks are missing', 2], [saving, 2], [off && 'alarms were not always on', 4]] };
         return line(out.join(' '), out.length > 1 || nobody ? 'none' : '', `${saved}${rows.includes(null) ? ' Not all of them could be read.' : ''} Readings are the System Health checks, the visitor path checks and the snapshots.`, short);
     }
 

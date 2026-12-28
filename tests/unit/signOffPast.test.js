@@ -1247,6 +1247,12 @@ test('the title of the second part says in one line what its lines say, and neve
     assert.deepEqual([has(bare('none')), has(bare('unread')), has(bare('unread', 90)), has(bare('none', 90))], ['no other fault was found, but some have no history', 'no other fault was found, but some could not be read', 'no fault was found, but not everything could be read', 'no fault was found']);
     const one = (await words({ ...steady(), faults: NEW(1) })).answer.data.incidents, kept = { keptFrom: { ...whole.data.keptFrom, faults: at(30) } };
     assert.deepEqual([has(kept), has({ ...kept, incidents: one })], ['the faults of that time are no longer kept', '1 fault was found, and others are no longer kept']);
+    // the same when nobody looked, right after the sign off, and when the checks could not be read or are deleted: "some" are faults
+    const beside = async (rows, now, ...lists) => { const { answer: a } = await words(rows, rowOf(), now ? { now } : {}); return lists.map((list) => plain(page.past.parts(rowOf(), { ...a, data: { ...a.data, ...list } }))[1].short); }, NO_ROWS = steady(-18, -3);
+    assert.deepEqual(await beside(NO_ROWS, null, bare('none'), bare('unread')), ['no check is recorded, and some faults have no history', 'no check is recorded, and some faults could not be read']);
+    assert.deepEqual(await beside(NO_ROWS, at(1), bare('none', 0.5), bare('unread', 0.5), bare('unread', 90)), ['no check is recorded yet, and some faults have no history', 'no check is recorded yet, and some faults could not be read', 'no check is recorded yet, and not everything could be read']);
+    assert.deepEqual(await beside({ ...steady(), broken: ['FROM health_check_results', 'FROM maintenance_'] }, null, bare('unread'), bare('unread', 90)), ['the checks could not be read, and some faults could not be read', 'the checks could not be read']);
+    assert.deepEqual(await beside({ oldest: { database: at(100000), kiosk: at(100000), walk: at(100000), snap: at(100000) } }, T + 40 * DAY, {}), ['the checks are no longer kept']);
     // the record of the sign off is another one by now
     assert.equal(plain(page.past.parts(rowOf(), { ...whole, id: 12 }))[1].short, 'the record of this sign off has changed');
     // nobody knows whether it was saved, and one that was found saved later
