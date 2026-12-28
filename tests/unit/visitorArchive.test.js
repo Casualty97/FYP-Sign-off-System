@@ -1008,6 +1008,10 @@ test('save gate: after a silence the saves leave the gate out, until MySQL says 
     askWhatHangs((error, free) => ends.push(error ? error.message : free));
     answer(new Error('Access denied'));
     assert.deepEqual([ends, given], [['10 statements hang in MySQL, so nothing more was sent', connection], 1]);
+    // no answer to the question: the connection is closed, so the work does not begin on it
+    askWhatHangs((error, free) => ends.push(error.message, free));
+    answer(Object.assign(new Error('MySQL gave no answer'), { fatal: true }));
+    assert.deepEqual([ends.slice(2), given], [['MySQL gave no answer', undefined], 2]);
     askWhatHangs();
     answer(null, []);
 });
