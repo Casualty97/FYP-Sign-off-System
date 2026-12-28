@@ -911,17 +911,15 @@ async function vaPutSettings(settings, password) {
     for (const button of buttons) button.disabled = true;
     try {
         const data = await vaRequest('/api/admin/visitor-archive/settings', 'PUT', password ? { ...settings, password } : settings);
-        const expired = data.expired ? Number(data.expired.count) || 0 : 0;
+        const expired = data.expired ? Number(data.expired.count) || 0 : 0, left = data.expired ? Number(data.expired.left) || 0 : 0; // <Jun Kai/> left
         vaShowSaved(data.settings || settings, data.folder);
         const { problem, testedNow, notTested, made } = data.folder || {};
         const tested = notTested ? ` ${notTested}` : problem ? ' The archive folder has a problem, see Storage.' : made ? ` The archive folder was not there, so the server made it: ${data.folder.path}` : testedNow ? ' A test file was written into the archive folder.' : '';
-        const text = `Archive settings saved.${expired ? ` ${vaPlural(expired, 'archive file')} deleted.` : ''}${tested}`;
-        showNotification(text, problem || notTested ? 'warning' : 'success');
+        const later = left ? ` ${vaPlural(left, 'archive file')} ${left === 1 ? 'is' : 'are'} not deleted yet. The server tries it again by itself.` : '';
+        const text = `Archive settings saved.${expired ? ` ${vaPlural(expired, 'archive file')} deleted.` : ''}${later}${tested}`;
+        showNotification(text, problem || notTested || left ? 'warning' : 'success');
         vaAnnounce(text);
         vaLoad();
-        const left = data.expired ? Number(data.expired.left) || 0 : 0;
-        // it takes the place of the notice above, so it says both
-        if (left) showNotification(`Archive settings saved, but ${vaPlural(left, 'archive file')} ${left === 1 ? 'is' : 'are'} not deleted yet. The server tries it again by itself.`, 'warning');
     } catch (error) {
         const target = vaFieldTarget(error.field);
         if (error.body && error.body.settings) { // only a part was saved, or nobody knows
@@ -935,12 +933,10 @@ async function vaPutSettings(settings, password) {
         } else if (error.status === 400 && target) {
             if (vaSaveConfirm) vaEndConfirm();
             vaShowError(target, vaSentence(error.message));
-        } else if (!error.status) {
+        } else if (!error.status || error.unknown) { // <Jun Kai/> or only a part of the answer came
             uiAlert({ title: 'It is not known what is saved', message: 'The server did not answer, so your changes may or may not be saved. When it runs again, load the page (F5) and look at the settings.' });
         } else if (error.body && error.body.changed) {
             uiAlert({ title: 'Nothing was saved', message: error.message });
-        } else if (error.unknown) {
-            showNotification('It is not known whether the settings were saved, because the server did not answer. Load the page again and look at them.', 'error');
         } else {
             showNotification(`Could not save the settings: ${error.message}`, 'error');
         }
