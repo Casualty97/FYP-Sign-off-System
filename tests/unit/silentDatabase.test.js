@@ -31,6 +31,7 @@ function open(limits = {}) {
             const insert = mysql.asked.findLast((asked) => asked.startsWith('INSERT INTO feedback ('));
             return mysql.saved ? [{ metadata: JSON.stringify({ saveId: insert.match(/saveId[^a-z0-9]+([a-z0-9-]+)/)[1] }) }] : [];
         }
+        if (/^SELECT email_sent, photo_path/.test(text)) return [{ email_sent: 0, photo_path: null, processed_photo_path: null }]; // the record before the email of a second tap
         if (/PROCESSLIST/.test(text)) return [...mysql.hangs].filter((id) => text.match(/IN \((.*)\)/)[1].split(', ').includes(String(id))).map((id) => ({ id }));
         if (/question_type FROM questions/.test(text)) return [{ id: 2, question_type: 'text' }];
         if (/COUNT\(/.test(text)) return [{ n: 3, count: 0 }];
@@ -176,6 +177,21 @@ test('a COMMIT that hangs longer than the 15 minutes of looking: the same sign o
     kiosk.mysql.mute = null;
     assert.equal((await kiosk.signOff('b')).status, 200);
     assert.equal(kiosk.count(/^INSERT INTO feedback \(/), 3);
+});
+
+test('no answer when a second tap reads its record: the visitor is thanked at once, and after the limit no email goes out any more', async () => {
+    const kiosk = open();
+    Object.assign(kiosk.mysql, { mute: COMMIT, times: 1, saved: 'locked' });
+    assert.match((await kiosk.signOff('a')).text, /could not check/);
+    Object.assign(kiosk.mysql, { mute: /^SELECT email_sent, photo_path/, times: 1, saved: true });
+    assert.equal((await kiosk.signOff('a')).status, 200);
+    await wait(300);
+    try { kiosk.mysql.tells.at(-1)([{ email_sent: 0, photo_path: null, processed_photo_path: null }]); } catch { /* the connection is closed */ }
+    await settle();
+    assert.deepEqual([kiosk.count(/^SELECT email_sent, photo_path/), kiosk.mails.length], [1, 0]);
+    assert.equal((await kiosk.signOff('b')).status, 200);
+    await settle();
+    assert.equal(kiosk.mails.length, 1);
 });
 
 test('the count of visitors on the thank you page waits as long as before: nobody stands behind it', async () => {
