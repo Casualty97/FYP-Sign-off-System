@@ -17,6 +17,7 @@ const MIN_FREE = 50 * MB; // a run needs that much besides its own size
 const SILENT = `did not answer within ${LIMIT_MS / 1000} seconds. A drive that was asleep can need a moment, so try again.`;
 const formatSize = (bytes) => (bytes < MB ? `${Math.max(1, Math.round(bytes / 1024))} KB` : bytes < 1024 * MB ? `${(bytes / MB).toFixed(1)} MB` : `${(bytes / (1024 * MB)).toFixed(1)} GB`);
 const driveWords = (folder) => (path.dirname(folder) === folder ? `drive ${folder}` : `drive of ${folder}`);
+const AWAY = ['ENOENT', 'ENODEV', 'ENXIO', 'EIO', 'UNKNOWN']; // errors of a drive that is not there
 const tooFull = (folder, free) => (free !== null && free < MIN_FREE ? `Only ${formatSize(free)} is free on the ${driveWords(folder)}. An archive needs at least ${MIN_FREE / MB} MB.` : null);
 const targetOf = (folder) => (folder ? path.resolve(folder) : files.DEFAULT_FOLDER);
 const savedTarget = () => targetOf(settingsStore.read().folder);
@@ -34,7 +35,8 @@ function laneOf(folder) {
 }
 async function inTime(folder, work, limit = LIMIT_MS) {
     const name = laneOf(folder), lane = lanes.get(name) || { last: Promise.resolve(), stuck: false }, job = { began: false, over: false };
-    const silent = () => Object.assign(new Error(`The ${driveWords(folder)} ${SILENT}`), { late: true, began: job.began });
+    // whoever waited behind another folder names that one: his own was not asked
+    const silent = () => Object.assign(new Error(`The ${driveWords(job.began ? folder : lane.at)} ${SILENT}`), { late: true, began: job.began });
     if (lane.stuck) throw silent();
     const others = [...lanes].filter(([, one]) => one.stuck).map(([, one]) => one.at);
     if (others.length > 2) throw Object.assign(new Error(`The server still waits for an answer from ${others.join(', ')}. Try again in a minute.`), { late: true, began: false });
@@ -72,7 +74,8 @@ async function look(folder, forRun = false) {
 }
 
 // A folder that somebody typed. It only chooses one of the drives in the list of the server, and the disk is asked about that drive alone.
-// So nobody can find out here which files and folders this PC has. The folder itself is asked for when it is saved
+// So nobody can find out here which files and folders this PC has. The folder itself is asked for when it is saved. It can lead to another
+// disk, so a full drive is no problem here
 async function lookTyped(folder) {
     const text = typeof folder === 'string' ? folder.trim() : '';
     if (!text) return look('');
@@ -81,10 +84,10 @@ async function lookTyped(folder) {
     if (!drive) return { ...report, problem: problem || 'Choose a folder on a drive of this PC.' };
     try {
         const { bavail, blocks, bsize } = await inTime(drive, () => fs.promises.statfs(drive));
-        return { ...report, freeBytes: bavail * bsize, totalBytes: blocks * bsize, problem: tooFull(drive, bavail * bsize) };
+        return { ...report, freeBytes: bavail * bsize, totalBytes: blocks * bsize };
     } catch (error) {
         // another error: the free room is not known, and that is no problem of the folder
-        return { ...report, problem: error.late ? error.message : isGone(error) ? `The drive ${drive} is not there. Connect it and try again, or choose a folder on another drive.` : null };
+        return { ...report, problem: error.late ? error.message : AWAY.includes(error.code) ? `The drive ${drive} cannot be reached (${error.code}). Connect it and try again, or choose a folder on another drive.` : null };
     }
 }
 
@@ -95,7 +98,7 @@ function whyNot(folder, { code = 'no code', message, late, gone }) {
     if (['EEXIST', 'ENOTDIR'].includes(code)) return `the path leads to a file and not to a folder (${code}). Choose another folder.`;
     if (code === 'ENOSPC') return `the drive is full (${code}). Make room on it, or choose a folder on another drive.`;
     if (code === 'CHANGED') return `a test file came back changed (${code}). The drive may be damaged, so choose a folder on another drive.`;
-    if (['ENOENT', 'ENODEV', 'ENXIO', 'EIO', 'UNKNOWN'].includes(code)) return `the drive cannot be reached (${code}). Connect it and try again, or choose another folder.`;
+    if (AWAY.includes(code)) return `the drive cannot be reached (${code}). Connect it and try again, or choose another folder.`;
     if (path.parse(folder).root === folder) return `this is the drive itself (${code}). Choose a folder on the drive, for example ${path.join(folder, 'Archives')}.`;
     if (['EACCES', 'EPERM', 'EROFS'].includes(code)) return `it is not allowed to write, read and delete files there (${code}). Ask the person who looks after the kiosk to allow it, or choose another folder.`;
     return `something went wrong (${code}). Try again, or choose another folder.`;
@@ -128,7 +131,7 @@ async function prepare(target, gone, job = {}) {
     return job.over ? null : files.prepareFolder(target);
 }
 
-// Writes a small file into the folder, reads it and deletes it. Never for a path that comes straight from a request. problem is for staff or
+// Writes a small file into the folder, reads it and deletes it. problem is for staff or
 // null, place says that no archive may be there, folder and error are for note()
 async function tryFolder(folder) {
     const target = targetOf(folder), name = files.nameProblem(folder);
@@ -139,7 +142,7 @@ async function tryFolder(folder) {
     try {
         const free = await inTime(target, async (job) => {
             place = await files.folderRealProblem(folder);
-            if (place) return null;
+            if (place || job.over) return null;
             made = !await files.pathExists(target);
             return prepare(target, gone, job);
         });
@@ -154,7 +157,8 @@ async function tryFolder(folder) {
 const noteFile = () => paths.dataFile('visitor-archive-folder.json');
 let unwritten = null; // a try that could not be noted, so that an older note does not say Ready
 
-// The folder of a save, before it is saved. The path goes through a file of the server, and only what is read back is written into
+// The folder of a save, before it is saved. The path goes through a file of the server, and only what is read back is written into. That
+// does not limit the choice: a save may name every folder on a drive of this PC, so the server makes and tests it wherever it may write
 async function testNew(folder) {
     let next, code = 'no code';
     try {

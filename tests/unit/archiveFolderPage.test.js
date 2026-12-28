@@ -114,7 +114,7 @@ test('every state of the folder has its own words', () => {
         [saved('D:\\Archives', missing), 'muted Not tested yet', `The folder is not there any more. ${ROOM} Press Check folder to test it.`],
         [typed('D:\\Archives'), ...DRIVE('D')],
         [typed('D:\\Archives', { freeBytes: null, totalBytes: null }), 'info Not tested yet', 'It is not known how much room is free on the drive D:\\. The folder is tested when you save.'],
-        [typed('D:\\Archives', { problem: 'The drive D:\\ is not there.' }), 'down Problem', 'The drive D:\\ is not there.'],
+        [typed('D:\\Archives', { problem: 'The drive D:\\ cannot be reached (EIO).' }), 'down Problem', 'The drive D:\\ cannot be reached (EIO).'],
         [look('D:\\Archives'), ...FOUND],
         [look('D:\\Archives', missing), 'info Will be created', `The folder is not there yet. ${ROOM} It is tested when you save.`],
         [look(''), 'info Found', `Default folder. The folder is there. ${ROOM} It is tested when you save.`],
@@ -253,8 +253,8 @@ test('a save that worked says that a test file was written, and shows the folder
 
 test('settings that are kept while the same folder refuses the test file are no green success', async () => {
     const report = saved('D:\\Archives', { problem: 'The server cannot write into D:\\Archives (EPERM). Choose another folder' });
-    for (const [expired, middle] of [[undefined, ''], [{ count: 3 }, ' 3 archive files deleted.']]) {
-        const page = await opened('D:\\Archives', { [SETTINGS]: { success: true, settings: settingsWith('D:\\Archives'), warnings: [], expired, folder: report }, [OVERVIEW]: [overview('D:\\Archives'), overview('D:\\Archives', report)] });
+    for (const [expired, middle, made] of [[undefined, ''], [{ count: 3 }, ' 3 archive files deleted.'], [undefined, '', true]]) {
+        const page = await opened('D:\\Archives', { [SETTINGS]: { success: true, settings: settingsWith('D:\\Archives'), warnings: [], expired, folder: { ...report, made } }, [OVERVIEW]: [overview('D:\\Archives'), overview('D:\\Archives', report)] });
         page.part('va-lostfound-resolved').checked = true;
         await page.do('vaSaveSettings');
         const text = `Archive settings saved.${middle} The archive folder has a problem, see Storage.`;
