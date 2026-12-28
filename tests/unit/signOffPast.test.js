@@ -685,7 +685,7 @@ const SAID = [
     ['an outage over a sign off that was saved, and a check reached the database before the record says so', { ...away(-5, 4, { seen: at(-1) }), health: looks('database', [2, 'ok'], [7, 'ok']) }, {}, PAST + 'It is recorded from 10:25 am to 10:34 am. The database answered again by the time this sign off was saved. The first check that reached it ran at 10:32 am.'],
     ['the save failed, and so did this sign off', { faults: [on(SAVE, 10, 5)], walks: runs('save', [-5, 'ok'], [5], [10]) }, FAILED, FOUND + 'It began between 10:25 am and 10:35 am, so ' + NOBODY + ' ' + SAME],
     ['the same, found after the hour', { faults: [on(SAVE, 70, 65)], walks: runs('save', [-5, 'ok'], [65], [70]) }, FAILED, 'A check found it. It began between 10:25 am and 11:35 am, so ' + NOBODY + ' ' + SAME],
-    ['the save failed later, and this one was saved', { faults: [on(SAVE, 10, 5)], walks: runs('save', [-5, 'ok'], [5], [10]) }, {}, FOUND + 'This sign off was still saved, so the fault began after it. The first check that failed ran at 10:35 am.'],
+    ['the save failed later, and this one was saved', { faults: [on(SAVE, 10, 5)], walks: runs('save', [-5, 'ok'], [5], [10]) }, {}, FOUND + 'This sign off was still saved, so the fault began after it. The first check that found it ran at 10:35 am.'],
     ['the mail login was fine long before and failed later, and the email of this sign off went out', { faults: [on(MAILS, 8, 3)], health: looks('email', [-27, 'ok'], [3], [8]) }, { email_state: 'sent', email_ms: 1900 }, FOUND + 'It began between 9:58 am and 10:33 am, but the mail server took the email of this sign off.'],
     ['the mail login failed around it, and the email of this sign off went out', { faults: [on(MAILS, 9, -2)], health: looks('email', [-2], [3], [9]) }, { email_state: 'sent', email_ms: 1900 }, 'A check found it. It had begun by 10:28 am, but the mail server took the email of this sign off.'],
     ['the same, and no email was due', { faults: [on(MAILS, 9, -2)], health: looks('email', [-2], [3], [9]) }, {}, 'A check found it. It had begun by 10:28 am. The checks at 10:28 am and 10:39 am, before and after this sign off, both found it.'],
@@ -739,7 +739,7 @@ for (const [what, rows, t, want] of SAID) test(`in words, where a later fault st
 
 test('the proof of a fault that was found later has its first failed check, the good one before it and how old an answer can be', async () => {
     const proof = async (what, key, list, health) => (await parts({ ...steady(), faults: [on(what, 10, 5, { closed: null })], health: looks(key, ...(health || list)) }))[1].lines.find((l) => l.label === '10:40 am').proof;
-    assert.match(await proof(KIOSK, 'kiosk', [[2, 'ok'], [5], [10]]), / was opened by a check .*10:40:00 am\. The first check that failed ran .*10:35:00 am, the last good one before it .*10:32:00 am\.$/);
+    assert.match(await proof(KIOSK, 'kiosk', [[2, 'ok'], [5], [10]]), / was opened by a check .*10:40:00 am\. The first check that found it ran .*10:35:00 am, the last good one before it .*10:32:00 am\.$/);
     assert.match(await proof(KIOSK, 'kiosk', [[5], [10]]), / It had begun by 10:35:00 am\.$/);
     assert.match(await proof(MAILS, 'email', [[2, 'ok'], [5], [10]]), / the last good one before it .*10:32:00 am\. An answer can be up to 5 minutes old\.$/);
 });
@@ -1283,8 +1283,8 @@ test('how a path fault closed after the hour goes by the last check before that'
 test('the first check that failed is only named when every check back to the last good one was read', async () => {
     const { PHOTO_FAILED } = require('../../backend/features/maintenance/saveCheck'), photo = (m) => ({ t: at(m), state: 'warn', steps: [['save', 'warn', 400, PHOTO_FAILED]] });
     const line = async (rows, t = rowOf(FAILED)) => { const { answer } = await words({ health: [], ...rows }, t), l = plain(page.past.afterList(t, answer)).find((x) => / was opened by a check /.test(x.proof)); return [l.text.replace(/^A check found it\. | It is not closed\..*$/g, ''), l.proof.replace(/^.* was opened by a check at [\d:]+ [ap]m\. /, '')]; };
-    const BY = (clock) => `It had begun by ${clock}.`, ROWS = (first, good) => `The first check that failed ran at ${first}, the last good one before it at ${good}.`, SAVED = 'This sign off was still saved, so the fault began after it. ';
-    assert.deepEqual(await line({ faults: [on(SAVE, 10, 5)], walks: runs('save', [-5, 'ok'], [5], [10]) }, rowOf()), [SAVED + 'The first check that failed ran at 10:35 am.', ROWS('10:35:00 am', '10:25:00 am')]);
+    const BY = (clock) => `It had begun by ${clock}.`, ROWS = (first, good) => `The first check that found it ran at ${first}, the last good one before it at ${good}.`, SAVED = 'This sign off was still saved, so the fault began after it. ';
+    assert.deepEqual(await line({ faults: [on(SAVE, 10, 5)], walks: runs('save', [-5, 'ok'], [5], [10]) }, rowOf()), [SAVED + 'The first check that found it ran at 10:35 am.', ROWS('10:35:00 am', '10:25:00 am')]);
     assert.deepEqual(await line({ faults: [on(SAVE, 10, 5)], walks: runs('save', [5], [10]) }, rowOf()), [SAVED + BY('10:35 am'), BY('10:35:00 am')], 'no good check is kept');
     assert.deepEqual(await line({ faults: [on(SAVE, 10, 5)], broken: ['FROM maintenance_checks'] }, rowOf()), [SAVED + BY('10:35 am'), BY('10:35:00 am')], 'they could not be read');
     // one that failed before the first one of the alarm was the first
@@ -1374,7 +1374,7 @@ test('the first check that failed is not named when nobody looked for more than 
 
 test('an outage after a saved sign off names its first failed check only when the checks before it are there', async () => {
     const line = async (more) => (await words({ ...away(5, 14, { seen: at(12) }), health: looks('database', [-4, 'ok'], [16, 'ok']), ...more })).after.find((l) => l.includes('still saved')).replace(/^.*so the fault began after it\. /, '');
-    assert.deepEqual([await line({}), await line({ health: [] }), await line({ broken: ['FROM health_check'] })], ['The first check that failed ran at 10:35 am.', 'It is recorded from 10:35 am to 10:44 am.', 'It is recorded from 10:35 am to 10:44 am.']);
+    assert.deepEqual([await line({}), await line({ health: [] }), await line({ broken: ['FROM health_check'] })], ['The first check that found it ran at 10:35 am.', 'It is recorded from 10:35 am to 10:44 am.', 'It is recorded from 10:35 am to 10:44 am.']);
     // its closing is missing in the record. Its time is the one of a failed check, and not a start
     const open = (await words({ faults: [fault([opened(at(-3), OUTAGE[0][1], OUTAGE[0][2])], { kind: 'down', closed: null })] }, rowOf(FAILED))).after.find((l) => l.includes('When it ended is not recorded'));
     assert.match(open, / It had begun by 10:27 am\. When it ended is not recorded, so nobody knows /);

@@ -230,7 +230,7 @@ const signOffPast = (() => {
         if (s.during && s.found) return `${known}. ${bothSay(s.found, T)} ${s.past ? 'failed' : 'found it'}.`;
         // one record for all of it: a wall page that loaded no leaves, a server that was away
         if (s.during) return `${known}, so it was going on during this sign off.`;
-        if (s.saved && s.began > T) return `This sign off was still saved, so the fault began after it. ${s.first ? `The first check that failed ran ${at(s.began, T)}` : known}.`;
+        if (s.saved && s.began > T) return `This sign off was still saved, so the fault began after it. ${s.first ? `The first check that found it ran ${at(s.began, T)}` : known}.`;
         if (s.saved) return s.past && !none(s.last) && s.last <= T ? `${known}. The database answered again by the time this sign off was saved.${none(s.answeredBy) && !none(s.reached) ? ` The first check that reached it ran ${at(s.reached, T)}.` : ''}` : `${known}, but this sign off was saved all the same.`;
         if (s.during === false && s.began <= T) return `${known}, so it was over before this sign off.`;
         if (s.during === false) return s.past ? `${known}, after this sign off.${s.to === null ? ' When it ended is not recorded.' : ''}` : `It began ${between}, after this sign off.`;
@@ -273,7 +273,7 @@ const signOffPast = (() => {
                 told.push({ inc, from: (s.began ?? s.from - LOOK_MS) - 1000, to: s.to });
                 found = found || (!s.past && s.from <= until);
                 say(s.past ? s.foundAt ?? s.to ?? s.from : s.from, foundLater(s, T, data, inc, same), severe(s.severity || inc.severity),
-                    s.past ? 'was written down after it was over, so its times are older than its record.' : `was opened by a check ${exact(s.from, T)}.${s.began === null ? (none(s.good) ? '' : ` A check before it was still fine ${exact(s.good, T)}.`) : `${s.first ? ` The first check that failed ran ${exact(s.began, T)}, the last good one before it ${exact(s.good, T)}` : ` It had begun by ${of(s.began, T)}`}.`}${s.old ? ` An answer can be up to ${s.old / MIN} minutes old.` : ''}`);
+                    s.past ? 'was written down after it was over, so its times are older than its record.' : `was opened by a check ${exact(s.from, T)}.${s.began === null ? (none(s.good) ? '' : ` A check before it was still fine ${exact(s.good, T)}.`) : `${s.first ? ` The first check that found it ran ${exact(s.began, T)}, the last good one before it ${exact(s.good, T)}` : ` It had begun by ${of(s.began, T)}`}.`}${s.old ? ` An answer can be up to ${s.old / MIN} minutes old.` : ''}`);
             } else {
                 const mark = markedLater(s, T), named = (ms) => (list(s.worse).filter((x) => x.title && x.at <= ms).pop() || s).title; // the title it had by then
                 if (mark) say(mark.at, 'Staff marked it as a false alarm.', '', `has an entry of ${of(mark.at, T)} that says so.`, named(mark.at));
