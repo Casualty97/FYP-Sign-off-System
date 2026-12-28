@@ -5,7 +5,10 @@
 // <Jun Kai start>
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const path = require('node:path');
 
+// a folder that does not exist: a check that really waits on this PC (waitingChecks.js) is not counted here
+Object.assign(require('../../backend/core/paths'), { DATA: path.join(__dirname, 'no-such-folder') });
 const DB = require.resolve('../../backend/core/db');
 const LOG = require.resolve('../../backend/features/maintenance/checksLog');
 const NOW = Date.parse('2026-12-23T02:00:00.000Z');
