@@ -218,9 +218,9 @@ const dashboardWidgets = (function () {
     // any more, is told but needs nobody now. A test incident is left out
     function needsIncidents() {
         const order = { critical: 0, warn: 1 }, list = (Array.isArray(got('incidents').value) ? got('incidents').value : []).filter((i) => i && !i.test && i.status !== 'resolved');
-        const calm = (i) => i.status === 'acknowledged' || i.look === 'gone';
+        const over = (i) => (typeof incidentIsOver === 'function' ? incidentIsOver(i) : i.look === 'gone'), calm = (i) => i.status === 'acknowledged' || over(i);
         return list.map((i) => ({ id: i.id, calm: calm(i), rank: order[i.severity] ?? 2, tone: calm(i) ? 'soft' : INCIDENT_DOT[i.severity] || 'soft', title: plainText(i.title) || 'Incident',
-            sub: i.look === 'gone' ? 'Not found any more by the newest check' : i.status === 'acknowledged' ? 'Being handled' + (i.acknowledged_by ? ' by ' + i.acknowledged_by : '') : 'Open incident, opened ' + ago(i.opened_at) }))
+            sub: over(i) ? 'Not found any more by the newest check' : i.status === 'acknowledged' ? 'Being handled' + (i.acknowledged_by ? ' by ' + i.acknowledged_by : '') : 'Open incident, opened ' + ago(i.opened_at) }))
             .sort((a, b) => a.calm - b.calm || a.rank - b.rank);
     }
     // the alerts that need staff, the most urgent first

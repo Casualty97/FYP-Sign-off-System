@@ -572,6 +572,7 @@ async function loadIncidents(force) {
     }
     if (force !== true && Date.now() - incidentsLoadedAt < INCIDENT_FRESH_MS) return;
     incidentsLoading = true;
+    const ask = ++incidentsAsked;
     try {
         const [status, list] = await Promise.all([
             incidentsFetch('/api/admin/aiops/status').then(keepItContact),
@@ -599,7 +600,7 @@ async function loadIncidents(force) {
         incidentsLoadedAt = Date.now();
         incidentsLoading = false;
         renderIncidents();
-        if (!incidentsError) renderIncidentsBadge(incidentsStatus);
+        if (!incidentsError) incidentsSay(ask, incidentsStatus, incidentsList);
         if (incidentsSelected && (!incidentsDetail.has(incidentsSelected) || incidentsDetailStale.has(incidentsSelected))) loadIncidentDetail(incidentsSelected);
         if (incidentsList.some((i) => i.adviceBusy)) incidentsWatchAdvice();
         if (incidentsReloadQueued) {
@@ -670,9 +671,13 @@ function openIncidentsPage(id) {
     if (typeof mtShowIncident === 'function') mtShowIncident(id !== undefined && id !== null && id !== '' ? String(id) : null);
 }
 
-// The count in the sidebar: the incidents that need a look, red while one of them is critical.
-// Hidden while anomaly detection is off: nothing resolves itself then, so it would never go away.
-function renderIncidentsBadge(status) {
+// Whether an open incident needs nobody any more, because its fault is over: the one answer of miMenu for every page
+const incidentIsOver = (incident) => (typeof miMenu === 'function' ? !miMenu(incident) : incident.look === 'gone');
+
+// The count in the sidebar: the incidents that need a look (miMenu in maintenanceIncidents.js), red while a critical fault is there
+// now. Hidden while anomaly detection is off: nothing resolves itself then, so it would never go away.
+// list: the open incidents. Without it all the open ones of the status count
+function renderIncidentsBadge(status, list) {
     const badge = document.getElementById('incidents-nav-badge');
     if (!badge) return;
     if (!status) { // it could not be read: neither the number of before nor none
@@ -682,27 +687,45 @@ function renderIncidentsBadge(status) {
         badge.setAttribute('aria-label', 'the open incidents could not be read');
         return;
     }
-    const counts = status.counts || {};
-    const open = Number(counts.open) || 0;
+    const counts = status.counts || {}, tones = Array.isArray(list) && typeof miMenu === 'function' ? list.filter((i) => i.status === 'open').map(miMenu).filter(Boolean) : null;
+    const open = tones ? tones.length : Number(counts.open) || 0;
     const show = status.enabled !== false && open > 0;
     badge.hidden = !show;
     if (!show) return;
     const text = open > 99 ? '99+' : String(open);
     if (badge.textContent !== text) badge.textContent = text;
-    badge.classList.toggle('is-critical', Number(counts.critical) > 0);
+    badge.classList.toggle('is-critical', tones ? tones.includes('red') : Number(counts.critical) > 0);
     badge.setAttribute('aria-label', `${open} incident${open === 1 ? ' needs' : 's need'} a look`);
 }
 
-// On every page change (navigation.js) and every minute after the first: one GET /status
+// The newest status and list of open incidents. The number in the menu goes by them, and the header button on the other pages
+// ask: the number of the question (incidentsAsked), so an older one that is answered late replaces nothing
+let incidentsSaid = null, incidentsAsked = 0;
+function incidentsSay(ask, status, list) {
+    if (incidentsSaid && ask < incidentsSaid.ask) return;
+    incidentsSaid = { ask, status, list };
+    incidentsBadgeAgain();
+    if (typeof mtPaintHeader === 'function' && !incidentsPageOpen()) mtPaintHeader();
+}
+
+// The number once more. It also goes by the state of the server, which is read more often than the list
+function incidentsBadgeAgain() {
+    if (incidentsSaid) renderIncidentsBadge(incidentsSaid.status, incidentsSaid.list);
+}
+
+// On every page change (navigation.js) and every minute after the first: GET /status, and the open incidents while there are some
 async function refreshIncidentsBadge(force) {
     if (!sessionStorage.getItem('loggedUser')) return;
     if (!incidentsBadgeTimer) incidentsBadgeTimer = setInterval(() => refreshIncidentsBadge(true), INCIDENT_BADGE_MS);
     if (force !== true && Date.now() - incidentsBadgeAt < 15000) return;
     incidentsBadgeAt = Date.now();
+    const ask = ++incidentsAsked, open = '/api/admin/aiops/incidents?status=open&limit=100';
     try {
-        const data = await incidentsFetch('/api/admin/aiops/status');
-        renderIncidentsBadge(data.status);
-    } catch { renderIncidentsBadge(null); }
+        const { status } = await incidentsFetch('/api/admin/aiops/status');
+        const some = !!status && !!status.counts && Number(status.counts.open) > 0;
+        // a list that does not come in 8 seconds (2 while there is no number yet) could not be read, and the count of the status stands there
+        incidentsSay(ask, status, some && (await (typeof mtAsk === 'function' ? mtAsk(open, incidentsSaid ? 8000 : 2000) : incidentsFetch(open)).catch(() => ({}))).incidents);
+    } catch { incidentsSay(ask, null); }
 }
 
 // The status and the open incidents, asked once for the System Health summary and the Hardware notice together
@@ -710,13 +733,14 @@ async function incidentsQuick() {
     if (incidentsQuickData && Date.now() - incidentsQuickData.at < INCIDENT_FRESH_MS) return incidentsQuickData;
     if (incidentsQuickLoading) return incidentsQuickLoading;
     incidentsQuickLoading = (async () => {
+        const ask = ++incidentsAsked;
         try {
             const [status, list] = await Promise.all([
                 incidentsFetch('/api/admin/aiops/status'),
                 incidentsFetch('/api/admin/aiops/incidents?status=open&limit=100')
             ]);
             incidentsQuickData = { at: Date.now(), status: status.status || {}, open: Array.isArray(list.incidents) ? list.incidents : [], error: null };
-            renderIncidentsBadge(incidentsQuickData.status);
+            incidentsSay(ask, incidentsQuickData.status, list.incidents);
         } catch (error) {
             incidentsQuickData = { at: Date.now(), status: null, open: [], error: error.message };
         }
@@ -731,7 +755,7 @@ function incidentSummaryRow(incident, nowMs) {
     const tone = INCIDENT_SEVERITY[incident.severity] ? incident.severity : 'warn';
     const meta = [escapeHtmlSafe(incidentDetectorLabel(incident.detector)), escapeHtmlSafe(incidentAge(incident.opened_at, nowMs))];
     if (incident.status === 'acknowledged') meta.push('being handled');
-    else if (incident.look === 'gone') meta.push('not found any more');
+    else if (incidentIsOver(incident)) meta.push('not found any more');
     else if (incident.fix && incident.fix.state === 'offer') meta.push('<span class="inc-tag-fix">Fix available</span>');
     const testTag = incident.test ? '<span class="inc-tag-test">Test</span>' : '';
     return `<button type="button" class="inc-sum-row is-${tone}" data-open-incident="${incident.id}"><span class="inc-dot" aria-hidden="true"></span><span class="inc-num">#${incident.id}</span><span class="inc-sum-text">${escapeHtmlSafe(incidentText(incident.title || 'Incident'))}</span><span class="inc-sum-meta">${testTag}${meta.join(' · ')}</span></button>`;
@@ -755,8 +779,8 @@ function renderHealthIncidentsSummary(data) {
     else {
         const off = !!data.status && data.status.enabled === false;
         // one the newest check did not find any more needs nobody now, so it is counted apart and stands below the rest
-        const gone = data.open.filter((i) => i.status === 'open' && i.look === 'gone').sort(incidentOrder);
-        const open = data.open.filter((i) => i.status === 'open' && i.look !== 'gone').sort(incidentOrder);
+        const gone = data.open.filter((i) => i.status === 'open' && incidentIsOver(i)).sort(incidentOrder);
+        const open = data.open.filter((i) => i.status === 'open' && !incidentIsOver(i)).sort(incidentOrder);
         const handled = data.open.filter((i) => i.status === 'acknowledged').sort(incidentOrder);
         if (open.length) chipsHtml += `<span class="inc-chip is-${open.some((i) => i.severity === 'critical') ? 'down' : 'warn'}">${open.length} need${open.length === 1 ? 's' : ''} a look</span>`;
         if (handled.length) chipsHtml += `<span class="inc-chip is-muted">${handled.length} being handled</span>`;

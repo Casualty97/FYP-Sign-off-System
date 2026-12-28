@@ -241,7 +241,9 @@ Hand-written on 2026-11-11. Update this page when you change the feature.
   every part of the page; they never tune a detector, never teach the advisor, never resolve themselves and their fix
   is only recorded. Removed on 17 Nov 2026: Send test incident does the same job (see the section of that date).
 - `detectors.levels()` gives the drawer the number behind each sensitivity level; `GET /status` counts the open
-  critical incidents for the sidebar colour (`counts.critical`).
+  critical incidents (`counts.critical`), and gives the quiet minutes after which an incident closes
+  (`clearAfterMinutes`). The number in the sidebar goes by the list of open incidents (see maintenance.md) and only
+  uses these counts when that list cannot be read.
 
 ## Advanced settings, 15 Nov 2026
 - The settings drawer has an Advanced fold after Timing and keeping. It is folded on every opening; its title says
