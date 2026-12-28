@@ -5,6 +5,7 @@
 const test = require('node:test'), assert = require('node:assert/strict'), fs = require('fs'), path = require('path');
 const { answerFor } = require('../../backend/features/maintenance/burstRules'), { helpFor } = require('../../backend/features/aiops/playbooks');
 const { ofRow, WORDS } = require('../../backend/features/email/state'), { incidentPage } = require('./helpers/incidentPage');
+const read = (name) => fs.readFileSync(path.join(__dirname, `../../frontend/admin/js/${name}.js`), 'utf8'), ASK = /function mtAsk[^]*?\n}/.exec(read('maintenance'))[0];
 process.env.TZ = 'Asia/Singapore'; // the page writes its times in the zone of the PC
 const NOW = Date.parse('2026-12-28T06:00:00Z'), MIN = 60000, iso = (t) => new Date(t).toISOString(); // 2:00 pm in Singapore
 const ROW = { id: 12, detector: 'logs', kind: 'burst', status: 'open', severity: 'critical', title: '41 server errors in 5 minutes', opened_at: iso(NOW - 20 * MIN), last_seen_at: iso(NOW), evidence: {}, occurrences: 1, look: '' };
@@ -22,7 +23,7 @@ function pageOf({ role = 'system_admin', ai = false } = {}) {
     const page = incidentPage(NOW), asked = [], at = { now: 100000 };
     page.set({ asked, performance: { now: () => at.now }, setTimeout: (run, ms) => asked.push(ms), showPage: (name) => { asked.push(name); }, loadIncidentDetail: (id) => { asked.push(`incident ${id}`); }, loadIncidents: () => { asked.push('list'); },
         mtCheckNow: async () => { asked.push('path'); }, mtPaint() {}, incidentsFetch: (url) => { asked.push(url); return url.includes('/status') ? Promise.resolve({}) : new Promise(() => {}); }, sessionStorage: { getItem: () => role }, location: { hash: '' } });
-    page.run(fs.readFileSync(path.join(__dirname, '../../frontend/admin/js/maintenanceBurst.js'), 'utf8') + `;incidentsAdvisorOn = ${ai};`);
+    page.run(ASK + read('maintenanceBurst') + `;incidentsAdvisorOn = ${ai};`);
     const cards = new Map(), card = (burst, row) => cards.get(burst) || cards.set(burst, { incident: row, events: [], burst, help: helpFor(row, null, { burst }), started: row.opened_at }).get(burst); // the same answer is the same object, as on the page
     const draw = (burst, row = ROW) => { page.show(row, card(burst, row)); return words(page.parts['mt-f-body'].innerHTML); };
     const press = async (act, inc) => { asked.length = 0; page.set({ el: { dataset: { act, inc } } }); const taken = page.run("mi.faultId = '12'; maintenanceBurst.press('12', el)"); await new Promise(setImmediate); return [taken, ...asked]; };
@@ -37,12 +38,12 @@ for (const [row, burst, step, button, found, worked] of [
     [1, answer([mail(38, 1)], { free: GB / 5 }), 'Free some space on this drive with the steps below.', 'data-act="hardware">Open Hardware', 'The drive of the kiosk is full: 204 MB free.', `${WORKED} the card "Disk space"`],
     [1, answer([kind('room', 3, 4)]), 'Look whether a drive of the server PC is still full, with the steps below.', null, 'An error of 1:56 pm says that a drive has no space. The drive of the kiosk has 212.0 GB free.', 'The kiosk cannot check by itself'],
     [2, answer([mail(38, 1), OTHER], { mail: 'refused', open: { mail: 7 } }), 'Open the incident of the email.', 'data-act="open-inc" data-inc="7">Open that incident', '38 of 41 errors are about the email: Cannot log in to the mail server.', `${WORKED} a visitor email goes out.`],
-    [2, answer([mail(38, 1)], { mail: 'unreachable' }), 'Open the Mail Account page.', 'data-act="burst-mail">Open Mail Account', 'All 38 errors are about the email: Cannot reach the mail server.', WORKED],
+    [2, answer([mail(38, 1)], { mail: 'unreachable' }), 'Look whether the server PC has internet, with the steps below.', null, 'All 38 errors are about the email: Cannot reach the mail server.', WORKED],
     [3, answer([mail(9, 4)], { half: 'email', ...FAILED, ...out(15, 3), tries: [{ id: 812, at: NOW - 4 * MIN, half: 'email' }] }), TEAM, FILE, 'Some emails go out, others do not: 4 did not go out.', WORKED],
     [4, answer([mail(9, 4)], { ...FAILED, ...out(2) }), SEND, SIGN_OFF, 'An email went out again at 1:58 pm. 4 visitor emails did not go out.', `${WORKED} no failed visitor email is left.`],
     [5, answer([mail(9, 4)], { login: 20, checking: true }), 'Wait a moment.', null, 'The email is checked again in about a minute.', 'The answer comes here by itself.'],
     [5, answer([mail(9, 4)], { login: 20, checking: true, running: true }), 'Wait a moment.', null, 'The email is being checked now.', 'The answer comes here by itself in less than a minute.'],
-    [6, answer([mail(9, 1, { code: 'EMESSAGE 552' })], { half: 'email', ...FAILED }), TEAM, FILE, 'The mail server accepts the login of the kiosk, but emails do not go out.', WORKED],
+    [6, answer([mail(9, 1, { code: 'EMESSAGE 552' })], { half: 'email', ...FAILED }), TEAM, FILE, 'The mail server accepts the login of the kiosk, but 4 visitor emails did not go out.', WORKED],
     [7, answer([mail(9, 4)], FAILED), SEND, SIGN_OFF, 'The mail server accepts the login of the kiosk. Whether emails go out is not known.', WORKED],
     [8, answer([db(38, 1), OTHER], { open: { database: 5 } }), 'Open the incident of the slow database.', 'data-act="open-inc" data-inc="5">Open that incident', '38 of 41 errors are about the database, and an open incident says that it is slow.', WORKED],
     [8, answer([db(38, 1)], { db: { ms: 900, at: NOW } }), 'Open System Health and look at the card "MySQL database".', 'data-act="burst-health">Open System Health', 'it answered in 900 ms at 2:00 pm.', 'It is over when the database answers in less than 500 ms again.'],
@@ -97,6 +98,9 @@ test('a fact that could not be read is named with its reason, and what only fits
 
 test('the rules have answered already, so only the local AI adds a box, and it changes no step', () => {
     const burst = answer([OTHER]), off = pageOf().draw(burst), on = pageOf({ ai: true }).draw(burst);
+    const rules = (more) => ({ ...ROW, ...more, advice: { source: 'rules', summary: 'x', causes: [{ cause: 'The database was away' }], ...more } }), asks = (row) => /AI adviser(?!.*The database was away).*?(has not looked|gave no answer).*Ask the AI adviser/.exec(pageOf({ ai: true }).draw(burst, row))?.[1];
+    assert.deepEqual([asks(rules()), asks(rules({ fallbackReason: 'x' }))], ['has not looked', 'gave no answer'], 'the general causes of the rules stay hidden with the AI on too');
+    assert.doesNotMatch(pageOf({ ai: true }).draw(answer([OTHER], { closed: true }), rules({ status: 'resolved', resolved_at: iso(NOW - MIN) })), /adviser|away/);
     assert.match(pageOf().draw(burst, { ...ROW, advice: { source: 'llm', summary: 'words', causes: [] } }), /AI/, 'an advice that was saved stays');
     assert.deepEqual([/Get advice from the rules|Advice from rules/.test(off), /AI adviser/.test(on), on.startsWith(off.split(' | For the')[0])], [false, true, true]);
 });
@@ -136,6 +140,7 @@ test('a line stays text, also with HTML in it', () => {
     // the incident file has the same lines, each with its part, and no list when there are none
     const file = (burst) => { page.set({ data: { burst } }); return page.run('maintenanceBurst.file(data)'); };
     assert.equal(words(file(answer([kind(null, 3, 1, { line: '<b>x</b>' }), mail(9, 1, { code: 'EAUTH 535' })]))), 'The error lines | 1:59 pm&lt;b&gt;x&lt;/b&gt; 3 times, of no part that the kiosk knows | 1:59 pmA line about email 9 times, about the email, code EAUTH 535 |');
+    assert.match(words(file(answer(Array.from({ length: 32 }, () => OTHER)))), /\| And 2 more different texts\. \|$/); assert.match(draw(answer(Array.from({ length: 31 }, () => OTHER))), /The error lines93 errors, 31 different texts \|.*And 1 more different text\. \|/);
     assert.deepEqual([file(undefined), file(answer([], { free: 1 }))], ['', '']);
     page.set({ row: ROW, data: { burst: answer([mail(9, 1)]) } });
     assert.match(words(page.run('miFileChanges({}, row, data)')), /The error lines \| 1:59 pmA line about email 9 times, about the email/);
@@ -155,14 +160,29 @@ test('while the email is checked again the panel keeps its row and asks every 3 
     const refused = answer([mail(9, 4)], { mail: 'refused' }), all = pageOf(), first = all.draw(refused); // the list of steps stays too
     assert.equal(all.draw({ ...during }).replace(`${AGAIN} | `, ''), first);
     assert.match(all.draw(answer([db(38, 1), mail(9, 4)], { login: 20, checking: true })), /Your next step \| Give the error lines.*being checked again/, 'a new row is shown at once');
+    draw(answer([mail(38, 1)], { closed: true })); assert.match(draw({ ...during }), /Your next step \| Wait a moment/, 'nor has an incident that was closed and opened again');
     draw(before); at.now += 50000;
     assert.match(draw({ ...during }), /Your next step \| Wait a moment/, 'nor has one that was closed for a while');
+});
+
+test('an answer that cannot be read again says so, gives no old step, and is asked for every 10 seconds', async () => {
+    const { page, draw, asked, at, html } = pageOf(), burst = answer([db(38, 3)]), real = incidentPage(NOW), ends = [], late = (ms) => page.run(`incidentsDetail.set('12', { ...incidentsDetail.get('12'), lateAt: ${ms} })`);
+    assert.match(draw(burst), /Your next step \| Nothing to repair/);
+    late(at.now += 4000); at.now += 3000; asked.length = 0; page.run("miFaultView(document.getElementById('mt-fault'))");
+    assert.match(words(html()), /Your next step \| Wait a moment\. \| If the top.*Why: This incident could not be read again since [^|]*pm, so its step.*What was found \| The database answers again/);
+    assert.deepEqual([/Nothing to repair/.test(html()), /mt-flag is-past/.test(html()), asked.filter(Number).at(-1)], [false, true, 7000]);
+    assert.match(draw({ ...burst }), /Your next step \| Nothing to repair/, 'a new answer ends it');
+    // the page itself: a request that hangs is given up, and the story that was read before stays
+    real.set({ performance: { now: () => 5 }, ends, setTimeout: (run, ms) => ends.push([run, ms]), incidentsFetch: () => new Promise(() => {}) });
+    real.run(ASK + ";incidentsDetail.set('12', { data: 1 })"); const [again, first] = [real.run("loadIncidentDetail('12')"), real.run("loadIncidentDetail('13')")];
+    assert.deepEqual(ends.map(([, ms]) => ms), [30000, 30000]); ends.forEach(([run]) => run()); await Promise.all([again, first]);
+    assert.equal(real.run("JSON.stringify([incidentsDetail.get('12'), incidentsDetail.get('13'), incidentsDetailLoading.size])"), '[{"data":1,"lateAt":5},{"error":"No answer in time"},0]');
 });
 
 test('"Check again" runs the check of the visitor path, asks the mail server when the email has errors, and reads the incident again', async () => {
     const { draw, press, page, asked } = pageOf();
     draw(answer([mail(9, 4), OTHER], FAILED));
-    assert.deepEqual(await press('again'), [true, 'path', '/api/admin/email/status?refresh=1', 'list', 'incident 12']);
+    assert.deepEqual(await press('again'), [true, 'path', 30000, '/api/admin/email/status?refresh=1', 'list', 'incident 12'], 'the mail server has 30 seconds to answer');
     draw(answer([OTHER, db(9, 1)]));
     assert.deepEqual([await press('again'), await press('burst-health'), await press('burst-mail'), await press('file')], [[true, 'path', 'list', 'incident 12'], [true, 'health'], [true, 'email-management'], [false]]);
     assert.deepEqual([await press('burst-signoff', '812'), page.run('location.hash')], [[true], '#signoff=812']);
@@ -183,7 +203,7 @@ test('"Check again" runs the check of the visitor path, asks the mail server whe
     page.run('document.activeElement = {}'); later[1]();
     assert.equal(went.length, 1, 'a reader who went on is left alone');
     let ended; // the mail server is slow: the button waits for its answer too
-    draw(answer([mail(9, 4)], FAILED)); page.set({ incidentsFetch: (url) => new Promise((done) => { if (url.includes('/status')) ended = done; }) });
+    draw(answer([mail(9, 4)], FAILED)); page.set({ setTimeout() {}, incidentsFetch: (url) => new Promise((done) => { if (url.includes('/status')) ended = done; }) });
     await press('again');
     assert.match(draw(answer([mail(9, 4)], FAILED)), /\| Checking \|/);
     assert.deepEqual(await press('again'), [true], 'a second press asks nothing');

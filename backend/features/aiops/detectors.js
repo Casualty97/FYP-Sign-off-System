@@ -163,6 +163,7 @@ const EMOJI = /[\p{Extended_Pictographic}\u{FE0F}\u{200D}]+\s*/gu;
 const inside = (sign, or = '') => `(?:[^${sign}\\n]|${sign}(?=[^"${sign}\\n]*[^\\s"'([{=:,@]${sign}(?!\\w)${or})){0,300}`, MYSQL = "'(?<=(?:Duplicate entry|value:|near) ').*";
 const QUOTED = new RegExp(`${MYSQL}'(?= for (?:key|column|function)\\b| at line\\b|(?<=value: '.*)(?:\\n|$))|"${inside('"')}"|'(?<!\\w')${inside("'", "|(?<=\\w')\\w")}'(?!\\w)|${MYSQL}|["'](?<=^(?:.*\\W)?.).{100,}$`, 'g');
 const MAY_NAME = /^(?=[^]*(?:@|%40|uploads|\.(?:png|jpe?g|gif|webp)\b))[^]*$/i; // the whole text, when it can hold an email address or a photo. Most have none, and the search takes long
+const BAD_JSON = /(?<=^.{0,300}, )(?:\.{3})?".*"(?:\.{3})?(?= is not valid JSON)/; // a piece of the text that was read, whose quotes can be cut in two
 const WIN_PATH = /(?<![A-Za-z])[A-Za-z]:[\\/][^\s"'`<>|()[\]{},;:]*/g;
 const POSIX_PATH = /(?<![\w.:/\\])\/(?:[\w.@%+-]+\/)+[\w.@%+-]*/g;
 const UUID = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi;
@@ -171,7 +172,7 @@ const ISO_TIME = /\b\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z
 const NUMBER = /\d+(?:\.\d+)?/g;
 
 // a text without email addresses, photo names and quoted values, which can be of a visitor
-const withoutNames = (text) => text.replace(MAY_NAME, (all) => withoutVisitor(all).replace(EMAIL, '<email>')).replace(QUOTED, '"..."');
+const withoutNames = (text) => text.replace(MAY_NAME, (all) => withoutVisitor(all).replace(EMAIL, '<email>')).replace(BAD_JSON, '"..."').replace(QUOTED, '"..."');
 
 // "Cannot open 'C:\x\y.txt' (code 42)" -> 'Cannot open "..." (code #)': the same kind of message always gives
 // the same template, so the log detector can count and recognise it

@@ -505,12 +505,13 @@ async function loadIncidentDetail(id) {
     if (incidentsDetailLoading.has(key)) return;
     incidentsDetailLoading.add(key);
     try {
-        const data = await incidentsFetch(`/api/admin/aiops/incidents/${encodeURIComponent(key)}`);
+        const data = await mtAsk(`/api/admin/aiops/incidents/${encodeURIComponent(key)}`, 30000); // <Jun Kai/> without an end the panel would never ask again
         incidentsDetail.set(key, { data });
     } catch (error) {
         // a refresh that fails keeps the story already shown
         const before = incidentsDetail.get(key);
         if (!before || before.error) incidentsDetail.set(key, { error: error.message });
+        else incidentsDetail.set(key, { ...before, lateAt: performance.now() }); // <Jun Kai/> maintenanceBurst.js says that it is old
     } finally {
         incidentsDetailLoading.delete(key);
         incidentsDetailStale.delete(key);

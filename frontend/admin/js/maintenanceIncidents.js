@@ -653,8 +653,9 @@ const miAiHere = () => incidentsAdvisorOn && !(mt.health || []).some((c) => c &&
 // The rules have answered a burst of errors already (maintenanceBurst.js), and their general causes can say something else than that answer
 const miAnswered = (inc, data) => (data ? !!data.burst : inc.kind === 'burst') && !(inc.advice && inc.advice.source === 'llm');
 function miAdviserHtml(inc) {
-    if (!miAiHere() && miAnswered(inc, miData(inc.id))) return '';
-    const advice = inc.advice, done = miDone(inc), on = miAiHere(), causes = miCauses(inc);
+    const answered = miAnswered(inc, miData(inc.id));
+    if (answered && (!miAiHere() || miDone(inc))) return '';
+    const advice = answered ? null : inc.advice, done = miDone(inc), on = miAiHere(), causes = miCauses(inc);
     let inner;
     if (inc.adviceBusy) inner = '<div class="mt-looking"><i></i>' + (advice ? 'Asking again' : 'Looking at the readings and earlier incidents like this one') + '</div>';
     else if (advice && causes.length) inner = (advice.summary ? '<p>' + miT(advice.summary) + '</p>' : '') + causes.map(miCauseHtml).join('') + incidentAiNote(advice);
@@ -662,7 +663,7 @@ function miAdviserHtml(inc) {
     else if (done) inner = '<p class="mt-soft">No advice was given for this one.</p>';
     // AI off or not running: the built in rules still answer
     else if (!on) inner = '<p class="mt-soft">Fixed rules look at the readings and at earlier incidents like this one.</p><div class="mt-btns"><button type="button" class="mt-btn" data-act="ask">Get advice from the rules</button></div>';
-    else inner = '<p class="mt-soft">The AI adviser has not looked at this one yet.</p><div class="mt-btns"><button type="button" class="mt-btn" data-act="ask">Ask the AI adviser</button></div>';
+    else inner = '<p class="mt-soft">The AI adviser ' + (answered && inc.advice && inc.advice.fallbackReason ? 'gave no answer' : 'has not looked at this one yet') + '.</p><div class="mt-btns"><button type="button" class="mt-btn" data-act="ask">Ask the AI adviser</button></div>';
     const again = advice && !done && on && !inc.adviceBusy ? '<button type="button" class="ui-link" data-act="ask">' + (advice.source === 'llm' ? 'Ask again' : 'Ask the AI adviser') + '</button>' : '';
     // the box is titled by where its advice came from, not by the feature
     const fromAi = advice ? advice.source === 'llm' : on;

@@ -5,8 +5,8 @@
 // and with the look of the step by step help (maintenanceGuide.js), and asks for them again when something can have changed.
 const maintenanceBurst = (() => {
     const AGAIN_MS = 3000, AGAIN_FOR_MS = 20000; // while the email is being checked the panel asks every 3 seconds, for at most 20
-    const OLD_MS = 60000; // the entry in the list can stay the same while the email or the database works again
-    const st = new Map(); // of each incident: { data, at, since (the check that runs), shown (the answer on the page and its steps), painted, timer }
+    const LATE_MS = 10000, OLD_MS = 60000; // after a read that failed the panel asks again in 10 seconds, else after a minute: the entry in the list can stay the same while the email or the database works again
+    const st = new Map(); // of each incident: { data, at and time (when it came), since (the check that runs), shown (the answer on the page and its steps), painted, timer }
     const TAGS = { shown: ['shown', 'Shown'], points: ['supported', 'Points to it'], out: ['ruled-out', 'Ruled out'], unknown: ['not-checked', 'Not known'] };
     // the buttons of the answer: data-act of maintenanceIncidents.js, or of press() below
     const ACTS = { incident: 'open-inc', file: 'file', disk: 'hardware', health: 'burst-health', mail: 'burst-mail', signoff: 'burst-signoff' };
@@ -26,17 +26,19 @@ const maintenanceBurst = (() => {
         return end ? [text.slice(0, end), text.slice(end + 1)] : [text, ''];
     }
 
-    function nextHtml(b, { admin, steps, again }) {
+    function nextHtml(b, { admin, steps, again, late }) {
+        // the step of an old answer can be wrong by now, for example "Nothing to repair" while the database is silent
+        if (late) return '<div class="mt-go"><p class="mt-go-k">Your next step</p>' + p('Wait a moment.', 'mt-go-q') + p('If the top of this page shows a fault, begin with that one.', 'mt-go-why') + p('Why: This incident could not be read again since ' + late + ', so its step can be another one now.', 'mt-go-why') + p('The panel tries again every 10 seconds.', 'mt-soft') + '</div>';
         const { step } = b, [first, more] = halves(step, admin), go = button(step.button, admin, 'mt-btn is-main'), { after } = step;
         return '<div class="mt-go"><p class="mt-go-k">Your next step</p>' + p(first, 'mt-go-q') + p(more, 'mt-go-why') + p('Why: ' + b.reason, 'mt-go-why') + (go ? '<div class="mt-btns">' + go + '</div>' : '') +
             p(again, 'mt-soft') + (step.steps && steps ? '<div class="mt-next">' + steps + '</div>' : '') + (after ? '<div class="mt-go-later">' + p(after.text) + (after.id ? '<div class="mt-btns">' + button({ kind: 'signoff', id: after.id, label: 'Open sign off ' + after.id }, admin) + '</div>' : '') + '</div>' : '') +
             p(b.works, 'mt-soft') + (!step.steps && steps ? '<div class="mt-next">' + steps + '</div>' : '') + '</div>';
     }
 
-    const linesHtml = (kinds, parts) => '<ul class="mt-log">' + kinds.map((k) => '<li><time>' + miEsc(k.at ? miClock(k.at) : '') + '</time><span>' + miEsc(k.line) + '<small>' + miEsc([miTimes(k.count), parts && (PART[k.part] || 'of no part that the kiosk knows'), k.code && 'code ' + k.code].filter(Boolean).join(', ')) + '</small></span></li>').join('') + '</ul>';
+    const linesHtml = (kinds, parts, more) => '<ul class="mt-log">' + kinds.map((k) => '<li><time>' + miEsc(k.at ? miClock(k.at) : '') + '</time><span>' + miEsc(k.line) + '<small>' + miEsc([miTimes(k.count), parts && (PART[k.part] || 'of no part that the kiosk knows'), k.code && 'code ' + k.code].filter(Boolean).join(', ')) + '</small></span></li>').join('') + '</ul>' + (more ? p('And ' + more + ' more different ' + (more === 1 ? 'text' : 'texts') + '.', 'mt-soft') : '');
     // for the incident file, which staff print and give to the technical team: each line also with its part
     const PART = { email: 'about the email', database: 'about the database', room: 'about a full drive', update: 'about an update of the database' };
-    const file = (data) => { const kinds = list(data && data.burst && data.burst.lines && data.burst.lines.kinds); return kinds.length ? '<h5>The error lines</h5>' + linesHtml(kinds, true) : ''; };
+    const file = (data) => { const kinds = list(data && data.burst && data.burst.lines && data.burst.lines.kinds); return kinds.length ? '<h5>The error lines</h5>' + linesHtml(kinds, true, data.burst.lines.more) : ''; };
     function proofHtml(b) {
         const rows = [...list(b.shown).map((s) => [s.proven === false ? 'points' : 'shown', s.what, s.fact + (s.proven === false ? '. This is not proven' : '')]),
             ...list(b.ruledOut).map((s) => ['out', s.what, s.fact]), ...list(b.notKnown).map((s) => ['unknown', s.what, s.why])];
@@ -44,18 +46,18 @@ const maintenanceBurst = (() => {
             '</ul><p class="mt-soft">Something that is not in this list stays possible.</p>';
     }
 
-    // burst: the answer of the server. view: { admin, steps (the drawn steps of the server), check (the button "Check again"), again (a line while it is checked), flag }
+    // burst: the answer of the server. view: { admin, steps (the drawn steps of the server), check (the button "Check again"), again (a line while it is checked), late (the time of an answer that could not be read again), flag }
     function panel(burst, view) {
-        const kinds = list(burst.lines && burst.lines.kinds), folded = kinds.length ? fold('lines', 'The error lines', burst.lines.total + (burst.lines.total === 1 ? ' error' : ' errors, ' + (kinds.length === 1 ? 'all the same' : kinds.length + ' different texts')), linesHtml(kinds)) : '';
-        const parts = (more) => ({ next: '', found: '', all: '', note: '', ...more });
-        if (!burst.step) return parts({ found: '<h4>What was found</h4>' + view.flag + (kinds.length ? '<h5>The error lines</h5>' + linesHtml(kinds) : '') });
+        const kinds = list(burst.lines && burst.lines.kinds), more = (burst.lines && burst.lines.more) || 0, folded = kinds.length ? fold('lines', 'The error lines', burst.lines.total + (burst.lines.total === 1 ? ' error' : ' errors, ' + (kinds.length === 1 ? 'all the same' : kinds.length + more + ' different texts')), linesHtml(kinds, false, more)) : '';
+        const parts = (some) => ({ next: '', found: '', all: '', note: '', ...some });
+        if (!burst.step) return parts({ found: '<h4>What was found</h4>' + view.flag + (kinds.length ? '<h5>The error lines</h5>' + linesHtml(kinds, false, more) : '') });
         // the lines of no part stand first in notKnown. Their step goes there, so that the panel names them once
         const unknown = list(burst.others).find((o) => o.part === null), after = (o) => (o.button ? 'After your next step: ' + lower(says(o.step, o.admin, view.admin)) : o.step);
         const rows = [...list(burst.others).filter((o) => o !== unknown).map((o) => ['clock', 'lead', o.found, after(o), o.button]),
             ...list(burst.notKnown).map((n, i) => ['minus', 'unknown', 'Not known: ' + lower(n.what) + '.', miUpper(n.why) + '.' + (unknown && !i ? ' ' + after(unknown) : ''), unknown && !i ? unknown.button : null])];
         return parts({
             next: nextHtml(burst, view),
-            found: '<h4>What was found</h4><div class="mt-flag' + (burst.step.done ? ' is-past' : '') + '"><span>' + miEsc(burst.found) + (burst.readAt && burst.row !== 5 ? ' <small class="mt-soft">Checked at ' + miEsc(miClock(burst.readAt)) + '</small>' : '') + '</span>' + view.check + '</div>' + (burst.line ? p('The newest line: ' + burst.line, 'mt-soft') : '') +
+            found: '<h4>What was found</h4><div class="mt-flag' + (burst.step.done || view.late ? ' is-past' : '') + '"><span>' + miEsc(burst.found) + (burst.readAt && burst.row !== 5 ? ' <small class="mt-soft">Checked at ' + miEsc(miClock(burst.readAt)) + '</small>' : '') + '</span>' + view.check + '</div>' + (burst.line ? p('The newest line: ' + burst.line, 'mt-soft') : '') +
                 (rows.length ? '<ul class="mt-known-list">' + rows.map(([icon, v, text, small, b]) => '<li data-v="' + v + '">' + uiIcon(icon, 13) + '<span>' + miEsc(text) + '<small>' + miEsc(small) + '</small>' + button(b, view.admin, 'ui-link') + '</span></li>').join('') + '</ul>' : '') +
                 folded + fold('proof', 'What is ruled out, and what is still possible', '', proofHtml(burst))
         });
@@ -70,20 +72,20 @@ const maintenanceBurst = (() => {
     const left = (inc, data) => inc.detector === 'logs' && inc.kind === 'burst' && !inc.test && !miDone(inc) && (data ? !!(data.burst && data.burst.step && !data.burst.step.done) : mi.faultId === String(inc.id));
     // the parts of the panel, or null when the server sent no answer for this incident
     function parts(id, data) {
-        const key = String(id), burst = data && data.burst, now = performance.now();
-        if (!data && left(miIncident(key) || {}, null)) return { next: '<div class="mt-go"><p class="mt-go-k">Your next step</p>' + p((incidentsDetail.get(key) || {}).error ? 'The details of this incident could not be read. Reload the page to try again.' : 'Reading the incident.', 'mt-go-why') + '</div>', found: '', all: '', note: '' };
+        const key = String(id), burst = data && data.burst, entry = incidentsDetail.get(key) || {}, now = performance.now();
+        if (!data && left(miIncident(key) || {}, null)) return { next: '<div class="mt-go"><p class="mt-go-k">Your next step</p>' + p(entry.error ? 'The details of this incident could not be read. Reload the page to try again.' : 'Reading the incident.', 'mt-go-why') + '</div>', found: '', all: '', note: '' };
         if (!burst) return null;
         const s = st.get(key) || st.set(key, {}).get(key);
         if (now - (s.painted || 0) > 45000) s.shown = null; // the panel was closed meanwhile (an open one is drawn every 30 seconds)
         s.painted = now;
-        if (s.data !== data) Object.assign(s, { data, at: now, since: burst.checking ? s.since || now : 0 });
+        if (s.data !== data) Object.assign(s, { data, at: now, time: miClock(new Date().toISOString()), since: burst.checking ? s.since || now : 0 });
         const team = list(data.help && data.help.steps).filter((step) => step.team), waits = burst.checking && now - s.since < AGAIN_FOR_MS, kept = waits && burst.row === 5 && s.shown;
         const steps = burst.step && burst.step.steps ? miStepsOf(data, false) : team.length ? fold('team', 'For the technical team', '', '<ol class="inc-steps">' + team.map((step) => '<li>' + incidentStepHtml(step.text) + '</li>').join('') + '</ol>') : '';
-        if (!kept && burst.row !== 5) s.shown = { burst, steps };
-        if (!burst.closed) plan(s, key, waits ? AGAIN_MS : OLD_MS - (now - s.at));
+        if (!kept && burst.row !== 5) s.shown = burst.closed ? null : { burst, steps };
+        if (!burst.closed) plan(s, key, entry.lateAt ? LATE_MS - (now - entry.lateAt) : waits ? AGAIN_MS : OLD_MS - (now - s.at));
         const draw = kept || { burst, steps };
         return panel(draw.burst, {
-            admin: incidentsIsAdmin(), again: waits && burst.row !== 5 || kept ? 'The email is being checked again.' : '', flag: miFlagHtml(data.incident), steps: draw.steps,
+            admin: incidentsIsAdmin(), late: entry.lateAt ? s.time : '', again: waits && burst.row !== 5 || kept ? 'The email is being checked again.' : '', flag: miFlagHtml(data.incident), steps: draw.steps,
             check: '<button type="button" class="mt-btn" data-act="again"' + (mt.checking || busy ? ' aria-disabled="true">Checking' : '>Check again') + '</button>'
         });
     }
@@ -108,7 +110,7 @@ const maintenanceBurst = (() => {
             const mail = [burst.main, ...list(burst.others).map((o) => o.part)].includes('email');
             if (busy || mt.checking) return true; // the waiting button keeps the keyboard, so it can be pressed again
             busy = true;
-            Promise.all([mtCheckNow(), mail && incidentsFetch('/api/admin/email/status?refresh=1').catch(() => null)]).finally(() => { busy = false; mtPaint(); loadIncidents(true); ask(); });
+            Promise.all([mtCheckNow(), mail && mtAsk('/api/admin/email/status?refresh=1', 30000).catch(() => null)]).finally(() => { busy = false; mtPaint(); loadIncidents(true); ask(); });
         } else return false;
         return true;
     }
