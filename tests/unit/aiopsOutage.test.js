@@ -8,7 +8,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { createOutage, unreachable, counts, START_GRACE_MS, KEEP_FINISHED } = require('../../backend/features/aiops/outage');
+const { createOutage, withoutOutages, unreachable, counts, START_GRACE_MS, KEEP_FINISHED } = require('../../backend/features/aiops/outage');
 const { errorText } = require('../../backend/core/dbErrors');
 
 const T = Date.parse('2026-12-05T02:00:00Z'); // 10:00 in Singapore
@@ -144,5 +144,27 @@ test('a refused connection with an empty message keeps the words of its first in
         fail(tracker, T + MINUTE, T - HOUR, joined);
         assert.deepEqual(tracker.ready({ nowMs: T + 2 * MINUTE, gapMs: GAP }).map((o) => o.message), ['connect ECONNREFUSED ::1:3306']);
     } finally { s.cleanup(); }
+});
+
+test('error lines that only say that the database did not answer are left out for an outage with an incident, and for one hiccup', () => {
+    const line = (ago, message = 'Error in submit-feedback: Error: connect ECONNREFUSED 127.0.0.1:3306', level = 'error') => ({ at: new Date(T - ago * 1000).toISOString(), level, message });
+    const left = (events, outages = []) => withoutOutages(events, outages, T, '3306').length;
+    const outage = [{ from: T - 300 * 1000, to: T - 60 * 1000 }];
+    const during = [290, 200, 120, 61].map((ago) => line(ago));
+    assert.deepEqual([left(during), left(during, outage)], [4, 0], 'without an incident of its own a long one is told as errors');
+    assert.equal(left([line(301), ...during, line(1)], outage), 2, 'before and after it, further apart than a hiccup');
+    // what the time limits print, and what a server that goes away prints
+    for (const message of ['Login: the database did not answer in time', 'Error: The database does not answer', 'connect ETIMEDOUT', 'Error: read ECONNRESET', 'PROTOCOL_CONNECTION_LOST Connection lost'])
+        assert.equal(left([line(100, message)], outage), 0, message);
+    // another fault in the same minutes keeps its lines
+    for (const message of ['TypeError: x is not a function', 'connect ECONNREFUSED 127.0.0.1:3000', 'connect ETIMEDOUT 142.250.1.108:587', 'getaddrinfo ENOTFOUND smtp.gmail.com', 'ER_NO_SUCH_TABLE: Table does not exist'])
+        assert.equal(left([line(100, message)], outage), 1, message);
+    assert.equal(left([line(100, undefined, 'warn')], outage), 1, 'a warning');
+    // a hiccup: 15 seconds, also with other errors around it. A second one within 10 minutes is no hiccup any more
+    const hiccup = [65, 60, 55, 50].map((ago) => line(ago));
+    assert.equal(left([line(400, 'TypeError: x'), ...hiccup]), 1);
+    assert.equal(left([...hiccup, line(49)]), 5, '16 seconds');
+    assert.equal(left([line(599), ...hiccup]), 5);
+    assert.equal(left([line(601), ...hiccup]), 1);
 });
 // <Jun Kai end>

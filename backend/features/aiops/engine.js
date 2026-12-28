@@ -70,7 +70,9 @@ function createRunner(overrides = {}) {
         // whichever came last
         awakeSince: d.now().getTime(), aliveMs: null, quietWas: false, quietEndedAt: 0,
         // databaseBackAt: when the database answered again after the last outage outage.js counted
-        databaseBackAt: 0
+        databaseBackAt: 0,
+        // the newest outages with an incident, [{ from, to }] in ms, from the last check before each (outage.js withoutOutages)
+        outages: []
     };
     const reader = createLogReader(d.files(), { now: () => d.now().getTime() });
     const current = () => d.settings();
@@ -228,7 +230,7 @@ function createRunner(overrides = {}) {
             runsBefore: d.recorder().before ? d.recorder().before() : [],
             healthEverySeconds: conf && conf.healthEverySeconds,
             devices,
-            events: reader.events(24),
+            events: outageTracker.withoutOutages(reader.events(24), state.outages, nowMs),
             known: reader.known(nowMs - DAY),
             historyHours: reader.historyHours(),
             quiet,
@@ -299,6 +301,7 @@ function createRunner(overrides = {}) {
             if (on) {
                 try {
                     await engine.recordOutage({ ...record, pathFailures: pathFailures(record) });
+                    state.outages = [...state.outages, { from: record.since - state.intervalSeconds * 1000, to: record.until }].slice(-outageTracker.KEEP_FINISHED);
                 } catch (error) {
                     if (outageTracker.notThrough(error)) throw error;
                     logOnce(`database outage not saved: ${error.message}`);

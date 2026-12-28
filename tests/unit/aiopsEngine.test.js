@@ -359,6 +359,28 @@ test('a database outage is written as one finished incident once the database an
     } finally { s.cleanup(); }
 });
 
+test('the errors of an outage open no second incident after it, and other errors still do', async () => {
+    const s = setup();
+    const file = path.join(path.dirname(s.outageFile), 'app-events-server.jsonl');
+    const say = (n, message) => fs.appendFileSync(file, Array.from({ length: n }, () => JSON.stringify({ at: iso(s.now()), process: 'server', level: 'error', message }) + '\n').join(''));
+    try {
+        await quietly(async () => {
+            await s.minutes(6);
+            s.world.dbDown = true;
+            s.advance(20 * 1000);
+            say(10, `connect ECONNREFUSED 127.0.0.1:${process.env.DB_PORT || 3306}`); // before the first check that fails
+            await failMinutes(s, 4, () => say(20, `connect ECONNREFUSED 127.0.0.1:${process.env.DB_PORT || 3306}`));
+            s.world.dbDown = false;
+            await s.minutes(3);
+            const found = async () => (await s.store.list({ status: 'all' })).map((i) => i.fingerprint).sort();
+            assert.deepEqual(await found(), ['services:down:database']);
+            say(20, 'TypeError: x is not a function');
+            await s.minutes(1);
+            assert.deepEqual(await found(), ['logs:burst:-', 'services:down:database']);
+        });
+    } finally { s.cleanup(); }
+});
+
 // two named tablets that report every minute while the database answers; silentSince: the time of the last report of one
 // that has a fault of its own
 function reporting(s, silentSince = {}) {
