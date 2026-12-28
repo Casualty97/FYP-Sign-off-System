@@ -54,6 +54,7 @@ const refuse = (t, folder, code) => t.mock.method(files, 'prepareFolder', async 
 const noted = () => (fs.existsSync(NOTE) ? JSON.parse(fs.readFileSync(NOTE, 'utf8')) : null);
 
 async function fresh(folder = OLD) {
+    await until(() => !runner.isBusy()); // the archive of the test before still tidies up on a slow PC
     await turns();
     fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5 });
     for (const dir of [at('data'), at('uploads'), OLD, NEW, HUNG, PAST]) fs.mkdirSync(dir, { recursive: true });
