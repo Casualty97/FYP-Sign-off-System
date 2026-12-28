@@ -140,6 +140,7 @@ function testConnection(waited = 0, refused = 0) {
 testConnection();
 
 // =================== 3. SQLITE-COMPATIBLE WRAPPER FUNCTIONS =================== 
+const requestFaults = require('./requestFaults'); // <Jun Kai/> an error in a callback ends its request, not the admin server
 // Execute query and return single row (mimics SQLite db.get)
 function get(sql, params, callback) {
     // Handle missing callback
@@ -147,6 +148,7 @@ function get(sql, params, callback) {
         console.error('⚠️ db.get() called without callback');
         return;
     }
+    callback = requestFaults.guard(callback); // <Jun Kai/>
     
     pool.query(sql, params, (error, results) => {
         if (error) {
@@ -164,6 +166,7 @@ function all(sql, params, callback) {
         console.error('⚠️ db.all() called without callback');
         return;
     }
+    callback = requestFaults.guard(callback); // <Jun Kai/>
     
     pool.query(sql, params, (error, results) => {
         if (error) {
@@ -186,6 +189,7 @@ function run(sql, params, callback) {
         });
         return;
     }
+    callback = requestFaults.guard(callback); // <Jun Kai/>
     
     pool.query(sql, params, function(error, results) {
         if (error) {
@@ -210,6 +214,8 @@ const traceContext = require('./traceContext'); // <Jun Kai/> a feedback submiss
 const commitCheck = require('./commitCheck'); // <Jun Kai/> what became of a sign off whose COMMIT got no answer
 function withTransaction(work, done) {
     const trace = traceContext.current(); // <Jun Kai/> read here: a pooled connection calls back in the context of another request
+    const request = requestFaults.current(); // <Jun Kai/> read here too
+    done = requestFaults.guard(done); // <Jun Kai/>
     pool.getConnection((connErr, connection) => {
         if (connErr) return done(connErr);
         let finished = false;
@@ -261,17 +267,26 @@ function withTransaction(work, done) {
             done(commitErr);
         };
         // <Jun Kai end>
+        // <Jun Kai start> an error in a callback of a page's transaction takes the transaction back, so its connection is free
+        // again. It is told here, because not every caller prints the error it gets. Only for tx and work: an error in a callback of
+        // db.get() or of a second transaction ends the request, and the transaction it was asked in stays open. Nothing does that
+        const own = (callback) => requestFaults.guardFor(request, callback, (thrown) => {
+            if (finished) return requestFaults.fail(request, thrown);
+            requestFaults.tell(request, thrown);
+            finish(thrown);
+        });
+        // <Jun Kai end>
         const tx = {
             run: (sql, params, callback) => connection.query(sql, params, function(error, results) {
-                if (error) return callback.call({ lastID: null, changes: 0 }, error);
-                callback.call({ lastID: results.insertId || null, changes: results.affectedRows || 0 }, null);
+                if (error) return own(callback).call({ lastID: null, changes: 0 }, error);
+                own(callback).call({ lastID: results.insertId || null, changes: results.affectedRows || 0 }, null);
             }),
-            get: (sql, params, callback) => connection.query(sql, params, (error, results) => callback(error, error ? null : (results[0] || null))),
-            all: (sql, params, callback) => connection.query(sql, params, (error, results) => callback(error, error ? null : results))
+            get: (sql, params, callback) => connection.query(sql, params, (error, results) => own(callback)(error, error ? null : (results[0] || null))),
+            all: (sql, params, callback) => connection.query(sql, params, (error, results) => own(callback)(error, error ? null : results))
         };
         connection.beginTransaction((txErr) => {
             if (txErr) { connection.release(); return done(txErr); }
-            try { work(tx, finish); } catch (thrown) { finish(thrown); }
+            try { own(work)(tx, finish); } catch (thrown) { finish(requestFaults.asError(thrown)); } // <Jun Kai/>
         });
     });
 }
@@ -283,7 +298,8 @@ module.exports = {
     get,            // SQLite-compatible get()
     all,            // SQLite-compatible all()
     run,            // SQLite-compatible run()
-    query: (sql, params, callback) => pool.query(sql, params, callback),
+    // <Jun Kai/> the callback is the last value, with or without params
+    query: (...args) => pool.query(...args.map((arg) => (typeof arg === 'function' ? requestFaults.guard(arg) : arg))),
 
     withTransaction,
     // <Jun Kai start>

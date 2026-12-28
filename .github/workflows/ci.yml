@@ -111,6 +111,7 @@ jobs:
               - 'backend/core/dbErrors.js'
               - 'backend/core/commitCheck.js'
               - 'backend/core/readGuard.js'
+              - 'backend/core/requestFaults.js'
               - 'backend/core/traceContext.js'
               - 'backend/core/auth.js'
               - 'backend/core/log.js'
