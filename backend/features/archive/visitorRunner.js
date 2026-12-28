@@ -241,8 +241,8 @@ async function setStage(runId, stage, extra = {}) {
 // problem) before any row is written.
 async function startRun({ trigger, startedBy = null, criteria, deleteAfter, folder, req = null, onFinish = null }) {
     if (state.busy) throw httpError(409, 'An archive is already running.');
-    const { settings, problem } = settingsStore.forRun();
-    if (problem) throw httpError(503, problem);
+    const { settings, problem, status = 503 } = settingsStore.forRun();
+    if (problem) throw httpError(status, problem);
     state.busy = true;
     let started = false;
     try {

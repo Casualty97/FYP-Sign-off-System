@@ -250,7 +250,13 @@ async function archiveStep(cookie) {
     check(nowSaved.body && nowSaved.body.folder && !nowSaved.body.folder.problem, 'POST /api/admin/visitor-archive/folder-check writes into the saved folder', nowSaved.text.slice(0, 160));
     if (!nowSaved.body || !nowSaved.body.folder || nowSaved.body.folder.problem) return;
     savedFolder = overview.body.settings.folder;
-    await expect('PUT /api/admin/visitor-archive/settings writes into the new folder before it is saved', `${API}/settings`, (r) => r.body && r.body.success === true && r.body.settings.folder === archiveDir && !!r.body.folder && !!r.body.folder.testedAt && !fs.readdirSync(archiveDir).length || r.text.slice(0, 160), put({ folder: archiveDir }));
+    // a path that leads to a file is refused, and the settings from before are back in the file of the real server
+    const noFolder = path.join(archiveDir, 'a file');
+    fs.writeFileSync(noFolder, 'x');
+    await expect('PUT /api/admin/visitor-archive/settings refuses a path that leads to a file', `${API}/settings`, (r) => r.status === 400 && r.body && r.body.field === 'folder' && /Nothing was saved, so the archive folder is still /.test(r.body.error) || r.text.slice(0, 200), put({ folder: noFolder, leaves: 'remove' }));
+    await expect('GET /api/admin/visitor-archive/overview still has the settings from before', `${API}/overview`, (r) => r.body && r.body.settings && r.body.settings.folder === savedFolder && r.body.settings.leaves === 'initials' || r.text.slice(0, 160), { headers: { cookie } });
+    fs.rmSync(noFolder);
+    await expect('PUT /api/admin/visitor-archive/settings saves the new folder and writes into it', `${API}/settings`, (r) => r.body && r.body.success === true && r.body.settings.folder === archiveDir && !!r.body.folder && !!r.body.folder.testedAt && !fs.readdirSync(archiveDir).length || r.text.slice(0, 160), put({ folder: archiveDir }));
     const started = await get(`${API}/runs`, send({ ...criteria, password: ADMIN_PASS, deleteAfter: true }));
     const runId = started.body && started.body.runId;
     check(started.status === 202 && runId, `POST /api/admin/visitor-archive/runs starts the archive (${started.status})`, !runId && started.text.slice(0, 160));

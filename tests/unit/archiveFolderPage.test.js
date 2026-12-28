@@ -272,6 +272,17 @@ test('settings that are kept while the server could not test the folder: the mes
     assert.deepEqual([page.toasts, page.said.at(-1)], [[['warning', text]], text]);
 });
 
+test('a save that lost against another one says so, and nothing looks saved', async () => {
+    const lost = 'Somebody else changed the archive settings while the folder was tested. Those are kept, and nothing of yours was saved. Load the page again (F5) to see them.';
+    const busy = 'Another save of the archive settings is being tested just now, so this one was not saved. Try again in a few seconds.';
+    for (const [answer, asked, toasts] of [[{ changed: [], error: lost }, [{ title: 'Nothing was saved', message: lost }], []], [{ error: busy }, [], [['error', `Could not save the settings: ${busy}`]]]]) {
+        const page = await opened('C:\\Old', { [SETTINGS]: { status: 409, success: false, ...answer } }), boxes = [];
+        page.ctx.uiAlert = (box) => boxes.push({ ...box });
+        await saveFolder(page, 'E:\\New');
+        assert.deepEqual([boxes, page.toasts, page.part('va-folder').value, page.part('va-savebar').hidden, vm.runInContext('vaData.settings.folder', page.ctx)], [asked, toasts, 'E:\\New', false, 'C:\\Old']);
+    }
+});
+
 test('a refused folder stays in the box with the reason, through every refresh', async () => {
     const page = await opened('C:\\Old', { [CHECK]: { success: true, folder: typed('D:\\Archives') }, [SETTINGS]: { status: 400, success: false, field: 'folder', error: REFUSED } });
     page.type('D:\\Archives');

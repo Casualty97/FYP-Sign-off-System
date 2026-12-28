@@ -131,7 +131,8 @@ async function prepare(target, gone, job = {}) {
     return job.over ? null : files.prepareFolder(target);
 }
 
-// Writes a small file into the folder, reads it and deletes it. problem is for staff or
+// Writes a small file into the folder, reads it and deletes it. A system admin may choose any folder on a drive of this PC, so the server
+// makes that folder and writes there, wherever its own account may. problem is for staff or
 // null, place says that no archive may be there, folder and error are for note()
 async function tryFolder(folder) {
     const target = targetOf(folder), name = files.nameProblem(folder);
@@ -153,20 +154,9 @@ async function tryFolder(folder) {
     }
 }
 
-// The last try to write into the saved folder. pc: backend/data can move to another PC, where it proves nothing. next: the path of testNew()
+// The last try to write into the saved folder. pc: backend/data can move to another PC, where it proves nothing
 const noteFile = () => paths.dataFile('visitor-archive-folder.json');
 let unwritten = null; // a try that could not be noted, so that an older note does not say Ready
-
-// The folder of a save, before it is saved. The path goes through a file of the server, and only what is read back is written into. That
-// does not limit the choice: a save may name every folder on a drive of this PC, so the server makes and tests it wherever it may write
-async function testNew(folder) {
-    let next, code = 'no code';
-    try {
-        writeJsonAtomic(noteFile(), { ...readJson(noteFile(), {}), next: folder });
-        ({ next } = readJson(noteFile(), {}));
-    } catch (error) { code = error.code || error.message; }
-    return next === folder ? tryFolder(next) : { problem: `The folder could not be tested, because the server cannot write its own file ${noteFile()} (${code}). Ask the person who looks after the kiosk to look at that file.` };
-}
 
 function note({ folder, error }) {
     const now = savedTarget();
@@ -197,5 +187,5 @@ async function filesThere(list) {
 }
 const folderThere = (folder, limit) => inTime(folder, () => files.pathExists(folder), limit);
 
-module.exports = { MIN_FREE, formatSize, inTime, goneFolders, prepare, look, lookTyped, tryFolder, testNew, note, savedReport, filesThere, folderThere };
+module.exports = { MIN_FREE, formatSize, inTime, goneFolders, prepare, look, lookTyped, tryFolder, note, savedReport, filesThere, folderThere };
 // <Jun Kai end>

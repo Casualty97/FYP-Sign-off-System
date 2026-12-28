@@ -1,6 +1,7 @@
 // Owner: Role 3, Jun Kai.
 // Settings of the Visitor Data Archive page, kept in backend/data/visitor-archive-settings.json (seeded from backend/config/defaults).
 // <Jun Kai start>
+const { isDeepStrictEqual } = require('util');
 const settingsFiles = require('../../core/settingsFile');
 const files = require('./visitorFiles');
 
@@ -89,9 +90,16 @@ function read() {
     };
 }
 
+// The file holds a save whose folder is being tested. It may still be taken back, so nothing is archived or deleted by it, and nobody else saves
+let testing = false;
+function onlyOneSave() {
+    if (testing) throw Object.assign(new Error('Another save of the archive settings is being tested just now, so this one was not saved. Try again in a few seconds.'), { status: 409 });
+}
+
 // The settings for a run, or why no archive may be made and no archive file deleted now, in words for staff
 function forRun() {
     const settings = read();
+    if (testing) return { settings, status: 409, problem: 'The archive settings are being saved just now, so no archive was started and nothing was deleted. Try again in a few seconds.' };
     const state = file.state();
     if (state === 'ok') return { settings, problem: null };
     const why = state === 'unreadable' ? 'could not be opened just now' : state === 'wrong' ? 'holds a value that cannot be used' : 'could not be read';
@@ -204,5 +212,25 @@ function write(settings) {
     return settings;
 }
 
-module.exports = { read, forRun, note: file.note, validate, write, DEFAULTS, LIMITS, FILE_NAME, EXPORT_ONLY_AUTOMATIC };
+// Saves the settings and then asks test() about them as they are read back: true when they stay. If not, the file from before is put back,
+// but only while it still holds exactly these settings. One save at a time, or a refused one could be the settings from before of the next.
+// Gives { stays }, { theirs } when somebody else changed the file meanwhile, or { stays, stuck } with the reason why they had to stay
+async function writeTested(settings, test) {
+    onlyOneSave();
+    const undo = file.save(settings);
+    testing = true;
+    try {
+        let broken = null;
+        const stays = await test(read()).catch((error) => { broken = error; return false; });
+        const now = file.lastGood(), held = file.state() === 'unreadable';
+        if (!held && !(file.state() === 'ok' && isDeepStrictEqual(now, settings))) return { theirs: true };
+        if (stays) return { stays };
+        if (held) return { stays: true, stuck: 'The archive settings file could not be opened just now, so the settings from before could not be put back. Load the page again (F5) and check the archive folder.' };
+        try { undo(); } catch (error) { return { stays: true, stuck: error.message }; }
+        if (broken) throw broken;
+        return { stays };
+    } finally { testing = false; }
+}
+
+module.exports = { read, forRun, onlyOneSave, note: file.note, validate, write, writeTested, DEFAULTS, LIMITS, FILE_NAME, EXPORT_ONLY_AUTOMATIC };
 // <Jun Kai end>
