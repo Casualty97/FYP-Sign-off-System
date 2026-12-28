@@ -364,7 +364,7 @@ exit 0
     Test-That 'and it cannot be deleted either: both are said' ($code -eq 1 -and $made -eq 'old' -and $left -like '*.part' -and (Test-Said "*$left*by hand*") -and (Test-Said 'the file could not get its name')) "exit $code, $made, $left, $($said -join ' / ')"
     Remove-Item (Join-Path $dir '*.part')
     $code = Invoke-Try @{ renameFails = 'and the older file is lost'; whileLocked = { $world.feedback += $c, $d } }
-    Test-That 'the older file is lost as well: the new one stays under the name that is said' ($code -eq 1 -and $made -eq 'none' -and $left -like 'out.rpxkdata.*.part' -and (Test-Said "*$left*")) "exit $code, $made, $left, $($said -join ' / ')"
+    Test-That 'the older file is lost as well: the new one stays under the name that is said' ($code -eq 1 -and $made -eq 'none' -and $left -like 'out.rpxkdata.*.part' -and (Test-Said "*$left*") -and (Test-Said 'the file is complete, but it could not get its name*')) "exit $code, $made, $left, $($said -join ' / ')"
     Test-That 'and what is not in it is still said, with the name for the new PC' ((Test-Said '2 sign off(s) came after*') -and (Test-Said "*install.cmd -ImportData*$left*")) ($said -join ' / ')
     [IO.File]::SetLastWriteTime((Join-Path $dir $left), [datetime]::Now.AddDays(-9)); $kept = $left
     $code = Invoke-Try @{ whileLocked = { $world.feedback = @() } }
