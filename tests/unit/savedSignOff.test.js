@@ -65,7 +65,8 @@ function open(options = {}) {
     kiosk.store = store;
     const record = require('../../backend/features/trace/submissionTrace').createTracer(store, { tracingOn: () => options.tracing !== false, goneWaitMs: options.goneWaitMs || 60000 }).watchSubmissions('main');
     kiosk.recorder = (req, res, next) => { kiosk.res = res; kiosk.leave = () => res.emit('close'); record(req, res, next); }; // leave: the visitor's screen goes away
-    kiosk.impact = () => require('../../backend/features/maintenance/impact').countJourneys(kiosk.table);
+    // emailed_at: null, the saved feedback tells of no email that went out later
+    kiosk.impact = (emailed_at = null) => require('../../backend/features/maintenance/impact').countJourneys(kiosk.table.map((r) => ({ ...r, emailed_at })));
     return kiosk;
 }
 const form = (kiosk, more = {}) => {
@@ -681,10 +682,11 @@ test('the notes about the email of a second tap are tried again like the row, an
     assert.equal((await signOff(kiosk)).status, 200);
     assert.deepEqual([kiosk.mails.length, rows(kiosk)], [1, [['error', kiosk.looks[0], null]]], 'the email went out, and nothing says so yet');
     assert.equal(store().unrecorded(from, Date.now()), 0, 'the sign off itself is in the records');
-    const line = (await nowOf(kiosk.table[0])).email.text, during = () => words.during(
-        { visitors: 'ok', during: kiosk.impact(), open: true }, { short: String, clock: String }).lines.join(' ');
+    const line = (await nowOf(kiosk.table[0])).email.text, during = (later) => words.during(
+        { visitors: 'ok', during: kiosk.impact(later), open: true }, { short: String, clock: String }).lines.join(' ');
     assert.equal(line, 'None is recorded. The server answered this sign off with an error. After that an email goes out only when the visitor sends the same again or staff send it.');
     assert.match(during(), /^It got an error as the answer after the save\. No thank you email is recorded for it, and the visitor may think/);
+    assert.match(during(new Date()), /after the save\. Its thank you email went out later\./, 'the saved feedback says so, also before the row does');
     await store().tryAgain();
     await settle();
     assert.equal(rows(kiosk)[0][2], null, 'MySQL is still away');
@@ -1012,7 +1014,7 @@ test('the impact of an incident: a save answered with an error is no failure and
     const row = (t, outcome, more = {}) => ({ t, outcome, feedback_id: null, server: 'main', line_ms: 1, gate_ms: 1, save_ms: 20, reply_ms: 2, committed_at: new Date(t).toISOString(), wall2d_ms: null, wall3d_ms: null, ...more });
     const win = { from: end - 30 * MIN, to: end, realTo: end, open: false, cut: false, afterTo: end + 60 * MIN, reopened: false };
     const read = (journeys, incident = {}, more = {}) => impact.receipt(incident, { journeys, saved: { rows: [], cut: null }, walks: [], snaps: [] }, win, end + 120 * MIN, end - 100 * MIN, more);
-    const saved = (t, more) => row(t, 'saved', { feedback_id: 50, ...more }), erred = (t, more) => row(t, 'error', { feedback_id: 43, ...more });
+    const saved = (t, more) => row(t, 'saved', { feedback_id: 50, ...more }), erred = (t, more) => row(t, 'error', { feedback_id: 43, emailed_at: null, ...more });
 
     const only = read([erred(end - 5 * MIN), row(end - 4 * MIN, 'save_unknown'), erred(end + 5 * MIN), row(end + 6 * MIN, 'saved_late', { feedback_id: 44 }), row(end + 7 * MIN, 'save_unknown')]);
     assert.deepEqual([only.after.firstSignOff, only.after.failedBefore, only.after.unknownBefore, only.after.savedOnlyBefore], [null, 0, 1, 2]);
