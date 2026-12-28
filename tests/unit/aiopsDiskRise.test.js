@@ -267,6 +267,9 @@ test('after 10 days with the PC off an open incident waits for what the first ho
         assert.equal(title, soon ? `Disk may be full in ${left.text}` : 'Disk use went up before a break in the readings');
         assert.equal(evidence, undefined);
     }
+    // the first hours of a new PC come after no break, and there is no forecast yet
+    const first = detect(disk((h) => 84 - h, { days: 10 / 24 }));
+    assert.deepEqual([first.held, first.says[RISE]], [[RISE], undefined]);
 });
 
 test('a disk that is cleaned every week is no alarm on its way up to the next clean up', () => {
