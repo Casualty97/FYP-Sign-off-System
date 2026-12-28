@@ -124,7 +124,7 @@ async function stillThere(table, ids) {
 // taking turns with kiosk saves like the archive does (a save goes first). callback(error, deletedCount, deletedIds)
 // visitors: the condition on users for the visitors of these rows that go with them, so that none is left behind.
 // When the commit gets no answer, the database is asked what happened. error.commitUnknown: it could not be read either
-function deleteWhere(table, where, params, callback, visitors = null) {
+function deleteWhere(table, where, params, callback, visitors = null, still = async () => {}) {
     const sent = { count: 0, ids: [] };
     saveGate.deleteStep((checkpoint) => new Promise((resolve, reject) => {
         db().withTransaction((tx, finish) => {
@@ -145,6 +145,7 @@ function deleteWhere(table, where, params, callback, visitors = null) {
                     await deleteCounted({ all, run }, 'users', left.map((user) => user.id));
                 }
                 await checkpoint();
+                await still();
                 return Object.assign(sent, { count, ids });
             })().then((result) => { finish(null, result); }, (error) => { finish(error); });
         }, (error, result) => (error ? reject(error) : resolve(result)));
@@ -158,7 +159,7 @@ function deleteWhere(table, where, params, callback, visitors = null) {
 
 // The same, in turn with the one who deletes an archive file just now
 function deleteInTurn(table, where, params, callback, visitors = null) {
-    oneDeletion.ofRecords(() => new Promise((resolve) => { deleteWhere(table, where, params, (...answer) => resolve(answer), visitors); }))
+    oneDeletion.ofRecords((still) => new Promise((resolve) => { deleteWhere(table, where, params, (...answer) => resolve(answer), visitors, still); }))
         .then((answer) => callback(...answer), (error) => callback(error))
         .catch((error) => console.error(`Deleted record counts: the caller failed after the delete (${error.message})`));
 }

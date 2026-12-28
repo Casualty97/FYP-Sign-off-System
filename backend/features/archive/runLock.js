@@ -41,6 +41,9 @@ function hold(runId) {
     return () => { over = true; drop(); };
 }
 
+// <Jun Kai/> whether this connection still keeps the name
+const isMine = async (connection, name) => (await connection.query(`SELECT IS_USED_LOCK(${NAME}) = CONNECTION_ID() AS mine`, [name]))[0][0].mine === 1;
+
 const isFree = async (runId) => (await pool().query(`SELECT IS_FREE_LOCK(${NAME}) AS free`, [runId]))[0][0].free === 1;
 
 // Does the work only when no server works on the run. It looks twice: after MySQL was away the name is free for a moment
@@ -51,5 +54,5 @@ async function whenLeftOver(runId, work) {
     if (connection) await work().finally(() => connection.destroy());
 }
 
-module.exports = { patient, take, hold, isFree, whenLeftOver };
+module.exports = { patient, take, isMine, hold, isFree, whenLeftOver };
 // <Jun Kai end>

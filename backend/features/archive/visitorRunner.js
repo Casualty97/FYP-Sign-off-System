@@ -250,8 +250,8 @@ async function startRun({ trigger, startedBy = null, criteria, deleteAfter, fold
         if (active.length) throw httpError(409, 'An archive is already running.');
         // The window that was confirmed says what happens to the leaves. Somebody else can have saved another choice since then
         const shown = deleteAfter && criteria.types.includes('feedback') && req && req.body ? req.body.leaves : undefined;
-        // a page from before an update does not say it, and its window can have promised that the leaves stay
-        if (shown === undefined && deleteAfter && criteria.types.includes('feedback') && req && settings.leaves === 'remove') throw httpError(400, 'This page is older than the last update of the kiosk, so no archive was started. Load it again (F5), then start once more.');
+        // a page from before an update does not say it, and its window can have promised that the leaves stay without names
+        if (shown === undefined && deleteAfter && criteria.types.includes('feedback') && req && settings.leaves !== 'keep') throw httpError(400, 'This page is older than the last update of the kiosk, so no archive was started. Load it again (F5), then start once more.');
         if (shown !== undefined && shown !== settings.leaves) throw httpError(409, 'Somebody else changed the setting Leaves on the tree. No archive was started and nothing was deleted. Look at this window again, then start.', 'leaves');
         // whole seconds, like the TIMESTAMP columns it is compared with before the delete
         const collectedAt = new Date(Math.floor(Date.now() / 1000) * 1000);

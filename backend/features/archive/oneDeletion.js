@@ -4,37 +4,54 @@
 // first ends, and only then the other one looks.
 // <Jun Kai start>
 const { performance } = require('perf_hooks'); // goes on evenly when the clock of the PC is set
-const { take } = require('./runLock');
+const { take, isMine } = require('./runLock');
 
 const NAME = 'deletion';
 const LOOK_MS = 100;
 const FILE_WAIT_MS = 5 * 1000;
 const RECORDS_WAIT_MS = 60 * 1000;
 const RUN_WAIT_MS = 5 * 60 * 1000; // nobody waits at the page for the records of an archive that runs
-const JUST_MS = 10 * 1000;
+const JUST_MS = 11 * 1000; // 10 seconds, and MySQL keeps whole seconds
 const query = async (sql, params) => (await require('../../core/db').pool.promise().query(sql, params))[0];
 const refusal = (message) => Object.assign(new Error(message), { status: 409, deletionRefused: true });
 
+// work(still): still() is asked right before the step that cannot be taken back. It fails when the connection that keeps the
+// name broke in the meantime, because then somebody else can have the turn
 async function inTurn(work, waitMs, busy) {
     let connection;
     for (const end = performance.now() + waitMs; !(connection = await take(NAME)); await new Promise((resolve) => setTimeout(resolve, LOOK_MS))) {
         if (performance.now() > end) throw refusal(busy);
     }
-    try { return await work(); } finally { connection.destroy(); }
+    const still = async () => { if (!await isMine(connection, NAME).catch(() => false)) throw refusal('The connection to the database broke, so nothing was deleted. Try again.'); };
+    try { return await work(still); } finally { connection.destroy(); }
 }
 
-const ofFile = (work) => inTurn(work, FILE_WAIT_MS, 'The records in this file may be deleted right now, so the file was not deleted. Try again in a minute.');
-
-// Who pressed Delete for records saw the archive file in the list a moment ago. When it went meanwhile, these records can be the
-// only copy. The time counts to both sides, because the clock of the PC can be set
-async function fileJustDeleted() {
-    const now = Date.now();
-    return (await query('SELECT id FROM visitor_archives WHERE file_deleted_at BETWEEN ? AND ? LIMIT 1', [new Date(now - JUST_MS), new Date(now + JUST_MS)])).length > 0;
+// The time of a deleted file, by the clock of MySQL: two servers can have different clocks. It is written before the file goes
+// too, because a server can stop right after that, and nobody would know that it went. isThere(): asked when the work failed
+async function ofFile(id, work, isThere) {
+    const note = () => query('UPDATE visitor_archives SET file_deleted_at = UTC_TIMESTAMP() WHERE id = ?', [id]);
+    return inTurn(async (still) => {
+        const [before] = await query('SELECT file_deleted_at FROM visitor_archives WHERE id = ?', [id]);
+        await note();
+        try { await work(still); } catch (error) {
+            if (error.status === 409 || await isThere()) await query('UPDATE visitor_archives SET file_deleted_at = ? WHERE id = ?', [before.file_deleted_at, id]).catch(() => {}); // the file stays
+            throw error;
+        }
+        await note().catch(() => {});
+    }, FILE_WAIT_MS, 'The records in this file may be deleted right now, so the file was not deleted. Try again in a minute.');
 }
-const ofRecords = (work) => inTurn(async () => {
-    if (await fileJustDeleted()) throw refusal('An archive file was deleted a few seconds ago, and these records may have been in it. So nothing was deleted now. Look at the Visitor Data Archive page, then try again.');
-    return work();
-}, RECORDS_WAIT_MS, 'Other records or an archive file are being deleted right now, so nothing was deleted. Try again in a minute.');
+
+// Who pressed Delete for records saw the archive file in the list a moment ago. When it went since then, also while this one
+// waited for its turn, these records can be the only copy. A time far ahead was written by a wrong clock and does not count
+async function ofRecords(work) {
+    const [{ pressed_at: pressed }] = await query('SELECT UTC_TIMESTAMP() AS pressed_at', []);
+    const between = [new Date(pressed.getTime() - JUST_MS), new Date(pressed.getTime() + RECORDS_WAIT_MS + JUST_MS)];
+    return inTurn(async (still) => {
+        const gone = await query('SELECT id FROM visitor_archives WHERE file_deleted_at BETWEEN ? AND ? LIMIT 1', between);
+        if (gone.length) throw refusal('An archive file was deleted a few seconds ago, and these records may have been in it. So nothing was deleted now. Look at the Visitor Data Archive page, then try again.');
+        return work(still);
+    }, RECORDS_WAIT_MS, 'Other records or an archive file are being deleted right now, so nothing was deleted. Try again in a minute.');
+}
 
 // An archive that runs has written these records into a file of its own
 const ofRun = (work) => inTurn(work, RUN_WAIT_MS, 'Another deletion did not end.');
