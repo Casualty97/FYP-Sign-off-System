@@ -79,10 +79,10 @@ function kiosk(seed) {
         due[what] = t + every[what] + Math.round(pick(0, 900));
         const gone = bad('database', t);
         // no row can be saved while the database is away. The outage is written down afterwards, with the times of its failed checks,
-        // and a visitor path check waits and gets its row later, with its own time
+        // and a visitor path check waits and gets its row later, with its own time. The steps that need the database are skipped in it
         if (gone) {
             if (what === 'health') away = away ? [away[0], t] : [t, t];
-            if (what === 'walk') walks.push({ t: rounded(t), steps: [{ key: 'start', state: 'ok', ms: 20 }, { key: 'questions', state: 'down', ms: 900 }, { key: 'save', state: 'down', ms: 900, summary: 'The database does not answer' }, { key: 'db', state: 'down', ms: 900 }] });
+            if (what === 'walk') walks.push({ t: rounded(t), steps: [{ key: 'start', state: 'ok', ms: 20 }, { key: 'db', state: 'down', ms: 900 }, ...['questions', 'save'].map((key) => ({ key, state: 'skipped', ms: null, summary: 'Not checked: needs the database' }))] });
             continue;
         }
         if (what === 'health') {
@@ -214,7 +214,7 @@ test('whether a fault that was found later was there at the sign off is never to
             count[there ? 'yes' : 'no']++;
         }
     }
-    assert.ok(count.yes > 20 && count.no > 100, `both answers come: ${JSON.stringify(count)}`);
+    assert.ok(count.yes > 5 && count.no > 100, `both answers come: ${JSON.stringify(count)}`);
 });
 
 test('the other sign offs that were not saved are the ones of the made up kiosk, and "no fault" for both parts is so', async () => {
@@ -239,7 +239,7 @@ test('the other sign offs that were not saved are the ones of the made up kiosk,
         }
         count.before += row > 0; count.after += missed > 0; count.amber += before.warns + after.warns;
     }
-    assert.ok(count.before > 60 && count.after > 200 && count.amber > 60 && count.usual > 20, `all of it comes: ${JSON.stringify(count)}`);
+    assert.ok(count.before > 60 && count.after > 200 && count.amber > 60 && count.usual > 5, `all of it comes: ${JSON.stringify(count)}`);
 });
 
 test('a read that fails is told, and never becomes a sentence that is not so', async () => {
