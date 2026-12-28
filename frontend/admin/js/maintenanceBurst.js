@@ -29,7 +29,7 @@ const maintenanceBurst = (() => {
     const mine = (b) => (b.step.button || {}).kind === 'again'; // "Check again" is the step itself, and then its button stands there and nowhere else
     function nextHtml(b, { admin, steps, again, late, check }) {
         // the step of an old answer can be wrong by now, for example "Nothing to repair" while the database is silent
-        if (late) return '<div class="mt-go"><p class="mt-go-k">Your next step</p>' + p('Wait a moment.', 'mt-go-q') + p('If the top of this page shows a fault, begin with that one.', 'mt-go-why') + p('Why: This incident could not be read again since ' + late + ', so its step can be another one now.', 'mt-go-why') + p('The panel tries again every 10 seconds.', 'mt-soft') + '</div>';
+        if (late) return '<div class="mt-go"><p class="mt-go-k">Your next step</p>' + p('Wait a moment.', 'mt-go-q') + p('If the top of this page shows a fault, begin with that one.', 'mt-go-why') + p('Why: This incident could not be read again since ' + late + ', so its step can be another one now.', 'mt-go-why') + p('The panel tries again by itself.', 'mt-soft') + '</div>';
         const { step } = b, [first, more] = halves(step, admin), go = mine(b) ? check.replace('mt-btn', 'mt-btn is-main') : button(step.button, admin, 'mt-btn is-main'), { after } = step;
         return '<div class="mt-go"><p class="mt-go-k">Your next step</p>' + p(first, 'mt-go-q') + p(more, 'mt-go-why') + p('Why: ' + b.reason, 'mt-go-why') + (go ? '<div class="mt-btns">' + go + '</div>' : '') +
             p(again, 'mt-soft') + (step.steps && steps ? '<div class="mt-next">' + steps + '</div>' : '') + (after ? '<div class="mt-go-later">' + p(after.text) + (after.id ? '<div class="mt-btns">' + button({ kind: 'signoff', id: after.id, label: 'Open sign off ' + after.id }, admin) + '</div>' : '') + '</div>' : '') +
@@ -56,7 +56,7 @@ const maintenanceBurst = (() => {
         const unknown = list(burst.others).find((o) => o.part === null), same = (o) => ['file', 'again'].includes((o.button || {}).kind) && (burst.step.button || {}).kind === o.button.kind, link = (o) => (view.late || same(o) ? null : o.button);
         const after = (o) => (view.late ? '' : same(o) ? 'Your next step is the right one for this too.' : o.button ? 'After your next step: ' + lower(says(o.step, o.admin, view.admin)) : o.step);
         const rows = [...list(burst.others).filter((o) => o !== unknown).map((o) => ['clock', 'lead', o.found, after(o), link(o)]),
-            ...list(burst.notKnown).map((n, i) => ['minus', 'unknown', 'Not known: ' + lower(n.what) + '.', miUpper(n.why) + '.' + (unknown && !i ? ' ' + after(unknown) : ''), unknown && !i ? link(unknown) : null])];
+            ...list(burst.notKnown).filter((n) => !burst.found.includes(n.what)).map((n, i) => ['minus', 'unknown', 'Not known: ' + lower(n.what) + '.', miUpper(n.why) + '.' + (unknown && !i ? ' ' + after(unknown) : ''), unknown && !i ? link(unknown) : null])];
         return parts({
             next: nextHtml(burst, view),
             found: '<h4>What was found</h4><div class="mt-flag' + (burst.step.done || view.late ? ' is-past' : '') + '"><span>' + miEsc(burst.found) + (burst.readAt && burst.row !== 5 ? ' <small class="mt-soft">Checked at ' + miEsc(miClock(burst.readAt)) + '</small>' : '') + '</span>' + (mine(burst) && !view.late ? '' : view.check) + '</div>' + (burst.line ? p('The newest line: ' + burst.line, 'mt-soft') : '') +
@@ -72,6 +72,8 @@ const maintenanceBurst = (() => {
     }
     // True while a step is left. The errors can stop although emails still wait, and then nobody may read "Nothing to do". An open panel waits for its answer
     const left = (inc, data) => inc.detector === 'logs' && inc.kind === 'burst' && !inc.test && !miDone(inc) && (data ? !!(data.burst && data.burst.step && !data.burst.step.done) : mi.faultId === String(inc.id));
+    // the button opens the page Mail Account already, so the steps below it do not say it again
+    const onPage = (data) => ({ ...data, help: { ...data.help, steps: list(data.help && data.help.steps).map((step) => ({ ...step, text: String(step.text).replace(/^Open \*\*Mail Account\*\* in the sidebar \(System Admin only\)(?:,| and) /, 'On that page, ') })) } });
     // the parts of the panel, or null when the server sent no answer for this incident
     function parts(id, data) {
         const key = String(id), burst = data && data.burst, entry = incidentsDetail.get(key) || {}, now = performance.now();
@@ -82,7 +84,7 @@ const maintenanceBurst = (() => {
         s.painted = now;
         if (s.data !== data) Object.assign(s, { data, pressed: false, at: now, time: miClock(new Date().toISOString()), since: burst.checking ? s.since || now : 0 });
         const team = list(data.help && data.help.steps).filter((step) => step.team), waits = burst.checking && now - s.since < AGAIN_FOR_MS, kept = waits && burst.row === 5 && s.shown;
-        const steps = burst.step && burst.step.steps ? miStepsOf(data, false) : team.length ? fold('team', 'For the technical team', '', '<ol class="inc-steps">' + team.map((step) => '<li>' + incidentStepHtml(step.text) + '</li>').join('') + '</ol>') : '';
+        const steps = burst.step && burst.step.steps ? miStepsOf(incidentsIsAdmin() && (burst.step.button || {}).kind === 'mail' ? onPage(data) : data, false) : team.length ? fold('team', 'For the technical team', '', '<ol class="inc-steps">' + team.map((step) => '<li>' + incidentStepHtml(step.text) + '</li>').join('') + '</ol>') : '';
         if (!kept && burst.row !== 5) s.shown = !burst.step || burst.step.done ? null : { burst, steps }; // "Nothing to repair" is not kept: the check runs because something failed
         if (!burst.closed) plan(s, key, entry.lateAt ? LATE_MS - (now - entry.lateAt) : waits ? AGAIN_MS : OLD_MS - (now - s.at));
         const draw = kept || { burst, steps };

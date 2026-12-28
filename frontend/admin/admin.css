@@ -11064,6 +11064,7 @@ html[data-theme="dark"] .mt-go-k { color: #8db8ff; }
 .mt-gap { margin-top: 7px !important; }
 .mt-btns { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
 .mt-btn { height: 32px; padding: 0 14px; border: 1px solid var(--theme-border-color); border-radius: 8px; background: var(--theme-card-bg); color: var(--wg-ink); font: inherit; font-size: 13px; font-weight: 600; line-height: 1; white-space: nowrap; cursor: pointer; transition: background 0.15s, border-color 0.15s, transform 0.1s ease-out; }
+.mt-btn[data-act="again"]::after { content: "Check again"; display: block; height: 0; overflow: hidden; visibility: hidden; } /* <Jun Kai/> as wide with "Checking", so that nothing moves */
 .mt-btn:hover { border-color: color-mix(in srgb, var(--wg-blue) 55%, transparent); }
 .mt-btn:active { transform: scale(0.96); }
 .mt-btn:focus-visible { outline: 2px solid var(--l3-focus); outline-offset: 2px; }

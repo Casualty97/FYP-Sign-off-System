@@ -65,7 +65,6 @@ for (const [row, burst, step, button, found, worked] of [
     assert.equal(text.includes('Checked at'), row !== 5, 'a check that still runs has no time');
     assert.equal(/Notepad/.test(text), row === 12); // the log files are only for the technical team
 });
-
 test('what follows a step, the newest line and the lists of steps stand in the panel too', () => {
     const { draw, html } = pageOf(), has = (burst, ...parts) => { const text = draw(burst); for (const part of parts) assert.ok(text.includes(part), `${part}: ${text}`); };
     has(answer([mail(9, 4)], { ...FAILED, ...out(2) }), 'press "Send the email again". | Then do the same for the other 3: this panel names them one by one. | Why: ', 'The error linesall the same |', 'Ruled out The drive of the kiosk is full 212.0 GB free');
@@ -81,16 +80,16 @@ test('what follows a step, the newest line and the lists of steps stand in the p
     has(answer([mail(9, 1, { code: 'EMESSAGE 552' })], { half: 'email' }), 'After the technical team has answered, a System Admin presses "Send test" on the Mail Account page. | You see');
     assert.doesNotMatch(html(), /burst-signoff/);
 });
-
 test('a step for a System Admin says so to everybody else, and they get no button that they cannot use', () => {
     const [send, mailSteps] = [answer([mail(9, 4)]), answer([mail(38, 1), OTHER], { mail: 'refused' })];
     for (const [role, text] of [['system_admin', 'Your next step | Press "Send test" on the Mail Account page.'], ['admin', 'Your next step | Ask a System Admin to press "Send test" on the Mail Account page.']]) {
         const { draw, html } = pageOf({ role });
         assert.equal(draw(answer([OTHER, mail(1, 4)])).includes('After your next step: ask a System Admin to press "Send test"'), role === 'admin', 'the same for the other parts');
         assert.deepEqual([draw(send).includes(text), html().includes('burst-mail'), draw(mailSteps).includes(role === 'admin' ? 'Ask a System Admin to open the Mail Account page.' : 'Open the Mail Account page.'), html().includes('burst-mail')], [true, role !== 'admin', true, role !== 'admin'], role);
+        for (const mail of ['refused', 'gone', 'other']) assert.deepEqual([draw(answer([kind('email', 38, 1)], { mail })).split(/Open (?:<b>)?Mail Account/).length - 1, /On that page, (?:press|enter)/.test(draw(answer([kind('email', 38, 1)], { mail })))], [1, role !== 'admin'], `${mail}: said once, by the button or by the step`);
+        assert.equal(draw(send).split(/What was found/)[1].split(/What is ruled out/)[0].match(/whether emails go out/gi).length, 1);
     }
 });
-
 test('a fact that could not be read is named with its reason, and what only fits is not called proven', () => {
     const { draw, html } = pageOf(), text = draw(answer([db(38, 3)], { free: { why: 'the read failed with EACCES' }, db: { ms: 900, at: NOW } }));
     assert.match(text, /Not known: how much is free on the drive of the kiosk\. ?The read failed with EACCES\./);
@@ -99,7 +98,6 @@ test('a fact that could not be read is named with its reason, and what only fits
     assert.doesNotMatch(text, /Ruled out The drive|Shown The errors come/);
     assert.match(draw(answer([db(38, 3)], { free: { why: 'the read failed' } })), /Your next step \| Press "Check again"\./);
 });
-
 test('the rules have answered already, so only the local AI adds a box, and it changes no step', () => {
     const burst = answer([OTHER]), off = pageOf().draw(burst), on = pageOf({ ai: true }).draw(burst);
     const rules = (more) => ({ ...ROW, ...more, advice: { source: 'rules', summary: 'x', causes: [{ cause: 'The database was away' }], ...more } }), asks = (row) => /AI adviser(?!.*The database was away).*?(There is no answer).*Ask the AI adviser/.exec(pageOf({ ai: true }).draw(burst, row))?.[1];
@@ -108,7 +106,6 @@ test('the rules have answered already, so only the local AI adds a box, and it c
     assert.match(pageOf().draw(burst, { ...ROW, advice: { source: 'llm', summary: 'words', causes: [] } }), /AI/, 'an advice that was saved stays');
     assert.deepEqual([/Get advice from the rules|Advice from rules/.test(off), /AI adviser/.test(on), on.startsWith(off.split(' | For the')[0])], [false, true, true]);
 });
-
 test('a closed incident shows its error lines and no next step, and an older server gets the steps it sends', () => {
     const closed = { ...ROW, status: 'resolved', resolved_at: iso(NOW - MIN), resolved_by: 'auto' }, text = pageOf().draw(answer([mail(38, 1)], { closed: true }), closed);
     assert.match(text, /How it ended.*The error lines \| 1:59 pm ?A line about email ?38 times/);
