@@ -39,6 +39,7 @@ const row = (o) => { page.run = { id: 4, startedAt: '2026-12-26T14:55:34.000Z', 
 test('a date breaks only after its comma, so no line of it says just "pm" or "2026"', () => {
     assert.equal(vm.runInContext("vaWhole('26 Dec 2026, 10:55 pm')", page), '26\u00a0Dec\u00a02026, 10:55\u00a0pm');
     assert.match(row(), /<td class="ui-time">26\u00a0Dec\u00a02026, 10:55\u00a0pm<\/td>/);
+    assert.match(row(), />3,775\u00a0feedback, 128\u00a0lost\u00a0&amp;\u00a0found</);
     assert.doesNotMatch(row(), /va-nowrap/, 'a cell that may not break makes the table wider than its card');
 });
 
@@ -58,8 +59,11 @@ test('a note in the History table is read whole and is not cut with dots', () =>
 
 test('the row gets narrower with its card and not only with the window', () => {
     assert.match(says('#va-history-wrap'), /container-type: inline-size;/);
-    assert.match(css, /@container \(max-width: 920px\) \{\s*\.va-history :is\(th, td\) \{ padding-left: 8px; padding-right: 8px; \}/);
-    assert.match(css, /@container \(max-width: 760px\) \{\s*\.va-history :is\(th, td\) \{ padding-left: 6px; padding-right: 6px; \}/);
+    const inCard = (px) => new RegExp('@container \\(max-width: ' + px + 'px\\) \\{((?:[^{}]*\\{[^{}]*\\})*)').exec(css)[1].split('}').map((r) => r.replace(/\s+/g, ' ').trim()).filter(Boolean);
+    assert.deepEqual(inCard(920), ['.va-history :is(th, td) { padding-left: 8px; padding-right: 8px;', '.va-history tr > :first-child { padding-left: 16px;', '.va-history .va-who { min-width: 106px; overflow-wrap: anywhere;', '.va-who wbr { display: inline;']);
+    assert.deepEqual(inCard(760), ['.va-history :is(th, td) { padding-left: 6px; padding-right: 6px;', '.va-history .ui-actions { gap: 0;', '.va-history .ui-th-actions { width: 0;']);
+    // a wide card has the room, so a name is not split there
+    assert.match(css, /\}\s*\.va-who wbr \{ display: none; \}\s*@container/);
 });
 
 test('the fade that says "there is more to the right" is there at every width', () => {
@@ -68,7 +72,13 @@ test('the fade that says "there is more to the right" is there at every width', 
 });
 
 test('the date of the last archive keeps a whole line in its tile', () => {
-    assert.match(css, /@media \(max-width: 1150px\) \{\s*\.va-tiles \{ grid-template-columns: repeat\(2, minmax\(0, 1fr\)\); \}/);
-    assert.match(fs.readFileSync(path.join(__dirname, '..', '..', 'frontend', 'admin', 'js', 'visitorArchive.js'), 'utf8'), /vaSetText\('va-last-value', vaWhole\(/);
+    // both rules only stand between two widths: on a phone every tile keeps a row of its own
+    assert.match(css, /@media \(min-width: 1101px\) and \(max-width: 1150px\) \{ \.va-tiles:has\(\.is-date\) \{ grid-template-columns: repeat\(2, minmax\(0, 1fr\)\); \} \}/);
+    // without an archive there is no date, and the tiles keep their room at the sides
+    assert.match(css, /@media \(min-width: 1151px\) and \(max-width: 1215px\) \{ \.va-tiles:has\(\.is-date\) \.va-tile \{ padding-left: 11px; padding-right: 11px; \} \}/);
+    assert.equal((css.match(/\.va-tiles:has/g) || []).length, 2);
+    const js = fs.readFileSync(path.join(__dirname, '..', '..', 'frontend', 'admin', 'js', 'visitorArchive.js'), 'utf8');
+    assert.match(js, /vaSetText\('va-last-value', vaWhole\(/);
+    assert.match(js, /getElementById\('va-last-value'\)\.classList\.toggle\('is-date', !!last\)/);
 });
 // <Jun Kai end>

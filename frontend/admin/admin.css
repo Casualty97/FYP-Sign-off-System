@@ -8369,12 +8369,10 @@ button.policy-cal-day:hover { border-color: #b8c4d3; }
 #va-lostfound-type { background: #effaf6; border-color: #b9e8d9; }
 #va-photos-type { background: #fbf3f9; border-color: #ecc9e2; }
 /* "26 Dec 2026," stays whole in its tile: less room at the sides, and two tiles in a row where that is not enough */
-@media (max-width: 1215px) { .va-tile { padding-left: 11px; padding-right: 11px; } }
-@media (max-width: 1150px) {
-    .va-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    .va-tile { padding-left: 20px; padding-right: 20px; }
-}
+@media (min-width: 1151px) and (max-width: 1215px) { .va-tiles:has(.is-date) .va-tile { padding-left: 11px; padding-right: 11px; } }
+@media (min-width: 1101px) and (max-width: 1150px) { .va-tiles:has(.is-date) { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 1100px) {
+    .va-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .va-types-3 { grid-template-columns: 1fr; }
 }
 @media (max-width: 560px) { .va-tiles { grid-template-columns: 1fr; } }

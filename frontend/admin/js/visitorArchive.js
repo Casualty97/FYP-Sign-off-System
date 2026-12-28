@@ -413,6 +413,7 @@ function vaRenderSummary() {
     vaSetText('va-auto-hint', failing ? `Not working since ${vaDateTime(auto.failingSince)}. ${vaSentence((auto.lastResult || {}).error || 'The records were not archived')} ${next}` : next);
 
     const last = d.lastRun;
+    document.getElementById('va-last-value').classList.toggle('is-date', !!last); // a date needs more room in its tile than "None yet"
     if (!last) {
         vaSetText('va-last-value', 'None yet');
         vaSetText('va-last-hint', 'No archive has been made');
