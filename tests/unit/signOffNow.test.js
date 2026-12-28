@@ -232,7 +232,7 @@ test('what became of the email', () => {
         [{ state: 'none', sentAt: T + 9 * MIN }, {}, 'later: None was due at the save, but the mail server took one for it at 10:11 am.'],
         ...[unread, gone, { record: { state: 'deleted', at: NOW } }, { record: { state: 'off' } }].map((more) => [{ state: 'sent', ms: null }, more, 'sent: The mail server took it. If it did not arrive, the visitor can look in the spam folder.']),
         // the kiosk holds an email back within some ms (visitorLimit.js)
-        [{ state: 'failed', ms: 0 }, {}, 'failed: Nothing confirmed that it was sent.' + quick],
+        [{ state: 'failed', ms: 0 }, {}, 'failed: The kiosk held it back itself. Why is not recorded.'],
         [{ state: 'failed', ms: 999 }, {}, 'failed: Nothing confirmed that it was sent. The try ended after 999 ms.' + quick],
         [{ state: 'failed', ms: 1000 }, {}, 'failed: Nothing confirmed that it was sent. The try ended after 1.0 s.'],
         [{ state: 'failed', ms: null }, {}, 'failed: Nothing confirmed that it was sent.'],

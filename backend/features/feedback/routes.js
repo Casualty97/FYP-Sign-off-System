@@ -1023,7 +1023,8 @@ router.post('/feedback/:id/retry-email', auth.requireAuth, async (req, res) => {
                 res.json({
                     success: false,
                     refused: Boolean(emailResult.refused || emailResult.switchedOff), // <Jun Kai/> the limit of the kiosk, or both emails are switched off
-                    error: emailResult.refused || emailResult.switchedOff ? emailResult.error : 'Nothing confirmed that it was sent.' // <Jun Kai/> the words of the mail server can hold the address
+                    error: emailResult.refused || emailResult.switchedOff ? emailResult.error : 'Nothing confirmed that it was sent.', // <Jun Kai/> the words of the mail server can hold the address
+                    why: emailResult.why || null, said: require('../email/mailWhy').said(emailResult.why) // <Jun Kai/> one word of a fixed list, and its sentence
                 });
             }
         } catch (error) {

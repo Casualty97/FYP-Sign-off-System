@@ -280,7 +280,7 @@ test('a sign off whose email was stopped still gets the start and the failed end
     earlier(MAX);
     const steps = [];
     await traceContext.runWith({ mark: (step, detail) => steps.push([step, detail]) }, () => visitor(451));
-    assert.deepEqual(steps, [['email_start', undefined], ['email_done', { success: false, refused: true }]]);
+    assert.deepEqual(steps, [['email_start', undefined], ['email_done', { success: false, refused: true, why: 'limit' }]]);
 });
 
 // ---------------------------------------------------------------- the shares

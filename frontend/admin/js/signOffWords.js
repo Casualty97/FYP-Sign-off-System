@@ -52,22 +52,25 @@ function answerOf(t, { leaf, email = {}, failed, now, wallFault, noSignOffs, sys
     if (key === 'gone') return say('Saved, but the record is gone');
     // what is known to be wrong comes before what could not be read
     if (key === 'unread' && !email.again) return say('Saved, but where its leaf is could not be read');
-    const again = email.again ? { label: 'Send the email again', to: 'resend' } : null, lost = email.ok === false;
+    // email.next: what the server says to do before it is sent again (backend/features/email/mailWhy.js). After an address that was not taken, and when the
+    // visitor can have the email already, that comes first, and the line of the email still has the link to send it
+    const again = !email.again ? null : ['address', 'own'].includes(email.why) ? (systemAdmin ? soSearch(email.next) : email.next) : email.key === 'unsure' ? email.next || null
+        : { label: 'Send the email again', to: 'resend', ...(email.next ? { why: email.next } : {}) }, lost = email.ok === false, unsure = email.key === 'unsure';
     if (leaf.ok === false) {
         const [text, act] = SO_AWAY[key] || ['its leaf is not on the tree'];
         const help = act === 'word' ? leaf.listed && { label: 'Open Feedback Reports', to: 'feedback-report', why: 'Its row ' + near + ' shows which word was found. Older rows are under "Show all".' }
             : act === 'wall' ? (wallFault ? { label: 'See how to fix the wall', to: 'fault', id: wallFault } : leaf.look && SO_LOOK) : act === SO_TREE && !systemAdmin ? 'Ask a system admin to change the tree settings.' : act;
-        return say('Saved, but ' + text + (lost ? ', and the email failed' : ''), help || (lost ? again : null)); // a lost email is never hidden
+        return say('Saved, but ' + text + (lost ? ', and the email failed' : unsure ? ', and the email may not have gone out' : ''), help || (lost || unsure ? again : null)); // a lost email is never hidden
     }
     // who has left can only be reached by email. One that went out told the visitor, so nobody has to do it any more
     const tell = 'Tell the visitor that the sign off is saved.', later = email.key === 'later', told = later || email.key === 'sent', why = 'So the visitor knows that the sign off is saved.', gone = t.outcome === 'client_gone' || t.outcome === 'saved_late';
-    const sent = lost || email.key === 'queued', left = told ? null : again && (sent || gone) ? { ...again, ...(sent ? {} : { label: 'Send the email' }), why } : tell;
-    const end = later ? ', and an email went out later' : told ? ', and the email went out' : lost ? ', and the email failed' : '', waited = t.committed_at ? miMs(t.committed_at) - miMs(t.received_at) : 0;
+    const sent = lost || unsure || email.key === 'queued', left = told ? null : again && (sent || gone) ? (again.to === 'resend' ? { why, ...again, ...(sent ? {} : { label: 'Send the email' }) } : again) : tell;
+    const end = later ? ', and an email went out later' : told ? ', and the email went out' : lost ? ', and the email failed' : unsure ? ', and the email may not have gone out' : '', waited = t.committed_at ? miMs(t.committed_at) - miMs(t.received_at) : 0;
     if (t.outcome === 'saved_late') return say("Saved late, after the visitor's screen had left" + end, left);
-    if (SO_FIRST[t.outcome] && !soSecondTry(t)) return say('Saved' + (t.outcome === 'client_gone' && waited >= SO_SLOW_MS ? ' after ' + rfDur(waited) : '') + ', but ' + SO_FIRST[t.outcome] + end, t.outcome === 'error' && again ? { ...again, label: 'Send the email', why } : left);
+    if (SO_FIRST[t.outcome] && !soSecondTry(t)) return say('Saved' + (t.outcome === 'client_gone' && waited >= SO_SLOW_MS ? ' after ' + rfDur(waited) : '') + ', but ' + SO_FIRST[t.outcome] + end, t.outcome === 'error' && again && again.to === 'resend' ? { why, ...again, label: 'Send the email' } : left);
     const on = leaf.ok ? 'Saved and on the tree' : 'Saved', total = rfTotal(t);
     if (lost) return say(on + ', but the email failed', again);
-    if (email.key === 'queued') return say(on + ', but the email may not have gone out', again);
+    if (unsure || email.key === 'queued') return say(on + ', but the email may not have gone out', again);
     if (key === 'wall-soon' || key === 'landing') return say('Saved, and its leaf is on the way');
     if (email.key === 'on-its-way') return say(on + ', and the email is on its way');
     if (t.outcome === 'saved' && total >= SO_SLOW_MS) return say(on + ', but the answer took ' + rfDur(total));

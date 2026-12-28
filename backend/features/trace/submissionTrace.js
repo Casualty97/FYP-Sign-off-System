@@ -85,6 +85,7 @@ function createTracer(store = traceStore.store, { now = Date.now, tracingOn = tr
             if (emailStartedAt === null || email) return;
             // none: the emails were switched off after the route had promised one
             email = detail && detail.none ? { state: 'none', ms: null } : { state: detail && detail.success ? 'sent' : 'failed', ms: detail && detail.refused ? 0 : Math.max(1, Math.round(now() - emailStartedAt)) }; // 0: the kiosk held it back itself
+            if (detail && !detail.success && detail.why) email.why = detail.why; // one word, email/mailWhy.js
             addEmail(email);
         }
 
@@ -149,7 +150,8 @@ function createTracer(store = traceStore.store, { now = Date.now, tracingOn = tr
                 outcome,
                 waitedBehind,
                 emailState: email ? email.state : emailDue,
-                emailMs: email ? email.ms : null
+                emailMs: email ? email.ms : null,
+                ...(email && email.why ? { emailWhy: email.why } : {})
             };
             written = write((again) => store.addTrace(row, again));
         }

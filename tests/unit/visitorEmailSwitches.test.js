@@ -84,7 +84,7 @@ test('an email that waits follows the switches of the moment it goes out', async
     assert.deepEqual(inIt(mails.pop()), [false, true]);
     assert.deepEqual(await waits({ ...ON, badgeEmailEnabled: false }), ['email_done', { success: true }]);
     assert.deepEqual(inIt(mails.pop()), [true, false]);
-    assert.deepEqual(await waits({ thankYouEmailEnabled: false, badgeEmailEnabled: false }), ['email_done', { success: false, none: true }]);
+    assert.deepEqual(await waits({ thankYouEmailEnabled: false, badgeEmailEnabled: false }), ['email_done', { success: false, none: true, why: 'off' }]);
     assert.equal(mails.length, 0);
 });
 
@@ -94,7 +94,7 @@ test('without a mail account no email is tried, whatever the switches say, and t
     for (const flags of [ON, { ...ON, badgeEmailEnabled: false }]) {
         switches(flags);
         const answer = await send();
-        assert.deepEqual([answer, mails.length], [{ success: false, refused: true, error: 'The kiosk has no mail account, so no email was sent. It is entered on the Mail Account page.' }, 0]);
+        assert.deepEqual([answer, mails.length], [{ success: false, refused: true, why: 'account', error: 'The kiosk has no mail account, so no email was sent. It is entered on the Mail Account page.' }, 0]);
         assert.ok(onPurpose.has(answer.error));
     }
     saved = ACCOUNT;
