@@ -23,7 +23,7 @@ vm.runInContext(`${['maintenanceVerdict', 'maintenancePlayback', 'maintenanceSub
 
 const SEC = 1000, MIN = 60 * SEC, HOUR = 60 * MIN, DAY = 24 * HOUR;
 const START = Date.parse('2026-12-17T22:00:00Z'), LONG = 14 * HOUR;
-const KIOSKS = 60, SIGN_OFFS = 8;
+const KIOSKS = 60, SIGN_OFFS = 10;
 const iso = (t) => new Date(t).toISOString(), whole = (t) => Math.round(t / SEC) * SEC; // a row has whole seconds
 const inside = (list, t) => list.find(([from, to]) => t >= from && t < to);
 
@@ -40,7 +40,7 @@ function kiosk(seed) {
     // times that do not touch each other: a fault that ends stays away for longer than the checks can miss
     const spans = (n, min, max) => {
         const out = [];
-        for (let i = 0; i < n; i++) { const from = Math.round(pick(START + 30 * MIN, START + LONG - HOUR)), to = Math.round(from + pick(min, max)); if (!out.some(([a, b]) => from < b + 20 * MIN && to > a - 20 * MIN)) out.push([from, to]); }
+        for (let i = 0; i < n; i++) { const from = Math.round(pick(START + 30 * MIN, START + LONG - HOUR)), to = Math.round(from + pick(min, chance(0.4) ? min + 6 * MIN : max)); if (!out.some(([a, b]) => from < b + 20 * MIN && to > a - 20 * MIN)) out.push([from, to]); }
         return out.sort((a, b) => a[0] - b[0]);
     };
     const truth = { kiosk: spans(2, 2 * MIN, 2 * HOUR), save: spans(2, 2 * MIN, 2 * HOUR), email: spans(1, 10 * MIN, 3 * HOUR), tablet: spans(1, 5 * MIN, HOUR), database: spans(chance(0.5) ? 1 : 0, 2 * MIN, 30 * MIN) };
@@ -105,9 +105,11 @@ function kiosk(seed) {
         }
     }
     faults.forEach((f, i) => { f.id = i + 1; });
+    // where a wrong rule shows: right after the mail login broke, after the database was back, and after another fault was over
+    const ends = [truth.kiosk, truth.save].flat().map(([, to]) => to), aimed = [[truth.email[0][0], 3], [(truth.database[0] || truth.email[0])[1], 1], ...ends.slice(0, 2).map((to) => [to, 1])];
     const signOffs = Array.from({ length: SIGN_OFFS }, (_, i) => {
-        // half of them close to something that began or ended, and the first one right after the mail login broke
-        const edges = Object.values(truth).flat(2).concat(unwatched.flat(), events.map((e) => e.t)), near = !i ? truth.email[0][0] + pick(0, 3 * MIN) : chance(0.5) && edges.length ? edges[Math.floor(rand() * edges.length)] + pick(-3 * MIN, 4 * MIN) : pick(START + 2 * HOUR, START + LONG - HOUR), t = Math.round(near);
+        // half of the others close to something that began or ended
+        const edges = Object.values(truth).flat(2).concat(unwatched.flat(), events.map((e) => e.t)), near = aimed[i] ? aimed[i][0] + pick(0, aimed[i][1] * MIN) : chance(0.5) && edges.length ? edges[Math.floor(rand() * edges.length)] + pick(-3 * MIN, 4 * MIN) : pick(START + 2 * HOUR, START + LONG - HOUR), t = Math.round(near);
         const failed = bad('database', t) || bad('save', t);
         return { id: i + 1, feedback_id: failed ? null : 100 + i, received_at: new Date(t), line_ms: 5, gate_ms: 2, save_ms: 60, reply_ms: 8, committed_at: failed ? null : new Date(t + 67), outcome: failed ? 'error' : 'saved', email_state: failed ? null : 'none', server: 'admin' };
     });
