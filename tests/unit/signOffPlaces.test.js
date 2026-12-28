@@ -301,6 +301,11 @@ test('a kiosk server incident that a person closed: the sign off that was not sa
     context.status = statusOf({ change: PATHS['the check passed'], open: OPEN.open, ages: TABLETS.online, saves: one.saves, server: SERVER['the kiosk server works'], wall: { state: 'off' }, incidents: [] });
     run('incidentsList = incidents; incidentsLoadedAt = clock.now; incidentsError = null; mt.overview = status; mt.failed = false; mt.checking = false; mt.stateReadAt = clock.now; mt.health = []; mt.subHtml = null; mtPaint();');
     assert.deepEqual([byId('mt-verdict').textContent, plain(byId('mt-verdict-sub').innerHTML)], [one.head, one.came + ' The sign off checks passed. Incident closed by mei after 57 min.']);
+    // not known, and the headline speaks of the checks: the sentence about the sign offs stands right after it
+    context.other = statusOf({ change: PATHS['the check passed'], open: OPEN.open, ages: TABLETS.online, saves: ANSWERS['not read'].saves, server: SERVER['the kiosk server works'], wall: { state: 'off' }, incidents: [] });
+    run('mt.overview = other; mt.subHtml = null; mtPaint();');
+    assert.deepEqual([byId('mt-verdict').textContent, plain(byId('mt-verdict-sub').innerHTML)], ['The sign off checks passed.', 'The newest sign offs could not be read. Incident closed by mei after 57 min.']);
+    run('mt.overview = status;');
     // marked as a false alarm: that is said about the fault, never about the sign off
     Object.assign(context.incidents[0], { verdict: 'false-alarm', verdict_by: 'mei', verdict_at: iso(NOW - 3 * MIN) });
     run('incidentsList = incidents; mt.subHtml = null; mtPaint();');

@@ -1325,7 +1325,7 @@ function mtBandExtra(v) {
     const own = v.alone || v.byAdmin || v.warns || policy || disk;
     const first = named && !miDone(named) ? named : miOpen().find((i) => (v.step ? !i.test && miStepOf(i) === v.step : v.link === 'tablets' ? known && !i.test && i.detector === 'tablets' && !miLook(i) : !own && (known || v.open)));
     const go = { first, step: v.step, back, disk: !!disk };
-    const line = () => maintenanceVerdict.lineOf(v, sub, miEsc(v.real || ''), !!back || text !== v.text, text);
+    const line = () => maintenanceVerdict.lineOf(v, sub, miEsc(v.real || ''), text !== v.text, text);
     if (policy) {
         // v.note: the kiosk server is not running now, which the policy words do not say
         text = policy.text; sub = (v.note ? miEsc(v.note) + ' ' : '') + policy.sub;
