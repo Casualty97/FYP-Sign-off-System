@@ -328,6 +328,7 @@ const warnings = (key, ...list) => list.map(([m, tested = m]) => walk(at(m), 'wa
 const stepFault = (subject, severity, open, start) => on({ ...SAVE, subject, severity }, open, start, { events: [opened(at(open), 'x', { severity })] });
 const mixed = (subject, severity, failed, warned, more) => ({ faults: [stepFault(subject, severity, 11, 6)], walks: [...runs(subject, ...failed.map((m) => [m])), ...warnings(subject, ...warned)].sort((a, b) => a.t - b.t), ...more });
 PLACED.push(
+    ['a path check every 30 minutes found it before and after, and nobody looked in between', { faults: [stepFault('start', 'critical', 31, -29)], walks: runs('start', [-29], [1], [31]) }, FAILED, [null, null, -29, { gap: [-29, 1] }]],
     ['photos that cannot be saved, and between two of their checks saving itself failed', mixed('save', 'warn', [-24, -19, -14, -9, -4, 1], [[-29], [6], [11]]), FAILED, [null, null, 6]],
     ['sign offs that are not saved, and around it only the photo was not', mixed('save', 'critical', [-9, 6, 11], [[-4], [1]]), FAILED, [false, 1, 6]],
     ['the same, and the save test of these checks ran before it', mixed('save', 'critical', [-9, 6, 11], [[-4], [1, -4]]), FAILED, [null, -4, 6]],
