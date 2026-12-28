@@ -120,7 +120,7 @@ test('every place says the same time until the disk is full', async () => {
                 if (world.basis) assert.ok(text.includes(world.basis), at(place));
             } else if (place === 'Dashboard: the disk card') { // the number stands alone there
                 assert.ok(text.toLowerCase().includes(world.text.replace(/^about /, '')), at(place));
-                if (world.came) assert.ok(text.includes(`until the disk is full. ${world.came} GB came in the last 24 hours`), at(place));
+                if (world.came) assert.ok(text.includes(`until the disk is full. ${world.came} GB came in 24 h`), at(place));
                 if (world.basis) assert.ok(text.includes(BRIEF[world.basis]), at(place));
             } else if (place === 'Incident: its facts' && world.none) continue;
             else if (place === 'Incident: disk filling up' && world.none) assert.match(text, /not been growing/, at(place));
