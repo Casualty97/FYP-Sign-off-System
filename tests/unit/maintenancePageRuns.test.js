@@ -621,4 +621,70 @@ test('a lane that was never read says that it could not be read, not that it is 
     assert.match(p.lane()[1], /: Could not be read just now$/);
     assert.doesNotMatch(p.lane()[0], /read (at|on)/);
 });
+
+test('the button in the header asks every 20 seconds, so an outage is on every page within that time', QUICK, async () => {
+    const p = browser();
+    p.run('refreshMaintenanceDot()');
+    await p.last(STATUS).answer({ success: true, status: status(p.t - 60000) });
+    let cut = false;
+    await p.answers([[STATUS, () => ({ success: true, status: status(p.t - 1000, cut ? 'db' : undefined) })]]);
+    const before = p.asks(STATUS).length;
+    await p.pass(60000);
+    assert.equal(p.asks(STATUS).length - before, 3);
+    assert.equal(p.button()[0], 'ok');
+    cut = true;
+    await p.pass(20000);
+    assert.equal(p.button()[0], 'fault');
+    cut = false;
+    await p.pass(20000);
+    assert.equal(p.button()[0], 'ok');
+});
+
+test('when the database stops or comes back, the other pages read their lists at once and once more, and not without a change', QUICK, async () => {
+    const p = browser();
+    p.run('var dashboardBoard = { reads: 0, again() { this.reads += 1; } }; refreshMaintenanceDot()');
+    await p.last(STATUS).answer({ success: true, status: status(p.t - 60000) });
+    const reads = () => [p.run('dashboardBoard.reads'), p.asks('/aiops/status').length];
+    assert.deepEqual(reads(), [0, 0], 'the first answer is no change');
+    const say = async (down) => { p.run('refreshMaintenanceDot(true)'); await p.last(STATUS).answer({ success: true, status: status(p.t - 1000, down) }); };
+    await say('questions');
+    assert.deepEqual(reads(), [0, 0], 'another step that fails says nothing about the database');
+    await say('db');
+    assert.deepEqual(reads(), [1, 1]);
+    await p.pass(5000);
+    assert.deepEqual(reads(), [2, 2]);
+    await say('db');
+    await p.pass(5000);
+    assert.deepEqual(reads(), [2, 2], 'still down');
+    await say();
+    await p.pass(5000);
+    assert.deepEqual(reads(), [4, 4]);
+    // signed out meanwhile: nothing is asked
+    await say('db');
+    p.run("sessionStorage.removeItem('loggedUser')");
+    await p.pass(5000);
+    assert.deepEqual(reads(), [5, 5]);
+});
+
+test('on the open Maintenance page a database that stops or comes back renews the map and the incidents at once', QUICK, async () => {
+    const p = await goodPage();
+    const count = () => [p.asks(HEALTH).length, p.asks(LIST).length];
+    const read = async (down) => { p.run("mtLoad('overview')"); await p.last(OVERVIEW).answer({ success: true, overview: whole(p.t - 1000, down) }); };
+    const start = count();
+    await read();
+    assert.deepEqual(count(), start);
+    // a health request from before the change is still out: it must not keep the new one back
+    p.run("mtLoad('health')");
+    await read('db');
+    assert.deepEqual(count(), [start[0] + 2, start[1] + 1]);
+    assert.match(p.map('database'), /^fail: /);
+    await p.last(HEALTH).answer(healthy(p.t));
+    await p.last('/aiops/status').answer({ success: true, status: {} });
+    await p.last(LIST).answer({ success: true, incidents: [] });
+    const down = count();
+    await read();
+    assert.deepEqual(count(), [down[0] + 1, down[1] + 1]);
+    assert.match(p.map('database'), /^ok: /);
+    assert.equal(p.head(), FINE);
+});
 // <Jun Kai end>

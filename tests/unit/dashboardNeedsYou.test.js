@@ -179,6 +179,32 @@ test('numbers that could not be read again say from when they are, until the nex
     assert.doesNotMatch(page.html('needs'), /From \d/);
 });
 
+test('while the lists cannot be read again no card says that all is well now', async () => {
+    const page = await dashboard({ incidents: [], alerts: [], health: undefined });
+    await page.load('needs');
+    await page.load('incidents');
+    assert.match(page.html('needs'), /is-ok/);
+    assert.equal(words(page.html('needs')).includes(NONE), true);
+    assert.match(words(page.html('incidents')), /0 open incidents(?! at)/);
+    for (const key of ['incidents', 'alerts']) {
+        const kept = page.answers[key];
+        delete page.answers[key];
+        await page.load('needs', true);
+        assert.doesNotMatch(page.html('needs'), /is-ok/, key);
+        assert.match(words(page.html('needs')), /No open incident and no alert at [^,]+, not read since\./, key);
+        page.answers[key] = kept;
+        await page.load('needs', true);
+        assert.match(page.html('needs'), /is-ok/, key);
+    }
+    // what was open then stands under a line that says from when it is
+    page.answers.incidents = [incident()];
+    await page.load('incidents', true);
+    delete page.answers.incidents;
+    await page.load('incidents', true);
+    assert.match(words(page.html('incidents')), /1 open incident at [^,]+, not read since/);
+    assert.match(words(page.html('needs')), /What is listed was read at .+ Newer incidents and alerts could not be read .*Kiosk server down/);
+});
+
 test('a planned closing is told beside a kiosk server that does not answer', async () => {
     const page = await dashboard({ kiosk: { kiosk_running: false, kiosk: { open: false, byAdmin: true } } });
     await page.load('kiosk');

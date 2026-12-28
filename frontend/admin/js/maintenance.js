@@ -516,6 +516,7 @@ async function mtLoad(source) {
         }
     }
     if (source === 'live') mtPaintLive(); else mtPaint();
+    if (source === 'overview' && !mt.failed) mtDatabaseTurned(mt.overview);
 }
 
 function loadMaintenance() {
@@ -569,7 +570,32 @@ async function mtCheckNow() {
     }
 }
 
-// the small button in the admin header: the same verdict as the page, asked every minute on any page
+// The database stopped answering, or answers again: the newest check shows it (backend databaseWatch.js runs one then). What the page
+// read before that is asked again at once, or its parts would disagree until their next rounds. The incident of an outage is written
+// a moment after the check that ends it, so the list is asked once more
+function mtDatabaseTurned(o, onceMoreMs = 5000) {
+    const step = ((o && o.lastRun && o.lastRun.steps) || []).find((x) => x && x.key === 'db');
+    if (!step || !['ok', 'warn', 'down'].includes(step.state)) return;
+    const down = step.state === 'down', turned = mt.dbDown !== undefined && mt.dbDown !== down;
+    mt.dbDown = down;
+    if (!turned) return;
+    const again = () => {
+        if (!sessionStorage.getItem('loggedUser')) return;
+        if (incidentsPageOpen()) {
+            mt.busy.health = false; // one that is still out is older than the change, so a new one takes its turn
+            mtLoad('health');
+            loadIncidents(true);
+        } else {
+            refreshIncidentsBadge(true);
+            if (typeof dashboardBoard !== 'undefined') dashboardBoard.again();
+        }
+    };
+    again();
+    setTimeout(again, onceMoreMs);
+}
+
+// the small button in the admin header: the same verdict as the page, asked every 20 seconds on any page
+const MT_DOT_MS = 20000;
 function mtPaintDot(v) {
     const dot = document.getElementById('mt-status');
     if (!dot) return;
@@ -595,7 +621,7 @@ function mtPaintHeader() {
 // tab while still signed in: then an open fault takes every role to this page instead of the Dashboard (mtShouldLand)
 async function refreshMaintenanceDot(force, land) {
     if (!sessionStorage.getItem('loggedUser')) return;
-    if (!mtDotTimer) mtDotTimer = setInterval(() => refreshMaintenanceDot(), 60000);
+    if (!mtDotTimer) mtDotTimer = setInterval(() => refreshMaintenanceDot(), MT_DOT_MS);
     // while the page is open, its own poll keeps the dot up to date
     const page = document.getElementById('maintenance-page');
     if (force !== true && page && page.classList.contains('active')) return;
@@ -610,6 +636,7 @@ async function refreshMaintenanceDot(force, land) {
             if (typeof incidentsBadgeAgain === 'function') incidentsBadgeAgain();
             // the page opens with the overview it kept: a click on a red button must not show the old green one first
             if (mt.overview) { mt.overview = Object.assign({}, mt.overview, data.status); mt.failed = false; mt.stateReadAt = Date.now(); }
+            mtDatabaseTurned(data.status);
         }
         if (land && mtShouldLand(data.status, land)) openIncidentsPage();
     } catch (err) {

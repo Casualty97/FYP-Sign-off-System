@@ -2,6 +2,7 @@
 // The visitor path check (server.js only): every pathCheckEverySeconds (AIOps settings, 5 minutes by default) the server
 // tries what a visitor's kiosk needs, in order: the start screen, a database write and read, the questions, saving a
 // test sign off that is undone straight away (saveCheck.js), and mail.
+// When the database stops answering, or answers again, a check runs at once (databaseWatch.js).
 // The last 24 hours of runs stay in memory for the fault rules and the page's newest run, and every run is also saved
 // in maintenance_checks (checksLog.js) for the week count and the Health checks lane of the timeline. A run prints
 // nothing and writes no audit row.
@@ -10,6 +11,7 @@ const probes = require('./probes');
 const { detectPath } = require('./detector');
 const saveCheck = require('./saveCheck');
 const dependencies = require('./dependencies');
+const { createDatabaseWatch } = require('./databaseWatch');
 
 const FIRST_RUN_DELAY_MS = 60 * 1000;
 const TIMER_MS = 30 * 1000;
@@ -18,6 +20,8 @@ const DEFAULT_EVERY_SECONDS = 300;
 const KEEP_FAULTS = 50;
 // a step that has not finished well after its own 5 s limit counts as no answer
 const STEP_GUARD_MS = probes.STEP_TIMEOUT_MS + 1000;
+// A database step that failed is tried once more, this long after it began: a hiccup of a few seconds is no fault
+const SECOND_LOOK_MS = 6 * 1000;
 
 // in this order, from the one table of parts and steps (dependencies.js, which the Maintenance page reads too); a step
 // whose part is down is skipped ("needs the database"), so it adds no second problem. Only a part's own check marks the
@@ -30,8 +34,9 @@ const worst = (states) => states.reduce((w, s) => ((RANK[s] || 0) > (RANK[w] || 
 
 // steps: { start, db, questions, save, mail }, each a function that answers a step result (probes.js); the tests hand in fakes
 // onRun gets every finished run (checksLog.save on the server); a failure there never stops the check
+// isDown: true while the database is known to be down (databaseWatch.js), so its step is not tried twice then
 // onFault is called and waited for when nothing can be saved any more by the check, before the time of that is noted
-function createRunner({ steps = null, now = () => Date.now(), getSettings = () => ({}), getQuiet = () => ({}), getWall = null, onRun = () => {}, onFault = () => {}, firstRunDelayMs = FIRST_RUN_DELAY_MS, stepGuardMs = STEP_GUARD_MS } = {}) {
+function createRunner({ steps = null, now = () => Date.now(), getSettings = () => ({}), getQuiet = () => ({}), getWall = null, onRun = () => {}, onFault = () => {}, isDown = () => false, wait = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); }), firstRunDelayMs = FIRST_RUN_DELAY_MS, stepGuardMs = STEP_GUARD_MS } = {}) {
     const state = { started: false, timer: null, steps, runs: [], inFlight: null, firstAt: null, lastStartAt: null, passedAt: null, fault: null, endedFaults: [] };
 
     const everySeconds = () => {
@@ -68,7 +73,14 @@ function createRunner({ steps = null, now = () => Date.now(), getSettings = () =
             let r;
             if (missing) r = { state: 'skipped', ms: null, summary: `Not checked: needs ${PART_NAME[missing]}`, detail: null };
             else if (before) r = { state: 'skipped', ms: null, summary: `Not checked: the ${dependencies.stepOf(before).label.toLowerCase()} step failed`, detail: null };
-            else r = await guarded(step, trigger);
+            else {
+                const began = performance.now();
+                r = await guarded(step, trigger);
+                if (step.key === 'db' && r.state === 'down' && !isDown()) {
+                    await wait(Math.max(0, SECOND_LOOK_MS - (performance.now() - began)));
+                    r = await guarded(step, trigger);
+                }
+            }
             if (r.state === 'down' && step.own) step.needs.forEach((part) => down.add(part));
             else if (r.state === 'down') failed.add(step.key);
             results.push({ key: step.key, label: step.label, state: r.state, ms: Number.isFinite(r.ms) ? r.ms : null, summary: String(r.summary || ''), detail: r.detail === undefined ? null : r.detail });
@@ -96,6 +108,13 @@ function createRunner({ steps = null, now = () => Date.now(), getSettings = () =
                 .finally(() => { state.inFlight = null; });
         }
         return state.inFlight;
+    }
+
+    // A run that is still going can have asked the database before its answer changed. It is enough when its steps show the
+    // change (shows), or else another run follows it
+    async function runFresh(options, shows) {
+        const going = state.inFlight && await state.inFlight;
+        return going && shows(going) ? going : runNow(options);
     }
 
     // the timer looks every 30 s whether a run is due, so a new interval in the settings applies within 30 s
@@ -221,8 +240,17 @@ function createRunner({ steps = null, now = () => Date.now(), getSettings = () =
         };
     }
 
-    return { start, stop, runNow, status, overview, lastRun, pathInput, endedFaults: () => state.endedFaults, alarms, isStarted: () => state.started };
+    return { start, stop, runNow, runFresh, status, overview, lastRun, pathInput, endedFaults: () => state.endedFaults, alarms, isStarted: () => state.started };
 }
+
+// The database stopped answering, or answers again: a check runs at once, so the pages say it now and not at the next regular
+// check. Once it is back the anomaly detection looks too, so its incident says that the outage is over when the pages do
+const checkAgain = (shows) => runner.runFresh({ trigger: 'database' }, shows);
+const watch = createDatabaseWatch({
+    ask: async () => (await require('./localView').ping()).answers,
+    onDown: () => checkAgain((run) => run.steps.some((step) => step.key === 'db' && step.state === 'down')),
+    onBack: () => checkAgain((run) => run.steps.every((step) => step.state !== 'down')).then(() => require('../aiops/engine').runNow())
+});
 
 // with the level the detection learned from False alarm answers, the same one the incidents use (engine.js effective())
 const runner = createRunner({
@@ -232,6 +260,7 @@ const runner = createRunner({
     },
     getQuiet: () => require('../aiops/engine').quiet(),
     getWall: () => require('./wallPresence').state(),
+    isDown: watch.isDown,
     onRun: (entry) => require('./checksLog').save(entry),
     // a warning about sign offs that stands now goes on after the fault, so the ones that were not saved by now are read once more
     onFault: () => require('./realSaves').now()
@@ -261,6 +290,7 @@ function startOnServer({ port, host, cert }) {
         save: ({ trigger }) => save.run({ trigger }),
         mail
     });
+    watch.start(FIRST_RUN_DELAY_MS);
     require('./wallPresence').start();
     // the first overview after a start then finds its two database connections open
     require('./checksLog').warm();

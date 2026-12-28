@@ -149,11 +149,11 @@ function createSaveCheck({ save, withTransaction, pool, readConfig, validate, sc
         return result('ok', ms, 'A test sign off was saved and undone', { preset: built.preset, answers: questions.length });
     }
 
-    // trigger 'button' (Check now) and 'fix' (the check after a kiosk fix, aiops/verifyFix.js) always save again; the
-    // timer uses a pass from the last hour, unless a real sign off was not saved since then
+    // trigger 'button' (Check now), 'fix' (the check after a kiosk fix, aiops/verifyFix.js) and 'database' (it answers again, or
+    // it stopped answering, databaseWatch.js) always save again; the timer uses a pass from the last hour, unless a real sign off was not saved since then
     async function runSave({ trigger } = {}) {
         const age = last ? now() - last.at : -1; // below 0: the clock was set back, so nobody knows how old the pass is
-        if (last && last.result.state === 'ok' && trigger !== 'button' && trigger !== 'fix' && age >= 0 && age < everyMs && !(await failedSince(last.at))) {
+        if (last && last.result.state === 'ok' && !['button', 'fix', 'database'].includes(trigger) && age >= 0 && age < everyMs && !(await failedSince(last.at))) {
             return { ...last.result, ms: null, summary: `${last.result.summary} at ${clock(last.at)}`, detail: { ...last.result.detail, reused: true } };
         }
         if (running) return result('down', null, 'The last save check has still not finished');

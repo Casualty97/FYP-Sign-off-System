@@ -129,7 +129,7 @@ const maintenanceVerdict = (() => {
     // The server decides what may be claimed (readiness.js), and only the words are made here. An answer that does not
     // belong to the run on the page claims nothing
     const SUBJECT = { start: 'the start screen', db: 'the database', questions: 'the questions', save: 'saving a sign off', mail: 'email' };
-    const OLD_ANSWER_MS = 3 * 60000; // the header button asks every minute, the page more often
+    const OLD_ANSWER_MS = 3 * 60000; // the header button asks every 20 seconds, the page more often
     const readinessOf = (o) => (o.readiness && o.readiness.runAt === (o.lastRun ? o.lastRun.at : null) ? o.readiness : {});
     function claim(o, now) {
         const r = readinessOf(o), tab = r.tablets || {}, last = toMs(tab.lastAt), missing = r.noAnswer || [];
