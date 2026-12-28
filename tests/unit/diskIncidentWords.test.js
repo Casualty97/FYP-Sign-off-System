@@ -90,7 +90,7 @@ test('a rise that the averages do not show any more is told by the time that is 
     const ask = (used, total) => {
         const points = Array.from({ length: 30 * 24 }, (_, i) => ({ t: SAT - (30 * 24 - i) * HOUR, v: Math.round(used((30 * 24 - i) / 24) * 10) / 10 })), series = points.slice(-7 * 24).map((p) => ({ t: p.t, v: p.v / total * 100 }));
         const now = SAT - 10 * MINUTE;
-        return { page: atNow(diskOutlook(points, total, now), now), ...detectors.runAll({ now, disk: { points, totalGb: total, percent: series.at(-1).v, readAt: now }, driftSeries: { memory: [], disk: series } }, { detectors: { ...off, drift: { enabled: true, sensitivity: 3 } } }) };
+        return { page: { ...atNow(diskOutlook(points, total, now), now), points }, ...detectors.runAll({ now, disk: { points, totalGb: total, percent: series.at(-1).v, readAt: now }, driftSeries: { memory: [], disk: series } }, { detectors: { ...off, drift: { enabled: true, sensitivity: 3 } } }) };
     };
     // 4 GB a day, and 20 GB were cleaned up 2 days ago: the forecast still says that it is full within 14 days
     const cleaned = ask((d) => 235 - 4 * d + (d > 2 ? 20 : 0), 250), told = cleaned.says[RISE];
@@ -103,6 +103,13 @@ test('a rise that the averages do not show any more is told by the time that is 
     const steady = ask((d) => (d < 1 ? 235 - 3 * d : 236 - 4 * d), 250).anomalies[0]; // the last day a bit slower, so the forecast is sooner
     assert.match(steady.explanation, /may be full in about 4 days\.$/);
     assert.doesNotMatch(steady.explanation, little);
+    // a copy is told once: as not counted yet, and once its day is over as the jump that is no part of the growth
+    const copied = (hoursAgo) => { const { page } = ask((d) => 460 - 0.2 * d - (d > hoursAgo / 24 ? 30 : 0), 500), full = detectors.detectDisk({ points: page.points, totalGb: 500, percent: 92, now: SAT - 10 * MINUTE }); return [page.lately.told, full.explanation]; };
+    const [first, later] = [copied(5), copied(20)];
+    assert.deepEqual([first[0], later[0]], [false, true]);
+    assert.match(first[1], / 30 GB came in the last 24 hours\. That is not counted yet\.$/);
+    assert.doesNotMatch(later[1], /not counted yet/);
+    assert.match(later[1], /30 GB/);
 });
 
 test('an incident about memory keeps the words and the numbers of its worst moment', async () => {

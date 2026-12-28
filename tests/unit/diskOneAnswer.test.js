@@ -27,7 +27,7 @@ const page = (files, give, box) => vm.runInNewContext(files.map((f) => read('fro
 const quiet = { log() {}, error() {}, debug() {} };
 const card = page(['maintenanceTimeline.js'], 'mtlDisk, mtlDiskNews, mtlDiskSoon, mtlWindow, mtlRoom, mtlWin, mtlRoomState', { mtClamp: (v, lo, hi) => Math.max(lo, Math.min(hi, v)), uiIcon: () => '', INCIDENTS_LIST_LIMIT: 500, miEsc: String, sessionStorage: { getItem: () => 'system_admin' } });
 const shown = {};
-const hardware = page(['hardware.js'], 'renderHardwareForecast, hardwareForecastInfo, hardwareForecastFacts, setMode: (m) => { hardwareMode = m; }, underGraph: () => hardwareDiskForecastText', {
+const hardware = page(['hardware.js'], 'renderHardwareForecast, hardwareDiskLeftOut, hardwareForecastInfo, hardwareForecastFacts, setMode: (m) => { hardwareMode = m; }, underGraph: () => hardwareDiskForecastText', {
     document: { addEventListener() {}, getElementById: (id) => (shown[id] = shown[id] || {}) }, window: { addEventListener() {} }, localStorage: { getItem: () => null }, console: quiet, escapeHtmlSafe: String
 });
 const facts = page(['incidents.js'], 'incidentFacts', { document: { addEventListener() {}, getElementById: () => null }, window: { addEventListener() {} }, localStorage: { getItem: () => null }, sessionStorage: { getItem: () => null }, console: quiet });
@@ -153,6 +153,9 @@ test('the growth and the 24 hours on the Hardware page go by the speed of the an
     const goesOn = /The next hours of readings show whether it goes on/;
     assert.match((await places(WORLDS['the PC was off for a night'])).out['Maintenance: the card'], goesOn);
     assert.doesNotMatch(out['Maintenance: the card'], goesOn);
+    // on a PC with office hours the newest 24 hours of readings are not the last 24 hours
+    const leftOut = (inDays) => hardware.hardwareDiskLeftOut({ left: { kind: 'days' }, lately: { gb: 20.4, inDays, told: false } });
+    assert.deepEqual([leftOut(1), leftOut(3.1)], [' Not counted: 20 GB of the last 24 hours.', ' Not counted: 20 GB of the newest 24 hours of readings.']);
 });
 
 test('a day that is a year away has its year, and a small amount is not 0 GB', async () => {

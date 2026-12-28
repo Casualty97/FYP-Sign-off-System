@@ -154,6 +154,11 @@ test('the speed of the newest 24 hours leads while it goes on, and a copy that i
     // and a log that began this morning counts with what it brought today, not less
     const today = told((t) => 400 + 0.3 * (t - sgt('16T00:00')) / DAY + Math.max(0, (t - sgt('16T09:00')) / HOUR), sgt('16T16:30'), office);
     assert.ok(today.disk.newestGb >= 7 && today.led === 'rise', JSON.stringify([today.disk.newestGb, today.led]));
+    // the same on a Monday, with 1 GB on every day before it, and when 20 GB were freed on Friday afternoon
+    const log = (t) => 400 + (t - sgt('14T00:00')) / DAY + 4 * Math.max(0, (t - sgt('14T09:00')) / HOUR), since = told(log, sgt('14T11:50'), office);
+    assert.ok(since.disk.newestGb >= 7, String(since.disk.newestGb));
+    const freed = told((t) => log(t) + (t < sgt('11T15:00') ? 20 : 0), sgt('14T11:50'), office);
+    assert.deepEqual([freed.left.kind, freed.disk.lately.gb >= 7], ['now', true], JSON.stringify(freed.disk.lately));
 });
 
 test('an old speed never hides a date that is over, and its date does not lie in the past', () => {
