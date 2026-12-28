@@ -326,8 +326,10 @@ The commands below are for a development copy. On an installed kiosk, replace `n
    'ENCRYPTION_KEY', 'DB_HOST', 'DB_PORT', 'DB_USER', 'DB_PASSWORD', 'DB_NAME' | Where-Object { Test-Path "Env:$_" }
    ```
 
-2. Make the backup, today. On an installed kiosk run `C:\RPXperienceKiosk\app\export-data.cmd`. It asks for a
-   passphrase and writes one file to the Desktop (`scripts/install/package/Export-KioskData.ps1`). On a development
+2. Make the backup, today. On an installed kiosk close the kiosk first: click into its window on the taskbar and press
+   Ctrl+C. Sign offs after the copy are not in the backup. Then run `C:\RPXperienceKiosk\app\export-data.cmd`. It asks
+   for a passphrase and writes one file to the Desktop (`scripts/install/package/Export-KioskData.ps1`). At the end it
+   must say that every sign off is in the file. On a development
    copy make a dump with the same options the installer uses (`Backup-KioskDatabase` in `KioskCommon.ps1`). Put a
    folder that only the owner can read in place of `BACKUP_FOLDER`. The client asks for the root password:
 
