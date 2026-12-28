@@ -112,6 +112,93 @@ test('an answer that comes after another sheet was opened is dropped, and so is 
     assert.equal(words(p.past()), 'The server has another record under this link now. Open the sign off again to see this part.');
 });
 
+// a sheet whose clock can be put on: minutes after it was opened. told: the line under the second heading
+function aging() {
+    const p = sheet(), start = Date.now();
+    p.later = (minutes) => { p.run('Date.now = () => ' + (start + minutes * MIN)); p.paint(); };
+    p.hidden = (yes) => p.run("document.visibilityState = '" + (yes ? 'hidden' : 'visible') + "'");
+    p.told = () => words(p.past().split('<h4>What happened after</h4>')[1].split('</p>')[0]);
+    p.later(0);
+    return p;
+}
+const readAt = (minutes, more = {}) => answer(row(), { at: T0 + 75 + minutes * MIN, data: { ...answer().data, to: T0 + 75 + Math.min(minutes, 60) * MIN, ...more } });
+const fault = (closed) => ({ id: 5, title: 'Kiosk server not reachable', detector: 'services', kind: 'down', subject: 'kiosk', severity: 'critical', since: T0 + 2 * MIN, events: [], stretches: [{ id: 1, from: T0 + 3 * MIN, to: closed, began: T0 + 2 * MIN, during: false, title: 'Kiosk server not reachable', severity: 'critical' }] });
+
+test('an open sheet asks again every 5 minutes until the hour after the sign off was read, and an old answer never says "now"', async () => {
+    const p = aging();
+    p.show(row());
+    await p.asks[0].ok(readAt(6));
+    assert.equal(p.told(), 'Until now, 10:36 am.');
+    p.later(1.9);
+    assert.equal(p.told(), 'Until now, 10:36 am.');
+    p.later(2);
+    assert.deepEqual([p.told(), /\bnow\b/.test(words(p.past().split('<h4>What happened after</h4>')[1])), p.asks.length], ['Until 10:36 am, when this was read.', false, 1]);
+    p.later(4.9);
+    assert.equal(p.asks.length, 1);
+    p.hidden(true);
+    p.later(5);
+    assert.equal(p.asks.length, 1, 'not while nobody can see the page');
+    p.hidden(false);
+    p.later(5.1);
+    p.later(5.2);
+    assert.deepEqual([p.asks.length, p.told(), p.past().includes('Reading ')], [2, 'Until 10:36 am, when this was read.', false], 'once, and the old answer stays meanwhile');
+    // a reading that failed keeps the old answer with its own time, and the next one comes 5 minutes later
+    const before = p.past();
+    await p.asks[1].no();
+    assert.deepEqual([p.past() === before, p.past().includes('Try again')], [true, false]);
+    p.later(10);
+    assert.equal(p.asks.length, 2);
+    p.later(10.1);
+    assert.equal(p.asks.length, 3);
+    p.click('how-after');
+    await p.asks[2].ok(readAt(16));
+    assert.deepEqual([p.told(), p.past().includes('<details class="rf-steps" open')], ['Until now, 10:46 am.', true], 'the folds stay as they are');
+    // read before the hour was over: once more after it, and then never again
+    p.later(65);
+    await p.asks[3].ok(readAt(71));
+    assert.equal(p.told(), 'Until 11:30 am.');
+    p.later(200);
+    assert.deepEqual([p.asks.length, p.told()], [4, 'Until 11:30 am.']);
+});
+
+test('while a fault in the answer is still open the sheet asks again too, and tells when it was read', async () => {
+    const p = aging();
+    p.show(row());
+    await p.asks[0].ok(readAt(90, { incidents: [fault(null)] }));
+    assert.deepEqual([p.told(), words(p.past()).includes('is not closed')], ['Until 11:30 am.', true]);
+    p.later(3);
+    assert.equal(p.told(), 'Until 11:30 am. Read at 12:00 pm.', '"is not closed" is only so for the time when it was read');
+    p.later(5);
+    await p.asks[1].ok(readAt(95, { incidents: [fault(T0 + 93 * MIN)] }));
+    p.later(60);
+    assert.deepEqual([p.asks.length, p.told(), words(p.past()).includes('is not closed')], [2, 'Until 11:30 am.', false]);
+    // a clock of this PC that was put back does not stop it
+    p.show(row());
+    await p.asks[2].ok(readAt(96, { incidents: [fault(null)] }));
+    p.later(-60);
+    assert.deepEqual([p.asks.length, p.told()], [4, 'Until 11:30 am. Read at 12:06 pm.']);
+    // a sheet that was closed in between gets nothing any more
+    const old = p.past();
+    p.run('rf.openId = null');
+    await p.asks[3].ok(readAt(97));
+    p.later(120);
+    assert.deepEqual([p.asks.length, p.past()], [4, old]);
+});
+
+test('which answers can still change, and only the newest question counts', async () => {
+    const p = aging(), changes = (a) => p.run('signOffPast.canChange(' + JSON.stringify(a) + ')'), of = (stretch) => changes(readAt(90, { incidents: [{ ...fault(null), stretches: [{ ...fault(null).stretches[0], ...stretch }] }] }));
+    assert.deepEqual([changes(readAt(59.9)), changes(readAt(60)), changes({ at: 1, moment: null }), changes(readAt(90, { incidents: null }))], [true, false, false, false]);
+    assert.deepEqual([of({}), of({ to: T0 + 80 * MIN }), of({ past: true })], [true, false, false], 'an outage without an end in the record is not open');
+    // the clock of this PC was put on while a question is on its way
+    p.show(row());
+    await p.asks[0].ok(readAt(1));
+    p.later(5);
+    p.later(300);
+    await p.asks[2].ok(readAt(40));
+    await p.asks[1].ok(readAt(6));
+    assert.deepEqual([p.asks.length, p.told()], [3, 'Until now, 11:10 am.']);
+});
+
 test('when it cannot be read: one line and "Try again", which keeps its place until the new answer is there', async () => {
     const p = sheet();
     p.show(row());
@@ -287,7 +374,7 @@ test('the clock of this PC changes nothing in the two parts, and the page loads 
     assert.match(words(before), / What happened after Until now, 10:50 am\. /);
     p.run('Date.now = () => 0');
     p.paint();
-    assert.equal(p.past(), before);
+    assert.equal(p.past(), before.replace(/Until now, (10:50.am)\./, 'Until $1, when this was read.').replace(/Until now, (10:50.am), no/, 'Until $1 no'), 'it only knows no more how old the answer is');
     const page = fs.readFileSync(path.join(ROOT, 'frontend/admin/admin.html'), 'utf8'), place = (name) => page.indexOf('/admin/js/' + name + '.js');
     assert.ok(place('maintenancePlayback') > 0 && place('signOffPast') > place('maintenancePlayback') && place('signOffPast') > place('maintenanceVerdict'));
 });

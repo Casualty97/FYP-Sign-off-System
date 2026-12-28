@@ -331,7 +331,8 @@ const signOffPast = (() => {
         // one kind of check that did not come: the others say until when somebody looked
         const missing = data.health === null ? 'System Health' : data.walks === null ? 'visitor path' : '', NONE = missing ? 'No other check' : 'No check';
         if (!nobody && missing) out.push(`The ${missing} checks after it could not be read, so a failed one may be missing here.`);
-        if (!nobody) out.push(`Until ${open >= now ? 'now, ' : ''}${clock(open, T)}${open >= now ? ',' : ''} no ${some ? 'other ' : ''}fault was found.`);
+        const present = open >= now && !told.old;
+        if (!nobody) out.push(`Until ${present ? 'now, ' : ''}${clock(open, T)}${present ? ',' : ''} no ${some ? 'other ' : ''}fault was found.`);
         // the path checks since then have used an older save test again
         const saves = list(data.walks).filter((w) => w.t > T && w.t <= to).flatMap((w) => list(w.steps).filter((s) => s.key === 'save'));
         if (!nobody && told.failed && saves.length && saves.every((s) => s.state === 'ok' && !(time(s.testedAt) > T))) {
@@ -353,22 +354,26 @@ const signOffPast = (() => {
 
     // "What happened after", oldest first: [{ label, at, text, tone, proof }], a fault also with its name and id. The last line
     // says until when somebody looked. Lines without a time stand before it
-    function afterList(t, around) {
+    function afterList(t, around, old = false) {
         const m = momentOf(t), faults = faultsAfter(t, around.data, m.at), lines = faults.lines.concat(failedAfter(around.data, m.at, around.at, faults.told));
-        return ownAfter(t, m, around.id, around.at).concat(lines).sort((a, b) => (a.at ?? Infinity) - (b.at ?? Infinity) || 0).concat(lookedUntil(around.data, m.at, around.at, { lines: lines.length, found: faults.found, failed: failedAnswer(t) }));
+        return ownAfter(t, m, around.id, around.at).concat(lines).sort((a, b) => (a.at ?? Infinity) - (b.at ?? Infinity) || 0).concat(lookedUntil(around.data, m.at, around.at, { lines: lines.length, found: faults.found, failed: failedAnswer(t), old }));
     }
 
+    // Whether a later answer can say more: the hour after the sign off was not over, or a fault was still open
+    const isOpen = ({ incidents }) => list(incidents).some((inc) => list(inc.stretches).some((s) => !s.past && s.to === null));
+    const canChange = ({ at: read, moment, data }) => !!moment && (read - moment.at < AFTER_MS || isOpen(data));
+
     // Both parts with their headings, for an answer that is about the open journey (notThis). The times are the ones of the row and
-    // of the answer, because the clock of this PC can be wrong and the sheet can stay open for hours
-    function parts(t, around) {
-        const m = momentOf(t), T = m.at, then = thenLines(t, around), after = afterList(t, around), { to } = around.data;
-        const end = `Until ${to >= around.at ? 'now, ' : ''}${clock(to, T)}`, later = after.some((l) => l.at > to), went = m.kind === 'answered' ? 'the answer went out' : 'the sign off arrived';
+    // of the answer, because the clock of this PC can be wrong. old: the answer was read a while ago, so nothing in it is "now"
+    function parts(t, around, old = false) {
+        const m = momentOf(t), T = m.at, then = thenLines(t, around), after = afterList(t, around, old), { to } = around.data, read = to >= around.at;
+        const end = `Until ${read && !old ? 'now, ' : ''}${clock(to, T)}${read && old ? ', when this was read' : ''}`, since = old && !read && isOpen(around.data) ? ` Read ${at(around.at, T)}.` : '', later = after.some((l) => l.at > to), went = m.kind === 'answered' ? 'the answer went out' : 'the sign off arrived';
         const how = [`Only what the kiosk had found out by ${of(T, T)} counts here, the time ${went}. What was written down later stands under "What happened after".`,
             after.some((l) => l.id) ? 'Whether a fault was there at this sign off comes from its times. It does not say that one led to the other.' : ''];
         return [{ key: 'then', title: `Known at ${clock(T, T)}`, sub: `What the kiosk had found out when ${went}.`, lines: then, how: how[0] },
-            { key: 'after', title: 'What happened after', sub: `${end}${later ? ', and what came later about this sign off' : ''}.`, lines: after.map((l) => ({ ...l, label: l.at === null ? l.label : clock(l.at, T) })), how: how[1] }];
+            { key: 'after', title: 'What happened after', sub: `${end}${later ? ', and what came later about this sign off' : ''}.${since}`, lines: after.map((l) => ({ ...l, label: l.at === null ? l.label : clock(l.at, T) })), how: how[1] }];
     }
 
-    return { momentOf, notThis, thenLines, afterList, parts };
+    return { momentOf, notThis, canChange, thenLines, afterList, parts };
 })();
 // <Jun Kai end>

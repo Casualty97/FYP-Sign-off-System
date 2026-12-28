@@ -13,6 +13,8 @@ const RF_SOON = ['wall-soon', 'landing', 'room-soon', 'on-its-way', 'not-yet']; 
 const RF_LATE_WALL_MS = 3600000; // a wall that was off loads the leaf when it comes on again, hours or weeks later: then the day is told
 const RF_SLOW_POLL_MS = 30000;   // while the live stream is open, a fetch now and then still catches a missed message
 const RF_POLL_MS = 5000;         // without the stream, or while a journey is open (the walls' last load has no message)
+const RF_PAST_MS = 300000;       // the part "What happened after" is read again this often, which is how often a check is saved
+const RF_OLD_MS = 120000;        // an answer that is older than this is not "now" any more
 // the four steps on the server, in order: key, field, name, what happened in that step
 const RF_STAGES = [
     ['line', 'line_ms', 'Line of saves', 'Waited for the saves ahead of it'],
@@ -30,7 +32,7 @@ const rf = {
     asked: null, look: null, way: '', // the open journey: the question to the server, when its own answer was read, and how it was opened
     steps: false, // the four steps of the open journey are unfolded
     play: null, // the row whose moment the playback opens at once the sheet has closed (rfPlayButton)
-    past: null, // what was saved around the open journey: { data, done, again, folds } (rfPast)
+    past: null, // what was saved around the open journey: { data, done, again, folds, asked, read } (rfPast). asked: the newest question, read: the one of data
     mails: new Map(), // feedback number: the email that was sent again from this page, { state: 'sending' | 'took' | 'not', text }
     tree: null, // the line about the newest leaves
     now: null, // where its leaf is and what became of its email: { read, at, leaf, email }, and failed when the newest reading did not work
@@ -53,6 +55,9 @@ function rfDur(ms) {
 }
 // "9.0 s" and "10:02 am" stay on one line
 const rfKeep = (text) => text.replace(/(\d) (?=(?:ms|s|min|am|pm)\b)/g, '$1\u00a0');
+
+// how long ago, also when the clock of this PC was put back since then
+const rfSince = (ms) => Math.abs(Date.now() - ms);
 
 // the time on the server from arrival to the answer, only when all four steps were recorded
 function rfTotal(t) {
@@ -648,7 +653,7 @@ function rfPast(t) {
     // only a reading that failed can be tried again
     if (no) return wrap('<p class="mt-soft">' + miEsc(no) + '</p>' + ((p.done && !p.data) || (p.again && !p.done)
         ? '<p class="mt-soft"><button type="button" class="mt-btn" data-rf="past-again"' + (p.done ? '>Try again' : ' aria-disabled="true">Reading again…') + '</button></p>' : ''));
-    return signOffPast.parts(t, p.data).map((part, i) => {
+    return signOffPast.parts(t, p.data, rfSince(p.read) >= RF_OLD_MS).map((part, i) => {
         const fold = 'how-' + part.key;
         const head = '<h4>' + miEsc(part.title) + '</h4>', play = part.key === 'then' ? rfPlayButton(t) : '';
         return wrap((play ? '<div class="mt-feed-top">' + head + play + '</div>' : head) + '<p class="mt-soft">' + miEsc(part.sub) + '</p><ul class="mt-log is-steps rf-next">' + part.lines.map(rfPastLine).join('') + '</ul>'
@@ -671,20 +676,21 @@ function rfPastLine(l) {
     return '<li' + (l.tone ? ' class="is-' + l.tone + '"' : '') + '><i></i><em>' + miEsc(l.label) + '</em><span>' + text + '</span></li>';
 }
 
-// Reads it once for each opened sheet, when the journey is on the screen. An answer that comes after another sheet was opened is
-// dropped. again: "Try again" was pressed
+// Reads it when the journey is on the screen, and again every 5 minutes while that can still say more. A newer reading that fails keeps the answer before it. An answer that comes after another sheet was opened is dropped.
+// again: "Try again" was pressed
 async function rfAskPast(t, again = false) {
-    if (rf.past && !again) return;
-    const my = rf.past = { again, folds: {} }, stop = new AbortController(), timer = setTimeout(() => stop.abort(), RF_ASK_MS);
+    const had = rf.past, asked = Date.now(), later = !!had && !!had.data && document.visibilityState === 'visible' && rfSince(had.asked) >= RF_PAST_MS && signOffPast.canChange(had.data);
+    if (had && !again && !later) return;
+    const my = rf.past = Object.assign(later ? had : { again, folds: {} }, { asked }), stop = new AbortController(), timer = setTimeout(() => stop.abort(), RF_ASK_MS);
     if (again) rfPaintSheet();
     let data = null;
     try {
         data = await incidentsFetch('/api/admin/twin/around?of=' + encodeURIComponent(rfLink(t)), { cache: 'no-store', signal: stop.signal });
     } catch { /* told in the sheet */ }
     clearTimeout(timer);
-    if (rf.past !== my) return;
+    if (rf.past !== my || my.asked !== asked) return;
     const held = document.activeElement?.dataset?.rf === 'past-again';
-    Object.assign(my, { data, done: true });
+    Object.assign(my, data ? { data, read: asked } : {}, { done: true });
     rfPaintSheet();
     // the keyboard was on "Try again", which is gone now: it goes on from what came in its place
     const next = held && data ? document.querySelector('#mt-journey .rf-past') : null;
