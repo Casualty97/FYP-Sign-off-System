@@ -60,6 +60,20 @@ test('a theme with a colour that is no #hex text is refused, for all pages and f
     for (const value of ['#fff', '#FFFFFF', '#04785780']) assert.equal((await ask('POST', '', { body: { theme_name: 'Ours', theme_data: themeWith(value) } })).status, 200, value);
 });
 
+test('spaces around a colour do not matter, as on the page', async () => {
+    const spaced = themeWith(' #04785780\n');
+    assert.equal((await ask('POST', '', { body: { theme_name: 'Ours', theme_data: spaced } })).status, 200);
+    rows = [rowOf(spaced)];
+    assert.deepEqual((await ask('GET', '/active')).body.theme.theme_data, themeWith('#04785780'), 'the page gets the colour without them');
+    assert.deepEqual((await ask('GET', '')).body.themes[0].theme_data, themeWith('#04785780'));
+});
+
+test('what else a theme says about a page stays, with and without colours of its own', async () => {
+    const theme = { ...COLOURS, 'users-page': { useGlobal: true, note: 'x' }, 'vip-page': { useGlobal: false, colors: { 'button-color': '#047857' } } };
+    rows = [rowOf(theme)];
+    assert.deepEqual((await ask('GET', '/active')).body.theme.theme_data, theme);
+});
+
 test('a theme that holds such a colour already comes back without it, and the page works with what comes back', async () => {
     for (const value of NO_COLOUR) {
         rows = [rowOf(themeWith(value))];

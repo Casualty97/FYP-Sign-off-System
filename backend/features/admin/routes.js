@@ -4464,7 +4464,7 @@ Backup includes all files in the uploads directory.`;
 const isThemeData = (data) => data !== null && typeof data === 'object' && !Array.isArray(data);
 // The same rule as themeSafeColor() of the page. Another value stopped the page of its account at every refresh (a number),
 // or got into the style sheet of the page as it is (a text)
-const isThemeColour = (value) => typeof value === 'string' && /^#(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(value);
+const isThemeColour = (value) => typeof value === 'string' && /^#(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(value.trim());
 const hasColours = (own) => isThemeData(own?.colors); // own: what a theme holds for one page, or for all
 // a damaged theme comes back without colours, and one with a damaged colour without that one: the page opens and the theme can be deleted
 function readThemeData(stored) {
@@ -4472,7 +4472,7 @@ function readThemeData(stored) {
     if (typeof stored === 'string') { try { data = JSON.parse(stored); } catch { data = null; } }
     if (!isThemeData(data)) return {};
     return Object.fromEntries(Object.entries(data).map(([page, own]) => [page, hasColours(own)
-        ? { ...own, colors: Object.fromEntries(Object.entries(own.colors).filter(([, value]) => isThemeColour(value))) } : own]));
+        ? { ...own, colors: Object.fromEntries(Object.entries(own.colors).filter(([, value]) => isThemeColour(value)).map(([key, value]) => [key, value.trim()])) } : own]));
 }
 // the text to save, or null for anything that is no theme. An object nested thousands of levels deep cannot be written
 function writeThemeData(data) {
