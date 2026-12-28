@@ -165,7 +165,7 @@ router.get('/incidents/:id', auth.requireAuth, async (req, res) => {
         const fix = fixOn(incident, conf, newest);
         if (fix) Object.assign(fix, fixRules(incident, fix, events, newest.reopened, conf)); // <Jun Kai/>
         // burst: for a burst of server errors the part they come from and the one next step (maintenance/burst.js), else null
-        const burst = fixes.isTest(incident) ? null : await require('../maintenance/burst').forIncident(incident, events); // <Jun Kai/>
+        const burst = fixes.isTest(incident) ? null : await require('../maintenance/burst').forIncident(incident); // <Jun Kai/>
         const help = playbooks.helpFor(incident, lastAdvice ? lastAdvice.detail : null, { fixKey: fix ? fix.key : null, localAi: settings.localAiOn(conf), burst });
         // started: when its newest opening began. The incident file is read for that opening, so the page can compare the two
         // fixKind: a fix exists for this kind of incident even when it is not on offer (switched off, or resolved)
