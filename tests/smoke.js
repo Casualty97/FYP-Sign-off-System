@@ -115,6 +115,7 @@ async function archiveStep(cookie) {
   const send = (body) => ({ method: 'POST', headers: { 'Content-Type': 'application/json', cookie }, body: JSON.stringify(body) });
   const put = (body) => ({ ...send(body), method: 'PUT' });
   let savedLeaves = null; // the "Leaves on the tree" choice to put back
+  let savedFolder = null; // the archive folder to put back
   let leafId = null;      // the seeded feedback id, whose kept leaf is removed at the end
   let vipName = null;     // the seeded VIP: its name on the VIP list and its visitor row are removed at the end
   let vipUserId = null;
@@ -234,7 +235,7 @@ async function archiveStep(cookie) {
     const leafLabel = nameShown ? 'A. S.' : 'Visitor';
     leafId = row.id;
     const before = new Date(Date.now() + 8 * 3600 * 1000 - 365 * 24 * 3600 * 1000).toISOString().slice(0, 10); // a year ago, as a Singapore date
-    const criteria = { types: ['feedback', 'lostFound'], feedbackBefore: before, lostFoundBefore: before, onlyResolved: false, includePhotos: true, only: { feedbackIds: [row.id, vipFeedback.insertId], lostFoundIds: [reportId] } };
+    const criteria = { leaves: 'initials', types: ['feedback', 'lostFound'], feedbackBefore: before, lostFoundBefore: before, onlyResolved: false, includePhotos: true, only: { feedbackIds: [row.id, vipFeedback.insertId], lostFoundIds: [reportId] } };
     await expect('POST /api/admin/visitor-archive/preview counts the seeded records and leaves the VIP leaf out', `${API}/preview`, (r) => {
       const c = (r.body && r.body.counts) || {};
       return c.feedback === 1 && c.visitors === 1 && c.visitorsDeleted === 1 && c.answers === 1 && c.likes === 1 && c.lostFound === 1 && c.photos === 3 && c.missingPhotos === 0 && c.leaves === 1 && c.leavesNamed === (nameShown ? 1 : 0) && c.vipLeaves === 1 || r.text.slice(0, 200);
@@ -243,7 +244,20 @@ async function archiveStep(cookie) {
       send({ ...criteria, types: ['feedback'], only: { feedbackIds: [vipFeedback.insertId] }, password: ADMIN_PASS, deleteAfter: true }));
 
     archiveDir = fs.mkdtempSync(path.join(process.env.RUNNER_TEMP || os.tmpdir(), 'kiosk-archive-'));
-    const started = await get(`${API}/runs`, send({ ...criteria, password: ADMIN_PASS, deleteAfter: true, folder: archiveDir }));
+    await expect('POST /api/admin/visitor-archive/runs takes no folder from the request', `${API}/runs`, (r) => r.status === 400 && r.body && r.body.field === 'folder' || r.text.slice(0, 160), send({ ...criteria, password: ADMIN_PASS, deleteAfter: true, folder: archiveDir }));
+    // the folder of a developer may be on a drive that is away. Then it could not be put back, so nothing is changed
+    const nowSaved = await get(`${API}/folder-check`, send({ saved: true }));
+    check(nowSaved.body && nowSaved.body.folder && !nowSaved.body.folder.problem, 'POST /api/admin/visitor-archive/folder-check writes into the saved folder', nowSaved.text.slice(0, 160));
+    if (!nowSaved.body || !nowSaved.body.folder || nowSaved.body.folder.problem) return;
+    savedFolder = overview.body.settings.folder;
+    // a path that leads to a file is refused, and the settings from before are back in the file of the real server
+    const noFolder = path.join(archiveDir, 'a file');
+    fs.writeFileSync(noFolder, 'x');
+    await expect('PUT /api/admin/visitor-archive/settings refuses a path that leads to a file', `${API}/settings`, (r) => r.status === 400 && r.body && r.body.field === 'folder' && /Nothing was saved, so the archive folder is still /.test(r.body.error) || r.text.slice(0, 200), put({ folder: noFolder, leaves: 'remove' }));
+    await expect('GET /api/admin/visitor-archive/overview still has the settings from before', `${API}/overview`, (r) => r.body && r.body.settings && r.body.settings.folder === savedFolder && r.body.settings.leaves === 'initials' || r.text.slice(0, 160), { headers: { cookie } });
+    fs.rmSync(noFolder);
+    await expect('PUT /api/admin/visitor-archive/settings saves the new folder and writes into it', `${API}/settings`, (r) => r.body && r.body.success === true && r.body.settings.folder === archiveDir && !!r.body.folder && !!r.body.folder.testedAt && !fs.readdirSync(archiveDir).length || r.text.slice(0, 160), put({ folder: archiveDir }));
+    const started = await get(`${API}/runs`, send({ ...criteria, password: ADMIN_PASS, deleteAfter: true }));
     const runId = started.body && started.body.runId;
     check(started.status === 202 && runId, `POST /api/admin/visitor-archive/runs starts the archive (${started.status})`, !runId && started.text.slice(0, 160));
     if (!runId) return;
@@ -261,6 +275,9 @@ async function archiveStep(cookie) {
       const listed = ((r.body && r.body.runs) || []).find((item) => item.id === runId);
       return listed && listed.counts && listed.counts.leavesKept === 1 || r.text.slice(0, 200);
     }, { headers: { cookie } });
+    const folderBack = await get(`${API}/settings`, put({ folder: savedFolder }));
+    check(folderBack.body && folderBack.body.success === true && folderBack.body.settings.folder === savedFolder, 'the archive folder is put back', folderBack.text.slice(0, 160));
+    if (folderBack.body && folderBack.body.success === true) savedFolder = null;
     if (savedLeaves) {
       const restored = await get(`${API}/settings`, put({ leaves: savedLeaves }));
       check(restored.body && restored.body.success === true && restored.body.settings.leaves === savedLeaves, `the "Leaves on the tree" setting is put back (${savedLeaves})`, restored.text.slice(0, 160));
@@ -371,6 +388,7 @@ async function archiveStep(cookie) {
   } finally {
     // a step that stopped early still puts the setting back, and the seeded leaf never stays on a developer's tree
     if (savedLeaves) await get(`${API}/settings`, put({ leaves: savedLeaves })).catch(() => {});
+    if (savedFolder !== null) await get(`${API}/settings`, put({ folder: savedFolder })).catch(() => {});
     if (leafId) await conn.query('DELETE FROM archived_leaves WHERE feedback_id = ?', [leafId]).catch(() => {});
     if (vipUserId) await conn.query('DELETE FROM feedback WHERE user_id = ?', [vipUserId]).then(() => conn.query('DELETE FROM users WHERE id = ?', [vipUserId])).catch(() => {});
     if (vipName) await conn.query('DELETE FROM vip_management WHERE name = ?', [vipName]).catch(() => {});
@@ -584,6 +602,7 @@ async function archiveStep(cookie) {
       await expect('GET /api/pledgeboard/admin/pledges with the session', `${BASE}/api/pledgeboard/admin/pledges`, (r) => r.body && r.body.success === true && Array.isArray(r.body.pledges) || r.text.slice(0, 160), { headers: { cookie } }); // <Jun Kai/>
       await expect('GET /api/admin/health with the session', `${BASE}/api/admin/health?all=1`, (r) => r.body && r.body.success === true && r.body.health && Array.isArray(r.body.health.checks) && r.body.health.checks.length >= 6 || r.text.slice(0, 160), { headers: { cookie } });
       // <Jun Kai start>
+      await expect('the database answers whether a saved mail account got lost', `${BASE}/api/admin/health?all=1`, (r) => r.body.health.checks.some((c) => c.key === 'email' && c.detail.code !== 'not-checked') || r.text.slice(0, 160), { headers: { cookie } });
       await expect('GET /api/admin/health/history with the session', `${BASE}/api/admin/health/history`, (r) => r.body && r.body.success === true && (r.body.history === null || (r.body.history.slots === 48 && typeof r.body.history.checks === 'object')) || r.text.slice(0, 160), { headers: { cookie } });
       await expect('GET /api/admin/email/status with the session (no password in it)', `${BASE}/api/admin/email/status`, (r) => r.body && r.body.success === true && typeof r.body.status === 'object' && !/"pass"/.test(r.text) || r.text.slice(0, 160), { headers: { cookie } });
       await expect('GET /api/admin/email/preview builds the thank-you email without sending it', `${BASE}/api/admin/email/preview`, (r) => r.body && r.body.success === true && /<html|<div|<table/i.test(r.body.preview.html || '') || r.text.slice(0, 160), { headers: { cookie } });
@@ -608,7 +627,7 @@ async function archiveStep(cookie) {
       await expect('GET /api/admin/aiops/status with the session', `${BASE}/api/admin/aiops/status`, (r) => r.body && r.body.success === true && !!r.body.status && Array.isArray(r.body.status.detectors) && r.body.status.detectors.length === 8 && typeof r.body.status.enabled === 'boolean' || r.text.slice(0, 160), { headers: { cookie } });
       await expect('GET /api/admin/aiops/settings with the session', `${BASE}/api/admin/aiops/settings`, (r) => r.body && r.body.success === true && !!r.body.settings && !!r.body.settings.detectors && !!r.body.settings.detectors.spike && typeof r.body.settings.detectors.spike.sensitivity === 'number' && Array.isArray(r.body.detectors) && r.body.detectors.length === 8 || r.text.slice(0, 160), { headers: { cookie } });
       await expect('GET /api/admin/aiops/incidents?status=all with the session', `${BASE}/api/admin/aiops/incidents?status=all`, (r) => r.body && r.body.success === true && Array.isArray(r.body.incidents) || r.text.slice(0, 160), { headers: { cookie } });
-      await expect('GET /api/admin/aiops/reliability with the session', `${BASE}/api/admin/aiops/reliability?days=7`, (r) => r.body && r.body.success === true && r.body.rulesVersion === 3 && Array.isArray(r.body.days) || r.text.slice(0, 160), { headers: { cookie } });
+      await expect('GET /api/admin/aiops/reliability with the session', `${BASE}/api/admin/aiops/reliability?days=7`, (r) => r.body && r.body.success === true && r.body.rulesVersion === 4 && Array.isArray(r.body.days) || r.text.slice(0, 160), { headers: { cookie } });
       // <Jun Kai start> the visitor path check: its state, the page overview, and one real run of every step on this server
       await expect('GET /api/admin/maintenance/status with the session', `${BASE}/api/admin/maintenance/status`, (r) => r.body && r.body.success === true && !!r.body.status && ['ok', 'warn', 'down', 'unknown'].includes(r.body.status.state) && r.body.status.everySeconds === 300 && Array.isArray(r.body.status.faults) || r.text.slice(0, 160), { headers: { cookie } });
       await expect('GET /api/admin/maintenance/overview with the session', `${BASE}/api/admin/maintenance/overview`, (r) => r.body && r.body.success === true && !!r.body.overview && r.body.overview.steps.length === 5 && !!r.body.overview.line && r.body.overview.line.blocks.length === 56 || r.text.slice(0, 160), { headers: { cookie } });
@@ -616,6 +635,12 @@ async function archiveStep(cookie) {
         const steps = r.body && r.body.run && Array.isArray(r.body.run.steps) ? Object.fromEntries(r.body.run.steps.map((step) => [step.key, step])) : null;
         return (r.body && r.body.success === true && steps && steps.start.state === 'ok' && steps.db.state === 'ok' && steps.save && steps.save.state === 'ok' && r.body.status.lastRun.at === r.body.run.at) || (steps && steps.save ? 'save step: ' + steps.save.state + ', ' + steps.save.summary + ' | ' : '') + r.text.slice(0, 300);
       }, { method: 'POST', headers: { 'Content-Type': 'application/json', cookie }, body: '{}' });
+      // the newest sign offs of visitors: both statements ran on this database. A first read slower than 1.5 s comes with a later answer
+      const askSaves = async () => { const r = await get(`${BASE}/api/admin/maintenance/status`, { headers: { cookie } }).catch(() => null); return r && r.body && r.body.status && r.body.status.readiness ? r.body.status.readiness.saves : null; };
+      let saves = await askSaves();
+      for (let i = 0; i < 8 && saves && saves.state === 'unread'; i++) { await sleep(1000); saves = await askSaves(); }
+      if (saves && ['saved', 'none', 'unsaved'].includes(saves.state)) pass(`the maintenance status read the newest sign offs (${saves.state})`);
+      else fail(`the maintenance status did not read the newest sign offs: ${JSON.stringify(saves)}`);
       // the week count comes from the table of migration 016, and the kiosk server fault is null or an incident
       await expect('GET /api/admin/maintenance/overview carries the week count and the kiosk server fault', `${BASE}/api/admin/maintenance/overview`, (r) => r.body && r.body.success === true && !!r.body.overview.week && typeof r.body.overview.week.checks === 'number' && r.body.overview.week.passed <= r.body.overview.week.checks && 'kioskDown' in r.body.overview && 'kioskQuiet' in r.body.overview || r.text.slice(0, 200), { headers: { cookie } });
       const pbTo = Date.now(), pbFrom = pbTo - 3600000;
@@ -834,6 +859,11 @@ async function archiveStep(cookie) {
           const now = r.body && r.body.trace && r.body.now, said = now && now.leaf && now.email ? `${now.leaf.text} ${now.email.text}` : '';
           const right = said !== '' && /^(wall-[a-z]+|landing|not-seen|on-tree|was-on|bare|hidden|no-tree)$/.test(now.leaf.key);
           return (right && !/could not be read|not in the database|word list|not saved|undefined/.test(said)) || said || r.text.slice(0, 160);
+        }, { headers: { cookie } });
+        // every read of the time around it runs on this database: one that fails would be null, or missing in oldest and starts
+        if (cookie && leaf) await expect('the time around the new visitor can be read, each part of it', `${BASE}/api/admin/twin/around?of=${leaf.id}`, (r) => {
+          const d = r.body && r.body.moment && r.body.data;
+          return (d && ['health', 'walks', 'snaps', 'incidents'].every((key) => Array.isArray(d[key])) && Object.keys(d.oldest).length === 4 && d.starts === true) || r.text.slice(0, 200);
         }, { headers: { cookie } });
         // <Jun Kai end>
       }

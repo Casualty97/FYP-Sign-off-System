@@ -80,7 +80,7 @@ function mtBuild() {
         '<button type="button" class="mt-play-open mt-twin-more" title="Show the live twin in a large window">Larger view</button>' +
         '<div class="mt-play" hidden role="group" aria-label="Playback of the last 24 hours"><span class="mt-play-when"></span>' +
         '<span class="mt-play-track"><span class="mt-play-gaps" aria-hidden="true"></span><span class="mt-play-marks" aria-hidden="true"></span><input type="range" class="mt-play-range" step="any" aria-label="Moment to show"></span>' +
-        '<span class="mt-play-say" role="status"></span><button type="button" class="mt-play-live">Back to live</button>' +
+        '<span class="mt-play-say" role="status"></span><button type="button" class="mt-play-open mt-play-all" aria-haspopup="dialog" hidden></button><button type="button" class="mt-play-live">Back to live</button>' +
         '<span class="mt-play-inc" role="group" aria-label="Before, during and after the incident" hidden><span class="mt-play-inc-name"></span>' +
         MT_STOP_KEYS.map((k) => '<button type="button" data-stop="' + k + '" aria-pressed="false">' + MT_STOP_WORDS[k] + '</button>').join('') + '</span></div></div></div>' +
         // the larger view holds the same twin, moved into it while it is open, so there is only one 3D scene
@@ -90,7 +90,7 @@ function mtBuild() {
     const map = mtQ('#mt-map'), E = mt.el;
     Object.assign(E, { band, map, svg: mtQ('.mt-lines', map), frame: mtQ('.mt-frame', map), pcLabel: mtQ('.mt-pc-label', map), head: mtQ('.mt-head', pathEl), title: mtQ('.mt-map-title', pathEl), step: {}, stepLine: {}, switcher: mtQ('.mt-view', pathEl), turn: mtQ('.mt-twin-turn', pathEl), when: mtQ('#mt-path-when'), views: mtQ('#mt-views'), twin: mtQ('#mt-twin'), note: mtQ('#mt-twin-note'), view: {}, node: {}, line: {}, edge: {}, hw: {} });
     const pb = mtQ('.mt-play', pathEl);
-    E.play = { open: mtQ('.mt-play-open', pathEl), box: pb, legend: mtQ('.mt-twin-legend', pathEl), when: mtQ('.mt-play-when', pb), gaps: mtQ('.mt-play-gaps', pb), marks: mtQ('.mt-play-marks', pb), range: mtQ('.mt-play-range', pb), say: mtQ('.mt-play-say', pb), live: mtQ('.mt-play-live', pb), inc: mtQ('.mt-play-inc', pb), incName: mtQ('.mt-play-inc-name', pb) };
+    E.play = { open: mtQ('.mt-play-open', pathEl), box: pb, legend: mtQ('.mt-twin-legend', pathEl), when: mtQ('.mt-play-when', pb), gaps: mtQ('.mt-play-gaps', pb), marks: mtQ('.mt-play-marks', pb), range: mtQ('.mt-play-range', pb), say: mtQ('.mt-play-say', pb), all: mtQ('.mt-play-all', pb), live: mtQ('.mt-play-live', pb), inc: mtQ('.mt-play-inc', pb), incName: mtQ('.mt-play-inc-name', pb) };
     mtPlayWire();
     mtQ('.mt-twin-more', pathEl).addEventListener('click', mtTwinLarger);
     mtQ('#mt-twin-large-close').addEventListener('click', mtTwinSmaller);
@@ -303,13 +303,13 @@ function mtPaint() {
     if (silent) mt.health = null;
     else if (mt.healthLast && !mt.healthStale) mt.health = mt.healthLast;
     // the band is read out when it changes, so it is only written when the words changed
-    let said = typeof mtBandExtra === 'function' ? mtBandExtra(v) : { text: v.text, sub: escapeHtml(v.sub || '') };
+    let said = typeof mtBandExtra === 'function' ? mtBandExtra(v) : { text: v.text, sub: escapeHtml(maintenanceVerdict.lineOf(v, v.sub, v.real)) };
     // a new overview can end the panel or change its state
     mt.localMode = maintenanceLocal.judge(mt.localMode, mt.localVotes, mtLocalSigns());
     // while the database does not work, a path check that passed before it stopped must not read as all working
     const down = maintenanceLocal.band(v, said, mt.local, mt.localMode);
-    if (down) said = { text: down.text, sub: escapeHtml(down.lead) + (said.sub ? ' ' + said.sub : ''), pill: down.pill, tone: down.s };
-    E.band.dataset.s = down ? down.s : said.s || v.s;
+    if (down) said = { text: down.text, sub: [escapeHtml(down.lead), said.beside || said.sub].filter(Boolean).join(' '), pill: down.pill, tone: down.s };
+    E.band.dataset.s = down ? down.s : said.s || (v.grey && v.s === 'ok' ? 'off' : v.s);
     const icon = down ? down.icon : said.icon || v.icon;
     mtQ('.mt-band-ic', E.band).innerHTML = uiIcon(icon === 'check' ? 'tick' : icon, 27);
     // an open incident that the sentence does not name shows as a pill at the end of the band, in amber
@@ -318,7 +318,7 @@ function mtPaint() {
     pill.dataset.s = said.tone || 'warn';
     document.getElementById('mt-pill-word').textContent = said.pill || '';
     const head = document.getElementById('mt-verdict');
-    if (head.textContent !== said.text) head.textContent = document.getElementById('mt-twin-large-say').textContent = said.text;
+    if (head.textContent !== said.text) { head.textContent = said.text; mtTwinLargeSay(); }
     if (mt.subHtml !== said.sub) {
         mt.subHtml = said.sub;
         const sub = document.getElementById('mt-verdict-sub');
@@ -372,7 +372,9 @@ function mtPaint() {
     mtLocalPaint();
     mt.band = { v, said, down };
     mtPaintBandAct();
-    if (mt.loaded) mtPaintDot(down ? { ...v, s: down.s, base: down.s, dot: down.dot, pill: down.pill, text: down.text } : v);
+    // the line of a warning belongs to its sentence, so beside the database the sign offs are told as a sentence of their own
+    const told = down && v.warns ? { sub: '', real: maintenanceVerdict.signOffs(o, Date.now()).text } : {};
+    if (mt.loaded) mtPaintDot(down ? { ...v, s: down.s, base: down.s, grey: false, came: '', dot: down.dot, pill: down.pill, text: down.text, ...told } : v);
     mtLocalSync();
     // The server answers again: what is still missing is asked now and not at its next round, which is up to a minute away
     // for System Health. A request that still hangs gives up its turn
@@ -510,6 +512,7 @@ async function mtLoad(source) {
         if (source === 'overview') {
             // overviewFrom: the database panel ends only on an overview asked after the database answered again
             mt.overview = data.overview; mt.failed = false; mt.overviewStale = false; mt.failStatus = null; mt.overviewFrom = from; mt.overviewReadAt = mt.stateReadAt = Date.now();
+            mt.header = { ...data.overview, readAt: mt.stateReadAt };
         } else if (source === 'health') {
             mt.health = mt.healthLast = data.health && data.health.checks;
             mt.healthStale = false;
@@ -588,14 +591,21 @@ function mtPaintDot(v) {
     const dot = document.getElementById('mt-status');
     if (!dot) return;
     // a fault stays red in the header while its fix runs, until the server answers again
-    const was = dot.dataset.s, s = v.base === 'fixing' ? (v.back ? 'warn' : 'fault') : v.base || v.s;
+    const was = dot.dataset.s, s = v.grey ? 'off' : v.base === 'fixing' ? (v.back ? 'warn' : 'fault') : v.base || v.s;
     dot.hidden = false;
     dot.dataset.s = s;
     document.getElementById('mt-status-word').textContent = v.dot || v.pill;
-    document.getElementById('mt-status-tip').textContent = v.text + ' Click to open Maintenance & Diagnostics.';
+    document.getElementById('mt-status-tip').textContent = [v.text, v.came || v.real].filter(Boolean).join(' ') + ' Click to open Maintenance & Diagnostics.';
     dot.setAttribute('aria-label', 'Maintenance: ' + (v.dot || v.pill) + '. Open Maintenance & Diagnostics');
-    if (typeof dashboardWidgets !== 'undefined') dashboardWidgets.signOff({ s, text: v.text, sub: v.sub || '' });
+    if (typeof dashboardWidgets !== 'undefined') dashboardWidgets.signOff({ s, text: v.text, sub: v.sub || '', real: v.real || '', came: v.came || '', checks: v.checks || '', grey: !!v.grey, unsaved: !!v.warns });
     if (s === 'fault' && was && was !== 'fault') { dot.classList.remove('is-new'); void dot.offsetWidth; dot.classList.add('is-new'); }
+}
+
+// The same button on the other pages, painted again when the status or the list of open incidents there is new. The list tells
+// where the fix of a kiosk server that is down stands
+function mtPaintHeader() {
+    if (typeof miHeader === 'function' && miHeader() !== mt.header) return; // no status, or one that is too old
+    mtPaintDot(maintenanceVerdict.verdict(mt.header, { kiosk: typeof miHeaderKiosk === 'function' ? miHeaderKiosk(mt.header) : undefined }));
 }
 
 // land is 'sign-in' (also a kept sign-in in a new tab), or 'load' when the admin address is opened again in the same
@@ -612,13 +622,16 @@ async function refreshMaintenanceDot(force, land) {
     try {
         const data = await mtAsk('/api/admin/maintenance/status', 8000);
         if (!old()) {
-            mtPaintDot(maintenanceVerdict.verdict(data.status, {}));
+            mt.header = { ...data.status, readAt: Date.now() }; // the number in the menu goes by it too (miHeader in maintenanceIncidents.js)
+            mtPaintHeader();
+            if (typeof incidentsBadgeAgain === 'function') incidentsBadgeAgain();
             // the page opens with the overview it kept: a click on a red button must not show the old green one first
             if (mt.overview) { mt.overview = Object.assign({}, mt.overview, data.status); mt.failed = false; mt.stateReadAt = Date.now(); }
         }
         if (land && mtShouldLand(data.status, land)) openIncidentsPage();
     } catch (err) {
         if (err.status === 401 || old()) return;
+        mt.header = null;
         mtPaintDot(maintenanceVerdict.verdict(null, { failed: true }));
         mtLost(err);
         // nobody asks for the PC readings while another page is open, so the old ones do not show that the server answers
@@ -657,6 +670,12 @@ function mtTwinLarger() {
     if (box.open || mt.el.twin.hidden) return;
     mtQ('.va-dialog-inner', box).append(mt.el.twin);
     box.showModal();
+}
+
+// its title says what the picture is about. The sentence of the band is about now, also beside a past picture
+function mtTwinLargeSay() {
+    document.getElementById('mt-twin-large-title').textContent = mt.play ? 'Playback of a past moment' : 'Live twin';
+    document.getElementById('mt-twin-large-say').textContent = (mt.play ? 'Now: ' : '') + document.getElementById('mt-verdict').textContent;
 }
 
 function mtTwinSmaller() {
@@ -750,6 +769,7 @@ function mtTwinRepaint() {
         if (mt.play) {
             const p = mt.play;
             if (p.data && p.t !== null) mt.twin.paint(maintenancePlayback.model(p.data, p.t, { tones: typeof mtIncidentTones === 'function' ? mtIncidentTones : null }).twin);
+            else if (p.word) mt.twin.paint(maintenancePlayback.blank(p.word));
         } else {
             mt.twin.paint(maintenanceTwinPlan.model(Object.assign({}, mt.twinIn, {
                 health: mt.health, last: mt.healthLast, failed: mt.failed && mt.twinIn.silent,
@@ -849,7 +869,10 @@ const mtPlayClock = (ms) => new Date(ms).toLocaleString('en-SG', { weekday: 'sho
 const MT_STOP_KEYS = ['before', 'worst', 'after'];
 const MT_STOP_WORDS = { before: '5 min before', worst: 'Worst moment', after: '5 min after' };
 const MT_STOP_WHY = { 'not-saved': 'not saved then', 'too-old': 'older than the 8 days kept', open: 'still open', 'not-yet': 'not reached yet' };
-const MT_STOP_SAY = { before: '5 minutes before the incident opened. ', worst: 'The worst saved moment while the incident was open. ' };
+const MT_STOP_SAY = { before: '5 minutes before the incident opened. ', worst: 'The worst saved moment while the incident was open. ', opened: 'The first saved moment after the incident opened. ',
+    lead: 'The failed check just before the incident opened. ', fine: 'No check that was saved while the incident was open found a fault. ',
+    part: 'No saved check of these 24 hours found a fault, and the incident stayed open after them. ' };
+const MT_PLAY_LOAD_MS = 1000; // a short load does not change the picture
 const mtPlayNow = () => Math.floor(typeof rfNow === 'function' ? rfNow() : Date.now());
 
 function mtPlayWire() {
@@ -860,17 +883,18 @@ function mtPlayWire() {
     stage.appendChild(P.tag);
     P.open.addEventListener('click', () => mtPlayStart());
     P.live.addEventListener('click', () => { mtPlayEnd(); P.open.focus(); });
+    P.all.addEventListener('click', mtPlayAll);
     P.inc.addEventListener('click', (e) => { const b = e.target.closest('button[data-stop]'); if (b && !b.disabled) mtPlayStop(b.dataset.stop); });
     P.range.addEventListener('input', () => mtPlayGo(Number(P.range.value)));
     // the arrow keys step from one saved moment to the next, because a step of the slider itself is one millisecond
     P.range.addEventListener('keydown', (e) => {
         const p = mt.play;
         if (!p || !p.stops.length) return;
-        const i = p.stops.indexOf(p.t), last = p.stops.length - 1;
+        const points = p.points || p.stops, i = points.indexOf(p.t), last = points.length - 1;
         const to = { ArrowLeft: i - 1, ArrowDown: i - 1, ArrowRight: i + 1, ArrowUp: i + 1, PageDown: i - 10, PageUp: i + 10, Home: 0, End: last }[e.key];
         if (to === undefined) return;
         e.preventDefault();
-        mtPlayGo(p.stops[Math.max(0, Math.min(last, to))]);
+        mtPlayGo(points[Math.max(0, Math.min(last, to))]);
     });
 }
 
@@ -882,6 +906,8 @@ function mtPlayShow(on, text) {
     // the legend is about the live dots and lines, which the playback does not show
     P.legend.hidden = on;
     P.say.textContent = text || '';
+    mtTwinLargeSay();
+    P.all.hidden = true;
     if (!on) {
         P.tag.hidden = true;
         P.gaps.textContent = '';
@@ -896,15 +922,16 @@ function mtPlayShow(on, text) {
 // at: a past moment to open at (a click on the Maintenance timeline), or nothing for the last 24 hours. block: the
 // timeline block that was clicked ({ from, to }) when it had a warning or a failure, so the slider lands on its worst
 // saved moment instead of the clicked spot. pin: { inc, stop } when an incident stop outside the loaded stretch asked
-// for the stretch around it, so the playback lands on that stop and keeps the incident chosen
+// for the stretch around it, so the playback lands on that stop and keeps the incident chosen. { id }: an incident that
+// opened at that moment (mtPlayIncident). { sign }: the row of a sign off that was answered then (mtPlaySignOff)
 async function mtPlayStart(at, block, pin) {
     if (mt.play || !mt.twin || mt.twinDead) return;
-    const now = Math.floor(typeof rfNow === 'function' ? rfNow() : Date.now());
+    const now = Math.max(mtPlayNow(), pin ? at : 0);
     const asked = Number.isFinite(at) ? maintenanceLanes.playWindow(Math.min(at, now), now) : null;
     if (Number.isFinite(at) && !asked) return;
     const to = asked ? asked.to : now, from = asked ? asked.from : to - MT_PLAY_SPAN_MS;
     const stretch = to < now ? 'the 24 hours around ' + mtPlayClock(at) : 'the last 24 hours';
-    const my = mt.play = { data: null, from, to, t: null, stops: [], pin: pin ? pin.inc : null };
+    const my = mt.play = { data: null, from, to, t: null, stops: [], pin: pin && pin.inc ? pin.inc : null, sign: pin && pin.sign ? { row: pin.sign, at } : null };
     const P = mt.el.play;
     // the dots and lines in flight belong to now, so they stop, and a replay still waiting is dropped
     mt.twin.stopMotion();
@@ -914,6 +941,9 @@ async function mtPlayStart(at, block, pin) {
     P.box.setAttribute('aria-label', 'Playback of ' + stretch);
     mtPlayShow(true, 'Loading ' + stretch + '...');
     P.range.focus({ preventScroll: true });
+    // no past moment is drawn: the word stands at every part instead of the state of now
+    const blank = (word) => { my.word = word; mtTwinRepaint(); };
+    setTimeout(() => { if (!my.data && !my.word) blank('Loading'); }, MT_PLAY_LOAD_MS);
     try {
         const data = await incidentsFetch('/api/admin/maintenance/playback?from=' + from + '&to=' + to);
         if (mt.play !== my) return;
@@ -921,7 +951,8 @@ async function mtPlayStart(at, block, pin) {
         my.from = my.data.from;
         my.to = my.data.to;
         my.stops = maintenancePlayback.stops(my.data, my.from, my.to);
-        if (!my.stops.length) { P.say.textContent = 'Nothing was saved in ' + stretch + '.'; return; }
+        if (my.sign) my.points = maintenancePlayback.withStop(my.stops, at);
+        if (!(my.points || my.stops).length) { P.say.textContent = 'Nothing was saved in ' + stretch + '.'; blank(maintenancePlayback.NOT_SAVED); return; }
         P.range.min = String(my.from);
         P.range.max = String(my.to);
         const span = my.to - my.from;
@@ -932,7 +963,9 @@ async function mtPlayStart(at, block, pin) {
             .map((t) => '<i style="left:' + ((t - my.from) / span * 100).toFixed(2) + '%"></i>').join('');
         P.range.disabled = false;
         P.range.focus({ preventScroll: true });
-        if (pin) { mtPlayStop(pin.stop, true); return; }
+        if (pin && pin.stop) { mtPlayStop(pin.stop, true); return; }
+        if (my.sign) { mtPlayGo(at); return; }
+        if (pin) { mtPlayOpening(my, pin.id, at); return; }
         const worst = block ? maintenancePlayback.worst(my.data, block.from, block.to) : null;
         mtPlayGo(Number.isFinite(worst) ? worst : asked ? Math.min(at, now) : my.stops[my.stops.length - 1]);
         // the slider can only stop at saved moments, so a click on a stretch with nothing saved says where it landed
@@ -944,32 +977,67 @@ async function mtPlayStart(at, block, pin) {
     } catch (err) {
         if (mt.play !== my || err.status === 401) return;
         P.say.textContent = err.status ? err.message : 'Cannot reach the server. Go back to live and try again.';
+        blank('Could not be read');
     }
 }
 
 // a moment clicked on the Maintenance timeline: the live twin opens and plays back the saved stretch around it. Only
 // the newest click goes on, and a switch back to the map while the twin still loads drops it.
 let mtPlayAtTurn = 0;
-async function mtPlayAt(at, block) {
+async function mtPlayAt(at, block, pin) {
     if (!mtTwinCanReplay() || !Number.isFinite(at)) return;
     const turn = ++mtPlayAtTurn;
     mtPlayEnd();
     mt.twinReplay = null;
+    // the button that asked can be gone with its file, so the keyboard waits at the view until the slider can take it. Before the view
+    // is changed: a browser that draws no twin moves it on to the map (mtTwinFail)
+    if (pin) mt.el.view.twin.focus({ preventScroll: true });
     mtSetView('twin');
-    if (mt.twinDead) return;
+    // the button can stand far below the note that says why this browser draws no twin
+    if (mt.twinDead) { if (pin) mt.el.note.scrollIntoView({ block: 'nearest' }); return; }
     const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
     mt.el.twin.scrollIntoView({ block: 'center', behavior: calm ? 'auto' : 'smooth' });
     try { await mt.twinLoad; } catch { return; }
     if (turn !== mtPlayAtTurn || !mt.twin || mt.twinDead || mt.el.twin.hidden) return;
     mtPlayEnd();
-    mtPlayStart(at, block);
+    await mtPlayStart(at, block, pin);
+}
+
+// Whether the playback can open at a time that the server wrote down: this browser draws the twin and the time is still kept.
+// Such a time has come, also when the clock of the page is a little behind
+const mtPlayCan = (at) => mtTwinCanReplay() && !!maintenanceLanes.playWindow(at, Math.max(at, mtPlayNow()));
+
+// "Show in the live twin" of an incident (maintenanceIncidents.js). Only its number and the time of its newest opening come
+// from the page of now. The incident itself is read out of the stretch, so its words are the ones of then
+async function mtPlayIncident(id, at) {
+    if (mtPlayCan(at)) await mtPlayAt(at, null, { id });
+}
+// the first saved moment at or after the opening, because the one before it does not know the fault yet
+function mtPlayOpening(p, id, at) {
+    const say = mt.el.play.say, t = p.stops.find((s) => s >= at), opened = 'The incident opened on ' + mtPlayClock(at) + '. ';
+    p.pin = maintenancePlayback.openedAs(p.data, id, at);
+    mtPlayGo(t || p.stops[p.stops.length - 1], 'opened');
+    if (!t) say.textContent = opened + (p.to - at > MT_PLAY_NEAR_MS ? 'Nothing was saved from then to ' + mtPlayClock(p.to) : 'No saved moment after that is read yet') + '. This is the last saved moment before it.';
+    else if (t - at > MT_PLAY_NEAR_MS) say.textContent = opened + 'The first saved moment after that is ' + mtPlayClock(t) + '.';
+    if (!p.pin) say.textContent = 'What is saved of that time does not hold this incident. ' + say.textContent;
+}
+
+// "Show in the live twin" of a sign off. row: its row of submission_traces, at: when its answer went out, or its arrival when it
+// got none. That moment becomes one more stop (p.points), where this sign off always plays. The saved moments (p.stops) stay as they
+// are, so the count, the holes on the track and the stops of an incident do not know it. false: it cannot be played back, and
+// nothing has changed
+function mtPlaySignOff(row, at) {
+    if (!mtPlayCan(at)) return false;
+    mtPlayAt(at, null, { sign: row });
+    return true;
 }
 
 // stop: the incident stop that asked for this moment, so its button shows as pressed and the incident stays chosen
-function mtPlayGo(want, stop) {
+function mtPlayGo(want, stop, how) {
     const p = mt.play, P = mt.el.play;
-    if (!p || !p.stops.length || !Number.isFinite(want)) return;
-    const t = maintenancePlayback.nearest(p.stops, want);
+    if (!p || !Number.isFinite(want)) return;
+    const points = p.points || p.stops, t = maintenancePlayback.nearest(stop ? p.stops : points, want);
+    if (t === null) return;
     p.t = t;
     P.range.value = String(t);
     const when = mtPlayClock(t);
@@ -978,14 +1046,19 @@ function mtPlayGo(want, stop) {
     P.tag.textContent = 'Playback · ' + when;
     // the tag takes the place of the Drag to turn hint, so the labels keep off it the same way
     if (P.tag.hidden) { P.tag.hidden = false; mt.el.turn.hidden = true; if (mt.twin) mt.twin.setAvoid(P.tag); }
-    const said = maintenancePlayback.journeysSay(p.data, maintenancePlayback.journeysAt(p.data, p.stops, t, MT_PLAY_DOTS));
+    const fb = maintenancePlayback.journeysAt(p.data, points, t, MT_PLAY_DOTS, p.sign), said = maintenancePlayback.journeysSay(p.data, fb);
+    P.all.hidden = !fb.more;
+    P.all.textContent = 'Show all ' + (fb.items.length + fb.more);
+    p.all = { from: fb.from, to: fb.to };
     const st = maintenancePlayback.stateAt(p.data, t), alarms = maintenancePlayback.alarmsSay(st.o.alarms);
     // a moment picked on the slider chooses the incident open then, unless the chosen one is still open in the same
     // stretch (a reopened incident is a new stretch, with its own three stops)
     if (!stop && st.incidents.length && !(p.pin && st.incidents.some((inc) => inc.id === p.pin.id && inc.openedAt === p.pin.openedAt))) p.pin = st.incidents[0];
     if (p.pin) p.pin = maintenancePlayback.pinAt(p.data, p.pin, t); // its title can change while it is open
     mtPlayStopsShow(p, stop);
-    P.say.textContent = (stop === 'after' ? miStopAfter(p.pin) : stop ? MT_STOP_SAY[stop] : '') + 'Saved moment ' + (p.stops.indexOf(t) + 1) + ' of ' + p.stops.length + (said ? ' · ' + said : '') + (alarms ? ' · ' + alarms : '');
+    const n = p.stops.indexOf(t) + 1, saved = n ? 'Saved moment ' + n + ' of ' + p.stops.length : p.stops.length ? '' : 'No check was saved in these 24 hours';
+    const sign = p.sign && p.sign.at === t ? (rfTotal(p.sign.row) === null ? 'When this sign off arrived. ' : 'When the answer to this sign off went out. ') : '';
+    P.say.textContent = (stop === 'after' ? miStopAfter(p.pin) : stop ? MT_STOP_SAY[how || stop] : sign) + (p.pin && p.pin.over && !p.pin.away ? 'The newest check then did not find the fault any more. ' : '') + [saved, said, alarms].filter(Boolean).join(' · ');
     // the bars show the server PC readings of that minute, saved by the Hardware page sampler
     const load = maintenancePlayback.loadAt(p.data, t);
     if (mt.twin) mt.twin.setBars(load, 300, load ? 'saved then' : 'not saved then');
@@ -996,6 +1069,12 @@ function mtPlayGo(want, stop) {
     p.settle = setTimeout(() => mtPlayDots(p, t), MT_PLAY_SETTLE_MS);
 }
 
+// More came in up to this moment than the ones that play: all of them in the sheet of "Find a sign off" (maintenanceFind.js)
+function mtPlayAll() {
+    mtTwinSmaller();
+    rfFindOpen(mt.el.play.all, 'all', mt.play.all);
+}
+
 // The feedback received up to a saved moment (since the moment before) runs again as dots with their real step times, as
 // far as each had come by that moment, the chip saying when it came. Only a slider that is still open on the same moment plays them. A chip opens the
 // journey, by the number of its feedback, because the feedback can be older than the Recent feedback list. No amber
@@ -1004,12 +1083,15 @@ const MT_PLAY_DOTS = 3;
 const MT_PLAY_SETTLE_MS = 350;
 function mtPlayDots(my, t) {
     if (mt.play !== my || my.t !== t || !mt.twin || !mt.twin.pulse || typeof rfDotItem !== 'function') return;
+    // the view can still be on its way into the window, and dots that nobody sees are lost
+    if (mt.twin.isShown && !mt.twin.isShown()) { my.settle = setTimeout(() => mtPlayDots(my, t), MT_PLAY_SETTLE_MS); return; }
     try {
-        const fb = maintenancePlayback.journeysAt(my.data, my.stops, t, MT_PLAY_DOTS);
-        const items = fb.items.map(rfDotItem).filter((it) => Number.isFinite(it.receivedAt));
+        const fb = maintenancePlayback.journeysAt(my.data, my.points || my.stops, t, MT_PLAY_DOTS, my.sign);
+        const rows = fb.own ? [fb.own].concat(fb.items.filter((j) => j !== fb.own)) : fb.items;
+        const items = rows.map(rfDotItem).filter((it) => Number.isFinite(it.receivedAt));
         const clock = (ms) => new Date(ms).toLocaleTimeString('en-SG', { hour: 'numeric', minute: '2-digit' });
         const plans = maintenanceTwinPlan.past(items, (it) => 'Then · ' + clock(it.receivedAt), t);
-        const row = (id) => fb.items.find((t) => String(t.id) === id);
+        const row = (id) => rows.find((t) => String(t.id) === id);
         if (plans.length) mt.twin.pulse(plans, (id) => { if (mt.play === my) { mtTwinSmaller(); rfOpen(id, row(id)); } });
     } catch (err) {
         // a past dot is extra: the playback keeps working without it
@@ -1040,7 +1122,7 @@ function mtPlayStop(key, again) {
     if (!p || !p.pin || !p.data) return;
     const s = maintenancePlayback.incidentStops(p.data, p.pin, mtPlayNow()).find((x) => x.key === key);
     if (!s) return;
-    if (s.state === 'saved') { mtPlayGo(s.t, key); return; }
+    if (s.state === 'saved') { mtPlayGo(s.t, key, s.how); return; }
     if (s.state === 'elsewhere' && !again) {
         const pin = { inc: p.pin, stop: key };
         mtPlayEnd();

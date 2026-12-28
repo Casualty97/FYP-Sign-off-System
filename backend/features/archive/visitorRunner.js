@@ -16,18 +16,20 @@ const parametersConfigStore = require('../parameters/store');
 const settingsStore = require('./visitorSettings');
 const schedule = require('./visitorSchedule');
 const files = require('./visitorFiles');
+const folderTest = require('./folderTest');
 const writer = require('./visitorWriter');
 const deletedCounts = require('./deletedCounts');
 const { photosOfDeleted } = require('./photoDelete');
 const archivedLeaves = require('./archivedLeaves');
+const leftFiles = require('./leftFiles');
 const saveGate = require('./saveGate');
+const oneDeletion = require('./oneDeletion');
 const { patient, hold, isFree, whenLeftOver } = require('./runLock');
 const { CHOICE_JOIN } = require('../admin/feedbackList');
 
 const STATE_FILE = 'visitor-archive-state.json';
 const ACTIVE_STATUSES = ['running', 'deleting', 'cleaning'];
 const CHUNK_SIZE = 500;
-const MB = 1024 * 1024;
 const RECENT_VISIT_MS = 60 * 1000;
 const CHANGED_MESSAGE = 'Some records changed while the archive was being written, so nothing was deleted. Run the archive again.';
 const MISSING_FOLDER_MESSAGE = 'The archive folder is not available. Connect the drive that holds it, then try again.';
@@ -45,7 +47,7 @@ const reportedRecoveryErrors = new Set(); // "<run id>: <error>", so a row that 
 
 const query = async (sql, params = []) => (await db.pool.promise().query(sql, params))[0];
 const isoOf = (value) => (value ? new Date(value).toISOString() : null);
-const formatSize = (bytes) => (bytes < MB ? `${Math.max(1, Math.round(bytes / 1024))} KB` : bytes < 1024 * MB ? `${(bytes / MB).toFixed(1)} MB` : `${(bytes / (1024 * MB)).toFixed(1)} GB`);
+const { formatSize } = folderTest;
 
 function chunks(list, size = CHUNK_SIZE) {
     const out = [];
@@ -190,7 +192,8 @@ async function preview(criteria) {
         photoBytes: s.photoBytesOnDisk,
         estimatedBytes: s.estimatedBytes,
         oldest: s.oldest,
-        newest: s.newest
+        newest: s.newest,
+        leaves: settingsStore.read().leaves // the window shows it and sends it back with the start
     };
 }
 
@@ -213,13 +216,16 @@ async function prepareTarget(requested, savedFolder, estimatedBytes) {
     const problem = await files.folderRealProblem(chosen || '');
     if (problem) throw httpError(400, problem, 'folder');
     const target = chosen ? path.resolve(chosen) : files.DEFAULT_FOLDER;
+    const gone = await folderTest.goneFolders();
     let free;
     try {
-        free = await files.prepareFolder(target);
+        free = await folderTest.prepare(target, gone);
+        folderTest.note({ folder: target });
     } catch (error) {
-        throw httpError(400, `The archive folder cannot be used (${error.code || error.message}).`, 'folder');
+        folderTest.note({ folder: target, error });
+        throw httpError(400, error.gone ? error.message : `The archive folder cannot be used (${error.code || error.message}).`, 'folder');
     }
-    const needed = Math.ceil(estimatedBytes * 1.1) + 50 * MB;
+    const needed = Math.ceil(estimatedBytes * 1.1) + folderTest.MIN_FREE;
     if (free < needed) throw httpError(400, `Not enough free space in the archive folder: about ${formatSize(needed)} is needed and ${formatSize(free)} is free.`, 'folder');
     return target;
 }
@@ -238,14 +244,19 @@ async function setStage(runId, stage, extra = {}) {
 // problem) before any row is written.
 async function startRun({ trigger, startedBy = null, criteria, deleteAfter, folder, req = null, onFinish = null }) {
     if (state.busy) throw httpError(409, 'An archive is already running.');
-    const { settings, problem } = settingsStore.forRun();
-    if (problem) throw httpError(503, problem);
+    const { settings, problem, status = 503 } = settingsStore.forRun();
+    if (problem) throw httpError(status, problem);
     state.busy = true;
     let started = false;
     try {
         await ensureRecovered();
         const active = await query('SELECT id FROM visitor_archives WHERE status IN (?) LIMIT 1', [ACTIVE_STATUSES]);
         if (active.length) throw httpError(409, 'An archive is already running.');
+        // The window that was confirmed says what happens to the leaves. Somebody else can have saved another choice since then
+        const shown = deleteAfter && criteria.types.includes('feedback') && req && req.body ? req.body.leaves : undefined;
+        // a page from before an update does not say it, and its window can have promised that the leaves stay without names
+        if (shown === undefined && deleteAfter && criteria.types.includes('feedback') && req && settings.leaves !== 'keep') throw httpError(400, 'This page is older than the last update of the kiosk, so no archive was started. Load it again (F5), then start once more.');
+        if (shown !== undefined && shown !== settings.leaves) throw httpError(409, 'Somebody else changed the setting Leaves on the tree. No archive was started and nothing was deleted. Look at this window again, then start.', 'leaves');
         // whole seconds, like the TIMESTAMP columns it is compared with before the delete
         const collectedAt = new Date(Math.floor(Date.now() / 1000) * 1000);
         const selection = await collect(criteria, true, collectedAt);
@@ -291,13 +302,13 @@ async function runJob(job) {
     try {
         await writeAndCheck(job);
     } catch (error) {
-        return finishRun(job, 'failed', `The archive could not be written: ${error.message}`);
+        return finishRun(job, 'failed', `The archive could not be written: ${error.message}`, { file_state: job.cleared ? 'none' : leftFiles.LEFT });
     }
     if (!job.deleteAfter) return finishRun(job, 'saved', null);
     let visitorsDeleted;
     try {
         await setStage(job.runId, 'deleting', { status: 'deleting' });
-        visitorsDeleted = await deleteRecords(job);
+        visitorsDeleted = await oneDeletion.ofRun(() => deleteRecords(job));
     } catch (error) {
         // the commit got no answer: the row of the run tells whether the records went with it
         if (error.commitUnknown) return patient(() => recoverRow({ id: job.runId }, job)).catch((notRead) => endLater(job, notRead));
@@ -319,11 +330,12 @@ async function runJob(job) {
     return finishRun(job, 'done', warning, { visitors_deleted: visitorsDeleted });
 }
 
-// write <name>.partial -> check it -> rename -> sidecar; any error removes every file of this run
+// write <name>.partial -> check it -> rename -> sidecar; any error removes every file of this run (job.cleared: for sure)
 async function writeAndCheck(job) {
-    let finalPath = path.join(job.folder, job.fileName);
+    const finalPath = path.join(job.folder, job.fileName);
     const partial = `${finalPath}.partial`;
-    let sidecar = `${finalPath}.sha256`;
+    const sidecar = `${finalPath}.sha256`;
+    const place = await leftFiles.placeOf(job.folder);
     try {
         await setStage(job.runId, 'writing');
         const meta = {
@@ -342,8 +354,8 @@ async function writeAndCheck(job) {
         job.fileSize = written.size;
     } catch (error) {
         // another server may have finished the file by now, so only the unfinished one of this server goes
-        if (error.takenOver) finalPath = sidecar = partial;
-        for (const file of [partial, finalPath, sidecar]) await fs.promises.rm(file, { force: true, maxRetries: 5 }).catch(() => {});
+        const mine = { id: job.runId, started_at: job.startedAt, folder: job.folder, file_name: job.fileName };
+        job.cleared = await leftFiles.clear(mine, async () => (await leftFiles.placeOf(job.folder)) === place, !error.takenOver);
         throw error;
     }
 }
@@ -497,7 +509,7 @@ async function stillInDatabase(ids) {
 
 // Ends a run that was cut off (restart, crash, power cut, a database that went away): never delete anything without a
 // checked manifest. job: the run of this server when its commit got no answer
-async function recoverRow({ id }, job = null) {
+async function recoverRow({ id, stage }, job = null) {
     // Taken over first, so a server that still works on it stops. This waits for a delete transaction that is still open:
     // afterwards 'cleaning' means deleted, and 'deleting' means that nothing was
     const { affectedRows } = await query("UPDATE visitor_archives SET stage = 'recovering' WHERE id = ? AND status IN (?)", [id, ACTIVE_STATUSES]);
@@ -513,8 +525,9 @@ async function recoverRow({ id }, job = null) {
     const check = (row.status !== 'running' || row.file_state === 'present') && finalPath && (await files.pathExists(finalPath)) ? await writer.verifyArchive(finalPath) : null;
     if (row.status === 'running') {
         if (check && check.ok) return end('saved', row.delete_records ? 'Stopped before the delete step. This archive deleted nothing.' : null);
-        if (finalPath) for (const file of [`${finalPath}.partial`, finalPath, `${finalPath}.sha256`]) await fs.promises.rm(file, { force: true, maxRetries: 5 }).catch(() => {});
-        return end('interrupted', 'The archive stopped before its file was finished. Nothing was deleted.', { file_state: 'none' });
+        // before the stage "writing" there was no file yet
+        const cleared = !finalPath || await leftFiles.clear(row, async () => stage === 'collecting' || leftFiles.inDataFolder(row.folder));
+        return end('interrupted', 'The archive stopped before its file was finished. Nothing was deleted.', { file_state: cleared ? 'none' : leftFiles.LEFT });
     }
     if (!check || !check.ok) {
         const why = check ? `the archive file did not pass the check (${check.problems[0]})` : 'the archive file is missing';
@@ -544,6 +557,7 @@ async function recover() {
         }
     }
     state.recovering = null; // the next tick or run looks again
+    leftFiles.findForgotten(); // nobody waits for it, because a drive may not answer
 }
 
 // Ends the runs that were cut off, one look at a time: at the start, at every tick and before a new run
@@ -555,6 +569,8 @@ function ensureRecovered() {
 function archivePath(row) {
     return row.folder && row.file_name ? path.join(row.folder, row.file_name) : null;
 }
+
+const keptPath = (row) => (row.file_state === 'present' ? archivePath(row) : null);
 
 // exists: whether the zip is on disk (describeRun checks it); leaves: { kept, initials } left on the digital tree
 function toRun(row, exists = false, leaves = null) {
@@ -588,16 +604,17 @@ function toRun(row, exists = false, leaves = null) {
 // Only a run that deleted its records can have left leaves on the tree
 const mayKeepLeaves = (row) => row.status === 'done' && !!row.delete_records;
 
-// The run object with its file looked up on disk (fs.promises, so a missing drive never blocks the server).
-// leavesByRun: the kept-leaf counts when the caller already read them for several runs.
-async function describeRun(row, leavesByRun = null) {
+// The run object with its file looked up on disk: file.exists is null when its folder did not answer.
+// leavesByRun and there: the kept-leaf counts, and whether the file is there, when the caller already read them for several runs.
+async function describeRun(row, leavesByRun = null, there) {
     if (ACTIVE_STATUSES.includes(row.status) && !progressFor(row.id) && await isFree(row.id).catch(() => false)) {
         row = await getRunRow(row.id) || row; // read again, because it may have ended a moment ago
+        there = undefined;
         if (NOT_ENDED[row.status]) row = { ...row, status: 'interrupted', error_message: `${NOT_ENDED[row.status]} The server looks again by itself, within 15 minutes and before the next archive.` };
     }
-    const file = archivePath(row);
+    if (there === undefined) [there] = await folderTest.filesThere([keptPath(row)]);
     const counts = leavesByRun || (mayKeepLeaves(row) ? await archivedLeaves.countsForRuns([row.id]) : null);
-    return toRun(row, row.file_state === 'present' && !!file && await files.pathExists(file), counts ? counts.get(row.id) || null : null);
+    return toRun(row, there, counts ? counts.get(row.id) || null : null);
 }
 
 async function getRunRow(id) {
@@ -608,7 +625,8 @@ async function getRunRow(id) {
 async function listRuns(limit) {
     const rows = await query('SELECT * FROM visitor_archives ORDER BY id DESC LIMIT ?', [limit]);
     const leavesByRun = await archivedLeaves.countsForRuns(rows.filter(mayKeepLeaves).map((row) => row.id));
-    return Promise.all(rows.map((row) => describeRun(row, leavesByRun)));
+    const there = await folderTest.filesThere(rows.map(keptPath));
+    return Promise.all(rows.map((row, i) => describeRun(row, leavesByRun, there[i])));
 }
 
 function progressFor(runId) {
@@ -616,16 +634,28 @@ function progressFor(runId) {
 }
 
 // Deletes the zip and its sidecar and records why (deleted by an admin, or expired). An unplugged drive looks like a
-// missing file, so the folder must be there first: otherwise a 409 and nothing is recorded (the file is still there)
-async function removeArchiveFile(row, fileState) {
+// missing file, so the folder must be there first: otherwise a 409 and nothing is recorded (the file is still there).
+// stillDue: asked after the wait for the drive, right before the file is deleted. False or an error: it stays
+async function removeArchiveFile(row, fileState, limit, stillDue = () => true) {
     const file = archivePath(row);
+    // <Jun Kai start> on another drive with the same letter, the file with this name can be the only copy of another archive
+    const { gone, own, late } = file ? await leftFiles.whose(row) : { gone: true };
+    if (own === false) throw httpError(409, `The file with this name in the folder ${row.folder} belongs to another archive, so it was not deleted. Connect the drive that holds the file of this archive, then open this window again.`);
+    if (row.file_state === leftFiles.LEFT && !own) throw httpError(409, `The file of this archive is not in the folder ${row.folder} any more, or it cannot be read now. Nothing was deleted now. Close this window and look at the history.`);
+    if (!gone && !own) throw Object.assign(httpError(409, `The file ${row.file_name} in the folder ${row.folder} cannot be read now, so it is not known to which archive it belongs. It was not deleted. Try again later, or delete it by hand when you know what it is.`), { late });
+    // <Jun Kai end>
     if (file) {
-        if (!(await files.pathExists(row.folder))) throw httpError(409, MISSING_FOLDER_MESSAGE);
+        const there = await folderTest.folderThere(row.folder, limit).catch((error) => { throw Object.assign(httpError(409, error.message), { late: error.late }); });
+        if (!there) throw httpError(409, MISSING_FOLDER_MESSAGE);
+        if (!await stillDue()) throw httpError(409, 'The keep time was made longer in the meantime.');
         await fs.promises.rm(file, { force: true, maxRetries: 5 });
-        await fs.promises.rm(`${file}.sha256`, { force: true, maxRetries: 5 });
+        await fs.promises.rm(`${file}.sha256`, { force: true, maxRetries: 5 }).catch(() => {}); // it holds no visitor data, and the zip is gone
     }
-    await patient(() => query('UPDATE visitor_archives SET ? WHERE id = ?', [{ file_state: fileState, file_deleted_at: new Date() }, row.id])).catch(() => { throw httpError(503, 'The archive file was deleted, but its line in the history could not be changed. Press Delete again later.'); });
+    await patient(() => query('UPDATE visitor_archives SET ? WHERE id = ?', [{ file_state: fileState, file_deleted_at: new Date() }, row.id])).catch(() => { throw Object.assign(httpError(503, 'The archive file was deleted, but its line in the history could not be changed. Press Delete again later.'), { fileGone: true }); });
 }
+
+// Runs whose old file gave no answer. They come last the next time, so a broken one does not hold back the others for good
+const lateFiles = new Set();
 
 // Finished runs whose zip is past the keep period (keepFiles.amount 0 keeps them forever)
 async function filesToExpire(keepFiles, now = new Date()) {
@@ -639,13 +669,19 @@ async function filesToExpire(keepFiles, now = new Date()) {
 async function expireFiles(keepFiles, now = new Date(), by = 'system', req = null) {
     let count = 0;
     let bytes = 0;
-    for (const row of await filesToExpire(keepFiles, now)) {
+    // staff can save a longer keep time while a drive is waited for, and what is deleted is gone for good
+    const stillDue = (row) => { const { settings, problem } = settingsStore.forRun(); return !problem && schedule.filesExpired(settings.keepFiles, row.finished_at, now); };
+    const silent = []; // folders that gave no answer. The other files beside them are not asked: each would wait as long
+    for (const row of (await filesToExpire(keepFiles, now)).sort((a, b) => lateFiles.has(a.id) - lateFiles.has(b.id))) {
         try {
-            await removeArchiveFile(row, 'expired');
+            if (silent.some((folder) => folderTest.isBeside(row.folder, folder))) throw new Error('its drive gave no answer for another file');
+            await removeArchiveFile(row, 'expired', by === 'system' ? 60000 : undefined, () => stillDue(row)); // nobody waits for the timer, and a USB drive that sleeps needs up to 10 seconds
             logAudit('VISITOR_ARCHIVE_EXPIRE', by, 'visitor_archive', row.id, req);
             count++;
             bytes += Number(row.file_size) || 0;
+            lateFiles.delete(row.id);
         } catch (error) {
+            if (error.late) { silent.push(row.folder); lateFiles.add(row.id); }
             console.debug(`Visitor archive ${row.id}: expired file not removed (${error.message})`);
         }
     }
@@ -654,12 +690,14 @@ async function expireFiles(keepFiles, now = new Date(), by = 'system', req = nul
 }
 
 // The files the database still lists as kept, without the ones that are not on the disk any more (deleted by hand, or on a
-// drive that is not there): those are counted on their own, so nobody counts on a file that is gone.
+// drive that is not there): those are counted on their own, so nobody counts on a file that is gone. unchecked: how many files
+// nobody knows about, because their drive did not answer.
 // all: { files, bytes } of every listed file; rows: the newest listed files with their folder, name and size
-async function filesOnDisk(all, rows, onDisk = files.pathExists) {
-    const there = await Promise.all(rows.map((row) => { const file = archivePath(row); return !!file && onDisk(file); }));
+async function filesOnDisk(all, rows) {
+    const there = await folderTest.filesThere(rows.map(archivePath));
     const gone = rows.filter((_, i) => !there[i]);
-    return { files: Number(all.files) - gone.length, bytes: Number(all.bytes) - gone.reduce((sum, row) => sum + Number(row.file_size || 0), 0), missing: gone.length };
+    const unchecked = there.filter((one) => one === null).length;
+    return { files: Number(all.files) - gone.length, bytes: Number(all.bytes) - gone.reduce((sum, row) => sum + Number(row.file_size || 0), 0), missing: gone.length - unchecked, ...(unchecked && { unchecked }) };
 }
 
 async function overview() {
@@ -679,7 +717,7 @@ async function overview() {
          FROM lost_found_reports WHERE created_at < ?${s.lostFound.onlyResolved ? " AND status = 'resolved'" : ''}`, [lostFoundBefore]);
     const [totals] = await query(
         `SELECT COUNT(*) AS runs, COALESCE(SUM(file_state = 'present'), 0) AS files,
-                COALESCE(SUM(CASE WHEN file_state = 'present' THEN file_size END), 0) AS bytes
+                COALESCE(SUM(CASE WHEN file_state = 'present' THEN file_size END), 0) AS bytes, COALESCE(SUM(file_state = 'partial'), 0) AS unfinished
          FROM visitor_archives`);
     // the page counts how many files a shorter "Keep archive files" would delete
     const present = await query("SELECT id, finished_at, file_size, status, delete_records, folder, file_name FROM visitor_archives WHERE file_state = 'present' ORDER BY id DESC LIMIT 1000");
@@ -687,14 +725,15 @@ async function overview() {
     const automation = readAutomationState();
     const lastAuto = automation.lastAutomaticResult || {};
     const autoRow = lastAuto.runId ? await getRunRow(lastAuto.runId) : null; // a run that was ended later tells its real end here
-    const { status, error } = autoRow ? await describeRun(autoRow) : lastAuto;
+    // asked together, so two drives that hang take 5 seconds and not 10
+    const [{ status, error }, folder, lastRun, onDisk] = await Promise.all([autoRow ? describeRun(autoRow) : lastAuto, folderTest.savedReport(), last ? describeRun(last) : null, filesOnDisk(totals, present)]);
     const softArchive = parametersConfigStore.readParametersConfig().archiveSettings || {};
     return {
         settings: s,
         ...note,
         limits: settingsStore.LIMITS,
         defaults: { folder: files.DEFAULT_FOLDER },
-        folder: await files.checkFolder(s.folder),
+        folder,
         due: {
             feedback: { enabled: s.feedback.enabled, before: feedbackBefore.toISOString(), beforeDay: schedule.toSgtDay(feedbackBefore), count: Number(fb.n), oldest: isoOf(fb.oldest), vipLeaves: vip.length },
             lostFound: { enabled: s.lostFound.enabled, before: lostFoundBefore.toISOString(), beforeDay: schedule.toSgtDay(lostFoundBefore), count: Number(lf.n), oldest: isoOf(lf.oldest) },
@@ -711,12 +750,13 @@ async function overview() {
             failingSince: status === 'done' ? null : automation.failingSince || null
         },
         running: state.progress ? { ...state.progress } : null,
-        lastRun: last ? await describeRun(last) : null,
-        totals: { runs: Number(totals.runs), ...await filesOnDisk(totals, present) },
+        lastRun,
+        totals: { runs: Number(totals.runs), ...onDisk },
         presentFiles: present.map((row) => ({
             id: row.id, finishedAt: isoOf(row.finished_at), size: row.file_size === null ? null : Number(row.file_size),
             recordsDeleted: row.status === 'done' && !!row.delete_records
         })),
+        unfinishedFiles: Number(totals.unfinished),
         softArchive: { enabled: softArchive.autoArchiveEnabled === true, afterDays: Number(softArchive.archiveAfterDays) || 90 },
         encryption: { keyFingerprint: auth.keyFingerprint(), developmentKey: auth.usesDevelopmentKey() }
     };

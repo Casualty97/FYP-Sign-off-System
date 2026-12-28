@@ -35,12 +35,21 @@ const maintenancePlayback = (() => {
     // when a saved row was known: a visitor path check when its last step had ended (known, from playback.js), others at their time
     const knownOf = (r) => (Number.isFinite(num(r && r.known)) ? num(r.known) : num(r && r.t));
 
-    // the newest item known at t that is still fresh enough, or null
-    function latest(items, t, maxMs) {
+    // What the kiosk had found out by t (stateAt with known) leaves out what only came in at about that moment: a time is kept
+    // in whole seconds and its row is written a moment later. A health round and its snapshot have the time the round began, and are
+    // written when its slowest check has answered. A fault has the time its check began, which can take LOOK_MS (trace/signOffPast.js)
+    const SURE_MS = 1000;
+    const WRITE_MS = 20000;
+    const LOOK_MS = 90000;
+    // a fault that ended this shortly before is still told
+    const RECENT_MS = 15 * MIN;
+
+    // the newest item known at t that is still fresh enough, or null. sure: it was known that long before
+    function latest(items, t, maxMs, sure = 0) {
         let best = null;
         for (const it of items) {
             const at = num(it.t);
-            if (!Number.isFinite(at) || knownOf(it) > t || t - at > maxMs) continue;
+            if (!Number.isFinite(at) || knownOf(it) + sure > t || t - at > maxMs) continue;
             if (!best || at > best.t) best = it;
         }
         return best;
@@ -59,20 +68,21 @@ const maintenancePlayback = (() => {
     // was marked, so a later answer never changes how an earlier moment looked.
     // episodeAt gives the stretch it was open in at t, as { from, to } (to is null while it is still open), or null. A
     // reopened incident has one stretch for each time it was open (spans, from its events), so the hours between a
-    // resolve and the next reopening show it closed. Without spans the row's opening and closing times are used
+    // resolve and the next reopening show it closed. Without spans the row's opening and closing times are used. An outage of
+    // one failed check opened and closed in the same moment, and that moment counts
     function episodeAt(inc, t) {
         const spans = Array.isArray(inc.spans) && inc.spans.length ? inc.spans : [[inc.openedAt, inc.closedAt]];
         for (const s of spans) {
             const from = num(s && s[0]), to = num(s && s[1]);
-            if (Number.isFinite(from) && from <= t && !(Number.isFinite(to) && to <= t)) return { from, to: Number.isFinite(to) ? to : null };
+            if (Number.isFinite(from) && from <= t && (from === t || !(Number.isFinite(to) && to <= t))) return { from, to: Number.isFinite(to) ? to : null };
         }
         return null;
     }
     // what the events said about an incident open at t: the title of its opening and how bad it had become by then (stretches,
     // from playback.js). Without them only the row is left, with the title and the severity of today (later). The state is
     // what miPartOf (maintenanceIncidents.js) reads to find the box of a sign off or a photo that is not saved
-    function saidAt(inc, t) {
-        const s = list(inc.stretches).filter((x) => x && num(x.from) <= t && !(num(x.to) <= t)).pop();
+    const saidAt = (inc, t) => wordsAt(list(inc.stretches).filter((x) => x && num(x.from) <= t && (num(x.from) === t || !(num(x.to) <= t))).pop(), t);
+    function wordsAt(s, t) {
         if (!s || !s.title || !s.severity) return { later: true };
         const worse = list(s.worse).filter((w) => num(w.at) <= t), { severity, state } = worse[worse.length - 1] || s;
         const named = worse.filter((w) => w.title).pop(); // an older event has no title
@@ -94,40 +104,86 @@ const maintenancePlayback = (() => {
         const inc = stateAt(data, at).incidents.find((x) => x.id === pin.id && x.openedAt === pin.openedAt) || pin;
         return Object.assign({}, inc, { away: !stateAt(data, t).incidents.some((x) => x.id === pin.id) });
     }
+    // the incident with this number as it was at its opening at, out of the loaded stretch, or null when the stretch does not hold it
+    const openedAs = (data, id, at) => stateAt(data, at).incidents.find((inc) => String(inc.id) === String(id)) || null;
+    // The detection has limits of its own (detectors.js): the database is slow from 500 ms on and the disk is full from 90% on. Their System
+    // Health checks can say "ok" above that, so the number in their words tells, and words without a number never say that it is over
+    const SLOW_MS = 500, FULL_PERCENT = 90, inWords = (r, find) => { const m = find.exec((r && r.summary) || ''); return m ? Number(m[1]) : NaN; };
+    const answerMs = (r) => inWords(r, /answered in (\d+) ms/), usedPercent = (r) => inWords(r, /\((\d+)% used\)/);
+    // A check of its own part that began after the opening found it working. The incident stays open until that has lasted a while, but
+    // the picture goes by the newest check, as on the live page. health and walk: the newest ones known at the moment (stateAt)
+    function overAt(inc, health, walk) {
+        const since = (at) => at > num(inc.openedAt), key = inc.detector === 'disk' ? 'disk' : inc.subject;
+        const c = health.find((x) => x.key === key), s = list(walk && walk.steps).find((x) => x.key === inc.subject), fine = !!c && since(Date.parse(c.checkedAt));
+        if (inc.detector === 'services' && inc.kind === 'slow') return fine && answerMs(c) < SLOW_MS;
+        if (inc.detector === 'services') return fine && (c.status === 'ok' || c.status === 'warn');
+        // a disk that only fills up is judged by its growth, which no check tells
+        if (inc.detector === 'disk') return fine && inc.kind === 'full' && usedPercent(c) < FULL_PERCENT;
+        return inc.detector === 'path' && !!s && s.state === 'ok' && since(num(walk.t));
+    }
     const quietAt = (inc, t) => inc.verdict === 'false-alarm' && Number.isFinite(num(inc.verdictAt)) && num(inc.verdictAt) <= t;
+
+    // the changes of a fault while it was open. grew: it got worse, and did not only turn into another fault of the same weight
+    const changes = (s) => list(s.worse).map((w, i, all) => Object.assign({}, w, { grew: w.severity !== (i ? all[i - 1] : s).severity }));
+    // What the kiosk had found out about an incident by t: one entry for each time it was open then or had just ended (over), with
+    // the words of then. When its beginning and its end were known, and the answers about a false alarm (marks), come from the
+    // server (trace/signOffPast.js). An outage or a restart is written down after it was over, so it is never told as open.
+    // sure is false when it was found, changed (change: 'worse' or 'other') or ended at about the same moment
+    function knownFaults(inc, t) {
+        const had = (at, late = 0) => num(at) + late <= t, out = [];
+        for (const s of list(inc.stretches)) {
+            const closedAt = Number.isFinite(num(s.to)) ? num(s.to) : null, over = !!s.past || had(s.endToldAt);
+            if (!had(s.toldAt) || (over && t - (closedAt === null ? num(s.from) : closedAt) > RECENT_MS)) continue;
+            const mark = list(s.marks).filter((m) => had(m.at, SURE_MS)).pop();
+            const near = changes(s).filter((w) => had(w.at) && !had(w.at, LOOK_MS)), change = !near.length ? null : near.some((w) => w.grew) ? 'worse' : 'other';
+            const sure = had(s.from, LOOK_MS) && !had(s.answeredBy ?? s.to) && !change; // the end of an outage was written at answeredBy
+            out.push(Object.assign({}, inc, { openedAt: num(s.from), closedAt, how: s.how, answeredBy: s.answeredBy, failedAt: s.failedAt, over, sure, change, quiet: !!(mark && mark.falseAlarm), severity: null }, wordsAt(s, t - LOOK_MS)));
+        }
+        return out;
+    }
 
     // The state at t, in the shapes the live page uses: o (the overview: the last walk, the faults on the visitor path
     // and the "Kiosk server down" mark), health (the System Health checks) and incidents (the ones open then, for the
     // colours of their parts). missing names the System Health checks with no row then.
-    function stateAt(data, t) {
-        const d = data || {};
+    // With known it is what the kiosk had found out by t, for the sheet of one sign off, and not what was there. open then holds
+    // the faults known to be open, over the ones that had just ended, and reasons says why a part has no answer
+    function stateAt(data, t, { known = false } = {}) {
+        const d = data || {}, sure = known ? SURE_MS : 0, round = known ? WRITE_MS : 0;
+        // a check that had begun by t, and nobody knows whether its answer was there. A row has whole seconds, rounded
+        const running = (items, late) => items.some((it) => num(it.t) <= t + 500 && knownOf(it) + late > t);
         const byKey = {};
         list(d.health).forEach((r) => { if (r && r.key) (byKey[r.key] = byKey[r.key] || []).push(r); });
         const health = [], missing = [];
         Object.keys(byKey).sort().forEach((key) => {
-            const r = latest(byKey[key], t, forMs(key));
+            const r = latest(byKey[key], t, forMs(key), round);
             if (r) health.push({ key, status: r.status, summary: r.summary || '', checkedAt: new Date(num(r.t)).toISOString() });
             else missing.push(key);
         });
-        const walk = latest(list(d.walks).filter(Boolean), t, WALK_FOR_MS);
+        // without the times of the steps nobody knows which path check was the newest one with an answer
+        const walks = list(d.walks).filter(Boolean), untimed = known && d.stepTimes === false && running(walks, sure);
+        const walk = untimed ? null : latest(walks, t, WALK_FOR_MS, sure);
         // each open incident as it was in that stretch: openedAt and closedAt are the stretch's own times, so "since"
         // and the three stops follow the time it was open then, not its first opening
-        const open = [];
+        const open = [], over = [], quiet = (inc) => (known ? inc.quiet : quietAt(inc, t));
         list(d.incidents).forEach((inc) => {
+            if (known) return knownFaults(inc, t).forEach((f) => (f.over ? over : open).push(f));
             const ep = inc && episodeAt(inc, t);
             if (ep) open.push(Object.assign({}, inc, { openedAt: ep.from, closedAt: ep.to }, saidAt(inc, t)));
         });
-        // the same rules as the live faults (runner.js faults()): path incidents, one for each step
-        const faults = open.filter((inc) => inc.detector === 'path' && inc.kind === 'fault' && inc.subject !== 'wall')
-            .map((inc) => ({ step: inc.subject, severity: inc.severity, title: inc.title, since: new Date(num(inc.openedAt)).toISOString(), quiet: quietAt(inc, t) }));
-        const kiosk = open.find((inc) => inc.detector === 'services' && inc.kind === 'down' && inc.subject === 'kiosk' && !quietAt(inc, t));
+        if (!known) open.forEach((inc) => { inc.over = overAt(inc, health, walk); }); // what was known has its own rule for that (knownFaults)
+        // the same rules as the live faults (runner.js faults()): path incidents that the newest check found, one for each step
+        const faults = open.filter((inc) => inc.detector === 'path' && inc.kind === 'fault' && inc.subject !== 'wall' && !inc.over)
+            .map((inc) => ({ step: inc.subject, severity: inc.severity, title: inc.title, since: new Date(num(inc.openedAt)).toISOString(), quiet: quiet(inc) }));
+        const kiosk = open.find((inc) => inc.detector === 'services' && inc.kind === 'down' && inc.subject === 'kiosk' && !quiet(inc));
+        const kioskDown = kiosk ? { id: kiosk.id, since: new Date(num(kiosk.openedAt)).toISOString(), gone: kiosk.over } : null;
         // the snapshot of the health round then: the tablets, the wall screens and whether the kiosk was meant to be open
-        const snap = latest(list(d.snaps).filter(Boolean), t, HEALTH_FOR_MS);
+        const snaps = list(d.snaps).filter(Boolean), snap = latest(snaps, t, HEALTH_FOR_MS, round);
         const openKnown = !!(snap && (snap.open === true || snap.open === false));
         // step 1 carries whether the kiosk was meant to be open, the same shape as the live walk (probes.js)
         const stepOf = (s) => {
             const out = { key: s.key, state: s.state, summary: s.summary || '' };
             if (s.detail) out.detail = s.detail;
+            if (known && s.testedAt) out.testedAt = s.testedAt; // a save test that passed is used again for an hour
             if (s.key === 'start' && openKnown) out.detail = { open: snap.open, opensAt: Number.isFinite(num(snap.opensAt)) ? new Date(num(snap.opensAt)).toISOString() : null,
                 byAdmin: snap.closedBy === 'admin' && !snap.opensAt }; // snapshots.js: 'admin', or the name of the policy
             return out;
@@ -139,11 +195,25 @@ const maintenancePlayback = (() => {
             state: walk.state,
             // the step, its state and (from migration 018 on) its reason were saved, but no times
             lastRun: { at: new Date(num(walk.t)).toISOString(), trigger: walk.trigger, state: walk.state, steps: list(walk.steps).map(stepOf) },
-            faults,
-            kioskDown: kiosk ? { id: kiosk.id, since: new Date(num(kiosk.openedAt)).toISOString() } : null,
-            alarms
-        } : { state: 'unknown', lastRun: null, faults, kioskDown: kiosk ? { id: kiosk.id, since: new Date(num(kiosk.openedAt)).toISOString() } : null, alarms };
-        return { at: t, o, health, missing, walk: !!walk, snap, openKnown, incidents: open.filter((inc) => !quietAt(inc, t)) };
+            faults, kioskDown, alarms
+        } : { state: 'unknown', lastRun: null, faults, kioskDown, alarms };
+        const state = { at: t, o, health, missing, walk: !!walk, snap, openKnown, incidents: open.filter((inc) => !quiet(inc)) };
+        if (!known) return state;
+        // No answer: it could not be read, nothing was recorded then, or its rows of that time may be gone by now. oldest has the
+        // oldest row that each part still holds, null for none, and nothing for one that could not be read. keptFrom has from when
+        // on nothing is deleted, so a part whose rows only begin later never had one
+        const next = { database: running(byKey.database || [], round), kiosk: running(byKey.kiosk || [], round), walk: running(walks, sure), snap: running(snaps, round) };
+        const kept = (key, from) => !!d.keptFrom && num(d.keptFrom[key]) <= from;
+        const why = (rows, key, forMs) => (rows === null || !d.oldest || d.oldest[key] === undefined ? 'unread' : next[key] ? 'running' : num(d.oldest[key]) <= t - forMs ? 'not-recorded' : kept(key, t - forMs) ? 'not-there' : 'no-longer-kept');
+        // a fault without its history can have been written down later, so it is not told, and never as none. One that was closed
+        // before keptFrom is deleted
+        const untold = list(d.incidents).filter((inc) => !list(inc.stretches).length && num(inc.openedAt) <= t);
+        const faultsWhy = d.incidents === null || untold.some((inc) => inc.history !== 'none') ? 'unread' : d.keptFrom && num(d.keptFrom.faults) > t ? 'no-longer-kept' : untold.length ? 'not-recorded' : null;
+        const reasons = { database: why(d.health, 'database', HEALTH_FOR_MS), kiosk: why(d.health, 'kiosk', HEALTH_FOR_MS), walk: untimed ? 'unread' : why(d.walks, 'walk', WALK_FOR_MS), snap: why(d.snaps, 'snap', HEALTH_FOR_MS), faults: faultsWhy };
+        // a fault that had begun by then, and nothing shows that anybody knew it. One that opened later without a start (null),
+        // when no check was fine in between, or without its history can have begun by then too
+        const untoldYet = list(d.incidents).some((inc) => (!list(inc.stretches).length && num(inc.openedAt) > t) || list(inc.stretches).some((s) => ((s.began === null && s.during !== false) || num(s.began ?? s.from) <= t) && !(num(s.toldAt) <= t) && !(num(s.to) <= t - RECENT_MS)));
+        return Object.assign(state, { open, over, reasons, next, untoldYet });
     }
 
     // The moments the slider stops at: every round of System Health and every walk, oldest first. A free slider would
@@ -161,6 +231,9 @@ const maintenancePlayback = (() => {
         }
         return out;
     }
+
+    // the saved stops with one more moment that is not saved (mtPlaySignOff in maintenance.js), for the slider and the arrow keys only
+    const withStop = (points, t) => (points.includes(t) ? points : points.concat(t).sort((a, b) => a - b));
 
     // the stretches of [from, to] with no stop for longer than GAP_MS, as [start, end] pairs
     function gaps(points, from, to) {
@@ -194,6 +267,30 @@ const maintenancePlayback = (() => {
         return best ? best.t : null;
     }
 
+    // The worst moment of an incident: the worst saved check or walk while it was open (up to end). An alarm needs two failed checks or
+    // more, so the only failed one can be from just before the opening: then that one counts, when it is of the incident's own part and that
+    // part did not pass a check in between. how: 'lead' for such a one, 'fine' when no saved check of that time failed. null without any
+    function peakOf(d, inc, from, end) {
+        const opened = num(inc.openedAt), rows = list(d.health).concat(list(d.walks)).filter(Boolean);
+        const rankOf = (r) => (inc.kind === 'slow' && r.key === inc.subject && r.status === 'ok' && answerMs(r) >= SLOW_MS ? RANK.warn : RANK[r.status || r.state]);
+        // how its own part was in a row: 0 passed, more is a fault, undefined when the row says nothing about it
+        const mine = (r) => {
+            if (r.key) return inc.detector === 'services' && r.key === inc.subject ? rankOf(r) : undefined;
+            const step = inc.detector === 'path' ? list(r.steps).find((s) => s.key === inc.subject) : null;
+            return step ? RANK[step.state] : undefined;
+        };
+        const passed = Math.max(...rows.filter((r) => mine(r) === 0 && knownOf(r) < opened).map(knownOf), opened - STOP_NEAR_MS);
+        let best = null;
+        rows.forEach((r) => {
+            const t = knownOf(r), state = rankOf(r), lead = t < opened, own = mine(r) > 0;
+            if (!Number.isFinite(t) || state === undefined || t >= end || t < (own && lead ? passed : from)) return;
+            const rank = state * 4 + (own ? 2 : 0) + (lead ? 0 : 1);
+            // the first one while it was open, the last one before it
+            if (!best || rank > best.rank || (rank === best.rank && (lead ? t > best.t : t < best.t))) best = { t, rank, how: lead ? 'lead' : state ? '' : 'fine' };
+        });
+        return best;
+    }
+
     // The three fixed stops of an incident, to compare the time before, during and after it: 5 minutes before it
     // opened, its worst saved moment while it was open, and 5 minutes after it closed. Each one lands on a saved
     // snapshot on its own side of the incident, at most STOP_NEAR_MS from the time it aims at, so a gap in the saving
@@ -219,19 +316,16 @@ const maintenancePlayback = (() => {
         // the worst saved check or walk while it was open (up to the end of the loaded stretch while it is still open),
         // when a snapshot near it says how the kiosk was. The stop is the failed check, because the nearest snapshot can be from before it
         const end = Number.isFinite(closed) ? closed : to;
-        const peak = Number.isFinite(opened) && Number.isFinite(from) ? worst(d, Math.max(opened, from), end, knownOf) : null;
-        if (Number.isFinite(peak)) {
-            out.push(stop('worst', peak, () => {
-                let best = null;
-                for (const t of snaps) {
-                    if (t >= opened && t <= end && Math.abs(t - peak) <= STOP_NEAR_MS && (best === null || Math.abs(t - peak) < Math.abs(best - peak))) best = t;
-                }
-                return best === null ? null : peak;
-            }));
+        const peak = Number.isFinite(opened) && Number.isFinite(from) ? peakOf(d, inc, Math.max(opened, from), end) : null;
+        // 'part': none failed, and the incident went on after the loaded stretch
+        // the loaded stretch does not hold the beginning of the incident, and no saved check in it failed: the failed ones are earlier
+        const part = opened < from && (!peak || peak.how === 'fine');
+        if (peak && !part) {
+            out.push({ ...stop('worst', peak.t, () => (snaps.some((t) => t >= Math.min(opened, peak.t) && t <= end && Math.abs(t - peak.t) <= STOP_NEAR_MS) ? peak.t : null)), how: peak.how === 'fine' && (Number.isFinite(closed) ? closed : now - STOP_NEAR_MS) > to ? 'part' : peak.how });
         } else {
-            const gone = Number.isFinite(opened) && (Number.isFinite(closed) ? closed : now) < now - KEEP_MS;
-            // an incident wholly outside the loaded stretch is looked for in the stretch around its opening
-            const away = !gone && Number.isFinite(opened) && (opened > to || end < from);
+            const gone = Number.isFinite(opened) && (part ? opened : Number.isFinite(closed) ? closed : now) < now - KEEP_MS;
+            // an incident outside the loaded stretch, or one that began before it, is looked for in the stretch around its opening
+            const away = !gone && Number.isFinite(opened) && (opened > to || part);
             out.push({ key: 'worst', want: away ? opened : null, t: null, state: gone ? 'too-old' : away ? 'elsewhere' : 'not-saved' });
         }
         if (!Number.isFinite(closed)) out.push({ key: 'after', want: null, t: null, state: 'open' });
@@ -246,6 +340,14 @@ const maintenancePlayback = (() => {
     // The twin model at t: the map's boxes from maintenanceVerdict.nodes with t as now, coloured by the incidents open
     // then (tones is the page's mtIncidentTones, given that list), then the same model as the live twin. The parts with
     // nothing saved say so.
+    // the twin while there is no past moment to draw: every part grey with the same word, so the picture of now does not stand there
+    // under the name of a past one
+    function blank(word) {
+        const parts = model({}, 0).twin.parts;
+        Object.keys(parts).forEach((k) => { parts[k] = { ...parts[k], s: 'off', sub: word }; });
+        return { parts, cut: false };
+    }
+
     // the snapshot's tablets as the tablet check the live twin reads (health/checks.js), with "last seen" counted from t
     function snapTablets(tab, t) {
         const devices = list(tab.stands).filter((d) => d && typeof d === 'object').map((d) => {
@@ -298,27 +400,32 @@ const maintenancePlayback = (() => {
     // the start of the loaded stretch), up to t. from and to are these bounds, both included, as the server reads a stretch
     // (twinFeed.js BETWEEN_SQL). At most max play, the ones received last, and more counts the rest. later: how many came in
     // after the last stop, null when the read stopped at its limit. known is false when the server could not read the
-    // submissions, so the page never says "none" for something it does not know.
-    function journeysAt(data, points, t, max = 3) {
-        const d = data || {}, known = Array.isArray(d.journeys);
+    // submissions, so the page never says "none" for something it does not know. sign: the sign off that the playback was opened
+    // for, { row, at }. At its own stop it always plays (own), first of all, also when it came in before the stop before
+    function journeysAt(data, points, t, max = 3, sign = null) {
+        const d = data || {}, known = Array.isArray(d.journeys), row = sign && sign.row;
+        // a late save has a new number, and an old number can be given again, so the arrival has to be the same as well
+        const mine = (test) => d.journeys.find((j) => j.t === Date.parse(row.received_at) && test(j));
+        const own = sign && sign.at === t ? { own: (known && (mine((j) => String(j.id) === String(row.id)) || mine((j) => j.outcome === 'saved_late' && j.server === row.server))) || row } : null;
         const i = list(points).indexOf(t);
-        if (!known || i < 0) return { known, items: [], more: 0 };
+        if (!known || i < 0) return { known, items: [], more: 0, ...own };
         // past the last feedback a too busy stretch kept, the count would be short, so it is not known
-        if (Number.isFinite(d.journeysCut) && t > d.journeysCut) return { known: false, cut: true, items: [], more: 0 };
+        if (Number.isFinite(d.journeysCut) && t > d.journeysCut) return { known: false, cut: true, items: [], more: 0, ...own };
         const from = i === 0 ? num(d.from) : points[i - 1] + 1, last = i === points.length - 1;
         const all = d.journeys.filter((j) => { const at = num(j && j.t); return at >= from && at <= t; })
             .sort((a, b) => num(a.t) - num(b.t));
-        const items = all.slice(Math.max(0, all.length - max));
+        const rest = own ? all.filter((j) => j !== own.own) : all, last3 = rest.slice(Math.max(0, rest.length - (own ? max - 1 : max)));
+        const items = rest.length < all.length ? [own.own].concat(last3) : last3;
         const later = !last ? 0 : Number.isFinite(d.journeysCut) ? null : d.journeys.filter((j) => num(j && j.t) > t).length;
-        return { known, items, more: all.length - items.length, from, to: t, later };
+        return { known, items, more: all.length - items.length, from, to: t, later, ...own };
     }
 
     // the words for them in the line under the twin (fb: from journeysAt), '' when there is nothing to say
     function journeysSay(data, fb) {
-        if (!fb.known) return fb.cut ? 'Too much feedback in these 24 hours to show it from here on' : 'Feedback could not be read';
-        if (!list(data.journeys).length) return 'No feedback was recorded in this stretch';
-        const n = fb.items.length + fb.more;
-        const now = n ? n + ' feedback since the ' + (fb.from === num(data.from) ? 'start of this stretch' : 'moment before') + (fb.more ? ', the last ' + fb.items.length + ' play' : '') : '';
+        if (!fb.known) return fb.cut ? 'Too much ' + (fb.own ? 'other ' : '') + 'feedback in these 24 hours to show it from here on' : fb.own ? 'The other feedback could not be read' : 'Feedback could not be read';
+        if (!list(data.journeys).length) return 'No ' + (fb.own ? 'other ' : '') + 'feedback was recorded in this stretch';
+        const n = fb.items.length + fb.more, others = fb.items.filter((j) => j !== fb.own).length, apart = fb.own && others === fb.items.length;
+        const now = n ? n + (apart ? ' other' : '') + ' feedback since the ' + (fb.from === num(data.from) ? 'start of this stretch' : 'moment before') + (fb.more ? ', ' + (fb.own ? 'this one and ' : '') + 'the last ' + others + ' play' : '') : '';
         const after = fb.later === null ? 'what feedback came in after this moment was not counted' : fb.later ? fb.later + (n ? ' more' : ' feedback') + ' came in after this moment' : '';
         return [now, after].filter(Boolean).join(', ');
     }
@@ -334,6 +441,6 @@ const maintenancePlayback = (() => {
             : alarms === 'detector-off' ? 'The Visitor path check alarm was off then'
                 : 'Whether fault alarms were on was not saved then';
 
-    return { stateAt, loadAt, stops, gaps, nearest, worst, incidentStops, model, faultName, pinAt, journeysAt, journeysSay, journeyTimes, alarmsSay, NOT_SAVED, LOAD_FOR_MS, HEALTH_FOR_MS, MAIL_FOR_MS, WALK_FOR_MS, GAP_MS };
+    return { stateAt, loadAt, blank, stops, withStop, gaps, nearest, worst, incidentStops, model, faultName, pinAt, openedAs, journeysAt, journeysSay, journeyTimes, alarmsSay, NOT_SAVED, LOAD_FOR_MS, HEALTH_FOR_MS, MAIL_FOR_MS, WALK_FOR_MS, GAP_MS, WRITE_MS, LOOK_MS, changes };
 })();
 // <Jun Kai end>

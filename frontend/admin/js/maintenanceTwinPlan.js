@@ -135,6 +135,8 @@ const maintenanceTwinPlan = (() => {
             db: Object.assign(part(n.database), { em: 'MySQL' }),
             ai: part(n.ai),
             archive: part(n.archive),
+            // the server PC shows its load. It has words only when something is wrong with it, for example photos that cannot be saved
+            hw: ['warn', 'fail'].includes(n.pc && n.pc.s) ? { s: tone(n.pc.s), sub: n.pc.line === 'Photos fail' ? n.pc.line : 'Needs a look' } : { s: 'off', sub: '' },
             email: part(n.email),
             // both screens come from the kiosk server, so they cannot load while it is down
             pledge: lost.has('pledge') ? { s: 'warn', sub: 'Kiosk server down' } : part(n.pledge),
@@ -344,9 +346,6 @@ const maintenanceTwinPlan = (() => {
             next.health = String(checkedAt);
             const byKey = {};
             (Array.isArray(checks) ? checks : []).forEach((c) => { if (c && c.key) byKey[c.key] = c; });
-            // a mail account that is not set up has nothing to watch (the same rule as healthRecorder.js): no red line to it
-            const mail = byKey.email;
-            if (mail && ((mail.detail && !mail.detail.sender) || /not set up/i.test(mail.summary || ''))) delete byKey.email;
             const legs = Object.keys(HEALTH_LEG).filter((k) => byKey[k] && RAN[byKey[k].status]).map((k) => ({ path: HEALTH_LEG[k], tone: RAN[byKey[k].status] }));
             if (legs.length) list.push({ kind: 'health', delay: t, legs });
             const tab = byKey.tablets;

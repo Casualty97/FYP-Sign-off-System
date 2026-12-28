@@ -1,6 +1,6 @@
 // Owner: Role 3, Jun Kai.
 // <Jun Kai start>
-// The impact receipt of an incident (section 5 of the incident file, sent as file.impact by
+// The impact receipt of an incident (section 3 of the incident file, sent as file.impact by
 // GET /api/admin/maintenance/incident-file/:id): what visitors met while the incident was open, and what proves the
 // kiosk worked again after it closed. It only counts what was recorded, from the same saved rows the live twin plays
 // back (playback.js): the feedback submissions (submission_traces), the snapshots of the opening state and the tablets
@@ -9,8 +9,9 @@
 // A saved feedback that has no such row is counted as well (trace/bothSides.js).
 // The page words the result (frontend/admin/js/maintenanceImpact.js).
 const playback = require('./playback');
+const { signOffOf } = require('./dependencies');
 const { saveState } = require('../trace/saveState');
-const { savedAlone } = require('../trace/twinFeed');
+const { savedAlone, savedQuery } = require('../trace/twinFeed');
 const { aloneOf, stretch, STILL_MS } = require('../trace/bothSides');
 const { latestStart } = require('../aiops/episodes');
 const { closingOf, inOrder } = require('../aiops/fixRuns');
@@ -76,9 +77,11 @@ function windowOf(incident, now = Date.now(), episodeAt = null) {
 // visitor's screen left; answeredError: of those, how many got an error as the answer and have no email in the records. A
 // second try that found the first one saved sends it, feedback/openSignOffs.js), stopped by the daily limit,
 // failed (nothing was saved), unknown (nobody saw how the save ended), and what happened to their thank you emails
-// (emailsUnknown: saved, and nothing says that no email was due or how it ended. After an error answer none is due)
+// (emailsUnknown: saved, and nothing says that no email was due or how it ended. After an error answer none is due).
+// emailed_at: an email that went out later, for example when staff sent it (sentLater in findSignOffs.js). emailsLater: of the
+// failed ones. answeredLater: of answeredError, and answeredUnread: of those, the ones for which this is not known
 function countJourneys(rows) {
-    const out = { received: 0, saved: 0, late: 0, answeredError: 0, limit: 0, failed: 0, unknown: 0, emailsSent: 0, emailsFailed: 0, emailsUnknown: 0, slowestMs: null, slowestAtLeast: false };
+    const out = { received: 0, saved: 0, late: 0, answeredError: 0, answeredLater: 0, answeredUnread: 0, limit: 0, failed: 0, unknown: 0, emailsSent: 0, emailsFailed: 0, emailsLater: 0, emailsUnknown: 0, slowestMs: null, slowestAtLeast: false };
     for (const r of rows) {
         out.received += 1;
         if (savedRow(r)) out.saved += 1;
@@ -86,10 +89,16 @@ function countJourneys(rows) {
         else if (failedRow(r)) out.failed += 1;
         else out.unknown += 1;
         if (r.outcome === 'saved_late') out.late += 1;
-        if (savedRow(r) && r.outcome === 'error' && !r.email_state) out.answeredError += 1;
+        if (savedRow(r) && r.outcome === 'error' && !r.email_state) {
+            out.answeredError += 1;
+            if (r.emailed_at) out.answeredLater += 1;
+            else if (r.emailed_at === undefined) out.answeredUnread += 1;
+        }
         if (r.email_state === 'sent') out.emailsSent += 1;
-        else if (r.email_state === 'failed') out.emailsFailed += 1;
-        else if (savedRow(r) && r.email_state !== 'none' && (r.outcome !== 'error' || r.email_state)) out.emailsUnknown += 1;
+        else if (r.email_state === 'failed') {
+            out.emailsFailed += 1;
+            if (r.emailed_at) out.emailsLater += 1;
+        } else if (savedRow(r) && r.email_state !== 'none' && (r.outcome !== 'error' || r.email_state)) out[r.emailed_at ? 'emailsSent' : 'emailsUnknown'] += 1;
         if (savedRow(r)) {
             // the slowest is "at least" only when a row with a step missing is still slower than every complete one
             const total = totalOf(r);
@@ -284,7 +293,11 @@ function receipt(incident, data, win, now = Date.now(), recordedFrom = null, { t
         // works again when its save test ran after the end; passes before that one are oldSave
         // for an outage nobody saw end, only a check that reached the database counts. A save test it reuses is no proof
         const reached = (w) => endKnown || savedAfter(w, end) || (w.steps || []).some((s) => s && s.key === 'db' && s.state === 'ok');
-        const passes = walksKnown ? walks.filter((w) => later(w.t) && w.state === 'ok' && reached(w)).sort((a, b) => a.t - b.t) : [];
+        // passed as the line of the Timeline counts it: a mail login that needs a look stops no sign off. After a problem with email
+        // itself the mail step counts too, or a check that still found it would say that it is over
+        const ofMail = incident.detector === 'services' && incident.subject === 'email';
+        const good = (w) => w.state === 'ok' || (!ofMail && signOffOf({ state: w.state, steps: (w.steps || []).map((s) => `${s.key}:${s.state}`).join(',') }) === 'passed');
+        const passes = walksKnown ? walks.filter((w) => later(w.t) && good(w) && reached(w)).sort((a, b) => a.t - b.t) : [];
         const firstPass = walksKnown ? passes.find((w) => savedAfter(w, end)) || null : null;
         const oldSave = passes.find((w) => !savedAfter(w, end) && (!firstPass || w.t < firstPass.t)) || null;
         const saved = firstSaved ? msOf(firstSaved.row.committed_at) : null;
@@ -308,7 +321,7 @@ function receipt(incident, data, win, now = Date.now(), recordedFrom = null, { t
             endSecond: Boolean(lone && lone.some((f) => f.t <= end && f.t + 1000 > end)),
             firstAlone: alone && alone.length ? { at: new Date(alone[0].t).toISOString(), afterMs: alone[0].t - end } : null,
             // via: for a kiosk server incident, 'kiosk' (saved through it) or 'wall' (its leaf reached a wall screen)
-            firstSignOff: firstSaved ? { at: new Date(firstSaved.at).toISOString(), afterMs: firstSaved.at - end, email: firstSaved.row.email_state || null, via: firstSaved.via } : null,
+            firstSignOff: firstSaved ? { at: new Date(firstSaved.at).toISOString(), afterMs: firstSaved.at - end, email: firstSaved.row.email_state || null, emailLater: Boolean(firstSaved.row.emailed_at), via: firstSaved.via } : null,
             firstPassedCheck: firstPass ? { at: new Date(firstPass.t).toISOString(), afterMs: firstPass.t - end } : null,
             // a pass before that one whose save test ran before the end (testedAt), or at a time not recorded (null)
             firstPassedOldSave: oldSave ? { at: new Date(oldSave.t).toISOString(), afterMs: oldSave.t - end, testedAt: testedAtOf(oldSave) === null ? null : new Date(testedAtOf(oldSave)).toISOString() } : null
@@ -329,6 +342,7 @@ const oldestRow = () => new Promise((resolve, reject) => {
 // the incident's events, oldest first (the same store the incident file route reads the incident from)
 const eventsOf = (id) => require('../aiops/engine').store.events(id);
 const tracingOn = () => require('../trace/traceStore').tracingOn();
+const emailsOf = async (rows) => require('../trace/findSignOffs').sentLater(rows, savedQuery);
 const unrecorded = (from, to) => require('../trace/traceStore').unrecorded(from, to);
 // the snapshot period from the health round setting. Never below the default: a round made shorter since then would
 // otherwise turn snapshots of that time into "not recorded"
@@ -339,7 +353,7 @@ const snapEveryOf = () => {
 
 // incident: the incidents row. A part that cannot be read gives null for that part, and a failed read gives null for
 // the whole receipt, so the rest of the incident file still opens.
-async function forIncident(incident, { load = playback.load, oldest = oldestRow, events = eventsOf, tracing = tracingOn, missing = unrecorded, snapEvery = snapEveryOf, now = Date.now(), timing } = {}) {
+async function forIncident(incident, { load = playback.load, oldest = oldestRow, events = eventsOf, tracing = tracingOn, missing = unrecorded, snapEvery = snapEveryOf, now = Date.now(), timing, emails = load === playback.load ? emailsOf : null } = {}) {
     if (!incident || msOf(incident.opened_at) === null) return null;
     try {
         const told = incident.id ? await events(incident.id) : [], win = windowOf(incident, now, latestStart(told));
@@ -360,6 +374,8 @@ async function forIncident(incident, { load = playback.load, oldest = oldestRow,
             // the first read already holds the rest of that hour, unless the incident is cut at a day
             for (const part of win.cut ? ['walks', 'health', 'incidents'] : []) data[part] = (data[part] || []).concat(after[part] || []);
         }
+        // not when the saved feedback could not be read a moment ago: it would only wait once more
+        if (emails && data.saved) await emails(data.journeys).catch(() => {});
         let snapEveryMs = SNAP_EVERY_MS;
         try { snapEveryMs = snapEvery(); } catch { /* the default period */ }
         const out = receipt(incident, data, win, now, recordedFrom, { tracing: tracing(), missing, snapEveryMs, endKnown: !closing || closing.endKnown !== false });

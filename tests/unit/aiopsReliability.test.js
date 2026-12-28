@@ -337,7 +337,7 @@ test('a database outage takes the opening state of the rounds around it only whe
     assert.deepEqual(matched.map((r) => r.open), [null, true], 'matched within 1.5 s of its round');
 });
 
-test('rules version 3: stored rows of older rules are kept as facts, marked, and never half counted again', () => {
+test('rules version 4: stored rows of older rules are kept as facts, marked, and never half counted again', () => {
     const nowMs = Date.parse('2026-12-20T10:00:00Z');
     const open = dayMin('2026-12-15') + 240;
     const incident = { id: 1, fingerprint: 'services:down:kiosk', detector: 'services', kind: 'down', severity: 'critical', evidence: '{}' };
@@ -352,7 +352,7 @@ test('rules version 3: stored rows of older rules are kept as facts, marked, and
         paths: [], saved, storedDays: new Set() });
     assert.deepEqual(out.episodes.map((e) => e.event_id), [], 'the version 1 episode is not measured again on missing rounds');
     assert.equal(out.days.find((d) => d.day === '2026-12-15').faults_opened, 1, 'but it is still counted on its day');
-    assert.equal(out.days[0].rules_version, 3);
+    assert.equal(out.days[0].rules_version, 4);
 
     // a frozen day stored by an older version is not recounted with the episode counts of this one
     const day = '2026-12-05';
@@ -361,10 +361,10 @@ test('rules version 3: stored rows of older rules are kept as facts, marked, and
     const saved5 = [{ ...saved[0], day, opened_at: at(at5), resolved_at: at(at5 + 30), rules_version: rel.RULES_VERSION }];
     const pass = (versions) => rel.compute({ nowMs, keep, healthRows: roundsRows(at5 - 60, at5 + 120), incidents: [{ ...incident, verdict: 'false-alarm' }],
         events: ev5, paths: [], saved: saved5, storedDays: new Set([day]), storedVersions: versions });
-    assert.equal(pass(new Map([[day, 3]])).recount.length, 1, 'a version 3 day is recounted');
-    for (const old of [1, 2]) assert.deepEqual(pass(new Map([[day, old]])).recount, [], `a version ${old} day stays as stored`);
+    assert.equal(pass(new Map([[day, 4]])).recount.length, 1, 'a version 4 day is recounted');
+    for (const old of [1, 2, 3]) assert.deepEqual(pass(new Map([[day, old]])).recount, [], `a version ${old} day stays as stored`);
 
-    assert.deepEqual([1, 2, 3].map((version) => rel.dayOut({ day, rules_version: version, watched_seconds: 100 }).older_rules), [true, true, false]);
+    assert.deepEqual([1, 2, 3, 4].map((version) => rel.dayOut({ day, rules_version: version, watched_seconds: 100 }).older_rules), [true, true, true, false]);
 });
 
 test('each day in the API says how much of it was watched, so a day with missing rounds shows as such', () => {
@@ -402,18 +402,29 @@ test('the time of a not known round is neither watched nor closed, and the round
     assert.deepEqual(rel.closedIn(segments, 0, 60 * MIN), { watched: 15 * MIN, down: 0, unknown: 0 });
 });
 
-test('a day stores its not known time and the path checks that needed a look or had a step not known', () => {
+test('after an update that changes the rules, all 7 days of the card are worked out by the new ones', () => {
+    // the first run after the start, just after and just before midnight UTC
+    for (const nowMs of [Date.parse('2026-12-28T00:02:00Z'), Date.parse('2026-12-28T23:58:00Z')]) {
+        const day = (i) => new Date(nowMs - i * DAY).toISOString().slice(0, 10), days = Array.from({ length: 12 }, (_, i) => day(i + 1));
+        const out = rel.compute({ nowMs, keep, healthRows: roundsRows(0, 600), incidents: [], events: [], paths: [], saved: [], storedDays: new Set(days), storedVersions: new Map(days.map((d) => [d, 3])) });
+        assert.deepEqual([1, 2, 3, 4, 5, 6, 7].filter((i) => !out.days.some((d) => d.day === day(i) && d.rules_version === rel.RULES_VERSION)), []);
+    }
+});
+
+test('a day stores its not known time and the path checks that needed a look or left a step out, and a mail problem is neither', () => {
     // round 100 has no database row and round 200 a kiosk row that is neither ok, warn nor down
     const healthRows = roundsRows(0, 600)
         .filter((r) => !(r.check_key === 'database' && +r.at === +at(100)))
         .map((r) => (r.check_key === 'kiosk' && +r.at === +at(200) ? { ...r, status: 'unknown' } : r));
-    // the counts of 11 Dec 2026 on the real kiosk (11 timed checks, 1 needed a look, 1 down), and one ok check of them
-    // with the mail step not checked yet
+    // the counts of 11 Dec 2026 on the real kiosk (11 timed checks, 1 needed a look, 1 down), one from before the test sign
+    // off was a step, and of the others some with a mail login that is not set up, was not checked lately or does not work
     const steps = (mail = 'ok', questions = 'ok') => `start:ok,db:ok,questions:${questions},save:ok,mail:${mail}`;
     const paths = Array.from({ length: 11 }, (_, i) => ({ at: at(10 + i * 30), state: 'ok', steps: steps() }));
     paths[3] = { ...paths[3], state: 'warn', steps: steps('ok', 'warn') };
     paths[5] = { ...paths[5], state: 'down', steps: steps('ok', 'down') };
-    paths[7] = { ...paths[7], steps: steps('unknown') };
+    paths[7] = { ...paths[7], steps: steps().replace('save:ok,', '') };
+    for (const i of [0, 1, 2]) paths[i] = { ...paths[i], steps: steps('unknown') };
+    for (const i of [8, 9]) paths[i] = { ...paths[i], state: 'warn', steps: steps('warn') };
     const day = rel.compute({ nowMs: T0 + 1.5 * DAY, keep, healthRows, incidents: [], events: [], paths, saved: [], storedDays: new Set() })
         .days.find((d) => d.day === '2026-12-01');
     assert.equal(day.health_rounds, 120, 'the not known rounds still count as rounds');

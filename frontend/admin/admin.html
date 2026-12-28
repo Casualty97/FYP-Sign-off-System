@@ -675,6 +675,7 @@
                                         <div><span class="ui-fact-label">Golden</span><span class="ui-fact-value" id="dt-vip-leaves">0</span><span class="ui-fact-hint">leaves of VIPs</span></div>
                                         <div><span class="ui-fact-label">Names hidden</span><span class="ui-fact-value" id="dt-hidden-names">0</span><span class="ui-fact-hint">no consent to show</span></div>
                                     </div>
+                                    <p class="ui-help dt-wall-help">Open the tree shows it in this browser. The wall screen itself opens http://localhost:3003/tree on the server PC, and only that page is watched on Maintenance.</p> <!-- <Jun Kai/> trace/wallWatch.js -->
                                 </div>
                             </section>
                             <!-- VIPs (admin redesign, VIP B): a card on Tree Leaves instead of their own page, for a
@@ -2082,6 +2083,7 @@
                                 <div class="treeadj-screen-note" id="treeadj-screen-note">Loading the tree</div>
                             </div>
                             <div class="ui-note treeadj-changes" id="treeadj-changes" role="status" aria-live="polite">No unsaved changes.</div>
+                            <p class="ui-help">Open the tree shows it in this browser. The wall screen itself opens http://localhost:3003/tree on the server PC, and only that page is watched on Maintenance.</p>
                         </aside>
                         <!-- <Jun Kai end> -->
                     </div>
@@ -4104,6 +4106,7 @@
                         </div>
                         <div class="mt-head-actions">
                             <button type="button" class="mt-alerts-btn" id="mt-gear" onclick="openIncidentSettings()" aria-haspopup="dialog" aria-label="Detection settings" title="Detection settings" hidden><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg></button>
+                            <button type="button" class="ui-btn ui-btn-secondary" id="mt-find" aria-haspopup="dialog">Find a sign off</button>
                             <button type="button" class="ui-btn ui-btn-primary" id="mt-check">Check now</button>
                         </div>
                     </div>
@@ -4124,11 +4127,11 @@
                     <section class="mt-card mt-rel is-shut" id="mt-rel" aria-labelledby="mt-rel-title"></section>
                     <!-- the feedback of the past 7 days as the server timed it; a click opens its journey -->
                     <section class="mt-card mt-sign" id="mt-sign" aria-labelledby="mt-sign-title">
-                        <div class="mt-feed-top"><h3 id="mt-sign-title">Recent feedback</h3><span class="rf-live" id="mt-sign-live"></span><button type="button" class="ui-link" id="mt-sign-all" hidden>See all</button></div>
+                        <div class="mt-feed-top"><h3 id="mt-sign-title">Recent feedback</h3><span class="rf-live" id="mt-sign-live"></span><button type="button" class="ui-link" id="mt-sign-find" aria-haspopup="dialog">Find a sign off</button><button type="button" class="ui-link" id="mt-sign-all" hidden>See all</button></div>
                         <div class="rf-list" id="mt-sign-list"><p class="mt-soft">Loading the recent feedback…</p></div>
                         <p class="mt-soft rf-tree" id="mt-sign-tree" hidden></p>
                     </section>
-                    <!-- the incident file: a sheet from the right with what changed before an incident, the reading at that moment and how it ended -->
+                    <!-- the incident file: a sheet from the right with what the kiosk did, how it ended, what changed before it and the readings of that moment -->
                     <div class="mt-shade" id="mt-shade" hidden></div>
                     <aside class="mt-file" id="mt-file" role="dialog" aria-modal="true" aria-labelledby="mt-file-title" hidden></aside>
                     <!-- the journey of one feedback: the answer, its email and its leaf, and each step on the server with its time -->
@@ -4216,9 +4219,9 @@
                                         <span class="ui-fact-hint" id="incidents-advisor-help"></span>
                                     </div>
                                     <!-- <Jun Kai start> the switch for all AI models is on the AI Settings page now -->
-                                    <p class="inc-drawer-note" id="incidents-ai-link">Every AI feature, the advisor included, can also be switched on or off on the <button type="button" class="inline-link-btn" onclick="closeIncidentSettings(); showPage('ai-settings');">AI Settings</button> page.</p>
+                                    <p class="inc-drawer-note" id="incidents-ai-link">Every AI feature, the advisor included, can also be switched on or off on the <button type="button" class="inline-link-btn" onclick="showPage('ai-settings')">AI Settings</button> page.</p>
                                     </div>
-                                    <p class="inc-drawer-note" id="incidents-ai-all-off" hidden>Fixed rules can always give the advice on an incident. To let a model on this PC do it too, see the <button type="button" class="inline-link-btn" onclick="closeIncidentSettings(); showPage('ai-settings');">AI Settings</button> page.</p>
+                                    <p class="inc-drawer-note" id="incidents-ai-all-off" hidden>Fixed rules can always give the advice on an incident. To let a model on this PC do it too, see the <button type="button" class="inline-link-btn" onclick="showPage('ai-settings')">AI Settings</button> page.</p>
                                     <!-- <Jun Kai end> -->
                                 </section>
                                 <section class="inc-drawer-section">
@@ -5162,7 +5165,7 @@
                             <div class="va-dialog-head">
                                 <div>
                                     <h3 id="va-delete-title">Delete archive file</h3>
-                                    <div class="va-dialog-sub">The zip file is removed from this PC. The line in the history stays. This cannot be undone.</div>
+                                    <div class="va-dialog-sub" id="va-delete-sub">The zip file is removed from this PC. The line in the history stays. This cannot be undone.</div><!-- <Jun Kai/> id -->
                                 </div>
                                 <button type="button" class="ui-btn ui-btn-icon va-dialog-close" onclick="vaCloseDialog('va-delete-dialog')" aria-label="Close" title="Close"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg></button>
                             </div>
@@ -5686,13 +5689,16 @@
     <script src="/admin/js/maintenanceTimeline.js"></script>
     <script src="/admin/js/maintenanceReliability.js"></script>
     <script src="/admin/js/signOffWords.js"></script>
+    <script src="/admin/js/signOffPast.js"></script>
     <script src="/admin/js/maintenanceSubmissions.js"></script>
     <script src="/admin/js/maintenanceSignOff.js"></script>
+    <script src="/admin/js/maintenanceFind.js"></script>
     <script src="/admin/js/aiSettings.js"></script><!-- <Jun Kai/> AI Settings -->
     <script src="/admin/js/hardware.js"></script>
     <script src="/admin/js/visitorArchive.js"></script>
     <!-- <Jun Kai end> -->
     <script src="/admin/js/vips.js"></script>
     <script src="/admin/js/kioskReload.js"></script>
+    <script src="/admin/js/unsaved.js"></script><!-- <Jun Kai/> typed settings that are not saved; last, it stands around functions of the files above -->
 </body>
 </html>

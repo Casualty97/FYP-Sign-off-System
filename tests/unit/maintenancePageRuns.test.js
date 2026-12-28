@@ -13,12 +13,13 @@ const { withReadiness } = require('./helpers/readiness');
 const ROOT = path.join(__dirname, '..', '..');
 // in the order of admin.html; the server hands out dependencies.js under the name maintenanceDependencies.js
 const SCRIPTS = ['uiKit', 'incidents', 'maintenanceDependencies', 'maintenanceVerdict', 'maintenanceTwinPlan', 'maintenancePlayback', 'maintenanceLanes', 'maintenanceLocal',
-    'maintenance', 'maintenanceInvestigation', 'maintenanceImpact', 'maintenanceIncidents', 'maintenanceTimeline', 'maintenanceReliability', 'signOffWords', 'maintenanceSubmissions', 'maintenanceSignOff']
+    'maintenance', 'maintenanceInvestigation', 'maintenanceImpact', 'maintenanceIncidents', 'maintenanceTimeline', 'maintenanceReliability', 'signOffWords', 'maintenanceSubmissions', 'maintenanceSignOff', 'maintenanceFind']
     .map((name) => (name === 'maintenanceDependencies' ? path.join(ROOT, 'backend', 'features', 'maintenance', 'dependencies.js') : path.join(ROOT, 'frontend', 'admin', 'js', name + '.js')))
     .map((file) => new vm.Script(fs.readFileSync(file, 'utf8'), { filename: path.basename(file) }));
 // showPage() of navigation.js
 const SHOW_PAGE = new vm.Script(/\nfunction showPage\([\s\S]*?\n\}/.exec(fs.readFileSync(path.join(ROOT, 'frontend', 'admin', 'js', 'navigation.js'), 'utf8').split('\r\n').join('\n'))[0], { filename: 'navigation.js' });
-const QUICK = { timeout: 20000 };
+const DASHBOARD = fs.readFileSync(path.join(ROOT, 'frontend', 'admin', 'js', 'dashboardWidgets.js'), 'utf8').replace('const dashboardWidgets =', () => 'var dashboardWidgets =');
+const QUICK = { timeout: 20000 }, MIN = 60000;
 const AT = Date.parse('2026-12-23T02:00:00.000Z');
 const OVERVIEW = '/maintenance/overview', LOCAL = '/maintenance/local', HEALTH = '/health?all=1', STATUS = '/maintenance/status', CHECK = '/check-now', LIST = '/aiops/incidents';
 
@@ -74,7 +75,7 @@ function browser() {
         setTimeout: timer(false), setInterval: timer(true), clearTimeout: (x) => p.timers.delete(x), clearInterval: (x) => p.timers.delete(x), requestAnimationFrame: () => 0, cancelAnimationFrame() {},
         matchMedia: () => ({ matches: false, addEventListener() {} }), getComputedStyle: () => ({ position: 'static', getPropertyValue: () => '' }), addEventListener() {}, removeEventListener() {}, innerHeight: 900, innerWidth: 1400,
         escapeHtml: (s) => String(s), showNotification: (text) => p.notes.push(text),
-        ADMIN_ONLY_PAGES: [], event: undefined, stopAssetPolling() {}, rememberAdminPage() {},
+        ADMIN_ONLY_PAGES: [], event: undefined, stopAssetPolling() {}, rememberAdminPage() {}, unsavedHold: () => false, unsavedOpened() {}, // nothing is typed here
         fetch: (url, options) => {
             const ask = { url, options: options || {}, from: p.mono, done: false };
             p.asked.push(ask);
@@ -249,6 +250,32 @@ test('after an overview that failed, a good status opens the page with that stat
     assert.deepEqual([p.head(), p.button()[0]], [FINE, 'ok']);
 });
 
+test('on the other pages the number in the menu goes by the newest answer about the checks, and by none that is old', QUICK, async () => {
+    const p = await goodPage(), knows = () => JSON.stringify(p.run('(miHeader().kioskServer || {}).answers'));
+    const ask = async (answers) => { p.run('refreshMaintenanceDot(true)'); await p.last(STATUS).answer({ success: true, status: { ...status(p.t), kioskServer: { answers } } }); };
+    assert.equal(knows(), 'true');
+    p.leave();
+    assert.equal(knows(), 'true', 'the overview the page read last');
+    await ask(false);
+    assert.equal(knows(), 'false');
+    // one that was asked before the page read a newer overview does not count
+    p.run('refreshMaintenanceDot(true)');
+    const late = p.last(STATUS);
+    await p.pass(1000);
+    await p.open();
+    await p.last(OVERVIEW).answer({ success: true, overview: whole(p.t) });
+    p.leave();
+    await late.answer({ success: true, status: { ...status(p.t), kioskServer: { answers: false } } });
+    assert.equal(knows(), 'true');
+    // the newest question got no answer
+    p.run('refreshMaintenanceDot(true)');
+    await p.last(STATUS).fail();
+    assert.equal(knows(), undefined);
+    await ask(true);
+    p.t += 131000;
+    assert.equal(knows(), undefined, 'older than two rounds, for example after the PC slept');
+});
+
 test('a status that was asked before the newest overview changes nothing', QUICK, async () => {
     for (const end of [(p) => p.last(STATUS).answer({ success: true, status: status(p.t - 60000) }), (p) => p.last(STATUS).fail()]) {
         const p = await goodPage();
@@ -317,6 +344,105 @@ test('a hardware reading that comes while another page is open is painted when t
     assert.equal(cpu(), '12%');
     await p.open();
     assert.equal(cpu(), '55%');
+});
+
+// ---- the other admin pages ----
+
+const KIOSK_FIX = { key: 'start-kiosk', label: 'Start the kiosk server', mode: 'approve', state: 'offer' };
+const checked = (more) => ({ state: 'verified', action: true, service: true, wall: true, rounds: 3, wanted: 3, path: null, at: iso(AT - 5 * MIN), ...more });
+const FIX_AT = { state: 'started', at: iso(AT - 6 * MIN), minutes: 15 };
+const incident = (more) => ({ id: 7, detector: 'services', kind: 'down', subject: 'kiosk', severity: 'critical', status: 'open', title: 'Kiosk server down', occurrences: 2, opened_at: iso(AT - 25 * MIN), last_seen_at: iso(AT - MIN), evidence: {}, test: false, look: 'gone', signOff: false, ...more });
+const kioskFix = (more, inc) => incident({ fix: { ...KIOSK_FIX, ...FIX_AT, ...more }, ...inc });
+const questions = (more) => incident({ detector: 'path', kind: 'fault', subject: 'questions', title: 'The questions do not load', signOff: true, ...more });
+// the status of the checks with that incident open. answers: what the newest check of the kiosk server got
+const state = (inc, answers = true, more = {}) => ({ ...status(AT - 60000), kioskServer: { answers, open: true, checkedAt: iso(AT - MIN), stale: false }, kioskDown: inc.subject === 'kiosk' ? { id: inc.id, since: inc.opened_at, gone: answers && inc.look === 'gone' } : null, ...more });
+const counts = (inc) => ({ enabled: true, clearAfterMinutes: 10, counts: { open: inc.status === 'open' ? 1 : 0, critical: inc.status === 'open' && inc.severity === 'critical' ? 1 : 0 } });
+// what each place says while another page than Maintenance is open: the header button, the number in the menu, System Health, the Dashboard
+const number = (p) => { const badge = p.id('incidents-nav-badge'); return badge.hidden ? 'none' : badge.textContent + (badge.classList.contains('is-critical') ? ' red' : ' amber'); };
+async function elsewhere(inc, now) {
+    const p = await goodPage(), asked = [];
+    // its story, read on the Maintenance page before the fix ran
+    p.run(`incidentsDetail.set('7', { data: ${JSON.stringify({ incident: inc, fix: { ...KIOSK_FIX, status: { state: 'offer' } } })} })`);
+    p.leave();
+    p.run('escapeHtmlSafe = escapeHtml;' + DASHBOARD);
+    asked.push(p.run('refreshMaintenanceDot(true)'), p.run('refreshIncidentsBadge(true)'), p.run('loadIncidentsSummary()'), p.run("dashboardWidgets.load(['incidents', 'alerts'])"));
+    const table = [[STATUS, () => ({ success: true, status: now })], ['/aiops/status', () => ({ success: true, status: counts(inc) })], [LIST, () => ({ success: true, incidents: [inc] })], ['', () => ({ success: true, alerts: [] })]];
+    for (let i = 0; i < 4; i++) { await p.answers(table); await p.flush(); }
+    await Promise.all(asked);
+    // the words beside the counts
+    const over = [p.id('incidents-summary-chips').textContent, p.id('incidents-summary-rows').textContent, p.run("dashboardWidgets.html({ type: 'needs', size: 'M' }, { w: 400, h: 500 }, 'Card')")].map((text) => /not found any more/i.test(text));
+    if (!inc.test) assert.equal(new Set(over).size, 1, over.join());
+    return [p.id('mt-status-word').textContent, number(p), p.id('incidents-summary-chips').textContent, p.run('dashboardWidgets.needsCount()')];
+}
+const FAULT = 'Fault: kiosk server', IS_BACK = 'Kiosk server is back up', NEEDS = '1 needs a look', OVER = '1 not found any more', WELL = 'Visitors can sign off';
+
+test('on the other pages the header button, the number, System Health and the Dashboard say the same about an incident', QUICK, async () => {
+    const table = {
+        'there now': [incident({ look: 'found', fix: KIOSK_FIX }), false, [FAULT, '1 red', NEEDS, 1]],
+        'over': [incident({ fix: KIOSK_FIX }), true, [IS_BACK, 'none', OVER, 0]],
+        'its fix runs': [kioskFix({ state: 'running' }), true, [FAULT, '1 red', NEEDS, 1]],
+        'its fix is being checked': [kioskFix({ check: { state: 'checking' } }), true, [FAULT, '1 red', NEEDS, 1]],
+        'the wall page does not load after its fix': [kioskFix({ check: checked({ state: 'not-verified', wall: false }) }), true, [FAULT, '1 red', NEEDS, 1]],
+        'the checks after its fix failed later than the newest check': [kioskFix({ check: checked({ state: 'not-verified', service: false, wall: false, at: iso(AT - 30000) }) }), true, [FAULT, '1 red', NEEDS, 1]],
+        'the checks after its fix passed, the look is older': [kioskFix({ check: checked() }, { look: 'found' }), true, [IS_BACK, 'none', OVER, 0]],
+        'down again after that': [kioskFix({ check: checked() }), false, [FAULT, '1 red', NEEDS, 1]],
+        'over, and a tablet needs a hand': [questions(), true, [WELL, '1 amber', NEEDS, 1]],
+        'the newest check skipped that step': [questions({ subject: 'save', title: 'A sign off is not saved' }), true, ['Not checked', '1 amber', NEEDS, 1], { lastRun: { ...status(AT).lastRun, steps: steps().map((x) => (x.key === 'save' ? { ...x, state: 'skipped' } : x)) } }],
+        'over, and somebody uses its step by step help': [incident({ kind: 'slow', subject: 'database', severity: 'warn', title: 'Database is slow', regularCheck: { since: iso(AT - 5 * MIN), was: 'quick' } }), true, [WELL, '1 amber', NEEDS, 1]],
+        'a test': [incident({ test: true, look: null, fix: KIOSK_FIX }), true, [WELL, '1 red', NEEDS, 0], { kioskDown: null }],
+        'questions there now': [questions({ look: 'found' }), true, [WELL, '1 red', NEEDS, 1]]
+    };
+    for (const [name, [inc, answers, expected, more]] of Object.entries(table)) assert.deepEqual(await elsewhere(inc, state(inc, answers, more)), expected, name);
+});
+
+test('the number is worked out again with every newer state of the server, and an older answer never replaces a newer one', QUICK, async () => {
+    const p = await goodPage(), gone = incident({ fix: KIOSK_FIX }), said = {}, now = (answers) => ({ success: true, status: state(gone, answers) });
+    const ask = async (inc) => { p.run('refreshIncidentsBadge(true)'); await p.last('/aiops/status').answer({ success: true, status: counts(inc) }); return p.last(LIST); };
+    p.leave();
+    p.run('refreshMaintenanceDot(true)');
+    await p.last(STATUS).answer(now(true));
+    await (await ask(gone)).answer({ success: true, incidents: [gone] });
+    said.over = number(p);
+    p.run('refreshMaintenanceDot(true)');
+    await p.last(STATUS).answer(now(false));
+    said.header = number(p);
+    await p.open();
+    await p.last(OVERVIEW).answer({ success: true, overview: { ...whole(p.t), ...state(gone) } });
+    said.page = number(p);
+    p.run("mtLoad('overview')");
+    await p.last(OVERVIEW).answer({ success: true, overview: { ...whole(p.t), ...state(gone, false) } });
+    said.again = number(p);
+    assert.deepEqual(said, { over: 'none', header: '1 red', page: 'none', again: '1 red' });
+    // the list of the first question hangs, the second question is answered in between
+    p.leave();
+    const mail = (look) => incident({ subject: 'email', severity: 'warn', title: 'Mail login fails', look }), late = await ask(mail('gone'));
+    await (await ask(mail('found'))).answer({ success: true, incidents: [mail('found')] });
+    await late.answer({ success: true, incidents: [mail('gone')] });
+    assert.equal(number(p), '1 amber');
+    // a list that never comes: after 8 seconds the count of the status stands there
+    await ask(gone);
+    await p.pass(8000);
+    assert.equal(number(p), '1 red');
+    // and after 2 seconds on a page that has no number yet
+    const first = browser();
+    first.run('refreshIncidentsBadge(true)');
+    await first.last('/aiops/status').answer({ success: true, status: counts(gone) });
+    await first.pass(2000);
+    assert.equal(number(first), '1 red');
+});
+
+test('a new list says nothing in the header button on the open page, nor before the first status of another page', QUICK, async () => {
+    const p = await goodPage(), first = browser();
+    p.run("mtLoad('overview')");
+    await p.last(OVERVIEW).answer({ error: 'x' }, 500);
+    const unread = p.button().join();
+    p.run('loadIncidents(true)');
+    await p.last('/aiops/status').answer({ success: true, status: {} });
+    await p.last(LIST).answer({ success: true, incidents: [] });
+    assert.deepEqual([p.button().join(), p.button()[0]], [unread, 'off']);
+    first.run('refreshIncidentsBadge(true)');
+    await first.last('/aiops/status').answer({ success: true, status: { counts: { open: 0 } } });
+    assert.equal(first.button()[1], '');
 });
 
 test('a health request that hangs or fails takes the green off its boxes at once', QUICK, async () => {

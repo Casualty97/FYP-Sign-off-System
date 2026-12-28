@@ -215,7 +215,9 @@ test('a save that nobody saw end and the feedback of that second are one sign of
     // two clocks that are set by the network can be some seconds apart
     for (const [ahead, pairs] of [[-4, 1], [-7, 0], [4, 1], [7, 0], [9 * 60, 0]]) assert.equal(file([row(T0 + MIN, 'save_unknown')], [alone(T0 + MIN + ahead * SEC)]).r.both.pairs, pairs, ahead + ' s');
     // created_at has whole seconds. One feedback is one of two at most, and one with its number is another sign off
-    assert.equal(file([row(T0 + MIN + 500, 'save_unknown')], [alone(T0 + MIN + 546)]).r.both.pairs, 1);
+    const { recorded, ...sides } = file([row(T0 + MIN + 500, 'save_unknown')], [alone(T0 + MIN + 546)]).r.both;
+    assert.equal(sides.pairs, 1);
+    for (const value of [...Object.values(sides), ...Object.values(recorded)]) assert.ok(value === null || ['number', 'boolean'].includes(typeof value), 'the file of an incident gets counts and no rows');
     assert.equal(file([row(END - 250)], [alone(END + 5 * MIN)]).r.after.endSecond, false, 'its own journey says when');
     for (const list of [[T0 + MIN, T0 + 20 * MIN], [T0 + MIN]]) assert.equal(file([row(T0 + MIN, 'save_unknown'), row(T0 + MIN + 9, 'save_unknown')], list.map((t) => alone(t))).r.both.pairs, 1);
     assert.equal(file([row(T0 + MIN, 'save_unknown')], [alone(T0 + MIN), alone(T0 + MIN + 9)]).r.both.pairs, 1);
@@ -313,6 +315,40 @@ test('when the oldest record cannot be read, the file does not say how far the r
     assert.equal(r.visitors, 'unread', 'the page reads such a file again at the next opening');
     assert.match(all, /^At least 1 visitor sign off was saved .* can be missing in the records\. Whether/);
     assert.doesNotMatch(all, /go back/);
+});
+
+test('an email that staff sent later is read from the saved feedback, and one that cannot be read is not taken for none', async () => {
+    const inc = { detector: 'path', kind: 'step', subject: 'save', opened_at: new Date(T0).toISOString(), resolved_at: new Date(END).toISOString() };
+    const told = async (saved, emails) => {
+        const rows = [{ ...row(T0 + MIN), outcome: 'error', email_state: null }, { ...row(END + MIN), email_state: 'failed' }], asked = [];
+        const load = async () => ({ journeys: rows, saved, journeysCut: null, walks: [], health: [], snaps: [], incidents: [] });
+        const r = await impact.forIncident(inc, { load, oldest: async () => T0 - DAY, events: async () => [], tracing: () => true, missing: () => 0, snapEvery: () => 300000, now: NOW, timing: null, emails: async (list) => { asked.push(list.length); await emails(list); } });
+        return [words.during(r, ctx).lines.join(' '), words.recovery(r, ctx).join(' '), asked];
+    };
+    const read = { rows: [], cut: null }, kept = (created, sent) => (list) => require('../../backend/features/trace/findSignOffs').sentLater(list, async (sql, ids) => { assert.match(sql, /FROM feedback WHERE id IN/); return ids.map((id) => ({ id, created_at: created(id), email_sent_at: sent })); });
+    const own = (list) => kept((id) => new Date(list.find((r) => r.feedback_id === id).t), new Date(NOW))(list);
+    const sent = await told(read, own);
+    assert.match(sent[0], /after the save\. Its thank you email went out later\./);
+    assert.match(sent[1], /and the thank you email failed at first and went out later\./);
+    assert.deepEqual(sent[2], [2]);
+    const none = await told(read, (list) => kept((id) => new Date(list.find((r) => r.feedback_id === id).t), null)(list));
+    assert.match(none[0], /No thank you email is recorded for it,/);
+    assert.match(none[1], /, but the thank you email failed\./);
+    // the number was given again, the table did not answer, and it did not answer a moment ago
+    for (const [saved, emails, count] of [[read, kept(() => new Date(T0 + 3 * DAY), new Date(NOW)), [2]], [read, async () => { throw new Error('down'); }, [2]], [null, own, []]]) {
+        const unread = await told(saved, emails);
+        assert.match(unread[0], /Whether a thank you email went out later is not known,/);
+        assert.match(unread[1], saved ? /, but the thank you email failed\./ : /./);
+        assert.deepEqual(unread[2], count);
+    }
+    // the incident file of the page asks the saved feedback by itself
+    const playback = require('../../backend/features/maintenance/playback'), find = require('../../backend/features/trace/findSignOffs'), kept1 = [playback.load, find.sentLater], asked = [];
+    try {
+        playback.load = async () => ({ journeys: [], saved: read, journeysCut: null, walks: [], health: [], snaps: [], incidents: [] });
+        find.sentLater = async (rows, run) => { asked.push([rows, run === require('../../backend/features/trace/twinFeed').savedQuery]); };
+        assert.ok(await impact.forIncident(inc, { oldest: async () => T0 - DAY, events: async () => [], tracing: () => true, missing: () => 0, snapEvery: () => 300000, now: NOW, timing: null }));
+    } finally { [playback.load, find.sentLater] = kept1; }
+    assert.deepEqual(asked, [[[], true]]);
 });
 
 test('the saved feedback is asked for once when it does not answer, and a busy hour does not ask for it twice', async () => {

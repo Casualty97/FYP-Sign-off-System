@@ -42,6 +42,9 @@ env:
 # runs from 23 to 26 December 2026). In the jobs that load all files, the two GIT_HTTP_LOW_SPEED settings make git give up
 # a download that brought less than 1000 bytes a second for 30 seconds, and actions/checkout tries it again. The jobs with a
 # sparse checkout must not have them: their files come in a second step that actions/checkout does not repeat.
+# On Windows git sometimes freezes altogether, and these settings cannot end that (three jobs of 28 December 2026 stood still
+# for 15 to 38 minutes). So a checkout there has a limit of 3 minutes and one second try; a good one took less than 40 seconds.
+# The second try first removes what the stopped git left behind. When it fails as well, the job is red.
 # <Jun Kai end>
 jobs:
   # ------------------------------------------------------------------ which areas changed
@@ -110,7 +113,9 @@ jobs:
               - 'backend/core/jsonFile.js'
               - 'backend/core/dbErrors.js'
               - 'backend/core/commitCheck.js'
+              - 'backend/core/answerLimit.js'
               - 'backend/core/readGuard.js'
+              - 'backend/core/requestFaults.js'
               - 'backend/core/traceContext.js'
               - 'backend/core/auth.js'
               - 'backend/core/log.js'
@@ -249,8 +254,11 @@ jobs:
       part3: ${{ steps.tests.outputs.part3 }}
       part4: ${{ steps.tests.outputs.part4 }}
     steps:
-      - uses: actions/checkout@v7
-        with:
+      - id: checkout-first-try
+        uses: actions/checkout@v7
+        timeout-minutes: 3
+        continue-on-error: true
+        with: &unit-folders
           sparse-checkout: |
             backend
             frontend
@@ -258,6 +266,10 @@ jobs:
             tests
             scripts
             .github
+      - if: steps.checkout-first-try.outcome == 'failure'
+        uses: actions/checkout@v7
+        timeout-minutes: 3
+        with: *unit-folders
       - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
@@ -301,8 +313,12 @@ jobs:
       PLEDGE_SENTIMENT_MODE: rules
       KIOSK_AUTOMATION: off
     steps:
-      - uses: actions/checkout@v7
-        with:
+      # <Jun Kai start>
+      - id: checkout-first-try
+        uses: actions/checkout@v7
+        timeout-minutes: 3
+        continue-on-error: true
+        with: &smoke-folders
           sparse-checkout: |
             backend
             frontend
@@ -311,6 +327,11 @@ jobs:
             scripts
             assets/overlays
             assets/static
+      - if: steps.checkout-first-try.outcome == 'failure'
+        uses: actions/checkout@v7
+        timeout-minutes: 3
+        with: *smoke-folders
+      # <Jun Kai end>
       - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
@@ -557,8 +578,17 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
-        env: { GIT_HTTP_LOW_SPEED_LIMIT: '1000', GIT_HTTP_LOW_SPEED_TIME: '30' } # <Jun Kai/>
+      - &checkout
+        id: checkout-first-try
+        uses: actions/checkout@v7
+        env: { GIT_HTTP_LOW_SPEED_LIMIT: '1000', GIT_HTTP_LOW_SPEED_TIME: '30' }
+        timeout-minutes: 3
+        continue-on-error: true
+      - &checkout-again
+        if: steps.checkout-first-try.outcome == 'failure'
+        uses: actions/checkout@v7
+        env: { GIT_HTTP_LOW_SPEED_LIMIT: '1000', GIT_HTTP_LOW_SPEED_TIME: '30' }
+        timeout-minutes: 3
       - name: Passphrase lock and installer checks (no install)
         shell: powershell
         run: |
@@ -590,10 +620,21 @@ jobs:
     env:
       KIOSK_ADMIN_PASSWORD: ci-only-admin-password # gitleaks:allow
     steps:
-      - uses: actions/checkout@v7
-        env: { GIT_HTTP_LOW_SPEED_LIMIT: '1000', GIT_HTTP_LOW_SPEED_TIME: '30' } # <Jun Kai/>
+      - &checkout-all
+        id: checkout-first-try
+        uses: actions/checkout@v7
+        env: { GIT_HTTP_LOW_SPEED_LIMIT: '1000', GIT_HTTP_LOW_SPEED_TIME: '30' }
+        timeout-minutes: 3
+        continue-on-error: true
         with:
           fetch-depth: 0 # the build number is the number of commits
+      - &checkout-all-again
+        if: steps.checkout-first-try.outcome == 'failure'
+        uses: actions/checkout@v7
+        env: { GIT_HTTP_LOW_SPEED_LIMIT: '1000', GIT_HTTP_LOW_SPEED_TIME: '30' }
+        timeout-minutes: 3
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
@@ -656,8 +697,8 @@ jobs:
       part5: ${{ steps.cuts.outputs.part5 }}
       part6: ${{ steps.cuts.outputs.part6 }}
     steps:
-      - uses: actions/checkout@v7
-        env: { GIT_HTTP_LOW_SPEED_LIMIT: '1000', GIT_HTTP_LOW_SPEED_TIME: '30' } # <Jun Kai/>
+      - *checkout
+      - *checkout-again
       - name: Every state a power cut can leave (no install)
         id: cuts
         shell: powershell
@@ -681,10 +722,8 @@ jobs:
       part2: ${{ steps.back.outputs.part2 }}
       part3: ${{ steps.back.outputs.part3 }}
     steps:
-      - uses: actions/checkout@v7
-        env: { GIT_HTTP_LOW_SPEED_LIMIT: '1000', GIT_HTTP_LOW_SPEED_TIME: '30' } # <Jun Kai/>
-        with:
-          fetch-depth: 0 # the build number is the number of commits
+      - *checkout-all
+      - *checkout-all-again
       - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc

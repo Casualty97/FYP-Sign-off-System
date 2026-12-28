@@ -203,7 +203,7 @@ function createRunner(overrides = {}) {
         const conf = current();
         const [rows, hourRows, memoryBuckets, diskBuckets, diskPoints, latest, devices] = await Promise.all([
             all(`SELECT ${SAMPLE_COLUMNS} FROM hardware_samples WHERE sampled_at >= UTC_TIMESTAMP() - INTERVAL 1 DAY ORDER BY sampled_at`, []),
-            all(`SELECT ${SAMPLE_COLUMNS} FROM hardware_samples WHERE sampled_at >= UTC_TIMESTAMP() - INTERVAL 14 DAY AND HOUR(CONVERT_TZ(sampled_at, '+00:00', '+08:00')) = ? ORDER BY sampled_at`, [detectors.sgtHour(now)]),
+            all(`SELECT ${SAMPLE_COLUMNS} FROM hardware_samples WHERE sampled_at >= UTC_TIMESTAMP() - INTERVAL ? DAY AND (HOUR(CONVERT_TZ(sampled_at, '+00:00', '+08:00')) = ? OR (HOUR(CONVERT_TZ(sampled_at, '+00:00', '+08:00')) = ? AND MINUTE(sampled_at) >= ?)) ORDER BY sampled_at`, [detectors.HOUR_DAYS, detectors.sgtHour(now), (detectors.sgtHour(now) + 23) % 24, 60 - detectors.LEAD_MINUTES]),
             means('memory_percent', 600, DAY / 1000),
             means('disk_percent', 3600, (7 * DAY) / 1000),
             means('disk_used_gb', 3600, (30 * DAY) / 1000),
@@ -545,6 +545,7 @@ function createRunner(overrides = {}) {
         return {
             enabled: conf.enabled,
             intervalSeconds: state.intervalSeconds,
+            clearAfterMinutes: conf.clearAfterMinutes, // the panel says when the incident of a fault that is over closes
             learnFromVerdicts: conf.learnFromVerdicts !== false,
             lastTickAt: state.lastTickAt,
             nextTickAt: state.nextTickAt,

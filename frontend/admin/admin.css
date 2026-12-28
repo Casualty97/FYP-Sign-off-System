@@ -2283,6 +2283,7 @@ html[data-theme="dark"] #digital-tree-page { --color-dark-gray: #a7b4c4; --color
 .dt-list-card { grid-area: list; min-width: 0; overflow: hidden; }
 .dt-facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
 .dt-facts .ui-fact-value { font-size: 20px; }
+.dt-wall-help { margin: 12px 0 0; }
 .dt-table td { padding-top: 11px; padding-bottom: 11px; }
 .dt-table .dt-num { text-align: right; width: 70px; font-variant-numeric: tabular-nums; }
 .dt-table .dt-tag-col { width: 1%; white-space: nowrap; text-align: right; }
@@ -6388,7 +6389,12 @@ input:checked + .slider:before {
     font-size: 20px;
     cursor: pointer;
     color: inherit;
-    opacity: 0.7;
+    /* <Jun Kai start> wide enough to hit, and dark enough to read */
+    min-width: 24px;
+    min-height: 24px;
+    padding: 0;
+    opacity: 0.85;
+    /* <Jun Kai end> */
     transition: opacity 0.2s ease;
 }
 
@@ -7471,6 +7477,11 @@ input:checked + .slider:before {
     .policy-day-label { font-size: 12px; }
     .ui-segmented { grid-template-columns: 1fr; }
 }
+/* on a phone "midnight" and "6 am" would stand on each other, so 6 am and 6 pm get a row of their own */
+@media (max-width: 480px) {
+    .policy-axis { height: 36px; }
+    .policy-axis-track span:nth-child(even) { top: 18px; }
+}
 /* <Jun Kai end> */
 
 /* <Jun Kai start> */
@@ -7946,6 +7957,7 @@ html:has(.inc-drawer[open]) { overflow: hidden; }
 .va-summary dd { min-width: 0; margin: 0; color: var(--theme-text-color); overflow-wrap: break-word; }
 .va-sum-folder { display: block; font-size: 12px; color: var(--color-dark-gray); }
 .va-warn-text { font-weight: 600; color: #92400e; }
+.va-row-note.va-warn-text { font-weight: 400; white-space: normal; overflow-wrap: anywhere; } /* the whole folder and name of an unfinished file */
 .va-change { margin-top: 14px; border: 1px solid var(--theme-border-color); border-radius: 10px; }
 .va-change > summary { display: flex; align-items: center; gap: 10px; padding: 11px 14px; border-radius: 10px; font-size: 13px; font-weight: 600; color: var(--color-dark-gray); list-style: none; cursor: pointer; }
 .va-change > summary::-webkit-details-marker { display: none; }
@@ -8039,6 +8051,7 @@ html:has(.inc-drawer[open]) { overflow: hidden; }
     .va-dialog-wide { height: calc(100vh - 32px); }
     .va-alert, .va-view-alert { flex-direction: column; align-items: flex-start; }
     .va-history-head { flex-wrap: wrap; row-gap: 8px; }
+    #va-history-totals { white-space: normal; }
     /* viewer head on a phone: title and close on the first line, the key pill under them */
     .va-dialog-wide .va-dialog-head { flex-wrap: wrap; row-gap: 10px; }
     .va-view-side { display: contents; }
@@ -8073,6 +8086,7 @@ html:has(.inc-drawer[open]) { overflow: hidden; }
 .hw-key-icon svg { width: 15px; height: 15px; }
 .hw-key-value { font-size: 26px; font-weight: 600; line-height: 1.1; font-variant-numeric: tabular-nums; }
 .hw-key-value small { margin-left: 2px; font-size: 14px; font-weight: 500; color: var(--color-dark-gray); }
+.hw-key > .ui-pill { justify-self: end; }
 .hw-key-side { justify-self: end; font-size: 12px; color: var(--color-dark-gray); font-variant-numeric: tabular-nums; }
 .hw-key-hint { grid-column: 1 / -1; font-size: 12px; line-height: 1.4; color: var(--color-muted); }
 .hw-key-hint:empty { display: none; }
@@ -8867,8 +8881,8 @@ html[data-theme="dark"] .ui-pager-status.is-error { color: #fca5a5; }
 
 /* <Jun Kai start> the rebuilt list pages and AI Settings use the same darker greys as Health and Hardware: their table
    headings were 4.3:1 on the heading tint (the dark mode values stay the same as the rest of the page) */
-#feedback-data-page, #archive-page, #audit-page, #lost-found-page, #ai-settings-page { --color-dark-gray: #475569; --color-muted: #5c6a80; }
-html[data-theme="dark"] :is(#feedback-data-page, #archive-page, #audit-page, #lost-found-page, #ai-settings-page) { --color-dark-gray: #a7b4c4; --color-muted: #94a3b8; }
+#feedback-data-page, #archive-page, #audit-page, #lost-found-page, #ai-settings-page, .users-dialog, .kit-viewer { --color-dark-gray: #475569; --color-muted: #5c6a80; }
+html[data-theme="dark"] :is(#feedback-data-page, #archive-page, #audit-page, #lost-found-page, #ai-settings-page, .users-dialog, .kit-viewer) { --color-dark-gray: #a7b4c4; --color-muted: #94a3b8; }
 /* <Jun Kai end> */
 
 /* <Jun Kai start> tabs (kit): a row of tab buttons under a card's top edge, each with an optional count */
@@ -10149,6 +10163,9 @@ html[data-theme="dark"] {
 .wg-row.is-centre { justify-content: center; }
 .wg-col { display: flex; flex-direction: column; flex: 1; min-width: 0; }
 .wg-col.is-lead { flex: 0 0 42%; }
+/* the dot stays beside the kiosk's word: on a line of its own it pushed the note out of a low card */
+.wg-col.is-lead:has(> .is-word) { min-width: min-content; }
+.wg-col.is-lead > .is-word { white-space: nowrap; }
 .wg-aside { font-size: 12px; white-space: nowrap; color: var(--wg-soft); }
 .wg-count { display: inline-grid; place-items: center; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 999px; background: color-mix(in srgb, var(--wg-red) 14%, transparent); color: var(--wg-red); font-size: 12px; font-weight: 700; }
 .wg-tag { padding: 2px 8px; border-radius: 999px; background: color-mix(in srgb, var(--wg-green) 14%, transparent); color: var(--wg-green); font-size: 12px; font-weight: 650; white-space: nowrap; }
@@ -10209,6 +10226,9 @@ html[data-theme="dark"] {
 .wg-rings-mid { pointer-events: none; position: absolute; inset: 0; display: grid; place-content: center; text-align: center; }
 .wg-rings-mid strong { font-size: 22px; font-weight: 750; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
 .wg-rings-mid span { font-size: 12px; color: var(--wg-soft); }
+/* a small ring has no room for the word "submissions", it ran onto the ring: there it is the first line of the list beside it */
+.wg-row:has(> .wg-rings + .wg-legend) { container: wg-rings / size; }
+@container wg-rings (max-height: 104px) { .wg-rings-mid span { position: absolute; left: calc(100% + 16px); top: calc(50% - 33px); font-size: 12.5px; line-height: 17px; } .wg-rings + .wg-legend { padding-top: 24px; } }
 .wg-legend { display: grid; align-content: center; gap: 7px; flex: 1; min-width: 0; font-size: 12.5px; }
 .wg-legend div { display: flex; align-items: center; gap: 8px; min-width: 0; line-height: 17px; }
 .wg-legend i { flex: 0 0 auto; width: 9px; height: 9px; border-radius: 50%; background: var(--wg-soft); }
@@ -10218,6 +10238,9 @@ html[data-theme="dark"] {
 .wg-legend .is-red i { background: var(--wg-red); }
 .wg-legend span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--wg-soft); }
 .wg-legend b { margin-left: auto; font-weight: 700; white-space: nowrap; font-variant-numeric: tabular-nums; }
+/* beside the kiosk's word there is not always room for "Kiosk server Offline": then each state goes under its name */
+.wg-col.is-lead:has(> .is-word) + .wg-col { container: wg-states / inline-size; }
+@container wg-states (max-width: 140px) { .wg-legend div { flex-wrap: wrap; row-gap: 0; } .wg-legend span { flex: 1; } .wg-legend b { flex-basis: 100%; margin-left: 17px; } }
 .wg-legend.is-plain { flex: 0 0 auto; gap: 3px; margin-top: 8px; font-size: 12px; }
 .wg-legend.is-plain i { display: none; }
 .wg-legend.is-plain .is-green b { color: var(--wg-green); }
@@ -10302,7 +10325,8 @@ html[data-theme="dark"] .wg-list > .wg-item:first-child { border-top: 0; }
 html[data-theme="dark"] .wg-hw .hw-c-disk { background-color: #cbd5e1; }
 
 /* System Health: a block per half hour (or hour) in the colours of the System Health page (.health-h-*) */
-.wg-row.is-health > .wg-col.is-lead { flex-basis: 36%; }
+/* at least so wide that the note below the number needs two lines, not four: the card cuts the rest */
+.wg-row.is-health > .wg-col.is-lead { flex-basis: max(36%, 118px); }
 .wg-fill.is-strip { display: flex; align-items: flex-end; }
 .wg-row.is-health .wg-fill.is-strip { flex: 0 0 22px; margin-top: 6px; }
 .wg-strip { display: flex; gap: 2px; width: 100%; height: 22px; max-height: 100%; }
@@ -10364,10 +10388,14 @@ html[data-theme="dark"] .wg-hw .hw-c-disk { background-color: #cbd5e1; }
 .wg-gallery-head p { margin: 0; font-size: 12.5px; color: var(--wg-soft); }
 .wg-gallery-head input { box-sizing: border-box; width: 210px; height: 32px; margin: 0 0 0 auto; padding: 0 12px; border: 1px solid var(--l3-field-edge); border-radius: 9px; background: var(--l3-field); color: inherit; font: inherit; font-size: 13px; }
 .wg-gallery-head input:focus-visible { outline: 2px solid var(--l3-focus); outline-offset: 1px; }
+/* the browser's own grey is too dark on the dark panel */
+html[data-theme="dark"] .wg-gallery-head input::placeholder { color: var(--wg-soft); opacity: 1; }
 .wg-gallery-body { display: flex; flex: 1; min-height: 0; }
 .wg-cats { display: flex; flex-direction: column; gap: 2px; flex: 0 0 150px; padding: 2px 8px 12px 12px; overflow-y: auto; }
 .wg-cats button { display: flex; justify-content: space-between; align-items: center; flex: 0 0 auto; height: 32px; padding: 0 10px; border: 0; border-radius: 9px; background: transparent; color: var(--wg-soft); font: inherit; font-size: 13px; font-weight: 600; text-align: left; cursor: pointer; }
 .wg-cats button em { font-style: normal; font-size: 12px; opacity: 0.75; }
+/* on the light page the faded number was too pale to read */
+html:not([data-theme="dark"]) .wg-cats button:not(.is-on) em { opacity: 1; }
 .wg-cats button.is-on { background: var(--wg-well); color: var(--wg-ink); }
 .wg-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(232px, 1fr)); align-content: start; gap: 12px; flex: 1; padding: 2px 16px 16px 6px; overflow-y: auto; overscroll-behavior: contain; }
 .wg-tile { display: flex; flex-direction: column; gap: 9px; padding: 12px; border-radius: 18px; background: var(--wg-well); }
@@ -10381,6 +10409,8 @@ html[data-theme="dark"] .wg-hw .hw-c-disk { background-color: #cbd5e1; }
 .wg-add { display: inline-flex; align-items: center; gap: 5px; flex: 0 0 auto; height: 30px; padding: 0 12px; border: 0; border-radius: 999px; background: var(--theme-btn-primary-bg); color: var(--theme-btn-primary-text); font: inherit; font-size: 12.5px; font-weight: 650; cursor: pointer; transition: transform 0.1s ease-out; }
 .wg-add:active { transform: scale(0.94); }
 .wg-add.is-on { background: color-mix(in srgb, var(--wg-green) 16%, transparent); color: var(--wg-green); }
+/* on the light page the plain green was too pale to read on its own tint */
+html:not([data-theme="dark"]) .wg-add.is-on { color: color-mix(in srgb, var(--wg-green) 62%, var(--wg-ink)); }
 .wg-none { grid-column: 1 / -1; padding: 30px; text-align: center; color: var(--wg-soft); font-size: 13px; }
 
 .wg-menu { position: fixed; z-index: 90; min-width: 190px; padding: 6px; border: 1px solid var(--l3-edge); border-radius: 14px; background: var(--wg-panel); box-shadow: var(--wg-menu-shadow); -webkit-backdrop-filter: blur(24px) saturate(170%); backdrop-filter: blur(24px) saturate(170%); color: var(--wg-ink); animation: wg-pop 0.18s cubic-bezier(0.2, 0.9, 0.3, 1.15); }
@@ -10652,6 +10682,8 @@ html[data-theme="dark"] .mt-twin {
 .mt-twin-stage.compact .lab { --g: 8px; padding: 3px 6px 4px; font-size: 12px; }
 .mt-twin-stage.compact .lab .hw { font-size: 12px; }
 .mt-twin-stage.compact .lab .sub { display: none; }
+/* the load of the server PC has no light, so its words stay: they stand there only when something is wrong with it */
+.mt-twin-stage.compact .lab .hw ~ .sub:not(:empty) { display: block; }
 .mt-twin-stage.narrow .lab .hw { display: grid; grid-template-columns: auto auto; gap: 1px 10px; }
 .mt-twin-stage.narrow .lab .tt { max-width: 10em; }
 .mt-twin-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 14px; min-height: 30px; font-size: 12px; color: var(--wg-soft); }
@@ -10918,7 +10950,9 @@ button.mt-row:focus-visible, .rf-row:focus-visible { outline: 2px solid var(--l3
 .mt-fault-head strong { font-size: 18px; font-weight: 700; line-height: 1.25; letter-spacing: -0.005em; }
 .mt-fault .mt-x { position: absolute; top: 12px; right: 14px; }
 .mt-fault-sub { font-size: 13px; line-height: 1.3; color: var(--wg-soft); font-variant-numeric: tabular-nums; }
-.mt-path .mt-fault :is(.mt-todo, .mt-known, .mt-fault-foot) { grid-column: 1; grid-row: auto; }
+.mt-path .mt-fault :is(.mt-todo, .mt-known, .mt-fault-foot), .mt-fault.is-over :is(.mt-todo, .mt-fault-foot) { grid-column: 1; grid-row: auto; }
+/* a fault that is over: one sentence or one box over the full width, and the links under it */
+.mt-fault.is-over { grid-template-columns: minmax(0, 1fr); }
 /* one step on the left (.mt-todo), what is known on the right (.mt-known) with the links under it, and every check below */
 .mt-fault-body { display: contents; }
 .mt-eff, .mt-all, .mt-fault-body > .mt-sec { grid-column: 1 / -1; }
@@ -11002,7 +11036,7 @@ html[data-theme="dark"] .mt-go-k { color: #8db8ff; }
 .mt-fault-foot { grid-column: 2; grid-row: 4; align-self: start; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--wg-line); }
 .mt-fault-foot:empty { display: none; }
 .mt-fault-foot > .ui-link { padding: 0; font-size: 13px; white-space: nowrap; }
-.mt-foot-links { display: flex; align-items: center; gap: 14px; width: 100%; }
+.mt-foot-links { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; width: 100%; }
 .mt-foot-links .ui-link { padding: 0; font-size: 13px; white-space: nowrap; }
 .mt-foot-links .mt-false, .mt-foot-links .mt-soft { margin-left: auto; font-size: 13px; color: var(--wg-soft); }
 .mt-foot-links .mt-false:hover { color: var(--wg-ink); }
@@ -11107,7 +11141,7 @@ html:not([data-theme="dark"]) .mt-likely:not(.is-low) { color: color-mix(in srgb
 .mt-file-who { display: flex; flex-wrap: wrap; gap: 2px 0; margin: 8px 0 0 -14px; font-size: 13px; line-height: 1.35; color: var(--wg-soft); clip-path: inset(0 0 0 14px); }
 .mt-file-who span { position: relative; padding-left: 14px; }
 .mt-file-who span::before { content: ""; position: absolute; top: 6px; left: 5px; width: 3px; height: 3px; border-radius: 50%; background: currentColor; }
-.mt-file-body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.08fr); gap: 0 20px; flex: 1 0 auto; margin-top: 7px; }
+.mt-file-body { display: grid; grid-template-columns: minmax(0, 1.08fr) minmax(0, 1fr); gap: 0 20px; flex: 1 0 auto; margin-top: 7px; }
 /* the line shown while the incident is still being read, or when it cannot be found */
 .mt-file-body > div > .mt-soft { margin-top: 8px; font-size: 13px; line-height: 1.36; color: var(--wg-soft); }
 .mt-file-body > div > .mt-file-ep { margin-bottom: 8px; }
@@ -11148,6 +11182,14 @@ dialog.rf-sheet.is-closing::backdrop { animation: rf-fade-out 0.15s ease-in forw
 @keyframes rf-fade-out { to { opacity: 0; } }
 .rf-sheet-in { flex: 1 1 auto; box-sizing: border-box; min-height: 0; padding: 12px 20px 14px; overflow: hidden auto; }
 .rf-sheet-in .mt-file-meta { margin-bottom: 10px; }
+/* the row with the close button stays in view, and a line comes under it as soon as the sheet has moved. The keyboard never stops behind it */
+.rf-sheet-in { padding-top: 0; scroll-padding-top: 48px; }
+.rf-top { position: sticky; top: 0; z-index: 1; margin: 0 -4px; padding: 12px 4px 2px; background: var(--mt-sheet); }
+@supports (animation-timeline: scroll()) { .rf-top { animation: rf-top linear both; animation-timeline: scroll(); animation-range: 0 8px; } }
+@keyframes rf-top { from { box-shadow: 0 1px transparent; } to { box-shadow: 0 1px var(--wg-line); } }
+/* "True now" at the end of the line of the date, and under it on a phone */
+.rf-now { margin-left: auto; }
+.rf-now b { font-weight: 650; color: var(--wg-ink); }
 /* the four steps on one time line: each bar starts where the step before it ended, so a long wait stands out at once */
 .rf-fall { display: grid; grid-template-columns: minmax(0, 1fr) minmax(90px, 1fr) max-content; gap: 8px 12px; margin: 2px 0 9px; padding: 0; list-style: none; }
 .rf-fall li { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; }
@@ -11178,13 +11220,39 @@ dialog.rf-sheet.is-closing::backdrop { animation: rf-fade-out 0.15s ease-in forw
 .rf-sheet-in .mt-file-meta, .rf-sheet-in .mt-soft, .rf-tree, .rf-next .ui-link { font-size: 14px; }
 .rf-sheet-in [data-rf][aria-disabled="true"] { opacity: 0.6; cursor: progress; }
 .rf-steps { margin-top: 12px; border-block: 1px solid var(--wg-line); }
-.rf-steps > summary { padding: 9px 0; cursor: pointer; font-size: 14px; font-weight: 600; }
+.rf-steps > summary { padding: 9px 0 9px 15px; text-indent: -15px; cursor: pointer; font-size: 14px; font-weight: 600; }
 .rf-steps > summary:focus-visible { outline: 2px solid var(--l3-focus); outline-offset: 2px; border-radius: 4px; }
 .rf-steps > p { margin: 0 0 4px; font-size: 14px; line-height: 1.4; }
 .rf-steps > ul { margin: 8px 0; }
 .rf-tree { margin: 8px 0 0; line-height: 1.4; }
 .rf-sheet-in [data-rf="again"] { margin-top: 12px; }
 .rf-replay span { flex: 1 1 180px; font-size: 14px; line-height: 1.4; color: var(--wg-soft); }
+/* the two past parts (rfPast), each in a fold like the one of the steps, or both in one: only their place. One thin line stands between
+   two folds. A narrow column for the clock or the name of the part, where a time of
+   another day takes two lines. On a phone it stands over the text */
+.rf-past .rf-next { margin: 8px 0; }
+.rf-past .mt-log { grid-template-columns: 13px 88px minmax(0, 1fr); }
+.rf-past .rf-steps[open] { padding-bottom: 9px; }
+.rf-past em { white-space: normal; }
+.mt-known .mt-feed-top :is(h4, p) { margin: 0; }
+.rf-steps + .rf-steps { margin-top: 0; border-top: 0; }
+.rf-steps > .mt-known { margin-top: 0; }
+.rf-steps > .mt-known + .mt-known { margin-top: 14px; }
+.rf-past > .mt-feed-top + .mt-soft { margin-top: 0; }
+.rf-line { padding: 9px 0 9px 15px; }
+.rf-line p { margin: 0; line-height: inherit; }
+.rf-line p + p { margin-top: 8px; }
+.rf-past > .rf-steps { border-bottom: 0; }
+/* room for the scrollbar from the start, inside the margin (--rf-bar, rfUnveil), so no line moves when an answer makes the sheet longer.
+   The page behind stays where it is when the wheel turns on at the end of the sheet */
+.rf-sheet-in { padding-right: calc(20px - var(--rf-bar, 0px)); scrollbar-gutter: stable; overscroll-behavior: contain; }
+@media (max-width: 480px) {
+    .rf-now { flex-basis: 100%; margin-left: 0; }
+    .rf-past .mt-log { grid-template-columns: 13px minmax(0, 1fr); }
+    .rf-past .mt-log li > span { grid-column: 2; }
+    /* the bold name says already that it is a fault: only read aloud here */
+    .rf-past .rf-kind { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}
 /* the readings at the moment of the incident, in the colours of the Hardware page: the name sits over the value, two boxes
    in a row, and four in a row once the section is wide enough to give each box 80px */
 .mt-fsec:has(.mt-reads) { container: mt-reads / inline-size; }
@@ -11274,6 +11342,9 @@ dialog.rf-sheet.is-closing::backdrop { animation: rf-fade-out 0.15s ease-in forw
     .mt-step { gap: 11px; padding: 10px 11px; }
     .mt-step:not(:last-child)::after { right: -14px; }
     .mt-step-ic { width: 38px; height: 38px; }
+    /* the head has no room for this button without a line more, and the answer below would move down. The same link stands in
+       the card Recent feedback at every width */
+    #mt-find { display: none; }
 }
 /* a small tablet: the five steps take two lines, three and two */
 @media (max-width: 860px) {
@@ -11315,6 +11386,7 @@ dialog.rf-sheet.is-closing::backdrop { animation: rf-fade-out 0.15s ease-in forw
 .mt-short .ui-btn { margin-top: 2px; }
 .mt-fold { margin-top: 8px; font-size: 13px; line-height: 1.36; }
 .mt-fold > summary { cursor: pointer; width: fit-content; }
+.mt-fsec > h4 + .mt-fold { margin-top: 0; }
 .mt-fold > summary span { margin-left: 6px; color: var(--wg-soft); font-variant-numeric: tabular-nums; }
 .mt-fold > summary:focus-visible { outline: 2px solid var(--wg-blue, currentColor); outline-offset: 2px; border-radius: 4px; }
 .mt-fold[open] > summary { margin-bottom: 4px; }
@@ -11330,7 +11402,7 @@ dialog.rf-sheet.is-closing::backdrop { animation: rf-fade-out 0.15s ease-in forw
     /* the colours of the light theme, so a file opened in the dark theme prints the same */
     html.mt-print-file #mt-file { --wg-ink: #000; --wg-soft: #475569; --wg-line: #d5d9df; --wg-well: #f1f3f5; --wg-blue: #2563eb; --wg-green: #059669; --wg-red: #dc2626; --wg-amber: #d97706; --wg-graphite: #475569; --wg-violet: #7c3aed; --mt-hw-disk: #1e293b; --mt-sheet: #fff; --theme-card-bg: #fff; --theme-text-color: #000; --theme-border-color: #d5d9df; position: static; display: block; width: auto; height: auto; padding: 0; overflow: visible; border: 0; border-radius: 0; background: #fff; box-shadow: none; color: #000; animation: none; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
     html.mt-print-file #mt-file .mt-fsec { break-inside: avoid; }
-    /* section 5 can be longer than a page, so only each finding is kept together */
+    /* section 6 can be longer than a page, so only each finding is kept together */
     html.mt-print-file #mt-file .mt-fsec.mt-inv { break-inside: auto; }
     html.mt-print-file #mt-file .mt-inv-find { break-inside: avoid; }
     /* section 7 can have 40 steps, so each step and each result is kept together, a title stays with what follows it, and
@@ -11382,6 +11454,33 @@ dialog.rf-sheet.is-closing::backdrop { animation: rf-fade-out 0.15s ease-in forw
 /* part 7 of the incident file, what staff checked with the step by step help below */
 .mt-checked .mt-walk-list, .mt-checked .mt-log { margin: 5px 0; }
 .mt-checked .mt-walk-read { background: var(--wg-well); }
+/* "Find a sign off" in the sheet of the journey (maintenanceFind.js): the day and the time, and the list under them. Only the
+   places are here, the look comes from the classes of the sheet and of the Recent feedback card */
+.rf-find { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 10px; min-width: 0; margin: 2px 0 0; padding: 0; border: 0; }
+.rf-find legend { margin-bottom: 6px; padding: 0; }
+.rf-note { min-height: 22px; margin: 4px 0; }
+.rf-found[aria-busy="true"] > :not(.mt-soft) { opacity: 0.6; }
+.rf-found > h4 { margin: 0; }
+.rf-found > .ui-text { margin: 6px 0; }
+.rf-found > .mt-btn { margin: 6px 0 2px; }
+.rf-found .rf-hole { margin: 0; padding: 8px 0 8px 20px; }
+.rf-found .rf-rest { grid-column: 2 / -1; grid-row: 3; }
+@media (min-width: 561px) {
+    .rf-found .rf-row { grid-template-columns: 8px 92px minmax(0, 1fr) auto 10px; }
+    .rf-found .rf-row > *, .rf-found .rf-row::after { grid-row: 1 / 3; }
+    .rf-found .rf-row > b { grid-row: 1; }
+    .rf-found .rf-row > .rf-rest { grid-column: 3; grid-row: 2; }
+}
+/* two links in the head of a card: the last one keeps its place at the right edge */
+.mt-feed-top .ui-link ~ .ui-link { margin-left: 8px; }
+/* a phone: the two links of Recent feedback stand on a line of their own, so the heading stays in one line */
+@media (max-width: 420px) {
+    .mt-sign .mt-feed-top { flex-wrap: wrap; row-gap: 2px; }
+    .mt-sign .rf-live { flex: 1 0 calc(100% - 140px); }
+    #mt-sign-find { margin-left: 0; }
+}
+/* "Show all 40" beside the words of the playback that count them */
+.mt-play-open.mt-play-all { margin-left: 0; }
 /* the step by step help for a slow database (maintenanceGuide.js). A lead is amber and never red. A check without a
    result is an outline, so it never reads like a finding. A check that found nothing keeps the grey tag: green would
    read as ruled out, and it only says what is recorded */

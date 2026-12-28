@@ -505,6 +505,16 @@ const at = (hour, minute = 0) => new Date(Date.UTC(2026, 11, 24, hour, minute));
 const auto = () => runner.readAutomationState();
 const overview = async () => (await runner.overview()).automatic;
 
+test('the timer clears the words that older deletions left with the AI reports, and a fault there stops nothing', async (t) => {
+    fresh();
+    settle(AUTO);
+    let asked = 0;
+    t.mock.method(require('../../backend/features/analysis/cacheStore'), 'dropOrphans', async () => { asked++; throw errorOf('EBUSY'); });
+    await scheduler.tick(at(4));
+    await idle();
+    assert.deepEqual([asked, auto().lastAutomaticResult.status], [1, 'done']);
+});
+
 test('the page knows why and since when the automatic archive does not work', async (t) => {
     fresh();
     settle(AUTO);

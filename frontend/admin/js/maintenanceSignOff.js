@@ -8,6 +8,7 @@
 
 const RF_ASK_MS = 12000;      // the server gives up on its database after 11 s (8 for the journey, 3 for its leaf and email), so after this nobody answers
 const RF_MAIL_MS = 180000;   // so long the page waits for the answer about an email. The server refuses another try of it until its own one ended
+const RF_SLACK_MS = 2000;     // the time of a record has whole seconds (sameSignOff in backend/features/trace/signOffNow.js)
 const RF_YOUNG_MS = 120000;   // a sign off this new can still change: its save, its email, a wall that loads the leaf
 
 const rfLink = (t) => (t.feedback_id ? String(t.feedback_id) : 't' + t.id + '-' + new Date(t.received_at).getTime());
@@ -20,17 +21,20 @@ function openSignOff(key, away) {
     if (!incidentsPageOpen()) return; // this role may not open the page, and showPage said so
     rfAddress(history.state || { signOffAway: !!away }, 'signoff=' + key); // showPage wrote the name of the page there
     if (typeof mtTwinSmaller === 'function') mtTwinSmaller();
+    if (rf.find) clearTimeout(rf.find.timer);
+    rf.find = null; // a search that is open ends, so closing the journey does not go back to its list
     rfAsk(key, 'link');
 }
 
 // Opens the sheet and reads the journey for it. Only the newest question counts: another click or a closed sheet drops
-// the older one. how: 'link', 'row' or 'past' (a dot in the playback), or 'quiet' to read the open journey again
-async function rfAsk(key, how) {
+// the older one. how: 'link', 'row' or 'past' (a dot in the playback), or 'quiet' to read the open journey again.
+// row: the one that was pressed
+async function rfAsk(key, how, row) {
     const had = rf.asked, again = !!had && had.key === key && !!had.done;
-    const my = rf.asked = again ? { ...had, again } : { key, quiet: how === 'quiet' };
-    if (again) rfPaintSheet();
+    const my = rf.asked = again ? { ...had, again } : { key, quiet: how === 'quiet', was: how === 'quiet' ? rf.openTrace : row };
+    if (again) { rfAloud(''); rfPaintSheet(); }
     else if (!my.quiet) rfShow('#' + key, null, how, key);
-    const stop = new AbortController(), timer = setTimeout(() => stop.abort(), RF_ASK_MS);
+    const first = !rf.now, stop = new AbortController(), timer = setTimeout(() => stop.abort(), RF_ASK_MS);
     let data = null, status = 0;
     try {
         data = await incidentsFetch('/api/admin/twin/signoff?of=' + encodeURIComponent(key), { cache: 'no-store', signal: stop.signal });
@@ -39,8 +43,9 @@ async function rfAsk(key, how) {
     }
     clearTimeout(timer);
     if (rf.asked !== my) return;
-    if (!data || !data.trace) {
-        rf.asked = my.quiet ? null : { key, done: true, status, data };
+    const { was } = my, other = !!data && !!was && (data.trace ? !rfSame(data.trace, was) : !!was.committed_at && miMs(data.saved_at) > miMs(was.committed_at) + RF_SLACK_MS);
+    if (!data || !data.trace || other) {
+        rf.asked = my.quiet && !other ? null : { key, done: true, status, data, was, other };
         if (my.quiet) rf.now = { ...rf.now, read: Date.now(), failed: data ? 'gone' : 'unread' };
     } else {
         const t = data.trace, id = String(t.id);
@@ -50,10 +55,11 @@ async function rfAsk(key, how) {
         rf.seen.set(id, t.received_at);
         if (rf.traces.has(id) && miMs(data.at) >= rf.at) rf.traces.set(id, t); // a list that was read later knows more
         rf.look = { at: miMs(data.at) };
-        rf.now = { failed: data.now ? '' : 'unread', ...data.now, read: Date.now(), at: rf.look.at };
+        rf.now = { failed: data.now ? '' : 'unread', ...data.now, read: Date.now(), at: rf.look.at, last: data.now && (data.now.leaf || data.now.email) ? rf.look.at : rf.now?.last };
         rfLoadUsual(id, t);
     }
     rfPaintSheet();
+    if (first && rf.find) rfAloud(document.getElementById('mt-journey-title').textContent, true); // the sheet was open with the list, so its new title is not read out by itself
     if (again) rfHoldFocus(); // "Try again" is gone once there is an answer
 }
 
@@ -79,21 +85,28 @@ function rfGo({ to, id }) {
 // "Send the email again". It asks first, because a real email goes out. The row of the sign off only tells the first email. What
 // became of this one is told here, by the feedback number, until the server has it: from the record, or from the Audit Logs
 async function rfResend() {
-    const t = rf.openTrace, id = String(t.feedback_id), link = rfLink(t);
-    if (rf.asksFirst || rf.mails.get(id)?.state === 'sending') return;
+    const t = rf.openTrace, id = String(t.feedback_id), key = rfMailKey(t), link = rfLink(t), sheet = document.getElementById('mt-journey');
+    const mine = () => !!rf.openTrace && rfMailKey(rf.openTrace) === key;
+    // whether the sheet still shows this sign off, and not one that is still being read
+    const still = () => sheet.open && !sheet.classList.contains('is-closing') && mine() && !(rf.asked && !rf.asked.quiet);
+    if (rf.asksFirst || rf.mails.get(key)?.state === 'sending' || !still()) return;
     rf.asksFirst = true;
     const go = await uiConfirm({
-        title: 'Send the thank you email now?', confirmText: 'Send it',
-        message: 'It goes to the address that is stored for this sign off. The visitor may get it twice. '
+        title: 'Send the thank you email now?', confirmText: 'Send it', still,
+        message: 'It goes to the address that is stored for the sign off of ' + miStamp(t.received_at) + '. The visitor may get it twice. '
             + (sessionStorage.getItem('userRole') === 'system_admin' ? 'Check the address first, on the Feedback or the Archived Feedback page.' : 'Ask a system admin to check the address first.')
     });
     rf.asksFirst = false;
     rfHoldFocus();
-    const mine = () => !!rf.openTrace && String(rf.openTrace.feedback_id) === id;
     if (!go || (mine() && rf.now?.email?.ok)) return; // somebody else sent it while the question was open, and the sheet says so
+    if (!still()) {
+        showNotification('Nothing was sent, because the page does not show this sign off any more.', 'warning');
+        if (sheet.open) sheet.append(document.querySelector('.notification')); // under a window nobody sees it
+        return;
+    }
     const had = rf.now?.email?.tried || null; // the failed try before this one
     const put = (state, text, more) => {
-        rf.mails.set(id, { state, text, ...more });
+        rf.mails.set(key, { state, text, ...more });
         rfPaintSheet();
         if (mine()) rfAloud(text);
     };
@@ -106,11 +119,14 @@ async function rfResend() {
     } catch { /* told below */ }
     const at = miClock(new Date(rfNow()).toISOString());
     // signed out, or signed in as somebody else: nothing was sent, and the page itself says why
-    if (status === 401 || status === 412) { rf.mails.delete(id); rfPaintSheet(); if (mine()) rfAloud(''); }
+    if (status === 401 || status === 412) { rf.mails.delete(key); rfPaintSheet(); if (mine()) rfAloud(''); }
     else if (!answer) put('not', 'The answer of the server did not arrive, so it is not known whether it was sent. Look here again in a few minutes.', { had });
     else if (answer.success) put('took', 'The mail server took it at ' + at + '.' + (answer.flagUpdated ? '' : ' That could not be written into its record.'));
     else if (answer.refused) put('not', 'At ' + at + ': ' + answer.error, { had });
     else put('not', 'The try at ' + at + ' did not work. Nothing confirmed that it was sent.', { had });
+    // an incident file counts this email: the one under the sheet is read again, and a read that was sent before does not count as new
+    if (typeof mi !== 'undefined') mi.files.forEach((entry) => { entry.sent = 0; });
+    if (typeof mi !== 'undefined' && mi.fileId) miLoadFile(mi.fileId);
     rfHoldFocus();
     if (rf.openTrace && !rf.asked && rfLink(rf.openTrace) === link) rfAsk(link, 'quiet');
 }
@@ -132,11 +148,15 @@ function rfAskSheet(a) {
         + (retry ? '<p><button type="button" class="mt-btn" data-rf="again"' + (a.again ? ' aria-disabled="true">Reading again…' : '>Try again') + '</button></p>' : '');
 }
 
+// why there is no answer
+const rfWhy = (status, what) => (status === 500 ? 'The server could not read ' + what + ' from the database.' : status >= 400 ? 'The server answered with an error (' + status + ').' : status ? 'The answer of the server broke off.' : 'The server did not answer.');
+
 // the title, the line under it, and whether another try can help. A read that failed never says that something is gone
-function rfAskSays({ key, status, data }) {
+function rfAskSays({ key, status, data, was, other }) {
+    if (other) return ['This number now belongs to another sign off', 'The sign off of ' + miStamp(was.received_at) + ' had feedback number ' + key + '. The numbers started again since then, so its journey can no longer be opened.'];
     if (status === 400) return ['This link names no sign off', 'It was cut off or changed. Copy the whole link again, or open the sign off from the Feedback page, under the name of the visitor.'];
     if (status === 403) return ['You may not see this sign off', 'Your account has no right to open it. Ask a system admin.'];
-    if (!data) return ['This sign off could not be read', (status === 500 ? 'The server could not read it from the database.' : status >= 400 ? 'The server answered with an error (' + status + ').' : status ? 'The answer of the server broke off.' : 'The server did not answer.') + ' It may still be kept.', true];
+    if (!data) return ['This sign off could not be read', rfWhy(status, 'it') + ' It may still be kept.', true];
     const kept = 'Journeys are kept for ' + data.kept_days + ' days.';
     if (data.saved_at) {
         const age = miMs(data.at) - miMs(data.saved_at), when = 'It was saved on ' + miStamp(data.saved_at);

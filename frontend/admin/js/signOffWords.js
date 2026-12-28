@@ -30,7 +30,7 @@ const SO_FIRST = {
 };
 const soDay = (ms) => new Intl.DateTimeFormat('en-SG', { timeZone: 'Asia/Singapore', dateStyle: 'short' }).format(ms);
 
-// A second tap that belongs to this sign off got the thank you page: only that answer writes something about the email into
+// A second tap that belongs to this sign off got the thank you page, or read that it is saved already: only that answer writes something about the email into
 // a row whose first answer was an error. The row does not say more about it
 const soSecondTry = (t) => (t.outcome === 'error' || t.outcome === 'save_unknown') && !!t.email_state && rfSaveState(t) === 'saved';
 
@@ -41,7 +41,7 @@ function answerOf(t, { leaf, email = {}, failed, now, wallFault, noSignOffs, sys
     const say = (title, act = null) => ({ title, act: typeof act === 'string' ? null : act, todo: typeof act === 'string' ? act : '' });
     const today = soDay(miMs(t.received_at)) === soDay(now), near = 'near ' + (today ? miClock : miStamp)(t.received_at); // a name alone can be another sign off
     const key = leaf ? leaf.key : { 'not-saved': 'not-saved', unknown: 'not-known' }[rfSaveState(t)] || '';
-    if (key === 'not-saved' && t.outcome === 'daily_limit') return say('Not saved, because this email had already signed off ' + (today ? 'today' : 'that day'), soSearch('Look there for the sign off before this one, under the name of the visitor.'));
+    if (key === 'not-saved' && t.outcome === 'daily_limit') return say('Not saved, because this email had already signed off ' + (today ? 'today' : 'that day'), soSearch('Look there for the sign off before this one. It has the same email, and the name can be another one.'));
     if (key === 'not-saved') {
         return say(t.outcome === 'client_gone' ? "Not saved, and the visitor's screen left first" : 'Not saved, because the server hit an error',
             noSignOffs && today ? { label: 'See why visitors may not be able to sign off', to: 'band' } : 'Ask the visitor to sign off again, unless the name is on the Feedback page with a time ' + near + '.');
@@ -76,10 +76,36 @@ function answerOf(t, { leaf, email = {}, failed, now, wallFault, noSignOffs, sys
     return say(email.ok ? (leaf.ok ? 'Saved, on the tree and emailed' : 'Saved and emailed') : on);
 }
 
+// Under the title of a sign off that took 3 s or more: the step that held most of that time, from the numbers of its own row. usual:
+// the usual times that the page has read for it (rf.usual), and without them only that number is left out. It gives no reason
+const SO_UNREAD = { line: 'No turn in the line of saves is recorded.', gate: 'How long it waited at the save gate is not recorded.', save: 'How long the save took is not recorded.' };
+function slowSay(t, usual) {
+    const data = (usual && usual.state === 'ok' && usual.data) || {}, all = RF_STAGES.map(([key, field]) => ({ key, ms: rfMs(t[field]) }));
+    const steps = all.filter((s) => s.ms !== null).sort((a, b) => b.ms - a.ms), total = steps.reduce((sum, s) => sum + s.ms, 0), top = steps[0];
+    // who left has no reply. The first step without a time is where the record ends. A form that failed before the line has no turn either
+    const lost = all.find((s) => s.ms === null && s.key !== 'reply'), unread = lost ? [SO_UNREAD[lost.key]] : [];
+    // a save has no time only when the recorder gave up on it after a minute (submissionTrace.js), so that one was slow too
+    if (total < SO_SLOW_MS) return lost && lost.key === 'save' ? unread[0] : '';
+    const NAMES = { line: 'the wait in line', gate: 'the save gate', reply: 'the reply', save: rfSaveState(t) === 'saved' ? 'the save' : t.outcome === 'daily_limit' ? 'the check of the daily limit' : 'the try to save' };
+    const usually = ({ key, ms }) => { const j = rfJudged(key, t) && maintenanceTwinPlan.usual(ms, (data.steps || {})[key], Number.isFinite(data.min) ? data.min : 20); return j && Number.isFinite(j.median) ? ', usually ' + rfDur(j.median) : ''; };
+    const took = (list) => list.filter((s) => s.ms >= 1000).map((s) => 'T' + NAMES[s.key].slice(1) + ' took ' + rfDur(s.ms) + usually(s) + '.');
+    if (all.some((s) => s.ms === null)) return [...took(steps), ...unread].join(' ');
+    if (top.ms * 2 <= total) {
+        const parts = steps.filter((s) => s.ms >= 500).map((s) => NAMES[s.key] + ' ' + rfDur(s.ms));
+        return 'No single step took most of the ' + rfDur(total) + ': ' + parts.slice(0, -1).join(', ') + ' and ' + parts[parts.length - 1] + '.';
+    }
+    // waited_behind counts every form that had its turn, also one that failed or was refused
+    const n = rfMs(t.waited_behind), before = top.key !== 'line' || n === null ? [] : [n === 0 ? 'No other save was ahead of it.' : n === 1 ? '1 other form had its turn in that time.' : n.toLocaleString('en-SG') + ' other forms had their turn in that time.'];
+    // when it was nearly all of it, the two figures are the same
+    const share = rfDur(top.ms) === rfDur(total) ? took([top])[0] : rfDur(top.ms) + ' of the ' + rfDur(total) + ' was ' + NAMES[top.key] + usually(top) + '.';
+    return [share, ...before, ...took(steps.slice(1))].join(' ');
+}
+
 // ---- "Find a sign off" (maintenanceFind.js) ----
 
 const soFormat = (options) => { const format = new Intl.DateTimeFormat('en-SG', { timeZone: 'Asia/Singapore', ...options }); return (ms) => format.format(ms); };
-const soDate = soFormat({ day: 'numeric', month: 'short' }), soTime = soFormat({ hour: 'numeric', minute: '2-digit', hour12: true });
+const soDate = soFormat({ day: 'numeric', month: 'short' });
+const soTime = soFormat({ hour: 'numeric', minute: '2-digit', hour12: true });
 const soSeconds = soFormat({ hour: 'numeric', minute: '2-digit', second: '2-digit', hour12: true });
 // a time of the day that is looked at (ref) needs no date
 const soDateOf = (ms, ref) => (soDay(ms) === soDay(ref) ? '' : soDate(ms));
@@ -109,9 +135,22 @@ const SO_HOLE = {
     update: 'an update ran and was put back. The kiosk was stopped for a part of it, and a form sent while it was stopped did not arrive.',
     nothing: 'nothing was recorded. The kiosk may have been off or without its database, or its clock was changed. So a form sent then may have left no record.'
 };
-function holeText(hole, ref) {
+// told: the reason stands above the list already (soFold), so it is not said again
+function holeText(hole, ref, told) {
     const from = soWhen(hole.from, ref), to = soWhen(hole.to, ref);
-    return (from === to ? 'Around ' + from : from + ' to ' + to) + ': ' + SO_HOLE[hole.why];
+    return (from === to ? 'Around ' + from : from + ' to ' + to) + ': ' + (told && hole.why === 'nothing' ? 'nothing was recorded.' : SO_HOLE[hole.why]);
+}
+
+// More than SO_FEW stretches of which only the missing checks are known: one sentence for all of them, and only the longest one stays
+// in the list, and the one that was asked about: at is in it, or it is the nearest one within 15 minutes. Gives [the sentence or '',
+// the stretches of the list]
+const SO_FEW = 3;
+function soFold(holes, ref, at) {
+    const bare = holes.filter((h) => h.why === 'nothing'), long = Math.max(...bare.map((h) => h.to - h.from)), most = bare.find((h) => h.to - h.from === long);
+    const off = (h) => Math.max(h.from - at, at - h.to), here = bare.find((h) => off(h) <= 15 * 60000 && bare.every((o) => off(h) <= off(o)));
+    if (bare.length <= SO_FEW) return ['', holes];
+    return [bare.length + ' stretches between ' + soWhen(Math.min(...bare.map((h) => h.from)), ref) + ' and ' + soWhen(Math.max(...bare.map((h) => h.to)), ref) + ' have no record, the longest of '
+        + (long < 90 * 60000 ? Math.ceil(long / 60000) + ' min.' : Math.ceil(long / 3600000) + ' h.') + SO_HOLE.nothing.slice(SO_HOLE.nothing.indexOf('.') + 1), holes.filter((h) => h.why !== 'nothing' || h === most || h === here)];
 }
 
 // what is not known about the stretches without a record
@@ -119,7 +158,8 @@ const soRecording = (recording) => (!recording ? 'Whether the kiosk was recordin
 
 const SO_OFF = 'The steps of new sign offs are not written down now, because that is switched off on the server. The feedback itself is still saved.';
 // The row of a sign off is written when it is over, up to a minute after the screen of the visitor left
-const soSaving = ({ at, to, off }) => (!off && miMs(at) - to < 120000 ? 'A sign off that is still being saved is not listed yet. Search again in a minute.' : '');
+const SO_AGAIN = 'search again'; // a button in the sheet
+const soSaving = ({ at, to, off }) => (!off && miMs(at) - to < 120000 ? 'A sign off is listed once it is saved. If the visitor has only just signed off, ' + SO_AGAIN + ' in a minute.' : '');
 // The answer when no sign off is recorded between from and to, from the answer of the server (GET /api/admin/twin/find). It
 // tells what is recorded about that time, says what could not be read, and never that nobody came. moment: the time that was
 // asked for, or the end of a stretch

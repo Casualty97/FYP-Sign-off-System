@@ -371,10 +371,10 @@ test('events: skipped steps and checks that did not run draw no line', () => {
     assert.deepEqual(r.list[0].steps.map((s) => s.key + ':' + s.tone), ['start:violet', 'db:red', 'questions:violet']);
     assert.deepEqual(r.list[1].legs.map((l) => l.path), ['adminDb', 'adminKiosk']);
     assert.deepEqual(plan.events(null, {}).list, []);
-    // a mail account that is not set up reports 'down' on System Health, but has nothing to watch: no red line to Email
-    const noMail = healthOf([]).map((c) => (c.key === 'email' ? { key: 'email', status: 'down', summary: 'Cannot log in to the mail server', detail: { sender: null } } : c));
+    // a mail account that nobody set up has nothing to watch: no line to Email. A damaged file has no sender either, and is red
+    const noMail = healthOf([]).map((c) => (c.key === 'email' ? { key: 'email', status: 'off', summary: 'Mail is not set up', detail: { code: 'not-set-up' } } : c));
     assert.deepEqual(plan.events(null, { checkedAt: AT, checks: noMail }).list[0].legs.map((l) => l.path), ['adminDb', 'adminKiosk']);
-    const broken = noMail.map((c) => (c.key === 'email' ? Object.assign({}, c, { detail: { sender: 'kiosk@example.com' } }) : c));
+    const broken = noMail.map((c) => (c.key === 'email' ? Object.assign({}, c, { status: 'down', detail: { code: 'unreadable' } }) : c));
     assert.deepEqual(plan.events(null, { checkedAt: AT, checks: broken }).list[0].legs.pop(), { path: 'adminEmail', tone: 'red' });
 });
 

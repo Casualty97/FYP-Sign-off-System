@@ -11,6 +11,7 @@ const { MISSING_TABLE, NO_QUESTIONS } = require('../maintenance/probes');
 const { PHOTO_FAILED } = require('../maintenance/saveCheck');
 const { shapeOf, riseSpan } = require('./detectors');
 const { tabletSteps } = require('./tabletCard');
+const mailAccount = require('../email/state');
 const key = (name) => `[[${name}]]`;
 const step = (text, live = null) => (live ? { text, live } : { text });
 const OPEN_TASK_MANAGER = `Press ${key('Ctrl')} + ${key('Shift')} + ${key('Esc')} to open Task Manager.`;
@@ -35,7 +36,7 @@ function allowedFor(incident) {
     const orWait = (actions) => (incident.severity === 'critical' ? actions : [...actions, 'none']);
     switch (detector) {
         case 'spike':
-        case 'timeOfDay': return orWait(['close-heavy-apps']);
+        case 'timeOfDay': return climbs(incident) ? ['close-heavy-apps'] : orWait(['close-heavy-apps']);
         case 'drift': {
             const shape = shapeOf(incident);
             const own = subject === 'disk' ? 'free-disk-space' : 'close-heavy-apps';
@@ -69,11 +70,15 @@ function evidenceOf(incident) {
     return evidence && typeof evidence === 'object' ? evidence : {};
 }
 
-// detectDrift looks at the whole rise, so its alarm goes on after the level went flat: for memory while the rise is in the
-// last 24 hours. An incident of disk use stays until no hour of the last 24 says that the disk can be full soon (diskRise)
+// detectDrift looks at the whole rise, so its alarm goes on after the level went flat. For memory until most of the rise is gone
+// (stillHigh). An incident of disk use stays until no hour of the last 24 says that the disk can be full soon (diskRise)
 const riseStays = (subject) => (subject === 'disk'
     ? 'This incident can stay open for about two days after disk use stopped going up, and longer while the disk may be full soon. **Hardware** in the sidebar shows the level now.'
-    : 'This incident can stay open for hours after memory use stopped going up, because it looks at the whole rise. **Hardware** in the sidebar shows the level now.');
+    : 'This incident stays open until memory use goes down again, or until a System Admin presses **False alarm** on it. **Hardware** in the sidebar shows the level now.');
+
+// memory that has climbed for days or weeks (detectTimeOfDay): waiting does not end it
+const climbs = (incident) => incident.detector === 'timeOfDay' && evidenceOf(incident).baselineKind === 'climb';
+const CLIMB_ENDS = 'Do not wait for this to go away: memory use has climbed day by day. When you know the programme that grew, close it and open it again. Or restart the server PC at a quiet time, and check that the kiosk is back after it. If this PC needs that much memory now and nothing is wrong, a System Admin presses **False alarm** on this incident.';
 
 // CPU, memory or GPU: find the programme in Task Manager, and close it only when it is known not to be needed
 function busySteps(part, localAi = true, last = null) {
@@ -136,7 +141,7 @@ const PATH_STEPS = {
     start: () => ({
         means: RULES.start.means, tell: TELL_LATER,
         steps: [
-            'Open the kiosk page on one tablet. If it opens, visitors can go on there. Then press **Check again** on this incident.',
+            'Open the kiosk page on one tablet. If it opens, the kiosk page works there. Then press **Check again** on this incident.',
             'If it still fails, open **Hardware** in the sidebar. A server PC with its CPU or memory almost full can answer too late: wait 2 minutes and press **Check again** once more.',
             `If it still fails, ${CALL_IT}`
         ],
@@ -185,7 +190,7 @@ const PATH_STEPS = {
         steps: [
             `Go to the wall screen and open **http://localhost:3003/tree** in its browser again. When that address is open there already, ${key('F5')} on the keyboard of the server PC is enough.`,
             'If the page shows an earlier year, go back to this year.',
-            'If the leaves are still missing, ask IT to look at the wall screen and read them the title of this incident. Visitors can go on meanwhile.'
+            'If the leaves are still missing, ask IT to look at the wall screen and read them the title of this incident.'
         ],
         team: ['The server only sees when a wall page last asked for its leaves, not whether the monitor is on.', 'This incident closes by itself about 10 minutes after the page loads its leaves again.']
     }),
@@ -249,22 +254,27 @@ const LOOK_AT_DRIVE = 'Open **This PC** and look at how much space is free on th
 // A mail login that fails, by what the check saw (email/mailFault.js, saved as evidence.summary). An incident from before
 // the check told them apart says "Cannot log in" for all of them, so its steps begin with a new check
 const MAIL_PAGE = 'Open **Mail Account** in the sidebar (System Admin only) and press **Check again**';
-const MAIL_TELL = 'You can sign off as usual, but the email may not arrive.';
-const MAIL_CLOSES = '**Mail Account** (System Admin only) shows at once whether it works again. This incident closes by itself later, up to 40 minutes after that. Emails that were not sent meanwhile are not sent again by themselves.';
+const MAIL_TELL = 'The email may not arrive. A sign off does not need it.';
+const MAIL_CLOSES = '**Mail Account** (System Admin only) shows at once whether it works again. This incident closes by itself later, about 15 minutes after that. Emails that were not sent meanwhile are not sent again by themselves.';
 function mailSteps(incident) {
     // refused: a sign in was refused earlier in this incident (incidents.js), so the password is never called fine
-    const said = String(evidenceOf(incident).summary || ''), refused = evidenceOf(incident).refused === true;
+    const { code } = mailAccount.ofRow({ status: 'down', summary: evidenceOf(incident).summary }), refused = evidenceOf(incident).refused === true;
     const EARLIER = 'The login was refused earlier in this incident, so the password may be wrong too.';
-    if (/reach/i.test(said)) return { steps: [
+    if (mailAccount.FILE_FAULTS.includes(code)) return { steps: [
+        `Open **Mail Account** in the sidebar (System Admin only), enter the account again and press **Save**. The kiosk asks the mail server first and saves only a login that works.${code === 'unreadable' ? ' It keeps a copy of the damaged file.' : ''}`,
+        'If you do not know the password, call the person who looks after the email account of the kiosk. If you do not know who that is, ask IT.',
+        ...(code === 'gone' ? ['If somebody took the account out on purpose, nothing is broken. A System Admin then presses **False alarm** on this incident, and it stays quiet while the PC runs. For 30 days at most the pages still say that the account is gone, and the incident can open again after the PC was off.'] : [])
+    ] };
+    if (code === 'unreachable') return { steps: [
         'Open any website on the server PC. If none opens, the PC has no internet: check its network cable or Wi-Fi.',
         refused ? EARLIER : 'Leave the password as it is: the mail server was not reached, so nothing is known about the password.',
         `When websites open, ${MAIL_PAGE.replace('Open', () => 'open')}. If the mail server still cannot be reached, ask IT. What they need is under **For the technical team**.`
     ], team: ['Does the network let the server PC reach the mail server? Gmail uses port 465, Outlook port 587.'] };
-    if (/later/i.test(said)) return { steps: ['Wait an hour. The mail server answers and asks to try later, for example after many sign ins or emails in a short time.',
+    if (code === 'later') return { steps: ['Wait an hour. The mail server answers and asks to try later, for example after many sign ins or emails in a short time.',
         `${refused ? EARLIER : 'Do not make a new password for this.'} After the wait: ${MAIL_PAGE.replace('Open', () => 'open')} once.`, 'If it says the same the next day, ask IT.'] };
-    if (/certificate/i.test(said)) return { steps: ['Compare the date and the time of the server PC with your phone. With a wrong date the mail server cannot be trusted.',
+    if (code === 'certificate') return { steps: ['Compare the date and the time of the server PC with your phone. With a wrong date the mail server cannot be trusted.',
         'If they are wrong, ask IT to set the clock. If they are right, ask IT: something in the network may stand between this PC and the mail server.', `After that: ${MAIL_PAGE.replace('Open', () => 'open')}.`] };
-    if (/log in/i.test(said)) return { steps: [`${MAIL_PAGE}. If it now says that the mail server cannot be reached, ask IT to look at the internet of this PC first.`,
+    if (code === 'refused') return { steps: [`${MAIL_PAGE}. If it now says that the mail server cannot be reached, ask IT to look at the internet of this PC first.`,
         'If it still says that it cannot log in, call the person who looks after the email account of the kiosk. Only that person should make a new password.',
         'If you do not know who that is, ask IT.'],
         team: ['For a Gmail account, make a new **App Password** in the Google Account of the kiosk: **Security**, **2-Step Verification**, **App passwords**.',
@@ -275,7 +285,7 @@ function mailSteps(incident) {
 // each takes the incident and { localAi }: whether the Local AI models switch is on
 const STEPS = {
     'close-heavy-apps': (incident, { localAi = true } = {}) => busySteps(['memory', 'gpu'].includes(String(incident.subject)) ? String(incident.subject) : 'cpu', localAi,
-        incident.detector === 'drift' ? riseStays('memory') : null),
+        incident.detector === 'drift' ? riseStays('memory') : climbs(incident) ? CLIMB_ENDS : null),
     'restart-kiosk-server': (incident, { localAi = true } = {}) => {
         if (incident.detector === 'drift') {
             return [

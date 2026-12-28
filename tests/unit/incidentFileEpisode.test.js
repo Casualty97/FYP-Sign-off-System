@@ -750,6 +750,23 @@ test('a file is read again on the next open when it was left out in part, failed
     assert.equal(await again(page), 2);
 });
 
+test('a file with an email that is missing is read again on each open, because staff can still send it on any PC', async () => {
+    const none = { answeredError: 0, answeredLater: 0, emailsFailed: 0, emailsLater: 0, emailsUnknown: 0 }, first = (more) => ({ after: { lookedMs: 3600000, alone: 0, firstSignOff: { email: 'sent', emailLater: false, ...more } } });
+    const cases = [[{}, false], [{ during: { ...none, answeredError: 2, answeredLater: 1 } }, true], [{ during: { ...none, answeredError: 1, answeredLater: 1 } }, false],
+        [{ during: { ...none, emailsFailed: 1 } }, true], [{ during: { ...none, emailsFailed: 1, emailsLater: 1 } }, false], [{ during: { ...none, emailsUnknown: 1 } }, true],
+        [{ both: { recorded: { ...none, emailsFailed: 1 } } }, true], [{ both: { recorded: none } }, false], [first({ email: 'failed' }), true], [first({ email: 'failed', emailLater: true }), false], [first(), false]];
+    for (const [more, again] of cases) {
+        const page = await closedAndRead(), f = fileOf(OPENED, { advice: ONE });
+        Object.assign(f.file.impact, { during: none }, more);
+        page.run('miLoadFile(7)');
+        await page.answer(page.lastFile(), f);
+        const before = page.files().length;
+        page.close();
+        await page.open();
+        assert.equal(page.files().length, before + (again ? 1 : 0), JSON.stringify(more));
+    }
+});
+
 test('a closed file is read again at once when the history already names a newer opening than the list', async () => {
     const page = await closedAndRead();
     // even with a final copy of the newer opening in the file, because the rest of the file is for the earlier one
@@ -962,7 +979,7 @@ test('a file that is already for the new opening stays on screen when the list r
 
 test('part 6 names the first opening it is about when the incident opened again, and only then', async () => {
     const page = await closedAndRead(), said = 'Incidents are compared by their first opening, so this part is about ' + page.clockOf(OPENED) +
-        '. Parts 1 and 2 are about the newest opening, at ' + page.clockOf(EP2) + '.';
+        '. Parts 4 and 5 are about the newest opening, at ' + page.clockOf(EP2) + '.';
     const file = (ep) => { const f = fileOf(ep); f.file.investigation = { state: 'not-enough-history', inHistory: true, episodes: 1, incidents: 1, normal: 30 }; return f; };
     page.close();
     page.run('mi.files.clear()');
@@ -1005,9 +1022,9 @@ test('painting the file again keeps the place a reader scrolled to and the butto
     assert.deepEqual(log, ['html']);
 });
 
-test('part 1 names the time it is about', async () => {
+test('part 4 names the time it is about', async () => {
     const page = await closedAndRead();
-    const heading = () => page.html().match(/<h4><i>1<\/i>([^<]*)<\/h4>/)[1];
+    const heading = () => page.html().match(/<h4><i>4<\/i>([^<]*)<\/h4>/)[1];
     assert.equal(heading(), 'What changed in the 30 minutes before ' + page.clockOf(OPENED));
     reopenLive(page);
     await page.paint();

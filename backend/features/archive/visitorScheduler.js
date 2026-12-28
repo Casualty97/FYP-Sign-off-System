@@ -5,6 +5,7 @@ const settingsStore = require('./visitorSettings');
 const schedule = require('./visitorSchedule');
 const runner = require('./visitorRunner');
 const saveGate = require('./saveGate');
+const cacheStore = require('../analysis/cacheStore');
 const { comesBack } = require('../../core/dbErrors');
 const clockCheck = require('../../core/clockCheck');
 
@@ -72,6 +73,7 @@ async function tick(now = new Date()) {
     state.held = !clockSure;
     try {
         await runner.ensureRecovered(); // tried again here when the database was not reachable at boot
+        await cacheStore.dropOrphans().catch((error) => console.debug(`Feedback analysis cache: the words of deleted records are looked for again later (${error.message})`));
         // nothing is deleted or archived by settings that nobody saved: the next tick reads the file again
         const { settings, problem } = settingsStore.forRun();
         if (problem || !clockSure) return;
@@ -80,7 +82,9 @@ async function tick(now = new Date()) {
         } catch (error) {
             console.debug(`Visitor archive: file expiry skipped (${error.message})`);
         }
-        await automaticArchive(settings, now);
+        if (!settings.automatic.enabled) return;
+        const latest = settingsStore.forRun(); // read again: staff may have switched it off while the timer waited for a drive
+        if (!latest.problem) await automaticArchive(latest.settings, now);
     } catch (error) {
         console.debug(`Visitor archive: tick failed (${error.message})`);
         notStarted(now, error);
