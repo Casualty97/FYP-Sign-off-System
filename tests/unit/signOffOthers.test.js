@@ -115,6 +115,8 @@ test('a sign off before it whose end was found out later: the ones before that a
     for (const between of [found, late(at(-10), 2 * MIN), saved(T - 66)]) assert.deepEqual(await then([error(at(-20)), between]), ONE);
     assert.deepEqual([await then([error(at(-20))]), await then([error(at(-20)), late(at(-30), 14 * MIN)])], [THE, THE], 'the older ones say nothing about it');
     assert.deepEqual(await then([error(at(-22)), error(at(-21)), error(at(-20)), found]), ['3 sign offs before it were not saved', '3 sign offs before it were not saved, the last one at 10:10 am.']);
+    // one that is older than the counted ones stands between nothing
+    assert.deepEqual(await then([error(at(-5)), late(at(-10), 2 * MIN)]), ['the sign off before it was not saved', 'The one before it, at 10:25 am, was not saved.']);
     // and one that waits in memory stands between them too
     assert.deepEqual(await then([error(at(-22)), error(at(-21)), error(at(-20))], { held: [at(-10)] }), ['3 sign offs before it were not saved', '3 sign offs before it were not saved, the last one at 10:10 am.']);
 });
@@ -138,6 +140,7 @@ test('a saved feedback without a journey counts on both sides', async () => {
     // a saved one without a journey ends the row for the warning too, up to 5 seconds before it as on Maintenance. The number stays
     const amber = async (alone) => { const { after: a } = await look([error(at(5)), error(at(6)), error(at(20))], { alone }); return [a.n, a.warns]; };
     assert.deepEqual([await amber([]), await amber([at(12)]), await amber([at(4)]), await amber([at(19, 56)]), await amber([at(19, 54)])], [[3, true], [3, false], [3, true], [3, false], [3, false]]);
+    assert.deepEqual([await amber([at(4, 57)]), await amber([at(4, 54)])], [[3, false], [3, true]], 'one that came up to 5 s after it can be the same visitor');
     const asked = [];
     await look([saved(at(-5)), saved(at(5))], { asked });
     assert.equal(asked.filter((sql) => sql.startsWith('alone')).length, 0, 'a usual day does not ask for it');
