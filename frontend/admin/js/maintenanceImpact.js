@@ -40,6 +40,17 @@ const maintenanceImpact = (() => {
         return text;
     }
 
+    // what is recorded about the thank you emails of saved sign offs that got an error as the answer: staff can send one later, and a
+    // second tap gets one too
+    function afterError({ answeredError: n, answeredLater: later = 0, answeredUnread: unread = 0 }) {
+        const left = n - later - unread, think = ' may think it was not saved or may have sent it again.', part = (k, text) => k && k + ' ' + text;
+        if (later === n) return n === 1 ? 'Its thank you email went out later.' : 'Their thank you emails went out later.';
+        if (left === n) return 'No thank you email is recorded for ' + (n === 1 ? 'it' : 'them') + ', and the visitor' + think;
+        if (unread === n) return 'Whether a thank you email went out later is not known, and the visitor' + think;
+        const parts = [part(later, 'the thank you email went out later'), part(left, 'none is recorded'), part(unread, 'it is not known')].filter(Boolean);
+        return 'For ' + parts.slice(0, -1).join(', for ') + ' and for ' + parts[parts.length - 1] + '. A visitor without one' + think;
+    }
+
     // section 3: { lead, lines, soft } or null for a test incident
     function during(r, ctx) {
         if (ctx.test) return null;
@@ -103,11 +114,12 @@ const maintenanceImpact = (() => {
                 if (alone && s.pairs) out.lines.push((s.pairs === 1 ? 'One' : 'Up to ' + s.pairs) + ' of the saved ones can be the same sign off as one below that ' + (s.orFailed ? 'failed or ' : '') + 'is not known to be saved.');
                 if (rest) out.lines.push((alone ? 'At least ' + rest + ' more sign off' + (rest === 1 ? '' : 's') : plural(rest, 'sign off')) + (rest === 1 ? ' is' : ' are') + ' not in the records, so this file cannot say whether ' + (rest === 1 ? 'it was' : 'they were') + ' saved.' + (d.unknown ? '' : LOOK));
                 if (e.late) out.lines.push(plural(e.late, 'sign off') + (e.late === 1 ? ' was' : ' were') + " saved late: the save ended over a minute after the visitor's screen had left.");
-                if (e.answeredError) out.lines.push((e.answeredError === e.saved && !alone && !half && !cut ? (e.saved === 1 ? 'It' : 'All the saved ones') : alone && e.saved === 1 ? cap(rec) : e.answeredError + ' of ' + (alone ? rec : 'the saved ones')) + ' got an error as the answer after the save. No thank you email is recorded for ' + (e.answeredError === 1 ? 'it' : 'them') + ', and the visitor may think it was not saved or may have sent it again.');
+                if (e.answeredError) out.lines.push((e.answeredError === e.saved && !alone && !half && !cut ? (e.saved === 1 ? 'It' : 'All the saved ones') : alone && e.saved === 1 ? cap(rec) : e.answeredError + ' of ' + (alone ? rec : 'the saved ones')) + ' got an error as the answer after the save. ' + afterError(e));
                 if (d.unknown) out.lines.push('For ' + plural(d.unknown, 'sign off') + ' it is not known whether ' + (d.unknown === 1 ? 'it was' : 'they were') + ' saved: the database did not confirm the save, or the end of the save was not recorded.' + LOOK);
                 if (d.failed) out.lines.push(plural(d.failed, 'sign off') + ' failed: the save went wrong, or the visitor left the screen before it went through.');
                 if (d.limit) out.lines.push(plural(d.limit, 'sign off') + (d.limit === 1 ? ' was' : ' were') + ' stopped by the daily limit for one email address. That is the limit working, not a fault.');
-                if (e.emailsSent || e.emailsFailed || e.emailsUnknown) out.lines.push('Thank you emails' + (alone ? ' of ' + rec : '') + ': ' + e.emailsSent + ' sent' + (e.emailsFailed ? ', ' + e.emailsFailed + ' failed' : '') + (e.emailsUnknown ? ', ' + e.emailsUnknown + ' with no result recorded' : '') + '.');
+                if (e.emailsSent || e.emailsFailed || e.emailsUnknown) out.lines.push('Thank you emails' + (alone ? ' of ' + rec : '') + ': ' + e.emailsSent + ' sent' + (e.emailsFailed ? ', ' + e.emailsFailed + ' failed' : '') + (e.emailsUnknown ? ', ' + e.emailsUnknown + ' with no result recorded' : '') + '.'
+                    + (e.emailsLater ? ' ' + (e.emailsLater < e.emailsFailed ? e.emailsLater + ' of the failed ones' : e.emailsFailed === 1 ? 'The failed one' : 'The failed ones') + ' went out later.' : ''));
                 if (Number.isFinite(e.slowestMs)) out.lines.push((!alone ? 'The slowest saved sign off' + (e === d && early ? ' that came in then' : '') : e.saved === 1 ? cap(rec) : 'The slowest of ' + rec) + ' took ' + (e.slowestAtLeast ? 'at least ' : '') + (e.slowestMs < 60000 ? (e.slowestMs / 1000).toFixed(1) + ' s' : ctx.short(e.slowestMs / 1000)) + ' on the server' + (e.slowestAtLeast ? ' (one of its steps was not timed)' : '') + '.');
             }
             if (r.server === 'kiosk' && r.tabletsSaved) out.lines.push('The feedback page kept working: ' + plural(r.tabletsSaved, 'sign off') + (r.tabletsSaved === 1 ? ' was' : ' were') + ' saved through the main server, which does not need the kiosk server.');
@@ -169,7 +181,7 @@ const maintenanceImpact = (() => {
             else out.push((a.alone ? plural(a.alone, 'sign off') + be(a.alone) + ' saved' + time + ', but through which server is not on record.' : (a.unknownBefore && !clean ? 'No sign off is known to be saved through the kiosk server or to have reached a wall screen' : none(a.alone !== null, 'sign off saved through the kiosk server' + clean + ' and no new leaf on a wall screen')) + ends + missed(a)) + (a.failedBefore ? ' ' + plural(a.failedBefore, 'sign off') + ' through the kiosk server failed in that time.' : '') + more);
         } else if (r.server !== 'kiosk' && (signOffsKnown || a.firstAlone)) {
             if (f) {
-                const mail = f.email === 'sent' ? ', and the thank you email was sent' : f.email === 'failed' ? ', but the thank you email failed' : '';
+                const mail = f.email === 'sent' ? ', and the thank you email was sent' : f.email === 'failed' ? (f.emailLater ? ', and the thank you email failed at first and went out later' : ', but the thank you email failed') : '';
                 out.push(The + ' visitor sign off was saved ' + after(f) + mail + '.' + (a.failedBefore ? ' ' + plural(a.failedBefore, 'sign off') + ' failed before it.' : '') + more);
             } else {
                 const clean = a.savedOnlyBefore ? ' without a problem' : '';
