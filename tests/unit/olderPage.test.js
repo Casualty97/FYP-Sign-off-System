@@ -485,14 +485,16 @@ test('Tree Settings: a time and its unit are one setting, so both changed it mea
         assert.deepEqual(page.asked.map((rows) => rows.map((row) => [row.name, row.before, row.now, row.mine])), other === 1 ? [] : [[['A leaf stays light for', '24 hours', ...asked]]], name);
         assert.deepEqual([read(PARAMS).badgeLeafStyles.tintDurationHours, shows(page, LIGHT)], [hours, shown], name);
     }
-    clean(); // an emptied number is nothing, and not a unit without a number
-    const page = openSettings();
-    await page.load();
-    for (const [group, key, value] of [['badgeLeafStyles', 'tintDurationHours', 2], ['feedbackMessages', 'thankYouTitle', 'Anna']]) await anna(group, key, value);
-    typeInto(page, [...LIGHT, TITLE], ['', null, 'Ben']);
-    await page.save();
-    assert.deepEqual(page.asked.map((rows) => rows.map((row) => [row.now, row.mine])), [[['Anna', 'Ben'], ['2 hours', '']]]);
-    assert.deepEqual([read(PARAMS).badgeLeafStyles.tintDurationHours, shows(page, LIGHT)], [2, '2 hours']);
+    for (const [typed, light] of [['', [['2 hours', '']]], ['2', []]]) { // an emptied number is nothing, and not a unit alone. The same time on both sides needs no question
+        clean();
+        const page = openSettings();
+        await page.load();
+        for (const [group, key, value] of [['badgeLeafStyles', 'tintDurationHours', 2], ['feedbackMessages', 'thankYouTitle', 'Anna']]) await anna(group, key, value);
+        typeInto(page, [...LIGHT, TITLE], [typed, null, 'Ben']);
+        await page.save();
+        assert.deepEqual(page.asked.map((rows) => rows.map((row) => [row.now, row.mine])), [[['Anna', 'Ben'], ...light]], `typed "${typed}"`);
+        assert.deepEqual([read(PARAMS).badgeLeafStyles.tintDurationHours, shows(page, LIGHT)], [2, '2 hours'], `typed "${typed}"`);
+    }
 });
 
 test('Tree Settings: a number or a unit that is changed again while the save runs keeps the other half', async () => {
