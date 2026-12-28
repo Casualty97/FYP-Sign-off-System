@@ -46,7 +46,7 @@ for (const [row, burst, step, button, found, worked] of [
     [7, answer([mail(9, 4)], FAILED), SEND, SIGN_OFF, 'The mail server accepts the login of the kiosk. Whether emails go out is not known.', WORKED],
     [8, answer([db(38, 1), OTHER], { open: { database: 5 } }), 'Open the incident of the slow database.', 'data-act="open-inc" data-inc="5">Open that incident', '38 of 41 errors are about the database, and an open incident says that it is slow.', WORKED],
     [8, answer([db(38, 1)], { db: { ms: 900, at: NOW } }), 'Open System Health and look at the card "MySQL database".', 'data-act="burst-health">Open System Health', 'it answered in 900 ms at 2:00 pm.', 'It is over when the database answers in less than 500 ms again.'],
-    [9, answer([db(38, 3)]), NOTHING, null, 'The database answers again, in 12 ms at 2:00 pm.', 'The newest is from 1:57 pm, and no new one came. | The incident closes by itself when no new errors come.'],
+    [9, answer([db(38, 3)]), NOTHING, null, 'The database answers again, in 12 ms at 2:00 pm.', 'The newest is from 1:57 pm, and no new one came. | This incident closes by itself when no new errors come.'],
     [10, answer([db(38, 1)]), TEAM, FILE, 'The database answers, but its errors go on.', 'The kiosk cannot check by itself whether it is repaired.'],
     [11, answer([kind('update', 38, 1)]), TEAM, FILE, 'All 38 errors are about a missing table or column in the database.', 'The kiosk cannot check by itself'],
     [12, answer([OTHER]), TEAM, FILE, 'The kiosk does not know what these 3 errors are about.', 'The kiosk cannot check by itself']
