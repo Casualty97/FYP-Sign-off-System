@@ -40,9 +40,9 @@ const log = (h) => 470 - 2 * Math.min(h, 6) - 0.3 * h / 24; // 2 GB an hour for 
 
 // what the small card of the dashboard says for it
 const BRIEF = {
-    'at the speed of the newest 3 hours of readings': 'until the disk is full, by the newest 3 hours',
-    'at the speed before the break in the readings': 'until the disk is full, by the hours before the break',
-    'at the speed of the newest 24 hours of readings': 'until the disk is full, by the newest 24 hours'
+    'at the speed of the newest 3 hours of readings': 'until the disk is full at this speed',
+    'at the speed before the break in the readings': 'until the disk is full at its last speed',
+    'at the speed of the newest 24 hours of readings': 'until the disk is full at its 24 h speed'
 };
 
 // text: the words of every place, worked out by hand

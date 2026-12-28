@@ -63,6 +63,14 @@ test('on a PC that is on for 3 hours a day an incident of a copy is over a week 
     assert.ok(said[0] === 'opens' && said.slice(2).every((s) => s === '' || s === 'closes'), said.join(','));
 });
 
+test('the first reading after a night does not say that something still goes on', () => {
+    // 21 GB came yesterday, but its last 3 hours brought nothing any more
+    const start = sgt('11T08:00'), now = start + 20 * MINUTE, on = (t) => hourOf(t) >= 8 && hourOf(t) < 18, hours = (t) => (t - sgt('10T08:00')) / HOUR;
+    const used = (t) => 380 + 3 * Math.max(0, Math.min(7, hours(t))) - Math.max(0, Math.min(3, hours(t) - 7));
+    const { lately } = atNow(diskOutlook(hourly(used, on, now), 500, now), now);
+    assert.deepEqual([lately.fresh, lately.days], [false, null]);
+});
+
 test('files that were deleted while the PC was off are taken off the speed of the newest hours', () => {
     // 36 GB in the last 3 hours of a day, 12 GB of them gone in the morning, then 4 GB an hour: really 21.5 hours are left
     const start = sgt('11T08:00'), now = start + 2.5 * HOUR, on = (t) => hourOf(t) >= 8 && hourOf(t) < 18;

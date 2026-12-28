@@ -85,7 +85,7 @@ const rangeWords = (low, high) => (low === null || low === undefined || low === 
 // The time until the disk is full in the words of every page, for an answer at the time now. kind: now (something fills the disk
 // at this moment, sooner than the whole days say), before (it did when the readings stopped, and none after that says whether it
 // goes on), days, none (not growing), due and over (the date, or the whole range, of an old estimate has passed). text and range
-// go into a sentence, basis says at what speed (brief: the same for a small card), gbPerDay is that speed. at: the full date, firstAt: the first day it may be full.
+// go into a sentence, basis says at what speed (brief: the same for a small card, which has room for two short lines), gbPerDay is that speed. at: the full date, firstAt: the first day it may be full.
 // rise: the answer at the speed of the newest 24 hours, when that is sooner. It counts while an incident about a rise is open
 function leftOf(value, now) {
     const { days, daysLow, lately } = value, measured = Date.parse(value.measuredAt);
@@ -96,12 +96,12 @@ function leftOf(value, now) {
     if (lately && lately.days !== null && value.usable && (days === null || lately.days < Math.max(1, days)) && (fresh || !(value.due || value.passed))) {
         const start = Math.max(now, measured), at = (fresh ? measured : start) + lately.days * DAY_MS;
         const words = timeWords(Math.max(0, at - start) / 3600000), date = new Date(Math.max(start, at)).toISOString();
-        return { kind: fresh ? 'now' : 'before', ...words, range: '', basis: fresh ? `at the speed of the newest ${lately.hours} hours of readings` : 'at the speed before the break in the readings', brief: fresh ? `by the newest ${lately.hours} hours` : 'by the hours before the break', gbPerDay: lately.perDay, at: date, firstAt: date };
+        return { kind: fresh ? 'now' : 'before', ...words, range: '', basis: fresh ? `at the speed of the newest ${lately.hours} hours of readings` : 'at the speed before the break in the readings', brief: fresh ? 'at this speed' : 'at its last speed', gbPerDay: lately.perDay, at: date, firstAt: date };
     }
     const base = { n: null, unit: '', range: '', basis: '', gbPerDay: 0, at: value.fullAt, firstAt: value.earliestAt || value.fullAt };
     if (day <= RISE_DAYS * 24 && !(days !== null && days * 24 <= day)) {
         const at = new Date(measured + day * 3600000).toISOString(), range = days === null ? '' : rangeWords(daysLow, value.daysHigh);
-        base.rise = { ...base, kind: 'rise', ...timeWords(day), basis: 'at the speed of the newest 24 hours of readings', brief: 'by the newest 24 hours', gbPerDay: value.newestGb, at, firstAt: at, byDays: days === null ? 'not growing' : daysWords(days).text + (range && ` (${range})`) };
+        base.rise = { ...base, kind: 'rise', ...timeWords(day), basis: 'at the speed of the newest 24 hours of readings', brief: 'at its 24 h speed', gbPerDay: value.newestGb, at, firstAt: at, byDays: days === null ? 'not growing' : daysWords(days).text + (range && ` (${range})`) };
     }
     if (days === null) return { ...base, kind: 'none', text: 'not growing' };
     if (value.passed) return { ...base, kind: 'over', text: 'date has passed', gbPerDay: value.gbPerDay };
