@@ -48,7 +48,7 @@ function kiosk(seed) {
     const unwatched = spans(chance(0.6) ? 1 : 0, 10 * MIN, 4 * HOUR), between = [];
     for (const [from, to] of unwatched.filter(([a, b]) => b - a > HOUR && chance(0.5))) {
         const key = ['kiosk', 'save', 'email', 'tablet'][Math.floor(rand() * 4)], two = [[Math.round(from - pick(1, chance(0.7) ? 6 : 60) * MIN), Math.round(from + pick(1, 20) * MIN)], [Math.round(to - pick(1, 20) * MIN), Math.round(to + pick(12, 60) * MIN)]];
-        between.push([two[0][1], 10]);
+        between.push([two[1][0], -10]);
         truth[key] = truth[key].filter(([a, b]) => !two.some(([x, y]) => a < y + 20 * MIN && b > x - 20 * MIN)).concat(two).sort((a, b) => a[0] - b[0]);
     }
     const events = [], health = [], walks = [], snaps = [], faults = [];
