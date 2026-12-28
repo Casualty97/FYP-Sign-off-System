@@ -11129,6 +11129,9 @@ html:not([data-theme="dark"]) .mt-likely:not(.is-low) { color: color-mix(in srgb
 @keyframes mt-fade { from { opacity: 0; } }
 .mt-file { position: fixed; z-index: 71; top: 10px; right: 10px; bottom: 10px; display: flex; flex-direction: column; box-sizing: border-box; width: min(700px, calc(100% - 20px)); padding: 12px 20px 14px; overflow: hidden auto; border: 1px solid var(--theme-border-color); border-radius: 22px; background: var(--mt-sheet); box-shadow: var(--mt-sheet-shadow); color: var(--wg-ink); animation: mt-file 0.34s cubic-bezier(0.22, 1, 0.3, 1); }
 @keyframes mt-file { from { opacity: 0; transform: translateX(40px); } }
+/* over the sheet of a sign off it never lets the words under it through */
+@media (prefers-reduced-motion: no-preference) { .rf-sheet > .mt-file { animation-name: mt-over; } }
+@keyframes mt-over { from { transform: translateX(40px); } }
 .mt-file-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; }
 .mt-file-kicker { font-size: 12px; font-weight: 750; line-height: 1.3; letter-spacing: 0.06em; text-transform: uppercase; color: var(--wg-soft); }
 .mt-file-head h3 { grid-column: 1; margin: 0; font-size: 19px; font-weight: 700; line-height: 1.22; letter-spacing: -0.012em; color: var(--wg-ink); }
@@ -11146,6 +11149,7 @@ html:not([data-theme="dark"]) .mt-likely:not(.is-low) { color: color-mix(in srgb
 /* the line shown while the incident is still being read, or when it cannot be found */
 .mt-file-body > div > .mt-soft { margin-top: 8px; font-size: 13px; line-height: 1.36; color: var(--wg-soft); }
 .mt-file-body > div > .mt-file-ep { margin-bottom: 8px; }
+.mt-file > .mt-file-later { margin: 9px 0 0; }
 .mt-fsec { margin-bottom: 8px; padding-top: 8px; border-top: 1px solid var(--wg-line); }
 .mt-fsec h4 { margin-bottom: 5px; }
 .mt-fsec p { margin: 0; font-size: 13px; line-height: 1.36; text-wrap: pretty; }
@@ -11177,6 +11181,7 @@ dialog.rf-sheet { position: fixed; inset: 10px 10px 10px auto; box-sizing: borde
 dialog.rf-sheet[open] { display: flex; flex-direction: column; animation: mt-file 0.34s cubic-bezier(0.22, 1, 0.3, 1); }
 dialog.rf-sheet::backdrop { background: rgba(15, 23, 42, 0.32); animation: mt-fade 0.2s ease-out; }
 html[data-theme="dark"] dialog.rf-sheet::backdrop { background: rgba(0, 0, 0, 0.55); }
+dialog.rf-sheet.is-still:not(.is-closing) { animation: none; }
 dialog.rf-sheet.is-closing { animation: rf-out 0.15s ease-in forwards; }
 dialog.rf-sheet.is-closing::backdrop { animation: rf-fade-out 0.15s ease-in forwards; }
 @keyframes rf-out { to { opacity: 0; transform: translateX(40px); } }
@@ -11235,6 +11240,7 @@ dialog.rf-sheet.is-closing::backdrop { animation: rf-fade-out 0.15s ease-in forw
 .rf-past .mt-log { grid-template-columns: 13px 88px minmax(0, 1fr); }
 .rf-past .rf-steps[open] { padding-bottom: 9px; }
 .rf-past em { white-space: normal; }
+.rf-past a.ui-link:not(:hover) { text-decoration: none; }
 .mt-known .mt-feed-top :is(h4, p) { margin: 0; }
 .rf-steps + .rf-steps { margin-top: 0; border-top: 0; }
 .rf-steps > .mt-known { margin-top: 0; }
@@ -11397,7 +11403,7 @@ dialog.rf-sheet.is-closing::backdrop { animation: rf-fade-out 0.15s ease-in forw
    printed, over the full width of the paper, in black on white, without its buttons */
 @media print {
     html.mt-print-file body *:not(#mt-file, #mt-file *, :has(#mt-file)), html.mt-print-file body::before { display: none !important; }
-    html.mt-print-file #mt-file .mt-x, html.mt-print-file #mt-file .mt-file-foot, html.mt-print-file #mt-file .inc-card-all { display: none !important; }
+    html.mt-print-file #mt-file :is(.mt-x, .mt-file-back, .mt-file-later), html.mt-print-file #mt-file .mt-file-foot, html.mt-print-file #mt-file .inc-card-all { display: none !important; }
     html.mt-print-file #mt-file :is(.inc-case, .inc-address) { break-inside: avoid; }
     html.mt-print-file, html.mt-print-file :has(#mt-file) { display: block !important; position: static !important; width: auto !important; height: auto !important; min-height: 0 !important; max-height: none !important; margin: 0 !important; padding: 0 !important; overflow: visible !important; border: 0 !important; background: #fff !important; box-shadow: none !important; transform: none !important; animation: none !important; color-scheme: light !important; }
     /* the colours of the light theme, so a file opened in the dark theme prints the same */
