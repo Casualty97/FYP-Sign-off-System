@@ -30,12 +30,14 @@ function board() {
             if (how === 'hangs') return new Promise((resolve, reject) => signal.ends.push(() => reject(new Error('timed out'))));
             // the head of the answer comes and the rest of it does not
             if (how === 'half') return Promise.resolve({ ok: true, status: 200, json: () => new Promise((resolve, reject) => signal.ends.push(() => reject(new Error('timed out')))) });
+            if (how === 'cut') return Promise.resolve({ ok: true, status: 200, json: async () => { throw new TypeError('network error'); } });
+            if (how === 'no JSON') return Promise.resolve({ ok: true, status: 200, json: async () => JSON.parse('<html>') });
             const body = GOOD[Object.keys(GOOD).find((k) => url.includes(k))];
             return Promise.resolve({ ok: !how, status: how || 200, json: async () => (how ? { success: false, error: 'x' } : { success: true, ...body }) });
         }
     });
     vm.runInContext(FILE + '\nthis.widgets = dashboardWidgets;', context);
-    const { widgets } = context, NAMES = ['kiosk', 'database', 'stats'];
+    const widgets = p.widgets = context.widgets, NAMES = ['kiosk', 'database', 'stats'];
     widgets.onChange((name) => p.drawn.push(name));
     p.first = () => widgets.load(NAMES);
     // the refresh every 30 seconds; with again() the time limit of what still hangs is over too
@@ -140,5 +142,27 @@ test('a board whose first load gets no answer says "Not known" and names no old 
     await p.first();
     assert.equal(p.said('kiosk', 'M'), 'Not known the server gave no answer');
     assert.equal(p.said('status', 'M'), 'The server gave no answer Kiosk server Not known Database Not known');
+});
+test('an answer that breaks off half way is none, and one that came whole and cannot be read is one', async () => {
+    const p = board();
+    await p.first();
+    await p.again('cut');
+    assert.match(p.said('kiosk', 'M'), NOT_KNOWN);
+    assert.equal(p.said('status', 'M'), 'The server gave no answer Kiosk server Not known Database Not known');
+    await p.again('');
+    await p.again('no JSON');
+    assert.match(p.said('kiosk', 'M'), /^From \d+:\d\d.* Open the kiosk page is open/);
+});
+
+test('Refresh in the silence forgets the state from before, so the card gives no time for it', async () => {
+    const p = board();
+    await p.first();
+    p.how = 'lost';
+    await p.widgets.load(['kiosk', 'database', 'stats'], true);
+    assert.equal(p.said('kiosk', 'M'), 'Not known the server gave no answer');
+    await p.quiet();
+    assert.equal(p.said('kiosk', 'M'), 'Not known the server gave no answer');
+    await p.again('');
+    assert.match(p.said('kiosk', 'M'), /^Open the kiosk page is open/);
 });
 // <Jun Kai end>

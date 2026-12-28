@@ -576,8 +576,11 @@ async function loadIncidents(force) {
     if (force !== true && Date.now() - incidentsLoadedAt < INCIDENT_FRESH_MS) return;
     incidentsLoading = true;
     const ask = ++incidentsAsked;
-    // a request that hangs is given up like the overview (mtAsk in maintenance.js), or the list would stay as it was and say nothing
-    const read = (url) => (typeof mtAsk === 'function' ? mtAsk(url, 8000) : incidentsFetch(url));
+    // a request that hangs is given up like the others (mtAsk in maintenance.js). It gets as long as System Health: with a slow
+    // database the list needs several seconds, and a shorter limit would never let it come. While the server gives no answer at
+    // all it is short, so the list is asked again soon after the server is back
+    const waitMs = typeof mt === 'object' && mt.silent ? 8000 : 20000;
+    const read = (url) => (typeof mtAsk === 'function' ? mtAsk(url, waitMs) : incidentsFetch(url));
     try {
         const [status, list] = await Promise.all([
             read('/api/admin/aiops/status').then(keepItContact),

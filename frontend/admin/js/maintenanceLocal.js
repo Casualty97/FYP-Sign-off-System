@@ -140,6 +140,9 @@ const maintenanceLocal = (() => {
     // s.now: the page's steady clock, so votes older than 5 minutes no longer count. The same input gives the same state
     function judge(mode, votes, s) {
         const x = s || {}, now = num(x.now), was = MODES.includes(mode) ? mode : null;
+        // the server gives no answer at all, so an old vote no longer says that the database answers, and starts no panel.
+        // One that already says that the database does not work stays
+        if (x.silent === true) return was === 'down' || was === 'mixed' ? was : null;
         const list = (Array.isArray(votes) ? votes : []).filter((v) => isObj(v) && typeof v.ok === 'boolean' && num(v.seen) !== null && (now === null || v.seen >= now - VOTES_FOR_MS));
         if (!list.length) return was;
         const parts = unread(x), failed = list.some((v) => !v.ok);

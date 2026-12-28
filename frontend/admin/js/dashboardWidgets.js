@@ -71,12 +71,17 @@ const dashboardWidgets = (function () {
         const source = SOURCES[name], entry = held[name];
         // an old browser without this has no limit and waits like before
         const signal = typeof AbortSignal === 'function' && AbortSignal.timeout ? AbortSignal.timeout(source.wait || WAIT_MS) : undefined;
-        let response, data;
+        let response, data, whole = false;
         try {
             response = await fetch(source.url, { cache: 'no-store', signal });
             if (response.status !== 401) data = await response.json();
+            whole = true;
+        } catch (error) {
+            whole = !!response && error.name === 'SyntaxError'; // it came to its end and is no JSON
+            throw error;
         } finally {
-            heard(entry, !response || !!(signal && signal.aborted));
+            // an answer that breaks off half way is none, like on the Maintenance page
+            heard(entry, !whole);
         }
         // the session is gone: core.js takes the page back to the sign in, and the board stops asking
         if (response.status === 401) { signedOut = true; throw new Error('signed out'); }
@@ -541,7 +546,7 @@ const dashboardWidgets = (function () {
                     rows = legend([['Kiosk server', running ? 'green' : 'red', running ? 'Online' : 'Offline'], ['Kiosk page', open ? 'green' : 'soft', open ? 'Open' : 'Closed']]);
                 }
                 if (silent('kiosk')) {
-                    note = 'the server gave no answer' + (entry.good ? ', the kiosk was ' + word.toLowerCase() + ' at ' + clock(entry.good).replace(' ', '\u00a0') : ''); // the time stays on one line
+                    note = 'the server gave no answer' + (entry.status === 'ok' ? ', the kiosk was ' + word.toLowerCase() + ' at ' + clock(entry.good).replace(' ', '\u00a0') : ''); // the time stays on one line
                     word = 'Not known';
                     dot = 'off';
                     rows = '';

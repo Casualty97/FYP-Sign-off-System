@@ -750,6 +750,16 @@ test('an old answer leaves no box green either, by the 3 minutes of the line at 
     }
 });
 
+test('an old answer with a fault also leaves the two boxes that no check watches as they are', QUICK, async () => {
+    const p = await servedPage(), bad = () => { const o = whole(p.t); o.lastRun.steps.find((x) => x.key === 'db').state = 'down'; return { success: true, overview: o }; };
+    await serve(p, undefined, { [OVERVIEW]: bad });
+    await p.pass(12000);
+    assert.match(p.map('pledge'), /^warn: /);
+    p.t += 181000;
+    p.run('mtPaint()');
+    assert.deepEqual([p.map('pledge'), p.map('archive'), p.map('database')], ['idle: Not monitored', 'idle: Not monitored', 'idle: Not known']);
+});
+
 test('while the server is silent an open incident colours no box, a part that is switched off stays away, and the panel of a box says nothing good', QUICK, async () => {
     const off = (p) => { const h = healthy(p.t); h.health.checks.find((c) => c.key === 'ollama').status = 'off'; return h; };
     const down = { id: 7, detector: 'services', kind: 'down', subject: 'kiosk', severity: 'critical', status: 'open', title: 'Kiosk server down', opened_at: iso(AT - 600000), last_seen_at: iso(AT) };
@@ -877,5 +887,116 @@ test('a page that is opened after the status could not be read shows no green of
     await p.open();
     assert.match(p.head(), NO_ANSWER);
     assert.deepEqual(boxes(p), silent('hangs'));
+});
+test('a second silence says that the server did not answer, and no old answer about the database says that it does', QUICK, async () => {
+    const LOCALS = { [LOCAL]: () => local(p.t, true) };
+    let p;
+    for (const how of ['lost', 'hangs']) {
+        for (let wait = 0; wait < 10; wait++) {
+            p = await servedPage(LOCALS);
+            await p.pass(wait * 1000);
+            await serve(p, () => how, LOCALS);
+            await p.pass(26000);
+            assert.match(p.head(), NO_ANSWER);
+            await serve(p, undefined, LOCALS);
+            await p.pass(14000);
+            await serve(p, () => how, LOCALS);
+            await p.pass(30000);
+            const name = how + ' after ' + wait + ' s';
+            for (let s = 0; s < 30; s++) {
+                await p.pass(1000);
+                assert.match(p.head(), NO_ANSWER, name + ', second ' + s);
+                assert.deepEqual([p.map('admin'), p.map('database')], ['fail: Not answering', 'idle: Not known'], name);
+            }
+        }
+    }
+});
+
+test('while the question about the database is still answered, the server is not called silent', QUICK, async () => {
+    const p = await servedPage(), LOCALS = { [LOCAL]: () => local(p.t, true) };
+    // a database that hangs holds the overview and the readings back, and this one needs no database
+    await serve(p, (url) => (url.includes(LOCAL) ? null : 'hangs'), LOCALS);
+    await p.pass(30000);
+    for (let s = 0; s < 40; s++) {
+        await p.pass(1000);
+        assert.notEqual(p.map('admin'), 'fail: Not answering', 'second ' + s);
+        assert.equal(p.run('mt.silent'), false);
+    }
+    // and when that one stops too, it is, with the first of its questions that brings no answer
+    await serve(p, () => 'lost');
+    const at = p.mono;
+    while (p.map('admin') !== 'fail: Not answering' && p.mono < at + 30000) await p.pass(100);
+    assert.ok(p.mono - at <= 9100, p.mono - at + ' ms');
+});
+
+test('an answer about the database from long ago does not hold the map back when the server hangs', QUICK, async () => {
+    const LOCALS = { [LOCAL]: () => local(p.t, true) };
+    const p = await servedPage(LOCALS);
+    // the overview fails for a moment, so the page asks about the database and gets its answer
+    await serve(p, (url) => (url.includes(OVERVIEW) ? 500 : null), LOCALS);
+    await p.pass(15000);
+    await serve(p, undefined, LOCALS);
+    await p.pass(45000);
+    assert.equal(p.run('mt.localHeard'), true);
+    assert.ok(p.mono - p.run('mt.localAt') > 20000);
+    await serve(p, () => 'hangs', LOCALS);
+    for (let s = 0; s < 20 && !NO_ANSWER.test(p.head()); s++) await p.pass(1000);
+    assert.match(p.head(), NO_ANSWER);
+    assert.deepEqual(boxes(p), silent('hangs'));
+});
+
+test('an error as the answer to the PC readings is an answer, so one lost overview does not call the admin server silent', QUICK, async () => {
+    const p = await servedPage();
+    await serve(p, (url) => (url.includes(LIVE) ? 500 : null));
+    await p.pass(12000);
+    await serve(p, (url) => (url.includes(LIVE) ? 500 : url.includes(OVERVIEW) ? 'lost' : null));
+    await p.pass(12000);
+    assert.equal(p.map('admin'), 'idle: Not known');
+    assert.equal(p.run('mt.twinIn.lost'), false);
+});
+
+test('a list of faults that needs 12 seconds is still read, and in a silence it is asked again soon', QUICK, async () => {
+    const down = { id: 7, detector: 'services', kind: 'down', subject: 'kiosk', severity: 'critical', status: 'open', title: 'Kiosk server down', opened_at: iso(AT - 600000), last_seen_at: iso(AT) };
+    const p = browser();
+    await p.open();
+    await serve(p, (url) => (url.includes(LIST) ? 'hangs' : null));
+    await p.pass(12000);
+    const ask = p.last(LIST);
+    assert.equal(ask.stopped, undefined, 'the request is still out');
+    await ask.answer({ success: true, incidents: [down] });
+    assert.deepEqual([p.run('incidentsList.length'), p.run('incidentsError'), p.map('kiosk')], [1, null, 'fail: Fault open']);
+    await serve(p, () => 'hangs');
+    await p.pass(60000);
+    const last = p.last(LIST);
+    await p.pass(38000);
+    assert.notEqual(p.last(LIST), last);
+    assert.ok(p.asks(LIST).slice(-3, -1).every((x) => x.stopped && x.from > 0));
+    p.run('loadIncidents(true)');
+    const from = p.last(LIST);
+    await p.pass(8500);
+    assert.equal(from.stopped, true, 'given up after 8 seconds while nothing answers');
+});
+
+test('after the server went silent, a list that fails on another page does not paint the old green header again', QUICK, async () => {
+    const p = await servedPage();
+    assert.deepEqual(p.button().slice(0, 1), ['ok']);
+    await serve(p, () => 'lost');
+    await p.pass(12000);
+    const away = p.button();
+    assert.notEqual(away[0], 'ok');
+    p.leave();
+    p.run('refreshIncidentsBadge(true)');
+    await p.flush();
+    await p.server();
+    assert.equal(p.last('/aiops/status').done, true);
+    assert.deepEqual(p.button(), away);
+});
+
+test('the tip of the server PC is made of whole sentences, with and without an answer', QUICK, async () => {
+    const p = await servedPage(), tip = () => p.run('mt.el.node.pc.title');
+    assert.match(tip(), /Click to see the server PC\.$/);
+    await serve(p, () => 'lost');
+    await p.pass(15000);
+    assert.equal(tip(), 'The page has no new answer from the server. Click to see the server PC.');
 });
 // <Jun Kai end>
