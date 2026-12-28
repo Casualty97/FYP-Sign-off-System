@@ -4,11 +4,11 @@
 // because staff can delete a sign off meanwhile. Still not known: nothing is saved. Found saved: it gets the answer and the
 // visitor number of the first one, and the first of these taps the thank you email too. Found not saved: it is saved.
 // Only two hashes, that number, the id of the feedback and its trace are kept, in memory. The key of the hashes is made new
-// at every start. An entry ends when it is found not saved, after about 15 minutes of looking, or 15 minutes after it was
-// found saved, so two taps at the same moment and a third one all get the same thank you. Each entry needs a save that
-// nobody could check for 5 s, and saves go one at a time, so in these 30 minutes there are about 400 at most. With an hour
-// in which every commit breaks and no question gets an answer the looking takes longer, because the questions wait for each
-// other: about 540 entries. Both are less than 2 MB.
+// at every start. An entry ends when it is found not saved, when the looking ends (after about 15 minutes, or later while
+// MySQL still holds the row), or 15 minutes after it was found saved, so two taps at the same moment and a third one all get
+// the same thank you. Each entry needs a save that nobody could check for 5 s, and saves go one at a time, so in these 30
+// minutes there are about 400 at most. With an hour in which every commit breaks and no question gets an answer the looking
+// takes longer, because the questions wait for each other: about 540 entries. Both are less than 2 MB.
 // <Jun Kai start>
 const crypto = require('crypto');
 const traceContext = require('../../core/traceContext');
