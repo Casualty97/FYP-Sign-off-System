@@ -304,9 +304,10 @@ export needs it. The kiosk may also stay open. The export never closes it, and i
 
 | What the export finds | What it does |
 |---|---|
+| the passphrase is in the variable `KIOSK_DATA_PASSPHRASE`, and `-NonInteractive` is missing | exit code 3 and no file. A script that runs in a hidden window would wait for ever at the first question |
 | the kiosk is open | it says so and how to close it, and asks whether to go on. Enter means no. With `-NonInteractive` it goes on |
 | sign offs, lost and found reports, likes or archives that came after the copy of the database | it says how many at the end. The file is made |
-| sign offs, lost and found reports or archive files that were deleted after the copy of the database, on a page of the kiosk or at the end of their keep time | exit code 3 and no file, because the deleted people would come back on the new PC. Run it again |
+| sign offs or lost and found reports that were deleted on a page of the kiosk after the copy of the database, or archive files that were deleted there or at the end of their keep time | exit code 3 and no file, because the deleted people would come back on the new PC. Run it again |
 | an archive of visitor data runs, or ran at any moment until all files were copied | exit code 3 and no file. The file would have records without their photos. Try again when the archive has finished |
 | an archive that was cut off, for example by a power cut | the file is made. It names the archive, says whether some of its records may be deleted already, and says where its file is |
 | MySQL gives no answer before all files are copied, also not at the third try | exit code 1 and no file, because nobody can say whether an archive ran |
@@ -317,6 +318,9 @@ export needs it. The kiosk may also stay open. The export never closes it, and i
 
 - The count compares the rows that are really in the copy with the rows in the database at the end. So a sign off that was still being
   saved during the copy counts. The export asks just before the file gets its name. What happens after that is not in the text.
+- A sign off that is only changed after the copy is not noticed. The file has it as it was at the time of the copy, for example without a
+  note that staff wrote later. At the end of the keep time of a sign off the kiosk does not delete it. It clears its photo and its email, and
+  the export does not notice that either. The new PC then clears them too, because the date of the sign off came along.
 - A like that a visitor takes back does not stop the export. The new PC has that like again.
 - The last lines name the time of the copy. It is also in the locked file, and the install on the new PC shows it. Sign
   offs that are made on the old PC after that time are not in the file. So keep the old kiosk closed, or export again.
@@ -330,10 +334,12 @@ export needs it. The kiosk may also stay open. The export never closes it, and i
 - The file gets its name when it is complete, and until then an older file with the same name stays. Two exports at the same time into
   one name both end well. The one that ends last gives the file.
 - An export that fails leaves no half file. An export that is stopped hard (a power cut, or its window is closed) can leave three
-  things: a file beside the new one that ends with `.part`, and in `%TEMP%` a folder `rpk-export-...` and a file `rpk-....cnf`.
-  The `.part` file is locked with the passphrase. The next export into that folder names it when it is older than an hour. The folder
-  holds visitor data that is NOT locked, and the `.cnf` file holds the password of the database. No program deletes these three,
-  so delete them by hand.
+  things: a file beside the new one that ends with `.part`, and in `%TEMP%` a folder `rpk-export-...`, or a file `rpk-....cnf` from
+  an older package. The `.part` file is locked with the passphrase. The next export into that folder names it when it is older than an
+  hour, and no program deletes it. The folder holds visitor data and the login of the database, and it is NOT locked. The next export of
+  the same Windows user deletes it and says so, and so does an uninstall. An export keeps the file `running` in its folder open until it
+  ends, so the folder of an export that still runs is never touched. A folder of an older package has no such file. It is only named, so
+  delete it by hand, and the `.cnf` file too.
 - When the new file is complete but cannot take the place of an older file, the older one stays, the new one is deleted, and the exit
   code is 1. Run the export again. When no file has that name any more, the new one stays as a `.part` file. The export says so, says
   what is not in it, and ends with the exit code 1. `install.cmd -ImportData` can open it.

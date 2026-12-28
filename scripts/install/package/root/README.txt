@@ -69,6 +69,8 @@ MOVE TO A NEW PC
   meanwhile, export-data.cmd makes no file. Run it again when that has finished.
   The file is locked with a passphrase you choose. It holds the database, the encryption key, settings, archives,
   visitor photos and uploaded pictures, so keep it private and delete it when the new PC works.
+  From a script: put the passphrase into the KIOSK_DATA_PASSPHRASE variable and add -NonInteractive. Then nobody is asked,
+  and the export goes on while the kiosk is open. With the variable and without -NonInteractive nothing is exported.
 
 OPTIONS OF install.cmd
   -Role Laptop|WallPC      Laptop: nothing starts by itself. Wall PC: starts at sign in, desktop link, firewall rule.

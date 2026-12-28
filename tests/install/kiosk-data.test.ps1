@@ -47,7 +47,7 @@ try {
         foreach ($f in $ast.FindAll({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -match 'Export|OpenKiosk|PortValue|Import|^Stop-Here' }, $true)) { . ([scriptblock]::Create($f.Extent.Text.Replace('$PSScriptRoot', '$src'))) }
     }
     $real = @{}
-    foreach ($n in @('Read-KioskRows', 'Invoke-Native', 'Protect-KioskFile', 'Move-File', 'Save-ToDisk', 'Remove-Tree', 'Test-TcpOpen', 'Get-Date')) { $real[$n] = (Get-Item "function:$n" -ErrorAction SilentlyContinue).ScriptBlock }
+    foreach ($n in @('Read-KioskRows', 'Invoke-Native', 'Protect-KioskFile', 'Unprotect-KioskFile', 'Move-File', 'Save-ToDisk', 'Remove-Tree', 'Test-TcpOpen', 'Get-Date')) { $real[$n] = (Get-Item "function:$n" -ErrorAction SilentlyContinue).ScriptBlock }
     $removeFile = (Get-Item function:Remove-File).ScriptBlock
     $said = New-Object Collections.ArrayList
     foreach ($n in @('Write-Step', 'Write-Ok', 'Write-Info', 'Write-Note', 'Write-Bad')) { Set-Item "function:$n" { param($Text) [void]$said.Add("$Text") } }
@@ -188,7 +188,8 @@ exit 0
     $here = Join-Path ([IO.Path]::GetFullPath($app)) 'backend\data\archives' # as the export writes it: on a runner TEMP is a short name (RUNNER~1)
     $lockFile = Join-Path $app 'backend\features\archive\runLock.js' # the real one: it says which name in MySQL a working server holds
     [void](New-Item -ItemType Directory -Path (Split-Path $lockFile -Parent) -Force); Copy-Item (Join-Path $PSScriptRoot '..\..\backend\features\archive\runLock.js') $lockFile
-    $env:KIOSK_DATA_PASSPHRASE = 'made up passphrase'
+    $phrase = 'made up passphrase'; $env:KIOSK_DATA_PASSPHRASE = $phrase
+    function Read-Secret { $script:prompts++; $now, $script:typing = $script:typing; return $now } # what somebody types, one after the other
     function Start-KioskMySql { return $true }
     function Start-Sleep { }
     function Find-MySqlDump { return $script:foundDump }
@@ -229,10 +230,13 @@ exit 0
         $script:world = @{ feedback = @($a, $b); lost_found_reports = @($a); pledge_likes = @($a); archives = @((Get-Archive 1 $here 'in.zip' 5), (Get-Archive 90 'E:\stick' 'old.zip' 5 'deleted')) }
         $clock.now = [datetime]'2026-12-28 10:00:00'; $script:openAt = '127.0.0.1'; $script:renameFails = ''; $script:fileHeld = $false; $script:goesTo = $out; $script:breaks = ''; $script:second = $null; $script:steps = ''; $script:treeStays = $false
         $script:NonInteractive = $true; $script:open = 0; $script:asked = 0; $script:answer = 'no'; $script:dumped = 0; $script:dumpCode = 0; $script:diskFull = $false
+        $script:inVariable = $false; $script:prompts = 0; $script:typing = @($phrase, $phrase)
         $script:afterDump = $null; $script:whileCopied = $null; $script:whileLocked = $null; $script:foundDump = Join-Path $root 'mysql\bin\mysqldump.exe'
         foreach ($k in $Change.Keys) { if ($k -ceq 'World') { foreach ($t in $Change.World.Keys) { $script:world[$t] = $Change.World[$t] } } else { Set-Variable -Scope Script -Name $k -Value $Change[$k] } }
         $OutFile = $script:goesTo; [IO.File]::WriteAllText($out, 'an older export'); $said.Clear()
+        $env:KIOSK_DATA_PASSPHRASE = $(if ($NonInteractive -or $script:inVariable) { $phrase }) # a person types it
         $code = try { Invoke-Export 6>$null } catch { [void]$said.Add("$($_.Exception.Message)"); 1 }
+        $env:KIOSK_DATA_PASSPHRASE = $phrase
         $script:made = $(if (-not (Test-Path -LiteralPath $out)) { 'none' } elseif ([IO.File]::ReadAllText($out) -ceq 'an older export') { 'old' } else { 'new' })
         $script:left = @(Get-ChildItem -LiteralPath $dir -Force | Where-Object { $_.Name -like 'rpk-*' -or $_.Name -like '*.part' } | ForEach-Object { $_.Name }) -join ', '
         return $code
@@ -274,6 +278,35 @@ exit 0
     }
     $code = Invoke-Try @{ open = 3000; NonInteractive = $false; answer = 'yes' }
     Test-That 'a person can also go on' ($code -eq 0 -and $asked -eq 1 -and $made -eq 'new') "exit $code, asked $asked"
+    foreach ($port in @(3000, 0)) { # a hidden window would wait for ever at a question
+        $code = Invoke-Try @{ open = $port; NonInteractive = $false; inVariable = $true; answer = 'yes' }
+        Test-That "the passphrase is in the variable and the switch is missing (port $port): nobody is asked, and the switch is named" ($code -eq 3 -and $asked -eq 0 -and $prompts -eq 0 -and $dumped -eq 0 -and $made -eq 'old' -and (Test-Said '*add -NonInteractive*')) "exit $code, asked $asked and $prompts, copies $dumped, $made, $($said -join ' / ')"
+    }
+    $code = Invoke-Try @{ NonInteractive = $false; typing = @('Made up phrase 1', 'made up phrase 1', 'Made up phrase 2', 'Made up phrase 2') }
+    $opens = try { & $real['Unprotect-KioskFile'] $out (Join-Path $dir 'typed.tar') 'Made up phrase 2'; 'yes' } catch { "$($_.Exception.Message)" }
+    Test-That 'the passphrase was typed with other capitals the second time: it is asked again' ($code -eq 0 -and $prompts -eq 4 -and (Test-Said 'the two did not match*') -and $opens -eq 'yes') "exit $code, $prompts, $opens, $($said -join ' / ')"
+
+    # ---- an export that was stopped hard. The other export is a real program that is ended like with taskkill /F
+    $other = Join-Path $dir 'rpk-export-other'; [void](New-Item -ItemType Directory -Path (Join-Path $other 'content')); $ready = Join-Path $dir 'ready.txt'
+    [IO.File]::WriteAllText((Join-Path $other 'content\env.txt'), 'key'); [IO.File]::WriteAllText((Join-Path $other 'rpk-1.cnf'), 'login')
+    [IO.File]::WriteAllText((Join-Path $dir 'hold.ps1'), ". '$(Join-Path $src 'KioskCommon.ps1')'; `$mark = Open-ExportMark '$other'; [IO.File]::WriteAllText('$ready', 'x'); [Threading.Thread]::Sleep(120000)")
+    $runs = Start-Process -FilePath (Get-Process -Id $PID).Path -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (ConvertTo-Arg (Join-Path $dir 'hold.ps1'))) -PassThru
+    for ($i = 0; $i -lt 300 -and -not (Test-Path -LiteralPath $ready); $i++) { [Threading.Thread]::Sleep(100) }
+    $code = Invoke-Try @{}; $during = @($left, (Test-Path -LiteralPath (Join-Path $other 'content\env.txt'))); $quiet = -not (Test-Said '*rpk-export-*')
+    $said.Clear(); Remove-OpenedImport
+    Test-That 'another export still runs: nobody touches its folder' ($code -eq 0 -and $during[0] -eq 'rpk-export-other' -and $during[1] -and $quiet -and (Test-Path -LiteralPath (Join-Path $other 'rpk-1.cnf')) -and -not $said.Count) "exit $code, $during, $($said -join ' / ')"
+    Stop-Process -Id $runs.Id -Force; [void]$runs.WaitForExit(10000)
+    $code = Invoke-Try @{ open = 3000; NonInteractive = $false; answer = 'no' }
+    Test-That 'it was stopped hard: the next export deletes its folder and says so in one line, also when it goes no further' ($code -eq 3 -and -not $left -and @($said | Where-Object { $_ -like '*rpk-export-other was left from an export that was stopped*deleted now' }).Count -eq 1) "exit $code, $left, $($said -join ' / ')"
+    [void](New-Item -ItemType Directory -Path $other); [IO.File]::WriteAllText((Join-Path $other 'running'), ''); $said.Clear(); Remove-OpenedImport
+    Test-That 'an uninstall deletes such a folder too' (-not (Test-Path -LiteralPath $other) -and (Test-Said '*rpk-export-other was left*')) ($said -join ' / ')
+    [void](New-Item -ItemType Directory -Path $other); $said.Clear(); Remove-LeftExport; $new = $said.Count
+    [IO.Directory]::SetCreationTime($other, [datetime]::Now.AddHours(-2)); [IO.Directory]::SetLastWriteTime($other, [datetime]::Now.AddHours(-2)); Remove-LeftExport
+    Test-That 'a folder without the file that shows whether its export runs is never deleted, and after an hour it is named' ($new -eq 0 -and (Test-Path -LiteralPath $other) -and $said.Count -eq 1 -and (Test-Said '*rpk-export-other is left*not locked*by hand*')) "$new, $($said -join ' / ')"
+    [void](Remove-Tree $other)
+    $code = Invoke-Try @{ whileLocked = { $script:inWork = @(Get-ChildItem -LiteralPath $dir -Filter 'rpk-*' | ForEach-Object { $_.Name -replace '\w{32}', 'x' }) -join ','; $script:login = Split-Path (Split-Path (New-ClientCnf 'u' 'x' 1) -Parent) -Leaf } }
+    Test-That 'the login of the database is written into the folder of the export, so nothing is left beside it' ($code -eq 0 -and $inWork -eq 'rpk-export-x' -and $login -like 'rpk-export-*' -and -not $left -and (Split-Path (Split-Path (New-ClientCnf 'u' 'x' 1) -Parent) -Leaf) -eq (Split-Path $dir -Leaf)) "exit $code, $inWork, $login, $left"
+    Remove-Item (Join-Path $dir 'rpk-*.cnf')
 
     $file = Get-Archive 1 $here 'in.zip' 5
     $code = Invoke-Try @{ World = @{ archives = @($file, (Get-Run 2 'running' 'held')) } }
@@ -369,7 +402,7 @@ exit 0
     function Start-Sleep { if (++$script:tries -eq 2) { $script:holder.Dispose() } }
     $code = Invoke-Try @{}; $holder.Dispose(); function Start-Sleep { }
     Test-That 'and when they are free again after a moment, the export goes on' ($code -eq 0 -and $made -eq 'new') "exit $code, $($said -join ' / ')"
-    function Get-ChildItem { [CmdletBinding()] param([string]$LiteralPath, [string]$Filter, [switch]$Recurse, [switch]$File, [switch]$Force) if ($LiteralPath -like '*assets') { Write-Error 'the folder overlays may not be opened' }; Microsoft.PowerShell.Management\Get-ChildItem @PSBoundParameters }
+    function Get-ChildItem { [CmdletBinding()] param([string]$LiteralPath, [string]$Filter, [switch]$Recurse, [switch]$File, [switch]$Directory, [switch]$Force) if ($LiteralPath -like '*assets') { Write-Error 'the folder overlays may not be opened' }; Microsoft.PowerShell.Management\Get-ChildItem @PSBoundParameters }
     $code = Invoke-Try @{}; Remove-Item function:Get-ChildItem
     Test-That 'a picture folder that cannot be opened: no file, because its pictures would be lost without a word' ($code -eq 1 -and $made -eq 'old' -and -not $left -and (Test-Said '*the folder overlays may not be opened*')) "exit $code, $made, $left, $($said -join ' / ')"
     $code = Invoke-Try @{ treeStays = $true }

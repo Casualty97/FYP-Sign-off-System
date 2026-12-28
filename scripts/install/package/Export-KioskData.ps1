@@ -4,7 +4,7 @@
 # node startAll.js and a MySQL of the PC): give that folder with -Source.
 #   export-data.cmd                                   the install this script belongs to
 #   export-data.cmd -Source C:\path\to\old\project    an older project folder (run from a package)
-#   -OutFile <file>, -NonInteractive (passphrase from KIOSK_DATA_PASSPHRASE)
+#   -OutFile <file>, -NonInteractive (no questions, passphrase from KIOSK_DATA_PASSPHRASE; the variable needs this switch)
 # Inside: the database (mysqldump), backend\.env (the encryption key that stored emails and archives need),
 # backend\data (settings and archive zips), uploads (visitor photos), pictures uploaded on the admin page.
 # The kiosk may stay open, and this script never closes it. It says how many sign offs came after the copy, and it makes
@@ -63,6 +63,9 @@ function Invoke-Export {
     $mixed = 'The file would have records without their photos, or a list without its zip files, so nothing was exported'
     Write-Host ''
     Write-Host 'RP Xperience Centre Kiosk: export the data for another PC' -ForegroundColor White
+    # who sets the variable runs this from a script, maybe in a hidden window: a question there waits for ever
+    if ("$env:KIOSK_DATA_PASSPHRASE" -and -not $NonInteractive) { Write-Bad 'the passphrase comes from KIOSK_DATA_PASSPHRASE, so maybe nobody sits here to answer a question. Nothing was exported: add -NonInteractive, or remove the variable to be asked'; return $ExitRefused }
+    Remove-LeftExport
     $build = $null
     if ($Source) {
         $app = [IO.Path]::GetFullPath($Source).TrimEnd('\')
@@ -99,7 +102,7 @@ function Invoke-Export {
         for ($i = 0; $i -lt 3 -and -not $pass; $i++) {
             $a = Read-Secret 'Passphrase (at least 10 characters, typing is hidden)'
             $b = Read-Secret 'Type it again'
-            if ($a -ne $b) { Write-Note 'the two did not match, try again' } elseif ($a.Length -lt 10) { Write-Note 'at least 10 characters, try again' } else { $pass = $a }
+            if ($a -cne $b) { Write-Note 'the two did not match, try again' } elseif ($a.Length -lt 10) { Write-Note 'at least 10 characters, try again' } else { $pass = $a }
         }
         if (-not $pass) { Write-Bad 'no passphrase was set'; return $ExitRefused }
     }
@@ -111,7 +114,9 @@ function Invoke-Export {
     $content = Join-Path $work 'content'
     New-Item -ItemType Directory -Path $content -Force | Out-Null
     $half = $null; $end = $ExitOk # half: the file of this export while it has not got its name
+    $mark = $null
     try {
+        $mark = Open-ExportMark $work; $script:CnfDir = $work # what is left when this export is stopped hard is in one folder, and the next one deletes it
         Write-Step 'Database'
         if ($dbHost -eq 'localhost') { $dbHost = '127.0.0.1' }
         $db = [pscustomobject]@{ Client = (Join-Path (Split-Path $dump -Parent) 'mysql.exe'); User = (Get-EnvValue $envValues 'DB_USER' $DbUser); Password = (Get-EnvValue $envValues 'DB_PASSWORD' 'kiosk123'); Port = (Get-PortValue $envValues 'DB_PORT' 3306); HostName = $dbHost; Database = (Get-EnvValue $envValues 'DB_NAME' $DbName) }
@@ -215,6 +220,7 @@ function Invoke-Export {
         } elseif (-not $unsure) { Write-Ok 'every archive file of the page Visitor Data Archive up to the copy of the database is in the file' }
         if ($unsure) { Write-Note "it is not known whether $unsure archive file(s) of the page Visitor Data Archive are in the file, because their names are there more than once. Keep the files on this PC until you have looked at that page on the new PC" }
     } finally {
+        $script:CnfDir = $null; if ($mark) { $mark.Dispose() }
         if (-not (Remove-Tree $work)) { Write-Bad "$work could not be deleted. It holds visitor data that is not locked, so delete it by hand" }
         # not thrown on, because then nobody would read what went wrong first
         if ($half) { try { Remove-File $half } catch { Write-Bad "$half is the file of this export and could not be deleted. When it is there, delete it by hand" } }

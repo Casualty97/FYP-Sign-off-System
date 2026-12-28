@@ -379,6 +379,19 @@ try {
         $both | ForEach-Object { [void]$_.WaitForExit(180000) }
         Test-That 'two exports at once into one name: both end well (exit 0), and there is one new file' (@($both | Where-Object { $_.ExitCode -eq 0 }).Count -eq 2 -and (Get-FileHash -LiteralPath $second).Hash -ne $older -and @(Get-ChildItem -LiteralPath $work -Filter 'second*').Count -eq 1) "exit $(@($both | ForEach-Object { $_.ExitCode }) -join ' and ')"
         Remove-Item -LiteralPath $second -Force
+        $run = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $exportScript, '-InstallDir', $Root, '-OutFile', (Join-Path $work 'cut.rpxkdata')) | ForEach-Object { ConvertTo-Arg $_ }
+        $hidden = Start-Process -FilePath 'powershell.exe' -ArgumentList $run -WindowStyle Hidden -PassThru; [void]$hidden.Handle
+        $ended = $hidden.WaitForExit(60000); if (-not $ended) { Stop-Process -Id $hidden.Id -Force }
+        Test-That 'a hidden window, the passphrase in the variable and no -NonInteractive: it ends (exit 3) and waits for nobody' ($ended -and $hidden.ExitCode -eq 3) "ended $ended, exit $($hidden.ExitCode)"
+        # stopped hard when the visitor data lies in the temp folder
+        function Get-Opened { return @(Get-ChildItem -LiteralPath $env:TEMP -Filter 'rpk-export-*' -Directory | Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'content\env.txt') }) }
+        $cut = Start-Process -FilePath 'powershell.exe' -ArgumentList ($run + '-NonInteractive') -NoNewWindow -PassThru
+        for ($i = 0; $i -lt 1200 -and -not @(Get-Opened).Count; $i++) { Start-Sleep -Milliseconds 50 }
+        & taskkill.exe /F /PID $cut.Id 2>&1 | Out-Null; [void]$cut.WaitForExit(10000)
+        $stays = @(Get-Opened).Count
+        $text = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $exportScript -InstallDir $Root -OutFile $second -NonInteractive 2>&1 | ForEach-Object { Write-Host "     | $_"; "$_" }) -join "`n"
+        Test-That 'an export that was stopped hard leaves its temp folder, and the next export deletes it and says so' ($LASTEXITCODE -eq 0 -and $stays -eq 1 -and $text -match 'left from an export that was stopped' -and -not @(Get-Opened).Count) "exit $LASTEXITCODE, before $stays, after $(@(Get-Opened).Count)"
+        Get-ChildItem -LiteralPath $work -File | Where-Object { $_.Name -like 'cut.rpxkdata*' -or $_.Name -eq 'second.rpxkdata' } | Remove-Item -Force
     }
 
     if (Enter-Section 3 'Uninstall, keeping the visitor data (with a "Restart application" window open)') {
