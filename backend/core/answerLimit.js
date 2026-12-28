@@ -42,6 +42,7 @@ const MOST_HANGING = 10;
 const closed = new Set(); // the numbers that MySQL gave these connections
 let silent = false; // from a silence until MySQL says that none of them is busy
 const wasSilent = () => silent;
+const refused = new Set(); // the numbers of the errors that were told
 
 // The callback for one statement on this connection. When MySQL says nothing for ms the connection is closed, and the driver
 // gives the error to every statement that is out
@@ -75,6 +76,9 @@ function connectionOf(pool, ms, callback) {
                 const busy = new Set(rows.map((row) => Number(row.id)));
                 for (const id of asked) if (!busy.has(id)) closed.delete(id);
                 silent = closed.size > 0;
+            } else if (!failed.fatal && !refused.has(failed.errno)) { // told once each, because then this look may never work
+                refused.add(failed.errno);
+                console.error('MySQL refuses the question which closed connections are still busy, so sign offs go on without the save gate and without a limit of hanging statements:', failed.message);
             }
             if (failed ? !failed.fatal : closed.size < MOST_HANGING) return callback(null, connection); // a question that MySQL refuses stops nobody
             giveBack(connection, failed);
@@ -91,5 +95,5 @@ function ask(pool, sql, params, ms, callback) {
     });
 }
 
-module.exports = { LIMITS, noAnswer, closeAfter, connectionOf, giveBack, ask, wasSilent };
+module.exports = { LIMITS, closeAfter, connectionOf, giveBack, ask, wasSilent };
 // <Jun Kai end>

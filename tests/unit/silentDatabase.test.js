@@ -204,16 +204,18 @@ test('ten statements hang behind a lock: nothing more is sent, so MySQL keeps co
     assert.equal(kiosk.mysql.tells.length, 10);
 });
 
-test('MySQL does not say how many statements hang: a refusal stops nobody, and without an answer no COMMIT is sent', async () => {
+test('MySQL does not say how many statements hang: a refusal stops nobody and is told once, and without an answer no COMMIT is sent', async (t) => {
     const kiosk = open();
     Object.assign(kiosk.mysql, { mute: COMMIT, times: 1 });
     await kiosk.signOff();
     const rows = kiosk.mysql.rows;
     kiosk.mysql.rows = (text) => (/PROCESSLIST/.test(text) ? { code: 1227, message: 'Access denied' } : rows(text));
-    assert.equal((await kiosk.signOff()).status, 200);
+    const log = t.mock.method(console, 'error', () => {}).mock;
+    for (let i = 0; i < 3; i++) assert.equal((await kiosk.signOff()).status, 200);
     Object.assign(kiosk.mysql, { mute: /PROCESSLIST/, times: Infinity });
     const { status, text } = await kiosk.signOff();
-    assert.deepEqual([status, /Please try again/.test(text), kiosk.count(COMMIT)], [500, true, 2]);
+    assert.deepEqual([status, /Please try again/.test(text), kiosk.count(COMMIT)], [500, true, 4]);
+    assert.equal(log.calls.filter(({ arguments: [line] }) => /refuses the question which closed/.test(line)).length, 1);
 });
 
 test('no free connection: the work ends before anything is sent, and the connection that comes later is free for others', async () => {
