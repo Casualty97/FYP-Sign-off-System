@@ -160,7 +160,7 @@ test('while the email is checked again the panel keeps its row and asks every 3 
     const refused = answer([mail(9, 4)], { mail: 'refused' }), all = pageOf(), first = all.draw(refused); // the list of steps stays too
     assert.equal(all.draw({ ...during }).replace(`${AGAIN} | `, ''), first);
     assert.match(all.draw(answer([db(38, 1), mail(9, 4)], { login: 20, checking: true })), /Your next step \| Give the error lines.*being checked again/, 'a new row is shown at once');
-    draw(answer([mail(38, 1)], { closed: true })); assert.match(draw({ ...during }), /Your next step \| Wait a moment/, 'nor has an incident that was closed and opened again');
+    draw(answer([mail(38, 1)], { closed: true })); assert.match(draw({ ...during }), /Your next step \| Wait a moment\. \| Why: /, 'nor has an incident that was closed and opened again');
     draw(before); at.now += 50000;
     assert.match(draw({ ...during }), /Your next step \| Wait a moment/, 'nor has one that was closed for a while');
 });
@@ -172,6 +172,7 @@ test('an answer that cannot be read again says so, gives no old step, and is ask
     assert.match(words(html()), /Your next step \| Wait a moment\. \| If the top.*Why: This incident could not be read again since [^|]*pm, so its step.*What was found \| The database answers again/);
     assert.deepEqual([/Nothing to repair/.test(html()), /mt-flag is-past/.test(html()), asked.filter(Number).at(-1)], [false, true, 7000]);
     assert.match(draw({ ...burst }), /Your next step \| Nothing to repair/, 'a new answer ends it');
+    draw(answer([OTHER])); late(at.now); page.run("miFaultView(document.getElementById('mt-fault'))"); assert.match(html(), /mt-flag is-past/, 'an old answer has no red mark');
     // the page itself: a request that hangs is given up, and the story that was read before stays
     real.set({ performance: { now: () => 5 }, ends, setTimeout: (run, ms) => ends.push([run, ms]), incidentsFetch: () => new Promise(() => {}) });
     real.run(ASK + ";incidentsDetail.set('12', { data: 1 })"); const [again, first] = [real.run("loadIncidentDetail('12')"), real.run("loadIncidentDetail('13')")];
