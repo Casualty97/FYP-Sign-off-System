@@ -58,7 +58,11 @@ async function run(home = ZIPS, more = {}) {
 const row = (id) => db.rows('SELECT * FROM visitor_archives WHERE id = ?', id)[0];
 const how = (id) => [row(id).status, row(id).file_state];
 const partial = (id) => `${row(id).file_name}.partial`;
-const recover = async () => { await runner.ensureRecovered(); await settled(); };
+// the server does not wait for its search for forgotten files, so a busy computer can still be at it: the tests wait
+const leftFiles = require('../../backend/features/archive/leftFiles'), search = leftFiles.findForgotten;
+let searched = Promise.resolve();
+leftFiles.findForgotten = () => (searched = Promise.all([searched, search()]));
+const recover = async () => { await runner.ensureRecovered(); await searched; await settled(); };
 const records = () => db.rows('SELECT id FROM feedback').length;
 const audits = () => db.rows('SELECT action, target_id FROM audit_logs').map((line) => `${line.action} ${line.target_id}`);
 const pullOut = () => fs.renameSync(ZIPS, AWAY);
@@ -383,7 +387,7 @@ test('an archive that runs now under the same name keeps its file', async () => 
     fresh();
     const old = killed({ status: 'failed', stage: 'finished', state: 'none' });
     const now = db.add('visitor_archives', { started_at: WHEN, status: 'running', stage: 'writing', folder: ZIPS, file_name: row(old).file_name, file_state: 'none' });
-    const find = require('../../backend/features/archive/leftFiles').findForgotten;
+    const find = leftFiles.findForgotten;
     await find();
     assert.deepEqual(how(old), ['failed', 'none']);
     db.exec(`DELETE FROM visitor_archives WHERE id = ${now}`);
