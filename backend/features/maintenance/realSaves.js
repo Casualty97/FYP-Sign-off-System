@@ -18,7 +18,7 @@ const SECOND = 1000;
 const AHEAD_MS = 60 * SECOND;
 // a sign off that came in this long ago has its journey in the table, or the table did not take it
 const HELD_MS = 30 * SECOND;
-const HOUR = 60 * 60 * SECOND, DAY = 24 * HOUR, MIXED_MS = 5 * 60 * SECOND;
+const HOUR = 60 * 60 * SECOND, DAY = 24 * HOUR, AGAIN_MS = 5 * 60 * SECOND;
 // how far back the look for saved feedback goes when no journey of a saved one is left
 const EVER_MS = 10 * 365 * DAY;
 
@@ -54,7 +54,7 @@ const here = {
 // The newest sign offs up to the last one that was saved. state:
 //   read    missed: the ones in a row without a save, newest first: [{ t, unknown }], at most 200. unknown: nobody saw the end, so
 //           it may be saved after all. any: whether there is any sign off on record. failedAt: the newest one without a save in ms,
-//           also when a later one was saved, or null. savedAt: when the newest saved one came in, or null. failedFrom: the first one without a save in the 5 minutes before failedAt. mixed: another one was saved between these two
+//           also when a later one was saved, or null. savedAt: when the newest saved one came in, or null. again: the ones that were surely not saved, { from, to } the first and the newest of 5 minutes, saved: whether another one was saved between these two
 //   unread  not known. why:
 //             clock    a time lies in the future
 //             read     there is too much saved feedback without a journey to read
@@ -66,7 +66,7 @@ async function read({ run, savedAlone, now, held = () => 0 }) {
     const rows = (await run(NEWEST_SQL, [])).map((row) => ({ t: new Date(row.received_at).getTime(), save: saveState(row) })).filter((row) => Number.isFinite(row.t));
     if (rows.length && rows[0].t > now + AHEAD_MS) return { state: 'unread', why: 'clock' };
     // the database can be on another PC, so its clock gets some room
-    const { missed, none, last, cut } = await inARow(rows, now - EVER_MS, now + CLOCK_MS, savedAlone, run), newest = rows.find((row) => row.save !== 'saved'), failedFrom = newest ? rows.filter((row) => row.save !== 'saved' && row.t > newest.t - MIXED_MS).at(-1).t : null;
+    const { missed, none, last, cut } = await inARow(rows, now - EVER_MS, now + CLOCK_MS, savedAlone, run), newest = rows.find((row) => row.save !== 'saved'), sure = rows.filter((row) => row.save === 'not-saved'), to = sure[0]?.t, from = sure.filter((row) => row.t > to - AGAIN_MS).at(-1)?.t;
     if (missed.length < UNSAVED_IN_A_ROW) {
         const old = none && last !== null && last < now - KEEP_DAYS * DAY;
         if (old && !missed.length) return { state: 'unread', why: 'old' };
@@ -74,7 +74,7 @@ async function read({ run, savedAlone, now, held = () => 0 }) {
         if (!old && cut) return { state: 'unread', why: 'read' };
     }
     if (missed.length < UNSAVED_IN_A_ROW && held(rows.length ? rows[0].t + 1 : 0, now - HELD_MS) > 0) return { state: 'unread', why: 'waiting' };
-    return { state: 'read', missed, any: rows.length > 0 || last !== null, failedAt: newest ? newest.t : null, failedFrom, mixed: rows.some((row) => row.save === 'saved' && row.t > failedFrom && row.t < newest?.t), savedAt: Math.max(rows.find((row) => row.save === 'saved')?.t || 0, (!cut && last) || 0) || null }; // cut: last is only the end of a list then
+    return { state: 'read', missed, any: rows.length > 0 || last !== null, failedAt: newest ? newest.t : null, again: to ? { from, to, saved: rows.some((row) => row.save === 'saved' && row.t > from && row.t < to) } : null, savedAt: Math.max(rows.find((row) => row.save === 'saved')?.t || 0, (!cut && last) || 0) || null }; // cut: last is only the end of a list then
 }
 
 // The one answer about them. Everything on the pages that speaks of the sign offs of visitors reads it (maintenanceVerdict.js signOffs).
@@ -100,7 +100,7 @@ const timesOf = (missed, faults) => faults.reduce((before, f) => {
 
 function count(got, faults = []) {
     const { missed = [] } = got, n = missed.length, at = (row) => new Date(row.t).toISOString();
-    const said = { state: got.state, why: got.why || null, n, unknown: 0, warns: false, first: null, last: null, readAt: null, failedAt: got.failedAt ?? null, savedAt: got.savedAt ?? null, failedFrom: got.failedFrom ?? null, mixed: Boolean(got.mixed) };
+    const said = { state: got.state, why: got.why || null, n, unknown: 0, warns: false, first: null, last: null, readAt: null, failedAt: got.failedAt ?? null, savedAt: got.savedAt ?? null, again: got.again || null };
     if (got.state !== 'read') return said;
     if (!n) return { ...said, state: got.any ? 'saved' : 'none' };
     const warns = counted(missed, timesOf(missed, faults)) >= UNSAVED_IN_A_ROW;
