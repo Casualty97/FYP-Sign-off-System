@@ -101,7 +101,7 @@ test('an answer that comes after another sheet was opened is dropped, and so is 
     await p.asks[0].ok(answer());
     assert.equal(words(p.past()), READING);
     await p.asks[1].ok(answer(other));
-    assert.match(words(p.past()), /^Known at 11:00 am /);
+    assert.match(words(p.past()), /^Known at 11:00 am: /);
     // the keyboard stays on the button of the sheet that is open now
     p.show(row());
     p.show(other);
@@ -114,7 +114,7 @@ test('an answer that comes after another sheet was opened is dropped, and so is 
     p.show(other);
     await p.asks[3].ok(answer(other));
     await p.asks[2].no();
-    assert.match(words(p.past()), /^Known at 11:00 am /);
+    assert.match(words(p.past()), /^Known at 11:00 am: /);
     // the server answers about another record than the one that is open: one line, no part and no button
     p.show(row());
     await p.asks[4].ok(answer(other));
