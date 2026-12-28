@@ -200,16 +200,20 @@ const signOffPast = (() => {
     }
 
     // The title of a part says the part in one line, because the part is folded (short in parts). It is made from what the lines are made
-    // from, and never says more than they do. all: [text, drop, none]. Too long for the line: the ones with the highest drop are left
+    // from, and never says more than they do. all: [text, drop, none, brief]. Too long for the line: the ones with the highest drop are left
     // out, and one without drop never is, because without it the rest would mislead. none: it says that no fault was there. It goes
     // first (FIRST), before anything that says why one can be missing.
-    // Two pieces only go when two lines are not enough: an outage that was over before the sign off (OVER), and after that the bad news
-    // of the sign off itself (OWN), because the title of the sheet has it too
-    const SHORT = 62, TWO_LINES = 78, FIRST = 9, OWN = 0.5, OVER = 0.7, many = (n, one, more) => (n === 1 ? one : more);
+    // Some only go when two lines are not enough: an outage that was over before the sign off (OVER), then the bad news of the sign off
+    // itself (OWN), because the title of the sheet has it too, and at last what could not be read, beside sign offs that were not saved
+    // (WEAK). Before that the pieces take their shorter words (brief). They also do when the sign off itself went, because "3 more" needs it
+    const SHORT = 62, TWO_LINES = 78, FIRST = 9, OWN = 0.5, OVER = 0.7, WEAK = 0.4, many = (n, one, more) => (n === 1 ? one : more);
     function inShort(all) {
         const left = all.filter((p) => p && p[0]);
         const said = () => left.map(([text], i) => (i && i === left.length - 1 ? `${left[i - 1][2] ? 'but' : 'and'} ` : '') + text).join(', ');
-        for (let worst; (worst = Math.max(0, ...left.map((p) => p[1] || 0))) && said().length > (worst < 1 ? TWO_LINES : SHORT);) left.splice(left.findIndex((p) => p[1] === worst), 1);
+        const give = (least) => { for (let worst; (worst = Math.max(0, ...left.map((p) => p[1] || 0))) > least && said().length > (worst < 1 ? TWO_LINES : SHORT);) left.splice(left.findIndex((p) => p[1] === worst), 1); };
+        give(WEAK);
+        if (said().length > TWO_LINES || all.some((p) => p && p[0] && p[1] === OWN && !left.includes(p))) left.forEach((p) => { p[0] = p[3] || p[0]; });
+        give(0);
         return said();
     }
     const stepFaults = (st, key) => (step) => st.open.some((f) => about(f, key, step)), CHECKED = ['database', 'kiosk'], NO_WORD = 'no-word'; // a result that this page has no word for
@@ -225,15 +229,16 @@ const signOffPast = (() => {
     }
     function thenShort(st, T, data) {
         const real = st.open.filter((f) => !f.quiet), unsure = real.filter((f) => doubt(f, T)).length, n = real.length - unsure, quiet = st.open.length - real.length, over = st.over.length > 0, alarms = st.snap ? st.snap.alarms : null;
-        const open = n ? [[`${n} ${many(n, 'fault was', 'faults were')} open`], unsure && [`for ${unsure} more it is not certain`]] : unsure ? [[`whether ${many(unsure, '1 fault was', `${unsure} faults were`)} open is not certain`]] : [];
+        const open = n ? [[`${n} ${many(n, 'fault was', 'faults were')} open`], unsure && [`for ${unsure} more it is not certain`, 0, false, `maybe ${unsure} more`]] : unsure ? [[`whether ${many(unsure, '1 fault was', `${unsure} faults were`)} open is not certain`, 0, false, `maybe ${many(unsure, '1 fault was', `${unsure} faults were`)} open`]] : [];
         const some = open.length > 0, why = { unread: some ? 'some could not be read' : 'the faults could not be read', 'no-longer-kept': some ? 'others are no longer kept' : 'the faults of that time are no longer kept', 'not-recorded': some ? 'some have no history' : 'some faults have no history in the record' }[st.reasons.faults];
         const o = othersOf(data, 'before'), others = othersShort(o, 'before'), rest = o.state === 'unread' ? 1 : 0;
-        if (some) return inShort([...open, why && [why], [others, rest]]);
-        if (why) { const [faults, other] = together(why, others); return inShort([[faults], [other, rest]]); }
-        const [needs, silent] = checksShort(st), [checks, other] = together(silent, others), rank = /be read|no longer/.test(silent) ? 0 : 2, off = alarms === 'detection-off' ? 'fault alarms were off' : alarms === 'detector-off' ? 'one fault alarm was off' : '';
-        if (quiet) return inShort([[many(quiet, '1 fault was marked as a false alarm', `${quiet} faults were marked as false alarms`)], [other, rest], [needs, 1], [checks, rank]]);
+        const weak = o.state === 'unsaved' ? WEAK : 0, brief = weak ? `${count(o.n)} sign ${many(o.n, 'off', 'offs')} ${without(o)}` : '';
+        if (some) return inShort([...open, why && [why, weak], [others, rest, false, brief]]);
+        if (why) { const [faults, other] = together(why, others); return inShort([[faults, weak], [other, rest, false, brief]]); }
+        const [needs, silent] = checksShort(st), [checks, other] = together(silent, others), rank = /be read|no longer/.test(silent) ? weak : 2, off = alarms === 'detection-off' ? 'fault alarms were off' : alarms === 'detector-off' ? 'one fault alarm was off' : '';
+        if (quiet) return inShort([[many(quiet, '1 fault was marked as a false alarm', `${quiet} faults were marked as false alarms`)], [other, rest, false, brief], [needs, 1], [checks, rank]]);
         const none = st.untoldYet ? 'no open fault was known' : alarms === 'on' ? `no fault was open${over ? ' any more' : ''}` : `no fault is recorded as ${over ? 'still ' : ''}open`;
-        return inShort([[!others && none, FIRST, true], [other], [needs], [checks, rank], [alarms === null && st.reasons.snap === 'unread' && !/be read/.test(silent + others) && 'not everything could be read'], [off, 3]]);
+        return inShort([[!others && none, FIRST, true], [other, 0, false, brief], [needs], [checks, rank], [alarms === null && st.reasons.snap === 'unread' && !/be read/.test(silent + others) && 'not everything could be read', weak], [off, 3]]);
     }
 
     // "Known at 10:24 am": [{ label, text, tone, proof }], a fault also with name and id
@@ -475,9 +480,9 @@ const signOffPast = (() => {
         const noFault = head || instead || others ? '' : `no ${lines.length || some ? 'other ' : ''}fault ${!recorded ? 'was found' : until.startsWith(' by') ? 'was recorded' : 'is recorded'}${until === 'now' ? ' yet' : until}`;
         // one that began just before the sign off can have failed when no other one is recorded: "no check is recorded" beside it would deny it
         const gap = failed && /^no check (is|was) recorded/.test(instead) ? / (yet$|by )/.test(instead) ? '' : 'some checks are missing' : instead, [missing, other] = together(head && beside ? beside : gap, others), said = /be read/.test(others) ? notes.filter(([text]) => text !== 'not everything could be read') : notes;
-        return inShort([[own, OWN], [head, n || back || worse.size ? 0 : OVER], [noFault, FIRST, true], [other, head && o.state === 'unread' ? 1 : 0], [!n && failed && many(failed, 'a check failed', 'checks failed')], [noFault && !failed && looks && many(looks, 'a check needed a look', 'checks needed a look')],
+        return inShort([[own, OWN], [head, n || back || worse.size ? 0 : OVER], [noFault, FIRST, true], [other, head && o.state === 'unread' ? 1 : 0, false, other.replace(' more ', ' ')], [!n && failed && many(failed, 'a check failed', 'checks failed')], [noFault && !failed && looks && many(looks, 'a check needed a look', 'checks needed a look')],
             [off && (off < n ? `${off} ${many(off, 'was marked as a false alarm', 'were marked as false alarms')}` : `staff marked ${many(n, 'it as a false alarm', 'them as false alarms')}`), 2],
-            [n && past && `${past} more ${many(past, 'was', 'were')} over before this sign off`, 2], [there && `${each(there, 'it ', 'both ', 'all ')}had begun before this sign off`, 1], [missing], ...said]);
+            [n && past && `${past} more ${many(past, 'was', 'were')} over before this sign off`, 2], [there && `${each(there, 'it ', 'both ', 'all ')}had begun before this sign off`, 1], [missing, o.state === 'unsaved' ? WEAK : 0], ...said.map(([text, drop]) => [text, drop || (o.state === 'unsaved' ? WEAK : 0)])]);
     }
 
     // "What happened after", oldest first: [{ label, at, text, tone, proof }], a fault also with its name and id. The last line

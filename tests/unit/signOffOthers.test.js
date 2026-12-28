@@ -63,6 +63,14 @@ test('after it a warning needs three in a row, as on Maintenance', async () => {
     assert.deepEqual([await warns(error, error), await warns(error, error, error), await warns(error, error, saved, error, error), await warns(saved, error, unsure, left, saved)], [false, true, false, true]);
 });
 
+test('one that came in while this one was being saved', async () => {
+    const slow = { at: T0 + 2400 }, base = { own: saved(T0, { id: 1, save_ms: 2300, committed_at: T0 + 2390 }), ...slow }, lost = { own: error(T0, { id: 1, save_ms: 2300 }), ...slow }, second = (...ms) => ms.map((n) => error(T0 + n));
+    const first = async (rows, more) => { const { before: b } = await look(rows, more); return [b.n, b.warns, b.gap]; }, two = [error(at(-5)), error(at(-4))];
+    assert.deepEqual([await first([...two, ...second(1000)], base), await first([...two, error(at(-3)), ...second(1000)], base)], [[3, false, true], [4, true, true]], 'this one was saved, so they are not in one row');
+    assert.deepEqual([await first([...two, ...second(500, 1000, 1500)], base), await first([error(at(-5)), ...second(1000)], base)], [[5, true, true], [2, false, true]]);
+    assert.deepEqual([await first([error(at(-5)), ...second(1000)], lost), await first(two, base)], [[2, true, true], [2, false, false]], 'this one was not saved either');
+});
+
 test('nothing in the first part was only known later', async () => {
     // each row came before the answer. name, the row, what the first part says, what the second one says
     for (const [name, row, before, after] of [
@@ -96,6 +104,8 @@ test('this sign off counts in the row for the warning when it was not saved eith
     // one between them that was saved after all, one that the daily limit stopped, and a row that ends before the second part
     assert.deepEqual(await warns([-3, 1], failed(), [error(at(-2), { feedback_id: 79, committed_at: at(-2, 1) })]), [1, false, 1, false]);
     assert.deepEqual(await warns([-4, 1], { ...failed(), alone: [at(-3)] }), [0, false, 1, false], 'a saved one without a journey ended the row before this one');
+    assert.deepEqual(await warns([10, 20], { ...failed(), alone: [at(4)] }), [0, false, 2, false], 'and the same after it');
+    assert.deepEqual([await warns([-1, 1], { ...failed(), alone: [at(-3)] }), await warns([-1, 1], { ...failed(), alone: [at(0, 30)] })], [[1, false, 1, true], [1, false, 1, false]]);
     assert.deepEqual([await warns([-2, -1, 1], failed({ outcome: 'daily_limit' })), await warns([-2, 1], failed({ outcome: 'daily_limit' }))], [[2, false, 1, true], [1, false, 1, false]]);
     assert.deepEqual(await warns([-5, -4, -3, 9], undefined), [3, true, 1, false], 'this one was saved');
     // its screen had left: nobody knew then that it was not saved

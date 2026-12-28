@@ -1328,6 +1328,32 @@ test('the title of the second part says in one line what its lines say, and neve
     assert.deepEqual([await own({ ...FAILED, outcome: 'save_unknown' }), await own({ outcome: 'error' }), await own({ ...FAILED, outcome: 'daily_limit' })], ['whether this sign off was saved is not known', 'this sign off was saved all the same, and no fault was found', 'no fault was found']);
 });
 
+test('beside sign offs that were not saved a title still fits in two lines, and it always says that they were not', async () => {
+    const heavy = (n, unknown = 0) => ({ state: 'unsaved', why: null, n, unknown, warns: true, first: iso(at(-9)), last: iso(at(-8)), gap: false });
+    const titles = async (rows, t, now, before, after) => { const { answer } = await words(rows, t, now && { now: at(now) }); return plain(page.past.parts(t, { ...answer, data: { ...answer.data, others: { before, after } } })); };
+    for (const [what, rows, , more, now] of [...SHORT_THEN.map((row) => row.slice(0, 3)), ...SHORT_AFTER]) {
+        for (const o of [heavy(1), heavy(34), heavy(200, 200)]) {
+            for (const own of [more, { ...more, outcome: 'error', feedback_id: null, committed_at: null, email_state: null, email_ms: null }]) {
+                for (const { short } of await titles(rows, rowOf(own), now, o, o)) {
+                    assert.ok(short.length <= 78, `${what}: ${short} (${short.length})`);
+                    assert.match(short, o.n === 1 ? /sign off (before it )?(was not saved|has no save on record)/ : new RegExp(`${o.n} (more )?sign offs (before it )?${o.unknown ? 'have no save on record' : 'were not saved'}`), what);
+                    assert.ok(!/no (open |other )?fault/.test(short) && (!/\d more sign offs/.test(short) || short.startsWith('this sign off was not saved')), `${what}: ${short}`);
+                }
+            }
+        }
+    }
+    const UNSAVED = rowOf({ outcome: 'error', feedback_id: null, committed_at: null, email_state: null, email_ms: null }), none = { ...heavy(0), state: 'none', warns: false, first: null, last: null };
+    const second = async (rows, n, t = rowOf(), now) => (await titles(rows, t, now, none, heavy(n)))[1].short;
+    assert.deepEqual([await second({ ...steady(-18, -3), faults: [OPEN_1(-20, 'a'), ...NEW(1)] }, 3), await second({ ...steady(-18, -3), faults: [OPEN_1(-20, 'a'), ...NEW(1)] }, 3, UNSAVED), await second({ ...steady(), faults: NEW(1) }, 3, UNSAVED)],
+        ['1 more fault was found, 3 sign offs were not saved, and no check is recorded', '1 more fault was found, 3 sign offs were not saved, and no check is recorded', '1 fault was found, and 3 sign offs were not saved']);
+    const first = async (rows, n) => (await titles({ ...GOOD, ...rows }, rowOf(), undefined, heavy(n), none))[0].short, SURE = [-20, -21, -22].map((m) => OPEN_1(m, 'a' + m)), NOT_SURE = OPEN_1(-0.1, 'b');
+    assert.deepEqual([await first({ faults: [...SURE, NOT_SURE] }, 34), await first({ faults: [NOT_SURE] }, 7), await first({ faults: [SURE[0], NOT_SURE] }, 2), await first({ faults: SURE }, 34)],
+        ['3 faults were open, maybe 1 more, and 34 sign offs were not saved', 'maybe 1 fault was open, and 7 sign offs were not saved', '1 fault was open, maybe 1 more, and 2 sign offs were not saved', '3 faults were open, and the 34 sign offs before it were not saved']);
+    // what could not be read goes last, and the lines under the title still say it
+    assert.deepEqual([await first({ faults: SURE, broken: ['incident_events'] }, 34), await first({ health: [...looks('database', [-2, 'ok']), ...looks('kiosk', [-2])], broken: ['FROM maintenance_checks'] }, 34)],
+        ['the faults could not be read, and the 34 sign offs before it were not saved', '34 sign offs were not saved, and a check had failed']);
+});
+
 test('the title of the second part with faults, checks and other sign offs together', async () => {
     const short = async (rows, more = {}, now) => (await parts({ ...steady(), ...rows }, rowOf(more), now))[1].short, two = { others: [lost(at(3)), lost(at(4))] }, UNREAD = { broken: ['received_at >'] };
     assert.deepEqual([await short({ ...two, faults: NEW(1) }), await short({ ...UNREAD, faults: NEW(1) }), await short({ ...UNREAD, faults: NEW(1) }, SPOIL)],

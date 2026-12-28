@@ -143,15 +143,18 @@ async function others({ run, own, at, until, now, savedAlone = here.savedAlone, 
             if (missed.length < UNSAVED_IN_A_ROW && held(list[0].t + 1, at - HELD_MS) > 0) return unread('waiting');
             const oldest = missed.length ? missed[missed.length - 1].t : at;
             inRow = new Set(missed.map((r) => r.t));
-            return { ...answer(missed, true), warns: missed.length + mineToo >= UNSAVED_IN_A_ROW, gap: all.some((r) => r.t > oldest && !known(r)) || held(oldest + 1, at) > 0 };
+            // one that came while this one was being saved: when this one was saved, it is in no row with the ones that came before this one
+            const during = missed.filter((r) => r.t > msOf(own.received_at)).length, most = mine.length && mine[0].saved ? Math.max(during, missed.length - during) : missed.length + mineToo;
+            return { ...answer(missed, true), warns: most >= UNSAVED_IN_A_ROW, gap: during > 0 || all.some((r) => r.t > oldest && !known(r)) || held(oldest + 1, at) > 0 };
         }
 
         async function afterIt(all) {
             const missed = all.filter((r) => r.save !== 'saved' && !(r.t <= at && endOf(r) <= at)), came = all.filter((r) => r.t > at || missed.includes(r));
-            // one whose end nobody saw can be a saved feedback without a journey
-            const alone = missed.length ? await savedAlone(missed[missed.length - 1].t - NEAR_MS, to + STILL_MS, run) : { rows: [], cut: null };
+            // one whose end nobody saw can be a saved feedback without a journey. Asked for from the first one that can stand in the row
+            const since = Math.min(...missed.map((r) => r.t), ...inRow, ...mine.map((r) => r.t)) - NEAR_MS;
+            const alone = missed.length ? await savedAlone(since, to + STILL_MS, run) : { rows: [], cut: null };
             if (alone.cut !== null) return unread('read');
-            const both = pairsOf(came, alone.rows, missed.length ? missed[missed.length - 1].t - NEAR_MS : at, to + STILL_MS), late = new Set(both.found.slice(0, both.pairs).map((u) => u.r)), left = missed.filter((r) => !late.has(r));
+            const both = pairsOf(came, alone.rows, missed.length ? since : at, to + STILL_MS), late = new Set(both.found.slice(0, both.pairs).map((u) => u.r)), left = missed.filter((r) => !late.has(r));
             const why = !recording() && !(await run(LATER_SQL, [new Date(to)])).length ? 'off' : held(at - HELD_MS + 1, Math.min(to, now - HELD_MS)) > 0 ? 'waiting' : null;
             if (!left.length) return why ? unread(why) : answer([], came.length > 0);
             // the longest row without a save that has one of this part. It can begin in the first part and go over this sign off. A
