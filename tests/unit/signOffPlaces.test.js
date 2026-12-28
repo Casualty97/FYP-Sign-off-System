@@ -167,6 +167,7 @@ test('every place says the same about the newest sign offs, whatever else is goi
                 // beside an incident the Dashboard says that the checks passed as well, and how many tablets there are stands in Maintenance
                 if (said.band.head === 'The sign off checks passed.' && !alerts.length) assert.ok(sees(said.dashboard).includes(said.band.head) && !/tablet|Checked/.test(sees(said.dashboard)), `${at}: the Dashboard says: ${sees(said.dashboard)}`);
                 if (!alerts.length || warns) assert.ok(said.dashboard.button, at + ': the Dashboard leads to Maintenance');
+                if (ended.length && said.band.tone === 'off') assert.doesNotMatch(said.band.line, /online|Checked/, at + ': one line, also with how the last fault ended');
                 // every place names it once
                 const inHead = a.warns && isOpen;
                 for (const [place, text] of [['band', sees(said.band)], ['Dashboard', sees(said.dashboard)], ['Dashboard on another page', away.dashboard.text + ' ' + away.dashboard.sub]]) {

@@ -1209,7 +1209,7 @@ function mtBandExtra(v) {
             // said when the checks closed the incident: a person can close one while the server is still down
             text = !miIsKiosk(back) ? 'The sign off checks pass again.' : back.closing && back.closing.reason === 'quiet' ? 'The kiosk server answers again.' : v.text;
             // "Closed" alone could mean the kiosk here
-            sub = miEsc(miEnding(back)[1].replace(/^Closed/, 'Incident closed') + '. ' + (miTabletsAfter(back) ? miTabletsAfter(back) + ' ' : '') + (v.sub || ''));
+            sub = miEsc(miEnding(back)[1].replace(/^Closed/, 'Incident closed') + '. ' + (miTabletsAfter(back) ? miTabletsAfter(back) + ' ' : '') + (v.real && !busy ? v.gaps.join(' ') : v.sub || ''));
         } else if (mi.policy.undone && !busy) {
             text = 'The sign off checks pass again.';
             sub = 'Previous settings restored ' + miAt(mi.policy.undone.at) + ' by ' + miEsc(mi.policy.undone.who) + '. Operating Hours are as they were before the change, and the kiosk is open.';
