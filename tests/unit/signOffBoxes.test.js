@@ -26,7 +26,7 @@ function sheet() {
     const list = { addEventListener() {}, querySelectorAll: () => [] };
     const ctx = vm.createContext({
         console, AbortController, CSS: { escape: String }, setInterval() {}, clearTimeout: (id) => { p.timers[id - 1] = null; }, setTimeout: (run, ms) => p.timers.push({ run, ms }),
-        document: { get activeElement() { return p.active; }, visibilityState: 'visible', addEventListener() {}, getElementById: (id) => ({ 'mt-journey-say': p.say, 'mt-journey': dialog, 'mt-journey-in': body, 'mt-sign-list': list })[id] || null, querySelector: (q) => (q === '#mt-journey .rf-past' && body.html.includes('rf-past') ? (p.section = node()) : q.startsWith('#mt-sign-list [data-trace=') ? { focus() { p.rows += 1; } } : null) },
+        document: { get activeElement() { return p.active; }, visibilityState: 'visible', addEventListener() {}, getElementById: (id) => ({ 'mt-journey-say': p.say, 'mt-journey': dialog, 'mt-journey-in': body, 'mt-sign-list': list })[id] || null, querySelector: (q) => (q.startsWith('#mt-journey [data-rf=') ? body.querySelector(q.slice(12)) : q === '#mt-journey .rf-past' && body.html.includes('rf-past') ? (p.section = node()) : q.startsWith('#mt-sign-list [data-trace=') ? { focus() { p.rows += 1; } } : null) },
         incidentsFetch: (url, { signal }) => new Promise((resolve, reject) => { if (url.includes('/usual')) return; signal.addEventListener('abort', () => reject(new Error('stopped'))); p.asks.push({ url, ok: async (data) => { resolve(data); await settle(); }, no: async () => { reject(new Error('500')); await settle(); } }); }),
         window: {}, history: { replaceState() {} }, location: { pathname: '/admin', search: '', hash: '' }, sessionStorage: { getItem: () => 'admin' }, maintenanceTwinPlan: { usual: () => null, stages: () => ({ plays: [] }) }, maintenanceDependencies: require('../../backend/features/maintenance/dependencies'), uiIcon: () => '',
         miEsc: (v) => String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'), miSentence: (t) => t.replace(/\.*$/, '.'), miStamp: String, miClock: String, miMs: (v) => (v ? Date.parse(v) : null)
@@ -37,8 +37,10 @@ function sheet() {
     p.show = (t) => { ctx.row = t; p.run('rfShow(String(row.id), row, "list", "x")'); };
     p.paint = () => p.run('rfPaintSheet()');
     p.click = (key) => p.clicks.forEach((run) => run({ target: node(key) }));
-    p.past = () => { const at = body.html.indexOf('<section class="mt-known rf-past">'); return at < 0 ? null : body.html.slice(at); };
-    p.above = () => body.html.slice(0, body.html.indexOf('<section class="mt-known rf-past">'));
+    p.starts = () => { const at = body.html.search(/<details class="rf-steps"(?: open)?><summary data-rf="part-then"/); return at < 0 ? body.html.indexOf('<section class="mt-known rf-past">') : at; }; // the first fold, or the one line without them
+    p.past = () => (p.starts() < 0 ? null : body.html.slice(p.starts()));
+    p.above = () => body.html.slice(0, p.starts());
+    p.folds = () => [...body.html.matchAll(/<details class="rf-steps"( open)?><summary data-rf="([\w-]+)">([^<]*)</g)].map((m) => [m[2], !!m[1], m[3].replace(/\s/g, ' ')]);
     p.focus = (key) => node(key).focus();
     return p;
 }
@@ -70,17 +72,23 @@ test('asked once for each opened sheet, and nothing above the two parts changes 
     assert.deepEqual([p.asks.length, words(p.past())], [2, READING]);
 });
 
-test('the part of now has its heading from the start, and one line stands between it and the past parts', async () => {
-    const p = sheet(), heads = () => [...p.html().matchAll(/<section class="([^"]*)"><h4>([^<]*)<[/]h4>/g)].map((m) => [words(m[2]), m[1]]);
+test('the part of now has its heading and its time in one line from the start, and each past part is one fold like the steps', async () => {
+    const p = sheet(), folds = () => p.folds().map(([key, open, title]) => [key, open, title.split(': ')[0]]);
     p.show(row());
     assert.match(words(p.html()), / True now Not read yet[.] Email Reading… Leaf Reading… How long each step took/);
-    assert.deepEqual([heads(), p.html().includes('mt-next')], [[['True now', 'mt-known']], false]);
+    assert.match(p.html(), /<section class="mt-known"><div class="mt-feed-top"><h4>True now<\/h4><p class="mt-soft">Not read yet[.]<\/p><\/div><ul /);
+    assert.deepEqual([folds(), p.html().includes('mt-next')], [[['steps', false, 'How long each step took']], false]);
     await p.asks[0].ok(answer());
-    assert.deepEqual(heads(), [['True now', 'mt-known'], ['Known at 10:30 am', 'mt-known rf-past'], ['What happened after', 'mt-known rf-past']], 'the fold of the steps has a line under it');
-    // with the button for the twin after that fold, the first past part brings its own
+    const PARTS = [['part-then', false, 'Known at 10:30 am'], ['how-then', false, 'How do you know what was known then?'], ['part-after', false, 'What happened after'], ['how-after', false, 'How do you know what happened after?']];
+    assert.deepEqual(folds().slice(1), PARTS);
+    // one after the other, so one line stands between two of them, and what belongs to a part is inside of its fold
+    assert.match(p.html(), /<\/details><details class="rf-steps"><summary data-rf="part-then">[^<]*<\/summary><section class="mt-known rf-past"><div class="mt-feed-top"><p class="mt-soft">What the kiosk had found out when the answer went out[.]<\/p><\/div><ul /);
+    assert.match(p.html(), /<\/details><\/section><\/details><details class="rf-steps"><summary data-rf="part-after">[^<]*<\/summary><section class="mt-known rf-past"><div class="mt-feed-top"><p class="mt-soft">Until 11:30\sam[.]<\/p><\/div><ul /);
+    assert.match(p.html(), /<\/details><\/section><\/details>$/, 'nothing stands under them');
+    // with the button for the twin in between they stay the same, and the line of the reading brings its own line above it
     p.run('function mtTwinCanReplay() { return true; }');
     p.paint();
-    assert.deepEqual(heads().slice(1), [['Known at 10:30 am', 'mt-known rf-past mt-next'], ['What happened after', 'mt-known rf-past']]);
+    assert.deepEqual([folds().slice(1), p.html().includes('mt-next')], [PARTS, false]);
     p.show(row({ id: 10, feedback_id: 42 }));
     assert.match(p.html(), /<section class="mt-known rf-past mt-next"><p class="mt-soft">Reading what was known then/, 'and it is there while the answer is on its way');
 });
@@ -118,7 +126,8 @@ function aging() {
     const p = sheet(), start = Date.now();
     p.later = (minutes) => { p.run('Date.now = () => ' + (start + minutes * MIN)); p.paint(); };
     p.hidden = (yes) => p.run("document.visibilityState = '" + (yes ? 'hidden' : 'visible') + "'");
-    p.told = () => words(p.past().split('<h4>What happened after</h4>')[1].split('</p>')[0]);
+    p.after = () => p.past().split('data-rf="part-after"')[1]; // the second part, from its title on
+    p.told = () => words(p.after().split('</summary>')[1].split('</p>')[0]);
     p.later(0);
     return p;
 }
@@ -133,7 +142,7 @@ test('an open sheet asks again every 5 minutes until the hour after the sign off
     p.later(1.9);
     assert.equal(p.told(), 'Until now, 10:36 am.');
     p.later(2);
-    assert.deepEqual([p.told(), /\bnow\b/.test(words(p.past().split('<h4>What happened after</h4>')[1])), p.asks.length], ['Until 10:36 am, when this was read.', false, 1]);
+    assert.deepEqual([p.told(), /\bnow\b/.test(words('<b ' + p.after())), p.asks.length], ['Until 10:36 am, when this was read.', false, 1]);
     p.later(4.9);
     assert.equal(p.asks.length, 1);
     p.hidden(true);
@@ -151,9 +160,10 @@ test('an open sheet asks again every 5 minutes until the hour after the sign off
     assert.equal(p.asks.length, 2);
     p.later(10.1);
     assert.equal(p.asks.length, 3);
+    p.click('part-after');
     p.click('how-after');
     await p.asks[2].ok(readAt(16));
-    assert.deepEqual([p.told(), p.past().includes('<details class="rf-steps" open')], ['Until now, 10:46 am.', true], 'the folds stay as they are');
+    assert.deepEqual([p.told(), p.folds().filter(([, open]) => open).map(([key]) => key)], ['Until now, 10:46 am.', ['part-after', 'how-after']], 'the folds stay as they are');
     // read before the hour was over: once more after it, and then never again
     p.later(65);
     await p.asks[3].ok(readAt(71));
@@ -277,7 +287,7 @@ test('when it cannot be read: one line and "Try again", which keeps its place un
     p.click('past-again');
     await p.asks[2].ok(answer());
     assert.match(words(p.past()), /^Known at 10:30 am /);
-    assert.deepEqual([p.active === p.section, p.section.tabIndex, p.focused.preventScroll, p.above() === above], [true, -1, true, true]);
+    assert.deepEqual([p.active.dataset.rf, p.active.tabIndex, p.focused.preventScroll, p.above() === above], ['part-then', undefined, true, true], 'the title of the first part, which can be opened from there');
     // but nobody is moved who was somewhere else
     p.show(row());
     await p.asks[3].no();
@@ -286,6 +296,13 @@ test('when it cannot be read: one line and "Try again", which keeps its place un
     p.focus('steps');
     await p.asks[4].ok(answer());
     assert.equal(p.active.dataset.rf, 'steps');
+    // a record that is gone has no fold: the keyboard goes to the line that says so
+    p.show(row());
+    await p.asks[5].no();
+    p.focus('past-again');
+    p.click('past-again');
+    await p.asks[6].ok({ ...answer(), moment: null });
+    assert.deepEqual([p.active === p.section, p.section.tabIndex, p.focused.preventScroll], [true, -1, true]);
 });
 
 test('the two parts as they are drawn: a hollow grey dot only for what is not known, and a title is never read as HTML', async () => {
@@ -294,7 +311,7 @@ test('the two parts as they are drawn: a hollow grey dot only for what is not kn
     a.data.incidents = [fault(1, { from: at - 20 * MIN, to: null, title: 'Wall quiet', severity: 'critical' }), fault(2, { from: at + 10 * MIN, to: at + 20 * MIN, title: 'Database slow <b>', severity: 'warn', how: 'gone', began: at - 2 * MIN, good: null, by: at - MIN, last: null, during: true })];
     p.show(t);
     await p.asks[0].ok(a);
-    const html = p.past().replace(/\s/g, ' '), first = html.indexOf('<h4>Known at 10:30 am</h4>'), cut = html.indexOf('<h4>What happened after</h4>');
+    const html = p.past().replace(/\s/g, ' '), first = html.indexOf('>Known at 10:30 am'), cut = html.indexOf('>What happened after');
     assert.ok(first > 0 && cut > first);
     assert.deepEqual([html.indexOf('Database slow') > cut, html.indexOf('10:40') > cut, html.includes('Database slow &lt;b&gt;.'), html.includes('slow <b>')], [true, true, true, false]);
     for (const line of ['<li class="is-bad"><i></i><em>Fault</em><span><b>Wall quiet.</b> Open since 10:10 am.</span></li>', '<li><i></i><em>Database</em><span>Checked at 10:28 am. It was fine.</span></li>',
@@ -312,7 +329,7 @@ test('every text of the two parts is drawn as text, whatever the words of a chec
     p.run('signOffPast.parts = () => [0, 1].map((n) => ({ key: "k" + n, title: X, sub: X, how: X, lines: ["", "none", "bad"].map((tone) => ({ label: X, name: X, text: X, proof: X, tone })) }));'.replace(/\bX\b/g, JSON.stringify(X)));
     p.show(row({ id: 10, feedback_id: 42 }));
     await p.asks[1].ok(answer(row({ id: 10, feedback_id: 42 })));
-    assert.deepEqual([tags(), p.past().split('&lt;i data-x&gt;').length - 1], [0, 2 * (3 + 3 * 5)], 'the label is there twice');
+    assert.deepEqual([tags(), p.html().split('&lt;i data-x&gt;').length - 1], [0, 2 * (3 + 3 * 5)], 'the label is there twice');
 });
 
 test('a screen reader is told once that the two parts came or could not be read, and their two folds have their own names', async () => {
@@ -333,7 +350,7 @@ test('a screen reader is told once that the two parts came or could not be read,
     p.later(12);
     await p.asks[3].no();
     assert.deepEqual([p.asks.length, p.say.textContent], [4, ''], 'a later reading says nothing');
-    assert.deepEqual([...p.past().matchAll(/<summary[^>]*>([^<]*)</g)].map((m) => m[1]), ['How do you know what was known then?', 'How do you know what happened after?']);
+    assert.deepEqual(p.folds().map(([key, , title]) => [key, title.split(': ')[0]]).slice(1), [['part-then', 'Known at 10:30 am'], ['how-then', 'How do you know what was known then?'], ['part-after', 'What happened after'], ['how-after', 'How do you know what happened after?']]);
     // the record is gone, and a sheet that was closed before the answer came
     p.show(row());
     await p.asks[4].ok({ at: T0 + DAY, moment: null });
@@ -355,7 +372,7 @@ test('long titles and large numbers are drawn whole, and every fault has its row
     a.data.incidents = [...later.map((title, i) => fault(100 + i, title, at + (2 * i + 1) * MIN, at + 55 * MIN)).reverse(), ...open.map((title, i) => fault(i + 1, title, at - (60 - i) * MIN, at + 50 * MIN))];
     p.show(t);
     await p.asks[0].ok(a);
-    const [then, after] = p.past().split('<h4>What happened after</h4>').map((html) => [...html.replace(/<details[\s\S]*$/, '').matchAll(/<li[^>]*><i><\/i><em>(.*?)<\/em><span>(?:<b>(.*?)<\/b>)?/g)].map((m) => [m[1].replace(/\s/g, ' '), (m[2] || '').replace(/\s/g, ' ')]));
+    const [then, after] = p.past().split('data-rf="part-after"').map((html) => [...html.split('data-rf="how-')[0].matchAll(/<li[^>]*><i><\/i><em>(.*?)<\/em><span>(?:<b>(.*?)<\/b>)?/g)].map((m) => [m[1].replace(/\s/g, ' '), (m[2] || '').replace(/\s/g, ' ')]));
     assert.deepEqual(then.filter(([label]) => label === 'Fault').map(([, title]) => title), open.map((title) => title + '.'));
     const found = after.filter(([, title]) => title), clock = (min) => (min < 30 ? '10:' + (30 + min) : '11:' + String(min - 30).padStart(2, '0')) + ' am';
     assert.deepEqual(found.slice(0, 20), later.map((title, i) => [clock(2 * i + 1), title + '.']));
@@ -377,15 +394,28 @@ test('nothing in the past parts cuts a text, and a word without a space breaks i
     assert.deepEqual(own.filter(([, , says]) => /text-overflow|line-clamp|max-height/.test(says)).map(([, head]) => head.trim()), []);
 });
 
+test('the folds of the two parts stand under each other with one thin line, and the time of now at the end of its line', () => {
+    const { css } = require('./helpers/pageStyle'), at = (rule) => css.indexOf('\n' + rule);
+    // the first two are what a fold has today, and each later rule has the same weight or more
+    const RULES = ['.rf-steps { margin-top: 12px; border-block: 1px solid var(--wg-line); }', '.rf-steps + .rf-steps { margin-top: 0; border-top: 0; }', '.rf-past > .rf-steps { border-bottom: 0; }'];
+    assert.deepEqual(RULES.map((rule) => at(rule) > 0), [true, true, true]);
+    assert.ok(at(RULES[1]) > at(RULES[0]) && at(RULES[2]) > at(RULES[0]));
+    // the part itself brings no space of its own, and its list keeps the columns it had
+    assert.ok(at('.rf-steps > .mt-known { margin-top: 0; }') > at('.mt-known { grid-column: 2;'));
+    // "Read at" goes to the right end, and "Show in the live twin" keeps the place that a link has in such a line
+    assert.ok(at('.mt-known .mt-feed-top h4 + p { margin-left: auto; }') > at('.mt-known .mt-feed-top :is(h4, p) { margin: 0; }') && at('.mt-known .mt-feed-top :is(h4, p) { margin: 0; }') > 0);
+    assert.match(css, /\n\.mt-feed-top \.ui-link \{[^}]*margin-left: auto;/);
+});
+
 test('a record that is gone is one line without headings and without "Try again"', async () => {
     const p = sheet();
     p.show(row());
     await p.asks[0].ok({ ...answer(), moment: null });
-    assert.deepEqual([p.past().includes('<h4>'), p.past().includes('past-again'), words(p.past())], [false, false, 'The record of this sign off is not there any more, so this part cannot be shown.']);
+    assert.deepEqual([p.past().includes('<summary'), p.past().includes('past-again'), words(p.past())], [false, false, 'The record of this sign off is not there any more, so this part cannot be shown.']);
 });
 
-test('the proofs stay open or folded as somebody left them, and a new sheet starts folded', async () => {
-    const p = sheet(), open = () => [...p.html().matchAll(/<details class="rf-steps"( open)?><summary data-rf="([\w-]+)"/g)].filter((m) => m[1]).map((m) => m[2]);
+test('the parts and their proofs stay open or folded as somebody left them, and a new sheet starts folded', async () => {
+    const p = sheet(), open = () => p.folds().filter(([, is]) => is).map(([key]) => key);
     p.show(row());
     await p.asks[0].ok(answer());
     assert.deepEqual(open(), []);
@@ -398,6 +428,16 @@ test('the proofs stay open or folded as somebody left them, and a new sheet star
     p.click('how-after');
     p.paint();
     assert.deepEqual(open(), ['how-then']);
+    // a part has a fold of its own
+    p.unfolded = false;
+    p.click('part-then');
+    p.click('part-after');
+    p.paint();
+    assert.deepEqual(open(), ['part-then', 'how-then', 'part-after']);
+    p.unfolded = true;
+    p.click('part-then');
+    p.paint();
+    assert.deepEqual(open(), ['how-then', 'part-after']);
     p.show(row());
     await p.asks[1].ok(answer());
     assert.deepEqual(open(), []);
@@ -408,16 +448,16 @@ const PLAYER = 'var can = true, played = [], looked = [], went = 0; function mtP
     + 'function matchMedia() { return { matches: true }; } history.state = { signOffAway: true }; history.back = () => { went += 1; };';
 const withPlayer = () => { const p = sheet(); p.dialog.close = () => { p.dialog.open = false; }; p.run(PLAYER); p.button = () => [...p.html().matchAll(/<button[^>]*data-rf="twin"[^>]*>[^<]*<[/]button>/g)].map(String); p.told = () => JSON.parse(p.run('JSON.stringify([played, went])')); return p; };
 
-test('"Show in the live twin" stands in the line of the first heading, and only while that moment can be played back', async () => {
-    const p = withPlayer(), HEAD = '<h4>Known at 10:30 am</h4>', plain = () => p.past().replace(/\s/g, ' ');
+test('"Show in the live twin" stands at the end of the first line of the first part, and only while that moment can be played back', async () => {
+    const p = withPlayer(), SUB = '<p class="mt-soft">What the kiosk had found out when the answer went out.</p>', plain = () => p.past().replace(/\s/g, ' ');
     p.show(row());
     assert.deepEqual(p.button(), [], 'not before the part is there');
     await p.asks[0].ok(answer());
     assert.deepEqual(p.button(), ['<button type="button" class="ui-link" data-rf="twin" title="Shows how the parts looked when the answer went out">Show in the live twin</button>']);
-    assert.ok(plain().includes('<div class="mt-feed-top">' + HEAD + p.button()[0] + '</div>'));
+    assert.ok(plain().includes('<div class="mt-feed-top">' + SUB + p.button()[0] + '</div>'));
     p.run('can = false');
     p.paint();
-    assert.deepEqual([p.button(), plain().includes('rf-past">' + HEAD), plain().includes('mt-feed-top')], [[], true, false]);
+    assert.deepEqual([p.button(), plain().includes('<div class="mt-feed-top">' + SUB + '</div>')], [[], true]);
     // one that got no answer: the moment is its arrival
     const left = row({ id: 11, feedback_id: null, outcome: 'client_gone', reply_ms: null, committed_at: null }), at = Date.parse(left.received_at);
     p.run('can = true');

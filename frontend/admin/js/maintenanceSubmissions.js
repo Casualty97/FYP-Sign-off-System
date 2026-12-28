@@ -450,7 +450,7 @@ function rfSheet(t) {
     // a journey that was deleted before it was read has no line: nothing is on its way any more
     const now = read ? (at ? 'Read at ' + stamp(at) : '') : last ? 'Last read at ' + stamp(last) : failed === 'gone' ? '' : 'Not read yet.';
     return rfHead(says.title, meta) + (slow ? '<div class="mt-file-meta">' + miEsc(slow) + '</div>' : '') + (act || says.todo ? '<div class="rf-do">' + (act || '') + (says.todo || says.act.why ? '<p>' + miEsc(says.todo || says.act.why) + '</p>' : '') + '</div>' : '')
-        + '<section class="mt-known"><h4>True now</h4>' + (now ? '<p class="mt-soft">' + now + '</p>' : '') + '<ul class="mt-log is-steps rf-next">'
+        + '<section class="mt-known"><div class="mt-feed-top"><h4>True now</h4>' + (now ? '<p class="mt-soft">' + now + '</p>' : '') + '</div><ul class="mt-log is-steps rf-next">'
         + rfItem(rfNowItem('Email', mail.email, 'is-bad', mail.email && mail.email.key === 'sent' ? rfUsual(rf.openId, t, 'email', rfMs(t.email_ms)) : null, mail.text), link)
         + rfItem(rfNowItem('Leaf', leaf, 'is-wait', took ? rfUsual(rf.openId, t, 'wall' + took.kind, took.ms) : null)) + '</ul></section>'
         + (rf.failed && rfYoung(t) ? '<p class="rf-foot">Last read at ' + miClock(new Date((rf.look || rf).at).toISOString()) + ', newer readings could not be read.</p>' : '')
@@ -653,28 +653,24 @@ function rfBind() {
 }
 
 // the two past parts, last in the sheet: what the kiosk had found out when the answer went out, and what happened after. Their
-// words and times come from signOffPast.js. Nothing above them moves when they arrive
+// words and times come from signOffPast.js. Each is one fold like "How long each step took". Nothing above them moves when they arrive
 
 function rfPast(t) {
     const p = rf.past || {}, no = p.done ? signOffPast.notThis(t, p.data) : 'Reading what was known then and what happened after…';
-    // a thin line above it, as under the fold of the steps when the button for the twin does not stand between
-    const wrap = (inner, i = 0) => '<section class="mt-known rf-past' + (!i && rfReplayButton() ? ' mt-next' : '') + '">' + inner + '</section>';
-    // only a reading that failed can be tried again
-    if (no) return wrap('<p class="mt-soft">' + miEsc(no) + '</p>' + ((p.done && !p.data) || (p.again && !p.done)
-        ? '<p class="mt-soft"><button type="button" class="mt-btn" data-rf="past-again"' + (p.done ? '>Try again' : ' aria-disabled="true">Reading again…') + '</button></p>' : ''));
+    // a thin line above it, as under the fold of the steps when the button for the twin does not stand between. Only a reading that failed can be tried again
+    if (no) return '<section class="mt-known rf-past' + (rfReplayButton() ? ' mt-next' : '') + '"><p class="mt-soft">' + miEsc(no) + '</p>' + ((p.done && !p.data) || (p.again && !p.done)
+        ? '<p class="mt-soft"><button type="button" class="mt-btn" data-rf="past-again"' + (p.done ? '>Try again' : ' aria-disabled="true">Reading again…') + '</button></p>' : '') + '</section>';
     // the sheet is painted every second, and with many faults the parts take a while
     const old = rfSince(p.read) >= RF_OLD_MS, of = JSON.stringify(t);
     if (!p.kept || p.kept.data !== p.data || p.kept.old !== old || p.kept.of !== of) p.kept = { data: p.data, old, of, parts: signOffPast.parts(t, p.data, old) };
-    return p.kept.parts.map((part, i) => {
-        const fold = 'how-' + part.key;
-        const head = '<h4>' + miEsc(part.title) + '</h4>', play = part.key === 'then' ? rfPlayButton(t) : '';
-        return wrap((play ? '<div class="mt-feed-top">' + head + play + '</div>' : head) + '<p class="mt-soft">' + miEsc(part.sub) + '</p><ul class="mt-log is-steps rf-next">' + part.lines.map(rfPastLine).join('') + '</ul>'
-            + '<details class="rf-steps"' + (p.folds[fold] ? ' open' : '') + '><summary data-rf="' + fold + '">' + miEsc(part.ask) + '</summary>'
-            + (part.how ? '<p class="mt-soft">' + miEsc(part.how) + '</p>' : '') + part.lines.map((l) => '<p class="mt-soft"><b>' + miEsc(l.label) + '</b> ' + miEsc(l.proof) + '</p>').join('') + '</details>', i);
-    }).join('');
+    const fold = (key, title, inner) => '<details class="rf-steps"' + (p.folds[key] ? ' open' : '') + '><summary data-rf="' + key + '">' + miEsc(title) + '</summary>' + inner + '</details>';
+    return p.kept.parts.map((part) => fold('part-' + part.key, part.title,
+        '<section class="mt-known rf-past"><div class="mt-feed-top"><p class="mt-soft">' + miEsc(part.sub) + '</p>' + (part.key === 'then' ? rfPlayButton(t) : '') + '</div>'
+        + '<ul class="mt-log is-steps rf-next">' + part.lines.map(rfPastLine).join('') + '</ul>'
+        + fold('how-' + part.key, part.ask, (part.how ? '<p class="mt-soft">' + miEsc(part.how) + '</p>' : '') + part.lines.map((l) => '<p class="mt-soft"><b>' + miEsc(l.label) + '</b> ' + miEsc(l.proof) + '</p>').join('')) + '</section>')).join('');
 }
 
-// "Show in the live twin" in the line of the first heading: the playback at that moment (maintenance.js). "Replay in the twin" runs the
+// "Show in the live twin" at the end of the first line of the first part: the playback at that moment (maintenance.js). "Replay in the twin" runs the
 // dot of this sign off again now. '' when the moment is not kept any more, or when this browser draws no twin
 function rfPlayButton(t) {
     const m = signOffPast.momentOf(t);
@@ -707,19 +703,18 @@ async function rfAskPast(t, again = false) {
     rfPaintSheet();
     // once, also after "Try again", and not for what is read again later by itself
     if (!later && rf.openId) rfAloud(signOffPast.notThis(rf.openTrace, my.data) || 'What was known then and what happened after can be read now.', true);
-    // the keyboard was on "Try again", which is gone now: it goes on from what came in its place
-    const next = held && data ? document.querySelector('#mt-journey .rf-past') : null;
-    if (next) {
-        next.tabIndex = -1;
-        next.focus({ preventScroll: true });
-    }
+    // the keyboard was on "Try again", which is gone now: it goes on from what came in its place, the title of the first part or a line
+    if (!held || !data) return;
+    const title = document.querySelector('#mt-journey [data-rf="part-then"]'), next = title || document.querySelector('#mt-journey .rf-past');
+    if (!title && next) next.tabIndex = -1;
+    if (next) next.focus({ preventScroll: true });
 }
 
 function rfPastClick(event) {
     const on = event.target.closest('[data-rf]'), key = on ? on.dataset.rf : '';
     if (key === 'past-again' && rf.past && rf.past.done) rfAskPast(rf.openTrace, true);
     else if (key === 'twin') rfPlay('play');
-    else if (key.startsWith('how-')) rf.past.folds[key] = !on.closest('details').open;
+    else if (/^(part|how)-/.test(key) && rf.past) rf.past.folds[key] = !on.closest('details').open;
 }
 
 rfBind();

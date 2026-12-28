@@ -515,7 +515,7 @@ test('the two parts of a journey from the list: the way back works before and af
     await open();
     assert.ok(!html().includes('Known at'), 'the answer of the one before is not used again');
     await p.around[1].ok(parts);
-    assert.match(html(), /<h4>Known at 9:28 pm<\/h4>/, 'on the clock of this browser, as the whole journey');
+    assert.match(html(), /<summary data-rf="part-then">Known at 9:28 pm\b/, 'on the clock of this browser, as the whole journey');
     assert.deepEqual([p.around.length, p.focused()], [2, 'back']);
     await p.press('[data-rf="back"]');
     assert.deepEqual([html().includes('Known at'), p.focused(), p.inner.scrollTop], [false, '2', 200]);

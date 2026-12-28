@@ -11215,13 +11215,18 @@ dialog.rf-sheet.is-closing::backdrop { animation: rf-fade-out 0.15s ease-in forw
 .rf-tree { margin: 8px 0 0; line-height: 1.4; }
 .rf-sheet-in [data-rf="again"] { margin-top: 12px; }
 .rf-replay span { flex: 1 1 180px; font-size: 14px; line-height: 1.4; color: var(--wg-soft); }
-/* the two past parts under it (rfPast): only their place. A narrow column for the clock or the name of the part, where a time of
+/* the time beside "True now", and the two past parts under it (rfPast), each in a fold like the one of the steps: only their place. One
+   thin line stands between two folds. A narrow column for the clock or the name of the part, where a time of
    another day takes two lines, and room for the scrollbar from the start, so no line moves when they arrive */
 .mt-known .rf-next { margin: 8px 0; }
 .rf-past .mt-log { grid-template-columns: 13px 88px minmax(0, 1fr); }
 .rf-past .rf-steps[open] { padding-bottom: 9px; }
 .rf-past em { white-space: normal; }
-.rf-past .mt-feed-top h4 { margin: 0; }
+.mt-known .mt-feed-top :is(h4, p) { margin: 0; }
+.mt-known .mt-feed-top h4 + p { margin-left: auto; }
+.rf-steps + .rf-steps { margin-top: 0; border-top: 0; }
+.rf-steps > .mt-known { margin-top: 0; }
+.rf-past > .rf-steps { border-bottom: 0; }
 .rf-sheet-in { scrollbar-gutter: stable; }
 /* the readings at the moment of the incident, in the colours of the Hardware page: the name sits over the value, two boxes
    in a row, and four in a row once the section is wide enough to give each box 80px */
