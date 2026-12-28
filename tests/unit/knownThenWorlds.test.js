@@ -16,6 +16,11 @@ const vm = require('node:vm');
 const DB = require.resolve('../../backend/core/db');
 require.cache[DB] = { id: DB, filename: DB, loaded: true, exports: { all: (sql, params, done) => done(new Error('the main pool was asked')) } };
 const past = require('../../backend/features/trace/signOffPast');
+// a sign off that is still running has no row yet, only the server knows of it
+const store = require('../../backend/features/trace/traceStore');
+let running = [];
+store.unrecorded = (from, to) => running.filter((v) => v.t >= from && v.t <= to).length;
+store.unanswered = () => 0;
 
 const read = (name) => fs.readFileSync(path.join(__dirname, '..', '..', 'frontend', 'admin', 'js', `${name}.js`), 'utf8');
 const page = vm.createContext({ console, maintenanceTwinPlan: {}, document: { getElementById: () => null, querySelector: () => null }, window: {}, maintenanceDependencies: require('../../backend/features/maintenance/dependencies') });
@@ -122,13 +127,15 @@ function kiosk(seed) {
     });
     // the other visitors of the day. saved: the truth. lost: it was saved and its journey is not on record. The daily limit is no fault.
     // In every third kiosk only its
-    // faults keep a sign off from being saved. They have numbers of their own, and none comes within ten seconds of one of the sign offs above, so who is who is never a question
+    // faults keep a sign off from being saved, and in every third one many fail. They have numbers of their own, and none comes within ten seconds of one of the sign offs above, so who is who is never a question
     const guess = numbers(seed + 5000), visitors = signOffs.map((sign) => ({ t: sign.received_at.getTime(), saved: !!sign.feedback_id, sign })), own = visitors.map((v) => v.t);
     for (let t = START + 10 * MIN, i = 1; t < START + LONG; t += Math.round((guess() < 0.3 ? 0.4 + guess() : 2 + guess() * 14) * MIN), i++) {
-        const saved = !bad('database', t) && !bad('save', t) && guess() > (seed % 3 ? 0.1 : 0), limit = guess() < 0.04, lost = saved && guess() < 0.15;
+        const saved = !bad('database', t) && !bad('save', t) && guess() > [0, 0.1, 0.4][seed % 3], limit = guess() < 0.04, lost = saved && guess() < 0.15;
         if (own.some((o) => Math.abs(o - t) < 10 * SEC)) continue;
         visitors.push({ t, saved, lost, limit, id: 1000 + i });
     }
+    // and one that came in while the sign off was running, and was answered after it
+    own.forEach((t, i) => { if (guess() < 0.4) visitors.push({ t: t + 30, saved: !bad('database', t + 30) && !bad('save', t + 30) && guess() > 0.5, id: 5000 + i }); });
     visitors.sort((a, b) => a.t - b.t);
     return { truth, health, walks, snaps, faults, events: events.map((e, i) => ({ ...e, id: i + 1 })), signOffs, visitors };
 }
@@ -171,7 +178,8 @@ function database(w, sign, { until = Infinity, broken = null } = {}) {
 
 const plain = (v) => JSON.parse(JSON.stringify(v)); // as the page gets it
 const rowOf = (sign) => ({ ...plain(sign), wall2d_ms: null, wall3d_ms: null });
-async function answer(w, sign, options) {
+async function answer(w, sign, options = {}) {
+    running = w.visitors.filter((v) => !v.lost && !v.limit && v.sign !== sign && v.t <= options.until && v.t + ANSWER_MS > options.until);
     return plain(await past.around(`t${sign.id}-${sign.received_at.getTime()}`, { ask: database(w, sign, options), now: () => START + 3 * DAY, keep: () => ({ database: 30, kiosk: 30, walk: 8, snap: 8, faults: 90 }) }));
 }
 const whole = new Map(), withAll = async (w, sign) => { if (!whole.has(sign)) whole.set(sign, await answer(w, sign)); return whole.get(sign); }; // read once for all three rules
@@ -225,12 +233,10 @@ test('the other sign offs that were not saved are the ones of the made up kiosk,
         const row = then.length - 1 - then.findLastIndex((v) => v.saved), missed = later.filter((v) => !v.saved).length;
         assert.deepEqual([before.n, after.n], [row, missed], name);
         // amber: three in a row, with this sign off among them, and one of the part itself
-        const runs = [[]];
-        for (const v of real.filter((x) => x.t <= end)) if (v.saved) runs.push([]); else runs[runs.length - 1].push(v);
-        const three = (part, upTo) => runs.some((run) => { const list = run.filter((v) => v.t <= upTo); return list.length >= 3 && list.some((v) => part.includes(v)); });
-        assert.deepEqual([before.warns, after.warns], [row > 0 && three(then.slice(-row), T), three(later, end)], name);
+        const three = (part, list) => { const runs = [[]]; for (const v of list) if (v.saved) runs.push([]); else runs[runs.length - 1].push(v); return runs.some((run) => run.length >= 3 && run.some((v) => part.includes(v))); };
+        assert.deepEqual([before.warns, after.warns], [three(row ? then.slice(-row) : [], real.filter((v) => v.t + ANSWER_MS <= T)), three(later, real.filter((v) => v.t <= end))], name);
         const [first, second] = page.past.parts(rowOf(sign), around), { one } = first;
-        for (const [part, n] of [[first, row], [second, missed]]) assert.ok(n ? /sign offs? (before it )?(was|were) not saved/.test(part.short) && (n === 1 || part.short.includes(`${n} `)) : !/sign offs? .*not saved/.test(part.short.replace('this sign off was not saved', '')), `${name}, ${n}: ${part.short}`);
+        for (const [part, n] of [[first, row], [second, missed]]) assert.ok(n ? !/no (open |other )?fault/.test(part.short) && /sign offs? (before it )?(was|were) not saved/.test(part.short) && (n === 1 || part.short.includes(`${n} `)) : !/sign offs? .*not saved/.test(part.short.replace('this sign off was not saved', '')), `${name}, ${n}: ${part.short}`);
         if (one) { // the folded line of a usual day speaks about both parts
             count.usual++;
             const known = w.faults.some((f) => { const e = w.events.filter((x) => x.fault === f && x.type !== 'verdict' && x.look <= T).pop(); return e && e.type !== 'resolved'; }), found = w.events.some((e) => ['opened', 'reopened'].includes(e.type) && e.look > T && e.t <= end);
