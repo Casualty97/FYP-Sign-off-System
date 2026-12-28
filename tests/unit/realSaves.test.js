@@ -293,6 +293,9 @@ test('the page does not say that visitors can sign off while the newest real one
     assert.equal(open.text, 'Visitors may not be able to sign off: the newest 3 sign offs have no save on record.');
     assert.equal(open.dot, 'No save on record');
     assert.deepEqual(mv.bandAct({ signoffs: true }), { act: 'signoffs', label: 'View the sign offs', inc: '', step: '' });
+    // an open fault keeps the button, one that is over needs nobody
+    assert.deepEqual([null, 'offer', 'over'].map((fix) => mv.bandAct({ signoffs: true, fault: { id: 4, fix } }).act), ['show-fault', 'show-fault', 'signoffs']);
+    assert.equal(mv.bandAct({ fault: { id: 4, fix: 'over' } }).label, 'See what happened');
     assert.match(verdict(answer({ saves: { ...FAILED, first: FAILED.last } })).sub, /^They came at 1:59 pm\./i);
     assert.match(verdict(answer({ saves: { ...FAILED, readAt: iso(NOW - 4 * MIN) } })).sub, /This was last read at 1:56 pm\./i);
     // three on Friday evening, seen on Tuesday

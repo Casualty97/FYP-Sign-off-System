@@ -286,8 +286,8 @@ const maintenanceVerdict = (() => {
         if (calmNow && !listed && o.openFaults === null) v.sub += ' Whether a fault is open could not be read just now.';
         // what the page knows about the kiosk server's own fault, for the map and the live twin: 'down', 'back' or ''
         v.kiosk = !kiosk ? '' : back ? 'back' : 'down';
-        // real: the sentence that stands in front of the small line. The band (mtBandExtra) and the Dashboard (answer) put it there, so
-        // no line of another fact can drop it. grey: nothing is known to be wrong, and green would say that all is well
+        // real: the sentence about the sign offs. The band (mtBandExtra) and the Dashboard (answer) put it into the small line (lineOf),
+        // so no line of another fact can drop it. grey: nothing is known to be wrong, and green would say that all is well
         v.real = told ? '' : real.text;
         v.base = v.s;
         v.grey = v.s === 'ok' && !!v.real;
@@ -296,6 +296,10 @@ const maintenanceVerdict = (() => {
         if (((opts && opts.checking) || (o && o.checking)) && !(opts && opts.failed) && ['ok', 'meant', 'off'].includes(v.s)) Object.assign(v, { s: 'checking', pill: 'Checking', icon: 'refresh', sub: 'Checking the five steps now.' });
         return v;
     }
+
+    // The small line belongs to the headline. When that names another fact, the sign offs come after it, or the "it" of that fact
+    // would mean them
+    const lineOf = (v, sub, real, other) => (other || ['warn', 'fault', 'fixing'].includes(v.base || v.s) ? [sub, real] : [real, sub]).filter(Boolean).join(' ');
 
     // The page on the wall as the band says it, null when there is nothing to say: it runs, it is not known, or nobody
     // needs it now. quiet: an admin marked its alarm as false, so it only gets the line under a sentence that stays calm. Only
@@ -338,7 +342,8 @@ const maintenanceVerdict = (() => {
     const FIX_ACT = { offer: 'Look at the fix', running: 'Follow the fix', over: 'See what happened', test: 'Show the test incident' };
     function bandAct(f) {
         const to = (part, act, label) => (part.away === false ? null : { act, label, inc: part.id === undefined ? '' : String(part.id), step: part.step || '' });
-        if (f.fault) return to(f.fault, 'show-fault', FIX_ACT[f.fault.fix] || 'Show the next step');
+        // a fault that is over needs nobody, so the way to the sign offs stands first
+        if (f.fault && !(f.signoffs && f.fault.fix === 'over')) return to(f.fault, 'show-fault', FIX_ACT[f.fault.fix] || 'Show the next step');
         if (f.step) return to(f.step, 'show-step', 'Show the next step');
         if (f.change) return to(f.change, 'show-policy', 'Look at the change');
         if (f.ended && !f.signoffs) return to(f.ended, 'show-fault', 'See how it ended');
@@ -525,6 +530,6 @@ const maintenanceVerdict = (() => {
         return text + 'no test sign off was tried after it.';
     }
 
-    return { STEP, NAME, ABOUT, PART, stepsFor, KIOSK_DOWN, KIOSK_BACK, closedText, signOffs, verdict, bandAct, chips, cards, nodes, msText, when, fixLevel, fixProof };
+    return { STEP, NAME, ABOUT, PART, stepsFor, KIOSK_DOWN, KIOSK_BACK, closedText, signOffs, verdict, lineOf, bandAct, chips, cards, nodes, msText, when, fixLevel, fixProof };
 })();
 // <Jun Kai end>

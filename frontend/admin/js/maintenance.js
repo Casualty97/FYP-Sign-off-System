@@ -294,7 +294,7 @@ function mtPaint() {
     if (!mt.built || !incidentsPageOpen()) return;
     const E = mt.el, o = mt.failed ? null : mt.overview, v = mtVerdict();
     // the band is read out when it changes, so it is only written when the words changed
-    let said = typeof mtBandExtra === 'function' ? mtBandExtra(v) : { text: v.text, sub: escapeHtml([v.real, v.sub].filter(Boolean).join(' ')) };
+    let said = typeof mtBandExtra === 'function' ? mtBandExtra(v) : { text: v.text, sub: escapeHtml(maintenanceVerdict.lineOf(v, v.sub, v.real)) };
     // a new overview can end the panel or change its state
     mt.localMode = maintenanceLocal.judge(mt.localMode, mt.localVotes, mtLocalSigns());
     // while the database does not work, a path check that passed before it stopped must not read as all working

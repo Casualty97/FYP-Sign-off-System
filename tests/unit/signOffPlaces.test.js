@@ -102,6 +102,7 @@ const SERVER = {
     'it is back up': { answers: true, incident: { ...KIOSK, look: 'gone' } }, 'its check is too old': { answers: null }
 };
 const OTHERS = { 'nothing else': [[], []], 'the wall screen stopped': [[], []], 'an alert': [[], [{ id: 'x', severity: 'high', title: 'Few pledges', message: 'Only 2 today.' }]], 'the CPU is high': [[CPU], []], 'the disk fills up': [[DISK], []],
+    'the CPU is fine again': [[{ ...CPU, look: 'gone' }], []], 'a save fault is over': [[{ ...stepFault('save', 'down'), signOff: true, look: 'gone' }], []],
     'a fault that just ended': [[], [], [{ ...stepFault('save'), id: 5, status: 'resolved', look: null, resolved_at: iso(NOW - 3 * MIN), closing: { reason: 'quiet' } }]] };
 
 function statusOf({ change, open, ages, saves, server: { answers, incident: down }, wall, incidents }) {
@@ -128,6 +129,7 @@ test('every place says the same about the newest sign offs, whatever else is goi
         for (const [checked, change] of Object.entries(PATHS)) for (const [opening, open] of Object.entries(OPEN)) for (const [tabs, ages] of Object.entries(TABLETS)) {
             // beside another fact that needs a look, only the checks that gave an answer, or this runs for a minute
             if (other !== 'nothing else' && (change.run || change.at || FAULT.includes(checked))) continue;
+            if (other === 'a save fault is over' && OWN[checked]) continue; // the step still needs a look, so its fault is not over
             const own = OWN[checked], fault = FAULT.includes(checked), blank = BLANK.includes(checked);
             let fine = null;
             for (const [name, a] of Object.entries(ANSWERS)) {
@@ -193,6 +195,10 @@ test('every place says the same about the newest sign offs, whatever else is goi
                     if (!inHead) assert.equal(times(text), unknown ? 0 : 1, `${at}: the ${place} says: ${text}`);
                     else assert.equal(text.toLowerCase().split(a.warns).length - 1, 1, `${at}: the ${place} says: ${text}`);
                 }
+                // the small line belongs to the headline: when that names another fact, the sign offs come after everything about it
+                const own1 = /^(The sign off checks passed|It is not known if visitors can sign off.*|The kiosk is closed by .*)\.$/.test(said.band.head);
+                if (times(said.band.line)) tally(own1 ? 'first in the line' : 'last in the line'), assert.ok(own1 ? said.band.line.startsWith(a.text) : said.band.line.endsWith(a.text), `${at}: the band says: ${sees(said.band)}`);
+                if (['warn', 'fault', 'fixing'].includes(run('dashboardWidgets.answer() && maintenanceVerdict.verdict(status, {}).s')) && !incidents.length && !alerts.length && times(said.dashboard.line)) assert.ok(said.dashboard.line.endsWith(a.text), `${at}: the Dashboard says: ${sees(said.dashboard)}`);
                 if (!inHead) for (const tip of [said.header.line, away.tip]) assert.equal(times(tip), unknown ? 0 : 1, `${at}: the header says: ${tip}`);
                 if (speaks || own === 'warn' || (warns && !own)) assert.equal(times(said.step.line), 1, `${at}: the step says: ${said.step.line}`);
                 // the cards of the kiosk server, of the CPU, of a tablet, of a slow database and of the step that fails. The one of the database says that the save is not checked
@@ -227,6 +233,13 @@ test('every place says the same about the newest sign offs, whatever else is goi
                     assert.ok(cards.every((c) => c.tone !== 'bad'), at);
                     if (said.band.tone === 'off' && a.n && !incidents.length) tally('with the button to the list'), assert.deepEqual([button.hidden, button.textContent], [false, 'View the sign offs'], at);
                 }
+                // a fault that is over needs nobody: the pill says it, no sentence, and the button leads to the sign offs
+                if (incidents.length && incidents.every((i) => i.look === 'gone') && server === 'the kiosk server works' && said.band.tone === 'off' && !byId('mt-pill').hidden) {
+                    tally('beside a fault that is over');
+                    assert.equal(byId('mt-pill-word').textContent, 'Fault is over', at);
+                    assert.doesNotMatch(said.band.line, /last fault/, at);
+                    if (a.n && isOpen) assert.equal(button.textContent, 'View the sign offs', at);
+                }
                 if (!isOpen && a.n) tally('told while the kiosk is closed');
             }
         }
@@ -237,7 +250,7 @@ test('every place says the same about the newest sign offs, whatever else is goi
     // a test incident stands beside any of these answers, so it does not say that nothing is wrong
     assert.equal(run('miEffect({ test: true })[0]'), 'This is a test incident. It reports no fault.');
     t.diagnostic(`${mixes} mixes: ${Object.entries(seen).map(([name, n]) => `${n} ${name}`).join(', ')}`);
-    assert.equal(Object.keys(seen).length, 7);
+    assert.equal(Object.keys(seen).length, 10);
 });
 
 test('a database that does not answer now is told first, and the sign offs beside it', async () => {

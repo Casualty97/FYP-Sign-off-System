@@ -1313,7 +1313,7 @@ function mtBandExtra(v) {
         const other = v.back || (v.alone && base === 'warn') || (disk && !real.some((i) => i.detector === 'disk')) ? 'Another ' : '', word = !over ? 'Fault open' : real.every((i) => miIsOver(i)) ? 'Fault is over' : 'Incident open';
         if (real.length) pill = other + (other ? miLower(word) : word);
         else if (open.length) pill = 'Test incident';
-        if (over && base === 'ok' && !busy && !disk) sub = (miLook(real[0]) === 'gone' ? 'The newest check did not find the last fault any more. ' + (miAtTablets(real[0]) ? miAtTablets(real[0]) + ' ' : '') : 'The last fault was found ' + miEsc(miAt(real[0].last_seen_at)) + (miWhyOld(real[0]) ? '. ' + miEsc(miWhyOld(real[0])[0]) : ' and has not been checked lately.') + ' ') + sub;
+        if (over && base === 'ok' && !busy && !disk) sub = (miLook(real[0]) === 'gone' ? (v.real ? '' : 'The newest check did not find the last fault any more. ') + (miAtTablets(real[0]) ? miAtTablets(real[0]) + ' ' : '') : 'The last fault was found ' + miEsc(miAt(real[0].last_seen_at)) + (miWhyOld(real[0]) ? '. ' + miEsc(miWhyOld(real[0])[0]) : ' and has not been checked lately.') + ' ') + sub;
     }
     // an Operating Hours save closed the kiosk: a System Admin undoes it or keeps it
     const policy = base === 'meant' && !busy ? miPolicyBand(v) : null;
@@ -1324,8 +1324,7 @@ function mtBandExtra(v) {
     const own = v.alone || v.byAdmin || v.warns || policy || disk;
     const first = named && !miDone(named) ? named : miOpen().find((i) => (v.step ? !i.test && miStepOf(i) === v.step : v.link === 'tablets' ? known && !i.test && i.detector === 'tablets' && !miLook(i) : !own && (known || v.open)));
     const go = { first, step: v.step, back, disk: !!disk };
-    // the sign offs of visitors stand in front, whatever the line says
-    const line = () => (v.real ? miEsc(v.real) + ' ' : '') + sub;
+    const line = () => maintenanceVerdict.lineOf(v, sub, miEsc(v.real || ''), !!back || text !== v.text);
     if (policy) {
         // v.note: the kiosk server is not running now, which the policy words do not say
         text = policy.text; sub = (v.note ? miEsc(v.note) + ' ' : '') + policy.sub;
