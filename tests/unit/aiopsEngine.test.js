@@ -675,7 +675,7 @@ test('one outage has one length: the question every 10 seconds tells its first a
             await quietly(async () => {
                 await s.minutes(6);
                 const t0 = s.now(), at = (n) => (n === null ? null : t0 + n * S);
-                if (since !== null) outage = { since: at(since), until: until !== null && until < 60 ? at(until) : null, failures: 20, timedOut: 0, message: 'ECONNREFUSED', pathFailures: 1, lastFailedAt: at(since) };
+                if (since !== null) outage = { since: at(since), until: until !== null && until < 60 ? at(until) : null, failures: 20, timedOut: 0, message: 'ECONNREFUSED', pathFailures: 1, stretches: [], lastFailedAt: at(since) };
                 if (since < 0 && until < 0) await s.runner.runNow(); // written when it ended
                 s.world.dbDown = true;
                 await failMinutes(s, 3);
@@ -697,7 +697,7 @@ test('what came after the first answer and before the check that saw it still be
         await quietly(async () => {
             await s.minutes(6);
             const t0 = s.now(), until = t0 + 188 * 1000;
-            outage = { since: t0 + 22 * 1000, until: null, failures: 40, timedOut: 40, message: 'x', lastFailedAt: t0 + 180 * 1000, pathFailures: 1 };
+            outage = { since: t0 + 22 * 1000, until: null, failures: 40, timedOut: 40, message: 'x', lastFailedAt: t0 + 180 * 1000, pathFailures: 1, stretches: [] };
             s.world.dbDown = true;
             await failMinutes(s, 3);
             s.world.dbDown = false;
@@ -719,7 +719,7 @@ test('an outage that both the checks and the question saw is one incident, and n
         await quietly(async () => {
             await s.minutes(6);
             const since = s.now() + 8000;
-            outage = { since, until: null, failures: 40, timedOut: 0, message: 'ECONNREFUSED', lastFailedAt: s.now() + 170000, pathFailures: 1 };
+            outage = { since, until: null, failures: 40, timedOut: 0, message: 'ECONNREFUSED', lastFailedAt: s.now() + 170000, pathFailures: 1, stretches: [] };
             s.world.dbDown = true;
             await failMinutes(s, 3);
             s.world.dbDown = false;
