@@ -3,7 +3,7 @@
 // (burst.js, health/checks.js and core/log.js). The rows of the table: burst.test.js, the whole way: burstRules.test.js. Run: npm run test:unit
 // <Jun Kai start>
 const test = require('node:test'), assert = require('node:assert/strict'), fs = require('fs'), os = require('os'), path = require('path');
-const { answerFor } = require('../../backend/features/maintenance/burstRules'), { createBurst, SENT_SQL, FAILED_SQL } = require('../../backend/features/maintenance/burst');
+const { answerFor } = require('../../backend/features/maintenance/burstRules'), { createBurst, SENT_SQL, FAILED_SQL, TRIES_SQL } = require('../../backend/features/maintenance/burst');
 const { ofRow, WORDS } = require('../../backend/features/email/state');
 const MIN = 60000, NOW = Date.parse('2026-12-28T06:00:00Z'), GB = 1024 ** 3, ago = (m) => NOW - m * MIN; // 2:00 pm in Singapore
 const kind = (part, count, m, code = null) => ({ line: `about ${part}`, count, part, at: ago(m), code });
@@ -115,13 +115,16 @@ test('the database is asked about emails only when lines are about the email, an
     const quiet = reads([EVENT('error', 'x', 1)]), mails = reads([EVENT('error', 'Error details: x', 1, 'EAUTH')]), span = (m) => [new Date(ago(m)), new Date(NOW)];
     await quiet.ask(); await mails.ask();
     assert.deepEqual(quiet.asked.map(([name]) => name).sort(), ['free', 'open', 'ping']);
-    assert.deepEqual(Object.fromEntries(mails.asked.filter(([, given]) => given)), { sent: span(20), failed: span(25), tries: span(20) });
+    assert.deepEqual(Object.fromEntries(mails.asked.filter(([, given]) => given)), { sent: [span(20)[0], ...span(20)], failed: span(25), tries: span(20) });
 });
 test('an incident that opened again still knows the emails of its first time', async () => {
-    const events = [EVENT('error', 'x', 3, 'PROTOCOL_CONNECTION_LOST'), EVENT('error', 'Error details: x', 70, 'EAUTH')], rows = async (sql) => (sql === SENT_SQL ? [{ first: new Date(ago(60)), last: new Date(ago(60)) }] : sql === FAILED_SQL ? [{ id: 812, n: 2 }] : []);
+    const events = [EVENT('error', 'x', 3, 'PROTOCOL_CONNECTION_LOST'), EVENT('error', 'Error details: x', 70, 'EAUTH')], asked = {}, rows = async (sql, params) => ((asked[sql] = params), sql === SENT_SQL ? [{ first: null, last: new Date(ago(60)) }] : sql === FAILED_SQL ? [{ id: 812, n: 2 }] : []);
     const burst = createBurst({ now: () => NOW, events: () => events, traced: () => true, login: async () => {}, ping: async () => 12, free: async () => GB, open: async () => [], test: () => null, mail: () => ({ ...ofRow({ status: 'warn', summary: WORDS.ready }), at: ago(1) }), rows });
-    const said = await burst.forIncident({ id: 1, detector: 'logs', kind: 'burst', status: 'open', evidence: {}, opened_at: new Date(ago(75)) });
+    const said = await burst.forIncident({ id: 1, detector: 'logs', kind: 'burst', status: 'open', evidence: {}, opened_at: new Date(ago(75)) }, [['opened', 75], ['resolved', 50], ['reopened', 9]].map(([type, m], id) => ({ id, type, at: new Date(ago(m)).toISOString() })));
     assert.deepEqual([said.row, said.step.text.slice(0, 17), said.others[0].part], [4, 'Open sign off 812', 'database']);
+    assert.deepEqual([asked[SENT_SQL], asked[FAILED_SQL], asked[TRIES_SQL]].map((params) => params.map((t) => (NOW - t) / MIN)), [[9, 75, 0], [80, 0], [9, 0]], 'that others went out says something only since it opened again');
+    const gone = (left) => answer([db(9, 3)], { mail: 'not-set-up', left, lines: { total: 9, from: ago(3), to: ago(3), kinds: [db(9, 3)], email: { at: ago(70), line: 'x', half: 'login', code: null, staffAt: 0 }, failedLoginAt: null } });
+    assert.deepEqual([gone(0).step.text, gone(2).step.text.slice(0, 4)], ['Nothing to repair.', 'Give'], 'no mail account and no email that waits');
 });
 test('each try is judged by its own line, not by a newer one', async () => {
     const lines = [EVENT('error', 'Error details: x', 1, 'EMESSAGE'), EVENT('error', 'Error details: x', 4, 'EAUTH')], rows = async (sql) => (sql === SENT_SQL ? [{ first: new Date(ago(9)), last: new Date(ago(9)) }] : sql === FAILED_SQL ? [] : [{ id: 812, at: new Date(ago(4)), settled: 0 }]);
