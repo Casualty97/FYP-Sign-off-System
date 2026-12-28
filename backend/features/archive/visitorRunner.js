@@ -635,9 +635,22 @@ async function filesToExpire(keepFiles, now = new Date()) {
     return rows.filter((row) => schedule.filesExpired(keepFiles, row.finished_at, now));
 }
 
+// <Jun Kai start>
+// After a save of the settings (by is a person) a fault here is no "could not save": the timer deletes these files later
+async function expireFiles(keepFiles, now = new Date(), by = 'system', req = null) {
+    try {
+        return await expireDue(keepFiles, now, by, req);
+    } catch (error) {
+        if (by === 'system') throw error;
+        console.error('Visitor archive: old files are not deleted yet:', error.message);
+        return { count: 0, bytes: 0 };
+    }
+}
+// <Jun Kai end>
+
 // Deletes those zips; one on a drive that is not plugged in is skipped and tried again at the next tick.
 // by / req: who the audit log names ('system' for the scheduler). Returns { count, bytes } of the deleted files.
-async function expireFiles(keepFiles, now = new Date(), by = 'system', req = null) {
+async function expireDue(keepFiles, now, by, req) {
     let count = 0;
     let bytes = 0;
     for (const row of await filesToExpire(keepFiles, now)) {

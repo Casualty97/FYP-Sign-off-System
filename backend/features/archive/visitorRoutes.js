@@ -286,9 +286,8 @@ router.put('/settings', auth.requireAuth, auth.requireAdmin, async (req, res) =>
         settingsStore.write(settings);
         logAudit('VISITOR_ARCHIVE_SETTINGS', req.session.user.username, 'visitor_archive', 'settings', req);
         if (!expiring.length) return res.json({ success: true, settings, warnings });
-        // the settings are saved by now, so a fault here is no "could not save": the timer deletes these files later
-        const expired = await runner.expireFiles(settings.keepFiles, now, req.session.user.username, req).catch((error) => { console.error('Visitor archive: old files are not deleted yet:', error.message); return { count: 0, bytes: 0 }; });
-        expired.left = Math.max(0, expiring.length - expired.count);
+        const expired = await runner.expireFiles(settings.keepFiles, now, req.session.user.username, req);
+        expired.left = Math.max(0, expiring.length - expired.count); // <Jun Kai/> the timer deletes these later
         viewCache = null;
         res.json({ success: true, settings, expired, warnings });
     } catch (error) { fail(res, error, 'settings save'); }
