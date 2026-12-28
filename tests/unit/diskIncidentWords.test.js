@@ -88,10 +88,10 @@ test('a disk over 90 % says the speed of the newest 24 hours too while the incid
 });
 
 test('a rise that the averages do not show any more is told by the time that is left, and it says when the newest hours brought little', () => {
-    const ask = (used, total) => {
+    const ask = (used, total, totalGb = total) => {
         const points = Array.from({ length: 30 * 24 }, (_, i) => ({ t: SAT - (30 * 24 - i) * HOUR, v: Math.round(used((30 * 24 - i) / 24) * 10) / 10 })), series = points.slice(-7 * 24).map((p) => ({ t: p.t, v: p.v / total * 100 }));
         const now = SAT - 10 * MINUTE;
-        return { page: { ...atNow(diskOutlook(points, total, now), now), points }, ...detectors.runAll({ now, disk: { points, totalGb: total, percent: series.at(-1).v, readAt: now }, driftSeries: { memory: [], disk: series } }, { detectors: { ...off, drift: { enabled: true, sensitivity: 3 } } }) };
+        return { page: { ...atNow(diskOutlook(points, total, now), now), points }, ...detectors.runAll({ now, disk: { points, totalGb, percent: series.at(-1).v, readAt: now }, driftSeries: { memory: [], disk: series } }, { detectors: { ...off, drift: { enabled: true, sensitivity: 3 } } }) };
     };
     // 4 GB a day, and 20 GB were cleaned up 2 days ago: the forecast still says that it is full within 14 days
     const cleaned = ask((d) => 235 - 4 * d + (d > 2 ? 20 : 0), 250), told = cleaned.says[RISE];
@@ -109,6 +109,9 @@ test('a rise that the averages do not show any more is told by the time that is 
     // 5 GB are free and only the first half of the last day brought something: the title says that, not the 100 days of the forecast
     const nearly = ask((d) => 245 - 0.05 * d - 0.37 * Math.max(0, Math.min(1, 2 * d - 1)), 250);
     assert.equal(nearly.says[RISE].title, 'Disk use went up by less than 1 GB in 24 hours', nearly.page.left.text);
+    // the same while the size of the disk is not known: in percent
+    const bare = ask((d) => 96.5 - 0.01 * d - 0.35 * Math.max(0, Math.min(1, 2 * d - 1)), 100, null);
+    assert.equal(bare.says[RISE].title, 'Disk use went up by less than 1 % in 24 hours');
     // a copy is told once: as not counted yet, and once its day is over as the jump that is no part of the growth
     const copied = (hoursAgo) => { const { page } = ask((d) => 460 - 0.2 * d - (d > hoursAgo / 24 ? 30 : 0), 500), full = detectors.detectDisk({ points: page.points, totalGb: 500, percent: 92, now: SAT - 10 * MINUTE }); return [page.lately.told, full.explanation]; };
     const [first, later] = [copied(5), copied(20)];
@@ -196,5 +199,7 @@ test('an incident that only stays open is told by the pages as well, and one tha
     says = { [RISE]: { title: 'Disk may be full in about 5 days', explanation: 'Too few. The newest one is 85 %.', value: 85 } };
     assert.deepEqual(await checks(2), [3, 'Disk may be full in about 5 days', 85, 85]);
     assert.equal((await store.listOpen())[0].evidence.shape, 'climb');
+    says[RISE].value = 85.4; // the text says 85 % for both
+    assert.deepEqual(await checks(2), [4, 'Disk may be full in about 5 days', 85.4, 85.4]);
 });
 // <Jun Kai end>
