@@ -126,6 +126,8 @@ const deleteRecords = (ids = [1, 2, 3]) => new Promise((resolve) => { deletedCou
 // a slow PC is no long wait: the clock of the waits stands still
 const clockStands = (t) => { const now = performance.now(); t.mock.method(performance, 'now', () => now); };
 const signOffs = () => db.rows('SELECT id FROM feedback').length;
+// after a lost turn nobody knows whose time stands there, so it stays, and the records wait until it is 10 seconds old
+const anHourLater = () => db.exec("UPDATE visitor_archives SET file_deleted_at = datetime(file_deleted_at, '-1 hour')");
 
 test('a deletion that takes long: the file is not deleted, and the answer says why', async () => {
     const id = await saved();
@@ -275,6 +277,44 @@ test('the turn is lost right before the file goes: the time is new, so the recor
     assert.deepEqual([(await removeFile(other, { there: 3 })).status, signOffs(), zips()], [409, 0, 1]);
 });
 
+test('another admin deletes the same file after the turn was lost: the older time does not come back over the new one', async (t) => {
+    const leftFiles = require('../../backend/features/archive/leftFiles'), whose = leftFiles.whose, rm = fs.promises.rm;
+    const id = await saved();
+    let goOn, reads, second, begin, finish;
+    const reading = new Promise((resolve) => { reads = resolve; }), slow = new Promise((resolve) => { goOn = resolve; });
+    const removes = new Promise((resolve) => { begin = resolve; }), held = new Promise((resolve) => { finish = resolve; });
+    t.mock.method(leftFiles, 'whose', async (...all) => { if (!second) { reads(); await slow; } return whose(...all); });
+    t.mock.method(fs.promises, 'rm', async (...all) => { begin(); await held; return rm(...all); });
+    const first = removeFile(id, { there: 3 });
+    await reading;
+    db.names.clear(); // its connection is gone
+    second = removeFile(id, { there: 3 });
+    await removes; // the second one deletes the file now, and nothing says yet that it is deleted
+    goOn();
+    const lost = await first;
+    const [{ file_state: state, file_deleted_at: at }] = db.rows('SELECT file_state, file_deleted_at FROM visitor_archives WHERE id = ?', id);
+    finish();
+    assert.deepEqual([lost.status, state, /^20/.test(at), (await second).status, zips()], [409, 'present', true, 200, 0]);
+    assert.deepEqual([(await deleteRecords()).status, signOffs()], [409, 3]);
+});
+
+test('the keep time takes the file while an admin has the turn: its time stays, so the records do too', async () => {
+    const id = await saved();
+    db.before = (sql) => {
+        if (!/^UPDATE visitor_archives SET file_deleted_at = UTC/.test(sql)) return null;
+        db.before = (next) => {
+            if (!/^SELECT .*FROM visitor_archives/.test(next)) return null;
+            db.before = () => null;
+            fs.rmSync(path.join(ZIPS, fs.readdirSync(ZIPS).find((name) => name.endsWith('.zip'))));
+            db.exec("UPDATE visitor_archives SET file_state = 'expired'");
+            return null;
+        };
+        return null;
+    };
+    assert.deepEqual([(await removeFile(id, { there: 3 })).status, stateOf(id), zips()], [409, 'expired', 0]);
+    assert.deepEqual([(await deleteRecords()).status, signOffs()], [409, 3]);
+});
+
 test('MySQL says nothing for 25 seconds after Delete was pressed: the ten seconds count from the request', async (t) => {
     for (const [waited, stays] of [[27, 3], [0, 0]]) {
         const id = await saved();
@@ -335,6 +375,7 @@ test('the connection that keeps the turn says nothing any more: nobody waits for
         db.before = (sql) => (/IS_USED_LOCK/.test(sql) ? errorOf('PROTOCOL_SEQUENCE_TIMEOUT') : null);
         assert.deepEqual([(await work()).status, signOffs(), zips()], [409, 3, 1]);
         assert.deepEqual(db.asked.filter(({ sql }) => /IS_USED_LOCK/.test(sql)).map(({ timeout }) => timeout), [5000]);
+        anHourLater();
     }
     db.before = () => null;
 });
@@ -345,6 +386,8 @@ test('the connection that keeps the turn breaks: nothing is deleted without a tu
     cut(/^SELECT id, created_at FROM feedback WHERE id IN/);
     const file = await removeFile(id, { there: 3 });
     assert.deepEqual([file.status, file.body.error, zips()], [409, 'The connection to the database broke, so nothing was deleted. Try again.', 1]);
+    assert.deepEqual([(await deleteRecords()).message.slice(0, 19), signOffs()], ['A few seconds ago s', 3]);
+    anHourLater();
     cut(/^DELETE FROM feedback/);
     assert.deepEqual([(await deleteRecords()).status, signOffs(), zips()], [409, 3, 1]);
     assert.deepEqual([await deleteRecords(), signOffs()], [3, 0], 'and the next try works');

@@ -23,7 +23,8 @@ async function inTurn(work, waitMs, busy) {
     for (const end = performance.now() + waitMs; !(connection = await take(NAME)); await new Promise((resolve) => setTimeout(resolve, LOOK_MS))) {
         if (performance.now() > end) throw refusal(busy);
     }
-    const still = async () => { if (!await isMine(connection, NAME).catch(() => false)) throw refusal('The connection to the database broke, so nothing was deleted. Try again.'); };
+    let mine = true; // a turn that is lost never comes back, so nobody waits for that answer twice
+    const still = async () => { if (mine) mine = await isMine(connection, NAME).catch(() => false); if (!mine) throw refusal('The connection to the database broke, so nothing was deleted. Try again.'); };
     try { return await work(still); } finally { connection.destroy(); }
 }
 
@@ -31,7 +32,7 @@ async function inTurn(work, waitMs, busy) {
 // too, because a server can stop right after that, and nobody would know that it went. isThere(): asked when the work failed.
 // work(still): still() is asked right before the file goes. It writes the time again, because reading a file can take 20 seconds
 async function ofFile(id, work, isThere) {
-    const write = (value, params) => query({ sql: `UPDATE visitor_archives SET file_deleted_at = ${value} WHERE id = ?`, timeout: WRITE_MS }, [...params, id]);
+    const write = (value, params, only = '') => query({ sql: `UPDATE visitor_archives SET file_deleted_at = ${value} WHERE id = ?${only}`, timeout: WRITE_MS }, [...params, id]);
     const note = () => write('UTC_TIMESTAMP()', []);
     const noteFirst = () => note().catch((error) => {
         const silent = error.code === 'PROTOCOL_SEQUENCE_TIMEOUT' ? ' If this comes again, look whether the drive of the database is full, and make room there first.' : '';
@@ -39,7 +40,9 @@ async function ofFile(id, work, isThere) {
     });
     return inTurn(async (still) => {
         const [before] = await query('SELECT file_deleted_at FROM visitor_archives WHERE id = ?', [id]);
-        const putBack = () => write('?', [before.file_deleted_at]).catch(() => {}); // the file stays
+        // The file stays. Not when the turn is lost or the file went by another way, because then this can be the time of somebody
+        // else, and the records would go too. A time that stays for nothing only refuses a deletion of records for 10 seconds
+        const putBack = () => still().then(() => write('?', [before.file_deleted_at], " AND file_state NOT IN ('deleted', 'expired')")).catch(() => {});
         try {
             await noteFirst();
             await work(async () => { await noteFirst(); await still(); }); // the name last: who gets it after this sees the new time
