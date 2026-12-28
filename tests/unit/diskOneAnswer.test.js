@@ -121,8 +121,8 @@ test('every place says the same time until the disk is full', async () => {
                 if (world.basis) assert.ok(text.includes(world.basis), at(place));
             } else if (place === 'Dashboard: the disk card') { // the number stands alone there
                 assert.ok(text.toLowerCase().includes(world.text.replace(/^about /, '')), at(place));
-                // the copy stands after the free space, never in place of the range
-                if (world.came) assert.match(text, new RegExp(`GB free ${world.came} GB came in 24 h$`), at(place));
+                // the card names the time, the range and the free space. The copy has no room here, Hardware and Maintenance name it
+                if (world.came) assert.match(text, /until the disk is full \(\d+ to \d+\) \d+ of \d+ GB free$/, at(place));
                 if (world.basis) assert.ok(text.includes(BRIEF[world.basis]), at(place));
             } else if (place === 'Incident: its facts' && world.none) continue;
             else if (place === 'Incident: disk filling up' && world.none) assert.match(text, /not been growing/, at(place));
