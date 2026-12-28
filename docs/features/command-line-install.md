@@ -402,7 +402,8 @@ waits for another one, and `-Part` left out runs all parts one after another. To
 again, a repair through the package's `install.cmd`, an update through its `update.cmd` with a "Restart application" window open, three failed updates
 that must put everything back (the third fails the update check), a nightly run that does not try that build again,
 a refused older package, the installed `update.cmd` with another source, an export with the kiosk open, one in PowerShell 7 while
-a visitor signs off, one that is refused because an archive runs, an uninstall that keeps the
+a visitor signs off, one that is refused because an archive runs, one after that archive was cut off, one that is refused because
+a sign off is deleted meanwhile, two at the same time into one file name, an uninstall that keeps the
 data, a reinstall cut off half way and then finished, a full uninstall, a laptop install that loads the exported
 data (the same hashes as before the export), and a failed fresh install. After every uninstall it checks that nothing of the kiosk is left. It also checks
 that the zip holds the AI model. Unit tests: `tests/unit/installPackage.test.js`, and `tests/unit/updateCheck.test.js`

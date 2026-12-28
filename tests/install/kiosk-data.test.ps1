@@ -240,7 +240,7 @@ exit 0
     Test-That 'the copy took a minute and the count another one: both times are the ones before that' ($up -eq '2026-12-28 10:00:00' -and (Test-Said 'every sign off*until now (10:01:00) is in the file')) "$up, $($said -join ' / ')"
     $said.Clear(); $import = Open-ImportFile $out
     Test-That 'the import on the new PC shows the same time' ($up -and (Test-Said "*sign offs up to $up. Later ones on the old PC are not in it*")) ($said -join ' / ')
-    Test-That 'the file says which folder backend\data had on the old PC' ($import.Manifest.data -eq (Join-Path $app 'backend\data')) "$($import.Manifest.data)"
+    Test-That 'the file says which folder backend\data had on the old PC' ($import.Manifest.data -eq (Split-Path $here -Parent)) "$($import.Manifest.data)"
     Test-That 'the zip of an archive came along, and the half zip of one that was cut off did not' ((Test-Path (Join-Path $import.Content 'backend-data\archives\in.zip')) -and -not (Test-Path (Join-Path $import.Content 'backend-data\archives\cut.zip.partial'))) 'another list of files'
     $manifest = Join-Path $import.Content 'manifest.json'
     Write-JsonFile $manifest (Read-JsonFile $manifest | Select-Object * -ExcludeProperty copied)
