@@ -214,8 +214,7 @@ test('Escape closes only the file, also when the browser would close the dialog 
     assert.equal(p.run('mi.fileId'), '1', 'the window on top has the key');
     p.other = null;
     p.run('rfEscape({ key: "Escape", defaultPrevented: true, preventDefault() {} }); rfEscape({ key: "Tab", preventDefault() {} })');
-    await settle();
-    assert.equal(p.seen(), 'file over sheet', 'a key that something else took');
+    assert.equal(p.run('rf.over.left'), undefined, 'a key that something else took, and another key');
     await p.escape(false);
     assert.deepEqual([p.seen(), p.key()], ['sheet', keyOf(p, KEYS.then)]);
     await p.press(`[data-rf="${keyOf(p, KEYS.then)}"]`);
