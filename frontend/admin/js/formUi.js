@@ -73,6 +73,7 @@ async function saveFormUISettings() {
     const currentCfg = await currentRes.json();
     if (currentCfg.held) throw Object.assign(new Error('File held'), { answer: UI_FILE_HELD }); // <Jun Kai/> its QR switch is the built in one
 
+    const saved = unsavedSent(); // <Jun Kai/>
     const payload = {
       background: document.getElementById('fm-bg').value,
       landingTitle: document.getElementById('fm-title').value,
@@ -95,6 +96,7 @@ async function saveFormUISettings() {
 
     uiFileProblem('fm-problem', null); // <Jun Kai/>
     formUiLoaded = data.saved; // <Jun Kai/>
+    saved(); // <Jun Kai/>
     setFormStatus('Changes saved', 'success'); // <Jun Kai/>
   } catch (err) {
     console.error(err);
@@ -128,6 +130,7 @@ async function saveLandingPageQR() {
     const cfg = await res.json();
     const toggle = document.getElementById('qr-code-toggle');
     const showLandingPageQRCode = Boolean(toggle && toggle.checked);
+    const saved = unsavedSent(); // <Jun Kai/>
     if (cfg.held) throw Object.assign(new Error('File held'), { answer: UI_FILE_HELD }); // <Jun Kai/> its title is the built in one
 
     const payload = {
@@ -148,6 +151,7 @@ async function saveLandingPageQR() {
       throw Object.assign(new Error('Save failed'), { answer: data.error }); // <Jun Kai/>
     }
     uiFileProblem('landing-qr-problem', null); // <Jun Kai/>
+    saved(); // <Jun Kai/>
 
     // <Jun Kai/> pills instead of the old status line
     setFormPill('landing-qr-status', showLandingPageQRCode ? 'Saved: the QR code shows on the start screen' : 'Saved: the QR code is hidden', 'success');
@@ -197,6 +201,7 @@ async function saveCacheStorageMode() {
   try {
     const select = document.getElementById('ai-cache-storage-mode');
     const storageMode = select ? select.value : 'both';
+    const saved = unsavedSent(); // <Jun Kai/>
 
     const res = await fetch('/api/admin/feedback-analysis-cache-storage', {
       method: 'PUT',
@@ -209,6 +214,7 @@ async function saveCacheStorageMode() {
       throw new Error(data.error || 'Failed to save cache storage mode');
     }
 
+    saved(); // <Jun Kai/>
     setCacheStorageStatus('success', `Cache storage updated to ${data.storageMode}`);
   } catch (error) {
     console.error('Failed to save cache storage mode:', error);
