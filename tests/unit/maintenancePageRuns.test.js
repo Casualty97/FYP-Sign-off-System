@@ -656,6 +656,12 @@ test('when the database stops or comes back, the other pages read their lists at
     await say('db');
     await p.pass(5000);
     assert.deepEqual(reads(), [2, 2], 'still down');
+    const stopped = status(p.t - 1000, 'start');
+    stopped.lastRun.steps[1].state = 'skipped';
+    p.run('refreshMaintenanceDot(true)');
+    await p.last(STATUS).answer({ success: true, status: stopped });
+    await p.pass(5000);
+    assert.deepEqual(reads(), [2, 2], 'a check that stopped before the database says nothing about it');
     await say();
     await p.pass(5000);
     assert.deepEqual(reads(), [4, 4]);
