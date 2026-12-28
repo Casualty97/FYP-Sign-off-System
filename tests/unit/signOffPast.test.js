@@ -683,11 +683,13 @@ test('in words, saving that was not tested again after a sign off that failed is
 
 // the checks that failed after the sign off: [the rows, the lines of them]
 const FAILS = [
-    ['checks of one part without a fault', { health: [...looks('kiosk', [-5], [5], [10], [15, 'ok'], [20]), ...looks('database', [5, 'ok'])] }, ['Kiosk server | 3 checks failed. The last one ran at 10:50 am. No fault was open for it then.']],
+    ['checks of one part without a fault', { health: [...looks('kiosk', [-5], [5], [10], [15, 'ok'], [20], [25, 'ok']), ...looks('database', [5, 'ok'])] }, ['Kiosk server | 3 checks failed. The last one ran at 10:50 am. No fault was open for it then.']],
     ['one check', { health: looks('email', [15]) }, ['Mail login | A check failed. No fault was open for it then.']],
-    ['two parts, and the step of the visitor path', { health: looks('database', [6]), walks: [...runs('save', [5]), ...runs('questions', [12])] }, ['Visitor path | 2 checks failed at "Saving a sign off" and "Questions". The last one ran at 10:42 am. No fault was open for it then.', 'Database | A check failed. No fault was open for it then.']],
+    ['they still failed at the end of the hour, and the checks after it are not read', { health: [...looks('kiosk', [50], [55], [60], [65]), ...looks('database', [60, 'ok'])] }, ['Kiosk server | 3 checks failed. No fault was open for it then.']],
+    ['the same for the visitor path', { walks: runs('save', [55], [60], [65, 'ok']) }, ['Visitor path | 2 checks failed at "Saving a sign off". No fault was open for it then.']],
+    ['two parts, and the step of the visitor path', { health: looks('database', [6]), walks: [...runs('save', [5]), ...runs('questions', [12], [17, 'ok'])] }, ['Visitor path | 2 checks failed at "Saving a sign off" and "Questions". The last one ran at 10:42 am. No fault was open for it then.', 'Database | A check failed. No fault was open for it then.']],
     ['the fault that was found by them', { faults: [on(KIOSK, 10, 5)], health: looks('kiosk', [5], [10], [15]) }, []],
-    ['checks before it began, and after staff closed it', { faults: [{ ...on(KIOSK, 10, 8), events: [opened(at(10), 'x'), ev(at(12), 'resolved', {})] }], health: looks('kiosk', [3], [5, 'ok'], [8], [10], [15]) }, ['Kiosk server | 2 checks failed. The last one ran at 10:45 am. No fault was open for it then.']],
+    ['checks before it began, and after staff closed it', { faults: [{ ...on(KIOSK, 10, 8), events: [opened(at(10), 'x'), ev(at(12), 'resolved', {})] }], health: looks('kiosk', [3], [5, 'ok'], [8], [10], [15], [20, 'ok']) }, ['Kiosk server | 2 checks failed. The last one ran at 10:45 am. No fault was open for it then.']],
     ['a fault that was open at the sign off', { faults: [fault([opened(at(-9), 'x')], KIOSK)], health: looks('kiosk', [5], [10]) }, []],
     ['a fault of another part', { faults: [fault([opened(at(-9), 'x')], MAILS)], health: looks('kiosk', [5]) }, ['Kiosk server | A check failed. No fault was open for it then.']],
     ['a fault of another step', { faults: [fault([opened(at(-9), 'x')], { ...SAVE, subject: 'questions' })], walks: runs('start', [5]) }, ['Visitor path | A check failed at "Start screen". No fault was open for it then.']],
@@ -702,6 +704,11 @@ for (const [what, rows, want] of FAILS) test(`in words, the checks that failed a
     const { after } = await words({ health: [], ...rows });
     assert.deepEqual(after.filter((l) => /check(s)? failed/.test(l)), want);
     assert.equal(/no fault was found/.test(after.at(-1)), !want.length && !rows.faults, after.at(-1));
+});
+
+test('the last failed check up to now is the last one', async () => {
+    const { after } = await words({ health: looks('kiosk', [5], [10]) }, rowOf(), { now: at(12) });
+    assert.ok(after.includes('Kiosk server | 2 checks failed. The last one ran at 10:40 am. No fault was open for it then.'), after.join(' // '));
 });
 
 test('in words, a failed check in the first part has no fault only when none was open for it', async () => {

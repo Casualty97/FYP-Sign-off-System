@@ -271,7 +271,7 @@ const signOffPast = (() => {
 
     // The checks that failed after the moment and belong to no fault that is told, one line for each part
     const FAILS = { database: 'Database', kiosk: 'Kiosk server', email: 'Mail login', walk: 'Visitor path' };
-    function failedAfter(data, T, told) {
+    function failedAfter(data, T, now, told) {
         const covered = (ms, key, step) => told.some((f) => about(f.inc, key, step) && f.from <= ms && (f.to === null || ms <= f.to));
         const rows = list(data.health).filter((r) => r.status === 'down' && FAILS[r.key] && r.t + WRITE_MS > T && !covered(r.t, r.key)).map((r) => ({ t: r.t, key: r.key, steps: [] }))
             .concat(list(data.walks).filter((w) => w.state === 'down' && (w.known ?? w.t) + 1000 > T).map((w) => ({ t: w.t, key: 'walk', all: failedSteps(w).length, steps: failedSteps(w).filter((step) => !covered(w.t, 'walk', step)) })).filter((w) => !w.all || w.steps.length))
@@ -281,8 +281,10 @@ const signOffPast = (() => {
         return Object.keys(FAILS).flatMap((key) => {
             const own = rows.filter((r) => r.key === key).sort((a, b) => a.t - b.t), n = own.length, end = n && own[n - 1].t, steps = atSteps([...new Set(own.flatMap((r) => r.steps))]);
             if (!n) return [];
+            // the last one of the hour is only the last one when a check after it is there
+            const ended = data.to >= now || list(key === 'walk' ? data.walks : data.health).some((r) => (key === 'walk' || r.key === key) && r.t > end);
             const kind = `${key === 'walk' ? 'visitor path' : 'System Health'} check`;
-            return [{ label: 'Checks', at: own[0].t, name: FAILS[key], tone: 'bad', text: `${n === 1 ? 'A check failed' : `${n} checks failed`}${steps}.${n === 1 ? '' : ` The last one ran ${at(end, T)}.`}${whole ? ` ${NO_FAULT}` : ''}`,
+            return [{ label: 'Checks', at: own[0].t, name: FAILS[key], tone: 'bad', text: `${n === 1 ? 'A check failed' : `${n} checks failed`}${steps}.${n === 1 || !ended ? '' : ` The last one ran ${at(end, T)}.`}${whole ? ` ${NO_FAULT}` : ''}`,
                 proof: n === 1 ? `The ${kind} of ${of(end, T)} says so.` : `The ${kind}s between ${of(own[0].t, T)} and ${of(end, T)} say so.` }];
         });
     }
@@ -325,7 +327,7 @@ const signOffPast = (() => {
     // "What happened after", oldest first: [{ label, at, text, tone, proof }], a fault also with its name and id. The last line
     // says until when somebody looked. Lines without a time stand before it
     function afterList(t, around) {
-        const m = momentOf(t), faults = faultsAfter(t, around.data, m.at), lines = faults.lines.concat(failedAfter(around.data, m.at, faults.told));
+        const m = momentOf(t), faults = faultsAfter(t, around.data, m.at), lines = faults.lines.concat(failedAfter(around.data, m.at, around.at, faults.told));
         return ownAfter(t, m, around.id, around.at).concat(lines).sort((a, b) => (a.at ?? Infinity) - (b.at ?? Infinity) || 0).concat(lookedUntil(around.data, m.at, around.at, { lines: lines.length, found: faults.found, failed: failedAnswer(t) }));
     }
 
