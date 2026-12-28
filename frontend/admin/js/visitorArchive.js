@@ -634,7 +634,7 @@ function vaSyncForm() {
 // only the settings fields count: the password and user name boxes in the save bar are not settings
 function vaSnapshot() {
     const fields = document.getElementById('va-settings-fields');
-    return JSON.stringify([...fields.querySelectorAll('input, select')].map((el) => (el.type === 'checkbox' || el.type === 'radio' ? el.checked : el.value)));
+    return JSON.stringify([...fields.querySelectorAll('input, select')].filter((el) => !el.closest('.hw-custom[hidden]')).map((el) => (el.type === 'checkbox' || el.type === 'radio' ? el.checked : el.value))); // <Jun Kai/> not a custom number that is not in use
 }
 
 function vaIsDirty() {
@@ -2419,12 +2419,6 @@ function vaBind() {
     }
     // each password form names its account, so password managers fill the right one
     for (const input of document.querySelectorAll('#visitor-archive-page .va-username')) input.value = sessionStorage.getItem('loggedUser') || '';
-    // a logout clears the session storage before it reloads, so it never stops at this question
-    window.addEventListener('beforeunload', (event) => {
-        if (!sessionStorage.getItem('loggedUser') || !vaIsDirty()) return;
-        event.preventDefault();
-        event.returnValue = '';
-    });
     document.getElementById('va-view-search').addEventListener('input', vaSearchChanged);
     // a photo that cannot load (the unlock ran out, or the entry is gone) becomes a quiet placeholder
     document.getElementById('va-view-rows').addEventListener('error', (event) => {

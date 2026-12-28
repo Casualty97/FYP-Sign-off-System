@@ -643,10 +643,13 @@ async function clearFile(isWanted) {
     for (let attempt = 1; ; attempt++) {
         try {
             if (storageMode === 'json' || storageMode === 'both') writeCacheToFile();
-            else if (!dropHeldFile() && fs.existsSync(CACHE_FILE)) {
+            else if (!dropHeldFile()) {
                 // database mode: memory came from the table, so filter the file itself (read and write with no await between)
                 let parsed;
-                try { parsed = JSON.parse(fs.readFileSync(CACHE_FILE, 'utf8')); } catch (error) { if (error.code) throw error; }
+                try { parsed = JSON.parse(fs.readFileSync(CACHE_FILE, 'utf8')); } catch (error) {
+                    if (error.code === 'ENOENT') return ''; // no file, so nothing to clear
+                    if (error.code) throw error;
+                }
                 if (!parsed) fs.unlinkSync(CACHE_FILE); // damaged: no storage mode can use it, and it can still hold the texts
                 else {
                     const isList = Array.isArray(parsed.entries);
