@@ -991,6 +991,14 @@ test('save gate: after a silence the saves leave the gate out, until MySQL says 
     answer(null, []);
     assert.equal(await enter(), 2);
 
+    // MySQL was started again and gives a number a second time: the question that is asked on it is not one that hangs
+    await silence(9);
+    connection.threadId = 9;
+    askWhatHangs();
+    answer(null, ids.map((id) => ({ id })));
+    assert.deepEqual([ids, await enter()], [[0], 3]);
+    connection.threadId = 99;
+
     // ten that hang: no connection for new work, and the one that was asked on goes back. MySQL refuses the question: work goes on
     for (let id = 1; id <= 10; id++) await silence(id);
     const ends = [];

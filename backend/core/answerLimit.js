@@ -69,6 +69,7 @@ function connectionOf(pool, ms, callback) {
         if (late) return connection?.release();
         if (error || !wasSilent()) return callback(error, connection);
         const before = silences;
+        closed.delete(connection.threadId); // MySQL gives a number again after a restart, so the old connection is gone
         const asked = [...closed];
         connection.query(BUSY_SQL, [[0, ...asked]], closeAfter(connection, ms, (failed, rows) => {
             if (!failed) {
