@@ -137,7 +137,7 @@ function writeCacheToFile() {
 const HELD_NOTE = `${CACHE_FILE}.held`;
 function dropHeldFile() {
     if (!fs.existsSync(HELD_NOTE)) return false;
-    fs.rmSync(CACHE_FILE, { force: true });
+    if (fs.existsSync(CACHE_FILE)) fs.unlinkSync(CACHE_FILE);
     fs.rmSync(HELD_NOTE, { force: true });
     return true;
 }
@@ -308,7 +308,7 @@ function hydrateFromFile() {
     }
 
     try {
-        if (dropHeldFile()) return; // <Jun Kai/>
+        if (fs.existsSync(HELD_NOTE)) return; // <Jun Kai/> still held
         const parsed = JSON.parse(fs.readFileSync(CACHE_FILE, 'utf8'));
         const entries = Array.isArray(parsed.entries)
             ? parsed.entries
@@ -428,6 +428,7 @@ async function ensureReady() {
     if (!readyPromise) {
         readyPromise = (async () => {
             storageMode = readStorageMode();
+            try { dropHeldFile(); } catch { /* held again: hydrateFromFile leaves it alone */ } // <Jun Kai/>
 
             try {
                 if (storageMode === 'database' || storageMode === 'both') {

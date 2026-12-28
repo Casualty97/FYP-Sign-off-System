@@ -55,7 +55,7 @@ async function fresh(mode = 'both') {
     if (mode !== 'both') { store.setStorageMode(mode); await store.reloadCache(); }
     assert.deepEqual([inFile().length, inTable().length], [4, 4]);
 }
-const holdDelete = (t, held, code = 'EBUSY') => { const rm = fs.rmSync; t.mock.method(fs, 'rmSync', (file, ...rest) => { if (file === FILE && held()) throw errorOf(code); return rm(file, ...rest); }); };
+const holdDelete = (t, held, code = 'EBUSY') => { const rm = fs.unlinkSync; t.mock.method(fs, 'unlinkSync', (file) => { if (file === FILE && held()) throw errorOf(code); return rm(file); }); };
 const OTHERS = ['more trees', 'the queue was long'];
 
 test('a deleted record leaves none of its words with the AI reports, in every storage mode', async () => {
@@ -153,6 +153,8 @@ test('a file that was held does not bring the words back after a restart', async
         });
         held = false;
         await restarted(async (next) => {
+            await next.ensureReady();
+            assert.equal(fs.existsSync(NOTE) || (fs.existsSync(FILE) && inFile().includes('my teacher mei was rude')), false, `${mode}: the start throws the old file away`);
             next.setStorageMode('both');
             await next.reloadCache();
             assert.deepEqual([inTable(), inFile().filter((text) => !OTHERS.includes(text)), fs.existsSync(NOTE)], [OTHERS, [], false], `${mode}, let go`);
