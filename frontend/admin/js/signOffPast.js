@@ -384,11 +384,19 @@ const signOffPast = (() => {
 
     // The checks that failed (down), or needed a look (warn), after the moment and belong to no fault that is told, one line for each part
     const FAILS = { database: 'Database', kiosk: 'Kiosk server', email: 'Mail login', walk: 'Visitor path' };
+    // The step "Mail" of a path check only repeats the newest check of the mail login. When that one failed after the sign off, it has a line of
+    // its own already, or it belongs to a fault that is told, so the path check does not tell it a second time
+    const MAIL_KEPT_MS = 41 * MIN; // the oldest answer that the step still takes: healthRecorder.js, maxAgeMs, with a round every 5 minutes
+    function mailTold(data, { t: ms, steps }, T) {
+        if (list(steps).some((s) => s.key === 'mail' && /^The login works/.test(s.summary || ''))) return false; // it is about the emails (email/state.js), not about the login
+        const last = list(data.health).filter((r) => r.key === 'email' && r.t <= ms).reduce((a, b) => (a && a.t > b.t ? a : b), null);
+        return !!last && last.status === 'down' && last.t + WRITE_MS > T && ms - last.t <= MAIL_KEPT_MS;
+    }
     function failedAfter(data, T, now, told, state = 'down') {
         const down = state === 'down', belongs = down ? about : (inc, key, step) => touches(inc, key, step) || (step === 'mail' && inc.subject === 'email'); // a slow database needs a look and is not away
         const covered = (ms, key, step) => told.some((f) => belongs(f.inc, key, step) && f.from <= ms && (f.to === null || ms <= f.to));
         const rows = list(data.health).filter((r) => r.status === state && FAILS[r.key] && (down || r.key !== 'email') && r.t + WRITE_MS > T && !covered(r.t, r.key)).map((r) => ({ t: r.t, key: r.key, steps: [] }))
-            .concat(list(data.walks).filter((w) => w.state === state && (w.known ?? w.t) + 1000 > T).map((w) => ({ t: w.t, key: 'walk', all: failedSteps(w, state).length, steps: failedSteps(w, state).filter((step) => !covered(w.t, 'walk', step)) })).filter((w) => !w.all || w.steps.length))
+            .concat(list(data.walks).filter((w) => w.state === state && (w.known ?? w.t) + 1000 > T).map((w) => ({ t: w.t, key: 'walk', all: failedSteps(w, state).length, steps: failedSteps(w, state).filter((step) => !covered(w.t, 'walk', step) && !(step === 'mail' && mailTold(data, w, T))) })).filter((w) => !w.all || w.steps.length))
             .filter((r) => r.t <= data.to);
         // without all the incidents nobody can say that there was no fault for it
         const whole = data.incidents !== null && !list(data.incidents).some((inc) => !list(inc.stretches).length) && !((data.keptFrom || {}).faults > T);

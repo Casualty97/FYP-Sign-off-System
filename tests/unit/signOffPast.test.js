@@ -718,6 +718,20 @@ const OWN = [
     ['an email of a late save can have gone out with a second tap: when is not known', { ...LATE, email_state: 'sent', email_ms: 900 }, ARRIVED, ['It was saved, 1 min 5 s after it arrived.', 'The mail server took its email. When is not recorded.']],
     ['a late save without its time', { ...LATE, committed_at: null, email_state: null }, ARRIVED, ['It was saved. When is not recorded.', 'Nothing is recorded about its email.']]
 ];
+test('one failed login of the mail server is one line: a path check that only repeats it does not tell it again', async () => {
+    const { WORDS } = require('../../backend/features/email/state'), NOT_IN = `Not ready: ${WORDS.refused}`, LOGIN = /^Mail login \| A check failed\./, PATH = /^Visitor path \| A check needed a look at /;
+    const has = async (email, walked, faults = []) => { const { after } = await words({ ...steady(), health: [...steady().health, ...email.map(([m, status = 'down']) => check(at(m), status, 'email'))], walks: walked.map(([m, ...steps]) => walk(at(m), 'warn', ...steps)), faults }, rowOf()); return [after.filter((l) => LOGIN.test(l)).length, after.filter((l) => PATH.test(l)).map((l) => /look at (.*?)\./.exec(l)[1]).join()]; };
+    const MAIL = ['mail', 'warn', 5, NOT_IN], OTHER = ['questions', 'warn', 5];
+    assert.deepEqual(await has([[10]], [[12, MAIL]]), [1, '']);
+    assert.deepEqual(await has([[10]], [[12, OTHER, MAIL]]), [1, '"Questions"'], 'the other step stays');
+    assert.deepEqual(await has([], [[12, MAIL]]), [0, '"Mail"'], 'no failed login is told');
+    assert.deepEqual(await has([[10, 'ok']], [[12, MAIL]]), [0, '"Mail"']);
+    assert.deepEqual(await has([[8], [10, 'ok']], [[12, MAIL]]), [1, '"Mail"'], 'it had worked again meanwhile');
+    assert.deepEqual(await has([[-3]], [[12, MAIL]]), [0, '"Mail"'], 'the failed login was before the sign off, so this part does not have it');
+    assert.deepEqual(await has([[14]], [[12, MAIL]]), [1, '"Mail"'], 'it failed later');
+    assert.deepEqual([await has([[10]], [[51, MAIL]]), await has([[10]], [[52, MAIL]])], [[1, ''], [1, '"Mail"']], 'an answer of 42 minutes is not repeated any more');
+    assert.deepEqual(await has([[10]], [[12, ['mail', 'warn', 5, WORDS['not-sent']]]]), [1, '"Mail"'], 'the login works, and the emails do not go out: another thing');
+});
 const WHY = [['refused', 9000, 'Its email failed. The mail server refused the login.'], ['address', 9000, 'Its email failed. The mail server did not accept the address of the visitor.'], ['limit', 0, 'The kiosk did not send its email. The limit of the kiosk for visitor emails was reached.'],
     ['unsure', 9000, 'It is not known whether its email went out. The mail server had the whole email, but its answer did not come.'], [null, 9000, 'Its email failed.'], [null, 0, 'The kiosk did not send its email.'], ['550 5.1.1 a@b.c', 9000, 'Its email failed.']];
 test('why its email did not go out stands in the line about it, in the words of the first part, and never in "Known at"', async () => {
