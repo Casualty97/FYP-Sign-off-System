@@ -392,7 +392,7 @@ const FOUND_BY = [
     ['a check every 10 minutes', { faults: [on({ ...SAVE, subject: 'start' }, 11, -9)], walks: runs('start', [-9], [1], [11]) }, [-9, 1]],
     ['a warning of the save check about itself is no failed save', { faults: [on(SAVE, 9, -5)], walks: runs('save', [-5], [2, 'warn'], [9]) }, [-5, 9]],
     ['a round that did not look at this part', { faults: [on(KIOSK, 9, -5)], health: looks('kiosk', [-5], [2, 'off'], [9]) }, [-5, 9]],
-    ['one within a second of the sign off is neither, because its time is rounded', { faults: [on({ ...SAVE, subject: 'start' }, 7, -7)], walks: runs('start', [-7], [-0.01], [0.015], [7]) }, [-7, 7]],
+    ['one within a second of the sign off is neither, because its time is rounded', { faults: [on({ ...SAVE, subject: 'start' }, 7, -7)], walks: runs('start', [-7], [-0.02], [-0.01], [0.015], [7]) }, [-7, 7]],
     ['the first check ended in the second before it', { faults: [on({ ...SAVE, subject: 'start' }, 11, -0.02)], walks: runs('start', [-0.02], [11]) }, [-0, 11]],
     ['one that ended more than a second before it, and one that began more than a second after it', { faults: [on({ ...SAVE, subject: 'start' }, 31, -29)], walks: runs('start', [-29], [-0.1], [0.1], [31]) }, [-0.1, 0.1]],
     ['the row of the first one was not written', { faults: [on(KIOSK, 9, -5)], health: looks('kiosk', [4], [9]) }, [-5, 4]],
