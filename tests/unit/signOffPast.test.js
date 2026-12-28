@@ -1154,6 +1154,7 @@ const SHORT_THEN = [
     ['the checks could not be read', { ...GOOD, broken: ['FROM health_check_results', 'FROM maintenance_checks'] }, 'no fault was open, but the checks could not be read'],
     ['some of them', { ...GOOD, broken: ['FROM maintenance_checks'] }, 'no fault was open, but some checks could not be read'],
     ['the snapshots could not be read, so nobody knows whether alarms were on', { ...GOOD, broken: ['FROM maintenance_snapshots'] }, 'no fault is recorded as open, but not everything could be read'],
+    ['the same when nobody looked', { broken: ['FROM maintenance_snapshots'] }, 'no check is recorded, and not everything could be read'],
     ['neither they nor the path checks', { ...GOOD, broken: ['FROM maintenance_'] }, 'some checks could not be read'],
     ['the same with one that had just been closed: too long for one line', { ...GOOD, faults: [fault([opened(at(-20), 'a'), closed(at(-5))])], broken: ['FROM maintenance_snapshots'] }, 'not everything could be read'],
     ['one had failed, and others could not be read', { ...GOOD, health: [...looks('database', [-2, 'ok']), ...looks('kiosk', [-2])], broken: ['FROM maintenance_checks'] }, 'a check had failed, and some checks could not be read']

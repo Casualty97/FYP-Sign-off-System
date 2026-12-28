@@ -194,10 +194,10 @@ const signOffPast = (() => {
         const open = n ? [[`${n} ${many(n, 'fault was', 'faults were')} open`], unsure && [`for ${unsure} more it is not certain`]] : unsure ? [[`whether ${many(unsure, '1 fault was', `${unsure} faults were`)} open is not certain`]] : [];
         const some = open.length > 0, why = { unread: some ? 'some could not be read' : 'the faults could not be read', 'no-longer-kept': some ? 'others are no longer kept' : 'the faults of that time are no longer kept', 'not-recorded': some ? 'some have no history' : 'some faults have no history in the record' }[st.reasons.faults];
         if (some || why) return inShort([...open, why && [why]]);
-        const [needs, checks] = checksShort(st), silent = checks || (st.reasons.snap === 'unread' ? 'not everything could be read' : ''), rank = /be read|no longer/.test(silent) ? 0 : 2, off = alarms === 'detection-off' ? 'fault alarms were off' : alarms === 'detector-off' ? 'one fault alarm was off' : '';
+        const [needs, silent] = checksShort(st), rank = /be read|no longer/.test(silent) ? 0 : 2, off = alarms === 'detection-off' ? 'fault alarms were off' : alarms === 'detector-off' ? 'one fault alarm was off' : '';
         if (quiet) return inShort([[many(quiet, '1 fault was marked as a false alarm', `${quiet} faults were marked as false alarms`)], [needs, 1], [silent, rank]]);
         const none = st.untoldYet ? 'no open fault was known' : alarms === 'on' ? `no fault was open${over ? ' any more' : ''}` : `no fault is recorded as ${over ? 'still ' : ''}open`;
-        return inShort([[none, FIRST, true], [needs], [silent, rank], [off, 3]]);
+        return inShort([[none, FIRST, true], [needs], [silent, rank], [st.reasons.snap === 'unread' && !/be read/.test(silent) && 'not everything could be read'], [off, 3]]);
     }
 
     // "Known at 10:24 am": [{ label, text, tone, proof }], a fault also with name and id
