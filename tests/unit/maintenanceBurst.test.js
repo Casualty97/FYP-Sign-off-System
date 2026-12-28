@@ -49,7 +49,7 @@ for (const [row, burst, step, button, found, worked] of [
     [8, answer([db(38, 1), OTHER], { open: { database: 5 } }), 'Open the incident of the slow database.', 'data-act="open-inc" data-inc="5">Open that incident', '38 of 41 errors are about the database, and an open incident says that it is slow.', WORKED],
     [8, answer([db(38, 1)], { db: { ms: 900, at: NOW } }), 'Open System Health and look at the card "MySQL database".', 'data-act="burst-health">Open System Health', 'it answered in 900 ms at 2:00 pm.', 'It is over when the database answers in less than 500 ms again.'],
     [9, answer([db(38, 3)]), NOTHING, null, 'The database answers again, and a sign off was saved at 2:00 pm.', 'The newest is from 1:57 pm, and no new one came. The database answered in 12 ms at 2:00 pm. | This incident closes by itself when no new errors come.'],
-    [9, answer([db(38, 3)], { saves: { ...SAVED, savedAt: NOW - 4 * MIN } }), 'Press "Check again".', null, 'The database answers, but no sign off was saved since its newest error.', 'You see that it worked when a sign off is saved.'],
+    [9, answer([db(38, 3)], { saves: { ...SAVED, savedAt: NOW - 4 * MIN } }), 'Press "Check again".', 'data-act="again">Check again', 'The database answers, but no sign off was saved since its newest error.', 'You see that it worked when a sign off is saved.'],
     [10, answer([db(38, 1)]), TEAM, FILE, 'The database answers, but its errors go on.', 'The kiosk cannot check by itself whether it is repaired.'],
     [11, answer([kind('update', 38, 1)]), TEAM, FILE, 'All 38 errors are about a missing table or column in the database.', 'The kiosk cannot check by itself'],
     [12, answer([OTHER]), TEAM, FILE, 'The kiosk does not know what these 3 errors are about.', 'The kiosk cannot check by itself whether it is repaired. This incident closes when no new errors come, but that does not prove a repair.']
@@ -58,6 +58,7 @@ for (const [row, burst, step, button, found, worked] of [
     assert.equal(burst.row, row);
     assert.ok(text.includes(`Your next step | ${step}`) && text.includes('Why: ') && text.includes(`What was found | ${found}`.slice(0, 17)) && text.includes(found) && text.includes(worked), text);
     assert.deepEqual([main.length, !button || main[0].endsWith(button)], [button ? 1 : 0, true], String(main));
+    assert.equal(html().split('data-act="again"').length, 2, 'the button "Check again" stands there once, in every row');
     assert.ok(/The error lines/.test(text) && text.includes('Something that is not in this list stays possible.') && !/undefined|null|NaN|%|likely/.test(text), text);
     assert.equal(/<div class="mt-flag is-past">/.test(html()), step === NOTHING, 'no red mark beside good news');
     assert.equal(text.includes('Checked at'), row !== 5, 'a check that still runs has no time');
@@ -188,7 +189,7 @@ test('an answer that cannot be read again says so, gives no old step, and is ask
 test('"Check again" runs the check of the visitor path, asks the mail server when the email has errors, and reads the incident again', async () => {
     const { draw, press, page, asked } = pageOf();
     draw(answer([mail(9, 4), OTHER], FAILED));
-    assert.deepEqual(await press('again'), [true, 'path', 30000, '/api/admin/email/status?refresh=1', 'list', 'incident 12'], 'the mail server has 30 seconds to answer');
+    assert.deepEqual(await press('again'), [true, 30000, '/api/admin/email/status?refresh=1', 'path', 'list', 'incident 12'], 'the mail server has 30 seconds to answer, and the check of the visitor path takes in its answer');
     draw(answer([OTHER, db(9, 1)]));
     assert.deepEqual([await press('again'), await press('burst-health'), await press('burst-mail'), await press('file')], [[true, 'path', 'list', 'incident 12'], [true, 'health'], [true, 'email-management'], [false]]);
     assert.deepEqual([await press('burst-signoff', '812'), page.run('location.hash')], [[true], '#signoff=812']);
@@ -217,7 +218,8 @@ test('"Check again" runs the check of the visitor path, asks the mail server whe
     assert.match(draw(answer([mail(9, 4)], FAILED)), /\| Check again \|/);
     draw(undefined);
     assert.deepEqual(await press('again'), [false], 'an older server: as before');
-    asked.length = 0; for (const burst of [undefined, answer([OTHER])]) { draw(burst); page.run("mi.faultId = '12'; maintenanceBurst.ask()"); }
-    assert.deepEqual(asked.filter((one) => !Number(one)), ['incident 12'], 'and nothing is asked for it');
+    asked.length = 0; for (const burst of [undefined, answer([OTHER])]) { draw(burst); page.run("mi.faultId = '12'; maintenanceBurst.sent(); maintenanceBurst.sent()"); await new Promise(setImmediate); }
+    assert.deepEqual(asked.filter((one) => !Number(one)), ['path', 'list', 'incident 12'], 'an email that was sent again: the same check, once, and nothing for an older server');
+    draw(answer([mail(9, 4)], { closed: true })); asked.length = 0; page.run('maintenanceBurst.sent()'); assert.deepEqual(asked, [], 'nor for a closed incident');
 });
 // <Jun Kai end>

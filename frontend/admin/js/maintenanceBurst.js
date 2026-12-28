@@ -9,7 +9,7 @@ const maintenanceBurst = (() => {
     const st = new Map(); // of each incident: { data, at and time (when it came), since (the check that runs), shown (the answer on the page and its steps), painted, timer }
     const TAGS = { shown: ['shown', 'Shown'], points: ['supported', 'Points to it'], out: ['ruled-out', 'Ruled out'], unknown: ['not-checked', 'Not known'] };
     // the buttons of the answer: data-act of maintenanceIncidents.js, or of press() below
-    const ACTS = { incident: 'open-inc', file: 'file', disk: 'hardware', health: 'burst-health', mail: 'burst-mail', signoff: 'burst-signoff' };
+    const ACTS = { incident: 'open-inc', file: 'file', disk: 'hardware', health: 'burst-health', mail: 'burst-mail', signoff: 'burst-signoff', again: 'again' };
     const list = (v) => (Array.isArray(v) ? v.filter(Boolean) : []);
     const p = (text, cls) => (text ? '<p' + (cls ? ' class="' + cls + '"' : '') + '>' + miEsc(text) + '</p>' : '');
     const fold = (key, title, more, inner) => '<details class="mt-fold" data-k="burst:' + key + '"><summary data-act="fold" data-h="burst-' + key + '"><b>' + title + '</b>' + (more ? '<span>' + miEsc(more) + '</span>' : '') + '</summary>' + inner + '</details>';
@@ -26,10 +26,11 @@ const maintenanceBurst = (() => {
         return end ? [text.slice(0, end), text.slice(end + 1)] : [text, ''];
     }
 
-    function nextHtml(b, { admin, steps, again, late }) {
+    const mine = (b) => (b.step.button || {}).kind === 'again'; // "Check again" is the step itself, and then its button stands there and nowhere else
+    function nextHtml(b, { admin, steps, again, late, check }) {
         // the step of an old answer can be wrong by now, for example "Nothing to repair" while the database is silent
         if (late) return '<div class="mt-go"><p class="mt-go-k">Your next step</p>' + p('Wait a moment.', 'mt-go-q') + p('If the top of this page shows a fault, begin with that one.', 'mt-go-why') + p('Why: This incident could not be read again since ' + late + ', so its step can be another one now.', 'mt-go-why') + p('The panel tries again every 10 seconds.', 'mt-soft') + '</div>';
-        const { step } = b, [first, more] = halves(step, admin), go = button(step.button, admin, 'mt-btn is-main'), { after } = step;
+        const { step } = b, [first, more] = halves(step, admin), go = mine(b) ? check.replace('mt-btn', 'mt-btn is-main') : button(step.button, admin, 'mt-btn is-main'), { after } = step;
         return '<div class="mt-go"><p class="mt-go-k">Your next step</p>' + p(first, 'mt-go-q') + p(more, 'mt-go-why') + p('Why: ' + b.reason, 'mt-go-why') + (go ? '<div class="mt-btns">' + go + '</div>' : '') +
             p(again, 'mt-soft') + (step.steps && steps ? '<div class="mt-next">' + steps + '</div>' : '') + (after ? '<div class="mt-go-later">' + p(after.text) + (after.id ? '<div class="mt-btns">' + button({ kind: 'signoff', id: after.id, label: 'Open sign off ' + after.id }, admin) + '</div>' : '') + '</div>' : '') +
             p(b.works, 'mt-soft') + (!step.steps && steps ? '<div class="mt-next">' + steps + '</div>' : '') + '</div>';
@@ -58,7 +59,7 @@ const maintenanceBurst = (() => {
             ...list(burst.notKnown).map((n, i) => ['minus', 'unknown', 'Not known: ' + lower(n.what) + '.', miUpper(n.why) + '.' + (unknown && !i ? ' ' + after(unknown) : ''), unknown && !i ? link(unknown) : null])];
         return parts({
             next: nextHtml(burst, view),
-            found: '<h4>What was found</h4><div class="mt-flag' + (burst.step.done || view.late ? ' is-past' : '') + '"><span>' + miEsc(burst.found) + (burst.readAt && burst.row !== 5 ? ' <small class="mt-soft">Checked at ' + miEsc(miClock(burst.readAt)) + '</small>' : '') + '</span>' + view.check + '</div>' + (burst.line ? p('The newest line: ' + burst.line, 'mt-soft') : '') +
+            found: '<h4>What was found</h4><div class="mt-flag' + (burst.step.done || view.late ? ' is-past' : '') + '"><span>' + miEsc(burst.found) + (burst.readAt && burst.row !== 5 ? ' <small class="mt-soft">Checked at ' + miEsc(miClock(burst.readAt)) + '</small>' : '') + '</span>' + (mine(burst) && !view.late ? '' : view.check) + '</div>' + (burst.line ? p('The newest line: ' + burst.line, 'mt-soft') : '') +
                 (rows.length ? '<ul class="mt-known-list">' + rows.map(([icon, v, text, small, b]) => '<li data-v="' + v + '">' + uiIcon(icon, 13) + '<span>' + miEsc(text) + '<small>' + miEsc(small) + '</small>' + button(b, view.admin, 'ui-link') + '</span></li>').join('') + '</ul>' : '') +
                 folded + fold('proof', 'What is ruled out, and what is still possible', '', proofHtml(burst))
         });
@@ -108,16 +109,20 @@ const maintenanceBurst = (() => {
             location.hash = '#signoff=' + el.dataset.inc; // the same way as every link to a sign off
         }
         else if (act === 'again' && burst && !burst.closed) {
-            const mail = [burst.main, ...list(burst.others).map((o) => o.part)].includes('email');
             if (busy || mt.checking) return true; // the waiting button keeps the keyboard, so it can be pressed again
-            busy = true; Object.assign(st.get(String(id)) || {}, { pressed: true });
-            Promise.all([mtCheckNow(), mail && mtAsk('/api/admin/email/status?refresh=1', 30000).catch(() => null)]).finally(() => { busy = false; mtPaint(); loadIncidents(true); ask(); });
+            Object.assign(st.get(String(id)) || {}, { pressed: true }); check(burst);
         } else return false;
         return true;
     }
-    // reads the open incident again: something that the panel shows was changed just now
-    const ask = () => { if (mi.faultId && (miData(mi.faultId) || {}).burst) loadIncidentDetail(mi.faultId); };
+    // The mail login comes first, so that the check of the visitor path knows its answer: the band above and this panel then say the same
+    function check(burst) {
+        const mail = [burst.main, ...list(burst.others).map((o) => o.part)].includes('email');
+        busy = true; mtPaint();
+        (mail ? mtAsk('/api/admin/email/status?refresh=1', 30000).catch(() => null) : Promise.resolve()).then(mtCheckNow).finally(() => { busy = false; mtPaint(); loadIncidents(true); if (mi.faultId && (miData(mi.faultId) || {}).burst) loadIncidentDetail(mi.faultId); });
+    }
+    // an email was sent again on the sheet above the panel: the same as "Check again"
+    const sent = () => { const { burst } = (mi.faultId && miData(mi.faultId)) || {}; if (burst && !burst.closed && !busy) check(burst); };
 
-    return { panel, parts, left, press, ask, file };
+    return { panel, parts, left, press, sent, file };
 })();
 // <Jun Kai end>
