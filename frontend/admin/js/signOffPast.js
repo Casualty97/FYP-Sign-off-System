@@ -448,7 +448,7 @@ const signOffPast = (() => {
         const m = momentOf(t), T = m.at, { data, at: now } = around, faults = faultsAfter(t, data, T), failed = failedAfter(data, T, now, faults.told), lines = faults.lines.concat(failed.lines);
         const looked = lookedUntil(data, T, now, { lines: lines.length, found: faults.found, failed: failedAnswer(t), old });
         const until = data.to < now || data.to >= T + AFTER_MS ? '' : old ? ` by ${clock(data.to, T)}` : 'now';
-        return { lines: ownAfter(t, m, around.id, now).concat(lines).sort((a, b) => (a.at ?? Infinity) - (b.at ?? Infinity) || 0).concat(looked.line), short: afterShort(ownShort(t, m, around.id), faults, failed.count, looked.short, until) };
+        return { lines: ownAfter(t, m, around.id, now).concat(lines).sort((a, b) => (a.at ?? Infinity) - (b.at ?? Infinity) || 0).concat(looked.line), short: afterShort(ownShort(t, m, around.id), faults, failed.count, looked.short, until), until };
     }
     const afterList = (t, around, old = false) => afterOf(t, around, old).lines;
 
@@ -456,14 +456,22 @@ const signOffPast = (() => {
     const isOpen = ({ incidents }) => list(incidents).some((inc) => list(inc.stretches).some((s) => !s.past && s.to === null));
     const canChange = ({ at: read, moment, data }) => !!moment && (read - moment.at < AFTER_MS || isOpen(data));
 
+    // A usual day needs one line and not two: no fault was open, none was found, and nothing is missing, so every check of the first
+    // part has a good result, and the last line of the second one has nothing beside "no fault was found". '' for any other day
+    function oneShort(T, was, then, short, after, until) {
+        const fine = was === 'no fault was open' && then.every((l) => !l.tone) && short === `no fault was found${until === 'now' ? ' yet' : until}` && !after[after.length - 1].tone;
+        return fine ? `Known at ${clock(T, T)} and ${until === '' ? 'in the hour after' : until === 'now' ? 'until now' : `until${until.slice(3)}`}: no fault` : '';
+    }
+
     // Both parts with their headings, for an answer that is about the open journey (notThis). The times are the ones of the row and
-    // of the answer, because the clock of this PC can be wrong. old: the answer was read a while ago, so nothing in it is "now"
+    // of the answer, because the clock of this PC can be wrong. old: the answer was read a while ago, so nothing in it is "now".
+    // one: the title when both stand in one fold
     function parts(t, around, old = false) {
-        const m = momentOf(t), T = m.at, st = knownThen(t, around), then = thenLines(t, around, st), { lines: after, short } = afterOf(t, around, old), { to } = around.data, read = to >= around.at;
+        const m = momentOf(t), T = m.at, st = knownThen(t, around), then = thenLines(t, around, st), { lines: after, short, until } = afterOf(t, around, old), was = thenShort(st, T), { to } = around.data, read = to >= around.at;
         const end = `Until ${read && !old ? 'now, ' : ''}${clock(to, T)}${read && old ? ', when this was read' : ''}`, since = !read && isOpen(around.data) ? ` Read ${at(around.at, T)}.` : '', later = after.some((l) => l.at > to), went = m.kind === 'answered' ? 'the answer went out' : 'the sign off arrived';
         const how = [`Only what the kiosk had found out by ${of(T, T)} counts here, the time ${went}. What was written down later stands under "What happened after".`,
             after.some((l) => l.id) ? 'Whether a fault was there at this sign off comes from its times. It does not say that one led to the other.' : ''];
-        return [{ key: 'then', title: `Known at ${clock(T, T)}`, short: thenShort(st, T), sub: 'What the kiosk had found out by then.', lines: then, ask: 'How do you know what was known then?', how: how[0] },
+        return [{ key: 'then', title: `Known at ${clock(T, T)}`, short: was, one: oneShort(T, was, then, short, after, until), sub: 'What the kiosk had found out by then.', lines: then, ask: 'How do you know what was known then?', how: how[0] },
             { key: 'after', title: 'What happened after', short, sub: `${end}${later ? ', and what came later about this sign off' : ''}.${since}`, lines: after.map((l) => ({ ...l, label: l.at === null ? l.label : clock(l.at, T) })), ask: 'How do you know what happened after?', how: how[1] }];
     }
 

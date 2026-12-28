@@ -1292,6 +1292,34 @@ test('the title of the second part says in one line what its lines say, and neve
     assert.deepEqual([await own({ ...FAILED, outcome: 'save_unknown' }), await own({ outcome: 'error' }), await own({ ...FAILED, outcome: 'daily_limit' })], ['whether this sign off was saved is not known', 'this sign off was saved all the same, and no fault was found', 'no fault was found']);
 });
 
+test('a usual day is one line: only when no fault was open, none was found, no check is missing and both parts were read', async () => {
+    const both = (...of) => { const rows = steady(...of); return { ...rows, health: rows.health.flatMap((c) => [c, { ...c, key: 'kiosk' }]) }; };
+    const ROOM = { open: true, tablets: { known: 2, online: 2 } }, FINE = { ...both(), walks: runs('save', ...[-28, -3, 27, 57].map((m) => [m, 'ok'])) }, SENT = { email_state: 'sent', email_ms: 3000 };
+    const one = async (rows = {}, { more = SENT, now = T + DAY, room = ROOM, old = false } = {}) => {
+        const t = rowOf(more), { answer } = await words({ ...FINE, ...rows }, t, { now }), snaps = answer.data.snaps && answer.data.snaps.map((s) => ({ ...s, ...room }));
+        const [then, after] = plain(page.past.parts(t, { ...answer, data: { ...answer.data, snaps } }, old));
+        assert.equal('one' in after, false);
+        return then.one.replace(/\s/g, ' ');
+    };
+    const DAY_LINE = 'Known at 10:30 am and in the hour after: no fault';
+    // the hour is over, it is not over yet, and that was read a while ago
+    const young = { ...both(-18, 12), walks: runs('save', [-28, 'ok'], [-3, 'ok']) };
+    assert.deepEqual([await one(), await one(young, { now: at(14) }), await one(young, { now: at(14), old: true })], [DAY_LINE, 'Known at 10:30 am and until now: no fault', 'Known at 10:30 am and until 10:44 am: no fault']);
+    // what became of the email says nothing about a fault, and at night no tablet has to be there
+    assert.deepEqual([await one({}, { more: { email_state: 'queued' } }), await one({}, { room: { open: false, tablets: { known: 2, online: 0 } } })], [DAY_LINE, DAY_LINE]);
+    // anything else keeps its two lines
+    const off = (m) => (m === 12 ? 'detection-off' : 'on'), warn = { t: at(-2), key: 'database', status: 'warn', summary: '' };
+    for (const [what, rows, more] of [
+        ['a fault was open', { faults: [OPEN_1(-20, 'a')] }], ['one was found', { faults: NEW(1) }], ['one was closed just before', { faults: [fault([opened(at(-20), 'a'), closed(at(-5))])] }], ['a false alarm', { faults: [OPEN_1(-20, 'a', {}, marked(at(-10)))] }],
+        ['an outage that was over', { faults: [outage(at(-9), at(-5))] }], ['a fault without a history', { faults: [{ ...fault([opened(at(9))]), events: [] }] }],
+        ['no path check before it', { walks: runs('save', [27, 'ok'], [57, 'ok']) }], ['no System Health before it', { health: both(3, 90).health }], ['no snapshot before it', { snaps: steady(3, 90).snaps }], ['a hole after it', { snaps: [...steady(-18, 12).snaps, ...steady(47, 90).snaps], health: [...both(-18, 12).health, ...both(47, 90).health] }], ['nobody looked after it', both(-18, -3)],
+        ['a check needed a look', { health: [...FINE.health.filter((c) => c.key !== 'database' || c.t !== at(-3)), warn] }], ['a path check had failed', { walks: runs('save', [-3], [27, 'ok']) }], ['a check failed after it', { health: [...FINE.health, ...looks('kiosk', [5], [10, 'ok'])] }],
+        ['the alarms were off for a while', { snaps: steady(-18, 90, off).snaps }], ['whether they were on is not known', { snaps: FINE.snaps.map((s) => (s.t > T ? { ...s, alarms: null } : s)) }], ['no tablet was online', {}, { room: { open: true, tablets: { known: 2, online: 0 } } }], ['whether the kiosk was meant to be open is not known', {}, { room: { open: null, tablets: { known: 2, online: 2 } } }],
+        ['the faults could not be read', { broken: ['FROM incidents'] }], ['the snapshots could not be read', { broken: ['FROM maintenance_snapshots'] }], ['the path checks could not be read', { broken: ['FROM maintenance_checks'] }], ['System Health could not be read', { broken: ['FROM health_check_results'] }],
+        ['the email failed', {}, { more: SPOIL }], ['it was not saved', {}, { more: FAILED }], ['it was saved late', {}, { more: LATE }]
+    ]) assert.equal(await one(rows, more), '', what);
+});
+
 test('the two parts: each has its own time, the first one stands first, and nothing later stands in it', async () => {
     const faults = [fault([opened(at(-20), 'Wall quiet', { severity: 'critical' })]), since([opened(at(10), 'Database slow'), closed(at(20))], at(-2))];
     const [then, after] = await parts({ ...steady(), faults }, rowOf(MAIL));

@@ -85,9 +85,9 @@ test('a slow sign off: every sentence fits the numbers of its row, for 20,000 ma
     assert.ok(said > 5000 && most > 3000 && said > most && shares > 500 && most > shares + 500, `${said} said, ${most} with one step, ${shares} of them with a share`);
 });
 
-test('the sentence stands once, between the title and what is true now, and only for a slow one', () => {
+test('the sentence stands once, between the title and the lines of the email and the leaf, and only for a slow one', () => {
     const sheet = (steps, usual) => { page.rf.openId = '9'; page.rf.usual.set('9', usual); return page.rfSheet(rowOf(steps)); }, html = sheet(SAVE, USUAL).replace(/\s/g, ' '), LINE_OF = '<div class="mt-file-meta">The save took 4.2 s, usually 24 ms.</div>';
-    assert.deepEqual([html.split(LINE_OF).length, html.indexOf(LINE_OF) > html.indexOf('mt-journey-title'), html.indexOf(LINE_OF) < html.indexOf('True now')], [2, true, true]);
+    assert.deepEqual([html.split(LINE_OF).length, html.indexOf(LINE_OF) > html.indexOf('mt-journey-title'), html.indexOf(LINE_OF) < html.indexOf('<em>Email')], [2, true, true]);
     assert.deepEqual([sheet([2, 1, 40, 7], USUAL).split('mt-file-meta').length, sheet(SAVE, USUAL).split('mt-file-meta').length], [2, 3]);
 });
 
