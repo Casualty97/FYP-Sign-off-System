@@ -41,8 +41,9 @@ router.get('/signoff', auth.requireAuth, async (req, res) => {
     }
 });
 
-// GET /api/admin/twin/find?at=1766628372123  the sign offs nearest to a moment, or ?from=&to= all of a stretch of up to 24 hours,
-// oldest first, 20 at a time (&after= the next of the page before), with what is known about that time (findSignOffs.js)
+// GET /api/admin/twin/find?at=1766628372123  the sign offs nearest to a moment (at=now: the newest ones), or ?from=&to= all of
+// a stretch of up to 24 hours, oldest first, 20 at a time (&after= the next of the page before), with what is known about that
+// time (findSignOffs.js)
 router.get('/find', auth.requireAuth, async (req, res) => {
     res.set('Cache-Control', 'no-store');
     try {
