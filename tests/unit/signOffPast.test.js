@@ -1313,6 +1313,17 @@ test('the first check that failed is only named when every check back to the las
     assert.equal((await line({ faults: [on(WALL, 5, -6)] }))[1], BY('10:27:10 am'));
 });
 
+test('the first check that found a fault: none before it found the same one since the last good check', async () => {
+    const proof = async (faults, walks, more = {}) => { const { answer } = await askedFor({ faults, walks, ...more }, rowOf()), line = plain(page.past.afterList(rowOf(), answer)).filter((l) => l.text.includes('found it')).pop(), s = answer.data.incidents[0].stretches.pop(); return [s.first === true, line.proof.split(' am. ').pop()]; };
+    const step = (m, ...steps) => ({ t: at(m), state: 'down', steps }), FIRST = 'The first check that found it ran at 10:45:00 am, the last good one before it at 10:35:00 am.';
+    const saves = [on(SAVE, 21, 15, { severity: 'critical' })];
+    // a check of the start screen failed in between, so saving was not tried
+    assert.deepEqual(await proof(saves, [...runs('save', [5, 'ok']), step(10, ['start', 'down', 20], ['save', 'skipped', null]), ...runs('save', [15], [21])]), [true, FIRST]);
+    // staff closed it as a false alarm in between, and the check before that had found the same one
+    const twice = { ...on(KIOSK, 21, 15), events: [opened(at(9), 'x'), closed(at(11), 'false-alarm'), ev(at(21), 'reopened', { title: 'x', severity: 'critical' })] };
+    assert.deepEqual(await proof([twice], [], { health: looks('kiosk', [5, 'ok'], [9], [15], [21]) }), [false, 'It had begun by 10:45:00 am.']);
+});
+
 test('the last check that failed is not named when none is recorded for a while after it, and the first one that reached the database only when it is known', async () => {
     const last = async (...list) => { const { s } = await askedFor({ faults: [shut(on(KIOSK, 0.5, -7), 25)], health: looks('kiosk', [-12, 'ok'], [-7], [-2], ...list) }, rowOf(FAILED)); return 'last' in s ? minutes(s.last) : 'not named'; };
     assert.deepEqual([await last([13, 'ok'], [25, 'ok']), await last([14, 'ok'], [25, 'ok']), await last()], [-2, 'not named', 'not named']);

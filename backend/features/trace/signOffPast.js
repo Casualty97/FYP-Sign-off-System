@@ -197,6 +197,8 @@ function placeOf(s, inc, read, T, saved, took, closed = null) {
     const near = sooner.slice().reverse().filter((r) => { const yes = from - r.t <= HOLE_MS; if (yes) from = r.t; return yes; }).reverse();
     let sure = fine && fine.state === 'ok' && !unsure && began <= readTo && from - fine.ran <= HOLE_MS ? { first: true } : {};
     if (near.length) began = near[0].t;
+    // one that failed before the closing in between had found the same fault already
+    if (looks.some((r) => r.bad && fine && r.t > fine.t && r.t < began - SEC)) sure = {};
     // the last check of the same row that failed: the fault can have ended after it. The row of an outage has it for its newest one
     // only (null for the others), and an older one had a last failed check at most a pause before its end (engine.js gapMs). A round
     // of System Health that failed in an outage can be saved too, when the database was back by its end
