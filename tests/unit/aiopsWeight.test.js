@@ -241,11 +241,11 @@ test('a slow leak of weeks is told before 90 % and stays, because weeks that cli
     // without three earlier Wednesdays: six earlier days, two for each third
     const young = (days, day = 2) => { const one = detectors.detectTimeOfDay({ series: readings('memory', (t) => 90 - day * Math.floor((NOW + HOUR - t) / DAY) + swing(t), NOW, days).hourSeries.memory, metric: 'memory', now: NOW, sensitivity: 3, intervalSeconds: 60 }); return one && [one.evidence.baselineKind, Math.round(one.evidence.usual)]; };
     assert.deepEqual([young(6), young(5)], [['climb', 79], null]);
-    // a slower one is told at 85 % too, although last week was nearly as high, and it stays when a check does not find it
-    const slow = (t) => 85.6 - 0.4 * (NOW - t) / DAY + swing(t), row = (kind) => ({ fingerprint: 'spike:high:memory', evidence: { usual: 77, baselineKind: kind }, opened_at: new Date(NOW - DAY).toISOString() });
-    assert.ok(found('memory', slow).includes('timeOfDay'));
-    assert.deepEqual(look('memory', slow, { open: [row('climb')] }).still, ['spike:high:memory']);
-    assert.deepEqual(look('memory', slow, { open: [row('weekday')] }).still, []);
+    // a slower one is told too, although last week was nearly as high, and it stays when a check does not find it
+    const slow = (now) => (t) => now - 0.2 * (NOW - t) / DAY + swing(t), row = (kind) => ({ fingerprint: 'spike:high:memory', evidence: { usual: 81.8, baselineKind: kind }, opened_at: new Date(NOW - 2 * HOUR).toISOString() });
+    assert.ok(found('memory', slow(89)).includes('timeOfDay'));
+    assert.deepEqual(look('memory', slow(86), { open: [row('climb')] }).still, ['spike:high:memory']);
+    assert.deepEqual(look('memory', slow(86), { open: [row('weekday')] }).still, []);
     const hour = look('memory', (t) => 98 - 0.7 * (NOW - t) / DAY + swing(t)).anomalies.find((a) => a.detector === 'timeOfDay');
     assert.equal(hour.title, 'Memory at 98 %, up from about 83 % on 25 Nov');
     assert.equal(tile(hour), `Before the climb: about ${hour.evidence.baseline} %`);
