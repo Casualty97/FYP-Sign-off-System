@@ -1263,7 +1263,7 @@ function pageThatPaints() {
     });
     vm.runInContext(`${read('maintenanceVerdict.js')}\nglobalThis.maintenanceVerdict = maintenanceVerdict;`, ctx, { filename: 'maintenanceVerdict.js' });
     vm.runInContext(read('maintenanceLocal.js'), ctx, { filename: 'maintenanceLocal.js' });
-    vm.runInContext(['mtNow', 'mtLocalSigns', 'mtStepCards', 'mtVerdict', 'mtPaintBandAct', 'mtPaint'].map(cut).join('\n'), ctx, { filename: 'maintenance.js' });
+    vm.runInContext(['mtNow', 'mtLocalSigns', 'mtStepCards', 'mtVerdict', 'mtPaintBandAct', 'mtTwinLargeSay', 'mtPaint'].map(cut).join('\n'), ctx, { filename: 'maintenance.js' });
     page.mt = ctx.mt;
     page.paint = () => vm.runInContext('mtPaint()', ctx);
     page.run = (code) => vm.runInContext(code, ctx);

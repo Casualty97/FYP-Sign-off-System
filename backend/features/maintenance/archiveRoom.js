@@ -99,10 +99,10 @@ async function nearestExisting(dir) {
 async function onProjectDrive(folder, defaultFolder) {
     try {
         const target = path.resolve(typeof folder === 'string' && folder.trim() ? folder.trim() : defaultFolder);
-        const existing = await nearestExisting(target);
-        if (!existing) return null;
-        const [a, b] = await Promise.all([fs.promises.stat(existing), fs.promises.stat(paths.ROOT)]);
-        if (!a.dev || !b.dev) return null;
+        // in the lane of its drive, so a drive that hangs holds one thread of the server and not one more for this page
+        const a = await require('../archive/folderTest').inTime(target, async () => { const dir = await nearestExisting(target); return dir && fs.promises.stat(dir); });
+        const b = await fs.promises.stat(paths.ROOT);
+        if (!a || !a.dev || !b.dev) return null;
         return a.dev === b.dev;
     } catch {
         return null;

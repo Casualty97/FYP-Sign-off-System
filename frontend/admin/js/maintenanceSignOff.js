@@ -32,7 +32,7 @@ function openSignOff(key, away) {
 async function rfAsk(key, how, row) {
     const had = rf.asked, again = !!had && had.key === key && !!had.done;
     const my = rf.asked = again ? { ...had, again } : { key, quiet: how === 'quiet', was: how === 'quiet' ? rf.openTrace : row };
-    if (again) rfPaintSheet();
+    if (again) { rfAloud(''); rfPaintSheet(); }
     else if (!my.quiet) rfShow('#' + key, null, how, key);
     const first = !rf.now, stop = new AbortController(), timer = setTimeout(() => stop.abort(), RF_ASK_MS);
     let data = null, status = 0;
@@ -55,11 +55,11 @@ async function rfAsk(key, how, row) {
         rf.seen.set(id, t.received_at);
         if (rf.traces.has(id) && miMs(data.at) >= rf.at) rf.traces.set(id, t); // a list that was read later knows more
         rf.look = { at: miMs(data.at) };
-        rf.now = { failed: data.now ? '' : 'unread', ...data.now, read: Date.now(), at: rf.look.at };
+        rf.now = { failed: data.now ? '' : 'unread', ...data.now, read: Date.now(), at: rf.look.at, last: data.now && (data.now.leaf || data.now.email) ? rf.look.at : rf.now?.last };
         rfLoadUsual(id, t);
     }
     rfPaintSheet();
-    if (first && rf.find) rfAloud(document.getElementById('mt-journey-title').textContent); // the sheet was open with the list, so its new title is not read out by itself
+    if (first && rf.find) rfAloud(document.getElementById('mt-journey-title').textContent, true); // the sheet was open with the list, so its new title is not read out by itself
     if (again) rfHoldFocus(); // "Try again" is gone once there is an answer
 }
 
@@ -124,7 +124,9 @@ async function rfResend() {
     else if (answer.success) put('took', 'The mail server took it at ' + at + '.' + (answer.flagUpdated ? '' : ' That could not be written into its record.'));
     else if (answer.refused) put('not', 'At ' + at + ': ' + answer.error, { had });
     else put('not', 'The try at ' + at + ' did not work. Nothing confirmed that it was sent.', { had });
-    if (typeof mi !== 'undefined' && mi.fileId) miLoadFile(mi.fileId); // the incident file under the sheet counts this email
+    // an incident file counts this email: the one under the sheet is read again, and a read that was sent before does not count as new
+    if (typeof mi !== 'undefined') mi.files.forEach((entry) => { entry.sent = 0; });
+    if (typeof mi !== 'undefined' && mi.fileId) miLoadFile(mi.fileId);
     rfHoldFocus();
     if (rf.openTrace && !rf.asked && rfLink(rf.openTrace) === link) rfAsk(link, 'quiet');
 }

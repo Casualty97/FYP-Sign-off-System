@@ -16,6 +16,7 @@ const parametersConfigStore = require('../parameters/store');
 const settingsStore = require('./visitorSettings');
 const schedule = require('./visitorSchedule');
 const files = require('./visitorFiles');
+const folderTest = require('./folderTest');
 const writer = require('./visitorWriter');
 const deletedCounts = require('./deletedCounts');
 const { photosOfDeleted } = require('./photoDelete');
@@ -28,7 +29,6 @@ const { CHOICE_JOIN } = require('../admin/feedbackList');
 const STATE_FILE = 'visitor-archive-state.json';
 const ACTIVE_STATUSES = ['running', 'deleting', 'cleaning'];
 const CHUNK_SIZE = 500;
-const MB = 1024 * 1024;
 const RECENT_VISIT_MS = 60 * 1000;
 const CHANGED_MESSAGE = 'Some records changed while the archive was being written, so nothing was deleted. Run the archive again.';
 const MISSING_FOLDER_MESSAGE = 'The archive folder is not available. Connect the drive that holds it, then try again.';
@@ -46,7 +46,7 @@ const reportedRecoveryErrors = new Set(); // "<run id>: <error>", so a row that 
 
 const query = async (sql, params = []) => (await db.pool.promise().query(sql, params))[0];
 const isoOf = (value) => (value ? new Date(value).toISOString() : null);
-const formatSize = (bytes) => (bytes < MB ? `${Math.max(1, Math.round(bytes / 1024))} KB` : bytes < 1024 * MB ? `${(bytes / MB).toFixed(1)} MB` : `${(bytes / (1024 * MB)).toFixed(1)} GB`);
+const { formatSize } = folderTest;
 
 function chunks(list, size = CHUNK_SIZE) {
     const out = [];
@@ -215,13 +215,16 @@ async function prepareTarget(requested, savedFolder, estimatedBytes) {
     const problem = await files.folderRealProblem(chosen || '');
     if (problem) throw httpError(400, problem, 'folder');
     const target = chosen ? path.resolve(chosen) : files.DEFAULT_FOLDER;
+    const gone = await folderTest.goneFolders();
     let free;
     try {
-        free = await files.prepareFolder(target);
+        free = await folderTest.prepare(target, gone);
+        folderTest.note({ folder: target });
     } catch (error) {
-        throw httpError(400, `The archive folder cannot be used (${error.code || error.message}).`, 'folder');
+        folderTest.note({ folder: target, error });
+        throw httpError(400, error.gone ? error.message : `The archive folder cannot be used (${error.code || error.message}).`, 'folder');
     }
-    const needed = Math.ceil(estimatedBytes * 1.1) + 50 * MB;
+    const needed = Math.ceil(estimatedBytes * 1.1) + folderTest.MIN_FREE;
     if (free < needed) throw httpError(400, `Not enough free space in the archive folder: about ${formatSize(needed)} is needed and ${formatSize(free)} is free.`, 'folder');
     return target;
 }
@@ -240,8 +243,8 @@ async function setStage(runId, stage, extra = {}) {
 // problem) before any row is written.
 async function startRun({ trigger, startedBy = null, criteria, deleteAfter, folder, req = null, onFinish = null }) {
     if (state.busy) throw httpError(409, 'An archive is already running.');
-    const { settings, problem } = settingsStore.forRun();
-    if (problem) throw httpError(503, problem);
+    const { settings, problem, status = 503 } = settingsStore.forRun();
+    if (problem) throw httpError(status, problem);
     state.busy = true;
     let started = false;
     try {
@@ -563,6 +566,8 @@ function archivePath(row) {
     return row.folder && row.file_name ? path.join(row.folder, row.file_name) : null;
 }
 
+const keptPath = (row) => (row.file_state === 'present' ? archivePath(row) : null);
+
 // exists: whether the zip is on disk (describeRun checks it); leaves: { kept, initials } left on the digital tree
 function toRun(row, exists = false, leaves = null) {
     return {
@@ -595,16 +600,17 @@ function toRun(row, exists = false, leaves = null) {
 // Only a run that deleted its records can have left leaves on the tree
 const mayKeepLeaves = (row) => row.status === 'done' && !!row.delete_records;
 
-// The run object with its file looked up on disk (fs.promises, so a missing drive never blocks the server).
-// leavesByRun: the kept-leaf counts when the caller already read them for several runs.
-async function describeRun(row, leavesByRun = null) {
+// The run object with its file looked up on disk: file.exists is null when its folder did not answer.
+// leavesByRun and there: the kept-leaf counts, and whether the file is there, when the caller already read them for several runs.
+async function describeRun(row, leavesByRun = null, there) {
     if (ACTIVE_STATUSES.includes(row.status) && !progressFor(row.id) && await isFree(row.id).catch(() => false)) {
         row = await getRunRow(row.id) || row; // read again, because it may have ended a moment ago
+        there = undefined;
         if (NOT_ENDED[row.status]) row = { ...row, status: 'interrupted', error_message: `${NOT_ENDED[row.status]} The server looks again by itself, within 15 minutes and before the next archive.` };
     }
-    const file = archivePath(row);
+    if (there === undefined) [there] = await folderTest.filesThere([keptPath(row)]);
     const counts = leavesByRun || (mayKeepLeaves(row) ? await archivedLeaves.countsForRuns([row.id]) : null);
-    return toRun(row, row.file_state === 'present' && !!file && await files.pathExists(file), counts ? counts.get(row.id) || null : null);
+    return toRun(row, there, counts ? counts.get(row.id) || null : null);
 }
 
 async function getRunRow(id) {
@@ -615,7 +621,8 @@ async function getRunRow(id) {
 async function listRuns(limit) {
     const rows = await query('SELECT * FROM visitor_archives ORDER BY id DESC LIMIT ?', [limit]);
     const leavesByRun = await archivedLeaves.countsForRuns(rows.filter(mayKeepLeaves).map((row) => row.id));
-    return Promise.all(rows.map((row) => describeRun(row, leavesByRun)));
+    const there = await folderTest.filesThere(rows.map(keptPath));
+    return Promise.all(rows.map((row, i) => describeRun(row, leavesByRun, there[i])));
 }
 
 function progressFor(runId) {
@@ -623,11 +630,14 @@ function progressFor(runId) {
 }
 
 // Deletes the zip and its sidecar and records why (deleted by an admin, or expired). An unplugged drive looks like a
-// missing file, so the folder must be there first: otherwise a 409 and nothing is recorded (the file is still there)
-async function removeArchiveFile(row, fileState) {
+// missing file, so the folder must be there first: otherwise a 409 and nothing is recorded (the file is still there).
+// stillDue: asked after the wait for the drive, right before the file is deleted
+async function removeArchiveFile(row, fileState, limit, stillDue = () => true) {
     const file = archivePath(row);
     if (file) {
-        if (!(await files.pathExists(row.folder))) throw httpError(409, MISSING_FOLDER_MESSAGE);
+        const there = await folderTest.folderThere(row.folder, limit).catch((error) => { throw httpError(409, error.message); });
+        if (!there) throw httpError(409, MISSING_FOLDER_MESSAGE);
+        if (!stillDue()) throw httpError(409, 'The keep time was made longer in the meantime.');
         await fs.promises.rm(file, { force: true, maxRetries: 5 });
         await fs.promises.rm(`${file}.sha256`, { force: true, maxRetries: 5 });
     }
@@ -646,9 +656,11 @@ async function filesToExpire(keepFiles, now = new Date()) {
 async function expireFiles(keepFiles, now = new Date(), by = 'system', req = null) {
     let count = 0;
     let bytes = 0;
+    // staff can save a longer keep time while a drive is waited for, and what is deleted is gone for good
+    const stillDue = (row) => { const { settings, problem } = settingsStore.forRun(); return !problem && schedule.filesExpired(settings.keepFiles, row.finished_at, now); };
     for (const row of await filesToExpire(keepFiles, now)) {
         try {
-            await removeArchiveFile(row, 'expired');
+            await removeArchiveFile(row, 'expired', by === 'system' ? 60000 : undefined, () => stillDue(row)); // nobody waits for the timer, and a USB drive that sleeps needs up to 10 seconds
             logAudit('VISITOR_ARCHIVE_EXPIRE', by, 'visitor_archive', row.id, req);
             count++;
             bytes += Number(row.file_size) || 0;
@@ -661,12 +673,14 @@ async function expireFiles(keepFiles, now = new Date(), by = 'system', req = nul
 }
 
 // The files the database still lists as kept, without the ones that are not on the disk any more (deleted by hand, or on a
-// drive that is not there): those are counted on their own, so nobody counts on a file that is gone.
+// drive that is not there): those are counted on their own, so nobody counts on a file that is gone. unchecked: how many files
+// nobody knows about, because their drive did not answer.
 // all: { files, bytes } of every listed file; rows: the newest listed files with their folder, name and size
-async function filesOnDisk(all, rows, onDisk = files.pathExists) {
-    const there = await Promise.all(rows.map((row) => { const file = archivePath(row); return !!file && onDisk(file); }));
+async function filesOnDisk(all, rows) {
+    const there = await folderTest.filesThere(rows.map(archivePath));
     const gone = rows.filter((_, i) => !there[i]);
-    return { files: Number(all.files) - gone.length, bytes: Number(all.bytes) - gone.reduce((sum, row) => sum + Number(row.file_size || 0), 0), missing: gone.length };
+    const unchecked = there.filter((one) => one === null).length;
+    return { files: Number(all.files) - gone.length, bytes: Number(all.bytes) - gone.reduce((sum, row) => sum + Number(row.file_size || 0), 0), missing: gone.length - unchecked, ...(unchecked && { unchecked }) };
 }
 
 async function overview() {
@@ -694,14 +708,15 @@ async function overview() {
     const automation = readAutomationState();
     const lastAuto = automation.lastAutomaticResult || {};
     const autoRow = lastAuto.runId ? await getRunRow(lastAuto.runId) : null; // a run that was ended later tells its real end here
-    const { status, error } = autoRow ? await describeRun(autoRow) : lastAuto;
+    // asked together, so two drives that hang take 5 seconds and not 10
+    const [{ status, error }, folder, lastRun, onDisk] = await Promise.all([autoRow ? describeRun(autoRow) : lastAuto, folderTest.savedReport(), last ? describeRun(last) : null, filesOnDisk(totals, present)]);
     const softArchive = parametersConfigStore.readParametersConfig().archiveSettings || {};
     return {
         settings: s,
         ...note,
         limits: settingsStore.LIMITS,
         defaults: { folder: files.DEFAULT_FOLDER },
-        folder: await files.checkFolder(s.folder),
+        folder,
         due: {
             feedback: { enabled: s.feedback.enabled, before: feedbackBefore.toISOString(), beforeDay: schedule.toSgtDay(feedbackBefore), count: Number(fb.n), oldest: isoOf(fb.oldest), vipLeaves: vip.length },
             lostFound: { enabled: s.lostFound.enabled, before: lostFoundBefore.toISOString(), beforeDay: schedule.toSgtDay(lostFoundBefore), count: Number(lf.n), oldest: isoOf(lf.oldest) },
@@ -718,8 +733,8 @@ async function overview() {
             failingSince: status === 'done' ? null : automation.failingSince || null
         },
         running: state.progress ? { ...state.progress } : null,
-        lastRun: last ? await describeRun(last) : null,
-        totals: { runs: Number(totals.runs), ...await filesOnDisk(totals, present) },
+        lastRun,
+        totals: { runs: Number(totals.runs), ...onDisk },
         presentFiles: present.map((row) => ({
             id: row.id, finishedAt: isoOf(row.finished_at), size: row.file_size === null ? null : Number(row.file_size),
             recordsDeleted: row.status === 'done' && !!row.delete_records

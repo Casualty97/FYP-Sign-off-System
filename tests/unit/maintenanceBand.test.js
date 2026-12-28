@@ -99,6 +99,9 @@ test('a fault that nobody has looked for lately is not told as there now, and no
     // the playback of the live twin hands over the incidents of its own moment: what the newest check says now does not count then
     page.set({ then: [{ ...slow({ look: 'gone' }) }] });
     assert.equal(page.run('(() => { const nodes = { database: { s: "ok", line: "Answers", title: "" } }; mtIncidentTones(nodes, then); return nodes.database.s; })()'), 'warn');
+    // a check of that moment that had found it working does
+    page.set({ then: [{ ...slow(), over: true }] });
+    assert.equal(page.run('(() => { const nodes = { database: { s: "ok", line: "Answers", title: "" } }; mtIncidentTones(nodes, then); return nodes.database.s; })()'), 'ok');
 });
 
 test('a false alarm is told as what the alarm said, and the line at the top keeps the rest of what it knows', () => {
@@ -229,6 +232,10 @@ test('the button in the header follows a kiosk server that answers again', () =>
     assert.equal(el.dataset.s, 'warn');
     page.run("mtPaintDot({ base: 'fixing', text: 'x', dot: 'y' })");
     assert.equal(el.dataset.s, 'fault', 'red while a fix runs');
+    // the Dashboard hears whether it is about real sign offs that are not saved, not a note about them
+    const heard = []; page.set({ dashboardWidgets: { signOff: (said) => heard.push(said.unsaved) } });
+    for (const more of ["warns: true", "link: 'signoffs', mayNot: true"]) page.run('mtPaintDot({ s: "warn", text: "x", ' + more + ' })');
+    assert.deepEqual(heard, [true, false]);
 });
 
 test('while the detection does not look for the kiosk server, the newest System Health check decides', () => {
@@ -435,6 +442,12 @@ test('a disk that may be full soon is told with its range, unless something is w
     assert.deepEqual([said.s, said.text, said.act.act], ['warn', 'Visitors can sign off, but the disk may be full in about 9 days.', 'show-disk']);
     assert.match(said.sub, /^Between 8 and 10 days\. 2 tablets are online\./);
     assert.match(with_({ ...FILLING, days: 0.4, daysLow: 0, daysHigh: 1 }).text, /the disk may be full within a day\.$/);
+    // beside a sign off that was not saved the headline names both, and the button leads to the sign offs
+    const o = overview({ disk: FILLING });
+    Object.assign(o.readiness, { level: 'passed', saves: { state: 'unsaved', n: 1, unknown: 0, warns: false, first: iso(NOW - 5 * MIN), last: iso(NOW - 5 * MIN), readAt: null } });
+    const both = band({ o });
+    assert.deepEqual([both.s, both.text, both.chip, both.act.act], ['warn', 'The newest sign off was not saved, and the disk may be full in about 9 days.', 'Newest sign off not saved', 'signoffs']);
+    assert.match(both.sub, /^It was at \d+:\d+ [ap]m\. The sign off checks passed\. The disk: between 8 and 10 days\. 2 tablets are online\./);
     assert.match(with_({ ...FILLING, daysHigh: null }).sub, /^Not before 8 days\. The growth is too uneven to give a latest day\./);
     assert.match(with_({ ...FILLING, daysHigh: 8 }).sub, /^Around Wed 30 Dec\./);
     // no words from an old estimate, from one without its range, or from a disk with time left
