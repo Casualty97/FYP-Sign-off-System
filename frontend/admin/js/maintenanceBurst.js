@@ -82,7 +82,7 @@ const maintenanceBurst = (() => {
         if (s.data !== data) Object.assign(s, { data, pressed: false, at: now, time: miClock(new Date().toISOString()), since: burst.checking ? s.since || now : 0 });
         const team = list(data.help && data.help.steps).filter((step) => step.team), waits = burst.checking && now - s.since < AGAIN_FOR_MS, kept = waits && burst.row === 5 && s.shown;
         const steps = burst.step && burst.step.steps ? miStepsOf(data, false) : team.length ? fold('team', 'For the technical team', '', '<ol class="inc-steps">' + team.map((step) => '<li>' + incidentStepHtml(step.text) + '</li>').join('') + '</ol>') : '';
-        if (!kept && burst.row !== 5) s.shown = burst.closed ? null : { burst, steps };
+        if (!kept && burst.row !== 5) s.shown = !burst.step || burst.step.done ? null : { burst, steps }; // "Nothing to repair" is not kept: the check runs because something failed
         if (!burst.closed) plan(s, key, entry.lateAt ? LATE_MS - (now - entry.lateAt) : waits ? AGAIN_MS : OLD_MS - (now - s.at));
         const draw = kept || { burst, steps };
         return panel(draw.burst, {

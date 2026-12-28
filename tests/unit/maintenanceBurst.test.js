@@ -161,6 +161,7 @@ test('while the email is checked again the panel keeps its row and asks every 3 
     assert.equal(all.draw({ ...during }).replace(`${AGAIN} | `, ''), first);
     assert.match(all.draw(answer([db(38, 1), mail(9, 4)], { login: 20, checking: true })), /Your next step \| Give the error lines.*being checked again/, 'a new row is shown at once');
     draw(answer([mail(38, 1)], { closed: true })); assert.match(draw({ ...during }), /Your next step \| Wait a moment\. \| Why: /, 'nor has an incident that was closed and opened again');
+    draw(answer([mail(9, 4)], out(2))); at.now += 3000; assert.match(draw({ ...during }), /Your next step \| Wait a moment\. \| Why: (?!.*Nothing to repair)/, 'one more email failed: "Nothing to repair" is no step to keep');
     draw(before); at.now += 50000;
     assert.match(draw({ ...during }), /Your next step \| Wait a moment/, 'nor has one that was closed for a while');
 });
