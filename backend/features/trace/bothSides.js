@@ -58,16 +58,7 @@ function aloneOf(journeys, saved) {
 // during it and were saved after it. pairs: at most so many
 // sign offs that stand on both sides. orFailed: one of these can be such an older error. recorded: the journeys of the saved ones
 function stretch(journeys, saved, from, to, { waiting = 0, now = null } = {}) {
-    const own = journeys.filter((r) => r.t >= from && r.t <= to), isSaved = (r) => saveState(r) === 'saved';
-    const alone = aloneOf(journeys, saved).filter((f) => f.t >= whole(from) && f.t <= to);
-    // A save that nobody saw end, and a feedback of that moment, can be one sign off. Without step times it can have ended
-    // anywhere in STILL_MS
-    const unsure = own.filter((r) => !has(r.feedback_id) && (saveState(r) === 'unknown' || (r.outcome === 'error' && r.t < SURE_FROM))).map((r) => {
-        const steps = [r.line_ms, r.gate_ms, r.save_ms];
-        return { a: whole(r.t) - NEAR_MS, b: r.t + (steps.every(has) ? steps.reduce((sum, ms) => sum + Number(ms), NEAR_MS) : STILL_MS), error: r.outcome === 'error' };
-    });
-    const fits = (f, { a, b }) => f.t >= a && f.t <= b, found = unsure.filter((u) => alone.some((f) => fits(f, u)));
-    const pairs = Math.min(alone.filter((f) => unsure.some((u) => fits(f, u))).length, found.length);
+    const isSaved = (r) => saveState(r) === 'saved', { own, alone, found, pairs } = pairsOf(journeys, saved, from, to);
     const end = (r) => msOf(r.committed_at) ?? r.t, savedIn = journeys.filter((r) => isSaved(r) && end(r) >= from && end(r) <= to);
     return {
         saved: savedIn.length + alone.length,
@@ -83,5 +74,20 @@ function stretch(journeys, saved, from, to, { waiting = 0, now = null } = {}) {
     };
 }
 
-module.exports = { savedAlone, onceEach, aloneOf, stretch, ALONE_SQL, STILL_MS };
+// own: the journeys of the stretch, alone: its saved ones without a journey, found: the journeys (r) that can be one of these, and
+// pairs: how many of them are, at most
+function pairsOf(journeys, saved, from, to) {
+    const own = journeys.filter((r) => r.t >= from && r.t <= to);
+    const alone = aloneOf(journeys, saved).filter((f) => f.t >= whole(from) && f.t <= to);
+    // A save that nobody saw end, and a feedback of that moment, can be one sign off. Without step times it can have ended
+    // anywhere in STILL_MS
+    const unsure = own.filter((r) => !has(r.feedback_id) && (saveState(r) === 'unknown' || (r.outcome === 'error' && r.t < SURE_FROM))).map((r) => {
+        const steps = [r.line_ms, r.gate_ms, r.save_ms];
+        return { r, a: whole(r.t) - NEAR_MS, b: r.t + (steps.every(has) ? steps.reduce((sum, ms) => sum + Number(ms), NEAR_MS) : STILL_MS), error: r.outcome === 'error' };
+    });
+    const fits = (f, { a, b }) => f.t >= a && f.t <= b, found = unsure.filter((u) => alone.some((f) => fits(f, u)));
+    return { own, alone, found, pairs: Math.min(alone.filter((f) => unsure.some((u) => fits(f, u))).length, found.length) };
+}
+
+module.exports = { savedAlone, onceEach, aloneOf, stretch, pairsOf, ALONE_SQL, STILL_MS, NEAR_MS, CLOCK_MS };
 // <Jun Kai end>

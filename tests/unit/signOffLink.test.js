@@ -11,7 +11,7 @@ const vm = require('vm');
 
 const ROOT = path.join(__dirname, '../..');
 const read = (name) => fs.readFileSync(path.join(ROOT, 'frontend/admin/js', name + '.js'), 'utf8').split('\r\n').join('\n');
-const SCRIPTS = ['navigation', 'submissionList', 'signOffWords', 'maintenancePlayback', 'signOffPast', 'maintenanceSubmissions', 'maintenanceSignOff'];
+const SCRIPTS = ['navigation', 'submissionList', 'signOffWords', 'maintenancePlayback', 'signOffPast', 'maintenanceSubmissions', 'maintenanceSignOff', 'unsaved'];
 const NOW = Date.parse('2026-12-26T02:00:00.000Z'), DAY = 86400000, MIN = 60000;
 const iso = (ms) => new Date(ms).toISOString();
 const words = (html) => html.replace(/<[^>]*>/g, ' ').replace(/&#39;/g, "'").replace(/\s+/g, ' ').trim();
@@ -33,7 +33,7 @@ function browser(hash = '#feedback-data', role = 'admin') {
     const dialog = el({ open: false, shown: 0, showModal() { this.open = true; this.shown += 1; }, close() { this.open = false; setTimeout(() => dialog.hears.close(), p.lateMs); } }); // the close event comes later
     const rowEl = el(), range = el();
     const ids = { ...pages, 'mt-journey': dialog, 'mt-journey-in': el({ style: { setProperty() {} } }), 'mt-sign-list': el(), 'asset-range-alert': el() };
-    p.document = { activeElement: null, visibilityState: 'visible', addEventListener() {}, getElementById: (id) => ids[id] || null,
+    p.document = { activeElement: null, visibilityState: 'visible', addEventListener() {}, removeEventListener() {}, getElementById: (id) => ids[id] || null,
         querySelectorAll: (q) => (q === '.page' ? Object.values(pages) : q === 'dialog[open], .modal' ? p.windows : []), querySelector: (q) => (q === '.notification' ? p.note : q === '.page.active' ? Object.values(pages).find((page) => page.classList.contains('active')) : /mt-play-range/.test(q) ? range : /data-trace="1"/.test(q) ? rowEl : null) };
     const moved = async (to) => { const oldURL = 'http://x/admin' + here().hash; to(); await settle(); await p.hears.hashchange({ oldURL }); await settle(); };
     const none = () => {};
@@ -41,12 +41,12 @@ function browser(hash = '#feedback-data', role = 'admin') {
         console, setTimeout: (run, ms) => (ms === 12000 ? setTimeout(run, p.waitMs).unref() : setTimeout(run, ms)), clearTimeout, setInterval: none, AbortController, Date: class extends Date { static now() { return NOW; } }, document: p.document, CSS: { escape: String }, Element: class {},
         location: { pathname: '/admin', search: '', get hash() { return here().hash; } }, event: undefined,
         history: { get state() { return here().state; }, replaceState(state, title, url) { here().state = state; if (url) here().hash = url.includes('#') ? url.slice(url.indexOf('#')) : ''; }, pushState(state) { p.entries.splice(p.at + 1, Infinity, { hash: here().hash, state }); p.at += 1; }, back() { p.went.push(p.at); moved(() => { p.at -= 1; }); } },
-        addEventListener: (type, run) => { p.hears[type] = run; }, matchMedia: () => ({ matches: true }), scrollTo: none,
+        addEventListener: (type, run) => { const first = p.hears[type]; p.hears[type] = first ? (event) => { first(event); run(event); } : run; }, matchMedia: () => ({ matches: true }), scrollTo: none,
         sessionStorage: { getItem: (k) => ({ loggedUser: p.user, userRole: role })[k] || null }, showNotification: (text) => { p.said = text; p.note = { text, on: 'page' }; },
         incidentsPageOpen: () => pages['maintenance-page'].classList.contains('active'),
         openAdminLinkTarget: () => { p.target = here().hash; }, mtTwinSmaller: () => { p.smaller += 1; }, mtTwinReplay: () => { p.replayed = true; },
         incidentsFetch: (url, options) => (url.includes('/usual') ? (p.usual.push(url), new Promise(none)) : new Promise((resolve, reject) => { if (options && options.signal) options.signal.addEventListener('abort', () => reject(new Error('stopped'))); (url.includes('/traces') ? p.lists : url.includes('/around') ? p.around : p.asks).push({ url, ok: async (data) => { resolve({ success: true, at: iso(NOW), kept_days: 30, saved_at: null, now: NOWS, walls: { '2d': null, '3d': null }, display: '3d', ...data }); await settle(); }, no: async (status) => { reject(Object.assign(new Error('x'), { status })); await settle(); } }); })),
-        maintenanceTwinPlan: { usual: () => null, stages: () => ({ seen: new Map(), plays: [] }) }, uiIcon: () => '', miEsc: String, miMs: (v) => { const ms = Date.parse(v); return Number.isFinite(ms) ? ms : null; }, miClock: String, miStamp: (v) => iso(Date.parse(v)).slice(0, 16).replace('T', ' '), MI_DAY: DAY,
+        maintenanceTwinPlan: { usual: () => null, stages: () => ({ seen: new Map(), plays: [] }) }, uiIcon: () => '', miEsc: String, miMs: (v) => { const ms = Date.parse(v); return Number.isFinite(ms) ? ms : null; }, miClock: String, maintenanceVerdict: { when: iso }, miStamp: (v) => iso(Date.parse(v)).slice(0, 16).replace('T', ' '), MI_DAY: DAY,
         escapeHtmlSafe: String, getFeedbackAnswerPreview: () => '', adminAiAllows: () => false
     });
     ctx.window = ctx;
@@ -79,7 +79,7 @@ test('from the link on the Feedback page to the journey, and closing it goes bac
     assert.deepEqual([p.on(), p.dialog.open, p.sheet()], ['maintenance-page', true, 'Feedback journey Reading this sign off…']);
     assert.deepEqual(p.asks.map((a) => a.url), ['/api/admin/twin/signoff?of=7341']);
     await p.asks[0].ok({ trace: row() });
-    assert.match(p.sheet(), /^Feedback journey Saved, on the tree and emailed .*Feedback 7341 True now Read at 2026-12-26T02:00:00\.000Z\. Email .* How long each step took: 46 ms in all /);
+    assert.match(p.sheet(), /^Feedback journey Saved, on the tree and emailed .*Feedback 7341 True now , read 26 Dec, 2026-12-26T02:00:00\.000Z Email .* How long each step took: 46 ms in all /);
     assert.equal(p.hash(), '#signoff=7341', 'a refresh opens the same journey');
     p.run('rfClose()');
     await settle();
@@ -431,29 +431,29 @@ test('the newest reading of a journey wins, from the list or from its own questi
     assert.match(p.sheet(), /Last read at 2026-12-26T02:12:00\.000Z, newer readings could not be read\. How long each step took/);
 });
 
-test('the time above the two lines of now: "Not read yet." only while nothing was read, and then the last time that worked', async () => {
-    const p = browser('#maintenance'), t = row({ id: 1 }), said = () => /True now (.*?) ?Email /.exec(p.sheet())[1];
+test('the time beside "True now": "not read yet" only while nothing was read, and then the last time that worked', async () => {
+    const p = browser('#maintenance'), t = row({ id: 1 }), said = () => /True now ?(.*?) ?Email /.exec(p.sheet())[1];
     const list = (at, ...traces) => p.run(`rfTake(${JSON.stringify({ at: iso(at), traces, walls: {}, display: '3d' })}); rfPaint(); rfFollow()`), next = (ms) => p.run(`Date.now = () => ${NOW + ms}; rfFollow()`);
     await p.start();
     list(NOW, t);
     p.run("rfOpen('1')");
-    assert.equal(said(), 'Not read yet.');
+    assert.equal(said(), ', not read yet');
     // the server had the row and no line about the leaf or the email
     await p.asks[0].ok({ trace: t, now: {} });
-    assert.equal(said(), 'Not read yet.');
+    assert.equal(said(), ', not read yet');
     next(MIN);
     await p.asks[1].ok({ at: iso(NOW + MIN), trace: t });
-    assert.equal(said(), 'Read at 2026-12-26T02:01:00.000Z.');
+    assert.equal(said(), ', read 26 Dec, 2026-12-26T02:01:00.000Z');
     // the next answer has the row without the two lines, and the one after that does not come at all
     next(2 * MIN);
     await p.asks[2].ok({ at: iso(NOW + 2 * MIN), trace: t, now: null });
-    assert.deepEqual([said(), lines(p)[0]], ['Last read at 2026-12-26T02:01:00.000Z.', 'Could not be read. It tries again by itself.']);
+    assert.deepEqual([said(), lines(p)[0]], [', last read 26 Dec, 2026-12-26T02:01:00.000Z', 'Could not be read. It tries again by itself.']);
     p.run('rfFollow()');
     await p.asks[3].no(500);
-    assert.equal(said(), 'Last read at 2026-12-26T02:01:00.000Z.');
+    assert.equal(said(), ', last read 26 Dec, 2026-12-26T02:01:00.000Z');
     p.run('rfFollow()');
     await p.asks[4].ok({ at: iso(NOW + 3 * MIN), trace: t });
-    assert.equal(said(), 'Read at 2026-12-26T02:03:00.000Z.');
+    assert.equal(said(), ', read 26 Dec, 2026-12-26T02:03:00.000Z');
     // deleted before it was read, and an answer without its own time: there is nothing true to say
     p.run('rf.now = null; rfFollow()');
     await p.asks[5].ok({ trace: null });

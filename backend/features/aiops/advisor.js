@@ -258,7 +258,7 @@ const PATH_ADVICE = {
     questions: ['The check could not load the questions of the feedback form.', [['The admin server or the database did not answer in time'], ['An error in the part of the server that reads the questions']]],
     'questions:warn': ['The feedback form gets an empty list of questions.', [['Every question is switched off or deleted'], ['The questions could not be read from the database']]],
     save: ['The check could not save a test sign off.', [['The database refused a part of the save, or took too long'], ['A table or a column is missing after an update', 'low']]],
-    'save:warn': ['The check could not write a file into the folders of the photos. A sign off without a photo works.', [['The disk of the server PC is full'], ['The kiosk may not write into the folder']]],
+    'save:warn': ['The check could not write a file into the folders of the photos. The test sign off itself, without a photo, was saved.', [['The disk of the server PC is full'], ['The kiosk may not write into the folder']]],
     wall: ['The page on the wall stopped loading its leaves. A sign off does not need it.', [['The browser on the wall was closed, or its page is frozen'], ['The page shows an earlier year, or was opened at the address of the admin server']]]
 };
 function pathAdvice(incident) {
@@ -267,7 +267,7 @@ function pathAdvice(incident) {
 }
 
 // Memory or disk use that rose: only a climb that goes on may be told as one, with the time from the incident
-// The evidence is saved again only when the level goes up, so every summary says for which time it holds
+// The evidence of memory is saved again only when the level goes up, so every summary says for which time it holds
 function riseAdvice(advice, incident, subject) {
     const disk = subject === 'disk', name = disk ? 'Disk' : 'Memory', shape = shapeOf(incident);
     const { before, after, hours, ...times } = savedEvidence(incident);
@@ -328,6 +328,8 @@ function ruleAdvice(incident) {
     if (detector === 'logs') return advice('review-server-log', kind === 'burst' ? 'The server is writing many errors at once.' : 'The server wrote a kind of error it never wrote before.', [['A feature failing again and again'], ['The database or a file was not reachable for a moment']], 'The log lines say which part failed.');
     if (detector === 'path') return advice('check-visitor-path', ...pathAdvice(incident), subject === 'wall' ? 'A person has to look at the page on the wall.' : PATH_WHY);
     if (detector === 'drift') return riseAdvice(advice, incident, subject);
+    const { baselineKind, since } = savedEvidence(incident);
+    if (detector === 'timeOfDay' && baselineKind === 'climb') return advice('close-heavy-apps', `Memory use has climbed since ${since}.`, [['A program slowly holding more memory'], ['The PC needs more memory now than it did then', 'low']], 'Which program holds the memory shows where to look.');
     if (detector === 'spike' || detector === 'timeOfDay') return advice('close-heavy-apps', 'The PC is much busier than usual.', [['Another program running on the server PC'], ['Windows updates or a virus scan'], ['Many visitors at once', 'low']], 'A busy PC makes the kiosk slow for visitors.');
     if (detector === 'test') return advice('none', 'This is a test incident, so it needs no action.', [['Its numbers are made up']], 'It closes by itself.');
     // a kind nobody wrote rules for: nothing is known about it, so it never reads as "nothing to do"

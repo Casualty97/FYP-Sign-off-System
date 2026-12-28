@@ -74,7 +74,7 @@ const OWN = {
     'POST /api/admin/visitor-archive/runs': ['features/archive/visitorRunner.js', ['VISITOR_ARCHIVE_RUN']], // when the run ends
     'POST /api/admin/visitor-archive/unlock': ['VISITOR_ARCHIVE_UNLOCK'],
     'POST /api/admin/visitor-archive/runs/:id/decrypt': ['VISITOR_ARCHIVE_DECRYPT'],
-    'DELETE /api/admin/visitor-archive/runs/:id/file': ['VISITOR_ARCHIVE_DELETE_FILE'],
+    'DELETE /api/admin/visitor-archive/runs/:id/file': ['VISITOR_ARCHIVE_DELETE_FILE', 'VISITOR_ARCHIVE_FILE_GONE'],
     'DELETE /api/admin/visitor-archive/unused-photos': ['VISITOR_ARCHIVE_DELETE_PHOTOS_STARTED', 'VISITOR_ARCHIVE_DELETE_PHOTOS'],
     'POST /api/admin/aiops/incidents/:id/acknowledge': ['features/aiops/incidents.js', ['AIOPS_INCIDENT_ACKNOWLEDGE']],
     'POST /api/admin/aiops/incidents/:id/resolve': ['features/aiops/incidents.js', ['AIOPS_INCIDENT_RESOLVE']],

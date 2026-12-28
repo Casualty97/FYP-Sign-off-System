@@ -269,22 +269,26 @@ function incidentFacts(incident) {
         case 'spike':
         case 'timeOfDay':
             if (incidentIsNumber(e.value)) add(worst, incidentWithUnit(e.value, unit));
-            if (incidentIsNumber(e.baseline)) add(incident.detector === 'timeOfDay' ? 'Usually at this hour' : 'Usually', incidentWithUnit(e.baseline, unit), spread);
+            if (incidentIsNumber(e.baseline)) {
+                if (e.baselineKind === 'climb') add('Before the climb', `about ${incidentWithUnit(e.baseline, unit)}`);
+                else add(incident.detector === 'timeOfDay' && !e.sinceOpening ? 'Usually at this hour' : 'Usually', incidentWithUnit(e.baseline, unit), spread);
+            }
             if (incidentIsNumber(e.z)) add('How far off', `${Math.abs(e.z) >= 10 ? Math.round(Math.abs(e.z)) : incidentNumber(Math.abs(e.z))}×`, 'its usual swing');
             if (incidentIsNumber(e.windowSeconds)) add('For', incidentShort(e.windowSeconds), incidentIsNumber(e.samples) && incidentIsNumber(e.above) ? `${e.above} of ${e.samples} readings` : '');
             break;
         case 'drift':
-            if (incidentIsNumber(e.value)) add(worst, incidentWithUnit(e.value, unit));
+            if (incidentIsNumber(e.value)) add(worst, incidentWithUnit(incidentIsNumber(e.most) ? e.most : e.value, unit)); // most: of a disk, which is told anew at every check
             if (incidentIsNumber(e.slopePerHour)) add('Rose', `${e.slopePerHour} ${unit} an hour`); // a slow rise has two decimals
             if (incidentIsNumber(e.hours)) add('For', incidentShort(e.hours * 3600));
             // the level the climb started from, not the usual one
             if (incidentIsNumber(e.baseline)) add('Before the climb', `about ${incidentWithUnit(e.baseline, unit)}`);
             break;
         case 'disk':
-            if (incidentIsNumber(e.value) && unit === 'GB') add('Used', `${incidentNumber(e.value)} GB`, incidentIsNumber(e.percent) && incidentIsNumber(e.totalGb) ? `${incidentNumber(e.percent)} % of ${incidentNumber(e.totalGb)} GB` : '');
+            if (incidentIsNumber(e.value) && unit === 'GB') add('Used', `${incidentNumber(e.value)} GB`, incidentIsNumber(e.percent) && incidentIsNumber(e.totalGb) ? `${incidentNumber(e.percent)} % of ${incidentNumber(e.totalGb)} GB${e.most >= e.value + 1 ? `, at its fullest ${Math.round(e.most)} GB` : ''}` : '');
             else if (incidentIsNumber(e.percent)) add('Used', `${incidentNumber(e.percent)} %`);
-            if (incidentIsNumber(e.gbPerDay)) add('Growth', `${incidentNumber(e.gbPerDay)} GB a day`, incidentIsNumber(e.spanDays) ? `over ${incidentNumber(e.spanDays)} days` : '');
-            if (incidentIsNumber(e.daysUntilFull)) add('Full in', `about ${incidentShort(e.daysUntilFull * 86400)}`);
+            if (incidentIsNumber(e.gbPerDay)) add('Growth', e.gbPerDay < 0 ? 'None' : `${incidentNumber(e.gbPerDay)} GB a day`, (e.gbPerDay < 0 ? `the disk got emptier by ${incidentNumber(-e.gbPerDay)} GB a day ` : '') + (incidentIsNumber(e.spanDays) ? `over ${incidentNumber(e.spanDays)} days` : ''));
+            if (e.fullIn) add('Full in', String(e.fullIn)); // the words of the disk forecast, an incident from before 28 Dec 2026 has only the days
+            else if (incidentIsNumber(e.daysUntilFull)) add('Full in', `about ${incidentShort(e.daysUntilFull * 86400)}`);
             if (incidentIsNumber(e.totalGb) && incidentIsNumber(e.value) && unit === 'GB') add('Free', `${incidentNumber(e.totalGb - e.value)} GB`);
             break;
         case 'services': {

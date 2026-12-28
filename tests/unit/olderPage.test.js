@@ -28,7 +28,7 @@ function database(sql, params, done) {
 const first = (sql, params, done) => database(sql, params, function (error, rows) { (done || params).call(this, error, Array.isArray(rows) ? rows[0] : rows); });
 const promised = { query: async () => [[]] };
 const db = require.resolve('../../backend/core/db');
-require.cache[db] = { id: db, filename: db, loaded: true, exports: { all: database, get: first, run: database, query: database, pool: { query: database, promise: () => promised, on() {} }, sidePool: () => ({ promise: () => promised }), onNewPool() {} } };
+require.cache[db] = { id: db, filename: db, loaded: true, exports: { all: database, get: first, run: database, query: database, pool: { getConnection: (done) => done(null, { stream: {}, release() {}, query: (sql, params, then) => then(null, []) }), query: database, promise: () => promised, on() {} }, sidePool: () => ({ promise: () => promised }), onNewPool() {} } };
 Object.assign(require('../../backend/core/paths'), { dataFile: at, DATA: DIR, UPLOADS: at('uploads') });
 const features = (name) => require(`../../backend/features/${name}`);
 const routes = features('admin/routes'), archive = features('archive/visitorRoutes'), detection = features('aiops/routes'), hardware = features('hardware/routes'), pledges = features('pledgeboard/routes');
@@ -173,7 +173,7 @@ function openSettings(more = {}) {
     };
     const ctx = vm.createContext({ document, fetch, window: { addEventListener() {} }, console, Event: class { constructor(type) { this.type = type; } }, setTimeout: () => 0, clearTimeout() {}, loadAvailableLeafImages() {}, loadAvailableVipLeafImages() {} });
     for (const name of ['core.js', 'uiKit.js', 'kioskPreview.js', 'email.js', 'parameters.js']) vm.runInContext(fs.readFileSync(path.join(FRONTEND, 'admin/js', name), 'utf8'), ctx, { filename: name });
-    ctx.escapeHtmlSafe = String;
+    Object.assign(ctx, { escapeHtmlSafe: String, unsavedOpen: 'parameter-adjustment', unsavedDrop() {} }); // unsaved.js has tests of its own
     const asked = [];
     ctx.uiKeepWhich = async (rows) => { asked.push(JSON.parse(JSON.stringify(rows))); return more.pick ? more.pick(rows) : rows.map(() => false); };
     return { ctx, fields, sent, asked, made, set: (id, value) => { fields.get(id)[typeof value === 'boolean' ? 'checked' : 'value'] = value; }, load: () => ctx.loadParameters(), save: () => ctx.saveParameters(), says: () => (made['parameter-status'] || {}).innerHTML || '' };
@@ -830,9 +830,9 @@ test('Start Screen Text and Badge Emails can be saved twice in a row on one page
     const sent = [], boxes = {};
     const box = (id) => (boxes[id] ||= { id, value: '', hidden: true, innerHTML: '', textContent: '', dataset: {}, style: {}, classList: { toggle() {}, add() {}, remove() {} }, addEventListener() {}, setAttribute() {}, removeAttribute() {}, querySelectorAll: () => [], querySelector: () => null });
     const ctx = vm.createContext({ console, setTimeout: () => 0, clearTimeout() {}, sessionStorage: { getItem: () => 'system_admin' }, window: { addEventListener() {} }, escapeHtmlSafe: String, kioskPreviewDraft() {},
-        document: { getElementById: box, querySelectorAll: () => [], querySelector: () => null, addEventListener() {}, createElement: () => box('made') },
+        document: { getElementById: box, querySelectorAll: () => [], querySelector: () => null, addEventListener() {}, removeEventListener() {}, createElement: () => box('made') },
         fetch: async (url, options = {}) => { const answer = await send(routes, options.method || 'GET', url.replace('/api/admin', ''), options.body ? JSON.parse(options.body) : {}); if (options.method) sent.push(answer); return { ok: answer.status < 400, status: answer.status, json: async () => answer.body }; } });
-    for (const name of ['uiKit.js', 'formUi.js', 'email.js']) vm.runInContext(fs.readFileSync(path.join(FRONTEND, 'admin/js', name), 'utf8'), ctx, { filename: name });
+    for (const name of ['uiKit.js', 'formUi.js', 'email.js', 'unsaved.js']) vm.runInContext(fs.readFileSync(path.join(FRONTEND, 'admin/js', name), 'utf8'), ctx, { filename: name });
     await ctx.loadFormUISettings();
     await send(routes, 'PUT', '/form-ui', { ...(await send(routes, 'GET', '/form-ui')).body, landingTitle: 'From Anna' });
     box('fm-title').value = 'Zero';

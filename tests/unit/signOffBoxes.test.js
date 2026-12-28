@@ -37,7 +37,7 @@ function sheet() {
     p.show = (t) => { ctx.row = t; p.run('rfShow(String(row.id), row, "list", "x")'); };
     p.paint = () => p.run('rfPaintSheet()');
     p.click = (key) => p.clicks.forEach((run) => run({ target: node(key) }));
-    p.starts = () => { const at = body.html.search(/<details class="rf-steps"(?: open)?><summary data-rf="part-then"/); return at < 0 ? body.html.indexOf('<section class="mt-known rf-past">') : at; }; // the first fold, or the one line without them
+    p.starts = () => { const at = body.html.search(/<details class="rf-steps"(?: open)?><summary data-rf="part-then"/); return at < 0 ? body.html.indexOf('<section class="rf-steps rf-past rf-line">') : at; }; // the first fold, or the one line without them
     p.past = () => (p.starts() < 0 ? null : body.html.slice(p.starts()));
     p.above = () => body.html.slice(0, p.starts());
     p.folds = () => [...body.html.matchAll(/<details class="rf-steps"( open)?><summary data-rf="([\w-]+)">([^<]*)</g)].map((m) => [m[2], !!m[1], m[3].replace(/\s/g, ' ')]);
@@ -45,11 +45,12 @@ function sheet() {
     return p;
 }
 const row = (more) => ({ id: 9, feedback_id: 41, server: 'main', outcome: 'saved', received_at: iso(T0), committed_at: iso(T0 + 67), line_ms: 5, gate_ms: 2, save_ms: 60, reply_ms: 8, email_state: 'sent', email_ms: 3000, wall3d_at: null, ...more });
+const ALL_SAVED = { before: { state: 'saved' }, after: { state: 'saved' } }; // the other sign offs of that time
 const answer = (t = row(), more = {}) => {
     const at = Date.parse(t.received_at) + 75;
-    return { success: true, at: at + 90 * MIN, id: t.id, moment: { at, kind: 'answered' }, data: { from: at - 75 * MIN, to: at + 60 * MIN, health: [{ key: 'database', t: at - 2 * MIN, status: 'ok', summary: 'Answered in 3 ms' }], walks: [], snaps: [], incidents: [], oldest: { database: 0, kiosk: 0, walk: 0, snap: 0 }, starts: {} }, ...more };
+    return { success: true, at: at + 90 * MIN, id: t.id, moment: { at, kind: 'answered' }, data: { from: at - 75 * MIN, to: at + 60 * MIN, health: [{ key: 'database', t: at - 2 * MIN, status: 'ok', summary: 'Answered in 3 ms' }], walks: [], snaps: [], incidents: [], oldest: { database: 0, kiosk: 0, walk: 0, snap: 0 }, starts: {}, others: ALL_SAVED }, ...more };
 };
-const READING = 'Reading what was known then and what happened after…', FAILED = 'What is saved about the time around this sign off could not be read.';
+const READING = 'Reading what was known then and after…', FAILED = 'What is saved about the time around this sign off could not be read.';
 
 test('asked once for each opened sheet, and nothing above the two parts changes when they arrive', async () => {
     const p = sheet();
@@ -73,12 +74,13 @@ test('asked once for each opened sheet, and nothing above the two parts changes 
     assert.deepEqual([p.asks.length, words(p.past())], [2, READING]);
 });
 
-test('the part of now has its heading and its time in one line from the start, and each past part is one fold like the steps', async () => {
+test('the line of the date says what is true now and when it was read, and each past part is one fold like the steps', async () => {
     const p = sheet(), folds = () => p.folds().map(([key, open, title]) => [key, open, title.split(': ')[0]]);
     p.show(row());
-    assert.match(words(p.html()), / True now Not read yet[.] Email Reading… Leaf Reading… How long each step took/);
-    assert.match(p.html(), /<section class="mt-known"><div class="mt-feed-top"><h4>True now<\/h4><p class="mt-soft">Not read yet[.]<\/p><\/div><ul /);
-    assert.deepEqual([folds(), p.html().includes('mt-next')], [[['steps', false, 'How long each step took']], false]);
+    assert.match(words(p.html()), / Feedback 41 True now , not read yet Email Reading… Leaf Reading… How long each step took/);
+    // the row with the close button is on its own, because only that one stays in view while the sheet scrolls
+    assert.match(p.html(), /^<div class="mt-file-head rf-top"><span class="mt-file-kicker">[^<]*<\/span><button type="button" class="mt-x" data-rf="close"[^>]*>.*?<\/button><\/div><div class="mt-file-head"><h3 id="mt-journey-title">[^<]*<\/h3><div class="mt-file-meta">(<span>[^<]*<\/span>){2}<span class="rf-now"><b>True now<\/b>, not read yet<\/span><\/div><\/div><ul /);
+    assert.deepEqual(folds(), [['steps', false, 'How long each step took']]);
     await p.asks[0].ok(answer());
     const PARTS = [['part-then', false, 'Known at 10:30 am'], ['how-then', false, 'How do you know what was known then?'], ['part-after', false, 'What happened after'], ['how-after', false, 'How do you know what happened after?']];
     assert.deepEqual(folds().slice(1), PARTS);
@@ -86,12 +88,12 @@ test('the part of now has its heading and its time in one line from the start, a
     assert.match(p.html(), /<\/details><details class="rf-steps"><summary data-rf="part-then">[^<]*<\/summary><section class="mt-known rf-past"><div class="mt-feed-top"><p class="mt-soft">What the kiosk had found out by then[.]<\/p><\/div><ul /);
     assert.match(p.html(), /<\/details><\/section><\/details><details class="rf-steps"><summary data-rf="part-after">[^<]*<\/summary><section class="mt-known rf-past"><div class="mt-feed-top"><p class="mt-soft">Until 11:30\sam[.]<\/p><\/div><ul /);
     assert.match(p.html(), /<\/details><\/section><\/details>$/, 'nothing stands under them');
-    // with the button for the twin in between they stay the same, and the line of the reading brings its own line above it
+    // with the button for the twin in between they stay the same, and the line of the reading is drawn like a fold
     p.run('function mtTwinCanReplay() { return true; }');
     p.paint();
-    assert.deepEqual([folds().slice(1), p.html().includes('mt-next')], [PARTS, false]);
+    assert.deepEqual(folds().slice(1), PARTS);
     p.show(row({ id: 10, feedback_id: 42 }));
-    assert.match(p.html(), /<section class="mt-known rf-past mt-next"><p class="mt-soft">Reading what was known then/, 'and it is there while the answer is on its way');
+    assert.match(p.html(), /<section class="rf-steps rf-past rf-line"><p class="mt-soft">Reading what was known then[^<]*<\/p><\/section>$/);
 });
 
 test('an answer that comes after another sheet was opened is dropped, and so is its failure', async () => {
@@ -223,6 +225,8 @@ test('the last line of an old answer has the time without "now" too, and a first
 test('which answers can still change, and only the newest question counts', async () => {
     const p = aging(), changes = (a) => p.run('signOffPast.canChange(' + JSON.stringify(a) + ')'), of = (stretch) => changes(readAt(90, { incidents: [{ ...fault(null), stretches: [{ ...fault(null).stretches[0], ...stretch }] }] }));
     assert.deepEqual([changes(readAt(59.9)), changes(readAt(60)), changes({ at: 1, moment: null }), changes(readAt(90, { incidents: null }))], [true, false, false, false]);
+    const waits = (why) => changes(readAt(90, { others: { before: { state: 'saved' }, after: { state: 'unread', why } } }));
+    assert.deepEqual([waits('waiting'), waits('read'), waits('off'), changes(readAt(90, { others: null }))], [true, false, false, false], 'one that is not in the record yet can still come');
     assert.deepEqual([of({}), of({ to: T0 + 80 * MIN }), of({ past: true })], [true, false, false], 'an outage without an end in the record is not open');
     // the clock of this PC was put on while a question is on its way
     p.show(row());
@@ -315,7 +319,7 @@ test('the two parts as they are drawn: a hollow grey dot only for what is not kn
     const html = p.past().replace(/\s/g, ' '), first = html.indexOf('>Known at 10:30 am'), cut = html.indexOf('>What happened after');
     assert.ok(first > 0 && cut > first);
     assert.deepEqual([html.indexOf('Database slow') > cut, html.indexOf('10:40') > cut, html.includes('Database slow &lt;b&gt;.'), html.includes('slow <b>')], [true, true, true, false]);
-    for (const line of ['<li class="is-bad"><i></i><em>Fault</em><span><b>Wall quiet.</b> Open since 10:10 am.</span></li>', '<li><i></i><em>Database</em><span>Checked at 10:28 am. It was fine.</span></li>',
+    for (const line of ['<li class="is-bad"><i></i><em class="rf-kind">Fault</em><span><b>Wall quiet.</b> Open since 10:10 am.</span></li>', '<li><i></i><em>Database</em><span>Checked at 10:28 am. It was fine.</span></li>',
         '<li class="is-none"><i></i><em>Kiosk server</em><span><small class="rf-usual">No check is recorded in the 15 minutes before.</small></span></li>']) assert.ok(html.includes(line), line);
 });
 
@@ -373,7 +377,7 @@ test('long titles and large numbers are drawn whole, and every fault has its row
     a.data.incidents = [...later.map((title, i) => fault(100 + i, title, at + (2 * i + 1) * MIN, at + 55 * MIN)).reverse(), ...open.map((title, i) => fault(i + 1, title, at - (60 - i) * MIN, at + 50 * MIN))];
     p.show(t);
     await p.asks[0].ok(a);
-    const [then, after] = p.past().split('data-rf="part-after"').map((html) => [...html.split('data-rf="how-')[0].matchAll(/<li[^>]*><i><\/i><em>(.*?)<\/em><span>(?:<b>(.*?)<\/b>)?/g)].map((m) => [m[1].replace(/\s/g, ' '), (m[2] || '').replace(/\s/g, ' ')]));
+    const [then, after] = p.past().split('data-rf="part-after"').map((html) => [...html.split('data-rf="how-')[0].matchAll(/<li[^>]*><i><\/i><em[^>]*>(.*?)<\/em><span>(?:<b>(.*?)<\/b>)?/g)].map((m) => [m[1].replace(/\s/g, ' '), (m[2] || '').replace(/\s/g, ' ')]));
     assert.deepEqual(then.filter(([label]) => label === 'Fault').map(([, title]) => title), open.map((title) => title + '.'));
     const found = after.filter(([, title]) => title), clock = (min) => (min < 30 ? '10:' + (30 + min) : '11:' + String(min - 30).padStart(2, '0')) + ' am';
     assert.deepEqual(found.slice(0, 20), later.map((title, i) => [clock(2 * i + 1), title + '.']));
@@ -395,7 +399,7 @@ test('nothing in the past parts cuts a text, and a word without a space breaks i
     assert.deepEqual(own.filter(([, , says]) => /text-overflow|line-clamp|max-height/.test(says)).map(([, head]) => head.trim()), []);
 });
 
-test('the folds of the two parts stand under each other with one thin line, and the time of now at the end of its line', () => {
+test('the folds of the two parts stand under each other with one thin line, and the time of now at the end of the line of the date', () => {
     const { css } = require('./helpers/pageStyle'), at = (rule) => css.indexOf('\n' + rule);
     // the first two are what a fold has today, and each later rule has the same weight or more
     const RULES = ['.rf-steps { margin-top: 12px; border-block: 1px solid var(--wg-line); }', '.rf-steps + .rf-steps { margin-top: 0; border-top: 0; }', '.rf-past > .rf-steps { border-bottom: 0; }'];
@@ -406,8 +410,8 @@ test('the folds of the two parts stand under each other with one thin line, and 
     // the second line of a long title starts under its first word and not under the triangle, and one line stays where it was
     const [, left, indent] = /\n\.rf-steps > summary \{ padding: 9px 0 9px (\d+)px; text-indent: -(\d+)px;/.exec(css) || [];
     assert.deepEqual([left, indent], ['15', '15']);
-    // "Read at" goes to the right end, and "Show in the live twin" keeps the place that a link has in such a line
-    assert.ok(at('.mt-known .mt-feed-top h4 + p { margin-left: auto; }') > at('.mt-known .mt-feed-top :is(h4, p) { margin: 0; }') && at('.mt-known .mt-feed-top :is(h4, p) { margin: 0; }') > 0);
+    // "True now" goes to the right end, and "Show in the live twin" keeps the place that a link has in such a line
+    assert.ok(at('.rf-now { margin-left: auto; }') > 0 && at('.mt-known .mt-feed-top :is(h4, p) { margin: 0; }') > 0);
     assert.match(css, /\n\.mt-feed-top \.ui-link \{[^}]*margin-left: auto;/);
 });
 
@@ -422,13 +426,95 @@ test('a folded part says in its title what is in it, as text, and a part without
     assert.deepEqual(titles(), ['Known at 10:30 am: a &lt;b&gt; &amp; c', 'What happened after']);
 });
 
-test('a journey that was deleted before it was read has no line of a reading beside "True now", and no empty one', () => {
-    const p = sheet(), top = () => /<div class="mt-feed-top">(<h4>True now.*?)<\/div>/.exec(p.html())[1];
+test('a journey that was deleted before it was read has no time beside "True now"', () => {
+    const p = sheet(), top = () => /<span class="rf-now">(.*?)<\/span>/.exec(p.html())[1];
     p.show(row());
-    assert.equal(top(), '<h4>True now</h4><p class="mt-soft">Not read yet.</p>');
+    assert.equal(top(), '<b>True now</b>, not read yet');
     p.run('rf.now = { failed: "gone" }');
     p.paint();
-    assert.equal(top(), '<h4>True now</h4>');
+    assert.equal(top(), '<b>True now</b>');
+});
+
+test('the time beside "True now" has its day when it was read on another day than the day of the sign off', () => {
+    const p = sheet(), top = (now) => { p.run('rf.now = ' + JSON.stringify(now)); p.paint(); return /<\/b>(.*?)<\/span>/.exec(p.html())[1].replace(/\s/g, ' '); }, leaf = { key: 'wall', text: 'x', ok: true };
+    p.show(row()); // it came in on 18 December at 10:30 am in Singapore
+    assert.deepEqual([top({ leaf, at: T0 + 6 * MIN }), top({ leaf, at: T0 + 13.4 * 60 * MIN }), top({ leaf, at: T0 + 13.5 * 60 * MIN }), top({ leaf, at: T0 + 20 * DAY })], [', read at 10:36 am', ', read at 11:54 pm', ', read 19 Dec, 12:00 am', ', read 7 Jan, 10:30 am']);
+    assert.deepEqual([top({ last: T0 + 6 * MIN }), top({ last: T0 + 2 * DAY })], [', last read at 10:36 am', ', last read 20 Dec, 10:30 am']);
+});
+
+// a usual day: every check of the hour before and after is fine. more: what is other than that
+const usualDay = (t = row(), more = {}, read = 90) => {
+    const at = Date.parse(t.received_at) + 75, times = [-12, -7, -2, 3, 8, 13, 18, 23, 28, 33, 38, 43, 48, 53, 58].filter((m) => m <= read), a = answer(t);
+    const health = times.flatMap((m) => ['database', 'kiosk'].map((key) => ({ key, t: at + m * MIN, status: 'ok', summary: '' }))), walks = times.map((m) => ({ t: at + m * MIN, state: 'ok', steps: [{ key: 'save', state: 'ok', ms: 40, testedAt: iso(at + m * MIN) }] }));
+    return { ...a, at: at + read * MIN, data: { ...a.data, to: at + Math.min(read, 60) * MIN, health, walks, snaps: times.map((m) => ({ t: at + m * MIN, alarms: 'on', open: true, tablets: { known: 2, online: 2 } })), ...more } };
+};
+test('on a usual day both parts stand in one fold, each with its own heading and proof', async () => {
+    const p = sheet(), folds = () => p.folds().slice(1).map(([key, open, title]) => [key, open, title]);
+    p.run('function mtPlayCan() { return true; }');
+    p.show(row());
+    const above = p.above();
+    await p.asks[0].ok(usualDay());
+    assert.deepEqual(folds(), [['part-then', false, 'Known at 10:30 am and in the hour after: no fault'], ['how-then', false, 'How do you know what was known then?'], ['how-after', false, 'How do you know what happened after?']]);
+    assert.equal(p.above(), above);
+    const html = p.past().replace(/\s/g, ' '), BUTTON = '<button type="button" class="ui-link" data-rf="twin"[^>]*>Show in the live twin</button>';
+    assert.match(html, new RegExp('</summary><section class="mt-known rf-past"><div class="mt-feed-top"><h4>Known at 10:30 am</h4>' + BUTTON + '</div><p class="mt-soft">What the kiosk had found out by then.</p><ul '));
+    assert.match(html, /<\/details><\/section><section class="mt-known rf-past"><div class="mt-feed-top"><h4>What happened after<\/h4><\/div><p class="mt-soft">Until 11:30 am[.]<\/p><ul /);
+    assert.match(html, /<\/details><\/section><\/details>$/);
+    // the line of the reading had the keyboard nowhere, and after "Try again" it goes to this title
+    p.show(row({ id: 10, feedback_id: 42 }));
+    await p.asks[1].no();
+    p.focus('past-again');
+    p.click('past-again');
+    await p.asks[2].ok(usualDay(row({ id: 10, feedback_id: 42 })));
+    assert.equal(p.active.dataset.rf, 'part-then');
+});
+
+test('news in an open sheet makes two folds out of one, and never one out of two', async () => {
+    const p = aging(), keys = () => p.folds().slice(1).filter(([key]) => key.startsWith('part-')).map(([key, open]) => [key, open]);
+    for (const open of [false, true]) {
+        p.later(0);
+        p.asks.splice(0);
+        p.show(row());
+        await p.asks[0].ok(usualDay(row(), {}, 6));
+        assert.deepEqual(p.folds()[1].slice(0, 1).concat(p.folds()[1][2]), ['part-then', 'Known at 10:30 am and until now: no fault']);
+        p.later(2);
+        assert.equal(p.folds()[1][2], 'Known at 10:30 am and until 10:36 am: no fault');
+        if (open) { p.unfolded = false; p.click('part-then'); p.paint(); }
+        assert.deepEqual(keys(), [['part-then', open]]);
+        p.focus('part-then');
+        p.later(5.1);
+        await p.asks[1].ok(usualDay(row(), { incidents: [fault(null)] }, 11));
+        assert.deepEqual([keys(), p.active.dataset.rf], [[['part-then', open], ['part-after', open]], 'part-then'], 'both are open when the one was');
+        // the fault is gone from the next answer, for example because it was one of another day: they stay two
+        p.later(10.2);
+        await p.asks[2].ok(usualDay(row(), {}, 16));
+        assert.deepEqual(keys(), [['part-then', open], ['part-after', open]]);
+        // what somebody folds then stays folded
+        p.unfolded = true;
+        p.click('part-after');
+        p.paint();
+        assert.deepEqual(keys(), [['part-then', open], ['part-after', false]]);
+    }
+    // the next sheet starts again with one
+    p.show(row());
+    await p.asks[3].ok(usualDay());
+    assert.deepEqual(keys(), [['part-then', false]]);
+});
+
+test('the row with the close button stays in view, and a phone leaves out the word "Fault" beside the name of a fault', async () => {
+    const { css, pageStyle } = require('./helpers/pageStyle'), wide = pageStyle(['.rf-top', '.rf-now', '.rf-past .rf-kind', '.rf-sheet-in'])(1440), phone = pageStyle(['.rf-top', '.rf-now', '.rf-past .rf-kind', '.rf-sheet-in'])(390);
+    assert.deepEqual([wide('.rf-top', 'position'), wide('.rf-top', 'top'), wide('.rf-top', 'background'), wide('.rf-top', 'z-index'), wide('.rf-sheet-in', 'padding-top')], ['sticky', '0', 'var(--mt-sheet)', '1', '0']);
+    assert.deepEqual([wide('.rf-now', 'margin-left'), phone('.rf-now', 'margin-left'), phone('.rf-now', 'flex-basis')], ['auto', '0', '100%']);
+    assert.deepEqual([wide('.rf-past .rf-kind', 'position'), phone('.rf-past .rf-kind', 'position'), phone('.rf-past .rf-kind', 'clip-path')], [undefined, 'absolute', 'inset(50%)']);
+    assert.match(css, /\n\.rf-sheet-in \{[^}]*scroll-padding-top: \d+px/, 'the keyboard never stops behind that row');
+    // only a fault with its name has the mark: a line without one still needs its word
+    const p = sheet(), t = row(), at = T0 + 75;
+    p.show(t);
+    await p.asks[0].ok(answer(t, { data: { ...answer().data, incidents: [{ ...fault(null), openedAt: at - 9 * MIN, stretches: [{ ...fault(null).stretches[0], from: at - 9 * MIN, toldAt: at - 9 * MIN, began: undefined, marks: [], pauses: [] }] }] } }));
+    assert.deepEqual([...p.html().matchAll(/<em class="rf-kind">([^<]*)<[/]em><span><b>([^<]*)</g)].map((m) => [m[1], m[2]]), [['Fault', 'Kiosk server not reachable.']]);
+    p.show(row({ id: 10, feedback_id: 42 }));
+    await p.asks[1].ok(answer(row({ id: 10, feedback_id: 42 }), { data: { ...answer().data, incidents: null } }));
+    assert.deepEqual([p.html().includes('rf-kind'), /<em>Faults<[/]em>/.test(p.html())], [false, true]);
 });
 
 test('a record that is gone is one line without headings and without "Try again"', async () => {

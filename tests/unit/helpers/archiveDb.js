@@ -18,6 +18,7 @@ const TABLES = `
     CREATE TABLE question_options (id INTEGER PRIMARY KEY, question_id INTEGER, option_label TEXT, display_order INTEGER);
     CREATE TABLE lost_found_reports (id INTEGER PRIMARY KEY, item_photo_path TEXT, contact_info TEXT, status TEXT, created_at TEXT, updated_at TEXT);
     CREATE TABLE vip_management (name TEXT);
+    CREATE TABLE feedback_analysis_cache (cache_key TEXT PRIMARY KEY, analysis_mode TEXT, model_name TEXT, normalized_text TEXT, source_text TEXT, sentiment TEXT, hit_count INTEGER, analyzed_at TEXT, last_used_at TEXT);
     CREATE TABLE archived_leaves (archive_id INTEGER, label TEXT);
     CREATE TABLE audit_logs (action TEXT, admin_username TEXT, target_type TEXT, target_id INTEGER, ip_address TEXT, user_agent TEXT);
     CREATE TABLE visitor_archives (id INTEGER PRIMARY KEY AUTOINCREMENT, started_at TEXT, finished_at TEXT, trigger_type TEXT, started_by TEXT, status TEXT, stage TEXT, delete_records INTEGER DEFAULT 1,
@@ -123,7 +124,7 @@ function archiveDb(folder) {
             return [[{ 1: 1 }]];
         });
     }
-    // the save gate takes a connection for each question (backend/core/answerLimit.js)
+    // a question with a limit takes a connection of its own (backend/core/answerLimit.js)
     const connection = { stream: {}, release() {}, destroy() {}, query: (sql, params, done) => { query(sql, params).then(([rows]) => done(null, rows), done); } };
     db.sidePool = (poolName) => ({ getConnection: (done) => setImmediate(done, null, connection), promise: () => (poolName === 'visitor-archive' ? {
         query: (sql, params) => nameQuery(null, sql, params),
@@ -139,7 +140,7 @@ function archiveDb(folder) {
     db.goAway = () => { db.away = true; for (const connection of [...db.connections]) connection.destroy(); };
     db.comeBack = () => { db.away = false; };
 
-    db.pool = { promise: () => ({ query }) };
+    db.pool = { getConnection: (done) => setImmediate(done, null, connection), promise: () => ({ query }) };
     db.all = (sql, params, done) => { query(sql, params).then(([rows]) => done(null, rows), (error) => done(error, null)); };
     db.run = (sql, params, done = () => {}) => { query(sql, params).then(([result]) => done.call({ changes: result.affectedRows }, null), (error) => done.call({ changes: 0 }, error)); };
     db.withTransaction = (work, done) => {
@@ -179,7 +180,9 @@ function fasterClock(times) {
     const [now, timeout] = [performance.now.bind(performance), global.setTimeout];
     performance.now = () => now() * times;
     const timers = []; // what the code asked for, in its own milliseconds
-    global.setTimeout = (work, ms, ...rest) => { timers.push(ms); return timeout(work, ms / times, ...rest); };
+    // a real disk does not get faster, so the time that a folder has for its answer stays
+    const speed = () => (/folderTest\.js/.test(new Error().stack) ? 1 : times);
+    global.setTimeout = (work, ms, ...rest) => { timers.push(ms); return timeout(work, ms / speed(), ...rest); };
     return Object.assign((ms) => new Promise((resolve) => { timeout(resolve, ms); }), { timers });
 }
 
