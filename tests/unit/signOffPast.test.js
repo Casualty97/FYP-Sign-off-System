@@ -315,6 +315,11 @@ test('one check in the second of the sign off, and the one after it left no row:
     assert.match(after.find((l) => l.includes('A check found it.')), /It had begun by 10:01 am\. The last check that failed ran at 10:29 am\. So nobody knows whether it was there at this sign off\. It is not closed\.$/);
 });
 
+test('an outage whose last check that failed ran just before the sign off: its time is exact, so nobody knows', async () => {
+    const during = async (seen) => (await around({ traces: [{ ...SIGN_OFF, ...FAILED }], health: [], ...away(-5, 4, { seen: at(seen) }) }, { of: `t9-${T0}` })).data.incidents[0].stretches[0].during;
+    assert.deepEqual([await during(-0.005), await during(0.005)], [null, true]);
+});
+
 // a start that was not kept: only a check of the same part that was fine after the sign off shows that the fault came later
 const noStart = (open, what, more) => fault([opened(at(open), 'x', { severity: 'critical' })], { ...what, ...more }), TWICE = fault([opened(at(10), 'x'), closed(at(12)), again(at(20), 'x')], { ...KIOSK, closed: null }), START = { ...SAVE, subject: 'start' };
 // name, the rows, [during, the good check] of each opening

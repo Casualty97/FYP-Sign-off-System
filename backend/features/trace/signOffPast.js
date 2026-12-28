@@ -172,7 +172,7 @@ function placeOf(s, inc, read, T, saved) {
     if (T < by) return { began, good, by, during: null };
     if (!open) return { began, good, by, last, during: s.answeredBy !== null && T < s.answeredBy && !(works && saved !== null) ? null : false };
     // without the row of a check after T nobody knows
-    if (s.past ? s.to === null || T > until + SEC : own && !after) return { began, good, by, last, during: null };
+    if (s.past ? s.to === null || T > until : own && !after) return { began, good, by, last, during: null };
     // what was between the two no row says, because a fault can go and come back. null: the time of the second one is not kept. A
     // wall page has one time for all of it, when it last loaded the leaves
     const found = s.past ? [began, last] : own && [when(before || { t: began }), when(after)];
