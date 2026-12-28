@@ -2146,9 +2146,9 @@ function vaOpenDelete(runId) {
     const file = run.file || {};
     vaDeleteRunId = runId;
     vaDeleteSays = {};
-    vaSetText('va-delete-sub', VA_DELETE_SUB);
     vaSetText('va-delete-name', file.name || 'Archive file');
     vaSetText('va-delete-detail', [file.size ? vaBytes(file.size) : '', file.folder || ''].filter(Boolean).join(' · '));
+    vaSetText('va-delete-sub', VA_DELETE_SUB);
     vaShowCopies(runId);
     document.getElementById('va-delete-password').value = '';
     vaPasswordReset('va-delete-password');

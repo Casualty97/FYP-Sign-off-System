@@ -29,6 +29,9 @@ async function isOwn(row) {
     return manifest.archiveId === row.id && Math.abs(new Date(manifest.createdAt) - new Date(row.started_at)) <= 1000; // the row has no milliseconds
 }
 
+// The same for a drive that hangs: after 20 seconds nobody knows
+const ownInTime = (row) => Promise.race([isOwn(row), new Promise((resolve) => { setTimeout(resolve, 20 * 1000, null).unref(); })]);
+
 // What is in the folder of a run that did not finish: 'whole' (its zip was finished after all), 'unfinished', 'unknown' (a zip
 // that cannot be read), 'other' (only the zip of another archive), 'missing', 'unreadable' (the folder is there, but nobody can
 // look into it, like on a broken stick), or null when there is no such folder
@@ -108,5 +111,5 @@ async function findForgotten() {
     } finally { looking = false; }
 }
 
-module.exports = { LEFT, isOwn, placeOf, clear, inDataFolder, look, remove, findForgotten };
+module.exports = { LEFT, ownInTime, placeOf, clear, inDataFolder, look, remove, findForgotten };
 // <Jun Kai end>

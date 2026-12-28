@@ -623,12 +623,12 @@ function progressFor(runId) {
 // missing file, so the folder must be there first: otherwise a 409 and nothing is recorded (the file is still there)
 async function removeArchiveFile(row, fileState) {
     const file = archivePath(row);
+    // <Jun Kai start> on another drive with the same letter, the file with this name can be the only copy of another archive
+    const own = file && await leftFiles.ownInTime(row);
+    if (own === false || (row.file_state === leftFiles.LEFT && !own)) throw httpError(409, `The file with this name in the folder ${row.folder} belongs to another archive, or cannot be read any more. It was not deleted. Connect the drive that holds the file of this archive, then open this window again.`);
+    // <Jun Kai end>
     if (file) {
         if (!(await files.pathExists(row.folder))) throw httpError(409, MISSING_FOLDER_MESSAGE);
-        // <Jun Kai start> on another drive with the same letter, the file with this name can be the only copy of another archive
-        const own = await leftFiles.isOwn(row);
-        if (own === false || (row.file_state === leftFiles.LEFT && !own)) throw httpError(409, `The file with this name in the folder ${row.folder} belongs to another archive, or cannot be read any more. It was not deleted. Connect the drive that holds the file of this archive, then open this window again.`);
-        // <Jun Kai end>
         await fs.promises.rm(file, { force: true, maxRetries: 5 });
         await fs.promises.rm(`${file}.sha256`, { force: true, maxRetries: 5 });
     }

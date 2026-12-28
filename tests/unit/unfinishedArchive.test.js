@@ -314,6 +314,17 @@ test('the drive is swapped while the password is checked: the finished zip of an
     assert.deepEqual([(await remove(id)).status, how(id), fs.existsSync(zip)], [200, ['failed', 'deleted'], false]);
 });
 
+test('a drive that hangs: the delete answers after a while, and nothing is called deleted', async (t) => {
+    fresh();
+    const id = await run(ZIPS, { deleteAfter: false });
+    db.exec(`UPDATE visitor_archives SET status = 'failed', file_state = 'partial' WHERE id = ${id}`);
+    let asked = 0;
+    const read = writer.readArchiveData;
+    t.mock.method(writer, 'readArchiveData', (file) => (++asked === 2 ? new Promise(() => {}) : read(file))); // the second look, after the password
+    const refused = await remove(id);
+    assert.deepEqual([refused.status, how(id), fs.existsSync(path.join(ZIPS, row(id).file_name)), asked], [409, ['failed', 'partial'], true, 2]);
+});
+
 test('a folder that cannot be read: nobody says that the file is not there', async (t) => {
     fresh();
     const id = killed({ status: 'failed', stage: 'finished', state: 'partial' });
