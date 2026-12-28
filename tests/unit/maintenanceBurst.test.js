@@ -65,8 +65,8 @@ test('what follows a step, the newest line and the lists of steps stand in the p
     has(answer([OTHER, db(9, 3)]), 'The newest line: A line about nothing known |', 'The error lines2 different errors |');
     has(answer([kind('room', 3, 1)]), 'look for a drive that is nearly full');
     has(answer([mail(38, 1)], { mail: 'refused' }), 'Only that person should make a new password.');
-    has(answer([mail(9, 1, { code: 'EMESSAGE 552' })], { half: 'email', ...FAILED }), 'After their answer, open sign off 812 and press "Send the email again". | Open sign off 812 |');
-    has(answer([mail(9, 1, { code: 'EMESSAGE 552' })], { half: 'email' }), 'After their answer, a System Admin presses "Send test" on the Mail Account page. | You see');
+    has(answer([mail(9, 1, { code: 'EMESSAGE 552' })], { half: 'email', ...FAILED }), 'After the technical team has answered, open sign off 812 and press "Send the email again". | Open sign off 812 |');
+    has(answer([mail(9, 1, { code: 'EMESSAGE 552' })], { half: 'email' }), 'After the technical team has answered, a System Admin presses "Send test" on the Mail Account page. | You see');
     assert.doesNotMatch(html(), /burst-signoff/);
 });
 
