@@ -744,6 +744,12 @@ const LOOKED = [
 ];
 for (const [what, rows, now, last] of LOOKED) test(`in words, until when somebody looked: ${what}`, async () => assert.deepEqual((await words(rows, rowOf(), { now })).after, [last]));
 
+test('in words, a fault that was open stays "open since", also when a check before this sign off was fine again', async () => {
+    const kiosk = [opened(at(-20), 'Kiosk server not reachable', 'critical'), closed(at(3))], start = [opened(at(-19), 'Kiosk start screen not loading'), closed(at(4))];
+    const { faults, said } = await words({ ...steady(), health: looks('kiosk', [-25], [-20], [-3, 'ok']), walks: runs('start', [-24], [-19], [-4, 'ok']), faults: [fault(kiosk, KIOSK), { ...fault(start, START), id: 78 }] });
+    assert.deepEqual([faults.map((l) => l.split(' | ')[1]), said['Kiosk server']], [['Open since 10:10 am.', 'Open since 10:11 am.'], 'Checked at 10:27 am. It was fine.']);
+});
+
 test('in words, incidents that the clean up deleted are never called none', async () => {
     const rows = { ...steady(), health: [...steady().health, ...looks('kiosk', [-5], [5])] }, now = T + 8 * DAY, keep = () => ({ database: 30, kiosk: 30, walk: 8, snap: 8, faults: 7 }), GONE_NOW = 'The faults of that time are no longer kept';
     const { faults, said, after } = await words(rows, rowOf(), { now, keep });
