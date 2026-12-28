@@ -45,7 +45,7 @@ for (const [row, burst, step, button, found, worked] of [
     [6, answer([mail(9, 1, { code: 'EMESSAGE 552' })], { half: 'email', ...FAILED }), TEAM, FILE, 'The mail server accepts the login of the kiosk, but emails do not go out.', WORKED],
     [7, answer([mail(9, 4)], FAILED), SEND, SIGN_OFF, 'The mail server accepts the login of the kiosk. Whether emails go out is not known.', WORKED],
     [8, answer([db(38, 1), OTHER], { open: { database: 5 } }), 'Open the incident of the slow database.', 'data-act="open-inc" data-inc="5">Open that incident', '38 of 41 errors are about the database, and an open incident says that it is slow.', WORKED],
-    [8, answer([db(38, 1)], { db: { ms: 900, at: NOW } }), 'Open System Health and look at the card "MySQL database".', 'data-act="burst-health">Open System Health', 'it answered in 900 ms at 2:00 pm.', WORKED],
+    [8, answer([db(38, 1)], { db: { ms: 900, at: NOW } }), 'Open System Health and look at the card "MySQL database".', 'data-act="burst-health">Open System Health', 'it answered in 900 ms at 2:00 pm.', 'It is over when the database answers in less than 500 ms again.'],
     [9, answer([db(38, 3)]), NOTHING, null, 'The database answers again, in 12 ms at 2:00 pm.', ''],
     [10, answer([db(38, 1)]), TEAM, FILE, 'The database answers, but its errors go on.', 'The kiosk cannot check by itself whether it is repaired.'],
     [11, answer([kind('update', 38, 1)]), TEAM, FILE, 'All 38 errors are about a missing table or column.', 'The kiosk cannot check by itself'],
@@ -63,7 +63,10 @@ for (const [row, burst, step, button, found, worked] of [
 test('what follows a step, the newest line and the lists of steps stand in the panel too', () => {
     const { draw, html } = pageOf(), has = (burst, ...parts) => { const text = draw(burst); for (const part of parts) assert.ok(text.includes(part), `${part}: ${text}`); };
     has(answer([mail(9, 4)], { ...FAILED, ...out(2) }), 'press "Send the email again". | Then do the same for the other 3. | Why: ', 'The error linesall the same |', 'Ruled out The drive of the kiosk is full 212.0 GB free');
-    has(answer([OTHER, db(9, 3)]), 'The newest line: A line about nothing known |', 'The error lines2 different errors |');
+    has(answer([OTHER, db(9, 3)]), 'The newest line: A line about nothing known |', 'The error lines2 different errors |', 'in 12 ms at 2:00 pm. Nothing to repair. |');
+    has(answer([mail(38, 1), OTHER, db(2, 1)], { mail: 'refused' }), 'Not known: what 3 of the errors mean. A technician has to read them. After your next step: give the error lines to the technical team. They are in the incident file, which you can print.', 'its errors go on. After your next step: give the error lines');
+    const once = pageOf(); assert.ok(!once.draw(answer([mail(38, 1), OTHER], { mail: 'refused' })).includes('The kiosk does not know'), 'the lines of no part are named once');
+    assert.match(once.html(), /which you can print\.<\/small><button[^>]*data-act="file"/);
     has(answer([kind('room', 3, 1)]), 'look for a drive that is nearly full');
     has(answer([mail(38, 1)], { mail: 'refused' }), 'Only that person should make a new password.');
     has(answer([mail(9, 1, { code: 'EMESSAGE 552' })], { half: 'email', ...FAILED }), 'After the technical team has answered, open sign off 812 and press "Send the email again". | Open sign off 812 |');
@@ -75,7 +78,7 @@ test('a step for a System Admin says so to everybody else, and they get no butto
     const [send, mailSteps] = [answer([mail(9, 4)]), answer([mail(38, 1), OTHER], { mail: 'refused' })];
     for (const [role, text] of [['system_admin', 'Your next step | Press "Send test" on the Mail Account page.'], ['admin', 'Your next step | Ask a System Admin to press "Send test" on the Mail Account page.']]) {
         const { draw, html } = pageOf({ role });
-        assert.equal(draw(answer([OTHER, mail(1, 4)])).includes('Ask a System Admin to press "Send test"'), role === 'admin', 'the same for the other parts');
+        assert.equal(draw(answer([OTHER, mail(1, 4)])).includes('After your next step: ask a System Admin to press "Send test"'), role === 'admin', 'the same for the other parts');
         assert.deepEqual([draw(send).includes(text), html().includes('burst-mail'), draw(mailSteps).includes(role === 'admin' ? 'Ask a System Admin to open the Mail Account page.' : 'Open the Mail Account page.'), html().includes('burst-mail')], [true, role !== 'admin', true, role !== 'admin'], role);
     }
 });
