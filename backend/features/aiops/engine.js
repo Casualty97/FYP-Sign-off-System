@@ -501,6 +501,7 @@ function createRunner(overrides = {}) {
         // A wake up later than now is from before the PC clock was set back. The start grace of the outage counter would
         // wait for that time, for up to as long as the clock went back, so it begins again now.
         if ((aliveMs !== null && nowMs - aliveMs > gapMs()) || state.awakeSince > nowMs) state.awakeSince = nowMs;
+        if (state.databaseBackAt > nowMs) state.databaseBackAt = nowMs; // or an outage from before the clock was set back would hide the next one
         state.lastTickAt = now.toISOString();
         try {
             // a statement of an earlier round is still out: this check fails with what late() found by asking the
