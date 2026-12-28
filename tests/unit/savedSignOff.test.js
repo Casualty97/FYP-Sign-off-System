@@ -628,14 +628,11 @@ test('the email of a second tap is waited for as long as it takes, and 2 minutes
     assert.equal(await status(), 200);
 });
 
-test('a second tap while the thank you email is switched off: staff can send one at once', async () => {
-    const kiosk = open({ settings: (config) => { config.featureFlags = { ...config.featureFlags, thankYouEmailEnabled: false, badgeEmailEnabled: false }; } });
-    cut(kiosk);
-    await signOff(kiosk);
-    kiosk.look = HERE;
-    await until(() => kiosk.table.length);
-    assert.equal((await signOff(kiosk)).status, 200);
+test('a second tap while the emails are switched off: nothing is asked, and staff can send one as soon as they are switched on', async () => {
+    const kiosk = await secondTap(() => {}, { settings: (config) => { config.featureFlags = { ...config.featureFlags, thankYouEmailEnabled: false, badgeEmailEnabled: false }; } });
     assert.deepEqual([kiosk.told, kiosk.mails.length, kiosk.queries.filter(({ sql }) => /^SELECT email_sent, photo_path/.test(sql)).length], [1, 0, 0]);
+    Object.assign(kiosk.config.featureFlags, { thankYouEmailEnabled: true });
+    assert.deepEqual([(await kiosk.press()).status, kiosk.mails.length], [200, 1]);
 });
 
 test('no name or no email, and a framed photo: the same photo is the same visitor, another photo is somebody else, and everybody who is thanked has a row', async () => {

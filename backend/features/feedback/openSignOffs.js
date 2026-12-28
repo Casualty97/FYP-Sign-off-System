@@ -3,6 +3,7 @@
 // so, and may tap Submit again. Each tap makes the server look again for up to 5 s, and only the answer of this look counts,
 // because staff can delete a sign off meanwhile. Still not known: nothing is saved. Found saved: it gets the answer and the
 // visitor number of the first one, and the first of these taps the thank you email too. Found not saved: it is saved.
+// Without a name and a framed photo it can be somebody else, who reads that it is saved already and is not thanked.
 // Only two hashes, that number, the id of the feedback and its trace are kept, in memory. The key of the hashes is made new
 // at every start. An entry ends when it is found not saved, when the looking ends (after about 15 minutes, or later while
 // MySQL still holds the row), or 15 minutes after it was found saved, so two taps at the same moment and a third one all get
