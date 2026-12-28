@@ -22,7 +22,7 @@ function pageOf() {
         mtPlayEnd: () => log.push('playback ended'), mtTwinStep() {}, mtFitHead() {}, mtTwinLoad() {},
         maintenanceTwinPlan: { details: (v) => ({ live: v }) }, maintenancePlayback: { details: (data, t) => ({ then: [data, t] }) }, console
     });
-    vm.runInContext(['mtTwinLarger', 'mtTwinSmaller', 'mtSetView', 'mtTwinMore', 'mtTwinKeepOff'].map(part).join('\n'), page);
+    vm.runInContext(['mtTwinLarger', 'mtTwinSmaller', 'mtSetView', 'mtTwinIsLarge', 'mtTwinMore', 'mtTwinKeepOff'].map(part).join('\n'), page);
     return { page, box, twin, log };
 }
 // the page with a loaded 3D view: more holds what its labels were last given, avoid what they keep off

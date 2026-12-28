@@ -660,13 +660,18 @@ function mtTwinLarger() {
     mtTwinMore();
 }
 
+function mtTwinIsLarge() {
+    const box = document.getElementById('mt-twin-large');
+    return !!box && box.open;
+}
+
 // the larger view has room for one more line of names and values on each label (maintenanceTwinPlan.details); in the card,
 // where the labels stay small, there is none. During the playback it holds the values of that moment only
 function mtTwinMore() {
     if (!mt.twin || !mt.twinIn) return;
     const p = mt.play, w = typeof rf === 'object' && rf ? rf : null;
     // while the server gives no answer, what was read before is old, so no value stands there (a playback keeps its saved ones)
-    if (!document.getElementById('mt-twin-large').open || (!p && mt.twinIn.silent)) { mt.twin.setMore(null); return; }
+    if (!mtTwinIsLarge() || (!p && mt.twinIn.silent)) { mt.twin.setMore(null); return; }
     try {
         mt.twin.setMore(p ? (p.data && p.t !== null ? maintenancePlayback.details(p.data, p.t) : null) : maintenanceTwinPlan.details({ o: mt.twinIn.o, health: mt.health, healthAt: mt.healthAt, live: mt.live,
             walls: w && w.walls, display: w ? w.display : '', now: typeof rfNow === 'function' ? rfNow() : Date.now() }));
@@ -681,7 +686,7 @@ function mtTwinMore() {
 function mtTwinKeepOff() {
     if (!mt.twin) return;
     const E = mt.el, tag = E.play.tag;
-    mt.twin.setAvoid([tag.hidden ? E.turn : tag].concat(document.getElementById('mt-twin-large').open ? [] : [E.title, E.more, E.switcher]));
+    mt.twin.setAvoid([tag.hidden ? E.turn : tag].concat(mtTwinIsLarge() ? [] : [E.title, E.more, E.switcher]));
 }
 
 // its title says what the picture is about. The sentence of the band is about now, also beside a past picture
