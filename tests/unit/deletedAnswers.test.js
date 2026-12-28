@@ -13,7 +13,6 @@ const { archiveDb, errorOf } = require('./helpers/archiveDb');
 const { create, request, settle } = require('./helpers/kioskRoutes');
 const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'deleted-answers-'));
 const db = archiveDb(folder);
-db.exec('CREATE TABLE feedback_analysis_cache (cache_key TEXT PRIMARY KEY, analysis_mode TEXT, model_name TEXT, normalized_text TEXT, source_text TEXT, sentiment TEXT, hit_count INTEGER, analyzed_at TEXT, last_used_at TEXT)');
 // the only two statements of the store that SQLite does not know
 const { query } = db.pool.promise();
 db.pool.promise = () => ({ query: async (sql, params) => {
