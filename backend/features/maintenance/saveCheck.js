@@ -8,7 +8,8 @@ const fs = require('fs');
 const path = require('path');
 const { clock } = require('../../core/clock');
 
-// a rolled back insert still uses up its id, so a passed check is used again for an hour; a failed one is tried each run
+// a rolled back insert still uses up its id, so a passed check is used again for an hour; a failed one is tried each run,
+// and so is a pass from before the newest real sign off that was not saved (realSaves.js)
 const EVERY_MS = 60 * 60 * 1000;
 // the save decrypts every visitor's email to find a returning visitor, so it gets longer than the other steps
 const GUARD_MS = 15 * 1000;
@@ -90,7 +91,7 @@ function buildSignOff({ config, questions, nonce, score }) {
 }
 
 // save(tx, userData, device, theme, retention, vipTablet, callback) is the real save; the tests hand in fakes
-function createSaveCheck({ save, withTransaction, pool, readConfig, validate, score, photoFolders = [], photoMs = PHOTO_MS, now = () => Date.now(), everyMs = EVERY_MS, log = console.log, makeNonce = () => crypto.randomBytes(3).toString('hex') }) {
+function createSaveCheck({ save, withTransaction, pool, readConfig, validate, score, photoFolders = [], failedAt = async () => null, photoMs = PHOTO_MS, now = () => Date.now(), everyMs = EVERY_MS, log = console.log, makeNonce = () => crypto.randomBytes(3).toString('hex') }) {
     let last = null;
     let running = null;
 
@@ -113,6 +114,9 @@ function createSaveCheck({ save, withTransaction, pool, readConfig, validate, sc
         await query(pool, 'DELETE FROM users WHERE id IN (?)', [ids]);
         return true;
     }
+
+    // not known counts as no: without an answer of the database the step before this one already says so
+    const failedSince = (at) => Promise.resolve().then(failedAt).then((t) => Number.isFinite(t) && t >= at, () => false);
 
     async function check() {
         const start = process.hrtime.bigint();
@@ -146,10 +150,10 @@ function createSaveCheck({ save, withTransaction, pool, readConfig, validate, sc
     }
 
     // trigger 'button' (Check now) and 'fix' (the check after a kiosk fix, aiops/verifyFix.js) always save again; the
-    // timer uses a pass from the last hour
+    // timer uses a pass from the last hour, unless a real sign off was not saved since then
     async function runSave({ trigger } = {}) {
         const age = last ? now() - last.at : -1; // below 0: the clock was set back, so nobody knows how old the pass is
-        if (last && last.result.state === 'ok' && trigger !== 'button' && trigger !== 'fix' && age >= 0 && age < everyMs) {
+        if (last && last.result.state === 'ok' && trigger !== 'button' && trigger !== 'fix' && age >= 0 && age < everyMs && !(await failedSince(last.at))) {
             return { ...last.result, ms: null, summary: `${last.result.summary} at ${clock(last.at)}`, detail: { ...last.result.detail, reused: true } };
         }
         if (running) return result('down', null, 'The last save check has still not finished');

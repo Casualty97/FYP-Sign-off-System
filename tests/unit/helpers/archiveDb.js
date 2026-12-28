@@ -124,7 +124,7 @@ function archiveDb(folder) {
             return [[{ 1: 1 }]];
         });
     }
-    // the save gate takes a connection for each question (backend/core/answerLimit.js)
+    // a question with a limit takes a connection of its own (backend/core/answerLimit.js)
     const connection = { stream: {}, release() {}, destroy() {}, query: (sql, params, done) => { query(sql, params).then(([rows]) => done(null, rows), done); } };
     db.sidePool = (poolName) => ({ getConnection: (done) => setImmediate(done, null, connection), promise: () => (poolName === 'visitor-archive' ? {
         query: (sql, params) => nameQuery(null, sql, params),
@@ -140,7 +140,7 @@ function archiveDb(folder) {
     db.goAway = () => { db.away = true; for (const connection of [...db.connections]) connection.destroy(); };
     db.comeBack = () => { db.away = false; };
 
-    db.pool = { promise: () => ({ query }) };
+    db.pool = { getConnection: (done) => setImmediate(done, null, connection), promise: () => ({ query }) };
     db.all = (sql, params, done) => { query(sql, params).then(([rows]) => done(null, rows), (error) => done(error, null)); };
     db.run = (sql, params, done = () => {}) => { query(sql, params).then(([result]) => done.call({ changes: result.affectedRows }, null), (error) => done.call({ changes: 0 }, error)); };
     db.withTransaction = (work, done) => {
