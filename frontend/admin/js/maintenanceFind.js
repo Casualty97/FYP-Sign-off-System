@@ -29,7 +29,7 @@ function rfFindOpen(opener, kind = 'newest', query = { at: 'now' }) {
     rfAloud('');
     rfAddress(null, 'maintenance'); // like every way into the sheet: closing it never goes back to another page
     rfFindAsk(kind, query);
-    dialog.showModal();
+    rfUnveil(dialog);
     rfFindFields()[1].focus(); // the day is there already
 }
 
