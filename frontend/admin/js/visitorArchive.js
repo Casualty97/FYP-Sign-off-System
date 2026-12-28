@@ -48,7 +48,7 @@ const VA_HISTORY_MAX = 1000;
 const VA_UNUSED_EVERY_MS = 10 * 60 * 1000;
 const VA_AUTO_NEEDS_DELETE = 'Automatic archiving needs Delete the records from the database. With export only, every run would save the same records again.';
 const VA_NETWORK_FOLDER = 'Choose a folder on this PC or on a drive plugged into it. Network folders are not supported.';
-const VA_KEY_ALERT = 'This archive was made with a different encryption key, so emails and contact details cannot be shown. Names, pledges and photos are still readable. To read them, the original key must be put back on this server.';
+const VA_KEY_ALERT = 'This archive was made with a different encryption key, so emails and contact details cannot be shown. Names, pledges and photos are still readable. Keep the old key in a safe place. Do not put it back on this server: the emails that are saved now would not open any more.';
 const VA_REDUCE_MOTION = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
 const VA_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const VA_WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -234,12 +234,13 @@ async function vaRequest(url, method = 'GET', body) {
     try {
         response = await fetch(url, options);
     } catch {
-        throw new Error('The server did not answer. Check that it is running.');
+        throw Object.assign(new Error('The server did not answer. Check that it is running.'), { unknown: true });
     }
     const data = await response.json().catch(() => null);
     if (!response.ok || !data || data.success === false) {
         const error = new Error((data && data.error) || `The server answered with status ${response.status}.`);
         error.status = response.status;
+        error.unknown = response.ok && !data; // the answer broke off, so nobody knows here what the server did
         error.field = data ? data.field : undefined;
         error.body = data;
         throw error;
@@ -911,12 +912,13 @@ async function vaPutSettings(settings, password) {
     for (const button of buttons) button.disabled = true;
     try {
         const data = await vaRequest('/api/admin/visitor-archive/settings', 'PUT', password ? { ...settings, password } : settings);
-        const expired = data.expired ? Number(data.expired.count) || 0 : 0;
+        const expired = data.expired ? Number(data.expired.count) || 0 : 0, left = data.expired ? Number(data.expired.left) || 0 : 0; // <Jun Kai/> left
         vaShowSaved(data.settings || settings, data.folder);
         const { problem, testedNow, notTested, made } = data.folder || {};
         const tested = notTested ? ` ${notTested}` : problem ? ' The archive folder has a problem, see Storage.' : made ? ` The archive folder was not there, so the server made it: ${data.folder.path}` : testedNow ? ' A test file was written into the archive folder.' : '';
-        const text = `Archive settings saved.${expired ? ` ${vaPlural(expired, 'archive file')} deleted.` : ''}${tested}`;
-        showNotification(text, problem || notTested ? 'warning' : 'success');
+        const later = left ? ` ${vaPlural(left, 'archive file')} ${left === 1 ? 'is' : 'are'} not deleted yet. The server tries it again by itself.` : '';
+        const text = `Archive settings saved.${expired ? ` ${vaPlural(expired, 'archive file')} deleted.` : ''}${later}${tested}`;
+        showNotification(text, problem || notTested || left ? 'warning' : 'success');
         vaAnnounce(text);
         vaLoad();
     } catch (error) {
@@ -932,7 +934,7 @@ async function vaPutSettings(settings, password) {
         } else if (error.status === 400 && target) {
             if (vaSaveConfirm) vaEndConfirm();
             vaShowError(target, vaSentence(error.message));
-        } else if (!error.status) {
+        } else if (!error.status || error.unknown) { // <Jun Kai/> or only a part of the answer came
             uiAlert({ title: 'It is not known what is saved', message: 'The server did not answer, so your changes may or may not be saved. When it runs again, load the page (F5) and look at the settings.' });
         } else if (error.body && error.body.changed) {
             uiAlert({ title: 'Nothing was saved', message: error.message });
@@ -960,12 +962,14 @@ function vaFileExpired(keep, finishedAt, now) {
     return vaAddMonths(done, amount * (keep.unit === 'years' ? 12 : 1)) < now;
 }
 
-// archive files the chosen Keep archive files would delete that the saved choice keeps
+// the archive files that go with a save of this Keep archive files: when it deletes one more than the saved choice, the ones
+// that are due already go with it. The server counts them in the same way
 function vaExpiringFiles(keep) {
     const saved = vaData && vaData.settings ? vaData.settings.keepFiles : null;
     const files = vaData && Array.isArray(vaData.presentFiles) ? vaData.presentFiles : [];
     const now = Date.now();
-    return files.filter((f) => vaFileExpired(keep, f.finishedAt, now) && !vaFileExpired(saved, f.finishedAt, now));
+    const due = files.filter((f) => vaFileExpired(keep, f.finishedAt, now));
+    return due.some((f) => !vaFileExpired(saved, f.finishedAt, now)) ? due : [];
 }
 
 function vaRenderExpiring() {
@@ -1740,7 +1744,8 @@ async function vaStartRun(event) {
     vaRunStarting = true;
     vaRunUpdateSubmit();
     try {
-        const data = await vaRequest('/api/admin/visitor-archive/runs', 'POST', body);
+        const data = await vaRequest('/api/admin/visitor-archive/runs', 'POST', body).catch(vaStartNotKnown);
+        if (!data) return;
         password.value = '';
         vaWatchRunId = data.runId;
         // closed with Cancel or Escape, or another page opened, while the request was on its way: the strip and a toast take over
@@ -1779,6 +1784,18 @@ async function vaStartRun(event) {
         vaRunStarting = false;
         vaRunUpdateSubmit();
     }
+}
+
+// The start got no answer, so the archive may run. The page says that it is not known, and shows the archive when there is one
+async function vaStartNotKnown(error) {
+    if (!error.unknown) throw error;
+    const errorBox = document.getElementById('va-run-error');
+    errorBox.textContent = 'It is not known whether the archive started, because the server did not answer. Look at the list of archives before you start it again.';
+    errorBox.hidden = false;
+    errorBox.scrollIntoView({ block: 'nearest' }); // small screens show only a part of the window
+    if (!vaArchiveDialogShown()) showNotification(errorBox.textContent, 'error');
+    await vaLoad();
+    if (vaData && vaData.running && vaArchiveDialogShown()) vaShowLive(vaData.running.runId);
 }
 
 function vaArchiveDialogShown() {
@@ -2112,7 +2129,10 @@ function vaRenderRecords() {
     const type = vaView.type;
     if (!vaView.rows.length) {
         let empty = type === 'feedback' ? 'This archive holds no feedback.' : 'This archive holds no lost & found reports.';
-        if (vaView.q) empty = `No records match "${vaView.q}".`;
+        // the search asks for the records of one tab only
+        const names = { feedback: 'Feedback', lostFound: 'Lost & found' }, other = type === 'feedback' ? 'lostFound' : 'feedback';
+        const more = Number(((vaView.run || {}).counts || {})[other]) > 0 ? ` Look under ${names[other]} too.` : '';
+        if (vaView.q) empty = `No records match "${vaView.q}" under ${names[type]}.${more}`;
         body.innerHTML = `<tr><td colspan="${VA_VIEW_COLUMNS[type].length}" class="ui-empty">${escapeHtmlSafe(empty)}</td></tr>`;
     } else {
         body.innerHTML = vaView.rows.map(type === 'feedback' ? vaFeedbackRow : vaLostFoundRow).join('');

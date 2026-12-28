@@ -59,7 +59,7 @@ const PLAIN = {
     DELETE_OVERLAY: 'A photo overlay was deleted',
     ADD_QUESTION: 'A question was added',
     EDIT_QUESTION: 'A question was edited',
-    DELETE_QUESTION: 'A question was deleted',
+    DELETE_QUESTION: 'A question was deleted or turned off', // <Jun Kai/>
     COUNTDOWN_UPDATED: 'The photo countdown was saved',
     ANALYSIS_STORAGE_UPDATED: 'The storage mode of the feedback analysis was saved',
     SEND_TEST_EMAIL: 'A test email was sent',

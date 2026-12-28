@@ -68,18 +68,18 @@ async function erase(tx, id, seen) {
     if (no) throw no;
     if (row.answered) {
         await ask(tx, 'run', 'UPDATE questions SET is_active = 0 WHERE id = ?', [row.id]);
-        return 'Question deactivated. Historical answers preserved.';
+        return { message: 'Question deactivated. Historical answers preserved.', turnedOff: true };
     }
     await ask(tx, 'run', 'DELETE FROM question_options WHERE question_id = ?', [row.id]);
     await ask(tx, 'run', 'DELETE FROM questions WHERE id = ?', [row.id]);
-    return 'Question and associated options deleted successfully (no historical answers)';
+    return { message: 'Question and associated options deleted successfully (no historical answers)' };
 }
 
 // DELETE /questions/:id with { seen }
 function remove(req, res) {
-    db.withTransaction((tx, finish) => { erase(tx, req.params.id, (req.body || {}).seen).then((message) => finish(null, message), finish); }, (error, message) => {
+    db.withTransaction((tx, finish) => { erase(tx, req.params.id, (req.body || {}).seen).then((done) => finish(null, done), finish); }, (error, done) => {
         if (error) return answerNo(res, error, 'deleted');
-        res.json({ success: true, message, changes: 1 });
+        res.json({ success: true, changes: 1, ...done });
     });
 }
 

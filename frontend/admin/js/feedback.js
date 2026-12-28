@@ -145,7 +145,7 @@ function filterFeedbackData() {
             const filterValue = retentionFilter.toLowerCase();
             
             if (filterValue === '7days' || filterValue === '7day') {
-                matches = matches && (itemRetention === '7days' || itemRetention === '7day');
+                matches = matches && submissionTemporary(item); // <Jun Kai/>
             } else if (filterValue === 'longterm') {
                 matches = matches && itemRetention === 'longterm';
             }
