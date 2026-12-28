@@ -68,7 +68,6 @@ async function removeNow(id, gone, log) {
         await mark(id, { file_state: 'none' }, 'The history');
         return log('VISITOR_ARCHIVE_FILE_GONE');
     }
-    if (left !== 'unfinished') throw refusal(away);
     await rm(`${zipOf(row)}.partial`).catch(({ code, message }) => { throw refusal(code === 'ENOENT' ? away : `The unfinished file could not be deleted (${code || message}). Another program may have it open. Try again in a minute.`); });
     log('VISITOR_ARCHIVE_DELETE_FILE'); // it is gone, also when the history cannot be changed now
     return mark(id, { file_state: 'deleted', file_deleted_at: new Date() }, 'The unfinished file was deleted, but the history');

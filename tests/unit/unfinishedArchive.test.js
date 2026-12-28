@@ -247,6 +247,9 @@ test('the finished zip of another archive with the same name is never deleted', 
     assert.deepEqual((await ask('GET', `${cut}/copies`)).body, { success: true, left: 'other' });
     const refused = await remove(cut);
     assert.deepEqual([refused.status, how(cut), how(done), fs.readdirSync(ZIPS)], [409, ['failed', 'partial'], ['done', 'present'], files]);
+    // another PC started its archive in the same second: only the number tells them apart
+    db.exec(`UPDATE visitor_archives SET started_at = (SELECT started_at FROM visitor_archives WHERE id = ${done}) WHERE id = ${cut}`);
+    assert.deepEqual([(await remove(cut)).status, fs.readdirSync(ZIPS)], [409, files]);
     // its own unfinished file beside that zip goes alone
     fs.writeFileSync(path.join(ZIPS, partial(cut)), 'names');
     assert.equal((await ask('GET', `${cut}/copies`)).body.left, 'unfinished');
@@ -295,6 +298,19 @@ test('the server was stopped right after the zip got its name: its own zip goes,
     db.exec(`UPDATE visitor_archives SET file_state = 'none' WHERE id = ${id}`);
     await recover();
     assert.deepEqual(how(id), ['interrupted', 'partial']);
+});
+
+test('another server took the archive over and finished it: this server keeps the zip', async () => {
+    fresh();
+    db.before = (sql, params) => {
+        if (/^UPDATE visitor_archives SET/.test(sql) && JSON.stringify(params).includes('"file_state":"present"')) {
+            db.before = () => null;
+            db.exec("UPDATE visitor_archives SET status = 'saved', stage = 'finished', file_state = 'present'");
+        }
+        return null;
+    };
+    const id = await run();
+    assert.deepEqual([how(id), fs.readdirSync(ZIPS), records()], [['saved', 'present'], [row(id).file_name, `${row(id).file_name}.sha256`], 1]);
 });
 
 test('Windows holds the file for a moment: every deletion tries again', async (t) => {
