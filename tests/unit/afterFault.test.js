@@ -258,7 +258,7 @@ test('a panel that gets small while somebody is there moves nothing, and gives t
     const closed = { ...gone, ...CLOSED, resolved_at: iso(clock) };
     assert.match(words(p.show(closed)), /^The wall screen on the server PC could not load its pages\. Closed by itself after 30 min\. .*The app cannot say what ended the fault\.$/);
     assert.deepEqual([small(), fault.dataset.tone], [true, 'green']);
-    assert.match(words(p.show({ ...closed, verdict: 'false-alarm', verdict_by: 'Jun Kai', verdict_at: closed.resolved_at })), /^(?!The wall)/, 'a false alarm did not happen');
+    assert.match(words(p.show({ ...closed, verdict: 'false-alarm', verdict_by: 'Jun Kai', verdict_at: closed.resolved_at })), /^(?!.*(The wall|The alarm said))/, 'a false alarm did not happen, and its one sentence says who marked it');
     p.show(closed);
     page.run('mi.pop = true');
     assert.match(p.show(closed), /How it ended.*mt-known/, 'opened from the list it is as before');
