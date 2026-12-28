@@ -35,7 +35,7 @@ const out = (first, last = first) => ({ sent: { first: NOW - first * MIN, last: 
 // row: the step, the main button, what was found, and how staff see that it worked
 for (const [row, burst, step, button, found, worked] of [
     [1, answer([mail(38, 1)], { free: GB / 5 }), 'Free some space on this drive with the steps below.', 'data-act="hardware">Open Hardware', 'The drive of the kiosk is full: 204 MB free.', `${WORKED} the card "Disk space"`],
-    [1, answer([kind('room', 3, 4)]), 'Look whether a drive of this PC is still full, with the steps below.', null, 'An error of 1:56 pm says that a drive has no space. The drive of the kiosk has 212.0 GB free.', 'No check of the kiosk'],
+    [1, answer([kind('room', 3, 4)]), 'Look whether a drive of the server PC is still full, with the steps below.', null, 'An error of 1:56 pm says that a drive has no space. The drive of the kiosk has 212.0 GB free.', 'The kiosk cannot check by itself'],
     [2, answer([mail(38, 1), OTHER], { mail: 'refused', open: { mail: 7 } }), 'Open the incident of the email.', 'data-act="open-inc" data-inc="7">Open that incident', '38 of 41 errors are about the email: Cannot log in to the mail server.', `${WORKED} a visitor email goes out.`],
     [2, answer([mail(38, 1)], { mail: 'unreachable' }), 'Open the Mail Account page.', 'data-act="burst-mail">Open Mail Account', 'All 38 errors are about the email: Cannot reach the mail server.', WORKED],
     [3, answer([mail(9, 4)], { half: 'email', ...FAILED, ...out(15, 3), tries: [{ id: 812, at: NOW - 4 * MIN, half: 'email' }] }), TEAM, FILE, 'Some emails go out, others do not: 4 did not go out.', WORKED],
@@ -47,9 +47,9 @@ for (const [row, burst, step, button, found, worked] of [
     [8, answer([db(38, 1), OTHER], { open: { database: 5 } }), 'Open the incident of the slow database.', 'data-act="open-inc" data-inc="5">Open that incident', '38 of 41 errors are about the database, and an open incident says that it is slow.', WORKED],
     [8, answer([db(38, 1)], { db: { ms: 900, at: NOW } }), 'Open System Health and look at the card "MySQL database".', 'data-act="burst-health">Open System Health', 'it answered in 900 ms at 2:00 pm.', WORKED],
     [9, answer([db(38, 3)]), NOTHING, null, 'The database answers again, in 12 ms at 2:00 pm.', ''],
-    [10, answer([db(38, 1)]), TEAM, FILE, 'The database answers, but its errors go on.', 'No check of the kiosk can show that it is repaired.'],
-    [11, answer([kind('update', 38, 1)]), TEAM, FILE, 'All 38 errors are about a missing table or column.', 'No check of the kiosk'],
-    [12, answer([OTHER]), TEAM, FILE, 'All 3 errors are about no part that the kiosk knows.', 'No check of the kiosk']
+    [10, answer([db(38, 1)]), TEAM, FILE, 'The database answers, but its errors go on.', 'The kiosk cannot check by itself whether it is repaired.'],
+    [11, answer([kind('update', 38, 1)]), TEAM, FILE, 'All 38 errors are about a missing table or column.', 'The kiosk cannot check by itself'],
+    [12, answer([OTHER]), TEAM, FILE, 'The kiosk does not know what these 3 errors are about.', 'The kiosk cannot check by itself']
 ]) test(`row ${row}: ${found}`, () => {
     const { draw, html } = pageOf(), text = draw(burst), todo = html().split('<div class="mt-known">')[0], main = todo.match(/<button[^>]* is-main"[^>]*>[^<]*/g) || [];
     assert.equal(burst.row, row);
