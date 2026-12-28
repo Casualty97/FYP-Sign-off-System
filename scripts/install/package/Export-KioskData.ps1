@@ -7,6 +7,8 @@
 #   -OutFile <file>, -NonInteractive (passphrase from KIOSK_DATA_PASSPHRASE)
 # Inside: the database (mysqldump), backend\.env (the encryption key that stored emails and archives need),
 # backend\data (settings and archive zips), uploads (visitor photos), pictures uploaded on the admin page.
+# The kiosk may stay open, and this script never closes it. It says how many sign offs came after the copy, and it makes
+# no file when an archive of visitor data ran meanwhile.
 # <Jun Kai start>
 [CmdletBinding()]
 param(
@@ -34,6 +36,21 @@ function Find-MySqlDump {
     }
     return $null
 }
+
+# Says before the copy whether somebody can still sign off. $false: the person wants to close the kiosk first
+function Confirm-OpenKiosk([string]$Kind, [int]$Port, [string]$DbHost) {
+    if (@('localhost', '127.0.0.1', '::1', "$env:COMPUTERNAME") -notcontains $DbHost) { Write-Note "the database is on another PC ($DbHost). Close the kiosk on every PC that uses it, because only this PC is looked at here" }
+    $answers = @(@($Port, $KioskServerPort) | Where-Object { Test-TcpOpen $_ })
+    if (-not $answers.Count) { Write-Ok "the kiosk on this PC is closed (nothing answers on the ports $Port and $KioskServerPort)"; return $true }
+    Write-Note "the kiosk is open (port $($answers -join ' and ') answers), so visitors can sign off during the export. A sign off after the copy of the database is not in the file"
+    if ($Kind -eq 'install') { Write-Info 'To close it: click into the window "RP Xperience Centre Kiosk server" on the taskbar ("Kiosk App" after a restart from the admin page) and press Ctrl+C' }
+    else { Write-Info 'To close it: click into the window where "node startAll.js" runs and press Ctrl+C' }
+    if ($NonInteractive) { Write-Note 'nobody is asked (-NonInteractive), so the export goes on while the kiosk is open'; return $true }
+    if (Confirm-Choice 'Export while the kiosk is open? With No you can close it first' $false) { return $true }
+    Write-Info 'Nothing was exported. Close the kiosk and run export-data.cmd again.'
+    return $false
+}
+$MixedFile = 'The file would have records without their photos, or a list without its zip files, so nothing was exported'
 
 function Invoke-Export {
     Write-Host ''
@@ -63,6 +80,9 @@ function Invoke-Export {
         if (-not (Start-KioskMySql $root ([int]$info.mysqlPort) $info.mode)) { Write-Bad "the kiosk's MySQL does not answer on port $($info.mysqlPort)"; return $ExitFailed }
     }
     Write-Info "From: $app"
+    $envValues = Read-EnvLines (Join-Path $app 'backend\.env')
+    $dbHost = Get-EnvValue $envValues 'DB_HOST' 'localhost'
+    if (-not (Confirm-OpenKiosk $kind ([int](Get-EnvValue $envValues 'PORT' '3000')) $dbHost)) { return $ExitRefused }
 
     $pass = "$env:KIOSK_DATA_PASSPHRASE"
     if (-not $pass) {
@@ -81,18 +101,26 @@ function Invoke-Export {
     $work = Join-Path $env:TEMP ('rpk-export-' + [guid]::NewGuid().ToString('N'))
     $content = Join-Path $work 'content'
     New-Item -ItemType Directory -Path $content -Force | Out-Null
+    $half = $null # the file of this export while it is not finished
     try {
         Write-Step 'Database'
-        $envValues = Read-EnvLines (Join-Path $app 'backend\.env')
-        $dbHost = Get-EnvValue $envValues 'DB_HOST' 'localhost'
         if ($dbHost -eq 'localhost') { $dbHost = '127.0.0.1' }
-        $cnf = New-ClientCnf (Get-EnvValue $envValues 'DB_USER' $DbUser) (Get-EnvValue $envValues 'DB_PASSWORD' 'kiosk123') ([int](Get-EnvValue $envValues 'DB_PORT' '3306')) $dbHost
-        $db = Get-EnvValue $envValues 'DB_NAME' $DbName
+        $db = [pscustomobject]@{ Client = (Join-Path (Split-Path $dump -Parent) 'mysql.exe'); User = (Get-EnvValue $envValues 'DB_USER' $DbUser); Password = (Get-EnvValue $envValues 'DB_PASSWORD' 'kiosk123'); Port = [int](Get-EnvValue $envValues 'DB_PORT' '3306'); HostName = $dbHost; Database = (Get-EnvValue $envValues 'DB_NAME' $DbName) }
+        $runs = $null
+        try { $runs = @(Get-ArchiveRuns $db) } catch { Write-Note "it is not known whether an archive of visitor data runs during this export: $($_.Exception.Message). Look at the page Visitor Data Archive: when one ran, export again" }
+        if (@($runs | Where-Object { $_ -like "*`t1" }).Count) {
+            Write-Bad "an archive of visitor data is running. $MixedFile. Try again when it has finished"
+            Write-Info 'If the kiosk is closed, start it once: it ends an archive that was cut off by itself.'
+            return $ExitRefused
+        }
+        $copied = Get-Date -Format 'yyyy-MM-dd HH:mm:ss' # before the copy, so every sign off up to this time is in it
+        $cnf = New-ClientCnf $db.User $db.Password $db.Port $db.HostName
         try {
-            $code = Invoke-Native $dump @("--defaults-extra-file=$cnf", '--single-transaction', '--routines', '--events', '--triggers', '--no-tablespaces', '--set-gtid-purged=OFF', '--default-character-set=utf8mb4', "--result-file=$(Join-Path $content 'database.sql')", $db) -Quiet
+            # Get-CopiedRows reads the names of the columns and the times in UTC
+            $code = Invoke-Native $dump @("--defaults-extra-file=$cnf", '--single-transaction', '--routines', '--events', '--triggers', '--no-tablespaces', '--set-gtid-purged=OFF', '--default-character-set=utf8mb4', '--complete-insert', '--tz-utc', "--result-file=$(Join-Path $content 'database.sql')", $db.Database) -Quiet
         } finally { Remove-Item -LiteralPath $cnf -Force -ErrorAction SilentlyContinue }
-        if ($code -ne 0) { Write-Bad "mysqldump could not copy the database $db (exit code $code); see the log"; return $ExitFailed }
-        Write-Ok "database $db copied"
+        if ($code -ne 0) { Write-Bad "mysqldump could not copy the database $($db.Database) (exit code $code); see the log"; return $ExitFailed }
+        Write-Ok "database $($db.Database) copied"
 
         Write-Step 'Files'
         Copy-Item -LiteralPath (Join-Path $app 'backend\.env') -Destination (Join-Path $content 'env.txt')
@@ -113,18 +141,51 @@ function Invoke-Export {
             Copy-Item -LiteralPath (Join-Path (Join-Path $app 'assets') $rel) -Destination $dst
         }
         $photos = @(Get-ChildItem -LiteralPath (Join-Path $content 'uploads') -Recurse -File -ErrorAction SilentlyContinue).Count
+        if ($null -ne $runs) {
+            $now = $null
+            for ($try = 1; $null -eq $now; $try++) {
+                try { $now = @(Get-ArchiveRuns $db) } catch {
+                    if ($try -ge 3) { Write-Bad "nobody can say whether an archive of visitor data ran during the export: $($_.Exception.Message). Nothing was exported. Try again when MySQL runs"; return $ExitFailed }
+                    Start-Sleep -Seconds 2
+                }
+            }
+            if (@($now | Where-Object { $runs -notcontains $_ }).Count) { Write-Bad "an archive of visitor data ran during the export. $MixedFile. Try again when it has finished"; return $ExitRefused }
+        }
         Write-Ok "settings, archives, $photos photo file(s) and $($assets.Count) uploaded picture(s)"
-        Write-JsonFile (Join-Path $content 'manifest.json') ([pscustomobject]@{ format = 1; computer = $env:COMPUTERNAME; exported = (Get-Date).ToString('yyyy-MM-dd HH:mm'); from = $kind; build = $build; database = $db; photos = $photos })
+        $outside = $null
+        try { $outside = @(Find-ArchiveFiles @(Get-ArchiveFiles $db) (Join-Path $content 'backend-data') | Where-Object { $_.State -eq 'missing' }) } catch { Write-Log 'NOTE' "$($_.Exception.Message)" }
+        Write-JsonFile (Join-Path $content 'manifest.json') ([pscustomobject]@{ format = 1; computer = $env:COMPUTERNAME; exported = (Get-Date).ToString('yyyy-MM-dd HH:mm'); copied = $copied; from = $kind; build = $build; database = $db.Database; photos = $photos })
 
         Write-Step 'Lock with the passphrase'
         $tarFile = Join-Path $work 'data.tar'
         $code = Invoke-Native $Tar @('-cf', $tarFile, '-C', $content, '.') -Quiet
         if ($code -ne 0) { Write-Bad "tar could not pack the files (exit code $code)"; return $ExitFailed }
-        Protect-KioskFile $tarFile $OutFile $pass
+        # written next to its place, so a run that stops leaves no half file and an older file with this name stays
+        $half = "$OutFile.part"
+        Protect-KioskFile $tarFile $half $pass
+        if (Test-Path -LiteralPath $OutFile) { Remove-File $OutFile }
+        Move-File $half $OutFile
+        $half = $null
         $mb = [Math]::Round((Get-Item -LiteralPath $OutFile).Length / 1MB, 1)
         Write-Ok "$OutFile ($mb MB)"
-    } finally { [void](Remove-Tree $work) }
+
+        Write-Step 'What is not in the file'
+        try {
+            $later = Get-NotCopied (Get-CopiedRows (Join-Path $content 'database.sql') @($VisitorTables.Keys)) $db
+            if ($later) { Write-Note "$later came after the copy of the database started ($copied). To take them along, close the kiosk and run export-data.cmd again" }
+            else { Write-Ok "no sign off came after the copy of the database started ($copied) until now ($(Get-Date -Format 'HH:mm:ss'))" }
+        } catch { Write-Note "it is not known how many sign offs came after the copy of the database started ($copied): $($_.Exception.Message)" }
+        if ($null -eq $outside) { Write-Note 'it is not known whether there are archive files in other folders, for example on a USB stick. Look at the page Visitor Data Archive' }
+        elseif ($outside.Count) {
+            Write-Note "$($outside.Count) archive file(s) of the page Visitor Data Archive are not in the file. Copy them by hand, into the same folder on the new PC:"
+            foreach ($p in @(Get-ArchivePlaces $outside (Join-Path $app 'backend\data'))) { Write-Info "  $p" }
+        } else { Write-Ok 'every archive file of the page Visitor Data Archive is in the file' }
+    } finally {
+        [void](Remove-Tree $work)
+        if ($half -and (Test-Path -LiteralPath $half)) { Remove-File $half }
+    }
     Write-Host ''
+    Write-Note "The file holds the sign offs up to $copied. Later ones on this PC are not in it, so keep the kiosk closed from now on, or export again before you move."
     Write-Info 'Copy this file to the new PC (USB stick or a private share), then run there:'
     Write-Info "  install.cmd -ImportData `"$(Split-Path $OutFile -Leaf)`""
     Write-Info 'Keep the file private: it holds the visitor data. Delete it once the new PC works.'
