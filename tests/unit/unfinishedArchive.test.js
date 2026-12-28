@@ -294,7 +294,8 @@ test('another drive is in the place of the first one: the finished zip there is 
         // the zip of the second one on its own line: what nobody can read stays, unless the checksum file beside it is its own
         const zip = path.join(ZIPS, row(second).file_name), sum = `${row(second).file_sha256}  x\n`;
         fs.writeFileSync(zip, 'damaged');
-        for (const beside of [null, `0${sum}`]) {
+        for (const [beside, inRow] of [[null], [`0${sum}`], [sum, '']]) {
+            if (inRow === '') db.exec(`UPDATE visitor_archives SET file_sha256 = '' WHERE id = ${second}`);
             fs.rmSync(`${zip}.sha256`, { force: true });
             if (beside) fs.writeFileSync(`${zip}.sha256`, beside);
             const unsure = await remove(second, { there: 0 });
@@ -302,6 +303,7 @@ test('another drive is in the place of the first one: the finished zip there is 
             db.exec(`UPDATE visitor_archives SET finished_at = '${WHEN}' WHERE id = ${second}`);
             assert.deepEqual([await runner.expireFiles({ amount: 1, unit: 'years' }), row(second).file_state, fs.existsSync(zip)], [{ count: 0, bytes: 0 }, 'present', true]);
         }
+        db.exec(`UPDATE visitor_archives SET file_sha256 = '${sum.slice(0, 64)}' WHERE id = ${second}`);
         fs.writeFileSync(`${zip}.sha256`, sum);
         assert.deepEqual([(await remove(second, { there: 0 })).status, fs.readdirSync(ZIPS)], [200, []]);
         // staff deleted the file by hand: the history can be put right
@@ -380,6 +382,8 @@ test('files that hang when they are read: every delete is refused in time, and t
                 const refused = await remove(id, { there: 0 });
                 assert.deepEqual([refused.status, how(id)], [409, [status, state]]);
                 assert.match(refused.body.error, /cannot be read/);
+                await wait(200);
+                assert.throws(() => fs.openSync(path.join(ZIPS, name), fs.constants.O_WRONLY | fs.constants.O_NONBLOCK), { code: 'ENXIO' }, 'nobody reads it any more');
             }
         }
         const read = await Promise.race([fs.promises.readFile(__filename, 'utf8'), new Promise((done) => { setTimeout(done, 3000, 'no answer').unref(); })]);

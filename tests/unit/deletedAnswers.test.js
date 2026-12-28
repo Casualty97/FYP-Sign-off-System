@@ -230,10 +230,14 @@ test('the connection breaks right after the INSERT of a report: the words of a d
     assert.deepEqual(await remove([1]), [1, '']);
     held = null;
     noAnswer = errorOf('ECONNRESET', { fatal: true });
+    const { warn } = console, said = [];
+    console.warn = (...words) => said.push(words.join(' '));
     answer();
     await saving;
+    console.warn = warn;
     noAnswer = null;
     assert.deepEqual(inTable(), ['the queue was long']);
+    assert.match(said.join(), /write skipped.*ECONNRESET/, 'the log still names the fault');
 });
 
 test('the same words written again after the deletion are stored', async () => {
