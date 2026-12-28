@@ -1,0 +1,153 @@
+// Owner: Role 3, Jun Kai.
+// Unit tests for the fault panel of a burst of errors (frontend/admin/js/maintenanceBurst.js): the words of every row of the table as the
+// real rules and the real page write them, a fact that is missing, who sees which button, and when the panel asks again. Run: npm run test:unit
+// <Jun Kai start>
+const test = require('node:test'), assert = require('node:assert/strict'), fs = require('fs'), path = require('path');
+const { answerFor } = require('../../backend/features/maintenance/burstRules'), { helpFor } = require('../../backend/features/aiops/playbooks');
+const { ofRow, WORDS } = require('../../backend/features/email/state'), { incidentPage } = require('./helpers/incidentPage');
+process.env.TZ = 'Asia/Singapore'; // the page writes its times in the zone of the PC
+const NOW = Date.parse('2026-12-28T06:00:00Z'), MIN = 60000, iso = (t) => new Date(t).toISOString(); // 2:00 pm in Singapore
+const ROW = { id: 12, detector: 'logs', kind: 'burst', status: 'open', severity: 'critical', title: '41 server errors in 5 minutes', opened_at: iso(NOW - 20 * MIN), last_seen_at: iso(NOW), evidence: {}, occurrences: 1, look: '' };
+const kind = (part, count, m, more) => ({ line: `A line about ${part || 'nothing known'}`, count, part, at: NOW - m * MIN, code: null, ...more });
+const words = (html) => html.replace(/<small/g, ' <small').replace(/<\/(?:p|li|summary|small|button|a|h\d)>/g, ' | ').replace(/<[^>]*>/g, '').replace(/&quot;/g, '"').replace(/&#0?39;/g, "'").replace(/ +/g, ' ').replace(/(?: \|)+/g, ' |').trim();
+
+// the answer of the rules for these kinds of lines. mail: the state of the mail account, read 1 minute ago
+function answer(kinds, { mail = 'ready', half = 'login', login = 1, ...facts } = {}) {
+    const total = kinds.reduce((n, k) => n + k.count, 0), about = kinds.find((k) => k.part === 'email');
+    return JSON.parse(JSON.stringify(answerFor({ now: NOW, closed: false, checking: false, sent: { first: null, last: null }, failed: { count: 0, newest: null }, tries: [], test: null, db: { ms: 12, at: NOW }, free: 212 * 1024 ** 3, open: { mail: null, database: null, disk: null },
+        email: { ...ofRow({ status: 'warn', summary: WORDS[mail] }), at: NOW - login * MIN }, lines: { total, from: NOW - 5 * MIN, to: NOW, kinds, email: about ? { at: about.at, line: about.line, half, code: about.code } : null, failedLoginAt: null }, ...facts })));
+}
+// The page of the Maintenance with this answer in the open fault panel. asked: what it asks the server for, opens or plans (ms)
+function pageOf({ role = 'system_admin', ai = false } = {}) {
+    const page = incidentPage(NOW), asked = [], at = { now: 100000 };
+    page.set({ asked, performance: { now: () => at.now }, setTimeout: (run, ms) => asked.push(ms), showPage: (name) => { asked.push(name); }, loadIncidentDetail: (id) => { asked.push(`incident ${id}`); }, loadIncidents: () => { asked.push('list'); },
+        mtCheckNow: async () => { asked.push('path'); }, mtPaint() {}, incidentsFetch: (url) => { asked.push(url); return url.includes('/status') ? Promise.resolve({}) : new Promise(() => {}); }, sessionStorage: { getItem: () => role }, location: { hash: '' } });
+    page.run(fs.readFileSync(path.join(__dirname, '../../frontend/admin/js/maintenanceBurst.js'), 'utf8') + `;incidentsAdvisorOn = ${ai};`);
+    const cards = new Map(), card = (burst, row) => cards.get(burst) || cards.set(burst, { incident: row, events: [], burst, help: helpFor(row, null, { burst }), started: row.opened_at }).get(burst); // the same answer is the same object, as on the page
+    const draw = (burst, row = ROW) => { page.show(row, card(burst, row)); return words(page.parts['mt-f-body'].innerHTML); };
+    const press = async (act, inc) => { asked.length = 0; page.set({ el: { dataset: { act, inc } } }); const taken = page.run("mi.faultId = '12'; maintenanceBurst.press('12', el)"); await new Promise(setImmediate); return [taken, ...asked]; };
+    return { page, asked, at, draw, press, html: () => page.parts['mt-f-body'].innerHTML };
+}
+const mail = (count, m, more) => kind('email', count, m, more), db = (count, m) => kind('database', count, m), OTHER = kind(null, 3, 1), FAILED = { failed: { count: 4, newest: 812 } }, GB = 1024 ** 3;
+const TEAM = 'Give the error lines to the technical team.', FILE = 'data-act="file">Open the incident file', SEND = 'Open sign off 812 and press "Send the email again".', SIGN_OFF = 'data-act="burst-signoff" data-inc="812">Open sign off 812', NOTHING = 'Nothing to repair.';
+const out = (first, last = first) => ({ sent: { first: NOW - first * MIN, last: NOW - last * MIN } }), WORKED = 'You see that it worked when';
+
+// row: the step, the main button, what was found, and how staff see that it worked
+for (const [row, burst, step, button, found, worked] of [
+    [1, answer([mail(38, 1)], { free: GB / 5 }), 'Free some space on this drive with the steps below.', 'data-act="hardware">Open Hardware', 'The drive of the kiosk is full: 204 MB free.', `${WORKED} the card "Disk space"`],
+    [1, answer([kind('room', 3, 4)]), 'Look whether a drive of this PC is still full, with the steps below.', null, 'An error of 1:56 pm says that a drive has no space. The drive of the kiosk has 212.0 GB free.', 'No check of the kiosk'],
+    [2, answer([mail(38, 1), OTHER], { mail: 'refused', open: { mail: 7 } }), 'Open the incident of the email.', 'data-act="open-inc" data-inc="7">Open that incident', '38 of 41 errors are about the email: Cannot log in to the mail server.', `${WORKED} a visitor email goes out.`],
+    [2, answer([mail(38, 1)], { mail: 'unreachable' }), 'Open the Mail Account page.', 'data-act="burst-mail">Open Mail Account', 'All 38 errors are about the email: Cannot reach the mail server.', WORKED],
+    [3, answer([mail(9, 4)], { half: 'email', ...FAILED, ...out(15, 3), tries: [{ id: 812, at: NOW - 4 * MIN, half: 'email' }] }), TEAM, FILE, 'Some emails go out, others do not: 4 did not go out.', WORKED],
+    [4, answer([mail(9, 4)], { ...FAILED, ...out(2) }), SEND, SIGN_OFF, 'An email went out again at 1:58 pm. 4 visitor emails did not go out.', `${WORKED} no failed visitor email is left.`],
+    [5, answer([mail(9, 4)], { login: 20, checking: true }), 'Wait a moment.', null, 'The email is checked again in about a minute.', 'The answer comes here by itself.'],
+    [5, answer([mail(9, 4)], { login: 20, checking: true, running: true }), 'Wait a moment.', null, 'The email is being checked now.', 'The answer comes here by itself.'],
+    [6, answer([mail(9, 1, { code: 'EMESSAGE 552' })], { half: 'email', ...FAILED }), TEAM, FILE, 'The mail server takes the login, but emails do not go out.', WORKED],
+    [7, answer([mail(9, 4)], FAILED), SEND, SIGN_OFF, 'The mail server takes the login. Whether emails go out is not known.', WORKED],
+    [8, answer([db(38, 1), OTHER], { open: { database: 5 } }), 'Open the incident of the slow database.', 'data-act="open-inc" data-inc="5">Open that incident', '38 of 41 errors are about the database, and an open incident says that it is slow.', WORKED],
+    [8, answer([db(38, 1)], { db: { ms: 900, at: NOW } }), 'Open System Health and look at the card "MySQL database".', 'data-act="burst-health">Open System Health', 'it answered in 900 ms at 2:00 pm.', WORKED],
+    [9, answer([db(38, 3)]), NOTHING, null, 'The database answers again, in 12 ms at 2:00 pm.', ''],
+    [10, answer([db(38, 1)]), TEAM, FILE, 'The database answers, but its errors go on.', 'No check of the kiosk can show that it is repaired.'],
+    [11, answer([kind('update', 38, 1)]), TEAM, FILE, 'All 38 errors are about a missing table or column.', 'No check of the kiosk'],
+    [12, answer([OTHER]), TEAM, FILE, 'All 3 errors are about no part that the kiosk knows.', 'No check of the kiosk']
+]) test(`row ${row}: ${found}`, () => {
+    const { draw, html } = pageOf(), text = draw(burst), todo = html().split('<div class="mt-known">')[0], main = todo.match(/<button[^>]* is-main"[^>]*>[^<]*/g) || [];
+    assert.equal(burst.row, row);
+    assert.ok(text.includes(`Your next step | ${step}`) && text.includes('Why: ') && text.includes(`What was found | ${found}`.slice(0, 17)) && text.includes(found) && text.includes(worked), text);
+    assert.deepEqual([main.length, !button || main[0].endsWith(button)], [button ? 1 : 0, true], String(main));
+    assert.ok(/The error lines/.test(text) && text.includes('Something that is not in this list stays possible.') && !/undefined|null|NaN|%|likely/.test(text), text);
+    assert.equal(/Notepad/.test(text), row === 12); // the log files are only for the technical team
+});
+
+test('a step for a System Admin says so to everybody else, and they get no button that they cannot use', () => {
+    const [send, mailSteps] = [answer([mail(9, 4)]), answer([mail(38, 1), OTHER], { mail: 'refused' })];
+    for (const [role, text] of [['system_admin', 'Your next step | Press "Send test" on the Mail Account page.'], ['admin', 'Your next step | Ask a System Admin to press "Send test" on the Mail Account page.']]) {
+        const { draw, html } = pageOf({ role });
+        assert.deepEqual([draw(send).includes(text), html().includes('burst-mail'), draw(mailSteps).includes(role === 'admin' ? 'Ask a System Admin to open the Mail Account page.' : 'Open the Mail Account page.'), html().includes('burst-mail')], [true, role !== 'admin', true, role !== 'admin'], role);
+    }
+});
+
+test('a fact that could not be read is named with its reason, and what only fits is not called proven', () => {
+    const { draw, html } = pageOf(), text = draw(answer([db(38, 3)], { free: { why: 'the read failed with EACCES' }, db: { ms: 900, at: NOW } }));
+    assert.match(text, /Not known: how much is free on the drive of the kiosk\. ?The read failed with EACCES\./);
+    assert.match(text, /Points to it The errors come from a slow database ?The kiosk asked a question: it answered in 900 ms at 2:00 pm\. This is not proven/);
+    assert.match(html(), /<li data-v="unknown">.*Not known: how much/);
+    assert.doesNotMatch(text, /Ruled out The drive|Shown The errors come/);
+    assert.match(draw(answer([db(38, 3)], { free: { why: 'the read failed' } })), /Your next step \| Press "Check again"\./);
+});
+
+test('the rules have answered already, so only the local AI adds a box, and it changes no step', () => {
+    const burst = answer([OTHER]), off = pageOf().draw(burst), on = pageOf({ ai: true }).draw(burst);
+    assert.deepEqual([/Get advice from the rules|Advice from rules/.test(off), /AI adviser/.test(on), on.startsWith(off.split(' | For the')[0])], [false, true, true]);
+});
+
+test('a closed incident shows its error lines and no next step, and an older server gets the steps it sends', () => {
+    const closed = { ...ROW, status: 'resolved', resolved_at: iso(NOW - MIN), resolved_by: 'auto' }, text = pageOf().draw(answer([mail(38, 1)], { closed: true }), closed);
+    assert.match(text, /How it ended.*The error lines \| 1:59 pm ?A line about email ?38 times/);
+    assert.doesNotMatch(text, /Your next step|Check again|Ruled out/);
+    assert.match(pageOf().draw(undefined), /Your next step.*Notepad.*Flagged/);
+});
+
+test('the errors can stop while a step is left, and then nobody reads "Nothing to do"', () => {
+    const gone = { ...ROW, look: 'gone' }, { page, draw } = pageOf(), short = (burst) => { draw(burst, gone); page.set({ row: gone }); return words(page.run("miFileShort('12', row, {}, ['', '', ''])")); };
+    const waits = answer([mail(9, 4)], { ...FAILED, ...out(2) }), nothing = answer([db(38, 3)]);
+    assert.match(draw(waits, gone), /When it stays that way, the incident closes|The incident closes by itself.*Your next step \| Open sign off 812/);
+    assert.match(short(waits), /What to do ?Show the next step/);
+    assert.match(draw(nothing, gone), /^[^|]*\| Nothing to do for this fault/);
+    assert.match(short(nothing), /What to do ?Nothing now\./);
+    // before the answer is there, and when it could not be read
+    page.run("incidentsDetail.clear(); mi.seen.clear(); mi.faultId = '12'"); page.set({ row: gone });
+    assert.deepEqual([page.run('miIsOver(row)'), words(page.run("maintenanceBurst.parts('12', null).next"))], [false, 'Your next step | Reading the incident. |']);
+    page.run("incidentsDetail.set('12', { error: 'x' })");
+    assert.match(page.run("maintenanceBurst.parts('12', null).next"), /could not be read\. Reload the page/);
+    page.run("mi.faultId = '13'");
+    assert.equal(page.run('miIsOver(row)'), true, 'only the panel that is open');
+});
+
+test('a line stays text, also with HTML in it', () => {
+    const { page, draw, html } = pageOf();
+    draw(answer([kind(null, 3, 1, { line: '<img src=x onerror=alert(1)>' })]));
+    assert.ok(!html().includes('<img') && html().includes('&lt;img src=x onerror=alert(1)&gt;'));
+    // the incident file has the same lines, each with its part, and no list when there are none
+    const file = (burst) => { page.set({ data: { burst } }); return page.run('maintenanceBurst.file(data)'); };
+    assert.equal(words(file(answer([kind(null, 3, 1, { line: '<b>x</b>' }), mail(9, 1, { code: 'EAUTH 535' })]))), 'The error lines | 1:59 pm&lt;b&gt;x&lt;/b&gt; 3 times, of no part that the kiosk knows | 1:59 pmA line about email 9 times, about the email, code EAUTH 535 |');
+    assert.deepEqual([file(undefined), file(answer([], { free: 1 }))], ['', '']);
+});
+
+test('while the email is checked again the panel keeps its row and asks every 3 seconds, for 20 at most', () => {
+    const { draw, asked, at } = pageOf(), before = answer([mail(9, 4)], FAILED), during = answer([mail(9, 4)], { ...FAILED, login: 20, checking: true }), seen = [], AGAIN = 'The email is being checked again.';
+    const see = (burst, seconds) => { at.now += seconds * 1000; asked.length = 0; const text = draw(burst); seen.push([/Your next step \| ([^|]*?)[ .]/.exec(text)[1], text.includes(AGAIN), asked.filter(Number).at(-1)]); };
+    see(before, 0); see({ ...during }, 30); see({ ...during }, 3); see({ ...during }, 17); see(before, 3); see(before, 40);
+    assert.deepEqual(seen, [['Open', false, 60000], ['Open', true, 3000], ['Open', true, 3000], ['Wait', false, 60000], ['Open', false, 60000], ['Open', false, 20000]]);
+    const opened = pageOf();
+    assert.match(opened.draw(during), /Your next step \| Wait a moment/, 'a panel that was just opened has no row to keep');
+    draw(before); at.now += 50000;
+    assert.match(draw({ ...during }), /Your next step \| Wait a moment/, 'nor has one that was closed for a while');
+});
+
+test('"Check again" runs the check of the visitor path, asks the mail server when the email has errors, and reads the incident again', async () => {
+    const { draw, press, page } = pageOf();
+    draw(answer([mail(9, 4), OTHER], FAILED));
+    assert.deepEqual(await press('again'), [true, 'path', '/api/admin/email/status?refresh=1', 'list', 'incident 12']);
+    draw(answer([OTHER, db(9, 1)]));
+    assert.deepEqual([await press('again'), await press('burst-health'), await press('burst-mail'), await press('file')], [[true, 'path', 'list', 'incident 12'], [true, 'health'], [true, 'email-management'], [false]]);
+    assert.deepEqual([await press('burst-signoff', '812'), page.run('location.hash')], [[true], '#signoff=812']);
+    // when the sheet of the sign off closes, the keyboard goes back into the panel
+    const later = [], went = [], sheet = { addEventListener: (name, run) => later.push(name, run) };
+    page.set({ sheet, went, setTimeout: (run) => run() });
+    page.run("document.getElementById = ((was) => (id) => (id === 'mt-journey' ? sheet : was(id)))(document.getElementById); document.activeElement = document.body; document.querySelector = (q) => ({ focus: () => went.push(q) });");
+    await press('burst-signoff', '812');
+    assert.deepEqual([later[0], later[1](), went], ['close', undefined, ['#mt-fault .mt-btn']]);
+    page.run('document.activeElement = {}'); later[1]();
+    assert.equal(went.length, 1, 'a reader who went on is left alone');
+    let ended; // the mail server is slow: the button waits for its answer too
+    draw(answer([mail(9, 4)], FAILED)); page.set({ incidentsFetch: (url) => new Promise((done) => { if (url.includes('/status')) ended = done; }) });
+    await press('again');
+    assert.match(draw(answer([mail(9, 4)], FAILED)), /\| Checking \|/);
+    assert.deepEqual(await press('again'), [true], 'a second press asks nothing');
+    ended(); await new Promise(setImmediate);
+    assert.match(draw(answer([mail(9, 4)], FAILED)), /\| Check again \|/);
+    draw(undefined);
+    assert.deepEqual(await press('again'), [false], 'an older server: as before');
+});
+// <Jun Kai end>

@@ -4,7 +4,7 @@
 // hardware reading closest to that moment.
 // changesOf and readingOf are pure and unit-tested in tests/unit/maintenanceIncidentFile.test.js.
 // <Jun Kai start>
-const { firstLine } = require('../aiops/detectors');
+const { firstLine, withoutNames } = require('../aiops/detectors');
 const pendingAudit = require('../../core/pendingAudit');
 const auditSince = require('../../core/auditSince');
 // loaded on first use, so the unit tests run without a database
@@ -118,7 +118,7 @@ function listOf(auditRows, logEvents, fromMs, toMs) {
     for (const event of logEvents || []) {
         const ms = Date.parse(event.at);
         if (!inside(ms)) continue;
-        const text = firstLine(event.message).slice(0, 200);
+        const text = withoutNames(firstLine(event.message)).slice(0, 200); // staff give this file to others
         const seen = lines.get(text);
         if (seen) { seen.times++; seen.ms = Math.max(seen.ms, ms); } else lines.set(text, { ms, text, tag: 'Server logs', times: 1 });
     }

@@ -127,6 +127,7 @@ async function rfResend() {
     if (typeof mi !== 'undefined' && mi.fileId) miLoadFile(mi.fileId); // the incident file under the sheet counts this email
     rfHoldFocus();
     if (rf.openTrace && !rf.asked && rfLink(rf.openTrace) === link) rfAsk(link, 'quiet');
+    if (typeof maintenanceBurst !== 'undefined') maintenanceBurst.ask(); // the fault panel under the sheet follows the email
 }
 
 // at its last reading this journey could still change

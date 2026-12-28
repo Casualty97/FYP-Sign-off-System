@@ -170,13 +170,13 @@ const HEX_ID = /\b(?:0x[0-9a-f]+|(?=[0-9a-f]*[a-f])[0-9a-f]{8,})\b/gi;
 const ISO_TIME = /\b\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?\b|\b\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?\b/g;
 const NUMBER = /\d+(?:\.\d+)?/g;
 
+// a text without email addresses, photo names and quoted values, which can be of a visitor
+const withoutNames = (text) => text.replace(MAY_NAME, (all) => withoutVisitor(all).replace(EMAIL, '<email>')).replace(QUOTED, '"..."');
+
 // "Cannot open 'C:\x\y.txt' (code 42)" -> 'Cannot open "..." (code #)': the same kind of message always gives
 // the same template, so the log detector can count and recognise it
 function templateOf(message) {
-    return String(message === undefined || message === null ? '' : message)
-        .replace(EMOJI, '')
-        .replace(MAY_NAME, (text) => withoutVisitor(text).replace(EMAIL, '<email>'))
-        .replace(QUOTED, '"..."')
+    return withoutNames(String(message === undefined || message === null ? '' : message).replace(EMOJI, ''))
         .replace(WIN_PATH, '<path>')
         .replace(POSIX_PATH, '<path>')
         .replace(UUID, '<id>')
@@ -979,7 +979,7 @@ function levels() {
 
 module.exports = {
     levels, K, H, D, M, B, FLOORS, DRIFT_FLOORS, SEVERITY_ORDER, DETECTOR_KEYS, SETTLE_SECONDS, LATENCY_FLOOR_MS,
-    median, mad, robustZ, windowMean, sgtHour, sgtWeekday, sgtDayKey, templateOf, templateHash, firstLine, thin, namedTablets, markRounds, hoursText, shapeOf, levelsText, riseSpan,
+    median, mad, robustZ, windowMean, sgtHour, sgtWeekday, sgtDayKey, templateOf, templateHash, firstLine, thin, withoutNames, namedTablets, markRounds, hoursText, shapeOf, levelsText, riseSpan,
     detectSpike, detectTimeOfDay, detectDrift, detectDisk, detectServices, detectTablets, detectLogs, runAll
 };
 // <Jun Kai end>

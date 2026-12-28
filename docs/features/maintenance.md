@@ -681,4 +681,11 @@ An incident such as "120 server errors in 5 minutes" now names the part the erro
 - While there are error lines about the email, an open panel starts the mail login again when its answer is older than 5 minutes, or when a newer line shows a refused login. Calls at the same moment share one login, and a new one is made at most once a minute, unless the account was changed. This holds for every page.
 - The log files are no step for staff any more. They stand under "For the technical team", and only for errors that belong to no part.
 
+The panel (frontend/admin/js/maintenanceBurst.js, 28 Dec 2026) shows this answer with the look of the step by step help: one next step and its reason on the left, what was found on the right.
+
+- "Shown" is a fact, "Points to it" fits but is not proven, "Ruled out" has the fact that speaks against it, and "Not known" says why. There is no number that says how sure something is
+- A step for a System Admin says "Ask a System Admin to ..." to everybody else, without the button
+- "Check again" also asks the mail server when there are errors about the email. The panel then reads its incident again, and also after "Send the email again" and once a minute. While the email is checked an open panel keeps its step and asks every 3 seconds, for 20 at most
+- A closed incident shows its error lines and no step. The box "Get advice from the rules" is not there for a burst, because the rules have answered already. The local AI can still add its box, but changes nothing in the answer. With an older server the steps look as before
+
 Limits: the lines say which part writes the errors, and not always why. The kiosk cannot see what staff did, except for emails that were sent again. MySQL can keep its data on another drive than the kiosk's, and that one is not measured. A sign off that was deleted, or has no email address, is not counted as an email that waits. Tests: tests/unit/burstRules.test.js follows the main step in a small model until every cause is gone, for each cause alone and every two together. It shows that the rows fit together, not that every real fault is covered. tests/unit/burst.test.js has the reads.
