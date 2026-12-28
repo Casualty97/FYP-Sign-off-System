@@ -236,6 +236,7 @@ test('an answer that was given arrives as a whole, whatever breaks behind it, an
     const server = http.createServer(app);
     try {
         const get = (url, cookie = '') => new Promise((done) => {
+            const late = setTimeout(() => done({ status: 'no answer in time' }), 5000);
             const [person, machine] = duplexPair();
             machine.on('close', () => person.destroy());
             server.emit('connection', machine);
@@ -243,9 +244,9 @@ test('an answer that was given arrives as a whole, whatever breaks behind it, an
                 let text = '';
                 answer.on('data', (part) => { text += part; });
                 answer.on('error', () => {});
-                answer.on('close', () => done({ status: answer.statusCode, text: answer.complete ? text : 'broken off', headers: answer.headers }));
+                answer.on('close', () => { clearTimeout(late); done({ status: answer.statusCode, text: answer.complete ? text : 'broken off', headers: answer.headers }); });
             });
-            asked.on('error', () => done({ status: 'no answer' }));
+            asked.on('error', () => { clearTimeout(late); done({ status: 'no answer' }); });
         });
         const cookie = (await get('/sign-in')).headers['set-cookie'][0].split(';')[0];
         const seen = {};

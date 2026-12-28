@@ -5,10 +5,11 @@
 // ended the server for everybody, for example after one value of the wrong kind in one request.
 // Nothing is hidden: the error is printed like every other error of the server, so it is in the log and the anomaly
 // detection (backend/features/aiops) makes an incident of it, "New error" for a kind it does not know or a burst.
-// Only requests that pass watch() are caught, the ones of the admin page (server.js), and only until their answer is out. The
-// rest ends the server as before and startAll.js starts it again: the sign off of a visitor, because the next ones wait for
-// its end (features/feedback/submissionQueue.js), and work that nobody waits for. A timer that broke off would stay off
-// without a word, and only a restart brings it back.
+// Only requests that pass watch() are caught, the ones of the admin page (server.js), until the last byte of their answer is out.
+// One that got its 500 here, or whose browser left before the answer, stays caught. The rest ends the server as before and
+// startAll.js starts it again: the sign off of a visitor, because the next ones wait for its end
+// (features/feedback/submissionQueue.js), and work that nobody waits for. A timer that broke off would stay off without a
+// word, and only a restart brings it back.
 const { AsyncLocalStorage } = require('async_hooks');
 
 const requests = new AsyncLocalStorage(); // { req, res, answered, failed } of the request that is handled now
