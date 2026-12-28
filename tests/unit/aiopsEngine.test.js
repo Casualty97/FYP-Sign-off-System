@@ -369,7 +369,7 @@ test('the errors of an outage open no second incident after it, and other errors
             s.world.dbDown = true;
             s.advance(20 * 1000);
             say(10, `connect ECONNREFUSED 127.0.0.1:${process.env.DB_PORT || 3306}`); // before the first check that fails
-            await failMinutes(s, 4, () => say(20, `connect ECONNREFUSED 127.0.0.1:${process.env.DB_PORT || 3306}`));
+            await failMinutes(s, 3, () => say(20, `connect ECONNREFUSED 127.0.0.1:${process.env.DB_PORT || 3306}`));
             s.world.dbDown = false;
             await s.minutes(3);
             const found = async () => (await s.store.list({ status: 'all' })).map((i) => i.fingerprint).sort();

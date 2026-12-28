@@ -103,15 +103,30 @@ test('nothing is asked before its first question is due, nor after it was stoppe
     assert.equal(asked.length, 1);
 });
 
+test('an answer that comes after the watch was stopped starts nothing', async () => {
+    let answer;
+    const asked = [], told = [];
+    const timers = { setTimeout: (fn) => { asked.push(fn); return {}; }, clearTimeout() {} };
+    const watch = createDatabaseWatch({ ask: () => new Promise((resolve) => { answer = resolve; }), onDown: () => told.push('down'), onBack: () => told.push('back'), now: () => 0, timers });
+    watch.start();
+    asked[0]();
+    await Promise.resolve();
+    watch.stop();
+    answer(true);
+    await new Promise(setImmediate);
+    assert.deepEqual([asked.length, told], [1, []]);
+});
+
 test('a question is never asked again within the time in which the same answer is handed out', () => {
     assert.ok(AGAIN_MS > REUSE_MS && EVERY_MS > REUSE_MS);
 });
 
 // ---------- the check that runs then ----------
 const ok = { state: 'ok', ms: 5, summary: 'fine' }, down = { state: 'down', ms: 1, summary: 'The database did not answer: ECONNREFUSED' };
-function checks({ db, isDown, saves = [] }) {
-    const calls = { db: 0 }, waited = [], steps = {};
-    for (const key of ['start', 'questions', 'mail']) steps[key] = async () => ok;
+function checks({ db, isDown, saves = [], questions = ok }) {
+    const calls = { db: 0, questions: 0 }, waited = [], steps = {};
+    for (const key of ['start', 'mail']) steps[key] = async () => ok;
+    steps.questions = async () => { calls.questions += 1; return questions; };
     steps.db = async () => db(++calls.db);
     steps.save = async ({ trigger }) => { saves.push(trigger); return ok; };
     return { calls, waited, runner: createRunner({ steps, isDown, wait: async (ms) => { waited.push(ms); }, stepGuardMs: 50 }) };
@@ -130,6 +145,10 @@ test('a database that fails twice is down, and while it is known to be down it i
     const known = checks({ db: () => down, isDown: () => true });
     assert.equal((await known.runner.runNow({ trigger: 'button' })).state, 'down');
     assert.deepEqual([known.calls.db, known.waited], [1, []]);
+    // only the database has hiccups: another step that failed is told as it is
+    const other = checks({ db: () => ok, questions: { ...down, summary: 'No question set' } });
+    assert.equal((await other.runner.runNow({ trigger: 'timer' })).state, 'down');
+    assert.deepEqual([other.calls.questions, other.waited], [1, []]);
 });
 
 test('a run that is still going counts for the change only when it shows it', async () => {
