@@ -229,6 +229,9 @@ test('every place says the same about the newest sign offs, whatever else is goi
             }
         }
     }
+    // while the server does not answer, a card does not repeat what an older answer said
+    context.inc = CPU;
+    assert.deepEqual([run('miEffectRows(inc).length'), run('mt.failed = true; miEffectRows(inc).length')], [2, 1]);
     // a test incident stands beside any of these answers, so it does not say that nothing is wrong
     assert.equal(run('miEffect({ test: true })[0]'), 'This is a test incident. It reports no fault.');
     t.diagnostic(`${mixes} mixes: ${Object.entries(seen).map(([name, n]) => `${n} ${name}`).join(', ')}`);
