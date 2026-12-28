@@ -444,7 +444,7 @@ test('the checks were missing for hours while visitors came: that is told once a
     const p = await searched(T(10, 48), near(T(10, 48), times, more));
     assert.ok(words(p.html().split('<div class="rf-list">')[0]).includes(TOLD('7:00 am', 19)), p.found().slice(0, 200));
     assert.deepEqual(drawn(p), ['10:36 am to 10:48 am', '9:48 am to 10:00 am', '9:01 am to 9:03 am'], 'the one beside the moment, the longest one, and the one with its own reason');
-    assert.deepEqual([p.found().split('The kiosk may have been off').length - 1, p.html().includes('9:48 am to 10:00 am: nothing was recorded.</p>'), p.found().includes('9:01 am to 9:03 am: the database was away, so')], [1, true, true], 'the reason is said once, and the other one keeps its own');
+    assert.deepEqual([p.found().split('The kiosk may have been off').length - 1, words(p.html().replace(/<.p>/g, '|')).includes('9:48 am to 10:00 am: nothing was recorded.|'), p.found().includes('9:01 am to 9:03 am: the database was away, so')], [1, true, true], 'the reason is said once, and the other one keeps its own');
     // only what is shown counts: the pages after it are not there yet
     p.run(`rfFindAsk('all', { from: ${T(7, 0)}, to: ${NOW} })`);
     const early = [...times].reverse().slice(0, 4).map((t, i) => row(i + 1, t));
