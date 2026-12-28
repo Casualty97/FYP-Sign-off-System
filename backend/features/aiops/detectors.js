@@ -1026,10 +1026,10 @@ function levels() {
     const floors = `CPU or GPU over ${FLOORS.cpu} %, memory over ${FLOORS.memory} %`;
     const { STREAK, SPAN } = require('../maintenance/detector');
     return {
-        spike: { short: times(K), sentence: `Alarms when a reading is {v} its usual swing above normal (${floors}) and the rise is at least a quarter of what was left up to 100 %, or it reaches ${FULL} %.` },
-        timeOfDay: { short: times(K), sentence: `Alarms when this hour is {v} its usual swing above the same hour on earlier days (${floors}) and the rise is at least a quarter of what was left up to 100 %, or it reaches ${FULL} %.` },
+        spike: { short: times(K), sentence: `Alarms when a reading is {v} its usual swing above normal, and a quarter of the way to 100 % or at ${FULL} % (${floors}).` },
+        timeOfDay: { short: times(K), sentence: `Alarms when this hour is {v} its usual swing above the same hour on earlier days, and a quarter of the way to 100 % or at ${FULL} % (${floors}).` },
         drift: {
-            short: times(H), long: steps.map((s) => `${H[s]}× its usual swing, added up over the averages (memory over ${DRIFT_FLOORS.memory} %, disk over ${DRIFT_FLOORS.disk} %). A rise of the memory only counts when it is at least a quarter of what was left up to 100 % or reaches ${FULL} %, and one of the disk while it could fill the disk within ${D[s]} days`),
+            short: times(H), long: steps.map((s) => `${H[s]}× its usual swing, added up over the averages (memory over ${DRIFT_FLOORS.memory} %, disk over ${DRIFT_FLOORS.disk} %). A rise of the memory only counts when it is a quarter of the way to 100 % or at ${FULL} %, and one of the disk while it could fill the disk within ${D[s]} days`),
             sentence: 'Alarms when memory or disk use stays above its usual level after a slow climb or a sudden rise: {v}.'
         },
         disk: { short: steps.map((s) => `${D[s]} d`), long: steps.map((s) => `${D[s]} days`), sentence: 'Alarms when the disk will be full within {v} at the current growth, and always at 90 % full.' },
