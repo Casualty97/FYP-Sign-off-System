@@ -82,18 +82,19 @@ const signOffPast = (() => {
     // A save test that passed is used again for an hour, and the mail step gives what the last mail check found. So their results
     // can be older than the path check that names them. oldSave: when saving was tested, null when that is not recorded
     const oldSave = (run) => list(run.steps).filter((s) => s.key === 'save' && s.state === 'ok' && !(time(s.testedAt) > time(run.at) - 1000)).map((s) => ({ at: s.testedAt ? time(s.testedAt) : null }))[0];
-    function stepSays(s, run, T) {
+    const untested = (data) => (data.stepTimes === false ? 'could not be read' : 'is not recorded');
+    function stepSays(s, run, T, data) {
         const old = s.key === 'save' && oldSave(run), is = STEP_IS[s.state] || 'not known';
-        return `${stepName(s.key)}: ${is}${old ? (old.at === null ? ', and when that was tested is not recorded' : ` in the test of ${of(old.at, T)}`) : s.key === 'mail' && STEP_IS[s.state] ? ' in the last mail check' : ''}`;
+        return `${stepName(s.key)}: ${is}${old ? (old.at === null ? `, and when that was tested ${untested(data)}` : ` in the test of ${of(old.at, T)}`) : s.key === 'mail' && STEP_IS[s.state] ? ' in the last mail check' : ''}`;
     }
-    const pathProof = (run, T) => `The visitor path check of ${of(time(run.at), T)}. ${list(run.steps).map((s) => stepSays(s, run, T)).join(', ')}.`;
+    const pathProof = (run, T, data) => `The visitor path check of ${of(time(run.at), T)}. ${list(run.steps).map((s) => stepSays(s, run, T, data)).join(', ')}.`;
     const stepName = (key) => (maintenanceVerdict.STEP[key] || { label: key }).label;
     const atSteps = (keys) => (keys.length ? ` at ${keys.map((key) => `"${stepName(key)}"`).join(' and ')}` : ''); // one is called "Saving a sign off"
     const checkedAt = (ms, T) => `Checked ${at(ms, T)}. `;
-    function pathThen(run, T) {
+    function pathThen(run, T, data) {
         const bad = atSteps(list(run.steps).filter((s) => s.state === run.state).map((s) => s.key)), old = oldSave(run);
         return checkedAt(time(run.at), T) + (run.state === 'ok' ? 'It passed.' : FOUND[run.state] ? `${run.state === 'down' ? 'It failed' : 'It needed a look'}${bad}.` : 'Its result is not known.')
-            + (!old ? '' : old.at === null ? ' When saving was last tested is not recorded.' : ` Saving was last tested ${at(old.at, T)}.`);
+            + (!old ? '' : old.at === null ? ` When saving was last tested ${untested(data)}.` : ` Saving was last tested ${at(old.at, T)}.`);
     }
     // no tablet online while the kiosk was meant to be open is something to look at, as on the Maintenance page. It takes both to know it
     const roomTone = ({ tablets, open }) => (!tablets || !tablets.known || open === null ? 'none' : open && !tablets.online ? 'wait' : '');
@@ -116,9 +117,9 @@ const signOffPast = (() => {
         'starter-restart': (when) => `The server was running again${when}.`,
         'update-put-back': (when) => `The previous version was back${when}.`
     };
-    function endSays({ how, answeredBy }, ms, T, { beside = false, was = 'was' } = {}) {
+    function endSays({ how, answeredBy, failedAt }, ms, T, { beside = false, was = 'was' } = {}) {
         const when = beside ? '' : ` ${at(ms, T)}`;
-        if (!none(answeredBy)) return `The database ${was === 'was' ? '' : 'had '}answered again${beside ? '' : ` by ${clock(answeredBy, T)}`}. The last check that failed ran ${at(ms, T)}.`;
+        if (!none(answeredBy)) return `The database ${was === 'was' ? '' : 'had '}answered again${beside ? '' : ` by ${clock(answeredBy, T)}`}. The last check that failed ran ${at(failedAt ?? ms, T)}.`;
         return ENDS[how] ? ENDS[how](when, was) : `It was over by ${beside ? 'then' : clock(ms, T)}. How it was closed is not recorded.`;
     }
     const severe = (severity) => (severity === 'critical' ? 'bad' : 'wait');
@@ -168,7 +169,7 @@ const signOffPast = (() => {
             (r) => `The System Health check of ${of(time(r.checkedAt), T)}${r.summary ? ` says: "${r.summary}"` : '.'}`);
         const own = { label: 'Sign off', text: signOffThen(t, m, around.at), tone: m.kind === 'arrived' ? 'none' : failedAnswer(t) ? 'bad' : saveTone(t, rfSaveState(t)), proof: signOffProof(t, m) };
         return [own].concat(faultsThen(st, T, oldest.snap, around.data.keptFrom), health('Database', 'database'), health('Kiosk server', 'kiosk'),
-            line('Visitor path', 'walk', st.walk && st.o.lastRun, (run) => pathThen(run, T) + (run.state === 'down' && failedSteps(run).every((step) => alone('walk', step)) ? alone('walk') : ''), (run) => toneOf(run.state), pathProof),
+            line('Visitor path', 'walk', st.walk && st.o.lastRun, (run) => pathThen(run, T, around.data) + (run.state === 'down' && failedSteps(run).every((step) => alone('walk', step)) ? alone('walk') : ''), (run) => toneOf(run.state), (run) => pathProof(run, T, around.data)),
             line('Tablets', 'snap', st.snap, roomThen, roomTone, (snap) => `The snapshot of ${of(snap.t, T)}.`));
     }
 
@@ -212,8 +213,8 @@ const signOffPast = (() => {
         const from = none(s.good) ? null : clock(s.good - (s.old || 0), T), OLD = s.old ? ` Its answer can be up to ${s.old / MIN} minutes old.` : '';
         const between = from === null ? `at ${first} or before` : from === first ? `at about ${first}` : `between ${from} and ${first}`;
         if (s.during) return `${known}, so it was going on during this sign off.`;
-        if (s.saved && s.began > T) return `This sign off was still saved, so the fault began after it. The first check that failed ran ${at(s.began, T)}.`;
-        if (s.saved) return s.past && !none(s.last) && s.last <= T ? `${known}. The database answered again by the time this sign off was saved.${none(s.answeredBy) && s.to !== null ? ` The first check that reached it ran ${at(s.to, T)}.` : ''}` : `${known}, but this sign off was saved all the same.`;
+        if (s.saved && s.began > T) return `This sign off was still saved, so the fault began after it. ${s.past || s.first ? `The first check that failed ran ${at(s.began, T)}` : `It had begun by ${began}`}.`;
+        if (s.saved) return s.past && !none(s.last) && s.last <= T ? `${known}. The database answered again by the time this sign off was saved.${none(s.answeredBy) && !none(s.reached) ? ` The first check that reached it ran ${at(s.reached, T)}.` : ''}` : `${known}, but this sign off was saved all the same.`;
         if (s.during === false && s.began <= T) return `${known}, so it was over before this sign off.`;
         if (s.during === false) return s.past ? `${known}, after this sign off.${s.to === null ? ' When it ended is not recorded.' : ''}` : `It began ${between}, after this sign off.`;
         if (s.paused) return `${known}. The checks paused around this sign off, so ${NOBODY}`;
@@ -250,7 +251,7 @@ const signOffPast = (() => {
                 told.push({ inc, from: (s.began ?? s.from - LOOK_MS) - 1000, to: s.to });
                 found = found || (!s.past && s.from <= until);
                 say(s.past ? s.foundAt ?? s.to ?? s.from : s.from, foundLater(s, T, data, inc, same), severe(s.severity || inc.severity),
-                    s.past ? 'was written down after it was over, so its times are older than its record.' : `was opened by a check ${exact(s.from, T)}.${s.began === null ? '' : ` The first check that failed ran ${exact(s.began, T)}${none(s.good) ? '' : `, the last good one before it ${exact(s.good, T)}`}.${s.old ? ` An answer can be up to ${s.old / MIN} minutes old.` : ''}`}`);
+                    s.past ? 'was written down after it was over, so its times are older than its record.' : `was opened by a check ${exact(s.from, T)}.${s.began === null ? '' : `${!s.first ? ` It had begun by ${of(s.began, T)}` : ` The first check that failed ran ${exact(s.began, T)}, the last good one before it ${exact(s.good, T)}`}.${s.old ? ` An answer can be up to ${s.old / MIN} minutes old.` : ''}`}`);
             } else {
                 const mark = markedLater(s, T), named = (ms) => (list(s.worse).filter((x) => x.title && x.at <= ms).pop() || s).title; // the title it had by then
                 if (mark) say(mark.at, 'Staff marked it as a false alarm.', '', `has an entry of ${of(mark.at, T)} that says so.`, named(mark.at));
@@ -307,7 +308,7 @@ const signOffPast = (() => {
         // the path checks since then have used an older save test again
         const saves = list(data.walks).filter((w) => w.t > T && w.t <= to).flatMap((w) => list(w.steps).filter((s) => s.key === 'save'));
         if (!nobody && told.failed && saves.length && saves.every((s) => s.state === 'ok' && !(time(s.testedAt) > T))) {
-            out.push(saves.every((s) => s.testedAt) ? 'Saving was not tested again in that time.' : 'Whether saving was tested again in that time is not recorded.');
+            out.push(saves.every((s) => s.testedAt) ? 'Saving was not tested again in that time.' : `Whether saving was tested again in that time ${untested(data)}.`);
         }
         if (nobody) out.push(unread ? `The checks after it could not be read, so ${lost}` : gone ? `The checks of that time are no longer kept, so ${lost}` : `No check is recorded after this sign off, so ${lost}`);
         else if (open < to) out.push(`No check is recorded after that, so ${lost}`);
