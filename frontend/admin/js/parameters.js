@@ -825,7 +825,7 @@ function collectParameterForm() {
                 [category, getInputValue('param-pledgeColour-' + category)]
             )),
             allowMultiplePledges: getInputValue('param-allowMultiplePledges') === 'true',
-            temporaryRetentionDays: Math.min(365, Math.max(1, Number(getInputValue('param-temporaryRetentionDays')) || 7)),
+            temporaryRetentionDays: Number(getInputValue('param-temporaryRetentionDays')), // <Jun Kai/> as typed: 0 or nothing is refused by the server and never saved as 7
             pledgeExamples: [
                 getInputValue('param-pledgeExample1'),
                 getInputValue('param-pledgeExample2'),
@@ -1010,6 +1010,16 @@ async function uploadParameterBackground() {
     }
 }
 
+// <Jun Kai start>
+const archiveAge = (days) => [...(document.getElementById('archive-archiveAfterDays').options || [])].find((option) => Number(option.value) === days)?.textContent || `${days} days`;
+// The saved settings are lost, so the fields may show built in ones: these are the ones that delete or move something by themselves
+function wholeFormText({ contentSettings, archiveSettings: archive }) {
+    const days = contentSettings.temporaryRetentionDays;
+    const moves = archive.keepRecentFeedbackCount > 0 ? `only the newest ${archive.keepRecentFeedbackCount} feedback stay in Feedback` : `feedback moves to Archived Feedback after ${archiveAge(archive.archiveAfterDays)}`;
+    return `The settings file has a problem, so every setting is saved as this page shows it now. Check these two first. Temporary sign offs: the photo and email are deleted for good after ${days} ${days === 1 ? 'day' : 'days'}. Auto archive: ${archive.autoArchiveEnabled ? `on, ${moves}` : 'off'}.`;
+}
+// <Jun Kai end>
+
 function saveParameters() { return (parameterSaving ||= sendParameters().finally(() => { parameterSaving = null; })); } // <Jun Kai/> a double click saves once
 async function sendParameters(tries = 0, all = false) { // <Jun Kai/>
     try {
@@ -1018,6 +1028,7 @@ async function sendParameters(tries = 0, all = false) { // <Jun Kai/>
         const back = await uiFileIsBack('pa-problem', '/api/admin/parameters', loadParameters);
         if (back) return setParameterStatus(back, 'error');
         const whole = all || !document.getElementById('pa-problem').hidden; // a damaged file is written new, with every setting
+        if (whole && !(await uiConfirm({ title: 'Save every kiosk setting new?', message: wholeFormText(collectParameterForm()), confirmText: 'Save all' }))) return setParameterStatus('Nothing was saved. Your changes are still on this page.', 'info');
         const payload = whole ? collectParameterForm() : changedParameters(), sent = parameterValues();
         if (!whole && !Object.keys(payload.seen).length) {
             await loadParameters();
@@ -1061,21 +1072,25 @@ async function sendParameters(tries = 0, all = false) { // <Jun Kai/>
 
 // Run configured archive update from the admin panel (Done by Caeden)
 async function runConfiguredArchiveNow() {
-    if (!(await uiConfirm({ title: 'Run the archive update now?', message: 'It uses the archive timing saved on this page. Save your changes first if you changed the timing.', confirmText: 'Run now' }))) return; // <Jun Kai/> a kit window instead of the browser's box
-
-    try {
-        setParameterStatus('Running archive update...', 'info');
-        const response = await fetch('/api/admin/archive/update-status', {
-            method: 'POST',
-            credentials: 'include'
-        });
+    // <Jun Kai start>
+    const ask = async (options) => {
+        const response = await fetch('/api/admin/archive/update-status', { credentials: 'include', ...options });
         const data = await response.json();
+        if (!response.ok || !data.success) throw new Error(data.error || 'Failed to run archive update');
+        return data;
+    };
+    // <Jun Kai end>
+    try {
+        // <Jun Kai start> how many go is asked first: no button brings them back
+        const { moving, staying, archiveAfterDays, keepRecentFeedbackCount } = await ask();
+        const rule = keepRecentFeedbackCount > 0 ? `all but the newest ${keepRecentFeedbackCount}` : `older than ${archiveAge(archiveAfterDays)}`;
+        if (!moving) return setParameterStatus(`Nothing to move: no feedback is outside the saved rule (${rule}).`, 'info');
+        if (!(await uiConfirm({ title: 'Run the archive update now?', message: `${moving} feedback ${moving === 1 ? 'moves' : 'move'} from Feedback to Archived Feedback (${rule}), and ${staying} ${staying === 1 ? 'stays' : 'stay'}. No button brings them back. This is the timing saved on this page: save your changes first if you changed it.`, confirmText: 'Run now' }))) return;
 
-        if (!response.ok || !data.success) {
-            throw new Error(data.error || 'Failed to run archive update');
-        }
-
-        setParameterStatus(`Archive update complete. ${data.archivedNow || 0} feedback record(s) moved after ${data.archiveAfterDays || 90} days.`, 'success');
+        setParameterStatus('Running archive update...', 'info');
+        const data = await ask({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ shown: { archiveAfterDays, keepRecentFeedbackCount } }) });
+        setParameterStatus(`Archive update complete. ${data.archivedNow || 0} feedback record(s) moved (${rule}).`, 'success');
+        // <Jun Kai end>
     } catch (error) {
         console.error('Error running archive update:', error);
         setParameterStatus(error.message || 'Failed to run archive update.', 'error');

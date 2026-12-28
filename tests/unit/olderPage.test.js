@@ -175,8 +175,10 @@ function openSettings(more = {}) {
     for (const name of ['core.js', 'uiKit.js', 'kioskPreview.js', 'email.js', 'parameters.js']) vm.runInContext(fs.readFileSync(path.join(FRONTEND, 'admin/js', name), 'utf8'), ctx, { filename: name });
     ctx.escapeHtmlSafe = String;
     const asked = [];
+    const windows = [];
+    ctx.uiConfirm = async (box) => { windows.push(box); return more.sure ? more.sure(box) : true; };
     ctx.uiKeepWhich = async (rows) => { asked.push(JSON.parse(JSON.stringify(rows))); return more.pick ? more.pick(rows) : rows.map(() => false); };
-    return { ctx, fields, sent, asked, made, set: (id, value) => { fields.get(id)[typeof value === 'boolean' ? 'checked' : 'value'] = value; }, load: () => ctx.loadParameters(), save: () => ctx.saveParameters(), says: () => (made['parameter-status'] || {}).innerHTML || '' };
+    return { ctx, fields, sent, asked, windows, made, set: (id, value) => { fields.get(id)[typeof value === 'boolean' ? 'checked' : 'value'] = value; }, load: () => ctx.loadParameters(), save: () => ctx.saveParameters(), says: () => (made['parameter-status'] || {}).innerHTML || '' };
 }
 const DAYS = 'archive-archiveAfterDays', TITLE = 'param-thankYouTitle';
 const anna = (group, key, value) => send(routes, 'PUT', '/parameters', { [group]: { [key]: value } }, 'anna');
@@ -283,6 +285,66 @@ test('a damaged settings file is saved with every setting of the page, as before
     assert.equal(page.sent[0].seen, undefined);
     assert.ok(features('parameters/store').KIOSK_SETTINGS_PAGE.every((group) => page.sent[0][group]));
     assert.equal(read(PARAMS).feedbackMessages.thankYouTitle, 'Bye');
+});
+
+const KEPT_DAYS = 'param-temporaryRetentionDays';
+test('a number of days that means nothing is refused with the reason and never saved as 7', async () => {
+    clean();
+    await anna('contentSettings', 'temporaryRetentionDays', 30);
+    for (const typed of ['0', '', '-3', '366', '0.4']) {
+        const page = openSettings();
+        await page.load();
+        page.set(KEPT_DAYS, typed);
+        await page.save();
+        assert.equal(read(PARAMS).contentSettings.temporaryRetentionDays, 30, `"${typed}"`);
+        assert.match(page.says(), /Temporary retention duration must be between 1 and 365 days/);
+        assert.equal(page.fields.get(KEPT_DAYS).value, typed, 'what was typed stays');
+    }
+});
+
+test('before a page with built in settings is saved, a window names the two that delete or move by themselves', async () => {
+    clean();
+    let sure = false;
+    const page = openSettings({ sure: () => sure });
+    fs.writeFileSync(at(PARAMS), '{"cut');
+    forget(PARAMS);
+    await page.load();
+    await page.save();
+    assert.deepEqual([page.sent.length, fs.readFileSync(at(PARAMS), 'utf8')], [0, '{"cut'], 'No saves nothing');
+    assert.match(page.says(), /Nothing was saved\. Your changes are still on this page\./);
+    assert.match(page.windows[0].message, /the photo and email are deleted for good after 7 days\. Auto archive: off\.$/);
+    page.set(KEPT_DAYS, '1');
+    page.set('archive-autoArchiveEnabled', true);
+    page.set(DAYS, '365');
+    await page.save();
+    assert.match(page.windows[1].message, /after 1 day\. Auto archive: on, feedback moves to Archived Feedback after 365 days\.$/);
+    page.set('archive-keepRecentFeedbackCount', '10');
+    sure = true;
+    await page.save();
+    assert.match(page.windows[2].message, /on, only the newest 10 feedback stay in Feedback\.$/);
+    assert.deepEqual([page.sent.length, read(PARAMS).contentSettings.temporaryRetentionDays], [1, 1]);
+    page.set(TITLE, 'Bye');
+    await page.save();
+    assert.equal(page.windows.length, 3, 'a good file is saved without a window');
+});
+
+test('the archive update says before how many move and that no button brings them back, and nothing moves without a yes', async () => {
+    clean();
+    let sure = false, moving = 20;
+    const asked = [];
+    const page = openSettings({ sure: () => sure, fetch: async (method, url, body) => { asked.push([method, url, body]); return { status: 200, body: { success: true, moving, staying: 10, archiveAfterDays: 90, keepRecentFeedbackCount: 10, archivedNow: moving } }; } });
+    const run = () => page.ctx.runConfiguredArchiveNow();
+    await run();
+    assert.deepEqual(asked.map(([method]) => method), ['GET']);
+    assert.match(page.windows[0].message, /^20 feedback move from Feedback to Archived Feedback \(all but the newest 10\), and 10 stay\. No button brings them back\./);
+    sure = true;
+    await run();
+    assert.deepEqual(asked.at(-1), ['POST', '/archive/update-status', { shown: { archiveAfterDays: 90, keepRecentFeedbackCount: 10 } }]);
+    assert.match(page.says(), /Archive update complete\. 20 feedback/);
+    moving = 0;
+    await run();
+    assert.equal(page.windows.length, 2);
+    assert.match(page.says(), /Nothing to move: /);
 });
 
 test('a double click on Save saves once, and never before the question is answered', async () => {

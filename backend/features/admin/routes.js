@@ -2114,6 +2114,7 @@ router.post('/archive/update-status', auth.requireAuth, auth.requireAdmin, (req,
     console.debug('Manually updating archive status with configured archive timing...');
 
     runConfiguredArchive((err, result) => {
+        if (err && err.statusCode) return res.status(err.statusCode).json({ success: false, error: err.message }); // <Jun Kai/>
         if (err) {
             console.error('Error updating archive status:', err);
             return res.status(500).json({
@@ -2130,7 +2131,7 @@ router.post('/archive/update-status', auth.requireAuth, auth.requireAdmin, (req,
             archivedNow: result.archivedNow,
             archiveAfterDays: result.archiveAfterDays
         });
-    });
+    }, req.body && req.body.shown); // <Jun Kai/>
 });
 
 // Get archive statistics
@@ -5375,70 +5376,47 @@ function translateToEnglish(text, callback) {
   }).on('error', callback);
 }
 
-function runConfiguredArchive(callback) {
-  const config = parametersConfigStore.readParametersConfig();
-  const archiveSettings = normalizeArchiveSettings(config.archiveSettings || {}) || {};
-  const archiveAfterDays = archiveSettings.archiveAfterDays || 90;
-  const keepRecentFeedbackCount = Number(archiveSettings.keepRecentFeedbackCount || 0);
-
-  const updateQuery = `
-    UPDATE feedback
-    SET archive_status = 'archived'
-    WHERE is_active = 1
-      AND archive_status = 'not_archived'
-      AND created_at < DATE_SUB(NOW(), INTERVAL ${archiveAfterDays} DAY)
-  `;
-
-  db.run(updateQuery, [], function(updateErr) {
-    if (updateErr) {
-      callback(updateErr);
-      return;
-    }
-
-    const archivedNow = this.changes || 0;
-
-    if (keepRecentFeedbackCount > 0) {
-      const countQuery = `
-        SELECT id
-        FROM feedback
-        WHERE is_active = 1
-          AND archive_status = 'not_archived'
-        ORDER BY created_at ASC, id ASC
-      `;
-
-      db.all(countQuery, [], (countErr, rows) => {
-        if (countErr) {
-          callback(countErr);
-          return;
-        }
-
-        const surplus = rows.length - keepRecentFeedbackCount;
-        if (surplus <= 0) {
-          return finalizeArchiveStats(archivedNow, archiveAfterDays, callback);
-        }
-
-        const idsToArchive = rows.slice(0, surplus).map(row => row.id);
-        if (!idsToArchive.length) {
-          return finalizeArchiveStats(archivedNow, archiveAfterDays, callback);
-        }
-
-        const placeholders = idsToArchive.map(() => '?').join(',');
-        const countArchiveQuery = `UPDATE feedback SET archive_status = 'archived' WHERE id IN (${placeholders})`;
-        db.run(countArchiveQuery, idsToArchive, function(countArchiveErr) {
-          if (countArchiveErr) {
-            callback(countArchiveErr);
-            return;
-          }
-
-          finalizeArchiveStats(archivedNow + (this.changes || 0), archiveAfterDays, callback);
-        });
-      });
-      return;
-    }
-
-    finalizeArchiveStats(archivedNow, archiveAfterDays, callback);
-  });
+// <Jun Kai start>
+// Which sign offs the archive update moves. The newest ones named by "Keep the latest" stay, also when they are older than the
+// chosen time. Settings that nobody chose move nothing: 3 months in place of a saved year would empty the Feedback page
+const askRows = async (sql, params) => (await db.pool.promise().query(sql, params))[0];
+async function archiveRule() {
+  await parametersConfigStore.checkCopy(askRows);
+  const saved = normalizeArchiveSettings(parametersConfigStore.readParametersConfig().archiveSettings || {}) || {};
+  const { builtIn, problem } = parametersConfigStore.readNote();
+  if (builtIn) throw Object.assign(new Error(`No feedback was moved. ${problem}`), { statusCode: 409 });
+  const archiveAfterDays = saved.archiveAfterDays || 90, keepRecentFeedbackCount = Number(saved.keepRecentFeedbackCount || 0);
+  const here = "is_active = 1 AND archive_status = 'not_archived'";
+  const newest = `SELECT id FROM (SELECT id FROM feedback WHERE ${here} ORDER BY created_at DESC, id DESC LIMIT ${keepRecentFeedbackCount}) newest`;
+  const goes = keepRecentFeedbackCount > 0 ? `id NOT IN (${newest})` : `created_at < DATE_SUB(NOW(), INTERVAL ${archiveAfterDays} DAY)`;
+  return { archiveAfterDays, keepRecentFeedbackCount, here, moves: `${here} AND ${goes}` };
 }
+
+function runConfiguredArchive(callback, shown = null) {
+  archiveRule().then((rule) => {
+    // shown: what the window said that asked for it. Another admin can save other settings while it is open
+    if (shown && ['archiveAfterDays', 'keepRecentFeedbackCount'].some((name) => rule[name] !== shown[name])) {
+      return callback(Object.assign(new Error('No feedback was moved, because the archive settings were changed just now. Try again to see what moves with them.'), { statusCode: 409 }));
+    }
+    db.run(`UPDATE feedback SET archive_status = 'archived' WHERE ${rule.moves}`, [], function (error) {
+      if (error) return callback(error);
+      finalizeArchiveStats(this.changes || 0, rule.archiveAfterDays, callback);
+    });
+  }, callback);
+}
+
+// What the update would move just now, for the window that asks
+router.get('/archive/update-status', auth.requireAuth, auth.requireAdmin, async (req, res) => {
+  try {
+    const { archiveAfterDays, keepRecentFeedbackCount, here, moves } = await archiveRule();
+    const [[{ count }], [{ count: moving }]] = await Promise.all([here, moves].map((where) => askRows(`SELECT COUNT(*) AS count FROM feedback WHERE ${where}`)));
+    res.json({ success: true, moving, staying: count - moving, archiveAfterDays, keepRecentFeedbackCount });
+  } catch (error) {
+    if (!error.statusCode) console.error('Error reading what the archive update moves:', error.message);
+    res.status(error.statusCode || 500).json({ success: false, error: error.statusCode ? error.message : 'It is not known what would move now, so nothing was moved. Try again in a minute.' });
+  }
+});
+// <Jun Kai end>
 
 function finalizeArchiveStats(archivedNow, archiveAfterDays, callback) {
   const archivedCountQuery = 'SELECT COUNT(*) as count FROM feedback WHERE archive_status = "archived" AND is_active = 1';

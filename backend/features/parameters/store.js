@@ -431,6 +431,8 @@ module.exports = {
   // <Jun Kai start> in words for staff, or null: why the last save was refused, and what is wrong with the file (problem)
   saveProblem: () => refused,
   readNote: () => settingsFile.note(),
+  // asked before something goes by a time in these settings: is a sign off older than the settings file?
+  checkCopy: (ask) => settingsFile.checkCopy(async (at) => (await ask('SELECT id FROM feedback WHERE created_at < ? LIMIT 1', [at])).length > 0),
   // why a save that does not send every group of the Kiosk Settings page is refused just now, or null
   partProblem: (sent) => (!sent.seen && KIOSK_SETTINGS_PAGE.every((group) => sent[group]) ? null : settingsFile.partProblem()), // seen: only what was changed
   KIOSK_SETTINGS_PAGE,

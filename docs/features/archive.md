@@ -25,6 +25,7 @@ The School Impact Report on the Data Export page measures the pledges of this mo
 | POST | `/api/admin/archive/delete-selected` | backend/features/admin/routes.js |
 | POST | `/api/admin/archive/preview-deletion` | backend/features/admin/routes.js |
 | GET | `/api/admin/archive/stats` | backend/features/admin/routes.js |
+| GET | `/api/admin/archive/update-status` | backend/features/admin/routes.js |
 | POST | `/api/admin/archive/update-status` | backend/features/admin/routes.js |
 | GET | `/api/admin/data-export/audit-log` | backend/features/archive/exportRoutes.js |
 | GET | `/api/admin/data-export/feedback/archived` | backend/features/archive/exportRoutes.js |

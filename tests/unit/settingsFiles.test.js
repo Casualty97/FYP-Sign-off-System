@@ -1166,7 +1166,7 @@ function hold(t, name) {
 test('the settings pages say why they show the built in settings, and never save those over the real ones', async (t) => {
     const { page, elements, windows, net, parts } = openPage();
     vm.runInContext(`const said = {}; let parameterSaving = null; function fillParameterIcons() {} function bindParameterChanges() {} function bindParameterPreview() {} function loadParameterOverlayOptions() {}
-        function populateParameterForm() {} function parameterValues() {} async function takeSavedParameters() { return []; } function setParameterStatus(text) { said.last = text; } function collectParameterForm() { return { feedbackMessages: {}, layoutSettings: {} }; } function changedParameters() { return { feedbackMessages: {}, seen: { 'feedbackMessages.thankYouTitle': 'Ours' } }; }
+        function wholeFormText() { return ''; } function populateParameterForm() {} function parameterValues() {} async function takeSavedParameters() { return []; } function setParameterStatus(text) { said.last = text; } function collectParameterForm() { return { feedbackMessages: {}, layoutSettings: {} }; } function changedParameters() { return { feedbackMessages: {}, seen: { 'feedbackMessages.thankYouTitle': 'Ours' } }; }
         ${parts('parameters.js', 'loadParameters', 'saveParameters')}
         const badgeTemplateState = {}; const DEFAULT_BADGE_EMAIL_BADGES = []; function prepareBadgeEmailPage() {} function populateBadgeTemplatePicker() {} function renderBadgeTemplateForm() {}
         function readCurrentBadgeTemplateForm() {} function setBadgeTemplateStatus(type, text) { said.last = text; }

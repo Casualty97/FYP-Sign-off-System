@@ -49,6 +49,7 @@ const { deletePhoto, tryAgain } = require('./photoDelete'); // <Jun Kai/>
 const { comesBack, errorText } = require('../../core/dbErrors'); // <Jun Kai/>
 const { untilAnswered, AGAIN_MS } = require('../../core/untilAnswered'); // <Jun Kai/>
 const clockCheck = require('../../core/clockCheck'); // <Jun Kai/>
+const { checkCopy } = require('../parameters/store'); // <Jun Kai/>
 
 const TEMPORARY_RETENTION_VALUES = new Set(['temporary', '7days', '7day']);
 const LONGTERM_RETENTION_VALUES = new Set(['longterm', 'indefinite']);
@@ -59,8 +60,8 @@ const hasDate = (value) => value !== null && !Number.isNaN(new Date(value).getTi
 
 function getTemporaryRetentionDays() {
     // <Jun Kai start>
-    // null: the settings file cannot be used now (damaged, held by another program, or removed while this server runs), or
-    // the number of days in it is none.
+    // null: the settings file cannot be used now (damaged, held by another program, or lost: a built in one in its place
+    // counts as lost too), or the number of days in it is none.
     // The settings store answers with older settings or its built in 7 days then, and a visitor who was promised 30 days
     // would lose the photo after 7. The file is read only once here: it can become unreadable between two reads.
     const config = settingsFile.lastGood();
@@ -187,6 +188,7 @@ async function cleanupExpiredData() {
     const step = async (work) => { try { await work(); } catch (error) { result.failed.push(error.message); if (comesBack(error)) result.away = error; } };
 
     await step(async () => {
+        await checkCopy(ask);
         const days = getTemporaryRetentionDays(); // once per run, so the whole run goes by the same number
         if (days === null) {
             console.warn('⚠️ Retention cleanup: nothing was cleaned, because the number of days could not be read from the kiosk settings file (parametersConfig.json). The next run tries again.');

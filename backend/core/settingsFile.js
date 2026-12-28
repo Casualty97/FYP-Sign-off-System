@@ -17,7 +17,7 @@
 const fs = require('fs');
 const path = require('path');
 const paths = require('./paths');
-const { readBytes, parseJson, writeAtomic, FRESH_MS } = require('./jsonFile');
+const { readBytes, parseJson, writeAtomic, writeJsonAtomic, sumOf, FRESH_MS } = require('./jsonFile');
 
 const isSettings = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 // a number, also one saved as text. null, an empty text, false or a list would become 0 or 1 otherwise
@@ -168,9 +168,27 @@ function keep(entry, bytes, filled) {
     Object.assign(entry, { kept: bytes, filled, stale: false }); // filled: the places in it that are only the built in values
 }
 
+// The note of paths.js beside a copy of the built in file, or null. A file that was saved or put back since then is no copy
+// any more. A note that cannot be read counts, because nobody knows
+const noteOf = (entry) => `${entry.file}.copied`;
+function readNote(entry) {
+    try { return parseJson(fs.readFileSync(noteOf(entry))); } catch (error) { return error.code === 'ENOENT' ? null : { ranBefore: true }; }
+}
+function copyNote(entry, bytes) {
+    const note = readNote(entry);
+    return note && (!note.sum || note.sum === sumOf(bytes)) ? note : null;
+}
+
+// The whole data folder can be lost too. Then only the database tells that the kiosk ran before: older(at) says whether it
+// holds something from before the copy was made
+async function checkCopy(entry, older) {
+    const note = readNote(entry);
+    if (note && !note.ranBefore && await older(new Date(note.at))) writeJsonAtomic(noteOf(entry), { ...note, ranBefore: true });
+}
+
 // { state: 'ok', data, bytes }, { state: 'wrong', data, bytes } when single values cannot be used (entry.wrong names them),
-// { state: 'missing' }, { state: 'gone' } when this server knows that it was there, { state: 'damaged', bytes } or
-// { state: 'unreadable', error }
+// { state: 'missing' }, { state: 'gone' } when this server knows that it was there, { state: 'copied', data, bytes } when it was
+// lost before this start and the built in one was copied in its place, { state: 'damaged', bytes } or { state: 'unreadable', error }
 function look(entry) {
     let bytes;
     // the other server or a virus scanner can hold the file for a moment; a file that stays held is tried once per read
@@ -186,13 +204,17 @@ function look(entry) {
     try { data = parseJson(bytes); } catch { /* cut off or not JSON: data stays empty, which is not valid */ }
     if (!entry.valid(data)) return { state: 'damaged', bytes };
     entry.seen = true;
+    if (copyNote(entry, bytes)?.ranBefore) {
+        if (entry.kept?.equals(bytes)) entry.kept = null; // read before anybody knew it
+        return { state: 'copied', data, bytes };
+    }
     const wrong = mend(entry, data);
     if (wrong) entry.wrong = wrong;
     if (entry.keeps) keep(entry, wrong ? Buffer.from(JSON.stringify(data)) : bytes, wrong ? wrong.filled : []);
     return { state: wrong ? 'wrong' : 'ok', data, bytes };
 }
 
-const HOW = { damaged: 'could not be read: it is cut off or damaged', unreadable: 'could not be opened just now', gone: 'is not there any more' };
+const HOW = { damaged: 'could not be read: it is cut off or damaged', unreadable: 'could not be opened just now', gone: 'is not there any more', copied: 'was lost, and the built in one was copied in its place' };
 const usable = (state) => state === 'ok' || state === 'wrong';
 // Another text after each save, or null while the file is not there. It is asked without opening the file
 function markOf(entry) {
@@ -221,14 +243,14 @@ function nowText(entry, state) {
 function read(entry, orLast = false) {
     const found = look(entry);
     entry.last = found.state;
-    const last = orLast && !found.data && entry.kept ? parseJson(entry.kept) : null;
+    const last = orLast && entry.kept && (!found.data || found.state === 'copied') ? parseJson(entry.kept) : null;
     if (last) entry.stale = true;
     else if (found.state !== 'ok') entry.guessed = true; // whoever asked got settings that are not in the file and may save them later
     if (found.state !== entry.told) {
         if (howText(entry, found.state)) console.error(`⚠️ ${entry.name} ${howText(entry, found.state)}${found.error ? ` (${found.error.code})` : ''}. ${nowText(entry, found.state)}${waitsText(entry, found.state)}`);
         entry.told = found.state;
     }
-    return found.data || last;
+    return last || found.data || null;
 }
 
 // The copies of one file, oldest first: { name, kind, at, nr }. The time is the PC's own, taken from the name.
@@ -346,10 +368,13 @@ function save(entry, data) {
         console.warn(`⚠️ The ${kind} ${entry.name} was copied to ${copy} before the new settings were saved.`);
         try { dropOlder(entry, copy, found.bytes, kind); } catch { /* the save went through: the next copy tries again */ }
     }
+    const note = found.bytes && copyNote(entry, found.bytes);
+    try { fs.rmSync(noteOf(entry), { force: true }); } catch { /* it counts only for the copy */ }
     const { guessed, stale, kept, filled } = entry;
     Object.assign(entry, { last: 'ok', seen: true, guessed: false, stale: false, kept: entry.keeps ? bytes : null, filled: [] });
     return () => {
         try {
+            if (note) writeJsonAtomic(noteOf(entry), note);
             if (found.bytes) writeAtomic(entry.file, found.bytes, { flush: true }); else fs.unlinkSync(entry.file);
         } catch (error) { refuse(entry, error, `${file} could not be put back to the one from before, because ${reason(error)}. The new settings stay saved.`); }
         dropCopy();
@@ -363,6 +388,7 @@ function trouble(entry, state) {
     if (!howText(entry, state)) return null;
     const these = entry.page || 'these settings';
     const next = state === 'unreadable' ? 'Nothing is saved over the file while it cannot be opened.'
+        : state === 'copied' ? `Put it back from a backup, or open ${these}, check every setting and save there.`
         : state === 'wrong' ? `Save ${these} again to put that right. A copy of the file from before is kept then.`
         : entry.repair || (state === 'gone' ? `Save ${these} again to make a new file.`
             : `The damaged file is still there, and a copy of it is kept when ${these} are saved again.`);
@@ -409,6 +435,7 @@ function open(name, wrongIn = null, builtIn = {}) {
         const entry = { ...FILES[name], name, file: (FILES[name].elsewhere && FILES[name].elsewhere()) || paths.dataFile(name), last: null, told: null, seen: false, guessed: false, kept: null, filled: [], stale: false, wrong: null };
         dropLeftovers(entry.file);
         file = { entry, read: () => read(entry), lastGood: () => read(entry, true), state: () => entry.last, mark: () => markOf(entry), wrong: () => (entry.last === 'wrong' ? entry.wrong.places : []), save: (data) => save(entry, data), trouble: () => trouble(entry, entry.last), partProblem: () => partProblem(entry), needAll: () => needAll(entry),
+            checkCopy: (older) => checkCopy(entry, older),
             note: () => ({ problem: trouble(entry, entry.last), held: entry.last === 'unreadable', builtIn: Boolean(HOW[entry.last]) && !entry.kept }) };
         opened.set(name, file);
     }

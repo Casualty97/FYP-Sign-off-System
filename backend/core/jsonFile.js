@@ -3,6 +3,7 @@
 // crash or a second server process never leaves a half-written settings file behind.
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto'); // <Jun Kai/>
 
 // <Jun Kai start>
 const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
@@ -79,7 +80,8 @@ function writeAtomic(file, content, { flush = false } = {}) {
     }
 }
 
+const sumOf = (bytes) => crypto.createHash('sha256').update(bytes).digest('hex');
 const writeJsonAtomic = (file, data, options) => writeAtomic(file, JSON.stringify(data, null, 2), options);
 // <Jun Kai end>
 
-module.exports = { readJson, readBytes, parseJson, waitForSave, writeAtomic, writeJsonAtomic, FRESH_MS };
+module.exports = { readJson, readBytes, parseJson, waitForSave, writeAtomic, writeJsonAtomic, sumOf, FRESH_MS };
