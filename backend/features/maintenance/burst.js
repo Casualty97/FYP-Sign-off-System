@@ -5,7 +5,7 @@
 // <Jun Kai start>
 const { createOneRead } = require('./oneRead'), { answerFor, needsCheck } = require('./burstRules'), { failedHalf } = require('../email/mailFault'), { latestStart } = require('../aiops/episodes'), { kindsOf, partOf } = require('../aiops/errorParts');
 const READ_MS = 3000, HOUR = 60 * 60 * 1000, BEFORE_MS = 5 * 60 * 1000; // for all the reads together. BEFORE_MS: a burst is counted over 5 minutes, so its first errors are older than the incident
-const DETAILS = /^\W*Error details:/, TO_STAFF = /^\W*(?:Error sending Lost & Found alert email|Error sending an admin account email|Password reset email to account)/; // the line that says why, and the emails that are not for visitors
+const DETAILS = /^\W*Error details:/, TEST_FAILED = /^\W*Email service test failed:/, TO_STAFF = /^\W*(?:Error sending Lost & Found alert email|Error sending an admin account email|Password reset email to account)/; // the line that says why, a test email that failed, and the emails that are not for visitors
 const detailsAt = (lines, at) => lines.find((e) => e.t <= at + 2000 && e.t > at - 60000 && DETAILS.test(e.message)); // of the minute before. The Audit Logs keep whole seconds
 const NOT_READ = { read: 'the read failed', clock: 'their times lie in the future', waiting: 'their newest end is not on record yet' }; // of realSaves.js. When nothing is recorded, or only long ago, the test sign off counts alone
 const ms = (value) => { const t = new Date(value ?? NaN).getTime(); return Number.isFinite(t) ? t : null; };
@@ -24,7 +24,7 @@ function linesOf({ incident, events, opened, now }) {
     const kinds = own.length ? kindsOf(window) : top.map(({ template, count, part }) => ({ line: template, count, part: part === undefined ? partOf({ message: template }) : part, at: null, code: null }));
     const newest = own.length ? kindsOf(mails.slice(0, 1))[0] : kinds.find((k) => k.part === 'email'), coded = mails.find((e) => e.code || DETAILS.test(e.message)), login = mails.find((e) => e.code && failedHalf(e) === 'login'), staff = mails.find((e) => TO_STAFF.test(e.message));
     const email = newest ? { at: newest.at, line: newest.line, half: failedHalf(coded), code: coded ? kindsOf([coded])[0].code : null, staffAt: staff && failedHalf(detailsAt(mails, staff.t)) === 'email' ? staff.t : 0 } : null;
-    return { own, total: own.length ? window.length : value, from: own.length ? window.at(-1).t : null, to, kinds, earlier, email, failedLoginAt: login ? login.t : null, ...(!own.length && { why: 'the log has no lines of this incident' }) };
+    return { own, total: own.length ? window.length : value, from: own.length ? window.at(-1).t : null, to, kinds, earlier, email, failedLoginAt: login ? login.t : null, refused: login?.code === 'EAUTH', ...(!own.length && { why: 'the log has no lines of this incident' }) };
 }
 function createBurst(given = {}) { // it can replace every reader, the clock and the time limit (the unit tests)
     const db = () => require('../../core/db'), engine = () => require('../aiops/engine'), d = {
@@ -39,7 +39,7 @@ function createBurst(given = {}) { // it can replace every reader, the clock and
     const oneRead = createOneRead({ waitMs: d.readMs }), whyOf = (error) => ({ why: /^[A-Z][A-Z0-9_]+$/.test(error && error.code) ? `the read failed with ${error.code}` : 'the read failed' }); // never its text
     // one read of a kind at a time, for all the panels that ask. late: what it is when no answer came in time
     const part = async (kind, read, late = { why: `no answer came within ${Math.round(d.readMs / 1000)} seconds` }) => (await oneRead(kind, async () => { try { return await read(); } catch (error) { return whyOf(error); } })) ?? late;
-    const mailNow = () => { try { const mail = d.mail(); return { ...mail, at: ms(mail.at) }; } catch (error) { return whyOf(error); } };
+    const mailNow = () => { try { const mail = d.mail(); return { ...mail, at: ms(mail.at), nextAt: ms(mail.nextAt) }; } catch (error) { return whyOf(error); } };
     let login = null; const running = new Map(), shared = (key, make) => running.get(key) || running.set(key, make().finally(() => running.delete(key))).get(key); // login: started here and still running. shared: a flood has 50,000 lines
     async function work(incident, timeline) { // when it opened again, the emails of the first time can still wait. That others went out or were tried counts only since then (again)
         const began = d.now(), from = ms(d.opened(incident)), opened = from > began ? began - BEFORE_MS : from, closed = incident.status === 'resolved', again = Math.max(opened, ms(latestStart(timeline)));
@@ -58,7 +58,7 @@ function createBurst(given = {}) { // it can replace every reader, the clock and
         const idOf = (...fingerprints) => (open.find((i) => fingerprints.includes(i.fingerprint)) || { id: null }).id;
         return answerFor({
             now, closed, lines, email, checking: Boolean(login) || needsCheck(lines, email, now), running: Boolean(login), failed, db: speed, free, sent: sent.why ? sent : { first: ms(sent.first), last: ms(sent.last) }, test: tested && tested <= now ? { ok: test.ok, at: tested } : null,
-            tries: tries.why ? tries : tries.filter((t) => !Number(t.settled)).map((t) => ({ id: t.id, ...tried(ms(t.at)) })),
+            tests: own.filter((e) => TEST_FAILED.test(e.message)).map((e) => ({ id: null, ...tried(e.t) })), tries: tries.why ? tries : tries.filter((t) => !Number(t.settled)).map((t) => ({ id: t.id, ...tried(ms(t.at)) })),
             saves: { ...saves, trial, shut: inBase && d.shut(), why: saves.state ? NOT_READ[saves.why] : saves.why }, open: open.why ? open : { mail: idOf('services:down:email'), database: idOf('services:slow:database'), disk: idOf('disk:full:-', 'disk:filling:-'), save: idOf('path:fault:save') }
         });
     }

@@ -204,25 +204,24 @@ async function sendsToo(answer, before) {
 }
 
 let started = 0, running = null;
-async function checkEmail(force = false) {
-    const kept = mailAccount.newestCheck();
-    if (!force && kept && Math.abs(Date.now() - kept.at) < EMAIL_CACHE_MS) return { ...kept.check, cached: true };
-    // Many logins in a short time can make the mail server lock the account. So a forced call in the minute after a login began gets its
-    // answer, and calls at the same moment share one. An account that changed, or a test email that went out, asks for a new one
-    if (kept && kept.file !== 'not-set-up' && Math.abs(Date.now() - kept.at) < 60 * 1000) return { ...kept.check, cached: true };
+async function checkEmail(force = false, background = false) {
+    const kept = mailAccount.newestCheck(), nextAt = mailAccount.nextLogin(kept);
+    // nextAt: while it waits (nextLogin in email/state.js) also a forced call gets the last answer. Calls at the same moment share one login.
+    // An account that changed, or a test email that went out, asks for a new one
+    if (nextAt || (!force && kept && Math.abs(Date.now() - kept.at) < EMAIL_CACHE_MS)) return { ...kept.check, cached: true, nextAt };
     const test = require('../email/adminRoutes').lastTest(), about = [emailConfigMark(), test?.ok ? test.at : test?.sentAt].join(' ');
     if (running?.about === about && running.kept === kept) return running.answer;
-    const own = running = { about, kept, answer: newCheck(kept) };
+    const own = running = { about, kept, answer: newCheck(kept, background) };
     return own.answer.finally(() => { if (running === own) running = null; });
 }
-async function newCheck(kept) {
+async function newCheck(kept, background) {
     const mark = emailConfigMark(), file = mailAccount.ofFile(), at = Date.now(), nr = ++started;
     let answer = file === 'not-set-up' ? await neverOrLost() : await tryLogin(file);
     if (answer.status === 'ok') answer = await sendsToo(answer, kept);
     if (emailConfigMark() !== mark) answer = notChecked('The mail account was changed during this check, so press the button again');
     const { status, summary, detail: { code } } = answer, check = { key: 'email', label: 'Email (SMTP)', latencyMs: null, ...answer };
     // "not checked" is no answer: the next one who asks gets a new check
-    if (code !== 'not-checked') mailAccount.keep({ mark, file, nr, at, code, status, words: status === 'ok' ? WORDS.ready : summary, check });
+    if (code !== 'not-checked') mailAccount.keep({ mark, file, nr, at, code, status, words: status === 'ok' ? WORDS.ready : summary, check, background });
     const newer = mailAccount.newestCheck(); // a check that began after this one has ended first
     return newer && newer.nr > nr ? { ...newer.check, cached: true } : check;
 }
