@@ -62,6 +62,8 @@ function pageWith() {
     });
     const run = (code) => vm.runInContext(code, context);
     run('Date = class extends Date { constructor(...given) { super(...(given.length ? given : [clock.now])); } static now() { return clock.now; } };');
+    // the same few times are written again and again, which took half of the run
+    run('{ const write = Date.prototype.toLocaleTimeString, kept = new Map(); Date.prototype.toLocaleTimeString = function (...how) { const key = +this + JSON.stringify(how); if (!kept.has(key)) kept.set(key, write.apply(this, how)); return kept.get(key); }; }');
     run(script('analysis').slice(script('analysis').indexOf('function escapeHtml')).split('\n}')[0] + '\n} escapeHtmlSafe = escapeHtml;');
     for (const name of ['dashboardWidgets', 'incidents', 'maintenanceVerdict', 'maintenanceLocal', 'maintenance', 'maintenanceImpact', 'maintenanceInvestigation', 'maintenanceIncidents', 'maintenanceTimeline']) vm.runInContext(script(name), context, { filename: `${name}.js` });
     // what the page paints beside these places, and the loading
@@ -124,8 +126,8 @@ test('every place says the same about the newest sign offs, whatever else is goi
         run('incidentsList = incidents; incidentsLoadedAt = clock.now; incidentsError = null;');
         await run('dashboardWidgets.load(["incidents", "alerts"], true)');
         for (const [checked, change] of Object.entries(PATHS)) for (const [opening, open] of Object.entries(OPEN)) for (const [tabs, ages] of Object.entries(TABLETS)) {
-            // beside another fact that needs a look, only the checks that gave an answer and tablets that report, or this runs for a minute
-            if (other !== 'nothing else' && (tabs !== 'online' || change.run || change.at || FAULT.includes(checked))) continue;
+            // beside another fact that needs a look, only the checks that gave an answer, or this runs for a minute
+            if (other !== 'nothing else' && (change.run || change.at || FAULT.includes(checked))) continue;
             const own = OWN[checked], fault = FAULT.includes(checked), blank = BLANK.includes(checked);
             let fine = null;
             for (const [name, a] of Object.entries(ANSWERS)) {
