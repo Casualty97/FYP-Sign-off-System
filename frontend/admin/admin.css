@@ -7888,7 +7888,7 @@ html:has(.inc-drawer[open]) { overflow: hidden; }
 #va-settings-title:focus { outline: none; }
 .va-code { padding: 1px 6px; border: 1px solid var(--theme-border-color); border-radius: 5px; background: var(--theme-card-bg); font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 12px; color: var(--theme-text-color); }
 /* the content column is a scroll container that never scrolls (the window does), which would stop the save bar from sticking */
-/* min-width: without it the column grows with the History table and pushes "Archive now" out of the window */
+/* min-width: a long line of totals over the History must not make the page wider than the window */
 .page-content:has(> #visitor-archive-page.active) { min-width: 0; overflow: visible; }
 .va-savebar { position: sticky; bottom: 16px; z-index: 6; margin-top: 16px; padding: 10px 12px 10px 18px; border: 1px solid var(--theme-border-color); border-radius: 12px; background: var(--theme-card-bg); box-shadow: 0 12px 32px rgba(15, 23, 42, 0.14), 0 1px 2px rgba(15, 23, 42, 0.06); animation: vaRise 0.22s cubic-bezier(0.23, 1, 0.32, 1); }
 .va-savebar-main { display: flex; justify-content: space-between; align-items: center; gap: 16px; }
@@ -7916,7 +7916,7 @@ html:has(.inc-drawer[open]) { overflow: hidden; }
 .va-history-foot { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding-top: 12px; padding-bottom: 12px; }
 .va-history-foot[hidden] { display: none; }
 #flagged-foot { border-top: 1px solid var(--theme-border-color); }
-#va-history-totals { margin-top: 0; white-space: nowrap; }
+#va-history-totals { flex: 0 0 auto; max-width: 55%; margin-top: 0; }
 #va-history-title:focus { outline: none; }
 #va-history-title:focus-visible { outline: 2px solid var(--theme-btn-primary-bg); outline-offset: 3px; border-radius: 3px; }
 /* in a card of 920 px or less (a laptop at 125 % zoom) a row still fits: narrower gaps, and a long account name may break */
@@ -7970,7 +7970,7 @@ html:has(.inc-drawer[open]) { overflow: hidden; }
 .va-summary dd { min-width: 0; margin: 0; color: var(--theme-text-color); overflow-wrap: break-word; }
 .va-sum-folder { display: block; font-size: 12px; color: var(--color-dark-gray); }
 .va-warn-text { font-weight: 600; color: #92400e; }
-.va-row-note.va-warn-text { font-weight: 400; white-space: normal; overflow-wrap: anywhere; } /* the whole folder and name of an unfinished file */
+.va-row-note.va-warn-text { font-weight: 400; } /* the whole folder and name of an unfinished file */
 .va-change { margin-top: 14px; border: 1px solid var(--theme-border-color); border-radius: 10px; }
 .va-change > summary { display: flex; align-items: center; gap: 10px; padding: 11px 14px; border-radius: 10px; font-size: 13px; font-weight: 600; color: var(--color-dark-gray); list-style: none; cursor: pointer; }
 .va-change > summary::-webkit-details-marker { display: none; }
@@ -8064,7 +8064,7 @@ html:has(.inc-drawer[open]) { overflow: hidden; }
     .va-dialog-wide { height: calc(100vh - 32px); }
     .va-alert, .va-view-alert { flex-direction: column; align-items: flex-start; }
     .va-history-head { flex-wrap: wrap; row-gap: 8px; }
-    #va-history-totals { white-space: normal; }
+    #va-history-totals { max-width: 100%; }
     /* viewer head on a phone: title and close on the first line, the key pill under them */
     .va-dialog-wide .va-dialog-head { flex-wrap: wrap; row-gap: 10px; }
     .va-view-side { display: contents; }
@@ -8361,7 +8361,7 @@ button.policy-cal-day:hover { border-color: #b8c4d3; }
 .va-tile .ui-fact-label { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin: 0; font-size: 12px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--color-dark-gray); }
 .va-tile .va-fact-change { margin-left: 0; font-size: 12px; letter-spacing: 0.06em; text-transform: uppercase; }
 .va-tile .ui-fact-value { font-size: 26px; font-weight: 600; line-height: 1.2; letter-spacing: -0.01em; }
-.va-tile .ui-fact-hint { margin-top: 2px; }
+.va-tile .ui-fact-hint { margin-top: 2px; overflow-wrap: anywhere; } /* a reason can name a long folder */
 .va-run-card { margin-bottom: 20px; }
 .va-types-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
 .va-types-3 > .va-type { padding: 16px; border: 1px solid var(--theme-border-color); border-radius: 12px; }

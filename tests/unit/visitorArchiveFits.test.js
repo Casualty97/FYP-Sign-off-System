@@ -55,6 +55,13 @@ test('a note in the History table is read whole and is not cut with dots', () =>
     const note = says('.va-row-note');
     assert.doesNotMatch(note, /ellipsis|nowrap|overflow: hidden/);
     assert.match(note, /overflow-wrap: anywhere;/);
+    assert.match(note, /[^-]min-width: 130px;/, 'a reason does not get one word a line');
+});
+
+test('a reason with a long folder stays inside its tile, and a long line of totals leaves room for the words beside it', () => {
+    assert.match(says('.va-tile .ui-fact-hint'), /overflow-wrap: anywhere;/);
+    assert.match(says('#va-history-totals'), /flex: 0 0 auto; max-width: 55%;/);
+    assert.match(css, /    #va-history-totals \{ max-width: 100%; \}/, 'on a phone it stands in a row of its own');
 });
 
 test('the row gets narrower with its card and not only with the window', () => {
@@ -67,7 +74,8 @@ test('the row gets narrower with its card and not only with the window', () => {
 });
 
 test('the fade that says "there is more to the right" is there at every width', () => {
-    const before = css.slice(0, css.indexOf('#va-history-wrap.has-more'));
+    const at = css.search(/\n#va-history-wrap\.has-more \{ [^}]*mask-image: linear-gradient/), before = css.slice(0, at);
+    assert.ok(at > 0, 'the rule is there');
     assert.equal((before.match(/\{/g) || []).length, (before.match(/\}/g) || []).length, 'the rule stands in no @media block');
 });
 
