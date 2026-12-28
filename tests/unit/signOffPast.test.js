@@ -943,7 +943,7 @@ test('a sign off that has no answer time or an answer that was an error: one lin
     assert.deepEqual((await own(NO_REPLY, 1)).map((l) => [l.text, l.tone]), [['Whether it was saved is not known.', 'none']]);
     assert.deepEqual((await own({ outcome: 'error' }, 0)).map((l) => l.tone), ['bad'], 'it was saved all the same, and the visitor had an error');
     assert.ok((await own(NO_REPLY, 0))[0].proof.endsWith('One of its four steps has no time, so nobody knows when the answer went out.'));
-    assert.ok((await own({ ...LEFT, reply_ms: 8, save_ms: null, outcome: 'client_gone' }, 0))[0].tone !== 'bad');
+    assert.ok((await own({ ...LEFT, reply_ms: 8, outcome: 'an outcome of a newer version' }, 0))[0].text.endsWith(' Whether it was saved was not known.'));
     const [mail] = (await parts(steady(), rowOf({ ...LATE, email_state: null })))[1].lines.filter((l) => l.label === 'Email');
     assert.deepEqual([mail.text, mail.tone], ['Nothing is recorded about its email.', 'none']);
     const sent = async (more) => (await own(more, 0))[0].proof.includes('Sending the email took');
