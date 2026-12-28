@@ -127,10 +127,10 @@ function newestOf(list, fall = Infinity) {
 // that ran before it and runs on after it is seen at once. Only what went away meanwhile counts: files that were cleared at the
 // shutdown fill nothing any more. A few hours that brought more than limit are no break: only the kiosk app was closed.
 // since: the part of it after the newest break and the place of its first reading, null without one. days: how many days of the
-// calendar these hours take. end: the time of the question
+// calendar these hours take. from: the place of the reading they begin with. end: the time of the question
 function broughtIn(list, wanted, limit, end = list[list.length - 1].t) {
-    let gb = 0, hours = 0, since = null, first = end;
-    for (let i = list.length - 1; i > 0 && hours < wanted; i--) {
+    let gb = 0, hours = 0, since = null, from = list.length - 1;
+    for (let i = from; i > 0 && hours < wanted; i--) {
         const step = (list[i].t - list[i - 1].t) / HOUR_MS, more = list[i].v - list[i - 1].v;
         if (step > BREAK_DAYS * 24 || end - list[i - 1].t > (BREAK_DAYS * 24 + wanted) * HOUR_MS) break;
         if (step > BREAK_HOURS && !(step <= NOW_HOURS + BREAK_HOURS && more > limit)) {
@@ -140,9 +140,9 @@ function broughtIn(list, wanted, limit, end = list[list.length - 1].t) {
         }
         gb += more;
         hours += step;
-        first = list[i - 1].t;
+        from = i - 1;
     }
-    return { gb, hours: Math.max(wanted, hours), since, days: Math.max(1, (end - first) / DAY_MS) };
+    return { gb, hours: Math.max(wanted, hours), since, days: Math.max(1, (end - list[from].t) / DAY_MS), from };
 }
 
 // Does a rise from before a break go on after it: 'yes' (also without a break), 'no', or null while nobody knows. The hour of the
@@ -171,6 +171,13 @@ function dayGain(list, limit, now) {
     if (day.gb >= all.gb) return alone;
     const end = list[list.length - 1].t, span = Math.min(2 * WEEK_DAYS, (end - list[0].t) / DAY_MS + 1 / 24), on = list.filter((p) => p.t > end - span * DAY_MS).length / (24 * span);
     return { gb: all.gb, days: all.days, perDay: Math.max(day.gb, all.gb * Math.min(1, on)) };
+}
+
+// Whether the speed of the newest 24 hours goes on: the newest 3 still bring at least half of it, or the 24 hours before them
+// brought half of it too. A copy that is over does neither, and a job that only writes at night or by day does the second
+function dayGoesOn(list, gb, limit) {
+    const { from } = broughtIn(list, 24, limit), now = broughtIn(list, NOW_HOURS, limit);
+    return now.gb * 24 / now.hours >= gb / 2 || broughtIn(list.slice(0, from + 1), 24, limit).gb >= gb / 2;
 }
 
 // what 24 hours changed at the end, when that is out of line: { gb, hours, gbNow (in the newest hours), perDay (that pace), fresh, days (until full at
@@ -250,10 +257,10 @@ function diskForecast(points, totalGb, now = NaN) {
     const useWeek = cleanUps < CLEAN_UPS_ARE_USUAL && before.length > 0 && week.length >= WEEK_MIN_STEPS && round(growthOf(week), 2) > round(growthOf(all), 2);
     const used = useWeek ? week : all;
     const gbPerDay = round(growthOf(used), 2);
-    const freeGb = Math.max(0, totalGb - last.v);
+    const freeGb = Math.max(0, totalGb - last.v), newest = dayGain(list, limit, broughtIn(list, NOW_HOURS, limit));
     const out = {
         gbPerDay, daysUntilFull: null, daysLow: null, daysHigh: null, spanDays, rateDays: useWeek ? WEEK_DAYS : Math.max(1, Math.round(spanDays)),
-        newestGb: round(dayGain(list, limit, broughtIn(list, NOW_HOURS, limit)).perDay, 1),
+        newestGb: round(newest.perDay, 1), newestOn: dayGoesOn(list, newest.gb, limit),
         ready: spanDays >= READY_DAYS && days.length >= READY_DAYS, recordedDays: Math.min(Math.floor(spanDays), days.length),
         totalGb, lastUsedGb: last.v, measuredAt: new Date(last.t).toISOString(),
         leftOut: told(leftOut, list, usual), files: files.map((f) => ({ gb: round(f.up.gb, 1), at: told([f.up], list, 0)[0].at, goneAt: told([f.down], list, 0)[0].at })),

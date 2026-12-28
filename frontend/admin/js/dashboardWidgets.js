@@ -617,8 +617,8 @@ const dashboardWidgets = (function () {
                 const free = count(disk.totalGb) ? Math.max(0, count(disk.totalGb) - count(disk.lastUsedGb)).toFixed(0) + ' of ' + count(disk.totalGb).toFixed(0) + ' GB free' : '';
                 const read = (series.points || []).filter((p) => typeof p.disk === 'number'), used = read.map((p) => p.disk);
                 const tips = read.map((p) => Math.round(p.disk) + '% used|' + shortDate(p.t) + ', ' + clock(p.t));
-                // the rough range of the estimate, or at what speed it is
-                const range = !time || old ? '' : left.range ? ' (' + left.range + ')' : left.kind === 'days' ? '' : ' ' + left.brief;
+                // what came today and is over, the rough range of the estimate, or at what speed it is
+                const range = !time || old ? '' : left.came ? '. ' + left.came : left.range ? ' (' + left.range + ')' : left.kind === 'days' ? '' : ' ' + left.brief;
                 return stat(it.size, head, (left.kind === 'none' ? 'the disk is not filling up' : left.kind === 'over' ? 'the estimated full date is over' : left.kind === 'due' ? 'the estimated full date is here' : 'until the disk is full') + range + (old ? ', ' + old : ''), used.length >= 2 ? line(used, 100, false, tips) : '', old ? '' : esc(free));
             }
         },

@@ -122,7 +122,9 @@ test('an install that is over needs nobody a day later, and neither does a disk 
     const slow = (h) => 0.2 * (h / 24);
     const install = (since) => disk((h) => (h < since ? 82 : 78) - slow(h));
     assert.deepEqual([4, 20, 26, 60].map((since) => alarms(install(since)).includes(3)), [true, true, false, false]);
-    assert.match(card(install(20)), /^45\.0 GB free on the disk The disk may be full in about 4 days\. 10\.5 GB came in the newest 24 hours of readings, and this is that speed\. By whole days it is about 90 days\./);
+    // once it is over the usual growth counts, with the install named beside it
+    assert.match(card(install(20)), /^45\.0 GB free on the disk The disk may be full in about 90 days\. .* About 10 GB came at once on Wed 16 Dec\./);
+    assert.match(look(install(20)).explanation, / The newest 3 hours of these readings brought little more\. The disk forecast said then that the disk may be full in about 90 days\.$/);
     // the same files on a disk of half the size: the percent jumps, the GB do not
     const moved = disk((h) => 80 - slow(h));
     moved.series.forEach((p, i) => { if (i < 100) p.v /= 2; });

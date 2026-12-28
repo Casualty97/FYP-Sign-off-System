@@ -457,7 +457,7 @@ test('a disk that may be full soon is told with its range, unless something is w
     assert.deepEqual([now.text, now.act.act], ['Visitors can sign off, but the disk may be full in about 18 hours.', 'show-disk']);
     assert.match(now.sub, /^At the speed of the newest 3 hours of readings\. /);
     // the speed of an open rise counts within 14 days as well: 36 GB at 6 GB and at 2 GB a day
-    const rise = (newestGb) => { const d = filling({ state: 'steady', days: null, newestGb }); return with_({ ...d, left: d.left.rise }).text; };
+    const rise = (newestGb) => { const d = filling({ state: 'steady', days: null, newestGb, newestOn: true }); return with_({ ...d, left: d.left.rise }).text; };
     assert.deepEqual([rise(6), rise(2)], ['Visitors can sign off, but the disk may be full in about 6 days.', 'Visitors can sign off.']);
     // the sentence stays while a check runs
     const checking = pageOf({ o: overview({ disk: FILLING }) });

@@ -255,6 +255,8 @@ function hardwareDiskLeftOut(disk) {
     const jumps = (disk.jumps || []).slice(-3).map((e) => `${Math.round(e.gb)} GB on ${day(e.at)}`);
     return (jumps.length ? ` Counted as growth: big jumps of ${jumps.join(', ')}.` : '') + (list.length ? ` Not counted: ${list.join(', ')}.` : '');
 }
+// a disk that got emptier has no growth, and no number below 0 stands for it
+const hardwareDiskPace = (disk) => (disk.gbPerDay < 0 ? `the disk got emptier by ${-disk.gbPerDay} GB per day` : `${disk.gbPerDay} GB per day`);
 const hardwareDiskBefore = (disk) => (disk.faster && !hardwareDiskFast(disk) ? `, ${disk.faster.before > 0 ? disk.faster.before + ' GB' : 'none'} before that` : '');
 
 function hardwareDaysWords(days) {
@@ -789,7 +791,7 @@ function hardwareForecastFacts(key, info, current) {
         return [
             [ahead, at === null ? '–' : `${at.toFixed(0)}%`, disk.left.kind === 'none' ? 'not growing, so it stays level' : 'if the growth carries on'],
             ['Disk full in', hardwareDiskFull(disk), hardwareDiskOld(disk) || `${range ? range + ', ' : ''}${free.toFixed(0)} of ${Number(disk.totalGb).toFixed(0)} GB free`],
-            ['Growth', `${fast ? perDay : disk.gbPerDay} GB per day`, fast ? disk.left.basis : `over ${disk.stale ? '' : 'the last '}${hardwareDaysWords(disk.rateDays)}${hardwareDiskBefore(disk)}`]
+            ['Growth', fast ? `${perDay} GB per day` : disk.gbPerDay < 0 ? 'None' : hardwareDiskPace(disk), fast ? disk.left.basis : `${disk.gbPerDay < 0 ? hardwareDiskPace(disk) + ' ' : ''}over ${disk.stale ? '' : 'the last '}${hardwareDaysWords(disk.rateDays)}${hardwareDiskBefore(disk)}`]
         ];
     }
     const part = info.parts[key];
@@ -1033,7 +1035,7 @@ function renderHardwareForecast(forecast, latest) {
         });
         if (!disk) cells.push(['Disk full in', '–', info.parts.disk.reason]);
         else if (hardwareDiskFast(disk)) cells.push(['Disk full in', hardwareDiskFull(disk), hardwareDiskOld(disk) || disk.left.basis]);
-        else if (disk.left.kind === 'none') cells.push(['Disk full in', hardwareDiskFull(disk), hardwareDiskOld(disk) || `${disk.gbPerDay} GB per day over the last ${hardwareDaysWords(disk.rateDays)}`]);
+        else if (disk.left.kind === 'none') cells.push(['Disk full in', hardwareDiskFull(disk), hardwareDiskOld(disk) || `${hardwareDiskPace(disk)} over the last ${hardwareDaysWords(disk.rateDays)}`]);
         else cells.push(['Disk full in', hardwareDiskFull(disk), hardwareDiskOld(disk) || `${disk.left.range ? disk.left.range + ', ' : ''}growing ${disk.gbPerDay} GB per day over the last ${hardwareDaysWords(disk.rateDays)}${hardwareDiskBefore(disk)}`]);
         box.innerHTML = cells.map(([l, v, h]) => `<div><span class="ui-fact-label">${escapeHtmlSafe(l)}</span><span class="ui-fact-value">${escapeHtmlSafe(v)}</span><span class="ui-fact-hint">${escapeHtmlSafe(h)}</span></div>`).join('');
     }
