@@ -892,8 +892,8 @@ async function confirmIncidentApprove() {
     if (!pending) return;
     const go = document.getElementById('incidents-approve-go');
     const error = document.getElementById('incidents-approve-error');
-    // after Cancel the window is on its way out, or asks about another incident by now
-    const box = document.getElementById('incidents-approve-dialog'), own = () => incidentsApproveFor.id === pending.id, seen = () => own() && box.open && !box.classList.contains('is-closing');
+    // after Cancel the window is gone, on its way out, or asks about another incident by now
+    const box = document.getElementById('incidents-approve-dialog'), own = () => (incidentsApproveFor || {}).id === pending.id, seen = () => own() && box.open && !box.classList.contains('is-closing');
     go.disabled = true;
     try {
         const result = await incidentsFetch(`/api/admin/aiops/incidents/${encodeURIComponent(pending.id)}/fix`, { method: 'POST', body: JSON.stringify({ fix: pending.fix }) });

@@ -473,6 +473,8 @@ test('that no check failed is only said of the whole incident when the loaded st
         inc({ detector: 'tablets', kind: 'offline', subject: 'a01', openedAt: T0, closedAt }), now).find((x) => x.key === 'worst').how;
     assert.deepEqual([how(T0 + 60 * MIN, to), how(to, to + DAY), how(to + MIN, to + DAY)], ['fine', 'fine', 'part']);
     assert.deepEqual([how(null, to + 10 * MIN), how(null, to + DAY)], ['fine', 'part'], 'still open: the stretch ends now, or it is an older one');
+    const kiosk = inc({ detector: 'services', kind: 'down', subject: 'kiosk', openedAt: T0, closedAt: to + MIN });
+    assert.equal(pb.incidentStops({ from, to, snaps: fiveMin(from, to), health: [row('kiosk', T0 + 4 * MIN, 'down')], walks: [] }, kiosk, to + DAY).find((x) => x.key === 'worst').how, '', 'one failed');
 });
 
 test('a step whose newest check passed is no fault of that moment any more', () => {
