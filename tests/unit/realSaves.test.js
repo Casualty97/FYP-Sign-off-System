@@ -391,8 +391,8 @@ test('a kiosk server that is down as well stands beside it, and the button stays
     // also when they are older than the list behind the button
     const older = verdict({ ...answer({ saves: { ...FAILED, last: iso(NOW - 9 * DAY) } }), kioskDown: { id: 7 } });
     assert.deepEqual([older.warns, older.link, older.incidentId, older.s], [true, undefined, undefined, 'fault']);
-    // the line under it says what ends the warning about the sign offs
-    for (const v of [down, quiet]) assert.match(v.sub, / Sign off once on a tablet: a saved one ends this warning\.$/);
+    // the line under it says what ends the warning about the sign offs, and no more
+    for (const v of [down, quiet]) assert.equal(v.sub, 'Sign off once on a tablet: a saved one ends this warning.');
     // closed, or 1 or 2 without a check: the kiosk server takes the sentence, and the line under it still tells of the sign offs
     const also = { kioskDown: { id: 7 } }, silent = { kioskServer: { answers: false, checkedAt: iso(NOW - MIN) } }, none = { state: 'unknown', note: 'The visitor path check is not running' };
     const shutDown = verdict({ ...answer({ saves: FAILED, open: { open: false } }), ...also });

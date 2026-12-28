@@ -225,12 +225,12 @@ const maintenanceVerdict = (() => {
         // the page on the wall itself (o.wall, backend wallPresence.js) stopped, although the kiosk server works
         const wall = reached && (!kiosk || back) && !(ks && ks.answers === false) ? wallFact(o, now) : null;
         const more = lead ? (v.level === 'quiet' && !v.mayNot ? 'No tablet is reporting. ' : v.read ? v.read + ' ' : '') : NOT_KNOWN + '. ';
-        const end = v.warns ? ' ' + real.end : ''; // what ends the warning, behind what the line says about the kiosk server
+        // the line under a warning about sign offs says what ends it. More about the kiosk server stands in its own card
         if (kiosk && !back && reached && v.s !== 'fault') {
             // a form without questions, or sign offs that are not saved, stop visitors, and the kiosk server only the wall: the
             // button stays with them then
             const step = v.mayNot ? v.step : undefined, link = v.warns ? real.link : undefined, stays = !!(step || v.warns);
-            v = { s: kiosk.fixing && !stays ? 'fixing' : 'fault', step, link, mayNot: v.mayNot, warns: v.warns, pill: kiosk.pill || 'Fault found', icon: 'alert', text: beside(kiosk.head === 'wall' ? KIOSK_WALL : KIOSK_DOWN), sub: more + (kiosk.sub || 'The wall screen on the server PC cannot load its pages.') + end, dot: v.warns ? v.dot : 'Fault: kiosk server', incidentId: stays ? undefined : kiosk.id };
+            v = { s: kiosk.fixing && !stays ? 'fixing' : 'fault', step, link, mayNot: v.mayNot, warns: v.warns, pill: kiosk.pill || 'Fault found', icon: 'alert', text: beside(kiosk.head === 'wall' ? KIOSK_WALL : KIOSK_DOWN), sub: more + (v.warns ? real.end : kiosk.sub || 'The wall screen on the server PC cannot load its pages.'), dot: v.warns ? v.dot : 'Fault: kiosk server', incidentId: stays ? undefined : kiosk.id };
         }
         // With no open incident the band still says when the newest kiosk server check failed (o.kioskServer: { answers,
         // open, checkedAt, stale }). Closed on purpose stays closed with one line about it; open, it needs a look. The
@@ -252,7 +252,7 @@ const maintenanceVerdict = (() => {
                 const why = marked ? (marked.by ? marked.by + ' marked it' : 'It was marked') + ' as a false alarm, so no incident opens.' : o.alarms === 'detection-off' ? 'Anomaly detection is off, so no incident opens.'
                     // opts.kioskUnread: the page could not read the list of incidents again, so it cannot say that none is open
                     : opts && opts.kioskUnread ? 'Whether an incident is open for it could not be read just now.' : 'No incident is open for it.';
-                v = { s: 'warn', alone: true, link: real.link, ...(v.warns ? { step: v.step, mayNot: true, warns: true } : {}), pill: 'Needs a look', icon: 'alert', text: beside('The kiosk server is not answering.'), sub: more + why + (end || ksChecked), dot: v.warns ? v.dot : 'Needs a look: kiosk server' };
+                v = { s: 'warn', alone: true, link: real.link, ...(v.warns ? { step: v.step, mayNot: true, warns: true } : {}), pill: 'Needs a look', icon: 'alert', text: beside('The kiosk server is not answering.'), sub: more + (v.warns ? real.end : why + ksChecked), dot: v.warns ? v.dot : 'Needs a look: kiosk server' };
             }
         }
         // The sign off works, but another fault that concerns it is open (a slow database, a tablet, the disk): the top of the
