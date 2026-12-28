@@ -1,0 +1,209 @@
+// Owner: Role 3, Jun Kai.
+// What visitors typed is also stored beside the answers of the AI reports (cacheStore.js: a file, a table and memory). These
+// tests delete records in the three ways of the Feedback page and look whether their words are gone from there too. The real
+// code runs, the database is a small SQLite file (helpers/archiveDb.js). Run: npm run test:unit
+// <Jun Kai start>
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+const { archiveDb, errorOf } = require('./helpers/archiveDb');
+const { create, request, settle } = require('./helpers/kioskRoutes');
+const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'deleted-answers-'));
+const db = archiveDb(folder);
+db.exec('CREATE TABLE feedback_analysis_cache (cache_key TEXT PRIMARY KEY, analysis_mode TEXT, model_name TEXT, normalized_text TEXT, source_text TEXT, sentiment TEXT, hit_count INTEGER, analyzed_at TEXT, last_used_at TEXT)');
+// the only two statements of the store that SQLite does not know
+const { query } = db.pool.promise();
+db.pool.promise = () => ({ query: async (sql, params) => {
+    if (/CREATE TABLE IF NOT EXISTS/.test(sql)) return [[]];
+    if (!/^\s*INSERT INTO feedback_analysis_cache/.test(sql)) return query(sql, params);
+    for (const row of params[0]) db.exec(`INSERT OR REPLACE INTO feedback_analysis_cache VALUES (${row.map((value) => `'${String(value).replace(/'/g, "''")}'`).join(', ')})`);
+    return [{}];
+} });
+const stub = (file, exports) => { const name = require.resolve(file); require.cache[name] = { id: name, filename: name, loaded: true, exports, children: [], paths: [] }; };
+stub('../../backend/core/db', db);
+const paths = require('../../backend/core/paths');
+paths.CACHE = path.join(folder, 'cache');
+paths.dataFile = (name) => path.join(folder, name);
+const FILE = path.join(paths.CACHE, 'feedback-analysis-cache.json');
+for (const name of ['log', 'warn', 'debug']) console[name] = () => {};
+const store = require('../../backend/features/analysis/cacheStore');
+const deletedCounts = require('../../backend/features/archive/deletedCounts');
+test.after(() => { db.end(); fs.rmSync(folder, { recursive: true, force: true }); });
+
+const RUDE = 'My  teacher Mei\nwas rude', LONG = 'The queue was long';
+const answered = (text) => ({ mode: 'qwen', modelName: 'qwen2.5:3b', text, sentiment: 'negative' });
+const inFile = () => Object.values(JSON.parse(fs.readFileSync(FILE, 'utf8')).entries).map((entry) => entry.normalizedText).sort();
+const inTable = () => db.rows('SELECT normalized_text AS text FROM feedback_analysis_cache').map((row) => row.text).sort();
+const served = async (text) => (await store.getMany('qwen', 'qwen2.5:3b', [text])).size;
+const remove = (ids) => new Promise((resolve, reject) => { deletedCounts.deleteWhere('feedback', 'id IN (?)', [ids], (error, count, gone, notCleared) => (error ? reject(error) : resolve([count, notCleared]))); });
+
+// two visitors, and the store holds what both typed: in the file, in the table and in memory
+async function fresh(mode = 'both') {
+    db.exec('DELETE FROM feedback; DELETE FROM users; DELETE FROM feedback_analysis_cache');
+    fs.rmSync(paths.CACHE, { recursive: true, force: true });
+    store.setStorageMode('both');
+    await store.reloadCache();
+    for (const [id, pledge, answer] of [[1, 'Less plastic for Mei', RUDE], [2, 'More trees', LONG]]) {
+        db.add('users', { id, name: `Visitor ${id}` });
+        db.add('feedback', { id, user_id: id, comment: pledge, created_at: '2026-01-01 00:00:00' });
+        db.add('feedback_answers', { feedback_id: id, question_id: 2, answer_value: answer });
+    }
+    await store.saveMany(['Less plastic for Mei', RUDE, 'More trees', LONG].map(answered));
+    if (mode !== 'both') { store.setStorageMode(mode); await store.reloadCache(); }
+    assert.deepEqual([inFile().length, inTable().length], [4, 4]);
+}
+const OTHERS = ['more trees', 'the queue was long'];
+
+test('a deleted record leaves none of its words with the AI reports, in every storage mode', async () => {
+    for (const mode of ['both', 'json', 'database']) {
+        await fresh(mode);
+        assert.deepEqual(await remove([1]), [1, '']);
+        assert.deepEqual([inFile(), inTable()], [OTHERS, OTHERS], mode);
+        assert.deepEqual([await served(RUDE), await served(LONG)], [0, 1]);
+        // switching the storage copies one store into the other: nothing comes back
+        store.setStorageMode('both');
+        await store.reloadCache();
+        assert.deepEqual([inFile(), inTable()], [OTHERS, OTHERS], `${mode}, then both`);
+    }
+});
+
+test('the words are gone before the records are, so a server that stops in between leaves none', async () => {
+    await fresh();
+    let seen;
+    db.onCommit = (commit) => { seen = inFile(); commit(); seen.push(...inTable()); };
+    assert.deepEqual(await remove([1]), [1, ''], 'the answer of the commit was lost, and the records are gone');
+    assert.deepEqual(seen, [...OTHERS, ...OTHERS]);
+    // the records stay: then the table keeps its rows too
+    await fresh();
+    db.onCommit = 'lost before';
+    await assert.rejects(remove([1]), { nothingDeleted: true });
+    assert.deepEqual([db.rows('SELECT id FROM feedback').length, inTable().length], [2, 4]);
+});
+
+test('an analysis that read the records before the deletion does not store them again', async () => {
+    await fresh();
+    const before = performance.now();
+    let between;
+    db.onCommit = (commit) => { between = performance.now(); commit(); };
+    await remove([1]);
+    for (const readAt of [before, between]) {
+        await store.saveMany([RUDE, LONG].map(answered), readAt);
+        assert.deepEqual([inFile(), inTable(), await served(RUDE)], [OTHERS, OTHERS, 0]);
+    }
+    // the next visitor may write the same words
+    await store.saveMany([answered(RUDE)], performance.now());
+    assert.deepEqual([inFile().length, inTable().length, await served(RUDE)], [3, 3, 1]);
+    await store.reloadCache();
+    assert.equal(await served(RUDE), 1);
+});
+
+test('a file that is held is tried again, and when it stays held the answer says so', async (t) => {
+    await fresh();
+    const write = fs.writeFileSync;
+    let held = 1, tries = 0;
+    t.mock.method(fs, 'writeFileSync', (file, ...rest) => { if (file === FILE && ++tries <= held) throw errorOf('EBUSY'); return write(file, ...rest); });
+    assert.deepEqual(await remove([1]), [1, '']);
+    assert.deepEqual([inFile(), inTable()], [OTHERS, OTHERS]);
+
+    await fresh();
+    [held, tries] = [Infinity, 0];
+    assert.deepEqual(await remove([1]), [1, 'EBUSY'], 'the records go all the same');
+    assert.deepEqual([db.rows('SELECT id FROM feedback').length, inTable(), await served(RUDE)], [1, OTHERS, 0]);
+    // the file still has them. This server never reads them back, and its next save writes them out of the file
+    held = 0;
+    await store.reloadCache();
+    assert.deepEqual([inFile(), await served(RUDE)], [OTHERS, 0]);
+    assert.match(store.notClearedText('EBUSY'), /could not be cleared \(EBUSY\)\. They may still be in the file feedback-analysis-cache\.json in the folder backend\/cache/);
+    assert.equal(store.notClearedText(''), '');
+});
+
+test('a damaged file that no mode can use goes, and a database without the table is no fault', async () => {
+    await fresh('database');
+    fs.writeFileSync(FILE, `{"entries": {"a": {"normalizedText": "${'my teacher mei was rude'}"`);
+    db.before = (sql) => (/^DELETE FROM feedback_analysis_cache/.test(sql) ? errorOf('ER_NO_SUCH_TABLE') : null);
+    assert.deepEqual(await remove([1]), [1, '']);
+    assert.equal(fs.existsSync(FILE), false);
+    // any other fault of the table: neither goes
+    await fresh();
+    db.before = (sql) => (/^DELETE FROM feedback_analysis_cache/.test(sql) ? errorOf('ER_LOCK_WAIT_TIMEOUT') : null);
+    await assert.rejects(remove([1]), { code: 'ER_LOCK_WAIT_TIMEOUT' });
+    db.before = () => null;
+    assert.deepEqual([db.rows('SELECT id FROM feedback').length, inTable().length], [2, 4]);
+});
+
+test('a load that failed is tried again, and no deletion waits for it', async (t) => {
+    await fresh();
+    const write = fs.writeFileSync;
+    let held = true;
+    t.mock.method(fs, 'writeFileSync', (file, ...rest) => { if (file === FILE && held) throw errorOf('EACCES'); return write(file, ...rest); });
+    await assert.rejects(store.reloadCache(), { code: 'EACCES' });
+    assert.deepEqual(await remove([1]), [1, 'EACCES']);
+    held = false;
+    await store.ensureReady();
+    assert.deepEqual([inFile(), inTable()], [OTHERS, OTHERS]);
+});
+
+// ---- the routes of the Feedback page ----
+
+const STAFF = { user: { id: 1, username: 'staff', role: 'system_admin' } };
+const HASH = require('bcrypt').hashSync('made up', 4);
+
+function kioskWith(rows) {
+    const kiosk = create({ answer(sql) {
+        const text = sql.replace(/\s+/g, ' ').trim();
+        if (/visitor_save_gate/.test(text) && /^SELECT/.test(text)) return [];
+        if (/^SELECT role FROM admin_users/.test(text)) return [{ role: 'system_admin' }];
+        if (/^SELECT password_hash FROM admin_users/.test(text)) return [{ password_hash: HASH }];
+        if (/'Visitor pledge' AS question/.test(text)) return rows;
+        if (/^SELECT .* FROM feedback/.test(text) && !/COUNT|analysis_cache/.test(text)) return [{ id: 1, user_id: 7, name: 'Mei', comment: 'x', text: RUDE, is_active: 1, created_at: new Date('2020-01-01T00:00:00Z') }];
+        if (/vip_management|^SELECT f\.id, f\.data_retention|FROM feedback_answers|^SELECT id FROM users/.test(text)) return [];
+        return undefined;
+    } });
+    const own = require('../../backend/core/paths');
+    own.DATA = path.join(kiosk.folder, 'data');
+    own.CACHE = path.join(kiosk.folder, 'cache');
+    kiosk.auth.loginUser = (username, typed, done) => done(null, { id: 1, username, role: 'system_admin' });
+    kiosk.app.use('/api/admin', require('../../backend/features/admin/routes'));
+    kiosk.store = require('../../backend/features/analysis/cacheStore');
+    return kiosk;
+}
+
+test('all three deletions of the page clear the words, and say it when their file could not be changed', async (t) => {
+    for (const [method, url, body] of [
+        ['DELETE', '/api/admin/feedback/1', { password: 'made up' }],
+        ['POST', '/api/admin/archive/delete-selected', { feedbackIds: [1], password: 'made up' }],
+        ['POST', '/api/admin/archive/delete-by-date', { beforeDate: '2026-09-30', password: 'made up' }]
+    ]) {
+        for (const code of ['', 'EBUSY']) {
+            const kiosk = kioskWith([]);
+            const asked = [];
+            kiosk.store.purgeTexts = async (texts) => { asked.push(...texts); if (code) throw Object.assign(new Error('held'), { code, cacheFile: true }); return 1; };
+            const answer = await request(kiosk, method, url, { session: structuredClone(STAFF), body });
+            await settle();
+            assert.deepEqual([answer.status, answer.body.success, answer.body.photoNote], [200, true, kiosk.store.notClearedText(code)], `${url} ${code}`);
+            assert.ok(asked.includes(RUDE), url);
+            if (code) assert.ok(answer.body.message.includes(kiosk.store.notClearedText(code)), answer.body.message);
+            kiosk.remove();
+        }
+    }
+});
+
+test('a report that was running while the record was deleted does not store its words', async () => {
+    const kiosk = kioskWith([{ text: RUDE, question: 'How was it?', source: 'Answer', created_at: new Date() }, { text: LONG, question: 'How was it?', source: 'Answer', created_at: new Date() }]);
+    require('../../backend/features/aiSettings/store').on = () => true;
+    const models = require('../../backend/features/admin/feedbackModels');
+    models.askOllama = async () => 'negative';
+    models.analyseAll = async ({ items }) => {
+        await kiosk.store.purgeTexts([RUDE]); // the deletion comes while the model thinks
+        return { byText: new Map(items.map((item) => [item.normalizedText, 'negative'])), fresh: items.map(({ text }) => ({ text, sentiment: 'negative' })) };
+    };
+    const answer = await request(kiosk, 'GET', '/api/admin/feedback-insight-summary?mode=qwen', { session: structuredClone(STAFF) });
+    assert.deepEqual([answer.status, answer.body.success], [200, true]);
+    const stored = Object.values(JSON.parse(fs.readFileSync(path.join(kiosk.folder, 'cache', 'feedback-analysis-cache.json'), 'utf8')).entries).map((entry) => entry.normalizedText);
+    assert.deepEqual(stored, ['the queue was long']);
+    kiosk.remove();
+});
+// <Jun Kai end>

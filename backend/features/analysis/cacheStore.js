@@ -235,6 +235,12 @@ function dropOlderVersions() {
     return dropped;
 }
 
+// The texts of deleted records, as a hash with the time they were cleared. An analysis asks its model for minutes: when it
+// read a text before that time, it must not store it again afterwards. Loading the file or the table must not either
+const cleared = new Map();
+const hashOf = (text) => crypto.createHash('sha256').update(normalizeAnalysisText(text)).digest('hex');
+const mayStore = (text, readAt) => !(cleared.get(hashOf(text)) >= readAt);
+
 // removes the dropped answers from the table; a failure leaves them there (they are never served) and loading goes on
 async function deleteFromTable(keys) {
     try {
@@ -299,6 +305,7 @@ function hydrateFromFile() {
             // Normalise dates if they exist in the file
             if (entry.analyzedAt) entry.analyzedAt = toCustomDateString(entry.analyzedAt);
             if (entry.lastUsedAt) entry.lastUsedAt = toCustomDateString(entry.lastUsedAt);
+            if (!mayStore(entry.normalizedText || entry.sourceText, 0)) return; // <Jun Kai/>
             upsertCacheEntry(entry)
         });
         console.log(`✅ Loaded ${cacheMap.size} feedback analysis cache entr${cacheMap.size === 1 ? 'y' : 'ies'} from file`);
@@ -325,6 +332,7 @@ async function hydrateFromDatabase() {
             if (lastUsedAt instanceof Date) {
                 lastUsedAt = mysqlDate(lastUsedAt);
             }
+            if (!mayStore(row.normalized_text || row.source_text, 0)) return; // <Jun Kai/>
 
             upsertCacheEntry({
                 cacheKey: row.cache_key,
@@ -440,6 +448,7 @@ async function ensureReady() {
             }
             return true;
         })();
+        readyPromise.catch(() => { readyPromise = null; }); // <Jun Kai/> one fault must not stop every later try until the next restart
     }
 
     return readyPromise;
@@ -472,7 +481,8 @@ async function getMany(mode, modelName, texts) {
     return lookup;
 }
 
-async function saveMany(entries) {
+// <Jun Kai/> readAt: when these texts were read from the database (performance.now())
+async function saveMany(entries, readAt = performance.now()) {
     console.debug(`Saving ${entries.length} cache entries`);
     await ensureReady();
 
@@ -489,6 +499,8 @@ async function saveMany(entries) {
         }
         // <Jun Kai/> only one of the three answers is stored; anything else is skipped, never saved as neutral
         if (!SENTIMENTS.includes(entry.sentiment)) return;
+        if (!mayStore(normalizedText, readAt)) return; // <Jun Kai/>
+        cleared.delete(hashOf(normalizedText)); // <Jun Kai/> somebody else has written the same words since
 
         const cacheEntry = createCacheEntry({
             mode,
@@ -613,14 +625,50 @@ module.exports = {
 };
 
 // <Jun Kai start>
-// Removes every cached analysis of these texts (Visitor Data Archive, after the records were deleted) from memory,
-// the JSON file and the table, whatever the storage mode is now: a store the admin switched away from still holds
-// old entries, and switching back to "both" copies them into the other store. Returns how many entries left memory.
-async function purgeTexts(texts) {
+const FILE_TRIES = 3;
+const FILE_WAIT_MS = 100;
+
+// Takes the wanted texts out of the JSON file. '' when they are gone, otherwise the code of the error
+async function clearFile(isWanted) {
+    for (let attempt = 1; ; attempt++) {
+        try {
+            if (storageMode === 'json' || storageMode === 'both') writeCacheToFile();
+            else if (fs.existsSync(CACHE_FILE)) {
+                // database mode: memory came from the table, so filter the file itself (read and write with no await between)
+                let parsed;
+                try { parsed = JSON.parse(fs.readFileSync(CACHE_FILE, 'utf8')); } catch (error) { if (error.code) throw error; }
+                if (!parsed) fs.unlinkSync(CACHE_FILE); // damaged: no storage mode can use it, and it can still hold the texts
+                else {
+                    const isList = Array.isArray(parsed.entries);
+                    const list = isList ? parsed.entries : Object.entries(parsed.entries || {});
+                    const kept = isList ? list.filter((entry) => !isWanted(entry)) : list.filter(([, entry]) => !isWanted(entry));
+                    if (kept.length !== list.length) {
+                        parsed.entries = isList ? kept : Object.fromEntries(kept);
+                        fs.writeFileSync(CACHE_FILE, JSON.stringify(parsed, null, 2), 'utf8');
+                    }
+                }
+            }
+            return '';
+        } catch (error) {
+            if (attempt === FILE_TRIES) return error.code || 'unknown error';
+            await new Promise((resolve) => setTimeout(resolve, FILE_WAIT_MS)); // a virus scanner or a backup may be reading it
+        }
+    }
+}
+
+// Removes every cached analysis of these texts (their records are being deleted, or were) from memory, the JSON file and
+// the table, whatever the storage mode is now: a store the admin switched away from still holds old entries, and
+// switching back to "both" copies them into the other store. Returns how many entries left memory.
+// ask: the query of a transaction, so the table goes with the records or not at all.
+// Throws when a text may still be there. error.cacheFile: only the file still has it, error.code says why.
+async function purgeTexts(texts, ask = (sql, params) => db.pool.promise().query(sql, params)) {
     const wanted = new Set([...(texts || [])].map(normalizeAnalysisText).filter(Boolean));
     if (wanted.size === 0) return 0;
-    // load first: in "both" mode loading rewrites the table from memory, which would bring purged rows back
-    await ensureReady();
+    // load first: in "both" mode loading rewrites the table from memory, which would bring purged rows back. When it cannot
+    // load, the file and the table are cleared all the same
+    await ensureReady().catch(() => {});
+    const now = performance.now();
+    for (const text of wanted) cleared.set(hashOf(text), now);
     const isWanted = (entry) => wanted.has(normalizeAnalysisText(entry && (entry.normalizedText || entry.sourceText)));
     let removed = 0;
     for (const [key, entry] of cacheMap) {
@@ -629,34 +677,22 @@ async function purgeTexts(texts) {
             removed++;
         }
     }
-    try {
-        if (storageMode === 'json' || storageMode === 'both') {
-            writeCacheToFile();
-        } else if (fs.existsSync(CACHE_FILE)) {
-            // database mode: memory came from the table, so filter the file itself (read and write with no await between)
-            const parsed = JSON.parse(fs.readFileSync(CACHE_FILE, 'utf8'));
-            const isList = Array.isArray(parsed.entries);
-            const list = isList ? parsed.entries : Object.entries(parsed.entries || {});
-            const kept = isList ? list.filter((entry) => !isWanted(entry)) : list.filter(([, entry]) => !isWanted(entry));
-            if (kept.length !== list.length) {
-                parsed.entries = isList ? kept : Object.fromEntries(kept);
-                fs.writeFileSync(CACHE_FILE, JSON.stringify(parsed, null, 2), 'utf8');
-            }
-        }
-    } catch (error) {
-        console.debug(`Analysis cache file purge skipped (${error.message})`);
-    }
+    const code = await clearFile(isWanted);
     try {
         const list = [...wanted];
         for (let i = 0; i < list.length; i += 500) {
-            await db.pool.promise().query(`DELETE FROM ${CACHE_TABLE} WHERE normalized_text IN (?)`, [list.slice(i, i + 500)]);
+            await ask(`DELETE FROM ${CACHE_TABLE} WHERE normalized_text IN (?)`, [list.slice(i, i + 500)]);
         }
     } catch (error) {
-        // json mode never creates the table
-        if (error.code !== 'ER_NO_SUCH_TABLE') console.debug(`Analysis cache table purge skipped (${error.message})`);
+        if (error.code !== 'ER_NO_SUCH_TABLE') throw error; // json mode never creates the table
     }
+    if (code) throw Object.assign(new Error(`the file of the stored AI answers could not be changed (${code})`), { code, cacheFile: true });
     return removed;
 }
 
+// For the one who deletes, when the file still has the texts
+const notClearedText = (code) => (code ? `The AI report had stored typed answers, and these could not be cleared (${code}). They may still be in the file ${path.basename(CACHE_FILE)} in the folder backend/cache on the server PC. Delete that file by hand. The next AI report makes a new one.` : '');
+
 module.exports.purgeTexts = purgeTexts;
+module.exports.notClearedText = notClearedText;
 // <Jun Kai end>
