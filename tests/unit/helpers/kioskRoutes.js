@@ -104,7 +104,7 @@ function create({ settings, answer, users = [], mysql } = {}) {
     paths.dataFile = (name) => path.join(folder, 'data', name);
     fs.writeFileSync(paths.dataFile('emailConfig.json'), JSON.stringify({ provider: 'custom', senderEmail: 'kiosk@example.com', custom: { host: 'mail.invalid', port: 587, user: 'nobody', pass: 'none' } }));
 
-    const transport = { sendMail: async (mail) => { kiosk.mails.push(mail); return { messageId: 'test', accepted: [mail.to] }; }, verify: async () => true };
+    const transport = { sendMail: async (mail) => { kiosk.mails.push(mail); return { messageId: 'test', accepted: [mail.to] }; }, verify: async () => { if (kiosk.verify) await kiosk.verify(); return true; } }; // kiosk.verify may refuse or hold a login
     const load = Module._load;
     Module._load = function (request, ...rest) {
         if (request === 'mysql2') return mysql || { createPool: () => standInMysql(kiosk), createConnection: () => standInMysql(kiosk).createConnection(), format };
