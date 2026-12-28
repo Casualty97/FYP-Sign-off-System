@@ -207,8 +207,7 @@ async function sendsToo(answer, before) {
 
 // What is kept of an answer. The emails end "not sent", or begin it, without a login: lookAgain asks the database alone, for every page that gets a kept answer and for the visitor path check
 const keptOf = ({ seen, ...answer }, at) => ({ code: answer.detail.code, status: answer.status, words: answer.status === 'ok' ? WORDS.ready : answer.summary, check: { key: 'email', label: 'Email (SMTP)', latencyMs: null, ...answer }, ...(seen && { seenAt: at }) });
-async function lookAgain(kept = mailAccount.newestCheck(), at = Date.now()) { return kept?.login ? Object.assign(kept, keptOf(await sendsToo(kept.login, kept), at)) : kept; }
-let running = null;
+async function lookAgain(kept = mailAccount.newestCheck(), at = Date.now()) { return kept?.login ? Object.assign(kept, keptOf(await sendsToo(kept.login, kept), at)) : kept; } let running = null;
 let started = 0;
 async function checkEmail(force = false, background = false) {
     const kept = mailAccount.newestCheck();
