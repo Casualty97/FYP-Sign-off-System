@@ -166,9 +166,9 @@ test('while a fault in the answer is still open the sheet asks again too, and te
     const p = aging();
     p.show(row());
     await p.asks[0].ok(readAt(90, { incidents: [fault(null)] }));
-    assert.deepEqual([p.told(), words(p.past()).includes('is not closed')], ['Until 11:30 am.', true]);
+    assert.deepEqual([p.told(), words(p.past()).includes('is not closed')], ['Until 11:30 am. Read at 12:00 pm.', true], '"is not closed" is only so for the time when it was read');
     p.later(3);
-    assert.equal(p.told(), 'Until 11:30 am. Read at 12:00 pm.', '"is not closed" is only so for the time when it was read');
+    assert.equal(p.told(), 'Until 11:30 am. Read at 12:00 pm.', 'the line does not change its length after 2 minutes');
     p.later(5);
     await p.asks[1].ok(readAt(95, { incidents: [fault(T0 + 93 * MIN)] }));
     p.later(60);

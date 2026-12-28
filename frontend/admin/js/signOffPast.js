@@ -369,7 +369,7 @@ const signOffPast = (() => {
     // of the answer, because the clock of this PC can be wrong. old: the answer was read a while ago, so nothing in it is "now"
     function parts(t, around, old = false) {
         const m = momentOf(t), T = m.at, then = thenLines(t, around), after = afterList(t, around, old), { to } = around.data, read = to >= around.at;
-        const end = `Until ${read && !old ? 'now, ' : ''}${clock(to, T)}${read && old ? ', when this was read' : ''}`, since = old && !read && isOpen(around.data) ? ` Read ${at(around.at, T)}.` : '', later = after.some((l) => l.at > to), went = m.kind === 'answered' ? 'the answer went out' : 'the sign off arrived';
+        const end = `Until ${read && !old ? 'now, ' : ''}${clock(to, T)}${read && old ? ', when this was read' : ''}`, since = !read && isOpen(around.data) ? ` Read ${at(around.at, T)}.` : '', later = after.some((l) => l.at > to), went = m.kind === 'answered' ? 'the answer went out' : 'the sign off arrived';
         const how = [`Only what the kiosk had found out by ${of(T, T)} counts here, the time ${went}. What was written down later stands under "What happened after".`,
             after.some((l) => l.id) ? 'Whether a fault was there at this sign off comes from its times. It does not say that one led to the other.' : ''];
         return [{ key: 'then', title: `Known at ${clock(T, T)}`, sub: `What the kiosk had found out when ${went}.`, lines: then, ask: 'How do you know what was known then?', how: how[0] },

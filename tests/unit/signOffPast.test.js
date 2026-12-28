@@ -489,6 +489,7 @@ test('how old the answer of a check of the mail login can be: 5 minutes, or the 
     const rounds = (...list) => looks('database', ...list.map((m) => [m, 'ok'])), fails = [[50], [55]];
     const told = async (health) => { const { s } = await askedFor({ faults: [on(MAILS, 55.75, 50)], health }, rowOf({ email_state: 'failed' })); return [s.during, s.old / MIN]; };
     assert.deepEqual(await told([...rounds(-10, -5, 0, 5, 10, 15, 50, 55), ...looks('email', [10, 'ok'], ...fails)]), [false, 5], 'a round every 5 minutes');
+    assert.deepEqual(await told([...rounds(5, 10 + 20 / 60, 50, 55), ...looks('email', [10 + 20 / 60, 'ok'], ...fails)]), [false, 5], 'the 20 seconds that a round can take are no part of the 5 minutes');
     assert.deepEqual(await told([...rounds(-30, -10, 10, 30, 50, 55), ...looks('email', [-10], [10, 'ok'], ...fails)]), [null, 20], 'every 20 minutes');
     assert.deepEqual(await told([...rounds(-30, -10, 10, 30, 50, 55), ...looks('email', [-10], [30, 'ok'], ...fails)]), [false, 20], 'and one that is surely from after it');
     assert.deepEqual(await told([...rounds(-2, 20, 50, 55), ...looks('email', [20, 'ok'], ...fails)]), [null, 22], 'the PC slept in between');
@@ -1047,7 +1048,7 @@ async function parts(rows, t = rowOf(), now = T + DAY) {
 test('the two parts: each has its own time, the first one stands first, and nothing later stands in it', async () => {
     const faults = [fault([opened(at(-20), 'Wall quiet', { severity: 'critical' })]), since([opened(at(10), 'Database slow'), closed(at(20))], at(-2))];
     const [then, after] = await parts({ ...steady(), faults }, rowOf(MAIL));
-    assert.deepEqual([then.title, then.sub, after.title, after.sub], ['Known at 10:30 am', 'What the kiosk had found out when the answer went out.', 'What happened after', 'Until 11:30 am.']);
+    assert.deepEqual([then.title, then.sub, after.title, after.sub], ['Known at 10:30 am', 'What the kiosk had found out when the answer went out.', 'What happened after', 'Until 11:30 am. Read on Sat 10:30 am.']);
     assert.deepEqual([then.lines, after.lines].map((l) => l.map((x) => x.label)), [['Sign off', 'Fault', 'Database', 'Kiosk server', 'Visitor path', 'Tablets'], ['10:30 am', '10:40 am', '11:30 am', 'Checks']]);
     assert.deepEqual([JSON.stringify(then).includes('Database slow'), JSON.stringify(after).includes('Database slow'), JSON.stringify(then).includes('10:40')], [false, true, false]);
     assert.deepEqual([then.key, after.key, ...['label', 'name', 'text', 'tone'].map((k) => then.lines[1][k])], ['then', 'after', 'Fault', 'Wall quiet', 'Open since 10:10 am.', 'bad']);
