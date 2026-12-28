@@ -1731,6 +1731,7 @@ async function vaStartNotKnown(error) {
     const errorBox = document.getElementById('va-run-error');
     errorBox.textContent = 'It is not known whether the archive started, because the server did not answer. Look at the list of archives before you start it again.';
     errorBox.hidden = false;
+    errorBox.scrollIntoView({ block: 'nearest' }); // small screens show only a part of the window
     if (!vaArchiveDialogShown()) showNotification(errorBox.textContent, 'error');
     await vaLoad();
     if (vaData && vaData.running && vaArchiveDialogShown()) vaShowLive(vaData.running.runId);

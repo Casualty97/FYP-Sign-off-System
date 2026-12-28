@@ -100,7 +100,7 @@ test('the question before a shorter keep time counts every file that this save d
 // the page, with a stand in for the browser. reply(url, method): { status, data }, null for a lost connection, 'cut' for a broken answer
 function page(reply) {
     const parts = {}, notes = [], opened = [];
-    const part = (id) => (parts[id] ||= { id, value: '', textContent: '', innerHTML: '', hidden: false, disabled: false, checked: true, className: '', dataset: {}, open: true, style: {},
+    const part = (id) => (parts[id] ||= { id, value: '', textContent: '', innerHTML: '', hidden: false, disabled: false, checked: true, className: '', dataset: {}, open: true, style: {}, scrollIntoView() { this.seen = true; },
         classList: { toggle() {}, add() {}, remove() {}, contains: (name) => name === 'active' }, setAttribute() {}, removeAttribute() {}, focus() {}, select() {}, addEventListener() {}, querySelectorAll: () => [], querySelector: () => null, closest: () => null });
     const context = vm.createContext({ window: { matchMedia: () => ({ matches: true }) }, console, setTimeout: () => 0, clearTimeout() {}, escapeHtmlSafe: String, showNotification: (text, kind) => notes.push(`${kind}: ${text}`), uiFileProblem() {}, sessionStorage: { getItem: () => 'system_admin' }, uiPill: (kind, text) => text, uiIcon: () => '', uiAlert() {},
         document: { getElementById: part, querySelector: () => null, querySelectorAll: () => [], activeElement: null, addEventListener() {} },
@@ -124,6 +124,7 @@ test('the start of an archive got no answer: the page says that it is not known,
         const quiet = page(() => lost);
         await quiet.start();
         assert.deepEqual([quiet.part('va-run-error').textContent, quiet.part('va-run-error').hidden, quiet.context.loads, quiet.opened], [UNKNOWN, false, 1, []]);
+        assert.equal(quiet.part('va-run-error').seen, true, 'it is brought into view');
 
         const runs = page(() => lost);
         runs.context.running = true;
