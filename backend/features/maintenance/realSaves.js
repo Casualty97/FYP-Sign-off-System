@@ -121,12 +121,12 @@ const foundLater = (r) => (r.save === 'saved' ? ['error', 'saved_late', 'save_un
 
 async function others({ run, own, at, until, now, savedAlone = here.savedAlone, held = here.held, recording = here.recording }) {
     try {
-        const to = Math.min(now, until), isOwn = (r) => r.id === own.id || (r.server === own.server && r.t === msOf(own.received_at));
+        const to = Math.min(now, until), isOwn = (r) => r.server === own.server && r.t === msOf(own.received_at); // a late save gives it a new row
         // while the hour is not over, a row ahead of now shows that the clock was set back
         const [early, late] = await Promise.all([run(BEFORE_SQL, [new Date(at)]), run(AFTER_SQL, [new Date(at), new Date(to < until ? now + EVER_MS : until)])]);
-        const ahead = late.length > 0 && to < until && msOf(late[0].received_at) > now + AHEAD_MS, full = late.length >= WINDOW_MAX;
+        const ahead = late.length > 0 && msOf(late[0].received_at) > now + AHEAD_MS, full = late.length >= WINDOW_MAX;
         const rows = onceEach([...late, ...early]).map((r) => ({ ...r, t: msOf(r.received_at), save: saveState(r) })).filter((r) => !isOwn(r));
-        return { before: await beforeIt(rows.filter((r) => r.t <= at)), after: ahead ? unread('clock') : full ? unread('read') : await afterIt(rows.filter((r) => r.t <= to)) };
+        return { before: await beforeIt(rows.filter((r) => r.t <= at)), after: ahead ? unread('clock') : full ? unread('read') : await afterIt(rows) };
 
         async function beforeIt(all) {
             const open = (r) => foundLater(r) && r.t + STILL_MS > at, known = (r) => (r.save === 'saved' ? !open(r) && (msOf(r.committed_at) ?? endOf(r)) <= at : endOf(r) <= at);

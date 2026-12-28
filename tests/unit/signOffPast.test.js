@@ -193,12 +193,13 @@ test('each part that cannot be read is told on its own, and the others stay', as
     assert.deepEqual(await without('FROM incidents'), [false, false, false, false, true]);
 });
 
+const lost = (t) => ({ id: 500 + nextId++, server: 'main', received_at: new Date(t), outcome: 'error', feedback_id: null, line_ms: 5, gate_ms: 2, save_ms: 40, reply_ms: 3, committed_at: null }); // another sign off that was not saved
 test('the answer has the other sign offs that were not saved, up to its moment and in the hour after it, and null when that read failed', async () => {
-    let id = 500;
-    const lost = (t, more = {}) => ({ id: id++, server: 'main', received_at: new Date(t), outcome: 'error', feedback_id: null, line_ms: 5, gate_ms: 2, save_ms: 40, reply_ms: 3, committed_at: null, ...more }), part = (o) => o && [o.before, o.after].map((x) => [x.state, x.why, x.n]);
+    const part = (o) => o && [o.before, o.after].map((x) => [x.state, x.why, x.n]);
     const others = [lost(at(-9)), lost(at(-3)), lost(at(4)), lost(at(59)), lost(at(61))], of = async (rows, options) => part((await around(rows, options)).data.others);
     assert.deepEqual(await of({ others }), [['unsaved', null, 2], ['unsaved', null, 2]]);
     assert.deepEqual(await of({ others: others.slice(0, 3) }, { now: at(20) }), [['unsaved', null, 2], ['unsaved', null, 1]]);
+    assert.deepEqual(await of({ others }, { now: at(20) }), [['unsaved', null, 2], ['unread', 'clock', 0]], 'one that came in 39 minutes ahead of now');
     assert.deepEqual(await of({ others, alone: [at(-5)] }), [['unsaved', null, 1], ['unsaved', null, 2]], 'a saved feedback without a journey ends the row');
     assert.deepEqual(await of({}), [['none', null, 0], ['none', null, 0]], 'its own row is no other one');
     // the journeys of that time, and the feedback that is only needed when one was not saved
@@ -1320,6 +1321,19 @@ test('the title of the second part says in one line what its lines say, and neve
     // nobody knows whether it was saved, one that was found saved later, and one that was refused, which its own answer said already
     const own = async (more) => { const t = rowOf(more); return plain(page.past.parts(t, (await words(steady(), t)).answer))[1].short; };
     assert.deepEqual([await own({ ...FAILED, outcome: 'save_unknown' }), await own({ outcome: 'error' }), await own({ ...FAILED, outcome: 'daily_limit' })], ['whether this sign off was saved is not known', 'this sign off was saved all the same, and no fault was found', 'no fault was found']);
+});
+
+test('the title of the second part with faults, checks and other sign offs together', async () => {
+    const short = async (rows, more = {}, now) => (await parts({ ...steady(), ...rows }, rowOf(more), now))[1].short, two = { others: [lost(at(3)), lost(at(4))] }, UNREAD = { broken: ['received_at >'] };
+    assert.deepEqual([await short({ ...two, faults: NEW(1) }), await short({ ...UNREAD, faults: NEW(1) }), await short({ ...UNREAD, faults: NEW(1) }, SPOIL)],
+        ['1 fault was found, and 2 sign offs were not saved', '1 fault was found, and the other sign offs could not be read', 'the email failed, and 1 fault was found'], 'what could not be read goes first when the line is too long');
+    assert.equal((await parts({ ...steady(-18, 12), ...two, faults: NEW(1) }, rowOf(), at(14)))[1].short, '1 fault was found so far, and 2 sign offs were not saved', 'how far it was read stands there once');
+    assert.equal(await short({ ...two, health: [...steady().health, ...looks('kiosk', [5], [10])] }), '2 sign offs were not saved, and checks failed');
+    // a look that belongs to a fault that is told is no line of its own, and the mail login has its own line under "Email"
+    const looked = async (rows) => (await words({ ...steady(), ...rows })).after.filter((l) => /needed a look/.test(l)), SLOW = [5, 10].map((m) => check(at(m), 'warn')), MAIL = runs('mail', [5, 'warn'], [10, 'warn']);
+    assert.deepEqual([await looked({ health: [...steady().health, ...SLOW] }), await looked({ health: [...steady().health, ...SLOW], faults: [on({ detector: 'services', kind: 'slow', subject: 'database' }, 9, 4)] })], [['Database | 2 checks needed a look. The last one ran at 10:40 am.'], []]);
+    assert.deepEqual([(await looked({ walks: MAIL })).length, await looked({ walks: MAIL, faults: [on({ detector: 'services', kind: 'down', subject: 'email' }, 9, 4)] })], [1, []]);
+    assert.deepEqual(await looked({ health: [...steady().health, ...looks('email', [5, 'warn'])] }), []);
 });
 
 test('a usual day is one line: only when no fault was open, none was found, no check is missing and both parts were read', async () => {

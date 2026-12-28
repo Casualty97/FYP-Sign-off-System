@@ -67,7 +67,7 @@ test('nothing in the first part was only known later', async () => {
     // each row came before the answer. name, the row, what the first part says, what the second one says
     for (const [name, row, before, after] of [
         ['a save that failed before it', error(T - 47), [1, 0], 'none'], ['one that failed 1 ms after it', error(T - 46), 'none', [1, 0]],
-        ['one that was saved in the ms of the answer', saved(T - 67), 'saved', 'none'],
+        ['one that was saved in the ms of the answer', saved(T - 67), 'saved', 'none'], ['and a ms later', saved(T - 66), 'none', 'none'],
         // nobody saw its end: from 30 seconds on Maintenance says that it is not on record
         ['one whose screen had left, 30 seconds before', left(T - 30 * SEC), [1, 1], 'none'], ['and less than that', left(T - 30 * SEC + 1), 'none', [1, 1]],
         // the server looks for the end of a commit for 15 minutes, and the row does not say when it was found
@@ -107,6 +107,7 @@ test('a saved feedback without a journey counts on both sides', async () => {
     const left3 = async (rows, alone) => { const { after: a } = await look(rows, { alone }); return [a.n, a.unknown, a.warns, (Date.parse(a.first) - T0) / MIN, (Date.parse(a.last) - T0) / MIN]; };
     assert.deepEqual([await left3([error(at(10)), left(at(20))], [at(20, 30)]), await left3([left(at(10)), error(at(20))], [at(10, 30)])], [[1, 0, false, 10, 10], [1, 0, false, 20, 20]]);
     assert.deepEqual([await left3([left(at(10)), left(at(20))], [at(10, 30)]), await left3([left(at(10)), left(at(20)), error(at(30))], [])], [[1, 1, false, 20, 20], [3, 2, true, 10, 30]]);
+    assert.deepEqual(await left3([left(at(10)), left(at(10, 5))], [at(10, 30)]), [1, 1, false, 10, 10], 'one feedback is only one of the two');
     assert.deepEqual(await left3([error(at(5)), error(at(6)), left(at(10)), error(at(20))], [at(10, 30)]), [3, 0, false, 5, 20], 'the saved one stands between them, so they are not in a row');
     const asked = [];
     await look([saved(at(-5)), saved(at(5))], { asked });
@@ -117,7 +118,7 @@ test('what is not known is never none', async () => {
     const young = { now: at(20) };
     assert.deepEqual(await both([], { ...young, held: [at(5)] }), ['none', 'waiting']);
     assert.deepEqual(await both([], { ...young, held: [at(19, 31)] }), ['none', 'none'], 'one that came less than 30 seconds ago still has time');
-    assert.deepEqual(await both([], { held: [at(-3)] }), ['waiting', 'none']);
+    assert.deepEqual([await both([], { held: [at(-3)] }), await both([saved(at(-4))], { held: [at(-3)] })], [['waiting', 'none'], ['waiting', 'none']]);
     assert.deepEqual(await both([saved(at(-2))], { held: [at(-3)] }), ['saved', 'none'], 'a later one was saved');
     const told = (await look([error(at(3))], { ...young, held: [at(5), at(6)] })).after;
     assert.deepEqual([told.state, told.n, told.why], ['unsaved', 1, 'waiting']);
@@ -220,6 +221,8 @@ test('in words, when it is not known: the title says so, and never "no fault"', 
     assert.deepEqual(await before('waiting'), ['', 'the sign offs before it are not known', 'no fault was found', 'Some sign offs before it are not in the record yet, so whether they were saved is not known.']);
     assert.deepEqual(await before('old'), ['', 'the sign offs before it are no longer kept', 'no fault was found', 'The sign offs before it are no longer kept.']);
     // the same words only once
+    const part = await sheet([], { got: null, data: { snaps: null } });
+    assert.deepEqual([part.then, part.after], ['the sign offs before it could not be read', 'the other sign offs could not be read']);
     const lost = await sheet([], { got: null, data: { incidents: null, health: null, walks: null, snaps: null, oldest: {} } });
     assert.deepEqual([lost.then, lost.after], ['the faults and the sign offs before it could not be read', 'the faults and the other sign offs could not be read']);
 });
