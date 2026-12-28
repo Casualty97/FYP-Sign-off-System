@@ -483,7 +483,7 @@ test('the page sends what its two windows showed', async () => {
     const closed = [];
     let loads = 0;
     page.vaLoad = () => { loads++; };
-    page.vaCloseDialog = (id, then) => { closed.push(id); if (then) then(); };
+    page.vaCloseDialog = (id, then) => { if (!part(id).open) return; closed.push(id); if (then) then(); };
     vm.runInContext("vaRuns = [{ id: 1, status: 'done', file: { name: 'a.zip' } }]; vaData = { settings: { leaves: 'initials' }, due: {} }; vaRunCriteria = () => ({ types: ['feedback'], feedbackBefore: '2021-01-01', includePhotos: true }); vaCriteriaProblem = () => '';", page);
     const last = (start) => sent.filter(([name]) => name.startsWith(start)).at(-1)[1];
     const quiet = () => wait(20);
@@ -537,6 +537,15 @@ test('the page sends what its two windows showed', async () => {
     assert.deepEqual([said, part('va-delete-error').hidden, part('va-delete-password').value, closed.slice(before[1]), loads - before[0]], [['This archive file was deleted a moment ago.'], true, '', ['va-delete-dialog'], 1]);
     page.vaCloseDialog = close;
     assert.equal(loadedFirst, true, 'the list is new before the window closes, so the keyboard focus does not go to a button that is gone');
+    // staff close the window while the list loads: the reason is said all the same
+    const load = page.vaLoad;
+    page.vaLoad = async () => { dialog.open = false; };
+    said.length = 0;
+    part('va-delete-password').value = 'made up';
+    await page.vaSubmitDelete({ preventDefault() {} });
+    assert.deepEqual(said, ['This archive file was deleted a moment ago.']);
+    Object.assign(page, { vaLoad: load });
+    dialog.open = true;
     // a new window does not send what the one before said
     page.vaOpenDelete(1);
     part('va-delete-password').value = 'made up';
