@@ -5,7 +5,9 @@
 // How the lines about sending begin. The note that an email went out and a stored address that cannot be read are something else
 const EMAIL_LINES = ['Failed to send email:', 'Error details:', 'Email transporter not initialized', 'Invalid email address:', 'Email service test failed:', 'Error sending Lost & Found alert email:', 'Error sending an admin account email:',
     'Error sending badge email:', 'Thank-you email failed:', 'Thank-you email exception:', 'Error sending email:', 'Error testing email:', 'The email could not be sent again:', 'Password reset email to account'];
-const ROOM = ['ENOSPC', 'ER_DISK_FULL', 'ER_RECORD_FILE_FULL'], UPDATE = ['ER_NO_SUCH_TABLE', 'ER_BAD_FIELD_ERROR'];
+const ROOM = ['ENOSPC', 'ER_DISK_FULL', 'ER_DISK_FULL_NOWAIT', 'ER_RECORD_FILE_FULL', 'EE_DISK_FULL'], UPDATE = ['ER_NO_SUCH_TABLE', 'ER_BAD_FIELD_ERROR'];
+// The same in words, because the codes 1026 and 1030 of MySQL stand for many faults: only the number 28 is a full drive. Never behind a quote, which can hold the text of a visitor, or the answer of a mail server
+const FULL = new RegExp(`^(?!.*: [45]\\d\\d[ -])(?:(?:[^"'\`\\n]|(?<=\\w)'(?=\\w))*(?:: |\\] |\\())?(?:(?:${ROOM.join('|')})\\b|no space left on device|There is not enough space on the disk|Got error 28\\b|The table '[^'\\n]*' is full|Create table/tablespace '[^'\\n]*' failed, as disk is full|(?:Error|Can't) [^:"\`\\n]*'[^'\\n]*' \\((?:OS )?errno:? 28\\b)`, 'i');
 // MySQL refuses the login or has no connection left (as in maintenance/guideDatabaseDown.js), stops, or needs too long for a question
 const DATABASE = ['ER_ACCESS_DENIED_ERROR', 'ER_DBACCESS_DENIED_ERROR', 'ER_NOT_SUPPORTED_AUTH_MODE', 'ER_ACCESS_DENIED_NO_PASSWORD_ERROR', 'ER_MUST_CHANGE_PASSWORD', 'ER_ACCOUNT_HAS_BEEN_LOCKED', 'ER_HOST_NOT_PRIVILEGED',
     'ER_CON_COUNT_ERROR', 'ER_TOO_MANY_USER_CONNECTIONS', 'ER_USER_LIMIT_REACHED', 'ER_BAD_DB_ERROR', 'ER_HOST_IS_BLOCKED', 'ER_OUT_OF_RESOURCES', 'ER_CANT_CREATE_THREAD', 'ER_SERVER_SHUTDOWN', 'ER_SERVER_OFFLINE_MODE',
@@ -13,7 +15,7 @@ const DATABASE = ['ER_ACCESS_DENIED_ERROR', 'ER_DBACCESS_DENIED_ERROR', 'ER_NOT_
 // event: as core/log.js keeps it. An older line has no code of its own, but its text can begin with one ("ER_NO_SUCH_TABLE: ...")
 function partOf(event) {
     const text = String(event.message || '').replace(/^[^A-Za-z]+/, ''), code = event.code || /^(?:Error: )?([A-Z][A-Z0-9_]{2,60}):/.exec(text)?.[1] || '';
-    if (ROOM.includes(code)) return 'room'; // also while an email is sent: the full drive is the cause
+    if (ROOM.includes(code) || FULL.test(text)) return 'room'; // also while an email is sent: the full drive is the cause
     if (EMAIL_LINES.some((start) => text.startsWith(start))) return 'email'; if (UPDATE.includes(code)) return 'update';
     // the kiosk's own words for it (core/readGuard.js and answerLimit.js). The mail server and others have the same code
     if (code === 'ETIMEDOUT' && /(?:^|: )(?:The database (?:does not answer|did not answer|has not yet answered)|MySQL gave no answer)/.test(text)) return 'database';
@@ -25,7 +27,7 @@ function partOf(event) {
 function kindsOf(events) {
     const { templateOf, firstLine } = require('./detectors'), seen = new Map(), kinds = new Map(); // here, because detectors.js uses this file too
     for (const event of [...events].sort((a, b) => (a.at > b.at) - (a.at < b.at))) {
-        const first = firstLine(event.message), key = `${first.replace(/\d/g, '0')}\n${event.code} ${event.fatal}`; // a flood has 50,000 lines: those that differ only in their digits are cleaned once
+        const first = firstLine(event.message), key = `${first.replace(/\d/g, '0')}\n${event.code} ${event.fatal} ${first.includes(' 28')}`; // a flood has 50,000 lines: those that differ only in their digits are cleaned once, but the number 28 is a full drive
         if (!seen.has(key)) {
             const kind = { line: templateOf(first), count: 0, part: partOf(event), at: 0, code: null }, name = `${kind.part} ${kind.line}`; seen.set(key, kinds.get(name) || kinds.set(name, kind).get(name));
         }
