@@ -406,6 +406,8 @@ function createEngine({ store, detect, now = () => new Date(), settings, load, a
             }
             if (!test && startsWithAny(held, incident.fingerprint)) {
                 asBefore(incident);
+                const words = says[incident.fingerprint] ? toldNow(incident, says[incident.fingerprint]) : {};
+                if (words.title) await store.update(incident.id, words);
                 if (incident.fingerprint === 'drift:rising:disk') unlooked = ms(at);
                 continue;
             }

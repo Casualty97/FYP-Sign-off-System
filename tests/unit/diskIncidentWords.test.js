@@ -138,13 +138,20 @@ test('an incident that only stays open is told by the pages as well, and one tha
     assert.deepEqual(bad.slice(0, 2), []);
 
     const store = memoryStore(), row = { state: 'ok', still: [RISE] }, words = { title: 'Disk use is 80 %', explanation: 'As before.', evidence: { value: 80 } };
-    let writes = 0, anomalies = [{ detector: 'drift', kind: 'rising', subject: 'disk', fingerprint: RISE, severity: 'warn', ...words }], says = { [RISE]: words };
-    const engine = createEngine({ store: { ...store, update: (id, fields) => { if (fields.title) writes++; return store.update(id, fields); } }, now: () => new Date(SAT), settings: () => ({ enabled: true }), load: async () => ({}), detect: () => ({ anomalies, says, ...row }) });
+    let writes = 0, now = SAT, anomalies = [{ detector: 'drift', kind: 'rising', subject: 'disk', fingerprint: RISE, severity: 'warn', ...words }], says = { [RISE]: words };
+    const engine = createEngine({ store: { ...store, update: (id, fields) => { if (fields.title) writes++; return store.update(id, fields); } }, now: () => new Date(now), settings: () => ({ enabled: true }), load: async () => ({}), detect: () => ({ anomalies, says, ...row }) });
     const checks = async (n) => { for (let i = 0; i < n; i++) await engine.tick(); const [i] = await store.listOpen(); return [writes, i.title, i.evidence.value, i.evidence.most]; };
     assert.deepEqual(await checks(3), [0, 'Disk use is 80 %', 80, undefined]);
     anomalies = [];
     assert.deepEqual(await checks(3), [0, 'Disk use is 80 %', 80, undefined], 'also when it only stays');
     says = { [RISE]: { ...words, title: 'Disk use is 70 %', evidence: { value: 70 } } };
     assert.deepEqual(await checks(3), [1, 'Disk use is 70 %', 70, 80]);
+    // the first hours after a long break: nothing is found and nothing is seen again, but the words are the ones of now
+    const seen = (await store.listOpen())[0].last_seen_at;
+    says = { [RISE]: { title: 'Disk may be full in about 9 days', explanation: 'Too few.' } };
+    Object.assign(row, { still: [], held: [RISE] });
+    now += DAY;
+    assert.deepEqual(await checks(2), [2, 'Disk may be full in about 9 days', 70, 80]);
+    assert.equal((await store.listOpen())[0].last_seen_at, seen);
 });
 // <Jun Kai end>

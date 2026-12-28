@@ -516,8 +516,12 @@ function diskRise({ disk, series, now, sensitivity }) {
 function detectDrift({ series, metric, now, sensitivity, disk }) {
     const points = clean(series || []);
     const need = metric === 'disk' ? diskRise({ disk, series: points, now, sensitivity }) : { soon: true };
+    // how an open rise of the disk is told while the averages do not show it: the time of the pages, and after a long break that they are too few
+    const few = !points.length || points.length < MIN_DRIFT_POINTS || points[points.length - 1].t - points[0].t < DAY;
+    const told = () => ({ 'drift:rising:disk': !points.length || !need.text || (need.soon && !need.full) ? undefined : { title: need.full ? `Disk may be full in ${need.full}` : 'Disk use went up before a break in the readings',
+        explanation: `${few ? 'The averages since the break in the readings are too few to show whether the rise goes on.' : 'The averages of disk use show no clear rise any more.'} The newest one is ${saidPct(points[points.length - 1].v)}.${need.text}` } });
     // the first hours after a long time with the PC off: an open rise of the disk is only closed by what these hours show
-    const early = metric === 'disk' && !need.calm && !need.none ? { held: ['drift:rising:disk'] } : {};
+    const early = metric === 'disk' && !need.calm && !need.none ? { held: ['drift:rising:disk'], says: told() } : {};
     if (!points.length) return { ...noData(`No ${label(metric)} averages yet`), ...early };
     if (points.length < MIN_DRIFT_POINTS) return { ...learning(`Needs ${MIN_DRIFT_POINTS} averages to see a trend (has ${points.length})`), ...early };
     const values = points.map((p) => p.v);
@@ -538,11 +542,10 @@ function detectDrift({ series, metric, now, sensitivity, disk }) {
     const slopePerHour = fit ? fit.slope * HOUR : 0;
     const last = values[values.length - 1];
     const floor = DRIFT_FLOORS[metric] === undefined ? 70 : DRIFT_FLOORS[metric];
-    const stays = (says) => ({ state: 'ok', still: ['drift:rising:disk'], says: { 'drift:rising:disk': says } });
+    const stays = (says) => ({ state: 'ok', still: ['drift:rising:disk'], says });
     // averages of less than a day are too short for this sum to show a slow rise
     if (s <= h || slopePerHour <= 0 || last < floor) {
-        if (metric !== 'disk' || !(need.soon || (!need.calm && points[points.length - 1].t - points[0].t < DAY))) return null;
-        return stays(need.full ? { title: `Disk may be full in ${need.full}`, explanation: `The averages of disk use show no clear rise any more. The newest one is ${saidPct(last)}.${need.text}` } : undefined);
+        return metric === 'disk' && (need.soon || (!need.calm && few)) ? stays(told()) : null;
     }
     if (!need.soon && need.calm) return null;
     if (need.stale) return { ...noData('No disk sample for more than a day'), held: ['drift:rising:disk'] };
@@ -552,7 +555,7 @@ function detectDrift({ series, metric, now, sensitivity, disk }) {
         metric, value: round1(last), shape: rise.shape, ...said.facts,
         cusum: round1(s), limit: round1(h), unit: '%', points: thin(points)
     });
-    return need.soon ? found : stays(found);
+    return need.soon ? found : stays({ 'drift:rising:disk': found });
 }
 
 // What the disk text says about the growth: the last week against the days before it, the jumps that count as growth, and

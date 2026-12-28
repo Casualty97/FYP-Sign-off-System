@@ -259,6 +259,14 @@ test('after 10 days with the PC off an open incident waits for what the first ho
     assert.deepEqual([0, 1, 2].map((hours) => told(back(hours, 0))), [HELD, HELD, HELD], 'less than 3 hours show nothing yet');
     assert.deepEqual(told(back(5, 0)), CLOSES);
     assert.deepEqual([told(back(5, 12)), told(back(13, 12)), told(back(13, 6))], [HELD, STAYS, STAYS], 'it goes on, and the few new averages do not show a rise yet');
+    // until then it is told by the time of the pages, and it says why
+    for (const [world, soon] of [[back(1, 0), false], [back(5, 12), true], [back(13, 12), true]]) {
+        const { title, explanation, evidence } = detect(world).says[RISE], { left } = answer(world);
+        assert.match(explanation, /^The averages since the break in the readings are too few to show whether the rise goes on\. The newest one is \d\d(\.\d)? %\. /);
+        assert.ok(explanation.includes(left.text), `${explanation} | ${left.text}`);
+        assert.equal(title, soon ? `Disk may be full in ${left.text}` : 'Disk use went up before a break in the readings');
+        assert.equal(evidence, undefined);
+    }
 });
 
 test('a disk that is cleaned every week is no alarm on its way up to the next clean up', () => {
