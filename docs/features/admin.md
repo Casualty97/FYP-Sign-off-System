@@ -5,7 +5,7 @@
 **Where the code is**
 
 - backend/features/admin/routes.js: the former adminRoutes.js, 8.7k lines, still one file
-- frontend/admin/admin.html, admin.css, js/core.js, js/navigation.js, js/init.js, js/dashboard.js
+- frontend/admin/admin.html, admin.css, js/core.js, js/navigation.js, js/init.js, js/dashboard.js, js/unsaved.js
 
 **What it does**
 
@@ -121,6 +121,52 @@ Now a save sends, next to the new values, a list called `seen`: what each settin
 - Not covered: the 2D and 3D display settings of the tree and the wall layout. They have a save of their own that still sends their whole group. When a value was saved that way and somebody else sets it back to exactly the old one, the next shared save of the same page brings it back without a question. The Questions page is not covered here either.
 
 Tests: tests/unit/olderPage.test.js.
+
+## Typed settings are not lost without a question (26 Dec 2026)
+
+Until 26 Dec 2026 a click on another page of the menu threw away what was typed and not saved, on most pages without a word. A refresh and a closed tab did the same. Now `frontend/admin/js/unsaved.js` asks, in the same way on every page.
+
+What the admin sees:
+
+- The menu, Back, Forward and an address with # ask "Leave without saving?" and name what is not saved. "Stay" is the default and has the keyboard. It keeps the values, the place on the page and the address. "Leave without saving" opens the page that was clicked.
+- A refresh and a closed tab ask with the question of the browser.
+- Logout, and "Sign out now" in the warning before the sign out, ask too. The end of a session, a sign out by the server and a role that may not open the page any more never wait for an answer.
+- Reset, Refresh and Reload ask "Discard your changes?", with the words of Discard on Tree Settings.
+- Nothing is asked when nothing differs: a value that was changed back, a value that the page filled in, a search, a filter, a folded part or a preview.
+
+How a typed value is told apart from a loaded one: the page keeps a list of what it wrote into its own fields last (`unsavedBase`). It is made when the page opens, after each load and after a save that worked. A field that holds something else than its value in that list was changed by a person. Events are not counted, so a value that was changed back is no change.
+
+- A load that ends late puts the saved values only where nobody typed. What was typed in the meantime goes back on top of them (`unsavedAfter`, and `unsavedFill` for the functions that fill many fields at once). The load and save functions of the 2D and 3D tree are watched from outside and not changed (`unsavedAround`).
+- While a save is on its way the values are not saved yet, so leaving asks. `unsavedSent()` notes what a save sends. Only when the server says yes is that the new list. What is typed after the click on Save stays a change.
+- The forms that fill themselves again after a save are locked until it ends: Visitor Data Archive, the drawers of Maintenance and System Hardware, and the name of a tablet.
+- A save of Kiosk Settings that finds no change puts the fields back, and then nothing is asked. That is the case after a space at the end of a text, or after a number was emptied.
+- The page that is open already just stays when its menu link is clicked again. Before, that loaded it again and dropped what was typed.
+- After a save the fields of Tree Settings show what the server kept: 500 for 600 leaves, 10000 for a fall time of 20007, and 30 for each later stage that was lower than a new 30 for stage 1. What was typed after the click on Save stays and counts as not saved. While an older load of the 3D settings is still on its way, the typed value stays too, because nobody can tell its answer from the one of the save. A value that is set back to the old one while the save runs is a change again.
+- A time and its unit count as one setting. 60 minutes come back as 1 hour, so the page takes both or keeps both. Else "1 minutes" would stand there, and the next save would send it.
+- What is put back is put back letter by letter, with the marked text. So 0.0 can still become 0.05, and a new word replaces a marked title, also when an answer comes in between.
+- Two times go to the server as it rounds them: "A leaf stays light for" and "Time at the bottom middle". Else the Save bar would name them for ever after they were saved.
+- "Maximum Visible Leaves" is saved by the 2D form and then again by the 3D form, which allows 500 at most. The page remembers the last of the two, so the next save does not say that somebody else changed it.
+- A leaf picture that was picked and not saved stays picked when the lists of pictures are drawn again, after another save, after an upload and after a save that the server refused.
+- A save of the leaf area of the 3D tree has two steps. When the server refuses the second one, "Maximum Visible Leaves" and "Time at the bottom middle" stay not saved, although the first answer already filled the form again.
+- The mouse wheel over a number with the keyboard in it scrolls the page. Chrome would count the number up or down, and then the page would ask about a change that nobody wanted to make. The field is read only for that moment, so it keeps the keyboard, and the arrow keys still count. The next key ends that moment, so no digit gets lost.
+- A music file for the 3D tree is saved at once when it is uploaded, picked with Use or deleted, so it is no change. Another choice of music that was not saved stays when a file is deleted. The same goes for "Turn on sound", when the server took it. When the saved file is gone, the page shows the built in music and asks nothing.
+- The password fields of Mail Account say `new-password`. Without that, a browser with a saved admin login filled them by itself after a refresh, and the page counted it as typed.
+- A saved text can hold the line breaks of Windows. A text field cannot, so both sides are compared without that difference.
+
+| Page | What is compared |
+|---|---|
+| Kiosk Settings, Photo Timer, Start Screen Text, Feedback QR Code, Mail Account, the AI cache choice, the VIP name, the name of a tablet, the name of a theme | the fields. A VIP name that is on the list already is no change, and neither is an empty box |
+| Badge Emails | the texts of every badge, also of the ones that are not open |
+| Tree Settings | the sections, as its Save bar names them, the places of the boxes on the wall (not which box is picked), the name for a new view and a file address for the wall. A title that differs only in capital letters is a change. Before, the Save bar did not see it, so it could not be saved |
+| Style & Theme | the colours that every page shows with these settings |
+| Questions, Photo Overlays, Visitor Data Archive, Asset settings, the drawers of Maintenance and System Hardware | their own check of the form |
+| Windows with a form (users, assets, the policy) | the fields. The menu is out of reach while one is open, so this counts for a refresh, a closed tab and "Sign out now" |
+
+A new page with fields needs one line in `UNSAVED_PAGES`. When it has a save, it also needs `const saved = unsavedSent();` where the save reads the fields, and `saved();` where the server said yes. unsaved.js stays the last script of admin.html, because it watches functions of the other files.
+
+Not covered: a drawer or a window that is closed with X, Cancel or Escape drops its text as before. A box of the wall layout that was moved stays where it is after "Leave without saving", and the page asks about it again. A value that is set back while the save runs is not asked about until that save has ended.
+
+Tests: tests/unit/unsavedValues.test.js.
 
 ## Login: show password and "keep me signed in" (12 Nov 2026, supervisor meeting 04)
 - The eye button inside the password field shows or hides the password (aria-pressed, the label says what it does).

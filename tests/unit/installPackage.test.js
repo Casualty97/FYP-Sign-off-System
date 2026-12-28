@@ -225,4 +225,17 @@ test('the package files the build adds exist and the install command files keep 
     assert.equal(runtime.node.version.split('.')[0], nvmrc.split('.')[0], 'the packed Node.js is the version in .nvmrc');
     assert.match(runtime.mysql.version, /^8\.4\.\d+$/);
 });
+
+test('the data export looks for the same states of a running archive that the archive itself writes', () => {
+    const read = (...parts) => fs.readFileSync(path.join(__dirname, '..', '..', ...parts), 'utf8');
+    const names = (text) => [...text.matchAll(/'([a-z]+)'/g)].map((m) => m[1]).sort();
+    const written = /const ACTIVE_STATUSES = \[([^\]]+)\]/.exec(read('backend', 'features', 'archive', 'visitorRunner.js'));
+    const asked = /status NOT IN \(([^)]+)\), 'ended'/.exec(read('scripts', 'install', 'package', 'KioskData.ps1'));
+    assert.ok(written && asked, 'both lists are found');
+    assert.equal(names(written[1]).length, 3);
+    assert.deepEqual(names(asked[1]), names(written[1]));
+    const held = /const NAME = "([^"]+)"/.exec(read('backend', 'features', 'archive', 'runLock.js'));
+    const looked = /\$ArchiveRunName = "([^"]+)"/.exec(read('scripts', 'install', 'package', 'KioskData.ps1'));
+    assert.equal(looked[1], held[1], 'the name that a working server holds in MySQL');
+});
 // <Jun Kai end>

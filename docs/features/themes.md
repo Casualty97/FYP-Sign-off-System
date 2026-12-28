@@ -20,7 +20,7 @@ Colour themes for the admin page itself, saved per admin user.
 - Colours from storage or a saved theme only reach the page as plain #hex values (themeSafeColor), and theme names are shown as text.
 - The server has the same rule since 28 Dec 2026 (isThemeColour in backend/features/admin/routes.js), and spaces around a colour do not matter on either side: a theme with any other colour is not saved, and one that was saved before comes back without that colour, so the page uses its default there. Before, a number as the colour of a menu row stopped the page of its account at every refresh.
 - Known gap: the colours of a page are not mapped onto the new card look of the redesigned pages yet (their own selectors still name the old classes), so a page with its own colours only changes where old elements remain. Mapping the theme onto the new look is a separate step. The three old class names that the new page reuses (.theme-settings-form, .theme-group-title, .theme-preview) were taken out of the lists, so a dark card colour never paints the editor behind its dark text.
-- Opening the page loads the stored colours again, so changes that were not saved are dropped and nothing says unsaved any more. "Use it now" on a new theme applies it at once, like Apply.
+- Opening the page loads the stored colours again, so changes that were not saved are dropped and nothing says unsaved any more. Leaving the page with such changes asks first (docs/features/admin.md). A colour that was changed back is no change. A starter theme asks before it replaces such changes, as Apply does. "Use it now" on a new theme applies it at once, like Apply.
 
 **A theme on the new look (option A, "tinted glass", picked by the team 26 Nov 2026)**
 

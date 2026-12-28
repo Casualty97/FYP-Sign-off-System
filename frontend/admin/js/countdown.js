@@ -142,6 +142,7 @@ async function saveTimerCountdownSetting() {
 
     saveBtn.disabled = true;
     setTimerButtonText(saveBtn, 'Saving'); // <Jun Kai/>
+    const saved = unsavedSent(); // <Jun Kai/>
 
     try {
         console.log('💾 Attempting to save countdown:', value);
@@ -175,6 +176,7 @@ async function saveTimerCountdownSetting() {
         
         // Update original value in dataset
         input.dataset.originalValue = String(value);
+        saved(); // <Jun Kai/>
         
         // Re-validate (will disable save button since values now match)
         validateTimerCountdown();
