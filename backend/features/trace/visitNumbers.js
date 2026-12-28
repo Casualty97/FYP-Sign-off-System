@@ -9,7 +9,8 @@
 // that is not saved yet can be the same visitor who corrected a letter, or the next one of a family: its number ends with "?".
 // To know a visitor again only hashes are kept, in memory, with a key made new at each start: until the sign off is saved, for
 // a day at most, and for 500 sign offs at most. When all 500 places are taken a new one gets no number.
-// Nobody waits for a number: the name and the email take some microseconds, and the photo is read beside the save.
+// Nobody waits for a number: the name and the email take some microseconds, and the photo is read beside the save. The row of the
+// tap waits for the photo 5 seconds at most, so a drive that hangs costs the number and not the row.
 // <Jun Kai start>
 const crypto = require('crypto');
 const fs = require('fs');
@@ -17,9 +18,10 @@ const { plainName, insideUploads } = require('../../core/photoFiles');
 
 const KEPT_MS = 24 * 60 * 60 * 1000;
 const MAX_OPEN = 500;
+const READ_MS = 5000;
 const small = (value) => (typeof value === 'string' ? value.trim().toLowerCase() : '');
 
-function createVisits({ keptMs = KEPT_MS, max = MAX_OPEN, started = Date.now() } = {}) {
+function createVisits({ keptMs = KEPT_MS, max = MAX_OPEN, readMs = READ_MS, started = Date.now() } = {}) {
     const key = crypto.randomBytes(32), open = new Set(), run = started.toString(36);
     let last = 0;
     const hash = (...parts) => crypto.createHmac('sha256', key).update(JSON.stringify(parts)).digest('base64');
@@ -31,6 +33,8 @@ function createVisits({ keptMs = KEPT_MS, max = MAX_OPEN, started = Date.now() }
         for await (const part of fs.createReadStream(file)) sum.update(part);
         return sum.digest('base64');
     }
+
+    const late = () => new Promise((resolve) => { const timer = setTimeout(resolve, readMs); if (timer.unref) timer.unref(); });
 
     function forget(entry) {
         clearTimeout(entry.timer);
@@ -61,7 +65,7 @@ function createVisits({ keptMs = KEPT_MS, max = MAX_OPEN, started = Date.now() }
             const { email, name, photoId } = userData || {}, mail = small(email), called = small(name);
             const parts = [mail && hash('email', mail), called && hash('name', called)];
             if (mail && called) found(entryOf(hash(mail, called), ...parts));
-            else if (photoId) ready = pictureOf(photoId).then((picture) => found(picture && entryOf(picture, ...parts))).catch(report);
+            else if (photoId) ready = Promise.race([pictureOf(photoId).then((picture) => found(picture && entryOf(picture, ...parts))).catch(report), late()]);
         } catch (error) { report(error); }
         return {
             visit: () => (entry ? entry.visit : null),
