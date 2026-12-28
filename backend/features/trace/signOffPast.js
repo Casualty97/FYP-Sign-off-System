@@ -165,7 +165,7 @@ function placeOf(s, inc, read, T, saved, closed = null) {
     if (s.past && !outage) return { during: s.to === null && began <= T ? null : began <= T && T < s.to };
     const own = looksAt(inc, read, s), looks = own || [], untoldOk = (r) => r.untimed;
     // until when its checks are here. asked: the ones after the hour were asked for too, and cut: they did not come up to its opening
-    const mail = inc.detector === 'services' && inc.subject === MAIL, asked = (path && !wall) || mail, readTo = path ? read.walksTo : mail ? read.mailTo : read.to, cut = asked && s.from > readTo;
+    const mail = inc.detector === 'services' && inc.subject === MAIL, asked = path || mail, readTo = path ? read.walksTo : mail ? read.mailTo : read.to, cut = asked && s.from > readTo;
     const fine = wall ? { t: s.began, at: s.began } : looks.filter((r) => r.bad === false && r.t < began - SEC).pop();
     // a save that passed without the time of its test: when it was a good one, what failed before it was another fault
     const unsure = looks.filter((r) => untoldOk(r) && r.t < began - SEC && (!fine || r.t > fine.t)).pop();
@@ -210,7 +210,7 @@ function placeOf(s, inc, read, T, saved, closed = null) {
     if (!open) return { began, good, by, last, ...sure, during: s.answeredBy !== null && T < s.answeredBy && !(works && saved !== null) ? null : false };
     if (s.past) {
         const until = Math.max(seen ?? s.to - Math.max(5 * MIN, 3 * SEC * (Number(settings.read().intervalSeconds) || 0)), row ? row.at : -Infinity);
-        return { began, good, by, last, during: s.to === null || T > until ? null : true, ...unread(blind && last === null) };
+        return { began, good, by, last, during: s.to === null || T > until ? null : true, ...unread(blind) };
     }
     // looked: a check of the same part ran in the pause, whatever it found, so the page does not say that none is recorded there.
     // Without rows of its own the opening is the check after T, and the rounds of System Health show when the kiosk looked at all. A
