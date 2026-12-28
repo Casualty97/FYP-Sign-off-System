@@ -2166,7 +2166,7 @@ function miPaintFile() {
     // over the sheet of a sign off that names it: the way back stands first, as "Back to the list" does in the sheet (rfOver)
     const over = miOverSheet();
     const close = '<button type="button" class="mt-x" data-act="close-file" aria-label="Close the incident file">' + uiIcon('close', 14) + '</button>';
-    const top = '<div class="mt-file-head">' + (over ? '<span class="mt-soft mt-file-back"><button type="button" class="ui-link" data-act="close-file">Back to the sign off</button></span>' + close : '') + '<span class="mt-file-kicker">Incident file</span>' + (over ? '' : close);
+    const top = '<div class="mt-file-head">' + (over ? '<span class="mt-soft mt-file-back"><button type="button" class="ui-link" data-act="back-file">Back to the sign off</button></span>' + close : '') + '<span class="mt-file-kicker">Incident file</span>' + (over ? '' : close);
     if (!inc) {
         miSet(file, top + '<h3 id="mt-file-title">Incident #' + miEsc(key) + '</h3></div><div class="mt-file-body"><div><p class="mt-soft">' +
             (mi.gone.has(key) ? 'This incident could not be found. It may have been removed.' : mi.loading.has(key) ? 'Reading the incident file.' : 'This incident could not be read.') + '</p></div><div></div></div>');
@@ -2243,8 +2243,8 @@ function miCloseFile() {
 const miOverSheet = () => (typeof rf === 'undefined' ? null : rf.over);
 
 // from the file on to the page behind it. to: what the address names then
-function miFileOn(to) {
-    if (miOverSheet()) rfStepOn(to);
+function miFileOn(to, incident) {
+    if (miOverSheet()) rfStepOn(to, incident);
     miCloseFile();
 }
 
@@ -2310,7 +2310,11 @@ function mtIncidentsRepaint() {
 
 // from a link, the header dot or the dashboard: this incident, or the worst open one, in the fault panel
 function mtShowIncident(id) {
-    if (id) { miShowFault(id); return; }
+    if (id) {
+        if (typeof rfCameFrom === 'function' && rfCameFrom(id)) rfAddress(history.state, 'incident=' + id); // showPage wrote the name of the page there
+        miShowFault(id);
+        return;
+    }
     const top = incidentsLoadedAt ? miOpen()[0] : null;
     if (top) miShowFault(top.id);
 }
@@ -2357,9 +2361,10 @@ function miAct(event) {
             else { mi.pop = true; mtIncidentsRepaint(); }
             break;
         case 'show-disk': mtlShowDisk(); break;
+        case 'back-file':
         case 'close-file': if (miOverSheet()) rfOverClose(); else miCloseFile(); break;
         case 'to-signoff': rfBackTo(rfCameFrom(id)); break;
-        case 'to-panel': miFileOn('incident=' + id); miShowFault(id); miGoToPanel(); break;
+        case 'to-panel': miFileOn('incident=' + id, String(id)); miShowFault(id); miGoToPanel(); break;
         case 'twin': {
             const inc = miIncident(id), at = inc && miTwinAt(inc);
             if (at) { miFileOn('maintenance'); mtPlayIncident(id, at); }

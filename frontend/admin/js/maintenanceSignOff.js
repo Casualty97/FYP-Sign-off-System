@@ -88,7 +88,7 @@ function rfHoldFocus() {
 function rfGo({ to, id }) {
     if (to === 'fault') {
         rfKeepPlace('go');
-        rfStepOn('incident=' + id);
+        rfStepOn('incident=' + id, String(id));
         mtShowIncident(id);
         return;
     }
@@ -149,10 +149,10 @@ function rfBackTo(key) {
     history.back();
 }
 
-// From the sheet, or from the file over it, on to the page behind it. That is a step of its own too, and the fault panel has the
-// way back while the address is this one, also after a refresh (rfCameFrom)
-function rfStepOn(to) {
-    const { key, over } = rf, state = { overSheet: true, signOff: key };
+// From the sheet, or from the file over it, on to the page behind it. That is a step of its own too, and the panel of this incident
+// has the way back as long as the history stands there, also after a refresh (rfCameFrom)
+function rfStepOn(to, incident) {
+    const { key, over } = rf, state = { overSheet: true, signOff: key, incident };
     if (over && history.state?.overSheet) rfAddress(state, to);
     else {
         rfAddress(over ? { ...history.state, place: over } : history.state, 'signoff=' + key);
@@ -161,7 +161,7 @@ function rfStepOn(to) {
     rfLeave();
 }
 
-const rfCameFrom = (incident) => (location.hash === '#incident=' + incident && history.state?.signOff) || '';
+const rfCameFrom = (incident) => (history.state?.incident === String(incident) && history.state.signOff) || '';
 
 // where somebody was in the sheet, kept with the step of the sign off, so it is there after a refresh too. at: the data-rf of what was pressed
 function rfKeepPlace(at) {

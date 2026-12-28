@@ -11145,6 +11145,7 @@ html:not([data-theme="dark"]) .mt-likely:not(.is-low) { color: color-mix(in srgb
 /* the line shown while the incident is still being read, or when it cannot be found */
 .mt-file-body > div > .mt-soft { margin-top: 8px; font-size: 13px; line-height: 1.36; color: var(--wg-soft); }
 .mt-file-body > div > .mt-file-ep { margin-bottom: 8px; }
+.mt-file-head .mt-file-later { grid-column: 1 / -1; margin: 6px 0 0; }
 .mt-fsec { margin-bottom: 8px; padding-top: 8px; border-top: 1px solid var(--wg-line); }
 .mt-fsec h4 { margin-bottom: 5px; }
 .mt-fsec p { margin: 0; font-size: 13px; line-height: 1.36; text-wrap: pretty; }
@@ -11235,6 +11236,7 @@ dialog.rf-sheet.is-closing::backdrop { animation: rf-fade-out 0.15s ease-in forw
 .rf-past .mt-log { grid-template-columns: 13px 88px minmax(0, 1fr); }
 .rf-past .rf-steps[open] { padding-bottom: 9px; }
 .rf-past em { white-space: normal; }
+.rf-past a.ui-link:not(:hover) { text-decoration: none; }
 .mt-known .mt-feed-top :is(h4, p) { margin: 0; }
 .rf-steps + .rf-steps { margin-top: 0; border-top: 0; }
 .rf-steps > .mt-known { margin-top: 0; }

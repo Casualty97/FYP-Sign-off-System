@@ -667,7 +667,7 @@ function rfBind() {
         else if (event.target.closest('[data-rf="replay"]')) rfPlay('replay');
         else if (rf.downOut && outside(event)) rfClose();
     });
-    document.addEventListener('keydown', rfEscape);
+    document.addEventListener('keydown', (event) => rfEscape(event));
     document.addEventListener('visibilitychange', rfTick);
     setInterval(rfTick, 1000);
 }
