@@ -8,6 +8,8 @@ const READ_MS = 3000, HOUR = 60 * 60 * 1000, BEFORE_MS = 5 * 60 * 1000; // for a
 const DETAILS = /^\W*Error details:/, TEST_FAILED = /^\W*Email service test failed:/, TO_STAFF = /^\W*(?:Error sending Lost & Found alert email|Error sending an admin account email|Password reset email to account)/; // the line that says why, a test email that failed, and the emails that are not for visitors
 const detailsAt = (lines, at) => lines.find((e) => e.t <= at + 2000 && e.t > at - 60000 && DETAILS.test(e.message)); // of the minute before. The Audit Logs keep whole seconds
 const NOT_READ = { read: 'the read failed', clock: 'their times lie in the future', waiting: 'their newest end is not on record yet' }; // of realSaves.js. When nothing is recorded, or only long ago, the test sign off counts alone
+// the mail server says itself for how long it takes nothing: 421, or the daily limit of the account. The limit of the kiosk has no number of a mail server
+const holdOf = ({ message, responseCode }) => (responseCode && /\bdaily\b[^.\n]{0,40}\b(?:limit|quota)\b/i.test(message) ? 'day' : responseCode === 421 ? 'hour' : null);
 const ms = (value) => { const t = new Date(value ?? NaN).getTime(); return Number.isFinite(t) ? t : null; };
 const SENT_SQL = 'SELECT /*+ MAX_EXECUTION_TIME(2000) */ MIN(CASE WHEN email_sent_at >= ? THEN email_sent_at END) AS first, MAX(email_sent_at) AS last FROM feedback WHERE email_sent = 1 AND email_sent_at BETWEEN ? AND ?';
 // The visitor emails that failed (0 ms: the kiosk held the email back itself), and the ones without an end on record. A try can take 10 minutes, so a failed one counts when it ended in the time that is
@@ -25,7 +27,7 @@ function linesOf({ incident, events, opened, now }) {
     const to = own.length ? own[0].t : null, window = own.filter((e) => e.t > to - BEFORE_MS), mails = own.filter((e) => partOf(e) === 'email'), earlier = mails[0]?.t <= to - BEFORE_MS ? kindsOf(mails.filter((e) => e.t > mails[0].t - BEFORE_MS)) : [];
     const kinds = own.length ? kindsOf(window) : top.map(({ template, count, part }) => ({ line: template, count, part: part === undefined ? partOf({ message: template }) : part, at: null, code: null }));
     const newest = own.length ? kindsOf(mails.slice(0, 1))[0] : kinds.find((k) => k.part === 'email'), coded = mails.find((e) => e.code || DETAILS.test(e.message)), login = mails.find((e) => e.code && failedHalf(e) === 'login'), staff = mails.find((e) => TO_STAFF.test(e.message));
-    const email = newest ? { at: newest.at, line: newest.line, half: failedHalf(coded), code: coded ? kindsOf([coded])[0].code : null, staffAt: staff && failedHalf(detailsAt(mails, staff.t)) === 'email' ? staff.t : 0 } : null;
+    const email = newest ? { at: newest.at, line: newest.line, half: failedHalf(coded), code: coded ? kindsOf([coded])[0].code : null, staffAt: staff && failedHalf(detailsAt(mails, staff.t)) === 'email' ? staff.t : 0, hold: coded ? holdOf(coded) : null, holds: mails.filter(holdOf).map((e) => e.t) } : null;
     return { own, total: own.length ? window.length : value, from: own.length ? window.at(-1).t : null, to, kinds, earlier, email, failedLoginAt: login ? login.t : null, refused: login?.code === 'EAUTH', ...(!own.length && { why: 'the log has no lines of this incident' }) };
 }
 // rows of FAILED_SQL, newest first. An email without an end on record is lost when its server has started again since (starts, ms), or when no try can take that long. Until then nobody
@@ -47,6 +49,7 @@ function createBurst(given = {}) { // it can replace every reader, the clock and
         rows: async (sql, params) => (await db().sidePool('burst', 3).promise().query(sql, params))[0],
         ping: async () => { const from = performance.now(); await new Promise((resolve, reject) => { db().get('SELECT 1 AS ok', [], (error) => (error ? reject(error) : resolve())); }); return Math.max(1, Math.round(performance.now() - from)); },
         saves: () => require('./realSaves').now(require('./runner').endedFaults()), run: () => require('./runner').lastRun(), shut: () => !require('../serverControl/openState').current().open,
+        off: () => { const { thankYouEmailEnabled, badgeEmailEnabled } = require('../parameters/store').readParametersConfig().featureFlags || {}; return thankYouEmailEnabled === false && badgeEmailEnabled === false; }, // no visitor gets an email then
         free: async () => { const s = await require('fs').promises.statfs(require('../../core/paths').ROOT); return s.bavail * s.bsize; }, ...given
     };
     const oneRead = createOneRead({ waitMs: d.readMs }), whyOf = (error) => ({ why: /^[A-Z][A-Z0-9_]+$/.test(error && error.code) ? `the read failed with ${error.code}` : 'the read failed' }); // never its text
@@ -71,11 +74,11 @@ function createBurst(given = {}) { // it can replace every reader, the clock and
             part('db', async () => ({ ms: await d.ping(), at: d.now() }), { slow: true, ms: d.readMs }), part('free', d.free), part('open', d.open), inBase ? part('saves', d.saves) : {}]);
         const run = inBase && d.run(), save = run && run.steps.find((s) => s.key === 'save'), trial = { state: save ? save.state : null, at: save ? ms(run.at) : null, savedAt: save && save.detail ? ms(save.detail.testedAt) : null }; // the test sign off of the path check
         const now = d.now(), email = mailNow(), test = d.test(), tested = test && ms(test.at);
-        const tried = (at) => { const line = detailsAt(own, at); return { at, half: failedHalf(line), dropped: failedHalf(line) === 'login' && line.code !== 'EAUTH' }; }; // only the log says why
+        const tried = (at) => { const line = detailsAt(own, at); return { at, held: own.length > 0 && !own.some((e) => e.t <= at + 2000 && e.t > at - 60000 && partOf(e) === 'email'), half: failedHalf(line), dropped: failedHalf(line) === 'login' && line.code !== 'EAUTH' }; }; // only the log says why. held: no line at all, so the kiosk held it back itself
         const idOf = (...fingerprints) => (open.find((i) => fingerprints.includes(i.fingerprint)) || { id: null }).id;
         return answerFor({
-            now, closed, lines, email, checking: Boolean(login) || needsCheck(lines, email, now), running: Boolean(login), failed, db: speed, free, sent: sent.why ? sent : { first: ms(sent.first), last: ms(sent.last) }, test: tested && tested <= now ? { ok: test.ok, at: tested } : null,
-            tests: own.filter((e) => TEST_FAILED.test(e.message)).map((e) => ({ id: null, ...tried(e.t) })), tries: tries.why ? tries : tries.filter((t) => !Number(t.settled)).map((t) => ({ id: t.id, ...tried(ms(t.at)) })),
+            now, closed, lines, email, off: Boolean(lines.email) && d.off(), checking: Boolean(login) || needsCheck(lines, email, now), running: Boolean(login), failed, db: speed, free, sent: sent.why ? sent : { first: ms(sent.first), last: ms(sent.last) }, test: tested && tested <= now ? { ok: test.ok, at: tested } : null,
+            tests: own.filter((e) => TEST_FAILED.test(e.message)).map((e) => ({ id: null, ...tried(e.t) })), tries: tries.why ? tries : tries.filter((t) => !Number(t.settled)).map((t) => ({ id: t.id, ...tried(ms(t.at)) })).filter((t) => !t.held),
             saves: { ...saves, trial, shut: inBase && d.shut(), why: saves.state ? NOT_READ[saves.why] : saves.why }, open: open.why ? open : { mail: idOf('services:down:email'), database: idOf('services:slow:database'), disk: idOf('disk:full:-', 'disk:filling:-'), save: idOf('path:fault:save') }
         });
     }

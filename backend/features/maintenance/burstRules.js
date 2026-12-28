@@ -4,7 +4,7 @@
 // the main step. A login that works never proves that emails go out. A fact that could not be read is named and never counts as "none".
 // <Jun Kai start>
 const { clock } = require('../../core/clock'), { FILE_FAULTS, WORDS } = require('../email/state'), { LATENCY_FLOOR_MS } = require('../aiops/detectors'), { NO_ROOM_BYTES } = require('./guideDatabaseDown');
-const MINUTE = 60 * 1000, LOGIN_OLD_MS = 5 * MINUTE, SLACK_MS = 2000, MOST = 30; // the mail check keeps an answer as long. The Audit Logs keep whole seconds, so a try can stand before its own line
+const MINUTE = 60 * 1000, DAY_MS = 24 * 60 * MINUTE, LOGIN_OLD_MS = 5 * MINUTE, SLACK_MS = 2000, MOST = 30; // the mail check keeps an answer as long. The Audit Logs keep whole seconds, so a try can stand before its own line
 const FRESH_MS = 2 * MINUTE, fresh = (at, now) => now - at < FRESH_MS; // a line this young says that its errors go on
 // ---- the words: times in Singapore, with the date when it is not today
 const DAY = new Intl.DateTimeFormat('en-SG', { day: 'numeric', month: 'short', timeZone: 'Asia/Singapore' }); const stamp = (t, now) => (!t ? 'a time that is not known' : DAY.format(t) === DAY.format(now) ? clock(t) : `${clock(t)} on ${DAY.format(t)}`);
@@ -34,7 +34,7 @@ const needsCheck = (lines, mail, now) => Boolean(lines.email && !mail.why && mai
 const row = (nr, found, next, reason, worked, more) => ({ row: nr, found, step: next, reason, works: next.done ? 'This incident closes by itself when no new errors come.' : worked, ...more });
 function emailRow(f, g) {
     const { now, email: mail, sent, failed, test, lines: { email: line } } = f, at = (t) => stamp(t, now), until = (t) => at(Math.ceil(t / MINUTE) * MINUTE), about = `${share(g)} about the email`, readAt = mail.at;
-    if (mail.code === 'not-set-up') return !g.count && failed.count === 0 ? null : row(12, `${about}. ${WORDS[mail.code]}.`, toTeam(), 'No email is tried then, so this does not explain these lines.', NO_CHECK);
+    if (mail.code === 'not-set-up') return !g.count && failed.count === 0 ? null : row(2, `${about}. ${WORDS[mail.code]}.`, step('Open the Mail Account page and enter the mail account.', MAIL_PAGE, { admin: true }), 'Without a mail account no email goes out.', EMAIL_OUT);
     // a test email has no photo, so it says nothing while the email of a visitor failed
     const tested = (test && test.ok && failed.count === 0 && test.at) || 0, went = Math.max(sent.last || 0, tested), left = failed.count;
     const old = needsCheck(f.lines, mail, now), lost = mail.code === 'not-sent', broken = FILE_FAULTS.includes(mail.code), login = works(mail) ? `The login to the mail server worked at ${at(mail.at)}` : `An email went out at ${at(went)}`;
@@ -44,6 +44,7 @@ function emailRow(f, g) {
         : FIRST[mail.code] ? step(FIRST[mail.code] + BELOW, null, { steps: 'mail' }) : step('Open the Mail Account page.', MAIL_PAGE, { steps: 'mail', admin: true }), `${said}, and ${amount(g)} about the email.`, EMAIL_OUT, { readAt, shown: [said, about, true] });
     // the mail server refused the login of an email after the last login that worked, and a new one has to wait: the line is the newer answer
     if (!old && refusedAfter(f.lines, mail) && went <= f.lines.failedLoginAt) return row(2, `${about}: ${WORDS.refused}.`, step('Open the Mail Account page.', MAIL_PAGE, { steps: 'mail', admin: true }), `The mail server refused the login of an email at ${at(f.lines.failedLoginAt)}, and ${amount(g)} about the email.`, EMAIL_OUT, { readAt: f.lines.failedLoginAt, shown: [`The mail server refused the login of an email at ${at(f.lines.failedLoginAt)}`, about, true] });
+    if (f.off && left) return row(6, `${lostSaid(failed)} Both visitor emails are switched off.`, step('Open Kiosk Settings, step 8 (Email), and switch one of them on.', null, { admin: true }), `${about}. While both are switched off no visitor gets an email, and "Send the email again" sends none.`, EMAIL_OUT, { shown: ['No visitor email goes out', 'Both are switched off in Kiosk Settings', true] });
     // a try that failed at the login says nothing once the login works. Row 3 waits for a check that runs, because it can end in row 2
     const tries = Array.isArray(f.tries) ? f.tries.filter((t) => t.half !== 'login') : [], odd = tries.find((t) => sent.first && t.at > sent.first), waiting = left - new Set(tries.map((t) => t.id)).size;
     const others = waiting > 0 ? `The other ${waiting === 1 ? 'one' : waiting} may go out now: send ${waiting === 1 ? 'it' : 'them'} again too. ` : '';
@@ -65,7 +66,11 @@ function emailRow(f, g) {
     const last = [...tries.map((t) => ({ ...t, what: `the email of sign off ${t.id}` })), ...(test && !test.ok ? [{ id: null, at: test.at, what: 'the test email' }] : [])]
         .filter((t) => t.at >= line.at - SLACK_MS).sort((a, b) => b.at - a.at)[0] || (stuck && { ...stuck, what: stuck.id ? `the email of sign off ${stuck.id}` : 'the test email' });
     const since = sent.why || !line.at ? 'whether a visitor email has gone out since is not known' : 'no visitor email has gone out since', id = last?.id || failed.newest || null, worked = id || failed.why ? EMAIL_OUT : seen('the test email goes out');
-    if ((stuck || line.half !== 'login') && (last || lost || fresh(line.at, now))) return row(6, `The mail server accepts the login of the kiosk, but ${last ? `${last.what} did` : sent.first ? 'the newest email did' : lost ? 'the newest visitor emails did' : failed.sure > 1 ? `${failed.sure} visitor emails did` : 'an email did'} not go out.`, thenSend(id),
+    // the wait counts from the first time since an email went out. A second time after it is no reason to wait again
+    const held = line.hold ? line.holds.filter((t) => t > went).at(-1) : null, free = line.hold === 'day' ? (Math.floor((held + 8 * 60 * MINUTE) / DAY_MS) + 1) * DAY_MS - 8 * 60 * MINUTE : held + 60 * MINUTE, waited = held && line.at >= free; // midnight in Singapore
+    if (held && now < free) return row(6, `The mail server said at ${at(line.at)} that ${line.hold === 'day' ? 'its daily limit for emails is reached' : 'it takes no emails for now (421)'}.`, step(`${line.hold === 'day' ? 'Wait until tomorrow' : `Wait an hour, until ${until(free)}`}. ${id ? `Then open sign off ${id} and press "Send the email again".` : 'Then a System Admin presses "Send test" on the Mail Account page.'}`),
+        `${about}, and ${since}.`, worked, { readAt: line.at, shown: ['The mail server takes no emails for now', `It said so at ${at(line.at)}`, true] });
+    if ((stuck || waited || line.half !== 'login') && (last || waited || lost || fresh(line.at, now))) return row(6, `The mail server accepts the login of the kiosk, but ${last ? `${last.what} did` : sent.first ? 'the newest email did' : lost ? 'the newest visitor emails did' : failed.sure > 1 ? `${failed.sure} visitor emails did` : 'an email did'} not go out.`, thenSend(id),
         `${about}. ${login}. An email failed at ${at(line.at)}, and ${since}.`, worked, { readAt: Math.max(readAt, line.at),
         shown: ['The login works, but the email itself fails', `${login}. The newest failed email has ${line.code ? `the code ${line.code}` : 'no code'}`, Boolean(line.code) && !stuck], unknown: ['Why the email does not go out', ONLY_LINES] });
     return row(7, `The mail server accepts the login of the kiosk${lost ? ', but the newest visitor emails were not sent. Whether emails go out now' : '. Whether emails go out'} is not known.`, failed.why ? LOOK : failed.newest ? sendAgain(id, ' That shows whether emails go out.') : left ? lostNext(failed, until) : SEND_TEST,
@@ -104,7 +109,7 @@ const otherRow = (f, g) => row(12, `The kiosk does not know what ${g.count < g.t
 const ROWS = [['room', roomRow], ['email', emailRow], ['database', databaseRow], ['update', updateRow], [null, otherRow]]; // in this order when they have the same number of lines
 const UNREAD = { lines: 'When the newest errors came', free: 'How much is free on the drive of the kiosk', db: 'Whether the database answers in its usual time', open: 'Which other incidents are open',
     email: 'How the mail account stands', sent: 'Whether an email went out', failed: 'How many visitor emails did not go out', tries: 'Whether an email was sent again', saves: 'Whether the sign offs of visitors are saved' };
-// f: { now, closed, lines: { total, from, to, kinds, email, failedLoginAt, why }, email, checking, sent, failed, tries, tests, test, db, saves, free, open }, times in ms
+// f: { now, closed, lines: { total, from, to, kinds, email, failedLoginAt, why }, off (both visitor emails are switched off), email, checking, sent, failed, tries, tests, test, db, saves, free, open }, times in ms
 function answerFor(f) {
     const { now, lines, closed } = f, iso = (t) => (t ? new Date(t).toISOString() : null), at = (t) => stamp(t, now), timed = (kinds) => kinds.map((k) => ({ ...k, at: iso(k.at) })), facts = (list) => list.filter(Boolean).map(([what, fact, proven]) => ({ what, fact, ...(proven !== undefined && { proven }) }));
     const groups = ROWS.map(([part, rowOf]) => {
