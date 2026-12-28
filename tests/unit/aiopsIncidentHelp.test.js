@@ -50,7 +50,7 @@ test('photos that cannot be saved get their own words: visitors can go on withou
     const steps = playbooks.helpFor(incident, facts).steps;
     assert.equal(steps.find((s) => s.means).text, RULES.save.warn.means);
     assert.match(steps.find((s) => s.tell).text, /Continue Without a Photo/);
-    assert.match(facts.summary, /folders of the photos/);
+    assert.match(facts.summary, /folders of the photos\. The test sign off itself, without a photo, was saved\.$/, 'no word that the ones of visitors work');
     assert.doesNotMatch(advisor.ruleAdvice(PATH_CASES['save down']).summary, /photo/);
 });
 
