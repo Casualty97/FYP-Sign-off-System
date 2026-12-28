@@ -1,0 +1,145 @@
+// Owner: Role 3, Jun Kai.
+// Unit tests for the sign offs behind the tries of an incident (backend/features/trace/visitors.js, maintenance/impact.js) and
+// their words (frontend/admin/js/maintenanceImpact.js): a visitor who taps Submit five times is one sign off, and when that is
+// not sure the file says "at most". Run: npm run test:unit
+// <Jun Kai start>
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const impact = require('../../backend/features/maintenance/impact');
+const { tally, each, addVisits } = require('../../backend/features/trace/visitors');
+const context = vm.createContext({});
+vm.runInContext(fs.readFileSync(path.join(__dirname, '..', '..', 'frontend', 'admin', 'js', 'maintenanceImpact.js'), 'utf8') + '\nthis.words = maintenanceImpact;', context);
+const { words } = context;
+
+const SEC = 1000, MIN = 60 * SEC, DAY = 24 * 60 * MIN;
+const T0 = Date.parse('2026-12-29T02:00:00.000Z'), END = T0 + 30 * MIN, NOW = T0 + 5 * 60 * MIN;
+const clock = (ms) => new Date(ms).toISOString().slice(11, 16);
+const ctx = { test: false, clock, at: (ms) => 'at ' + clock(ms), short: (s) => (s < 60 ? Math.round(s) + ' s' : Math.round(s / 60) + ' min') };
+let id = 0;
+// one try. visit: the number of its sign off, null when it has none
+const row = (t, visit, outcome = 'error', extra = {}) => ({ id: ++id, t, visit, received_at: new Date(t), committed_at: outcome === 'saved' ? new Date(t + 46) : null, outcome, server: 'main',
+    feedback_id: outcome === 'saved' ? id : null, line_ms: 5, gate_ms: 1, save_ms: 40, reply_ms: 4, email_state: null, ...extra });
+const rows = (visit, ...outcomes) => outcomes.map((outcome) => row(T0 + (++id % 25 + 1) * MIN, visit, outcome));
+const alone = (t) => ({ id: ++id, t: Math.floor(t / SEC) * SEC });
+function file(journeys, { saved = [], incident = {}, cut = null, waiting = [], ...more } = {}) {
+    const inc = { detector: 'path', kind: 'step', subject: 'save', opened_at: new Date(T0).toISOString(), resolved_at: new Date(END).toISOString(), ...incident };
+    const data = { journeys: journeys.sort((a, b) => a.t - b.t), saved: { rows: saved, cut: null }, journeysCut: cut, walks: [], snaps: [], health: [], incidents: [] };
+    const r = impact.receipt(inc, data, impact.windowOf(inc, NOW, more.episodeAt), NOW, T0 - DAY, { missing: (from, to) => waiting.filter((t) => t >= from && t <= to).length });
+    const met = words.during(r, ctx);
+    return { r, lead: met.lead, all: [met.lead, ...met.lines].join(' '), after: words.recovery(r, ctx).join(' ') };
+}
+const F = 'error', S = 'saved', U = 'save_unknown';
+const five = (visit, last) => rows(visit, F, F, F, F, last);
+
+test('3 visitors who tapped 15 times are 3 sign offs, and the file says how many of them were saved', () => {
+    const got = file([...five('a-1', S), ...five('a-2', S), ...five('a-3', F)]);
+    assert.equal(got.lead, '2 of 3 sign offs sent while this incident was open were saved (15 tries).');
+    assert.match(got.all, / 13 tries failed: /);
+    assert.equal(file(five('a-1', F)).lead, '0 of 1 sign off sent while this incident was open were saved (5 tries).');
+    assert.equal(file(five('a-1', S)).lead, '1 of 1 sign off sent while this incident was open was saved (5 tries).');
+    assert.equal(file(five('a-1', U)).lead, 'The one sign off sent while this incident was open is not known to be saved (5 tries).');
+    assert.equal(file([...five('a-1', U), ...five('a-2', F)]).lead, 'None of the 2 sign offs sent while this incident was open is known to be saved (10 tries).');
+    assert.match(file([...five('a-1', U), ...rows('a-2', 'daily_limit', 'daily_limit')]).all, / For 1 try it is not known whether .* 4 tries failed: .* 2 tries were stopped by the daily limit/);
+});
+
+test('one try each: the words stay as they were', () => {
+    const got = file([...rows('a-1', S), ...rows('a-2', F), ...rows('a-3', S)]);
+    assert.equal(got.lead, '2 of 3 sign offs sent while this incident was open were saved.');
+    assert.match(got.all, / 1 sign off failed: /);
+    // saved ones are sign offs of their own, also from before the numbers
+    assert.equal(file([...rows(null, S), ...rows(null, S)]).lead, '2 of 2 sign offs sent while this incident was open were saved.');
+    assert.equal(file(rows(null, F)).lead, '0 of 1 sign off sent while this incident was open were saved.');
+});
+
+test('when the same visitor can stand behind two numbers the file says "at most"', () => {
+    const most = (n, ...given) => assert.match(file(given.flat()).lead, new RegExp(`^(At least )?\\d+ of ${given.flat().length} tries sent while this incident was open (was|were) saved \\(at most ${n} visitors\\)\\.$`));
+    most(15, rows(null, ...Array(15).fill(F)));                // from before the numbers, or a list that was full
+    most(3, five('a-1', F), rows('a-2', F), rows(null, F));
+    most(2, five('a-1', F), rows('a-2?', S));                  // a corrected email, or the next one of a family
+    most(2, five('a-1', F), rows('b-1', S));                   // after a restart, or on the other server
+    most(2, five('a-1', F), rows(null, S));
+    // all saved: each of them is a sign off, whatever its number says
+    assert.equal(file([...five('a-1', S), ...rows('a-2?', F, S), ...rows('b-1', S), ...rows(null, S)]).lead, '4 of 4 sign offs sent while this incident was open were saved (9 tries).');
+    // one visitor alone is one, also with a number that is not sure
+    assert.equal(file(five('a-7?', F)).lead, '0 of 1 sign off sent while this incident was open were saved (5 tries).');
+});
+
+test('two saved ones with one number are two sign offs', () => {
+    assert.deepEqual(tally(rows('a-1', S, S, F)), { tries: 3, signOffs: 2, sure: true });
+    assert.deepEqual([tally([]), each(tally([]))], [{ tries: 0, signOffs: 0, sure: true }, true]);
+});
+
+test('a saved one without a row, or a try in the memory of the server, can be of the same visitor', () => {
+    const got = file(five('a-1', F), { saved: [alone(T0 + 29 * MIN)] });
+    assert.equal(got.lead, '1 visitor sign off was saved while this incident was open, in at least 6 tries.');
+    // of the second in which it opened: in no count, and it can be the retry
+    assert.equal(file([row(T0 + MIN, 'a-1')], { saved: [{ id: 9000, t: T0 - 500 }], incident: { opened_at: new Date(T0 - 100).toISOString() } }).r.during.tries.sure, false);
+    assert.equal(file(five('a-1', F), { waiting: [T0 + MIN] }).lead, 'None of the 6 tries sent while this incident was open is known to be saved (at most 2 visitors).');
+    assert.match(file(five('a-1', F), { waiting: [T0 + MIN] }).all, / 1 try is not in the records, /);
+    assert.equal(file([], { waiting: [T0 + MIN] }).lead, 'The one sign off sent while this incident was open is not known to be saved.');
+});
+
+test('a read that reached its limit counts tries, and says nothing about the most there can be', () => {
+    assert.equal(file([...five('a-1', S), ...five('a-2', F)], { cut: END - MIN }).lead, 'At least 1 of 10 tries sent while this incident was open was saved.');
+    assert.equal(file([...rows('a-1', S), ...rows('a-2', F)], { cut: END - MIN }).lead, 'At least 1 of 2 sign offs sent while this incident was open was saved.');
+});
+
+test('the tries that failed just before it opened are told, up to the last saved one', () => {
+    const before = [row(T0 - 5 * MIN, 'a-1', F), row(T0 - 4 * MIN, 'a-2', S), row(T0 - 9 * SEC, 'a-3', F), row(T0 - 4 * SEC, 'a-4', F)];
+    assert.match(file([...before, ...five('a-3', F)]).all, / 2 more tries failed in the 9 s before it opened\./);
+    assert.match(file([...before, ...rows('a-5', S)]).all, / 2 more sign offs failed in the 9 s before it opened\./);
+    const quiet = file(before);
+    assert.match(quiet.lead, /^The records show no visitor sign off /);
+    assert.match(quiet.all, / 2 sign offs failed in the 9 s before it opened\./);
+    assert.match(file([row(T0 - 300, 'a-1', F)]).all, / 1 sign off failed in the second before it opened\./);
+    assert.match(file([row(T0 - 30 * SEC, 'a-1', F), row(T0 - 20 * SEC, 'a-1', U)]).all, / 2 tries sent in the 30 s before it opened are not known to be saved\./);
+    assert.match(file([row(T0 - 30 * SEC, 'a-1', U)]).all, / 1 sign off sent in the 30 s before it opened is not known to be saved\./);
+    assert.match(file([row(T0 + 9 * MIN, 'a-1', F)], { episodeAt: T0 + 10 * MIN }).all, / 1 sign off failed in the 60 s before it reopened\.| 1 sign off failed in the 1 min before it reopened\./);
+    // saved in between, also without a row or later than it came in, the daily limit, and one from long before
+    assert.equal(file([row(T0 - 9 * SEC, 'a-1', F)], { saved: [alone(T0 - 5 * SEC)] }).r.before, null);
+    assert.equal(file([row(T0 - 60 * SEC, 'a-2', S, { committed_at: new Date(T0 - 5 * SEC) }), row(T0 - 9 * SEC, 'a-1', F)]).r.before, null);
+    assert.equal(file([row(T0 - 9 * SEC, 'a-1', 'daily_limit')]).r.before, null);
+    assert.equal(file([row(T0 - 17 * MIN, 'a-1', F)]).r.before, null);
+    // one that came in before and was saved in it is no loss, and does not hide the failed one
+    assert.equal(file([row(T0 - 60 * SEC, 'a-2', S, { committed_at: new Date(T0 + 5 * SEC) }), row(T0 - 9 * SEC, 'a-1', F)]).r.before.failed, 1);
+});
+
+test('after the end: the failed tries of the visitor who got through are no sign offs that failed', () => {
+    const at = (min, visit, outcome) => row(END + min * MIN, visit, outcome);
+    assert.match(file([at(1, 'a-1', F), at(2, 'a-1', F), at(3, 'a-1', S)]).after, /^The first visitor sign off was saved 3 min after it ended .*\. 2 tries failed before it\./);
+    assert.match(file([at(1, 'a-1', F), at(2, 'a-2', F), at(3, 'a-3', S)]).after, / 2 sign offs failed before it\./);
+    assert.match(file([at(1, 'a-1', F), at(2, 'a-1', U)]).after, / 1 try failed in that time\. For 1 try it is not known /);
+    assert.match(file([at(1, 'a-1', F), at(2, 'a-2', F)]).after, / 2 sign offs failed in that time\./);
+    assert.match(file([at(1, 'a-1', U), at(3, 'a-1', S)]).after, / For 1 earlier try it is not known /);
+    // the limit is no fault and changes no word
+    assert.match(file([at(1, 'a-1', F), at(2, 'b-1', 'daily_limit'), at(3, 'a-3', S)]).after, / 1 sign off failed before it\./);
+    const kiosk = { detector: 'services', kind: 'down', subject: 'kiosk' }, through = (r) => Object.assign(r, { server: 'kiosk' });
+    assert.match(file([at(1, 'a-1', F), at(3, 'a-1', S)].map(through), { incident: kiosk }).after, / 1 try through the kiosk server failed before it\./);
+    assert.match(file([at(1, 'a-1', F), at(2, 'a-1', F)].map(through), { incident: kiosk }).after, / 2 tries through the kiosk server failed in that time\./);
+});
+
+test('the times of the steps are of tries when one visitor tapped more than once', () => {
+    const lead = (more) => words.timing({ state: 'failed', signOffs: 5, ...more }, ctx).lead;
+    assert.match(lead({ each: false }), /\(5 tries in this stretch\)/);
+    assert.match(lead({ each: true }), /\(5 sign offs in this stretch\)/);
+});
+
+test('the numbers are read for the rows of the incident only, and none of them leaves the server', async () => {
+    const asked = [], list = [row(T0 + 2 * MIN), row(T0 + MIN), row(T0 + 3 * MIN)];
+    await addVisits(list, async (sql, params) => { asked.push([sql, params]); return [{ id: list[0].id, visit: 'k3y-1' }, { id: list[1].id, visit: 'k3y-1' }]; });
+    assert.deepEqual(list.map((r) => r.visit), ['k3y-1', 'k3y-1', null]);
+    assert.deepEqual(asked[0][1], [new Date(T0 + MIN), new Date(T0 + 3 * MIN)]);
+    await addVisits([], () => assert.fail('nothing to ask'));
+    const load = async () => ({ journeys: [row(T0 + MIN), row(T0 + 2 * MIN)], saved: { rows: [], cut: null }, walks: [], snaps: [], health: [], incidents: [] });
+    const inc = { id: 1, detector: 'path', kind: 'step', subject: 'save', opened_at: new Date(T0).toISOString(), resolved_at: new Date(END).toISOString() };
+    const read = (visits) => impact.forIncident(inc, { load, oldest: async () => T0 - DAY, events: async () => [], tracing: () => true, missing: () => 0, snapEvery: () => 300000, now: NOW, timing: null, visits });
+    const got = await read(async (journeys) => { for (const r of journeys) r.visit = 'k3y-1'; });
+    assert.deepEqual(got.during.tries, { tries: 2, signOffs: 1, sure: true });
+    assert.doesNotMatch(JSON.stringify(got), /k3y|visit"/);
+    // it could not be read: the file opens, and is not sure
+    assert.deepEqual((await read(async () => { throw new Error('gone'); })).during.tries, { tries: 2, signOffs: 2, sure: false });
+});
+// <Jun Kai end>

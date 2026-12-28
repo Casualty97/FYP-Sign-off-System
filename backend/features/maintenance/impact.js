@@ -13,6 +13,7 @@ const { signOffOf } = require('./dependencies');
 const { saveState } = require('../trace/saveState');
 const { savedAlone, savedQuery } = require('../trace/twinFeed');
 const { aloneOf, stretch, STILL_MS } = require('../trace/bothSides');
+const { tally, each, addVisits } = require('../trace/visitors');
 const { latestStart } = require('../aiops/episodes');
 const { closingOf, inOrder } = require('../aiops/fixRuns');
 
@@ -185,6 +186,15 @@ function databaseDownIn(incident, data, a, b) {
     return incidents.some((r) => isDatabaseOutage(r) && downStretches(r).some(([opened, closed]) => Number.isFinite(opened) && opened < b && (closed === null || closed === undefined || closed > a)))
         || health.some((h) => h.key === 'database' && h.status === 'down' && h.t >= a && h.t <= b);
 }
+// The tries that failed or are not known to be saved between the last saved sign off and the opening: the check that opened the
+// incident finds a fault some seconds late, so these are lost to it too. null when there are none. The read goes HUNG_MS back.
+// firstMs: how long before the opening the first of them came in
+function justBefore(journeys, saved, from, others) {
+    const last = Math.max(...journeys.filter((r) => savedRow(r) && savedAt(r) < from).map(savedAt), ...saved.filter((f) => f.t < from).map((f) => f.t), from - HUNG_MS);
+    const lost = journeys.filter((r) => r.t < from && r.t > last && (failedRow(r) || unknownRow(r)));
+    if (!lost.length) return null;
+    return { failed: lost.filter(failedRow).length, unknown: lost.filter(unknownRow).length, firstMs: from - Math.min(...lost.map((r) => r.t)), each: each(tally(journeys.filter((r) => r.t >= from).concat(lost), { others })) };
+}
 // when the database was down again after an end, or null: when the first of these outages began, or the first round that found it
 // down. Before the end when it was still down then
 function downAgainAt(data, end, to) {
@@ -251,6 +261,8 @@ function receipt(incident, data, win, now = Date.now(), recordedFrom = null, { t
     const { recorded = [], ...sides } = journeys ? stretch(journeys, kept ? kept.rows : [], win.from, win.to, { waiting: notRecorded, now: tracing ? now : null, ended: !win.open && !win.cut }) : {};
     // the records of how sign offs went began inside the stretch: what they hold of it counts, and the time before is not known
     const begun = readable === 'before' && isNumber(recordedFrom) && recordedFrom <= win.to;
+    // tries: how many sign offs stand behind the rows (trace/visitors.js)
+    const others = Boolean(sides.alone || sides.atStart || sides.atEnd), own = known || begun ? journeys.filter((r) => inWindow(r.t)) : [], counts = { ...countJourneys(own), tries: tally(own, { waiting: known ? notRecorded : 0, others }) };
     const out = {
         from: new Date(win.from).toISOString(),
         to: new Date(win.to).toISOString(),
@@ -262,9 +274,10 @@ function receipt(incident, data, win, now = Date.now(), recordedFrom = null, { t
         // why the sign offs were not recorded when visitors is 'unrecorded': 'database' (it was down) or 'off'
         unrecordedWhy,
         // null unless the visitors state is 'ok'. early: came in before it and were saved in it, so they are in none of the other numbers
-        during: known ? { ...countJourneys(journeys.filter((r) => inWindow(r.t))), early: sides.early } : null,
+        during: known ? { ...counts, early: sides.early } : null,
         // the same for the part of the stretch since the first record there is (recordsFrom), when it is not the whole stretch
-        since: begun ? { ...countJourneys(journeys.filter((r) => inWindow(r.t))), recordsFrom: new Date(recordedFrom).toISOString() } : null,
+        since: begun ? { ...counts, recordsFrom: new Date(recordedFrom).toISOString() } : null,
+        before: known ? justBefore(journeys, kept ? kept.rows : [], win.from, others) : null,
         // the same stretch counted from both tables (bothSides.stretch), whatever the visitors state is. null: one was not read.
         // recorded: what the journeys say about the ones that were saved in it
         both: kept && { ...sides, recorded: countJourneys(recorded),
@@ -302,7 +315,8 @@ function receipt(incident, data, win, now = Date.now(), recordedFrom = null, { t
         const signOffsKnown = readableAfter && Boolean(firstSaved || (!data.afterCut && downAt === null)) && !missing(end + 1, firstSaved ? firstSaved.at : win.afterTo);
         // how many of these came after the end and before the first proof, or null when they were not recorded
         const when = (r) => (savedRow(r) ? savedAt(r) : r.t);
-        const before = (test, elsewhere = false) => (signOffsKnown ? journeys.filter((r) => later(when(r)) && counted(r) !== elsewhere && test(r) && (!firstSaved || when(r) < firstSaved.at)).length : null);
+        const first = (test, elsewhere = false) => journeys.filter((r) => later(when(r)) && counted(r) !== elsewhere && test(r) && (!firstSaved || when(r) < firstSaved.at));
+        const before = (...asked) => (signOffsKnown ? first(...asked).length : null);
         const both = alone && signOffsKnown ? stretch(journeys.filter((r) => later(r.t) && counted(r) && (!firstSaved || r.t < firstSaved.at)), alone, end, win.afterTo, { ended: false }) : { pairs: 0, orFailed: false };
         const walksKnown = now - end <= KEEP.walks;
         // a timer check reuses a passed save test from the last hour (saveCheck.js), so a pass only proves the kiosk
@@ -331,6 +345,8 @@ function receipt(incident, data, win, now = Date.now(), recordedFrom = null, { t
             savedElsewhere: before(savedRow, true),
             failedBefore: before(failedRow),
             unknownBefore: before(unknownRow),
+            // whether each of these two, and the first saved one, is a sign off of its own (trace/visitors.js)
+            each: !signOffsKnown || each(tally(first((r) => failedRow(r) || unknownRow(r)).concat(firstSaved ? firstSaved.row : []), { others: Boolean(alone && alone.length) })),
             // saved, but the visitor got an error or had left over a minute before: no proof, and no failed save either
             savedOnlyBefore: before((r) => savedOnly(r) && !(firstSaved && r === firstSaved.row)),
             alone: alone && alone.length,
@@ -363,6 +379,7 @@ const oldestRow = () => new Promise((resolve, reject) => {
 const eventsOf = (id) => require('../aiops/engine').store.events(id);
 const tracingOn = () => require('../trace/traceStore').tracingOn();
 const emailsOf = async (rows) => require('../trace/findSignOffs').sentLater(rows, savedQuery);
+const visitsOf = (rows) => addVisits(rows, savedQuery);
 const unrecorded = (from, to) => require('../trace/traceStore').unrecorded(from, to);
 // the snapshot period from the health round setting. Never below the default: a round made shorter since then would
 // otherwise turn snapshots of that time into "not recorded"
@@ -373,7 +390,7 @@ const snapEveryOf = () => {
 
 // incident: the incidents row. A part that cannot be read gives null for that part, and a failed read gives null for
 // the whole receipt, so the rest of the incident file still opens.
-async function forIncident(incident, { load = playback.load, oldest = oldestRow, events = eventsOf, tracing = tracingOn, missing = unrecorded, snapEvery = snapEveryOf, now = Date.now(), timing, emails = load === playback.load ? emailsOf : null } = {}) {
+async function forIncident(incident, { load = playback.load, oldest = oldestRow, events = eventsOf, tracing = tracingOn, missing = unrecorded, snapEvery = snapEveryOf, now = Date.now(), timing, emails = load === playback.load ? emailsOf : null, visits = load === playback.load ? visitsOf : null } = {}) {
     if (!incident || msOf(incident.opened_at) === null) return null;
     try {
         const told = incident.id ? await events(incident.id) : [], win = windowOf(incident, now, latestStart(told));
@@ -394,6 +411,7 @@ async function forIncident(incident, { load = playback.load, oldest = oldestRow,
             // the first read already holds the rest of that hour, unless the incident is cut at a day
             for (const part of win.cut ? ['walks', 'health', 'incidents'] : []) data[part] = (data[part] || []).concat(after[part] || []);
         }
+        if (visits && data.journeys) await visits(data.journeys).catch(() => {});
         // not when the saved feedback could not be read a moment ago: it would only wait once more
         if (emails && data.saved) await emails(data.journeys).catch(() => {});
         let snapEveryMs = SNAP_EVERY_MS;
