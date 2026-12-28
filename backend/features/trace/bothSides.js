@@ -83,5 +83,5 @@ function stretch(journeys, saved, from, to, { waiting = 0, now = null } = {}) {
     };
 }
 
-module.exports = { savedAlone, onceEach, aloneOf, stretch, ALONE_SQL, STILL_MS };
+module.exports = { savedAlone, onceEach, aloneOf, stretch, ALONE_SQL, STILL_MS, NEAR_MS, CLOCK_MS };
 // <Jun Kai end>

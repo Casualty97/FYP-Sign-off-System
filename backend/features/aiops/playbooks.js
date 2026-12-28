@@ -137,7 +137,7 @@ const PATH_STEPS = {
     start: () => ({
         means: RULES.start.means, tell: TELL_LATER,
         steps: [
-            'Open the kiosk page on one tablet. If it opens, visitors can go on there. Then press **Check again** on this incident.',
+            'Open the kiosk page on one tablet. If it opens, the kiosk page works there. Then press **Check again** on this incident.',
             'If it still fails, open **Hardware** in the sidebar. A server PC with its CPU or memory almost full can answer too late: wait 2 minutes and press **Check again** once more.',
             `If it still fails, ${CALL_IT}`
         ],
@@ -186,7 +186,7 @@ const PATH_STEPS = {
         steps: [
             `Go to the wall screen and open **http://localhost:3003/tree** in its browser again. When that address is open there already, ${key('F5')} on the keyboard of the server PC is enough.`,
             'If the page shows an earlier year, go back to this year.',
-            'If the leaves are still missing, ask IT to look at the wall screen and read them the title of this incident. Visitors can go on meanwhile.'
+            'If the leaves are still missing, ask IT to look at the wall screen and read them the title of this incident.'
         ],
         team: ['The server only sees when a wall page last asked for its leaves, not whether the monitor is on.', 'This incident closes by itself about 10 minutes after the page loads its leaves again.']
     }),
@@ -250,7 +250,7 @@ const LOOK_AT_DRIVE = 'Open **This PC** and look at how much space is free on th
 // A mail login that fails, by what the check saw (email/mailFault.js, saved as evidence.summary). An incident from before
 // the check told them apart says "Cannot log in" for all of them, so its steps begin with a new check
 const MAIL_PAGE = 'Open **Mail Account** in the sidebar (System Admin only) and press **Check again**';
-const MAIL_TELL = 'You can sign off as usual, but the email may not arrive.';
+const MAIL_TELL = 'The email may not arrive. A sign off does not need it.';
 const MAIL_CLOSES = '**Mail Account** (System Admin only) shows at once whether it works again. This incident closes by itself later, about 15 minutes after that. Emails that were not sent meanwhile are not sent again by themselves.';
 function mailSteps(incident) {
     // refused: a sign in was refused earlier in this incident (incidents.js), so the password is never called fine

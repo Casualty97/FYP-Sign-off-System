@@ -10,7 +10,7 @@ const START = Date.parse('2026-12-05T02:00:00.000Z');
 const ok = (ms, summary = 'fine') => ({ state: 'ok', ms, summary, detail: null });
 
 // steps that answer what each test asks; calls counts how often each step ran
-function fakes({ answers = {}, settings = {}, stepGuardMs = 50, quiet = () => ({}) } = {}) {
+function fakes({ answers = {}, settings = {}, stepGuardMs = 50, quiet = () => ({}), onFault } = {}) {
     let clock = START;
     const calls = { start: 0, db: 0, questions: 0, save: 0, mail: 0 };
     const triggers = [];
@@ -21,7 +21,7 @@ function fakes({ answers = {}, settings = {}, stepGuardMs = 50, quiet = () => ({
         const answer = key in answers ? answers[key] : defaults[key];
         return typeof answer === 'function' ? answer() : answer;
     }]));
-    const runner = createRunner({ steps, now: () => clock, getSettings: () => settings, getQuiet: quiet, firstRunDelayMs: 0, stepGuardMs });
+    const runner = createRunner({ steps, now: () => clock, getSettings: () => settings, getQuiet: quiet, onFault, firstRunDelayMs: 0, stepGuardMs });
     return { runner, calls, triggers, tick: (ms) => { clock += ms; } };
 }
 
@@ -149,6 +149,91 @@ test('runs older than 24 hours leave the memory, and the overview lists the step
     assert.equal(overview.runCount, 1);
     assert.deepEqual(overview.steps.map((s) => s.key), ['start', 'db', 'questions', 'save', 'mail']);
     assert.equal('strip' in overview, false, 'the timeline reads the saved runs instead');
+});
+
+test('the times in which nothing could be saved by the check are kept, from the pass before to the pass after, also after 24 hours', async () => {
+    const answers = {}, { runner, tick } = fakes({ answers }), M = 60 * 1000;
+    const run = async (change = {}, minutes = 5) => { tick(minutes * M); for (const key of Object.keys(answers)) delete answers[key]; Object.assign(answers, change); await runner.runNow(); };
+    const down = { state: 'down', ms: 5, summary: 'x', detail: null }, seen = () => runner.endedFaults().map((f) => [(f.from - START) / M, (f.to - START) / M]);
+    await run();
+    assert.deepEqual(seen(), []);
+    await run({ save: down });
+    await run({ db: down });
+    assert.deepEqual(seen(), [], 'a fault that is still there has not ended');
+    await run({ save: { state: 'unknown', ms: null, summary: 'x', detail: null } });
+    assert.deepEqual(seen(), [], 'a check without an answer ends nothing');
+    await run({ save: { state: 'warn', ms: 5, summary: 'x', detail: null } });
+    assert.deepEqual(seen(), [[5, 25]], 'the sign off itself was saved');
+    await run({ mail: down });
+    await run();
+    assert.deepEqual(seen(), [[5, 25]], 'nobody needs the mail for a sign off');
+    // a start screen or questions that gave no answer once say nothing about saving, so they take no warning back
+    await run({ start: down });
+    await run({ questions: down, save: { state: 'skipped', ms: null, summary: 'x', detail: null } });
+    await run();
+    assert.deepEqual(seen(), [[5, 25]]);
+    tick(KEEP_RUNS_MS);
+    await run();
+    assert.equal(runner.overview().runCount, 1);
+    assert.deepEqual(seen(), [[5, 25]]);
+    // the save alone fails, while the database answers
+    await run({ save: down });
+    await run();
+    assert.deepEqual(seen().slice(1).map(([from, to]) => to - from), [10]);
+    // the first check after a start fails: nobody knows how it was before
+    const broken = { db: down }, fresh = fakes({ answers: broken });
+    fresh.tick(M);
+    await fresh.runner.runNow();
+    fresh.tick(M);
+    await fresh.runner.runNow();
+    delete broken.db;
+    fresh.tick(M);
+    await fresh.runner.runNow();
+    assert.deepEqual(fresh.runner.endedFaults(), [{ from: START + M, failed: START + M, to: START + 3 * M }], 'from the first of the two that failed');
+    // one more every two minutes: the newest 50 stay
+    for (let i = 1; i <= 52; i++) {
+        for (const state of [down, null]) { if (state) broken.db = state; else delete broken.db; fresh.tick(M); await fresh.runner.runNow(); }
+        if (i === 2) assert.deepEqual(fresh.runner.endedFaults().map((f) => (f.to - START) / M), [3, 5, 7]);
+    }
+    const ends = fresh.runner.endedFaults().map((f) => (f.to - START) / M);
+    assert.deepEqual([ends.length, ends[0], ends[49]], [50, 9, 107]);
+});
+
+test('when nothing can be saved any more by the check, the sign offs are read once more before that time is noted', async () => {
+    const down = { state: 'down', ms: 5, summary: 'x', detail: null }, answers = {}, M = 60 * 1000;
+    let asked = 0, fails = false;
+    const { runner, tick } = fakes({ answers, onFault: async () => { asked += 1; await new Promise((resolve) => setImmediate(resolve)); tick(1500); if (fails) throw new Error('no answer'); } });
+    const run = async (change) => { tick(5 * M); for (const key of Object.keys(answers)) delete answers[key]; await runner.runNow(Object.assign(answers, change) && {}); return asked; };
+    assert.equal(await run({}), 0);
+    assert.equal(await run({ questions: down }), 0, 'questions that do not load say nothing about saving');
+    assert.deepEqual([await run({ save: down }), await run({ db: down })], [1, 1], 'once for each fault');
+    assert.equal(await run({}), 1);
+    assert.deepEqual(runner.endedFaults(), [{ from: START + 5 * M, failed: START + 15 * M + 1500, to: START + 25 * M + 1500 }]);
+    fails = true;
+    assert.deepEqual([await run({ db: down }), await run({})], [2, 2]);
+    assert.equal(runner.endedFaults().length, 2, 'the time counts without an answer');
+});
+
+test('the server hands the time of the newest unsaved sign off to the test save', async (t) => {
+    t.mock.method(console, 'log', () => {});
+    const real = require('../../backend/features/maintenance/runner'), saveCheck = require('../../backend/features/maintenance/saveCheck'), make = t.mock.method(saveCheck, 'createSaveCheck', () => ({}));
+    const was = Object.entries({
+        'core/db': { withTransaction() {}, sidePool: () => ({}) }, 'features/feedback/routes': {}, 'features/aiops/healthRecorder': { latest() {}, maxAgeMs() {} },
+        'features/maintenance/wallPresence': { start() {} }, 'features/maintenance/checksLog': { warm() {} }, 'features/maintenance/realSaves': { now: t.mock.fn(async () => ({ state: 'unsaved', failedAt: 42 })) }
+    }).map(([name, exports]) => { const at = require.resolve('../../backend/' + name), before = require.cache[at]; require.cache[at] = { id: at, filename: at, loaded: true, exports }; return [at, before]; });
+    try {
+        real.startOnServer({ port: 1, host: '127.0.0.1', cert: null });
+        assert.equal(await make.mock.calls[0].arguments[0].failedAt(), 42);
+        // and reads the sign offs when a check of its own finds that nothing can be saved
+        real.stop();
+        const { now } = require('../../backend/features/maintenance/realSaves'), before = now.mock.callCount();
+        real.start(Object.fromEntries(['start', 'db', 'questions', 'save', 'mail'].map((key) => [key, async () => (key === 'db' ? { state: 'down', ms: 5, summary: 'x', detail: null } : ok(5))])));
+        await real.runNow();
+        assert.equal(now.mock.callCount() - before, 1);
+    } finally {
+        real.stop();
+        for (const [at, before] of was) if (before) require.cache[at] = before; else delete require.cache[at];
+    }
 });
 
 test('pathInput hands the anomaly detection only what the fault rules need, and status lists the faults from memory', async () => {

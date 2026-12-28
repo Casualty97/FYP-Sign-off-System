@@ -10,7 +10,7 @@ let vaHistoryLimit = 50;
 let vaHistoryMarkup = [];     // each history row as last drawn, so a refresh swaps only the rows that changed
 let vaFilledJson = '';        // the saved settings the form was last filled from
 let vaFormSnapshot = '';      // the form values right after that fill; anything different is an unsaved change
-let vaFolderCheck = null;     // { typed, folder } from the last Check folder
+let vaFolderCheck = null;     // { typed, folder } from the last Check folder of a typed one, or from a refused save
 let vaLiveRunId = null;       // the run the Archive dialog follows
 let vaRunTimer = null;
 let vaWatchRunId = null;      // a run started here: a toast says how it ended if the dialog is closed by then
@@ -422,6 +422,7 @@ function vaRenderSummary() {
     const folder = d.folder || {};
     document.getElementById('va-folder-fact').classList.toggle('is-problem', !!folder.problem);
     vaSetText('va-folder-value', folder.problem ? 'Not usable' : folder.freeBytes === null || folder.freeBytes === undefined ? '–' : `${vaBytes(folder.freeBytes)} free`);
+    if (folder.failed) vaSetText('va-folder-value', 'Last test failed');
     vaSetText('va-folder-hint', folder.problem || folder.path || '–', folder.path || '');
 
     const running = d.running;
@@ -731,7 +732,8 @@ function vaErrorParts(name) {
 function vaShowError(name, message) {
     if (name === 'folder') {
         const input = document.getElementById('va-folder');
-        vaRenderFolderStatus({ problem: message });
+        vaFolderCheck = { typed: input.value.trim(), folder: { problem: message } }; // so the next refresh keeps these words
+        vaShowFolder();
         input.setAttribute('aria-invalid', 'true');
         input.focus();
         return;
@@ -895,6 +897,14 @@ async function vaConfirmRisk(settings) {
 }
 // <Jun Kai end>
 
+function vaShowSaved(settings, folder) {
+    if (vaSaveConfirm) vaEndConfirm();
+    vaData.settings = settings;
+    vaFillForm(settings);
+    vaData.folder = folder;
+    vaRenderFolderStatus(folder);
+}
+
 // a save that would delete archive files answers 409 with the count; the save bar then asks for the password
 async function vaPutSettings(settings, password) {
     const buttons = [document.getElementById('va-save-btn'), document.getElementById('va-confirm-btn')];
@@ -902,11 +912,11 @@ async function vaPutSettings(settings, password) {
     try {
         const data = await vaRequest('/api/admin/visitor-archive/settings', 'PUT', password ? { ...settings, password } : settings);
         const expired = data.expired ? Number(data.expired.count) || 0 : 0;
-        if (vaSaveConfirm) vaEndConfirm();
-        vaData.settings = data.settings || settings;
-        vaFillForm(vaData.settings);
-        const text = expired ? `Archive settings saved. ${vaPlural(expired, 'archive file')} deleted.` : 'Archive settings saved.';
-        showNotification(text, 'success');
+        vaShowSaved(data.settings || settings, data.folder);
+        const { problem, testedNow, notTested, made } = data.folder || {};
+        const tested = notTested ? ` ${notTested}` : problem ? ' The archive folder has a problem, see Storage.' : made ? ` The archive folder was not there, so the server made it: ${data.folder.path}` : testedNow ? ' A test file was written into the archive folder.' : '';
+        const text = `Archive settings saved.${expired ? ` ${vaPlural(expired, 'archive file')} deleted.` : ''}${tested}`;
+        showNotification(text, problem || notTested ? 'warning' : 'success');
         vaAnnounce(text);
         vaLoad();
         const left = data.expired ? Number(data.expired.left) || 0 : 0;
@@ -914,13 +924,19 @@ async function vaPutSettings(settings, password) {
         if (left) showNotification(`Archive settings saved, but ${vaPlural(left, 'archive file')} ${left === 1 ? 'is' : 'are'} not deleted yet. The server tries it again by itself.`, 'warning');
     } catch (error) {
         const target = vaFieldTarget(error.field);
-        if (error.status === 409 && error.body && error.body.expiring) {
+        if (error.body && error.body.settings) { // only a part was saved, or nobody knows
+            vaShowSaved(error.body.settings, error.body.folder);
+            uiAlert({ title: error.body.title, message: error.message });
+            vaLoad();
+        } else if (error.status === 409 && error.body && error.body.expiring) {
             vaStartConfirm(settings, error.body.expiring);
         } else if (vaSaveConfirm && (error.status === 403 || error.status === 429 || error.field === 'password')) {
             vaPasswordError('va-confirm-password', error.message);
         } else if (error.status === 400 && target) {
             if (vaSaveConfirm) vaEndConfirm();
             vaShowError(target, vaSentence(error.message));
+        } else if (!error.status) {
+            uiAlert({ title: 'It is not known what is saved', message: 'The server did not answer, so your changes may or may not be saved. When it runs again, load the page (F5) and look at the settings.' });
         } else if (error.body && error.body.changed) {
             uiAlert({ title: 'Nothing was saved', message: error.message });
         } else if (error.unknown) {
@@ -1046,8 +1062,7 @@ function vaRenderFormMeta() {
     key.innerHTML = encryption.keyFingerprint ? `Key fingerprint <code class="va-code">${escapeHtmlSafe(encryption.keyFingerprint)}</code>` : '';
     document.getElementById('va-devkey-note').hidden = !encryption.developmentKey;
     document.getElementById('va-folder').placeholder = (vaData.defaults && vaData.defaults.folder) || 'Default folder';
-    const typed = document.getElementById('va-folder').value.trim();
-    if (typed === ((vaData.settings && vaData.settings.folder) || '') && !(vaFolderCheck && vaFolderCheck.typed === typed)) vaRenderFolderStatus(vaData.folder);
+    vaShowFolder();
     const everyHint = document.getElementById('va-auto-every-hint');
     if (!everyHint.classList.contains('is-error')) everyHint.textContent = `From ${vaLimits.everyDays[0]} to ${vaLimits.everyDays[1]} days.`;
     vaRenderNextRun();
@@ -1056,16 +1071,21 @@ function vaRenderFormMeta() {
 
 // ---- archive folder ----
 
+// Ready only after a file was really written there: Windows says that every folder can be written to, also one that refuses files
 function vaRenderFolderStatus(folder) {
     const pill = document.getElementById('va-folder-status-pill');
     const text = document.getElementById('va-folder-status-text');
-    const free = folder && folder.freeBytes !== null && folder.freeBytes !== undefined ? vaBytes(folder.freeBytes) : '';
-    let state = ['muted', 'Not checked', 'Press Check folder to test this folder.'];
-    if (folder && folder.checking) state = ['muted', 'Checking', 'Testing the folder.'];
-    else if (folder && folder.problem) state = ['down', 'Problem', vaSentence(folder.problem)];
-    else if (folder && folder.exists && folder.writable) state = ['ok', 'Ready', `${folder.isDefault ? 'Default folder. ' : ''}Writable${free ? `, ${free} free of ${vaBytes(folder.totalBytes)}` : ''}.`];
-    else if (folder && !folder.exists && folder.willCreate) state = ['info', 'Will be created', `The folder is created on the first archive.${free ? ` ${free} free.` : ''}`];
-    else if (folder) state = ['down', 'Not writable', 'This PC cannot write to the folder. Choose another one.'];
+    const f = folder || {};
+    const start = f.isDefault ? 'Default folder. ' : '';
+    const free = f.freeBytes === null || f.freeBytes === undefined ? '' : ` ${vaBytes(f.freeBytes)} free of ${vaBytes(f.totalBytes)}.`;
+    const seen = `${start}The folder is ${f.exists ? 'there' : f.testedAt ? 'not there any more' : 'not there yet'}.${free}`;
+    let state = ['muted', 'Not checked', 'Press Check folder to see how much room is free. The folder is tested when you save.'];
+    if (f.checking) state = ['muted', 'Checking', 'Checking the folder can take a few seconds.'];
+    else if (f.problem) state = ['down', 'Problem', vaSentence(f.problem)];
+    else if (f.saved && f.exists && f.testedAt) state = ['ok', 'Ready', `${start}The server last wrote a file here on ${vaDateTime(f.testedAt)}.${free}`];
+    else if (f.saved) state = ['muted', 'Not tested yet', `${seen} Press Check folder to test it.`];
+    else if (f.drive) state = ['info', 'Not tested yet', `${free ? `The drive ${f.drive} is there.${free}` : `It is not known how much room is free on the drive ${f.drive}.`} The folder is tested when you save.`];
+    else if (folder) state = ['info', f.exists ? 'Found' : 'Will be created', `${seen} It is tested when you save.`];
     // the box is a live region: rewriting the same words on every refresh would read them out again
     const key = state.join('|');
     if (key === vaFolderStatusKey) return;
@@ -1074,31 +1094,43 @@ function vaRenderFolderStatus(folder) {
     text.textContent = state[2];
 }
 
-function vaFolderEdited() {
-    const input = document.getElementById('va-folder');
-    const typed = input.value.trim();
-    input.removeAttribute('aria-invalid');
-    if (vaFolderCheck && vaFolderCheck.typed === typed) vaRenderFolderStatus(vaFolderCheck.folder);
-    else if (vaData && typed === ((vaData.settings && vaData.settings.folder) || '')) vaRenderFolderStatus(vaData.folder);
-    else vaRenderFolderStatus(null);
+function vaIsSavedFolder(typed) {
+    return !!vaData && typed === ((vaData.settings && vaData.settings.folder) || '');
 }
 
+function vaShowFolder() {
+    const typed = document.getElementById('va-folder').value.trim();
+    const known = vaFolderCheck && vaFolderCheck.typed === typed;
+    vaRenderFolderStatus(known ? vaFolderCheck.folder : vaIsSavedFolder(typed) ? vaData.folder : null);
+}
+
+function vaFolderEdited() {
+    document.getElementById('va-folder').removeAttribute('aria-invalid');
+    vaShowFolder();
+}
+
+// For a typed folder the server only looks at its drive. For the saved one no path is sent: the server writes a test file into its own saved folder
 async function vaCheckFolder() {
     const input = document.getElementById('va-folder');
     const button = document.getElementById('va-folder-check');
     const typed = input.value.trim();
+    const saved = vaIsSavedFolder(typed);
+    let folder;
     input.removeAttribute('aria-invalid');
     button.disabled = true;
-    vaRenderFolderStatus({ checking: true });
+    vaFolderCheck = { typed, folder: { checking: true } };
+    vaShowFolder();
     try {
-        const data = await vaRequest('/api/admin/visitor-archive/folder-check', 'POST', { folder: typed });
-        vaFolderCheck = { typed, folder: data.folder };
-        if (input.value.trim() === typed) vaRenderFolderStatus(data.folder);
+        folder = (await vaRequest('/api/admin/visitor-archive/folder-check', 'POST', saved ? { saved: true } : { folder: typed })).folder;
+        if (saved) vaLoad();
     } catch (error) {
-        vaRenderFolderStatus({ problem: `Could not check the folder: ${error.message}` });
+        folder = { ...vaData.folder, problem: `Could not check the folder: ${error.message}` }; // the Archive window still shows its path
     } finally {
         button.disabled = false;
     }
+    vaFolderCheck = saved ? null : { typed, folder };
+    if (saved) vaData.folder = folder;
+    vaShowFolder();
 }
 
 function vaUseDefaultFolder() {
@@ -1120,6 +1152,7 @@ function vaRunRow(run) {
     if (file.state === 'deleted') fileNote = 'File deleted';
     else if (file.state === 'expired') fileNote = 'Expired';
     else if (file.state === 'present' && file.exists === false) fileNote = 'File missing';
+    else if (file.state === 'present' && file.exists === null) fileNote = 'Not known if the file is there';
     // a run that left leaves on the digital tree says how many under its records
     const leaves = vaLeavesText(c.leavesKept, c.leavesWithInitials);
     let note = '';
@@ -1137,11 +1170,13 @@ function vaRunRow(run) {
 }
 
 // the line over the history: how many archives there are, how many of their files are on the disk, and how many should be
-// there and are not
+// there and are not. unchecked: nobody knows whether these are there
 function vaHistoryTotals(totals) {
-    const runs = Number(totals.runs || 0), files = Number(totals.files || 0), missing = Number(totals.missing || 0);
+    const runs = Number(totals.runs || 0), files = Number(totals.files || 0), missing = Number(totals.missing || 0), unchecked = Number(totals.unchecked || 0);
     if (!runs) return '';
-    return `${vaPlural(runs, 'archive')} · ${files ? `${vaPlural(files, 'file')} kept (${vaBytes(totals.bytes)})` : 'no files kept'}${missing ? ` · ${vaPlural(missing, 'file')} not found on the disk` : ''}`;
+    const kept = files ? ` · ${vaPlural(files, 'file')} kept (${vaBytes(totals.bytes)})` : unchecked ? '' : ' · no files kept';
+    const unknown = unchecked ? ` · ${vaPlural(unchecked, 'file')} could not be checked` : '';
+    return `${vaPlural(runs, 'archive')}${kept}${missing ? ` · ${vaPlural(missing, 'file')} not found on the disk` : ''}${unknown}`;
 }
 
 // failed: 'overview' when the page itself did not load (the banner says why), 'runs' when only the history did not
