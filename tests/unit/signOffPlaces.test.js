@@ -207,6 +207,7 @@ test('every place says the same about the newest sign offs, whatever else is goi
                     if (said.band.head === a.head) {
                         tally('the headline');
                         assert.equal(said.header.head, a.n === 1 && a.head.includes('no save') ? 'No save on record' : a.head.replace(/^The n/, 'N').replace(/ (was|were) not saved\.$/, ' not saved'), at);
+                        assert.ok(said.header.line.startsWith(a.head + ' ' + a.came + ' Click to open'), at + ': ' + said.header.line);
                         rest(said.band.line, ended.length ? 'The sign off checks pass again. Incident closed' : 'The sign off checks passed.');
                     }
                     const top = /^(Visitors can sign off|The sign off checks passed)\.$/.test(fine.dashboard.head);
