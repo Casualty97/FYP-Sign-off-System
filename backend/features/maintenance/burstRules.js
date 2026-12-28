@@ -19,7 +19,7 @@ const step = (text, button = null, more = {}) => ({ text, button, admin: false, 
 const NOTHING = step('Nothing to repair.', null, { done: true }), HEALTH = step('Open System Health and look at the card "MySQL database".', button('health', 'Open System Health'));
 const MAIL_PAGE = button('mail', 'Open Mail Account'), SEND_TEST = step('Press "Send test" on the Mail Account page.', MAIL_PAGE, { admin: true });
 const LOOK = step('Look for the newest sign offs whose email was not sent, and send each of these emails again.'), openIncident = (what, id) => step(`Open the incident of the ${what}.`, button('incident', 'Open that incident', id));
-const sendAgain = (id, more) => step(`Open sign off ${id} and press "Send the email again".${more}`, button('signoff', `Open sign off ${id}`, id)), toTeam = (after = null) => step('Give the error lines to the technical team. They are in the incident file.', button('file', 'Open the incident file'), { after });
+const sendAgain = (id, more) => step(`Open sign off ${id} and press "Send the email again".${more}`, button('signoff', `Open sign off ${id}`, id)), toTeam = (after = null) => step('Give the error lines to the technical team. They are in the incident file, which you can print.', button('file', 'Open the incident file'), { after });
 const thenSend = (id, first = '') => toTeam({ id, text: id ? `${first}After the technical team has answered, open sign off ${id} and press "Send the email again".` : 'After the technical team has answered, a System Admin presses "Send test" on the Mail Account page.' });
 const works = (mail) => mail.code === 'ready' || mail.code === 'not-sent', failedAfter = (lines, mail) => works(mail) && lines.failedLoginAt > mail.at;
 // True while the newest login says nothing about now: it is older than 5 minutes, it is of a time still to come (the clock was set back),
@@ -32,7 +32,7 @@ function emailRow(f, g) {
     if (mail.code === 'not-set-up') return row(12, `${about}. ${WORDS[mail.code]}.`, toTeam(), 'No email is tried then, so this does not explain these lines.', NO_CHECK);
     // a test email has no photo, so it says nothing while the email of a visitor failed
     const tested = (test && test.ok && failed.count === 0 && test.at) || 0, went = Math.max(sent.last || 0, tested), left = failed.count;
-    const old = needsCheck(f.lines, mail, now), lost = mail.code === 'not-sent', broken = FILE_FAULTS.includes(mail.code), login = works(mail) ? `A login worked at ${at(mail.at)}` : `An email went out at ${at(went)}`;
+    const old = needsCheck(f.lines, mail, now), lost = mail.code === 'not-sent', broken = FILE_FAULTS.includes(mail.code), login = works(mail) ? `The login to the mail server worked at ${at(mail.at)}` : `An email went out at ${at(went)}`;
     const said = broken ? WORDS[mail.code] : `${SAID[mail.code] || 'The mail check failed'} at ${at(mail.at)}`;
     // a broken settings file is a fault also after an email went out: the other server may hold no login
     if (broken || (mail.fault && !lost && !old && went <= Math.max(mail.at, line.at))) return row(2, `${about}: ${mail.words}.`, f.open.mail ? openIncident('email', f.open.mail)
@@ -48,7 +48,7 @@ function emailRow(f, g) {
     if (line.at && went > line.at && !odd) return row(4, `${what}. ${rest}`, next, `An email went out after the newest error about the email (${at(line.at)}).${left ? ' Emails that failed are not sent again by themselves.' : ''}`,
         left ? seen('no failed visitor email is left') : next === SEND_TEST ? seen('the test email goes out') : EMAIL_OUT, { readAt: went, shown: ['Emails go out again', what, true], unknown: ['Why emails failed before', ONLY_LINES] });
     if (old) return row(5, f.running ? 'The email is being checked now.' : 'The email is checked again in about a minute.', step('Wait a moment.'), failedAfter(f.lines, mail) ? 'An error about the login to the mail server is newer than the last login that worked.' : 'The last answer of the mail check is too old.',
-        `The answer comes here by itself${f.running ? ' in less than a minute' : ''}.`, { unknown: ['Whether the mail server takes the login', 'the check has not ended yet'] });
+        `The answer comes here by itself${f.running ? ' in less than a minute' : ''}.`, { unknown: ['Whether the mail server accepts the login', 'the check has not ended yet'] });
     if (mail.why) return row(null, `${about}. How the mail account stands could not be read.`, step('Press "Check again" on the Mail Account page.', MAIL_PAGE, { admin: true }), 'The state of the mail account decides what to do next.', EMAIL_OUT);
     // the mail server can also end the connection while it gets the email. After three such tries the next one would only be a circle
     const stuck = Array.isArray(f.tries) && f.tries.filter((t) => t.dropped)[2] && f.tries[0];
@@ -56,11 +56,11 @@ function emailRow(f, g) {
     const last = [...tries.map((t) => ({ ...t, what: `the email of sign off ${t.id}` })), ...(test && !test.ok ? [{ id: null, at: test.at, what: 'the test email' }] : [])]
         .filter((t) => t.at >= line.at - SLACK_MS).sort((a, b) => b.at - a.at)[0] || (stuck && { ...stuck, what: `the email of sign off ${stuck.id}` });
     const since = sent.why || !line.at ? 'whether a visitor email has gone out since is not known' : 'no visitor email has gone out since', id = last?.id || failed.newest || null, worked = id || failed.why ? EMAIL_OUT : seen('the test email goes out');
-    if ((stuck || line.half !== 'login') && (last || lost || fresh(line.at, now))) return row(6, `The mail server takes the login, but ${last ? `${last.what} did` : sent.first ? 'the newest email did' : lost ? 'the newest visitor emails did' : 'emails do'} not go out.`, thenSend(id),
+    if ((stuck || line.half !== 'login') && (last || lost || fresh(line.at, now))) return row(6, `The mail server accepts the login, but ${last ? `${last.what} did` : sent.first ? 'the newest email did' : lost ? 'the newest visitor emails did' : 'emails do'} not go out.`, thenSend(id),
         `${login}. An email failed at ${at(line.at)}, and ${since}.`, worked, { readAt,
         shown: ['The login works, but the email itself fails', `${login}. The newest failed email has ${line.code ? `the code ${line.code}` : 'no code'}`, Boolean(line.code) && !stuck], unknown: ['Why the email does not go out', ONLY_LINES] });
-    return row(7, `The mail server takes the login${lost ? ', but the newest visitor emails were not sent. Whether emails go out now' : '. Whether emails go out'} is not known.`, failed.why ? LOOK : left ? sendAgain(id, ' That shows whether emails go out.') : SEND_TEST,
-        `${login}. The newest error about the email is from ${at(line.at)}, and ${since}.`, worked, { readAt, shown: ['The mail server takes the login', login, true], unknown: ['Whether emails go out', 'a login does not show it'] });
+    return row(7, `The mail server accepts the login${lost ? ', but the newest visitor emails were not sent. Whether emails go out now' : '. Whether emails go out'} is not known.`, failed.why ? LOOK : left ? sendAgain(id, ' That shows whether emails go out.') : SEND_TEST,
+        `${login}. The newest error about the email is from ${at(line.at)}, and ${since}.`, worked, { readAt, shown: ['The mail server accepts the login', login, true], unknown: ['Whether emails go out', 'a login does not show it'] });
 }
 function databaseRow({ now, db, open }, g) {
     const about = `${share(g)} about the database`, readAt = db.at, read = db.slow ? `it gave no answer within ${Math.round(db.ms / 1000)} seconds` : `it answered in ${db.ms} ms at ${stamp(db.at, now)}`;
@@ -103,7 +103,7 @@ function answerFor(f) {
     const next = main.step.done && unread.length ? step('Press "Check again". Nothing to repair was found, but not everything could be read.') : main.step; // nothing to repair: only when everything was read
     const ruledOut = facts([!rows.some((r) => r.part === 'room') && !f.free.why && ['The drive of the kiosk is full', `${size(f.free)} free at ${at(now)}${f.open.disk ? '. An incident about this drive is open, but it is not full' : ''}`],
         !rows.some((r) => r.part === 'database') && !f.open.why && !f.open.database && f.db.ms < LATENCY_FLOOR_MS && ['The database is slow now', `It answered in ${f.db.ms} ms at ${at(f.db.at)}`],
-        lines.email && works(f.email) && !needsCheck(lines, f.email, now) && ['The mail server refuses the login now', `A login worked at ${at(f.email.at)}`]]);
+        lines.email && works(f.email) && !needsCheck(lines, f.email, now) && ['The mail server refuses the login now', `The login to the mail server worked at ${at(f.email.at)}`]]);
     return { ...answer, row: main.row, main: main.part, step: next, found: main.found, line: next.button && next.button.kind === 'file' ? main.line : null, readAt: iso(main.readAt || now), reason: main.reason, works: main.works, checking: f.checking, lines: { ...answer.lines, kinds: timed(lines.kinds.concat(rows.some((r) => r.part === 'email') && lines.earlier || [])) }, // earlier: of the emails that still wait
         others: rest.map((r) => ({ part: r.part, count: r.count, row: r.row, found: r.found, step: r.step.text, admin: r.step.admin, button: r.step.button })), shown: facts([main, ...rest].map((r) => r.shown)), ruledOut,
         notKnown: [other && [`What ${other.count} of the errors ${other.count === 1 ? 'means' : 'mean'}`, NO_PART], main.unknown, ...unread.map((key) => [UNREAD[key], f[key].why])].filter(Boolean).map(([what, why]) => ({ what, why })) };
