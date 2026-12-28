@@ -246,7 +246,7 @@ test('what became of the email', () => {
         [{ state: 'failed', ms: 12000 }, {}, 'failed: Nothing confirmed that it was sent. The try ended after 12 s.'],
         [{ state: 'failed', ms: 12000 }, unread, 'failed: Nothing confirmed that it was sent. The try ended after 12 s. Whether one was sent later could not be read.'],
         [{ state: 'failed', ms: 12000 }, gone, 'failed: Nothing confirmed that it was sent. The try ended after 12 s. Whether one was sent later is not known.'],
-        [{ state: 'none' }, {}, 'none: None was due. The visitor gave no email address, or the thank you email is switched off.'],
+        [{ state: 'none' }, {}, 'none: None was due. The visitor gave no email address, the thank you email is switched off, or no mail account was set up.'],
         [{ state: 'queued' }, { savedAt: NOW - 20 * MIN }, 'queued: One was due, but whether it was sent is not recorded.'],
         [{ state: 'queued' }, { savedAt: NOW - 29 * SEC }, 'on-its-way: On its way to the mail server.'],
         ...[30, 629].map((s) => [{ state: 'queued' }, { savedAt: NOW - s * SEC }, 'on-its-way: On its way to the mail server. The end of the try is not recorded yet.']),
