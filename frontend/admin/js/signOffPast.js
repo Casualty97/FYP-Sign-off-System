@@ -37,8 +37,10 @@ const signOffPast = (() => {
     // earlier than this. null: nobody knows, also when the visitor was not told that it is saved: the email can go out with a second
     // tap then, and when that came is not recorded
     const mailEnd = (t) => (t.outcome === 'saved' && !none(t.committed_at) && !none(t.email_ms) ? time(t.committed_at) + Number(t.email_ms) : null);
+    // 0 ms: the kiosk held it back itself (trace/submissionTrace.js). In an older row a try can have been rounded to 0, and none that short sent anything
+    const mailHeld = (t) => t.email_state === 'failed' && t.email_ms === 0;
     function mailThen(t, T) {
-        if (t.email_state === 'none') return 'No email had gone out for it.';
+        if (t.email_state === 'none' || mailHeld(t)) return 'No email had gone out for it.';
         if (!['queued', 'sent', 'failed'].includes(t.email_state)) return 'Nothing is recorded about its email.';
         return t.email_state === 'queued' ? 'Its email was on its way.' : mailEnd(t) > T ? 'The email had not gone out yet.' : 'Whether its email had gone out by then is not known.';
     }
@@ -57,7 +59,7 @@ const signOffPast = (() => {
         const came = `The journey record says that it arrived ${exact(time(t.received_at), m.at)}`;
         if (m.kind === 'arrived') return `${came}. One of its four steps has no time, so nobody knows when the answer went out.`;
         const end = mailEnd(t);
-        return `${came} and that its four steps took ${rfDur(Math.max(0, m.at - time(t.received_at)))} together.${end > m.at ? ` Sending the email took ${rfDur(Number(t.email_ms))} and began after the save.` : ''}`;
+        return `${came} and that its four steps took ${rfDur(Math.max(0, m.at - time(t.received_at)))} together.${end > m.at && !mailHeld(t) ? ` Sending the email took ${rfDur(Number(t.email_ms))} and began after the save.` : ''}`;
     }
     function signOffThen(t, m, now) {
         if (m.kind === 'arrived') return `No time is recorded for its answer. So this is how it was when it arrived, ${at(m.at, now)}. Nothing of it was saved or sent then.`;
@@ -192,6 +194,7 @@ const signOffPast = (() => {
         const end = mailEnd(t), when = end === null ? ' When is not recorded.' : '', SAYS = 'The journey record says no more about it.';
         const took = end === null ? NO_TIME : `The journey record holds that the sending took ${rfDur(Number(t.email_ms))}, and not when it began. So it ended at about ${of(end, T)}, and not earlier.`;
         if (t.email_state === 'sent') add('Email', end, `The mail server took its email.${when}`, '', took);
+        else if (mailHeld(t)) add('Email', end, 'The kiosk did not send its email.', 'wait', 'The journey record holds 0 ms for it, as it does when the kiosk holds an email back itself.');
         else if (t.email_state === 'failed') add('Email', end, `Its email failed.${when}`, 'bad', took);
         else if (t.email_state === 'queued') add('Email', null, `Its email was on its way.${now - T > maintenancePlayback.MAIL_FOR_MS ? ' What became of it is not recorded.' : ''}`, 'none', SAYS);
         else if (m.kind === 'arrived') add('Email', null, t.email_state === 'none' ? 'No email went out for it.' : 'Nothing is recorded about its email.', 'none', SAYS);
@@ -204,7 +207,7 @@ const signOffPast = (() => {
 
     // Whether the sign off itself failed in the part that the fault is about. Two things that happened, and no cause
     const sameTrouble = (t, inc, s) => (inc.detector === 'path' ? ['save', 'db'].includes(inc.subject) && s.severity !== 'warn' && t.outcome === 'error' && rfSaveState(t) === 'not-saved'
-        : inc.detector === 'services' && inc.subject === 'email' && t.email_state === 'failed' && t.email_ms !== 0); // 0: the kiosk held it back itself
+        : inc.detector === 'services' && inc.subject === 'email' && t.email_state === 'failed' && !mailHeld(t));
     // Whether it was there at the sign off (during, from the server). began is the first check that failed, and the fault began at
     // any time after the last good check before it (good). Only the times say that, so it is never called the reason for anything
     // The two checks nearest to the sign off that found it. One time is not kept, or both are in one minute: without their times
@@ -213,8 +216,10 @@ const signOffPast = (() => {
         const a = at(before, T), b = at(after, T);
         return `The checks ${a} and ${a.slice(0, 3) === b.slice(0, 3) ? clock(after, T) : b}, before and after this sign off, both`;
     }
+    // a good check of System Health can be a slow answer that needed a look. One of the path check was fine
+    const stillFine = (inc) => (inc.detector === 'path' ? 'was still fine' : 'still got an answer');
     function placeSays(s, T, data, inc) {
-        if (s.began === null && s.during === false) return `Its check ${s.old ? `of ${clock(s.good, T)} was still fine` : `was still fine ${at(s.good, T)}`}, so it began after this sign off.`;
+        if (s.began === null && s.during === false) return `Its check ${s.old ? `of ${clock(s.good, T)} ${stillFine(inc)}` : `${stillFine(inc)} ${at(s.good, T)}`}, so it began after this sign off.`;
         if (s.began === null) return `When it began ${data.starts === false ? 'could not be read' : s.unread ? 'is not recorded, and its checks could not be read' : 'is not recorded'}.`;
         const NOBODY = 'nobody knows whether it was there at this sign off.', began = clock(s.began, T), first = T >= s.began ? clock(s.by, T) : began;
         const known = s.past && s.to !== null ? `It is recorded from ${began} to ${clock(s.to, T)}` : s.past && none(s.by) ? `It began ${at(s.began, T)}` : `It had begun by ${began}`;
@@ -273,7 +278,7 @@ const signOffPast = (() => {
                 told.push({ inc, from: (s.began ?? s.from - LOOK_MS) - 1000, to: s.to });
                 found = found || (!s.past && s.from <= until);
                 say(s.past ? s.foundAt ?? s.to ?? s.from : s.from, foundLater(s, T, data, inc, same), severe(s.severity || inc.severity),
-                    s.past ? 'was written down after it was over, so its times are older than its record.' : `was opened by a check ${exact(s.from, T)}.${s.began === null ? (none(s.good) ? '' : ` A check before it was still fine ${exact(s.good, T)}.`) : `${s.first ? ` The first check that found it ran ${exact(s.began, T)}, the last good one before it ${exact(s.good, T)}` : ` It had begun by ${of(s.began, T)}`}.`}${s.old ? ` An answer can be up to ${s.old / MIN} minutes old.` : ''}`);
+                    s.past ? 'was written down after it was over, so its times are older than its record.' : `was opened by a check ${exact(s.from, T)}.${s.began === null ? (none(s.good) ? '' : ` A check before it ${stillFine(inc)} ${exact(s.good, T)}.`) : `${s.first ? ` The first check that found it ran ${exact(s.began, T)}, the last good one before it ${exact(s.good, T)}` : ` It had begun by ${of(s.began, T)}`}.`}${s.old ? ` An answer can be up to ${s.old / MIN} minutes old.` : ''}`);
             } else {
                 const mark = markedLater(s, T), named = (ms) => (list(s.worse).filter((x) => x.title && x.at <= ms).pop() || s).title; // the title it had by then
                 if (mark) say(mark.at, 'Staff marked it as a false alarm.', '', `has an entry of ${of(mark.at, T)} that says so.`, named(mark.at));

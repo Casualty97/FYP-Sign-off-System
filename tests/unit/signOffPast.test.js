@@ -607,6 +607,8 @@ const SAVED_ALL_THE_SAME = 'It was saved all the same. When that was found out i
 const OWN = [
     ['an email that ended 3 s later', { email_state: 'sent', email_ms: 3000 }, saved(NOT_YET), ['The mail server took its email.']],
     ['one that failed 3 ms after it began: before or after the answer', { email_state: 'failed', email_ms: 3 }, saved('Whether its email had gone out by then is not known.'), ['Its email failed.']],
+    ['one that the kiosk did not send', { email_state: 'failed', email_ms: 0 }, saved(NO_MAIL), ['The kiosk did not send its email.']],
+    ['the same for a sign off that was saved late', { ...LATE, email_state: 'failed', email_ms: 0 }, ARRIVED, ['It was saved, 1 min 5 s after it arrived.', 'The kiosk did not send its email.']],
     ['one that is still queued today', { email_state: 'queued' }, saved('Its email was on its way.'), ['Its email was on its way. What became of it is not recorded.']],
     ['none was due', {}, saved(NO_MAIL), []],
     ['nothing recorded about it', { email_state: null }, saved('Nothing is recorded about its email.'), []],
@@ -725,15 +727,17 @@ const SAID = [
     ['a slow database without the rows of its checks', { faults: [on(SLOW, 5, -3)] }, {}, FOUND + 'It had begun by 10:27 am, and ' + NOBODY],
     ['nobody saw its end', away(-40, -10, {}, { endKnown: false, answeredBy: iso(at(15)) }), FAILED, PAST + 'It is recorded from 9:50 am to 10:20 am. The last check that failed ran at 10:20 am, and the database answered again by 10:45 am. So ' + NOBODY],
     ['an outage after it', { ...away(8, 12), health: looks('database', [-3, 'ok']) }, FAILED, PAST + 'It is recorded from 10:38 am to 10:42 am. It began between 10:27 am and 10:38 am, so ' + NOBODY],
-    ['its start was not kept, and a check was still fine', { faults: [noStart(10, KIOSK, { closed: null })], health: looks('kiosk', [2, 'ok'], [5], [10]) }, {}, FOUND + 'Its check was still fine at 10:32 am, so it began after this sign off.'],
+    ['its start was not kept, and a check still got an answer', { faults: [noStart(10, KIOSK, { closed: null })], health: looks('kiosk', [2, 'ok'], [5], [10]) }, {}, FOUND + 'Its check still got an answer at 10:32 am, so it began after this sign off.'],
+    ['the same with a slow answer, which is not fine', { faults: [noStart(10, { kind: 'down', subject: 'database' }, { closed: null })], health: looks('database', [-5, 'warn'], [2, 'warn'], [5], [10]) }, {}, FOUND + 'Its check still got an answer at 10:32 am, so it began after this sign off.'],
+    ['the same for a step of the path check, which was fine', { faults: [noStart(10, { ...SAVE, subject: 'start' }, { closed: null })], walks: runs('start', [2, 'ok'], [5], [10]) }, {}, FOUND + 'Its check was still fine at 10:32 am, so it began after this sign off.'],
     ['its start was not kept, and its checks cannot be read', { faults: [noStart(10, KIOSK, { closed: null })], broken: ['FROM health_check'] }, {}, FOUND + 'When it began is not recorded, and its checks could not be read.'],
     ['the same for the save, whose test times cannot be read', { faults: [noStart(10, SAVE, { closed: null })], walks: runs('save', [2, 'ok'], [5], [10]), broken: ['step_detail'] }, {}, FOUND + 'When it began is not recorded, and its checks could not be read.'],
     ['the same, and neither its start nor its checks', { faults: [noStart(10, KIOSK, { closed: null })], broken: ['FROM health_check', 'reliability_episodes'] }, {}, FOUND + 'When it began could not be read.'],
     ['its start was not kept, and one of its checks only could not save a photo', { faults: [noStart(10, SAVE, { closed: null })], walks: [...warnings('save', [2]), ...runs('save', [5], [10])] }, {}, FOUND + 'When it began is not recorded.'],
     ['the same for a warning whose reason cannot be read', { faults: [noStart(10, { ...SAVE, subject: 'questions' }, { closed: null })], walks: [...warnings('questions', [2]), ...runs('questions', [5], [10])], broken: ['step_detail'] }, {}, FOUND + 'When it began is not recorded, and its checks could not be read.'],
     ['its start was not kept, and none of its checks was fine', { faults: [noStart(10, KIOSK, { closed: null })], health: looks('kiosk', [5], [10]) }, {}, FOUND + 'When it began is not recorded.'],
-    ['the same, and the starts cannot be read', { faults: [noStart(10, KIOSK, { closed: null })], health: looks('kiosk', [2, 'ok'], [5], [10]), broken: ['reliability_episodes'] }, {}, FOUND + 'Its check was still fine at 10:32 am, so it began after this sign off.'],
-    ['the same for the mail login, whose answer can be older than its check', { faults: [noStart(10, MAILS, { closed: null })], health: looks('email', [6, 'ok'], [10]) }, {}, FOUND + 'Its check of 10:36 am was still fine, so it began after this sign off.']
+    ['the same, and the starts cannot be read', { faults: [noStart(10, KIOSK, { closed: null })], health: looks('kiosk', [2, 'ok'], [5], [10]), broken: ['reliability_episodes'] }, {}, FOUND + 'Its check still got an answer at 10:32 am, so it began after this sign off.'],
+    ['the same for the mail login, whose answer can be older than its check', { faults: [noStart(10, MAILS, { closed: null })], health: looks('email', [6, 'ok'], [10]) }, {}, FOUND + 'Its check of 10:36 am still got an answer, so it began after this sign off.']
 ];
 for (const [what, rows, t, want] of SAID) test(`in words, where a later fault stands: ${what}`, async () => {
     const row = rowOf(t), { after } = await words({ health: [], ...rows }, row), line = after.map((l) => l.split(' | ')[1]).find((l) => l && /^(A check found it|It was only found)/.test(l));
@@ -749,7 +753,7 @@ test('the proof of a fault that was found later has its first failed check, the 
 
 test('a start that was not kept: the proof has the good check, and a fault of a later day that surely came later is not called unread', async () => {
     const rows = (open, more) => ({ ...steady(), faults: [noStart(open, KIOSK, { closed: null })], health: looks('kiosk', [2, 'ok'], [5], [10]), ...more }), proof = async (r) => (await parts(r))[1].lines.find((l) => l.label === '10:40 am').proof;
-    assert.match(await proof(rows(10)), / A check before it was still fine at 10:32:00 am\.$/);
+    assert.match(await proof(rows(10)), / A check before it still got an answer at 10:32:00 am\.$/);
     assert.ok(!/good check|first check/.test(await proof(rows(10, { health: [] }))));
     const unread = async (more) => (await words(rows(2 * 24 * 60, { broken: ['reliability_episodes'], ...more }), rowOf(), { now: T + 3 * DAY })).after.some((l) => l.includes('Whether faults found later had begun by then could not be read.'));
     assert.deepEqual([await unread(), await unread({ health: [] })], [false, true]);
@@ -1098,6 +1102,9 @@ test('the marks: red and amber for a fault, green for fine, grey for what is not
     assert.deepEqual(await tones({ ...steady(), faults: [fault([opened(at(-20), 'x'), ev(at(8), 'severity', { to: 'critical' }), closed(at(9))])] }), [{ ...other, Fault: 'wait' }, ['bad', '', '']]);
     assert.deepEqual(await tones({ broken: ['FROM health_check', 'FROM maintenance_', 'FROM incidents', 'MIN('] }), [{ 'Sign off': '', Faults: 'none', 'Fault alarms': 'none', Database: 'none', 'Kiosk server': 'none', 'Visitor path': 'none', Tablets: 'none' }, ['none']]);
     assert.deepEqual(await tones({ ...steady(-18, 90, () => 'detection-off') }), [{ ...fine, Faults: 'none', 'Fault alarms': 'none' }, ['none']]);
+    // 0 ms: nothing was sent, so no mail server failed. That the kiosk held it back is only sure for the rows of today
+    const mail = async (ms) => { const { label, tone, proof } = (await parts(steady(), rowOf({ email_state: 'failed', email_ms: ms })))[1].lines[0]; return [label, tone, proof]; };
+    assert.deepEqual([await mail(0), (await mail(90))[1]], [['10:30 am', 'wait', 'The journey record holds 0 ms for it, as it does when the kiosk holds an email back itself.'], 'bad']);
     // what became of the sign off itself: a server error, a visitor who left, and nobody knows
     const own = async (more) => (await parts(steady(), rowOf({ feedback_id: null, committed_at: null, ...more }), T + DAY))[0].lines[0].tone;
     assert.deepEqual([await own({ outcome: 'error' }), await own({ outcome: 'daily_limit' })], ['bad', 'wait']);
