@@ -32,8 +32,8 @@ test('the answer of a refused login, with everything in it', () => {
         closed: false, row: 2, main: 'email', found: '5 of 11 errors are about the email: Cannot log in to the mail server.', line: null, readAt: new Date(ago(2)).toISOString(), checking: false,
         step: { text: 'Open the Mail Account page.', button: { kind: 'mail', id: null, label: 'Open Mail Account' }, admin: true, steps: 'mail', done: false, after: null },
         reason: 'The mail server refused the login at 1:58 pm, and 5 of 11 errors are about the email.', works: 'You see that it worked when a visitor email goes out.',
-        others: [{ part: 'database', count: 5, row: 10, found: 'The database answers, but its errors go on.', step: 'Give the error lines to the technical team. They are in the incident file.', admin: false, button: { kind: 'file', id: null, label: 'Open the incident file' } },
-            { part: null, count: 1, row: 12, found: 'The kiosk does not know what 1 of 11 errors are about.', step: 'Give the error lines to the technical team. They are in the incident file.', admin: false, button: { kind: 'file', id: null, label: 'Open the incident file' } }],
+        others: [{ part: 'database', count: 5, row: 10, found: 'The database answers, but its errors go on.', step: 'Give the error lines to the technical team. They are in the incident file, which you can print.', admin: false, button: { kind: 'file', id: null, label: 'Open the incident file' } },
+            { part: null, count: 1, row: 12, found: 'The kiosk does not know what 1 of 11 errors are about.', step: 'Give the error lines to the technical team. They are in the incident file, which you can print.', admin: false, button: { kind: 'file', id: null, label: 'Open the incident file' } }],
         shown: [{ what: 'The mail server refused the login at 1:58 pm', fact: '5 of 11 errors are about the email', proven: true }, { what: 'The database answers', fact: 'The kiosk asked a question: it answered in 12 ms at 2:00 pm', proven: true }],
         ruledOut: [{ what: 'The drive of the kiosk is full', fact: '212.0 GB free at 2:00 pm' }], notKnown: [{ what: 'What 1 of the errors means', why: 'a technician has to read them' }]
     });
@@ -57,8 +57,8 @@ test('the words about emails follow what went out and what did not', () => {
 });
 test('the newest try decides which email is named, and a test email that went out is no failure', () => {
     const OLD = [mail(9, 4, 'EMESSAGE 552')], found = (given) => { const a = answer(OLD, { half: 'email', left: 4, ...given }); return [a.row, a.found, a.step.after && a.step.after.id]; };
-    assert.deepEqual(found({ tries: [test812(3)], test: { ok: false, at: ago(1) } }), [6, 'The mail server takes the login, but the test email did not go out.', 812]);
-    assert.deepEqual(found({ tries: [test812(1, 'email', 700), test812(3)], test: { ok: false, at: ago(2) } }), [6, 'The mail server takes the login, but the email of sign off 700 did not go out.', 700]);
+    assert.deepEqual(found({ tries: [test812(3)], test: { ok: false, at: ago(1) } }), [6, 'The mail server accepts the login, but the test email did not go out.', 812]);
+    assert.deepEqual(found({ tries: [test812(1, 'email', 700), test812(3)], test: { ok: false, at: ago(2) } }), [6, 'The mail server accepts the login, but the email of sign off 700 did not go out.', 700]);
     assert.equal(found({ test: { ok: true, at: ago(2) } })[0], 7);
 });
 test('who can do a step, which line belongs to it, and when its fact was read', () => {
