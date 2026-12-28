@@ -190,7 +190,7 @@ test('"Check again" runs the check of the visitor path, asks the mail server whe
     assert.deepEqual([await press('again'), await press('burst-health'), await press('burst-mail'), await press('file')], [[true, 'path', 'list', 'incident 12'], [true, 'health'], [true, 'email-management'], [false]]);
     assert.deepEqual([await press('burst-signoff', '812'), page.run('location.hash')], [[true], '#signoff=812']);
     // the page calls it for every press, and when it is time it asks only for a panel that is open
-    page.run("mi.faultId = '12'; el.dataset.act = 'burst-health'; miAct({ target: { closest: () => el } })");
+    page.run("mi.faultId = '12'; el.dataset.act = 'burst-health'; miAct({ target: { closest: () => el } })"); assert.ok(asked.includes('health'));
     const timer = []; page.set({ setTimeout: (run, ms) => ms === 60000 && timer.push(run), mtOpen: true }); page.run("document.getElementById = ((was) => (id) => (id === 'maintenance-page' ? { classList: { contains: () => mtOpen } } : was(id)))(document.getElementById)"); draw(answer([OTHER], { free: 5e12 })); page.run("mi.faultId = '12'"); asked.length = 0;
     timer.at(-1)(); page.set({ mtOpen: false }); timer.at(-1)(); page.set({ mtOpen: true }); page.run("mi.faultId = '13'"); timer.at(-1)();
     assert.deepEqual(asked, ['incident 12']); page.set({ mtOpen: false });
