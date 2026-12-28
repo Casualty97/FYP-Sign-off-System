@@ -208,7 +208,7 @@ async function loadEmailHealth(refresh) {
       incomplete: 'A part of the login is missing. Enter the account again below and save.',
       refused: 'The kiosk cannot send email. Check the account below, save, then Check again.'
     }[s.state.code] || 'The kiosk cannot send email just now. The login itself may be fine, so leave it as it is. If this goes on, the Maintenance & Diagnostics page says what to do.';
-    setEmailHealth({ ok: 'ok', warn: 'warn', down: 'down' }[s.state.status] || 'muted', headline, [...more, next + (refresh && s.state.nextAt && s.login.cached ? ` No new login was made, because many in a short time can lock the account. The next one is possible from ${new Date(Date.parse(s.state.nextAt) + 59999).toLocaleTimeString('en-SG', { hour: 'numeric', minute: '2-digit' })}.` : '')].join('. '), counts, time);
+    setEmailHealth({ ok: 'ok', warn: 'warn', down: 'down' }[s.state.status] || 'muted', headline, [...more, next + (refresh && s.state.nextAt && s.login.cached ? ` No new login was made, because many in a short time can lock the account. The next one is possible from ${new Date(Date.parse(s.state.nextAt) + 59999).toLocaleTimeString('en-SG', { hour: 'numeric', minute: '2-digit' })}. When the mail server works again, Send test shows it at once.` : '')].join('. '), counts, time);
   } catch (err) {
     console.error(err);
     setEmailHeld(null);
