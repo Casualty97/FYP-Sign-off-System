@@ -608,10 +608,14 @@ function honestThen({ lines, short }) {
 function honestAfter({ lines, short, sub }) {
     const faults = lines.filter((l) => l.id), isFound = (l) => /^(?:A check found it|It was only found out)/.test(l.text), end = lines.at(-1).text, own = lines.filter((l) => !l.name).slice(0, -1);
     const before = new Set(faults.filter((l) => !isFound(l) && !/^Staff marked it/.test(l.text)).map((l) => l.id)), found = faults.filter(isFound), ids = new Set(found.map((l) => l.id).filter((id) => !before.has(id)));
+    // an outage that was over by then can have been found before the sign off too: nothing shows when it was written down
+    const early = new Set(found.filter((l) => /so it was over before this sign off/.test(l.text)).map((l) => l.id).filter((id) => ids.has(id)));
+    early.forEach((id) => { if (!found.some((l) => l.id === id && !/so it was over before this sign off/.test(l.text))) ids.delete(id); else early.delete(id); });
     const says = Number((/(?:^|, |and )(\d+) (?:more )?faults? (?:was|were) found/.exec(short) || [])[1] || 0);
     assert.equal(says, ids.size, 'the number of faults that were found: ' + short);
+    if (early.size && !ids.size) assert.ok(short.includes(`${early.size} fault${early.size === 1 ? ' was' : 's were'} over before this sign off`), short);
     if (/ more fault/.test(short)) assert.ok(before.size, short);
-    if (!ids.size && found.length) assert.match(short, /came back/);
+    if (!ids.size && !early.size && found.length) assert.match(short, /came back/);
     // "no fault was found" is only said when the last line says it, and never alone beside something that is missing
     const none = /no (?:other )?fault was found/.test(short);
     if (none) assert.ok(!found.length && !faults.some((l) => /^It got worse/.test(l.text)) && /no (?:other )?fault was found\./.test(end), short + ' | ' + end);
@@ -1115,8 +1119,9 @@ const SHORT_THEN = [
     ['one that was found at about the same moment', { ...GOOD, faults: [OPEN_1(-0.1, 'a')] }, 'whether 1 fault was open is not certain'],
     ['two that were closed at about the same moment', { ...GOOD, faults: [-20, -30].map((m) => fault([opened(at(m), 'a'), closed(at(0, -5))])) }, 'whether 2 faults were open is not certain'],
     ['one for certain and one not', { ...GOOD, faults: [OPEN_1(-20, 'a'), OPEN_1(-0.1, 'b')] }, '1 fault was open, and for 1 more it is not certain'],
-    ['one that staff had marked as a false alarm', { ...GOOD, faults: [OPEN_1(-20, 'a', {}, marked(at(-10)))] }, '1 open fault was marked as a false alarm'],
-    ['two of them', { ...GOOD, faults: [-20, -30].map((m) => OPEN_1(m, 'a', {}, marked(at(-10)))) }, '2 open faults were marked as false alarms'],
+    ['one that staff had marked as a false alarm', { ...GOOD, faults: [OPEN_1(-20, 'a', {}, marked(at(-10)))] }, '1 fault was marked as a false alarm'],
+    ['one that was marked and closed at about the same moment: nobody knows whether it was still open', { ...GOOD, faults: [fault([opened(at(-20), 'a'), marked(at(-2)), closed(at(0, -5))])] }, '1 fault was marked as a false alarm'],
+    ['two of them', { ...GOOD, faults: [-20, -30].map((m) => OPEN_1(m, 'a', {}, marked(at(-10)))) }, '2 faults were marked as false alarms'],
     ['a false alarm beside a fault', { ...GOOD, faults: [OPEN_1(-20, 'a', {}, marked(at(-10))), OPEN_1(-30, 'b')] }, '1 fault was open'],
     ['one that had just been closed', { ...GOOD, faults: [fault([opened(at(-20), 'a'), closed(at(-5))])] }, 'no fault was open any more'],
     ['the same without a snapshot', { ...GOOD, snaps: [], faults: [fault([opened(at(-20), 'a'), closed(at(-5))])] }, 'no fault is recorded as still open'],
@@ -1130,14 +1135,14 @@ const SHORT_THEN = [
     ['a path check needed a look', { ...GOOD, walks: runs('questions', [-3, 'warn']) }, 'no fault was open, but a check needed a look'],
     ['one failed and another one needed a look', { ...GOOD, health: [...looks('database', [-2, 'warn']), ...looks('kiosk', [-2])] }, 'no fault was open, but a check had failed'],
     ['a check had failed, and the alarms were off', { ...GOOD, health: [...looks('database', [-2, 'ok']), ...looks('kiosk', [-2])], snaps: [snap(at(-2), 'detection-off')] }, 'no fault is recorded as open, but a check had failed'],
-    ['the failed check belongs to a false alarm', { ...GOOD, health: [...looks('database', [-2, 'ok']), ...looks('kiosk', [-2])], faults: [OPEN_1(-20, 'a', KIOSK, marked(at(-10)))] }, '1 open fault was marked as a false alarm'],
+    ['the failed check belongs to a false alarm', { ...GOOD, health: [...looks('database', [-2, 'ok']), ...looks('kiosk', [-2])], faults: [OPEN_1(-20, 'a', KIOSK, marked(at(-10)))] }, '1 fault was marked as a false alarm'],
     ['nobody looked', { snaps: [snap(at(-2))] }, 'no fault was open, but no check is recorded'],
     ['no check and no snapshot', {}, 'no fault is recorded as open, but no check is recorded'],
     ['the only checks ran at about the same moment', { ...GOOD, health: ['database', 'kiosk'].flatMap((key) => looks(key, [-0.02, 'ok'])), walks: [walk(at(-0.02), 'ok', ['save', 'ok', 9000])] }, 'no fault was open, but no check had finished for certain'],
     ['two results that the page has no word for, and one that was not recorded', { ...GOOD, health: looks('database', [-2, 'off']), walks: [walk(at(-3), 'odd', ['save', 'odd', 400])] }, 'no fault was open, but no result of a check is known'],
     ['one result that it has no word for', { ...GOOD, walks: [walk(at(-3), 'odd', ['save', 'odd', 400])] }, 'no fault was open'],
-    ['a false alarm, and nobody looked', { snaps: [snap(at(-2))], faults: [OPEN_1(-20, 'a', {}, marked(at(-10)))] }, '1 open fault was marked as a false alarm'],
-    ['a false alarm, and the checks could not be read', { ...GOOD, faults: [OPEN_1(-20, 'a', {}, marked(at(-10)))], broken: ['FROM maintenance_checks'] }, '1 open fault was marked as a false alarm, and some checks could not be read'],
+    ['a false alarm, and nobody looked', { snaps: [snap(at(-2))], faults: [OPEN_1(-20, 'a', {}, marked(at(-10)))] }, '1 fault was marked as a false alarm, and no check is recorded'],
+    ['a false alarm, and the checks could not be read', { ...GOOD, faults: [OPEN_1(-20, 'a', {}, marked(at(-10)))], broken: ['FROM maintenance_checks'] }, '1 fault was marked as a false alarm, and some checks could not be read'],
     ['the faults could not be read', { ...GOOD, broken: ['FROM incidents'] }, 'the faults could not be read'],
     ['the checks could not be read', { ...GOOD, broken: ['FROM health_check_results', 'FROM maintenance_checks'] }, 'no fault was open, but the checks could not be read'],
     ['some of them', { ...GOOD, broken: ['FROM maintenance_checks'] }, 'no fault was open, but some checks could not be read'],
@@ -1169,6 +1174,11 @@ const SHORT_AFTER = [
     ['one got worse', { ...steady(), faults: [OPEN_1(-20, 'a', {}, ev(at(9), 'severity', { to: 'critical' }))] }, 'a fault got worse'],
     ['two of them', { ...steady(), faults: [1, 2].map(() => OPEN_1(-20, 'a', {}, ev(at(9), 'severity', { to: 'critical' }), ev(at(20), 'severity', { to: 'high' }))) }, '2 faults got worse'],
     ['one got worse and another one was found', { ...steady(), faults: [OPEN_1(-20, 'a', {}, ev(at(9), 'severity', { to: 'critical' })), ...NEW(1)] }, '1 more fault was found'],
+    ['an outage that was over before it, and nothing shows when it was written down', { ...steady(), faults: [outage(at(-9), at(-5))] }, '1 fault was over before this sign off'],
+    ['two of them', { ...steady(), faults: [outage(at(-9), at(-7)), outage(at(-6), at(-5))] }, '2 faults were over before this sign off'],
+    ['the same, and one that was found', { ...steady(), faults: [outage(at(-9), at(-5)), ...NEW(1)] }, '1 fault was found, and 1 more was over before this sign off'],
+    ['the same, and the hour is not over', { ...steady(-18, 12), faults: [outage(at(-9), at(-5))] }, '1 fault was over before this sign off', {}, 14],
+    ['an outage after it', { ...steady(), faults: [outage(at(3), at(9))] }, '1 fault was found'],
     ['one that was there at the sign off', THERE, '1 fault was found, and it had begun before this sign off'],
     ['one of three', { ...THERE, faults: [...THERE.faults, ...NEW(2)] }, '3 faults were found, and 1 had begun before this sign off'],
     ['both', { ...THERE, faults: [...THERE.faults, ...THERE.faults.map((f) => ({ ...f, id: f.id + 0.5 }))] }, '2 faults were found, and both had begun before this sign off'],

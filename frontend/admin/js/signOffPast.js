@@ -193,7 +193,7 @@ const signOffPast = (() => {
         const some = open.length > 0, why = { unread: some ? 'some could not be read' : 'the faults could not be read', 'no-longer-kept': some ? 'others are no longer kept' : 'the faults of that time are no longer kept', 'not-recorded': some ? 'some have no history' : 'some faults have no history in the record' }[st.reasons.faults];
         if (some || why) return inShort([...open, why && [why]]);
         const [needs, silent] = checksShort(st), off = alarms === 'detection-off' ? 'fault alarms were off' : alarms === 'detector-off' ? 'one fault alarm was off' : '';
-        if (quiet) return inShort([[many(quiet, '1 open fault was marked as a false alarm', `${quiet} open faults were marked as false alarms`)], [needs, 1], [silent, silent.includes('read') ? 0 : 2]]);
+        if (quiet) return inShort([[many(quiet, '1 fault was marked as a false alarm', `${quiet} faults were marked as false alarms`)], [needs, 1], [silent, silent.includes('read') ? 0 : 2]]);
         const none = st.untoldYet ? 'no open fault was known' : alarms === 'on' ? `no fault was open${over ? ' any more' : ''}` : `no fault is recorded as ${over ? 'still ' : ''}open`;
         return inShort([[none, 1, true], [needs], [silent, silent.includes('read') ? 0 : 2], [off, 3]]);
     }
@@ -312,7 +312,7 @@ const signOffPast = (() => {
                 if ((s.past && known(s.toldAt, T)) || (s.from > until && !s.during && !(same && s.during === null && s.began !== null))) continue;
                 told.push({ inc, from: (s.began ?? s.from - LOOK_MS) - 1000, to: s.to });
                 found = found || (!s.past && s.from <= until);
-                later.push({ id: inc.id, off: s.how === 'false-alarm' || !!markedLater(s, T), there: s.during === true });
+                later.push({ id: inc.id, off: s.how === 'false-alarm' || !!markedLater(s, T), there: s.during === true, over: !!s.past && s.during === false && s.began <= T && !s.saved && !s.took }); // over: before this sign off (placeSays)
                 say(s.past ? s.foundAt ?? s.to ?? s.from : s.from, foundLater(s, T, data, inc, same), severe(s.severity || inc.severity),
                     s.past ? 'was written down after it was over, so its times are older than its record.' : `was opened by a check ${exact(s.from, T)}.${s.began === null ? (none(s.good) ? '' : ` A check before it ${stillFine(inc)} ${exact(s.good, T)}.`) : `${s.first ? ` The first check that found it ran ${exact(s.began, T)}, the last good one before it ${exact(s.good, T)}` : ` It had begun by ${of(s.began, T)}`}.`}${s.old ? ` An answer can be up to ${s.old / MIN} minutes old.` : ''}`);
             } else {
@@ -421,17 +421,20 @@ const signOffPast = (() => {
         return t.outcome === 'saved_late' ? 'this sign off was saved late' : m.kind === 'answered' && failedAnswer(t) ? 'this sign off was saved all the same' : '';
     }
     // The title of the second part: this sign off first, then the faults, then what is missing. Each fault counts once, and one that the
-    // first part has already does not count as another one. until: how long after the sign off, while the hour is not over
+    // first part has already does not count as another one. An outage that was over before can have been found before too, because nothing
+    // shows when it was written down, so it does not count as found. until: how long after the sign off, while the hour is not over
     function afterShort(own, { later, before, worse, lines }, failed, { instead, beside, some, notes }, until) {
-        const ids = [...new Set(later.map((f) => f.id))].filter((id) => !before.has(id)), n = ids.length, back = new Set(later.map((f) => f.id)).size - n;
+        const once = (list) => [...new Set(list.map((f) => f.id))], found = once(later.filter((f) => !f.over)), ids = found.filter((id) => !before.has(id)), n = ids.length, back = found.length - n;
+        const past = once(later).filter((id) => !before.has(id) && !found.includes(id)).length;
         const is = (what) => ids.filter((id) => later.some((f) => f.id === id && what(f))).length, off = is((f) => f.off), there = is((f) => f.there && !f.off);
         const each = (count, one, both, all) => (n === 1 ? one : count < n ? `${count} ` : n === 2 ? both : all);
         const head = n ? `${n} ${before.size ? 'more ' : ''}${many(n, 'fault was', 'faults were')} found${until === 'now' ? ' so far' : until}`
-            : back ? many(back, 'a fault came back', `${back} faults came back`) : worse.size ? many(worse.size, 'a fault got worse', `${worse.size} faults got worse`) : '';
+            : back ? many(back, 'a fault came back', `${back} faults came back`) : worse.size ? many(worse.size, 'a fault got worse', `${worse.size} faults got worse`)
+                : past ? `${past} ${many(past, 'fault was', 'faults were')} over before this sign off` : '';
         const noFault = head || instead ? '' : `no ${lines.length || some ? 'other ' : ''}fault was found${until === 'now' ? ' yet' : until}`;
         return inShort([[own, OWN], [head], [noFault, 3, true], [!n && failed && many(failed, 'a check failed', 'checks failed')],
             [off && (off < n ? `${off} ${many(off, 'was marked as a false alarm', 'were marked as false alarms')}` : `staff marked ${many(n, 'it as a false alarm', 'them as false alarms')}`), 2],
-            [there && `${each(there, 'it ', 'both ', 'all ')}had begun before this sign off`, 1], [head && beside ? beside : instead], ...notes]);
+            [n && past && `${past} more ${many(past, 'was', 'were')} over before this sign off`, 2], [there && `${each(there, 'it ', 'both ', 'all ')}had begun before this sign off`, 1], [head && beside ? beside : instead], ...notes]);
     }
 
     // "What happened after", oldest first: [{ label, at, text, tone, proof }], a fault also with its name and id. The last line
