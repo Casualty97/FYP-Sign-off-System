@@ -988,18 +988,23 @@ const STAGES = [1, 2, 3, 4], stageIds = (prefix) => STAGES.map((n) => `${prefix}
 async function savingTree(more = {}) {
     const code = [...['tree3dStageThresholds', 'tree3dStageIsAuto', 'showTree3dStage', 'loadTree3dStage', 'saveTree3dStage', 'putTree3dSettings', 'saveTree3dSettings', 'saveTree3dVisualization', 'showTree3dMaxLeaves', 'showTree3dMaxLeavesExample', 'showTree3dShowcase', 'turnOnTree3dSound'].map((name) => part('tree3d', name)),
         ...['treeAdjSnapshot', 'treeAdjRestore', 'treeAdjSaveAll'].map((name) => part('treeAdjustment', name))].join('\n');
-    const server = { stages: { stage1: 1, stage2: 10, stage3: 25, stage4: 50 }, three: { leafFallMs: 4200, leafShowcaseSeconds: 12, soundEnabled: false, titleBox: { titleText: 'Tree', paddingX: 22 } }, shared: { leafFallThreshold: 15, leafShowcaseSeconds: 12 }, size: '1' };
+    const server = { stages: { stage1: 1, stage2: 10, stage3: 25, stage4: 50 }, three: { leafFallMs: 4200, leafShowcaseSeconds: 12, leafNewHours: 24, soundEnabled: false, titleBox: { titleText: 'Tree', paddingX: 22 } }, shared: { leafFallThreshold: 15, leafShowcaseSeconds: 12 }, size: '1' };
+    server.treeParameters = server.shared;
     const p = open({}, {
         TREEADJ_SETTLE_MS: 0, treeAdjOpenedAt: 0, treeAdjSaved: server, treeAdjReadSaved: async () => { p.read = (p.read || 0) + 1; }, loadParameters: async () => {}, treeAdjFileIsBack: async () => null, treeAdjFileNote: async () => {}, treeAdjShowBar: (text) => { p.bar = text; },
         TREEADJ_TWINS: [], treeAdjEl: () => null, tree3dField: (id) => p.get(`tree3d-${id}`), TREE3D_STAGE_NAMES: [], updateTree3dAutoStage: async () => 1, updateTree3dStageMode() {}, updateTree3dSoundOffNote() {}, setTree3dMusicStatus() {},
-        collectTree3dSettings: () => ({ leafFallMs: p.value('tree3d-leafFallMs') === '' ? 4200 : Number(p.value('tree3d-leafFallMs')), leafShowcaseSeconds: Number(p.value('tree3d-leafShowcaseSeconds')), soundEnabled: p.get('tree3d-soundEnabled').checked, titleBox: { titleText: p.value('tree3d-titleText'), paddingX: Number(p.value('tree3d-titlePaddingX')) } }),
-        fillTree3dForm({ leafFallMs, leafShowcaseSeconds, soundEnabled, titleBox }) { p.get('tree3d-leafFallMs').value = leafFallMs; p.get('tree3d-leafShowcaseSeconds').value = leafShowcaseSeconds; p.get('tree3d-soundEnabled').checked = soundEnabled; p.get('tree3d-titleText').value = titleBox.titleText; p.get('tree3d-titlePaddingX').value = titleBox.paddingX; },
+        collectTree3dSettings: () => ({ leafFallMs: p.value('tree3d-leafFallMs') === '' ? 4200 : Number(p.value('tree3d-leafFallMs')), leafShowcaseSeconds: Number(p.value('tree3d-leafShowcaseSeconds')), leafNewHours: Number(p.value('tree3d-leafNewHours')) / (p.value('tree3d-leafNewUnit') === 'minutes' ? 60 : 1), soundEnabled: p.get('tree3d-soundEnabled').checked, titleBox: { titleText: p.value('tree3d-titleText'), paddingX: Number(p.value('tree3d-titlePaddingX')) } }),
+        fillTree3dForm({ leafFallMs, leafShowcaseSeconds, leafNewHours, soundEnabled, titleBox }) { // a light of whole hours shows as hours, any other as minutes
+            const whole = leafNewHours >= 1 && Number.isInteger(leafNewHours);
+            p.get('tree3d-leafNewHours').value = whole ? leafNewHours : Math.round(leafNewHours * 60); p.get('tree3d-leafNewUnit').value = whole ? 'hours' : 'minutes';
+            p.get('tree3d-leafFallMs').value = leafFallMs; p.get('tree3d-leafShowcaseSeconds').value = leafShowcaseSeconds; p.get('tree3d-soundEnabled').checked = soundEnabled; p.get('tree3d-titleText').value = titleBox.titleText; p.get('tree3d-titlePaddingX').value = titleBox.paddingX;
+        },
         loadTree3dSettings: async () => { const old = structuredClone(server.three); await new Promise((go) => { p.loaded = go; }); p.run('fillTree3dForm')(old); p.run('showTree3dMaxLeaves')(server.shared.leafFallThreshold); p.run('showTree3dShowcase')(server.shared.leafShowcaseSeconds); },
         treeAdjPending() {
             const now = p.run('collectTree3dSettings()'), folds = [];
             if (stageIds('tree3d-thresholdStage').some((id, i) => p.value(id) !== String(server.stages[`stage${i + 1}`]))) folds.push('stage3d');
-            if (now.leafFallMs !== server.three.leafFallMs || p.value('tree3d-maxVisibleLeaves') !== String(server.shared.leafFallThreshold) || p.value('tree3d-leafShowcaseSeconds') !== String(server.shared.leafShowcaseSeconds)) folds.push('visual3d');
-            if (now.soundEnabled !== server.three.soundEnabled || JSON.stringify(now.titleBox) !== JSON.stringify(server.three.titleBox)) folds.push('settings3d');
+            if (now.leafFallMs !== server.three.leafFallMs || now.leafShowcaseSeconds !== server.three.leafShowcaseSeconds || p.value('tree3d-maxVisibleLeaves') !== String(server.shared.leafFallThreshold) || p.value('tree3d-leafShowcaseSeconds') !== String(server.shared.leafShowcaseSeconds)) folds.push('visual3d');
+            if (now.soundEnabled !== server.three.soundEnabled || now.leafNewHours !== server.three.leafNewHours || JSON.stringify(now.titleBox) !== JSON.stringify(server.three.titleBox)) folds.push('settings3d');
             if (p.value('param-size') !== server.size || p.value('param-leafFallThreshold') !== String(server.shared.leafFallThreshold) || p.value('param-leafShowcaseSeconds') !== String(server.shared.leafShowcaseSeconds)) folds.push('canopy');
             return { folds, groups: folds.map((id) => ({ id, run: () => p.run({ stage3d: 'saveTree3dStage()', visual3d: 'saveTree3dVisualization()', settings3d: 'saveTree3dSettings()' }[id] || 'null') })) };
         },
@@ -1024,10 +1029,13 @@ async function savingTree(more = {}) {
     put('param-leafFallThreshold', 'canopy', { type: 'number', value: 15 }); // the 2D form shows the same two
     put('param-leafShowcaseSeconds', 'canopy', { type: 'number', value: 12 });
     put('tree3d-titlePaddingX', 'settings3d', { type: 'number', value: 22 });
+    put('tree3d-leafNewHours', 'settings3d', { type: 'number', value: 24 });
+    put('tree3d-leafNewUnit', 'settings3d', { value: 'hours', options: ['hours', 'minutes'] });
     put('tree3d-titleText', 'settings3d', { value: 'Tree' });
     put('tree3d-soundEnabled', 'settings3d', { type: 'checkbox' });
     put('param-size', 'canopy', { type: 'number', value: '1' });
     p.server = server;
+    p.light = () => `${p.value('tree3d-leafNewHours')} ${p.value('tree3d-leafNewUnit')}`;
     p.stage = (n, value) => { p.type(`threshold-stage${n}`, value); p.type(`tree3d-thresholdStage${n}`, value); }; // both forms hold it
     p.stages = () => ['tree3d-thresholdStage', 'threshold-stage'].map((prefix) => stageIds(prefix).map(p.value).join('/')).join(' ');
     await p.show('tree-adjustment');
@@ -1227,6 +1235,14 @@ test('the wheel over a number scrolls the page and leaves the number alone', asy
     assert.equal(p.focused, seconds, 'the keyboard stays');
     await settle();
     assert.equal(seconds.readOnly, false);
+    turn(seconds);
+    p.fire('keydown', { target: seconds });
+    assert.equal(seconds.readOnly, false, 'a digit that is typed at that moment counts');
+    seconds.readOnly = true;
+    p.fire('keydown', { target: seconds });
+    assert.equal(seconds.readOnly, true, 'the next key does not open a field that was locked meanwhile');
+    await settle();
+    seconds.readOnly = false;
     const text = p.get('fm-title');
     text.focus();
     assert.equal(turn(text), false, 'only numbers count');
@@ -1241,7 +1257,7 @@ test('the wheel over a number scrolls the page and leaves the number alone', asy
 });
 
 test('Tree Settings: music that is uploaded or picked with Use is saved at once, so it is no change', async () => {
-    const p = tree({ useTree3dMusicNow(value) { p.get('tree3d-musicStyle').value = value; } });
+    const p = tree({ tree3dMusicTracks: [], useTree3dMusicNow(value) { p.get('tree3d-musicStyle').value = value; } });
     p.tree.push(p.field('tree3d-musicStyle', { value: 'kalimba', options: ['kalimba', 'rain'] }));
     p.saved['tree3d-musicStyle'] = 'kalimba';
     await p.show('tree-adjustment');
@@ -1252,6 +1268,203 @@ test('Tree Settings: music that is uploaded or picked with Use is saved at once,
     assert.deepEqual([p.value('tree3d-musicStyle'), p.value('tree3d-speed')], ['rain', '9'], 'a load that ends later does not bring the old choice back');
     p.run("unsavedOpened('audit'); useTree3dMusicNow('kalimba')"); // its answer came after the page was left
     assert.equal(p.run("unsavedBase.has('tree3d-musicStyle')"), false);
+});
+
+test('Tree Settings: another choice of music stays when a file is deleted, unless it was that file', async () => {
+    const p = tree({ tree3dMusicTracks: ['a.mp3', 'b.mp3'], useTree3dMusicNow(playing, files) {
+        p.ctx.tree3dMusicTracks = files;
+        p.get('tree3d-musicStyle').options = ['kalimba', 'piano', ...files].map((value) => ({ value }));
+        p.get('tree3d-musicStyle').value = playing;
+    } });
+    p.tree.push(p.field('tree3d-musicStyle', { value: 'kalimba', options: ['kalimba', 'piano', 'a.mp3', 'b.mp3'] }));
+    p.saved['tree3d-musicStyle'] = 'kalimba';
+    await p.show('tree-adjustment');
+    const choice = () => [p.value('tree3d-musicStyle'), p.run('unsavedTyped().length')];
+    p.type('tree3d-musicStyle', 'piano');
+    p.run("useTree3dMusicNow('kalimba', ['a.mp3'])");
+    assert.deepEqual(choice(), ['piano', 1], 'b was deleted');
+    p.type('tree3d-musicStyle', 'a.mp3');
+    p.run("useTree3dMusicNow('kalimba', [])");
+    assert.deepEqual(choice(), ['kalimba', 0], 'a was chosen and is gone');
+    p.type('tree3d-musicStyle', 'piano');
+    p.run("useTree3dMusicNow('c.mp3', ['c.mp3'])");
+    assert.deepEqual(choice(), ['c.mp3', 0], 'an upload plays at once');
+    p.type('tree3d-musicStyle', 'piano');
+    p.run("unsavedBase.set('tree3d-musicStyle', 'gone.mp3'); unsavedDrop()");
+    p.run("useTree3dMusicNow('kalimba', [])");
+    assert.deepEqual(choice(), ['kalimba', 0], 'given up: the saved file is gone, so only the next answer can take the choice back');
+});
+
+// what a person does while Save all is on its way
+async function during(p, act) {
+    p.hold = true;
+    const save = p.run('treeAdjSaveAll()');
+    await p.settle();
+    act();
+    p.hold = false;
+    p.go();
+    await save;
+    await p.settle();
+}
+
+test('Tree Settings: a time and its unit are one setting, 60 minutes come back as 1 hour', async () => {
+    const p = await savingTree(), light = (number, unit) => { p.type('tree3d-leafNewHours', number); p.type('tree3d-leafNewUnit', unit); };
+    light('60', 'minutes');
+    p.type('tree3d-leafFallMs', '5000'); // its save fills the form too, and then the next one reads it
+    await p.run('treeAdjSaveAll()');
+    assert.deepEqual([p.light(), p.server.three.leafNewHours, p.names(), p.bar], ['1 hours', 1, [], 'All changes saved.']);
+    p.type('tree3d-leafNewUnit', 'minutes');
+    await p.run('treeAdjSaveAll()');
+    assert.deepEqual([p.light(), p.names()], ['1 minutes', []], 'only the unit');
+    light('60', 'minutes');
+    await during(p, () => p.type('tree3d-leafNewHours', '90'));
+    assert.deepEqual([p.light(), p.server.three.leafNewHours, p.names()], ['90 minutes', 1, ['Section settings3d']], 'the number is typed again while the save runs');
+    p.type('tree3d-leafNewHours', '120');
+    await during(p, () => p.type('tree3d-leafNewUnit', 'hours'));
+    assert.deepEqual([p.light(), p.server.three.leafNewHours, p.names()], ['120 hours', 2, ['Section settings3d']], 'the unit is chosen again while the save runs');
+    p.type('tree3d-leafNewUnit', 'minutes');
+    p.run('fillTree3dForm')({ ...p.server.three, leafNewHours: 3 });
+    assert.equal(p.light(), '120 minutes', 'a load keeps both of them too');
+});
+
+test('Tree Settings: times that the server rounds are saved after one press', async () => {
+    const p = await savingTree();
+    p.type('tree3d-leafNewHours', '50');
+    p.type('tree3d-leafNewUnit', 'minutes');
+    for (const id of ['tree3d-leafShowcaseSeconds', 'param-leafShowcaseSeconds']) p.type(id, '12.4');
+    p.type('tree3d-leafFallMs', '5000');
+    await p.run('treeAdjSaveAll()');
+    assert.deepEqual([p.light(), p.server.three.leafNewHours, p.server.three.leafShowcaseSeconds, p.names(), p.bar], ['50 minutes', 0.833, 12, [], 'All changes saved.']);
+    p.type('tree3d-leafFallMs', '6000');
+    assert.deepEqual(p.names(), ['Section visual3d'], 'and no other section is named with the next change');
+    for (const id of ['tree3d-leafShowcaseSeconds', 'param-leafShowcaseSeconds']) p.type(id, '9.6');
+    await p.run('treeAdjSaveAll()');
+    assert.deepEqual([p.server.three.leafShowcaseSeconds, p.names()], [10, []], 'in a save of one part');
+    const small = tree({ collectTree3dSettings: () => ({ speed: 1.5 }) });
+    assert.equal(JSON.stringify(small.run('collectTree3dSettings()')), '{"speed":1.5}', 'nothing is added that the form does not have');
+});
+
+test('Tree Settings: what the 3D save cut of a number that both trees share was not changed by somebody else', async () => {
+    const p = await savingTree(), held = () => p.run('[parameterForm, parameterLoaded].map((one) => one.treeParameters).map((one) => `${one.leafFallThreshold}/${one.leafShowcaseSeconds}`).join()');
+    p.run('parameterForm = { treeParameters: { leafFallThreshold: 600, leafShowcaseSeconds: 45 } }; parameterLoaded = structuredClone(parameterForm)'); // as the 2D save had sent them
+    for (const [id, value] of [['leafFallThreshold', '600'], ['leafShowcaseSeconds', '45']]) p.type(`param-${id}`, value);
+    p.type('tree3d-maxVisibleLeaves', '600');
+    p.type('tree3d-leafShowcaseSeconds', '45');
+    await p.run('treeAdjSaveAll()');
+    assert.deepEqual([held(), p.names()], ['500/30,500/30', []]);
+    p.server.shared.leafFallThreshold = 40; // now somebody else did
+    await p.run('treeAdjReadSaved()');
+    assert.equal(held(), '500/30,500/30', 'the next save has to ask');
+    p.run('parameterForm = {}; parameterLoaded = {}'); // the form could not be loaded
+    p.type('param-leafFallThreshold', '40');
+    await p.run('treeAdjReadSaved()');
+    assert.equal(p.run('Object.keys(parameterLoaded).length'), 0);
+});
+
+test('Tree Settings: a half typed number and a marked text stay as they are when an answer comes', async () => {
+    const p = await savingTree(), size = p.get('param-size'), title = p.get('tree3d-titleText');
+    p.type('tree3d-leafFallMs', '5000');
+    await during(p, () => p.type('param-size', '0.0'));
+    assert.equal(p.value('param-size'), '0.0', 'a 5 makes 0.05 of it');
+    p.type('param-size', ''); // a lone minus: the browser shows it and gives no value
+    size.validity = { badInput: true };
+    size.written = 0;
+    p.run('fillTree3dForm')(p.server.three);
+    assert.deepEqual([size.written, p.names()], [0, ['Section canopy']], 'nothing was written over the minus, and it is still no saved value');
+    size.validity = { badInput: false };
+    p.type('param-size', '1');
+    p.type('tree3d-titleText', 'Our tree');
+    await during(p, () => { p.type('tree3d-titleText', 'Our tree'); [title.selectionStart, title.selectionEnd] = [0, 8]; });
+    assert.deepEqual([title.value, title.selectionStart, title.selectionEnd, p.names()], ['Our tree', 0, 8, []], 'the next letter replaces the marked text');
+});
+
+test('Tree Settings: a value that is set back while its save runs is a change again', async () => {
+    const p = await savingTree();
+    p.type('tree3d-leafFallMs', '5000');
+    await during(p, () => p.type('tree3d-leafFallMs', '4200'));
+    assert.deepEqual([p.value('tree3d-leafFallMs'), p.server.three.leafFallMs, p.names()], ['4200', 5000, ['Section visual3d']]);
+    const pick = (value) => { p.get('tree3d-leafFallMs').value = value; p.fire('click', { target: p.element('pick', { closest: () => null }) }); }; // a quick pick fills the field without a word
+    p.type('tree3d-leafFallMs', '6000');
+    await during(p, () => pick('4400'));
+    assert.deepEqual([p.value('tree3d-leafFallMs'), p.server.three.leafFallMs, p.names()], ['4400', 6000, ['Section visual3d']]);
+    p.type('tree3d-titleText', 'A tree');
+    await during(p, () => pick('4500'));
+    assert.deepEqual([p.value('tree3d-leafFallMs'), p.server.three.leafFallMs, p.names()], ['4500', 4500, []], 'the save has a second part, which takes it along');
+    const pending = p.ctx.treeAdjPending; // a 2D part comes first and fills nothing
+    p.ctx.treeAdjPending = () => { const all = pending(); return { ...all, groups: [{ id: 'tree2d', run: () => new Promise((go) => { p.go = go; }) }, ...all.groups] }; };
+    p.type('tree3d-leafFallMs', '6000');
+    const save = p.run('treeAdjSaveAll()');
+    await p.settle();
+    pick('4600');
+    p.go();
+    await save;
+    p.ctx.treeAdjPending = pending;
+    assert.deepEqual([p.value('tree3d-leafFallMs'), p.server.three.leafFallMs], ['4600', 4600], 'the next part does not put the 6000 back');
+    p.type('tree3d-leafFallMs', '6000');
+    await during(p, () => pick('4600'));
+    p.type('tree3d-leafFallMs', String(p.server.three.leafFallMs));
+    assert.deepEqual([p.run('unsavedPicked'), p.names()], [false, []], 'a click alone is no change');
+    // his 2D save fills nothing, so the field holds the old value and the page would call that saved
+    p.type('param-size', '3');
+    p.type('tree3d-leafFallMs', '7000');
+    await during(p, () => { p.server.size = '3'; p.type('param-size', '1'); });
+    assert.deepEqual([p.value('param-size'), p.names()], ['1', ['Section canopy']]);
+    p.type('param-size', '3');
+    await p.run('treeAdjReadSaved()');
+    assert.equal(p.run('unsavedPicked'), false);
+});
+
+test('Tree Settings: the answer of a save that comes after the page was left and opened again is no change', async () => {
+    const p = await savingTree();
+    p.type('tree3d-leafFallMs', '5000');
+    p.hold = true;
+    const save = p.run('saveTree3dSettings()');
+    await p.settle();
+    p.run('unsavedDrop()');
+    await p.show('dashboard');
+    await p.show('tree-adjustment');
+    p.loaded();
+    await p.settle();
+    p.run('treeAdjReadSaved = async () => {}'); // the answer of the save alone
+    p.hold = false;
+    p.go();
+    await save;
+    assert.deepEqual([p.value('tree3d-leafFallMs'), p.run('unsavedTyped().length')], ['5000', 0]);
+});
+
+test('Tree Settings: a leaf picture that was picked stays picked when the lists are drawn again, until it is saved', async () => {
+    const lists = {}, chosen = (id) => lists[id].find((tile) => tile.on) || null, page = {};
+    const draw = (id) => async (saved) => { await settle(); lists[id] = ['a', 'b', 'c'].map((name) => { const tile = { dataset: { leafPath: name }, on: name === saved, click() { lists[id].forEach((one) => { one.on = one === tile; }); page.run('unsavedPicked = true'); } }; return tile; }); };
+    const p = Object.assign(page, tree({ treeAdjChosenTile: chosen, loadAvailableLeafImages: draw('param-existingLeafList'), loadAvailableVipLeafImages: draw('param-existingVipLeafList') }));
+    const all = p.ctx.document.querySelectorAll;
+    p.ctx.document.querySelectorAll = (selector) => { const id = Object.keys(lists).find((one) => selector === `#${one} [data-leaf-path]`); return id ? lists[id] : all(selector); };
+    p.saved.visualAssets = { leafImage: 'a' };
+    await p.show('tree-adjustment');
+    const both = async (leaf, vip) => { await Promise.all([p.run('loadAvailableLeafImages')(leaf), p.run('loadAvailableVipLeafImages')(vip)]); return [chosen('param-existingLeafList')?.dataset.leafPath, chosen('param-existingVipLeafList')?.dataset.leafPath]; };
+    assert.deepEqual([await both('a', ''), p.run('unsavedPicked')], [['a', undefined], false], 'as the page opens');
+    lists['param-existingLeafList'][1].click();
+    lists['param-existingVipLeafList'][2].click();
+    const again = both('a', '');
+    p.run('unsavedPicked = false'); // another section was saved and read before the lists were drawn
+    assert.deepEqual([await again, p.run('unsavedPicked')], [['b', 'c'], true], 'the server refused them, or another section was saved');
+    assert.deepEqual(await both('b', ''), ['b', 'c'], 'the first one is saved');
+    assert.deepEqual(await both('c', ''), ['c', 'c'], 'an upload takes the place of what was picked');
+    p.run('unsavedDrop()');
+    assert.deepEqual(await both('a', ''), ['a', undefined], 'Discard');
+    lists['param-existingLeafList'][1].click();
+    const late = both('a', '');
+    p.run('unsavedDrop()');
+    assert.deepEqual(await late, ['a', undefined], 'the page was left before the list came');
+});
+
+test('the caret stays in the field with the keyboard when several fields are put back', async () => {
+    const p = open(TEXTS);
+    p.late = 1;
+    await p.show('form-management');
+    p.type('fm-title', 'A long new title', 3);
+    p.type('fm-subtitle', 'Another text', 7);
+    await p.answers();
+    assert.deepEqual([p.value('fm-title'), p.value('fm-subtitle'), p.get('fm-subtitle').selectionStart], ['A long new title', 'Another text', 7]);
 });
 
 test('Tree Settings: a number that only a load gives is shown and is no change', async () => {

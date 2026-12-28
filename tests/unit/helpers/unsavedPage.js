@@ -37,9 +37,9 @@ function open(saved = {}, more = {}, code = '') {
         const { value = '', checked = false, label = id, inside = {}, options, ...rest } = own;
         let text = String(value);
         const f = element(id, { type: 'text', name: '', inputMode: '', checked, defaultChecked: checked, defaultValue: text, selectionStart: null, labels: [{ textContent: label, querySelector: () => null }], matches: () => true,
-            closest: (selector) => (selector === '.page.active' ? byId.get(`${p.run('unsavedOpen')}-page`) : selector.split(', ').map((one) => inside[one]).find(Boolean) || null), setSelectionRange(from) { if (f.selectionStart === null) throw new Error('InvalidStateError'); f.selectionStart = from; },
+            closest: (selector) => (selector === '.page.active' ? byId.get(`${p.run('unsavedOpen')}-page`) : selector.split(', ').map((one) => inside[one]).find(Boolean) || null), setSelectionRange(from, to) { if (f.selectionStart === null) throw new Error('InvalidStateError'); [f.selectionStart, f.selectionEnd] = [from, to]; },
             dispatchEvent: (event) => fire(event.type, { target: f, isTrusted: false }), ...rest });
-        Object.defineProperty(f, 'value', { get: () => text, set(next) { text = String(next).replace(/\r\n?/g, '\n'); if (f.selectionStart !== null) f.selectionStart = text.length; } }); // a browser knows one kind of line break and puts the caret at the end
+        Object.defineProperty(f, 'value', { get: () => text, set(next) { text = String(next).replace(/\r\n?/g, '\n'); f.written = (f.written || 0) + 1; if (f.selectionStart !== null) f.selectionStart = f.selectionEnd = text.length; } }); // a browser knows one kind of line break and puts the caret at the end
         if (options) Object.assign(f, { defaultValue: undefined, options: options.map((one) => ({ value: one, defaultSelected: one === text })) });
         return f;
     };
@@ -110,7 +110,7 @@ function open(saved = {}, more = {}, code = '') {
             const f = byId.get(id);
             f.focus();
             if (typeof value === 'boolean') f.checked = value; else f.value = value;
-            f.selectionStart = caret ?? (typeof value === 'string' ? value.length : null);
+            f.selectionStart = f.selectionEnd = caret ?? (typeof value === 'string' ? value.length : null);
             fire('focusin', { target: f });
             fire('input', { target: f });
             fire('change', { target: f });

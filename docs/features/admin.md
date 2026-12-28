@@ -141,10 +141,15 @@ How a typed value is told apart from a loaded one: the page keeps a list of what
 - The forms that fill themselves again after a save are locked until it ends: Visitor Data Archive, the drawers of Maintenance and System Hardware, and the name of a tablet.
 - A save of Kiosk Settings that finds no change puts the fields back, and then nothing is asked. That is the case after a space at the end of a text, or after a number was emptied.
 - The page that is open already just stays when its menu link is clicked again. Before, that loaded it again and dropped what was typed.
-- After a save the fields of Tree Settings show what the server kept: 500 for 600 leaves, 10000 for a fall time of 20007, and 30 for each later stage that was lower than a new 30 for stage 1. What was typed after the click on Save stays and counts as not saved. While an older load of the 3D settings is still on its way, the typed value stays too, because nobody can tell its answer from the one of the save.
+- After a save the fields of Tree Settings show what the server kept: 500 for 600 leaves, 10000 for a fall time of 20007, and 30 for each later stage that was lower than a new 30 for stage 1. What was typed after the click on Save stays and counts as not saved. While an older load of the 3D settings is still on its way, the typed value stays too, because nobody can tell its answer from the one of the save. A value that is set back to the old one while the save runs is a change again.
+- A time and its unit count as one setting. 60 minutes come back as 1 hour, so the page takes both or keeps both. Else "1 minutes" would stand there, and the next save would send it.
+- What is put back is put back letter by letter, with the marked text. So 0.0 can still become 0.05, and a new word replaces a marked title, also when an answer comes in between.
+- Two times go to the server as it rounds them: "A leaf stays light for" and "Time at the bottom middle". Else the Save bar would name them for ever after they were saved.
+- "Maximum Visible Leaves" is saved by the 2D form and then again by the 3D form, which allows 500 at most. The page remembers the last of the two, so the next save does not say that somebody else changed it.
+- A leaf picture that was picked and not saved stays picked when the lists of pictures are drawn again, after another save, after an upload and after a save that the server refused.
 - A save of the leaf area of the 3D tree has two steps. When the server refuses the second one, "Maximum Visible Leaves" and "Time at the bottom middle" stay not saved, although the first answer already filled the form again.
-- The mouse wheel over a number with the keyboard in it scrolls the page. Chrome would count the number up or down, and then the page would ask about a change that nobody wanted to make. The field is read only for that moment, so it keeps the keyboard, and the arrow keys still count.
-- A music file for the 3D tree is saved at once when it is uploaded, picked with Use or deleted, so it is no change. The same goes for "Turn on sound", when the server took it. When the saved file is gone, the page shows the built in music and asks nothing.
+- The mouse wheel over a number with the keyboard in it scrolls the page. Chrome would count the number up or down, and then the page would ask about a change that nobody wanted to make. The field is read only for that moment, so it keeps the keyboard, and the arrow keys still count. The next key ends that moment, so no digit gets lost.
+- A music file for the 3D tree is saved at once when it is uploaded, picked with Use or deleted, so it is no change. Another choice of music that was not saved stays when a file is deleted. The same goes for "Turn on sound", when the server took it. When the saved file is gone, the page shows the built in music and asks nothing.
 - The password fields of Mail Account say `new-password`. Without that, a browser with a saved admin login filled them by itself after a refresh, and the page counted it as typed.
 - A saved text can hold the line breaks of Windows. A text field cannot, so both sides are compared without that difference.
 
@@ -159,7 +164,7 @@ How a typed value is told apart from a loaded one: the page keeps a list of what
 
 A new page with fields needs one line in `UNSAVED_PAGES`. When it has a save, it also needs `const saved = unsavedSent();` where the save reads the fields, and `saved();` where the server said yes. unsaved.js stays the last script of admin.html, because it watches functions of the other files.
 
-Not covered: a drawer or a window that is closed with X, Cancel or Escape drops its text as before. A box of the wall layout that was moved stays where it is after "Leave without saving", and the page asks about it again.
+Not covered: a drawer or a window that is closed with X, Cancel or Escape drops its text as before. A box of the wall layout that was moved stays where it is after "Leave without saving", and the page asks about it again. A value that is set back while the save runs is not asked about until that save has ended.
 
 Tests: tests/unit/unsavedValues.test.js.
 
