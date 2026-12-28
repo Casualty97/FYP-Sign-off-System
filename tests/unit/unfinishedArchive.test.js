@@ -250,6 +250,7 @@ test('the finished zip of another archive with the same name is never deleted', 
     // another PC started its archive in the same second: only the number tells them apart
     db.exec(`UPDATE visitor_archives SET started_at = (SELECT started_at FROM visitor_archives WHERE id = ${done}) WHERE id = ${cut}`);
     assert.deepEqual([(await remove(cut)).status, fs.readdirSync(ZIPS)], [409, files]);
+    db.exec(`UPDATE visitor_archives SET started_at = '${WHEN}' WHERE id = ${cut}`);
     // its own unfinished file beside that zip goes alone
     fs.writeFileSync(path.join(ZIPS, partial(cut)), 'names');
     assert.equal((await ask('GET', `${cut}/copies`)).body.left, 'unfinished');
