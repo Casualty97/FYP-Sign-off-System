@@ -81,7 +81,8 @@ const BETWEEN_MAX = 2000;
 const between = (from, to, { run = pageQuery } = {}) => run(BETWEEN_SQL, [new Date(from), new Date(to), BETWEEN_MAX]);
 // the saved feedback of the same stretch that has no such row
 // (on a pool of its own: when the feedback table is locked, the reads of the journeys still get their answer)
-const savedAlone = (from, to) => bothSides.savedAlone(from, to, (sql, params) => pageQuery(sql, params, sendSaved));
+const savedQuery = (sql, params) => pageQuery(sql, params, sendSaved);
+const savedAlone = (from, to) => bothSides.savedAlone(from, to, savedQuery);
 
 // One sign off, for a link to it: by its feedback number, or by the moment it arrived. With the time of each wall's load
 // itself, because a wall can have the leaf before the server hears that the save went through
@@ -296,7 +297,7 @@ function createTwinFeed({ read = readFingerprint, checkMs = CHECK_MS, heartbeatM
 }
 
 module.exports = {
-    createTwinFeed, recent, between, savedAlone, signOff, treeLine, pageQuery, listLimit, formatEvent, fingerprintKey, reportOnce,
+    createTwinFeed, recent, between, savedAlone, signOff, treeLine, pageQuery, savedQuery, listLimit, formatEvent, fingerprintKey, reportOnce,
     LIST_SQL, BETWEEN_SQL, BETWEEN_MAX, FINGERPRINT_SQL, CHECK_MS, LIFETIME_MS, MAX_CLIENTS, LIST_DEFAULT, LIST_MAX
 };
 // <Jun Kai end>

@@ -5,6 +5,7 @@
 // they change (twinFeed.js).
 const express = require('express');
 const auth = require('../../core/auth');
+const findSignOffs = require('./findSignOffs');
 const twinFeed = require('./twinFeed');
 const usualTimes = require('./usualTimes');
 
@@ -37,6 +38,20 @@ router.get('/signoff', auth.requireAuth, async (req, res) => {
     } catch (error) {
         twinFeed.reportOnce(error);
         res.status(500).json({ success: false, error: 'This sign off could not be read. Try again.' });
+    }
+});
+
+// GET /api/admin/twin/find?at=1766628372123  the sign offs nearest to a moment, or ?from=&to= all of a stretch of up to 24 hours,
+// oldest first, 20 at a time (&after= the next of the page before), with what is known about that time (findSignOffs.js)
+router.get('/find', auth.requireAuth, async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    try {
+        const found = await findSignOffs.find(req.query);
+        if (found.error) return res.status(400).json({ success: false, error: found.error });
+        res.json({ success: true, ...found });
+    } catch (error) {
+        twinFeed.reportOnce(error);
+        res.status(500).json({ success: false, error: 'The sign offs could not be read. Try again.' });
     }
 });
 
