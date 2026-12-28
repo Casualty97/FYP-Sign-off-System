@@ -17,6 +17,7 @@ function partOf(event) {
     if (ROOM.includes(code)) return 'room'; // also while an email is sent: the full drive is the cause
     if (EMAIL_LINES.some((start) => text.startsWith(start))) return 'email';
     if (UPDATE.includes(code)) return 'update';
+    if (code === 'ETIMEDOUT' && /(?:^|: )The database (?:does not answer|did not answer|has not yet answered)/.test(text)) return 'database'; // the kiosk's own words for it (core/readGuard.js)
     // ECONNREFUSED and the like can come from the mail server, the kiosk server and the local AI too. Only the database driver calls a lost connection fatal
     return code.startsWith('PROTOCOL_') || (event.fatal === true && !code.startsWith('ER_')) || DATABASE.includes(code) || text.startsWith('Error connecting to MySQL database') ? 'database' : null;
 }
