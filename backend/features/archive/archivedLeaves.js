@@ -41,7 +41,8 @@ function nameShown(retention) {
     return value === 'longterm' || value === 'indefinite';
 }
 
-// A name as the VIP list, the count and the deletion compare it. The tree folds a name the same way. Only JavaScript may fold it:
+// A name as the VIP list, the count and the deletion compare it. The tree does the same, except for an accent that is a sign of
+// its own: that leaf is kept here, and the tree draws it green. Only JavaScript may fold a name:
 // MySQL turns some letters (the Turkish I with a dot) into another small letter, so a VIP was not found and was deleted.
 // normalize: a letter with its accent can be written in two ways that look the same
 const vipKey = (name) => String(name || '').trim().toLowerCase().normalize('NFC');

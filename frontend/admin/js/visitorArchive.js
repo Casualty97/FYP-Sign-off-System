@@ -2185,10 +2185,17 @@ async function vaSubmitDelete(event) {
             vaLoad();
         });
     } catch (error) {
-        if (error.status === 403 || error.status === 429 || error.field === 'password') vaPasswordError('va-delete-password', error.message);
+        const dialog = document.getElementById('va-delete-dialog');
+        if (runId !== vaDeleteRunId || !dialog.open || dialog.classList.contains('is-closing')) showNotification(vaSentence(error.message), 'error');
+        else if (error.status === 403 || error.status === 429 || error.field === 'password') vaPasswordError('va-delete-password', error.message);
         else {
             errorBox.textContent = vaSentence(error.message);
             errorBox.hidden = false;
+            if (error.status === 409) { // what the window says about the records can be old: it looks again, and the password is typed again
+                input.value = '';
+                vaDeleteSays = {};
+                await vaShowCopies(runId);
+            }
         }
     } finally {
         if (runId === vaDeleteRunId) button.disabled = false; // the window of another file waits for its own check

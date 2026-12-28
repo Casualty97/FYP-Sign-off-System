@@ -51,5 +51,5 @@ async function whenLeftOver(runId, work) {
     if (connection) await work().finally(() => connection.destroy());
 }
 
-module.exports = { patient, hold, isFree, whenLeftOver };
+module.exports = { patient, take, hold, isFree, whenLeftOver };
 // <Jun Kai end>

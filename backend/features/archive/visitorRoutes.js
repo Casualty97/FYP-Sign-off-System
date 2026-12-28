@@ -17,6 +17,7 @@ const files = require('./visitorFiles');
 const writer = require('./visitorWriter');
 const runner = require('./visitorRunner');
 const unusedPhotos = require('./unusedPhotos');
+const oneDeletion = require('./oneDeletion');
 const settingsReview = require('./settingsReview'); // <Jun Kai/> warnings for risky settings
 
 const router = express.Router();
@@ -459,7 +460,7 @@ router.post('/runs/:id/decrypt', auth.requireAuth, auth.requireAdmin, requireUnl
 });
 
 // How many records of the file are still in the database, by number and time (emptied tables give the same numbers again). A visitor counts alone only without a sign off here
-async function copiesOf(row, lock = '') {
+async function copiesOf(row) {
     const { feedback, lostFound, visitors } = await writer.readArchiveData(await presentFile(row));
     if (feedback.length !== row.feedback_count || lostFound.length !== row.lost_found_count || visitors.length !== row.visitor_count) throw new Error('records are missing in the file');
     const signedOff = new Set(feedback.map((f) => f.user_id));
@@ -468,7 +469,7 @@ async function copiesOf(row, lock = '') {
     for (const [table, records] of Object.entries(files)) {
         for (let i = 0; i < records.length; i += 500) {
             const times = new Map(records.slice(i, i + 500).map((r) => [r.id, new Date(r.created_at).getTime()]));
-            const rows = await query(`SELECT id, created_at FROM ${table} WHERE id IN (?)${lock}`, [[...times.keys()]]);
+            const rows = await query(`SELECT id, created_at FROM ${table} WHERE id IN (?)`, [[...times.keys()]]);
             there += rows.filter((row) => times.get(row.id) === new Date(row.created_at).getTime()).length;
         }
     }
@@ -481,27 +482,17 @@ router.get('/runs/:id/copies', auth.requireAuth, auth.requireAdmin, async (req, 
     } catch (error) { fail(res, error, 'copies'); }
 });
 
-const LOCKED_TRIES = 10;
-const LOCKED_WAIT_MS = 500;
-
 // Another admin can delete the records of the file while the delete window is open. So they are counted again right before the
-// file goes. A deletion that is still running holds its records locked: it is waited for, and then the file stays.
+// file goes, in turn with every deletion of records (oneDeletion.js).
 // shown: how many records the window said are still in the database, 0 when it warned that this may be the only copy
 async function stillAsShown(row, shown) {
     if (shown === 0) return;
-    const again = 'Nothing was deleted. Close this window and open it again.';
-    let now;
-    for (let attempt = 1; !now; attempt++) {
-        try {
-            now = await copiesOf(row, ' FOR SHARE NOWAIT');
-        } catch (error) {
-            if (error.code !== 'ER_LOCK_NOWAIT') throw httpError(409, `It could not be checked whether the records in this file are still in the database. ${again}`);
-            if (attempt === LOCKED_TRIES) throw httpError(409, 'The records in this file are being changed or deleted right now, so the file was not deleted. Try again in a minute.');
-            await new Promise((resolve) => setTimeout(resolve, LOCKED_WAIT_MS));
-        }
-    }
+    const now = await copiesOf(row).catch(async () => {
+        if (['deleted', 'expired'].includes((await runner.getRunRow(row.id)).file_state)) throw httpError(409, 'This archive file was deleted a moment ago by somebody else, or by its keep time.');
+        throw httpError(409, 'It could not be checked whether the records in this file are still in the database. Nothing was deleted. Close this window and open it again.');
+    });
     if (Number.isInteger(shown) && shown > 0 ? now.there >= shown : now.there === now.total) return;
-    throw httpError(409, `Records of this file are not in the database any more, so this file may be the only copy left. ${again}${shown === undefined ? ' If you see this again, load the page again.' : ''}`);
+    throw httpError(409, `Records of this file are not in the database any more, so this file may be the only copy left. Nothing was deleted.${shown === undefined ? ' Close this window and open it again. If you see this again, load the page again.' : ''}`);
 }
 
 router.delete('/runs/:id/file', auth.requireAuth, auth.requireAdmin, async (req, res) => {
@@ -510,8 +501,10 @@ router.delete('/runs/:id/file', auth.requireAuth, auth.requireAdmin, async (req,
         if (runner.ACTIVE_STATUSES.includes(row.status)) throw httpError(409, 'Wait until this archive has finished.');
         if (row.file_state !== 'present') throw httpError(404, 'This archive has no file to delete.');
         await checkPassword(req, req.body ? req.body.password : undefined, 'delete-file');
-        await stillAsShown(row, req.body.there);
-        await runner.removeArchiveFile(row, 'deleted'); // 409 when the drive of the folder is not plugged in
+        await oneDeletion.ofFile(async () => {
+            await stillAsShown(row, req.body.there);
+            await runner.removeArchiveFile(row, 'deleted'); // 409 when the drive of the folder is not plugged in
+        });
         if (viewCache && viewCache.key.startsWith(`${row.id}:`)) viewCache = null;
         logAudit('VISITOR_ARCHIVE_DELETE_FILE', req.session.user.username, 'visitor_archive', row.id, req);
         res.json({ success: true, run: await runner.describeRun(await runner.getRunRow(row.id)) });

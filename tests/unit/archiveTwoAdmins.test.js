@@ -28,6 +28,7 @@ for (const name of ['log', 'warn', 'error', 'debug']) console[name] = () => {};
 const settings = require('../../backend/config/defaults/visitor-archive-settings.json');
 const runner = require('../../backend/features/archive/visitorRunner');
 const deletedCounts = require('../../backend/features/archive/deletedCounts');
+const oneDeletion = require('../../backend/features/archive/oneDeletion');
 const router = require('../../backend/features/archive/visitorRoutes');
 const app = require('express')().use(require('express').json()).use((req, res, next) => { req.session = req.socket.testSession; req.sessionID = String(req.session.visits); next(); }).use('/api', router);
 test.after(() => db.end());
@@ -74,7 +75,7 @@ test('the records were deleted after the window said that they are still there: 
     db.exec('DELETE FROM feedback WHERE id = 2');
     const refused = await removeFile(id, { there: 3 });
     assert.deepEqual([refused.status, stateOf(id), zips()], [409, 'present', 1]);
-    assert.equal(refused.body.error, 'Records of this file are not in the database any more, so this file may be the only copy left. Nothing was deleted. Close this window and open it again.');
+    assert.equal(refused.body.error, 'Records of this file are not in the database any more, so this file may be the only copy left. Nothing was deleted.');
     assert.equal(db.rows("SELECT action FROM audit_logs WHERE action LIKE '%DELETE_FILE%'").length, 0);
     // the window that was opened again says it, so now staff decide
     assert.deepEqual((await ask('GET', `/runs/${id}/copies`)).body, { success: true, there: 2, total: 3 });
@@ -101,22 +102,102 @@ test('the records are being deleted at this moment: the file waits for the end o
     assert.match(refused.body.error, /may be the only copy left/);
     await deletion;
 
-    // the deletion is taken back: the records are there, so the file may go
+    // that deletion was taken back: the records are there, so the file may go
     const other = await saved();
-    db.open = true;
+    const turn = await takeTurn(oneDeletion.ofRun);
     const later = removeFile(other, { there: 3 });
     await wait(12);
     assert.equal(zips(), 1);
-    db.open = false;
+    turn.end();
     assert.deepEqual([(await later).status, zips()], [200, 0]);
 });
 
+// somebody deletes something until end() is called
+async function takeTurn(kind) {
+    let end;
+    const over = new Promise((resolve) => { end = resolve; });
+    await new Promise((resolve, reject) => { kind(() => { resolve(); return over; }).catch(reject); });
+    return { end };
+}
+const deleteRecords = (ids = [1, 2, 3]) => new Promise((resolve) => { deletedCounts.deleteWhere('feedback', 'id IN (?)', [ids], (error, count) => resolve(error ? deletedCounts.deleteFailure(error) || error : count)); });
+const signOffs = () => db.rows('SELECT id FROM feedback').length;
+
 test('a deletion that takes long: the file is not deleted, and the answer says why', async () => {
     const id = await saved();
-    db.open = true;
+    const turn = await takeTurn(oneDeletion.ofRun);
     const refused = await removeFile(id, { there: 3 });
-    db.open = false;
-    assert.deepEqual([refused.status, refused.body.error, zips()], [409, 'The records in this file are being changed or deleted right now, so the file was not deleted. Try again in a minute.', 1]);
+    assert.deepEqual([refused.status, refused.body.error, zips()], [409, 'The records in this file may be deleted right now, so the file was not deleted. Try again in a minute.', 1]);
+    assert.deepEqual([await deleteRecords(), signOffs()], [{ status: 409, message: 'Other records or an archive file are being deleted right now, so nothing was deleted. Try again in a minute.' }, 3]);
+    turn.end();
+    await wait(5);
+    assert.equal(db.names.size, 0, 'the turn is over');
+    assert.deepEqual([await deleteRecords(), signOffs()], [3, 0]);
+});
+
+test('the file and its records are deleted at the same moment: one of them always stays', async () => {
+    const seen = new Set();
+    for (let trial = 0; trial < 24; trial++) {
+        const id = await saved();
+        const file = async (ms) => { await wait(ms); return removeFile(id, { there: 3 }); }, records = async (ms) => { await wait(ms); return deleteRecords(); };
+        const [one, other] = trial % 2 ? await Promise.all([file(0), records(trial / 4)]) : (await Promise.all([records(0), file(trial / 4)])).reverse();
+        assert.deepEqual([zips() + (signOffs() ? 1 : 0), signOffs() % 3], [1, 0], `trial ${trial}: ${one.status} ${JSON.stringify(other)}`);
+        assert.ok(zips() ? one.status === 409 && other === 3 : one.status === 200 && other.status === 409, `trial ${trial}`);
+        seen.add(zips());
+    }
+    assert.equal(seen.size, 2, 'both orders came');
+});
+
+test('the archive file went a few seconds ago: who deletes the records is told first, for ten seconds', async () => {
+    const id = await saved();
+    assert.equal((await removeFile(id, { there: 3 })).status, 200);
+    const TOLD = { status: 409, message: 'An archive file was deleted a few seconds ago, and these records may have been in it. So nothing was deleted now. Look at the Visitor Data Archive page, then try again.' };
+    const went = (seconds) => db.exec(`UPDATE visitor_archives SET file_deleted_at = '${new Date(Date.now() + seconds * 1000).toISOString().slice(0, 19).replace('T', ' ')}'`);
+    for (const seconds of [0, -8, 5]) {
+        went(seconds);
+        assert.deepEqual([await deleteRecords([1]), signOffs()], [TOLD, 3], `${seconds}`);
+    }
+    // long ago, or by a clock that was ahead
+    for (const [row, seconds] of [[1, -13], [2, 3600]]) {
+        went(seconds);
+        assert.equal(await deleteRecords([row]), 1, `${seconds}`);
+    }
+    // an archive that runs has these records in its own file
+    went(0);
+    save({ leaves: 'keep' });
+    assert.equal((await ask('POST', '/runs', { ...START, leaves: 'keep' })).status, 202);
+    await ended();
+    assert.deepEqual([signOffs(), zips()], [0, 1]);
+});
+
+test('an archive waits with its deletion while somebody deletes a file', async () => {
+    fresh();
+    const turn = await takeTurn(oneDeletion.ofFile);
+    assert.equal((await ask('POST', '/runs', { ...START, leaves: 'keep' })).status, 202);
+    for (const end = Date.now() + 5000; !db.rows("SELECT id FROM visitor_archives WHERE status = 'deleting'").length && Date.now() < end;) await wait(5);
+    await wait(12);
+    assert.deepEqual([signOffs(), runner.isBusy()], [3, true]);
+    turn.end();
+    await ended();
+    assert.deepEqual([signOffs(), db.rows('SELECT status FROM visitor_archives')[0].status], [0, 'done']);
+});
+
+test('a deletion that fails lets the next one go on', async () => {
+    fresh();
+    await assert.rejects(oneDeletion.ofRecords(async () => { throw new Error('made up'); }), /made up/);
+    assert.equal(db.names.size, 0);
+    db.before = (sql) => (/file_deleted_at BETWEEN/.test(sql) ? new Error('no answer') : null);
+    assert.match((await deleteRecords()).message, /no answer/);
+    assert.deepEqual([signOffs(), db.names.size], [3, 0], 'it is not known whether a file went, so the records stay');
+});
+
+test('the keep time took the file while the window was open: the answer does not say that nothing was deleted', async () => {
+    const id = await saved();
+    db.before = (sql) => {
+        if (/^SELECT GET_LOCK/.test(sql)) { db.exec("UPDATE visitor_archives SET file_state = 'expired'"); fs.rmSync(path.join(ZIPS, fs.readdirSync(ZIPS).find((name) => name.endsWith('.zip')))); db.before = () => null; }
+        return null;
+    };
+    const { status, body } = await removeFile(id, { there: 3 });
+    assert.deepEqual([status, body.error], [409, 'This archive file was deleted a moment ago by somebody else, or by its keep time.']);
 });
 
 test('the window warned that it may be the only copy: staff can delete the file, also a damaged one', async () => {
@@ -144,7 +225,7 @@ test('the password is asked before the records are counted', async () => {
     const id = await saved();
     db.asked.length = 0;
     assert.equal((await removeFile(id, { there: 3 }, 'a wrong one')).status, 403);
-    assert.deepEqual([zips(), db.asked.filter(({ sql }) => /NOWAIT/.test(sql)).length], [1, 0]);
+    assert.deepEqual([zips(), db.asked.filter(({ sql }) => /GET_LOCK|FROM feedback/.test(sql)).length], [1, 0]);
 });
 
 test('somebody else changed what happens to the leaves after the window was opened: no archive starts', async () => {
@@ -169,23 +250,54 @@ test('somebody else changed what happens to the leaves after the window was open
 test('the choice about the leaves is only asked where the window shows it', async () => {
     fresh();
     save({ leaves: 'remove' });
-    // nothing is deleted, so no leaf changes; and a script that sends no choice takes the saved one
+    // nothing is deleted, or no feedback is archived, so no leaf changes
     assert.equal((await ask('POST', '/runs', { ...START, deleteAfter: false, leaves: 'keep' })).status, 202);
     await ended();
+    db.add('lost_found_reports', { id: 1, status: 'open', created_at: WHEN, updated_at: WHEN });
+    for (const leaves of ['keep', undefined]) {
+        const { status, body } = await ask('POST', '/runs', { password: PASSWORD, types: ['lostFound'], lostFoundBefore: leaves ? '2021-01-01' : '2019-01-01', deleteAfter: true, leaves });
+        assert.ok(leaves ? status === 202 : /Nothing to archive/.test(body.error), `${status} ${JSON.stringify(body)}`);
+        await ended();
+    }
+});
+
+test('a page from before the update does not say what its window showed: no leaf goes without a word', async () => {
+    fresh();
+    save({ leaves: 'remove' });
+    const refused = await ask('POST', '/runs', START);
+    assert.deepEqual([refused.status, refused.body.error, archives(), signOffs()], [400, 'This page is older than the last update of the kiosk, so no archive was started. Load it again (F5), then start once more.', 0, 3]);
+    assert.equal((await ask('POST', '/runs', { ...START, leaves: null })).status, 409, 'null is no choice');
+    // the timer has no window
+    await runner.startRun({ trigger: 'automatic', criteria: { types: ['feedback'], feedbackBefore: new Date('2021-01-01T00:00:00Z'), lostFoundBefore: null, onlyResolved: false, includePhotos: true }, deleteAfter: true, folder: ZIPS });
+    await ended();
+    assert.equal(signOffs(), 0);
+    // the leaves stay, so nothing is lost
+    fresh();
+    save({ leaves: 'keep' });
     assert.equal((await ask('POST', '/runs', START)).status, 202);
     await ended();
 });
 
+test('the choice that was compared is the one that counts, also when somebody changes it while the archive runs', async () => {
+    fresh();
+    save({ leaves: 'keep' });
+    db.before = (sql) => { if (/^INSERT INTO visitor_archives/.test(sql)) save({ leaves: 'remove' }); return null; };
+    db.asked.length = 0;
+    assert.equal((await ask('POST', '/runs', { ...START, leaves: 'keep' })).status, 202);
+    await ended();
+    assert.deepEqual([signOffs(), db.asked.filter(({ sql }) => /^INSERT INTO archived_leaves/.test(sql)).length], [0, 1]);
+});
+
 test('the page sends what its two windows showed', async () => {
-    const parts = {}, sent = [], seen = [];
+    const parts = {}, sent = [], seen = [], said = [];
     const part = (id) => (parts[id] ||= { id, value: '', textContent: '', innerHTML: '', hidden: false, disabled: false, checked: true, className: '', dataset: {}, open: true, listeners: {},
         classList: { toggle() {}, add() {}, remove() {}, contains: (name) => name === 'active' }, setAttribute() {}, removeAttribute() {}, focus() {}, select() {}, addEventListener() {}, querySelectorAll: () => [], getClientRects: () => [{}], scrollIntoView() { seen.push([id, parts['va-sum-leaves'].textContent]); } });
     const answers = { copies: { there: 2, total: 3 }, preview: { counts: { feedback: 3, visitors: 3, leaves: 3 }, estimatedBytes: 1, freeBytes: 9e9, leaves: 'keep' } };
-    const page = vm.createContext({ window: { matchMedia: () => ({ matches: true }) }, console, setTimeout: () => 0, clearTimeout() {}, escapeHtmlSafe: String, showNotification() {}, uiFileProblem() {}, sessionStorage: { getItem: () => 'staff' },
+    const page = vm.createContext({ window: { matchMedia: () => ({ matches: true }) }, console, setTimeout: () => 0, clearTimeout() {}, escapeHtmlSafe: String, showNotification: (text) => said.push(text), uiFileProblem() {}, sessionStorage: { getItem: () => 'staff' },
         document: { getElementById: part, querySelector: () => null, querySelectorAll: () => [], activeElement: null },
         fetch: async (url, { method, body }) => {
             sent.push([`${method} ${url.split('/visitor-archive')[1]}`, body && JSON.parse(body)]);
-            const answer = url.endsWith('/copies') ? answers.copies : url.endsWith('/preview') ? answers.preview : { status: 409, field: 'leaves', error: 'Somebody else changed the setting' };
+            const answer = method === 'DELETE' && answers.remove ? answers.remove : url.endsWith('/copies') ? answers.copies : url.endsWith('/preview') ? answers.preview : { status: 409, field: 'leaves', error: 'Somebody else changed the setting' };
             const { status = 200, ...data } = answer;
             return { ok: status < 400, status, json: async () => ({ success: status < 400, ...data }) };
         } });
@@ -200,6 +312,27 @@ test('the page sends what its two windows showed', async () => {
     part('va-delete-password').value = 'made up';
     await page.vaSubmitDelete({ preventDefault() {} });
     assert.deepEqual(last('DELETE'), { password: 'made up', there: 2 });
+    // refused, because the records went meanwhile: the window looks again, so it does not say two things, and the password is typed again
+    answers.remove = { status: 409, error: 'Records of this file are not in the database any more' };
+    answers.copies = { there: 3, total: 3 };
+    page.vaOpenDelete(1);
+    await quiet();
+    assert.match(part('va-delete-warn').textContent, /^The records in this file are still in the database\./);
+    part('va-delete-password').value = 'made up';
+    answers.copies = { there: 0, total: 3 };
+    await page.vaSubmitDelete({ preventDefault() {} });
+    assert.match(part('va-delete-warn').textContent, /^The records in this file are not in the database any more/);
+    assert.deepEqual([part('va-delete-error').textContent, part('va-delete-error').hidden, part('va-delete-password').value, part('va-delete-submit').disabled, said], ['Records of this file are not in the database any more.', false, '', false, []]);
+    part('va-delete-password').value = 'made up';
+    await page.vaSubmitDelete({ preventDefault() {} });
+    assert.equal(last('DELETE').there, 0, 'what the window says now');
+    // the window was closed while the server waited
+    part('va-delete-password').value = 'made up';
+    part('va-delete-dialog').open = false;
+    await page.vaSubmitDelete({ preventDefault() {} });
+    assert.deepEqual(said, ['Records of this file are not in the database any more.']);
+    part('va-delete-dialog').open = true;
+    answers.remove = null;
     // the count failed, so the window warned that this may be the only copy
     answers.copies = { status: 500 };
     page.vaOpenDelete(1);
@@ -219,5 +352,10 @@ test('the page sends what its two windows showed', async () => {
     assert.deepEqual(seen, [['va-run-error', part('va-sum-leaves').textContent]], 'the reason is brought into view, after the window has its last height');
     await page.vaStartRun({ preventDefault() {} });
     assert.equal(last('POST /runs').leaves, 'remove');
+    part('va-run-password').value = 'made up';
+    part('va-archive-dialog').open = false;
+    said.length = 0;
+    await page.vaStartRun({ preventDefault() {} });
+    assert.deepEqual(said, ['Somebody else changed the setting.'], 'the window was closed while the server looked');
 });
 // <Jun Kai end>
