@@ -100,7 +100,7 @@ function leftOf(value, now) {
         return { kind: fresh ? 'now' : 'before', ...words, range: '', basis: fresh ? `at the speed of the newest ${lately.hours} hours of readings` : 'at the speed before the break in the readings', brief: fresh ? 'at this speed' : 'at its last speed', gbPerDay: lately.perDay, at: date, firstAt: date };
     }
     const came = lately && !value.stale ? `${Math.round(lately.gb)} GB came in ` : ''; // named beside the days
-    const base = { n: null, unit: '', range: '', basis: '', gbPerDay: 0, at: value.fullAt, firstAt: value.earliestAt || value.fullAt, came: came && `${came}the ${lately.inDays > 1 ? 'newest 24 hours of readings' : 'last 24 hours'}`, brief: came && came + '24 h' };
+    const base = { n: null, unit: '', range: '', basis: '', gbPerDay: 0, at: value.fullAt, firstAt: value.earliestAt || value.fullAt, came: came && `${came}the ${lately.inDays > 1 ? 'newest 24 hours of readings' : 'last 24 hours'}`, brief: came && came + (lately.inDays > 1 ? `${Math.ceil(lately.inDays)} days` : '24 h') };
     if (day <= RISE_DAYS * 24 && !(days !== null && days * 24 <= day)) {
         const at = new Date(measured + day * 3600000).toISOString(), range = days === null ? '' : rangeWords(daysLow, value.daysHigh);
         base.rise = { ...base, came: '', kind: 'rise', ...timeWords(day), basis: 'at the speed of the newest 24 hours of readings', brief: 'at its 24 h speed', gbPerDay: value.newestGb, at, firstAt: at, byDays: days === null ? 'not growing' : daysWords(days).text + (range && ` (${range})`) };
