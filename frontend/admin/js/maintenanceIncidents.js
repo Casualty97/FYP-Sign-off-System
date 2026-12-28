@@ -485,7 +485,7 @@ function miEffect(inc) {
     const e = miEv(inc), d = inc.detector, step = miStepOf(inc);
     const title = miSentence(incidentText(String(inc.title || 'Something needs a look')));
     if (d === 'path' && inc.subject === 'wall') return ['The page on the wall does not load its leaves. Visitors do not need it to sign off.', 'The page on the wall did not load its leaves. Visitors do not need it to sign off.'];
-    if (miIsPhoto(inc)) return ['Visitors with a photo may not be able to sign off. Without one it works.', 'Visitors with a photo may not have been able to sign off. Without one it worked.'];
+    if (miIsPhoto(inc)) return ['Visitors with a photo may not be able to sign off.' + (miRealNow().text ? '' : ' Without one it works.'), 'Visitors with a photo may not have been able to sign off.'];
     if (d === 'path' && e.state === 'warn') {
         const st = maintenanceVerdict.STEP[inc.subject];
         return [st && st.warn ? st.warn : title, title];
@@ -518,8 +518,10 @@ function miEffect(inc) {
 
 // The sign offs in the card of another fault: the last check, and beside it what is known about the sign offs of visitors
 // (maintenanceVerdict.signOffs, the same answer as in the band). Red only while that answer warns, green only with nothing to say
+const miRealNow = () => maintenanceVerdict.signOffs(mt.failed ? null : mt.overview, Date.now());
+const miRealRow = (real) => (real.text ? [[real.warns ? 'bad' : 'off', real.text]] : []);
 function miSignOffRow(more = '') {
-    const real = maintenanceVerdict.signOffs(mt.overview, Date.now());
+    const real = miRealNow();
     return real.warns ? ['bad', real.text + more] : [real.text ? 'off' : 'ok', 'The latest sign off checks passed.' + (real.text && ' ' + real.text) + more];
 }
 
@@ -538,22 +540,21 @@ function miEffectRows(inc, short) {
     if (done || over || short) return rows;
     const run = mt.overview && !mt.failed ? mt.overview.lastRun : null;
     const steps = run && Array.isArray(run.steps) ? run.steps : [];
-    if (!steps.length) return rows;
+    const real = miRealNow(), passed = steps.length > 0 && ['start', 'questions', 'save'].every((key) => steps.some((x) => x.key === key && x.state === 'ok'));
     if (inc.detector === 'path') {
         const mine = steps.find((x) => x.key === inc.subject);
-        if (!mine || mine.state === 'ok') return rows;
+        if (!mine || mine.state === 'ok') return rows.concat(miRealRow(real));
         const things = (state) => steps.filter((x) => x.state === state && x.key !== inc.subject).map((x) => MI_THING[x.key]).filter(Boolean);
-        const real = maintenanceVerdict.signOffs(mt.overview, Date.now());
         // the save of the check says nothing about the sign offs of visitors while those were not saved, or are not known
         const off = things('skipped'), ok = things('ok').filter((thing) => !real.text || thing !== MI_THING.save);
         if (off.length) rows.push(['off', miUpper(miJoin(off)) + ' cannot be checked while this step fails.']);
         else if (ok.length) rows.push(['ok', 'Still working: ' + miJoin(ok) + '.']);
-        if (real.n || (real.text && !off.length)) rows.push([real.warns ? 'bad' : 'off', real.text]);
-    } else if (miIsKiosk(inc) && steps.every((x) => x.state === 'ok')) {
+        if (real.n || !off.length) rows.push(...miRealRow(real));
+    } else if (passed && miIsKiosk(inc)) {
         rows.push(miSignOffRow(' The tablets use the main server, not the kiosk server.'));
-    } else if ((MI_PC.includes(inc.detector) || inc.detector === 'logs' || inc.detector === 'test') && steps.every((x) => x.state === 'ok')) {
+    } else if (passed && (MI_PC.includes(inc.detector) || inc.detector === 'logs' || inc.detector === 'test')) {
         rows.push(miSignOffRow());
-    }
+    } else rows.push(...miRealRow(real));
     return rows;
 }
 

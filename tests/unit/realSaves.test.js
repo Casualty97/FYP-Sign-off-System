@@ -25,25 +25,27 @@ const LEFT = { outcome: 'client_gone', feedback_id: null, save_ms: null }, UNSUR
 const rowsOf = (kinds, now = NOW) => kinds.map((kind, i) => ({ ...kind, received_at: new Date(now - (kinds.length - i) * MIN) })).reverse();
 const reading = (kinds, { alone = [], cut = null, now = NOW } = {}) => {
     const asked = [];
-    return read({ run: async () => rowsOf(kinds), savedAlone: async (from, to) => { asked.push([from, to]); return { rows: alone, cut }; }, now }).then((got) => ({ got, asked, said: count(got) }));
+    return read({ run: async () => rowsOf(kinds).slice(0, NEWEST), savedAlone: async (from, to) => { asked.push([from, to]); return { rows: alone, cut }; }, now }).then((got) => ({ got, asked, said: count(got) }));
 };
 const minutesAgo = (got) => got.missed.map((row) => (NOW - row.t) / MIN);
 
 // the real statement in a real SQL engine. kinds: { received_at: minutes ago, outcome, ... }
-test('the statement gives the newest 20 sign offs, without the ones over the daily limit and the rows of a wall screen', () => {
+test('the statement gives the newest 200 sign offs, without the ones over the daily limit and the rows of a wall screen', () => {
     const { DatabaseSync } = require('node:sqlite'), db = new DatabaseSync(':memory:');
     db.exec('CREATE TABLE submission_traces (id INTEGER PRIMARY KEY, received_at TEXT, outcome TEXT, feedback_id INTEGER, save_ms INTEGER, wall2d_at TEXT)');
     const add = db.prepare('INSERT INTO submission_traces (received_at, outcome, feedback_id, save_ms, wall2d_at) VALUES (?, ?, ?, ?, ?)');
-    for (let ago = 40; ago > 10; ago--) add.run(iso(NOW - ago * MIN), 'saved', 100 - ago, 30, null);
+    for (let ago = 300; ago > 10; ago--) add.run(iso(NOW - ago * MIN), 'saved', 100 - ago, 30, null);
     add.run(iso(NOW - 3 * MIN), 'error', null, 12, null);
     add.run(iso(NOW - 2 * MIN), 'daily_limit', null, null, null);
     add.run(null, null, 77, null, iso(NOW - MIN));
     add.run(iso(NOW - 4 * MIN), null, null, null, null);
+    add.run(iso(NOW - 4 * MIN), 'error', null, 8, null);
     const rows = db.prepare(NEWEST_SQL).all(), ago = rows.map((row) => (NOW - Date.parse(row.received_at)) / MIN);
-    assert.deepEqual(ago, [3, 4, ...Array.from({ length: NEWEST - 2 }, (_, i) => 11 + i)]);
+    assert.deepEqual(ago, [3, 4, 4, ...Array.from({ length: NEWEST - 3 }, (_, i) => 11 + i)]);
+    assert.deepEqual(rows.slice(0, 3).map((row) => row.save_ms), [12, 8, null], 'of two in the same moment the later row is the newer one');
     assert.deepEqual({ ...rows[0] }, { received_at: iso(NOW - 3 * MIN), outcome: 'error', feedback_id: null, save_ms: 12 });
     db.exec("DELETE FROM submission_traces WHERE outcome = 'saved'");
-    assert.equal(db.prepare(NEWEST_SQL).all().length, 2, 'also when there are fewer than 20');
+    assert.equal(db.prepare(NEWEST_SQL).all().length, 3, 'also when there are fewer than 200');
 });
 
 test('the one answer: saved, none on record, or how many of the newest have no save. From three on it warns', async () => {
@@ -132,7 +134,7 @@ test('a time in the future means that the clock was set back, so nothing is know
     assert.equal((await reading([ERROR, ERROR, ERROR], { now: NOW - MIN - 30000 })).said.n, 3, 'half a minute is no clock change');
 });
 
-test('sign offs that failed while the check failed as well do not warn, all others do, and all are told', () => {
+test('sign offs that failed while the check failed as well do not warn, all others do, and all are told', async () => {
     const got = (...ago) => ({ state: 'read', failedAt: NOW - ago[0] * MIN, missed: ago.map((m) => ({ t: NOW - m * MIN, unknown: false })) });
     const fault = [{ from: NOW - 30 * MIN, to: NOW - 20 * MIN }];
     const said = (list, faults) => { const { state, n, warns } = count(list, faults); return [state, n, warns]; };
@@ -143,6 +145,8 @@ test('sign offs that failed while the check failed as well do not warn, all othe
     assert.deepEqual(said(got(25, 31, 40, 50), fault), ['unsaved', 4, true], 'three before it, which the check did not see');
     assert.deepEqual(said(got(5, 10, 30), fault), ['unsaved', 3, false], 'one in the moment of the last pass belongs to it');
     assert.equal(count(got(21, 25, 30), fault).failedAt, NOW - 21 * MIN);
+    // a long outage does not push the ones before it out of the newest ones that are read
+    assert.equal(count((await reading([SAVED, ERROR, ERROR, ERROR, ...Array(150).fill(ERROR)])).got, [{ from: NOW - 150 * MIN, to: NOW }]).warns, true);
 });
 
 // realSaves.now() with a database that can fail, or answer late
@@ -243,6 +247,7 @@ test('sign offs that were not saved are still told when the next read gives no a
     const slow = page();
     slow.db.mode = 'late';
     assert.deepEqual(brief(await slow.now()), ['unread', 'read', null]);
+    slow.db.clock += 5000;
     slow.db.late.forEach((done) => done());
     await new Promise((resolve) => setImmediate(resolve));
     assert.deepEqual(brief(await slow.now()), ['unsaved', 3, iso(NOW)]);
@@ -317,11 +322,16 @@ test('sign offs that could not be read, or are not recorded, never look like non
     for (const state of ['saved', 'none']) assert.deepEqual((({ text, real, grey }) => [text, real, grey])(verdict(answer({ saves: { state } }))), ['Visitors can sign off.', '', false]);
 });
 
-test('what stands before it: a fault, a closed kiosk, and a check that is missing or too old', () => {
+test('what stands before it: a fault and a closed kiosk. A check that is missing or too old does not', () => {
     const level = (o) => answer(o).readiness.level;
     assert.equal(level({ saves: FAILED, change: { save: { state: 'down', summary: 'x' } } }), 'fault');
-    assert.equal(level({ saves: FAILED, at: NOW + 5 * MIN }), 'unchecked');
-    assert.equal(level({ saves: FAILED, more: { state: 'unknown' } }), 'unchecked');
+    // only a saved sign off ends the warning: not a restart of the server, a check that is too old, or a clock that was set back
+    const first = { state: 'unknown', note: 'The first check has not run yet', lastRun: null }, stopped = { state: 'unknown', note: 'The visitor path check is not running' };
+    for (const o of [{ at: NOW + 5 * MIN }, { more: { state: 'unknown' } }, { more: stopped }, { more: first }]) {
+        assert.equal(level({ saves: FAILED, ...o }), 'not-saving');
+        assert.deepEqual(said(answer({ saves: FAILED, ...o })), said(answer({ saves: FAILED })));
+        assert.equal(level({ saves: { ...FAILED, n: 2, warns: false }, ...o }), 'unchecked');
+    }
     assert.equal(level({ saves: FAILED, open: { open: false } }), 'closed');
     assert.equal(level({ saves: { ...FAILED, n: 1, warns: false } }), 'passed', 'one that failed is no fault of the kiosk, and no proof that visitors can sign off');
     // the sentence stays, and the line under it tells of the sign offs
@@ -329,12 +339,9 @@ test('what stands before it: a fault, a closed kiosk, and a check that is missin
     const shut = verdict(answer({ saves: FAILED, open: { open: false, opensAt: iso(NOW + 60 * MIN) } }));
     assert.deepEqual([shut.s, shut.text, shut.link], ['meant', 'The kiosk is closed by Operating Hours.', 'signoffs']);
     assert.deepEqual([real(shut), !!shut.warns, shut.dot], [SAYS, false, 'Closed'], 'nobody can sign off now, so it is no fault of now');
-    const old = answer({ saves: FAILED, more: { state: 'unknown', note: 'The visitor path check is not running' } });
+    const TWO = { ...FAILED, n: 2, warns: false }, old = answer({ saves: TWO, more: stopped });
     assert.deepEqual(said(old).slice(0, 2), ['off', 'It is not known if visitors can sign off: the visitor path check is not running.']);
-    assert.equal(real(verdict(old)), SAYS);
-    const first = answer({ saves: FAILED, more: { state: 'unknown', note: 'The first check has not run yet', lastRun: null } });
-    assert.equal(real(verdict(first)), SAYS, 'right after a restart, before the first check');
-    assert.equal(real(verdict(answer({ saves: FAILED, at: NOW + 5 * MIN }))), SAYS, 'the clock was set back');
+    for (const o of [{ more: stopped }, { more: first }, { at: NOW + 5 * MIN }]) assert.match(verdict(answer({ saves: TWO, ...o })).real, /^The newest 2 sign offs were not saved/);
     // the check fails too: the sign offs of visitors show the same
     const down = verdict(answer({ saves: FAILED, change: { save: { state: 'down', summary: 'x' } } }));
     assert.deepEqual([down.s, real(down), down.step], ['fault', SAYS, 'save']);
@@ -373,11 +380,19 @@ test('a kiosk server that is down as well stands beside it, and the button stays
     // also when they are older than the list behind the button
     const older = verdict({ ...answer({ saves: { ...FAILED, last: iso(NOW - 9 * DAY) } }), kioskDown: { id: 7 } });
     assert.deepEqual([older.warns, older.link, older.incidentId, older.s], [true, undefined, undefined, 'fault']);
-    // closed, or without a check: the kiosk server takes the sentence, and the line under it still tells of the sign offs
+    // the line under it says what ends the warning about the sign offs
+    for (const v of [down, quiet]) assert.match(v.sub, / Sign off once on a tablet: a saved one ends this warning\.$/);
+    // closed, or 1 or 2 without a check: the kiosk server takes the sentence, and the line under it still tells of the sign offs
     const also = { kioskDown: { id: 7 } }, silent = { kioskServer: { answers: false, checkedAt: iso(NOW - MIN) } }, none = { state: 'unknown', note: 'The visitor path check is not running' };
     const shutDown = verdict({ ...answer({ saves: FAILED, open: { open: false } }), ...also });
     assert.deepEqual([shutDown.text, shutDown.link, !!shutDown.mayNot], ['The kiosk is closed, and the kiosk server does not answer.', undefined, false]);
-    for (const v of [shutDown, verdict({ ...answer({ saves: FAILED, more: none }), ...also }), verdict({ ...answer({ saves: FAILED, more: none }), ...silent })]) assert.match(v.real, /^The newest 3 sign offs were not saved, the last one at 1:59 pm\.$/i);
+    assert.match(shutDown.real, /^The newest 3 sign offs were not saved, the last one at 1:59 pm\.$/i);
+    const two = { ...FAILED, n: 2, warns: false };
+    for (const more of [also, silent]) {
+        assert.match(verdict({ ...answer({ saves: two, more: none }), ...more }).real, /^The newest 2 sign offs were not saved, the last one at 1:59 pm\.$/i);
+        assert.match(verdict({ ...answer({ saves: FAILED, more: none }), ...more }).text, /^Visitors may not be able to sign off: the newest 3 sign offs were not saved, and the kiosk server /);
+    }
+    assert.deepEqual((({ link, warns, mayNot }) => [link, !!warns, !!mayNot])(verdict({ ...answer({ saves: two }), ...silent })), ['signoffs', false, false], 'the button stays without a warning too');
     // an earlier read says from when it is, in each of them
     const kept = { ...FAILED, readAt: iso(NOW - 3 * MIN) };
     for (const v of [verdict({ ...answer({ saves: kept }), ...also }), verdict({ ...answer({ saves: kept }), ...silent }), verdict(answer({ saves: kept, open: { open: false } }))]) assert.match(v.real + ' ' + v.sub, /This was last read at 1:57 pm\. /i);

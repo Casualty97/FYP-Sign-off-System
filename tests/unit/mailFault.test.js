@@ -92,7 +92,7 @@ test('only a refused sign in asks for a new password, and every answer of the ch
         assert.match(all, /ask IT/i, fault);
         const plain = playbooks.helpFor(incident(summary), null).steps.filter((s) => !s.tell && !s.team).map((s) => s.text).join(' ');
         assert.doesNotMatch(plain, /App Password|port 465/, `${fault}: what only the owner of the account or IT can do is folded away`);
-        assert.match(playbooks.helpFor(incident(summary), null).steps.find((s) => s.tell).text, /sign off as usual/, fault);
+        assert.match(playbooks.helpFor(incident(summary), null).steps.find((s) => s.tell).text, /email may not arrive\. A sign off does not need it/, fault);
     }
     assert.deepEqual([seen.size, said.size], [5, 5]);
     assert.match(texts(playbooks.helpFor(incident(FAULTS.unreachable), null)), /nothing is known about the password/);

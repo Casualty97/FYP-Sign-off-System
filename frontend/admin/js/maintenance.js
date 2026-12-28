@@ -359,7 +359,9 @@ function mtPaint() {
     mtLocalPaint();
     mt.band = { v, said, down };
     mtPaintBandAct();
-    if (mt.loaded) mtPaintDot(down ? { ...v, s: down.s, base: down.s, grey: false, dot: down.dot, pill: down.pill, text: down.text } : v);
+    // the line of a warning belongs to its sentence, so beside the database the sign offs are told as a sentence of their own
+    const told = down && v.warns ? { sub: '', real: maintenanceVerdict.signOffs(o, Date.now()).text } : {};
+    if (mt.loaded) mtPaintDot(down ? { ...v, s: down.s, base: down.s, grey: false, dot: down.dot, pill: down.pill, text: down.text, ...told } : v);
     mtLocalSync();
 }
 

@@ -14,7 +14,7 @@ const vm = require('node:vm');
 
 const src = fs.readFileSync(path.join(__dirname, '..', '..', 'frontend', 'admin', 'js', 'maintenanceTimeline.js'), 'utf8');
 // the page loads incidents.js before this file, and the timeline reads its INCIDENTS_LIST_LIMIT
-const box = { mtClamp: (v, lo, hi) => Math.max(lo, Math.min(hi, v)), uiIcon: () => '', INCIDENTS_LIST_LIMIT: 500, sessionStorage: { getItem: () => box.role }, role: 'system_admin' };
+const box = { maintenanceVerdict: { when: () => '12:04 pm' }, mtClamp: (v, lo, hi) => Math.max(lo, Math.min(hi, v)), uiIcon: () => '', INCIDENTS_LIST_LIMIT: 500, sessionStorage: { getItem: () => box.role }, role: 'system_admin' };
 const words = vm.runInNewContext(`${src}\n;({ mtlVisitors, mtlService, mtlDisk, mtlOutlook, mtlSignoff, mtlRoomState, mtlWin, mtlWinLoad, mtlOpenRows });`, box, { filename: 'maintenanceTimeline.js' });
 const text = (row) => `${row.name} ${row.value} ${row.more}`;
 
@@ -121,7 +121,7 @@ test('newest sign offs without a save come first in every state, and nothing bes
     const unsaved = { n: 4, unknown: 0, since: '2026-12-16T04:00:00.000Z' };
     const row = words.mtlSignoff({ state: 'steady', n: 60, median: 400, p90: 800, leftOut: 4 }, unsaved);
     assert.deepEqual([row.name, row.value, row.warn], ['Sign offs not saved', 'the newest 4', true]);
-    assert.match(row.more, /^<p class="mt-why">Since \d+ [ap]m on Wed 16 Dec no sign off has a save on record\. What follows is about the ones that were saved\.<\/p><p class="mt-why">Sign off time is steady: about 0\.4 seconds\.<\/p>/);
+    assert.match(row.more, /^<p class="mt-why">Since 12:04 pm no sign off has a save on record\. What follows is about the ones that were saved\.<\/p><p class="mt-why">Sign off time is steady: about 0\.4 seconds\.<\/p>/);
     assert.ok(!/no time here/.test(row.more), 'said once');
     // when nobody saw the end of some, the title says what is on record and no more
     const seen = (unknown) => { const r = words.mtlSignoff({ state: 'steady', n: 60, median: 400, p90: 800, leftOut: 4 }, { ...unsaved, unknown }); return [r.name, r.value, r.warn, / Nobody saw how (one|3|any) of them ended,? ?(so [^.]+)?\./.exec(r.more)?.[0].trim()]; };

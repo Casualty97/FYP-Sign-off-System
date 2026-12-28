@@ -78,7 +78,7 @@ function expected(seen, hours, now) {
 // status: runner.status(). open: openState.current(), null when it cannot be read. hours: hoursOf(). tablets: the Tablets
 // check of System Health, made for this answer, null when it cannot be read. level:
 //   fault, attention  the last run found a fault, or something that needs a look
-//   not-saving        the steps passed (mail aside), but the newest 3 or more real sign offs have no save on record (realSaves.js)
+//   not-saving        no fault, but the newest 3 or more real sign offs have no save on record (realSaves.js), also without a fresh run
 //   unchecked         no run that shows the state now (clockBack: the run's time is later than this PC's clock)
 //   closed            closed by Operating Hours or by an admin: the tablets do not matter then
 //   incomplete        a step that a sign off needs gave no answer
@@ -97,11 +97,10 @@ function decide({ status, open, hours = null, tablets, saves, now }) {
     const clockBack = !!run && !(Date.parse(run.at) - now <= AHEAD_MS);
     const fault = !!status && Array.isArray(status.faults) && status.faults.some((f) => f && !f.quiet);
     const real = saves || { state: 'unread', why: 'read' }, warns = !!real.warns && isOpen !== false;
-    // a test sign off that passes says nothing against real ones that fail
-    const notSaving = warns && !clockBack;
+    // a test sign off that passes says nothing against real ones that fail, and neither does a check that is missing or too old
     const levelOf = () => {
         if (status && status.state === 'down') return 'fault';
-        if (notSaving && status && ['ok', 'warn'].includes(status.state)) return 'not-saving';
+        if (warns) return 'not-saving';
         if (status && status.state === 'warn') return 'attention';
         if (!run || !status || status.state !== 'ok' || clockBack) return 'unchecked';
         if (isOpen === false) return 'closed';

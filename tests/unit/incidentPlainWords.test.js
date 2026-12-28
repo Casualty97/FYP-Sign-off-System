@@ -32,7 +32,7 @@ const incidentTile = (page, state) => page.run(`(({ label, value }) => ({ label,
 test('photos that cannot be saved stop only the visitors who took one', () => {
     const file = (state) => said(row({ subject: 'save', title: 'Photos cannot be saved (2 checks in a row)', evidence: { state, runs: 2, summary: 'x' } })), save = (state) => file(state).effect;
     assert.deepEqual([file('warn').part, file('down').part], ['pc', 'database']);
-    assert.deepEqual(save('warn'), ['Visitors with a photo may not be able to sign off. Without one it works.', 'Visitors with a photo may not have been able to sign off. Without one it worked.']);
+    assert.deepEqual(save('warn'), ['Visitors with a photo may not be able to sign off. Without one it works.', 'Visitors with a photo may not have been able to sign off.']);
     assert.deepEqual(save('down'), ['Visitors may not be able to save their sign off.', 'Visitors may not have been able to save their sign off.']);
 });
 

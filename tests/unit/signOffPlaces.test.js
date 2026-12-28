@@ -78,14 +78,22 @@ function pageWith() {
 }
 const plain = (html) => String(html).replace(/<[^>]*>/g, ' ').replace(/ +/g, ' ').replace(/&#39;/g, "'").trim();
 
-const PATHS = { 'the check passed': {}, 'the mail login fails': { mail: { state: 'warn', summary: 'Could not log in' } }, 'photos fail': { save: { state: 'warn', summary: 'A photo could not be saved', detail: { photo: 'EACCES' } } } };
+const NEEDS = { state: 'skipped', summary: 'This step needs the database' };
+const PATHS = {
+    'the check passed': {}, 'the mail login fails': { mail: { state: 'warn', summary: 'Could not log in' } }, 'photos fail': { save: { state: 'warn', summary: 'A photo could not be saved', detail: { photo: 'EACCES' } } },
+    'the test sign off fails': { save: { state: 'down', summary: 'No answer in time' } }, 'the database fails': { db: { state: 'down', summary: 'No answer' }, questions: NEEDS, save: NEEDS },
+    'a check is running': { run: { checking: true } }, 'no check yet': { run: { state: 'unknown', note: 'The first check has not run yet', lastRun: null } }, 'the last check is too old': { run: { state: 'unknown' }, at: NOW - HOUR }, 'the clock is behind the last check': { at: NOW + 20 * MIN }
+};
+// where the card of the Sign off step shows a fault of its own, and where no check speaks about it
+const OWN = { 'photos fail': 'warn', 'the test sign off fails': 'fail' }, FAULT = ['the test sign off fails', 'the database fails'], BLANK = ['no check yet', 'the last check is too old'];
 const OPEN = { open: { open: true }, 'closed by the hours': { open: false, opensAt: iso(NOW + 19 * HOUR) }, 'closed by an admin': { open: false, byAdmin: true }, 'opening not known': { open: null } };
 const TABLETS = { online: [20], none: [2 * DAY / 1000] };
 const incident = (id, more) => ({ id, severity: 'critical', status: 'open', look: 'found', opened_at: iso(NOW - HOUR), last_seen_at: iso(NOW - MIN), signOff: false, evidence: {}, ...more });
 const KIOSK = incident(1, { detector: 'services', kind: 'down', subject: 'kiosk', title: 'Kiosk server down (2 checks in a row)' });
 const CPU = incident(2, { detector: 'spike', kind: 'high', subject: 'cpu', severity: 'warn', title: 'CPU at 97 %' }), DISK = incident(3, { detector: 'disk', kind: 'filling', severity: 'warn', signOff: true, title: 'Disk full in 14 days' });
-const stepFault = (subject) => incident(4, { detector: 'path', kind: 'fault', subject, title: subject + ' (3 checks in a row)' });
-const FAULT_OF = { 'the check passed': [], 'the mail login fails': [stepFault('mail')], 'photos fail': [stepFault('save')] };
+const TABLET = incident(6, { detector: 'tablets', kind: 'offline', subject: 'Lobby', evidence: { name: 'Lobby' }, title: 'Lobby is offline' }), SLOW = incident(7, { detector: 'services', kind: 'slow', subject: 'database', title: 'Database slow' });
+const stepFault = (subject, state) => incident(4, { detector: 'path', kind: 'fault', subject, evidence: { state }, title: subject + ' (3 checks in a row)' });
+const FAULT_OF = { 'the mail login fails': [stepFault('mail', 'warn')], 'photos fail': [stepFault('save', 'warn')], 'the test sign off fails': [stepFault('save', 'down')], 'the database fails': [stepFault('db', 'down')] };
 // answers: what the newest check of the kiosk server found, null: that check is too old
 const SERVER = {
     'the kiosk server works': { answers: true }, 'the kiosk server is down': { answers: false, incident: KIOSK }, 'it is down without an incident': { answers: false },
@@ -96,8 +104,8 @@ const OTHERS = { 'nothing else': [[], []], 'the wall screen stopped': [[], []], 
 
 function statusOf({ change, open, ages, saves, server: { answers, incident: down }, wall, incidents }) {
     const steps = ['start', 'db', 'questions', 'save', 'mail'].map((key) => ({ key, label: key, state: 'ok', ms: 5, summary: 'fine', detail: key === 'start' ? { opensAt: null, byAdmin: false, ...open } : null, ...change[key] }));
-    const state = steps.some((step) => step.state === 'warn') ? 'warn' : 'ok';
-    const status = { state, note: null, checking: false, alarms: 'on', faults: [], everySeconds: 300, nextRunAt: iso(NOW + 3 * MIN), lastRun: { at: iso(NOW - 2 * MIN), trigger: 'timer', state, steps } };
+    const state = ['down', 'warn'].find((bad) => steps.some((step) => step.state === bad)) || 'ok';
+    const status = { state, note: null, checking: false, alarms: 'on', faults: [], everySeconds: 300, nextRunAt: iso(NOW + 3 * MIN), lastRun: { at: iso(change.at || NOW - 2 * MIN), trigger: 'timer', state, steps }, ...change.run };
     const hours = open.open ? { since: NOW - 5 * HOUR, opened: true } : null;
     return { ...status, readiness: JSON.parse(JSON.stringify(decide({ status, open, hours, tablets: tabletsCheck(ages), saves, now: NOW }))),
         kioskDown: down ? { id: 1, since: iso(NOW - HOUR), gone: down.look === 'gone' } : null, openFaults: incidents.filter((i) => i.signOff).length, wall, kioskQuiet: null,
@@ -116,6 +124,9 @@ test('every place says the same about the newest sign offs, whatever else is goi
         run('incidentsList = incidents; incidentsLoadedAt = clock.now; incidentsError = null;');
         await run('dashboardWidgets.load(["incidents", "alerts"], true)');
         for (const [checked, change] of Object.entries(PATHS)) for (const [opening, open] of Object.entries(OPEN)) for (const [tabs, ages] of Object.entries(TABLETS)) {
+            // beside another fact that needs a look, only the checks that gave an answer and tablets that report, or this runs for a minute
+            if (other !== 'nothing else' && (tabs !== 'online' || change.run || change.at || FAULT.includes(checked))) continue;
+            const own = OWN[checked], fault = FAULT.includes(checked), blank = BLANK.includes(checked);
             let fine = null;
             for (const [name, a] of Object.entries(ANSWERS)) {
                 mixes += 1;
@@ -133,14 +144,16 @@ test('every place says the same about the newest sign offs, whatever else is goi
                 run('mtPaintDot(maintenanceVerdict.verdict(status, {}))');
                 const away = { dashboard: run('dashboardWidgets.answer()'), tip: byId('mt-status-tip').textContent };
                 // the cards of faults: the lines after what the fault itself means. Nothing in them depends on another fault
-                const cards = (alone ? [KIOSK, CPU, ...FAULT_OF[checked]] : []).map((inc) => { context.inc = inc; return run('miEffectRows(inc)').slice(1).map(([tone, text]) => ({ tone, text })); }).flat();
+                const rows = (alone ? [KIOSK, CPU, TABLET, SLOW, ...(FAULT_OF[checked] || [])] : []).map((inc) => { context.inc = inc; return run('miEffectRows(inc)').map(([tone, text]) => ({ tone, text })); });
+                const cards = rows.flatMap((list) => list.slice(1)), means = rows.map((list) => list[0].text).join(' ');
                 const hours = [...(alone ? run('policyCard()') : '').matchAll(/<li class="is-(\w+)">.*?<span>(.*?)<\/span>/g)].map((m) => ({ tone: m[1], text: plain(m[2]) })).filter((c) => /sign off/i.test(c.text));
                 cards.push(...hours);
                 // the panel behind the card of the step
                 const panel = run('stepPanel()'), told = plain(panel.html);
-                if (checked !== 'photos fail') assert.deepEqual([panel.tone, /^(Check passed|Needs a look)/.exec(told)[1]], !a.text ? ['green', 'Check passed'] : a.warns && open.open !== false ? ['amber', 'Needs a look'] : ['grey', 'Check passed'], at);
-                if (a.text && checked !== 'photos fail') assert.equal(told.split(a.text).length, 2, at + ': the panel of the step says: ' + told);
-                const all = Object.values(said).flatMap((p) => [p.head, p.line]).concat(away.dashboard.text, away.dashboard.sub, away.tip, cards.map((c) => c.text)).join(' | ');
+                const speaks = !own && !blank && checked !== 'the database fails';
+                if (speaks) assert.deepEqual([panel.tone, /^(Check passed|Needs a look)/.exec(told)[1]], !a.text ? ['green', 'Check passed'] : a.warns && open.open !== false ? ['amber', 'Needs a look'] : ['grey', 'Check passed'], at);
+                if (a.text && speaks) assert.equal(told.split(a.text).length, 2, at + ': the panel of the step says: ' + told);
+                const all = Object.values(said).flatMap((p) => [p.head, p.line]).concat(away.dashboard.text, away.dashboard.sub, away.tip, means, cards.map((c) => c.text)).join(' | ');
                 assert.doesNotMatch(all, /undefined|null|NaN|Invalid|\. \.|\.\./, at);
                 // the row under Forecasts tells of them only while the band warns
                 const row = plain(run('mtPaintAhead({ ...status, disk: null, outlook: { signoff: { state: "steady", n: 60, median: 400, p90: 800, leftOut: 4 } } }); document.getElementById("mt-ahead").innerHTML').split('data-k="signoff"')[1].slice(1));
@@ -152,6 +165,7 @@ test('every place says the same about the newest sign offs, whatever else is goi
                     assert.doesNotMatch(all, /newest (\d+ )?sign off|not saved|no record|not on record|last 30 days/i, at);
                     if (name === 'no sign off at all') assert.deepEqual(said, fine, at + ': the check alone speaks');
                     fine = said;
+                    if (own === 'warn' && alone) for (const text of [said.band.head, means]) assert.match(text, /Without one it works/, at);
                     if (checked === 'the check passed' && open.open && tabs === 'online' && !incidents.length && server === 'the kiosk server works' && wall.state === 'off' && !ended.length) {
                         assert.deepEqual([said.band.tone, said.header.tone, said.step.tone, said.map.tone, said.band.head], ['ok', 'ok', 'ok', 'ok', 'Visitors can sign off.'], at);
                         if (!alerts.length) assert.equal(said.dashboard.tone, 'ok', at);
@@ -160,37 +174,43 @@ test('every place says the same about the newest sign offs, whatever else is goi
                     continue;
                 }
                 // the sentence that it works is never there, and nothing that speaks of it is green
-                assert.doesNotMatch(all, /Visitors can sign off/, at);
+                assert.doesNotMatch(all, /Visitors can sign off|Without one it work/, at);
                 for (const place of ['band', 'header', 'dashboard']) assert.notEqual(said[place].tone, 'ok', `${at}: the ${place} is green`);
-                if (checked !== 'photos fail') assert.notEqual(said.step.tone, 'ok', at + ': the card of the step is green');
+                assert.notEqual(said.step.tone, 'ok', at + ': the card of the step is green');
                 for (const card of cards) assert.ok(card.tone !== 'ok' || !/passed|saving a sign off/.test(card.text), `${at}: ${card.text}`);
                 // beside an incident the Dashboard says that the checks passed as well, and how many tablets there are stands in Maintenance
                 if (said.band.head === 'The sign off checks passed.' && !alerts.length) assert.ok(sees(said.dashboard).includes(said.band.head) && !/tablet|Checked/.test(sees(said.dashboard)), `${at}: the Dashboard says: ${sees(said.dashboard)}`);
                 if (!alerts.length || warns) assert.ok(said.dashboard.button, at + ': the Dashboard leads to Maintenance');
                 if (ended.length && said.band.tone === 'off') assert.doesNotMatch(said.band.line, /online|Checked/, at + ': one line, also with how the last fault ended');
-                // every place names it once
-                const inHead = a.warns && isOpen;
+                // every place names it once. "Not known" needs no second word beside a step that failed, or "It is not known if visitors can sign off"
+                const inHead = warns && !fault, unknown = !a.n && (fault || blank || (checked === 'the clock is behind the last check' && isOpen));
+                if (unknown && !fault) assert.match(sees(said.band), /It is not known if visitors can sign off/, at);
                 for (const [place, text] of [['band', sees(said.band)], ['Dashboard', sees(said.dashboard)], ['Dashboard on another page', away.dashboard.text + ' ' + away.dashboard.sub]]) {
-                    if (!inHead) assert.equal(times(text), 1, `${at}: the ${place} says: ${text}`);
+                    if (!inHead) assert.equal(times(text), unknown ? 0 : 1, `${at}: the ${place} says: ${text}`);
                     else assert.equal(text.toLowerCase().split(a.warns).length - 1, 1, `${at}: the ${place} says: ${text}`);
                 }
-                if (!inHead) for (const tip of [said.header.line, away.tip]) assert.equal(times(tip), 1, `${at}: the header says: ${tip}`);
-                if (checked !== 'photos fail') assert.equal(times(said.step.line), 1, `${at}: the step says: ${said.step.line}`);
-                if (alone && checked === 'the check passed') assert.deepEqual([hours.length, times(cards.map((c) => c.text).join(' '))], [1, 3], at + ': the cards of the kiosk server, of the CPU and of the Operating Hours change');
-                else if (alone) assert.equal(times(cards.map((c) => c.text).join(' ')), 1, at + ': the card of the step that needs a look');
+                if (!inHead) for (const tip of [said.header.line, away.tip]) assert.equal(times(tip), unknown ? 0 : 1, `${at}: the header says: ${tip}`);
+                if (speaks || own === 'warn' || (warns && !own)) assert.equal(times(said.step.line), 1, `${at}: the step says: ${said.step.line}`);
+                // the cards of the kiosk server, of the CPU, of a tablet, of a slow database and of the step that fails. The one of the database says that the save is not checked
+                for (const list of rows) assert.equal(times(list.map((c) => c.text).join(' ')), checked === 'the database fails' && list === rows[4] && !a.n ? 0 : 1, at + ': ' + list.map((c) => c.text));
+                if (alone && ['the check passed', 'a check is running'].includes(checked)) assert.deepEqual([hours.length, times(hours[0].text)], [1, 1], at + ': the card of the Operating Hours change');
 
-                if (warns) {
+                if (warns && fault) {
+                    tally('a warning beside a step that failed');
+                    assert.deepEqual([said.band.tone, said.band.head, said.step.tone], ['fault', fine.band.head, own || 'warn'], at);
+                } else if (warns) {
                     tally('a warning');
                     assert.match(said.band.head, new RegExp('^Visitors may not be able to sign off: ' + a.warns), at);
                     assert.equal(said.dashboard.head, said.band.head, at);
-                    // what ends it, in the band unless a kiosk server that is down takes that line, and always in the card of the step
-                    for (const place of SERVER[server].answers === false ? [] : ['band', 'dashboard']) assert.match(said[place].line, /Sign off once on a tablet: a saved one ends this warning\./, at);
-                    if (checked !== 'photos fail') assert.match(said.step.line, /Sign off once on a tablet: a saved one ends this warning\./, at);
+                    // what ends it
+                    for (const place of ['band', 'dashboard']) assert.match(said[place].line, /Sign off once on a tablet: a saved one ends this warning\./, at);
+                    if (!own) assert.match(said.step.line, /Sign off once on a tablet: a saved one ends this warning\./, at);
                     for (const place of ['band', 'header', 'dashboard']) assert.ok(['warn', 'fault'].includes(said[place].tone), `${at}: ${place} ${said[place].tone}`);
                     assert.match(said.header.head, /^(Newest 3 sign offs not saved|No save on record)$/, at);
-                    if (checked !== 'photos fail') assert.deepEqual([said.step.tone, said.step.head, said.map.tone, said.map.head], ['warn', a.short, 'warn', a.short], at);
-                    if (checked !== 'photos fail') assert.equal(button.textContent, 'View the sign offs', at);
-                    assert.ok(cards.every((c) => c.tone !== 'off'), at);
+                    if (!own) assert.deepEqual([said.step.tone, said.step.head], ['warn', a.short], at);
+                    if (!own && checked !== 'no check yet') assert.deepEqual([said.map.tone, said.map.head, said.map.line], ['warn', a.short, a.text + ' The database answered its own check, so this does not show that the database is the reason.'], at);
+                    if (!own) assert.equal(button.textContent, 'View the sign offs', at);
+                    for (const list of rows) assert.equal(list.find((c) => times(c.text)).tone, 'bad', at);
                 } else {
                     // told, and no alarm: the colours are the ones of a kiosk that is fine, only green is grey
                     tally(a.n ? 'told without a warning' : 'not known');
@@ -198,7 +218,7 @@ test('every place says the same about the newest sign offs, whatever else is goi
                     assert.equal(said.band.tone, calm(fine.band.tone, 'off'), at);
                     assert.equal(said.header.tone, calm(fine.header.tone, 'off'), at);
                     assert.equal(said.dashboard.tone, calm(fine.dashboard.tone, 'calm'), at);
-                    if (checked !== 'photos fail') assert.equal(said.step.tone, calm(fine.step.tone, 'idle'), at);
+                    assert.equal(said.step.tone, calm(fine.step.tone, 'idle'), at);
                     assert.deepEqual([said.map.tone, said.map.head], [fine.map.tone, fine.map.head], at + ': the box speaks of the database only');
                     assert.ok(cards.every((c) => c.tone !== 'bad'), at);
                     if (said.band.tone === 'off' && a.n && !incidents.length) tally('with the button to the list'), assert.deepEqual([button.hidden, button.textContent], [false, 'View the sign offs'], at);
@@ -210,6 +230,26 @@ test('every place says the same about the newest sign offs, whatever else is goi
     // a test incident stands beside any of these answers, so it does not say that nothing is wrong
     assert.equal(run('miEffect({ test: true })[0]'), 'This is a test incident. It reports no fault.');
     t.diagnostic(`${mixes} mixes: ${Object.entries(seen).map(([name, n]) => `${n} ${name}`).join(', ')}`);
-    assert.equal(Object.keys(seen).length, 6);
+    assert.equal(Object.keys(seen).length, 7);
+});
+
+test('a database that does not answer now is told first, and the sign offs beside it', async () => {
+    await answers();
+    const { run, byId, context } = pageWith(), base = { change: {}, ages: [20], server: SERVER['the kiosk server works'], wall: { state: 'off' }, incidents: [] };
+    await run('incidentsList = []; incidentsLoadedAt = clock.now; incidentsError = null; answers = { incidents: [], alerts: [] }; dashboardWidgets.load(["incidents", "alerts"], true)');
+    for (const [mode, answersNow, head] of [['down', false, 'Not reachable'], ['mixed', false, 'Comes and goes'], ['partial', true, 'Parts not read'], ['back', true, 'Answers again']]) for (const open of Object.values(OPEN)) for (const [name, a] of Object.entries(ANSWERS)) {
+        context.status = statusOf({ ...base, open, saves: a.saves });
+        context.local = { database: { answers: answersNow, kind: answersNow ? null : 'unreachable', reason: null, checkedAt: iso(NOW - 5000), ms: 5, reuseMs: 3000 }, steps: [], evidence: null };
+        run(`maintenanceLocal.judge = () => '${mode}'; mt.local = local; mt.overview = status; mt.failed = mt.checking = false; mt.stateReadAt = clock.now; mt.health = []; mt.subHtml = null; mtPaint();`);
+        const at = [name, mode, JSON.stringify(open)].join(', '), box = run('mt.el.node.database'), top = run('dashboardWidgets.answer()'), band = byId('mt-verdict').textContent + ' ' + plain(byId('mt-verdict-sub').innerHTML);
+        // the box and the steps speak of the database, and no line starts with "They came" without its sentence
+        assert.deepEqual([box.dataset.s, run('mt.el.line.database.textContent'), run('mt.el.stepLine.save.textContent'), byId('mt-status').dataset.s], ['warn', head, 'Not known now', 'warn'], at);
+        assert.match(top.text, /database/i, at);
+        for (const text of [band, top.text + ' ' + top.sub]) {
+            assert.doesNotMatch(text, /Visitors can sign off/, at);
+            if (a.text) assert.equal(text.split(a.text).length - 1 || (text.toLowerCase().includes(a.warns) && /They came from/.test(text) ? 1 : 0), 1, at + ': ' + text);
+        }
+        if (a.text) assert.doesNotMatch(top.sub, /They came/, at);
+    }
 });
 // <Jun Kai end>

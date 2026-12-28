@@ -321,5 +321,7 @@ test('a pass from before a real sign off that was not saved is not used again', 
     failed = START + 12 * 60 * 1000;
     assert.deepEqual(await again(), ['ok', 2, false], 'a new test, although the pass is only 20 minutes old');
     assert.deepEqual(await again(), ['ok', 2, true], 'one new test for one failure');
+    failed = START + 20 * 60 * 1000;
+    assert.deepEqual(await again(), ['ok', 3, false], 'one that failed in the very moment of the pass counts as after it');
 });
 // <Jun Kai end>

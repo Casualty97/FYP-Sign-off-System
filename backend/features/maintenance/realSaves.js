@@ -9,7 +9,7 @@ const { saveState } = require('../trace/saveState');
 const { NEAR_MS, CLOCK_MS } = require('../trace/bothSides');
 const { KEEP_DAYS } = require('../trace/traceStore');
 
-const NEWEST = 20;
+const NEWEST = 200;
 const UNSAVED_IN_A_ROW = 3; // from here on it is a warning
 const WAIT_MS = 1500;
 const SECOND = 1000;
@@ -26,7 +26,7 @@ const NEWEST_SQL = `SELECT received_at, outcome, feedback_id, save_ms FROM submi
     WHERE received_at IS NOT NULL AND COALESCE(outcome, '') <> 'daily_limit' ORDER BY received_at DESC, id DESC LIMIT ${NEWEST}`;
 
 // The newest sign offs up to the last one that was saved. state:
-//   read    missed: the ones in a row without a save, newest first: [{ t, unknown }], at most 20. unknown: nobody saw the end, so
+//   read    missed: the ones in a row without a save, newest first: [{ t, unknown }], at most 200. unknown: nobody saw the end, so
 //           it may be saved after all. any: whether there is any sign off on record. failedAt: the newest one without a save in ms,
 //           also when a later one was saved, or null
 //   unread  not known. why:
