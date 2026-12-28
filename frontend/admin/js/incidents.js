@@ -10,7 +10,7 @@ let incidentsStatus = null;          // the last answer of GET /status
 let incidentsList = [];              // the last answer of GET /incidents?status=all
 let incidentsError = null;           // message of the last failed load, cleared by the next good one
 let incidentsErrorStatus = null;     // its HTTP status, or null with no answer at all (the database panel reads it)
-let incidentsLoading = false;
+let incidentsLoading = 0;            // the number of the question (incidentsAsked) that runs now, or 0
 let incidentsReloadQueued = false;
 let incidentsLoadedAt = 0;
 let incidentsSelected = null;        // id of the incident in the detail panel (a string), or null
@@ -567,25 +567,25 @@ function incidentsForgetGone() {
 }
 
 // Status and list in parallel; called when the Maintenance page opens, on its 30-second cycle and after every action (force)
-async function loadIncidents(force) {
+// anew: the server was silent and is back, so a question from before gives up its turn
+async function loadIncidents(force, anew) {
     if (!incidentsPageOpen()) return;
-    if (incidentsLoading) {
+    if (incidentsLoading && !anew) {
         incidentsReloadQueued = incidentsReloadQueued || force === true;
         return;
     }
     if (force !== true && Date.now() - incidentsLoadedAt < INCIDENT_FRESH_MS) return;
-    incidentsLoading = true;
-    const ask = ++incidentsAsked;
-    // a request that hangs is given up like the others (mtAsk in maintenance.js). It gets as long as System Health: with a slow
-    // database the list needs several seconds, and a shorter limit would never let it come. While the server gives no answer at
-    // all it is short, so the list is asked again soon after the server is back
-    const waitMs = typeof mt === 'object' && mt.silent ? 8000 : 20000;
+    const ask = incidentsLoading = ++incidentsAsked;
+    // a request that hangs is given up like the others (mtAsk in maintenance.js), and soon while the server gives no answer at
+    // all. Otherwise it gets a minute: with a slow database the list may need long, and a short limit would never let it come
+    const waitMs = typeof mt === 'object' && mt.silent ? 8000 : 60000;
     const read = (url) => (typeof mtAsk === 'function' ? mtAsk(url, waitMs) : incidentsFetch(url));
     try {
         const [status, list] = await Promise.all([
             read('/api/admin/aiops/status').then(keepItContact),
             read(incidentsListUrl(Date.now()))
         ]);
+        if (incidentsLoading !== ask) return;
         incidentsStatus = status.status || {};
         // whether the local AI may be asked now: the adviser's own switch and the AI Settings switches
         if (incidentsStatus.advisor) incidentsAdvisorOn = incidentsStatus.advisor.on === true && incidentsStatus.advisor.mayAsk === true;
@@ -601,20 +601,20 @@ async function loadIncidents(force) {
             incidentsJson.set(key, json);
         }
     } catch (error) {
+        if (incidentsLoading !== ask) return;
         console.warn('[aiops] Could not load the incidents:', error.message);
         incidentsError = error.message;
         incidentsErrorStatus = error.status || null;
-    } finally {
-        incidentsLoadedAt = Date.now();
-        incidentsLoading = false;
-        renderIncidents();
-        if (!incidentsError) incidentsSay(ask, incidentsStatus, incidentsList);
-        if (incidentsSelected && (!incidentsDetail.has(incidentsSelected) || incidentsDetailStale.has(incidentsSelected))) loadIncidentDetail(incidentsSelected);
-        if (incidentsList.some((i) => i.adviceBusy)) incidentsWatchAdvice();
-        if (incidentsReloadQueued) {
-            incidentsReloadQueued = false;
-            loadIncidents(true);
-        }
+    }
+    incidentsLoadedAt = Date.now();
+    incidentsLoading = 0;
+    renderIncidents();
+    if (!incidentsError) incidentsSay(ask, incidentsStatus, incidentsList);
+    if (incidentsSelected && (!incidentsDetail.has(incidentsSelected) || incidentsDetailStale.has(incidentsSelected))) loadIncidentDetail(incidentsSelected);
+    if (incidentsList.some((i) => i.adviceBusy)) incidentsWatchAdvice();
+    if (incidentsReloadQueued) {
+        incidentsReloadQueued = false;
+        loadIncidents(true);
     }
 }
 
@@ -713,7 +713,10 @@ function incidentsSay(ask, status, list) {
     if (incidentsSaid && ask < incidentsSaid.ask) return;
     incidentsSaid = { ask, status, list };
     incidentsBadgeAgain();
-    if (typeof mtPaintHeader === 'function' && !incidentsPageOpen()) mtPaintHeader();
+    // a list that could not be read is no news: in a silence the old state would turn the header green again
+    if (!status || typeof mtPaintHeader !== 'function' || incidentsPageOpen()) return;
+    if (mt.header) mtPaintHeader();
+    else if (mt.failed) refreshMaintenanceDot(true); // the state could not be read, and the server answers again
 }
 
 // The number once more. It also goes by the state of the server, which is read more often than the list

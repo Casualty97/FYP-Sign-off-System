@@ -385,9 +385,10 @@ function mtPaint() {
     mtLocalSync();
     // The server answers again: what is still missing is asked now and not at its next round, which is up to a minute away
     // for System Health. A request that still hangs gives up its turn
-    if (wasSilent && !silent) (mt.failed ? ['overview', 'health'] : ['health']).forEach((source) => { mt.busy[source] = false; mtLoad(source); });
-    // The incidents are asked too when the silence begins and when it ends, so their list does not wait for its own round
-    if (silent !== !!wasSilent && typeof loadIncidents === 'function') loadIncidents(true);
+    if (wasSilent && !silent) {
+        (mt.failed ? ['overview', 'health'] : ['health']).forEach((source) => { mt.busy[source] = false; mtLoad(source); });
+        if (typeof loadIncidents === 'function') loadIncidents(true, true);
+    }
 }
 
 // what the page knows about the database, for the panel's state (maintenanceLocal.judge) and for whether to ask the route
@@ -425,8 +426,8 @@ async function mtLocalSync(quick) {
     if (!mt.built || mt.localBusy || !page || !page.classList.contains('active') || !sessionStorage.getItem('loggedUser')) return;
     const soon = quick === true;
     // while nothing else answers, this answer also shows whether the server does (mtPaint), so it is asked as often as in a fault
-    const pace = !soon && mt.failed && !mt.live ? null : mt.local;
-    if (!(soon || maintenanceLocal.hint(mtLocalSigns())) || !maintenanceLocal.due(pace, mtNow() - mt.localAsked, soon)) return;
+    const alone = mt.failed && !mt.live;
+    if (!(soon || (alone && mt.liveStatus >= 500) || maintenanceLocal.hint(mtLocalSigns())) || !maintenanceLocal.due(alone && !soon ? null : mt.local, mtNow() - mt.localAsked, soon)) return;
     mt.localBusy = true;
     const asked = mtNow();
     mt.localAsked = asked;
@@ -500,8 +501,7 @@ function mtAsk(url, waitMs, options) {
 
 // The state of the kiosk could not be read, and the page says so instead of the last state
 function mtLost(err) {
-    // the header on the other pages must not be painted again from the state before it
-    mt.failed = true; mt.failStatus = err.status || null; mt.header = null;
+    mt.failed = true; mt.failStatus = err.status || null;
     mt.failText = err.status ? err.message : err.late ? 'The Maintenance overview could not be read in time. The page tries again every 10 seconds.' : 'Cannot reach the server. The page tries again every 10 seconds.';
 }
 
@@ -644,10 +644,11 @@ async function refreshMaintenanceDot(force, land) {
         if (land && mtShouldLand(data.status, land)) openIncidentsPage();
     } catch (err) {
         if (err.status === 401 || old()) return;
+        mt.header = null;
         mtPaintDot(maintenanceVerdict.verdict(null, { failed: true }));
         mtLost(err);
         // nobody asks for the PC readings while another page is open, so the old ones do not show that the server answers
-        mt.live = mt.liveStatus = null;
+        mt.live = mt.liveStatus = null; mt.localHeard = false;
     }
 }
 
