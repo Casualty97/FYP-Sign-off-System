@@ -573,7 +573,8 @@ router.delete('/runs/:id/file', auth.requireAuth, auth.requireAdmin, async (req,
         await oneDeletion.ofFile(row.id, async (still) => {
             await stillAsShown(row, inFile, shown);
             await still();
-            await runner.removeArchiveFile(row, 'deleted'); // 409 when the drive of the folder is not plugged in
+            // once more right before the file goes: reading whose it is can take 20 seconds
+            await runner.removeArchiveFile(row, 'deleted', undefined, () => still().then(() => true)); // 409 when the drive of the folder is not plugged in
         }, () => files.pathExists(runner.archivePath(row)));
         if (viewCache && viewCache.key.startsWith(`${row.id}:`)) viewCache = null;
         logAudit('VISITOR_ARCHIVE_DELETE_FILE', req.session.user.username, 'visitor_archive', row.id, req);

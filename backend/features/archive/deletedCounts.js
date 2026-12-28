@@ -184,9 +184,9 @@ function deleteWhere(table, where, params, callback, visitors = null, still = as
         .catch((error) => console.error(`Deleted record counts: the caller failed after the delete (${error.message})`));
 }
 
-// The same, in turn with the one who deletes an archive file just now
-function deleteInTurn(table, where, params, callback, visitors = null) {
-    oneDeletion.ofRecords((still) => new Promise((resolve) => { deleteWhere(table, where, params, (...answer) => resolve(answer), visitors, still); }))
+// The same, in turn with the one who deletes an archive file just now. cameAt: when the request came in (performance.now())
+function deleteInTurn(table, where, params, callback, visitors = null, cameAt = undefined) {
+    oneDeletion.ofRecords((still) => new Promise((resolve) => { deleteWhere(table, where, params, (...answer) => resolve(answer), visitors, still); }), cameAt)
         .then((answer) => callback(...answer), (error) => callback(error))
         .catch((error) => console.error(`Deleted record counts: the caller failed after the delete (${error.message})`));
 }

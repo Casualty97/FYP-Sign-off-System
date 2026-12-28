@@ -154,7 +154,8 @@ test('the file and its records are deleted at the same moment: one of them alway
     assert.equal(seen.size, 2, 'both orders came');
 });
 
-test('the archive file went a few seconds ago: who deletes the records is told first, for ten seconds', async () => {
+test('the archive file went a few seconds ago: who deletes the records is told first, for ten seconds', async (t) => {
+    clockStands(t); // the clock of these tests is faster than the one of MySQL here
     const id = await saved();
     assert.equal((await removeFile(id, { there: 3 })).status, 200);
     const TOLD = { status: 409, message: 'An archive file was deleted a few seconds ago, and these records may have been in it. So nothing was deleted now. Look at the Visitor Data Archive page, then try again.' };
@@ -169,6 +170,7 @@ test('the archive file went a few seconds ago: who deletes the records is told f
         assert.equal(await deleteRecords([row]), 1, `${seconds}`);
     }
     // an archive that runs has these records in its own file
+    t.mock.restoreAll();
     went(0);
     save({ leaves: 'keep' });
     assert.equal((await ask('POST', '/runs', { ...START, leaves: 'keep' })).status, 202);
@@ -219,6 +221,73 @@ test('the server stops right after the file went: the time is there already, so 
     assert.deepEqual([(await removeFile(other, { there: 3 })).status, zips()], [500, 0]);
     assert.ok(time());
     t.mock.restoreAll();
+    assert.deepEqual([(await deleteRecords()).status, signOffs()], [409, 3]);
+});
+
+test('the server stopped before the file went: nobody says that it was deleted', async (t) => {
+    const id = await saved();
+    let end;
+    const stopped = new Promise((begun) => { t.mock.method(fs.promises, 'rm', () => new Promise((resolve, reject) => { end = reject; begun(); })); });
+    const removal = removeFile(id, { there: 3 });
+    await stopped; // the server is gone here
+    db.names.clear();
+    const refused = await deleteRecords();
+    assert.deepEqual([refused.status, signOffs(), zips()], [409, 3, 1]);
+    assert.equal(refused.message, 'A few seconds ago somebody wanted to delete an archive file, and it is not known whether it is still there. These records may be in it. So nothing was deleted now. Look at the Visitor Data Archive page, then try again.');
+    // another file surely went: that is said first
+    const other = db.add('visitor_archives', { started_at: WHEN, trigger_type: 'manual', started_by: 'staff', status: 'saved', stage: 'finished', folder: ZIPS, file_name: 'other.zip', file_state: 'expired' });
+    db.exec(`UPDATE visitor_archives SET file_deleted_at = (SELECT file_deleted_at FROM visitor_archives WHERE id = ${id}) WHERE id = ${other}`);
+    assert.match((await deleteRecords()).message, /^An archive file was deleted a few seconds ago/);
+    end(errorOf('EBUSY'));
+    await removal;
+});
+
+test('reading whose the file is takes long and the turn is lost meanwhile: the file stays', async (t) => {
+    const leftFiles = require('../../backend/features/archive/leftFiles'), whose = leftFiles.whose;
+    const id = await saved();
+    let answer;
+    t.mock.method(leftFiles, 'whose', async (...all) => {
+        // the connection that kept the turn is gone, and 15 seconds later another admin deletes the three records
+        db.names.clear();
+        db.exec("UPDATE visitor_archives SET file_deleted_at = '2026-01-01 00:00:00'");
+        answer = await deleteRecords();
+        return whose(...all);
+    });
+    const refused = await removeFile(id, { there: 3 });
+    assert.deepEqual([answer, refused.status, zips(), stateOf(id)], [3, 409, 1, 'present'], 'the only copy');
+});
+
+test('the turn is lost right before the file goes: the time is new, so the records stay', async (t) => {
+    const leftFiles = require('../../backend/features/archive/leftFiles'), whose = leftFiles.whose, rm = fs.promises.rm;
+    const id = await saved();
+    let answer;
+    t.mock.method(leftFiles, 'whose', async (...all) => { db.exec("UPDATE visitor_archives SET file_deleted_at = '2026-01-01 00:00:00'"); return whose(...all); });
+    t.mock.method(fs.promises, 'rm', async (...all) => { if (!answer) { db.names.clear(); answer = await deleteRecords(); } return rm(...all); });
+    assert.equal((await removeFile(id, { there: 3 })).status, 200);
+    assert.deepEqual([answer.status, signOffs(), zips()], [409, 3, 0]);
+    t.mock.restoreAll();
+
+    // it is lost while that time is written, and the other admin has looked already: the file stays
+    const other = await saved();
+    let known = false;
+    t.mock.method(leftFiles, 'whose', async (...all) => { known = true; return whose(...all); });
+    db.before = (sql) => { if (known && /^UPDATE visitor_archives SET file_deleted_at = UTC/.test(sql)) { db.names.clear(); db.exec('DELETE FROM feedback'); } return null; };
+    assert.deepEqual([(await removeFile(other, { there: 3 })).status, signOffs(), zips()], [409, 0, 1]);
+});
+
+test('MySQL says nothing for 25 seconds after Delete was pressed: the ten seconds count from the request', async (t) => {
+    for (const [waited, stays] of [[27, 3], [0, 0]]) {
+        const id = await saved();
+        db.exec(`UPDATE visitor_archives SET file_state = 'deleted', file_deleted_at = '${new Date(Date.now() - 28000).toISOString().slice(0, 19).replace('T', ' ')}' WHERE id = ${id}`);
+        const answer = await new Promise((resolve) => { deletedCounts.deleteWhere('feedback', 'id IN (?)', [[1, 2, 3]], (error, count) => resolve(error ? deletedCounts.deleteFailure(error).status : count), null, performance.now() - waited * 1000); });
+        assert.deepEqual([answer, signOffs()], [stays ? 409 : 3, stays], `${waited}`);
+    }
+    // the silence comes before the time of MySQL
+    const id = await saved(), real = performance.now;
+    let later = 0;
+    t.mock.method(performance, 'now', () => real.call(performance) + later);
+    db.exec(`UPDATE visitor_archives SET file_state = 'deleted', file_deleted_at = '${new Date(Date.now() - 28000).toISOString().slice(0, 19).replace('T', ' ')}' WHERE id = ${id}`);
+    db.before = (sql) => { if (/AS pressed_at/.test(sql)) later = 27000; return null; };
     assert.deepEqual([(await deleteRecords()).status, signOffs()], [409, 3]);
 });
 

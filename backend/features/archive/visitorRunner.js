@@ -635,7 +635,7 @@ function progressFor(runId) {
 
 // Deletes the zip and its sidecar and records why (deleted by an admin, or expired). An unplugged drive looks like a
 // missing file, so the folder must be there first: otherwise a 409 and nothing is recorded (the file is still there).
-// stillDue: asked after the wait for the drive, right before the file is deleted
+// stillDue: asked after the wait for the drive, right before the file is deleted. False or an error: it stays
 async function removeArchiveFile(row, fileState, limit, stillDue = () => true) {
     const file = archivePath(row);
     // <Jun Kai start> on another drive with the same letter, the file with this name can be the only copy of another archive
@@ -647,7 +647,7 @@ async function removeArchiveFile(row, fileState, limit, stillDue = () => true) {
     if (file) {
         const there = await folderTest.folderThere(row.folder, limit).catch((error) => { throw Object.assign(httpError(409, error.message), { late: error.late }); });
         if (!there) throw httpError(409, MISSING_FOLDER_MESSAGE);
-        if (!stillDue()) throw httpError(409, 'The keep time was made longer in the meantime.');
+        if (!await stillDue()) throw httpError(409, 'The keep time was made longer in the meantime.');
         await fs.promises.rm(file, { force: true, maxRetries: 5 });
         await fs.promises.rm(`${file}.sha256`, { force: true, maxRetries: 5 });
     }

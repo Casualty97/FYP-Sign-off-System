@@ -1538,7 +1538,7 @@ router.delete('/feedback/:id', auth.requireAuth, requestLimit.passwordChecks, as
                     });
                 });
                 // <Jun Kai end>
-            }, 'NOT EXISTS (SELECT 1 FROM feedback WHERE user_id = users.id FOR SHARE)'); // <Jun Kai/>
+            }, 'NOT EXISTS (SELECT 1 FROM feedback WHERE user_id = users.id FOR SHARE)', req.cameAt); // <Jun Kai/>
         });
     } catch (error) {
         console.error('❌ Unexpected error:', error);
@@ -2359,7 +2359,7 @@ router.post('/archive/delete-selected', auth.requireAuth, requestLimit.passwordC
                     photosLeft, photoNote, // <Jun Kai/>
                     message: `Successfully deleted ${deletedCount} archived feedback ${deletedCount === 1 ? 'entry' : 'entries'}${vipKept ? `. ${archivedLeaves.vipKeptText(vipKept)}` : ''}${photoNote ? `. ${photoNote}` : ''}`
                 });
-            }, 'NOT EXISTS (SELECT 1 FROM feedback WHERE user_id = users.id AND is_active = 1 FOR SHARE)'); // <Jun Kai/> a visitor with no active feedback left goes too
+            }, 'NOT EXISTS (SELECT 1 FROM feedback WHERE user_id = users.id AND is_active = 1 FOR SHARE)', req.cameAt); // <Jun Kai/> a visitor with no active feedback left goes too
         });
     });
 });
@@ -2487,7 +2487,7 @@ router.post('/archive/delete-by-date', auth.requireAuth, requestLimit.passwordCh
                     photosLeft, photoNote, // <Jun Kai/>
                     message: `Successfully deleted ${deletedCount} archived feedback ${deletedCount === 1 ? 'entry' : 'entries'}${vipKept ? `. ${archivedLeaves.vipKeptText(vipKept)}` : ''}${photoNote ? `. ${photoNote}` : ''}`
                 });
-            }, 'NOT EXISTS (SELECT 1 FROM feedback WHERE user_id = users.id AND is_active = 1 FOR SHARE)'); // <Jun Kai/> a visitor with no active feedback left goes too
+            }, 'NOT EXISTS (SELECT 1 FROM feedback WHERE user_id = users.id AND is_active = 1 FOR SHARE)', req.cameAt); // <Jun Kai/> a visitor with no active feedback left goes too
         });
     });
 });

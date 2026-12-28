@@ -374,6 +374,7 @@ const addressNow = () => {
 // get the visitor form from this server too, and it asks for its questions once, so an error there would stay on the screen.
 // It stands before everything that reads the database
 const readGuard = db.guardReads();
+app.use('/api/admin', (req, res, next) => { req.cameAt = performance.now(); next(); }); // a deletion counts from here (archive/oneDeletion.js)
 app.use(['/api/admin', '/api/pledgeboard/admin'], readGuard);
 app.use(['/api/tree', '/api/parameters'], (req, res, next) => (req.session.user ? readGuard(req, res, next) : next()));
 app.use(['/api/admin', '/api/pledgeboard/admin'], require('./core/requestFaults').watch); // an error in a database callback ends its request only

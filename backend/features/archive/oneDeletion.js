@@ -28,19 +28,22 @@ async function inTurn(work, waitMs, busy) {
 }
 
 // The time of a deleted file, by the clock of MySQL: two servers can have different clocks. It is written before the file goes
-// too, because a server can stop right after that, and nobody would know that it went. isThere(): asked when the work failed
+// too, because a server can stop right after that, and nobody would know that it went. isThere(): asked when the work failed.
+// work(still): still() is asked right before the file goes. It writes the time again, because reading a file can take 20 seconds
 async function ofFile(id, work, isThere) {
     const write = (value, params) => query({ sql: `UPDATE visitor_archives SET file_deleted_at = ${value} WHERE id = ?`, timeout: WRITE_MS }, [...params, id]);
     const note = () => write('UTC_TIMESTAMP()', []);
+    const noteFirst = () => note().catch((error) => {
+        const silent = error.code === 'PROTOCOL_SEQUENCE_TIMEOUT' ? ' If this comes again, look whether the drive of the database is full, and make room there first.' : '';
+        throw refusal(`The database did not answer, so the file was not deleted. Try again.${silent}`);
+    });
     return inTurn(async (still) => {
         const [before] = await query('SELECT file_deleted_at FROM visitor_archives WHERE id = ?', [id]);
         const putBack = () => write('?', [before.file_deleted_at]).catch(() => {}); // the file stays
-        await note().catch(async (error) => {
-            await putBack(); // only the answer can be lost
-            const silent = error.code === 'PROTOCOL_SEQUENCE_TIMEOUT' ? ' If this comes again, look whether the drive of the database is full, and make room there first.' : '';
-            throw refusal(`The database did not answer, so the file was not deleted. Try again.${silent}`);
-        });
-        try { await work(still); } catch (error) {
+        try {
+            await noteFirst();
+            await work(async () => { await noteFirst(); await still(); }); // the name last: who gets it after this sees the new time
+        } catch (error) {
             if (error.status === 409 || await isThere()) await putBack();
             throw error;
         }
@@ -49,13 +52,15 @@ async function ofFile(id, work, isThere) {
 }
 
 // Who pressed Delete for records saw the archive file in the list a moment ago. When it went since then, also while this one
-// waited for its turn, these records can be the only copy. A time far ahead was written by a wrong clock and does not count
-async function ofRecords(work) {
-    const [{ pressed_at: pressed }] = await query('SELECT UTC_TIMESTAMP() AS pressed_at', []);
-    const between = [new Date(pressed.getTime() - JUST_MS), new Date(pressed.getTime() + RECORDS_WAIT_MS + JUST_MS)];
+// waited for its turn, these records can be the only copy. A time far ahead was written by a wrong clock and does not count.
+// cameAt: when the request came in (performance.now()), because MySQL can be silent for a while before it tells its time
+async function ofRecords(work, cameAt = performance.now()) {
+    const [{ pressed_at: answered }] = await query('SELECT UTC_TIMESTAMP() AS pressed_at', []);
+    const between = [new Date(answered.getTime() - (performance.now() - cameAt) - JUST_MS), new Date(answered.getTime() + RECORDS_WAIT_MS + JUST_MS)];
     return inTurn(async (still) => {
-        const gone = await query('SELECT id FROM visitor_archives WHERE file_deleted_at BETWEEN ? AND ? LIMIT 1', between);
-        if (gone.length) throw refusal('An archive file was deleted a few seconds ago, and these records may have been in it. So nothing was deleted now. Look at the Visitor Data Archive page, then try again.');
+        const [gone] = await query("SELECT file_state IN ('deleted', 'expired') AS sure FROM visitor_archives WHERE file_deleted_at BETWEEN ? AND ? ORDER BY sure DESC LIMIT 1", between);
+        // not sure: the time stands there, but the server stopped before it wrote that the file is gone
+        if (gone) throw refusal(`${gone.sure ? 'An archive file was deleted a few seconds ago, and these records may have been in it.' : 'A few seconds ago somebody wanted to delete an archive file, and it is not known whether it is still there. These records may be in it.'} So nothing was deleted now. Look at the Visitor Data Archive page, then try again.`);
         return work(still);
     }, RECORDS_WAIT_MS, 'Other records or an archive file are being deleted right now, so nothing was deleted. Try again in a minute.');
 }
