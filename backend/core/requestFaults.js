@@ -6,7 +6,7 @@
 // Nothing is hidden: the error is printed like every other error of the server, so it is in the log and the anomaly
 // detection (backend/features/aiops) makes an incident of it, "New error" for a kind it does not know or a burst.
 // Only requests that pass watch() are caught, the ones of the admin page (server.js), until the last byte of their answer is out.
-// One that got its 500 here, or whose browser left before the answer, stays caught. The rest ends the server as before and
+// One that had an error here, or whose browser left before the answer, stays caught. The rest ends the server as before and
 // startAll.js starts it again: the sign off of a visitor, because the next ones wait for its end
 // (features/feedback/submissionQueue.js), and work that nobody waits for. A timer that broke off would stay off without a
 // word, and only a restart brings it back.

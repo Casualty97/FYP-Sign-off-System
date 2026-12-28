@@ -378,7 +378,7 @@ Limits:
 - What the callback had changed before the error stays, unless it was in a transaction. The sentence in the answer says so.
 - Only errors in the callbacks of these five functions are caught. One in a timer, in `setImmediate`, in an event of a file, in a callback of the session store (the last step of a sign in) or in a callback given to `db.pool.query` still ends the server, and so does one in a chain of promises that a callback starts and does not hand back.
 - An error in the callback of `db.get`, `db.all`, `db.run` or a second `db.withTransaction` that is asked inside an open transaction gives the request its 500, but the open transaction stays open until the server is started again. No code does that: inside a transaction only `tx` asks. Ending it there would be worse, because a statement of a transaction that still runs would then be saved on its own.
-- A request that got its 500 here, or whose browser left before the answer, stays covered. What it leaves running is then printed at an error and goes on.
+- A request that had an error here, or whose browser left before the answer, stays covered. What it leaves running is then printed at an error and goes on.
 - Work that nobody waits for is not caught: what the server starts by itself, and what a request leaves running after its answer. A timer that broke off would stay off without a word, and only a restart brings it back. The sign off of a visitor is not caught either. Sign offs are saved one after the other, and one that broke off in the middle would hold up all the next ones, while a restart clears the line.
 
 Tests: tests/unit/requestFaults.test.js, and tests/unit/savedThemes.test.js for the colours of a theme.
