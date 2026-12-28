@@ -363,6 +363,33 @@ test('"Show in the live twin" closes the sheet and opens the playback at that mo
     assert.deepEqual([p.told()[0].length, p.run('rf.play')], [2, null]);
 });
 
+test('while the sheet fades out only the first press counts, and another sheet that is opened then plays nothing', async () => {
+    const p = withPlayer(), at = T0 + 75, open = async (n) => { p.show(row()); await p.asks[n].ok(answer()); }, fades = () => p.timers.filter((t) => t && t.ms === 150).pop();
+    p.run('var ran = 0; function mtTwinCanReplay() { return true; } function mtTwinReplay() { ran += 1; } matchMedia = () => ({ matches: false });');
+    p.dialog.classList.add = () => {};
+    const counts = () => [p.told()[0].length, p.run('ran')];
+    await open(0);
+    p.click('twin');
+    p.click('replay');
+    assert.deepEqual([p.dialog.open, counts()], [true, [0, 0]]);
+    fades().run();
+    assert.deepEqual([p.dialog.open, p.told()[0], counts()], [false, [[9, at]], [1, 0]]);
+    await open(1);
+    p.click('replay');
+    p.click('twin');
+    fades().run();
+    assert.deepEqual([p.dialog.open, counts()], [false, [1, 1]]);
+    // another sign off is opened by its link meanwhile. When that one is closed, nothing is played
+    for (const [n, key] of [[2, 'twin'], [4, 'replay']]) {
+        await open(n);
+        p.click(key);
+        await open(n + 1);
+        p.run('rfClose()');
+        fades().run();
+        assert.deepEqual([p.dialog.open, counts()], [false, [1, 1]], key);
+    }
+});
+
 test('"Show in the live twin" in a journey that was opened from the search closes the search too', async () => {
     const p = withPlayer(), at = T0 + 75, open = async (n) => { p.show(row()); p.run("rf.find = { opener: { focus() { went2.push('the button of the search'); } } }"); await p.asks[n].ok(answer()); };
     const after = () => [p.dialog.open, p.told()[0].length, ...JSON.parse(p.run('JSON.stringify([went2.splice(0), rf.find === null, rf.play])'))];

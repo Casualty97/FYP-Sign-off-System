@@ -295,7 +295,7 @@ function rfShow(id, t, how, link) {
     rf.now = null;
     rf.way = how;
     rf.leaving = false;
-    rf.replay = null;
+    rf.replay = rf.play = null;
     rf.steps = false;
     rf.past = null;
     rfAloud(''); // it was about the sign off before this one
@@ -395,6 +395,13 @@ function rfClosed() {
     if (!rf.leaving && !replay && !plays && history.state && history.state.signOffAway) history.back();
     else if (!rf.leaving) rfAddress(null, 'maintenance');
     rf.leaving = false;
+}
+
+// The two buttons that close the sheet and go on in the twin (rfClosed). The sheet fades out first, and only the first press counts
+function rfPlay(what) {
+    if (rf.replay || rf.play) return;
+    rf[what] = rf.openTrace;
+    rfClose();
 }
 
 // the button under the four steps, shown while the Live twin can still open in this browser
@@ -638,7 +645,7 @@ function rfBind() {
         else if (event.target.closest('[data-rf="steps"]')) rf.steps = !event.target.closest('details').open;
         else if (event.target.closest('[data-rf="resend"]')) rfResend();
         else if (event.target.closest('[data-rf="go"]')) rfGo(event.target.closest('[data-rf="go"]').dataset);
-        else if (event.target.closest('[data-rf="replay"]')) { rf.replay = rf.openTrace; rfClose(); }
+        else if (event.target.closest('[data-rf="replay"]')) rfPlay('replay');
         else if (rf.downOut && outside(event)) rfClose();
     });
     document.addEventListener('visibilitychange', rfTick);
@@ -705,7 +712,7 @@ async function rfAskPast(t, again = false) {
 function rfPastClick(event) {
     const on = event.target.closest('[data-rf]'), key = on ? on.dataset.rf : '';
     if (key === 'past-again' && rf.past && rf.past.done) rfAskPast(rf.openTrace, true);
-    else if (key === 'twin') { rf.play = rf.openTrace; rfClose(); }
+    else if (key === 'twin') rfPlay('play');
     else if (key.startsWith('how-')) rf.past.folds[key] = !on.closest('details').open;
 }
 
