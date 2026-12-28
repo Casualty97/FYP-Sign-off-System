@@ -57,6 +57,7 @@ const auth = require('../../core/auth');
 const { toCsv, listToCsv } = require('../../core/csv'); // <Jun Kai/> 0 is kept, dates in Singapore time, no formulas, opens right in Excel
 const db = require('../../core/db');
 const { logAudit, watchDownload } = require('../../core/audit'); // <Jun Kai/> the row waits on this PC while the database is down
+const { pipeline, Readable } = require('stream'); // <Jun Kai/>
 const fs = require('fs');
 const path = require('path');
 const paths = require('../../core/paths');
@@ -191,6 +192,15 @@ function noteDownload(action, username, req, res) {
     logAudit(action, username, 'data_export', null, req);
     watchDownload(req, res, action, username, 'data_export');
 }
+
+// A big file goes in small pieces: Windows takes a text of any size at once, and then nobody sees that the browser left half way
+function sendFile(res, body) {
+    const whole = Buffer.from(body);
+    if (whole.length <= 65536) return res.send(body);
+    res.set({ 'Content-Type': res.get('Content-Type'), 'Content-Length': String(whole.length) }); // set() adds the charset, as send() did
+    const pieces = Array.from({ length: Math.ceil(whole.length / 65536) }, (_, n) => whole.subarray(n * 65536, (n + 1) * 65536));
+    pipeline(Readable.from(pieces), res, () => {}); // watchDownload writes the line of a cut
+}
 // <Jun Kai end>
 
 // GET /api/admin/data-export/feedback/full
@@ -209,7 +219,7 @@ router.get('/feedback/full', requireDataExportUnlocked, requestLimit.heavyWork, 
         
         res.setHeader('Content-Type', 'text/csv; charset=utf-8');
         res.setHeader('Content-Disposition', 'attachment; filename=feedback_full_' + getTimestamp() + '.csv');
-        res.send(xlsx);
+        sendFile(res, xlsx); // <Jun Kai/>
         
         console.log(`✅ Exported ${data.feedback.length} records with decrypted emails`);
     } catch (error) {
@@ -234,7 +244,7 @@ router.get('/feedback/not-archived', requireDataExportUnlocked, requestLimit.hea
         
         res.setHeader('Content-Type', 'text/csv; charset=utf-8');
         res.setHeader('Content-Disposition', 'attachment; filename=feedback_not_archived_' + getTimestamp() + '.csv');
-        res.send(xlsx);
+        sendFile(res, xlsx); // <Jun Kai/>
         
         console.log(`✅ Exported ${data.feedback.length} records with decrypted emails`);
     } catch (error) {
@@ -259,7 +269,7 @@ router.get('/feedback/archived', requireDataExportUnlocked, requestLimit.heavyWo
         
         res.setHeader('Content-Type', 'text/csv; charset=utf-8');
         res.setHeader('Content-Disposition', 'attachment; filename=feedback_archived_' + getTimestamp() + '.csv');
-        res.send(xlsx);
+        sendFile(res, xlsx); // <Jun Kai/>
         
         console.log(`✅ Exported ${data.feedback.length} records with decrypted emails`);
     } catch (error) {
@@ -333,7 +343,7 @@ router.get('/audit-log', requireDataExportUnlocked, requestLimit.heavyWork, asyn
             
             res.setHeader('Content-Type', 'text/csv');
             res.setHeader('Content-Disposition', 'attachment; filename=audit_log_' + getTimestamp() + '.csv');
-            res.send(csv);
+            sendFile(res, csv); // <Jun Kai/>
         });
     } catch (error) {
         console.error('Error exporting audit log:', error);
@@ -355,7 +365,7 @@ router.get('/school-impact/csv', requireDataExportUnlocked, requestLimit.heavyWo
 
         res.setHeader('Content-Type', 'text/csv; charset=utf-8');
         res.setHeader('Content-Disposition', 'attachment; filename=school_impact_report_' + getTimestamp() + '.csv');
-        res.send(csv);
+        sendFile(res, csv); // <Jun Kai/>
     } catch (error) {
         console.error('Error exporting school impact CSV:', error);
         res.status(500).json({ error: 'School impact report export failed: ' + error.message });
@@ -374,7 +384,7 @@ router.get('/school-impact/pdf', requireDataExportUnlocked, requestLimit.heavyWo
 
         res.setHeader('Content-Type', 'application/pdf');
         res.setHeader('Content-Disposition', 'attachment; filename=school_impact_report_' + getTimestamp() + '.pdf');
-        res.send(pdf);
+        sendFile(res, pdf); // <Jun Kai/>
     } catch (error) {
         console.error('Error exporting school impact PDF:', error);
         res.status(500).json({ error: 'School impact report export failed: ' + error.message });

@@ -114,6 +114,18 @@ for (const [route, name, held] of [['photos/all', 'PHOTOS_ALL', Array.from({ len
     assert.deepEqual(lines, [`DATA_EXPORT_${name} data_export`, `DATA_EXPORT_${name}_FAILED data_export`]);
 });
 
+test('a text goes out in small pieces, because Windows takes a big one at once and nobody sees that the browser left', async (t) => {
+    rows = [{ id: 1, comment: `Mei é${'x'.repeat(3e6)}`, created_at: new Date('2026-12-01') }];
+    const sizes = [], write = http.ServerResponse.prototype.write;
+    t.mock.method(http.ServerResponse.prototype, 'write', function (piece, ...more) { sizes.push(piece.length); return write.call(this, piece, ...more); });
+    const got = await fetch(url('data-export/feedback/full')), body = Buffer.from(await got.arrayBuffer());
+    assert.deepEqual([got.headers.get('content-type'), Number(got.headers.get('content-length')), sizes.reduce((sum, n) => sum + n, 0)], ['text/csv; charset=utf-8', body.length, body.length]);
+    assert.ok(body.toString().includes(rows[0].comment));
+    assert.ok(sizes.length > 45 && Math.max(...sizes) <= 65536, `${sizes.length} pieces`);
+    assert.equal((await fetch(url('data-export/audit-log'))).headers.get('content-type'), 'text/csv; charset=utf-8');
+    assert.equal((await fetch(url('data-export/school-impact/pdf'))).headers.get('content-type'), 'application/pdf');
+});
+
 test('the zip of an archive: a whole download has one line, one that was cut off has two', async () => {
     fs.writeFileSync(path.join(HOME, 'old.zip'), Buffer.alloc(3e7, 7));
     assert.equal((await post('visitor-archive/unlock', '10.1.1.1', { password: 'the right one' })).status, 200);

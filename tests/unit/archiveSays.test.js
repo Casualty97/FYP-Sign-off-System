@@ -93,7 +93,7 @@ test('the question before a shorter keep time counts every file that this save d
     assert.match(asked.body.error, /^Saving this deletes 3 archive files /);
     assert.equal(zips().length, 4, 'nothing goes before the password');
     const saved = await save({ ...shorter, password: PASSWORD });
-    assert.deepEqual([saved.status, saved.body.expired.count, zips()], [200, 3, ['made-up-3.zip']]);
+    assert.deepEqual([saved.status, saved.body.expired, zips()], [200, { count: 3, bytes: 9 }, ['made-up-3.zip']]);
 
     // the settings are saved, and then the database is away: that is no "could not save", because the files go later
     files(1000, 900, 500, 10);
@@ -101,6 +101,15 @@ test('the question before a shorter keep time counts every file that this save d
     const later = await save({ ...shorter, password: PASSWORD });
     assert.deepEqual([later.status, later.body.success, later.body.expired, zips().length], [200, true, { count: 0, bytes: 0, left: 3 }, 4]);
     await assert.rejects(runner.expireFiles(shorter.keepFiles), /Connection lost/, 'the timer writes the fault into its own log');
+
+    // meanwhile somebody else saved a longer keep time: nobody deletes the files later, so nobody says it
+    files(1000, 900, 500, 10);
+    db.before = (sql) => {
+        if (!/FROM visitor_archives/.test(sql) || JSON.parse(fs.readFileSync(settingsFile(), 'utf8')).keepFiles.amount !== 1) return null;
+        fs.writeFileSync(settingsFile(), JSON.stringify({ ...MINE, keepFiles: { amount: 9, unit: 'years' } }));
+        return Object.assign(new Error('Connection lost'), { code: 'PROTOCOL_CONNECTION_LOST' });
+    };
+    assert.deepEqual((await save({ ...shorter, password: PASSWORD })).body.expired, { count: 0, bytes: 0 });
 
     // no file goes because of this save, so nobody is asked: the two that are due go by themselves
     files(1000, 900, 10);

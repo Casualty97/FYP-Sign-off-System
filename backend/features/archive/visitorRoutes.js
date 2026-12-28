@@ -5,6 +5,7 @@ const crypto = require('crypto');
 const express = require('express');
 const fs = require('fs');
 const path = require('path');
+const { isDeepStrictEqual } = require('util'); // <Jun Kai/>
 const auth = require('../../core/auth');
 const requestLimit = require('../../core/requestLimit'); // <Jun Kai/> request limits per address
 const db = require('../../core/db');
@@ -287,7 +288,8 @@ router.put('/settings', auth.requireAuth, auth.requireAdmin, async (req, res) =>
         logAudit('VISITOR_ARCHIVE_SETTINGS', req.session.user.username, 'visitor_archive', 'settings', req);
         if (!expiring.length) return res.json({ success: true, settings, warnings });
         const expired = await runner.expireFiles(settings.keepFiles, now, req.session.user.username, req);
-        expired.left = Math.max(0, expiring.length - expired.count); // <Jun Kai/> the timer deletes these later
+        // the timer deletes the others later, unless somebody saved another keep time meanwhile
+        if (expiring.length > expired.count && isDeepStrictEqual(settingsStore.read().keepFiles, settings.keepFiles)) expired.left = expiring.length - expired.count; // <Jun Kai/>
         viewCache = null;
         res.json({ success: true, settings, expired, warnings });
     } catch (error) { fail(res, error, 'settings save'); }

@@ -61,11 +61,10 @@ function beforeDelete(req, res, action, targetType, targetId) {
 }
 
 // Call this after the line of a download, which is written when it starts. A file that did not go out as a whole gets a second
-// line, because the first one alone looks like a file that somebody has now. For a text that is sent in one piece Node calls
-// the answer finished also when the browser left, and then only the closed connection tells it
+// line, because the first one alone looks like a file that somebody has now
 function watchDownload(req, res, action, adminUsername, targetType, targetId = null) {
     res.once('close', () => {
-        if (!res.writableFinished || req.socket.destroyed || res.statusCode >= 400) logAudit(`${action}_FAILED`, adminUsername, targetType, targetId, req);
+        if (!res.writableFinished || res.statusCode >= 400) logAudit(`${action}_FAILED`, adminUsername, targetType, targetId, req);
     });
 }
 
