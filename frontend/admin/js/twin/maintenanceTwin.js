@@ -1708,6 +1708,12 @@ export function paint(model) {
         if (PARTS[id].status !== s) setStatus(id, s);
         if (setLabel(id, v)) changed = true;
     }
+    // the server PC has bars and no light, so only its label tells that something is wrong with it
+    const pc = model.parts.hw;
+    if (pc) {
+        if (setLabel('hw', pc)) changed = true;
+        LABELS.get('hw').el.dataset.s = pc.s;
+    }
     // a stand without a tablet keeps its place, faded
     for (const n of [1, 2, 3]) {
         const v = model.parts['t' + n];
