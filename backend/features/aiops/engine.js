@@ -72,7 +72,9 @@ function createRunner(overrides = {}) {
         // databaseBackAt: when the database answered again after the last outage outage.js counted
         databaseBackAt: 0,
         // the newest outages with an incident, [{ from, to }] in ms, from the last check before each (outage.js withoutOutages)
-        outages: []
+        outages: [],
+        // since: of the newest outage saveSeen() looked at
+        seenSince: null
     };
     const reader = createLogReader(d.files(), { now: () => d.now().getTime() });
     const current = () => d.settings();
@@ -230,7 +232,7 @@ function createRunner(overrides = {}) {
             runsBefore: d.recorder().before ? d.recorder().before() : [],
             healthEverySeconds: conf && conf.healthEverySeconds,
             devices,
-            events: outageTracker.withoutOutages(reader.events(24), state.outages, nowMs),
+            events: outageTracker.withoutOutages(reader.events(24), outagesNow(nowMs), nowMs),
             known: reader.known(nowMs - DAY),
             historyHours: reader.historyHours(),
             quiet,
@@ -245,6 +247,14 @@ function createRunner(overrides = {}) {
     function pathRuns() {
         if (typeof d.maintenance !== 'function') return null;
         try { return d.maintenance(); } catch { return null; }
+    }
+
+    // Between two questions of databaseWatch.js lie 10 seconds, so the first errors of an outage came up to that much earlier
+    const SEEN_EARLIER_MS = 15 * 1000;
+    // the outages whose error lines are told already, and the one that still goes on (or whose end nobody has confirmed yet)
+    function outagesNow(nowMs) {
+        const seen = (pathRuns() || {}).outage;
+        return seen && !seen.until ? [...state.outages, { from: seen.since - SEEN_EARLIER_MS, to: nowMs }] : state.outages;
     }
 
     // Runs from before the database answered again belong to the outage incident, so a stale "database down" health
@@ -311,6 +321,28 @@ function createRunner(overrides = {}) {
             state.databaseBackAt = Math.max(state.databaseBackAt, record.until);
             mailLater(() => faultMail.outageBack(record)); // "the database answers again", in the background
         }
+    }
+
+    // An outage that was too short for 2 failed checks, but long enough for the visitor path check to tell it on the pages
+    // (maintenance/databaseWatch.js asks every 10 seconds). Visitors lost their sign offs in it, so it gets the same incident. No
+    // email: it is over, and the checks of this engine did not count it
+    async function saveSeen() {
+        const seen = (pathRuns() || {}).outage;
+        if (!seen || !seen.until || state.seenSince === seen.since) return;
+        const conf = current() || {};
+        const services = conf.detectors && conf.detectors.services;
+        const told = state.outages.some((o) => o.from <= seen.until && o.to >= seen.since);
+        if (!told && conf.enabled !== false && !(services && services.enabled === false)) {
+            try {
+                await engine.recordOutage({ ...seen, endKnown: true, pathFailures: pathFailures(seen) });
+                state.outages = [...state.outages, { from: seen.since - SEEN_EARLIER_MS, to: seen.until }].slice(-outageTracker.KEEP_FINISHED);
+            } catch (error) {
+                if (outageTracker.notThrough(error)) throw error;
+                logOnce(`database outage not saved: ${error.message}`);
+            }
+        }
+        state.seenSince = seen.since;
+        state.databaseBackAt = Math.max(state.databaseBackAt, seen.until);
     }
 
     // Restarts of the admin server by startAll.js that the run log kept (starterRestarts.js), written the same way after
@@ -438,6 +470,7 @@ function createRunner(overrides = {}) {
             const waiting = await late();
             if (waiting) throw waiting;
             await writeOutages(nowMs, aliveMs);
+            await saveSeen();
             const result = await engine.tick();
             tracker().clear(); // this check reached the database: failures too few to count are forgotten
             if (!result.skipped) {

@@ -381,6 +381,60 @@ test('the errors of an outage open no second incident after it, and other errors
     } finally { s.cleanup(); }
 });
 
+test('an outage too short for two failed checks gets its incident from the question every 10 seconds, once, and its errors none', async () => {
+    let outage = null;
+    const conf = structuredClone(settings.DEFAULTS);
+    const s = setup({}, { maintenance: () => ({ runs: [], intervalSeconds: 300, outage }), settings: () => conf });
+    const file = path.join(path.dirname(s.outageFile), 'app-events-server.jsonl');
+    const errors = (from) => { for (let t = from; t < from + 48000; t += 4000) fs.appendFileSync(file, JSON.stringify({ at: iso(t), process: 'server', level: 'error', message: 'read ECONNRESET' }) + '\n'); };
+    const all = async () => (await s.store.list({ status: 'all' })).map((i) => [i.fingerprint, i.status, i.opened_at, i.resolved_at, i.title]).sort();
+    try {
+        await quietly(async () => {
+            await s.minutes(6);
+            const since = s.now() + 10 * 1000, until = since + 40 * 1000;
+            errors(since - 8000);
+            // the timer's check comes when the database answers again, and before the second good answer says so
+            outage = { since, until: null, failures: 9, timedOut: 0, message: 'ECONNREFUSED', lastFailedAt: until - 3000 };
+            await s.minutes(1);
+            assert.deepEqual(await all(), [], 'not told as server errors, and not told as over');
+            outage = { ...outage, until };
+            await s.runner.runNow();
+            const one = [['services:down:database', 'resolved', iso(since), iso(until), 'Database down for 1 minute']];
+            assert.deepEqual(await all(), one);
+            await s.minutes(3);
+            assert.deepEqual(await all(), one);
+            assert.deepEqual((await s.store.list({ status: 'all' })).map((i) => i.occurrences), [1]);
+        });
+    } finally { s.cleanup(); }
+});
+
+test('an outage that both the checks and the question saw is one incident, and none is written with the detector off', async () => {
+    let outage = null;
+    const conf = structuredClone(settings.DEFAULTS);
+    const s = setup({}, { maintenance: () => ({ runs: [], intervalSeconds: 300, outage }), settings: () => conf });
+    try {
+        await quietly(async () => {
+            await s.minutes(6);
+            const downAt = s.now() + MINUTE;
+            outage = { since: s.now() + 8000, until: null, failures: 40, timedOut: 0, message: 'ECONNREFUSED', lastFailedAt: s.now() + 170000 };
+            s.world.dbDown = true;
+            await failMinutes(s, 3);
+            s.world.dbDown = false;
+            outage = { ...outage, until: s.now() + 5000 };
+            await s.minutes(2);
+            const list = await s.store.list({ status: 'all' });
+            assert.deepEqual(list.map((i) => [i.fingerprint, i.opened_at, i.occurrences]), [['services:down:database', iso(downAt), 1]]);
+            conf.detectors.services.enabled = false;
+            outage = { ...outage, since: s.now() + 60 * MINUTE, until: s.now() + 62 * MINUTE };
+            s.advance(70 * MINUTE);
+            await s.minutes(1);
+            conf.detectors.services.enabled = true;
+            await s.minutes(1);
+            assert.equal((await s.store.list({ status: 'all' })).filter((i) => i.fingerprint === 'services:down:database').length, 1);
+        });
+    } finally { s.cleanup(); }
+});
+
 // two named tablets that report every minute while the database answers; silentSince: the time of the last report of one
 // that has a fault of its own
 function reporting(s, silentSince = {}) {

@@ -36,7 +36,7 @@ const worst = (states) => states.reduce((w, s) => ((RANK[s] || 0) > (RANK[w] || 
 // onRun gets every finished run (checksLog.save on the server); a failure there never stops the check
 // isDown: true while the database is known to be down (databaseWatch.js), so its step is not tried twice then
 // onFault is called and waited for when nothing can be saved any more by the check, before the time of that is noted
-function createRunner({ steps = null, now = () => Date.now(), getSettings = () => ({}), getQuiet = () => ({}), getWall = null, onRun = () => {}, onFault = () => {}, isDown = () => false, wait = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); }), firstRunDelayMs = FIRST_RUN_DELAY_MS, stepGuardMs = STEP_GUARD_MS } = {}) {
+function createRunner({ steps = null, now = () => Date.now(), getSettings = () => ({}), getQuiet = () => ({}), getWall = null, onRun = () => {}, onFault = () => {}, isDown = () => false, getOutage = () => null, wait = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); }), firstRunDelayMs = FIRST_RUN_DELAY_MS, stepGuardMs = STEP_GUARD_MS } = {}) {
     const state = { started: false, timer: null, steps, runs: [], inFlight: null, firstAt: null, lastStartAt: null, passedAt: null, fault: null, endedFaults: [] };
 
     const everySeconds = () => {
@@ -203,7 +203,8 @@ function createRunner({ steps = null, now = () => Date.now(), getSettings = () =
         if (!getWall) return runsInput();
         let wall;
         try { wall = getWall(); } catch { wall = null; }
-        return { ...runsInput(), wall };
+        const outage = getOutage();
+        return { ...runsInput(), wall, ...(outage ? { outage } : {}) };
     }
 
     // off when Anomaly detection or its visitor path detector is switched off: then no fault opens an incident either
@@ -247,7 +248,7 @@ function createRunner({ steps = null, now = () => Date.now(), getSettings = () =
 // check. Once it is back the anomaly detection looks too, so its incident says that the outage is over when the pages do
 const checkAgain = (shows) => runner.runFresh({ trigger: 'database' }, shows);
 const watch = createDatabaseWatch({
-    ask: async () => (await require('./localView').ping()).answers,
+    ask: () => require('./localView').ping(),
     onDown: () => checkAgain((run) => run.steps.some((step) => step.key === 'db' && step.state === 'down')),
     onBack: () => checkAgain((run) => run.steps.every((step) => step.state !== 'down')).then(() => require('../aiops/engine').runNow())
 });
@@ -261,6 +262,7 @@ const runner = createRunner({
     getQuiet: () => require('../aiops/engine').quiet(),
     getWall: () => require('./wallPresence').state(),
     isDown: watch.isDown,
+    getOutage: watch.outage,
     onRun: (entry) => require('./checksLog').save(entry),
     // a warning about sign offs that stands now goes on after the fault, so the ones that were not saved by now are read once more
     onFault: () => require('./realSaves').now()
