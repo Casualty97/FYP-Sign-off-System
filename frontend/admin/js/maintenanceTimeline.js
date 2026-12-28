@@ -429,7 +429,7 @@ function mtPaintAhead(o) {
     }
     mtlWinLoad(false);
     mtlRoomLoad();
-    miSet(box, '<div class="mt-feed-top"><h3>Forecasts</h3></div>' + mtlDisk(o.disk) + mtlOutlook(o.outlook, !!o.disk && o.disk.state === 'filling'));
+    miSet(box, '<div class="mt-feed-top"><h3>Forecasts</h3></div>' + mtlDisk(o.disk) + mtlOutlook(o.outlook, !!o.disk && o.disk.state === 'filling', o));
     box.hidden = false;
 }
 
@@ -557,9 +557,9 @@ const mtlOutRow = (r) => {
 // stands in view when it asks for attention, tells the sign off time or when the server PC can be worked on, or says what an
 // archive frees while the disk fills up. The others are behind one row that says how many they are, and a single one simply
 // stands there. A click on a row shows its reasons
-function mtlOutlook(a, soon) {
+function mtlOutlook(a, soon, o) {
     const got = !!a && typeof a === 'object';
-    const rows = [got && mtlSignoff(a.signoff), got && mtlVisitors(a.visitors), got && mtlService(a.service), mtlWindow(), mtlRoom()].filter(Boolean);
+    const rows = [got && mtlSignoff(a.signoff, mtlUnsaved(o)), got && mtlVisitors(a.visitors), got && mtlService(a.service), mtlWindow(), mtlRoom()].filter(Boolean);
     const first = rows.filter((r) => r.warn || r.front || (r.k === 'signoff' && !r.wait) || (r.k === 'room' && soon));
     const rest = rows.filter((r) => !first.includes(r)), wait = rest.filter((r) => r.wait).length;
     if (rest.length < 2) return [...first, ...rest].map(mtlOutRow).join('');
@@ -636,14 +636,21 @@ function mtlVisitors(v, painted = Date.now()) {
     return row(usual ? `about ${usual}` : 'none usually', `<p class="mt-why">${now}${seen ? ` Counted on ${seen} of the past ${span} days.` : ''}${busy} ${why}</p>`);
 }
 
-function mtlSignoff(s) {
+// { n, unknown, since } of the newest sign offs without a save, while the band warns about them, or null. The answer is the one of the
+// band (maintenanceVerdict.signOffs), so this row never says more than the top of the page
+function mtlUnsaved(o) {
+    const saves = o && maintenanceVerdict.signOffs(o, Date.now()).warns ? o.readiness.saves : null;
+    return saves && { n: saves.n, unknown: saves.unknown, since: saves.first };
+}
+
+function mtlSignoff(s, un = null) {
     // the sign offs without a time to save are no part of any number here, so the row says how many there were
     const out = mtlNum(s && s.leftOut) || 0;
     const without = out ? `<p class="mt-why">${mtlCount(out, 'more sign off has', 'more sign offs have')} no time here, because ${out === 1 ? 'it was' : 'they were'} not saved or nobody saw the end.</p>` : '';
     // the newest ones in a row without a save: no time of an earlier sign off says that all is well, so this comes first
-    const un = s && s.unsaved && mtlNum(s.unsaved.n) ? s.unsaved : null, open = un ? un.unknown || 0 : 0;
+    const open = un ? un.unknown || 0 : 0;
     const row = (name, value, more, on = {}) => (un
-        ? { k: 'signoff', name: open ? 'No save on record' : 'Sign offs not saved', value: open ? `newest ${un.n} sign offs` : `the newest ${un.n}`, warn: true, more: `<p class="mt-why">Since ${mtlAtHour(un.since)} no sign off has a save on record.${open ? ` Nobody saw how ${open === 1 ? 'one' : open === un.n ? 'any' : open} of them ended, so ${open === 1 ? 'it' : 'these'} may be saved after all.` : ''} What follows is about the ones that were saved.</p>${on.wait ? '' : `<p class="mt-why">${name}: ${value}.</p>`}${more}` }
+        ? { k: 'signoff', name: open ? 'No save on record' : 'Sign offs not saved', value: open ? `newest ${un.n} sign offs` : `the newest ${un.n}`, warn: true, more: `<p class="mt-why">Since ${maintenanceVerdict.when(Date.parse(un.since), Date.now())} no sign off has a save on record.${open ? ` Nobody saw how ${open === 1 ? 'one' : open === un.n ? 'any' : open} of them ended, so ${open === 1 ? 'it' : 'these'} may be saved after all.` : ''} What follows is about the ones that were saved.</p>${on.wait ? '' : `<p class="mt-why">${name}: ${value}.</p>`}${more}` }
         : { k: 'signoff', name, value, more: more + without, ...on });
     if (!s || !['learning', 'untested', 'steady', 'changed', 'tail', 'rising'].includes(s.state)) return null;
     if (s.state === 'learning') {

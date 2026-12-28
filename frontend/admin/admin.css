@@ -2283,6 +2283,7 @@ html[data-theme="dark"] #digital-tree-page { --color-dark-gray: #a7b4c4; --color
 .dt-list-card { grid-area: list; min-width: 0; overflow: hidden; }
 .dt-facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
 .dt-facts .ui-fact-value { font-size: 20px; }
+.dt-wall-help { margin: 12px 0 0; }
 .dt-table td { padding-top: 11px; padding-bottom: 11px; }
 .dt-table .dt-num { text-align: right; width: 70px; font-variant-numeric: tabular-nums; }
 .dt-table .dt-tag-col { width: 1%; white-space: nowrap; text-align: right; }
@@ -11178,6 +11179,14 @@ dialog.rf-sheet.is-closing::backdrop { animation: rf-fade-out 0.15s ease-in forw
 @keyframes rf-fade-out { to { opacity: 0; } }
 .rf-sheet-in { flex: 1 1 auto; box-sizing: border-box; min-height: 0; padding: 12px 20px 14px; overflow: hidden auto; }
 .rf-sheet-in .mt-file-meta { margin-bottom: 10px; }
+/* the row with the close button stays in view, and a line comes under it as soon as the sheet has moved. The keyboard never stops behind it */
+.rf-sheet-in { padding-top: 0; scroll-padding-top: 48px; }
+.rf-top { position: sticky; top: 0; z-index: 1; margin: 0 -4px; padding: 12px 4px 2px; background: var(--mt-sheet); }
+@supports (animation-timeline: scroll()) { .rf-top { animation: rf-top linear both; animation-timeline: scroll(); animation-range: 0 8px; } }
+@keyframes rf-top { from { box-shadow: 0 1px transparent; } to { box-shadow: 0 1px var(--wg-line); } }
+/* "True now" at the end of the line of the date, and under it on a phone */
+.rf-now { margin-left: auto; }
+.rf-now b { font-weight: 650; color: var(--wg-ink); }
 /* the four steps on one time line: each bar starts where the step before it ended, so a long wait stands out at once */
 .rf-fall { display: grid; grid-template-columns: minmax(0, 1fr) minmax(90px, 1fr) max-content; gap: 8px 12px; margin: 2px 0 9px; padding: 0; list-style: none; }
 .rf-fall li { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; }
@@ -11208,13 +11217,39 @@ dialog.rf-sheet.is-closing::backdrop { animation: rf-fade-out 0.15s ease-in forw
 .rf-sheet-in .mt-file-meta, .rf-sheet-in .mt-soft, .rf-tree, .rf-next .ui-link { font-size: 14px; }
 .rf-sheet-in [data-rf][aria-disabled="true"] { opacity: 0.6; cursor: progress; }
 .rf-steps { margin-top: 12px; border-block: 1px solid var(--wg-line); }
-.rf-steps > summary { padding: 9px 0; cursor: pointer; font-size: 14px; font-weight: 600; }
+.rf-steps > summary { padding: 9px 0 9px 15px; text-indent: -15px; cursor: pointer; font-size: 14px; font-weight: 600; }
 .rf-steps > summary:focus-visible { outline: 2px solid var(--l3-focus); outline-offset: 2px; border-radius: 4px; }
 .rf-steps > p { margin: 0 0 4px; font-size: 14px; line-height: 1.4; }
 .rf-steps > ul { margin: 8px 0; }
 .rf-tree { margin: 8px 0 0; line-height: 1.4; }
 .rf-sheet-in [data-rf="again"] { margin-top: 12px; }
 .rf-replay span { flex: 1 1 180px; font-size: 14px; line-height: 1.4; color: var(--wg-soft); }
+/* the two past parts (rfPast), each in a fold like the one of the steps, or both in one: only their place. One thin line stands between
+   two folds. A narrow column for the clock or the name of the part, where a time of
+   another day takes two lines. On a phone it stands over the text */
+.rf-past .rf-next { margin: 8px 0; }
+.rf-past .mt-log { grid-template-columns: 13px 88px minmax(0, 1fr); }
+.rf-past .rf-steps[open] { padding-bottom: 9px; }
+.rf-past em { white-space: normal; }
+.mt-known .mt-feed-top :is(h4, p) { margin: 0; }
+.rf-steps + .rf-steps { margin-top: 0; border-top: 0; }
+.rf-steps > .mt-known { margin-top: 0; }
+.rf-steps > .mt-known + .mt-known { margin-top: 14px; }
+.rf-past > .mt-feed-top + .mt-soft { margin-top: 0; }
+.rf-line { padding: 9px 0 9px 15px; }
+.rf-line p { margin: 0; line-height: inherit; }
+.rf-line p + p { margin-top: 8px; }
+.rf-past > .rf-steps { border-bottom: 0; }
+/* room for the scrollbar from the start, inside the margin (--rf-bar, rfUnveil), so no line moves when an answer makes the sheet longer.
+   The page behind stays where it is when the wheel turns on at the end of the sheet */
+.rf-sheet-in { padding-right: calc(20px - var(--rf-bar, 0px)); scrollbar-gutter: stable; overscroll-behavior: contain; }
+@media (max-width: 480px) {
+    .rf-now { flex-basis: 100%; margin-left: 0; }
+    .rf-past .mt-log { grid-template-columns: 13px minmax(0, 1fr); }
+    .rf-past .mt-log li > span { grid-column: 2; }
+    /* the bold name says already that it is a fault: only read aloud here */
+    .rf-past .rf-kind { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}
 /* the readings at the moment of the incident, in the colours of the Hardware page: the name sits over the value, two boxes
    in a row, and four in a row once the section is wide enough to give each box 80px */
 .mt-fsec:has(.mt-reads) { container: mt-reads / inline-size; }
