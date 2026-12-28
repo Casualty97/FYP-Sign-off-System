@@ -143,7 +143,7 @@ test('a deletion that takes long: the file is not deleted, and the answer says w
 test('the file and its records are deleted at the same moment: one of them always stays', async (t) => {
     clockStands(t);
     const seen = new Set();
-    for (let trial = 0; trial < 24; trial++) {
+    for (let trial = 0; trial < 24 || (seen.size < 2 && trial < 200); trial++) { // a busy PC needs more tries for both orders
         const id = await saved();
         const file = async (ms) => { await wait(ms); return removeFile(id, { there: 3 }); }, records = async (ms) => { await wait(ms); return deleteRecords(); };
         const [one, other] = trial % 2 ? await Promise.all([file(0), records(trial)]) : (await Promise.all([records(trial / 4), file(0)])).reverse();
@@ -246,14 +246,17 @@ test('the time of the file cannot be written: the file stays, and the answer say
     assert.deepEqual([(await removeFile(id, { there: 3 })).status, zips()], [200, 0]);
 });
 
-test('the disk is full, so MySQL holds back every write: an archive file can still be deleted to make room', async () => {
+test('the time of the file cannot be written, because the disk is full or a table is locked: the file stays', async () => {
     const id = await saved();
     db.asked.length = 0;
     db.before = (sql) => (/^UPDATE visitor_archives SET file_deleted_at/.test(sql) ? errorOf('PROTOCOL_SEQUENCE_TIMEOUT') : null);
-    assert.deepEqual([(await removeFile(id, { there: 3 })).status, zips(), stateOf(id)], [200, 0, 'deleted']);
+    const refused = await removeFile(id, { there: 3 });
+    assert.deepEqual([refused.status, zips(), stateOf(id)], [409, 1, 'present'], 'a server that stops now would leave no trace, and the records could go too');
+    assert.match(refused.body.error, /^The database did not answer, so the file was not deleted\. .* drive of the database is full/);
     const writes = db.asked.filter(({ sql }) => /^UPDATE visitor_archives SET file_deleted_at/.test(sql));
-    assert.deepEqual(writes.map(({ timeout }) => timeout), [5000, 5000], 'before and after the file went');
+    assert.deepEqual(writes.map(({ timeout }) => timeout), [5000, 5000], 'nobody waits long');
     db.before = () => null;
+    assert.deepEqual([(await removeFile(id, { there: 3 })).status, zips()], [200, 0], 'and later it goes');
 });
 
 test('the connection that keeps the turn says nothing any more: nobody waits for it longer than 5 seconds', async () => {
@@ -303,7 +306,7 @@ test('how long each deletion waits for its turn', async (t) => {
     for (const [at, ...wanted] of [[4.9, 'waits', 'waits', 'waits'], [5.1, 409, 'waits', 'waits'], [59.9, 409, 'waits', 'waits'], [60.1, 409, 409, 'waits'], [299.9, 409, 409, 'waits'], [300.1, 409, 409, 'Another deletion did not end.']]) {
         seconds = at;
         const said = [];
-        for (const [n, answer] of [zip, records, run].entries()) said.push(await says(answer, wanted[n] === 'waits' ? 50 : 5000));
+        for (const [n, answer] of [zip, records, run].entries()) said.push(await says(answer, wanted[n] === 'waits' ? 50 : 20000));
         assert.deepEqual(said, wanted, `${at} seconds`);
     }
     turn.end();

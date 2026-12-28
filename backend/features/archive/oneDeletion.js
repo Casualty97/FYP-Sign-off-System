@@ -35,11 +35,9 @@ async function ofFile(id, work, isThere) {
     return inTurn(async (still) => {
         const [before] = await query('SELECT file_deleted_at FROM visitor_archives WHERE id = ?', [id]);
         const putBack = () => write('?', [before.file_deleted_at]).catch(() => {}); // the file stays
-        await note().catch(async (error) => {
-            // MySQL holds a write back while its disk is full. Then no records can go either, and a file that goes makes room
-            if (error.code === 'PROTOCOL_SEQUENCE_TIMEOUT') return;
+        await note().catch(async () => {
             await putBack(); // only the answer can be lost
-            throw refusal('The database did not answer, so the file was not deleted. Try again.');
+            throw refusal('The database did not answer, so the file was not deleted. Try again. If this comes again, look whether the drive of the database is full, and make room there first.');
         });
         try { await work(still); } catch (error) {
             if (error.status === 409 || await isThere()) await putBack();
