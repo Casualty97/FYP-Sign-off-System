@@ -9,7 +9,7 @@ const forecast = require('../hardware/forecast');
 const { NOW_HOURS, NOW_DAYS, newestOf } = require('../hardware/diskTrend');
 const { diskOutlook, atNow } = require('../maintenance/predict');
 const mailAccount = require('../email/state');
-const { withoutVisitor } = require('../../core/log'), { kindsOf } = require('./errorParts');
+const { withoutVisitor, withoutEmails } = require('../../core/log'), { kindsOf } = require('./errorParts');
 
 const K = { 1: 6, 2: 4.5, 3: 3.5, 4: 2.8, 5: 2.2 };          // robust z threshold
 const H = { 1: 8, 2: 6.5, 3: 5, 4: 4, 5: 3 };                // CUSUM limit, in sigmas
@@ -158,13 +158,22 @@ function listText(names) {
 const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
 // old console messages start with an emoji; incident texts quote the words only
 const EMOJI = /[\p{Extended_Pictographic}\u{FE0F}\u{200D}]+\s*/gu;
-// A value can hold the sign that ends it ("Mary O'Brien", a comment of a visitor): the quote goes on over a sign with a letter on both sides, or
-// when the next one can only be an end. MySQL writes known words behind a value. One that never ends was cut off: it goes on to the end of the line
+// A value can hold the sign that ends it ("Mary O'Brien", a comment of a visitor): the quote goes on over a sign with a letter on both sides, or when the next one can only be an end. MySQL writes known words behind a value. One that never ends was cut off: it goes on to the end of the line
 const inside = (sign, or = '') => `(?:[^${sign}\\n]|${sign}(?=[^"${sign}\\n]*[^\\s"'([{=:,@]${sign}(?!\\w)${or})){0,300}`, MYSQL = "'(?<=(?:Duplicate entry|value:|near) ').*";
-const QUOTED = new RegExp(`${MYSQL}'(?= for (?:key|column|function)\\b| at line\\b|(?<=value: '.*)(?:\\n|$))|"${inside('"')}"|'(?<!\\w')${inside("'", "|(?<=\\w')\\w")}'(?!\\w)|${MYSQL}|["'](?<=^(?:.*\\W)?.).{100,}$`, 'g');
+const QUOTED = new RegExp(`(?:${MYSQL}'(?= for (?:key|column|function)\\b| at line\\b|(?<=value: '.*)(?:\\n|$))|"${inside('"')}"|'(?<!\\w')${inside("'", "|(?<=\\w')\\w")}'(?!\\w))(?:(?:[^"'\\n]|(?<=\\w)'(?=\\w)){0,100} …$)?|${MYSQL}|["'](?<=^(?:.*\\W)?.)(?:.{100,}|.* …)$`, 'g');
 const MAY_NAME = /^(?=[^]*(?:@|%40|uploads|\.(?:png|jpe?g|gif|webp)\b))[^]*$/i; // the whole text, when it can hold an email address or a photo. Most have none, and the search takes long
 const WIN_PATH = /(?<![A-Za-z])[A-Za-z]:[\\/][^\s"'`<>|()[\]{},;:]*/g;
 const POSIX_PATH = /(?<![\w.:/\\])\/(?:[\w.@%+-]+\/)+[\w.@%+-]*/g;
+// The lines of the kiosk that print a login name or a whole path, each up to the end that its kind has. Windows has the name of a person in a path, also with a blank in it, so any other path goes on up to its last \
+const LOGIN = /^(\W*(?:(?:User not found or inactive|IT_staff user attempted to delete feedback|Non-admin user attempted to decrypt email):|Could not keep(?=.* signed in: )) ).+?(?= signed in: | \( \S* \)|[\r\n]|$)/;
+const PLACE = /^(\W*(?:Could not (?:read|write)|Uploads directory not found at:|Error deleting file:|[\w ]+ does not exist:) )(?:[A-Za-z]:)?[\\/].*?(?=: | \w*Error: |[\r\n]|$)/;
+const SIGN = '[^"<>|:*?\\r\\n\\\\/]', FOLDERS = `(?:(?<![A-Za-z])[A-Za-z]:(?:\\\\(?:${SIGN}*\\\\)*|/(?:Users/(?:${SIGN}*/)?)?)|(?<![\\w.:\\\\/])/(?:home|Users)/(?:${SIGN}*/)?)`;
+const PATH = new RegExp(`(?<=(["']))${FOLDERS}${SIGN}*?(?=\\1(?!\\w))|${FOLDERS}(?:${SIGN}{0,100} …$|(?:(?!\\.\\w{2,5}\\s)${SIGN}){1,255}?\\.(?:png|jpe?g|gif|webp)\\b|[^\\s"'\`<>|()[\\]{},;:]*)`, 'g');
+// Takes them out, and the email addresses and photo names of visitors. A line longer than core/log.js keeps (400 signs) is cut first, because the rules take time. The mark behind a line that was cut, here or there, says that its last value can be cut in two
+const cutOf = (text) => (text.length > 600 ? `${text.slice(0, 600).replace(/\S{0,254}$/, '')} …` : text.length >= 390 && text.length <= 400 ? `${text} …` : text);
+const withoutPerson = (text) => cutOf(text).replace(MAY_NAME, (all) => {
+    const clean = /uploads|\.(?:png|jpe?g|gif|webp)\b/i.test(all) ? withoutVisitor(all).replace(/(?<=photo-of-a-visitor)[^"<>|:*?\r\n\\/]{1,100} …$/, ' …') : withoutEmails(all); return clean.includes('@') ? clean.replace(EMAIL, '<email>') : clean;
+}).replace(LOGIN, '$1<name>').replace(PLACE, '$1<path>').replace(PATH, '<path>');
 const UUID = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi;
 const HEX_ID = /\b(?:0x[0-9a-f]+|(?=[0-9a-f]*[a-f])[0-9a-f]{8,})\b/gi;
 const ISO_TIME = /\b\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?\b|\b\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?\b/g;
@@ -173,9 +182,8 @@ const NUMBER = /\d+(?:\.\d+)?/g;
 // "Cannot open 'C:\x\y.txt' (code 42)" -> 'Cannot open "..." (code #)': the same kind of message always gives
 // the same template, so the log detector can count and recognise it
 function templateOf(message) {
-    return String(message === undefined || message === null ? '' : message)
+    return withoutPerson(String(message === undefined || message === null ? '' : message))
         .replace(EMOJI, '')
-        .replace(MAY_NAME, (text) => withoutVisitor(text).replace(EMAIL, '<email>'))
         .replace(QUOTED, '"..."')
         .replace(WIN_PATH, '<path>')
         .replace(POSIX_PATH, '<path>')
@@ -192,7 +200,7 @@ const templateHash = (template) => crypto.createHash('sha1').update(template).di
 
 // A logged error goes on in the next lines with the places in the code and its fields, the SQL statement included. The
 // whole entry tells two kinds apart, but an admin only gets its first line to read, here and in the incident file
-const firstLine = (message) => String(message || '').trim().split(/[\r\n]/, 1)[0].trim();
+const firstLine = (message) => withoutPerson(String(message || '').trim().split(/[\r\n]/, 1)[0].trim());
 
 function anomaly(detector, kind, subject, severity, title, explanation, evidence) {
     const id = subject === undefined || subject === null ? null : String(subject);
@@ -767,7 +775,7 @@ function detectLogs({ events, now, sensitivity, known, historyHours }) {
     }
     const lines = new Map(); // worked out once for each kind, because a flood of errors holds up to 50,000 entries
     const shown = (e) => {
-        if (!lines.has(e.template)) lines.set(e.template, templateOf(firstLine(e.message)));
+        if (!lines.has(e.template)) lines.set(e.template, /[\r\n]/.test(String(e.message).trim()) ? templateOf(firstLine(e.message)) : e.template);
         return lines.get(e.template);
     };
     const anomalies = [];
