@@ -107,7 +107,7 @@ function forRun(so = 'no archive was started and nothing was deleted') {
     const state = file.state();
     if (state === 'ok') return { settings, problem: null };
     const why = state === 'unreadable' ? 'could not be opened just now' : state === 'wrong' ? 'holds a value that cannot be used' : 'could not be read';
-    const next = state === 'unreadable' ? 'Try again in a minute.' : 'Check the settings on the Visitor Data Archive page and save them, then start the archive again.';
+    const next = state === 'unreadable' ? 'Try again in a minute.' : 'Check the settings on the Visitor Data Archive page and save them, then try again.';
     return { settings, problem: `The archive settings file ${why}, so ${so}. ${next}` };
 }
 
@@ -222,18 +222,20 @@ function bytesNow() {
 }
 
 // Saves in two steps, because the server can end in between. First only a new folder is written, with all other values as they were, so a shorter
-// keep time never counts before anybody got an answer. Then accepts() gets the folder as the file names it. After a yes the other values are
+// keep time never counts before the folder was tested. seen: the settings the route went by. Then accepts() gets the folder as the file names it. After a yes the other values are
 // written, after a no the file from before is put back. Each step only while the file holds exactly what this save left there. One save at a
 // time, or a refused folder could be the one from before of the next. Gives { saved: 'all', 'nothing', 'theirs' (somebody else changed the
 // file), 'folder' (only that one, because the old file could not be put back) or 'unknown' (the file cannot be opened), why: the words of a write that failed }
-async function writeTested(settings, accepts) {
+async function writeTested(settings, seen, accepts) {
     if (trial) throw Object.assign(new Error('Another save of the archive settings is being tested just now, so this one was not saved. Try again in a few seconds.'), { status: 409 });
     const before = { settings: read(), note: file.note() }, { kept } = file.entry;
+    // a file that could not be used a moment ago opens again, or somebody saved just now
+    if (!isDeepStrictEqual(before.settings, seen)) throw Object.assign(new Error('The archive settings file holds other settings than a moment ago, so nothing was saved. Load the page again (F5), check the settings and save again.'), { status: 409 });
     // nobody saved the values that a file which cannot be used seems to hold. With the built in ones no archive starts by itself and no file is deleted
     const first = settings.folder === before.settings.folder ? null : { ...(before.note.problem ? DEFAULTS : before.settings), folder: settings.folder };
-    const undo = first ? file.save(first) : () => {};
-    const ours = first ? file.entry.kept : bytesNow();
-    if (ours === undefined) throw Object.assign(new Error('The archive settings file could not be saved, because another program has it open. Try again in a minute.'), { status: 500 });
+    const found = bytesNow();
+    if (before.note.held || found === undefined) throw Object.assign(new Error('The archive settings file could not be saved, because another program has it open. Try again in a minute.'), { status: 500 });
+    const undo = first ? file.save(first) : () => {}, ours = first ? file.entry.kept : found;
     // one step with the file. A virus scanner can hold a new file for a moment, so it is tried for about a second
     const step = async (work) => {
         for (const end = performance.now() + 1000; ; await new Promise((resolve) => setTimeout(resolve, 200))) {

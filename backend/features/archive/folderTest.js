@@ -116,9 +116,10 @@ async function realWay(folder, turns = 100) {
 }
 
 // The folders that are gone and still hold archive files, as the history says. unsure: its drive did not answer in time
-// limit: how long somebody waits for the database. An archive waits as long as it takes
+// limit: how long somebody waits for the database. MySQL ends the question itself a little earlier, because after a connection that had to be
+// closed the sign offs go without the save gate for a while. An archive waits as long as it takes
 async function goneFolders(limit) {
-    const sql = "SELECT DISTINCT folder FROM visitor_archives WHERE file_state = 'present' AND folder IS NOT NULL";
+    const sql = `SELECT ${limit ? `/*+ MAX_EXECUTION_TIME(${limit - 500}) */ ` : ''}DISTINCT folder FROM visitor_archives WHERE file_state = 'present' AND folder IS NOT NULL`;
     const rows = limit ? await new Promise((resolve, reject) => { answerLimit.ask(db.pool, sql, [], limit, (error, found) => (error ? reject(error) : resolve(found))); }) : (await db.pool.promise().query(sql))[0];
     const answers = await askAll(rows.map((row) => row.folder), async (folder) => (await fs.promises.stat(folder).then(() => false, isGone) ? { folder, real: await realWay(folder) } : null));
     return rows.map(({ folder }) => (answers.has(folder) ? answers.get(folder) : { folder, real: path.resolve(folder), unsure: true })).filter(Boolean);
@@ -175,24 +176,25 @@ async function tryFolder(folder) {
 const noteFile = () => paths.dataFile('visitor-archive-folder.json');
 let unwritten = null; // a try that could not be noted, so that an older note does not say Ready
 
+const timeOf = (at) => at.toLocaleString('en-SG', { timeZone: 'Asia/Singapore', day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true });
 const lastNote = () => unwritten || readJson(noteFile(), null) || {};
 
 // stayed: a save was refused because of this folder, but the one from before could not be put back. That is said until the folder works or
 // another one is saved, first with what to do and after the next failed try with its reason
 const STAYED = 'The server refused this folder but could not put the old one back, so this one is saved now.';
 function note({ folder, error, problem }, stayed = false) {
-    const now = savedTarget(), last = lastNote();
+    const now = savedTarget(), last = lastNote(), at = new Date();
     const why = problem || (error ? `The server could not use the folder ${now}: ${whyNot(now, error)}` : null);
-    const still = stayed || (why && last.stayed === true && last.folder === now && [now, undefined].includes(folder));
+    const still = stayed || (why && last.stayed === true && last.folder === now && last.pc === os.hostname() && [now, undefined].includes(folder));
     if (folder !== now && !still) return;
-    unwritten = { folder: now, at: new Date().toISOString(), problem: stayed ? 'Choose another folder and save, or press Check folder for the reason.' : still ? why : error ? whyNot(now, error) : null, pc: os.hostname(), ...(still && { stayed: true }) };
+    unwritten = { folder: now, at: at.toISOString(), problem: stayed ? 'Choose another folder and save, or press Check folder for the reason.' : still ? `Last try on ${timeOf(at)}: ${why}` : error ? whyNot(now, error) : null, pc: os.hostname(), ...(still && { stayed: true }) };
     try {
         writeJsonAtomic(noteFile(), unwritten);
         unwritten = null;
     } catch (failed) { console.warn(`Visitor archive: the test of the folder was not noted (${failed.code || failed.message})`); }
 }
 
-// look() for the saved folder, with the last try. What the look finds now counts first
+// look() for the saved folder, with the last try. What the look finds now counts first, except for a folder that stayed
 async function savedReport() {
     const { folder } = settingsStore.read(), target = targetOf(folder);
     const last = lastNote(), at = new Date(Date.parse(last.at));
@@ -200,8 +202,7 @@ async function savedReport() {
     const report = { ...await look(folder), saved: true, testedAt: counts && !last.problem ? at.toISOString() : null };
     if (counts && last.problem && last.stayed === true) return { ...report, failed: true, problem: `${STAYED} ${last.problem}` };
     if (report.problem || !counts || !last.problem) return report;
-    const when = at.toLocaleString('en-SG', { timeZone: 'Asia/Singapore', day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true });
-    return { ...report, failed: true, problem: `On ${when} the server could not use the folder ${target}: ${last.problem} Press Check folder to test it again.` };
+    return { ...report, failed: true, problem: `On ${timeOf(at)} the server could not use the folder ${target}: ${last.problem} Press Check folder to test it again.` };
 }
 
 // For files of the history: true, false, or null when nobody knows. Each folder is read once. For Windows A.zip and a.zip are one name

@@ -296,6 +296,13 @@ test('a save of which only the folder stayed: the page shows what is saved now, 
     }
 });
 
+test('a save without an answer: the page does not claim that nothing was saved', async () => {
+    const page = await opened('C:\\Old', { [SETTINGS]: new Error('offline') }), boxes = [];
+    page.ctx.uiAlert = (box) => boxes.push({ ...box });
+    await saveFolder(page, 'E:\\New');
+    assert.deepEqual([boxes, page.toasts], [[{ title: 'It is not known what is saved', message: 'The server did not answer, so your changes can be saved or not. When it runs again, load the page (F5) and look at the settings.' }], []]);
+});
+
 test('a refused folder stays in the box with the reason, through every refresh', async () => {
     const page = await opened('C:\\Old', { [CHECK]: { success: true, folder: typed('D:\\Archives') }, [SETTINGS]: { status: 400, success: false, field: 'folder', error: REFUSED } });
     page.type('D:\\Archives');

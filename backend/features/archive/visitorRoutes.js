@@ -296,7 +296,7 @@ router.put('/settings', auth.requireAuth, auth.requireAdmin, async (req, res) =>
         // after the password, because the test makes a new folder. The same folder as before may fail: automatic archiving can be
         // switched off while a drive is away
         let tested = {}, yes = false;
-        const { saved, why } = await settingsStore.writeTested(settings, async (folder) => {
+        const { saved, why } = await settingsStore.writeTested(settings, before, async (folder) => {
             tested = await folderTest.tryFolder(folder);
             yes = !tested.problem || (!tested.place && !moved);
             return yes;
