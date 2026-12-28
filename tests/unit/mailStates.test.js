@@ -200,7 +200,8 @@ test('"not set up" is only said in the one list, and in places that have a reaso
         'backend/features/passwordReset/service.js': 'a sentence for somebody who is not signed in, only after the code says so',
         'backend/features/trace/signOffNow.js': 'a past sign off: which of three reasons it was is not saved',
         'frontend/admin/js/health.js': 'the short word of the card and the heading, by the status "off"',
-        'frontend/admin/js/maintenanceVerdict.js': 'the short words of the map, by the words of a saved run'
+        'frontend/admin/js/maintenanceVerdict.js': 'the short words of the map, by the words of a saved run',
+        'frontend/admin/js/maintenanceReliability.js': 'an example of a step whose result is not known, in past days'
     };
     const found = new Set();
     const walk = (dir) => fs.readdirSync(path.join(ROOT, dir), { withFileTypes: true }).forEach((entry) => {
