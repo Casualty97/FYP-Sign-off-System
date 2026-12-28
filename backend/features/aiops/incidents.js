@@ -237,6 +237,17 @@ function createEngine({ store, detect, now = () => new Date(), settings, load, a
 
     const valueOf = (evidence) => (evidence && typeof evidence.value === 'number' ? evidence.value : null);
 
+    // A disk gets emptier again, so its open incident is told anew at every check: the title, the text and the numbers are the ones
+    // of now, as on the pages. most: the fullest level so far. The words of its first find stay in its 'opened' event, and the
+    // severity never goes down. Nothing is written when nothing changed. value without evidence: the level of the words, and the
+    // numbers of its first find stay
+    const isDisk = ({ detector, subject }) => detector === 'disk' || (detector === 'drift' && subject === 'disk');
+    const toldNow = (incident, { title, explanation, value = valueOf(incident.evidence), evidence = { ...incident.evidence, value } }) => {
+        const old = incident.evidence;
+        if (title === incident.title && explanation === incident.explanation && valueOf(evidence) === valueOf(old)) return {};
+        return { title, explanation, evidence: { ...evidence, most: Math.max(...[old && old.most, valueOf(old), valueOf(evidence)].filter(Number.isFinite)) } };
+    };
+
     const mergeIncident = async (incident, anomaly, at) => {
         const fields = { last_seen_at: at, occurrences: (Number(incident.occurrences) || 1) + 1 };
         const worse = rank(anomaly.severity) > rank(incident.severity);
@@ -248,7 +259,8 @@ function createEngine({ store, detect, now = () => new Date(), settings, load, a
         const otherFault = anomaly.detector === 'services' && anomaly.subject === 'email' && summaryOf(anomaly.evidence) !== null && summaryOf(anomaly.evidence) !== summaryOf(incident.evidence);
         // once a sign in was refused, a later answer about the network does not make the password right again
         const refused = otherFault && ((incident.evidence && incident.evidence.refused === true) || summaryOf(incident.evidence) === FAULTS.refused);
-        if (worse || higher || otherFault) Object.assign(fields, { title: anomaly.title, explanation: anomaly.explanation, evidence: refused ? { ...anomaly.evidence, refused: true } : anomaly.evidence });
+        if (isDisk(anomaly)) Object.assign(fields, toldNow(incident, anomaly));
+        else if (worse || higher || otherFault) Object.assign(fields, { title: anomaly.title, explanation: anomaly.explanation, evidence: refused ? { ...anomaly.evidence, refused: true } : anomaly.evidence });
         if (worse) {
             fields.severity = anomaly.severity;
             await store.addEvent(incident.id, 'severity', { from: incident.severity, to: anomaly.severity, title: anomaly.title }, at);
@@ -321,7 +333,8 @@ function createEngine({ store, detect, now = () => new Date(), settings, load, a
         const result = { skipped: null, at, anomalies: 0, opened: 0, merged: 0, resolved: 0, quiet: 0, states: {}, notes: {} };
         if (current.enabled === false) return { ...result, skipped: 'disabled' };
         const input = await load();
-        const detected = (await runDetect(input, current)) || {};
+        const open = await store.listOpen();
+        const detected = (await runDetect({ ...input, open }, current)) || {};
         const anomalies = Array.isArray(detected.anomalies) ? detected.anomalies : [];
         const wanted = new Map(); // one anomaly per fingerprint this tick, the highest severity wins
         for (const raw of anomalies) {
@@ -330,7 +343,6 @@ function createEngine({ store, detect, now = () => new Date(), settings, load, a
             const other = wanted.get(anomaly.fingerprint);
             if (!other || rank(anomaly.severity) > rank(other.severity)) wanted.set(anomaly.fingerprint, anomaly);
         }
-        const open = await store.listOpen();
         const openByFingerprint = new Map(open.map((incident) => [incident.fingerprint, incident]));
         const cooldownMs = minutesToMs(current.cooldownMinutes, 30);
         const quietByFingerprint = new Map(); // the newest quiet false alarm per fingerprint
@@ -364,8 +376,8 @@ function createEngine({ store, detect, now = () => new Date(), settings, load, a
         const held = Array.isArray(detected.held) ? detected.held : [];
         const closed = Array.isArray(detected.closed) ? detected.closed : [];
         // still: the newest check still finds the fault, but not enough of it for an alarm. It is not over, so its incident
-        // stays open and counts as seen
-        const still = Array.isArray(detected.still) ? detected.still : [];
+        // stays open and counts as seen. says: how such a one is told now (toldNow), by its fingerprint
+        const still = Array.isArray(detected.still) ? detected.still : [], says = detected.says || {};
         // calm: a rise that needs nobody at the speed of now, so its incident says that when it closes
         const calm = Array.isArray(detected.calm) ? detected.calm : [];
         // unread: this check did not judge these either, so they may close, but nobody may say that their fault is gone
@@ -390,11 +402,13 @@ function createEngine({ store, detect, now = () => new Date(), settings, load, a
                 continue;
             }
             if (still.includes(incident.fingerprint)) {
-                await store.update(incident.id, { last_seen_at: at });
+                await store.update(incident.id, { last_seen_at: at, ...(says[incident.fingerprint] ? toldNow(incident, says[incident.fingerprint]) : {}) });
                 continue;
             }
             if (!test && startsWithAny(held, incident.fingerprint)) {
                 asBefore(incident);
+                const words = says[incident.fingerprint] ? toldNow(incident, says[incident.fingerprint]) : {};
+                if (words.title) await store.update(incident.id, words);
                 if (incident.fingerprint === 'drift:rising:disk') unlooked = ms(at);
                 continue;
             }

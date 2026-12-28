@@ -15,7 +15,7 @@ const at = (name) => path.join(DIR, name);
 const asked = [];
 const answer = (sql, params, done = params) => { asked.push(String(sql).replace(/\s+/g, ' ').trim()); if (typeof done === 'function') done.call({ changes: 0 }, null, []); };
 const promised = { query: async (sql) => { asked.push(String(sql.sql || sql).replace(/\s+/g, ' ').trim()); return [[]]; } };
-const pool = { query: answer, promise: () => promised, on() {} };
+const pool = { query: answer, promise: () => promised, on() {}, getConnection: (done) => done(null, { query: answer, release() {}, destroy() {} }) };
 const dbFile = require.resolve('../../backend/core/db');
 require.cache[dbFile] = { id: dbFile, filename: dbFile, loaded: true, exports: { all: answer, get: (sql, params, done) => answer(sql, params, (error) => done(error, { count: 3 })), run: answer, query: answer, withTransaction() {}, pool, sidePool: () => pool, pools: () => [], onNewPool() {} } };
 Object.assign(require('../../backend/core/paths'), { dataFile: at, DATA: DIR, UPLOADS: at('uploads') });

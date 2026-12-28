@@ -36,6 +36,17 @@ const maintenanceDependencies = (() => {
         { key: 'mail', label: 'Mail', needs: ['email'], blames: 'email', own: true, timed: false }
     ];
 
+    // What a visitor needs to sign off. Mail goes out after the visitor left, so without it a sign off still works
+    const NEEDED = ['start', 'db', 'questions', 'save'];
+    // What one saved path check says about signing off. steps: "key:state,..." (checksLog.js). 'down': a step a visitor needs
+    // failed, 'warn': one needed a look, 'passed': all four passed, 'unknown': one of them was not tried or is missing
+    const signOffOf = ({ steps, state }) => {
+        if (!steps) return state === 'down' ? 'down' : 'unknown';
+        const found = Object.fromEntries(steps.split(',').map((step) => step.split(':')));
+        const states = NEEDED.map((key) => found[key]);
+        return ['down', 'warn'].find((s) => states.includes(s)) || (states.every((s) => s === 'ok') ? 'passed' : 'unknown');
+    };
+
     // user needs provider. required: the user cannot do its job without it. optional: the user works without it but
     // loses something (an email goes out after the visitor has left). conditional: only when a setting turns it on.
     // path: the visitor path check travels this line, through the steps blamed on the provider. drawn: false for a
@@ -107,7 +118,7 @@ const maintenanceDependencies = (() => {
         return out;
     };
 
-    return { PARTS, STEPS, EDGES, stepOf, stepsFor, edgeSteps, unwatchedUsers, drawnEdges, providers, walk };
+    return { PARTS, STEPS, EDGES, NEEDED, signOffOf, stepOf, stepsFor, edgeSteps, unwatchedUsers, drawnEdges, providers, walk };
 })();
 
 if (typeof module === 'object' && module.exports) module.exports = maintenanceDependencies;

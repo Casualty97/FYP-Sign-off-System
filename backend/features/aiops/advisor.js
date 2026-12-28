@@ -267,7 +267,7 @@ function pathAdvice(incident) {
 }
 
 // Memory or disk use that rose: only a climb that goes on may be told as one, with the time from the incident
-// The evidence is saved again only when the level goes up, so every summary says for which time it holds
+// The evidence of memory is saved again only when the level goes up, so every summary says for which time it holds
 function riseAdvice(advice, incident, subject) {
     const disk = subject === 'disk', name = disk ? 'Disk' : 'Memory', shape = shapeOf(incident);
     const { before, after, hours, ...times } = savedEvidence(incident);
