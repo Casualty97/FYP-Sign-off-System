@@ -898,7 +898,7 @@ function stillHigh(open, data, now, intervalSeconds) {
     for (const { fingerprint, evidence, opened_at: openedAt } of open || []) {
         const metric = String(fingerprint).split(':')[2], was = evidence && (evidence.usual === undefined ? evidence.baseline : evidence.usual);
         if (!FLOORS[metric] || typeof was !== 'number') continue;
-        const recent = clean((data.samples || {})[metric] || []).filter((p) => p.t >= now - windowMs && p.t <= now), value = recent.length ? mean(recent.map((p) => p.v)) : null;
+        const list = (data.samples || {})[metric], recent = clean(Array.isArray(list) ? list : []).filter((p) => p.t >= now - windowMs && p.t <= now), value = recent.length ? mean(recent.map((p) => p.v)) : null;
         if (value === null) held.push(fingerprint);
         else if (value >= FLOORS[metric] && matters(value, was, hourLevel(hoursOf(data, metric), windowMs, now, { before: toMs(openedAt) }), ROOM / 2)) still.push(fingerprint);
     }

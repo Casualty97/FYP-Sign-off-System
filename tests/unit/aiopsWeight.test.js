@@ -146,5 +146,8 @@ test('without a reading nobody knows whether it is over, and other incidents are
     const gone = (t) => (t > NOW - 30 * MINUTE ? NaN : 90 + swing(t)), row = (fingerprint, evidence) => ({ fingerprint, evidence, opened_at: new Date(NOW - 5 * HOUR).toISOString() });
     const said = look('memory', gone, { open: [row('spike:high:memory', { usual: 60 }), row('services:down:database', { usual: 60 }), row('drift:rising:disk', { usual: 60 }), row('spike:high:cpu', null)] });
     assert.deepEqual([said.held.filter((f) => f.split(':').length > 2 && !f.endsWith(':')), said.still], [['spike:high:memory'], []]);
+    // readings that are no readings stop nothing else either
+    const broken = detectors.runAll({ now: NOW, samples: { memory: 'not a series' }, open: [row('spike:high:memory', { usual: 60 })] }, { detectors: ONLY });
+    assert.ok(broken.held.includes('spike:high:memory') && broken.states.timeOfDay);
 });
 // <Jun Kai end>
