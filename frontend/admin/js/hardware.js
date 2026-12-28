@@ -789,7 +789,7 @@ function hardwareForecastFacts(key, info, current) {
         const at = current === null || current === undefined ? null : Math.min(100, Math.max(0, current + (perDay / disk.totalGb) * 100 * (info.hours / 24)));
         const free = Math.max(0, disk.totalGb - disk.lastUsedGb);
         return [
-            [ahead, at === null ? '–' : `${at.toFixed(0)}%`, disk.left.kind === 'none' ? 'not growing, so it stays level' : 'if the growth carries on'],
+            [ahead, at === null ? '\u2013' : `${at.toFixed(0)}%`, disk.left.kind === 'none' ? 'not growing, so it stays level' : 'if the growth carries on'],
             ['Disk full in', hardwareDiskFull(disk), hardwareDiskOld(disk) || `${range ? range + ', ' : ''}${free.toFixed(0)} of ${Number(disk.totalGb).toFixed(0)} GB free`],
             ['Growth', fast ? `${perDay} GB per day` : disk.gbPerDay < 0 ? 'None' : hardwareDiskPace(disk), fast ? disk.left.basis : `${disk.gbPerDay < 0 ? hardwareDiskPace(disk) + ' ' : ''}over ${disk.stale ? '' : 'the last '}${hardwareDaysWords(disk.rateDays)}${hardwareDiskBefore(disk)}`]
         ];
