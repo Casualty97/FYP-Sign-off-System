@@ -171,11 +171,12 @@ const dashboardWidgets = (function () {
     // a word in the place of the number; a long one is drawn smaller so it fits a small widget
     const word = (text) => '<div class="wg-value ' + (String(text).length > 7 ? 'is-text' : 'is-word') + '">' + esc(text) + '</div>';
     // A number with a note: the drawing goes under them on a small widget and beside them on a medium one. more: a
-    // line under the note on a medium widget.
-    function stat(size, head, note, drawing, more) {
+    // line under the note on a medium widget. low: the widget has no room for three texts, so that line goes under the drawing.
+    function stat(size, head, note, drawing, more, low) {
         const lead = head + '<div class="wg-note">' + note + '</div>';
         if (size === 'S') return lead + (drawing ? '<div class="wg-fill">' + drawing + '</div>' : '');
-        return '<div class="wg-row"><div class="wg-col is-lead">' + lead + (more ? '<div class="wg-note">' + more + '</div>' : '') + '</div><div class="wg-col"><div class="wg-fill is-first">' + (drawing || '') + '</div></div></div>';
+        const last = more ? '<div class="wg-note">' + more + '</div>' : '';
+        return '<div class="wg-row"><div class="wg-col is-lead">' + lead + (low ? '' : last) + '</div><div class="wg-col"><div class="wg-fill is-first">' + (drawing || '') + '</div>' + (low ? last : '') + '</div></div>';
     }
     // One row of a list: a dot (none without a tone), a title over one or two lines, and a few words on the right. A
     // text that is cut short shows whole when the pointer rests on it. tag: a small label before the second line.
@@ -184,6 +185,15 @@ const dashboardWidgets = (function () {
         (more ? '<span class="wg-item-more" title="' + esc(more) + '">' + esc(more) + '</span>' : '') + '</div>' + (side ? '<em>' + esc(side) + '</em>' : '') +
         (incident ? '<button type="button" class="ui-link" data-open-incident="' + esc(incident) + '" aria-label="Open ' + esc(title) + '">Open</button>' : '') + '</div>';
     const rowsThatFit = (box, rowHeight, used) => Math.max(1, Math.floor((box.h - CHROME - (used || 0)) / rowHeight));
+    // The rows of Needs you. In a large card (roomy) a title may take two lines, which makes only its own row higher. The count in the
+    // title says how many need somebody, so a line says how many of them have no row. A lower card says it when that costs no row
+    function needsRows(box, rows, roomy) {
+        const room = box.h - CHROME + 2, letters = (r) => (box.w - 52 - (r.side === 'Medium' ? 58 : 43)) / 7.2; // of a title, beside its dot and the word on its right
+        const fit = (space) => { let n = 0; for (const r of rows) { space -= roomy && r.title.length > letters(r) ? 66 : 49; if (space < 0) break; n++; } return Math.max(1, n); };
+        const most = fit(room), beside = fit(room - 24), waiting = (from) => rows.slice(from).filter((r) => !r.calm).length;
+        const shown = waiting(most) && (roomy || beside === most) ? beside : most, rest = shown === beside ? waiting(shown) : 0;
+        return rows.slice(0, shown).map((r) => r.html).join('') + (rest ? '<div class="wg-note">' + rest + ' more ' + (rest === 1 ? 'needs' : 'need') + ' you</div>' : '');
+    }
 
     // ---------- reading the answers ----------
     const trendValues = (data) => (data.feedbackData || []).map(count);
@@ -532,11 +542,12 @@ const dashboardWidgets = (function () {
                 if (!incidents.length && !list.length) return unread ? say(unread + '. Press Refresh to try again.', 'error') : say('No open incident and no alert', 'ok');
                 // a large widget has room for a title of two lines
                 const roomy = it.size === 'L';
-                const rows = incidents.map((i) => [i.calm, item(i.tone, i.title, i.sub, '', '', '', i.id)]).concat(list.map((a) => [false, item(DOT[severity(a)] || 'amber', a.title || 'Alert', a.message || '', LEVEL[severity(a)] || '')]));
+                const rows = incidents.map((i) => ({ calm: i.calm, title: i.title, html: item(i.tone, i.title, i.sub, '', '', '', i.id) }))
+                    .concat(list.map((a) => ({ calm: false, side: LEVEL[severity(a)], title: a.title || 'Alert', html: item(DOT[severity(a)] || 'amber', a.title || 'Alert', a.message || '', LEVEL[severity(a)] || '') })));
                 // what somebody handles already stands below everything that waits
-                rows.sort((a, b) => a[0] - b[0]);
-                const drawn = (unread ? [item('soft', unread, 'Press Refresh to try again')] : []).concat(rows.map((r) => r[1]));
-                return '<div class="wg-list' + (roomy ? ' is-roomy' : '') + '">' + drawn.slice(0, rowsThatFit(box, roomy ? 66 : 49, -2)).join('') + '</div>';
+                rows.sort((a, b) => a.calm - b.calm);
+                const drawn = (unread ? [{ calm: true, title: unread, html: item('soft', unread, 'Press Refresh to try again') }] : []).concat(rows);
+                return '<div class="wg-list' + (roomy ? ' is-roomy' : '') + '">' + needsRows(box, drawn, roomy) + '</div>';
             }
         },
         alerts: {
@@ -602,7 +613,7 @@ const dashboardWidgets = (function () {
         // how long until the project drive is full: disk.left, in the words every page has from the server (backend maintenance/predict.js)
         forecast: {
             icon: 'disk', tone: 'graphite', page: 'hardware', needs: () => ['hwSeries'],
-            render: (it) => {
+            render: (it, box) => {
                 const state = waiting('hwSeries');
                 if (state) return instead(state, 'The disk forecast');
                 const series = got('hwSeries').value, forecast = series.forecast || {}, disk = forecast.disk;
@@ -623,7 +634,7 @@ const dashboardWidgets = (function () {
                 // the rough range of the estimate always stands beside it, or at what speed it is. A copy that is over is named on
                 // the Hardware and Maintenance pages, this card has no room for it
                 const range = !time ? '' : left.range ? ' (' + (left.unit === 'days' ? left.range.replace(/ days$/, '') : left.range) + ')' : left.kind === 'days' ? '' : ' ' + left.brief;
-                return stat(it.size, head, (left.kind === 'none' ? 'the disk is not filling up' : left.kind === 'over' ? 'the estimated full date is over' : left.kind === 'due' ? 'the estimated full date is here' : 'until the disk is full') + range + (old ? ', ' + old : ''), used.length >= 2 ? line(used, 100, false, tips) : '', old ? '' : esc(free));
+                return stat(it.size, head, (left.kind === 'none' ? 'the disk is not filling up' : left.kind === 'over' ? 'the estimated full date is over' : left.kind === 'due' ? 'the estimated full date is here' : 'until the disk is full') + range + (old ? ', ' + old : ''), used.length >= 2 ? line(used, 100, false, tips) : '', old ? '' : esc(free), box.h < 166); // the number and its note of two lines and this one take 102
             }
         },
         // the open incidents, the worst first, and the last one that closed. A closed incident is not always a fixed one

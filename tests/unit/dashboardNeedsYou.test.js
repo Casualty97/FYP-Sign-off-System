@@ -199,4 +199,53 @@ test('the disk date has the rough range of the same answer, and asks nobody else
     assert.match(await text({ daysHigh: null }), /187 days until the disk is full \(not before 176\)/);
     assert.match(await text({ stale: true, measuredAt: '2026-12-01T00:00:00Z' }), /187 days until the disk is full \(176 to 264\), last read 1 Dec 2026/);
 });
+
+// a window of 960 or 1024 px: five things are open and the card has no room for five high rows
+const FIVE = ['Kiosk server down', '14 server errors in 5 minutes'].map((title, i) => incident({ id: i + 1, title, severity: i ? 'warn' : 'critical' }));
+const ALERTS = [['a', 'high', 'Repeated concerns in feedback'], ['b', 'medium', 'Low pledge engagement'], ['c', 'medium', 'Uploads may fail']].map(([id, severity, title]) => ({ id, severity, title, message: 'Today' }));
+const card = (page, w, size = 'L', h = size === 'L' ? w : 137) => { const html = page.widgets.html({ type: 'needs', size }, { w, h }, 'Needs you'); return { rows: html.split('class="wg-item"').length - 1, count: Number(/wg-count">(\d+)</.exec(html)[1]), said: (/wg-note">([^<]*)</.exec(html) || [])[1] }; };
+
+test('the rows and the last line of Needs you add up to its count in every window', async () => {
+    const page = await dashboard({ incidents: FIVE, alerts: ALERTS });
+    await page.load('needs');
+    assert.deepEqual(card(page, 289), { rows: 3, count: 5, said: '2 more need you' }, 'at 960 px');
+    for (const w of [311, 337, 362, 407, 522]) assert.deepEqual(card(page, w), { rows: 5, count: 5, said: undefined }, 'a card of ' + w + ' px');
+    // a low card has room for one row and the line. A little higher it has room for two rows, and keeps them
+    assert.deepEqual(card(page, 289, 'M'), { rows: 1, count: 5, said: '4 more need you' });
+    assert.deepEqual(card(page, 362, 'M', 173), { rows: 2, count: 5, said: undefined });
+    page.answers.alerts = ALERTS.slice(0, 2);
+    await page.load('needs', true);
+    assert.deepEqual(card(page, 289), { rows: 3, count: 4, said: '1 more needs you' });
+});
+
+test('titles of two lines never push a row out of the card, and what is handled already is not said to need somebody', async () => {
+    const long = (more) => incident({ title: 'Memory went up from 41 % to 93 % between 9 am and 11 am', ...more });
+    const page = await dashboard({ incidents: [1, 2, 3, 4, 5].map((id) => long({ id })), alerts: [] });
+    await page.load('needs');
+    // three rows of 66 px and the line of 24 px in 227 px
+    assert.deepEqual(card(page, 289), { rows: 3, count: 5, said: '2 more need you' });
+    // a fourth row fits here only without the line, and then the count would say five beside four rows
+    assert.deepEqual(card(page, 337), { rows: 3, count: 5, said: '2 more need you' });
+    assert.deepEqual(card(page, 362), { rows: 4, count: 5, said: '1 more needs you' });
+    assert.deepEqual(card(page, 362, 'M', 173), { rows: 2, count: 5, said: undefined }, 'in a medium card every title stays on one line');
+    // the longer word on the right leaves less room: the same title takes one line beside "High" and maybe two beside "Medium"
+    for (const [severity, rows] of [['high', 5], ['medium', 3]]) {
+        const other = await dashboard({ incidents: [], alerts: [1, 2, 3, 4, 5].map((id) => ({ id, severity, title: 'Repeated concerns in feedback', message: 'Today' })) });
+        await other.load('needs');
+        assert.equal(card(other, 311).rows, rows, severity);
+    }
+    page.answers.incidents = [1, 2, 3, 4, 5].map((id) => long({ id, status: id > 3 ? 'acknowledged' : 'open' }));
+    await page.load('needs', true);
+    assert.deepEqual(card(page, 289), { rows: 3, count: 3, said: undefined });
+});
+
+test('the free space of the Disk forecast stands under its line where the card is too low for three texts', async () => {
+    const points = [{ t: 1, disk: 40 }, { t: 2, disk: 41 }];
+    const page = await dashboard({ series: { points, forecast: { disk: diskAnswer({ days: 41, daysLow: 33, daysHigh: 58, totalGb: 504, lastUsedGb: 409 }) } } });
+    await page.load('forecast');
+    const [low, high] = [[289, 137], [362, 173]].map(([w, h]) => page.widgets.html({ type: 'forecast', size: 'M' }, { w, h }, 'Disk forecast'));
+    for (const html of [low, high]) assert.equal(html.split('GB free').length, 2, 'said once');
+    assert.ok(low.indexOf('GB free') > low.indexOf('wg-chart'), 'under the line');
+    assert.ok(high.indexOf('GB free') < high.indexOf('wg-chart'), 'beside it, as before');
+});
 // <Jun Kai end>
