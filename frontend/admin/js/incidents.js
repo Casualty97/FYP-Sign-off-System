@@ -576,10 +576,12 @@ async function loadIncidents(force) {
     if (force !== true && Date.now() - incidentsLoadedAt < INCIDENT_FRESH_MS) return;
     incidentsLoading = true;
     const ask = ++incidentsAsked;
+    // a request that hangs is given up like the overview (mtAsk in maintenance.js), or the list would stay as it was and say nothing
+    const read = (url) => (typeof mtAsk === 'function' ? mtAsk(url, 8000) : incidentsFetch(url));
     try {
         const [status, list] = await Promise.all([
-            incidentsFetch('/api/admin/aiops/status').then(keepItContact),
-            incidentsFetch(incidentsListUrl(Date.now()))
+            read('/api/admin/aiops/status').then(keepItContact),
+            read(incidentsListUrl(Date.now()))
         ]);
         incidentsStatus = status.status || {};
         // whether the local AI may be asked now: the adviser's own switch and the AI Settings switches

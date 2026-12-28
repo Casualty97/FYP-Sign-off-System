@@ -652,6 +652,8 @@ async function servedPage(more) {
     return p;
 }
 const boxes = (p) => WATCHED.map((id) => p.map(id));
+// what the boxes say in the silence: the admin server is the one that gives no answer. An answer with an error is an answer
+const silent = (how) => WATCHED.map((id) => (id === 'admin' && how !== 500 ? 'fail: Not answering' : 'idle: Not known'));
 const NO_ANSWER = /: the server did not answer\.$/;
 
 test('when the server gives no answer, every box that a check watches is not known, from the same moment as the line at the top', QUICK, async () => {
@@ -666,7 +668,7 @@ test('when the server gives no answer, every box that a check watches is not kno
                 await p.pass(1000);
                 if (!NO_ANSWER.test(p.head())) { assert.deepEqual(boxes(p), before, name + ': nothing is emptied before'); continue; }
                 since += 1;
-                assert.deepEqual(boxes(p), WATCHED.map(() => 'idle: Not known'), name + ', second ' + s);
+                assert.deepEqual(boxes(p), silent(how), name + ', second ' + s);
                 assert.deepEqual([p.map('archive'), p.map('pledge')], ['idle: Not monitored', 'idle: Not monitored'], 'nothing watches these two');
                 // the dashed frame says that no check watches a box: only these two have it
                 assert.deepEqual(WATCHED.concat('archive', 'pledge').filter((id) => p.run('!!mt.el.node["' + id + '"].dataset.k')), ['archive', 'pledge'], name + ', second ' + s);
@@ -773,12 +775,58 @@ test('while the server is silent an open incident colours no box, a part that is
     assert.deepEqual([p.map('database'), p.map('tablets'), gone()], ['ok: Running', 'idle: Not checked', true]);
 });
 
+test('while the server is silent the panel of a box says "Not known" like its box, and never that nothing is flagged', QUICK, async () => {
+    const NAMES = [...WATCHED, 'pc'];
+    for (const how of ['lost', 500, 'hangs']) {
+        const p = await servedPage(), text = (id) => p.id(id).textContent.replace(/<[^>]*>/g, '');
+        const said = (part) => { p.run(`miShowPart('${part}')`); return [text('mt-f-tag'), text('mt-f-body')]; };
+        assert.deepEqual(said('kiosk').map((t) => /Nothing flagged/.test(t)), [true, true]);
+        await serve(p, () => how);
+        await p.pass(30000);
+        for (const part of NAMES) {
+            const [tag, body] = said(part);
+            const now = part === 'admin' && how !== 500 ? 'Not answering' : 'Not known';
+            assert.equal(tag, now, how + ' ' + part);
+            assert.ok(body.includes(now + '. The page has no new answer from the server.'), how + ' ' + part);
+            assert.doesNotMatch(body, /Nothing flagged|Not checked|normal|passed/, how + ' ' + part);
+        }
+        // no check watches these two, and that is true also now
+        for (const part of ['archive', 'pledge']) assert.equal(said(part)[0], 'Not monitored');
+        await serve(p);
+        await p.pass(20000);
+        assert.deepEqual(said('kiosk').map((t) => /Nothing flagged/.test(t)), [true, true], how + ': it is known again');
+    }
+});
+
+test('an empty list of faults does not say "Nothing yet" while the server gives no answer', QUICK, async () => {
+    for (const how of ['lost', 500, 'hangs']) {
+        const p = await servedPage(), feed = () => p.id('mt-feed-list').textContent;
+        assert.match(feed(), /^All 5 checks passed/, 'the only row of the list');
+        await serve(p, () => how);
+        let since = 0;
+        for (let s = 0; s < 60; s++) {
+            await p.pass(1000);
+            if (!NO_ANSWER.test(p.head())) continue;
+            since += 1;
+            assert.equal(feed(), 'Could not be read just now.', how + ', second ' + since);
+        }
+        assert.ok(since > 40, how);
+        await serve(p);
+        await p.pass(12000);
+        assert.match(feed(), /^All 5 checks passed/, how);
+        // the list was read again, so "nothing" would be true now
+        assert.equal(p.run('miNoFeedRows()').startsWith('Nothing yet.'), true, how);
+    }
+});
+
 test('the database panel keeps its own words on the map while the server is silent', QUICK, async () => {
     const p = await servedPage();
     p.run("mt.local = { database: { answers: false, reason: 'ECONNREFUSED', kind: 'unreachable' } }; mt.localMode = 'down'");
     await serve(p, () => 'lost');
     await p.pass(15000);
     assert.deepEqual([p.map('database'), p.map('kiosk')], ['warn: Not reachable', 'idle: Not known']);
+    p.run("miShowPart('database')");
+    assert.match(p.id('mt-f-body').innerHTML, /<b>Flagged:<\/b> not reachable/);
 });
 
 test('the live twin follows the map while the server is silent, and a past moment of the playback stays', QUICK, async () => {
@@ -799,11 +847,15 @@ test('the live twin follows the map while the server is silent, and a past momen
     for (const ms of [15000, 60000]) {
         await p.pass(ms);
         assert.deepEqual([said('t1'), said('t2'), said('kiosk'), said('db'), said('tree')], ['off | Front desk | Not known', 'off | Garden | Not known', 'off |  | Not known', 'off |  | Not known', 'off |  | Not known'], ms + ' ms');
-        assert.equal(said('admin'), 'bad |  | Not answering', 'the one that does not answer');
+        assert.deepEqual([said('admin'), p.map('admin')], ['bad |  | Not answering', 'fail: Not answering'], 'the one that does not answer');
         // a view that is opened now draws no coloured line for checks and heartbeats from before
         p.run('mt.twinSeen = null; mt.lines = 0; mtTwinRepaint()');
         assert.equal(p.run('mt.lines'), 0, ms + ' ms');
     }
+    // an answer with an error: the map and the twin do not call it "Not answering"
+    await serve(p, () => 500);
+    await p.pass(15000);
+    assert.deepEqual([said('admin'), p.map('admin')], ['off |  | Not known', 'idle: Not known']);
     // the first answers are there and System Health is still out: the tablets keep their stands
     await serve(p, (url) => (url.includes(HEALTH) ? 'hangs' : null));
     await p.pass(5000);
@@ -824,6 +876,6 @@ test('a page that is opened after the status could not be read shows no green of
     await p.pass(8000);
     await p.open();
     assert.match(p.head(), NO_ANSWER);
-    assert.deepEqual(boxes(p), WATCHED.map(() => 'idle: Not known'));
+    assert.deepEqual(boxes(p), silent('hangs'));
 });
 // <Jun Kai end>

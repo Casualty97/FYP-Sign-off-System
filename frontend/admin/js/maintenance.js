@@ -40,7 +40,9 @@ const mt = { built: false, loaded: false, overview: null, failed: false, failTex
     asks: {}, overviewStale: false, overviewReadAt: null, stateReadAt: null,
     // whether the server gives the page no answer now (mtPaint), the last answer of System Health (health is empty while it
     // does not count), and whether the last request of System Health brought no answer
-    silent: false, healthLast: null, healthStale: false };
+    silent: false, healthLast: null, healthStale: false,
+    // whether the line at the top had no status to go by at the last paint
+    unread: false };
 let mtTimer = null, mtTick = 0, mtDotTimer = null;
 
 // a steady clock for the waits and ages of the database panel: a computer clock that is set back or forward moves
@@ -300,8 +302,11 @@ function mtPaint() {
     // the last answer is too old for that line (OLD_ANSWER_MS in maintenanceVerdict.js). Then no box is known, whatever
     // System Health said before. While the PC readings still come, one lost request empties nothing
     const silent = mt.silent = mt.failed ? !mt.live : Number.isFinite(mt.stateReadAt) && Math.abs(Date.now() - mt.stateReadAt) > 3 * 60000;
-    if (silent) mt.health = null;
-    else if (mt.healthLast && !mt.healthStale) mt.health = mt.healthLast;
+    if (silent) {
+        mt.health = null;
+        // the list of the incidents cannot be read either, also while its own question still hangs. Its next good load clears this
+        if (typeof incidentsError !== 'undefined' && !incidentsError) incidentsError = 'The server gives no answer.';
+    } else if (mt.healthLast && !mt.healthStale) mt.health = mt.healthLast;
     // the band is read out when it changes, so it is only written when the words changed
     let said = typeof mtBandExtra === 'function' ? mtBandExtra(v) : { text: v.text, sub: escapeHtml(maintenanceVerdict.lineOf(v, v.sub, v.real)) };
     // a new overview can end the panel or change its state
@@ -330,14 +335,15 @@ function mtPaint() {
     btn.disabled = mt.checking;
     btn.textContent = mt.checking ? 'Checking' : 'Check now';
     mtPaintSteps(mtStepCards());
+    // an answer with an error is an answer, so then the admin server is not called "Not answering"
+    const lost = silent && mt.failed && !mt.failStatus;
+    maintenanceLocal.silence(silent, lost);
     const nodes = silent ? maintenanceVerdict.nodes(null, null) : maintenanceVerdict.nodes(o, mt.health, undefined, v.kiosk);
     // a part that was switched off does not come back while System Health has no answer
     if (!mt.health) nodes.ai.gone = maintenanceVerdict.nodes(null, mt.healthLast).ai.gone;
-    if (silent) {
-        // the words of the five steps, and like there an open incident colours nothing. The dashed frame (k) is only for a box that no check watches
-        ['tablets', 'admin', 'ai', 'kiosk', 'database', 'email', 'tree'].forEach((id) => Object.assign(nodes[id], { line: 'Not known', title: 'The page has no new answer from the server.', k: null }));
-    } else if (typeof mtIncidentTones === 'function') mtIncidentTones(nodes); // an open incident colours its part too
-    // and a database that does not work now is not left green by a check from before
+    // an open incident colours its part too
+    if (typeof mtIncidentTones === 'function') mtIncidentTones(nodes);
+    // a server that is silent leaves no box known, and a database that does not work now is not left green by a check from before
     maintenanceLocal.tone(nodes, mt.local, mt.localMode);
     Object.keys(MT_NODES).forEach((id) => {
         const n = nodes[id], el = E.node[id];
@@ -367,7 +373,7 @@ function mtPaint() {
     if (typeof mtPaintTimeline === 'function') mtPaintTimeline(o, mt.overviewStale, mt.overviewReadAt);
     if (typeof mtPaintReliability === 'function') mtPaintReliability();
     mtPaintLive();
-    mt.twinIn = { silent, o, nodes, chips: maintenanceVerdict.chips(o), kiosk: v.kiosk };
+    mt.twinIn = { silent, lost, o, nodes, chips: maintenanceVerdict.chips(o), kiosk: v.kiosk };
     mtTwinRepaint();
     mtLocalPaint();
     mt.band = { v, said, down };
@@ -379,6 +385,11 @@ function mtPaint() {
     // The server answers again: what is still missing is asked now and not at its next round, which is up to a minute away
     // for System Health. A request that still hangs gives up its turn
     if (wasSilent && !silent) (mt.failed ? ['overview', 'health'] : ['health']).forEach((source) => { mt.busy[source] = false; mtLoad(source); });
+    // The incidents are asked too when the status goes missing and when it is back, so an empty list does not go on saying
+    // "Nothing yet" while nothing can be read
+    const unread = silent || mt.failed;
+    if (unread !== mt.unread && typeof loadIncidents === 'function') loadIncidents(true);
+    mt.unread = unread;
 }
 
 // what the page knows about the database, for the panel's state (maintenanceLocal.judge) and for whether to ask the route
@@ -772,7 +783,7 @@ function mtTwinRepaint() {
             else if (p.word) mt.twin.paint(maintenancePlayback.blank(p.word));
         } else {
             mt.twin.paint(maintenanceTwinPlan.model(Object.assign({}, mt.twinIn, {
-                health: mt.health, last: mt.healthLast, failed: mt.failed && mt.twinIn.silent,
+                health: mt.health, last: mt.healthLast, failed: mt.twinIn.lost,
                 walls: w && w.walls, display: w ? w.display : '', wallsLoaded: !!(w && w.loaded),
                 now: typeof rfNow === 'function' ? rfNow() : Date.now()
             })));
