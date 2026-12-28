@@ -56,6 +56,7 @@ for (const [row, burst, step, button, found, worked] of [
     assert.ok(text.includes(`Your next step | ${step}`) && text.includes('Why: ') && text.includes(`What was found | ${found}`.slice(0, 17)) && text.includes(found) && text.includes(worked), text);
     assert.deepEqual([main.length, !button || main[0].endsWith(button)], [button ? 1 : 0, true], String(main));
     assert.ok(/The error lines/.test(text) && text.includes('Something that is not in this list stays possible.') && !/undefined|null|NaN|%|likely/.test(text), text);
+    assert.equal(/<div class="mt-flag is-past">/.test(html()), step === NOTHING, 'no red mark beside good news');
     assert.equal(text.includes('Checked at'), row !== 5, 'a check that still runs has no time');
     assert.equal(/Notepad/.test(text), row === 12); // the log files are only for the technical team
 });

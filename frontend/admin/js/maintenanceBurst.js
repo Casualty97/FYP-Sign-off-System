@@ -55,7 +55,7 @@ const maintenanceBurst = (() => {
             ...list(burst.notKnown).map((n, i) => ['minus', 'unknown', 'Not known: ' + lower(n.what) + '.', miUpper(n.why) + '.' + (unknown && !i ? ' ' + after(unknown) : ''), unknown && !i ? unknown.button : null])];
         return parts({
             next: nextHtml(burst, view),
-            found: '<h4>What was found</h4><div class="mt-flag"><span>' + miEsc(burst.found) + (burst.readAt && burst.row !== 5 ? ' <small class="mt-soft">Checked at ' + miEsc(miClock(burst.readAt)) + '</small>' : '') + '</span>' + view.check + '</div>' + (burst.line ? p('The newest line: ' + burst.line, 'mt-soft') : '') +
+            found: '<h4>What was found</h4><div class="mt-flag' + (burst.step.done ? ' is-past' : '') + '"><span>' + miEsc(burst.found) + (burst.readAt && burst.row !== 5 ? ' <small class="mt-soft">Checked at ' + miEsc(miClock(burst.readAt)) + '</small>' : '') + '</span>' + view.check + '</div>' + (burst.line ? p('The newest line: ' + burst.line, 'mt-soft') : '') +
                 (rows.length ? '<ul class="mt-known-list">' + rows.map(([icon, v, text, small, b]) => '<li data-v="' + v + '">' + uiIcon(icon, 13) + '<span>' + miEsc(text) + '<small>' + miEsc(small) + '</small>' + button(b, view.admin, 'ui-link') + '</span></li>').join('') + '</ul>' : '') +
                 folded + fold('proof', 'What is ruled out, and what is still possible', '', proofHtml(burst))
         });
