@@ -338,7 +338,8 @@ const STEPS = {
         if (burst && !main) return []; // closed: nothing is left to do
         if (main && main.steps === 'disk') return STEPS['free-disk-space']({ detector: 'disk' });
         if (main && main.steps === 'mail') { const { steps, team = [] } = mailSteps({ evidence: { summary: burst.found } }); return marked({ tell: MAIL_TELL, steps, team }); }
-        if (main && burst.row !== 12) return [step(main.text)];
+        const next = main && [step(main.text + (main.admin ? ' (System Admin only)' : '')), ...(main.after ? [step(main.after.text)] : [])];
+        if (next && burst.row !== 12) return next;
         // a burst counts the errors of both servers together, so only a new line knows its file
         const [server, kiosk] = ['**app-events-server.jsonl**', '**app-events-kiosk.jsonl**'];
         const open = evidence.process === 'kiosk' ? `Open ${kiosk}` : evidence.process ? `Open ${server}` : `Open ${server}, and then ${kiosk},`;
@@ -348,7 +349,7 @@ const STEPS = {
             step('Find the newest lines with the level **error** and note which part failed.'),
             step(`If the errors keep coming, ${RESTART_APP}, and send the lines to the team.`)
         ];
-        return main ? [step(main.text), ...files.map((line) => ({ ...line, team: true }))] : files;
+        return next ? [...next, ...files.map((line) => ({ ...line, team: true }))] : files;
     },
     'check-visitor-path': (incident) => pathSteps(incident),
     none: (incident) => {
