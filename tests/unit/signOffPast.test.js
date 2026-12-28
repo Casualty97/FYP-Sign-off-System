@@ -883,6 +883,27 @@ test('the path checks after the hour are only read for a path fault that opened 
     assert.deepEqual((await askedFor({ faults: [on(START, 200, 195)], broken: ['FROM maintenance_checks'] }, rowOf(FAILED))).asked, []);
 });
 
+test('the checks of the mail login after the hour are read too, and the page does not get them', async () => {
+    const LATE_MAIL = rowOf({ email_state: 'failed' }), rows = { faults: [on(MAILS, 605, 600)], health: looks('email', [-10, 'ok'], [540, 'ok'], [570, 'ok'], [600], [605]) }, asked = [];
+    const read = async (more, hangs = () => false, limitMs) => {
+        const answers = database({ traces: [sql(LATE_MAIL)], health: [], ...rows, ...more }), ask = (text, params) => { if (/FROM (health_check_results|maintenance_checks)/.test(text) && !text.includes('MIN(') && Number(params.find((p) => p instanceof Date)) > at(60)) { asked.push(params.map((p) => (Array.isArray(p) ? p.join() : Number(p)))); if (hangs(text)) return new Promise(() => {}); } return answers(text, params); };
+        const answer = plain(await past.around('41', { ask, now: () => T + DAY, keep: () => ({}), limitMs })), s = answer.data.incidents.map((inc) => inc.stretches[0]);
+        return { s, data: answer.data, line: text(page.past.afterList(LATE_MAIL, answer)).find((l) => l.includes('A check found it.')) };
+    };
+    const good = await read();
+    assert.deepEqual([good.s[0].during, minutes(good.s[0].good), good.line, good.data.health.map((r) => minutes(r.t))], [false, 570, undefined, [-10]]);
+    assert.deepEqual(asked, [['email', T + 60 * MIN + 1, at(605) + SEC, 2000]]);
+    // a list that reached its limit ends at its last check, so what came after that was not read
+    const many = await read({ health: looks('email', ...Array.from({ length: 2000 }, (none, i) => [61 + i / 4, 'ok'])) });
+    assert.equal(many.s[0].during, false);
+    // they hang: the answer comes all the same, with the starts, with the path checks and with the reason
+    const both = { faults: [on(MAILS, 605, 600), { ...on(START, 200, 195), id: 78 }], walks: runs('start', [64, 'ok'], [195], [200]) };
+    const late = await read({ ...both, episodes: [{ event_id: rows.faults[0].events[0].id, t: at(600) }] }, (text) => text.includes('health'), 160);
+    assert.deepEqual([late.data.starts, late.s.map((s) => s.during), late.s.map((s) => minutes(s.good)), late.line], [true, [null, false], [-10, 64], `x | A check found it. It had begun by 8:30 pm. Its checks before that could not be read, so ${NOBODY} This sign off had the same trouble. It is not closed.`]);
+    const other = await read(both, (text) => text.includes('maintenance_checks'), 160);
+    assert.deepEqual(other.s.map((s) => s.during), [false, null], 'only the ones that hang are missing');
+});
+
 test('how a path fault closed after the hour goes by the last check before that', async () => {
     const closing = async (list, options) => (await askedFor({ faults: [fault([opened(at(50), 'x'), closed(at(100))], START)], walks: runs('start', [45], [50], ...list) }, rowOf(), options)).s.how;
     assert.equal(await closing([[90, 'ok'], [95, 'ok']]), 'gone');
@@ -908,8 +929,8 @@ test('the first check that failed is only named when every check back to the las
     const twice = await words({ faults: [{ ...on(KIOSK, 9, 4), events: [opened(at(-15), 'x'), closed(at(-8)), ev(at(9), 'reopened', { title: 'x', severity: 'critical' })] }], health: looks('kiosk', [-10], [4], [9]) }, rowOf(FAILED));
     assert.deepEqual(minutes(twice.answer.data.incidents[0].stretches[1].began), 4);
     // System Health is only read for the hour, so what failed before a later alarm is not known
-    const late = await askedFor({ faults: [on(MAILS, 102, 100)], health: looks('email', [-10, 'ok'], [-5], [100], [102]) }, rowOf({ email_state: 'failed' }));
-    assert.deepEqual(kept(late.s), [-10, 100, undefined]);
+    const late = async (what, key) => kept((await askedFor({ faults: [on(what, 102, 100)], health: looks(key, [-10, 'ok'], [-5], [100], [102]) }, rowOf({ email_state: 'failed' }))).s);
+    assert.deepEqual([await late(KIOSK, 'kiosk'), await late(MAILS, 'email')], [[-10, 100, undefined], [-10, -5, true]], 'only the ones of the mail login are read');
     // a wall has no check of its own: its page did not ask for the leaves any more
     assert.equal((await line({ faults: [on(WALL, 5, -6)] }))[1], BY('10:27:10 am'));
 });

@@ -15,6 +15,7 @@ const BEFORE_MS = 20 * MIN;             // a check speaks for the 15 minutes aft
 const AFTER_MS = 60 * MIN;
 const FOUND_MS = 4 * 24 * 60 * MIN;     // a fault that began on Friday evening can be found on Monday
 const READ_MS = 8000;                   // for the whole answer. The page gives up after 12 s
+const LATER_PART = 3 / 8;               // of that for the checks after the hour: when they hang, the rest is there all the same
 const CHECKS = ['database', 'kiosk'], MAIL = 'email'; // the mail login only tells when a fault of it began
 const ROUND_MS = 20 * 1000;             // a health round has one time for all its checks, taken after the slowest one, which may take 15 s
 const ROUNDED_MS = 500;                 // a row has whole seconds
@@ -151,12 +152,14 @@ function placeOf(s, inc, read, T, saved, closed = null) {
     let began = wall ? s.began + WALL_MS : s.began;
     // a restart and an update that was put back have the times of the server itself, and an end that was never written tells nothing
     if (s.past && !outage) return { during: s.to === null && began <= T ? null : began <= T && T < s.to };
-    const own = looksAt(inc, read, s), looks = own || [], cut = path && s.from > read.walksTo;
+    const own = looksAt(inc, read, s), looks = own || [];
+    // until when its checks are here. asked: the ones after the hour were asked for too, and cut: they did not come up to its opening
+    const mail = inc.detector === 'services' && inc.subject === MAIL, asked = (path && !wall) || mail, readTo = path ? read.walksTo : mail ? read.mailTo : read.to, cut = asked && s.from > readTo;
     const fine = wall ? { t: s.began, at: s.began } : looks.filter((r) => r.bad === false && r.t < began - SEC).pop();
     // An alarm only counts the checks since the start of the server, and for the mail login none right after the PC woke up. So the ones
     // before its first can have failed already (sooner): the fault had begun by then, when it was the same trouble. first: true when
     // no check between the last good one and began failed or was not read
-    const readTo = path ? read.walksTo : read.to, warned = path && (s.state === 'warn' || s.severity === 'warn');
+    const warned = path && (s.state === 'warn' || s.severity === 'warn');
     const sooner = s.past || began > readTo ? [] : looks.filter((r) => r.bad && r.t < began - SEC && (!fine || r.t > fine.t) && (closed === null || r.t > closed));
     const early = sooner.find((r) => (warned ? inc.subject === 'save' && r.state === 'warn' : r.state === 'down'));
     let sure = !wall && fine && began <= readTo && (early || !warned || !sooner.length) ? { first: true } : {};
@@ -189,7 +192,7 @@ function placeOf(s, inc, read, T, saved, closed = null) {
         const back = outage && looks.find((r) => r.bad === false && r.t > (last ?? began) && r.t < s.to);
         return { began, good, by, last, ...sure, during: false, saved: true, ...(outage ? { reached: back ? back.t : read.health && s.to <= read.to ? s.to : null } : {}) };
     }
-    if (T < by) return { began, good, by, ...sure, during: null, ...unread(blind || (path && !wall && began > read.walksTo)) };
+    if (T < by) return { began, good, by, ...sure, during: null, ...unread(blind || (asked && began > readTo)) };
     if (!open) return { began, good, by, last, ...sure, during: s.answeredBy !== null && T < s.answeredBy && !(works && saved !== null) ? null : false };
     if (s.past) {
         const until = Math.max(seen ?? s.to - Math.max(5 * MIN, 3 * SEC * (Number(settings.read().intervalSeconds) || 0)), row ? row.at : -Infinity);
@@ -202,9 +205,9 @@ function placeOf(s, inc, read, T, saved, closed = null) {
     const a = own ? (before ? before.t : began) : Math.max(began, ...rounds.filter((t) => t <= T)), b = own ? after && after.t : Math.min(s.from, ...rounds.filter((t) => t > T));
     const hole = !wall && b - a > HOLE_MS, untold = looks.some((r) => r.bad === null && r.state === 'ok' && r.t > a && r.t < b);
     if (b && !hole && !untold) return { began, good, by, last, ...sure, during: true };
-    if (blind || cut || (read.lost && s.to > read.to) || (!own && read.health === null)) return { began, good, by, last: null, ...sure, during: null, unread: true };
+    if (blind || cut || ((path ? read.walksLost : mail && read.mailLost) && s.to > read.to) || (!own && read.health === null)) return { began, good, by, last: null, ...sure, during: null, unread: true };
     // The last check that failed is only named when every check of the fault was read, up to its end or up to now, and none is missing
-    // after that one: System Health is only read for the hour, and an older time would be a wrong one. No row says that a check after
+    // after that one, because an older time would be a wrong one. No row says that a check after
     // the opening was slow
     const close = s.to ?? read.at, then = row && looks.find((r) => r.t > row.t), tail = looks.filter((r) => r.bad && r.t <= close + SEC).pop();
     const whole = inc.kind !== 'slow' && close <= readTo + SEC && (!row || (row === tail && (then ? then.t : close) - row.t <= HOLE_MS));
@@ -220,29 +223,34 @@ function judged(inc, read, s) {
     return !!own && !own.bad && own.t > s.from;
 }
 
-// The visitor path checks after the hour, up to the last opening or closing of a path fault there. They show when it had not begun
-// yet, because the save is only tested once an hour, and whether a check had judged it before it closed. The page does not get
-// them. walksTo: until when the path checks are here. lost: they were asked for and did not come
-async function withLaterWalks(read, incidents, until, ask) {
-    const times = (incidents || []).filter((inc) => inc.detector === 'path' && inc.subject !== 'wall').flatMap((inc) => (inc.stretches || []).flatMap((s) => [s.from, s.to])).filter((t) => t > read.to && t <= until);
-    const more = times.length && read.walks ? await playback.walksBetween(read.to + 1, Math.max(...times) + SEC, ask).catch(() => null) : null;
-    return more ? { ...read, walks: read.walks.concat(more.walks), walksTo: more.to, stepTimes: read.stepTimes && more.stepTimes } : { ...read, walksTo: read.to, lost: times.length > 0 };
+// The checks after the hour, up to the last opening or closing there of a fault that can belong to the sign off by its own words:
+// the visitor path and the mail login. They show when it had not begun yet, and whether a check had judged it before it closed. The
+// page does not get them. walksTo, mailTo: until when they are here. walksLost, mailLost: they were asked for and did not come
+const inTime = (work, waitMs) => { let timer; return Promise.race([work, new Promise((resolve, reject) => { timer = setTimeout(() => reject(new Error('The checks after the hour did not come')), waitMs); })]).finally(() => clearTimeout(timer)); };
+async function withLaterRows(read, incidents, until, ask, waitMs) {
+    const timesOf = (mine) => (incidents || []).filter(mine).flatMap((inc) => (inc.stretches || []).flatMap((s) => [s.from, s.to])).filter((t) => t > read.to && t <= until);
+    const get = (times, rows, work) => (times.length && rows ? inTime(work(read.to + 1, Math.max(...times) + SEC), waitMs).catch(() => null) : null);
+    const walkTimes = timesOf((inc) => inc.detector === 'path' && inc.subject !== 'wall'), mailTimes = timesOf((inc) => inc.detector === 'services' && inc.subject === MAIL);
+    const [walks, mails] = await Promise.all([get(walkTimes, read.walks, (a, b) => playback.walksBetween(a, b, ask)), get(mailTimes, read.health, (a, b) => playback.healthBetween([MAIL], a, b, ask))]);
+    return { ...read, walksTo: read.to, walksLost: !walks && walkTimes.length > 0, mailTo: read.to, mailLost: !mails && mailTimes.length > 0,
+        ...(walks ? { walks: read.walks.concat(walks.walks), walksTo: walks.to, stepTimes: read.stepTimes && walks.stepTimes } : {}), ...(mails ? { health: read.health.concat(mails.health), mailTo: mails.to } : {}) };
 }
 
 // Adds to each fault that was found after the moment when it had begun, and whether it was going on at the moment (placeOf). The
 // start is the one that the reliability figures keep for this opening, or the one on the row, which belongs to the newest opening.
-// It counts when it lies before the opening and after the time the fault was open before. False when the kept starts could not be read
-async function addBegan(incidents, moment, saved, read, ask) {
-    const later = incidents.flatMap((inc) => (inc.stretches || []).filter((s) => s.from > moment));
-    const starts = !later.length ? new Map() : await ask('SELECT event_id, UNIX_TIMESTAMP(started_at) * 1000 AS t FROM reliability_episodes WHERE event_id IN (?) AND started_at IS NOT NULL', [later.map((s) => s.id)])
+// It counts when it lies before the opening and after the time the fault was open before. starts: what startsOf read
+async function startsOf(incidents, moment, ask) {
+    const later = (incidents || []).flatMap((inc) => (inc.stretches || []).filter((s) => s.from > moment));
+    return !later.length ? new Map() : ask('SELECT event_id, UNIX_TIMESTAMP(started_at) * 1000 AS t FROM reliability_episodes WHERE event_id IN (?) AND started_at IS NOT NULL', [later.map((s) => s.id)])
         .then((rows) => new Map(rows.map((r) => [Number(r.event_id), Math.round(Number(r.t))])), () => null);
+}
+function addBegan(incidents, moment, saved, read, starts) {
     for (const inc of incidents) (inc.stretches || []).forEach((s, i, all) => {
         if (!s.past && s.from <= moment) return;
         const before = i ? all[i - 1].to : null, newest = i === all.length - 1 ? inc.since : null;
         s.began = s.past ? s.from : [starts && starts.get(s.id), newest].find((t) => Number.isFinite(t) && t <= s.from && (before === null || t >= before)) ?? null;
         Object.assign(s, s.began === null ? { during: null } : placeOf(s, inc, read, moment, saved, before), inc.detector === 'services' && inc.subject === MAIL ? { old: mailAge() } : {});
     });
-    return starts !== null;
 }
 
 // asked: the end of a link to a sign off. null when it names none, moment: null when no such row is kept. at: the server's clock,
@@ -250,7 +258,7 @@ async function addBegan(incidents, moment, saved, read, ask) {
 async function around(asked, { ask = null, now = Date.now, limitMs = READ_MS, keep = keepDays } = {}) {
     const link = LINK.exec(asked), at = now();
     if (!link) return null;
-    if (!ask) return withLimit((own) => around(asked, { ask: own, now, keep }), limitMs);
+    if (!ask) return withLimit((own) => around(asked, { ask: own, now, keep, limitMs }), limitMs);
     const row = await rowOf(link, ask);
     if (!row) return { at, moment: null };
     const moment = momentOf(row), from = moment.at - BEFORE_MS, to = Math.min(at, moment.at + AFTER_MS), until = Math.min(at, moment.at + FOUND_MS);
@@ -263,16 +271,17 @@ async function around(asked, { ask = null, now = Date.now, limitMs = READ_MS, ke
     const incidents = found && found.map((inc) => withTold(withoutChecks(inc, walksFrom), told));
     // when it was saved, only when its own answer said so: a save that was found out later says nothing about the moment
     const saved = row.outcome === 'saved' && moment.kind !== 'arrived' ? timeOf(row.committed_at) : null;
-    const whole = { ...await withLaterWalks(read, incidents, until, ask), at };
+    // the starts are asked for first, so they never wait behind the checks after the hour
+    const kept = startsOf(incidents, moment.at, ask), whole = { ...await withLaterRows(read, incidents, until, ask, limitMs * LATER_PART), at }, starts = await kept;
     for (const inc of incidents || []) for (const s of inc.stretches || []) {
         if (s.how === 'gone' && !judged(inc, whole, s)) s.how = 'by-itself';
         // a round of System Health can have failed after the last failed check that the record of an outage has
         if (s.answeredBy !== null) s.failedAt = Math.max(s.to, ...(looksAt(inc, read, s) || []).filter((r) => r.bad && r.t <= s.answeredBy + SEC).map((r) => r.t));
     }
-    const starts = incidents === null || await addBegan(incidents, moment.at, saved, whole, ask);
+    addBegan(incidents || [], moment.at, saved, whole, starts);
     // from when on the rows of each part must still be there. Before that they can be deleted
     const keptFrom = Object.fromEntries(Object.entries(keep()).map(([key, days]) => [key, at - days * 24 * 60 * MIN]));
-    return { at, id: row.id, moment, data: { from, to, health: read.health, walks: read.walks, stepTimes: read.stepTimes, snaps: read.snaps, incidents, oldest, keptFrom, starts } };
+    return { at, id: row.id, moment, data: { from, to, health: read.health, walks: read.walks, stepTimes: read.stepTimes, snaps: read.snaps, incidents, oldest, keptFrom, starts: starts !== null } };
 }
 
 module.exports = { around, momentOf };
