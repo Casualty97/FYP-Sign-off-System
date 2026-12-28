@@ -8,7 +8,8 @@
 //   rounds themselves, not from today's healthEverySeconds, so changing the interval does not change older days. Time
 //   with no round (PC off or asleep, admin server stopped) is not watched: it is neither up nor down.
 // - Down time: watched time after a round where the kiosk server or the database check said down, plus every database
-//   outage that outage.js wrote when the database answered again (from when the checks began to fail until then).
+//   outage that outage.js wrote when the database answered again (from when the checks began to fail until then). Of one
+//   that came and went only the times in which it did not answer (stretches in the detail of its resolved event).
 //   Uptime = (watched - down) / watched.
 // - Closed time (closed_watched_seconds, closed_down_seconds, migration 023): the part of the watched and down time
 //   when the kiosk was meant to be closed, from the snapshot saved with each round (maintenance_snapshots.meant_open).
