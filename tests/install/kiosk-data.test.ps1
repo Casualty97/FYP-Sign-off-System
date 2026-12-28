@@ -142,7 +142,7 @@ try {
     function Start-Sleep { }
     function Find-MySqlDump { return $script:foundDump }
     function Test-TcpOpen([int]$Port) { return ($Port -eq $script:open) }
-    function Confirm-Choice($Question, $Default) { if ($NonInteractive) { return $Default }; $script:asked++; return $script:answer }
+    function Confirm-Choice($Question, $Default) { if ($NonInteractive) { return $Default }; $script:asked++; if ($script:answer -eq 'enter') { return $Default }; return ($script:answer -eq 'yes') }
     function Invoke-Native([string]$Exe, [string[]]$Arguments, [switch]$Quiet) {
         if ($Exe -like '*mysqldump.exe') {
             $script:dumped++
@@ -161,7 +161,7 @@ try {
     function Invoke-Try([hashtable]$Change, [string]$From) {
         $InstallDir = $root; $Source = $From; $OutFile = $out
         $script:world = @{ feedback = @($a, $b); archives = @((Get-Archive 1 $here 'in.zip' 5)); runs = @("1`t2026-12-01 05:00:00`t0") }
-        $script:NonInteractive = $true; $script:open = 0; $script:asked = 0; $script:answer = $false; $script:dumped = 0; $script:dumpCode = 0; $script:diskFull = $false
+        $script:NonInteractive = $true; $script:open = 0; $script:asked = 0; $script:answer = 'no'; $script:dumped = 0; $script:dumpCode = 0; $script:diskFull = $false
         $script:afterDump = $null; $script:whileCopied = $null; $script:whileLocked = $null; $script:foundDump = Join-Path $root 'mysql\bin\mysqldump.exe'
         foreach ($k in $Change.Keys) { if ($k -ceq 'World') { foreach ($t in $Change.World.Keys) { $script:world[$t] = $Change.World[$t] } } else { Set-Variable -Scope Script -Name $k -Value $Change[$k] } }
         [IO.File]::WriteAllText($out, 'an older export'); $said.Clear()
@@ -187,9 +187,11 @@ try {
         $code = Invoke-Try @{ open = $port; afterDump = { $world.feedback = @($a, $b, $c) }; whileLocked = { $world.feedback += $d } }
         Test-That "an open kiosk (port $port) without anybody to ask: it says so, goes on and counts until the end" ($code -eq 0 -and $made -eq 'new' -and $asked -eq 0 -and (Test-Said 'the kiosk is open*') -and (Test-Said '*press Ctrl+C*') -and (Test-Said '2 sign off(s) came after*') -and -not (Test-Said 'every sign off*')) "exit $code, $($said -join ' / ')"
     }
-    $code = Invoke-Try @{ open = 3000; NonInteractive = $false }
-    Test-That 'a person who wants to close the kiosk first stops here: nothing was copied' ($code -eq 3 -and $asked -eq 1 -and $dumped -eq 0 -and $made -eq 'old') "exit $code, asked $asked, copies $dumped, $made"
-    $code = Invoke-Try @{ open = 3000; NonInteractive = $false; answer = $true }
+    foreach ($typed in @('no', 'enter')) {
+        $code = Invoke-Try @{ open = 3000; NonInteractive = $false; answer = $typed }
+        Test-That "a person who wants to close the kiosk first stops here ($typed): nothing was copied" ($code -eq 3 -and $asked -eq 1 -and $dumped -eq 0 -and $made -eq 'old') "exit $code, asked $asked, copies $dumped, $made"
+    }
+    $code = Invoke-Try @{ open = 3000; NonInteractive = $false; answer = 'yes' }
     Test-That 'a person can also go on' ($code -eq 0 -and $asked -eq 1 -and $made -eq 'new') "exit $code, asked $asked"
 
     $working = "2`t2026-12-28 05:00:00`t1"; $ended = "2`t2026-12-28 05:00:00`t0"
