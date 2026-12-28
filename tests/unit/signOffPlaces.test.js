@@ -124,7 +124,7 @@ test('every place says the same about the newest sign offs, whatever else is goi
                 const said = {
                     band: { tone: run('mt.el.band.dataset.s'), head: byId('mt-verdict').textContent, line: plain(byId('mt-verdict-sub').innerHTML) },
                     header: { tone: byId('mt-status').dataset.s, head: byId('mt-status-word').textContent, line: byId('mt-status-tip').textContent },
-                    dashboard: (({ tone, text, sub }) => ({ tone, head: text, line: sub }))(run('dashboardWidgets.answer()')),
+                    dashboard: (({ tone, text, sub, id }) => ({ tone, head: text, line: sub, button: id !== undefined }))(run('dashboardWidgets.answer()')),
                     step: { tone: run('mt.el.step.save.dataset.s'), head: run('mt.el.stepLine.save.textContent'), line: run('mtStepCards().find((c) => c.key === "save").title') },
                     map: { tone: box.dataset.s, head: run('mt.el.line.database.textContent'), line: box.title }
                 };
@@ -165,6 +165,7 @@ test('every place says the same about the newest sign offs, whatever else is goi
                 for (const card of cards) assert.ok(card.tone !== 'ok' || !/passed|saving a sign off/.test(card.text), `${at}: ${card.text}`);
                 // beside an incident the Dashboard says that the checks passed as well, and how many tablets there are stands in Maintenance
                 if (said.band.head === 'The sign off checks passed.' && !alerts.length) assert.ok(sees(said.dashboard).includes(said.band.head) && !/tablet|Checked/.test(sees(said.dashboard)), `${at}: the Dashboard says: ${sees(said.dashboard)}`);
+                if (!alerts.length || warns) assert.ok(said.dashboard.button, at + ': the Dashboard leads to Maintenance');
                 // every place names it once
                 const inHead = a.warns && isOpen;
                 for (const [place, text] of [['band', sees(said.band)], ['Dashboard', sees(said.dashboard)], ['Dashboard on another page', away.dashboard.text + ' ' + away.dashboard.sub]]) {
