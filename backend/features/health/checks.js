@@ -210,7 +210,7 @@ async function checkEmail(force = false) {
     // Many logins in a short time can make the mail server lock the account. So a forced call in the minute after a login began gets its
     // answer, and calls at the same moment share one. An account that changed, or a test email that went out, asks for a new one
     if (kept && kept.file !== 'not-set-up' && Math.abs(Date.now() - kept.at) < 60 * 1000) return { ...kept.check, cached: true };
-    const test = require('../email/adminRoutes').lastTest(), about = [emailConfigMark(), mailAccount.ofFile(), test?.ok ? test.at : test?.sentAt].join(' ');
+    const test = require('../email/adminRoutes').lastTest(), about = [emailConfigMark(), test?.ok ? test.at : test?.sentAt].join(' ');
     if (running?.about === about && running.kept === kept) return running.answer;
     const own = running = { about, kept, answer: newCheck(kept) };
     return own.answer.finally(() => { if (running === own) running = null; });
