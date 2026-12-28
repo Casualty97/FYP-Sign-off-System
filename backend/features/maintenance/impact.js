@@ -185,6 +185,15 @@ function databaseDownIn(incident, data, a, b, own) {
     return incidents.some((r) => isDatabaseOutage(r) && downStretches(r).some(([opened, closed]) => Number.isFinite(opened) && opened < b && (closed === null || closed === undefined || closed > a)))
         || health.some((h) => h.key === 'database' && h.status === 'down' && h.t >= a && h.t <= b);
 }
+// when the database was down again after an end, or null: when the first of these outages in (end, to] began, or the first round
+// that found it down. end itself when it was still down then
+function downAgainAt(data, end, to) {
+    const spans = ((data && data.incidents) || []).filter(isDatabaseOutage).flatMap(downStretches)
+        .filter(([opened, closed]) => Number.isFinite(opened) && opened < to && (closed === null || closed === undefined || closed > end)).map(([opened]) => Math.max(opened, end));
+    const rounds = ((data && data.health) || []).filter((h) => h.key === 'database' && h.status === 'down' && h.t >= end && h.t <= to).map((h) => h.t);
+    const all = spans.concat(rounds);
+    return all.length ? Math.min(...all) : null;
+}
 
 // The tablets sign off through the main server (port 3000), so a "Kiosk server down" incident does not stop them and
 // their sign offs prove nothing about it. The kiosk server (port 3003) saves the sign offs sent to it, and the wall
@@ -239,7 +248,9 @@ function receipt(incident, data, win, now = Date.now(), recordedFrom = null, { t
     const visitors = unrecordedWhy ? 'unrecorded' : readable;
     const known = visitors === 'ok';
     const kioskOnly = isKioskOutage(incident);
-    const { recorded = [], ...sides } = journeys ? stretch(journeys, kept ? kept.rows : [], win.from, win.to, { waiting: notRecorded, now: tracing ? now : null }) : {};
+    const { recorded = [], ...sides } = journeys ? stretch(journeys, kept ? kept.rows : [], win.from, win.to, { waiting: notRecorded, now: tracing ? now : null, ended: !win.open && !win.cut }) : {};
+    // the records of how sign offs went began inside the stretch: what they hold of it counts, and the time before is not known
+    const begun = readable === 'before' && isNumber(recordedFrom) && recordedFrom <= win.to;
     const out = {
         from: new Date(win.from).toISOString(),
         to: new Date(win.to).toISOString(),
@@ -252,6 +263,8 @@ function receipt(incident, data, win, now = Date.now(), recordedFrom = null, { t
         unrecordedWhy,
         // null unless the visitors state is 'ok'. early: came in before it and were saved in it, so they are in none of the other numbers
         during: known ? { ...countJourneys(journeys.filter((r) => inWindow(r.t))), early: sides.early } : null,
+        // the same for the part of the stretch since the first record there is (recordsFrom), when it is not the whole stretch
+        since: begun ? { ...countJourneys(journeys.filter((r) => inWindow(r.t))), recordsFrom: new Date(recordedFrom).toISOString() } : null,
         // the same stretch counted from both tables (bothSides.stretch), whatever the visitors state is. null: one was not read.
         // recorded: what the journeys say about the ones that were saved in it
         both: kept && { ...sides, recorded: countJourneys(recorded),
@@ -271,23 +284,26 @@ function receipt(incident, data, win, now = Date.now(), recordedFrom = null, { t
     };
     if (!win.open && win.afterTo !== null) {
         const end = win.realTo;
-        const later = (t) => t > end && t <= win.afterTo;
+        // A second outage inside this hour: rows of the time after its start can be missing, so the sign offs are read up to it. The
+        // ones before it are on record all the same
+        const downAt = downAgainAt(data, end, win.afterTo), signOffsTo = downAt === null ? win.afterTo : downAt;
+        const later = (t) => t > end && t <= win.afterTo, soon = (t) => t > end && t <= signOffsTo;
         // the hour after has its own test: after a database outage its first saved sign off is the proof it works again
-        const readableAfter = readable === 'ok' && !databaseDownIn(incident, data, end, win.afterTo, false) && (tracing || !noRows(later));
-        const proofs = readableAfter ? journeys.map((r) => proofOf(r, kioskOnly, !endKnown)).filter((p) => p && later(p.at)) : [];
+        const readableAfter = visitorsState(journeys, recordedFrom, end, now) === 'ok' && signOffsTo > end && (tracing || !noRows(soon));
+        const proofs = readableAfter ? journeys.map((r) => proofOf(r, kioskOnly, !endKnown)).filter((p) => p && soon(p.at)) : [];
         const firstSaved = proofs.sort((a, b) => a.at - b.at)[0] || null;
         const counted = (r) => !kioskOnly || r.server === 'kiosk';
         // saved without a journey after the end and before the first proof, oldest first. null: it was not read
         const late = data && (data.savedAfter === undefined ? data.saved : data.savedAfter);
         const lone = journeys && late && !(late.cut > end) ? aloneOf(journeys, late.rows) : null;
-        const alone = lone && lone.filter((f) => later(f.t) && !(firstSaved && f.t >= firstSaved.at)).sort((a, b) => a.t - b.t);
+        const alone = lone && lone.filter((f) => (downAt === null || downAt === end ? later : soon)(f.t) && !(firstSaved && f.t >= firstSaved.at)).sort((a, b) => a.t - b.t);
         // an hour with more sign offs than one read keeps: without a proof in the part that was read, nothing is known.
         // The same when one that came before the proof is not in the records: it may be the first
-        const signOffsKnown = readableAfter && Boolean(firstSaved || !data.afterCut) && !missing(end + 1, firstSaved ? firstSaved.at : win.afterTo);
+        const signOffsKnown = readableAfter && Boolean(firstSaved || (!data.afterCut && downAt === null)) && !missing(end + 1, firstSaved ? firstSaved.at : signOffsTo);
         // how many of these came after the end and before the first proof, or null when they were not recorded
         const when = (r) => (savedRow(r) ? savedAt(r) : r.t);
-        const before = (test) => (signOffsKnown ? journeys.filter((r) => later(when(r)) && counted(r) && test(r) && (!firstSaved || when(r) < firstSaved.at)).length : null);
-        const both = alone && signOffsKnown ? stretch(journeys.filter((r) => later(r.t) && counted(r) && (!firstSaved || r.t < firstSaved.at)), alone, end, win.afterTo) : { pairs: 0, orFailed: false };
+        const before = (test, elsewhere = false) => (signOffsKnown ? journeys.filter((r) => soon(when(r)) && counted(r) !== elsewhere && test(r) && (!firstSaved || when(r) < firstSaved.at)).length : null);
+        const both = alone && signOffsKnown ? stretch(journeys.filter((r) => soon(r.t) && counted(r) && (!firstSaved || r.t < firstSaved.at)), alone, end, signOffsTo, { ended: false }) : { pairs: 0, orFailed: false };
         const walksKnown = now - end <= KEEP.walks;
         // a timer check reuses a passed save test from the last hour (saveCheck.js), so a pass only proves the kiosk
         // works again when its save test ran after the end; passes before that one are oldSave
@@ -309,6 +325,10 @@ function receipt(incident, data, win, now = Date.now(), recordedFrom = null, { t
             walksKnown,
             // whether the sign offs after the end were recorded, so "none saved" can be told from "not known"
             signOffsKnown,
+            // the database was down again: without a saved sign off before that, the sign offs after the end are not known
+            downAgain: downAt !== null && downAt > end ? { at: new Date(downAt).toISOString(), afterMs: downAt - end } : null,
+            // for a kiosk server incident: saved after the end through the main server, so no proof
+            savedElsewhere: before((r) => kioskOnly && savedRow(r), true),
             failedBefore: before(failedRow),
             unknownBefore: before(unknownRow),
             // saved, but the visitor got an error or had left over a minute before: no proof, and no failed save either
