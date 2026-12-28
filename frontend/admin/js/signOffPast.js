@@ -230,7 +230,7 @@ const signOffPast = (() => {
         if (s.paused) return `${known}. The checks paused around this sign off, so ${NOBODY}`;
         if (s.past && s.to === null) return `${known}. When it ended is not recorded, so ${NOBODY}`;
         if (T < s.by) return `${s.past ? `${known}. ` : ''}It began ${between}, so ${NOBODY}`;
-        return `${known}. ${none(s.last) ? `Which check ${failedOf(inc)} last is not recorded` : `The last check that ${failedOf(inc)} ran ${at(s.last, T)}`}${none(s.answeredBy) ? '' : `, and the database answered again by ${clock(s.answeredBy, T)}`}.${none(s.last) ? '' : OLD} So ${NOBODY}`;
+        return `${known}. ${none(s.last) ? `Which check ${failedOf(inc)} last ${s.unread ? 'could not be read' : 'is not recorded'}` : `The last check that ${failedOf(inc)} ran ${at(s.last, T)}`}${none(s.answeredBy) ? '' : `, and the database answered again by ${clock(s.answeredBy, T)}`}.${none(s.last) ? '' : OLD} So ${NOBODY}`;
     }
     // the newest answer of staff about it, when it came after the moment. The one that closed it is in the words of the closing
     const markedLater = (s, T) => { const m = list(s.marks).slice(-1)[0]; return m && m.falseAlarm && !known(m.at, T) && !(s.how === 'false-alarm' && m.at >= s.to && m.at - s.to <= LOOK_MS) ? m : null; };
@@ -309,7 +309,7 @@ const signOffPast = (() => {
         const open = holes.length && holes[holes.length - 1][1] === to ? holes.pop()[0] : to; // the checks stopped here
         // Not one check after it: is that so, or are they only not there to read? The oldest rows of all four parts tell
         const gone = oldest.length === 4 && !oldest.some(([key, ms]) => known(ms, T) || known(keptFrom[key], T)), empty = !times.length && open < to;
-        const unread = !gone && (rows.every((r) => r === null) || (!times.length && rows.includes(null)) || (empty && oldest.length < 4)), nobody = gone || unread || empty;
+        const unread = !gone && ((!times.length && rows.includes(null)) || (empty && oldest.length < 4)), nobody = gone || unread || empty;
         // right after a sign off, before the next check
         const early = !nobody && !times.length && !told.found && to >= now;
         if (early) return line(['No check is recorded since this sign off yet.', ...out].join(' '), 'none', `No reading after ${of(T, T)} could be found. Readings are the System Health checks, the visitor path checks and the snapshots.`);
