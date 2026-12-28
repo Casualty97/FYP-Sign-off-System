@@ -569,6 +569,10 @@ test('the panel keeps the whole help while it has begun, also when one check doe
     const look = (more) => { p.run('incidentsList = [{ ...incidentsList[0], look: "gone", ...' + JSON.stringify(more || {}) + ' }]; mi.moved = 0; mi.view = null;'); p.paint(); };
     look();
     assert.deepEqual(said(), ['Fault is over', '', false], 'nobody has begun it');
+    const other = await openPage(await world());
+    other.next.POST.push('lost');
+    await other.go('guide-checks');
+    assert.equal(other.run('maintenanceGuide.begun(id, miData(id))'), true, 'a press without a clear answer');
     // the first press is out: what it brings, or why it was refused, has its place
     p.next.POST.push('late');
     p.run('incidentsList = [{ ...incidentsList[0], look: "found" }]');
@@ -579,6 +583,8 @@ test('the panel keeps the whole help while it has begun, also when one check doe
     await p.release();
     look();
     assert.deepEqual([said(), p.acts()], [LEFT, DISK]);
+    look({ regularCheck: undefined });
+    assert.deepEqual(said(), LEFT, 'the admin server started again, and the saved steps still tell');
     has(p.text(), 'The newest check did not find the fault any more.');
     hasNot(p.text(), 'Nothing to do', 'A person has to look at this one');
 });

@@ -756,10 +756,10 @@ const maintenanceGuide = (() => {
         return filePart(guide, { day, clock: (ms) => (dayOf(ms) === dayOf(guide.opening) ? maintenanceVerdict.when(ms, ms) : clock(ms)) });
     }
 
-    // whether somebody is using this help while its incident is open: a step is saved, or a press is out or got no clear answer
+    // whether somebody is using this help: a step is saved, or a press is out or got no clear answer
     function begun(id, data) {
         const key = String(id), guide = data ? data.guide : null;
-        return isFull(guide) && guide.closed !== true && (guide.summary.used === true || st.unsaved.has(key) || st.notice.has(key) || Boolean(st.out && st.out.key === key));
+        return isFull(guide) && (guide.summary.used === true || st.notice.has(key) || Boolean(st.out && st.out.key === key));
     }
 
     // the parts of the guide for the fault panel, with what this page knows about its presses. data: the incident's detail from miData()

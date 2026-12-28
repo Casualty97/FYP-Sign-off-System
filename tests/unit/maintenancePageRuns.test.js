@@ -368,6 +368,9 @@ async function elsewhere(inc, now) {
     const table = [[STATUS, () => ({ success: true, status: now })], ['/aiops/status', () => ({ success: true, status: counts(inc) })], [LIST, () => ({ success: true, incidents: [inc] })], ['', () => ({ success: true, alerts: [] })]];
     for (let i = 0; i < 4; i++) { await p.answers(table); await p.flush(); }
     await Promise.all(asked);
+    // the words beside the counts
+    const over = [p.id('incidents-summary-chips').textContent, p.id('incidents-summary-rows').textContent, p.run("dashboardWidgets.html({ type: 'needs', size: 'M' }, { w: 400, h: 500 }, 'Card')")].map((text) => /not found any more/i.test(text));
+    if (!inc.test) assert.equal(new Set(over).size, 1, over.join());
     return [p.id('mt-status-word').textContent, number(p), p.id('incidents-summary-chips').textContent, p.run('dashboardWidgets.needsCount()')];
 }
 const FAULT = 'Fault: kiosk server', IS_BACK = 'Kiosk server is back up', NEEDS = '1 needs a look', OVER = '1 not found any more', WELL = 'Visitors can sign off';
@@ -385,6 +388,7 @@ test('on the other pages the header button, the number, System Health and the Da
         'over, and a tablet needs a hand': [questions(), true, [WELL, '1 amber', NEEDS, 1]],
         'the newest check skipped that step': [questions({ subject: 'save', title: 'A sign off is not saved' }), true, ['Not checked', '1 amber', NEEDS, 1], { lastRun: { ...status(AT).lastRun, steps: steps().map((x) => (x.key === 'save' ? { ...x, state: 'skipped' } : x)) } }],
         'over, and somebody uses its step by step help': [incident({ kind: 'slow', subject: 'database', severity: 'warn', title: 'Database is slow', regularCheck: { since: iso(AT - 5 * MIN), was: 'quick' } }), true, [WELL, '1 amber', NEEDS, 1]],
+        'a test': [incident({ test: true, look: null, fix: KIOSK_FIX }), true, [WELL, '1 red', NEEDS, 0], { kioskDown: null }],
         'questions there now': [questions({ look: 'found' }), true, [WELL, '1 red', NEEDS, 1]]
     };
     for (const [name, [inc, answers, expected, more]] of Object.entries(table)) assert.deepEqual(await elsewhere(inc, state(inc, answers, more)), expected, name);
@@ -414,6 +418,19 @@ test('the number is worked out again with every newer state of the server, and a
     await (await ask(mail('found'))).answer({ success: true, incidents: [mail('found')] });
     await late.answer({ success: true, incidents: [mail('gone')] });
     assert.equal(number(p), '1 amber');
+    // the open page has the word there, and before the first status of another page there is nothing to say
+    await p.open();
+    p.run("mtLoad('overview')");
+    await p.last(OVERVIEW).answer({ error: 'x' }, 500);
+    const unread = p.button().join(), first = browser();
+    p.run('loadIncidents(true)');
+    await p.last('/aiops/status').answer({ success: true, status: {} });
+    await p.last(LIST).answer({ success: true, incidents: [] });
+    assert.equal(p.button().join(), unread);
+    p.leave();
+    first.run('refreshIncidentsBadge(true)');
+    await first.last('/aiops/status').answer({ success: true, status: { counts: { open: 0 } } });
+    assert.equal(first.button()[1], '');
     // a list that never comes: after 8 seconds the count of the status stands there
     await ask(gone);
     await p.pass(8000);

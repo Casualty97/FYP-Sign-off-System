@@ -119,6 +119,13 @@ test('beside another sentence the pill does not call a fault open that is over',
     assert.deepEqual([pill(cpu({ look: 'gone' })), pill(cpu(OLD)), pill(cpu({ look: 'gone' }), cpu({ id: 8, ...OLD }))], ['Fault is over', 'Incident open', 'Incident open']);
 });
 
+test('what is not over has its next step, and no box about tablets', () => {
+    const p = pageOf([kiosk({ look: 'gone', fix: UNPROVEN })], overview({ ...mark(true), ...health(true) }));
+    assert.equal(p.page.run('miBandFix(incidentsList[0])'), null);
+    // the step by step help of a slow database is in use, and the story of the incident is not read yet
+    assert.doesNotMatch(p.show(row({ detector: 'services', kind: 'slow', subject: 'database', title: 'Database slow', look: 'gone', regularCheck: { since: iso(NOW - MIN), was: 'quick' } })), /Look at each tablet|Nothing to do/);
+});
+
 test('without the setting of the server the sentence gives no minutes', () => {
     const p = pageOf([cpu({ look: 'gone' })], overview(), {});
     assert.equal(words(p.show()), GOES + ' The incident closes by itself when it stays that way.');
@@ -161,6 +168,7 @@ test('on the other pages the number goes with the header button there', () => {
     assert.equal(off(kiosk({ fix: FIXED }), { ...mark(false), ...health(true) }), 'none');
     assert.equal(off(kiosk({ look: 'gone', fix: FIXED }), { ...mark(true), ...health(true) }), 'none');
     assert.equal(off(kiosk({ look: 'gone' }), { ...mark(false), ...health(false) }), '1 red', 'it went down again after that look');
+    assert.equal(off(kiosk({ look: 'gone', fix: FIXED }), { ...mark(false), ...health(false) }), '1 red', 'and again after its fix');
     // the overview is from the last visit of the page. When the newest answer did not come, it does not count any more
     const kept = overview(health(true));
     assert.deepEqual([off(kiosk(OLD), null, kept), off(kiosk(OLD), health(true), kept), off(kiosk(OLD), { ...health(true), readAt: NOW - 3 * MIN }, kept)], ['1 amber', 'none', '1 amber']);
