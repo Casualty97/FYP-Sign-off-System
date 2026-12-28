@@ -361,8 +361,8 @@ test('rules version 4: stored rows of older rules are kept as facts, marked, and
     const saved5 = [{ ...saved[0], day, opened_at: at(at5), resolved_at: at(at5 + 30), rules_version: rel.RULES_VERSION }];
     const pass = (versions) => rel.compute({ nowMs, keep, healthRows: roundsRows(at5 - 60, at5 + 120), incidents: [{ ...incident, verdict: 'false-alarm' }],
         events: ev5, paths: [], saved: saved5, storedDays: new Set([day]), storedVersions: versions });
-    assert.equal(pass(new Map([[day, 3]])).recount.length, 1, 'a version 3 day is recounted');
-    for (const old of [1, 2]) assert.deepEqual(pass(new Map([[day, old]])).recount, [], `a version ${old} day stays as stored`);
+    assert.equal(pass(new Map([[day, 4]])).recount.length, 1, 'a version 4 day is recounted');
+    for (const old of [1, 2, 3]) assert.deepEqual(pass(new Map([[day, old]])).recount, [], `a version ${old} day stays as stored`);
 
     assert.deepEqual([1, 2, 3, 4].map((version) => rel.dayOut({ day, rules_version: version, watched_seconds: 100 }).older_rules), [true, true, true, false]);
 });
