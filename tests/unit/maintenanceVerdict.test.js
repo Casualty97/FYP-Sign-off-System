@@ -139,22 +139,28 @@ test('a fault marked as a false alarm stays red but opens no incident and is not
 });
 
 test('a mail fault is named by what the check saw, and only a refused sign in is called a login', () => {
-    const { mail } = require('../../backend/features/maintenance/probes'), { FAULTS } = require('../../backend/features/email/mailFault');
+    const { mail } = require('../../backend/features/maintenance/probes'), { FAULTS } = require('../../backend/features/email/mailFault'), { WORDS, FILE_FAULTS } = require('../../backend/features/email/state');
     const TABLE = [
         [FAULTS.refused, 'Login fails', 'the mail login fails'],
         [FAULTS.unreachable, 'Not reached', 'the mail server cannot be reached'],
         [FAULTS.later, 'Try later', 'the mail server asks to try again later'],
         [FAULTS.certificate, 'Not trusted', 'the certificate of the mail server was not accepted'],
         [FAULTS.other, 'Not ready', 'the mail check failed'],
+        [WORDS.gone, 'Account gone', 'the saved mail account is gone'],
+        [WORDS.unreadable, 'Not readable', 'the saved mail account cannot be read'],
+        [WORDS.incomplete, 'Not complete', 'the saved mail account is not complete'],
+        [WORDS['not-sent'], 'Not sent', 'none of the newest 3 visitor emails went out'],
         ['', 'Not ready', 'the mail check failed']
     ];
-    assert.equal(TABLE.length, Object.keys(FAULTS).length + 1, 'every fault the check can name has its words');
+    assert.equal(TABLE.length, Object.keys(FAULTS).length + FILE_FAULTS.length + 2, 'every fault the check can name has its words');
     for (const [summary, look, text] of TABLE) {
         // the step as the real check makes it from the answer of System Health
-        const step = mail({ emailCheck: { status: 'down', summary, at: new Date(NOW).toISOString() }, maxAgeMs: 60000, now: NOW });
+        const step = mail({ status: 'down', words: summary });
         assert.equal(step.state, 'warn', summary);
         const seen = overview({ state: 'warn', steps: withStep('mail', step) });
         assert.equal(mv.verdict(seen, { now: NOW }).text, 'Visitors can sign off, but emails may not be sent: ' + text + '.');
+        const works = mail({ status: 'warn', enter: true, words: summary + '. The admin server can still send for now' });
+        assert.equal(mv.verdict(overview({ state: 'warn', steps: withStep('mail', works) }), { now: NOW }).text, 'Visitors can sign off, but emails may not be sent: ' + text + '.');
         assert.equal(mv.cards(seen, { now: NOW }).find((c) => c.key === 'mail').text, look);
         assert.equal(mv.nodes(seen, []).email.line, look);
         const half = overview({ state: 'warn', steps: withStep('mail', step).map((s) => (s.key === 'save' ? { ...s, state: 'unknown' } : s)) });

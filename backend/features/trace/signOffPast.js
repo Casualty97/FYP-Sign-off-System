@@ -48,7 +48,7 @@ function momentOf(row) {
 
 // The two kinds of links that twinFeed.signOff takes, and the row that it would take
 const LINK = /^(?:([1-9]\d{0,9})|t([1-9]\d{0,9})-(\d{13}))$/;
-const ROW = 'SELECT id, outcome, received_at, line_ms, gate_ms, save_ms, reply_ms, feedback_id, committed_at FROM submission_traces WHERE';
+const ROW = 'SELECT id, outcome, server, received_at, line_ms, gate_ms, save_ms, reply_ms, feedback_id, committed_at, email_state FROM submission_traces WHERE';
 async function rowOf([, number, id, arrived], ask) {
     if (number) return (await ask(`${ROW} feedback_id = ? AND received_at IS NOT NULL`, [Number(number)]))[0];
     const rows = await ask(`${ROW} received_at = ? ORDER BY id`, [new Date(Number(arrived))]), late = rows.filter((r) => r.outcome === 'saved_late');
@@ -125,7 +125,7 @@ function withoutChecks(inc, walksFrom) {
 // A step of the path check can fail and it can warn, and one incident can be about either (detector.js RULES). What a check says about
 // a fault, as its alarm counts it: true it found it, false the fault was not there, null it says nothing. A failed save did not get
 // to the photo, and a form without questions or a sign off without its photo still worked. Without its table the database was not tested
-const isWarning = (s) => s.state === 'warn' || s.severity === 'warn';
+const isWarning = (s) => s.severity === 'warn';
 function foundBy(step, warned) {
     if (step.state === 'ok') return false;
     const { warn } = RULES[step.key] || {};
@@ -164,9 +164,9 @@ function withoutStart(s, inc, read, T) {
 // fault itself began at any time after the last good check before it (good, null when no row has it). So it was there when a check
 // found it before T and another one after it (found), it came later when a check was fine after T, and in between nobody knows (null).
 // gap: the two checks that found it, when a hole is between them, because an alarm counts them in a row over a night too.
-// saved: when this sign off was saved, which proves that the database and the save worked then. closed: when the same incident was
-// closed the time before
-function placeOf(s, inc, read, T, saved, closed = null) {
+// saved: when this sign off was saved, which proves that the database and the save worked then. took: its row shows in the same way
+// that the part of this fault worked (tookPart). closed: when the same incident was closed the time before
+function placeOf(s, inc, read, T, saved, took, closed = null) {
     const outage = inc.detector === 'services' && inc.kind === 'down' && inc.subject === 'database', path = inc.detector === 'path', wall = path && inc.subject === 'wall';
     // since of a wall is when its page last loaded the leaves, so that was the last good time
     let began = wall ? s.began + WALL_MS : s.began;
@@ -174,7 +174,7 @@ function placeOf(s, inc, read, T, saved, closed = null) {
     if (s.past && !outage) return { during: s.to === null && began <= T ? null : began <= T && T < s.to };
     const own = looksAt(inc, read, s), looks = own || [], untoldOk = (r) => r.untimed;
     // until when its checks are here. asked: the ones after the hour were asked for too, and cut: they did not come up to its opening
-    const mail = inc.detector === 'services' && inc.subject === MAIL, asked = (path && !wall) || mail, readTo = path ? read.walksTo : mail ? read.mailTo : read.to, cut = asked && s.from > readTo;
+    const mail = inc.detector === 'services' && inc.subject === MAIL, asked = path || mail, readTo = path ? read.walksTo : mail ? read.mailTo : read.to, cut = asked && s.from > readTo;
     const fine = wall ? { t: s.began, at: s.began } : looks.filter((r) => r.bad === false && r.t < began - SEC).pop();
     // a save that passed without the time of its test: when it was a good one, what failed before it was another fault
     const unsure = looks.filter((r) => untoldOk(r) && r.t < began - SEC && (!fine || r.t > fine.t)).pop();
@@ -185,7 +185,7 @@ function placeOf(s, inc, read, T, saved, closed = null) {
     const sooner = s.past || inc.kind === 'slow' || began > readTo ? [] : looks.filter((r) => r.bad && r.t < began - SEC && (!fine || r.t > fine.t) && (!unsure || r.t > unsure.t) && (closed === null || r.t > closed));
     let from = began;
     const near = sooner.slice().reverse().filter((r) => { const yes = from - r.t <= HOLE_MS; if (yes) from = r.t; return yes; }).reverse();
-    let sure = !wall && fine && (!path || fine.state === 'ok') && !unsure && began <= readTo && near.length === sooner.length && from - fine.ran <= HOLE_MS ? { first: true } : {};
+    let sure = fine && fine.state === 'ok' && !unsure && began <= readTo && from - fine.ran <= HOLE_MS ? { first: true } : {};
     if (near.length) began = near[0].t;
     // the last check of the same row that failed: the fault can have ended after it. The row of an outage has it for its newest one
     // only (null for the others), and an older one had a last failed check at most a pause before its end (engine.js gapMs). A round
@@ -216,28 +216,36 @@ function placeOf(s, inc, read, T, saved, closed = null) {
         const back = outage && looks.find((r) => r.bad === false && r.t > (last ?? began) && r.t < s.to);
         return { began, good, by, last, ...sure, during: false, saved: true, ...(outage ? { reached: back ? back.t : read.health && s.to <= read.to ? s.to : null } : {}) };
     }
-    if (T < by) return { began, good, by, ...sure, during: null, ...unread(blind || (asked && began > readTo)) };
+    const early = T < by && unread(blind || (asked && began > readTo));
+    if (took) return { began, good, by, ...sure, during: mail ? null : false, took: true, ...early };
+    if (T < by) return { began, good, by, ...sure, during: null, ...early };
     if (!open) return { began, good, by, last, ...sure, during: s.answeredBy !== null && T < s.answeredBy && !(works && saved !== null) ? null : false };
     if (s.past) {
         const until = Math.max(seen ?? s.to - Math.max(5 * MIN, 3 * SEC * (Number(settings.read().intervalSeconds) || 0)), row ? row.at : -Infinity);
-        return { began, good, by, last, ...(s.to === null || T > until ? { during: null, ...unread(blind && last === null) } : { during: true, found: [began, last] }) };
+        return { began, good, by, last, ...(s.to === null || T > until ? { during: null, ...unread(blind) } : { during: true, found: [began, last] }) };
     }
+    // pause: the hole that the sign off is in, and not one that came after it. looked: a check of the same part ran in the pause, whatever it found, so the page does not say that none is recorded there.
     // Without rows of its own the opening is the check after T, and the rounds of System Health show when the kiosk looked at all. A
     // wall page has one time for all of it, when it last loaded the leaves. An "ok" of the save without the time of its test can be a
     // good one. What was between the two no row says, because a fault can go and come back, so found has their times
-    const rounds = own ? [] : (read.health || []).map((r) => r.t).filter((t) => t > began && t < s.from);
+    const rounds = own ? [] : (read.health || []).map((r) => r.t);
     const a = own ? (before ? when(before) : began) : Math.max(began, ...rounds.filter((t) => t <= T)), b = own ? after && when(after) : Math.min(s.from, ...rounds.filter((t) => t > T));
     const untold = (from, to) => looks.some((r) => untoldOk(r) && r.t > from && r.t < to), all = [a, ...failed.map((r) => r.t).filter((t) => t > a && t < b), b];
-    const hole = wall || !b ? -1 : all.findIndex((t, i) => all[i + 1] - t > HOLE_MS), pause = own && hole >= 0 ? all.slice(hole, hole + 2) : null;
-    if (b && hole < 0 && !untold(a, b)) return { began, good, by, last, ...sure, during: true, ...(own ? { found: [a, b] } : {}) };
+    const holes = wall || !b ? [] : all.slice(1).map((t, i) => [all[i], t]).filter(([from, to]) => to - from > HOLE_MS), pause = own && holes.find(([from, to]) => from - SEC <= T && T <= to + SEC);
+    const looked = pause && looks.some((r) => ['ok', 'warn', 'down'].includes(r.state) && r.t > pause[0] && r.t < pause[1]);
+    if (b && !holes.length && !untold(a, b)) return { began, good, by, last, ...sure, during: true, ...(own ? { found: [a, b] } : {}) };
     if (blind || cut || ((path ? read.walksLost : mail && read.mailLost) && s.to > read.to) || (!own && read.health === null)) return { began, good, by, last: null, ...sure, during: null, unread: true };
     // The last check that failed is only named when every check of the fault was read, up to its end or up to now, and none is missing
     // after that one, because an older time would be a wrong one. Without a failed row it is only "not recorded" when they were read
-    // from began on. No row says that a check after the opening was slow
+    // from began on. No row says that a check after the opening was slow, and one that surely ran after T explains nothing
     const close = s.to ?? read.at, then = row && looks.find((r) => r.t > row.t), tail = looks.filter((r) => r.bad && r.t <= close + SEC).pop();
-    const whole = inc.kind !== 'slow' && close <= readTo + SEC && (row ? row === tail && (then ? then.t : close) - row.t <= HOLE_MS : began >= read.from - playback.LEAD_MS);
-    return { began, good, by, ...(own && !whole ? {} : { last }), ...sure, during: null, ...(pause && !untold(...pause) ? { gap: pause } : {}) };
+    const whole = inc.kind !== 'slow' && close <= readTo + SEC && (row ? row === tail && row.at - SEC <= T && (then ? then.t : close) - row.t <= HOLE_MS : began >= read.from - playback.LEAD_MS);
+    return { began, good, by, ...(own && !whole ? {} : { last }), ...sure, during: null, ...(pause && !looked ? { gap: pause } : {}) };
 }
+
+// What the row of the sign off itself shows: the kiosk server that took it was there, and every email makes a login of its own. The
+// row does not say when its email went out, so the page names it and no more
+const tookPart = (row, inc) => inc.detector === 'services' && inc.kind === 'down' && (inc.subject === MAIL ? row.email_state === 'sent' : inc.subject === 'kiosk' && row.server === 'kiosk');
 
 // Whether a check had judged a fault before it closed without anybody: the last one before that was fine. A System Health fault and
 // one of the disk stay open until a check has looked. The others can also close when nobody looks at their part any more
@@ -269,12 +277,12 @@ async function startsOf(incidents, moment, ask) {
     return !later.length ? new Map() : ask('SELECT event_id, UNIX_TIMESTAMP(started_at) * 1000 AS t FROM reliability_episodes WHERE event_id IN (?) AND started_at IS NOT NULL', [later.map((s) => s.id)])
         .then((rows) => new Map(rows.map((r) => [Number(r.event_id), Math.round(Number(r.t))])), () => null);
 }
-function addBegan(incidents, moment, saved, read, starts) {
+function addBegan(incidents, moment, saved, row, read, starts) {
     for (const inc of incidents) (inc.stretches || []).forEach((s, i, all) => {
         if (!s.past && s.from <= moment) return;
         const before = i ? all[i - 1].to : null, newest = i === all.length - 1 ? inc.since : null;
         s.began = s.past ? s.from : [starts && starts.get(s.id), newest].find((t) => Number.isFinite(t) && t <= s.from && (before === null || t >= before)) ?? null;
-        Object.assign(s, s.began === null ? withoutStart(s, inc, read, moment) : placeOf(s, inc, read, moment, saved, before), inc.detector === 'services' && inc.subject === MAIL ? { old: mailAge() } : {});
+        Object.assign(s, s.began === null ? withoutStart(s, inc, read, moment) : placeOf(s, inc, read, moment, saved, tookPart(row, inc), before), inc.detector === 'services' && inc.subject === MAIL ? { old: mailAge() } : {});
     });
 }
 
@@ -303,7 +311,7 @@ async function around(asked, { ask = null, now = Date.now, limitMs = READ_MS, ke
         // a round of System Health can have failed after the last failed check that the record of an outage has
         if (s.answeredBy !== null) s.failedAt = Math.max(s.to, ...(looksAt(inc, read, s) || []).filter((r) => r.bad && r.t <= s.answeredBy + SEC).map((r) => r.t));
     }
-    addBegan(incidents || [], moment.at, saved, whole, starts);
+    addBegan(incidents || [], moment.at, saved, row, whole, starts);
     // from when on the rows of each part must still be there. Before that they can be deleted
     const keptFrom = Object.fromEntries(Object.entries(keep()).map(([key, days]) => [key, at - days * 24 * 60 * MIN]));
     return { at, id: row.id, moment, data: { from, to, health: read.health, walks: read.walks, stepTimes: read.stepTimes, snaps: read.snaps, incidents, oldest, keptFrom, starts: starts !== null } };

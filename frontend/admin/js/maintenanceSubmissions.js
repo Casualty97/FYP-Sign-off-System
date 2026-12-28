@@ -169,7 +169,7 @@ function rfTake(data) {
 }
 
 function rfRow(t) {
-    const o = rfOutcome(t), total = rfTotal(t);
+    const end = rfOutcome(t), total = rfTotal(t), o = end.kind === 'ok' && t.email_state === 'failed' ? { kind: 'person', short: end.pill + ', but the first email failed' } : end;
     return '<button type="button" class="rf-row" data-kind="' + o.kind + '" data-trace="' + miEsc(t.id) + '" aria-haspopup="dialog" title="Open the journey of this feedback">'
         + '<i></i><time>' + miEsc(miClock(t.received_at)) + '</time><b>' + miEsc(o.short) + '</b>'
         + '<span>' + (total !== null ? miEsc(rfDur(total)) : '') + '</span></button>';

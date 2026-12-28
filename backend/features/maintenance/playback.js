@@ -171,24 +171,36 @@ async function healthBetween(checks, from, to, ask) {
 // its row only keeps the newest state. The events hold the state as a severity (detector.js RULES.save). A critical one that
 // changes writes no event: it takes the state of a longer row of failed checks (incidents.js mergeIncident), so that is
 // counted from the saved checks. The live one counts in memory and begins again when the server restarts or the alarms are
-// switched off, which no row says. The alarm looks after the check, so the stop of the check itself still has the old state
+// switched off, which no row says. The alarm looks after the check, so the stop of the check itself still has the old state.
+// The first checks that the alarm counted can have run before the rows that are read, so the title of its event says how many
+// there were at least (detector.js finding)
 const isSave = (r) => r.detector === 'path' && r.subject === 'save';
 const savesAs = (state) => ({ state, title: (state === 'warn' ? RULES.save.warn : RULES.save).title });
+const countOf = (title) => Number((/\((\d+) checks in a row\)$/.exec(title || '') || [])[1]) || 0;
 function withSaveState(s, walks) {
     const checks = walks.map((w) => ({ at: w.known, step: w.steps.find((x) => x.key === 'save') })).filter((c) => c.step && c.step.state !== 'skipped');
     const worse = [];
     let now = s.severity === 'warn' ? 'warn' : 'down', critical = now === 'down', last = null, inRow = 0, longest = 0;
-    for (const c of [...checks, ...(s.worse || [])].sort((a, b) => a.at - b.at)) {
+    const alarm = (title) => {
+        const told = countOf(title);
+        if (told && (last !== now || inRow < told)) [last, inRow] = [now, told];
+        longest = inRow;
+    };
+    for (const c of [...checks, { at: s.from, opened: true }, ...(s.worse || [])].sort((a, b) => a.at - b.at)) {
+        if (c.opened) {
+            alarm(s.title);
+            continue;
+        }
         if (c.severity) {
             worse.push({ ...savesAs('down'), ...c });
-            [now, critical, longest] = ['down', true, inRow];
+            [now, critical] = ['down', true];
+            alarm(c.title);
             continue;
         }
         const state = c.step.state === 'down' ? 'down' : c.step.detail ? 'warn' : null;
         inRow = state === last ? inRow + 1 : 1;
         last = state;
-        if (c.at <= s.from) longest = inRow;
-        else if (state && critical && inRow > longest) {
+        if (c.at > s.from && state && critical && inRow > longest) {
             longest = inRow;
             if (state !== now) worse.push({ at: c.at + 1, severity: 'critical', ...savesAs(state) });
             now = state;

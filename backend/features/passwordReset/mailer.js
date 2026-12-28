@@ -92,8 +92,9 @@ function emailChangedMail({ username, newEmail, by, when }) {
 
 async function ready() {
     if (outbox()) return true;
-    return emailService.emailReady();
+    return (await emailService.emailReady()) && require('../email/state').current().status !== 'down';
 }
+const notSetUp = () => require('../email/state').current().code === 'not-set-up'; // every other reason is a fault
 
 async function send(to, mail, kind) {
     const file = outbox();
@@ -110,6 +111,7 @@ async function send(to, mail, kind) {
 
 module.exports = {
     ready,
+    notSetUp,
     sendReset: (to, details) => send(to, resetMail(details), 'reset'),
     sendChanged: (to, details) => send(to, changedMail(details), 'changed'),
     sendEmailChanged: (to, details) => send(to, emailChangedMail(details), 'email-changed'),

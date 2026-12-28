@@ -204,7 +204,7 @@ const signOffPast = (() => {
 
     // Whether the sign off itself failed in the part that the fault is about. Two things that happened, and no cause
     const sameTrouble = (t, inc, s) => (inc.detector === 'path' ? ['save', 'db'].includes(inc.subject) && s.severity !== 'warn' && t.outcome === 'error' && rfSaveState(t) === 'not-saved'
-        : inc.detector === 'services' && inc.subject === 'email' && t.email_state === 'failed');
+        : inc.detector === 'services' && inc.subject === 'email' && t.email_state === 'failed' && t.email_ms !== 0); // 0: the kiosk held it back itself
     // Whether it was there at the sign off (during, from the server). began is the first check that failed, and the fault began at
     // any time after the last good check before it (good). Only the times say that, so it is never called the reason for anything
     // The two checks nearest to the sign off that found it. One time is not kept, or both are in one minute: without their times
@@ -222,6 +222,11 @@ const signOffPast = (() => {
         // old: how much older than its check an answer about the mail login can be
         const from = none(s.good) ? null : clock(s.good - (s.old || 0), T), OLD = s.old ? ` Its answer can be up to ${s.old / MIN} minutes old.` : '';
         const between = from === null ? `at ${first} or before` : from === first ? `at about ${first}` : `between ${from} and ${first}`;
+        // the row of the sign off itself knows it before any check does
+        if (s.took) {
+            const TOOK = `but ${inc.subject === 'email' ? 'the mail server took the email of this sign off' : 'the kiosk server took this sign off'}.`;
+            return T >= s.by ? `${known}, ${TOOK}` : s.unread ? `${known}. Its checks before that could not be read, ${TOOK}` : `It began ${between}, ${TOOK}`;
+        }
         // between the two checks it can have gone and come back, so they are named and nothing more
         if (s.during && s.found) return `${known}. ${bothSay(s.found, T)} ${s.past ? 'failed' : 'found it'}.`;
         // one record for all of it: a wall page that loaded no leaves, a server that was away
