@@ -49,7 +49,7 @@ function top(html) {
     return [part(/<h3 id="mt-journey-title"[^>]*>(.*?)<\/h3>/g), part(/<div class="rf-do">(.*?)<\/div>/g), part(/<button[^>]*class="ui-link"[^>]*>(.*?)<\/button>/g)].filter(Boolean).join(' | ');
 }
 
-const LOOK = " | Look at the wall screen. Its page may be closed, frozen, showing an earlier year, or opened at the admin server's address.", TELL = ' | Tell the visitor that the sign off is saved.', SEARCH = ' | Look on the Feedback page Look there for the sign off before this one, under the name of the visitor.';
+const LOOK = " | Look at the wall screen. Its page may be closed, frozen, showing an earlier year, or opened at the admin server's address.", TELL = ' | Tell the visitor that the sign off is saved.', SEARCH = ' | Look on the Feedback page Look there for the sign off before this one. It has the same email, and the name can be another one.';
 const none = { state: null, ms: null, sentAt: null }, failed = { state: 'failed', ms: 9000, sentAt: null }, not = { saved: 'not-saved', loaded: null, email: none };
 
 test('thirteen sign offs that an earlier version of the answer got wrong', () => {
@@ -206,11 +206,11 @@ test('"Send the email again": one question, one email, and what became of it', a
     rf.now.email = emailNow(facts({ email: { ...failed, tried: NOW } })); page.rfPaintSheet();
     assert.doesNotMatch(line(), /The limit/, 'or once a newer try is written down');
     // the incident file under the sheet counts this email, so it is read again after every answer, and none is read when no file is open
-    const read = []; Object.assign(page, { mi: { fileId: '412' }, miLoadFile: (id) => { read.push(id); } });
+    const read = []; const file = { sent: 5 }; Object.assign(page, { mi: { fileId: '412', files: new Map([['412', file]]) }, miLoadFile: (id) => { read.push(id); } });
     await press(200, { success: true, flagUpdated: true }); await press(200, { success: false, refused: true, error: 'x' }); await press(0, null);
     page.mi.fileId = null;
     await press(200, { success: true, flagUpdated: true });
-    assert.deepEqual(read, ['412', '412', '412']);
+    assert.deepEqual([read, file.sent], [['412', '412', '412'], 0], 'and a read that was on its way is from before');
     // the number was given again after the table was emptied: the new sign off has an email of its own
     await press(200, { success: true, flagUpdated: true });
     assert.equal(sheet(), 'Saved, on the tree and emailed');
