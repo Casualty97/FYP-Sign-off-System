@@ -8,6 +8,7 @@ const { isFeedbackFlagged } = require('../analysis/flagged');
 const { toSgtDay } = require('./visitorSchedule');
 const saveGate = require('./saveGate');
 const { patient } = require('./runLock');
+const oneDeletion = require('./oneDeletion');
 
 const TABLE = 'deleted_record_counts';
 const KINDS = Object.freeze({
@@ -140,7 +141,7 @@ async function stillThere(table, ids) {
 // answer that the model gives again, and never leaves the words of a deleted record behind.
 // visitors: the condition on users for the visitors of these rows that go with them, so that none is left behind.
 // When the commit gets no answer, the database is asked what happened. error.commitUnknown: it could not be read either
-function deleteWhere(table, where, params, callback, visitors = null) {
+function deleteWhere(table, where, params, callback, visitors = null, still = async () => {}) {
     const sent = { count: 0, ids: [] };
     // the store loads before the transaction, because loading needs a connection of its own
     const ready = table === 'feedback' ? cacheStore().ensureReady().catch(() => {}) : Promise.resolve();
@@ -167,6 +168,7 @@ function deleteWhere(table, where, params, callback, visitors = null) {
                 }
                 Object.assign(sent, { texts, notCleared: await forget(texts, all) });
                 await checkpoint();
+                await still();
                 return Object.assign(sent, { count, ids });
             })().then((result) => { finish(null, result); }, (error) => { finish(error); });
         }, (error, result) => (error ? reject(error) : resolve(result)));
@@ -182,8 +184,16 @@ function deleteWhere(table, where, params, callback, visitors = null) {
         .catch((error) => console.error(`Deleted record counts: the caller failed after the delete (${error.message})`));
 }
 
+// The same, in turn with the one who deletes an archive file just now. cameAt: when the request came in (performance.now())
+function deleteInTurn(table, where, params, callback, visitors = null, cameAt = undefined) {
+    oneDeletion.ofRecords((still) => new Promise((resolve) => { deleteWhere(table, where, params, (...answer) => resolve(answer), visitors, still); }), cameAt)
+        .then((answer) => callback(...answer), (error) => callback(error))
+        .catch((error) => console.error(`Deleted record counts: the caller failed after the delete (${error.message})`));
+}
+
 // What an admin route answers when a counted delete was refused; null for any other error
 function deleteFailure(error) {
+    if (error && error.deletionRefused) return { status: 409, message: error.message };
     if (error && error.kioskBusy) return { status: 409, message: 'Visitors are saving at the kiosk right now, so nothing was deleted. Try again in a minute.' };
     if (error && error.code === 'ER_NO_SUCH_TABLE') return { status: 503, message: 'The database needs an update before records can be deleted: run npm run db:migrate, then try again.' };
     if (error && error.nothingDeleted) return { status: 503, message: 'The connection to the database broke, so nothing was deleted. Try again.' };
@@ -279,7 +289,7 @@ async function addToYearBook(yearMap, currentYear) {
 }
 
 module.exports = {
-    TABLE, KINDS, SOURCES, ANSWERS_SQL, VISITOR_NUMBER_SQL, ALL_PLEDGES_SQL, hasPledge, tally, withoutKeptLeaves, deleteCounted, deleteWhere,
+    TABLE, KINDS, SOURCES, ANSWERS_SQL, VISITOR_NUMBER_SQL, ALL_PLEDGES_SQL, hasPledge, tally, withoutKeptLeaves, deleteCounted, deleteWhere: deleteInTurn,
     deleteFailure, total, byYear, allTimePledges, mergeYearBook, addToYearBook
 };
 // <Jun Kai end>

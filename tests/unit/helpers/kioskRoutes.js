@@ -85,11 +85,15 @@ function standInMysql(kiosk) {
                 reply(callback, rows);
             });
         },
-        promise: () => ({ query: async (sql, params) => {
-            const rows = ask(sql.sql || sql, params); // { sql, timeout } is a statement too
-            if (rows instanceof Error) throw rows;
-            return [rows];
-        } })
+        promise: () => {
+            const query = async (sql, params) => {
+                if (/^SELECT GET_LOCK|IS_USED_LOCK|AS pressed_at$/.test(sql.sql || sql)) return [[{ got: 1, mine: 1, pressed_at: new Date() }]]; // nobody else deletes anything here
+                const rows = ask(sql.sql || sql, params); // { sql, timeout } is a statement too
+                if (rows instanceof Error) throw rows;
+                return [rows];
+            };
+            return { query, getConnection: async () => ({ query, release() {}, destroy() {} }) };
+        }
     };
 }
 

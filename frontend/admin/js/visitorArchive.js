@@ -186,7 +186,7 @@ function vaVipText(n) {
     return count ? `${vaNum(count)} VIP ${count === 1 ? 'leaf is' : 'leaves are'} not archived and ${count === 1 ? 'stays' : 'stay'} on the tree as ${count === 1 ? 'it is' : 'they are'}` : '';
 }
 
-// the leaves of the previewed submissions under the saved "Leaves on the tree" choice; '' when nothing changes on the tree
+// the leaves of the previewed submissions under the "Leaves on the tree" choice that was saved when they were counted; '' when nothing changes on the tree
 function vaLeavesPlan(c, mode, deleting) {
     const leaves = Number(c.leaves || 0);
     if (!deleting || !leaves) return '';
@@ -1688,7 +1688,7 @@ function vaRenderPreview() {
     const photos = vaPhotoParts(c, d, deleting);
     document.getElementById('va-sum-photos').innerHTML = photos.join(', ');
     document.getElementById('va-sum-photos-row').hidden = !photos.length;
-    const leaves = types.includes('feedback') ? [vaLeavesPlan(c, s.leaves, deleting), vaVipText(c.vipLeaves)].filter(Boolean).join('. ') : '';
+    const leaves = types.includes('feedback') ? [vaLeavesPlan(c, d.leaves, deleting), vaVipText(c.vipLeaves)].filter(Boolean).join('. ') : '';
     vaSetText('va-sum-leaves', leaves);
     document.getElementById('va-sum-leaves-row').hidden = !leaves;
     document.getElementById('va-sum-file').innerHTML = escapeHtmlSafe(`About ${vaBytes(d.estimatedBytes)}, ${vaBytes(d.freeBytes)} free`)
@@ -1736,7 +1736,7 @@ async function vaStartRun(event) {
         vaPasswordError('va-run-password', 'Enter your password.');
         return;
     }
-    const body = { password: password.value, ...vaPreviewData.criteria, deleteAfter: document.getElementById('va-run-delete').checked };
+    const body = { password: password.value, ...vaPreviewData.criteria, deleteAfter: document.getElementById('va-run-delete').checked, leaves: vaPreviewData.leaves };
     vaRunStarting = true;
     vaRunUpdateSubmit();
     try {
@@ -1754,7 +1754,14 @@ async function vaStartRun(event) {
         vaShowLive(data.runId);
         vaLoad();
     } catch (error) {
-        if (!vaArchiveDialogShown()) {
+        if (error.field === 'leaves') {
+            errorBox.textContent = vaSentence(error.message);
+            errorBox.hidden = false;
+            if (!vaArchiveDialogShown()) showNotification(errorBox.textContent, 'error');
+            vaLoad();
+            if (vaArchiveDialogShown()) await vaRunPreview(); // the window says what the new choice does
+            errorBox.scrollIntoView({ block: 'nearest' }); // it stands below the part of the window that small screens show
+        } else if (!vaArchiveDialogShown()) {
             showNotification(error.status === 409 ? 'An archive is already running.' : `The archive did not start: ${vaSentence(error.message)}`, error.status === 409 ? 'info' : 'error');
             if (error.status === 409) vaLoad();
         } else if (error.status === 403 || error.status === 429 || error.field === 'password') {
@@ -2214,6 +2221,7 @@ async function vaShowCopies(runId) {
     else note.textContent = there ? `Only ${there} of the ${total} records in this file ${there === 1 ? 'is' : 'are'} still in the database, so this file may be the only copy of the rest.` : 'The records in this file are not in the database any more, so this file may be the only copy left.';
     note.classList.toggle('ui-note-warn', left ? left !== 'unfinished' : total === undefined || there !== total);
     button.disabled = false;
+    vaDeleteSays.there = total === undefined ? 0 : there;
 }
 
 async function vaSubmitDelete(event) {
@@ -2240,10 +2248,23 @@ async function vaSubmitDelete(event) {
             vaLoad();
         });
     } catch (error) {
-        if (error.status === 403 || error.status === 429 || error.field === 'password') vaPasswordError('va-delete-password', error.message);
+        const dialog = document.getElementById('va-delete-dialog');
+        const isAway = () => runId !== vaDeleteRunId || !dialog.open || dialog.classList.contains('is-closing');
+        const say = () => showNotification(vaSentence(error.message), 'error');
+        if (isAway()) say();
+        else if (error.field === 'file') { // it is gone, so there is nothing left to decide here
+            input.value = '';
+            await vaLoad(); // the row is redrawn first, as above
+            if (isAway()) say(); else vaCloseDialog('va-delete-dialog', say);
+        } else if (error.status === 403 || error.status === 429 || error.field === 'password') vaPasswordError('va-delete-password', error.message);
         else {
             errorBox.textContent = vaSentence(error.message);
             errorBox.hidden = false;
+            if (error.status === 409) { // what the window says about the records can be old: it looks again, and the password is typed again
+                input.value = '';
+                vaDeleteSays = {};
+                await vaShowCopies(runId);
+            }
         }
     } finally {
         if (runId === vaDeleteRunId) button.disabled = false; // the window of another file waits for its own check
