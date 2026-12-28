@@ -834,9 +834,18 @@ test('the words about a folder that stayed are gone when it works', async (t) =>
     assert.equal((await report()).problem, STAYS);
     settings.write({ ...settings.read(), folder: PAST });
     assert.equal((await report()).problem, null, 'and they are only about that folder');
+    const note = fs.readFileSync(NOTE);
+    refuse(t, PAST, 'EACCES');
+    assert.match((await check({ saved: true })).body.folder.problem, /^On .* the server could not use the folder/, 'nor about the next one that fails');
+    t.mock.restoreAll();
+    fs.writeFileSync(NOTE, note);
     settings.write({ ...settings.read(), folder: NEW });
+    archive('folderTest').note({ folder: PAST, error: errorOf('EACCES') });
+    assert.equal((await report()).problem, STAYS, 'an archive into another folder says nothing about this one');
     assert.equal(isReady((await check({ saved: true })).body.folder), true);
     assert.equal(isReady(await afterRestart()), true);
+    refuse(t, NEW, 'EACCES');
+    assert.match((await check({ saved: true })).body.folder.problem, /^On .* the server could not use the folder/, 'it worked in between, so this is a new trouble');
 });
 
 test('the folder is accepted and the other values cannot be written: the old settings come back, or the answer says what is saved', async (t) => {
