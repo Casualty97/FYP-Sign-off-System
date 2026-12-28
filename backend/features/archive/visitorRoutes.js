@@ -263,7 +263,6 @@ router.get('/overview', auth.requireAuth, auth.requireAdmin, async (req, res) =>
 router.put('/settings', auth.requireAuth, auth.requireAdmin, async (req, res) => {
     try {
         const body = req.body || {};
-        settingsStore.onlyOneSave();
         const previous = settingsStore.read();
         const result = settingsStore.validate(body, previous);
         if (result.error) return res.status(400).json({ success: false, error: result.error, field: result.field });

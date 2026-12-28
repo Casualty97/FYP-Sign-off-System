@@ -38,7 +38,7 @@ function send(method, url, body = {}) {
         router.handle(req, res, (error) => reject(error || new Error(`no route for ${method} ${url}`)));
     });
 }
-const save = (more) => send('PUT', '/settings', { ...settings.read(), password: 'made up', ...more });
+const save = async (more) => { const answer = await send('PUT', '/settings', { ...settings.read(), password: 'made up', ...more }); await turns(5); return answer; }; // the audit line comes a moment after the answer
 const check = (body) => send('POST', '/folder-check', body);
 const lookAt = async ({ folder }) => ({ body: { folder: await archive('folderTest').look(folder) } }); // as for a saved folder: the folder itself is asked for
 const page = async () => { const { status, body } = await send('GET', '/overview'); assert.equal(status, 200, body.error); return body; };
@@ -586,10 +586,24 @@ test('while a save is tested the page, the notes and the automatic archive go by
     await until(() => drive.held());
     const now = await page();
     assert.deepEqual([now.settings.folder, now.settings.leaves, now.folder.path, now.folder.testedAt, now.problem, runner.readAutomationState().failingSince], [OLD, 'keep', OLD, testedAt, null, since]);
+    settings.read().folder = PAST;
+    assert.equal(settings.read().folder, OLD, 'each reader gets a copy');
     archive('folderTest').note({ folder: OLD, error: errorOf('EACCES') }); // an archive that began before the save and fails now
     await pass(5100);
     assert.equal((await first).status, 400);
     assert.match((await report()).problem, /not allowed to write/, 'no Ready from before the failure');
+    await drive.end();
+});
+
+test('a damaged file from before is still called damaged while a save over it is tested', async (t) => {
+    await fresh();
+    fs.writeFileSync(FILE, '{"cut');
+    const { problem } = await page(), drive = hang(t, [HUNG], ['mkdir']), first = save({ folder: HUNG });
+    await until(() => drive.held());
+    assert.match(problem, /could not be read: it is cut off or damaged/);
+    assert.equal((await page()).problem, problem);
+    drive.letGo();
+    assert.deepEqual([(await first).status, (await page()).problem], [200, null]);
     await drive.end();
 });
 

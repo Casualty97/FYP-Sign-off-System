@@ -98,9 +98,6 @@ function readFile() {
 // While the folder of a save is tested: the settings from before and their note. The file holds the new ones, which may still be taken back.
 // So everybody else goes on with those from before, no archive starts, no old archive file is deleted, and nobody else saves
 let trial = null;
-function onlyOneSave() {
-    if (trial) throw Object.assign(new Error('Another save of the archive settings is being tested just now, so this one was not saved. Try again in a few seconds.'), { status: 409 });
-}
 
 // The settings for a run, or why no archive may be made and no archive file deleted now, in words for staff
 function forRun() {
@@ -222,7 +219,7 @@ function write(settings) {
 // is put back, but only while it still holds exactly these settings. One save at a time, or a refused one could be the settings from before
 // of the next. Gives { stays }, { theirs } when somebody else changed the file meanwhile, or { stays, stuck } with the reason why they had to stay
 async function writeTested(settings, test) {
-    onlyOneSave();
+    if (trial) throw Object.assign(new Error('Another save of the archive settings is being tested just now, so this one was not saved. Try again in a few seconds.'), { status: 409 });
     const before = { settings: read(), note: file.note() }, { kept } = file.entry, ours = JSON.parse(JSON.stringify(settings));
     const undo = file.save(settings);
     trial = before;
@@ -247,5 +244,5 @@ async function writeTested(settings, test) {
     } finally { trial = null; }
 }
 
-module.exports = { read, forRun, onlyOneSave, note, validate, write, writeTested, DEFAULTS, LIMITS, FILE_NAME, EXPORT_ONLY_AUTOMATIC };
+module.exports = { read, forRun, note, validate, write, writeTested, DEFAULTS, LIMITS, FILE_NAME, EXPORT_ONLY_AUTOMATIC };
 // <Jun Kai end>
