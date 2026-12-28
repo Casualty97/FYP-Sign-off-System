@@ -129,6 +129,11 @@ function optionalBool(value, fallback, field) {
     return value;
 }
 
+// Only a save tests a folder and says why it is refused
+function onlySavedFolder(body) {
+    if (body.folder !== undefined) throw httpError(400, 'An archive goes into the folder that is saved in the settings. Save the folder there first.', 'folder');
+}
+
 // Request body -> archive criteria. Dates are 'YYYY-MM-DD': records submitted before the start of that Singapore day.
 function parseCriteria(body, settings) {
     const b = body && typeof body === 'object' ? body : {};
@@ -293,7 +298,7 @@ router.put('/settings', auth.requireAuth, auth.requireAdmin, async (req, res) =>
         settingsStore.write(settings);
         logAudit('VISITOR_ARCHIVE_SETTINGS', req.session.user.username, 'visitor_archive', 'settings', req);
         folderTest.note(tested);
-        const report = await folderTest.savedReport(), folder = { ...report, testedNow: !tested.problem, notTested: report.problem ? null : tested.problem };
+        const report = await folderTest.savedReport(), folder = { ...report, testedNow: !tested.problem, made: Boolean(tested.made), notTested: report.problem ? null : tested.problem };
         if (!expiring.length) return res.json({ success: true, settings, warnings, folder });
         const expired = await runner.expireFiles(settings.keepFiles, now, req.session.user.username, req);
         viewCache = null;
@@ -317,7 +322,7 @@ router.post('/settings/review', auth.requireAuth, auth.requireAdmin, (req, res) 
 router.post('/folder-check', auth.requireAuth, auth.requireAdmin, async (req, res) => {
     try {
         const { folder, saved } = req.body || {};
-        if (saved !== true) return res.json({ success: true, folder: await folderTest.look(folder) });
+        if (saved !== true) return res.json({ success: true, folder: await folderTest.lookTyped(folder) });
         const { settings, problem } = settingsStore.forRun();
         if (problem) throw httpError(503, problem);
         const tested = await folderTest.tryFolder(settings.folder);
@@ -331,9 +336,9 @@ router.post('/preview', auth.requireAuth, auth.requireAdmin, async (req, res) =>
     try {
         const settings = settingsStore.read();
         const criteria = parseCriteria(req.body, settings);
+        onlySavedFolder(req.body);
         const result = await runner.preview(criteria);
-        const requested = req.body && typeof req.body.folder === 'string' && req.body.folder.trim() ? req.body.folder : settings.folder;
-        const folder = await folderTest.look(requested);
+        const folder = await folderTest.look(settings.folder);
         res.json({ success: true, ...result, freeBytes: folder.freeBytes });
     } catch (error) { fail(res, error, 'preview'); }
 });
@@ -345,8 +350,7 @@ router.post('/runs', auth.requireAuth, auth.requireAdmin, async (req, res) => {
         if (problem) throw httpError(503, problem);
         const criteria = parseCriteria(body, settings);
         const deleteAfter = optionalBool(body.deleteAfter, settings.deleteAfterArchive, 'deleteAfter');
-        // no path of a request is written into: only a save tests a folder and says why it is refused
-        if (body.folder !== undefined) throw httpError(400, 'An archive goes into the folder that is saved in the settings. Save the folder there first.', 'folder');
+        onlySavedFolder(body);
         await checkPassword(req, body.password, 'run');
         // a run waits for its folder as long as it takes, so none is started on a drive that hangs
         const folder = await folderTest.look(settings.folder, true);

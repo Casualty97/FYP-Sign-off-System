@@ -23,6 +23,8 @@ const REFUSED = 'The server cannot write into D:\\Archives (EPERM). Choose anoth
 const look = (folder, more) => ({ path: folder || 'C:\\kiosk\\archives', isDefault: !folder, exists: true, writable: true, willCreate: false, freeBytes: 12 * GB, totalBytes: 100 * GB, problem: null, ...more });
 const missing = { exists: false, writable: false, willCreate: true };
 const saved = (folder, more) => look(folder, { saved: true, testedAt: AT, ...more });
+// a typed folder: the server only asks its drive
+const typed = (folder, more) => ({ path: folder, isDefault: false, drive: folder.slice(0, 3), exists: null, writable: null, willCreate: null, freeBytes: 12 * GB, totalBytes: 100 * GB, problem: null, ...more });
 const settingsWith = (folder) => ({
     feedback: { enabled: true, keep: { amount: 12, unit: 'months' } }, lostFound: { enabled: true, keep: { amount: 12, unit: 'months' }, onlyResolved: false },
     includePhotos: true, deleteAfterArchive: true, leaves: 'keep', folder, keepFiles: { amount: 0, unit: 'years' },
@@ -93,8 +95,9 @@ const statusOf = (folder) => {
     page.ctx.vaRenderFolderStatus(folder);
     return page.status();
 };
-const NOT_CHECKED = ['muted Not checked', 'Press Check folder to look at this folder. It is tested when you save.'];
+const NOT_CHECKED = ['muted Not checked', 'Press Check folder to see how much room is free. The folder is tested when you save.'];
 const READY = ['ok Ready', `The server last wrote a file here on 26 Dec 2026, 5:08 pm. ${ROOM}`];
+const DRIVE = (letter) => ['info Not tested yet', `The drive ${letter}:\\ is there. ${ROOM} The folder is tested when you save.`];
 const FOUND = ['info Found', `The folder is there. ${ROOM} It is tested when you save.`];
 
 test('every state of the folder has its own words', () => {
@@ -109,6 +112,9 @@ test('every state of the folder has its own words', () => {
         [saved('D:\\Archives', { ...missing, testedAt: null }), 'muted Not tested yet', `The folder is not there yet. ${ROOM} Press Check folder to test it.`],
         // it was tested, and somebody deleted it after that
         [saved('D:\\Archives', missing), 'muted Not tested yet', `The folder is not there any more. ${ROOM} Press Check folder to test it.`],
+        [typed('D:\\Archives'), ...DRIVE('D')],
+        [typed('D:\\Archives', { freeBytes: null, totalBytes: null }), 'info Not tested yet', 'It is not known how much room is free on the drive D:\\. The folder is tested when you save.'],
+        [typed('D:\\Archives', { problem: 'The drive D:\\ is not there.' }), 'down Problem', 'The drive D:\\ is not there.'],
         [look('D:\\Archives'), ...FOUND],
         [look('D:\\Archives', missing), 'info Will be created', `The folder is not there yet. ${ROOM} It is tested when you save.`],
         [look(''), 'info Found', `Default folder. The folder is there. ${ROOM} It is tested when you save.`],
@@ -141,19 +147,19 @@ test('opening the page only asks, and says when the server last wrote into the s
     assert.deepEqual((await opened('', {}, saved('', { testedAt: null }))).status(), ['muted Not tested yet', `Default folder. The folder is there. ${ROOM} Press Check folder to test it.`]);
 });
 
-test('a typed folder is only looked at, and never Ready', async () => {
-    const page = await opened('D:\\Archives', { [CHECK]: [{ success: true, folder: look('E:\\Refuses') }, { success: true, folder: look('') }] });
+test('a typed folder is not tested yet, and never Ready', async () => {
+    const page = await opened('D:\\Archives', { [CHECK]: [{ success: true, folder: typed('E:\\Refuses') }, { success: true, folder: look('') }] });
     page.type('E:\\Refuses ');
     assert.deepEqual(page.status(), NOT_CHECKED);
     await page.do('vaCheckFolder');
     assert.deepEqual(page.asked(CHECK), [{ folder: 'E:\\Refuses' }]);
-    assert.deepEqual(page.status(), FOUND);
+    assert.deepEqual(page.status(), DRIVE('E'));
     await page.load();
-    assert.deepEqual(page.status(), FOUND, 'a refresh keeps the answer');
+    assert.deepEqual(page.status(), DRIVE('E'), 'a refresh keeps the answer');
     page.type('D:\\Archives');
     assert.deepEqual(page.status(), READY, 'the saved one is typed again');
     page.type('E:\\Refuses');
-    assert.deepEqual(page.status(), FOUND);
+    assert.deepEqual(page.status(), DRIVE('E'));
     // the default folder is not the saved one here
     await page.do('vaUseDefaultFolder');
     assert.deepEqual(page.asked(CHECK)[1], { folder: '' });
@@ -231,7 +237,10 @@ test('a save that worked says that a test file was written, and shows the folder
         [{ expired: { count: 1200 } }, 'Archive settings saved. 1,200 archive files deleted. A test file was written into the archive folder.'],
         // a server from before this change says nothing about the folder, so neither does the page
         [{ folder: undefined }, 'Archive settings saved.'],
-        [{ folder: saved('E:\\New', { testedNow: false }) }, 'Archive settings saved.']
+        [{ folder: saved('E:\\New', { testedNow: false }) }, 'Archive settings saved.'],
+        // a wrong letter in the name would make a new folder, so the message says that one was made and where
+        [{ folder: saved('E:\\New', { testedNow: true, made: true }) }, 'Archive settings saved. The archive folder was not there, so the server made it: E:\\New'],
+        [{ folder: saved('E:\\New', { testedNow: true, made: false }) }, 'Archive settings saved. A test file was written into the archive folder.']
     ]) {
         const page = await opened('D:\\Archives', { [SETTINGS]: answer(more), [OVERVIEW]: [overview('D:\\Archives'), () => new Promise(() => {})] });
         await saveFolder(page, 'E:\\New');
@@ -264,10 +273,10 @@ test('settings that are kept while the server could not test the folder: the mes
 });
 
 test('a refused folder stays in the box with the reason, through every refresh', async () => {
-    const page = await opened('C:\\Old', { [CHECK]: { success: true, folder: look('D:\\Archives') }, [SETTINGS]: { status: 400, success: false, field: 'folder', error: REFUSED } });
+    const page = await opened('C:\\Old', { [CHECK]: { success: true, folder: typed('D:\\Archives') }, [SETTINGS]: { status: 400, success: false, field: 'folder', error: REFUSED } });
     page.type('D:\\Archives');
     await page.do('vaCheckFolder');
-    assert.deepEqual(page.status(), FOUND);
+    assert.deepEqual(page.status(), DRIVE('D'));
     await page.do('vaSaveSettings');
     const stays = () => assert.deepEqual([page.part('va-folder').value, page.status()], ['D:\\Archives', ['down Problem', `${REFUSED}.`]]);
     stays();
@@ -336,7 +345,7 @@ test('files on a drive that did not answer are neither kept nor missing, on the 
 });
 
 test('the words are plain: no dashes and nothing half filled in', () => {
-    const reports = [null, { checking: true }, saved(''), saved('D:\\Archives', { testedAt: null }), saved('', missing), look(''), look('D:\\Archives', missing)];
+    const reports = [null, { checking: true }, saved(''), saved('D:\\Archives', { testedAt: null }), saved('', missing), look(''), look('D:\\Archives', missing), typed('D:\\Archives'), typed('D:\\Archives', { freeBytes: null })];
     for (const text of reports.map((report) => statusOf(report).join(' '))) assert.doesNotMatch(text, /[\u2010-\u2015]|\w-\w|undefined|NaN|null/, text);
 });
 // <Jun Kai end>

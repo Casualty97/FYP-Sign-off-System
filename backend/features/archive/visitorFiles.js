@@ -53,6 +53,8 @@ function isInside(child, parent) {
 
 // The drive of a folder: a letter, or a share in the network. where: path.win32 in the tests
 const driveOf = (folder, where = path) => where.parse(where.resolve(folder)).root.toUpperCase();
+// Every drive that a PC can have. Linux has one tree
+const allDrives = (windows = IS_WINDOWS) => (windows ? Array.from('ABCDEFGHIJKLMNOPQRSTUVWXYZ', (letter) => `${letter}:\\`) : ['/']);
 
 // Read when called (the unit tests point paths.UPLOADS at a temp folder)
 const servedFolders = () => [paths.FRONTEND, paths.ASSETS, paths.UPLOADS];
@@ -209,7 +211,7 @@ function pickArchiveName(folder, now, taken = [], onDisk = null) {
 }
 
 module.exports = {
-    DEFAULT_FOLDER, isTemporary, resolveUploadPath, folderTextProblem, folderProblem, folderRealProblem, checkFolder, prepareFolder,
+    DEFAULT_FOLDER, allDrives, isTemporary, resolveUploadPath, folderTextProblem, folderProblem, folderRealProblem, checkFolder, prepareFolder,
     pathExists, isInside, driveOf, nameProblem, photoEntryName, planPhotos, pickArchiveName, csvCell, toCsv
 };
 // <Jun Kai end>

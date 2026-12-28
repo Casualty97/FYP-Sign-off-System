@@ -908,8 +908,8 @@ async function vaPutSettings(settings, password) {
         vaFillForm(vaData.settings);
         vaData.folder = data.folder;
         vaRenderFolderStatus(data.folder);
-        const { problem, testedNow, notTested } = data.folder || {};
-        const tested = notTested ? ` ${notTested}` : problem ? ' The archive folder has a problem, see Storage.' : testedNow ? ' A test file was written into the archive folder.' : '';
+        const { problem, testedNow, notTested, made } = data.folder || {};
+        const tested = notTested ? ` ${notTested}` : problem ? ' The archive folder has a problem, see Storage.' : made ? ` The archive folder was not there, so the server made it: ${data.folder.path}` : testedNow ? ' A test file was written into the archive folder.' : '';
         const text = `Archive settings saved.${expired ? ` ${vaPlural(expired, 'archive file')} deleted.` : ''}${tested}`;
         showNotification(text, problem || notTested ? 'warning' : 'success');
         vaAnnounce(text);
@@ -1061,11 +1061,12 @@ function vaRenderFolderStatus(folder) {
     const start = f.isDefault ? 'Default folder. ' : '';
     const free = f.freeBytes === null || f.freeBytes === undefined ? '' : ` ${vaBytes(f.freeBytes)} free of ${vaBytes(f.totalBytes)}.`;
     const seen = `${start}The folder is ${f.exists ? 'there' : f.testedAt ? 'not there any more' : 'not there yet'}.${free}`;
-    let state = ['muted', 'Not checked', 'Press Check folder to look at this folder. It is tested when you save.'];
+    let state = ['muted', 'Not checked', 'Press Check folder to see how much room is free. The folder is tested when you save.'];
     if (f.checking) state = ['muted', 'Checking', 'Checking the folder can take a few seconds.'];
     else if (f.problem) state = ['down', 'Problem', vaSentence(f.problem)];
     else if (f.saved && f.exists && f.testedAt) state = ['ok', 'Ready', `${start}The server last wrote a file here on ${vaDateTime(f.testedAt)}.${free}`];
     else if (f.saved) state = ['muted', 'Not tested yet', `${seen} Press Check folder to test it.`];
+    else if (f.drive) state = ['info', 'Not tested yet', `${free ? `The drive ${f.drive} is there.${free}` : `It is not known how much room is free on the drive ${f.drive}.`} The folder is tested when you save.`];
     else if (folder) state = ['info', f.exists ? 'Found' : 'Will be created', `${seen} It is tested when you save.`];
     // the box is a live region: rewriting the same words on every refresh would read them out again
     const key = state.join('|');
@@ -1090,7 +1091,7 @@ function vaFolderEdited() {
     vaShowFolder();
 }
 
-// A typed folder is only looked at. For the saved one no path is sent: the server writes a test file into its own saved folder
+// For a typed folder the server only looks at its drive. For the saved one no path is sent: the server writes a test file into its own saved folder
 async function vaCheckFolder() {
     const input = document.getElementById('va-folder');
     const button = document.getElementById('va-folder-check');

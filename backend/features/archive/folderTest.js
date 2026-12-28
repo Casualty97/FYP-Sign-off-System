@@ -1,6 +1,6 @@
 // Owner: Role 3, Jun Kai.
 // Can the server write into the archive folder? Windows says yes for every folder until a file is really written, so the saved
-// folder and a new one are tested with a small file. A typed folder is only looked at. A drive that hangs holds nobody up.
+// folder and a new one are tested with a small file. For a typed folder only its drive is asked. A drive that hangs holds nobody up.
 // <Jun Kai start>
 const fs = require('fs');
 const os = require('os');
@@ -16,7 +16,8 @@ const MB = 1024 * 1024;
 const MIN_FREE = 50 * MB; // a run needs that much besides its own size
 const SILENT = `did not answer within ${LIMIT_MS / 1000} seconds. A drive that was asleep can need a moment, so try again.`;
 const formatSize = (bytes) => (bytes < MB ? `${Math.max(1, Math.round(bytes / 1024))} KB` : bytes < 1024 * MB ? `${(bytes / MB).toFixed(1)} MB` : `${(bytes / (1024 * MB)).toFixed(1)} GB`);
-const tooFull = (folder, free) => (free !== null && free < MIN_FREE ? `Only ${formatSize(free)} is free on the drive of ${folder}. An archive needs at least ${MIN_FREE / MB} MB.` : null);
+const driveWords = (folder) => (path.dirname(folder) === folder ? `drive ${folder}` : `drive of ${folder}`);
+const tooFull = (folder, free) => (free !== null && free < MIN_FREE ? `Only ${formatSize(free)} is free on the ${driveWords(folder)}. An archive needs at least ${MIN_FREE / MB} MB.` : null);
 const targetOf = (folder) => (folder ? path.resolve(folder) : files.DEFAULT_FOLDER);
 const savedTarget = () => targetOf(settingsStore.read().folder);
 
@@ -33,7 +34,7 @@ function laneOf(folder) {
 }
 async function inTime(folder, work, limit = LIMIT_MS) {
     const name = laneOf(folder), lane = lanes.get(name) || { last: Promise.resolve(), stuck: false }, job = { began: false, over: false };
-    const silent = () => Object.assign(new Error(`The drive of ${folder} ${SILENT}`), { late: true, began: job.began });
+    const silent = () => Object.assign(new Error(`The ${driveWords(folder)} ${SILENT}`), { late: true, began: job.began });
     if (lane.stuck) throw silent();
     const others = [...lanes].filter(([, one]) => one.stuck).map(([, one]) => one.at);
     if (others.length > 2) throw Object.assign(new Error(`The server still waits for an answer from ${others.join(', ')}. Try again in a minute.`), { late: true, began: false });
@@ -57,7 +58,7 @@ async function askAll(folders, work) {
 }
 const isGone = ({ code }) => ['ENOENT', 'ENOTDIR'].includes(code);
 
-// What the page shows about a folder. Writes nothing. A \\server\share is refused by its text and never asked. forRun: a folder that
+// What the page shows about the saved folder and the default one. Writes nothing. A \\server\share is refused by its text and never asked. forRun: a folder that
 // was saved before the rule about names still gets its archives
 async function look(folder, forRun = false) {
     const text = typeof folder === 'string' ? folder.trim() : '', target = targetOf(text);
@@ -68,6 +69,23 @@ async function look(folder, forRun = false) {
         const report = await inTime(target, () => files.checkFolder(text));
         return { ...report, problem: report.problem || tooFull(target, report.freeBytes) };
     } catch (error) { return refused(error.message); }
+}
+
+// A folder that somebody typed. It only chooses one of the drives in the list of the server, and the disk is asked about that drive alone.
+// So nobody can find out here which files and folders this PC has. The folder itself is asked for when it is saved
+async function lookTyped(folder) {
+    const text = typeof folder === 'string' ? folder.trim() : '';
+    if (!text) return look('');
+    const problem = files.folderProblem(text) || files.nameProblem(text), drive = problem ? null : files.allDrives().find((one) => one === files.driveOf(text)) || null;
+    const report = { path: text, isDefault: false, drive, exists: null, writable: null, willCreate: null, freeBytes: null, totalBytes: null, problem };
+    if (!drive) return { ...report, problem: problem || 'Choose a folder on a drive of this PC.' };
+    try {
+        const { bavail, blocks, bsize } = await inTime(drive, () => fs.promises.statfs(drive));
+        return { ...report, freeBytes: bavail * bsize, totalBytes: blocks * bsize, problem: tooFull(drive, bavail * bsize) };
+    } catch (error) {
+        // another error: the free room is not known, and that is no problem of the folder
+        return { ...report, problem: error.late ? error.message : isGone(error) ? `The drive ${drive} is not there. Connect it and try again, or choose a folder on another drive.` : null };
+    }
 }
 
 // For staff. The code is for the person who looks after the kiosk
@@ -114,16 +132,18 @@ async function prepare(target, gone, job = {}) {
 // null, place says that no archive may be there, folder and error are for note()
 async function tryFolder(folder) {
     const target = targetOf(folder), name = files.nameProblem(folder);
-    let place = null;
+    let place = null, made = false;
     if (name) return { problem: name };
     const gone = await goneFolders().catch(() => null);
     if (!gone) return { problem: 'The folder could not be tested, because the database did not answer. Try again in a minute.' };
     try {
         const free = await inTime(target, async (job) => {
             place = await files.folderRealProblem(folder);
-            return place ? null : prepare(target, gone, job);
+            if (place) return null;
+            made = !await files.pathExists(target);
+            return prepare(target, gone, job);
         });
-        return place ? { problem: place, place: true } : { problem: tooFull(target, free), folder: target };
+        return place ? { problem: place, place: true } : { problem: tooFull(target, free), folder: target, made };
     } catch (error) {
         if (error.late && !error.began) return { problem: error.message }; // nothing was tried
         return { problem: error.late ? error.message : `The server could not use the folder ${target}: ${whyNot(target, error)}`, folder: target, error };
@@ -173,5 +193,5 @@ async function filesThere(list) {
 }
 const folderThere = (folder, limit) => inTime(folder, () => files.pathExists(folder), limit);
 
-module.exports = { MIN_FREE, formatSize, inTime, goneFolders, prepare, look, tryFolder, testNew, note, savedReport, filesThere, folderThere };
+module.exports = { MIN_FREE, formatSize, inTime, goneFolders, prepare, look, lookTyped, tryFolder, testNew, note, savedReport, filesThere, folderThere };
 // <Jun Kai end>
