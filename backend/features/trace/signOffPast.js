@@ -22,11 +22,12 @@ const ROUND_MS = 20 * 1000;             // a health round has one time for all i
 const ROUNDED_MS = 500;                 // a row has whole seconds
 // How old the answer of a check of the mail login can be. One that is due takes an answer of the last 5 minutes again, and a round in
 // between saves what a page got since the round before (healthRecorder.js), which is at most 30 minutes, because then it is due. A
-// check that came without the other ones of its round has no round before it, and there the interval of the settings counts.
+// check that came without the other ones of its round has no round before it, and there the interval of the settings counts. Every
+// round has a row of the kiosk server. A slow database is asked again alone, and that is no round.
 // checks.js is read when it is asked for, because that file brings the mail service along
 const MAIL_EVERY_MS = 30 * MIN;
 function mailAges(health) {
-    const times = [...new Set((health || []).filter((r) => r.key !== MAIL).map((r) => r.t))], every = (Number(settings.read().healthEverySeconds) || 0) * SEC;
+    const times = [...new Set((health || []).filter((r) => r.key === 'kiosk').map((r) => r.t))], every = (Number(settings.read().healthEverySeconds) || 0) * SEC;
     return (t) => {
         const since = times.includes(t) ? t - Math.max(...times.filter((x) => x < t)) : every;
         return Math.max(require('../health/checks').EMAIL_CACHE_MS, Math.min(since, MAIL_EVERY_MS));
