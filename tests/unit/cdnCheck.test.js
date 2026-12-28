@@ -65,9 +65,9 @@ test('a release is only made from main, after a look whether CI passed, and thre
     assert.match(lines.find((line) => line.startsWith('if: (github.event_name')), /^if: \(github\.event_name == 'workflow_dispatch' && github\.ref == 'refs\/heads\/main'\) \|\| \(github\.event\.workflow_run\.conclusion == 'success' && /);
     const look = at('- name: Did CI pass for this commit on main?');
     assert.ok(look > 0 && look < at('build-package.js') && look < at('gh release create'));
-    // the look has no condition of its own and may not be let through
+    // the look has no condition of its own and may not be let through: only the first try of the checkout may fail
     assert.equal(lines[look + 1], 'shell: bash');
-    assert.ok(!lines.some((line) => line.startsWith('continue-on-error')));
+    assert.deepEqual(lines.flatMap((line, i) => (line.includes('continue-on-error') ? [i] : [])), [at('- id: checkout-first-try') + 3]);
     assert.ok(lines.slice(look).some((line) => line.includes('head_sha=$SHA&branch=main&event=push&status=success')));
     // the look waits for the workflow with the name of ci.yml, and a draft never counts as a release
     assert.ok(lines.includes(`workflows: [${workflow('ci.yml').find((line) => line.startsWith('name: ')).slice(6)}]`));
