@@ -29,6 +29,7 @@ function openSignOff(link, away) {
     if (!incidentsPageOpen()) return; // this role may not open the page, and showPage said so
     const { key, part, id } = rfParts(link), sheet = document.getElementById('mt-journey');
     rf.cameAt = Date.now();
+    if (rf.from?.key === key) rf.from = null; // back at that sign off, also by the Back key: the panel of the incident needs no way back any more
     const here = !!sheet && sheet.open && !sheet.classList.contains('is-closing') && !!rf.openId && rf.key === key;
     rfAddress({ ...(history.state || { signOffAway: !!away }), ...(here && part ? { overSheet: true } : {}) }, 'signoff=' + link); // showPage wrote the name of the page there
     if (here && part) { rfOver(part, id); return; }

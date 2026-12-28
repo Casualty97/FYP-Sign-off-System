@@ -325,6 +325,16 @@ test('from the file on to the fault panel, and back from there to the fault in t
         await page.press('[data-act="to-signoff"]');
         assert.deepEqual([page.seen(), page.hash(), page.key(), page.inner.scrollTop, page.open()], ['sheet', '#signoff=41', key, 480, ['part-then', 'part-after']]);
     }
+    // left with the Back key the way is used too: the same incident opened from the list of the page later has no sign off behind it
+    await p.press(`[data-rf="${key}"]`);
+    await p.press('[data-act="to-panel"]');
+    assert.equal(back(p), true);
+    await p.move(-1);
+    assert.deepEqual([p.seen(), p.key()], ['sheet', key]);
+    await p.escape();
+    p.run('miShowFault(2)');
+    await settle();
+    assert.deepEqual([p.seen(), p.ids['mt-f-foot'].innerHTML.includes('Back to the sign off')], ['panel 2', false]);
     // an incident link that somebody copied has no sign off behind it
     const r = browser((await world()).cards, { hash: '#incident=2' });
     r.run('reopenAdminPageFromAddress()');
