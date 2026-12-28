@@ -765,6 +765,14 @@ router.post('/submit-feedback', requestLimit.kioskForms, async (req, res) => {
             responseData.data.combinedEmailQueued = true;
         }
         
+        // <Jun Kai start> a second tap without a name: what is saved can be the sign off of somebody else
+        if (result.anybody) {
+            result.entry.trace?.answered(responseData); // the row of the first try still learns whether an email is due
+            res.status(409);
+            Object.assign(responseData, { success: false, message: openSignOffs.ALREADY_SAVED });
+            delete responseData.data;
+        }
+        // <Jun Kai end>
         if (!openSignOffs.firstThanks(result)) return res.json(responseData); // <Jun Kai/> one more tap: the walls and the email are done
         // The save is committed before the kiosk shows success.
         res.json(responseData);
@@ -774,6 +782,7 @@ router.post('/submit-feedback', requestLimit.kioskForms, async (req, res) => {
         } catch (error) {
             console.warn('Tree screens not told of the new feedback:', error.message);
         }
+        if (result.entry && (!shouldQueueEmail || !await openSignOffs.emailIsDue(result.feedbackId, userData, db.getInTime, sendingAgain))) return; // <Jun Kai/> a second tap: staff can have sent it
 
         // Send combined visitor email AFTER database is committed.
         if (shouldQueueEmail && result && result.feedbackId) {
@@ -782,6 +791,7 @@ router.post('/submit-feedback', requestLimit.kioskForms, async (req, res) => {
             console.debug(`📧 Starting thank-you email for ${emailForLog(userData.email)}...`); // <Jun Kai/>
 
             setImmediate(async () => {
+                let wentOut = false; // <Jun Kai/>
                 try {
                     const emailResult = await emailService.sendThankYouEmail(
                         userData.name,
@@ -803,6 +813,7 @@ router.post('/submit-feedback', requestLimit.kioskForms, async (req, res) => {
                             treeLeafMessage: 'Your virtual leaf has been added to the RP Xperience Centre digital tree.'
                         }
                     );
+                    wentOut = emailResult.success; // <Jun Kai/>
 
                     if (emailResult.success) {
                         console.log(`✅ Thank-you email sent to ${emailForLog(userData.email)}`); // <Jun Kai/>
@@ -824,6 +835,8 @@ router.post('/submit-feedback', requestLimit.kioskForms, async (req, res) => {
                     }
                 } catch (emailError) {
                     console.error(`❌ Thank-you email exception:`, emailError.message);
+                } finally {
+                    if (result.entry) againIn(result.feedbackId, wentOut); // <Jun Kai/> a second tap: from now on staff can send it
                 }
             });
         }
@@ -895,8 +908,14 @@ router.post('/send-email', auth.requireAuth, async (req, res) => { // <Jun Kai/>
 // <Jun Kai start> signed-in admins only. "Send the email again" on the journey sheet (frontend/admin/js/maintenanceSignOff.js)
 // refused: nothing was sent, and error is a sentence for staff. Without it nobody knows whether it was sent, and error is what
 // the mail server said, which can hold the address of the visitor
-const sendingAgain = new Set(); // the records whose email is on its way or went out in the last 2 minutes, so a second press or a second PC does not send another one
+const sendingAgain = new Map(); // the records whose email is on its way (false) or went out in the last 2 minutes (true), so a second press or a second PC does not send another one
 const AGAIN_MS = 2 * 60 * 1000;
+// the email of this record has ended: one that failed can be sent again at once
+function againIn(id, wentOut) {
+    if (!wentOut) return sendingAgain.delete(id);
+    sendingAgain.set(id, true);
+    return setTimeout(() => sendingAgain.delete(id), AGAIN_MS).unref();
+}
 router.post('/feedback/:id/retry-email', auth.requireAuth, async (req, res) => {
     const refuse = (status, why) => res.status(status).json({ success: false, refused: true, error: `${why}, so nothing was sent.` });
     // <Jun Kai end>
@@ -926,7 +945,7 @@ router.post('/feedback/:id/retry-email', auth.requireAuth, async (req, res) => {
         }
         // <Jun Kai start>
         if (sendingAgain.has(feedback.id)) return res.status(409).json({ success: false, refused: true, error: 'Another try is running, or one went out in the last 2 minutes, so it was not sent a second time.' });
-        sendingAgain.add(feedback.id); // before the next wait, so a press at the same moment is refused
+        sendingAgain.set(feedback.id, false); // before the next wait, so a press at the same moment is refused
         const stop = await require('../trace/signOffNow').noResend(feedback).catch((error) => {
             console.error('❌ An email was not sent again, because the first try could not be read:', error.code || error.name);
             return [500, 'Whether an email went out already could not be read'];
@@ -1015,8 +1034,7 @@ router.post('/feedback/:id/retry-email', auth.requireAuth, async (req, res) => {
             });
         } finally {
             // <Jun Kai start>
-            if (wentOut) setTimeout(() => sendingAgain.delete(feedback.id), AGAIN_MS).unref();
-            else sendingAgain.delete(feedback.id);
+            againIn(feedback.id, wentOut);
             // <Jun Kai end>
         }
     });

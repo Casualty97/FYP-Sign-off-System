@@ -294,13 +294,13 @@ function mtPaint() {
     if (!mt.built || !incidentsPageOpen()) return;
     const E = mt.el, o = mt.failed ? null : mt.overview, v = mtVerdict();
     // the band is read out when it changes, so it is only written when the words changed
-    let said = typeof mtBandExtra === 'function' ? mtBandExtra(v) : { text: v.text, sub: escapeHtml(v.sub || '') };
+    let said = typeof mtBandExtra === 'function' ? mtBandExtra(v) : { text: v.text, sub: escapeHtml(maintenanceVerdict.lineOf(v, v.sub, v.real)) };
     // a new overview can end the panel or change its state
     mt.localMode = maintenanceLocal.judge(mt.localMode, mt.localVotes, mtLocalSigns());
     // while the database does not work, a path check that passed before it stopped must not read as all working
     const down = maintenanceLocal.band(v, said, mt.local, mt.localMode);
-    if (down) said = { text: down.text, sub: escapeHtml(down.lead) + (said.sub ? ' ' + said.sub : ''), pill: down.pill, tone: down.s };
-    E.band.dataset.s = down ? down.s : said.s || v.s;
+    if (down) said = { text: down.text, sub: [escapeHtml(down.lead), said.beside || said.sub].filter(Boolean).join(' '), pill: down.pill, tone: down.s };
+    E.band.dataset.s = down ? down.s : said.s || (v.grey && v.s === 'ok' ? 'off' : v.s);
     const icon = down ? down.icon : said.icon || v.icon;
     mtQ('.mt-band-ic', E.band).innerHTML = uiIcon(icon === 'check' ? 'tick' : icon, 27);
     // an open incident that the sentence does not name shows as a pill at the end of the band, in amber
@@ -359,7 +359,9 @@ function mtPaint() {
     mtLocalPaint();
     mt.band = { v, said, down };
     mtPaintBandAct();
-    if (mt.loaded) mtPaintDot(down ? { ...v, s: down.s, base: down.s, dot: down.dot, pill: down.pill, text: down.text } : v);
+    // the line of a warning belongs to its sentence, so beside the database the sign offs are told as a sentence of their own
+    const told = down && v.warns ? { sub: '', real: maintenanceVerdict.signOffs(o, Date.now()).text } : {};
+    if (mt.loaded) mtPaintDot(down ? { ...v, s: down.s, base: down.s, grey: false, came: '', dot: down.dot, pill: down.pill, text: down.text, ...told } : v);
     mtLocalSync();
 }
 
@@ -572,13 +574,13 @@ function mtPaintDot(v) {
     const dot = document.getElementById('mt-status');
     if (!dot) return;
     // a fault stays red in the header while its fix runs, until the server answers again
-    const was = dot.dataset.s, s = v.base === 'fixing' ? (v.back ? 'warn' : 'fault') : v.base || v.s;
+    const was = dot.dataset.s, s = v.grey ? 'off' : v.base === 'fixing' ? (v.back ? 'warn' : 'fault') : v.base || v.s;
     dot.hidden = false;
     dot.dataset.s = s;
     document.getElementById('mt-status-word').textContent = v.dot || v.pill;
-    document.getElementById('mt-status-tip').textContent = v.text + ' Click to open Maintenance & Diagnostics.';
+    document.getElementById('mt-status-tip').textContent = [v.text, v.came || v.real].filter(Boolean).join(' ') + ' Click to open Maintenance & Diagnostics.';
     dot.setAttribute('aria-label', 'Maintenance: ' + (v.dot || v.pill) + '. Open Maintenance & Diagnostics');
-    if (typeof dashboardWidgets !== 'undefined') dashboardWidgets.signOff({ s, text: v.text, sub: v.sub || '' });
+    if (typeof dashboardWidgets !== 'undefined') dashboardWidgets.signOff({ s, text: v.text, sub: v.sub || '', real: v.real || '', came: v.came || '', checks: v.checks || '', grey: !!v.grey, unsaved: !!v.warns });
     if (s === 'fault' && was && was !== 'fault') { dot.classList.remove('is-new'); void dot.offsetWidth; dot.classList.add('is-new'); }
 }
 
