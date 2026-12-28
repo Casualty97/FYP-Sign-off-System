@@ -95,7 +95,7 @@ const KIOSK = incident(1, { detector: 'services', kind: 'down', subject: 'kiosk'
 const CPU = incident(2, { detector: 'spike', kind: 'high', subject: 'cpu', severity: 'warn', title: 'CPU at 97 %' }), DISK = incident(3, { detector: 'disk', kind: 'filling', severity: 'warn', signOff: true, title: 'Disk full in 14 days' });
 const TABLET = incident(6, { detector: 'tablets', kind: 'offline', subject: 'Lobby', evidence: { name: 'Lobby' }, title: 'Lobby is offline' }), SLOW = incident(7, { detector: 'services', kind: 'slow', subject: 'database', title: 'Database slow' });
 const stepFault = (subject, state) => incident(4, { detector: 'path', kind: 'fault', subject, evidence: { state }, title: subject + ' (3 checks in a row)' });
-const FAULT_OF = { 'the mail login fails': [stepFault('mail', 'warn')], 'photos fail': [stepFault('save', 'warn')], 'the test sign off fails': [stepFault('save', 'down')], 'the database fails': [stepFault('db', 'down')] };
+const FAULT_OF = { 'the check passed': [stepFault('questions', 'down')], 'the mail login fails': [stepFault('mail', 'warn')], 'photos fail': [stepFault('save', 'warn')], 'the test sign off fails': [stepFault('save', 'down')], 'the database fails': [stepFault('db', 'down')] };
 // answers: what the newest check of the kiosk server found, null: that check is too old
 const SERVER = {
     'the kiosk server works': { answers: true }, 'the kiosk server is down': { answers: false, incident: KIOSK }, 'it is down without an incident': { answers: false },
