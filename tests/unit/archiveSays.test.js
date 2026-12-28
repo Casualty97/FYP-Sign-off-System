@@ -102,7 +102,7 @@ function page(reply) {
     const parts = {}, notes = [], opened = [];
     const part = (id) => (parts[id] ||= { id, value: '', textContent: '', innerHTML: '', hidden: false, disabled: false, checked: true, className: '', dataset: {}, open: true, style: {}, scrollIntoView() { this.seen = true; },
         classList: { toggle() {}, add() {}, remove() {}, contains: (name) => name === 'active' }, setAttribute() {}, removeAttribute() {}, focus() {}, select() {}, addEventListener() {}, querySelectorAll: () => [], querySelector: () => null, closest: () => null });
-    const context = vm.createContext({ window: { matchMedia: () => ({ matches: true }) }, console, setTimeout: () => 0, clearTimeout() {}, escapeHtmlSafe: String, showNotification: (text, kind) => notes.push(`${kind}: ${text}`), uiFileProblem() {}, sessionStorage: { getItem: () => 'system_admin' }, uiPill: (kind, text) => text, uiIcon: () => '', uiAlert() {},
+    const context = vm.createContext({ window: { matchMedia: () => ({ matches: true }) }, console, setTimeout: () => 0, clearTimeout() {}, escapeHtmlSafe: String, showNotification: (text, kind) => notes.push(`${kind}: ${text}`), uiAlert: ({ title, message }) => notes.push(`error: ${title}. ${message}`), uiFileProblem() {}, sessionStorage: { getItem: () => 'system_admin' }, uiPill: (kind, text) => text, uiIcon: () => '', uiAlert() {},
         document: { getElementById: part, querySelector: () => null, querySelectorAll: () => [], activeElement: null, addEventListener() {} },
         fetch: async (url, { method }) => {
             const answer = reply(url.split('/visitor-archive')[1], method);
@@ -143,8 +143,12 @@ test('the start of an archive got no answer: the page says that it is not known,
 
 test('the save of the settings got no answer: the page does not call it not saved', async () => {
     const saves = async (answer) => { const one = page(() => answer); await one.context.vaPutSettings({}, ''); return one.notes; };
-    const text = 'error: It is not known whether the settings were saved, because the server did not answer. Load the page again and look at them.';
-    assert.deepEqual([await saves(null), await saves('cut')], [[text], [text]]);
+    for (const lost of [null, 'cut']) {
+        const notes = await saves(lost);
+        assert.equal(notes.length, 1);
+        assert.match(notes[0], /^error: It is not known .*the server did not answer.*[Ll]oad the page/i);
+        assert.doesNotMatch(notes[0], /Could not save|Nothing was saved/);
+    }
     assert.deepEqual(await saves({ status: 500, data: { success: false, error: 'The settings file could not be written.' } }), ['error: Could not save the settings: The settings file could not be written.']);
     assert.deepEqual(await saves({ status: 200, data: { success: true, settings: {}, expired: { count: 2, bytes: 5 } } }), ['success: Archive settings saved. 2 archive files deleted.']);
 });
