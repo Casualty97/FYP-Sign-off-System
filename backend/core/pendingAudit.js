@@ -9,7 +9,9 @@
 // too) meets its own id there, and then only its file is deleted.
 //
 // A deletion writes its entry before it starts (begin), with the ending .<pid>.begun. The entry with the result takes its
-// place. When the server stops in between, the first one is sent, so the records are not gone without a line.
+// place. When the server stops in between, the first one is sent, so the records are not gone without a line. Never while that
+// server runs: it writes a sign of life on the file every minute. The result always gets its line, also when the first one was
+// sent, because it has an id of its own (otherId).
 //
 // Only a server that called start() uses the folder. Tests and scripts load core/audit.js too and write nothing here.
 // <Jun Kai start>
@@ -34,7 +36,7 @@ const LIMITS = Object.freeze({
     lockSeconds: 4, // for a table that something else has locked. Below answerMs: the database notices a closed connection
     // only when its own wait is over, so without this limit every try would leave one more connection there
     unfinishedMs: MINUTE, // a file that never got its name is looked at when it is older than this
-    begunMs: 30 * MINUTE, // a begun entry of a server that still runs is sent after this. A deletion is long over by then
+    begunMs: 30 * MINUTE, // so long without a sign of life, and the program with the number of that server is another one
     damaged: 100, // set aside files: the newest are kept,
     damagedMs: 30 * DAY, // and none for longer than this
     receiptDays: 30, // how long the database remembers which entries it has
@@ -56,6 +58,8 @@ const refuses = (error) => error.code !== 'ER_DUP_ENTRY'
     && (/^2[23]/.test(String(error.sqlState)) || error.code === 'ER_TRUNCATED_WRONG_VALUE_FOR_FIELD');
 // For steps that may fail now and are done by a later run: another program holds the file, or the other server was first
 const attempt = (step) => { try { step(); return true; } catch { return false; } };
+// The id of the result of a begun entry, and back
+const otherId = (id) => id.replace(/[0-9a-f]/g, (digit) => (15 - parseInt(digit, 16)).toString(16));
 // Does the server that began this entry still run? EPERM: it does, under another user
 const runs = (file) => {
     try { process.kill(Number(file.split('.').at(-2)), 0); return true; } catch (error) { return error.code === 'EPERM'; }
@@ -66,6 +70,7 @@ function createPendingAudit(given = {}) {
         ...LIMITS,
         dir: DIR,
         now: () => Date.now(),
+        up: () => performance.now(), // goes on evenly when the clock of the PC is set
         // a pool of its own with one connection, so entries never wait behind other work and never hold it up
         pool: () => require('./db').sidePool('pending-audit', 1, { connectTimeout: d.connectMs, waitForConnections: false }),
         log: console,
@@ -73,6 +78,8 @@ function createPendingAudit(given = {}) {
     };
     const notKept = { signedIn: 0, open: 0 };
     const refusing = { signedIn: false, open: false }; // the last entry of this kind was not kept, and that was printed
+    const mine = new Set(); // begun entries of this server that have not ended
+    const others = new Map(); // of the other server: { sign, up, ms }, ms: how long it gave no sign of life
     const over = new Set(); // ids of begun entries that are not needed any more, whose files could not be deleted
     const landed = new Set(); // ids the database has, whose files could not be deleted: they are not sent again
     let stopped = null; // the code of the error that ended the last run, null when it got through
@@ -91,8 +98,8 @@ function createPendingAudit(given = {}) {
         try { files = fs.readdirSync(d.dir).sort(); } catch (error) { if (error.code !== 'ENOENT') throw error; }
         files = files.filter((file) => ENTRY.test(nameOf(file)));
         const entries = files.filter((file) => file.length === NAME_LENGTH);
-        const begun = files.filter((file) => file.endsWith('.begun'));
-        const unfinished = files.filter((file) => file.endsWith('.tmp'));
+        const begun = files.filter((file) => file.includes('.begun')); // .tmp too
+        const unfinished = files.filter((file) => file.endsWith('.tmp') && !begun.includes(file));
         // waiting: the names of every entry that is still to be sent, the unfinished files included
         return { entries, unfinished, begun, waiting: [...entries, ...unfinished].map(nameOf).sort(), damaged: files.filter((file) => file.endsWith('.damaged')) };
     }
@@ -106,15 +113,16 @@ function createPendingAudit(given = {}) {
         try { entry = JSON.parse(text); } catch { /* cut off */ }
         const good = entry && entry.id === id && entry.at === Number(time) && typeof entry.action === 'string'
             && [entry.username, entry.targetType, entry.ip, entry.userAgent].every((value) => value === null || typeof value === 'string')
-            && (entry.targetId === null || Number.isInteger(entry.targetId));
+            && (entry.targetId === null || Number.isInteger(entry.targetId)) && [undefined, true].includes(entry.ends);
         return good ? entry : null;
     }
 
     // True when the entry is in a file now, so it reaches the database sooner or later. False: it is counted here and
     // the caller sends it straight to the database, as before. Never throws and never waits for the database.
     // open: the request has no sign in. Such entries get a small share, so a stranger cannot take the places of the rest
-    // id: of the entry that was begun for this action. The database takes an id once, so there are never two rows of it
-    function keep(fields, { open = false, at = d.now(), id = randomUUID() } = {}) {
+    // began: the id of the entry that was begun for this action. ends: this is its result
+    function keep(fields, { open = false, at = d.now(), began = null } = {}) {
+        const id = began ? otherId(began) : randomUUID();
         const who = open ? 'open' : 'signedIn';
         const name = `${String(at).padStart(13, '0')}-${id}.json`;
         let why = null; // why the entry is not kept
@@ -124,7 +132,7 @@ function createPendingAudit(given = {}) {
             else {
                 fs.mkdirSync(d.dir, { recursive: true });
                 // flush: the text is on the disk before the file gets its name
-                writeJsonAtomic(fileOf(name), { id, at, ...fields }, { flush: true });
+                writeJsonAtomic(fileOf(name), { id, at, ...(began && { ends: true }), ...fields }, { flush: true });
             }
         } catch (error) {
             why = codeOf(error);
@@ -148,20 +156,38 @@ function createPendingAudit(given = {}) {
     // end() was never called
     function begin(fields) {
         const at = d.now(), id = randomUUID();
-        const file = fileOf(`${String(at).padStart(13, '0')}-${id}.json.${process.pid}.begun`);
+        const name = `${String(at).padStart(13, '0')}-${id}.json.${process.pid}.begun`, file = fileOf(name);
         try {
             fs.mkdirSync(d.dir, { recursive: true });
             writeJsonAtomic(file, { id, at, ...fields }, { flush: true });
+            mine.add(name);
         } catch (error) {
+            over.add(id); // a part of it can be there
             d.log.warn(`⚠️ The first audit entry of ${fields.action} could not be written on this PC (${codeOf(error)}). When the server stops in the middle now, no line tells of it`);
             return null;
         }
         return {
             id,
             end() {
+                mine.delete(name);
                 try { fs.unlinkSync(file); return true; } catch (error) { if (error.code !== 'ENOENT') over.add(id); return false; }
             }
         };
+    }
+
+    const signOfLife = () => mine.forEach((name) => attempt(() => fs.utimesSync(fileOf(name), new Date(), new Date())));
+
+    // Is the server gone that began this entry? Windows can give its number to another program, which then seems to be that
+    // server: so the sign of life counts too. Time in which this one did not look (the PC slept) counts as one look
+    function isLeft(file) {
+        if (mine.has(file)) return false;
+        if (!runs(file) || Number(file.split('.').at(-2)) === process.pid) return true;
+        let sign;
+        if (!attempt(() => { sign = fs.statSync(fileOf(file)).mtimeMs; })) return false;
+        const last = others.get(file), up = d.up();
+        const ms = last && last.sign === sign ? last.ms + Math.min(up - last.up, 2 * d.everyMs) : 0;
+        others.set(file, { sign, up, ms });
+        return ms >= d.begunMs;
     }
 
     function setAside(file, why) {
@@ -209,6 +235,8 @@ function createPendingAudit(given = {}) {
         await ask(connection, 'START TRANSACTION');
         try {
             await ask(connection, 'INSERT INTO audit_receipts (request_id) VALUES (?)', [entry.id]);
+            // the begun entry of this result is not needed any more. When it is there already, both lines stay
+            if (entry.ends) await ask(connection, 'INSERT IGNORE INTO audit_receipts (request_id) VALUES (?)', [otherId(entry.id)]);
         } catch (error) {
             if (error.code === 'ER_DUP_ENTRY') return false;
             if (error.code !== 'ER_NO_SUCH_TABLE') throw error;
@@ -238,9 +266,10 @@ function createPendingAudit(given = {}) {
             const { entries, unfinished, begun } = list();
             const age = (file) => Math.abs(d.now() - timeOf(file));
             // the result stands in a file of its own already, or the deletion was refused: the first entry goes and is never sent
-            const idOf = (file) => ENTRY.exec(nameOf(file))[2], done = new Set([...entries.map(idOf), ...over]);
+            const idOf = (file) => ENTRY.exec(nameOf(file))[2], done = new Set([...entries.map((file) => otherId(idOf(file))), ...over]);
             for (const file of begun.filter((name) => done.has(idOf(name)))) if (attempt(() => fs.unlinkSync(fileOf(file)))) over.delete(idOf(file));
-            const old = [...unfinished.filter((file) => age(file) >= d.unfinishedMs), ...begun.filter((file) => !done.has(idOf(file)) && (age(file) >= d.begunMs || !runs(file)))];
+            const old = [...unfinished.filter((file) => age(file) >= d.unfinishedMs), ...begun.filter((file) => !done.has(idOf(file)) && isLeft(file))];
+            for (const file of others.keys()) if (!begun.includes(file)) others.delete(file);
             for (const file of [...entries, ...old].sort()) {
                 let entry;
                 try { entry = read(file); } catch { continue; } // held by another program, or already sent by the other server
@@ -292,7 +321,7 @@ function createPendingAudit(given = {}) {
     }
 
     function start() {
-        timer = setInterval(run, d.everyMs);
+        timer = setInterval(() => { signOfLife(); run(); }, d.everyMs);
         timer.unref();
         setImmediate(run); // what waits since this PC last ran
     }

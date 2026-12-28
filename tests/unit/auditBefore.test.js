@@ -8,7 +8,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { spawnSync } = require('node:child_process');
+const { spawn, spawnSync } = require('node:child_process');
 
 for (const name of ['log', 'debug', 'warn', 'error']) console[name] = () => {};
 const { create, request, settle } = require('./helpers/kioskRoutes');
@@ -26,12 +26,13 @@ const auditDb = () => {
     const my = { rows: [], ids: new Set(), away: false };
     let open = null;
     const answer = (sql, values) => {
+        if (/^INSERT IGNORE INTO audit_receipts/.test(sql)) open.also = values[0];
         if (/^INSERT INTO audit_receipts/.test(sql)) {
             if (my.ids.has(values[0])) return Object.assign(new Error('twice'), { code: 'ER_DUP_ENTRY', sqlState: '23000' });
             open = { id: values[0] };
         }
         if (/^INSERT INTO audit_logs/.test(sql)) open.row = `${values[0]} ${values[1]} ${values[2]} ${values[3]}`;
-        if (sql === 'COMMIT') { my.ids.add(open.id); my.rows.push(open.row); }
+        if (sql === 'COMMIT') { my.ids.add(open.id).add(open.also); my.rows.push(open.row); }
         return null;
     };
     my.pool = () => ({ getConnection: (done) => setImmediate(() => (my.away ? done(Object.assign(new Error('away'), { code: 'ECONNREFUSED' }))
@@ -42,6 +43,8 @@ const said = (dir) => (fs.existsSync(dir) ? fs.readdirSync(dir) : []).map((name)
     const entry = JSON.parse(fs.readFileSync(path.join(dir, name), 'utf8'));
     return `${entry.action} ${entry.targetType} ${entry.targetId}${name.endsWith('.begun') ? ', begun' : ''}`;
 });
+// the result has an id of its own that belongs to the one of the first line
+const otherId = (id) => id.replace(/[0-9a-f]/g, (digit) => (15 - parseInt(digit, 16)).toString(16));
 const until = async (done) => { for (const end = Date.now() + 8000; !done(); await settle()) if (Date.now() > end) throw new Error('it did not happen'); };
 
 // One deletion. atCommit() runs when the records go, atPhotos() when their photo is about to go. fail(sql) can refuse a statement
@@ -75,7 +78,7 @@ async function deletion(action, { atCommit, atPhotos, fail = () => null, commit 
     await settle();
     const lines = said(dir), [last = ''] = fs.readdirSync(dir);
     pendingAudit.stop();
-    return { status, lines, sameId: first.slice(14, 50) === last.slice(14, 50), dir, my, pendingAudit, remove: kiosk.remove };
+    return { status, lines, sameId: otherId(first.slice(14, 50)) === last.slice(14, 50), dir, my, pendingAudit, remove: kiosk.remove };
 }
 
 for (const [action, [, , , type]] of Object.entries(WAYS)) {
@@ -115,18 +118,89 @@ test('the server stopped after the deletion: the next one sends the line, once',
 
     // stopped after the result was written and before the first file was gone: one line, and it is the result
     const second = server.begin(fields);
-    server.keep({ ...fields, targetType: 'feedback' }, { id: second.id });
+    server.keep({ ...fields, targetType: 'feedback' }, { began: second.id });
     const left = fs.readdirSync(dir).find((file) => file.endsWith('.begun'));
     fs.renameSync(path.join(dir, left), path.join(dir, left.replace(`.${process.pid}.`, `.${gone}.`)));
     await server.run();
     await until(() => !fs.readdirSync(dir).length);
     assert.deepEqual(my.rows.slice(1), ['DELETE_FEEDBACK staff feedback 9']);
 
-    // a server that hangs for ever keeps no line back for ever
-    server.begin(fields);
-    await createPendingAudit({ dir, pool: my.pool, log: quiet, now: () => Date.now() + 31 * 60 * 1000 }).run();
+    // this server got the number of the one that is gone: the line is not its own, so it goes out
+    const third = server.begin(fields);
+    await createPendingAudit({ dir, pool: my.pool, log: quiet }).run();
     assert.deepEqual([my.rows.length, fs.readdirSync(dir)], [3, []]);
-    assert.equal(begun.end(), false, 'its file is gone already, and that is no fault');
+    assert.deepEqual([begun.end(), third.end()], [false, false], 'its file is gone already, and that is no fault');
+    fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('the clock jumps and the deletion ends well: nobody sends "not known", and the result is there', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'audit-before-')), my = auditDb();
+    const { createPendingAudit } = require('../../backend/core/pendingAudit');
+    const program = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)']); // the other server, which runs
+    const quiet = { log() {}, warn() {} };
+    let ahead = 0, up = 0;
+    const admin = createPendingAudit({ dir, pool: my.pool, log: quiet, now: () => Date.now() + ahead });
+    const kiosk = createPendingAudit({ dir, pool: my.pool, log: quiet, now: () => Date.now() + ahead, up: () => up });
+    const fields = { action: 'DELETE_FEEDBACK', username: 'staff', targetType: 'feedback:not known if deleted', targetId: 9, ip: null, userAgent: null };
+    const only = () => fs.readdirSync(dir)[0];
+    try {
+        const first = admin.begin(fields);
+        ahead = 31 * 60 * 1000;
+        await admin.run();
+        assert.deepEqual([my.rows, fs.readdirSync(dir).length], [[], 1], 'the server that wrote it');
+        const name = only(), its = name.replace(`.${process.pid}.`, `.${program.pid}.`);
+        fs.renameSync(path.join(dir, name), path.join(dir, its));
+        // the other server looks every minute for an hour, and the one that wrote the line gives a sign of life each time
+        for (let minute = 1; minute <= 60; minute++) {
+            up = minute * 60000;
+            fs.utimesSync(path.join(dir, its), new Date(), new Date(Date.now() + minute * 1000));
+            await kiosk.run();
+        }
+        up += 5 * 3600000; // the PC slept
+        await kiosk.run();
+        assert.deepEqual([my.rows, only()], [[], its], 'the other server');
+        fs.renameSync(path.join(dir, its), path.join(dir, name));
+        admin.keep({ ...fields, targetType: 'feedback' }, { began: first.id });
+        first.end();
+        await until(() => !fs.readdirSync(dir).length);
+        assert.deepEqual(my.rows, ['DELETE_FEEDBACK staff feedback 9']);
+
+        // no sign of life for half an hour: another program has the number of the server that is gone
+        const second = admin.begin(fields), file = only();
+        fs.renameSync(path.join(dir, file), path.join(dir, file.replace(`.${process.pid}.`, `.${program.pid}.`)));
+        const looks = async (minutes) => { for (let i = 0; i < minutes; i++) { up += 60000; await kiosk.run(); } };
+        await looks(30);
+        assert.equal(my.rows.length, 1);
+        await looks(1);
+        assert.deepEqual([my.rows.slice(1), fs.readdirSync(dir)], [['DELETE_FEEDBACK staff feedback:not known if deleted 9'], []]);
+        // and when the result comes after all, it gets its line, once
+        for (let i = 0; i < 2; i++) {
+            admin.keep({ ...fields, targetType: 'feedback' }, { began: second.id });
+            await until(() => !fs.readdirSync(dir).length);
+        }
+        assert.deepEqual(my.rows.slice(2), ['DELETE_FEEDBACK staff feedback 9']);
+    } finally { program.kill(); fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('a server that runs writes a sign of life on its first lines, and only on those that did not end', async (t) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'audit-before-')), my = auditDb();
+    my.away = true;
+    const server = require('../../backend/core/pendingAudit').createPendingAudit({ dir, pool: my.pool, everyMs: 20, log: { log() {}, warn() {} } });
+    const fields = { action: 'DELETE_FEEDBACK', username: 'staff', targetType: 'feedback:not known if deleted', targetId: 9, ip: null, userAgent: null };
+    const begun = server.begin(fields), [name] = fs.readdirSync(dir), old = new Date('2026-01-01T00:00:00Z');
+    const signed = () => fs.statSync(path.join(dir, name)).mtimeMs > +old;
+    fs.utimesSync(path.join(dir, name), old, old);
+    server.start();
+    t.after(() => server.stop());
+    await until(signed);
+    fs.utimesSync(path.join(dir, name), old, old);
+    await until(signed);
+    const text = fs.readFileSync(path.join(dir, name));
+    begun.end();
+    fs.writeFileSync(path.join(dir, name), text);
+    fs.utimesSync(path.join(dir, name), old, old);
+    await new Promise((resolve) => { setTimeout(resolve, 100); });
+    assert.equal(fs.existsSync(path.join(dir, name)) && signed(), false);
     fs.rmSync(dir, { recursive: true, force: true });
 });
 
@@ -142,6 +216,39 @@ test('the first line cannot be removed for a while: it goes later, and it is nev
     await server.run();
     assert.deepEqual([my.rows, fs.readdirSync(dir).length], [[], 1], 'the deletion was refused, so no line may say something else');
     held.mock.restore();
+    await server.run();
+    assert.deepEqual([my.rows, fs.readdirSync(dir)], [[], []]);
+    fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('the result is in the database: a first line whose file stayed is not sent after it', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'audit-before-')), my = auditDb();
+    const { createPendingAudit } = require('../../backend/core/pendingAudit');
+    const quiet = { log() {}, warn() {} }, gone = spawnSync(process.execPath, ['-e', '']).pid;
+    const server = createPendingAudit({ dir, pool: my.pool, log: quiet });
+    const fields = { action: 'DELETE_FEEDBACK', username: 'staff', targetType: 'feedback:not known if deleted', targetId: 9, ip: null, userAgent: null };
+    const first = server.begin(fields), [name] = fs.readdirSync(dir), text = fs.readFileSync(path.join(dir, name));
+    server.keep({ ...fields, targetType: 'feedback' }, { began: first.id });
+    await until(() => !fs.readdirSync(dir).length);
+    fs.writeFileSync(path.join(dir, name.replace(`.${process.pid}.`, `.${gone}.`)), text); // the server stopped before it could delete this file
+    await createPendingAudit({ dir, pool: my.pool, log: quiet }).run();
+    assert.deepEqual([my.rows, fs.readdirSync(dir)], [['DELETE_FEEDBACK staff feedback 9'], []]);
+    fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('the first line gets no name and its text stays there: it is never sent while the server runs', async (t) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'audit-before-')), my = auditDb();
+    let ahead = 0;
+    const server = require('../../backend/core/pendingAudit').createPendingAudit({ dir, pool: my.pool, now: () => Date.now() + ahead, log: { log() {}, warn() {} } });
+    const held = () => { throw Object.assign(new Error('held'), { code: 'EIO' }); };
+    t.mock.method(fs, 'renameSync', held);
+    t.mock.method(fs, 'unlinkSync', held);
+    assert.equal(server.begin({ action: 'DELETE_FEEDBACK', username: 'staff', targetType: 'feedback:not known if deleted', targetId: 9, ip: null, userAgent: null }), null);
+    assert.match(fs.readdirSync(dir).join(), /\.begun\.\d+\.tmp$/);
+    ahead = 31 * 60 * 1000;
+    await server.run();
+    assert.deepEqual([my.rows, server.counts().waiting], [[], 0]);
+    t.mock.restoreAll();
     await server.run();
     assert.deepEqual([my.rows, fs.readdirSync(dir)], [[], []]);
     fs.rmSync(dir, { recursive: true, force: true });

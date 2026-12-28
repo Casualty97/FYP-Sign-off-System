@@ -206,7 +206,7 @@ test('the page never advises to put an old key back, because the emails of today
     const { context } = page(() => null);
     const text = vm.runInContext('VA_KEY_ALERT', context);
     assert.doesNotMatch(text, /must be put back/);
-    assert.match(text, /Keep the old key together with this archive\. Do not put it back on this server: the emails that are saved now would not open any more\.$/);
+    assert.match(text, /Keep the old key in a safe place\. Do not put it back on this server: the emails that are saved now would not open any more\.$/);
 });
 
 test('the audit log: a question that was turned off, and a download that failed', () => {

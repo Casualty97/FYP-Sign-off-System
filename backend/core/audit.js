@@ -23,7 +23,7 @@ function logAudit(action, adminUsername, targetType = null, targetId = null, req
     const note = req && begun.get(req);
     // a request without a sign in (a forgotten password) can take only a few of the places for waiting entries
     const open = Boolean(req) && !(req.session && req.session.user);
-    const kept = pendingAudit.keep(entry, { open, at, id: note && note.action === action ? note.id : undefined });
+    const kept = pendingAudit.keep(entry, { open, at, began: note && note.action === action ? note.id : null });
     if (kept) return;
 
     // no started server (a test or a script), or the file could not be written: fire and forget, like the original
