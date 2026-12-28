@@ -142,6 +142,23 @@ function stretchesOf(events) {
     return out;
 }
 
+const WALKS_SQL = 'SELECT UNIX_TIMESTAMP(checked_at) * 1000 AS t, state, run_trigger, steps FROM maintenance_checks WHERE checked_at >= ? AND checked_at <= ? ORDER BY checked_at LIMIT ?';
+const REASONS_SQL = 'SELECT UNIX_TIMESTAMP(checked_at) * 1000 AS t, step_detail FROM maintenance_checks WHERE checked_at >= ? AND checked_at <= ? AND step_detail IS NOT NULL ORDER BY checked_at LIMIT ?';
+// The visitor path checks with the reasons of their steps, from the rows of these two
+function walksOf(walks, reasons) {
+    const detailAt = new Map((reasons || []).map((r) => [ms(r.t), parse(r.step_detail)]));
+    return (walks || []).map((r) => {
+        const t = ms(r.t), steps = stepsOf(r.steps), detail = detailAt.get(t);
+        return { t, known: walkKnownAt(t, steps, detail), state: r.state, trigger: r.run_trigger, steps: withReasons(steps, detail) };
+    });
+}
+// Only the path checks of a stretch. to: until when all of them are here, because the list has a limit
+async function walksBetween(from, to, ask) {
+    const params = [new Date(from), new Date(to), MAX_WALKS], [rows, reasons] = await Promise.all([ask(WALKS_SQL, params), ask(REASONS_SQL, params).catch(() => null)]);
+    const walks = walksOf(rows, reasons);
+    return { walks, to: walks.length < MAX_WALKS ? to : walks[walks.length - 1].t };
+}
+
 // A sign off that is not saved ('down', the database) and a photo that is not ('warn', the server PC) are one incident, and
 // its row only keeps the newest state. The events hold the state as a severity (detector.js RULES.save). A critical one that
 // changes writes no event: it takes the state of a longer row of failed checks (incidents.js mergeIncident), so that is
@@ -211,7 +228,7 @@ async function load(from, to, { saved = null, journeys = twinFeed.between, readE
     const alone = saved ? Promise.resolve().then(() => saved(from, to)).catch(() => null) : Promise.resolve();
     const [health, walks, incidents, load, traces, snaps, reasons] = await Promise.all([
         part(ask(`SELECT check_key, UNIX_TIMESTAMP(checked_at) * 1000 AS t, status, summary FROM health_check_results WHERE ${past ? 'check_key IN (?) AND ' : ''}checked_at >= ? AND checked_at <= ? ORDER BY checked_at LIMIT ?`, [...(past ? [past.checks] : []), new Date(from - LEAD_MS), new Date(to), MAX_HEALTH])),
-        part(ask('SELECT UNIX_TIMESTAMP(checked_at) * 1000 AS t, state, run_trigger, steps FROM maintenance_checks WHERE checked_at >= ? AND checked_at <= ? ORDER BY checked_at LIMIT ?', [new Date(from - LEAD_MS), new Date(to), MAX_WALKS])),
+        part(ask(WALKS_SQL, [new Date(from - LEAD_MS), new Date(to), MAX_WALKS])),
         part(ask("SELECT id, fingerprint, detector, kind, subject, severity, title, JSON_UNQUOTE(JSON_EXTRACT(evidence, '$.state')) AS state, JSON_UNQUOTE(JSON_EXTRACT(evidence, '$.since')) AS since, UNIX_TIMESTAMP(opened_at) * 1000 AS opened, UNIX_TIMESTAMP(resolved_at) * 1000 AS closed, verdict, UNIX_TIMESTAMP(verdict_at) * 1000 AS verdict_t, UNIX_TIMESTAMP(last_seen_at) * 1000 AS seen FROM incidents WHERE opened_at <= ? AND (resolved_at IS NULL OR resolved_at >= ?" + (past ? ' OR ' + ANSWERED_BY : '') + ') ORDER BY opened_at DESC LIMIT ?', [new Date(past ? past.until : to), new Date(from), ...(past ? [new Date(from).toISOString()] : []), MAX_INCIDENTS])),
         // a sample can be up to 10 minutes apart (the Hardware page setting); a table that cannot be read only loses the bars.
         // The average of a minute holds its last sample, so it has the time of that one
@@ -225,13 +242,9 @@ async function load(from, to, { saved = null, journeys = twinFeed.between, readE
         ask(SNAPS_SQL.replace('{alarms}', ', alarms'), [new Date(from - LEAD_MS), new Date(to), MAX_SNAPS])
             .catch((error) => (error && error.code === 'ER_BAD_FIELD_ERROR' ? ask(SNAPS_SQL.replace('{alarms}', ''), [new Date(from - LEAD_MS), new Date(to), MAX_SNAPS]) : null))
             .catch(() => null),
-        ask('SELECT UNIX_TIMESTAMP(checked_at) * 1000 AS t, step_detail FROM maintenance_checks WHERE checked_at >= ? AND checked_at <= ? AND step_detail IS NOT NULL ORDER BY checked_at LIMIT ?', [new Date(from - LEAD_MS), new Date(to), MAX_WALKS]).catch(() => null)
+        ask(REASONS_SQL, [new Date(from - LEAD_MS), new Date(to), MAX_WALKS]).catch(() => null)
     ]);
-    const detailAt = new Map((reasons || []).map((r) => [ms(r.t), parse(r.step_detail)]));
-    const walked = (walks || []).map((r) => {
-        const t = ms(r.t), steps = stepsOf(r.steps), detail = detailAt.get(t);
-        return { t, known: walkKnownAt(t, steps, detail), state: r.state, trigger: r.run_trigger, steps: withReasons(steps, detail) };
-    });
+    const walked = walksOf(walks, reasons);
     const shown = (incidents || []).filter((r) => !isTest(r));
     // events that cannot be read leave every incident on its row's times, as before
     const episodes = await readEpisodes(shown.map((r) => r.id), past).catch(() => null);
@@ -267,5 +280,5 @@ async function load(from, to, { saved = null, journeys = twinFeed.between, readE
     };
 }
 
-module.exports = { span, load, stepsOf, snapOf, withReasons, spansOf, MAX_SPAN_MS, MAX_AGE_MS, LEAD_MS };
+module.exports = { span, load, walksBetween, stepsOf, snapOf, withReasons, spansOf, MAX_SPAN_MS, MAX_AGE_MS, LEAD_MS };
 // <Jun Kai end>

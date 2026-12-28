@@ -821,6 +821,52 @@ test('the proof names the record and its own time, or why there is none', async 
     assert.equal((await proof({ ...steady(), snaps: [] }))['Fault alarms'], 'This record has nothing between 10:15 am and 10:30 am.');
 });
 
+// The path faults are told up to four days after the sign off, and the path checks that show when they began and closed too. The
+// answer has only the ones of the hour, as the rest of the page's rows
+const START = { ...SAVE, subject: 'start' };
+async function askedFor(rows, t, { now = T + DAY, fail = () => false } = {}) {
+    const asked = [], answers = database({ traces: [sql(t)], health: [], ...rows }), late = (text, params) => text.includes('FROM maintenance_checks') && !text.includes('MIN(') && Number(params[0]) > at(60);
+    const ask = (text, params) => { if (late(text, params)) { asked.push(params.map(Number)); if (fail(text)) return Promise.reject(new Error('no answer')); } return answers(text, params); };
+    const answer = plain(await past.around('41', { ask, now: () => now, keep: () => ({}) }));
+    return { asked, answer, s: answer.data.incidents[0].stretches[0], after: text(page.past.afterList(t, answer)) };
+}
+test('a save fault that began hours later: the save test after the hour shows that it came after this sign off', async () => {
+    const rows = { faults: [on(SAVE, 200, 195)], walks: runs('save', [-65, 'ok', -65], [-5, 'ok', -65], [55, 'ok', -65], [64, 'ok', 64], [129, 'ok', 129], [195], [200]) };
+    const { asked, answer, s, after } = await askedFor(rows, rowOf(FAILED));
+    assert.deepEqual([s.during, minutes(s.good)], [false, 129]);
+    assert.ok(!after.some((l) => l.includes('A check found it.')), 'later faults are only told when they can belong to it');
+    assert.deepEqual([answer.data.walks.map((w) => minutes(w.t)), asked], [[-65, -5, 55], [[T + 60 * MIN + 1, at(200) + SEC, 2000], [T + 60 * MIN + 1, at(200) + SEC, 2000]]]);
+});
+
+test('the path checks after the hour are only read for a path fault that opened or closed there', async () => {
+    const none = [{ faults: [on(START, 9, -5), fault([opened(at(20), 'x'), closed(at(30))], START)] }, { faults: [on(KIOSK, 200, 195)] }, { faults: [on(WALL, 200, 195)] }];
+    for (const rows of none) assert.deepEqual((await askedFor({ walks: runs('start', [-5], [9]), ...rows }, rowOf(FAILED))).asked, []);
+    // not further than the faults are told, and not at all when the first ones could not be read
+    const long = { faults: [fault([opened(at(50), 'x'), closed(at(6 * 24 * 60))], START)], walks: runs('start', [50], [100, 'ok']) };
+    assert.deepEqual((await askedFor(long, rowOf(FAILED), { now: T + 9 * DAY })).asked, []);
+    assert.deepEqual((await askedFor({ faults: [on(START, 200, 195)], broken: ['FROM maintenance_checks'] }, rowOf(FAILED))).asked, []);
+});
+
+test('how a path fault closed after the hour goes by the last check before that', async () => {
+    const closing = async (list, options) => (await askedFor({ faults: [fault([opened(at(50), 'x'), closed(at(100))], START)], walks: runs('start', [45], [50], ...list) }, rowOf(), options)).s.how;
+    assert.equal(await closing([[90, 'ok'], [95, 'ok']]), 'gone');
+    assert.equal(await closing([[55, 'ok'], [95]]), 'by-itself', 'the last one failed');
+    assert.equal(await closing([[55, 'ok'], [101, 'ok']], { fail: () => true }), 'by-itself', 'the later ones could not be read');
+});
+
+test('path checks after the hour that did not come: what they would tell is not told', async () => {
+    const rows = { faults: [on(START, 70, -5)], walks: runs('start', [-5], [65], [70]) }, same = rowOf({ ...FAILED, outcome: 'error' });
+    const good = await askedFor(rows, same), unread = await askedFor(rows, same, { fail: (text) => text.includes('run_trigger') });
+    assert.deepEqual([[good.s.during, good.s.last === at(70), good.s.unread], [unread.s.during, unread.s.last, unread.s.unread]], [[true, true, undefined], [null, null, true]]);
+    // without the reasons nobody knows when a save was tested, so its check says nothing
+    const tested = { faults: [on(SAVE, 200, 195)], walks: runs('save', [64, 'ok', 64], [195], [200]) };
+    assert.equal((await askedFor(tested, same, { fail: (text) => text.includes('IS NOT NULL') })).s.during, null);
+    // a list that reached its limit ends at its last check
+    const many = Array.from({ length: 2000 }, (none, i) => [61 + i, 'ok']), full = { faults: [fault([opened(at(50), 'x'), closed(at(3000))], START)], walks: runs('start', [50], ...many) };
+    assert.equal((await askedFor(full, rowOf(), { now: T + 3 * DAY })).s.how, 'by-itself');
+    assert.equal((await askedFor({ ...full, walks: full.walks.slice(0, -1) }, rowOf(), { now: T + 3 * DAY })).s.how, 'gone');
+});
+
 test('no sentence of the two parts has more than 24 words, or says that somebody saw or got something', () => {
     const sentences = [...new Set(texts.flatMap((t) => t.split(/(?<=\.) /)))];
     assert.ok(sentences.length > 60, String(sentences.length));
