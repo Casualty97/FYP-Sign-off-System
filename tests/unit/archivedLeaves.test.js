@@ -127,7 +127,7 @@ test('a VIP leaf is a name on the VIP list that the tree shows: the rule that ke
     assert.equal(leaves.isVipLeaf('Grace Lim', 'longterm', new Set()), false, 'an empty VIP list has no VIP leaves');
 });
 
-test('finding the VIP leaves among some rows: the SQL narrows by name, the rule of the tree decides', async () => {
+test('finding the VIP leaves among some rows: the SQL compares no name, the rule of the tree decides', async () => {
     const dbPath = require.resolve('../../backend/core/db');
     const asked = [];
     let vipRows = [{ name: 'Grace Lim' }, { name: '50%_off' }];
@@ -146,8 +146,12 @@ test('finding the VIP leaves among some rows: the SQL narrows by name, the rule 
     require.cache[dbPath] = { id: dbPath, filename: dbPath, loaded: true, exports: fake };
     try {
         assert.deepEqual(await leaves.vipLeafIds('f.created_at < ?', ['2025-01-01']), [1, 3]);
-        assert.equal(asked[1].sql, 'SELECT f.id, f.data_retention, u.name FROM feedback f JOIN users u ON u.id = f.user_id WHERE (f.created_at < ?) AND (u.name LIKE ? OR u.name LIKE ?)');
-        assert.deepEqual(asked[1].values, ['2025-01-01', '%grace lim%', '%50\\%\\_off%'], 'the values of the caller first, then one pattern per VIP name with % and _ escaped');
+        assert.equal(asked[1].sql, 'SELECT f.id, f.data_retention, u.name FROM feedback f JOIN users u ON u.id = f.user_id WHERE (f.created_at < ?) AND f.data_retention IN (\'longterm\', \'indefinite\')');
+        assert.deepEqual(asked[1].values, ['2025-01-01'], 'the values of the caller only');
+        // letters that MySQL folds in another way than the tree: each of these visitors is on the list, in another spelling of the same letters
+        vipRows = ['İpek Yılmaz', 'WEIẞ', 'Jose\u0301 Tan', 'ΟΔΥΣΣΕΥΣ', '50%_off', 'Zoë Ng'].map((name) => ({ name }));
+        found = ['i\u0307PEK yılmaz', 'weiß', 'JOSÉ TAN', 'οδυσσευς', '50%_OFF', 'ZOE\u0308 ng', 'Ipek Yilmaz', 'Weiss', 'Jose Tan', '50 off'].map((name, id) => ({ id, name, data_retention: 'longterm' }));
+        assert.deepEqual(await leaves.vipLeafIds('1'), [0, 1, 2, 3, 4, 5], 'and a name with other letters is another visitor, as on the tree');
         asked.length = 0;
         vipRows = [];
         assert.deepEqual(await leaves.vipLeafIds('f.id IN (?)', [[1, 2]]), [], 'an empty VIP list has no VIP leaves');

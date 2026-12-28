@@ -23,6 +23,7 @@ const { photosOfDeleted } = require('./photoDelete');
 const archivedLeaves = require('./archivedLeaves');
 const leftFiles = require('./leftFiles');
 const saveGate = require('./saveGate');
+const oneDeletion = require('./oneDeletion');
 const { patient, hold, isFree, whenLeftOver } = require('./runLock');
 const { CHOICE_JOIN } = require('../admin/feedbackList');
 
@@ -191,7 +192,8 @@ async function preview(criteria) {
         photoBytes: s.photoBytesOnDisk,
         estimatedBytes: s.estimatedBytes,
         oldest: s.oldest,
-        newest: s.newest
+        newest: s.newest,
+        leaves: settingsStore.read().leaves // the window shows it and sends it back with the start
     };
 }
 
@@ -250,6 +252,11 @@ async function startRun({ trigger, startedBy = null, criteria, deleteAfter, fold
         await ensureRecovered();
         const active = await query('SELECT id FROM visitor_archives WHERE status IN (?) LIMIT 1', [ACTIVE_STATUSES]);
         if (active.length) throw httpError(409, 'An archive is already running.');
+        // The window that was confirmed says what happens to the leaves. Somebody else can have saved another choice since then
+        const shown = deleteAfter && criteria.types.includes('feedback') && req && req.body ? req.body.leaves : undefined;
+        // a page from before an update does not say it, and its window can have promised that the leaves stay without names
+        if (shown === undefined && deleteAfter && criteria.types.includes('feedback') && req && settings.leaves !== 'keep') throw httpError(400, 'This page is older than the last update of the kiosk, so no archive was started. Load it again (F5), then start once more.');
+        if (shown !== undefined && shown !== settings.leaves) throw httpError(409, 'Somebody else changed the setting Leaves on the tree. No archive was started and nothing was deleted. Look at this window again, then start.', 'leaves');
         // whole seconds, like the TIMESTAMP columns it is compared with before the delete
         const collectedAt = new Date(Math.floor(Date.now() / 1000) * 1000);
         const selection = await collect(criteria, true, collectedAt);
@@ -301,7 +308,7 @@ async function runJob(job) {
     let visitorsDeleted;
     try {
         await setStage(job.runId, 'deleting', { status: 'deleting' });
-        visitorsDeleted = await deleteRecords(job);
+        visitorsDeleted = await oneDeletion.ofRun(() => deleteRecords(job));
     } catch (error) {
         // the commit got no answer: the row of the run tells whether the records went with it
         if (error.commitUnknown) return patient(() => recoverRow({ id: job.runId }, job)).catch((notRead) => endLater(job, notRead));
@@ -628,7 +635,7 @@ function progressFor(runId) {
 
 // Deletes the zip and its sidecar and records why (deleted by an admin, or expired). An unplugged drive looks like a
 // missing file, so the folder must be there first: otherwise a 409 and nothing is recorded (the file is still there).
-// stillDue: asked after the wait for the drive, right before the file is deleted
+// stillDue: asked after the wait for the drive, right before the file is deleted. False or an error: it stays
 async function removeArchiveFile(row, fileState, limit, stillDue = () => true) {
     const file = archivePath(row);
     // <Jun Kai start> on another drive with the same letter, the file with this name can be the only copy of another archive
@@ -640,9 +647,9 @@ async function removeArchiveFile(row, fileState, limit, stillDue = () => true) {
     if (file) {
         const there = await folderTest.folderThere(row.folder, limit).catch((error) => { throw Object.assign(httpError(409, error.message), { late: error.late }); });
         if (!there) throw httpError(409, MISSING_FOLDER_MESSAGE);
-        if (!stillDue()) throw httpError(409, 'The keep time was made longer in the meantime.');
+        if (!await stillDue()) throw httpError(409, 'The keep time was made longer in the meantime.');
         await fs.promises.rm(file, { force: true, maxRetries: 5 });
-        await fs.promises.rm(`${file}.sha256`, { force: true, maxRetries: 5 });
+        await fs.promises.rm(`${file}.sha256`, { force: true, maxRetries: 5 }).catch(() => {}); // it holds no visitor data, and the zip is gone
     }
     await patient(() => query('UPDATE visitor_archives SET ? WHERE id = ?', [{ file_state: fileState, file_deleted_at: new Date() }, row.id])).catch(() => { throw Object.assign(httpError(503, 'The archive file was deleted, but its line in the history could not be changed. Press Delete again later.'), { fileGone: true }); });
 }

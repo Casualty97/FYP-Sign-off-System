@@ -376,6 +376,7 @@ const addressNow = () => {
 const readGuard = db.guardReads();
 app.use(['/api/admin', '/api/pledgeboard/admin'], readGuard);
 app.use(['/api/tree', '/api/parameters'], (req, res, next) => (req.session.user ? readGuard(req, res, next) : next()));
+app.use(['/api/admin', '/api/pledgeboard/admin'], require('./features/archive/oneDeletion').watch); // when a deletion was asked for
 app.use(['/api/admin', '/api/pledgeboard/admin'], require('./core/requestFaults').watch); // an error in a database callback ends its request only
 app.use(adminSessions.dropEnded);
 app.use('/api/admin', rememberRestore);
