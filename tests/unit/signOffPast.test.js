@@ -38,6 +38,8 @@ const closed = (t, reason) => ev(t, 'resolved', { auto: true, ...(reason ? { rea
 const fault = (events, more = {}) => ({ id: events[0].id, detector: 'services', kind: 'slow', subject: 'database', severity: 'critical', title: 'the title of today', since: null, events, ...more });
 const live = (t) => fault([opened(t)], { detector: 'tablets', subject: 'tablet-2' }); // any fault that a running check wrote down
 const check = (t, status = 'ok', key = 'database') => ({ key, t, status });
+// what a warning of each step is about (detector.js RULES). The one of the start screen is none of its own
+const WARNS = { save: require('../../backend/features/maintenance/saveCheck').PHOTO_FAILED, questions: require('../../backend/features/maintenance/probes').NO_QUESTIONS, db: require('../../backend/features/maintenance/probes').MISSING_TABLE, start: "The server's own certificate failed the check (x)" };
 const walk = (t, state, ...steps) => ({ t, state, steps }); // steps: [key, state, ms, reason, when a passed save was tested (null: not recorded)]
 const snap = (t, alarms = 'on') => ({ t, alarms });
 
@@ -51,7 +53,7 @@ const database = ({ traces = [SIGN_OFF], health = [], walks = [], snaps = [], fa
     if (sql.includes('FROM submission_traces')) return traces.filter((r) => (r.received_at || !sql.includes('received_at IS NOT NULL')) && (times.length ? Number(r.received_at) === times[0] : r.feedback_id === params[0]));
     if (sql.includes('MIN(')) return sql.includes('health') ? first(health.filter((r) => r.key === params[0]), params[0]) : sql.includes('checks') ? first(walks, 'walk') : first(snaps, 'snap');
     if (sql.includes('FROM health_check_results')) return inside(health).filter((r) => !sql.includes('check_key IN') || params[0].includes(r.key)).map((r) => ({ check_key: r.key, t: r.t, status: r.status }));
-    if (sql.includes('step_detail IS NOT NULL')) return inside(walks).map((w) => ({ t: w.t, step_detail: JSON.stringify(w.steps.map(([key, state, ms, summary, tested = iso(w.t)]) => ({ key, ms, summary, ...(key === 'save' && state === 'ok' && tested ? { testedAt: tested } : {}) }))) }));
+    if (sql.includes('step_detail IS NOT NULL')) return inside(walks).map((w) => ({ t: w.t, step_detail: JSON.stringify(w.steps.map(([key, state, ms, summary, tested = iso(w.t)]) => ({ key, ms, summary, ...(key === 'save' && (state === 'ok' || summary === WARNS.save) && tested ? { testedAt: tested } : {}) }))) }));
     if (sql.includes('FROM maintenance_checks')) return inside(walks).map((w) => ({ t: w.t, state: w.state, steps: w.steps.map(([key, state]) => `${key}:${state}`).join() }));
     if (sql.includes('FROM maintenance_snapshots')) return inside(snaps).map((s) => ({ t: s.t, alarms: s.alarms, tablets_online: 1, tablets_known: 2, tablets: '[]', meant_open: 1 }));
     if (sql.includes('FROM reliability_episodes')) return episodes.filter((e) => params[0].includes(e.event_id));
@@ -325,6 +327,21 @@ const PLACED = [
     ['a wall that had just loaded its leaves', { faults: [on(WALL, 12, -1)] }, {}, [null, -1, -1 + 190 / 60]],
     ['a wall that loaded them after it', { faults: [on(WALL, 14, 3)] }, {}, [false, 3, 3 + 190 / 60]]
 ];
+// One step of the path check has a failure and a warning, and the alarm tells them apart (WARNS)
+const warnings = (key, ...list) => list.map(([m, tested = m]) => walk(at(m), 'warn', [key, 'warn', 400, WARNS[key], tested === null ? null : iso(at(tested))]));
+const stepFault = (subject, severity, open, start) => on({ ...SAVE, subject, severity }, open, start, { events: [opened(at(open), 'x', { severity })] });
+const mixed = (subject, severity, failed, warned, more) => ({ faults: [stepFault(subject, severity, 11, 6)], walks: [...runs(subject, ...failed.map((m) => [m])), ...warnings(subject, ...warned)].sort((a, b) => a.t - b.t), ...more });
+PLACED.push(
+    ['photos that cannot be saved, and between two of their checks saving itself failed', mixed('save', 'warn', [-24, -19, -14, -9, -4, 1], [[-29], [6], [11]]), FAILED, [null, null, 6]],
+    ['sign offs that are not saved, and around it only the photo was not', mixed('save', 'critical', [-9, 6, 11], [[-4], [1]]), FAILED, [false, 1, 6]],
+    ['the same, and the save test of these checks ran before it', mixed('save', 'critical', [-9, 6, 11], [[-4], [1, -4]]), FAILED, [null, -4, 6]],
+    ['the same, and the time of the save test is not recorded', mixed('save', 'critical', [-9, 6, 11], [[-4, null], [1, null]]), FAILED, [null, null, 6]],
+    ['a warning about the certificate says nothing about the start screen', mixed('start', 'critical', [-14, 6, 11], [[-9], [-4], [1]]), FAILED, [null, null, 6]],
+    ['questions that do not load, and around it the form opened without any', mixed('questions', 'critical', [-9, 6, 11], [[-4], [1]]), FAILED, [false, 1, 6]],
+    ['a form without questions: a check that did not load them counts too', mixed('questions', 'warn', [-4, 6], [[-9], [1], [11]]), FAILED, [true, null, -9, { last: 11 }]],
+    ['the check table is missing, and between two of these checks the database test failed', mixed('db', 'warn', [-9, -4, 1], [[-14], [6], [11]]), FAILED, [null, null, 6]],
+    ['the database test failed, and without its table it was not run', mixed('db', 'critical', [-14, 6, 11], [[-9], [-4], [1]]), FAILED, [null, null, 6]]
+);
 for (const [name, rows, t, [during, good, began, more = {}]] of PLACED) test(`whether a later fault was there: ${name}`, async () => {
     const { data } = await around({ traces: [{ ...SIGN_OFF, ...t }], ...rows, health: rows.health || [] }, { of: t === FAILED ? `t9-${T0}` : '41' }), [s] = data.incidents[0].stretches, near = (ms) => (ms === null || ms === undefined ? ms ?? null : Math.round(minutes(ms) * 100) / 100);
     assert.deepEqual([s.during, near(s.good), near(s.began), s.saved === true, 'last' in s ? near(s.last) : undefined, near(s.answeredBy), s.old && s.old / MIN, s.gap && s.gap.map(near)],
@@ -355,7 +372,10 @@ const FOUND_BY = [
     ['an outage whose end was seen, whatever else its record says', away(-5, 4, { seen: at(3) }, { answeredBy: iso(at(6)) }), [-5, 3]],
     ['an outage whose checks had paused before', ((o) => { o.faults[0].events[0].detail.stillDown = { pauses: [[iso(at(-4)), iso(at(-3))]] }; return o; })(away(-5, 4, { seen: at(3) })), [-5, 3]],
     ['an outage whose last one is not known', away(-5, 14, { seen: at(30) }), [-5, null]],
-    ['a wall has one time for all of it', { faults: [on(WALL, 5, -6)] }, undefined]
+    ['a wall has one time for all of it', { faults: [on(WALL, 5, -6)] }, undefined],
+    ['a check that could not save at all did not look at the photo', mixed('save', 'warn', [-4, 1], [[-9], [6], [11]]), [-9, 6]],
+    ['a warning about the certificate is no failed start screen', mixed('start', 'critical', [-9, 6, 11], [[-4], [1]]), [-9, 6]],
+    ['a form without questions counts the checks that did not load them', mixed('questions', 'warn', [-4, 6], [[-9], [1], [11]]), [-4, 1]]
 ];
 for (const [name, rows, want] of FOUND_BY) test(`the checks before and after the sign off that found a fault: ${name}`, async () => {
     const { data } = await around({ traces: [{ ...SIGN_OFF, ...FAILED }], health: [], ...rows }, { of: `t9-${T0}` }), [s] = data.incidents[0].stretches;
@@ -631,6 +651,8 @@ const SAID = [
     ['its start was not kept, and its checks cannot be read', { faults: [noStart(10, KIOSK, { closed: null })], broken: ['FROM health_check'] }, {}, FOUND + 'When it began is not recorded, and its checks could not be read.'],
     ['the same for the save, whose test times cannot be read', { faults: [noStart(10, SAVE, { closed: null })], walks: runs('save', [2, 'ok'], [5], [10]), broken: ['step_detail'] }, {}, FOUND + 'When it began is not recorded, and its checks could not be read.'],
     ['the same, and neither its start nor its checks', { faults: [noStart(10, KIOSK, { closed: null })], broken: ['FROM health_check', 'reliability_episodes'] }, {}, FOUND + 'When it began could not be read.'],
+    ['its start was not kept, and one of its checks only could not save a photo', { faults: [noStart(10, SAVE, { closed: null })], walks: [...warnings('save', [2]), ...runs('save', [5], [10])] }, {}, FOUND + 'When it began is not recorded.'],
+    ['the same for a warning whose reason cannot be read', { faults: [noStart(10, { ...SAVE, subject: 'questions' }, { closed: null })], walks: [...warnings('questions', [2]), ...runs('questions', [5], [10])], broken: ['step_detail'] }, {}, FOUND + 'When it began is not recorded, and its checks could not be read.'],
     ['its start was not kept, and none of its checks was fine', { faults: [noStart(10, KIOSK, { closed: null })], health: looks('kiosk', [5], [10]) }, {}, FOUND + 'When it began is not recorded.'],
     ['the same, and the starts cannot be read', { faults: [noStart(10, KIOSK, { closed: null })], health: looks('kiosk', [2, 'ok'], [5], [10]), broken: ['reliability_episodes'] }, {}, FOUND + 'Its check was still fine at 10:32 am, so it began after this sign off.'],
     ['the same for the mail login, whose answer can be older than its check', { faults: [noStart(10, MAILS, { closed: null })], health: looks('email', [6, 'ok'], [10]) }, {}, FOUND + 'Its check of 10:36 am was still fine, so it began after this sign off.']
@@ -1105,6 +1127,11 @@ test('an outage whose last failed check ran in the second before the sign off: i
     assert.deepEqual([await during(-0.005), await during(0.005)], [null, true]);
 });
 
+test('a warning whose reason could not be read says so, for every step', async () => {
+    const said = async (subject) => (await words({ health: [], ...mixed(subject, 'warn', [], [[-9], [-4], [1], [6], [11]]), broken: ['step_detail'] }, rowOf(FAILED))).after.find((l) => l.includes('A check found it.'));
+    for (const subject of ['save', 'questions', 'db']) assert.match(await said(subject), / could not be read, so nobody knows whether it was there at this sign off\./, subject);
+});
+
 test('how a path fault closed after the hour goes by the last check before that', async () => {
     const closing = async (list, options) => (await askedFor({ faults: [fault([opened(at(50), 'x'), closed(at(100))], START)], walks: runs('start', [45], [50], ...list) }, rowOf(), options)).s.how;
     assert.equal(await closing([[90, 'ok'], [95, 'ok']]), 'gone');
@@ -1127,7 +1154,7 @@ test('the first check that failed is only named when every check back to the las
     assert.equal((await line({ faults: [on(KIOSK, 9, 4)], health: looks('kiosk', [-10, 'ok'], [-5], [4], [9]) }))[1], ROWS('10:25:00 am', '10:20:00 am'));
     // another trouble of the same step is not this fault, and a check of the time before it was closed belongs to that time
     const down = await askedFor({ faults: [on(SAVE, 9, 4)], walks: [...runs('save', [-10, 'ok']), photo(-5), ...runs('save', [4], [9])] }, rowOf(FAILED)), kept = (s) => [minutes(s.good), minutes(s.began), s.first];
-    assert.deepEqual(kept(down.s), [-10, 4, true]);
+    assert.deepEqual(kept(down.s), [-5, 4, undefined], 'saving still worked then, and that check was no good one');
     const photos = await askedFor({ faults: [on({ ...SAVE, severity: 'warn' }, 9, 4, { events: [opened(at(9), 'x', { severity: 'warn' })] })], walks: [...runs('save', [-10, 'ok']), photo(-5), photo(4), photo(9)] }, rowOf(FAILED));
     assert.deepEqual(kept(photos.s), [-10, -5, true]);
     const twice = await words({ faults: [{ ...on(KIOSK, 9, 4), events: [opened(at(-15), 'x'), closed(at(-8)), ev(at(9), 'reopened', { title: 'x', severity: 'critical' })] }], health: looks('kiosk', [-10], [4], [9]) }, rowOf(FAILED));
