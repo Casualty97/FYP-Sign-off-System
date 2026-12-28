@@ -248,9 +248,12 @@ test('the line about the past 7 days counts what the server counted, and nothing
     assert.equal(line({ from, passed: 2016, checks: 2016 }), 'All 2,016 sign off checks passed in the past 7 days.');
     assert.equal(line({ from, passed: 0, checks: 3 }), '0 of 3 sign off checks passed in the past 7 days.');
     // a mail login that does not work stops no sign off, and it is the reason why the timeline is amber
-    assert.equal(line({ from, passed: 2015, checks: 2015, mail: 1652 }), 'All 2,015 sign off checks passed in the past 7 days. Email needed a look in 1,652 checks.');
-    assert.equal(line({ from, passed: 2006, checks: 2015, mail: 1 }), '2,006 of 2,015 sign off checks passed in the past 7 days. Email needed a look in 1 check.');
-    assert.equal(line({ from, passed: 3, checks: 3, mail: 3 }), 'All 3 sign off checks passed in the past 7 days. Email needed a look in 3 checks.');
+    assert.equal(line({ from, passed: 2015, checks: 2015, mail: 1652 }), 'All 2,015 sign off checks passed in the past 7 days. Email needed a look 1,652 times.');
+    assert.equal(line({ from, passed: 2006, checks: 2015, mail: 1 }), '2,006 of 2,015 sign off checks passed in the past 7 days. Email needed a look once.');
+    assert.equal(line({ from, passed: 3, checks: 3, mail: 3 }), 'All 3 sign off checks passed in the past 7 days. Email needed a look 3 times.');
+    // the note of the Reliability card asks the same question
+    const asked = (week, failed) => { const page = pageOf({ o: overview({ week }) }); page.run('mt.failed = ' + failed); return page.run('mtWeekMail()'); };
+    assert.deepEqual([asked({ from, passed: 3, checks: 3, mail: 2 }, false), asked({ from, passed: 3, checks: 3, mail: 2 }, true), asked(null, false)], [2, 0, 0]);
     for (const mail of [0, undefined, null, 'x', 4, -1]) assert.equal(line({ from, passed: 3, checks: 3, mail }), 'All 3 sign off checks passed in the past 7 days.');
     // no answer from the server now, no check yet, no numbers, and numbers that cannot be right
     assert.equal(line({ from, passed: 740, checks: 748 }, [], true), '');

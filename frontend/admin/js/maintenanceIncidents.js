@@ -1446,15 +1446,20 @@ function miPanelAway() {
 // fix that ran by itself and is told as what ended the fault (miFixEnded). A restart by startAll.js that lasted counts too,
 // because a check saw the admin server running after it. The words name what is counted: a fix that passed its checks on an
 // incident that came back, that a person closed or that is still open is not in this number
+// mtWeekMail: in how many of these checks email needed a look, 0 when that is not known (the Reliability card asks too)
+function mtWeekMail() {
+    const week = !mt.failed && mt.overview ? mt.overview.week : null, mail = week ? Number(week.mail) : NaN;
+    return mail > 0 && mail <= Number(week.checks) ? mail : 0;
+}
 function mtPaintWeek() {
     const line = document.getElementById('mt-week');
     if (!line) return;
     const week = !mt.failed && mt.overview ? mt.overview.week : null, from = week ? miMs(week.from) : null;
     const byItself = (i) => ((miFixEnded(i) && i.fixRun.automatic) || miRestartHeld(i)) && i.verdict !== 'false-alarm' && !i.test && (miMs(i.resolved_at) || 0) >= from;
     const fixed = from === null || !incidentsLoadedAt ? 0 : incidentsList.filter(byItself).length;
-    const passed = week ? Number(week.passed) : NaN, checks = week ? Number(week.checks) : NaN, mail = week ? Number(week.mail) : NaN, n = (x) => x.toLocaleString('en-SG');
+    const passed = week ? Number(week.passed) : NaN, checks = week ? Number(week.checks) : NaN, mail = mtWeekMail(), n = (x) => x.toLocaleString('en-SG');
     const said = checks > 0 && passed >= 0 && passed <= checks ? (passed === checks ? 'All ' + n(checks) : n(passed) + ' of ' + n(checks)) + ' sign off checks passed in the past 7 days.' : '';
-    const email = said && mail > 0 && mail <= checks ? 'Email needed a look in ' + n(mail) + (mail === 1 ? ' check.' : ' checks.') : '';
+    const email = said && mail ? 'Email needed a look ' + (mail === 1 ? 'once.' : n(mail) + ' times.') : '';
     const text = [said, email, fixed ? fixed + (fixed === 1 ? ' problem' : ' problems') + ' closed after an automatic fix or restart.' : ''].filter(Boolean).join(' ');
     line.hidden = !text;
     miText(line, text);
