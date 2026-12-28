@@ -675,8 +675,7 @@ function rfPast(t) {
     const fold = (key, title, inner) => '<details class="rf-steps"' + (p.folds[key] ? ' open' : '') + '><summary data-rf="' + key + '">' + miEsc(title) + '</summary>' + inner + '</details>';
     // two folds never become one again while the sheet is open, so nothing moves up under the mouse. One that is open opens both
     const all = p.kept.parts, one = p.two ? '' : all[0].one;
-    if (!one && !p.two) Object.assign(p, { two: true, folds: { ...p.folds, 'part-after': !!p.folds['part-after'] || (!!p.one && !!p.folds['part-then']) } });
-    p.one = one;
+    if (!one && !p.two) { p.two = true; p.folds['part-after'] = p.folds['part-then']; }
     const part = ({ key, title, sub, lines, ask, how }) => '<section class="mt-known rf-past"><div class="mt-feed-top">' + (one ? '<h4>' + miEsc(title) + '</h4>' : '<p class="mt-soft">' + miEsc(sub) + '</p>') + (key === 'then' ? rfPlayButton(t) : '') + '</div>'
         + (one ? '<p class="mt-soft">' + miEsc(sub) + '</p>' : '') + '<ul class="mt-log is-steps rf-next">' + lines.map(rfPastLine).join('') + '</ul>'
         + fold('how-' + key, ask, (how ? '<p class="mt-soft">' + miEsc(how) + '</p>' : '') + lines.map((l) => '<p class="mt-soft"><b>' + miEsc(l.label) + '</b> ' + miEsc(l.proof) + '</p>').join('')) + '</section>';
