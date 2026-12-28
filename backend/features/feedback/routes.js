@@ -782,7 +782,7 @@ router.post('/submit-feedback', requestLimit.kioskForms, async (req, res) => {
         } catch (error) {
             console.warn('Tree screens not told of the new feedback:', error.message);
         }
-        if (result.entry && (!shouldQueueEmail || !await openSignOffs.emailIsDue(result.feedbackId, userData, db.get, sendingAgain))) return; // <Jun Kai/> a second tap: staff can have sent it
+        if (result.entry && (!shouldQueueEmail || !await openSignOffs.emailIsDue(result.feedbackId, userData, db.getInTime, sendingAgain))) return; // <Jun Kai/> a second tap: staff can have sent it
 
         // Send combined visitor email AFTER database is committed.
         if (shouldQueueEmail && result && result.feedbackId) {
