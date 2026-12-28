@@ -27,7 +27,7 @@ const answer = (sql, params, done) => {
     if (done) done.call({ changes: 1 }, null, []);
 };
 const rows = async (sql) => { asked.push(String(sql)); return [/COUNT\(/.test(sql) ? [{ n: 0, visitors: 0 }] : []]; };
-stub('../../backend/core/db', { all: answer, get: answer, run: answer, query: answer, pool: { query: answer, promise: () => ({ query: rows }), on() {} }, sidePool: () => ({ promise: () => ({ query: rows }) }), onNewPool() {} });
+stub('../../backend/core/db', { all: answer, get: answer, run: answer, query: answer, pool: { getConnection: (done) => done(null, { stream: {}, release() {}, query: (sql, params, then) => then(null, []) }), query: answer, promise: () => ({ query: rows }), on() {} }, sidePool: () => ({ promise: () => ({ query: rows }) }), onNewPool() {} });
 stub('../../backend/features/assets/bluetooth', { isDeviceNearby: () => false });
 Object.assign(require('../../backend/core/paths'), { dataFile: at, DATA: DIR, UPLOADS: at('uploads') });
 

@@ -80,7 +80,9 @@ async function tick(now = new Date()) {
         } catch (error) {
             console.debug(`Visitor archive: file expiry skipped (${error.message})`);
         }
-        await automaticArchive(settings, now);
+        if (!settings.automatic.enabled) return;
+        const latest = settingsStore.forRun(); // read again: staff may have switched it off while the timer waited for a drive
+        if (!latest.problem) await automaticArchive(latest.settings, now);
     } catch (error) {
         console.debug(`Visitor archive: tick failed (${error.message})`);
         notStarted(now, error);

@@ -240,6 +240,8 @@ const miIsKiosk = (inc) => !!inc && inc.detector === 'services' && inc.kind === 
 // The admin server ended by itself and startAll.js started it again. It is written when it is already over; held: the
 // new run was still up a minute later, so the restart worked.
 const miIsRestart = (inc) => !!inc && inc.detector === 'services' && inc.kind === 'restarted';
+// the title of a disk incident is the one of its last check (incidents.js toldNow), so the story takes the first one from the event
+const miDiskOnly = (inc) => inc.detector === 'disk' || (inc.detector === 'drift' && inc.subject === 'disk');
 const miRestartHeld = (inc) => miIsRestart(inc) && miEv(inc).held === true;
 const miRestartGap = (inc) => (incidentIsNumber(miEv(inc).seconds) ? incidentShort(miEv(inc).seconds) : '');
 // An update that the installer put back (Install-Kiosk.ps1). It is also written when it is already over.
@@ -1487,7 +1489,7 @@ function miFeedRows() {
         const after = restart ? (gap ? 'Gone for ' + gap + '.' : '') : tail;
         rows.push({
             ms, at, done, ended: done ? miEndedAt(inc) : '', id: inc.id, kind: !done ? (inc.test ? 'test' : miIsOver(inc) ? 'over' : look ? 'look' : 'bad') : end[0] !== 'itself' ? 'person' : miFixEnded(inc) ? 'fix' : 'ok',
-            title: (inc.test ? 'Test: ' : '') + miNoStop(incidentText(String(inc.title || 'Incident'))), how: after
+            title: (inc.test ? 'Test: ' : '') + miNoStop(incidentText(String(inc.title || 'Incident'))), how: after, told: miDiskOnly(inc)
         });
     }
     const o = mt.failed ? null : mt.overview, run = o && o.lastRun;
@@ -1511,7 +1513,7 @@ function mtPaintFeed() {
     const list = document.getElementById('mt-feed-list');
     if (!list) return;
     const rows = miFeedRows();
-    const top = rows[0] ? [rows[0].id, rows[0].at, rows[0].title, rows[0].how].join('|') : '';
+    const top = rows[0] ? [rows[0].id, rows[0].at, rows[0].told || rows[0].title, rows[0].how].join('|') : ''; // told: a disk is told anew at every check, and that is no new row
     const isNew = mi.feedTop !== null && top !== mi.feedTop;
     mi.feedTop = incidentsLoadedAt ? top : null;
     const all = document.getElementById('mt-feed-all');
@@ -1695,7 +1697,7 @@ function miFileSteps(inc, data) {
         const d = (ev && ev.detail) || {};
         switch (ev && ev.type) {
             case 'opened':
-                out.push(['is-bad', ev.at, d.test ? 'A test incident was made' + (d.by ? ' by ' + d.by : '') : miIsRestart(inc) ? 'The admin server stopped by itself' : miIsPutBack(inc) ? 'The update to ' + miBuild(miEv(inc).to, 'a new build') + ' started' : 'Found it: ' + miNoStop(incidentText(String(inc.title || 'a fault')))]);
+                out.push(['is-bad', ev.at, d.test ? 'A test incident was made' + (d.by ? ' by ' + d.by : '') : miIsRestart(inc) ? 'The admin server stopped by itself' : miIsPutBack(inc) ? 'The update to ' + miBuild(miEv(inc).to, 'a new build') + ' started' : 'Found it: ' + miNoStop(incidentText(String((miDiskOnly(inc) && d.title) || inc.title || 'a fault')))]);
                 break;
             case 'reopened':
                 out.push(['is-bad', ev.at, miIsRestart(inc) ? 'The admin server stopped by itself again' : d.stillDown ? 'The checks went on, and the database still did not answer' : 'Found it again']);
