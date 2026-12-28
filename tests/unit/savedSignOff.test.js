@@ -22,6 +22,7 @@ const ROOT = path.join(__dirname, '../..');
 
 // the Recent feedback card and the journey sheet, as the admin page loads them
 const page = vm.createContext({
+    sessionStorage: { getItem: () => null },
     console, window: {}, document: { getElementById: () => null },
     miEsc: String, miMs: (v) => (v ? new Date(v).getTime() : null), miStamp: () => 'today', miClock: () => 'now', uiIcon: () => '',
     maintenanceTwinPlan: { usual: () => null }
@@ -207,7 +208,8 @@ test('an email that was due and never ended is not known, and one that was not d
     const line = async (email_state, since) => (await nowOf({ feedback_id: 1, outcome: 'saved', committed_at: 1500, email_state, email_ms: null }, since)).email.text;
     assert.equal(await line('none'), 'None was due. The visitor gave no email address, or the thank you email is switched off.');
     assert.equal(await line('queued', 1000), 'On its way to the mail server.');
-    assert.equal(await line('queued', 151000), 'One was due, but whether it was sent is not recorded.');
+    assert.equal(await line('queued', 629000), 'On its way to the mail server. The end of the try is not recorded yet.');
+    assert.equal(await line('queued', 632000), 'One was due, but whether it was sent is not recorded.');
     assert.equal(await line(null, 1000), 'Nothing is recorded about it yet.');
     assert.equal(await line(null), 'Nothing is recorded about it, so it is not known whether one was sent.');
     assert.match(await line('sent'), /^The mail server took it\. /);
@@ -832,12 +834,12 @@ test('a visitor who left while waiting in the line of saves still gets a row, an
 });
 
 test('an open journey goes on with the row of the late save', () => {
-    const rf = vm.runInContext('rf', page), row = (id, outcome, more) => ({ id, outcome, server: 'main', received_at: 'x', ...more });
+    const rf = vm.runInContext('rf', page), row = (id, outcome, more) => ({ id, outcome, server: 'main', received_at: '2026-12-01T02:00:00.000Z', ...more });
     const list = (...rows) => { rf.traces = new Map(rows.map((t) => [String(t.id), t])); };
     try {
         rf.openId = '7';
         rf.openTrace = row(7, 'client_gone');
-        list(row(9, 'saved_late', { server: 'kiosk' }), row(10, 'saved_late', { received_at: 'y' }), row(11, 'saved'));
+        list(row(9, 'saved_late', { server: 'kiosk' }), row(10, 'saved_late', { received_at: '2026-12-01T02:00:01.000Z' }), row(11, 'saved'));
         assert.equal(page.rfOpenRow().id, 7, 'another sign off is never shown in its place');
         list(row(12, 'saved_late'));
         assert.deepEqual([page.rfOpenRow().id, rf.openId], [12, '12']);

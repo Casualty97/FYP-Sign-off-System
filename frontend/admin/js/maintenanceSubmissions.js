@@ -26,6 +26,7 @@ const rf = {
     stageSeen: new Map(), stagePlays: [],
     all: false, busy: false, again: false, lastFetch: 0, stream: null, streamFailedAt: 0,
     openId: null, openTrace: null, replay: null, closeTimer: 0, leaving: false, downOut: false, html: new WeakMap(), bound: false,
+    find: null, // "Find a sign off" while its list is in the sheet, also under a journey that was opened from it (maintenanceFind.js)
     asked: null, look: null, way: '', // the open journey: the question to the server, when its own answer was read, and how it was opened
     steps: false, // the four steps of the open journey are unfolded
     mails: new Map(), // feedback number: the email that was sent again from this page, { state: 'sending' | 'took' | 'not', text }
@@ -181,7 +182,8 @@ function rfDotItems(ids) {
 }
 
 // at: when each part had ended, null when that was not recorded, so that a past moment leaves out what came after it
-// (maintenanceTwinPlan.past). The email starts after the answer, or after the save when nobody got one
+// (maintenanceTwinPlan.past). The email starts after the answer, or after the save when nobody
+// got one. When the visitor did not get the answer "saved", it can have gone out with a second tap, and when that came is not recorded
 function rfDotItem(t) {
     const o = rfOutcome(t), total = rfTotal(t), id = String(t.id), savedAt = miMs(t.committed_at), left = rfLeft(t);
     const after = (at, ms) => (at === null || ms === null ? null : at + ms);
@@ -194,7 +196,7 @@ function rfDotItem(t) {
         at = after(at, ms);
         return { ms, at, text: timed(name, ms), slow: slow(key, ms) };
     });
-    const from = at === null ? savedAt : at;
+    const from = t.outcome !== 'saved' ? null : at === null ? savedAt : at;
     const email = t.email_state === 'sent' ? { state: 'sent', text: timed('Email sent', emailMs), slow: slow('email', emailMs) }
         : t.email_state === 'failed' ? { state: 'failed', text: timed('Email failed', emailMs) } : { state: '', due: t.email_state === 'queued' };
     const walls = ['2d', '3d'].map((kind) => {
@@ -260,10 +262,13 @@ function rfPaintLive() {
 
 // the journey of one submission
 
+// numbers start over when a table is emptied: then the same number names a sign off that came at another time
+const rfSame = (a, b) => miMs(a.received_at) === miMs(b.received_at);
+
 // past: the row of a dot in the playback. A row that is not in the list is read from the server (maintenanceSignOff.js)
 function rfOpen(id, past) {
-    const t = rf.traces.get(id), how = past ? 'past' : 'row', link = rfLink(t || past || { id, received_at: rf.seen.get(id) });
-    if (!t) { rfAsk(link, how); return; }
+    const card = rf.traces.get(id), t = card && past && !rfSame(card, past) ? null : card, how = past ? 'past' : 'row', link = rfLink(t || past || { id, received_at: rf.seen.get(id) });
+    if (!t) { rfAsk(link, how, past); return; }
     rf.asked = null;
     rfShow(id, t, how, link);
     rfAsk(link, 'quiet');
@@ -336,6 +341,7 @@ function rfUsualText(j) {
 function rfClose() {
     const dialog = document.getElementById('mt-journey');
     if (!dialog || !dialog.open) return;
+    if (rf.find && rf.openId && !rf.replay) { rfFindBack(); return; }
     clearTimeout(rf.closeTimer);
     const end = () => { dialog.close(); rfClosed(); };
     if (matchMedia('(prefers-reduced-motion: reduce)').matches) { end(); return; }
@@ -355,19 +361,22 @@ function rfLeave() {
 // one stays. rfClose() does not wait for the event, which counts after rfLeave() and when Escape was pressed twice
 function rfClosed() {
     const dialog = document.getElementById('mt-journey');
-    if (!rf.openId || dialog.open) return;
+    if ((!rf.openId && !rf.find) || dialog.open) return;
     clearTimeout(rf.closeTimer);
     dialog.classList.remove('is-closing');
-    const id = rf.openId;
+    const id = rf.openId, find = rf.find;
     rf.openId = null;
     rf.openTrace = null;
     rf.asked = null;
+    rf.find = null;
+    if (find) clearTimeout(find.timer);
     const replay = rf.replay;
     rf.replay = null;
     // "Replay in the twin" closed the sheet: the page goes to the Live twin instead of back to the row
     if (replay && !rf.leaving && typeof mtTwinReplay === 'function') {
         mtTwinReplay(rfDotItem(replay), 'Replay · ' + miClock(replay.received_at));
-    } else if (!rf.leaving && id && rf.way !== 'link') {
+    } else if (!rf.leaving && find) find.opener.focus();
+    else if (!rf.leaving && id && rf.way !== 'link') {
         const row = document.querySelector(rf.way === 'past' ? '#maintenance-page .mt-play-range' : '#mt-sign-list [data-trace="' + CSS.escape(id) + '"]');
         if (row) row.focus();
     }
@@ -392,12 +401,14 @@ function rfOpenRow() {
         const late = Array.from(rf.traces.values()).find((t) => t.outcome === 'saved_late' && t.server === was.server && t.received_at === was.received_at);
         if (late) rf.openId = String(late.id);
     }
-    return rf.traces.get(rf.openId) || was;
+    const now = rf.traces.get(rf.openId);
+    return now && (!was || rfSame(now, was)) ? now : was;
 }
 
 // repainted in place while open, from the newest list, or from the last copy once the row has left the list
 function rfPaintSheet() {
     const inner = document.getElementById('mt-journey-in');
+    if (inner && rf.find && !rf.openId) { rfPaintFind(); return; }
     if (!inner || !rf.openId) return;
     if (rf.asked && !rf.asked.quiet) { rfSet(inner, rfAskSheet(rf.asked)); return; }
     const t = rfOpenRow();
@@ -409,7 +420,7 @@ function rfPaintSheet() {
 
 function rfSheet(t) {
     const o = rfOutcome(t), total = rfTotal(t), { leaf, failed } = rf.now || {}, mail = rfMail(t), overview = typeof mt === 'undefined' ? null : mt.overview;
-    const says = answerOf(t, { leaf, email: mail.email, failed, now: rfNow(), wallFault: overview && overview.wall && overview.wall.incidentId, noSignOffs: !!overview && overview.state === 'down' });
+    const says = answerOf(t, { leaf, email: mail.email, failed, now: rfNow(), wallFault: overview && overview.wall && overview.wall.incidentId, noSignOffs: !!overview && overview.state === 'down', systemAdmin: sessionStorage.getItem('userRole') === 'system_admin' });
     const meta = [miStamp(t.received_at), o.saved && t.feedback_id ? 'Feedback ' + t.feedback_id : ''].filter(Boolean).map((text) => '<span>' + miEsc(text) + '</span>').join('');
     const act = says.act && (says.act.to === 'resend' ? rfMailButton('mt-btn is-main', says.act.label, mail)
         : '<button type="button" class="mt-btn is-main" data-rf="go" data-to="' + says.act.to + '"' + (says.act.id ? ' data-id="' + miEsc(says.act.id) + '"' : '') + '>' + miEsc(says.act.label) + '</button>');
@@ -438,8 +449,9 @@ function rfMail(t) {
 
 const rfMailButton = (cls, label, mail) => '<button type="button" class="' + cls + '" data-rf="resend"' + (mail.state === 'sending' ? ' aria-disabled="true">Sending…' : '>' + miEsc(label)) + '</button>';
 
-const rfHead = (title, meta) => '<div class="mt-file-head"><span class="mt-file-kicker">Feedback journey</span>'
-    + '<button type="button" class="mt-x" data-rf="close" aria-label="Close the feedback journey">' + uiIcon('close', 14) + '</button>'
+const rfHead = (title, meta, kicker = 'Feedback journey', close = 'Close the feedback journey') => '<div class="mt-file-head">'
+    + (rf.find && rf.openId ? '<span class="mt-soft"><button type="button" class="ui-link" data-rf="back">Back to the list</button></span>' : '<span class="mt-file-kicker">' + kicker + '</span>')
+    + '<button type="button" class="mt-x" data-rf="close" aria-label="' + close + '">' + uiIcon('close', 14) + '</button>'
     + '<h3 id="mt-journey-title">' + miEsc(title) + '</h3><div class="mt-file-meta">' + meta + '</div></div>';
 
 // folded: the four steps on one time line, each bar starting where the step before it ended
@@ -603,7 +615,7 @@ function rfBind() {
     };
     dialog.addEventListener('pointerdown', (event) => { rf.downOut = outside(event); });
     dialog.addEventListener('click', (event) => {
-        if (event.target.closest('[data-rf="close"]')) rfClose();
+        if (event.target.closest('[data-rf="close"], [data-rf="back"]')) rfClose();
         else if (event.target.closest('[data-rf="again"]')) { if (rf.asked && !rf.asked.again) rfAsk(rf.asked.key, rf.way); }
         else if (event.target.closest('[data-rf="steps"]')) rf.steps = !event.target.closest('details').open;
         else if (event.target.closest('[data-rf="resend"]')) rfResend();

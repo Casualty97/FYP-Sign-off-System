@@ -79,7 +79,9 @@ const analyzeFlaggedPledge = (text) => analyzeFlaggedFeedbackText(text, PLEDGE_K
 // one submission: its pledge first, then its answers
 function isFeedbackFlagged(textValues) {
     const [pledge, ...answers] = Array.isArray(textValues) ? textValues : [textValues];
-    return analyzeFlaggedPledge(pledge).flagged || answers.some((text) => analyzeFlaggedFeedbackText(text).flagged);
+    // yes or no is enough here: the tree asks for every leaf, so no text is made ready to be shown
+    const flagged = (text, keywords) => getFlaggedKeywordMatches(text, keywords).length > 0;
+    return flagged(pledge, PLEDGE_KEYWORDS) || answers.some((text) => flagged(text, FLAGGED_FEEDBACK_KEYWORDS));
 }
 // <Jun Kai end>
 

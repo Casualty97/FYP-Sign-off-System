@@ -37,10 +37,10 @@ const ASK = {
 };
 
 // Where to look is written once and shared, so the incident file never gives the same check twice.
-// Part 1 of the incident file lists admin actions and server log errors, but leaves out exports and some downloads
+// Part 4 of the incident file lists admin actions and server log errors, but leaves out exports and some downloads
 // (NOISE in incidentFile.js), so those are sent to the Audit Logs page.
-const CHANGES = 'Look in part 1 of this incident file, "What changed in the 30 minutes before", for an admin action (a changed setting, an archive run, an upload) ' +
-    'or an error from the server logs. Part 1 is a short list of the 30 minutes before this incident last opened, and it leaves out data exports and some downloads: ' +
+const CHANGES = 'Look in part 4 of this incident file, "What changed in the 30 minutes before", for an admin action (a changed setting, an archive run, an upload) ' +
+    'or an error from the server logs. Part 4 is a short list of the 30 minutes before this incident last opened, and it leaves out data exports and some downloads: ' +
     'the Audit Logs page, which a System Admin can open, lists those.';
 const LOG = 'Check the server log (logs folder) around that time for a restart, a stop or an error. ' +
     'The History on the Operating Hours page says when the kiosk stopped and started, and why.';

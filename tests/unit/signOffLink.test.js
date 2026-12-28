@@ -230,8 +230,8 @@ test('the newest click wins, whichever answer comes last', async () => {
     const at = NOW - 20 * DAY, dots = `rfOpen('21', ${JSON.stringify({ id: 21, feedback_id: 111, received_at: iso(at) })}); rfOpen('22', ${JSON.stringify({ id: 22, feedback_id: null, received_at: iso(at + 1000) })})`;
     p.run(dots);
     assert.deepEqual(p.asks.map((a) => a.url.split('=')[1]), ['111', `t22-${at + 1000}`]);
-    await p.asks[1].ok({ trace: row({ id: 22, feedback_id: 222 }) });
-    await p.asks[0].ok({ trace: row({ id: 21, feedback_id: 111 }) });
+    await p.asks[1].ok({ trace: row({ id: 22, feedback_id: 222, received_at: iso(at + 1000) }) });
+    await p.asks[0].ok({ trace: row({ id: 21, feedback_id: 111, received_at: iso(at) }) });
     assert.match(p.sheet(), /Feedback 222/);
     assert.equal(p.hash(), `#signoff=t22-${at + 1000}`, 'the address follows a journey that was opened with a click');
     // the first answer comes first, or fails, or a row of the card is opened meanwhile
@@ -239,7 +239,7 @@ test('the newest click wins, whichever answer comes last', async () => {
     await p.asks[2].no(500);
     assert.equal(p.sheet(), 'Feedback journey Reading this sign off…');
     p.run(`rfTake({ traces: [${JSON.stringify(row({ id: 1, feedback_id: 333 }))}] }); rfOpen('1')`);
-    await p.asks[3].ok({ trace: row({ id: 22, feedback_id: 222 }) });
+    await p.asks[3].ok({ trace: row({ id: 22, feedback_id: 222, received_at: iso(at + 1000) }) });
     assert.match(p.sheet(), /Feedback 333/);
     p.run('rfClose()');
     assert.equal(p.document.activeElement, p.row);
