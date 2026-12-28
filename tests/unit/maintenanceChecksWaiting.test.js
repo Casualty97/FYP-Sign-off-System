@@ -142,6 +142,24 @@ test('the server stops in the middle of an outage: what waits is saved after the
     assert.deepEqual(f.rows().slice(5).map((row) => row.checked_at), [9, 8, 7].map((m) => iso(ago(m))));
 });
 
+test('the file through more than one start: each check stands in it once, also when two end at the same time', async () => {
+    fs.rmSync(DIR, { recursive: true, force: true }); // a new PC has no folder for it yet
+    const f = database(), log = start(f), inFile = () => fs.readFileSync(FILE, 'utf8').split('\n').filter(Boolean).length;
+    f.is = 'away';
+    await Promise.all([log.save(run(ago(30), AWAY)), log.save(run(ago(29), AWAY))]);
+    assert.equal(inFile(), 2);
+    await start(f).save(run(ago(25), AWAY));
+    await start(f).save(run(ago(20), AWAY));
+    assert.equal(inFile(), 4);
+    fs.appendFileSync(FILE, '\nnull\n5\n{}');
+    const last = start(f);
+    f.is = 'up';
+    assert.equal((await last.week(NOW)).checks, 4, 'a line that is no check is left out');
+    await last.save(run(ago(15)));
+    assert.deepEqual(f.rows().map((row) => row.checked_at), [30, 29, 25, 20, 15].map((m) => iso(ago(m))));
+    assert.equal(fs.existsSync(FILE), false);
+});
+
 test('a check whose answer got lost is in the table once', async () => {
     const f = database(), log = start(f);
     f.is = 'lost';
