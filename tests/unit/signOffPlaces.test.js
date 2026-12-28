@@ -1,7 +1,7 @@
 // Owner: Role 3, Jun Kai.
 // The newest sign offs of visitors in every place of the admin pages that speaks of them: the band of Maintenance, the button
-// in the header, the top of the Dashboard, the card of the Sign off step, the Database box, the cards of other faults and the
-// card of an Operating Hours change. Every answer the server can give (realSaves.js) goes through every mix of opening state,
+// in the header, the top of the Dashboard, the card of the Sign off step, the Database box, the cards of other faults, the
+// card of an Operating Hours change and the Forecasts row about the sign off time. Every answer the server can give (realSaves.js) goes through every mix of opening state,
 // tablets, mail, kiosk server and open incidents. The real rows, codes and page scripts run here, with stand ins for the browser.
 // What is expected stands in this file as words and colours, never as a call to the code that makes them.
 // Run: npm run test:unit
@@ -30,9 +30,9 @@ const ANSWERS = {
     'one was not saved': { rows: failed(1), n: 1, text: 'The newest sign off at 1:55 pm was not saved.' },
     'two were not saved': { rows: failed(2), n: 2, text: 'The newest 2 sign offs were not saved, the last one at 1:55 pm.' },
     'four in an outage that the check saw': { rows: failed(4), n: 4, faults: [{ from: NOW - HOUR, to: NOW }], text: 'The newest 4 sign offs were not saved, the last one at 1:55 pm.' },
-    'three were not saved': { rows: failed(3), n: 3, warns: 'the newest 3 sign offs were not saved', text: 'The newest 3 sign offs were not saved, the last one at 1:55 pm.' },
-    'nobody saw the end of three': { rows: failed(3, 'save_unknown'), n: 3, warns: 'the newest 3 sign offs have no save on record', text: 'The newest 3 sign offs have no save on record, the last one at 1:55 pm.' },
-    'an earlier read of three': { rows: failed(3), n: 3, readAt: iso(NOW - 4 * MIN), warns: 'the newest 3 sign offs were not saved', text: 'The newest 3 sign offs were not saved, the last one at 1:55 pm. This was last read at 1:56 pm.' },
+    'three were not saved': { rows: failed(3), n: 3, short: '3 not saved', warns: 'the newest 3 sign offs were not saved', text: 'The newest 3 sign offs were not saved, the last one at 1:55 pm.' },
+    'nobody saw the end of three': { rows: failed(3, 'save_unknown'), n: 3, short: '3 not on record', warns: 'the newest 3 sign offs have no save on record', text: 'The newest 3 sign offs have no save on record, the last one at 1:55 pm.' },
+    'an earlier read of three': { rows: failed(3), n: 3, readAt: iso(NOW - 4 * MIN), short: '3 not saved', warns: 'the newest 3 sign offs were not saved', text: 'The newest 3 sign offs were not saved, the last one at 1:55 pm. This was last read at 1:56 pm.' },
     'not read': { got: { state: 'unread', why: 'read' }, text: 'The newest sign offs could not be read.' },
     'one waits in memory': { rows: failed(0), held: 1, text: 'It is not on record yet if the newest sign off was saved.' },
     'the clock was set back': { rows: [row('saved', -20)], text: 'The clock of the server PC was set back, so the newest sign offs are not known.' },
@@ -136,6 +136,9 @@ test('every place says the same about the newest sign offs, whatever else is goi
                 cards.push(...hours);
                 const all = Object.values(said).flatMap((p) => [p.head, p.line]).concat(away.dashboard.text, away.dashboard.sub, away.tip, cards.map((c) => c.text)).join(' | ');
                 assert.doesNotMatch(all, /undefined|null|NaN|Invalid|\. \.|\.\./, at);
+                // the row under Forecasts tells of them only while the band warns
+                const row = run('mtlSignoff({ state: "steady", n: 60, median: 400, p90: 800, leftOut: 4 }, mtlUnsaved(status))');
+                assert.deepEqual([row.name, !!row.warn], a.warns && open.open !== false ? [a.short === '3 not saved' ? 'Sign offs not saved' : 'No save on record', true] : ['Sign off time is steady', false], at);
                 const sees = (p) => p.head + ' ' + p.line, isOpen = open.open !== false, warns = !!a.warns && isOpen, times = (text) => text.split(a.text).length - 1;
 
                 if (!a.text) {
@@ -175,7 +178,7 @@ test('every place says the same about the newest sign offs, whatever else is goi
                     if (checked !== 'photos fail') assert.match(said.step.line, /Sign off once on a tablet: a saved one ends this warning\./, at);
                     for (const place of ['band', 'header', 'dashboard']) assert.ok(['warn', 'fault'].includes(said[place].tone), `${at}: ${place} ${said[place].tone}`);
                     assert.match(said.header.head, /^(Newest 3 sign offs not saved|No save on record)$/, at);
-                    if (checked !== 'photos fail') assert.deepEqual([said.step.tone, said.map.tone, said.map.head], ['warn', 'warn', 'Sign offs not saved'], at);
+                    if (checked !== 'photos fail') assert.deepEqual([said.step.tone, said.step.head, said.map.tone, said.map.head], ['warn', a.short, 'warn', a.short], at);
                     if (checked !== 'photos fail') assert.equal(button.textContent, 'View the sign offs', at);
                     assert.ok(cards.every((c) => c.tone !== 'off'), at);
                 } else {

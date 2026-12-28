@@ -110,7 +110,7 @@ const maintenanceVerdict = (() => {
         // the newest read gave nothing, so an earlier one is told
         const read = s.readAt ? 'This was last read at ' + when(toMs(s.readAt), now) + '.' : '';
         return { text: (many ? the + not + ', the last one at ' + last : the + ' at ' + last + not) + '.' + (read && ' ' + read), short: s.unknown ? 'No save on record' : 'Newest ' + (many ? s.n + ' sign offs' : 'sign off') + ' not saved',
-            card: s.unknown ? 'No save on record' : 'Newest ' + (many ? s.n + ' ' : '') + 'not saved', n: s.n, warns: s.warns === true, head: the + not + '.', end: s.warns === true ? 'Sign off once on a tablet: a saved one ends this warning.' : '', read, link: now - toMs(s.last) < 7 * 86400000 ? 'signoffs' : undefined };
+            card: (many ? s.n : 'Newest') + (s.unknown ? ' not on record' : ' not saved'), n: s.n, warns: s.warns === true, head: the + not + '.', end: s.warns === true ? 'Sign off once on a tablet: a saved one ends this warning.' : '', read, link: now - toMs(s.last) < 7 * 86400000 ? 'signoffs' : undefined };
     }
 
     function checkedPart(o, now) {
@@ -427,7 +427,7 @@ const maintenanceVerdict = (() => {
         }
         // the three steps passed, and still the sign offs of visitors are not saved. Like a step that fails while the database answers
         const real = signOffs(o, now || Date.now());
-        if (real.warns && out.database.s === 'ok') out.database = { s: 'warn', line: 'Sign offs not saved', title: real.text + ' The database answered its own check, so this does not show that the database is the reason.' };
+        if (real.warns && out.database.s === 'ok') out.database = { s: 'warn', line: real.card, title: real.text + ' The database answered its own check, so this does not show that the database is the reason.' };
         const mail = stepOf(o, 'mail');
         out.email = !mail ? { s: 'idle', line: 'Not checked', title: '' } : mail.state === 'ok' ? { s: 'ok', line: 'Ready to send', title: mail.summary } : mail.state === 'warn' ? { s: 'warn', line: mailFault(mail).look, title: mail.summary } : { s: 'idle', line: /not set up/i.test(mail.summary) ? 'Not set up' : 'Not checked', title: mail.summary };
         // the boxes no check watches: their state is only ever expected from the parts they need (the walk of the one

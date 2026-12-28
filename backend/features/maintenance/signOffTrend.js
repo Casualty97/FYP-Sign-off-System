@@ -18,7 +18,6 @@
 // <Jun Kai start>
 const { slopeRange, tOf } = require('./predict');
 const usual = require('../trace/usualTimes');
-const { saveState } = require('../trace/saveState');
 const { enoughChecks, beatsGuess } = require('../hardware/forecast');
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -38,7 +37,6 @@ const SLOW_TIMES = 3;           // a very slow one: 3 times what 9 in 10 stayed 
 const CHANCE = Math.log(1 / 1000);
 const OVER_CHANCE = Math.log(1 / 50);
 const NEWEST = [3, 5, 8];       // besides whole days, so many of the newest sign offs are looked at to see that it is over
-const UNSAVED_IN_A_ROW = 3;
 
 const msOf = (t) => (t instanceof Date ? t.getTime() : typeof t === 'string' ? Date.parse(t) : Number(t));
 const sgDay = (ms) => Math.floor((ms + SGT_MS) / DAY_MS);
@@ -58,7 +56,7 @@ function signoffOutlook(rows) {
     const list = seen.filter((p) => usual.saved(p.r)).map((p) => ({ t: p.t, ms: signoffMs(p.r) })).filter((p) => p.ms !== null);
     // no time to save: not saved, or nobody saw the end. A sign off over the daily limit was answered as it should be
     const tried = seen.filter((p) => p.r.outcome !== 'daily_limit');
-    const base = { need: MIN_SIGNOFFS, needDays: MIN_SIGNOFF_DAYS, n: list.length, days: new Set(list.map((p) => sgDay(p.t))).size, leftOut: tried.length - list.length, unsaved: unsavedNow(tried) };
+    const base = { need: MIN_SIGNOFFS, needDays: MIN_SIGNOFF_DAYS, n: list.length, days: new Set(list.map((p) => sgDay(p.t))).size, leftOut: tried.length - list.length };
     if (list.length < MIN_SIGNOFFS || base.days < MIN_SIGNOFF_DAYS) return { ...base, state: 'learning' };
     const groups = groupsOf(list), counted = asc(usualOf(groups));
     const out = { ...base, state: 'steady', median: usual.percentile(counted, 0.5), p90: usual.percentile(counted, 0.9), counted: counted.length, dayShare: DAY_SHARE };
@@ -71,14 +69,6 @@ function signoffOutlook(rows) {
     if (tail) return { ...out, ...tail, state: 'tail' };
     if (quicker) return { ...out, ...quicker, state: 'changed', tail: null };
     return groups.length < TREND_DAYS ? { ...out, state: 'untested', trendDays: groups.length, needTrendDays: TREND_DAYS, dayMin: DAY_MIN } : out;
-}
-
-// the newest sign offs without a save on record, when there are at least 3 in a row. unknown: how many of them may be saved
-// after all, because nobody saw the end. tried: oldest first
-function unsavedNow(tried) {
-    let i = tried.length;
-    while (i > 0 && !usual.saved(tried[i - 1].r)) i--;
-    return tried.length - i >= UNSAVED_IN_A_ROW ? { n: tried.length - i, unknown: tried.slice(i).filter((p) => saveState(p.r) === 'unknown').length, since: new Date(tried[i].t).toISOString() } : null;
 }
 
 // the days, oldest first: { day (the first one), days, list }. A day with fewer than 3 sign offs is taken together with the
@@ -213,5 +203,5 @@ function fitsBetterThanAStep(points, fit) {
     return points.slice(1).every((_, i) => line < off(points.slice(0, i + 1)) + off(points.slice(i + 1)));
 }
 
-module.exports = { signoffOutlook, UNSAVED_IN_A_ROW, signoffMs, groupsOf, changeOf, signoffTrend, shuffled, TREND_DAYS };
+module.exports = { signoffOutlook, signoffMs, groupsOf, changeOf, signoffTrend, shuffled, TREND_DAYS };
 // <Jun Kai end>

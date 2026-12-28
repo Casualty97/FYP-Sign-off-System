@@ -5,12 +5,12 @@
 // The tests are in tests/unit/realSaves.test.js.
 // <Jun Kai start>
 const { createOneRead } = require('./oneRead');
-const { UNSAVED_IN_A_ROW } = require('./signOffTrend');
 const { saveState } = require('../trace/saveState');
 const { NEAR_MS, CLOCK_MS } = require('../trace/bothSides');
 const { KEEP_DAYS } = require('../trace/traceStore');
 
 const NEWEST = 20;
+const UNSAVED_IN_A_ROW = 3; // from here on it is a warning
 const WAIT_MS = 1500;
 const SECOND = 1000;
 // a time further ahead than this means that this PC's clock was set back
