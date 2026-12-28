@@ -2168,12 +2168,17 @@ async function vaShowCopies(runId) {
     if (runId !== vaDeleteRunId) return; // the window shows another file by now
     if (['missing', 'other', 'unreadable'].includes(left)) vaDeleteSays.gone = true;
     if (left) vaSetText('va-delete-sub', VA_DELETE_SUBS[left] || 'No file is deleted. Only the line in the history changes.');
+    if (left === 'unknown') { // always refused, so the button stays off
+        note.textContent = VA_LEFT_TEXT.unknown;
+        note.classList.toggle('ui-note-warn', true);
+        return;
+    }
     if (VA_LEFT_TEXT[left]) note.textContent = VA_LEFT_TEXT[left];
     else if (total === undefined) note.textContent = 'It could not be checked whether the records in this file are still in the database. This file may be the only copy left.';
     else if (there === total) note.textContent = 'The records in this file are still in the database. Photos and emails were not checked.';
     else note.textContent = there ? `Only ${there} of the ${total} records in this file ${there === 1 ? 'is' : 'are'} still in the database, so this file may be the only copy of the rest.` : 'The records in this file are not in the database any more, so this file may be the only copy left.';
     note.classList.toggle('ui-note-warn', left ? left !== 'unfinished' : total === undefined || there !== total);
-    button.disabled = left === 'unknown'; // always refused
+    button.disabled = false;
 }
 
 async function vaSubmitDelete(event) {
