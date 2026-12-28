@@ -172,18 +172,18 @@ async function healthBetween(checks, from, to, ask) {
 // changes writes no event: it takes the state of a longer row of failed checks (incidents.js mergeIncident), so that is
 // counted from the saved checks. The live one counts in memory and begins again when the server restarts or the alarms are
 // switched off, which no row says. The alarm looks after the check, so the stop of the check itself still has the old state.
-// The first checks that the alarm counted can have run before the rows that are read, so the title of its event says how many
-// there were at least (detector.js finding)
+// The title of its event has the number that the alarm counted (detector.js finding). The first ones can have run before the rows
+// that are read, and a row from before the last start of the server is not one of them
 const isSave = (r) => r.detector === 'path' && r.subject === 'save';
 const savesAs = (state) => ({ state, title: (state === 'warn' ? RULES.save.warn : RULES.save).title });
-const countOf = (title) => Number((/\((\d+) checks in a row\)$/.exec(title || '') || [])[1]) || 0;
+const countOf = (title) => Number((/\((\d+) (?:checks in a row|failed check)\)$/.exec(title || '') || [])[1]) || 0;
 function withSaveState(s, walks) {
     const checks = walks.map((w) => ({ at: w.known, step: w.steps.find((x) => x.key === 'save') })).filter((c) => c.step && c.step.state !== 'skipped');
     const worse = [];
     let now = s.severity === 'warn' ? 'warn' : 'down', critical = now === 'down', last = null, inRow = 0, longest = 0;
     const alarm = (title) => {
         const told = countOf(title);
-        if (told && (last !== now || inRow < told)) [last, inRow] = [now, told];
+        if (told) [last, inRow] = [now, told];
         longest = inRow;
     };
     for (const c of [...checks, { at: s.from, opened: true }, ...(s.worse || [])].sort((a, b) => a.at - b.at)) {

@@ -216,7 +216,7 @@ function placeOf(s, inc, read, T, saved, took, closed = null) {
         const back = outage && looks.find((r) => r.bad === false && r.t > (last ?? began) && r.t < s.to);
         return { began, good, by, last, ...sure, during: false, saved: true, ...(outage ? { reached: back ? back.t : read.health && s.to <= read.to ? s.to : null } : {}) };
     }
-    const early = T < by && unread(blind || (asked && began > readTo));
+    const early = unread(blind || (asked && began > readTo));
     if (took) return { began, good, by, ...sure, during: mail ? null : false, took: true, ...early };
     if (T < by) return { began, good, by, ...sure, during: null, ...early };
     if (!open) return { began, good, by, last, ...sure, during: s.answeredBy !== null && T < s.answeredBy && !(works && saved !== null) ? null : false };
@@ -245,7 +245,7 @@ function placeOf(s, inc, read, T, saved, took, closed = null) {
 
 // What the row of the sign off itself shows: the kiosk server that took it was there, and every email makes a login of its own. The
 // row does not say when its email went out, so the page names it and no more
-const tookPart = (row, inc) => inc.detector === 'services' && inc.kind === 'down' && (inc.subject === MAIL ? row.email_state === 'sent' : inc.subject === 'kiosk' && row.server === 'kiosk');
+const tookPart = (row, inc) => inc.detector === 'services' && (inc.subject === MAIL ? row.email_state === 'sent' : inc.subject === 'kiosk' && row.server === 'kiosk');
 
 // Whether a check had judged a fault before it closed without anybody: the last one before that was fine. A System Health fault and
 // one of the disk stay open until a check has looked. The others can also close when nobody looks at their part any more
