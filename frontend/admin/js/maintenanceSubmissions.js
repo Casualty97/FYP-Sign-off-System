@@ -283,6 +283,13 @@ function rfOpen(id, past) {
 
 const rfAloud = (text, more) => { const say = document.getElementById('mt-journey-say'); if (say) say.textContent = more && say.textContent ? say.textContent + ' ' + text : text; }; // more: what it said before stays
 
+// every way into the sheet. Its right margin stays as wide as the left one, with a scrollbar and without one (--rf-bar)
+function rfUnveil(dialog) {
+    const inner = document.getElementById('mt-journey-in');
+    dialog.showModal();
+    inner.style.setProperty('--rf-bar', inner.offsetWidth - inner.clientWidth + 'px');
+}
+
 // opens the sheet, with t null while the row is still being read. The address holds the link of the open journey
 function rfShow(id, t, how, link) {
     const dialog = document.getElementById('mt-journey');
@@ -301,7 +308,7 @@ function rfShow(id, t, how, link) {
     rfAloud(''); // it was about the sign off before this one
     if (t) rfLoadUsual(id, t);
     rfPaintSheet();
-    if (!dialog.open) dialog.showModal();
+    if (!dialog.open) rfUnveil(dialog);
     if (how !== 'link') rfAddress(null, 'signoff=' + link);
 }
 

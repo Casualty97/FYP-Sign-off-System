@@ -11217,7 +11217,7 @@ dialog.rf-sheet.is-closing::backdrop { animation: rf-fade-out 0.15s ease-in forw
 .rf-replay span { flex: 1 1 180px; font-size: 14px; line-height: 1.4; color: var(--wg-soft); }
 /* the time beside "True now", and the two past parts under it (rfPast), each in a fold like the one of the steps: only their place. One
    thin line stands between two folds. A narrow column for the clock or the name of the part, where a time of
-   another day takes two lines, and room for the scrollbar from the start, so no line moves when they arrive */
+   another day takes two lines. On a phone it stands over the text */
 .mt-known .rf-next { margin: 8px 0; }
 .rf-past .mt-log { grid-template-columns: 13px 88px minmax(0, 1fr); }
 .rf-past .rf-steps[open] { padding-bottom: 9px; }
@@ -11227,7 +11227,10 @@ dialog.rf-sheet.is-closing::backdrop { animation: rf-fade-out 0.15s ease-in forw
 .rf-steps + .rf-steps { margin-top: 0; border-top: 0; }
 .rf-steps > .mt-known { margin-top: 0; }
 .rf-past > .rf-steps { border-bottom: 0; }
-.rf-sheet-in { scrollbar-gutter: stable; }
+/* room for the scrollbar from the start, inside the margin (--rf-bar, rfUnveil), so no line moves when an answer makes the sheet longer.
+   The page behind stays where it is when the wheel turns on at the end of the sheet */
+.rf-sheet-in { padding-right: calc(20px - var(--rf-bar, 0px)); scrollbar-gutter: stable; overscroll-behavior: contain; }
+@media (max-width: 480px) { .rf-past .mt-log { grid-template-columns: 13px minmax(0, 1fr); } .rf-past .mt-log li > span { grid-column: 2; } }
 /* the readings at the moment of the incident, in the colours of the Hardware page: the name sits over the value, two boxes
    in a row, and four in a row once the section is wide enough to give each box 80px */
 .mt-fsec:has(.mt-reads) { container: mt-reads / inline-size; }

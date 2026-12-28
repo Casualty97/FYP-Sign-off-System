@@ -32,7 +32,7 @@ function browser(hash = '#feedback-data', role = 'admin') {
     pages['feedback-data-page'].querySelectorAll = () => (p.link ? [p.link] : []);
     const dialog = el({ open: false, shown: 0, showModal() { this.open = true; this.shown += 1; }, close() { this.open = false; setTimeout(() => dialog.hears.close(), p.lateMs); } }); // the close event comes later
     const rowEl = el(), range = el();
-    const ids = { ...pages, 'mt-journey': dialog, 'mt-journey-in': el(), 'mt-sign-list': el(), 'asset-range-alert': el() };
+    const ids = { ...pages, 'mt-journey': dialog, 'mt-journey-in': el({ style: { setProperty() {} } }), 'mt-sign-list': el(), 'asset-range-alert': el() };
     p.document = { activeElement: null, visibilityState: 'visible', addEventListener() {}, getElementById: (id) => ids[id] || null,
         querySelectorAll: (q) => (q === '.page' ? Object.values(pages) : q === 'dialog[open], .modal' ? p.windows : []), querySelector: (q) => (q === '.notification' ? p.note : q === '.page.active' ? Object.values(pages).find((page) => page.classList.contains('active')) : /mt-play-range/.test(q) ? range : /data-trace="1"/.test(q) ? rowEl : null) };
     const moved = async (to) => { const oldURL = 'http://x/admin' + here().hash; to(); await settle(); await p.hears.hashchange({ oldURL }); await settle(); };

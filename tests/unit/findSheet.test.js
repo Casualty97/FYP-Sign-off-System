@@ -57,6 +57,7 @@ function browser() {
     const heard = p.hears, inner = part('mt-journey-in'), say = part('mt-journey-say'), list = part('mt-sign-list'), openers = {};
     for (const id of ['mt-find', 'mt-sign-find']) openers[id] = { id, focus() { doc.activeElement = this; }, addEventListener(type, run) { this.run = run; } };
     const dialog = p.dialog = { open: false, classList: inner.classList, addEventListener: (type, run) => { (heard[type] ||= []).push(run); }, showModal() { this.open = true; }, close() { this.open = false; setImmediate(() => heard.close.forEach((run) => run())); }, getBoundingClientRect: () => ({ left: 0, right: 9, top: 0, bottom: 9 }) };
+    Object.defineProperties(inner, { offsetWidth: { get: () => (dialog.open ? 500 : 0) }, clientWidth: { get: () => (dialog.open ? 485 : 0) }, style: { value: { setProperty(name, value) { this[name] = value; } } } });
     const ids = { 'mt-journey': dialog, 'mt-journey-in': inner, 'mt-journey-say': say, 'mt-sign-list': list, ...openers };
     doc.getElementById = (id) => (id === 'mt-journey-title' ? { textContent: words(/<h3 id="mt-journey-title">(.*?)<\/h3>/.exec(inner.innerHTML)[1]) } : id === 'rf-found' ? inner.inside : id === 'rf-note' ? inner.note : ids[id] || null);
     doc.querySelectorAll = (q) => (q === '#mt-journey-in .rf-find input' ? inner.querySelectorAll() : []);
@@ -122,6 +123,7 @@ test('it opens with the newest sign offs, and closing it gives the keyboard back
         const p = browser(), first = p.open(button);
         assert.equal(first.url, '/api/admin/twin/find?at=now', 'by the clock of the server');
         assert.deepEqual([p.dialog.open, p.found(), p.inner.inside.said['aria-busy'], p.focused()], [true, 'Looking for sign offs…', 'true', 'input time']);
+        assert.equal(p.inner.style['--rf-bar'], '15px');
         assert.match(words(p.inner.innerHTML), /^Recent feedback Find a sign off When did the visitor sign off, about\? No name is shown here\. When the visitor gives a name, search for it on the Feedback page\.$/);
         assert.deepEqual([p.fields()[0].value, p.fields()[1].value], ['2026-12-26', '']);
         assert.match(p.inner.innerHTML, /type="date"[^>]* min="2026-11-26">/);
