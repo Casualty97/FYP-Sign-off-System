@@ -88,7 +88,7 @@ function Invoke-Export {
         if (-not (Start-KioskMySql $root ([int]$info.mysqlPort) $info.mode)) { Write-Bad "the kiosk's MySQL does not answer on port $($info.mysqlPort)"; return $ExitFailed }
     }
     Write-Info "From: $app"
-    $envValues = Read-EnvLines (Join-Path $app 'backend\.env')
+    $envValues = Invoke-Patiently 'read backend\.env' { Read-EnvLines (Join-Path $app 'backend\.env') }
     $dbHost = Get-EnvValue $envValues 'DB_HOST' 'localhost'
     if (-not (Confirm-OpenKiosk $kind $envValues $dbHost)) { return $ExitRefused }
 
@@ -105,6 +105,7 @@ function Invoke-Export {
     }
     if (-not $OutFile) { $OutFile = Join-Path ([Environment]::GetFolderPath('Desktop')) ("kiosk-data-$env:COMPUTERNAME-" + (Get-Date -Format 'yyyyMMdd-HHmm') + '.rpxkdata') }
     $OutFile = [IO.Path]::GetFullPath($OutFile)
+    if (-not (Test-Path -LiteralPath (Split-Path $OutFile -Parent))) { Write-Bad "the folder $(Split-Path $OutFile -Parent) for the file is not there. Nothing was exported"; return $ExitRefused }
 
     $work = Join-Path $env:TEMP ('rpk-export-' + [guid]::NewGuid().ToString('N'))
     $content = Join-Path $work 'content'
@@ -145,7 +146,7 @@ function Invoke-Export {
                 if ($code -ge 8) { Write-Bad "$($pair[0]) could not be copied (robocopy exit code $code)"; return $ExitFailed }
             }
         }
-        $assets = @(Get-UserAssets $app $list)
+        $assets = @(Get-UserAssets $app $list -Whole)
         foreach ($rel in $assets) {
             $dst = Join-Path (Join-Path $content 'assets') $rel
             New-Item -ItemType Directory -Path (Split-Path $dst -Parent) -Force | Out-Null
@@ -182,14 +183,17 @@ function Invoke-Export {
         # asked before the file gets its name: deleted people must not come back on the new PC
         $until = Get-Date -Format 'HH:mm:ss'
         $changed = $null
-        if ($copy) { try { $changed = Get-NotCopied $copy $db } catch { $why = "$($_.Exception.Message)" } }
+        if ($copy) { $changed = Get-NotCopied $copy $db }
         if ($changed.Gone) { Write-Bad "$($changed.Gone) of the copy were deleted on this kiosk during the export. The new PC would have them again, so nothing was exported. Run export-data.cmd again"; return $ExitRefused }
-        try { Move-File $half $OutFile; Save-ToDisk $OutFile } catch {
-            if (Test-Path -LiteralPath $OutFile) { throw }
+        if ($changed.Why) { $why = $changed.Why; $changed = $null }
+        try { Move-File $half $OutFile } catch {
+            if ((Test-Path -LiteralPath $OutFile) -or -not (Test-Path -LiteralPath $half)) { throw } # the older file stays, or the stick was taken out
             Write-Bad "the file is complete, but it could not get its name: $($_.Exception.Message)"
             $OutFile = $half; $end = $ExitFailed
         }
         $half = $null
+        # it was saved before it got its name, so it is whole: another program that looks at it now takes nothing away
+        if ($end -eq $ExitOk) { try { Save-ToDisk $OutFile } catch { Write-Note "$($_.Exception.Message). When the file is on a USB stick, remove the stick safely in Windows before you take it out" } }
         $mb = [Math]::Round((Get-Item -LiteralPath $OutFile).Length / 1MB, 1)
         Write-Ok "$OutFile ($mb MB)"
 
@@ -206,14 +210,14 @@ function Invoke-Export {
         $unsure = @($listed | Where-Object { $_.State -eq 'unsure' }).Count
         if ($null -eq $listed) { Write-Note 'it is not known whether there are archive files in other folders, for example on a USB stick. Look at the page Visitor Data Archive' }
         elseif ($outside.Count) {
-            Write-Note "$($outside.Count) archive file(s) of the page Visitor Data Archive are not in the file. Copy them by hand, into the same folder on the new PC, before you run install.cmd there:"
+            Write-Note "$($outside.Count) archive file(s) of the page Visitor Data Archive are not in the file. Copy them by hand, into the same folder on the new PC, before you run install.cmd there (a folder inside the kiosk itself: after it):"
             foreach ($p in @(Get-ArchivePlaces $outside (Join-Path $app 'backend\data'))) { Write-Info "  $p" }
         } elseif (-not $unsure) { Write-Ok 'every archive file of the page Visitor Data Archive up to the copy of the database is in the file' }
         if ($unsure) { Write-Note "it is not known whether $unsure archive file(s) of the page Visitor Data Archive are in the file, because their names are there more than once. Keep the files on this PC until you have looked at that page on the new PC" }
     } finally {
         if (-not (Remove-Tree $work)) { Write-Bad "$work could not be deleted. It holds visitor data that is not locked, so delete it by hand" }
         # not thrown on, because then nobody would read what went wrong first
-        if ($half) { try { Remove-File $half } catch { Write-Bad "$half is the file of this export and could not be deleted. Delete it by hand" } }
+        if ($half) { try { Remove-File $half } catch { Write-Bad "$half is the file of this export and could not be deleted. When it is there, delete it by hand" } }
     }
     Write-Host ''
     Write-Note "The file holds the sign offs up to $copied. Later ones on this PC are not in it, so keep the kiosk closed from now on, or export again before you move."

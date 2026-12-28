@@ -175,26 +175,27 @@ function Get-CopiedRows([string]$SqlFile, [string[]]$Tables) {
 }
 
 # What is different by now, in words. Later: visitors saved it, and it is not in the copy. Gone: it is in the copy, and somebody
-# has deleted it. '' when it is nothing. A like does not count as gone, because a visitor can take it back
+# has deleted it. '' when it is nothing. A like does not count as gone, because a visitor can take it back. Why: a table gave no
+# answer. Then Later is not known, but what is known to be gone still counts
 function Get-NotCopied($Copied, $Db) {
-    $later = @(); $gone = @()
+    $later = @(); $gone = @(); $why = ''
     foreach ($t in @($VisitorTables.Keys | Where-Object { $Copied.ContainsKey($_) })) {
         $now = New-Object 'Collections.Generic.HashSet[string]'
-        foreach ($row in @(Read-KioskRows $Db "SET time_zone = '+00:00'; SELECT id, created_at FROM $t")) { [void]$now.Add($row) }
+        try { foreach ($row in @(Read-KioskRows $Db "SET time_zone = '+00:00'; SELECT id, created_at FROM $t")) { [void]$now.Add($row) } } catch { $why = "$($_.Exception.Message)"; continue }
         $new = @($now | Where-Object { -not $Copied[$t].Contains($_) }).Count
         $old = @($Copied[$t] | Where-Object { -not $now.Contains($_) }).Count
         if ($new) { $later += "$new $($VisitorTables[$t])" }
         if ($old -and $t -ne 'pledge_likes') { $gone += "$old $($VisitorTables[$t])" }
     }
-    if ($Copied.ContainsKey('visitor_archives')) { # an archive file that was deleted would open again on the new PC too
+    if ($Copied.ContainsKey('visitor_archives')) { try { # an archive file that was deleted would open again on the new PC too
         $had = @($Copied['visitor_archives'] -replace '\t\w+(\t\w+)$', '$1') # without the status
         $now = @(Read-ArchiveList $Db 'id, started_at, file_state FROM visitor_archives')
         $new = @($now | Where-Object { ($had -replace '\t\w+$') -notcontains ($_ -replace '\t\w+$') }).Count
         $old = @($had | Where-Object { $_ -like "*`tpresent" -and $now -notcontains $_ }).Count
         if ($new) { $later += "$new archive(s)" }
         if ($old) { $gone += "$old archive file(s)" }
-    }
-    return [pscustomobject]@{ Later = $later -join ', '; Gone = $gone -join ', ' }
+    } catch { $why = "$($_.Exception.Message)" } }
+    return [pscustomobject]@{ Later = $later -join ', '; Gone = $gone -join ', '; Why = $why }
 }
 
 # The list of the Visitor Data Archive. An older database does not have it

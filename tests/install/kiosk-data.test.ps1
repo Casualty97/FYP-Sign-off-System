@@ -85,6 +85,7 @@ $sql = "$($args[[Array]::IndexOf($args, '-e') + 1])"; $world.asked += ($sql -rep
 Write-Error 'mysql: [Warning] made up'
 if ([IO.File]::ReadAllText(($args[0] -replace '^--defaults-extra-file=')) -notmatch 'user=u\s+password="x"\s+host=127\.0\.0\.1\s+port=3307\s') { Write-Error 'Access denied'; exit 1 }
 $dead = ($world.frozen -and "$args" -like '*--connect-timeout=*') -or ($world.locked -and $sql -like '*lock_wait_timeout*') # with no limit it would wait and answer late
+if ($world.noAnswer -and $sql -like "* FROM $($world.noAnswer)*") { $dead = $true } # one table is locked by another program
 if ($world.down) { $dead = $true; if ($world.down -isnot [bool]) { $world.down-- } }
 $table = [regex]::Match($sql, ' FROM ([\w.]+)').Groups[1].Value
 if ($sql -like '*UPDATE *') { $rows = @() }
@@ -193,8 +194,8 @@ exit 0
     function Find-MySqlDump { return $script:foundDump }
     function Get-Date([string]$Format) { if ($Format) { return $clock.now.ToString($Format) }; return $clock.now }
     function Test-TcpOpen([int]$Port, [string]$Address = '127.0.0.1') { return ($Port -eq $script:open -and $Address -eq $script:openAt) }
-    function Move-File([string]$From, [string]$To) { $script:steps += 'named '; if ($script:renameFails -eq 'and the older file is lost') { [IO.File]::Delete($To) }; if ($script:renameFails) { throw 'the file could not get its name' }; & $real['Move-File'] $From $To }
-    function Save-ToDisk([string]$Path) { $script:steps += $(if ($Path -like '*.part') { 'half saved ' } else { 'saved ' }); & $real['Save-ToDisk'] $Path }
+    function Move-File([string]$From, [string]$To) { $script:steps += 'named '; if ($script:renameFails -eq 'and the older file is lost') { [IO.File]::Delete($To) }; if ($script:renameFails -eq 'and the stick is gone') { [IO.File]::Delete($From); [IO.File]::Delete($To) }; if ($script:renameFails) { throw 'the file could not get its name' }; & $real['Move-File'] $From $To }
+    function Save-ToDisk([string]$Path) { $script:steps += $(if ($Path -like '*.part') { 'half saved ' } else { 'saved ' }); if ($script:fileHeld -and $Path -notlike '*.part') { throw 'another program has the file open' }; & $real['Save-ToDisk'] $Path }
     function Remove-Tree([string]$Path) { if ($script:treeStays) { return $false }; return (& $real['Remove-Tree'] $Path) }
     function Confirm-Choice($Question, $Default) { if ($NonInteractive) { return $Default }; $script:asked++; if ($script:answer -eq 'enter') { return $Default }; return ($script:answer -eq 'yes') }
     function Invoke-Native([string]$Exe, [string[]]$Arguments, [switch]$Quiet) {
@@ -226,11 +227,11 @@ exit 0
     function Invoke-Try([hashtable]$Change, [string]$From) {
         $InstallDir = $root; $Source = $From; $OutFile = $out
         $script:world = @{ feedback = @($a, $b); lost_found_reports = @($a); pledge_likes = @($a); archives = @((Get-Archive 1 $here 'in.zip' 5), (Get-Archive 90 'E:\stick' 'old.zip' 5 'deleted')) }
-        $clock.now = [datetime]'2026-12-28 10:00:00'; $script:openAt = '127.0.0.1'; $script:renameFails = ''; $script:breaks = ''; $script:second = $null; $script:steps = ''; $script:treeStays = $false
+        $clock.now = [datetime]'2026-12-28 10:00:00'; $script:openAt = '127.0.0.1'; $script:renameFails = ''; $script:fileHeld = $false; $script:goesTo = $out; $script:breaks = ''; $script:second = $null; $script:steps = ''; $script:treeStays = $false
         $script:NonInteractive = $true; $script:open = 0; $script:asked = 0; $script:answer = 'no'; $script:dumped = 0; $script:dumpCode = 0; $script:diskFull = $false
         $script:afterDump = $null; $script:whileCopied = $null; $script:whileLocked = $null; $script:foundDump = Join-Path $root 'mysql\bin\mysqldump.exe'
         foreach ($k in $Change.Keys) { if ($k -ceq 'World') { foreach ($t in $Change.World.Keys) { $script:world[$t] = $Change.World[$t] } } else { Set-Variable -Scope Script -Name $k -Value $Change[$k] } }
-        [IO.File]::WriteAllText($out, 'an older export'); $said.Clear()
+        $OutFile = $script:goesTo; [IO.File]::WriteAllText($out, 'an older export'); $said.Clear()
         $code = try { Invoke-Export 6>$null } catch { [void]$said.Add("$($_.Exception.Message)"); 1 }
         $script:made = $(if (-not (Test-Path -LiteralPath $out)) { 'none' } elseif ([IO.File]::ReadAllText($out) -ceq 'an older export') { 'old' } else { 'new' })
         $script:left = @(Get-ChildItem -LiteralPath $dir -Force | Where-Object { $_.Name -like 'rpk-*' -or $_.Name -like '*.part' } | ForEach-Object { $_.Name }) -join ', '
@@ -329,6 +330,13 @@ exit 0
         $name = $case.Name; $case.Remove('Name'); $code = Invoke-Try $case
         Test-That "no export when an archive file is deleted meanwhile: $name" ($code -eq 3 -and $made -eq 'old' -and -not $left -and (Test-Said '1 archive file(s)*deleted*nothing was exported*again*')) "exit $code, $made, $left, $($said -join ' / ')"
     }
+    # what is known to be deleted counts, also when another table gives no answer
+    foreach ($case in @(@{ Name = '2 sign off(s)'; whileLocked = { $world.feedback = @(); $world.noAnswer = 'visitor_archives' } }, @{ Name = '1 archive file(s)'; whileLocked = { $world.archives[0].state = 'deleted'; $world.noAnswer = 'lost_found_reports' } })) {
+        $name = $case.Name; $case.Remove('Name'); $code = Invoke-Try $case
+        Test-That "no export when somebody deletes $name and another table gives no answer" ($code -eq 3 -and $made -eq 'old' -and -not $left -and (Test-Said "$name*deleted*nothing was exported*again*")) "exit $code, $made, $left, $($said -join ' / ')"
+    }
+    $code = Invoke-Try @{ whileLocked = { $world.feedback += $c; $world.noAnswer = 'lost_found_reports' } }
+    Test-That 'one table without an answer: the number is not known, and no number of the others looks like all of them' ($code -eq 0 -and $made -eq 'new' -and (Test-Said 'it is not known how many sign offs came after*') -and -not (Test-Said '*1 sign off(s)*') -and -not (Test-Said 'every sign off*')) "exit $code, $($said -join ' / ')"
     $code = Invoke-Try @{ whileLocked = { $world.archives[1].status = 'failed'; $world.archives[1].state = 'none' } }
     Test-That 'a file that was deleted before the copy, and another word for an archive without a file, change nothing' ($code -eq 0 -and $made -eq 'new' -and (Test-Said 'every sign off*')) "exit $code, $($said -join ' / ')"
     $code = Invoke-Try @{ afterDump = { $world.pledge_likes = @() } }
@@ -352,6 +360,16 @@ exit 0
         $code = Invoke-Try @{ afterDump = { $script:holder = [IO.File]::Open($held, 'Open', 'Read', 'None') } }; $holder.Dispose(); function Start-Sleep { }
         Test-That "$f is free again after a moment: the export goes on" ($code -eq 0 -and $made -eq 'new') "exit $code, $made, $($said -join ' / ')"
     }
+    # and from the first moment on
+    $script:tries = 0; $script:holder = [IO.File]::Open((Join-Path $app 'backend\.env'), 'Open', 'Read', 'None')
+    $code = Invoke-Try @{}
+    Test-That 'the settings are open in another program from the start: it is tried, and then it says what it could not read' ($code -eq 1 -and $dumped -eq 0 -and $made -eq 'old' -and (Test-Said 'could not read*.env*')) "exit $code, $($said -join ' / ')"
+    function Start-Sleep { if (++$script:tries -eq 2) { $script:holder.Dispose() } }
+    $code = Invoke-Try @{}; $holder.Dispose(); function Start-Sleep { }
+    Test-That 'and when they are free again after a moment, the export goes on' ($code -eq 0 -and $made -eq 'new') "exit $code, $($said -join ' / ')"
+    function Get-ChildItem { [CmdletBinding()] param([string]$LiteralPath, [string]$Filter, [switch]$Recurse, [switch]$File, [switch]$Force) if ($LiteralPath -like '*assets') { Write-Error 'the folder overlays may not be opened' }; Microsoft.PowerShell.Management\Get-ChildItem @PSBoundParameters }
+    $code = Invoke-Try @{}; Remove-Item function:Get-ChildItem
+    Test-That 'a picture folder that cannot be opened: no file, because its pictures would be lost without a word' ($code -eq 1 -and $made -eq 'old' -and -not $left -and (Test-Said '*the folder overlays may not be opened*')) "exit $code, $made, $left, $($said -join ' / ')"
     $code = Invoke-Try @{ treeStays = $true }
     Test-That 'the folder with the unlocked data cannot be deleted: it is named' ($code -eq 0 -and (Test-Said '*rpk-export-*not locked*')) "exit $code, $($said -join ' / ')"
     $script:treeStays = $false; Get-ChildItem -LiteralPath $dir -Filter 'rpk-export-*' | ForEach-Object { [void](Remove-Tree $_.FullName) }
@@ -363,6 +381,12 @@ exit 0
     $code = Invoke-Try @{ renameFails = 'yes' }; . ([scriptblock]::Create("function Remove-File { $removeFile }"))
     Test-That 'and it cannot be deleted either: both are said' ($code -eq 1 -and $made -eq 'old' -and $left -like '*.part' -and (Test-Said "*$left*by hand*") -and (Test-Said 'the file could not get its name')) "exit $code, $made, $left, $($said -join ' / ')"
     Remove-Item (Join-Path $dir '*.part')
+    $code = Invoke-Try @{ renameFails = 'and the stick is gone' }
+    Test-That 'the stick is taken out right before the end: no file is named, and nothing says that all is well' ($code -eq 1 -and $made -eq 'none' -and -not $left -and (Test-Said 'the file could not get its name') -and -not (Test-Said '*in the file') -and -not (Test-Said 'Copy this file*')) "exit $code, $made, $left, $($said -join ' / ')"
+    $code = Invoke-Try @{ fileHeld = $true; whileLocked = { $world.feedback += $c, $d } }
+    Test-That 'another program opens the new file as soon as it has its name: the file is good, and everything is still said' ($code -eq 0 -and $made -eq 'new' -and (Test-Said '2 sign off(s) came after*') -and (Test-Said '*safely*') -and (Test-Said 'Copy this file*')) "exit $code, $made, $($said -join ' / ')"
+    $code = Invoke-Try @{ goesTo = (Join-Path $dir 'no stick\out.rpxkdata') }
+    Test-That 'a folder that is not there is said before anything is copied, and no file is named that never was' ($code -eq 3 -and $dumped -eq 0 -and (Test-Said '*no stick*is not there*') -and -not (Test-Said '*by hand*')) "exit $code, copies $dumped, $($said -join ' / ')"
     $code = Invoke-Try @{ renameFails = 'and the older file is lost'; whileLocked = { $world.feedback += $c, $d } }
     Test-That 'the older file is lost as well: the new one stays under the name that is said' ($code -eq 1 -and $made -eq 'none' -and $left -like 'out.rpxkdata.*.part' -and (Test-Said "*$left*") -and (Test-Said 'the file is complete, but it could not get its name*')) "exit $code, $made, $left, $($said -join ' / ')"
     Test-That 'and what is not in it is still said, with the name for the new PC' ((Test-Said '2 sign off(s) came after*') -and (Test-Said "*install.cmd -ImportData*$left*")) ($said -join ' / ')

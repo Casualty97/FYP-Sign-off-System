@@ -382,8 +382,9 @@ function Remove-AppFolder([string]$Path, [string]$KeepIn, [string]$Root) {
     Move-AppData $Path $KeepIn $Root
     return (Remove-Tree $Path)
 }
-# Files an admin uploaded into assets\ (overlays, backgrounds, tree leaves): every file the package did not ship
-function Get-UserAssets([string]$App, [string]$ListFile) {
+# Files an admin uploaded into assets\ (overlays, backgrounds, tree leaves): every file the package did not ship.
+# $Whole: a folder that cannot be opened is an error and not an empty one
+function Get-UserAssets([string]$App, [string]$ListFile, [switch]$Whole) {
     $assets = Join-Path $App 'assets'
     if (-not (Test-Path -LiteralPath $assets)) { return @() }
     $shipped = @{}
@@ -393,7 +394,9 @@ function Get-UserAssets([string]$App, [string]$ListFile) {
     $out = @()
     # the long form of the folder: a short name (RUNNER~1) in the path would make the cut below land wrong
     $assets = (Get-Item -LiteralPath $assets).FullName
-    foreach ($f in @(Get-ChildItem -LiteralPath $assets -Recurse -File -Force -ErrorAction SilentlyContinue)) {
+    $files = @(Get-ChildItem -LiteralPath $assets -Recurse -File -Force -ErrorAction SilentlyContinue -ErrorVariable closed)
+    if ($Whole -and $closed) { throw "could not look into every folder of $assets`: $($closed[0].Exception.Message)" }
+    foreach ($f in $files) {
         $rel = $f.FullName.Substring($assets.Length).TrimStart('\').Replace('\', '/')
         if (-not $shipped.ContainsKey($rel.ToLowerInvariant()) -and $rel -notlike '*.part') { $out += $rel }
     }

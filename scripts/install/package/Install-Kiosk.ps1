@@ -521,7 +521,7 @@ function Open-ImportFile([string]$File) {
     $manifest = Read-JsonFile (Join-Path $content 'manifest.json')
     if ($code -ne 0 -or -not $manifest -or -not (Test-Path -LiteralPath (Join-Path $content 'database.sql'))) { [void](Remove-Tree $work); Stop-Here 'the data file is not a complete kiosk export' $ExitRefused }
     if (-not (Test-Path -LiteralPath (Join-Path $content 'env.txt'))) {
-        Write-Bad 'the data file has no encryption key of the old PC, so nobody can open the stored emails and the locked parts of the archives here. Export again on the old PC'
+        Write-Bad 'the data file has no encryption key of the old PC, so nobody can open the stored emails and the locked parts of the archives here. This kiosk then gets no key of its own either: it locks new emails with the key of the public program. Export again on the old PC'
         if (-not (Confirm-Choice 'Go on without the key? Only when the old PC is gone' $false)) { [void](Remove-Tree $work); Stop-Here 'nothing was installed' $ExitRefused }
     }
     Write-Ok "data file from $($manifest.computer), exported $($manifest.exported) ($($manifest.photos) photo file(s))"

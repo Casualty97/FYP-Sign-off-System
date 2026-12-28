@@ -306,14 +306,14 @@ export needs it. The kiosk may also stay open. The export never closes it, and i
 |---|---|
 | the kiosk is open | it says so and how to close it, and asks whether to go on. Enter means no. With `-NonInteractive` it goes on |
 | sign offs, lost and found reports, likes or archives that came after the copy of the database | it says how many at the end. The file is made |
-| sign offs, lost and found reports or archive files that were deleted after the copy of the database, by a person or at the end of their keep time | exit code 3 and no file, because the deleted people would come back on the new PC. Run it again |
+| sign offs, lost and found reports or archive files that were deleted after the copy of the database, on a page of the kiosk or at the end of their keep time | exit code 3 and no file, because the deleted people would come back on the new PC. Run it again |
 | an archive of visitor data runs, or ran at any moment until all files were copied | exit code 3 and no file. The file would have records without their photos. Try again when the archive has finished |
 | an archive that was cut off, for example by a power cut | the file is made. It names the archive, says whether some of its records may be deleted already, and says where its file is |
 | MySQL gives no answer before all files are copied, also not at the third try | exit code 1 and no file, because nobody can say whether an archive ran |
-| archive files in another folder, for example on a USB stick | it says how many and in which folder. Copy them by hand, into the same folder on the new PC, before you run `install.cmd` there |
+| archive files in another folder, for example on a USB stick | it says how many and in which folder. Copy them by hand, into the same folder on the new PC, before you run `install.cmd` there. Into a folder inside the kiosk itself copy them after it, because `install.cmd` refuses a folder that holds other files |
 | two archives of the list that one file could belong to | it says that it is not known whether they are in the file |
 | `mysql.exe` is missing next to `mysqldump.exe` (only with `-Source`) | the file is made, and it says "not known" and never "none". The last line says that an archive could have run |
-| MySQL stops later, or another program locks a table for more than 10 seconds | the file is made, and it says that the number of later and deleted sign offs and archives is not known |
+| MySQL stops later, or another program locks a table for more than 10 seconds | the file is made, and it says that the number of later and deleted sign offs and archives is not known. When another table shows that something was deleted, there is no file (exit code 3) |
 
 - The count compares the rows that are really in the copy with the rows in the database at the end. So a sign off that was still being
   saved during the copy counts. The export asks just before the file gets its name. What happens after that is not in the text.
@@ -334,10 +334,11 @@ export needs it. The kiosk may also stay open. The export never closes it, and i
   The `.part` file is locked with the passphrase. The next export into that folder names it when it is older than an hour. The folder
   holds visitor data that is NOT locked, and the `.cnf` file holds the password of the database. No program deletes these three,
   so delete them by hand.
-- When the new file is complete but cannot get its name, it stays as a `.part` file. The export says so, says what is not in
-  it, and ends with the exit code 1. `install.cmd -ImportData` can open it.
+- When the new file is complete but cannot take the place of an older file, the older one stays, the new one is deleted, and the exit
+  code is 1. Run the export again. When no file has that name any more, the new one stays as a `.part` file. The export says so, says
+  what is not in it, and ends with the exit code 1. `install.cmd -ImportData` can open it.
 - `backend\.env` and the uploaded pictures are tried for some seconds when another program has them open. Then the export ends without a
-  file. `install.cmd -ImportData` asks before it takes a file without the encryption key, and with `-NonInteractive` it refuses it.
+  file, and also when a folder with pictures cannot be opened. `install.cmd -ImportData` asks before it takes a file without the encryption key, and with `-NonInteractive` it refuses it.
 - The half zip of an archive that was cut off (`.partial`) stays on the old PC.
 
 The database keeps the full folder of every archive file. After a move that is a folder of the old PC, so the import writes the
