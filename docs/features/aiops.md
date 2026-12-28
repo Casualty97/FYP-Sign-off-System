@@ -781,6 +781,4 @@ Why: a burst counts the error lines of both servers, and they can come from the 
 - backend/features/aiops/errorParts.js names the part of a line: `email`, `database`, `room` (no space on a drive), `update` (a table or a column is missing) or none. For the email the beginning of the line decides, never a word somewhere in it. For the others the code of the error decides. `ECONNREFUSED`, `ETIMEDOUT` and `ECONNRESET` alone name no part, because the mail server, the database and the local AI all give them.
 - A line in the event file is cut after 400 characters, and the code of an error stands behind that. So an event now has the fields `code`, `responseCode` and `fatal` (the database driver marks a lost connection with it). Nothing else of the error is copied. Lines from before this change have none of them, so some of them belong to no part.
 - The evidence of a burst holds up to five kinds of lines in `top`, each `{ template, count, part }`. The title, the sentence and the limits of the incident are as before.
-- GET /api/admin/aiops/incidents/:id sends `burst` for a burst of errors and null for every other incident. The steps in `help` follow from it. docs/features/maintenance.md, "The step for a burst of errors", says how it is worked out.
-
-Tests: tests/unit/errorParts.test.js.
+- GET /api/admin/aiops/incidents/:id sends `burst` for a burst of errors and null for every other incident. The steps in `help` follow from it. docs/features/maintenance.md, "The step for a burst of errors", says how it is worked out. Tests: tests/unit/errorParts.test.js.

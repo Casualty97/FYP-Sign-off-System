@@ -4,7 +4,6 @@
 // <Jun Kai start>
 const test = require('node:test'), assert = require('node:assert/strict'); require('../../backend/core/clock').clock = (t) => new Date(t).toISOString(); // writing the times would be most of the work here
 const { createBurst, SENT_SQL, FAILED_SQL } = require('../../backend/features/maintenance/burst'), { WORDS, ofRow } = require('../../backend/features/email/state');
-
 const MIN = 60 * 1000, NOW = Date.parse('2026-12-28T06:00:00Z'), LOGIN = ['refused', 'account'], DRIVES = ['drive', 'quietDrive', 'mysqlDrive']; // NOW: the panel is opened
 const LINES = { login: ['Error details: Error: Invalid login', { code: 'EAUTH' }], email: ['Error details: Error: Message failed', { code: 'EMESSAGE' }], slow: ['Error: Lock wait timeout', { code: 'ER_LOCK_WAIT_TIMEOUT' }], errors: ['Error: x', { code: 'PROTOCOL_CONNECTION_LOST' }], // what each cause writes
     drive: ['Error: no space left', { code: 'ENOSPC' }], quietDrive: ['Photo not saved: Error'], mysqlDrive: ['Error: The table is full', { code: 'ER_RECORD_FILE_FULL' }], column: ['Error: Unknown column', { code: 'ER_BAD_FIELD_ERROR' }], mistake: ['TypeError: x'] };
@@ -15,12 +14,10 @@ function kiosk(causes, { opened, alarm, known }) {
     const active = (kinds, t = w.t) => causes.some((c) => kinds.includes(c.kind) && t >= c.from && t < c.to), log = (t, [message, more]) => w.lines.push({ at: new Date(t).toISOString(), level: 'error', message, ...more });
     function send(t, { visitor, person, big = true }) { // no visitor: a test email of a person, or a Lost and Found report
         const half = active(LOGIN, t) ? 'login' : active(['content'], t) || (visitor && big && active(['some'], t)) ? 'email' : null, own = half === 'email' || !coded;
-        if (person && !visitor) w.test = { ok: !half, at: t + 9 };
-        if (!half) { if (visitor) visitor.out = t; else if (person) w.kept = null; return true; }
+        if (person && !visitor) w.test = { ok: !half, at: t + 9 }; if (!half) { if (visitor) visitor.out = t; else if (person) w.kept = null; return true; }
         log(t, [`${visitor ? 'Failed to send email' : person ? 'Email service test failed' : 'Error sending Lost & Found alert email'}: x`]);
         log(t + 1, [LINES[half][0], coded && LINES[half][1]]); if (!person) log(t + 2, ['❌ Thank-you email failed: x']);
-        if (visitor) { visitor.failed = true; if (person) w.tries.push({ visitor, at: t, own }); }
-        if (!(w.last?.at > t)) w.last = { at: t, own, person }; return false;
+        if (visitor) { visitor.failed = true; if (person) w.tries.push({ visitor, at: t, own }); } if (!(w.last?.at > t)) w.last = { at: t, own, person }; return false;
     }
     const check = (t) => { const newest = w.visitors.slice(-3); w.kept = { at: t, code: active(LOGIN, t) ? 'refused' : newest.length === 3 && newest.every(lost) ? 'not-sent' : 'ready' }; };
     function minute(t) {
@@ -50,16 +47,16 @@ async function follow(causes, options) {
     for (let waits = 0; went.length < 20;) {
         const closed = w.t - Date.parse(w.lines.at(-1).at) > 15 * MIN, a = await k.burst.forIncident({ detector: 'logs', kind: 'burst', status: closed ? 'resolved' : 'open' }, []);
         if (!a || closed) return a && !a.step ? null : 'no answer, or a closed incident with a step';
-        const { button, done, steps, after } = a.step, kind = done ? 'done' : button ? button.kind : 'wait', isTest = kind === 'mail' && !steps, sends = isTest || kind === 'signoff', parts = [a.main, ...a.others.map((o) => o.part)];
+        const { button, done, steps, after } = a.step, kind = done ? 'done' : button ? button.kind : steps ? 'steps' : 'wait', isTest = kind === 'mail' && !steps, sends = isTest || kind === 'signoff', parts = [a.main, ...a.others.map((o) => o.part)];
         const unsent = k.unsent(), lastOut = k.outs().at(-1) || 0, since = lastOut < w.last?.at, own = since && w.last.own; went.push(a.row); waits = kind === 'wait' ? waits + 1 : 0;
-        const [kinds, minutes] = sends || kind === 'wait' ? [[], 0] : a.row === 2 ? [LOGIN, 5] : steps === 'disk' ? [DRIVES, 16] : a.row === 8 ? [['slow'], 10] : { email: [['content', 'some'], 8], database: [['errors'], 16], update: [['column'], 16], null: [['mistake'], 16] }[a.main] || [];
+        const [kinds, minutes] = sends || kind === 'wait' ? [[], 0] : a.row === 2 ? [LOGIN, 5] : a.row === 1 ? [DRIVES, 16] : a.row === 8 ? [['slow'], 10] : { email: [['content', 'some'], 8], database: [['errors'], 16], update: [['column'], 16], null: [['mistake'], 16] }[a.main] || [];
         // an email that fails by itself, as far as the kiosk can know it, also when its cause is over by now
         const itself = w.tries.some((t) => t.own && !t.visitor.out && k.outs()[0] < t.at) || (own && (w.last.person || w.t - w.last.at < 2 * MIN || k.state() === 'not-sent')), refused = active(['account']) || (k.state() === 'refused' && w.t - w.kept.at <= 5 * MIN && (lastOut <= w.kept.at || since));
         const wrong = Object.entries({
             'a part is not named': a.lines.kinds.some((x) => !parts.includes(x.part)) || (unsent.length && !parts.includes('email')), 'a wrong "nothing to repair"': done && (causes.some((c) => active([c.kind])) || unsent.length), 'no email went out': a.row === 4 && since && (unsent.length || !(w.test?.ok && w.test.at > w.last.at)),
             words: /undefined|null|NaN|Infinity|[–—]/.test(JSON.stringify([a.found, a.reason, done || a.works, a.step.text, a.shown, a.ruledOut, a.notKnown, a.others.map((o) => [o.found, o.step])])), 'waits for ever': waits > 6, 'a second try': sends && own && w.last.person,
             'a test email while a visitor waits': isTest && unsent.length, 'this email went out': kind === 'signoff' && !unsent.some((v) => v.id === button.id), 'sent while the login fails': sends && active(LOGIN) && k.coded, 'the login works': a.row === 2 && (!refused || (kind === 'incident' && button.id !== 6)),
-            'no drive is full': steps === 'disk' && !active(DRIVES), 'the database is not slow': a.row === 8 && !k.slow(), 'nothing for the technical team': kind === 'file' && !active(kinds) && !(a.main === 'email' && itself)
+            'no drive is full': /^Free/.test(a.step.text) && !active(DRIVES), 'the database is not slow': a.row === 8 && !k.slow(), 'nothing for the technical team': kind === 'file' && !active(kinds) && !(a.main === 'email' && itself)
         }).find(([, is]) => is);
         if (wrong || done) return wrong ? `${wrong[0]}: rows ${went.join(' > ')}` : null;
         if (sends) for (const visitor of isTest ? [null] : unsent.reverse()) if (!k.send(w.t, { person: true, visitor }) || a.row === 7) break;
@@ -80,8 +77,7 @@ test('a person who follows the main step repairs every cause and every pair of c
     const runs = cross({ opened: [3 * MIN, 7 * MIN, 30 * MIN], alarm: [true, false], known: [true, false] }).flatMap((flags, f) => [...EMAILS.filter((mail, i) => Math.floor(i / 5) % 4 === f % 4).map((mail) => [mail]), ...pairs, ...pairs,
         ...OTHERS.flatMap((one) => Array.from({ length: 18 }, () => [email(), one])), ...Array.from({ length: 40 }, () => [email(), email(13)])].filter(([a, b]) => a.kind !== b?.kind).map((list, i) => [list, i % 2 ? [1, 5] : [4, 1], flags]));
     for (const [list, sizes, flags] of runs) {
-        const said = await follow(list.map((c, i) => timed(c, flags.opened, sizes[i])), flags);
-        if (said) wrong.push(`${said} | ${JSON.stringify([list, sizes, flags])}`);
+        const said = await follow(list.map((c, i) => timed(c, flags.opened, sizes[i])), flags); if (said) wrong.push(`${said} | ${JSON.stringify([list, sizes, flags])}`);
     }
     assert.deepEqual(wrong.slice(0, 5), [], `${wrong.length} of ${runs.length} wrong`);
 });

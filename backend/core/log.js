@@ -105,7 +105,6 @@ let active = null;
 // The code of an error stands behind its stack, where a kept line is cut off, so it is kept beside the line. Nothing else of an error is: it can hold a login or a visitor
 const isCode = (value) => typeof value === 'string' && /^[A-Z][A-Z0-9_]{2,60}$/.test(value);
 const codesOf = ({ code, responseCode: number, fatal }) => ({ ...(isCode(code) && { code }), ...(Number.isInteger(number) && number >= 100 && number <= 999 && { responseCode: number }), ...(fatal === true && { fatal }) });
-
 function eventFile(processName, dir = LOG_DIR) {
     return path.join(dir, `app-events-${processName}.jsonl`);
 }

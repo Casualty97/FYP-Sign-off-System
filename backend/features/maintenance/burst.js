@@ -3,9 +3,10 @@
 // out, how fast the database answers, the room on the drive and the other open incidents. burstRules.js makes the one next step of them.
 // Everything is only read. When the newest mail login is too old a new one is started, and nobody waits for it.
 // <Jun Kai start>
-const { createOneRead } = require('./oneRead'), { answerFor, needsCheck } = require('./burstRules');
-const { failedHalf } = require('../email/mailFault'), { kindsOf, partOf } = require('../aiops/errorParts');
+const { createOneRead } = require('./oneRead'), { answerFor, needsCheck } = require('./burstRules'), { failedHalf } = require('../email/mailFault'), { kindsOf, partOf } = require('../aiops/errorParts');
 const READ_MS = 3000, HOUR = 60 * 60 * 1000, BEFORE_MS = 5 * 60 * 1000; // for all the reads together. BEFORE_MS: a burst is counted over 5 minutes, so its first errors are older than the incident
+const DETAILS = /^\W*Error details:/, TO_STAFF = /^\W*(?:Error sending Lost & Found alert email|Error sending an admin account email|Password reset email to account)/; // the line that says why, and the emails that are not for visitors
+const detailsAt = (lines, at) => lines.find((e) => e.t <= at + 2000 && e.t > at - 60000 && DETAILS.test(e.message)); // of the minute before. The Audit Logs keep whole seconds
 const ms = (value) => { const t = new Date(value ?? NaN).getTime(); return Number.isFinite(t) ? t : null; };
 const SENT_SQL = 'SELECT /*+ MAX_EXECUTION_TIME(2000) */ MIN(email_sent_at) AS first, MAX(email_sent_at) AS last FROM feedback WHERE email_sent = 1 AND email_sent_at BETWEEN ? AND ?';
 // 0 ms: the kiosk held the email back itself. Without a stored address nobody can send it again, so it does not count
@@ -20,12 +21,11 @@ function linesOf({ incident, events, opened, now }) {
     const own = events.filter((e) => e.level === 'error').map((e) => ({ ...e, t: ms(e.at) })).filter((e) => e.t >= opened - BEFORE_MS && e.t <= now).sort((a, b) => b.t - a.t);
     const to = own.length ? own[0].t : null, window = own.filter((e) => e.t > to - BEFORE_MS), mails = own.filter((e) => partOf(e) === 'email');
     const kinds = own.length ? kindsOf(window) : top.map(({ template, count, part }) => ({ line: template, count, part: part === undefined ? partOf({ message: template }) : part, at: null, code: null }));
-    const newest = own.length ? kindsOf(mails.slice(0, 1))[0] : kinds.find((k) => k.part === 'email'), coded = mails.find((e) => e.code), login = mails.find((e) => e.code && failedHalf(e) === 'login');
-    const email = newest ? { at: newest.at, line: newest.line, half: failedHalf(coded), code: coded ? kindsOf([coded])[0].code : null } : null;
+    const newest = own.length ? kindsOf(mails.slice(0, 1))[0] : kinds.find((k) => k.part === 'email'), coded = mails.find((e) => DETAILS.test(e.message)) || mails.find((e) => e.code), login = mails.find((e) => e.code && failedHalf(e) === 'login'), staff = mails.find((e) => TO_STAFF.test(e.message));
+    const email = newest ? { at: newest.at, line: newest.line, half: failedHalf(coded), code: coded ? kindsOf([coded])[0].code : null, staffAt: staff && failedHalf(detailsAt(mails, staff.t)) === 'email' ? staff.t : 0 } : null;
     return { own, total: own.length ? window.length : value, from: own.length ? window.at(-1).t : null, to, kinds, email, failedLoginAt: login ? login.t : null, ...(!own.length && { why: 'the log has no lines of this incident' }) };
 }
-// given can replace every reader, the clock and the time limit (the unit tests)
-function createBurst(given = {}) {
+function createBurst(given = {}) { // it can replace every reader, the clock and the time limit (the unit tests)
     const db = () => require('../../core/db'), engine = () => require('../aiops/engine'), d = {
         readMs: READ_MS, now: Date.now, opened: (...asked) => require('./serverDiagnosis').startedAt(...asked), events: (hours) => engine().logs(hours, true), open: () => engine().store.listOpen(),
         mail: () => require('../email/state').current(), login: () => require('../health/checks').checkEmail(true), test: () => require('../email/adminRoutes').lastTest(), traced: () => require('../trace/traceStore').tracingOn(),
@@ -38,11 +38,11 @@ function createBurst(given = {}) {
     // one read of a kind at a time, for all the panels that ask. late: what it is when no answer came in time
     const part = async (kind, read, late = { why: `no answer came within ${Math.round(d.readMs / 1000)} seconds` }) => (await oneRead(kind, async () => { try { return await read(); } catch (error) { return whyOf(error); } })) ?? late;
     const mailNow = () => { try { const mail = d.mail(); return { ...mail, at: ms(mail.at) }; } catch (error) { return whyOf(error); } };
-    let login = null; // the one that was started here and still runs
+    let login = null; const running = new Map(), shared = (key, make) => running.get(key) || running.set(key, make().finally(() => running.delete(key))).get(key); // login: started here and still running. shared: a flood has 50,000 lines
     async function work(incident, timeline) {
-        const began = d.now(), opened = ms(d.opened(incident, timeline, began)), closed = incident.status === 'resolved';
+        const began = d.now(), from = ms(d.opened(incident, timeline, began)), opened = from > began ? began - BEFORE_MS : from, closed = incident.status === 'resolved';
         const { own, ...lines } = linesOf({ incident, opened, now: began, events: closed ? [] : d.events(Math.ceil((began - opened + BEFORE_MS) / HOUR)) });
-        if (closed) return answerFor({ closed, now: began, lines });
+        if (closed) return answerFor({ closed, now: began, lines }); // opened: when the clock was set back behind it, the lines of the last minutes count
         if (needsCheck(lines, mailNow(), began)) login = login || Promise.resolve().then(d.login).catch(() => null).finally(() => { login = null; });
         const span = (from) => [new Date(from), new Date(began)], about = (kind, none, read) => (lines.email ? part(`${kind} ${opened}`, read) : none);
         const [sent, failed, tries, speed, free, open] = await Promise.all([
@@ -51,17 +51,17 @@ function createBurst(given = {}) {
             about('tries', [], () => d.rows(TRIES_SQL, span(opened))),
             part('db', async () => ({ ms: await d.ping(), at: d.now() }), { slow: true, ms: d.readMs }), part('free', d.free), part('open', d.open)]);
         const now = d.now(), email = mailNow(), test = d.test(), tested = test && ms(test.at);
-        const halfAt = (at) => failedHalf(own.find((e) => e.t <= at + 2000 && /^Error details:/.test(e.message))); // only the log says why. The Audit Logs keep whole seconds
+        const tried = (at) => { const line = detailsAt(own, at); return { at, half: failedHalf(line), dropped: failedHalf(line) === 'login' && line.code !== 'EAUTH' }; }; // only the log says why
         const idOf = (...fingerprints) => (open.find((i) => fingerprints.includes(i.fingerprint)) || { id: null }).id;
         return answerFor({
-            now, closed, lines, email, checking: Boolean(login) || needsCheck(lines, email, now), failed, db: speed, free, sent: sent.why ? sent : { first: ms(sent.first), last: ms(sent.last) }, test: tested && tested <= now ? { ok: test.ok, at: tested } : null,
-            tries: tries.why ? tries : tries.filter((t) => !Number(t.settled)).map((t) => ({ id: t.id, at: ms(t.at), half: halfAt(ms(t.at)) })),
+            now, closed, lines, email, checking: Boolean(login) || needsCheck(lines, email, now), running: Boolean(login), failed, db: speed, free, sent: sent.why ? sent : { first: ms(sent.first), last: ms(sent.last) }, test: tested && tested <= now ? { ok: test.ok, at: tested } : null,
+            tries: tries.why ? tries : tries.filter((t) => !Number(t.settled)).map((t) => ({ id: t.id, ...tried(ms(t.at)) })),
             open: open.why ? open : { mail: idOf('services:down:email'), database: idOf('services:slow:database'), disk: idOf('disk:full:-', 'disk:filling:-') }
         });
     }
     // incident: a row of the engine, timeline: its events. null for every other kind of incident, and when the facts cannot be worked out: then the old steps stay
     const failed = (error) => { console.warn(`[aiops] what the errors are about could not be worked out: ${error.message}`); return null; };
-    return { forIncident: async (incident, timeline) => (incident && incident.detector === 'logs' && incident.kind === 'burst' ? work(incident, timeline).catch(failed) : null) };
+    return { forIncident: async (incident, timeline) => (incident && incident.detector === 'logs' && incident.kind === 'burst' ? shared(`${incident.id} ${incident.status}`, () => work(incident, timeline).catch(failed)) : null) };
 }
 module.exports = { ...createBurst(), createBurst, SENT_SQL, FAILED_SQL, TRIES_SQL };
 // <Jun Kai end>

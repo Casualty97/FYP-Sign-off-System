@@ -10,7 +10,6 @@ const ROOM = ['ENOSPC', 'ER_DISK_FULL', 'ER_RECORD_FILE_FULL'], UPDATE = ['ER_NO
 const DATABASE = ['ER_ACCESS_DENIED_ERROR', 'ER_DBACCESS_DENIED_ERROR', 'ER_NOT_SUPPORTED_AUTH_MODE', 'ER_ACCESS_DENIED_NO_PASSWORD_ERROR', 'ER_MUST_CHANGE_PASSWORD', 'ER_ACCOUNT_HAS_BEEN_LOCKED', 'ER_HOST_NOT_PRIVILEGED',
     'ER_CON_COUNT_ERROR', 'ER_TOO_MANY_USER_CONNECTIONS', 'ER_USER_LIMIT_REACHED', 'ER_BAD_DB_ERROR', 'ER_HOST_IS_BLOCKED', 'ER_OUT_OF_RESOURCES', 'ER_CANT_CREATE_THREAD', 'ER_SERVER_SHUTDOWN', 'ER_SERVER_OFFLINE_MODE',
     'ER_SESSION_WAS_KILLED', 'ER_QUERY_INTERRUPTED', 'ER_CLIENT_INTERACTION_TIMEOUT', 'ER_LOCK_WAIT_TIMEOUT', 'ER_QUERY_TIMEOUT'];
-
 // event: as core/log.js keeps it. An older line has no code of its own, but its text can begin with one ("ER_NO_SUCH_TABLE: ...")
 function partOf(event) {
     const text = String(event.message || '').replace(/^[^A-Za-z]+/, ''), code = event.code || /^(?:Error: )?([A-Z][A-Z0-9_]{2,60}):/.exec(text)?.[1] || '';
@@ -19,11 +18,10 @@ function partOf(event) {
     if (UPDATE.includes(code)) return 'update';
     // the kiosk's own words for it (core/readGuard.js and answerLimit.js). The mail server and others have the same code
     if (code === 'ETIMEDOUT' && /(?:^|: )(?:The database (?:does not answer|did not answer|has not yet answered)|MySQL gave no answer)/.test(text)) return 'database';
-    if (/: \d+ statements hang in MySQL, /.test(text)) return 'database';
+    if (/: (?:\d+ statements hang in MySQL, |Connection lost: The server closed the connection|Can't add new command when connection is in closed state)/.test(text)) return 'database';
     // ECONNREFUSED and the like can come from the mail server, the kiosk server and the local AI too. Only the database driver calls a lost connection fatal
     return code.startsWith('PROTOCOL_') || (event.fatal === true && !code.startsWith('ER_')) || DATABASE.includes(code) || text.startsWith('Error connecting to MySQL database') ? 'database' : null;
 }
-
 // The kinds of error lines, the biggest first: { line (cleaned), count, part, at (the newest one, ms), code (the newest one, "EMESSAGE 552", or null) }
 function kindsOf(events) {
     const { templateOf, firstLine } = require('./detectors'), seen = new Map(), kinds = new Map(); // here, because detectors.js uses this file too
@@ -34,11 +32,9 @@ function kindsOf(events) {
             seen.set(key, kinds.get(name) || kinds.set(name, kind).get(name));
         }
         const kind = Object.assign(seen.get(key), { at: new Date(event.at).getTime() });
-        kind.count++;
-        if (event.code) kind.code = [event.code, event.responseCode].filter(Boolean).join(' ');
+        kind.count++; if (event.code) kind.code = [event.code, event.responseCode].filter(Boolean).join(' ');
     }
     return [...kinds.values()].sort((a, b) => b.count - a.count);
 }
-
 module.exports = { partOf, kindsOf, EMAIL_LINES };
 // <Jun Kai end>
