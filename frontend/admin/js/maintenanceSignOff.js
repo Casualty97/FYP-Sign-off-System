@@ -119,7 +119,6 @@ function rfOver(part, id) {
 function rfOverDrop() {
     if (!rf.over) return;
     rf.over = null;
-    mi.fileFrom = null; // where the keyboard goes is said in rfPutBack
     miCloseFile();
     document.getElementById('mt-shade').after(document.getElementById('mt-file'));
     document.getElementById('mt-journey-in').inert = false;
@@ -157,11 +156,19 @@ function rfStepOn(to, incident) {
     else {
         rfAddress(over ? { ...history.state, place: over } : history.state, 'signoff=' + key);
         history.pushState(state, '', location.pathname + location.search + '#' + to);
+        unsavedStep = unsavedPlace(); // no event tells unsaved.js about this step
     }
     rfLeave();
 }
 
 const rfCameFrom = (incident) => (history.state?.incident === String(incident) && history.state.signOff) || '';
+
+// "Back to the sign off" in that panel. Another sheet can have been opened and closed since it was drawn, and then the step before is
+// not the one of the sign off any more
+function rfReturn(key, incident) {
+    if (rfCameFrom(incident)) rfBackTo(key);
+    else location.hash = 'signoff=' + key;
+}
 
 // where somebody was in the sheet, kept with the step of the sign off, so it is there after a refresh too. at: the data-rf of what was pressed
 function rfKeepPlace(at) {
@@ -169,20 +176,22 @@ function rfKeepPlace(at) {
     history.replaceState({ ...history.state, place }, '');
 }
 
-// Back at that place, as soon as its line is there: the same folds are open, the same lines are on the screen and the keyboard is on
-// the fault that was pressed. A copied address only knows the part and the incident
+// Back at that place, as soon as both past parts are there: the same folds are open, the same lines are on the screen and the keyboard
+// is on the fault that was pressed. A copied address only knows the part and the incident, and so does a fault whose line has another
+// time by now
 function rfPutBack() {
     const { place } = rf, inner = document.getElementById('mt-journey-in');
-    const find = () => [...inner.querySelectorAll('[data-rf]')].find(({ dataset }) => (place.at ? dataset.rf === place.at : dataset.rf.startsWith('fault-' + place.part + '-' + place.id + '-')));
-    if (rf.over || !find()) return;
+    const name = place.part ? 'fault-' + place.part + '-' + place.id + '-' : place.at.replace(/\d+$/, ''), named = () => [...inner.querySelectorAll('[data-rf]')];
+    const find = () => named().find(({ dataset }) => dataset.rf === place.at) || named().find(({ dataset }) => dataset.rf.startsWith(name));
+    if (rf.over || !rf.past?.data) return;
     rf.place = null;
+    if (place.folds || find()) Object.assign(rf.past.folds, place.folds || { ['part-' + place.part]: true });
     rf.steps = !!place.steps;
-    if (rf.past) Object.assign(rf.past.folds, place.folds || { ['part-' + place.part]: true });
     rfPaintSheet();
     if (place.top !== undefined) inner.scrollTop = place.top;
     const el = find();
-    el.focus({ preventScroll: true });
-    el.scrollIntoView({ block: place.top === undefined ? 'center' : 'nearest' }); // nearest: only moves when the lines have changed since then
+    el?.focus({ preventScroll: true });
+    el?.scrollIntoView({ block: place.top === undefined ? 'center' : 'nearest' }); // nearest: only moves when the lines have changed since then
     const state = { ...history.state };
     delete state.place;
     history.replaceState(state, '');

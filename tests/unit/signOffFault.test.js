@@ -64,10 +64,10 @@ function browser(cards, { hash = '#maintenance' } = {}) {
     const push = (to, state = null) => { p.entries.splice(p.at + 1, Infinity, { hash: to, state }); p.at += 1; };
     const ctx = vm.createContext({
         console, document: doc, AbortController, CSS: { escape: String }, Element: class {}, setInterval() {}, clearTimeout() {}, setTimeout: () => 1, requestAnimationFrame() {}, cancelAnimationFrame() {}, scrollTo() {}, matchMedia: () => ({ matches: true }), EventSource: class { addEventListener() {} close() {} }, clock: { now: NOW },
-        location: { origin: 'http://x', pathname: '/admin', search: '', get hash() { return here().hash; }, set hash(v) { p.late.push(change(() => push(v))); } },
-        history: { get state() { return here().state; }, replaceState(state, title, url) { here().state = state && JSON.parse(JSON.stringify(state)); if (url) here().hash = url.includes('#') ? url.slice(url.indexOf('#')) : ''; }, pushState(state, title, url) { push(url ? url.slice(url.indexOf('#')) : here().hash, JSON.parse(JSON.stringify(state))); }, back() { p.late.push(change(() => { p.at -= 1; })); } },
+        location: { origin: 'http://x', pathname: '/admin', search: '', get hash() { return here().hash; }, set hash(v) { p.late.push(change(() => push('#' + v.replace(/^#/, '')))); } },
+        history: { get state() { return here().state; }, replaceState(state, title, url) { here().state = state && JSON.parse(JSON.stringify(state)); if (url) here().hash = url.includes('#') ? url.slice(url.indexOf('#')) : ''; }, pushState(state, title, url) { push(url ? url.slice(url.indexOf('#')) : here().hash, JSON.parse(JSON.stringify(state))); }, back() { p.late.push(new Promise((resolve) => setImmediate(resolve)).then(() => change(() => { p.at -= 1; }))); } },
         addEventListener: (type, run, options) => (p.hears[type] ||= []).push(type === 'hashchange' ? { run, once: !!(options && options.once) } : run), removeEventListener() {}, print: () => { p.prints += 1; p.printed = { home: ids['mt-file'].parentNode.id }; (p.hears.afterprint || []).splice(0).forEach((run) => run()); },
-        event: undefined, sessionStorage: { getItem: (k) => ({ loggedUser: 'staff', userRole: 'system_admin' })[k] || null }, localStorage: { getItem: () => null }, navigator: { clipboard: { writeText: async () => { throw new Error('no clipboard on http'); } } }, showNotification: (text) => { p.note = { text }; }, uiIcon: () => '',
+        event: undefined, navigation: { currentEntry: { get index() { return p.at; } } }, sessionStorage: { getItem: (k) => ({ loggedUser: 'staff', userRole: 'system_admin' })[k] || null }, localStorage: { getItem: () => null }, navigator: { clipboard: { writeText: async () => { throw new Error('no clipboard on http'); } } }, showNotification: (text) => { p.note = { text }; }, uiIcon: () => '',
         maintenanceDependencies: require('../../backend/features/maintenance/dependencies'), maintenanceTwinPlan: { usual: () => null, signoffs: () => [], stages: () => ({ seen: new Map(), plays: [] }) }, MT_NODES: { kiosk: { name: 'Kiosk server', about: '' }, database: { name: 'Database', about: '' } }, mt: { failed: false, overview: { week: null, faults: [], wall: null }, health: [] },
         mtTwinSmaller() {}, mtPlayCan: () => true, mtPlayIncident: (id, at) => p.plays.push([String(id), at]), mtTwinCanReplay: () => true
     });
@@ -169,7 +169,7 @@ test('every fault of both parts is a link with its name, and it names this sign 
 test('a click opens the incident file over the sheet, and only from "Known at" it says that it tells what is known now', async () => {
     const p = await sheet(), entries = p.entries.length;
     await p.press(`[data-rf="${keyOf(p, KEYS.then)}"]`);
-    assert.deepEqual([p.seen(), p.hash(), p.entries.length - entries, p.key(), p.inner.inert, p.ids['mt-shade'].hidden], ['file over sheet', '#signoff=41&then=1', 1, 'close-file', true, true]);
+    assert.deepEqual([p.seen(), p.hash(), p.entries.length - entries, p.key(), p.inner.inert, p.ids['mt-shade'].hidden, p.dialog.classList.contains('is-still')], ['file over sheet', '#signoff=41&then=1', 1, 'close-file', true, true, true]);
     const NOT_THEN = 'This file tells what is known now, not what was known at that sign off.';
     assert.match(words(p.file.innerHTML), /^Back to the sign off Incident file Database slow: 640 ms 28 Dec 2026, .* This file tells what is known now, not what was known at that sign off\. What happened /);
     // the file is drawn again while it is open: the keyboard stays on the X and does not go to the link before it
@@ -217,9 +217,13 @@ test('Escape closes only the file, also when the browser would close the dialog 
     assert.deepEqual([p.seen(), p.key()], ['sheet', keyOf(p, KEYS.then)]);
     await p.press(`[data-rf="${keyOf(p, KEYS.then)}"]`);
     // two presses before the browser has gone back: only one step
+    const { at } = p;
     p.run('rfOverClose(); rfOverClose()');
     await p.escape();
-    assert.deepEqual([p.seen(), p.hash()], ['sheet', '#signoff=41']);
+    assert.deepEqual([p.seen(), p.hash(), at - p.at], ['sheet', '#signoff=41', 1]);
+    await p.escape();
+    await settle();
+    assert.deepEqual([p.seen(), p.dialog.classList.contains('is-still')], ['page', false], 'the next sheet slides in as always');
 });
 
 test('a refresh shows the file again, and the way back still knows the place', async () => {
@@ -281,10 +285,15 @@ test('Forward opens the file again, and the way back finds the sign off also whe
     assert.equal(p.seen(), 'file over sheet');
     await p.press('[data-act="back-file"]');
     assert.deepEqual([p.seen(), p.hash()], ['sheet', '#signoff=41']);
+    // pressed while the sheet is still fading out: it is opened anew, and does not go away with the file
+    const asked = () => p.asks.filter((a) => /signoff/.test(a.url)).length, before = asked();
+    p.dialog.classList.add('is-closing');
+    await p.follow('#signoff=41&then=1');
+    assert.deepEqual([asked() - before, p.dialog.classList.contains('is-closing'), p.seen()], [1, false, 'file over sheet']);
 });
 
 test('from the file on to the fault panel, and back from there to the fault in the sheet', async () => {
-    const back = (p) => /^<div class="mt-foot-links"><button type="button" class="ui-link" data-act="to-signoff">Back to the sign off<\/button><button type="button" class="ui-link" data-act="file">/.test(p.ids['mt-f-foot'].innerHTML);
+    const back = (p) => /^<div class="mt-foot-links"><button type="button" class="ui-link" data-act="to-signoff" data-key="41">Back to the sign off<\/button><button type="button" class="ui-link" data-act="file">/.test(p.ids['mt-f-foot'].innerHTML);
     const p = await sheet(), key = keyOf(p, KEYS.after);
     await p.press(`[data-rf="${key}"]`);
     await p.press('[data-act="to-panel"]');
@@ -323,6 +332,44 @@ test('"See how to fix the wall" is a step of its own, and leads back to that but
     assert.deepEqual([p.seen(), p.hash(), p.at - at, p.entries[at].hash], ['panel 2', '#incident=2', 1, '#signoff=41']);
     await p.press('[data-act="to-signoff"]');
     assert.deepEqual([p.seen(), p.hash(), p.key(), p.inner.scrollTop], ['sheet', '#signoff=41', 'go', 480]);
+    // one part folded, and an answer about the parts that takes longer than the journey
+    await p.press('[data-rf="part-after"]');
+    p.inner.scrollTop = 120;
+    await p.press('[data-rf="go"]');
+    assert.equal(p.run('unsavedStep'), p.at, 'Stay on a page with typed settings counts its steps from here');
+    p.hold = /around/;
+    await p.move(-1);
+    assert.deepEqual([p.seen(), p.key()], ['sheet', 'close']);
+    await p.asks.filter((a) => /around/.test(a.url)).at(-1).send(p.around);
+    assert.deepEqual([p.key(), p.inner.scrollTop, p.open()], ['go', 120, ['part-then']]);
+});
+
+test('the way back holds when the sheet was read anew: another time in the line, parts that failed first, and another sheet in between', async () => {
+    const p = await sheet(), key = keyOf(p, KEYS.after);
+    await p.press(`[data-rf="${key}"]`);
+    p.entries[p.at - 1].state.place.at = key.replace(/\d+$/, '1');
+    const q = await p.reload();
+    await q.escape();
+    assert.deepEqual([q.key(), q.inner.scrollTop, q.open()], [key, 480, ['part-then', 'part-after']], 'the line of the fault has another time by now');
+    // the parts could not be read: nothing is lost while somebody presses "Try again"
+    const r = browser((await world()).cards);
+    Object.assign(r, { entries: p.entries.map((e) => ({ ...e })), at: p.at, trace: p.trace, around: p.around, hold: /around/ });
+    r.run('reopenAdminPageFromAddress()');
+    await settle();
+    await r.escape();
+    const last = () => r.asks.filter((a) => /around/.test(a.url)).at(-1);
+    await last().no(500);
+    assert.deepEqual([r.seen(), r.key()], ['sheet', 'close']);
+    await r.press('[data-rf="past-again"]');
+    await last().send(p.around);
+    assert.deepEqual([r.key(), r.inner.scrollTop, r.open()], [key, 480, ['part-then', 'part-after']]);
+    // the panel was drawn with the way back, and then another sign off was looked at
+    await r.press(`[data-rf="${key}"]`);
+    await r.press('[data-act="to-panel"]');
+    r.hold = null;
+    r.run('rfAddress(null, "maintenance")');
+    await r.press('[data-act="to-signoff"]');
+    assert.deepEqual([r.seen(), r.hash(), r.run('rf.key')], ['sheet', '#signoff=41', '41']);
 });
 
 test('"Show in the live twin" in the file goes to the playback, and Back comes to the sign off', async () => {

@@ -656,8 +656,8 @@ function rfBind() {
         return event.clientX < r.left || event.clientX > r.right || event.clientY < r.top || event.clientY > r.bottom;
     };
     dialog.addEventListener('pointerdown', (event) => { rf.downOut = outside(event); });
-    // somebody goes on in the sheet already, so nothing moves it to the place of before any more
-    ['pointerdown', 'keydown', 'wheel'].forEach((kind) => dialog.addEventListener(kind, () => { rf.place = null; }, { passive: true }));
+    // somebody goes on in the sheet while its past parts are still read, so nothing moves it to the place of before any more
+    ['pointerdown', 'keydown', 'wheel'].forEach((kind) => dialog.addEventListener(kind, () => { if (rf.past && !rf.past.done && !rf.past.again) rf.place = null; }, { passive: true }));
     dialog.addEventListener('click', (event) => {
         if (event.target.closest('[data-rf="close"], [data-rf="back"]')) rfClose();
         else if (event.target.closest('[data-rf="again"]')) { if (rf.asked && !rf.asked.again) rfAsk(rf.asked.key, rf.way); }
@@ -724,7 +724,7 @@ async function rfAskPast(t, again = false) {
     } catch { /* told in the sheet */ }
     clearTimeout(timer);
     if (rf.past !== my || my.asked !== asked) return;
-    const held = document.activeElement?.dataset?.rf === 'past-again';
+    const held = document.activeElement?.dataset?.rf === 'past-again' && !rf.place;
     Object.assign(my, data ? { data, read: asked } : {}, { done: true });
     rfPaintSheet();
     // once, also after "Try again", and not for what is read again later by itself

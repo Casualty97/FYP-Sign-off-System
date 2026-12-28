@@ -275,6 +275,7 @@ test('the next action goes where it says, and each sheet starts folded and says 
     const went = [], note = (what) => () => { went.push(what); };
     Object.assign(page, { rfLeave: note('close'), showPage: (name) => { went.push(name); }, mtShowIncident: (id) => { went.push('fault ' + id); }, history: { replaceState: (state, title, to) => { if (to) went.push(to); }, pushState: (state, title, to) => { went.push('step ' + to); } }, location: { pathname: '', search: '' } });
     Object.assign(rf, { key: '41' });
+    page.unsavedPlace = () => 3;
     Object.assign(parts, { 'mt-band': { scrollIntoView: note('top') }, 'mt-band-act': { focus: note('focus') }, 'mt-journey': { open: true, classList: { remove() {} } } });
     for (const to of [{ to: 'feedback-data' }, { to: 'fault', id: '412' }, { to: 'band' }]) page.rfGo(to);
     assert.deepEqual(went, ['close', 'feedback-data', '#signoff=41', 'step #incident=412', 'close', 'fault 412', 'close', '#maintenance', 'top', 'focus']);

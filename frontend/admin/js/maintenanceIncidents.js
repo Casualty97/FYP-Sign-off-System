@@ -876,7 +876,7 @@ function miFaultView(fault) {
     const seen = Number(inc.occurrences) || 0;
     miText(P.sub, (done ? (miEndUnknown(inc) ? 'Last failed check ' : 'Closed ') + miAt(inc.resolved_at) : 'Found ' + miAt(inc.opened_at)) + (seen > 1 ? ', seen ' + miTimes(seen) + (miIsOver(inc) && miMs(inc.last_seen_at) ? ', last ' + miAt(inc.last_seen_at) : '') + '.' : '.'));
     const canFalse = incidentsIsAdmin() && !inc.verdict && !done && !busy;
-    miSet(P.foot, '<div class="mt-foot-links">' + (typeof rfCameFrom === 'function' && rfCameFrom(key) ? '<button type="button" class="ui-link" data-act="to-signoff">Back to the sign off</button>' : '') + '<button type="button" class="ui-link" data-act="file">Open the incident file</button>' + miTwinButton(inc, 'ui-link') +
+    miSet(P.foot, '<div class="mt-foot-links">' + (typeof rfCameFrom === 'function' && rfCameFrom(key) ? '<button type="button" class="ui-link" data-act="to-signoff" data-key="' + miEsc(rfCameFrom(key)) + '">Back to the sign off</button>' : '') + '<button type="button" class="ui-link" data-act="file">Open the incident file</button>' + miTwinButton(inc, 'ui-link') +
         (canFalse ? '<button type="button" class="ui-link mt-false" data-act="false" title="' + miEsc(miFalseHint(inc)) + '">False alarm</button>' : '') + '</div>');
     // Over: what it meant for visitors, and one sentence, or the box when a fix ran or something is left to do at the tablets.
     // The old causes are in the incident file. One that closes while it is shown like this stays small
@@ -2363,7 +2363,7 @@ function miAct(event) {
         case 'show-disk': mtlShowDisk(); break;
         case 'back-file':
         case 'close-file': if (miOverSheet()) rfOverClose(); else miCloseFile(); break;
-        case 'to-signoff': rfBackTo(rfCameFrom(id)); break;
+        case 'to-signoff': rfReturn(el.dataset.key, id); break;
         case 'to-panel': miFileOn('incident=' + id, String(id)); miShowFault(id); miGoToPanel(); break;
         case 'twin': {
             const inc = miIncident(id), at = inc && miTwinAt(inc);
