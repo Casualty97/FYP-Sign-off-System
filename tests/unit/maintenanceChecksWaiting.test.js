@@ -219,7 +219,9 @@ test('checks that end at the same time are saved once each, and one that the dat
     f.is = 'away';
     for (const m of [30, 25, 20]) await log.save(run(ago(m), AWAY));
     f.is = 'up';
+    f.sent.length = 0;
     await Promise.all([log.save(run(ago(3))), log.save(run(ago(2))), log.save(run(ago(1)))]);
+    assert.equal(f.sent.filter((sql) => sql.startsWith('INSERT')).length, 6, 'one statement for each');
     assert.deepEqual(f.rows().map((row) => row.checked_at), [30, 25, 20, 3, 2, 1].map((m) => iso(ago(m))));
     f.is = 'away';
     for (const m of [-1, -2, -3]) await log.save(run(ago(m), AWAY));
