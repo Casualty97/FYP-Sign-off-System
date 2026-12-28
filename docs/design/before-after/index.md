@@ -233,7 +233,7 @@ Window 1440 x 900, light
 
 ## 8. While the server gives no answer
 
-The server had stopped answering. The line at the top said so, but the map, the live twin, the panel of a box and the Dashboard still showed old answers in green, as if they were from now. Now they say "Not known", and the admin server says "Not answering".
+The server had stopped answering. The line at the top said so, but the map, the live twin, the panel of a box and the Dashboard still showed old answers in green, as if they were from now. Now they say "Not known", and the admin server says "Not answering", all in the grey of the header.
 
 **The comparison:** The new page was preferred in every window where the two differ, because the old one says "Running" and "3 online" under a line that says the server did not answer. The price: the page looks a little duller. On a phone the Kiosk card of the Dashboard stands below the picture, so nobody can see a difference there.
 
