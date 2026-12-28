@@ -200,6 +200,40 @@ test('which answers can still change, and only the newest question counts', asyn
     assert.deepEqual([p.asks.length, p.told()], [3, 'Until now, 11:10 am.']);
 });
 
+test('an answer without its readings counts as one that could not be read', async () => {
+    const p = aging();
+    p.show(row());
+    await p.asks[0].ok({ ...readAt(1), data: null });
+    assert.equal(words(p.past()), FAILED + ' Try again');
+    p.click('past-again');
+    await p.asks[1].ok(readAt(1));
+    const before = p.past();
+    p.later(5);
+    await p.asks[2].ok({ ...readAt(6), data: null });
+    assert.deepEqual([p.asks.length, p.past()], [3, before.replace(/Until now, (10:31.am)\./, 'Until $1, when this was read.').replace(/Until now, (10:31.am), no/, 'Until $1 no')]);
+});
+
+test('the two parts are only worked out again when the answer, the row or its age changed', async () => {
+    const p = aging(), counts = () => p.run('counted');
+    p.run('var counted = 0; { const parts = signOffPast.parts; signOffPast.parts = (...of) => { counted += 1; return parts(...of); }; }');
+    p.show(row());
+    await p.asks[0].ok(readAt(1));
+    // the list brings the same row as a new object every few seconds
+    for (let i = 0; i < 5; i += 1) { p.run('rf.openTrace = JSON.parse(JSON.stringify(rf.openTrace))'); p.paint(); }
+    assert.equal(counts(), 1);
+    p.click('how-then');
+    p.paint();
+    assert.deepEqual([counts(), p.past().includes('<details class="rf-steps" open')], [1, true], 'a fold needs no new parts');
+    p.run("rf.openTrace = { ...rf.openTrace, email_state: 'queued', email_ms: null }");
+    p.paint();
+    assert.deepEqual([counts(), p.past().includes('Its email was on its way.')], [2, true]);
+    p.later(2);
+    assert.deepEqual([counts(), p.told()], [3, 'Until 10:31 am, when this was read.']);
+    p.later(5);
+    await p.asks[1].ok(readAt(6));
+    assert.deepEqual([counts(), p.told()], [4, 'Until now, 10:36 am.']);
+});
+
 test('when it cannot be read: one line and "Try again", which keeps its place until the new answer is there', async () => {
     const p = sheet();
     p.show(row());

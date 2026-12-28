@@ -32,7 +32,7 @@ const rf = {
     asked: null, look: null, way: '', // the open journey: the question to the server, when its own answer was read, and how it was opened
     steps: false, // the four steps of the open journey are unfolded
     play: null, // the row whose moment the playback opens at once the sheet has closed (rfPlayButton)
-    past: null, // what was saved around the open journey: { data, done, again, folds, asked, read } (rfPast). asked: the newest question, read: the one of data
+    past: null, // what was saved around the open journey: { data, done, again, folds, asked, read, kept } (rfPast). asked: the newest question, read: the one of data, kept: its two parts
     mails: new Map(), // feedback number: the email that was sent again from this page, { state: 'sending' | 'took' | 'not', text }
     tree: null, // the line about the newest leaves
     now: null, // where its leaf is and what became of its email: { read, at, leaf, email }, and failed when the newest reading did not work. last: the last one that had them
@@ -662,7 +662,10 @@ function rfPast(t) {
     // only a reading that failed can be tried again
     if (no) return wrap('<p class="mt-soft">' + miEsc(no) + '</p>' + ((p.done && !p.data) || (p.again && !p.done)
         ? '<p class="mt-soft"><button type="button" class="mt-btn" data-rf="past-again"' + (p.done ? '>Try again' : ' aria-disabled="true">Reading again…') + '</button></p>' : ''));
-    return signOffPast.parts(t, p.data, rfSince(p.read) >= RF_OLD_MS).map((part, i) => {
+    // the sheet is painted every second, and with many faults the parts take a while
+    const old = rfSince(p.read) >= RF_OLD_MS, of = JSON.stringify(t);
+    if (!p.kept || p.kept.data !== p.data || p.kept.old !== old || p.kept.of !== of) p.kept = { data: p.data, old, of, parts: signOffPast.parts(t, p.data, old) };
+    return p.kept.parts.map((part, i) => {
         const fold = 'how-' + part.key;
         const head = '<h4>' + miEsc(part.title) + '</h4>', play = part.key === 'then' ? rfPlayButton(t) : '';
         return wrap((play ? '<div class="mt-feed-top">' + head + play + '</div>' : head) + '<p class="mt-soft">' + miEsc(part.sub) + '</p><ul class="mt-log is-steps rf-next">' + part.lines.map(rfPastLine).join('') + '</ul>'
@@ -695,6 +698,7 @@ async function rfAskPast(t, again = false) {
     let data = null;
     try {
         data = await incidentsFetch('/api/admin/twin/around?of=' + encodeURIComponent(rfLink(t)), { cache: 'no-store', signal: stop.signal });
+        if (data.moment && !data.data) data = null;
     } catch { /* told in the sheet */ }
     clearTimeout(timer);
     if (rf.past !== my || my.asked !== asked) return;
