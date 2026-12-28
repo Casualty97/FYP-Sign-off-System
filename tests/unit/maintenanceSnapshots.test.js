@@ -6,7 +6,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { rowOf, tabletsOf, wallsOf, openOf, cleanReason, MAX_TABLETS } = require('../../backend/features/maintenance/snapshots');
-const { detailOf, insert } = require('../../backend/features/maintenance/checksLog');
+const { rowOf: checkRow, detailOf, insert } = require('../../backend/features/maintenance/checksLog');
 const { createRecorder } = require('../../backend/features/aiops/healthRecorder');
 
 const AT = '2026-12-14T13:00:00.000Z';
@@ -131,15 +131,16 @@ test('a database without the step_detail column still saves the check, without i
         sent.push({ sql, params });
         if (sql.includes('step_detail')) throw Object.assign(new Error('Unknown column'), { code: 'ER_BAD_FIELD_ERROR' });
     };
-    await insert({ at: AT, state: 'ok', steps: [{ key: 'db', state: 'ok', ms: 3, summary: 'fine' }] }, exec);
+    const run = { at: AT, state: 'ok', steps: [{ key: 'db', state: 'ok', ms: 3, summary: 'fine' }] };
+    await insert([...checkRow(run), detailOf(run)], exec);
     assert.equal(sent.length, 2);
-    assert.equal(sent[1].params.length, 4);
+    assert.deepEqual(sent[1].params, [...checkRow(run), ...checkRow(run)], 'the four values, and once more to look whether the check is there already');
     assert.ok(!sent[1].sql.includes('step_detail'));
 });
 
 test('any other insert error is not hidden by the fallback', async () => {
     const exec = async () => { throw Object.assign(new Error('gone'), { code: 'ECONNREFUSED' }); };
-    await assert.rejects(insert({ at: AT, steps: [] }, exec), { code: 'ECONNREFUSED' });
+    await assert.rejects(insert([...checkRow({ at: AT, steps: [] }), null], exec), { code: 'ECONNREFUSED' });
 });
 
 // the recorder with fakes: one round of two checks, every SQL statement recorded
