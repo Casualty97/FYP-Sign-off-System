@@ -196,7 +196,7 @@ test('the preview takes no folder from the request: the free room is that of the
         assert.deepEqual([status, body.field, asked.length], [400, 'folder', 0], body.error);
     }
     const { status, body } = await send('POST', '/preview', wanted);
-    assert.deepEqual([status, body.freeBytes > 0, asked.length > 0, asked.every(([, target]) => !inside(NEW, target))], [200, true, true, true], body.error);
+    assert.deepEqual([status, body.freeBytes > 0, asked.some(([name, target]) => name === 'statfs' && target === OLD), asked.some(([, target]) => inside(NEW, target))], [200, true, true, false], body.error);
 });
 
 test('a save says when the folder was not there and the server made it, because a look cannot say that', async (t) => {
