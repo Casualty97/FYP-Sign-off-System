@@ -12,12 +12,13 @@ const vm = require('node:vm');
 
 const ROOT = path.join(__dirname, '../..');
 const read = (name) => fs.readFileSync(path.join(ROOT, 'frontend/admin/js', name + '.js'), 'utf8');
-const T0 = Date.parse('2026-12-18T02:30:00Z'), MIN = 60000, iso = (ms) => new Date(ms).toISOString();
+const T0 = Date.parse('2026-12-18T02:30:00Z'), MIN = 60000, DAY = 1440 * MIN, iso = (ms) => new Date(ms).toISOString();
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 const words = (html) => html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
 
 function sheet() {
-    const p = { asks: [], timers: [], clicks: [], active: null, rows: 0 }; // rows: how often the keyboard went back to the row of the list
+    const p = { asks: [], timers: [], clicks: [], active: null, rows: 0, say: { textContent: '' } }; // say: what a screen reader reads out
+    // rows: how often the keyboard went back to the row of the list
     const body = { html: '', scrollTop: 0, writes: 0, contains: (el) => !!el && el.home === body, get innerHTML() { return body.html; }, set innerHTML(html) { body.html = html; body.writes += 1; if (body.contains(p.active)) p.active = null; },
         querySelector: (q) => { const key = /^\[data-rf="(.*)"\]$/.exec(q); return key && body.html.includes('data-rf="' + key[1] + '"') ? node(key[1]) : null; } };
     const node = (key) => { const el = { home: body, dataset: key ? { rf: key } : {}, focus(options) { p.active = el; p.focused = options; }, closest: (q) => (q === '[data-rf]' || q === '[data-rf="' + key + '"]' ? el : q === 'details' ? { open: p.unfolded } : null) }; return el; };
@@ -25,7 +26,7 @@ function sheet() {
     const list = { addEventListener() {}, querySelectorAll: () => [] };
     const ctx = vm.createContext({
         console, AbortController, CSS: { escape: String }, setInterval() {}, clearTimeout: (id) => { p.timers[id - 1] = null; }, setTimeout: (run, ms) => p.timers.push({ run, ms }),
-        document: { get activeElement() { return p.active; }, visibilityState: 'visible', addEventListener() {}, getElementById: (id) => ({ 'mt-journey': dialog, 'mt-journey-in': body, 'mt-sign-list': list })[id] || null, querySelector: (q) => (q === '#mt-journey .rf-past' && body.html.includes('rf-past') ? (p.section = node()) : q.startsWith('#mt-sign-list [data-trace=') ? { focus() { p.rows += 1; } } : null) },
+        document: { get activeElement() { return p.active; }, visibilityState: 'visible', addEventListener() {}, getElementById: (id) => ({ 'mt-journey-say': p.say, 'mt-journey': dialog, 'mt-journey-in': body, 'mt-sign-list': list })[id] || null, querySelector: (q) => (q === '#mt-journey .rf-past' && body.html.includes('rf-past') ? (p.section = node()) : q.startsWith('#mt-sign-list [data-trace=') ? { focus() { p.rows += 1; } } : null) },
         incidentsFetch: (url, { signal }) => new Promise((resolve, reject) => { if (url.includes('/usual')) return; signal.addEventListener('abort', () => reject(new Error('stopped'))); p.asks.push({ url, ok: async (data) => { resolve(data); await settle(); }, no: async () => { reject(new Error('500')); await settle(); } }); }),
         window: {}, history: { replaceState() {} }, location: { pathname: '/admin', search: '', hash: '' }, sessionStorage: { getItem: () => 'admin' }, maintenanceTwinPlan: { usual: () => null, stages: () => ({ plays: [] }) }, maintenanceDependencies: require('../../backend/features/maintenance/dependencies'), uiIcon: () => '',
         miEsc: (v) => String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'), miSentence: (t) => t.replace(/\.*$/, '.'), miStamp: String, miClock: String, miMs: (v) => (v ? Date.parse(v) : null)
@@ -255,6 +256,35 @@ test('every text of the two parts is drawn as text, whatever the words of a chec
     p.show(row({ id: 10, feedback_id: 42 }));
     await p.asks[1].ok(answer(row({ id: 10, feedback_id: 42 })));
     assert.deepEqual([tags(), p.past().split('&lt;i data-x&gt;').length - 1], [0, 2 * (3 + 3 * 5)], 'the label is there twice');
+});
+
+test('a screen reader is told once that the two parts came or could not be read, and their two folds have their own names', async () => {
+    const p = aging(), CAME = 'What was known then and what happened after can be read now.';
+    p.show(row());
+    assert.equal(p.say.textContent, '');
+    await p.asks[0].no();
+    assert.equal(p.say.textContent, FAILED);
+    p.click('past-again');
+    assert.equal(p.say.textContent, '', 'so the same words are read out again');
+    // what was said meanwhile is not lost
+    p.say.textContent = 'The mail server took it at 10:31 am.';
+    await p.asks[1].ok(readAt(1));
+    assert.equal(p.say.textContent, 'The mail server took it at 10:31 am. ' + CAME);
+    p.say.textContent = '';
+    p.later(6);
+    await p.asks[2].ok(readAt(7));
+    p.later(12);
+    await p.asks[3].no();
+    assert.deepEqual([p.asks.length, p.say.textContent], [4, ''], 'a later reading says nothing');
+    assert.deepEqual([...p.past().matchAll(/<summary[^>]*>([^<]*)</g)].map((m) => m[1]), ['How do you know what was known then?', 'How do you know what happened after?']);
+    // the record is gone, and a sheet that was closed before the answer came
+    p.show(row());
+    await p.asks[4].ok({ at: T0 + DAY, moment: null });
+    assert.equal(p.say.textContent, 'The record of this sign off is not there any more, so this part cannot be shown.');
+    p.show(row());
+    p.run('rf.openId = null');
+    await p.asks[5].ok(readAt(1));
+    assert.equal(p.say.textContent, '');
 });
 
 test('long titles and large numbers are drawn whole, and every fault has its row in the order of time', async () => {

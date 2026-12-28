@@ -370,8 +370,8 @@ const signOffPast = (() => {
         const end = `Until ${read && !old ? 'now, ' : ''}${clock(to, T)}${read && old ? ', when this was read' : ''}`, since = old && !read && isOpen(around.data) ? ` Read ${at(around.at, T)}.` : '', later = after.some((l) => l.at > to), went = m.kind === 'answered' ? 'the answer went out' : 'the sign off arrived';
         const how = [`Only what the kiosk had found out by ${of(T, T)} counts here, the time ${went}. What was written down later stands under "What happened after".`,
             after.some((l) => l.id) ? 'Whether a fault was there at this sign off comes from its times. It does not say that one led to the other.' : ''];
-        return [{ key: 'then', title: `Known at ${clock(T, T)}`, sub: `What the kiosk had found out when ${went}.`, lines: then, how: how[0] },
-            { key: 'after', title: 'What happened after', sub: `${end}${later ? ', and what came later about this sign off' : ''}.${since}`, lines: after.map((l) => ({ ...l, label: l.at === null ? l.label : clock(l.at, T) })), how: how[1] }];
+        return [{ key: 'then', title: `Known at ${clock(T, T)}`, sub: `What the kiosk had found out when ${went}.`, lines: then, ask: 'How do you know what was known then?', how: how[0] },
+            { key: 'after', title: 'What happened after', sub: `${end}${later ? ', and what came later about this sign off' : ''}.${since}`, lines: after.map((l) => ({ ...l, label: l.at === null ? l.label : clock(l.at, T) })), ask: 'How do you know what happened after?', how: how[1] }];
     }
 
     return { momentOf, notThis, canChange, thenLines, afterList, parts };

@@ -281,7 +281,7 @@ function rfOpen(id, past) {
     rfAsk(link, 'quiet');
 }
 
-const rfAloud = (text) => { const say = document.getElementById('mt-journey-say'); if (say) say.textContent = text; };
+const rfAloud = (text, more) => { const say = document.getElementById('mt-journey-say'); if (say) say.textContent = more && say.textContent ? say.textContent + ' ' + text : text; }; // more: what it said before stays
 
 // opens the sheet, with t null while the row is still being read. The address holds the link of the open journey
 function rfShow(id, t, how, link) {
@@ -666,7 +666,7 @@ function rfPast(t) {
         const fold = 'how-' + part.key;
         const head = '<h4>' + miEsc(part.title) + '</h4>', play = part.key === 'then' ? rfPlayButton(t) : '';
         return wrap((play ? '<div class="mt-feed-top">' + head + play + '</div>' : head) + '<p class="mt-soft">' + miEsc(part.sub) + '</p><ul class="mt-log is-steps rf-next">' + part.lines.map(rfPastLine).join('') + '</ul>'
-            + '<details class="rf-steps"' + (p.folds[fold] ? ' open' : '') + '><summary data-rf="' + fold + '">How do you know that?</summary>'
+            + '<details class="rf-steps"' + (p.folds[fold] ? ' open' : '') + '><summary data-rf="' + fold + '">' + miEsc(part.ask) + '</summary>'
             + (part.how ? '<p class="mt-soft">' + miEsc(part.how) + '</p>' : '') + part.lines.map((l) => '<p class="mt-soft"><b>' + miEsc(l.label) + '</b> ' + miEsc(l.proof) + '</p>').join('') + '</details>', i);
     }).join('');
 }
@@ -691,7 +691,7 @@ async function rfAskPast(t, again = false) {
     const had = rf.past, asked = Date.now(), later = !!had && !!had.data && document.visibilityState === 'visible' && rfSince(had.asked) >= RF_PAST_MS && signOffPast.canChange(had.data);
     if (had && !again && !later) return;
     const my = rf.past = Object.assign(later ? had : { again, folds: {} }, { asked }), stop = new AbortController(), timer = setTimeout(() => stop.abort(), RF_ASK_MS);
-    if (again) rfPaintSheet();
+    if (again) { rfAloud(''); rfPaintSheet(); }
     let data = null;
     try {
         data = await incidentsFetch('/api/admin/twin/around?of=' + encodeURIComponent(rfLink(t)), { cache: 'no-store', signal: stop.signal });
@@ -701,6 +701,8 @@ async function rfAskPast(t, again = false) {
     const held = document.activeElement?.dataset?.rf === 'past-again';
     Object.assign(my, data ? { data, read: asked } : {}, { done: true });
     rfPaintSheet();
+    // once, also after "Try again", and not for what is read again later by itself
+    if (!later && rf.openId) rfAloud(signOffPast.notThis(rf.openTrace, my.data) || 'What was known then and what happened after can be read now.', true);
     // the keyboard was on "Try again", which is gone now: it goes on from what came in its place
     const next = held && data ? document.querySelector('#mt-journey .rf-past') : null;
     if (next) {

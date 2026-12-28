@@ -536,6 +536,10 @@ test('a journey from the list begins at its top with the way back, and its title
         await p.journeys[0].ok(answer);
         assert.deepEqual([p.focused(), p.inner.scrollTop, p.say()], ['back', 90, card ? p.say() : 'Saved']);
         assert.match(p.say(), /^Saved/);
+        // the parts about that time come later, or before the title
+        const title = p.say();
+        await p.around[0].not(500);
+        assert.equal(p.say(), title + ' What is saved about the time around this sign off could not be read.');
         // only once: what is said later is not talked over
         p.run("rfAloud('The mail server took it.'); rfPaintSheet(); rfAsk('1002', 'quiet')");
         await p.journeys[1].ok(answer);
@@ -543,6 +547,10 @@ test('a journey from the list begins at its top with the way back, and its title
         await p.press('[data-rf="back"]');
         assert.deepEqual([p.focused(), p.inner.scrollTop, p.say()], ['2', 340, '']);
     }
+    const early = await opened(true), late = { at: iso(NOW), trace: row(2, T(10, 28)), now: null };
+    await early.around[0].not(500);
+    await early.journeys[0].ok(late);
+    assert.match(early.say(), /^What is saved about the time around this sign off could not be read\. Saved, but/, 'neither is lost');
     const lost = await opened(false);
     await lost.journeys[0].not(500);
     assert.deepEqual([lost.focused(), lost.say()], ['back', 'This sign off could not be read']);
