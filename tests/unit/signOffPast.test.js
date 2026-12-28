@@ -465,7 +465,7 @@ const TOLD = [
     ['got worse before it, and again after more than an hour', [fault([opened(at(-20), 'x'), ev(at(-9), 'severity', { to: 'high', title: 'y' }), ev(at(70), 'severity', { to: 'critical' }), closed(at(80))])], [`y | ${OPEN}`], ['y | It was still open.', MORE]],
     ['ended in a check that was running', [fault([opened(at(-20), 'x'), closed(at(0, -10))])], [`${name('x')} | ${OPEN} Whether it was still open is not certain.`], [`${name('x')} | ${GONE}`, MORE]],
     ['a restart before it without its end, written down by then', [fault([opened(at(-3), 'Restarted', { past: true })], { closed: null }), live(at(-2))], [`${name('Tablet quiet')} | Open since 10:28 am.`, 'Restarted | It was already over.'], ['Tablet quiet | It is not closed.', MORE]],
-    ['found later, and only the title of today is left', [fault([opened(at(10), null), closed(at(20))])], ['No fault was open then.'], [`Title as it is today: the title of today | A check found it. When it began is not recorded. ${CLOSED}`, MORE]],
+    ['found later, and only the title of today is left', [fault([opened(at(10), null), closed(at(20))])], [NONE_KNOWN], [`Title as it is today: the title of today | A check found it. When it began is not recorded. ${CLOSED}`, MORE]],
     ['got worse later', [fault([opened(at(-20), 'x'), ev(at(8), 'severity', { to: 'critical', title: 'y' })])], [`${name('x')} | ${OPEN}`], ['y | It got worse.', 'y | It is not closed.', MORE]],
     ['found by a check that was running', [fault([opened(at(0, -10), 'x')])], [`${name('x')} | Open since 10:29 am. It was found at about the same moment, so whether it was known by then is not certain.`], ['x | It is not closed.', MORE]],
     ['got worse in a check that was running', [fault([opened(at(-20), 'x'), ev(at(0, -10), 'severity', { to: 'critical' })])], [`${name('x')} | ${OPEN} It got worse at about the same moment.`], [`${name('x')} | It got worse.`, 'x | It is not closed.', MORE]],
@@ -477,9 +477,9 @@ const TOLD = [
     ['a false alarm, and the title of today', [fault([opened(at(-20), null), marked(at(-5))])], [`Title as it is today: the title of today | ${OPEN} It was marked as a false alarm.`], ['Title as it is today: the title of today | It is not closed.', MORE]],
     ['found later, it was going on', [since([opened(at(10), 'x')], at(-2))], [NONE_KNOWN], [`${name('x')} | A check found it. It had begun by 10:28 am, so it was going on during this sign off. It is not closed.`, MORE]],
     ['found on Monday, it was going on', [since([opened(at(3 * 24 * 60), 'x'), closed(at(3 * 24 * 60 + 9))], at(-2))], [NONE_KNOWN], [`${name('x')} | A check found it. It had begun by 10:28 am, so it was going on during this sign off. It was closed on Mon 10:39 am. The checks had not found it any more.`, MORE]],
-    ['found on Monday, its start is not recorded', [fault([opened(at(3 * 24 * 60), 'x')])], ['No fault was open then.'], [QUIET]],
+    ['found on Monday, its start is not recorded', [fault([opened(at(3 * 24 * 60), 'x')])], [NONE_KNOWN], [QUIET]],
     ['found later, and no row says when it was fine', [since([opened(at(10), 'x'), closed(at(20))], at(9))], ['No fault was open then.'], [`${name('x')} | A check found it. It began at 10:39 am or before, so ${NOBODY} ${CLOSED}`, MORE]],
-    ['found later, its start is not recorded', [fault([opened(at(10), 'x'), closed(at(20))])], ['No fault was open then.'], [`${name('x')} | A check found it. When it began is not recorded. ${CLOSED}`, MORE]],
+    ['found later, its start is not recorded', [fault([opened(at(10), 'x'), closed(at(20))])], [NONE_KNOWN], [`${name('x')} | A check found it. When it began is not recorded. ${CLOSED}`, MORE]],
     ['an outage over the moment', [outage(at(-5), at(4))], [NONE_KNOWN], ['Database was away | It was only found out then. It is recorded from 10:25 am to 10:34 am, but this sign off was saved all the same.', MORE]],
     ['an outage before it, and nothing shows when it was written', [outage(at(-9), at(-2)), live(at(70))], [NONE_KNOWN], ['Database was away | It was only found out then. It is recorded from 10:21 am to 10:28 am, so it was over before this sign off.', MORE]],
     ['an outage after it', [outage(at(3), at(9))], ['No fault was open then.'], ['Database was away | It was only found out then. It is recorded from 10:33 am to 10:39 am, after this sign off.', MORE]],
@@ -976,6 +976,14 @@ test('a read that failed is said before "nobody knows" and "not recorded"', asyn
     assert.deepEqual([await alarms(['FROM maintenance_snapshots']), await alarms([])], [[true, true], [false, false]]);
     const none = await words({ health: [] });
     assert.ok(none.all.some((l) => l.includes('Whether fault alarms were on then is not known.')), 'read, and there is no snapshot');
+});
+
+test('a fault that opened later and whose start nobody can tell: the first part does not say that none was there', async () => {
+    const says = async (rows) => (await words({ ...steady(), ...rows })).faults[0], later = on(KIOSK, 20, -3), CAREFUL = NONE_KNOWN;
+    assert.deepEqual([await says({ faults: [later] }), await says({ faults: [on(KIOSK, 20, 15)] }), await says({ faults: [] })], [CAREFUL, 'No fault was open then.', 'No fault was open then.']);
+    assert.equal(await says({ faults: [on(KIOSK, 20, 15)], broken: ['incident_events'] }), CAREFUL, 'its history cannot be read');
+    assert.equal(await says({ faults: [fault([opened(at(20), 'x')], KIOSK)] }), CAREFUL, 'no start is kept');
+    assert.equal(await says({ faults: [on(KIOSK, 20, 15)], broken: ['incident_events'], snaps: [] }), CAREFUL, 'without a snapshot');
 });
 
 test('the last good check before the first failed one is only named when no answer without its time is between them', async () => {
