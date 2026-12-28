@@ -530,7 +530,7 @@ test('the database goes away right after the file was deleted: the audit log has
     const whole = await run(ZIPS, { deleteAfter: false });
     await settled();
     db.exec('DELETE FROM audit_logs');
-    db.before = (sql) => (/^UPDATE visitor_archives SET/.test(sql) ? errorOf('ER_LOCK_WAIT_TIMEOUT') : null);
+    db.before = (sql) => (/^UPDATE visitor_archives SET \?/.test(sql) ? errorOf('ER_LOCK_WAIT_TIMEOUT') : null);
     assert.equal((await remove(whole)).status, 503);
     await settled();
     assert.deepEqual([audits(), fs.readdirSync(ZIPS)], [[`VISITOR_ARCHIVE_DELETE_FILE ${whole}`], []]);

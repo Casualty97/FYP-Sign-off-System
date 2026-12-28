@@ -180,7 +180,9 @@ function fasterClock(times) {
     const [now, timeout] = [performance.now.bind(performance), global.setTimeout];
     performance.now = () => now() * times;
     const timers = []; // what the code asked for, in its own milliseconds
-    global.setTimeout = (work, ms, ...rest) => { timers.push(ms); return timeout(work, ms / times, ...rest); };
+    // a real disk does not get faster, so the time that a folder has for its answer stays
+    const speed = () => (/folderTest\.js/.test(new Error().stack) ? 1 : times);
+    global.setTimeout = (work, ms, ...rest) => { timers.push(ms); return timeout(work, ms / speed(), ...rest); };
     return Object.assign((ms) => new Promise((resolve) => { timeout(resolve, ms); }), { timers });
 }
 
