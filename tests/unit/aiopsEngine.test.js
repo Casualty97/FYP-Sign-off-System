@@ -466,6 +466,12 @@ test('when only new connections go on failing, the outage ended at the first che
         await s.minutes(65);
         assert.equal((await s.store.list({ status: 'all' })).length, 1);
         assert.equal((await s.store.list({ status: 'all' }))[0].resolved_at, iso(t0 + 120000));
+        // the clock was set back after it began, so the first answer has an earlier time than the beginning
+        const back = withOutage(), t2 = await back.s.minutes(6).then(() => back.s.now());
+        back.outage = sawOutage(t2, 3600, null);
+        await back.s.minutes(3);
+        assert.deepEqual(await told(back.s), []);
+        back.s.cleanup();
         // the same for one that came and went: its last stretch ends there too
         const went = withOutage(), t1 = await went.s.minutes(6).then(() => went.s.now());
         went.outage = sawOutage(t1, 1, null, { times: 2, awayMs: 60000, stretches: [[t1 + 1000, t1 + 20000], [t1 + 30000, null]] });
@@ -735,6 +741,13 @@ test('the visitor path runs of an outage that only the question saw open no seco
             outage = { since, until: s.now() - 5000, failures: 30, timedOut: 0, message: 'ECONNREFUSED', lastFailedAt: s.now() - 9000, pathFailures: 2, stretches: [] };
             await s.runner.runNow();
             assert.deepEqual((await s.store.list({ status: 'all' })).map((i) => [i.fingerprint, i.status, i.evidence.pathFailures]), [['services:down:database', 'resolved', 2]]);
+            // it is away once more, and nobody knows yet whether it comes and goes
+            const again = s.now() + 5000;
+            runs.push(pathRun(again + 2000, 'down'), pathRun(again + 70 * 1000, 'down'));
+            s.advance(80 * 1000);
+            outage = sawOutage(again, 0, null, { pathFailures: 2, repeats: true, stretches: [[again, null]] });
+            await s.runner.runNow();
+            assert.deepEqual((await s.store.list({ status: 'open' })).map((i) => i.fingerprint), []);
         });
     } finally { s.cleanup(); }
 });

@@ -357,10 +357,7 @@ function createRunner(overrides = {}) {
         }
         // This check got an answer. When the question goes on failing for longer than the outage, it ended here all the same
         const reached = state.reached && state.reached.since === seen.since ? state.reached.at : null;
-        if (reached === null && !seen.until) {
-            state.reached = { since: seen.since, at: nowMs };
-            return;
-        }
+        if (reached === null && !seen.until) state.reached = { since: seen.since, at: nowMs };
         const early = reached !== null && reached > seen.since && (!seen.until || seen.until - reached > SEEN_EARLIER_MS);
         const until = early ? reached : seen.until;
         if (!until) return;
