@@ -3,7 +3,7 @@
 // A MySQL in memory for the tests that need the real mysql2 driver, with its own pools, connections and errors. Both sides
 // are joined by two streams, so no port is opened and no real database can be reached.
 // answer(sql, tell) says what a statement gets: { code, message } is an error, a list gives rows, 'silent' is no answer (it
-// can still come with tell(answer)), anything else means "done".
+// can still come with tell(answer)), anything else means "done". answer gets the number of the connection too, as MySQL's own.
 const { Duplex } = require('stream');
 const mysql = require('mysql2');
 
@@ -21,7 +21,9 @@ function joinedStreams() {
 
 function memoryMysql(answer) {
     const server = mysql.createServer();
+    let connections = 0;
     server.on('connection', (connection) => {
+        const id = ++connections;
         let prepared = '';
         const send = (write) => {
             connection.sequenceId = 1; // an answer is the second packet of a question
@@ -29,7 +31,7 @@ function memoryMysql(answer) {
             connection.sequenceId = 0;
         };
         const reply = (sql) => {
-            const told = answer(sql, tell);
+            const told = answer(sql, tell, id);
             if (told !== 'silent') tell(told);
         };
         const tell = (told) => send(() => {
@@ -42,7 +44,7 @@ function memoryMysql(answer) {
         connection.on('stmt_prepare', (sql) => { prepared = sql; send(() => connection.write(PREPARED)); }); // a SET comes in here too
         connection.on('stmt_execute', () => reply(prepared));
         connection.serverHandshake({
-            protocolVersion: 10, serverVersion: '8.4.0', connectionId: 1, statusFlags: 2, characterSet: 45, capabilityFlags: 0xffffff,
+            protocolVersion: 10, serverVersion: '8.4.0', connectionId: id, statusFlags: 2, characterSet: 45, capabilityFlags: 0xffffff,
             authCallback: (login, done) => { done(null); connection.sequenceId = 0; }
         });
     });

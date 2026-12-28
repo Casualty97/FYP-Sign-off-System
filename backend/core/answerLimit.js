@@ -16,7 +16,7 @@ const LIMITS = {
     gateMs: 5 * 1000
 };
 
-const noAnswer = (ms) => Object.assign(new Error(`MySQL gave no answer within ${ms / 1000} seconds`), { code: 'ETIMEDOUT', silent: true });
+const noAnswer = (ms) => Object.assign(new Error(`MySQL gave no answer within ${ms / 1000} seconds`), { code: 'ETIMEDOUT' });
 
 // Calls giveUp when nothing came in for ms. Counted in ten steps: when this server or the PC stood still, one timer is over at
 // once although the answer is there and only has to be read
@@ -36,17 +36,21 @@ function whenQuiet(ms, giveUp, bytes = () => 0) {
 
 // Closing a connection does not end what MySQL has begun: a commit stays, with its connection, until MySQL can write again, and a
 // statement until its lock is free. MySQL has 60 connections on the kiosk. So after a silence MySQL is asked before each new
-// piece of work how many statements of this login still hang there. With ten of them nothing more is sent
-const HANGING_SQL = `SELECT COUNT(*) AS n FROM information_schema.PROCESSLIST
-    WHERE USER = SUBSTRING_INDEX(USER(), '@', 1) AND COMMAND = 'Query' AND TIME >= 3`;
+// piece of work which of the closed connections are still busy there. With ten of them nothing more is sent
+const BUSY_SQL = "SELECT ID AS id FROM information_schema.PROCESSLIST WHERE COMMAND = 'Query' AND ID IN (?)";
 const MOST_HANGING = 10;
-let silences = 0; // since MySQL last said that nothing hangs
+const closed = new Set(); // the numbers that MySQL gave these connections
+let silences = 0; // since MySQL last said that none of them is busy
 const wasSilent = () => silences > 0;
 
 // The callback for one statement on this connection. When MySQL says nothing for ms the connection is closed, and the driver
 // gives the error to every statement that is out
 function closeAfter(connection, ms, callback) {
-    const giveUp = () => { silences += 1; connection.stream.destroy(noAnswer(ms)); };
+    const giveUp = () => {
+        silences += 1;
+        closed.add(connection.threadId);
+        connection.stream.destroy(noAnswer(ms));
+    };
     const stop = whenQuiet(ms, giveUp, () => connection.stream.bytesRead);
     return (...answer) => { stop(); callback(...answer); };
 }
@@ -65,12 +69,16 @@ function connectionOf(pool, ms, callback) {
         if (late) return connection?.release();
         if (error || !wasSilent()) return callback(error, connection);
         const before = silences;
-        connection.query(HANGING_SQL, closeAfter(connection, ms, (failed, rows) => {
-            const n = Number(rows?.[0]?.n) || 0;
-            if (!failed && n === 0 && silences === before) silences = 0;
-            if (!failed?.fatal && n < MOST_HANGING) return callback(null, connection); // a question that MySQL refuses stops nobody
+        const asked = [...closed];
+        connection.query(BUSY_SQL, [[0, ...asked]], closeAfter(connection, ms, (failed, rows) => {
+            if (!failed) {
+                const busy = new Set(rows.map((row) => Number(row.id)));
+                for (const id of asked) if (!busy.has(id)) closed.delete(id);
+                if (closed.size === 0 && silences === before) silences = 0;
+            }
+            if (failed ? !failed.fatal : closed.size < MOST_HANGING) return callback(null, connection); // a question that MySQL refuses stops nobody
             giveBack(connection, failed);
-            callback(failed || new Error(`${n} statements hang in MySQL, so nothing more was sent`));
+            callback(failed || new Error(`${closed.size} statements hang in MySQL, so nothing more was sent`));
         }));
     });
 }

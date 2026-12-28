@@ -12,15 +12,15 @@ const kiosks = [];
 after(async () => { await settle(); kiosks.forEach((kiosk) => kiosk.remove()); });
 const wait = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
 
-// mute: the statement that gets no answer, times: how often; tells: gives a held answer later; hangs: how many statements MySQL
-// says still hang; slow(text): the answer comes so many ms later; users: the rows of the visitors; saved: whether the row of a sign
+// mute: the statement that gets no answer, times: how often; tells: gives a held answer later; hangs: the connections with a
+// statement that MySQL is still busy with; slow(text): the answer comes so many ms later; users: the rows of the visitors; saved: whether the row of a sign
 // off is there ('locked': MySQL has not ended its COMMIT yet); asked: every statement
 function open(limits = {}) {
-    const mysql = { mute: null, times: Infinity, tells: [], hangs: 0, asked: [], users: [], saved: true };
-    const kiosk = create({ mysql: memoryMysql((sql, tell) => {
+    const mysql = { mute: null, times: Infinity, tells: [], hangs: new Set(), asked: [], users: [], saved: true };
+    const kiosk = create({ mysql: memoryMysql((sql, tell, id) => {
         const text = sql.replace(/\s+/g, ' ').trim();
         mysql.asked.push(text);
-        if (mysql.mute?.test(text) && mysql.times-- > 0) { mysql.tells.push(tell); mysql.hangs++; return 'silent'; }
+        if (mysql.mute?.test(text) && mysql.times-- > 0) { mysql.tells.push(tell); mysql.hangs.add(id); return 'silent'; }
         const ms = mysql.slow?.(text);
         if (ms) { setTimeout(() => tell(mysql.rows(text)), ms); return 'silent'; }
         return mysql.rows(text);
@@ -31,7 +31,7 @@ function open(limits = {}) {
             const insert = mysql.asked.findLast((asked) => asked.startsWith('INSERT INTO feedback ('));
             return mysql.saved ? [{ metadata: JSON.stringify({ saveId: insert.match(/saveId[^a-z0-9]+([a-z0-9-]+)/)[1] }) }] : [];
         }
-        if (/PROCESSLIST/.test(text)) return [{ n: mysql.hangs }];
+        if (/PROCESSLIST/.test(text)) return [...mysql.hangs].filter((id) => text.match(/IN \((.*)\)/)[1].split(', ').includes(String(id))).map((id) => ({ id }));
         if (/question_type FROM questions/.test(text)) return [{ id: 2, question_type: 'text' }];
         if (/COUNT\(/.test(text)) return [{ n: 3, count: 0 }];
         if (/FROM users/.test(text)) return mysql.users;
@@ -113,7 +113,9 @@ test('the gate gives no answer: while that question hangs in MySQL nobody else a
     assert.deepEqual(taps.map((tap) => tap.status), [200, 200, 200, 200, 200]);
     assert.ok(taps[0].ms >= 500 && taps.slice(1).every((tap) => tap.ms < 500), taps.map((tap) => Math.round(tap.ms)).join(' '));
     assert.equal(kiosk.count(GATE), 1);
-    Object.assign(kiosk.mysql, { mute: null, hangs: 0 }); // MySQL can write again
+    assert.match(kiosk.mysql.asked.findLast((text) => /PROCESSLIST/.test(text)), new RegExp(`IN \\(0, ${[...kiosk.mysql.hangs]}\\)$`), 'only the closed connection is asked for, and no other work that takes long');
+    kiosk.mysql.mute = null;
+    kiosk.mysql.hangs.clear(); // MySQL can write again
     const before = kiosk.count(/PROCESSLIST/);
     for (let i = 0; i < 3; i++) await kiosk.signOff();
     assert.deepEqual([kiosk.count(GATE), kiosk.count(/PROCESSLIST/) - before], [3, 1], 'the first of these three hears that nothing hangs, and the two after it ask the gate again');
@@ -122,7 +124,7 @@ test('the gate gives no answer: while that question hangs in MySQL nobody else a
 test('saves whose row of the gate cannot be taken out do not use up the three connections of the gate', async () => {
     const kiosk = open({ otherCommitMs: 80 });
     Object.assign(kiosk.mysql, { mute: /^DELETE FROM visitor_save_gate/, times: 3 });
-    for (let i = 0; i < 3; i++) { await kiosk.signOff(); kiosk.mysql.hangs = 0; }
+    for (let i = 0; i < 3; i++) { await kiosk.signOff(); kiosk.mysql.hangs.clear(); }
     await wait(300);
     assert.equal(kiosk.mysql.tells.length, 3);
     assert.equal(await require('../../backend/features/archive/saveGate').deleteStep(async (checkpoint) => { await checkpoint(); return 'deleted'; }), 'deleted');
@@ -190,7 +192,8 @@ test('ten COMMITs hang in MySQL: the next sign off sends nothing and is not save
     for (let i = 0; i < 11; i++) taps.push((await kiosk.signOff()).text);
     assert.deepEqual(taps.map((text) => (/could not check/.test(text) ? 'not known' : /Please try again/.test(text) ? 'not saved' : text)), [...Array(10).fill('not known'), 'not saved']);
     assert.deepEqual([kiosk.count(COMMIT), kiosk.count(/^START TRANSACTION/)], [10, 10]);
-    Object.assign(kiosk.mysql, { mute: null, hangs: 9 });
+    kiosk.mysql.mute = null;
+    kiosk.mysql.hangs.delete([...kiosk.mysql.hangs][3]);
     assert.equal((await kiosk.signOff()).status, 200);
 });
 

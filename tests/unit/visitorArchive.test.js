@@ -965,28 +965,43 @@ test('save gate: a save waits while a delete step runs, at most 30 seconds, and 
     assert.doesNotThrow(release);
 });
 
-test('save gate: after a silence the saves leave the gate out, until MySQL says that nothing hangs', async () => {
+test('save gate: after a silence the saves leave the gate out, until MySQL says that it is not busy with a closed connection', async () => {
     const limit = require('../../backend/core/answerLimit');
-    let asked = 0, answer;
+    let asked = 0, answer, ids, given = 0;
     const gate = saveGate.createGate({ add: async () => { asked++; return 1; }, renew: async () => {}, remove: async () => {}, active: async () => false });
     const enter = async () => { (await gate.enterSave())(); return asked; };
-    const connection = { stream: { bytesRead: 0, destroy() {} }, destroy() {}, release() {}, query: (sql, callback) => { answer = callback; } };
-    const askWhatHangs = () => limit.connectionOf({ getConnection: (callback) => callback(null, connection) }, 60000, () => {});
-    const says = (error, n) => { askWhatHangs(); answer(error, [{ n }]); };
-    const silence = () => new Promise((resolve) => { limit.closeAfter({ stream: { bytesRead: 0, destroy: resolve } }, 10, () => {}); });
+    const connection = { stream: { bytesRead: 0, destroy() {} }, destroy() { given++; }, release() { given++; }, query: (sql, params, callback) => { answer = callback; [ids] = params; } };
+    const askWhatHangs = (done = () => {}) => limit.connectionOf({ getConnection: (callback) => callback(null, connection) }, 60000, done);
+    const silence = (threadId) => new Promise((resolve) => { limit.closeAfter({ threadId, stream: { bytesRead: 0, destroy: resolve } }, 10, () => {}); });
     assert.equal(await enter(), 1);
-    await silence();
-    assert.equal(await enter(), 1);
-    says(null, 1);
-    assert.equal(await enter(), 1);
-    says(new Error('Access denied'), 0);
+    await silence(7);
     assert.equal(await enter(), 1);
     askWhatHangs();
-    await silence(); // while that question is out, so its answer says nothing about this one
-    answer(null, [{ n: 0 }]);
+    answer(null, [{ id: 7 }]);
+    assert.deepEqual([ids, await enter()], [[0, 7], 1]);
+    askWhatHangs();
+    answer(new Error('Access denied'));
     assert.equal(await enter(), 1);
-    says(null, 0);
+    askWhatHangs();
+    await silence(8); // while that question is out, so its answer says nothing about this one
+    answer(null, []);
+    assert.equal(await enter(), 1);
+    askWhatHangs();
+    assert.deepEqual(ids, [0, 8], '7 has ended and is forgotten');
+    answer(null, []);
     assert.equal(await enter(), 2);
+
+    // ten that hang: no connection for new work, and the one that was asked on goes back. MySQL refuses the question: work goes on
+    for (let id = 1; id <= 10; id++) await silence(id);
+    const ends = [];
+    given = 0;
+    askWhatHangs((error, free) => ends.push(error ? error.message : free));
+    answer(null, ids.map((id) => ({ id })));
+    askWhatHangs((error, free) => ends.push(error ? error.message : free));
+    answer(new Error('Access denied'));
+    assert.deepEqual([ends, given], [['10 statements hang in MySQL, so nothing more was sent', connection], 1]);
+    askWhatHangs();
+    answer(null, []);
 });
 
 test('save gate: a long save (a first model download) keeps its row by renewing it, and stops renewing after 15 minutes', async () => {

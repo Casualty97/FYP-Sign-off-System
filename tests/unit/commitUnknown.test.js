@@ -43,6 +43,7 @@ server.on('connection', (connection) => {
     connection.on('stmt_prepare', () => connection.writeOk()); // the server class of the driver gives SET statements here
     connection.on('query', (sql) => {
         if (/FROM feedback WHERE id/.test(sql)) return answerLook(connection, sql);
+        if (/PROCESSLIST/.test(sql)) return connection.writeTextResult([], METADATA); // MySQL is not busy with a closed connection
         if (/^COMMIT/i.test(sql) && atCommit === 'breaks') return connection.stream.destroy();
         // a MySQL that is killed resets its connections, and the driver calls back before it knows that the connection is gone
         if (atCommit === `reset at ${sql.split(' ')[0]}`) return connection.stream.resetAndDestroy();
