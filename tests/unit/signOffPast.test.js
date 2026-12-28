@@ -293,6 +293,7 @@ const PLACED = [
     ['a kind without rows of its own: the rounds show that the kiosk looked', { faults: [on({ detector: 'tablets', kind: 'offline', subject: 'tablet-2' }, 600, -5)], health: looks('database', [-3, 'ok'], [2, 'ok']) }, {}, [true, null, -5, { last: null }]],
     ['the same, and nobody looked after it', { faults: [on({ detector: 'tablets', kind: 'offline', subject: 'tablet-2' }, 600, -5)], health: looks('database', [-3, 'ok']) }, {}, [null, null, -5, { last: null }]],
     ['the same, and nobody looked before it', { faults: [on({ detector: 'tablets', kind: 'offline', subject: 'tablet-2' }, 600, -600)], health: looks('database', [2, 'ok']) }, {}, [null, null, -600, { last: null }]],
+    ['a check between them that did not get to the save says nothing', { faults: [on(SAVE, 9, 4)], walks: runs('save', [-10, 'ok', -10], [-3], [1, 'skipped'], [4], [9]) }, FAILED, [true, -10, -3, { last: 9 }]],
     ['an answer of the save between them without the time of its test can be a good one', { faults: [on(SAVE, 9, -3)], walks: runs('save', [-3], [1, 'ok', null], [4], [9]) }, FAILED, [null, null, -3]],
     ['such an answer between an older failed check and the first one of the alarm: the older one can be another fault', { faults: [on(SAVE, 10, 5)], walks: runs('save', [-10], [-5, 'ok', null], [5], [10]) }, FAILED, [null, null, 5]],
     ['a save test that is used again was fine at its own time', { faults: [on(SAVE, 35, 30)], walks: runs('save', [-30, 'ok'], [0.7, 'ok', -30], [25, 'ok', -30], [30], [35]) }, FAILED, [null, -30, 30]],
