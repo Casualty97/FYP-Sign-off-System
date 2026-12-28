@@ -113,7 +113,7 @@ test('the gate gives no answer: while that question hangs in MySQL nobody else a
     assert.deepEqual(taps.map((tap) => tap.status), [200, 200, 200, 200, 200]);
     assert.ok(taps[0].ms >= 500 && taps.slice(1).every((tap) => tap.ms < 500), taps.map((tap) => Math.round(tap.ms)).join(' '));
     assert.equal(kiosk.count(GATE), 1);
-    assert.match(kiosk.mysql.asked.findLast((text) => /PROCESSLIST/.test(text)), new RegExp(`IN \\(0, ${[...kiosk.mysql.hangs]}\\)$`), 'only the closed connection is asked for, and no other work that takes long');
+    assert.match(kiosk.mysql.asked.findLast((text) => /PROCESSLIST/.test(text)), new RegExp(`COMMAND = 'Query' AND ID IN \\(0, ${[...kiosk.mysql.hangs]}\\)$`), 'only the closed connection counts, while a statement runs on it, and no other work that takes long');
     kiosk.mysql.mute = null;
     kiosk.mysql.hangs.clear(); // MySQL can write again
     const before = kiosk.count(/PROCESSLIST/);
