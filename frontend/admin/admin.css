@@ -6388,7 +6388,12 @@ input:checked + .slider:before {
     font-size: 20px;
     cursor: pointer;
     color: inherit;
-    opacity: 0.7;
+    /* <Jun Kai start> wide enough to hit, and dark enough to read */
+    min-width: 24px;
+    min-height: 24px;
+    padding: 0;
+    opacity: 0.85;
+    /* <Jun Kai end> */
     transition: opacity 0.2s ease;
 }
 
@@ -7470,6 +7475,11 @@ input:checked + .slider:before {
     .policy-axis, .policy-day { grid-template-columns: 82px minmax(0, 1fr); gap: 10px; }
     .policy-day-label { font-size: 12px; }
     .ui-segmented { grid-template-columns: 1fr; }
+}
+/* on a phone "midnight" and "6 am" would stand on each other, so 6 am and 6 pm get a row of their own */
+@media (max-width: 480px) {
+    .policy-axis { height: 36px; }
+    .policy-axis-track span:nth-child(even) { top: 18px; }
 }
 /* <Jun Kai end> */
 
@@ -8867,8 +8877,8 @@ html[data-theme="dark"] .ui-pager-status.is-error { color: #fca5a5; }
 
 /* <Jun Kai start> the rebuilt list pages and AI Settings use the same darker greys as Health and Hardware: their table
    headings were 4.3:1 on the heading tint (the dark mode values stay the same as the rest of the page) */
-#feedback-data-page, #archive-page, #audit-page, #lost-found-page, #ai-settings-page { --color-dark-gray: #475569; --color-muted: #5c6a80; }
-html[data-theme="dark"] :is(#feedback-data-page, #archive-page, #audit-page, #lost-found-page, #ai-settings-page) { --color-dark-gray: #a7b4c4; --color-muted: #94a3b8; }
+#feedback-data-page, #archive-page, #audit-page, #lost-found-page, #ai-settings-page, .users-dialog, .kit-viewer { --color-dark-gray: #475569; --color-muted: #5c6a80; }
+html[data-theme="dark"] :is(#feedback-data-page, #archive-page, #audit-page, #lost-found-page, #ai-settings-page, .users-dialog, .kit-viewer) { --color-dark-gray: #a7b4c4; --color-muted: #94a3b8; }
 /* <Jun Kai end> */
 
 /* <Jun Kai start> tabs (kit): a row of tab buttons under a card's top edge, each with an optional count */
@@ -10149,6 +10159,9 @@ html[data-theme="dark"] {
 .wg-row.is-centre { justify-content: center; }
 .wg-col { display: flex; flex-direction: column; flex: 1; min-width: 0; }
 .wg-col.is-lead { flex: 0 0 42%; }
+/* the dot stays beside the kiosk's word: on a line of its own it pushed the note out of a low card */
+.wg-col.is-lead:has(> .is-word) { min-width: min-content; }
+.wg-col.is-lead > .is-word { white-space: nowrap; }
 .wg-aside { font-size: 12px; white-space: nowrap; color: var(--wg-soft); }
 .wg-count { display: inline-grid; place-items: center; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 999px; background: color-mix(in srgb, var(--wg-red) 14%, transparent); color: var(--wg-red); font-size: 12px; font-weight: 700; }
 .wg-tag { padding: 2px 8px; border-radius: 999px; background: color-mix(in srgb, var(--wg-green) 14%, transparent); color: var(--wg-green); font-size: 12px; font-weight: 650; white-space: nowrap; }
@@ -10209,6 +10222,9 @@ html[data-theme="dark"] {
 .wg-rings-mid { pointer-events: none; position: absolute; inset: 0; display: grid; place-content: center; text-align: center; }
 .wg-rings-mid strong { font-size: 22px; font-weight: 750; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
 .wg-rings-mid span { font-size: 12px; color: var(--wg-soft); }
+/* a small ring has no room for the word "submissions", it ran onto the ring: there it is the first line of the list beside it */
+.wg-row:has(> .wg-rings + .wg-legend) { container: wg-rings / size; }
+@container wg-rings (max-height: 104px) { .wg-rings-mid span { position: absolute; left: calc(100% + 16px); top: calc(50% - 33px); font-size: 12.5px; line-height: 17px; } .wg-rings + .wg-legend { padding-top: 24px; } }
 .wg-legend { display: grid; align-content: center; gap: 7px; flex: 1; min-width: 0; font-size: 12.5px; }
 .wg-legend div { display: flex; align-items: center; gap: 8px; min-width: 0; line-height: 17px; }
 .wg-legend i { flex: 0 0 auto; width: 9px; height: 9px; border-radius: 50%; background: var(--wg-soft); }
@@ -10218,6 +10234,9 @@ html[data-theme="dark"] {
 .wg-legend .is-red i { background: var(--wg-red); }
 .wg-legend span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--wg-soft); }
 .wg-legend b { margin-left: auto; font-weight: 700; white-space: nowrap; font-variant-numeric: tabular-nums; }
+/* beside the kiosk's word there is not always room for "Kiosk server Offline": then each state goes under its name */
+.wg-col.is-lead:has(> .is-word) + .wg-col { container: wg-states / inline-size; }
+@container wg-states (max-width: 140px) { .wg-legend div { flex-wrap: wrap; row-gap: 0; } .wg-legend span { flex: 1; } .wg-legend b { flex-basis: 100%; margin-left: 17px; } }
 .wg-legend.is-plain { flex: 0 0 auto; gap: 3px; margin-top: 8px; font-size: 12px; }
 .wg-legend.is-plain i { display: none; }
 .wg-legend.is-plain .is-green b { color: var(--wg-green); }
@@ -10302,7 +10321,8 @@ html[data-theme="dark"] .wg-list > .wg-item:first-child { border-top: 0; }
 html[data-theme="dark"] .wg-hw .hw-c-disk { background-color: #cbd5e1; }
 
 /* System Health: a block per half hour (or hour) in the colours of the System Health page (.health-h-*) */
-.wg-row.is-health > .wg-col.is-lead { flex-basis: 36%; }
+/* at least so wide that the note below the number needs two lines, not four: the card cuts the rest */
+.wg-row.is-health > .wg-col.is-lead { flex-basis: max(36%, 118px); }
 .wg-fill.is-strip { display: flex; align-items: flex-end; }
 .wg-row.is-health .wg-fill.is-strip { flex: 0 0 22px; margin-top: 6px; }
 .wg-strip { display: flex; gap: 2px; width: 100%; height: 22px; max-height: 100%; }
@@ -10364,10 +10384,14 @@ html[data-theme="dark"] .wg-hw .hw-c-disk { background-color: #cbd5e1; }
 .wg-gallery-head p { margin: 0; font-size: 12.5px; color: var(--wg-soft); }
 .wg-gallery-head input { box-sizing: border-box; width: 210px; height: 32px; margin: 0 0 0 auto; padding: 0 12px; border: 1px solid var(--l3-field-edge); border-radius: 9px; background: var(--l3-field); color: inherit; font: inherit; font-size: 13px; }
 .wg-gallery-head input:focus-visible { outline: 2px solid var(--l3-focus); outline-offset: 1px; }
+/* the browser's own grey is too dark on the dark panel */
+html[data-theme="dark"] .wg-gallery-head input::placeholder { color: var(--wg-soft); opacity: 1; }
 .wg-gallery-body { display: flex; flex: 1; min-height: 0; }
 .wg-cats { display: flex; flex-direction: column; gap: 2px; flex: 0 0 150px; padding: 2px 8px 12px 12px; overflow-y: auto; }
 .wg-cats button { display: flex; justify-content: space-between; align-items: center; flex: 0 0 auto; height: 32px; padding: 0 10px; border: 0; border-radius: 9px; background: transparent; color: var(--wg-soft); font: inherit; font-size: 13px; font-weight: 600; text-align: left; cursor: pointer; }
 .wg-cats button em { font-style: normal; font-size: 12px; opacity: 0.75; }
+/* on the light page the faded number was too pale to read */
+html:not([data-theme="dark"]) .wg-cats button:not(.is-on) em { opacity: 1; }
 .wg-cats button.is-on { background: var(--wg-well); color: var(--wg-ink); }
 .wg-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(232px, 1fr)); align-content: start; gap: 12px; flex: 1; padding: 2px 16px 16px 6px; overflow-y: auto; overscroll-behavior: contain; }
 .wg-tile { display: flex; flex-direction: column; gap: 9px; padding: 12px; border-radius: 18px; background: var(--wg-well); }
@@ -10381,6 +10405,8 @@ html[data-theme="dark"] .wg-hw .hw-c-disk { background-color: #cbd5e1; }
 .wg-add { display: inline-flex; align-items: center; gap: 5px; flex: 0 0 auto; height: 30px; padding: 0 12px; border: 0; border-radius: 999px; background: var(--theme-btn-primary-bg); color: var(--theme-btn-primary-text); font: inherit; font-size: 12.5px; font-weight: 650; cursor: pointer; transition: transform 0.1s ease-out; }
 .wg-add:active { transform: scale(0.94); }
 .wg-add.is-on { background: color-mix(in srgb, var(--wg-green) 16%, transparent); color: var(--wg-green); }
+/* on the light page the plain green was too pale to read on its own tint */
+html:not([data-theme="dark"]) .wg-add.is-on { color: color-mix(in srgb, var(--wg-green) 62%, var(--wg-ink)); }
 .wg-none { grid-column: 1 / -1; padding: 30px; text-align: center; color: var(--wg-soft); font-size: 13px; }
 
 .wg-menu { position: fixed; z-index: 90; min-width: 190px; padding: 6px; border: 1px solid var(--l3-edge); border-radius: 14px; background: var(--wg-panel); box-shadow: var(--wg-menu-shadow); -webkit-backdrop-filter: blur(24px) saturate(170%); backdrop-filter: blur(24px) saturate(170%); color: var(--wg-ink); animation: wg-pop 0.18s cubic-bezier(0.2, 0.9, 0.3, 1.15); }
@@ -11002,7 +11028,7 @@ html[data-theme="dark"] .mt-go-k { color: #8db8ff; }
 .mt-fault-foot { grid-column: 2; grid-row: 4; align-self: start; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--wg-line); }
 .mt-fault-foot:empty { display: none; }
 .mt-fault-foot > .ui-link { padding: 0; font-size: 13px; white-space: nowrap; }
-.mt-foot-links { display: flex; align-items: center; gap: 14px; width: 100%; }
+.mt-foot-links { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; width: 100%; }
 .mt-foot-links .ui-link { padding: 0; font-size: 13px; white-space: nowrap; }
 .mt-foot-links .mt-false, .mt-foot-links .mt-soft { margin-left: auto; font-size: 13px; color: var(--wg-soft); }
 .mt-foot-links .mt-false:hover { color: var(--wg-ink); }

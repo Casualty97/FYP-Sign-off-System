@@ -14,7 +14,7 @@ const ENCRYPTED_FIELDS = ['visitors.email_encrypted', 'lostFound.contact_info_en
 const DATA_FILES = { visitors: 'data/visitors.json', feedback: 'data/feedback.json', lostFound: 'data/lost-found.json' };
 // the keyed hash of the email (migration 019) is never archived: with the key it would test a guessed email against an
 // archive whose email was left out, and nothing reads it back from an archive
-const NOT_ARCHIVED = ['email_lookup', 'email_lookup_iv', 'email_lookup_key'];
+const NOT_ARCHIVED = ['email_lookup', 'email_lookup_iv', 'email_lookup_key', 'email_lookup_valid'];
 
 const sha256 = (buffer) => crypto.createHash('sha256').update(buffer).digest('hex');
 const jsonBuffer = (value) => Buffer.from(JSON.stringify(value, null, 2));

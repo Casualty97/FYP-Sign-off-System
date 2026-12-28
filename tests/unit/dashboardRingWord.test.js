@@ -1,0 +1,48 @@
+// Owner: Role 3, Jun Kai.
+// <Jun Kai start>
+// The ring of "Feedback breakdown" on the Dashboard: the word "submissions" stands inside a large ring and beside a small one,
+// never on it. The room is worked out from the style sheet, without a browser.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const read = (...file) => fs.readFileSync(path.join(__dirname, '..', '..', 'frontend', 'admin', ...file), 'utf8');
+const css = read('admin.css').replace(/\/\*[\s\S]*?\*\//g, '');
+const [, most, small] = /@container wg-rings \(max-height: (\d+)px\) \{ (.*) \}/.exec(css) || [0, '0', ''];
+const inSmall = (selector, name) => (new RegExp(`(?:^|\\} )${selector.replace(/[.+]/g, '\\$&')} \\{ (?:[^}]* )?${name}: ([^;]+);`).exec(small) || [])[1];
+
+// measured in Inter, which is wider than Segoe UI: the word at 12 px, and how far its foot is below the middle of the ring
+const WORD = 70.4, FOOT = 18.8;
+// 277 px is the card of a 630 px window and 522 px that of 1920 px; its body is its height without the edge, the padding and the name
+const CARDS = Array.from({ length: 246 }, (_, i) => 277 + i);
+const body = (card) => (card - 16) / 2 - 64;
+const ring = (card) => Math.min(body(card), Number(/\.wg-rings \{[^}]*max-height: (\d+)px/.exec(css)[1]));
+
+test('the ring keeps its size, and the word is inside it only where it has room', () => {
+    // the inner edge of the ring: 43 less half of the line of 9, of 100
+    assert.match(read('js', 'dashboardWidgets.js'), /class="wg-ring-bg" cx="50" cy="50" r="43" stroke-width="9"/);
+    for (const card of CARDS) {
+        if (body(card) <= Number(most)) continue;
+        const room = 2 * Math.sqrt((0.385 * ring(card)) ** 2 - FOOT ** 2);
+        assert.ok(room > WORD, `card of ${card} px: the ring is ${ring(card)} px, ${room.toFixed(1)} px for the word`);
+    }
+    assert.equal(/\.wg-rings \{|\.wg-rings svg/.test(small), false);
+});
+
+test('beside a small ring the word is the first line of the list', () => {
+    assert.match(css, /\.wg-row:has\(> \.wg-rings \+ \.wg-legend\) \{ container: wg-rings \/ size; \}/);
+    const span = '.wg-rings-mid span', line = Number.parseFloat(inSmall(span, 'line-height')), gap = 7;
+    assert.equal(inSmall(span, 'position'), 'absolute');
+    assert.equal(inSmall(span, 'left'), 'calc(100% + 16px)');
+    // the list is in the middle of the card: three lines with two gaps, and the word is the first of them
+    const list = 3 * line + 2 * gap, top = Number(/calc\(50% - (\d+)px\)/.exec(inSmall(span, 'top'))[1]);
+    assert.equal(Number.parseFloat(inSmall('.wg-rings + .wg-legend', 'padding-top')), line + gap);
+    assert.ok(Math.abs(top - list / 2) <= 1, `${top} px over the middle, the list is ${list} px high`);
+    for (const card of CARDS) assert.ok(list <= body(card), `card of ${card} px: ${body(card)} px for the list`);
+});
+
+test('the word is never smaller than in a large ring', () => {
+    assert.ok(Number.parseFloat(inSmall('.wg-rings-mid span', 'font-size')) >= Number(/\.wg-rings-mid span \{ font-size: (\d+)px/.exec(css)[1]));
+});
+// <Jun Kai end>
