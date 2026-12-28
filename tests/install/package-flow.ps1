@@ -5,8 +5,8 @@
 #      a failed fresh install that must leave nothing
 #   2  three failed updates that must put everything back (the third fails the check of the visitor path), a nightly
 #      update that does not try that build again, a refused older package, an update from another source, an uninstall
-#   3  an export, an uninstall that keeps the data, a reinstall that is cut off and then finds it again, an uninstall that
-#      deletes everything, and a laptop install that loads the exported data
+#   3  exports while a visitor signs off and while an archive runs, an uninstall that keeps the data, a reinstall that is
+#      cut off and then finds it again, an uninstall that deletes everything, and a laptop install that loads the exported data
 # Parts 2 and 3 first install a kiosk with a visitor and update it once. After every uninstall it checks that nothing of
 # the kiosk is left.
 #   powershell -File tests\install\package-flow.ps1 -Dist C:\rpkb\dist [-Part 2/3]      without -Part: all three, one after another
@@ -54,8 +54,8 @@ function Get-Contents([string]$R) {
     if (-not $good) { return $null }
     return ($lines -join "`n")
 }
-function Test-Check([string]$R, [string]$What, [string]$Action) {
-    & (Get-Node $R) (Join-Path $PSScriptRoot 'kiosk-check.js') $What $Action (Join-Path $R 'app') | Out-Null
+function Test-Check([string]$R, [string]$What, [string]$Action, [string]$Folder = 'none') {
+    & (Get-Node $R) (Join-Path $PSScriptRoot 'kiosk-check.js') $What $Action (Join-Path $R 'app') $Folder | Out-Null
     return ($LASTEXITCODE -eq 0)
 }
 function Get-Info([string]$R) { return (Get-InstallInfo $R) }
@@ -333,10 +333,32 @@ try {
         & (Join-Path $Root 'app\kiosk-cert.cmd') show 2>&1 | ForEach-Object { Write-Host "     | $_" }
         Test-That 'kiosk-cert.cmd show reads the certificate the kiosk made on this PC' ($LASTEXITCODE -eq 0) "exit $LASTEXITCODE"
         $export = Join-Path $work 'moved.rpxkdata'
+        Test-That 'the page Visitor Data Archive has two archive files, one of them in another folder' (Test-Check $Root 'archives' 'add' (Join-Path $work 'USB stick')) 'not made'
         $exported = Get-Contents $Root
         # PowerShell runs a .cmd through cmd.exe and quotes it right (cmd /c "..." with several quoted paths loses quotes)
-        & (Join-Path $Root 'app\export-data.cmd') -OutFile $export -NonInteractive 2>&1 | ForEach-Object { Write-Host "     | $_" }
+        $text = (& (Join-Path $Root 'app\export-data.cmd') -OutFile $export -NonInteractive 2>&1 | ForEach-Object { Write-Host "     | $_"; "$_" }) -join "`n"
         Test-That 'export-data.cmd makes the locked data file' ($LASTEXITCODE -eq 0 -and (Test-Path $export)) "exit $LASTEXITCODE"
+        Test-That 'it says that the kiosk is open, that nobody signed off later and which archive file is not in the file' ($text -match 'the kiosk is open' -and $text -match 'no sign off came after the copy' -and $text -match '1 archive file\(s\)' -and $text -match '1 in .*USB stick') 'not said'
+
+        # the same script in PowerShell 7, with a closed kiosk and a visitor whose sign off is still being saved during the copy
+        [void](Stop-KioskServers $Root)
+        $exportScript = Join-Path $Root 'app\scripts\install\package\Export-KioskData.ps1'
+        $second = Join-Path $work 'second.rpxkdata'
+        $ready = Join-Path $work 'late.txt'
+        $visitor = Start-Process -FilePath (Get-Node $Root) -ArgumentList @((Join-Path $PSScriptRoot 'kiosk-check.js'), 'late', (Join-Path $Root 'app'), $ready | ForEach-Object { ConvertTo-Arg $_ }) -NoNewWindow -PassThru
+        [void]$visitor.Handle # without this Windows PowerShell gives no exit code later
+        for ($i = 0; $i -lt 100 -and -not (Test-Path -LiteralPath $ready); $i++) { Start-Sleep -Milliseconds 200 }
+        $text = (& pwsh.exe -NoProfile -ExecutionPolicy Bypass -File $exportScript -InstallDir $Root -OutFile $second -NonInteractive 2>&1 | ForEach-Object { Write-Host "     | $_"; "$_" }) -join "`n"
+        $code = $LASTEXITCODE
+        [void]$visitor.WaitForExit(60000)
+        Test-That 'PowerShell 7: the export of a closed kiosk counts the one sign off that was still being saved, although a higher number is in the copy' ($code -eq 0 -and $visitor.ExitCode -eq 0 -and $text -match 'kiosk on this PC is closed' -and $text -match '\s1 sign off\(s\) came after') "exit $code, visitor $($visitor.ExitCode)"
+        Remove-Item -LiteralPath $second -Force
+        [void](Test-Check $Root 'archives' 'start')
+        foreach ($shell in @('powershell.exe', 'pwsh.exe')) {
+            $text = (& $shell -NoProfile -ExecutionPolicy Bypass -File $exportScript -InstallDir $Root -OutFile $second -NonInteractive 2>&1 | ForEach-Object { Write-Host "     | $_"; "$_" }) -join "`n"
+            Test-That "$shell`: no export while an archive of visitor data runs (exit 3), and no file" ($LASTEXITCODE -eq 3 -and $text -match 'archive of visitor data is running' -and @(Get-ChildItem -LiteralPath $work -Filter 'second*').Count -eq 0) "exit $LASTEXITCODE"
+        }
+        Test-That 'the archive run is taken away again' (Test-Check $Root 'archives' 'end') 'still there'
     }
 
     if (Enter-Section 3 'Uninstall, keeping the visitor data (with a "Restart application" window open)') {
@@ -377,6 +399,7 @@ try {
         Test-That 'the laptop install with the moved data finishes (exit 0)' ($code -eq 0) "exit $code"
         $moved = Get-Contents $laptop
         Test-That 'every compared table, the structure and the photos of the export are on the laptop' ($exported -and $moved -ceq $exported) 'the lines marked = differ from the ones before the export, or could not be read'
+        Test-That 'the list of archive files names the folder of the laptop for the file that came along, and the old folder for the other one' (Test-Check $laptop 'archives' 'moved' (Join-Path $work 'USB stick')) 'another folder'
         Test-That 'the moved email opens with the key that came with it' (Test-Check $laptop 'visitor' 'opens') 'it does not open'
         $info2 = Get-Info $laptop
         Test-That 'MySQL runs as a program, no service was made' ($info2.mode -eq 'process' -and -not (Get-Service -Name $ServiceName -ErrorAction SilentlyContinue) -and @(Get-KioskProcesses $laptop @('mysqld.exe')).Count -ge 1) "$($info2.mode)"

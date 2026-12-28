@@ -6,12 +6,19 @@
 //   node kiosk-check.js visitor add <appDir>             adds one whole visitor with awkward text and an email locked with the kiosk's key
 //   node kiosk-check.js visitor opens <appDir>           exit 0 when the emails of all these visitors open with the key of this install
 //   node kiosk-check.js contents <appDir>                one line for each table: rows and a SHA-256 of their contents
+//   node kiosk-check.js archives add <appDir> <folder>   adds two archive files to the list: one in the kiosk, one in <folder>
+//   node kiosk-check.js archives moved <appDir> <folder> exit 0 when the first is in the list and on the disk of this install,
+//                                                        and the second is still in the list with <folder>
+//   node kiosk-check.js archives start <appDir>          adds an archive run that is not finished; "archives end" takes it away
+//   node kiosk-check.js late <appDir> <file>             a sign off that is being saved while an export copies the database: it makes
+//                                                        <file> when it has its number, and is saved when that copy is finished
 //   node kiosk-check.js scanner <port> <user> <ENV_NAME> prints the Bluetooth scanner's state and message, as the Assets page gets them
 // <Jun Kai start>
 const https = require('https');
 const crypto = require('crypto');
 const path = require('path');
 const fs = require('fs');
+const os = require('os');
 // from this repo, not the installed copy: an older installed version has no dbHost.js
 const { isLocalDbHost } = require('../../backend/core/dbHost');
 
@@ -107,6 +114,45 @@ async function visitor(action, appDir) {
     });
 }
 
+async function archives(action, appDir, other) {
+    return withDatabase(appDir, async (conn) => {
+        if (action === 'end') return (await conn.query("DELETE FROM visitor_archives WHERE status = 'running'"))[0].affectedRows ? 0 : 1;
+        const add = (row) => conn.query('INSERT INTO visitor_archives SET started_at = UTC_TIMESTAMP(), trigger_type = ?, ?', ['manual', row]);
+        if (action === 'start') { await add({ status: 'running', stage: 'writing' }); return 0; }
+        const places = [[path.join(appDir, 'backend', 'data', 'archives'), 'visitor-archive-ci-1.zip'], [other, 'visitor-archive-ci-2.zip']];
+        if (action === 'add') {
+            for (const [folder, name] of places) {
+                fs.mkdirSync(folder, { recursive: true });
+                fs.writeFileSync(path.join(folder, name), `stand in for ${name}`);
+                await add({ status: 'done', stage: 'finished', finished_at: new Date(), folder, file_name: name, file_size: fs.statSync(path.join(folder, name)).size, file_state: 'present' });
+            }
+            return 0;
+        }
+        const [rows] = await conn.query("SELECT folder, file_name FROM visitor_archives WHERE file_state = 'present' ORDER BY file_name");
+        console.log(JSON.stringify(rows));
+        return JSON.stringify(rows.map((r) => [r.folder, r.file_name])) === JSON.stringify(places) && places.every((p) => fs.existsSync(path.join(...p))) ? 0 : 1;
+    });
+}
+
+// Two visitors at the same time. The first one gets the lower number and is saved after the second one, and in between the
+// export copies the database (env.txt is the first file that it writes after that copy)
+async function late(appDir, readyFile) {
+    return withDatabase(appDir, (first) => withDatabase(appDir, async (second) => {
+        const signOff = async (conn, name) => {
+            const [user] = await conn.query('INSERT INTO users (name, visit_count) VALUES (?, 1)', [name]);
+            return (await conn.query("INSERT INTO feedback (user_id, comment) VALUES (?, 'late')", [user.insertId]))[0].insertId;
+        };
+        await first.beginTransaction();
+        const lower = await signOff(first, 'CI late 1');
+        const higher = await signOff(second, 'CI late 2');
+        fs.writeFileSync(readyFile, '');
+        const copied = () => fs.readdirSync(os.tmpdir()).some((d) => d.startsWith('rpk-export-') && fs.existsSync(path.join(os.tmpdir(), d, 'content', 'env.txt')));
+        for (const until = Date.now() + 60000; !copied(); await new Promise((resolve) => { setTimeout(resolve, 20); })) if (Date.now() > until) throw new Error('no export came');
+        await first.commit();
+        return lower < higher ? 0 : 1;
+    }));
+}
+
 // The tables that only change when a visitor, an admin or an update changes them, so two readings can be compared. A
 // running kiosk itself writes the columns named here (the lookup of an email, which also moved last_visit in older versions, and the last
 // sign in), and all health, audit and trace tables: those are left out. The last lines are every table's structure and
@@ -121,6 +167,9 @@ async function contents(appDir) {
         let empty = 0;
         for (const [table, skip] of Object.entries(COMPARED)) {
             const [rows] = await conn.query({ sql: `SELECT * FROM \`${table}\``, dateStrings: true });
+            // an archive file in the kiosk's own folder has the folder of this install in the list, and after a move that is another one
+            const own = path.join(appDir, 'backend', 'data');
+            if (table === 'visitor_archives') for (const row of rows) if (row.folder && row.folder.startsWith(own)) row.folder = `(this kiosk)${row.folder.slice(own.length)}`;
             const kept = rows.map((row) => Object.entries(row).filter(([column]) => !skip.includes(column))).map((row) => JSON.stringify(row)).sort();
             if (!rows.length && MUST_HOLD.includes(table)) empty++;
             lines.push(`${table} ${rows.length} ${sha(kept.join('\n'))}`);
@@ -146,9 +195,11 @@ async function contents(appDir) {
     if (cmd === 'login') { console.log(await login(Number(a), b, c)); process.exit(0); }
     if (cmd === 'marker') process.exit(await marker(a, b));
     if (cmd === 'visitor') process.exit(await visitor(a, b));
+    if (cmd === 'archives') process.exit(await archives(a, b, c));
+    if (cmd === 'late') process.exit(await late(a, b));
     if (cmd === 'contents') process.exit(await contents(a));
     if (cmd === 'scanner') { console.log(await scanner(Number(a), b, c)); process.exit(0); }
-    console.log('usage: kiosk-check.js login <port> <user> <ENV_NAME> | marker add|has <appDir> | visitor add|opens <appDir> | contents <appDir> | scanner <port> <user> <ENV_NAME>');
+    console.log('usage: kiosk-check.js login <port> <user> <ENV_NAME> | marker add|has <appDir> | visitor add|opens <appDir> | archives add|moved|start|end <appDir> [folder] | late <appDir> <file> | contents <appDir> | scanner <port> <user> <ENV_NAME>');
     process.exit(2);
 })().catch((e) => { console.error(e.message); process.exit(1); });
 // <Jun Kai end>
