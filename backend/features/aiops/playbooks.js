@@ -136,7 +136,7 @@ const PATH_STEPS = {
     start: () => ({
         means: RULES.start.means, tell: TELL_LATER,
         steps: [
-            'Open the kiosk page on one tablet. If it opens, visitors can go on there. Then press **Check again** on this incident.',
+            'Open the kiosk page on one tablet. If it opens, the kiosk page works there. Then press **Check again** on this incident.',
             'If it still fails, open **Hardware** in the sidebar. A server PC with its CPU or memory almost full can answer too late: wait 2 minutes and press **Check again** once more.',
             `If it still fails, ${CALL_IT}`
         ],
