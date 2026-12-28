@@ -392,6 +392,7 @@ test('the report is printed from the page as always, and the copied link is told
     assert.match(css, /html\.mt-print-file #mt-file :is\(\.mt-x, \.mt-file-back, \.mt-file-later\)[^{]*\{ display: none !important; \}/, 'the way back and the line about the sign off are not on the paper');
     const wide = pageStyle(['.rf-past a.ui-link:not(:hover)'])(1440);
     assert.equal(wide('.rf-past a.ui-link:not(:hover)', 'text-decoration'), 'none');
+    assert.match(css, /\.rf-sheet > \.mt-file \{ animation-name: mt-over; \}[^@]*@keyframes mt-over \{ from \{ transform: translateX\(40px\); \} \}/, 'the words under it never show through');
     assert.match(css, /dialog\.rf-sheet\.is-still:not\(\.is-closing\) \{ animation: none; \}/);
 });
 // <Jun Kai end>
