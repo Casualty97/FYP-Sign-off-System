@@ -27,7 +27,7 @@ const page = (files, give, box) => vm.runInNewContext(files.map((f) => read('fro
 const quiet = { log() {}, error() {}, debug() {} };
 const card = page(['maintenanceTimeline.js'], 'mtlDisk, mtlDiskNews, mtlDiskSoon, mtlWindow, mtlRoom, mtlWin, mtlRoomState', { mtClamp: (v, lo, hi) => Math.max(lo, Math.min(hi, v)), uiIcon: () => '', INCIDENTS_LIST_LIMIT: 500, miEsc: String, sessionStorage: { getItem: () => 'system_admin' } });
 const shown = {};
-const hardware = page(['hardware.js'], 'renderHardwareForecast, hardwareForecastInfo, hardwareForecastFacts, setMode: (m) => { hardwareMode = m; }, underGraph: () => hardwareDiskForecastText', {
+const hardware = page(['hardware.js'], 'renderHardwareForecast, hardwareDiskLeftOut, hardwareForecastInfo, hardwareForecastFacts, setMode: (m) => { hardwareMode = m; }, underGraph: () => hardwareDiskForecastText', {
     document: { addEventListener() {}, getElementById: (id) => (shown[id] = shown[id] || {}) }, window: { addEventListener() {} }, localStorage: { getItem: () => null }, console: quiet, escapeHtmlSafe: String
 });
 const facts = page(['incidents.js'], 'incidentFacts', { document: { addEventListener() {}, getElementById: () => null }, window: { addEventListener() {} }, localStorage: { getItem: () => null }, sessionStorage: { getItem: () => null }, console: quiet });
@@ -53,12 +53,15 @@ const WORLDS = {
     'the PC was off for a night': { used: log, more: 14, text: 'about 15 hours', basis: 'at the speed before the break in the readings' },
     'the PC was off for a weekend': { used: log, more: 62, text: 'about 15 hours', old: true },
     'an open incident about the rise': { used: (h) => 470 - 8 * Math.min(h, 24) / 24 - 0.3 * h / 24, open: true, text: 'about 4 days', basis: 'at the speed of the newest 24 hours of readings' },
+    'a copy that is over': { used: (h) => 440 - 30 * Math.max(0, Math.min(1, (h - 6) / 3)) - 0.25 * h / 24, open: true, text: 'about 231 days', came: 30 },
     '35 hours': { used: (h) => 470 - 0.87 * Math.min(h, 12), text: 'about 34 hours', basis: 'at the speed of the newest 3 hours of readings' },
     'less than a day': { used: slow(5, 499), text: 'less than a day' },
     'more than 10 years': { used: slow(0.05, 200), text: 'more than 10 years' },
     'an old estimate': { used: slow(5, 440), more: 48, text: 'about 10 days', old: true },
     'an old estimate whose date is over': { used: slow(5, 494), more: 70, text: 'date has passed', old: true, over: true },
+    'a range from today': { used: (h) => 495 - 1.2 * h / 24 - (Math.floor(h / 48) % 2 ? 2.5 : 0), text: 'about 3 days', range: true },
     'not growing': { used: () => 300, text: 'not growing', none: true },
+    'emptier each day': { used: slow(-1, 300), text: 'not growing', none: true, emptier: true },
     'too few days': { used: slow(5, 440), days: 3, learning: true },
     'not read': { failed: true }
 };
@@ -92,7 +95,7 @@ async function places(world) {
     await widgets.widgets.load(widgets.widgets.needsOf(it));
     out['Dashboard: the disk card'] = plain(widgets.widgets.html(it, { w: 400, h: 170 }, 'Disk forecast'));
     // at 90 % the alarm of the full disk names the time too, and the slow rise when it could fill the disk soon
-    const input = { points, totalGb: TOTAL, percent: 91, readAt: now, sensitivity: 5, now }, full = points.length ? detectors.detectDisk(input) : null;
+    const input = { points, totalGb: TOTAL, percent: 91, readAt: now, sensitivity: 5, now, rising: !!world.open }, full = points.length ? detectors.detectDisk(input) : null;
     if (full && full.detector) {
         out['Incident: disk filling up'] = `${full.title}. ${full.explanation}`;
         out['Incident: its facts'] = JSON.stringify(facts.incidentFacts({ ...full, status: 'open' }));
@@ -117,14 +120,21 @@ test('every place says the same time until the disk is full', async () => {
                 if (world.basis) assert.ok(text.includes(world.basis), at(place));
             } else if (place === 'Dashboard: the disk card') { // the number stands alone there
                 assert.ok(text.toLowerCase().includes(world.text.replace(/^about /, '')), at(place));
+                if (world.came) assert.ok(text.includes(`until the disk is full. ${world.came} GB came in 24 h`), at(place));
                 if (world.basis) assert.ok(text.includes(BRIEF[world.basis]), at(place));
-            } else if (place === 'Incident: disk filling up' && world.open) { // the alarm goes by whole days and says so, like the card
-                assert.match(text, /At the current growth|has not been growing/, at(place));
-            } else if (place === 'Incident: its facts' && (world.open || world.none)) continue;
+            } else if (place === 'Incident: its facts' && world.none) continue;
             else if (place === 'Incident: disk filling up' && world.none) assert.match(text, /not been growing/, at(place));
             else if (place === 'Maintenance: the card' && (world.none || world.over)) assert.match(text, world.none ? /The disk is not growing/ : /The estimated full date has passed/, at(place));
             else assert.ok(text.toLowerCase().includes(world.text), at(place));
-            if (world.basis && !world.open && /^Incident: (disk|slow)/.test(place)) assert.ok(text.toLowerCase().includes(world.basis.slice(0, 36)), at(place));
+            if (world.basis && /^Incident: (disk|slow)/.test(place)) assert.ok(text.toLowerCase().includes(world.basis.slice(0, 27)), at(place));
+            // a copy that is over is named beside the usual growth
+            if (world.came && /the card|text of the graph|disk filling up/.test(place)) assert.match(text, /30 GB (came|of the last)[^.]*24 hours/, at(place));
+        }
+        // a disk that gets emptier has no growth below zero
+        for (const [place, text] of Object.entries(out)) assert.doesNotMatch(text || '', /-\d[\d.]* GB/, at(place));
+        if (world.emptier) {
+            assert.match(out['Hardware: the facts of the disk'], /Growth None the disk got emptier by 1 GB per day over the last \d+ days/);
+            assert.match(out['Incident: its facts'], /"label":"Growth","value":"None","hint":"the disk got emptier by 1 GB a day /);
         }
         // the rough range is the same one everywhere, and only beside whole days. The small places name the day of an old estimate instead
         const ranges = ['Maintenance: the card', 'Hardware: the numbers under the graph', 'Hardware: the facts of the disk', 'Dashboard: the disk card'].map((place) => (/(\d+ to \d+ days|not before \d+ days)/i.exec(out[place]) || [''])[0].toLowerCase());
@@ -143,6 +153,9 @@ test('the growth and the 24 hours on the Hardware page go by the speed of the an
     const goesOn = /The next hours of readings show whether it goes on/;
     assert.match((await places(WORLDS['the PC was off for a night'])).out['Maintenance: the card'], goesOn);
     assert.doesNotMatch(out['Maintenance: the card'], goesOn);
+    // on a PC with office hours the newest 24 hours of readings are not the last 24 hours
+    const leftOut = (inDays) => hardware.hardwareDiskLeftOut({ left: { kind: 'days' }, lately: { gb: 20.4, inDays, told: false } });
+    assert.deepEqual([leftOut(1), leftOut(3.1)], [' Not counted: 20 GB of the last 24 hours.', ' Not counted: 20 GB of the newest 24 hours of readings.']);
 });
 
 test('a day that is a year away has its year, and a small amount is not 0 GB', async () => {

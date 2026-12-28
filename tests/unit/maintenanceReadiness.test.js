@@ -9,7 +9,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const { decide, tabletsOf, hoursOf } = require('../../backend/features/maintenance/readiness');
-const { tabletsCheck } = require('./helpers/readiness');
+const { tabletsCheck, SAVES } = require('./helpers/readiness');
 
 globalThis.maintenanceDependencies = require('../../backend/features/maintenance/dependencies');
 const mv = vm.runInThisContext(`${fs.readFileSync(path.join(__dirname, '../../frontend/admin/js/maintenanceVerdict.js'), 'utf8')}\nmaintenanceVerdict;`, { filename: 'maintenanceVerdict.js' });
@@ -26,7 +26,7 @@ function statusOf(change = {}, { at = NOW - 2 * MIN, now = NOW, ...more } = {}) 
 }
 // the first of the five steps at the top of the page: its colour, its short words and the sentence behind it
 const startCard = (o) => { const c = mv.cards(o, { now: NOW })[0]; return [c.s, c.text, c.title]; };
-const answer = (status, { tablets = tabletsCheck([20]), open = { open: true }, hours = null, now = NOW } = {}) => ({ ...status, readiness: decide({ status, open, hours, tablets, now }) });
+const answer = (status, { tablets = tabletsCheck([20]), open = { open: true }, hours = null, saves = SAVES, now = NOW } = {}) => ({ ...status, readiness: decide({ status, open, hours, tablets, saves, now }) });
 
 const TABLETS = {
     online: tabletsCheck([20, 40, 7200]), gap9: tabletsCheck([540]), gap11: tabletsCheck([660, 90000]),
@@ -75,6 +75,7 @@ test('the lines staff read, word for word', () => {
     // the check called no tablet online (3 minutes), and a gap this short is no warning
     assert.deepEqual(said({}, 'gap9'), ['The sign off checks passed.', `A tablet last reported at ${clock(NOW - 540000)}.`, 'Checks passed']);
     assert.deepEqual(said({}, 'gap11'), ['The sign off checks passed, but no tablet is reporting.', `The last one reported at ${last}.`, 'No tablet is reporting']);
+    assert.equal(mv.verdict(answer(statusOf(), { tablets: TABLETS.gap11 }), { now: NOW }).gaps[0], `The last tablet reported at ${last}.`, 'beside a sentence that names no tablet');
     assert.deepEqual(said(PATHS.mailUnknown, 'gap11')[1], `The last one reported at ${last}. Mail is not set up.`);
     assert.deepEqual(said(PATHS.mailUnknown, 'gap11', HOURS.open), [`Visitors may not be able to sign off: no tablet is reporting.`, `The last one reported at ${last}. Mail is not set up, the rest passed.`, 'No tablet is reporting']);
     assert.equal(said({ ...PATHS.dbUnknown, ...PATHS.mailOld }, 'online')[1], 'The database and email could not be checked. 2 tablets are online.');
@@ -219,9 +220,11 @@ test('the status, the overview and Check now each read the tablets for their own
     stub('../core/db', { all: none, get: none, run: none, sidePool: () => ({ query: none }) });
     stub('aiops/engine', { quiet: () => ({}), store: { list: async () => [] } });
     const status = () => statusOf({}, { at: Date.now() - MIN });
-    stub('maintenance/runner', { status, overview: status, isStarted: () => true, runNow: async () => status().lastRun });
+    stub('maintenance/runner', { status, overview: status, isStarted: () => true, runNow: async () => status().lastRun, endedFaults: () => [] });
     stub('health/checks', { checkTablets: async () => { asked += 1; return devices(); } });
-    let list = null;
+    let list = null, saves = SAVES;
+    const faults = [];
+    stub('maintenance/realSaves', { now: async (ended) => { faults.push(ended); return saves; } });
     stub('serverControl/openState', { current: () => ({ open: true }), policiesInForce: () => { if (list === 'broken') throw new Error('no file'); return list; } });
     delete require.cache[file('maintenance/routes')];
     const router = require(file('maintenance/routes'));
@@ -229,6 +232,11 @@ test('the status, the overview and Check now each read the tablets for their own
     const all = async () => [(await ask('/status')).status, (await ask('/overview')).overview, (await ask('/check-now')).status];
     for (const got of await all()) assert.deepEqual([got.readiness.level, got.readiness.tablets.online, got.readiness.runAt], ['ready', 3, got.lastRun.at]);
     assert.equal(asked, 3);
+    // real sign offs that are not saved: none of the three answers says that visitors can sign off
+    saves = { state: 'unsaved', n: 3, unknown: 0, warns: true, first: iso(NOW - 3 * MIN), last: iso(NOW - MIN), failedAt: NOW - MIN };
+    for (const got of await all()) assert.deepEqual([got.readiness.level, got.readiness.saves.n], ['not-saving', 3]);
+    assert.ok(faults.length && faults.every(Array.isArray), 'the faults that the check itself found go along');
+    saves = SAVES;
     // the tablets went away since the last answer: no answer after that promises a sign off
     devices = () => tabletsCheck([200, 700]);
     for (const got of await all()) assert.deepEqual([got.readiness.level, got.readiness.tablets.online], ['passed', 0]);

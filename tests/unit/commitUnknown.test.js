@@ -34,6 +34,7 @@ function answerLook(connection, sql) {
     return connection.writeTextResult(look === 'none' ? [] : [look === 'here' ? HERE : look], METADATA);
 }
 const open = [];
+const muted = []; // connections that sent a COMMIT and got no answer
 const server = mysql.createServer();
 server.on('connection', (connection) => {
     open.push(connection);
@@ -42,7 +43,18 @@ server.on('connection', (connection) => {
     connection.on('stmt_prepare', () => connection.writeOk()); // the server class of the driver gives SET statements here
     connection.on('query', (sql) => {
         if (/FROM feedback WHERE id/.test(sql)) return answerLook(connection, sql);
+        if (/PROCESSLIST/.test(sql)) return connection.writeTextResult([], METADATA); // MySQL is not busy with a closed connection
         if (/^COMMIT/i.test(sql) && atCommit === 'breaks') return connection.stream.destroy();
+        // a MySQL that is killed resets its connections, and the driver calls back before it knows that the connection is gone
+        if (atCommit === `reset at ${sql.split(' ')[0]}`) return connection.stream.resetAndDestroy();
+        if (/^INSERT/i.test(sql) && atCommit === 'reset at ROLLBACK') return connection.writeError({ code: 1406, message: 'Data too long' });
+        if (/^COMMIT/i.test(sql) && atCommit === 'silent') return muted.push(connection);
+        if (/^COMMIT/i.test(sql) && atCommit === 'busy') { // the answer is on its way, and then the server of the kiosk is busy
+            connection.writeOk();
+            for (const until = performance.now() + 3 * answerLimit.LIMITS.commitMs; performance.now() < until;);
+            return undefined;
+        }
+        if (/^SELECT 'who'/.test(sql)) return connection.writeTextResult([{ metadata: String(open.indexOf(connection)) }], METADATA);
         if (/^COMMIT/i.test(sql) && atCommit === 'refused') return connection.writeError({ code: 1180, message: 'Got error 28 during COMMIT' });
         connection.writeOk({ affectedRows: 1, insertId: 7 });
     });
@@ -51,7 +63,7 @@ server.on('connection', (connection) => {
 // Long enough for any computer: what these tests expect never depends on how fast an answer comes. The two that need the end
 // of the time set it themselves, and the times of the kiosk itself are tested with a clock of its own (standingClock)
 const PATIENT = { visitor: { forMs: 60000, everyMs: 5, askMs: 60000 }, later: { forMs: 60000, everyMs: 5, askMs: 100 } };
-let db, traceContext, commitCheck, KIOSK;
+let db, traceContext, commitCheck, answerLimit, KIOSK, KIOSK_ANSWERS;
 before(async () => {
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
     process.env.DB_HOST = '127.0.0.1';
@@ -60,8 +72,13 @@ before(async () => {
     traceContext = require('../../backend/core/traceContext');
     commitCheck = require('../../backend/core/commitCheck');
     KIOSK = structuredClone(commitCheck.LIMITS);
+    answerLimit = require('../../backend/core/answerLimit');
+    KIOSK_ANSWERS = { ...answerLimit.LIMITS };
 });
-beforeEach(() => { Object.assign(commitCheck.LIMITS, structuredClone(PATIENT)); });
+beforeEach(() => {
+    Object.assign(commitCheck.LIMITS, structuredClone(PATIENT));
+    Object.assign(answerLimit.LIMITS, { commitMs: 60000, otherCommitMs: 61000, answerMs: 62000 }); // a test that needs the end of the time sets it
+});
 after(async () => {
     await new Promise((resolve) => db.pool.end(resolve));
     open.forEach((connection) => connection.stream.destroy());
@@ -69,8 +86,8 @@ after(async () => {
 });
 
 function save(how, ...answers) {
-    const result = how.gives; // what other work than a sign off hands back, and then the commit breaks
-    atCommit = result ? 'breaks' : how;
+    const result = how.gives; // what other work than a sign off hands back, and then the commit breaks (or how.at)
+    atCommit = result ? how.at || 'breaks' : how;
     looks = answers;
     looked.length = 0;
     const steps = [];
@@ -162,6 +179,24 @@ test('a question that MySQL never answers is given up and asked again', async ()
     const { error, saved } = await save('breaks', 'silent', 'silent', 'here');
     assert.deepEqual([error, saved], [null, MINE]);
     assert.ok(looked.length >= 3, looked.length + ' questions'); // more when this computer took over 60 ms for an answer
+});
+
+test('a COMMIT that MySQL takes and never answers: the connection is closed after the limit and the server asks how it ended', async () => {
+    answerLimit.LIMITS.commitMs = 60;
+    for (const [look, wanted] of [['here', [null, MINE, ['committed']]], ['none', ['ETIMEDOUT', undefined, []]]]) {
+        muted.length = 0;
+        const { error, saved, steps, ended } = await save('silent', look);
+        assert.deepEqual([error && error.code, saved, steps, looked.length, muted.length], [...wanted, 1, 1], look);
+        assert.equal(error?.commitUnknown, undefined, 'it is known');
+        if (!muted[0].stream.destroyed) await new Promise((resolve) => { muted[0].stream.once('close', resolve); });
+        assert.equal(ended(), 1);
+    }
+    Object.assign(commitCheck.LIMITS.visitor, { forMs: 100, askMs: 60 });
+    const { error, steps } = await save('silent', 'locked');
+    assert.deepEqual([error.commitUnknown, error.message, steps], [true, 'MySQL gave no answer within 0.06 seconds', ['commit_unknown']]);
+    looks = ['here'];
+    assert.equal(await error.later.end, 'saved');
+    assert.deepEqual((await save('ok')).steps, ['committed'], 'the next save goes through');
 });
 
 test('no answer in time: not known, and the end is found later', async () => {
@@ -260,12 +295,64 @@ test('MySQL answers, but every packet of a new connection comes 1 s late: the fi
     }
 });
 
+test('an answer that has arrived counts, however busy the server was when the time was over', async () => {
+    answerLimit.LIMITS.commitMs = 100;
+    const { error, saved, steps } = await save('busy', 'none'); // asked for by mistake it would be told as not saved
+    assert.deepEqual([error, saved, steps, looked.length], [null, MINE, ['committed'], 0]);
+});
+
+test('the limits of the kiosk: 5 s for a sign off, 60 s for other work, and none ends early or while something still comes in', async (t) => {
+    assert.deepEqual(KIOSK_ANSWERS, { commitMs: 5000, otherCommitMs: 60000, answerMs: 10000, gateMs: 5000 });
+    const run = standingClock(t), wait = (ms) => run(new Promise((resolve) => { setTimeout(resolve, ms); }));
+    let closed = null;
+    const stream = { bytesRead: 10, destroy(error) { closed = [performance.now(), error.message, error.code]; } };
+    answerLimit.closeAfter({ stream }, 5000, () => {});
+    await wait(4999);
+    assert.equal(closed, null);
+    await wait(1);
+    assert.deepEqual(closed, [5000, 'MySQL gave no answer within 5 seconds', 'ETIMEDOUT']);
+    closed = null;
+    answerLimit.closeAfter({ stream }, 5000, () => {});
+    await wait(3000);
+    stream.bytesRead += 1; // a part of an answer
+    await wait(4900);
+    assert.equal(closed, null);
+    await wait(100);
+    assert.equal(closed[0], 13000, '5 s after the last thing that came in');
+    closed = null;
+    let told = null;
+    answerLimit.closeAfter({ stream }, 5000, (...answer) => { told = answer; })(null, 'rows');
+    await wait(60000);
+    assert.deepEqual([closed, told], [null, [null, 'rows']], 'an answer ends the clock');
+});
+
+test('a connection that was closed or broke is not handed to the next one that waits for a free one', async () => {
+    const ask = () => new Promise((resolve) => { db.pool.query("SELECT 'who'", [], (error, rows) => resolve(error ? error.message : rows[0].metadata)); });
+    answerLimit.LIMITS.commitMs = 60;
+    for (const [how, ends] of [['silent'], ['breaks'], ['reset at COMMIT'], ['reset at START', 'ECONNRESET'], ['reset at ROLLBACK', 'ER_DATA_TOO_LONG']]) {
+        const taken = await Promise.all(Array.from({ length: 9 }, () => new Promise((resolve) => { db.pool.getConnection((error, connection) => resolve(connection)); })));
+        const saving = save(how, 'here');
+        const waiting = ask();
+        assert.equal((await saving).error?.code, ends, how);
+        assert.match(await waiting, /^[0-9]+$/, how);
+        for (const connection of taken) connection.release();
+    }
+});
+
+test('other work whose COMMIT gets no answer ends too, and is not known', async () => {
+    Object.assign(answerLimit.LIMITS, { commitMs: 60000, otherCommitMs: 60 });
+    const { error, steps } = await save({ gives: { count: 3 }, at: 'silent' }, 'here');
+    assert.deepEqual([error.commitUnknown, error.later, steps, looked.length], [true, null, ['commit_unknown'], 0]);
+});
+
 test('other work than a sign off cannot be looked for, and is told at once that it is not known', async (t) => {
-    const waits = t.mock.method(global, 'setTimeout').mock.calls;
+    await save('ok'); // the test before this one had a silence, so this one asks MySQL what hangs
+    const waits = t.mock.method(global, 'setTimeout').mock;
     for (const gives of [1, { feedbackId: 7 }]) { // without its saveId a row cannot be told from the row of somebody else
         const { error, steps } = await save({ gives }, 'here');
         assert.deepEqual([error.commitUnknown, error.later, steps, looked.length], [true, null, ['commit_unknown'], 0]);
-        assert.equal(waits.length, 0);
+        assert.deepEqual(waits.calls.map((call) => call.arguments[1]), [6200, 6200, 6100, 6100], 'the first step for the connection, BEGIN, COMMIT and ROLLBACK, and none for a look');
+        waits.resetCalls();
     }
 });
 

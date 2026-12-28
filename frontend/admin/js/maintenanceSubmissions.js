@@ -72,7 +72,7 @@ function rfSaveState(t) {
 }
 
 // how a submission ended: the dot, the pill of the journey and the short line of the card. saved is null when nobody saw
-// how the save ended: the visitor's screen left while it was still going on, or the connection to the database broke
+// how the save ended: the visitor's screen left while it was still going on, or the database did not confirm it
 function rfOutcome(t) {
     const state = rfSaveState(t);
     const w2 = rfMs(t.wall2d_ms) !== null, w3 = rfMs(t.wall3d_ms) !== null;
@@ -421,7 +421,7 @@ function rfPaintSheet() {
 
 function rfSheet(t) {
     const o = rfOutcome(t), total = rfTotal(t), { leaf, failed } = rf.now || {}, mail = rfMail(t), overview = typeof mt === 'undefined' ? null : mt.overview;
-    const says = answerOf(t, { leaf, email: mail.email, failed, now: rfNow(), wallFault: overview && overview.wall && overview.wall.incidentId, noSignOffs: !!overview && overview.state === 'down', systemAdmin: sessionStorage.getItem('userRole') === 'system_admin' });
+    const says = answerOf(t, { leaf, email: mail.email, failed, now: rfNow(), wallFault: overview && overview.wall && overview.wall.incidentId, noSignOffs: !!overview && (overview.state === 'down' || maintenanceVerdict.signOffs(overview, Date.now()).warns), systemAdmin: sessionStorage.getItem('userRole') === 'system_admin' });
     const meta = [miStamp(t.received_at), o.saved && t.feedback_id ? 'Feedback ' + t.feedback_id : ''].filter(Boolean).map((text) => '<span>' + miEsc(text) + '</span>').join('');
     const act = says.act && (says.act.to === 'resend' ? rfMailButton('mt-btn is-main', says.act.label, mail)
         : '<button type="button" class="mt-btn is-main" data-rf="go" data-to="' + says.act.to + '"' + (says.act.id ? ' data-id="' + miEsc(says.act.id) + '"' : '') + '>' + miEsc(says.act.label) + '</button>');
@@ -465,7 +465,7 @@ function rfServer(t, total) {
     const steps = RF_STAGES.map(([key, field, name, hint]) => ({
         key, name, ms: rfMs(t[field]), none: key === 'reply' && gone ? 'not sent' : 'not recorded',
         hint: key === 'save' && t.outcome === 'daily_limit' ? 'Checked the daily limit, which was already reached'
-            : key === 'save' && t.outcome === 'save_unknown' ? 'The connection to the database broke before it confirmed the save'
+            : key === 'save' && t.outcome === 'save_unknown' ? 'The database did not confirm the save'
             : key === 'save' && state === 'not-saved' ? 'Ended without a save'
             : key === 'save' && state === 'unknown' ? 'How it ended was not recorded'
             : key === 'reply' && gone ? "The connection to the visitor's screen ended before the answer had gone out"

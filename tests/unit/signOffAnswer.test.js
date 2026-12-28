@@ -18,10 +18,10 @@ const words = (html) => html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim(
 const mt = { overview: { wall: {} } };
 const parts = Object.fromEntries(['mt-journey-in', 'mt-journey-say'].map((id) => [id, { innerHTML: '', textContent: '', contains: () => false }]));
 const page = vm.createContext({
-    console, mt, AbortSignal, clearTimeout, window: {}, document: { getElementById: (id) => parts[id] || null, querySelector: () => null }, sessionStorage: { getItem: () => page.role }, role: 'system_admin', history: {}, location: {},
+    console, mt, maintenanceDependencies: require('../../backend/features/maintenance/dependencies'), AbortSignal, clearTimeout, window: {}, document: { getElementById: (id) => parts[id] || null, querySelector: () => null }, sessionStorage: { getItem: () => page.role }, role: 'system_admin', history: {}, location: {},
     miEsc: String, miMs: (v) => (v ? Date.parse(v) : null), miStamp: () => 'then', miClock: () => 'now', uiIcon: () => '', maintenanceTwinPlan: { usual: () => null, stages: () => ({ plays: [] }) }
 });
-for (const name of ['signOffWords', 'maintenanceSubmissions', 'maintenanceSignOff']) {
+for (const name of ['maintenanceVerdict', 'signOffWords', 'maintenanceSubmissions', 'maintenanceSignOff']) {
     const file = 'frontend/admin/js/' + name + '.js';
     if (fs.existsSync(path.join(__dirname, '../..', file))) vm.runInContext(source(file), page, { filename: file });
 }
@@ -49,7 +49,7 @@ function top(html) {
     return [part(/<h3 id="mt-journey-title"[^>]*>(.*?)<\/h3>/g), part(/<div class="rf-do">(.*?)<\/div>/g), part(/<button[^>]*class="ui-link"[^>]*>(.*?)<\/button>/g)].filter(Boolean).join(' | ');
 }
 
-const LOOK = " | Look at the wall screen. Its page may be closed, frozen, showing an earlier year, or opened at the admin server's address.", TELL = ' | Tell the visitor that the sign off is saved.', SEARCH = ' | Look on the Feedback page Look there for the sign off before this one, under the name of the visitor.';
+const LOOK = " | Look at the wall screen. Its page may be closed, frozen, showing an earlier year, or opened at the admin server's address.", TELL = ' | Tell the visitor that the sign off is saved.', SEARCH = ' | Look on the Feedback page Look there for the sign off before this one. It has the same email, and the name can be another one.';
 const none = { state: null, ms: null, sentAt: null }, failed = { state: 'failed', ms: 9000, sentAt: null }, not = { saved: 'not-saved', loaded: null, email: none };
 
 test('thirteen sign offs that an earlier version of the answer got wrong', () => {
@@ -117,6 +117,11 @@ test('every other end: the worst thing that is true comes first, and there is ne
     assert.equal(told({ ...not, outcome: 'error' }), 'Not saved, because the server hit an error | See why visitors may not be able to sign off');
     assert.match(told({ ...not, outcome: 'error', savedAt: NOW - 5 * DAY }), /\| Ask the visitor to sign off again, unless the name is on the Feedback page with a time near then\.$/, 'the checks of today say nothing about that day');
     mt.overview.state = 'ok';
+    // the same button while the newest sign offs of visitors are not saved, although the check passes
+    mt.overview.readiness = { saves: { state: 'unsaved', n: 3, warns: true, last: iso(NOW) } };
+    assert.equal(told({ ...not, outcome: 'error' }), 'Not saved, because the server hit an error | See why visitors may not be able to sign off');
+    mt.overview.readiness.saves.warns = false;
+    assert.match(told({ ...not, outcome: 'error' }), /\| Ask the visitor to sign off again/);
     // "today" is the day in Singapore, also at its first minute, when it is still the day before in UTC
     const at = (iso) => page.answerOf({ outcome: 'daily_limit', received_at: '2026-12-24T16:00:00.000Z' }, { leaf: { key: 'not-saved' }, now: Date.parse(iso) }).title.split(' ').slice(-2).join(' ');
     assert.deepEqual(['2026-12-25T15:59:59.000Z', '2026-12-25T16:00:00.000Z'].map(at), ['off today', 'that day']);
@@ -206,11 +211,11 @@ test('"Send the email again": one question, one email, and what became of it', a
     rf.now.email = emailNow(facts({ email: { ...failed, tried: NOW } })); page.rfPaintSheet();
     assert.doesNotMatch(line(), /The limit/, 'or once a newer try is written down');
     // the incident file under the sheet counts this email, so it is read again after every answer, and none is read when no file is open
-    const read = []; Object.assign(page, { mi: { fileId: '412' }, miLoadFile: (id) => { read.push(id); } });
+    const read = []; const file = { sent: 5 }; Object.assign(page, { mi: { fileId: '412', files: new Map([['412', file]]) }, miLoadFile: (id) => { read.push(id); } });
     await press(200, { success: true, flagUpdated: true }); await press(200, { success: false, refused: true, error: 'x' }); await press(0, null);
     page.mi.fileId = null;
     await press(200, { success: true, flagUpdated: true });
-    assert.deepEqual(read, ['412', '412', '412']);
+    assert.deepEqual([read, file.sent], [['412', '412', '412'], 0], 'and a read that was on its way is from before');
     // the number was given again after the table was emptied: the new sign off has an email of its own
     await press(200, { success: true, flagUpdated: true });
     assert.equal(sheet(), 'Saved, on the tree and emailed');

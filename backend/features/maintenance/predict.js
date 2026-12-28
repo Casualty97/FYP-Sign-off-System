@@ -63,7 +63,7 @@ function diskOutlook(points, totalGb, now) {
     const out = {
         ...base, gbPerDay: fit.gbPerDay, usedGb: fit.lastUsedGb, freeGb: round1(Math.max(0, total - fit.lastUsedGb)),
         netGb: round1(fit.lastUsedGb - list[0].v - fit.leftOut.reduce((s, e) => s + e.gb, 0) - (fit.lately && !fit.lately.told ? fit.lately.gb : 0)), rateDays: fit.rateDays, faster: fit.faster,
-        leftOut: fit.leftOut, files: fit.files, jumps: fit.jumps, lately: fit.lately, newestGb: fit.newestGb, cleanUps: fit.cleanUps, cleanedAt: fit.cleanedAt, days: fit.daysUntilFull, daysLow: fit.daysLow, daysHigh: fit.daysHigh,
+        leftOut: fit.leftOut, files: fit.files, jumps: fit.jumps, lately: fit.lately, newestGb: fit.newestGb, newestOn: fit.newestOn, cleanUps: fit.cleanUps, cleanedAt: fit.cleanedAt, days: fit.daysUntilFull, daysLow: fit.daysLow, daysHigh: fit.daysHigh,
         fullAt: fit.fullAt, earliestAt: fit.earliestAt, latestAt: fit.latestAt
     };
     return { ...out, state: fit.daysUntilFull === null ? 'steady' : growing(out) };
@@ -80,17 +80,18 @@ function daysWords(days) {
     const text = days < 1 ? 'less than a day' : days > YEARS ? 'more than 10 years' : `about ${days} ${days === 1 ? 'day' : 'days'}`;
     return { n: days < 1 || days > YEARS ? null : days, unit: days === 1 ? 'day' : 'days', text };
 }
-const rangeWords = (low, high) => (low === null || low === undefined || low === high || low > YEARS ? '' : high === null || high > YEARS ? `not before ${low} ${low === 1 ? 'day' : 'days'}` : `${low} to ${high} days`);
+const rangeWords = (low, high) => (low === null || low === undefined || low === high || low > YEARS ? '' : high === null || high > YEARS ? (low < 1 ? 'not before today' : `not before ${low} ${low === 1 ? 'day' : 'days'}`) : `${low} to ${high} days`);
 
 // The time until the disk is full in the words of every page, for an answer at the time now. kind: now (something fills the disk
 // at this moment, sooner than the whole days say), before (it did when the readings stopped, and none after that says whether it
 // goes on), days, none (not growing), due and over (the date, or the whole range, of an old estimate has passed). text and range
 // go into a sentence, basis says at what speed (brief: the same for a small card, which has room for two short lines), gbPerDay is that speed. at: the full date, firstAt: the first day it may be full.
-// rise: the answer at the speed of the newest 24 hours, when that is sooner. It counts while an incident about a rise is open
+// rise: the answer at the speed of the newest 24 hours, when that is sooner and goes on. It counts while an incident about a rise is
+// open. came: what these hours brought when it does not go on, for example a copy that is over. That is named beside the days
 function leftOf(value, now) {
     const { days, daysLow, lately } = value, measured = Date.parse(value.measuredAt);
     const by = `at the growth of the last ${value.rateDays} ${value.rateDays === 1 ? 'day' : 'days'}`;
-    const day = value.newestGb > 0 && !value.stale ? (value.freeGb / value.newestGb) * 24 : Infinity;
+    const day = value.newestGb > 0 && value.newestOn && !value.stale ? (value.freeGb / value.newestGb) * 24 : Infinity;
     const fresh = Boolean(lately && lately.fresh) && now - measured <= lately.hours * 3600000;
     // whole days of 0 mean less than one. An old speed does not hide a date that is over
     if (lately && lately.days !== null && value.usable && (days === null || lately.days < Math.max(1, days)) && (fresh || !(value.due || value.passed))) {
@@ -98,10 +99,11 @@ function leftOf(value, now) {
         const words = timeWords(Math.max(0, at - start) / 3600000), date = new Date(Math.max(start, at)).toISOString();
         return { kind: fresh ? 'now' : 'before', ...words, range: '', basis: fresh ? `at the speed of the newest ${lately.hours} hours of readings` : 'at the speed before the break in the readings', brief: fresh ? 'at this speed' : 'at its last speed', gbPerDay: lately.perDay, at: date, firstAt: date };
     }
-    const base = { n: null, unit: '', range: '', basis: '', gbPerDay: 0, at: value.fullAt, firstAt: value.earliestAt || value.fullAt };
+    const came = lately && !value.stale ? `${Math.round(lately.gb)} GB came in ` : ''; // named beside the days
+    const base = { n: null, unit: '', range: '', basis: '', gbPerDay: 0, at: value.fullAt, firstAt: value.earliestAt || value.fullAt, came: came && `${came}the ${lately.inDays > 1 ? 'newest 24 hours of readings' : 'last 24 hours'}`, brief: came && came + (lately.inDays > 1 ? `${Math.ceil(lately.inDays)} days` : '24 h') };
     if (day <= RISE_DAYS * 24 && !(days !== null && days * 24 <= day)) {
         const at = new Date(measured + day * 3600000).toISOString(), range = days === null ? '' : rangeWords(daysLow, value.daysHigh);
-        base.rise = { ...base, kind: 'rise', ...timeWords(day), basis: 'at the speed of the newest 24 hours of readings', brief: 'at its 24 h speed', gbPerDay: value.newestGb, at, firstAt: at, byDays: days === null ? 'not growing' : daysWords(days).text + (range && ` (${range})`) };
+        base.rise = { ...base, came: '', kind: 'rise', ...timeWords(day), basis: 'at the speed of the newest 24 hours of readings', brief: 'at its 24 h speed', gbPerDay: value.newestGb, at, firstAt: at, byDays: days === null ? 'not growing' : daysWords(days).text + (range && ` (${range})`) };
     }
     if (days === null) return { ...base, kind: 'none', text: 'not growing' };
     if (value.passed) return { ...base, kind: 'over', text: 'date has passed', gbPerDay: value.gbPerDay };

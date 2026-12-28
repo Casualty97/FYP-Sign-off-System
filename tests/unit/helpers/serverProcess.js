@@ -19,7 +19,7 @@ function inside(file, watch, refused) {
     let told = false, broke = '', ended = null;
     const tell = () => { if (!told) { told = true; fs.writeSync(1, `\nSTART ${JSON.stringify({ ports, started, ended, broke })}\n`); } process.exit(0); };
     if (Object.keys(refused).length) process.on('exit', (code) => { if (!told) { ended = code; tell(); } });
-    const connection = { query: (...a) => a.pop()(null, []), release() {} };
+    const connection = { stream: {}, query: (...a) => a.pop()(null, []), release() {} };
     const pool = { on() {}, getConnection: (done) => setImmediate(done, null, connection), query: (...a) => setImmediate(a.pop(), null, []), execute: (...a) => setImmediate(a.pop(), null, []), promise: () => ({ query: async () => [[]], execute: async () => [[]] }) };
     const load = Module._load;
     Module._load = function (request, ...rest) {

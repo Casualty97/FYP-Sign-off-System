@@ -46,6 +46,16 @@ test('a disk that fills up in months opens no incident at any level, and the car
     assert.equal(look({ series: disk((h) => 78 - 0.2 * (h / 24)).series }), null);
 });
 
+test('an open rise gets no new words when there is no average, no answer or no new reading', () => {
+    const world = disk((h) => 80 + 0.5 * Math.max(0, 10 - h)), two = world.series.slice(-2);
+    // no averages beside a disk that fills up, two days without a reading, and a kiosk that has two readings
+    for (const [what, given, now] of [['no averages', { ...world, series: [] }, NOW], ['old', { ...world, series: two }, NOW + 2 * DAY], ['learning', { series: two, disk: { ...world.disk, points: [70, 70].map((v, i) => ({ t: NOW - (1 - i) * HOUR, v })) } }, NOW]]) {
+        const { held, says } = detectors.detectDrift({ ...given, metric: 'disk', now, sensitivity: 3 });
+        assert.deepEqual([what, held, says && says['drift:rising:disk']], [what, ['drift:rising:disk'], undefined]);
+    }
+    assert.match(detectors.detectDrift({ ...world, series: two, metric: 'disk', now: NOW, sensitivity: 3 }).says['drift:rising:disk'].title, /^Disk may be full in about \d+ hours$/);
+});
+
 test('beside an open incident the card gives its days and the speed of now, and never says that the incident is no part of them', () => {
     const tone = (world, open) => { page.set({ given: answer(world, open), open }); return /data-s="(\w+)"/.exec(page.run('mtlDisk(given, open)'))[1]; };
     const flat = disk((h) => (h < 60 ? 82 : 78)), far = disk((h) => 80 - 0.2 * (h / 24)), last = 'An incident about the rise of disk use is open.';
@@ -122,7 +132,9 @@ test('an install that is over needs nobody a day later, and neither does a disk 
     const slow = (h) => 0.2 * (h / 24);
     const install = (since) => disk((h) => (h < since ? 82 : 78) - slow(h));
     assert.deepEqual([4, 20, 26, 60].map((since) => alarms(install(since)).includes(3)), [true, true, false, false]);
-    assert.match(card(install(20)), /^45\.0 GB free on the disk The disk may be full in about 4 days\. 10\.5 GB came in the newest 24 hours of readings, and this is that speed\. By whole days it is about 90 days\./);
+    // once it is over the usual growth counts, with the install named beside it
+    assert.match(card(install(20)), /^45\.0 GB free on the disk The disk may be full in about 90 days\. .* About 10 GB came at once on Wed 16 Dec\./);
+    assert.match(look(install(20)).explanation, / The newest 3 hours of these readings brought little more\. The disk forecast said then that the disk may be full in about 90 days\.$/);
     // the same files on a disk of half the size: the percent jumps, the GB do not
     const moved = disk((h) => 80 - slow(h));
     moved.series.forEach((p, i) => { if (i < 100) p.v /= 2; });
@@ -257,6 +269,17 @@ test('after 10 days with the PC off an open incident waits for what the first ho
     assert.deepEqual([0, 1, 2].map((hours) => told(back(hours, 0))), [HELD, HELD, HELD], 'less than 3 hours show nothing yet');
     assert.deepEqual(told(back(5, 0)), CLOSES);
     assert.deepEqual([told(back(5, 12)), told(back(13, 12)), told(back(13, 6))], [HELD, STAYS, STAYS], 'it goes on, and the few new averages do not show a rise yet');
+    // until then it is told by the time of the pages, and it says why
+    for (const [world, soon] of [[back(1, 0), false], [back(5, 12), false], [back(13, 12), true]]) {
+        const { title, explanation, evidence } = detect(world).says[RISE], { left } = answer(world);
+        assert.match(explanation, /^The averages since the break in the readings are too few to show whether the rise goes on\. The newest one is \d\d(\.\d)? %\. /);
+        assert.ok(explanation.includes(left.text), `${explanation} | ${left.text}`);
+        assert.equal(title, soon ? `Disk may be full in ${left.text}` : 'Disk use went up before a break in the readings');
+        assert.equal(evidence, undefined);
+    }
+    // the first hours of a new PC come after no break, and there is no forecast yet
+    const first = detect(disk((h) => 84 - h, { days: 10 / 24 }));
+    assert.deepEqual([first.held, first.says[RISE]], [[RISE], undefined]);
 });
 
 test('a disk that is cleaned every week is no alarm on its way up to the next clean up', () => {

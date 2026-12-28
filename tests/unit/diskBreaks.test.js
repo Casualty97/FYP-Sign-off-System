@@ -6,7 +6,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const detectors = require('../../backend/features/aiops/detectors');
-const { diskOutlook, atNow, leftWith, predictor } = require('../../backend/features/maintenance/predict');
+const { diskOutlook, atNow, leftWith, predictor, risen } = require('../../backend/features/maintenance/predict');
 
 const MINUTE = 60000, HOUR = 60 * MINUTE, DAY = 24 * HOUR, RISE = 'drift:rising:disk';
 const sgt = (text) => Date.parse(`2026-12-${text}:00+08:00`); // sgt('14T08:00') is a Monday
@@ -46,6 +46,29 @@ test('a copy that ended on Friday is no rise of Monday, also when the averages s
     // the same Friday, and it goes on at the speed it had
     const goesOn = (t) => copied(t) + 5 * Math.max(0, (t - sgt('14T08:00')) / HOUR), now = sgt('14T12:30');
     assert.deepEqual([left(hourly(goesOn, on, now), 500, now).kind, alarm(hourly(goesOn, on, now), 500, now)], ['now', 'opens']);
+});
+
+test('24 hours with the PC on are three working days, so the usual growth of a week is no rise on Monday', () => {
+    const on = work(9, 17);
+    // GB at 5 GB on every working day, 45 GB free on Friday evening
+    const used = (t) => { const d = (t - sgt('14T00:00')) / DAY, week = Math.floor(d / 7), day = Math.floor(d - 7 * week); return 431 + 25 * week + 5 * Math.min(5, day) + (day < 5 ? 5 * Math.max(0, Math.min(1, ((d % 1 + 1) % 1 * 24 - 9) / 8)) : 0); };
+    for (const now of at(sgt('14T09:05'), sgt('14T16:55'), 10 * MINUTE)) {
+        const disk = diskOutlook(hourly(used, on, now), 476, now), { kind, text } = atNow(disk, now).left;
+        assert.equal(kind, 'days', `${new Date(now + 8 * HOUR).toISOString().slice(11, 16)} ${kind} ${text}`);
+        assert.ok(disk.newestGb <= 5, `${disk.newestGb} GB in a day`);
+    }
+    // the same PC with a log that runs since Friday noon: the first reading of Monday still says it
+    const log = (t) => used(t) + 6 * Math.max(0, Math.min(5, (t - sgt('11T12:00')) / HOUR)) + 6 * Math.max(0, (t - sgt('14T09:00')) / HOUR), now = sgt('14T09:05');
+    assert.equal(left(hourly(log, on, now), 520, now).kind, 'before');
+});
+
+test('a copy that was over before an older break was not filling the disk before the newest one', () => {
+    const on = (t) => work(8, 20)(t) || (t >= sgt('12T10:00') && t < sgt('12T12:00')), monday = sgt('14T08:05');
+    const copy = (t) => 300 + 0.1 * (t - monday) / DAY + 60 * Math.max(0, Math.min(1, (t - sgt('11T14:00')) / (6 * HOUR)));
+    for (const now of at(monday, sgt('14T09:25'), 10 * MINUTE)) assert.equal(left(hourly(copy, on, now), 476, now).kind, 'days');
+    // a log that also ran on Saturday
+    const log = (t) => copy(t) + 10 * Math.max(0, Math.min(2, (t - sgt('12T10:00')) / HOUR));
+    assert.equal(left(hourly(log, on, monday), 476, monday).kind, 'before');
 });
 
 test('a disk that fills up within days is one incident, also on a disk that is cleaned every week', () => {
@@ -99,6 +122,48 @@ test('hours that lie more than 3 days back say nothing, however many breaks ther
     const kinds = [1, 2, 3, 6].map((n) => { const now = stop + n * 40 * HOUR + 10 * MINUTE; return left(hourly(used, on, now), 500, now).kind; });
     assert.ok(!kinds.includes('now'), kinds.join(','));
     assert.deepEqual(kinds.slice(1), ['days', 'days', 'days']);
+});
+
+test('one hour of readings after an older break does not show yet that a log has stopped', () => {
+    // a log until Friday 20:00, the PC on for less than an hour on Saturday
+    const on = (t) => t < sgt('11T20:00') || (t >= sgt('12T10:00') && t < sgt('12T10:50')) || t >= sgt('14T08:00');
+    const log = (t) => 400 + 5 * Math.max(0, Math.min(t, sgt('11T20:00')) - sgt('11T14:00')) / HOUR, now = sgt('14T08:30');
+    assert.equal(left(hourly(log, on, now), 500, now).kind, 'before');
+});
+
+test('the speed of the newest 24 hours leads while it goes on, and a copy that is over is named beside the usual growth', () => {
+    const told = (used, now, on = () => true) => { const disk = atNow(diskOutlook(hourly(used, on, now), 500, now), now); return { disk, left: disk.left, led: risen(disk).left.kind }; };
+    // 8 GB from 0:00 to 4:00, asked at 15:00: the second night in a row is a job that goes on, the first one is not known yet
+    const nights = (...days) => (t) => 440 + 0.2 * (t - sgt('17T00:00')) / DAY + 8 * days.reduce((sum, d) => sum + Math.max(0, Math.min(1, (t - sgt(d + 'T00:00')) / (4 * HOUR))), 0);
+    const twice = told(nights('15', '16'), sgt('16T15:00')), once = told(nights('16'), sgt('16T15:00'));
+    assert.deepEqual([twice.led, twice.left.came, risen(twice.disk).left.came], ['rise', '8 GB came in the last 24 hours', '']);
+    assert.deepEqual([once.led, once.left.came], ['days', '8 GB came in the last 24 hours']);
+    // a tenth of it on the day before is no job
+    const small = told((t) => nights('16')(t) + 0.8 * Math.max(0, Math.min(1, (t - sgt('15T00:00')) / (4 * HOUR))), sgt('16T15:00'));
+    assert.equal(small.led, 'days');
+    // when the readings are old, the last 24 hours are no news
+    const old = atNow(diskOutlook(hourly(nights('16'), () => true, sgt('16T15:00')), 500, sgt('16T15:00')), sgt('18T15:00'));
+    assert.deepEqual([old.stale, old.left.came], [true, '']);
+    // 10 GB come while only the kiosk app is closed for 12 hours
+    const closed = told((t) => 400 + 0.3 * (t - sgt('16T00:00')) / DAY + 10 * Math.max(0, Math.min(1, (t - sgt('15T21:00')) / (4 * HOUR))), sgt('16T09:30'), (t) => t < sgt('15T20:00') || t >= sgt('16T08:00'));
+    assert.equal(closed.left.came, '10 GB came in the last 24 hours');
+    // on a PC with office hours a copy of Friday is among the newest 24 hours of readings on Monday, but not among the last 24 hours
+    const office = work(9, 17), friday = (t) => 400 + 0.3 * (t - sgt('14T00:00')) / DAY + 20 * Math.max(0, Math.min(1, (t - sgt('11T10:00')) / (2 * HOUR)));
+    const monday = told(friday, sgt('14T10:30'), office);
+    assert.match(monday.left.came, /^2[01] GB came in the newest 24 hours of readings$/);
+    // a small card has room for the days they lie in, and those are not 24 hours
+    assert.match(monday.left.brief, /^2[01] GB came in 4 days$/);
+    const longer = told(friday, sgt('14T10:30'), work(8, 22));
+    assert.deepEqual([longer.disk.lately.inDays, longer.left.brief], [3.9, '20 GB came in 4 days']);
+    assert.equal(closed.left.brief, '10 GB came in 24 h');
+    // and a log that began this morning counts with what it brought today, not less
+    const today = told((t) => 400 + 0.3 * (t - sgt('16T00:00')) / DAY + Math.max(0, (t - sgt('16T09:00')) / HOUR), sgt('16T16:30'), office);
+    assert.ok(today.disk.newestGb >= 7 && today.led === 'rise', JSON.stringify([today.disk.newestGb, today.led]));
+    // the same on a Monday, with 1 GB on every day before it, and when 20 GB were freed on Friday afternoon
+    const log = (t) => 400 + (t - sgt('14T00:00')) / DAY + 4 * Math.max(0, (t - sgt('14T09:00')) / HOUR), since = told(log, sgt('14T11:50'), office);
+    assert.ok(since.disk.newestGb >= 7, String(since.disk.newestGb));
+    const freed = told((t) => log(t) + (t < sgt('11T15:00') ? 20 : 0), sgt('14T11:50'), office);
+    assert.deepEqual([freed.left.kind, freed.disk.lately.gb >= 7], ['now', true], JSON.stringify(freed.disk.lately));
 });
 
 test('an old speed never hides a date that is over, and its date does not lie in the past', () => {

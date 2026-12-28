@@ -294,13 +294,13 @@ function mtPaint() {
     if (!mt.built || !incidentsPageOpen()) return;
     const E = mt.el, o = mt.failed ? null : mt.overview, v = mtVerdict();
     // the band is read out when it changes, so it is only written when the words changed
-    let said = typeof mtBandExtra === 'function' ? mtBandExtra(v) : { text: v.text, sub: escapeHtml(v.sub || '') };
+    let said = typeof mtBandExtra === 'function' ? mtBandExtra(v) : { text: v.text, sub: escapeHtml(maintenanceVerdict.lineOf(v, v.sub, v.real)) };
     // a new overview can end the panel or change its state
     mt.localMode = maintenanceLocal.judge(mt.localMode, mt.localVotes, mtLocalSigns());
     // while the database does not work, a path check that passed before it stopped must not read as all working
     const down = maintenanceLocal.band(v, said, mt.local, mt.localMode);
-    if (down) said = { text: down.text, sub: escapeHtml(down.lead) + (said.sub ? ' ' + said.sub : ''), pill: down.pill, tone: down.s };
-    E.band.dataset.s = down ? down.s : said.s || v.s;
+    if (down) said = { text: down.text, sub: [escapeHtml(down.lead), said.beside || said.sub].filter(Boolean).join(' '), pill: down.pill, tone: down.s };
+    E.band.dataset.s = down ? down.s : said.s || (v.grey && v.s === 'ok' ? 'off' : v.s);
     const icon = down ? down.icon : said.icon || v.icon;
     mtQ('.mt-band-ic', E.band).innerHTML = uiIcon(icon === 'check' ? 'tick' : icon, 27);
     // an open incident that the sentence does not name shows as a pill at the end of the band, in amber
@@ -309,7 +309,7 @@ function mtPaint() {
     pill.dataset.s = said.tone || 'warn';
     document.getElementById('mt-pill-word').textContent = said.pill || '';
     const head = document.getElementById('mt-verdict');
-    if (head.textContent !== said.text) head.textContent = document.getElementById('mt-twin-large-say').textContent = said.text;
+    if (head.textContent !== said.text) { head.textContent = said.text; mtTwinLargeSay(); }
     if (mt.subHtml !== said.sub) {
         mt.subHtml = said.sub;
         const sub = document.getElementById('mt-verdict-sub');
@@ -359,7 +359,9 @@ function mtPaint() {
     mtLocalPaint();
     mt.band = { v, said, down };
     mtPaintBandAct();
-    if (mt.loaded) mtPaintDot(down ? { ...v, s: down.s, base: down.s, dot: down.dot, pill: down.pill, text: down.text } : v);
+    // the line of a warning belongs to its sentence, so beside the database the sign offs are told as a sentence of their own
+    const told = down && v.warns ? { sub: '', real: maintenanceVerdict.signOffs(o, Date.now()).text } : {};
+    if (mt.loaded) mtPaintDot(down ? { ...v, s: down.s, base: down.s, grey: false, came: '', dot: down.dot, pill: down.pill, text: down.text, ...told } : v);
     mtLocalSync();
 }
 
@@ -572,13 +574,13 @@ function mtPaintDot(v) {
     const dot = document.getElementById('mt-status');
     if (!dot) return;
     // a fault stays red in the header while its fix runs, until the server answers again
-    const was = dot.dataset.s, s = v.base === 'fixing' ? (v.back ? 'warn' : 'fault') : v.base || v.s;
+    const was = dot.dataset.s, s = v.grey ? 'off' : v.base === 'fixing' ? (v.back ? 'warn' : 'fault') : v.base || v.s;
     dot.hidden = false;
     dot.dataset.s = s;
     document.getElementById('mt-status-word').textContent = v.dot || v.pill;
-    document.getElementById('mt-status-tip').textContent = v.text + ' Click to open Maintenance & Diagnostics.';
+    document.getElementById('mt-status-tip').textContent = [v.text, v.came || v.real].filter(Boolean).join(' ') + ' Click to open Maintenance & Diagnostics.';
     dot.setAttribute('aria-label', 'Maintenance: ' + (v.dot || v.pill) + '. Open Maintenance & Diagnostics');
-    if (typeof dashboardWidgets !== 'undefined') dashboardWidgets.signOff({ s, text: v.text, sub: v.sub || '' });
+    if (typeof dashboardWidgets !== 'undefined') dashboardWidgets.signOff({ s, text: v.text, sub: v.sub || '', real: v.real || '', came: v.came || '', checks: v.checks || '', grey: !!v.grey, unsaved: !!v.warns });
     if (s === 'fault' && was && was !== 'fault') { dot.classList.remove('is-new'); void dot.offsetWidth; dot.classList.add('is-new'); }
 }
 
@@ -649,6 +651,12 @@ function mtTwinLarger() {
     if (box.open || mt.el.twin.hidden) return;
     mtQ('.va-dialog-inner', box).append(mt.el.twin);
     box.showModal();
+}
+
+// its title says what the picture is about. The sentence of the band is about now, also beside a past picture
+function mtTwinLargeSay() {
+    document.getElementById('mt-twin-large-title').textContent = mt.play ? 'Playback of a past moment' : 'Live twin';
+    document.getElementById('mt-twin-large-say').textContent = (mt.play ? 'Now: ' : '') + document.getElementById('mt-verdict').textContent;
 }
 
 function mtTwinSmaller() {
@@ -742,6 +750,7 @@ function mtTwinRepaint() {
         if (mt.play) {
             const p = mt.play;
             if (p.data && p.t !== null) mt.twin.paint(maintenancePlayback.model(p.data, p.t, { tones: typeof mtIncidentTones === 'function' ? mtIncidentTones : null }).twin);
+            else if (p.word) mt.twin.paint(maintenancePlayback.blank(p.word));
         } else {
             mt.twin.paint(maintenanceTwinPlan.model(Object.assign({}, mt.twinIn, {
                 health: mt.health, failed: mt.failed,
@@ -841,7 +850,10 @@ const mtPlayClock = (ms) => new Date(ms).toLocaleString('en-SG', { weekday: 'sho
 const MT_STOP_KEYS = ['before', 'worst', 'after'];
 const MT_STOP_WORDS = { before: '5 min before', worst: 'Worst moment', after: '5 min after' };
 const MT_STOP_WHY = { 'not-saved': 'not saved then', 'too-old': 'older than the 8 days kept', open: 'still open', 'not-yet': 'not reached yet' };
-const MT_STOP_SAY = { before: '5 minutes before the incident opened. ', worst: 'The worst saved moment while the incident was open. ', opened: 'The first saved moment after the incident opened. ' };
+const MT_STOP_SAY = { before: '5 minutes before the incident opened. ', worst: 'The worst saved moment while the incident was open. ', opened: 'The first saved moment after the incident opened. ',
+    lead: 'The failed check just before the incident opened. ', fine: 'No check that was saved while the incident was open found a fault. ',
+    part: 'No saved check of these 24 hours found a fault, and the incident stayed open after them. ' };
+const MT_PLAY_LOAD_MS = 1000; // a short load does not change the picture
 const mtPlayNow = () => Math.floor(typeof rfNow === 'function' ? rfNow() : Date.now());
 
 function mtPlayWire() {
@@ -875,6 +887,7 @@ function mtPlayShow(on, text) {
     // the legend is about the live dots and lines, which the playback does not show
     P.legend.hidden = on;
     P.say.textContent = text || '';
+    mtTwinLargeSay();
     P.all.hidden = true;
     if (!on) {
         P.tag.hidden = true;
@@ -909,6 +922,9 @@ async function mtPlayStart(at, block, pin) {
     P.box.setAttribute('aria-label', 'Playback of ' + stretch);
     mtPlayShow(true, 'Loading ' + stretch + '...');
     P.range.focus({ preventScroll: true });
+    // no past moment is drawn: the word stands at every part instead of the state of now
+    const blank = (word) => { my.word = word; mtTwinRepaint(); };
+    setTimeout(() => { if (!my.data && !my.word) blank('Loading'); }, MT_PLAY_LOAD_MS);
     try {
         const data = await incidentsFetch('/api/admin/maintenance/playback?from=' + from + '&to=' + to);
         if (mt.play !== my) return;
@@ -917,7 +933,7 @@ async function mtPlayStart(at, block, pin) {
         my.to = my.data.to;
         my.stops = maintenancePlayback.stops(my.data, my.from, my.to);
         if (my.sign) my.points = maintenancePlayback.withStop(my.stops, at);
-        if (!(my.points || my.stops).length) { P.say.textContent = 'Nothing was saved in ' + stretch + '.'; return; }
+        if (!(my.points || my.stops).length) { P.say.textContent = 'Nothing was saved in ' + stretch + '.'; blank(maintenancePlayback.NOT_SAVED); return; }
         P.range.min = String(my.from);
         P.range.max = String(my.to);
         const span = my.to - my.from;
@@ -942,6 +958,7 @@ async function mtPlayStart(at, block, pin) {
     } catch (err) {
         if (mt.play !== my || err.status === 401) return;
         P.say.textContent = err.status ? err.message : 'Cannot reach the server. Go back to live and try again.';
+        blank('Could not be read');
     }
 }
 
@@ -997,7 +1014,7 @@ function mtPlaySignOff(row, at) {
 }
 
 // stop: the incident stop that asked for this moment, so its button shows as pressed and the incident stays chosen
-function mtPlayGo(want, stop) {
+function mtPlayGo(want, stop, how) {
     const p = mt.play, P = mt.el.play;
     if (!p || !Number.isFinite(want)) return;
     const points = p.points || p.stops, t = maintenancePlayback.nearest(stop ? p.stops : points, want);
@@ -1022,7 +1039,7 @@ function mtPlayGo(want, stop) {
     mtPlayStopsShow(p, stop);
     const n = p.stops.indexOf(t) + 1, saved = n ? 'Saved moment ' + n + ' of ' + p.stops.length : p.stops.length ? '' : 'No check was saved in these 24 hours';
     const sign = p.sign && p.sign.at === t ? (rfTotal(p.sign.row) === null ? 'When this sign off arrived. ' : 'When the answer to this sign off went out. ') : '';
-    P.say.textContent = (stop === 'after' ? miStopAfter(p.pin) : stop ? MT_STOP_SAY[stop] : sign) + [saved, said, alarms].filter(Boolean).join(' · ');
+    P.say.textContent = (stop === 'after' ? miStopAfter(p.pin) : stop ? MT_STOP_SAY[how || stop] : sign) + (p.pin && p.pin.over && !p.pin.away ? 'The newest check then did not find the fault any more. ' : '') + [saved, said, alarms].filter(Boolean).join(' · ');
     // the bars show the server PC readings of that minute, saved by the Hardware page sampler
     const load = maintenancePlayback.loadAt(p.data, t);
     if (mt.twin) mt.twin.setBars(load, 300, load ? 'saved then' : 'not saved then');
@@ -1086,7 +1103,7 @@ function mtPlayStop(key, again) {
     if (!p || !p.pin || !p.data) return;
     const s = maintenancePlayback.incidentStops(p.data, p.pin, mtPlayNow()).find((x) => x.key === key);
     if (!s) return;
-    if (s.state === 'saved') { mtPlayGo(s.t, key); return; }
+    if (s.state === 'saved') { mtPlayGo(s.t, key, s.how); return; }
     if (s.state === 'elsewhere' && !again) {
         const pin = { inc: p.pin, stop: key };
         mtPlayEnd();

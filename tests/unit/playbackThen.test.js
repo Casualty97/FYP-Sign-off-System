@@ -299,14 +299,19 @@ const boxes = (nodes) => ['pc', 'database'].map((k) => nodes[k].s + (nodes[k].s 
 // A path check every 5 minutes with these save steps, looked at 40 s later by the real alarm code, and a health round 20 s
 // after that. seen: what the live twin showed when each check had answered and after each health round. late: how many checks
 // ran before the alarms were switched on
-async function lived(steps, late = 0) {
+async function lived(steps, late = 0, sensitivity = 3) {
     let now = T;
     const runs = [], seen = [], health = [{ check_key: 'disk', t: T - MIN, status: 'ok', summary: '' }], store = memoryStore();
-    const engine = createEngine({ store, now: () => new Date(now), settings: () => ({ clearAfterMinutes: 10, cooldownMinutes: 30, intervalSeconds: 60, detectors: DETECTORS }),
+    const engine = createEngine({ store, now: () => new Date(now), settings: () => ({ clearAfterMinutes: 10, cooldownMinutes: 30, intervalSeconds: 60, detectors: { ...DETECTORS, path: { ...DETECTORS.path, sensitivity } } }),
         load: async () => ({ now, path: { runs, intervalSeconds: 300, lastRunAt: runs[runs.length - 1].at } }) });
-    const look = async (t) => {
+    const look = async (t, looked) => {
         const open = await store.listOpen(), run = runs[runs.length - 1];
         const nodes = verdict.nodes({ lastRun: run, faults: [] }, [{ key: 'disk', status: 'ok', summary: '' }], t);
+        // a check that passed since: the box goes by it, on the live page from the next look of the alarms on (miLook)
+        for (const inc of open) {
+            inc.over = run.steps[1].state === 'ok' && run.at > inc.opened_at;
+            if (inc.over && looked) assert.equal(engine.lookOf(inc), 'gone');
+        }
         tones(nodes, open);
         seen.push([t, boxes(nodes), ...open.map((inc) => noCount(inc.title) + ', ' + inc.severity)]);
     };
@@ -318,7 +323,7 @@ async function lived(steps, late = 0) {
         now = at + 40 * SEC;
         if (i >= late) await engine.tick();
         health.push({ check_key: 'disk', t: at + MIN, status: 'ok', summary: '' });
-        await look(at + MIN);
+        await look(at + MIN, i >= late);
     }
     const [inc] = await store.list({ status: 'all' }), saved = runs.map((r) => ({ t: Date.parse(r.at), row: checksLog.rowOf(r), step_detail: checksLog.detailOf(r) }));
     return { seen, rows: {
@@ -385,6 +390,34 @@ test('a photo fault with nothing recorded of then keeps the box that fits the wo
     assert.match(s.worse[0].title, /^Sign offs may not be saved \(2 checks in a row\)$/, 'with the words of its event');
     // and no other incident is sent a state
     assert.equal((await loaded({ ...rows, row: { ...rows.row, subject: 'db' } })).incidents[0].evidence, undefined);
+});
+
+// Path checks once an hour: the first ones that the alarm counted can have run before the rows that are loaded. The title of the
+// opening says how many there were
+for (const [name, gone, steps, late, first] of [
+    ['two at its opening', [0], ['down', 'down', 'photo', 'photo', 'ok']],
+    ['a third one right after it', [0], ['down', 'down', 'down', 'photo', 'photo', 'photo', 'ok']],
+    ['and more photos than that', [0], ['down', 'down', 'photo', 'photo', 'photo', 'ok']],
+    ['two when it became worse', [0, 1, 2, 3], ['photo', 'photo', 'photo', 'down', 'down', 'photo', 'photo', 'ok']],
+    ['only one of the photos before it is there', [1, 2], ['photo', 'down', 'down', 'photo', 'photo', 'ok']],
+    ['all of them are there', [], ['photo', 'down', 'down', 'photo', 'photo', 'ok']],
+    ['ten of them', [0, 1, 2, 3, 4, 5, 6, 7, 8], [...Array(10).fill('down'), ...Array(3).fill('photo'), 'ok'], 9],
+    ['one failed check is enough at the highest level', [], ['ok', 'down', 'photo', 'photo', 'ok'], 0, 5],
+    ['one failed check, and it is not there', [2], ['ok', 'ok', 'down', 'photo', 'photo', 'photo', 'ok'], 0, 5]
+]) test('a save fault keeps its name when the first checks of its alarm are not loaded: ' + name, async () => {
+    const { seen, rows } = await lived(steps, late, first), data = await loaded({ ...rows, walks: rows.walks.filter((r, i) => !gone.includes(i)) }), from = rows.walks[gone.length ? gone[gone.length - 1] + 1 : 0].t + MIN;
+    const words = (list) => list.slice(2), after = seen.filter(([t]) => t >= from);
+    assert.ok(after.length > 4 && (!gone.length || after[0][2]), 'it is open there');
+    if (first) assert.match(rows.events[0].detail.title, /^Sign offs may not be saved \(1 failed check\)$/);
+    assert.deepEqual(after.map(([t]) => plain(words(played(data, t)))), after.map(words));
+});
+
+// the live count begins again when the server starts, so a failed check from before that is no part of it
+test('a save fault has the name that the live twin showed when the server started again after the first failed check', async () => {
+    const { seen, rows } = await lived(['down', 'down', 'photo', 'photo', 'photo', 'ok']), t = T - 5 * MIN, [first] = rows.walks;
+    const data = await loaded({ ...rows, walks: [{ ...first, t }, ...rows.walks], detail: [{ ...rows.detail[0], t }, ...rows.detail] }), [end] = seen.slice(-1);
+    assert.match(end[2], /^Photos cannot be saved/);
+    assert.deepEqual(plain(played(data, end[0])), end);
 });
 
 test('the load of a minute counts from its last sample', async () => {

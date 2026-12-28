@@ -274,16 +274,16 @@ function incidentFacts(incident) {
             if (incidentIsNumber(e.windowSeconds)) add('For', incidentShort(e.windowSeconds), incidentIsNumber(e.samples) && incidentIsNumber(e.above) ? `${e.above} of ${e.samples} readings` : '');
             break;
         case 'drift':
-            if (incidentIsNumber(e.value)) add(worst, incidentWithUnit(e.value, unit));
+            if (incidentIsNumber(e.value)) add(worst, incidentWithUnit(incidentIsNumber(e.most) ? e.most : e.value, unit)); // most: of a disk, which is told anew at every check
             if (incidentIsNumber(e.slopePerHour)) add('Rose', `${e.slopePerHour} ${unit} an hour`); // a slow rise has two decimals
             if (incidentIsNumber(e.hours)) add('For', incidentShort(e.hours * 3600));
             // the level the climb started from, not the usual one
             if (incidentIsNumber(e.baseline)) add('Before the climb', `about ${incidentWithUnit(e.baseline, unit)}`);
             break;
         case 'disk':
-            if (incidentIsNumber(e.value) && unit === 'GB') add('Used', `${incidentNumber(e.value)} GB`, incidentIsNumber(e.percent) && incidentIsNumber(e.totalGb) ? `${incidentNumber(e.percent)} % of ${incidentNumber(e.totalGb)} GB` : '');
+            if (incidentIsNumber(e.value) && unit === 'GB') add('Used', `${incidentNumber(e.value)} GB`, incidentIsNumber(e.percent) && incidentIsNumber(e.totalGb) ? `${incidentNumber(e.percent)} % of ${incidentNumber(e.totalGb)} GB${e.most >= e.value + 1 ? `, at its fullest ${Math.round(e.most)} GB` : ''}` : '');
             else if (incidentIsNumber(e.percent)) add('Used', `${incidentNumber(e.percent)} %`);
-            if (incidentIsNumber(e.gbPerDay)) add('Growth', `${incidentNumber(e.gbPerDay)} GB a day`, incidentIsNumber(e.spanDays) ? `over ${incidentNumber(e.spanDays)} days` : '');
+            if (incidentIsNumber(e.gbPerDay)) add('Growth', e.gbPerDay < 0 ? 'None' : `${incidentNumber(e.gbPerDay)} GB a day`, (e.gbPerDay < 0 ? `the disk got emptier by ${incidentNumber(-e.gbPerDay)} GB a day ` : '') + (incidentIsNumber(e.spanDays) ? `over ${incidentNumber(e.spanDays)} days` : ''));
             if (e.fullIn) add('Full in', String(e.fullIn)); // the words of the disk forecast, an incident from before 28 Dec 2026 has only the days
             else if (incidentIsNumber(e.daysUntilFull)) add('Full in', `about ${incidentShort(e.daysUntilFull * 86400)}`);
             if (incidentIsNumber(e.totalGb) && incidentIsNumber(e.value) && unit === 'GB') add('Free', `${incidentNumber(e.totalGb - e.value)} GB`);
@@ -917,11 +917,12 @@ async function confirmIncidentApprove() {
     if (!pending) return;
     const go = document.getElementById('incidents-approve-go');
     const error = document.getElementById('incidents-approve-error');
-    const own = () => incidentsApproveFor === pending; // after Cancel the window can ask about another incident by now
+    // after Cancel the window is gone, on its way out, or asks about another incident by now
+    const box = document.getElementById('incidents-approve-dialog'), own = () => (incidentsApproveFor || {}).id === pending.id, seen = () => own() && box.open && !box.classList.contains('is-closing');
     go.disabled = true;
     try {
         const result = await incidentsFetch(`/api/admin/aiops/incidents/${encodeURIComponent(pending.id)}/fix`, { method: 'POST', body: JSON.stringify({ fix: pending.fix }) });
-        if (own()) closeIncidentApprove();
+        if (seen()) closeIncidentApprove();
         incidentsDetailStale.add(pending.id);
         await loadIncidentDetail(pending.id);
         loadIncidents(true);
@@ -934,7 +935,7 @@ async function confirmIncidentApprove() {
             go.disabled = false;
             uiDropQuestions(); // the panel can show another incident by now
         }
-        if (!own() || !document.getElementById('incidents-approve-dialog').open) showNotification(`Incident #${pending.id}: ${failure.message}`, 'error');
+        if (!seen()) showNotification(`Incident #${pending.id}: ${failure.message}`, 'error');
     }
 }
 

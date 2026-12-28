@@ -345,6 +345,8 @@ test('the pages say that something is filling the disk, that a full disk is full
     const twice = END + 31 * HOUR + 40 * 60000, reads = [[14, 430], [15, 450], [30, 450], [31, 450]].map(([h, v]) => ({ t: END + h * HOUR, v }));
     assert.equal(atNow(diskOutlook([...run, ...reads], 700, twice), twice).left.kind, 'days', 'it went on after the first night and not after the second');
     // a forecast of less than a day by whole days still gives the hours
+    const early = (daysLow, daysHigh) => leftOf({ days: 3, daysLow, daysHigh, freeGb: 10, usable: true, rateDays: 7, gbPerDay: 3, measuredAt: new Date(END).toISOString() }, END).range;
+    assert.deepEqual([early(0, null), early(1, null), early(2, null), early(0, 9)], ['not before today', 'not before 1 day', 'not before 2 days', '0 to 9 days']);
     const both = leftOf({ days: 0, daysLow: 0, freeGb: 10, usable: true, measuredAt: new Date(END).toISOString(), lately: { days: 0.6, hours: 3, fresh: true } }, END);
     assert.deepEqual([both.kind, both.text], ['now', 'about 14 hours']);
     // an install that is done, before any day of it is over

@@ -117,6 +117,14 @@ const everyStep = () => ALL_CASES.flatMap((one) => [true, false].flatMap((localA
     return help.steps.concat(help.fallback ? help.fallback.steps : []).map((s) => s.text);
 })));
 
+test('no step and no advice says that a sign off works: the newest ones of visitors can fail while the check passes', () => {
+    const wall = playbooks.helpFor(incident('path', 'fault', 'wall', { state: 'silent' }), null).steps.map((s) => s.text), advice = ALL_CASES.map((one) => advisor.ruleAdvice(one).summary);
+    assert.ok(wall.length > 3 && advice.every(Boolean));
+    for (const text of [...everyStep(), ...wall, ...advice]) assert.doesNotMatch(text, /sign off as usual|can (still )?sign off|sign offs? .*\bworks?\b/i, text);
+    // "can go on" only after a sign off that somebody did just then
+    for (const text of [...everyStep(), ...wall].filter((one) => /can go on/.test(one))) assert.match(text, /^Do one sign off on a tablet yourself .*If it ends with the thank you page/, text);
+});
+
 test('no step tells staff to end a programme in Task Manager: the busy one may be a backup, an export or the kiosk itself', () => {
     // the adviser's steps are what the model reads and repeats in its own words, so they may not even mention closing
     for (const text of Object.values(advisor.ACTIONS)) assert.doesNotMatch(text, /\b(?:clos|end|kill|quit|terminat|stop)(?:e|ing|ed)?\b/i, text);

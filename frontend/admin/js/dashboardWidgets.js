@@ -50,7 +50,7 @@ const dashboardWidgets = (function () {
     // name -> { status: 'loading' | 'ok' | 'error', value, pending, at: when it last came back, failed: the last try failed }
     const held = {};
     let changed = () => {};
-    let signOff = null; // the sentence of the header button about the sign off checks ({ s, text, sub }), null before its first answer
+    let signOff = null; // what the header button says about the sign off checks ({ s, text, sub, real, came, checks, grey, unsaved }, maintenance.js mtPaintDot), null before its first answer
     let signedOut = false;
 
     async function request(name) {
@@ -238,18 +238,21 @@ const dashboardWidgets = (function () {
         const unread = inc !== 'error' ? (al === 'error' ? 'The alerts could not be read.' : '') : al === 'error' ? 'The incidents and the alerts could not be read.' : 'The incidents could not be read.';
         const since = oldSince(['incidents', 'alerts']), old = since ? ' These are from ' + clock(since) + ', newer ones could not be read.' : '';
         const incidents = needsIncidents().filter((i) => !i.calm), alerts = needsList(), p = signOff, bad = !!p && ['warn', 'fault', 'fixing'].includes(p.s);
-        const more = incidents.length + alerts.length - (incidents.length || !bad ? 1 : 0);
+        // real sign offs that are not saved come before any incident, like in the headline of Maintenance
+        const first = bad && (p.unsaved || !incidents.length);
+        const more = incidents.length + alerts.length - (first ? 0 : 1);
         const also = (more > 0 ? ' ' + more + ' more ' + (more === 1 ? 'thing needs' : 'things need') + ' you.' : '') + (unread ? ' ' + unread : '') + old;
-        const can = p && p.s !== 'off' ? p.text + ' ' : ''; // whether visitors can sign off, when the checks know it
-        if (incidents.length) return { tone: incidents[0].rank ? 'warn' : 'fault', text: incidents[0].title, sub: can + incidents[0].sub + '.' + also, id: incidents[0].id };
-        if (bad) return { tone: p.s === 'fault' ? 'fault' : 'warn', text: p.text, sub: (p.sub + also).trim(), id: '' };
-        if (alerts.length) return { tone: 'warn', text: alerts[0].title || 'Alert', sub: (alerts[0].message || '') + also };
+        const real = p && p.real ? p.real + ' ' : ''; // the newest sign offs of visitors, when the sentence does not say it: not saved, or not known
+        const can = (p && (p.s !== 'off' || p.grey) ? (p.checks || p.text) + ' ' : '') + real; // whether visitors can sign off, when the checks know it
+        if (incidents.length && !first) return { tone: incidents[0].rank ? 'warn' : 'fault', text: incidents[0].title, sub: (real ? can.trim() : can + incidents[0].sub + '.') + also, id: incidents[0].id };
+        if (first) return { tone: p.s === 'fault' ? 'fault' : 'warn', text: p.text, sub: ([p.sub, p.real].filter(Boolean).join(' ') + also).trim(), id: '' };
+        if (alerts.length) return { tone: 'warn', text: alerts[0].title || 'Alert', sub: [alerts[0].message, p && p.real].filter(Boolean).join(' ') + also };
         if (unread) return { tone: 'warn', text: unread, sub: can + 'Press Refresh to try again.' };
         const none = 'No open incident and no alert.' + (old || (needsIncidents().length ? ' What is still listed is being handled or was not found any more.' : ''));
         if (!p) return { tone: 'calm', text: none, sub: 'Reading the last sign off check.' };
         // not known is never green, and Maintenance says what to do about it
-        if (p.s === 'off') return { tone: 'calm', text: p.text, sub: p.sub.replace(' Press Check now to check again.', '') + ' ' + none, id: '' };
-        return { tone: old || p.s !== 'ok' ? 'calm' : 'ok', text: p.text, sub: none };
+        if (p.s === 'off') return { tone: 'calm', text: p.text, sub: (p.came ? p.came + ' ' + p.checks + ' ' : real) + (p.grey ? '' : p.sub.replace(' Press Check now to check again.', '') + ' ') + none, id: '' };
+        return { tone: old || p.s !== 'ok' ? 'calm' : 'ok', text: p.text, sub: real + none, ...(real ? { id: '' } : {}) };
     }
     // what earns each stamp of the Journey Passport
     const STAMP_HINTS = {
@@ -617,8 +620,8 @@ const dashboardWidgets = (function () {
                 const free = count(disk.totalGb) ? Math.max(0, count(disk.totalGb) - count(disk.lastUsedGb)).toFixed(0) + ' of ' + count(disk.totalGb).toFixed(0) + ' GB free' : '';
                 const read = (series.points || []).filter((p) => typeof p.disk === 'number'), used = read.map((p) => p.disk);
                 const tips = read.map((p) => Math.round(p.disk) + '% used|' + shortDate(p.t) + ', ' + clock(p.t));
-                // the rough range of the estimate, or at what speed it is
-                const range = !time || old ? '' : left.range ? ' (' + left.range + ')' : left.kind === 'days' ? '' : ' ' + left.brief;
+                // what came today and is over, the rough range of the estimate, or at what speed it is
+                const range = !time || old ? '' : left.came ? '. ' + left.brief : left.range ? ' (' + left.range + ')' : left.kind === 'days' ? '' : ' ' + left.brief;
                 return stat(it.size, head, (left.kind === 'none' ? 'the disk is not filling up' : left.kind === 'over' ? 'the estimated full date is over' : left.kind === 'due' ? 'the estimated full date is here' : 'until the disk is full') + range + (old ? ', ' + old : ''), used.length >= 2 ? line(used, 100, false, tips) : '', old ? '' : esc(free));
             }
         },
