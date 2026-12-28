@@ -420,7 +420,8 @@ function vaRenderSummary() {
 
     const folder = d.folder || {};
     document.getElementById('va-folder-fact').classList.toggle('is-problem', !!folder.problem);
-    vaSetText('va-folder-value', folder.failed ? 'Last test failed' : folder.problem ? 'Not usable' : folder.freeBytes === null || folder.freeBytes === undefined ? '–' : `${vaBytes(folder.freeBytes)} free`);
+    vaSetText('va-folder-value', folder.problem ? 'Not usable' : folder.freeBytes === null || folder.freeBytes === undefined ? '–' : `${vaBytes(folder.freeBytes)} free`);
+    if (folder.failed) vaSetText('va-folder-value', 'Last test failed');
     vaSetText('va-folder-hint', folder.problem || folder.path || '–', folder.path || '');
 
     const running = d.running;
