@@ -1285,7 +1285,7 @@ function mtBandExtra(v) {
         if (recent) {
             text = 'The latest check passed.';
             // v.note: the newest kiosk server check failed, which says more than who marked it
-            if (!busy) sub = v.note ? miEsc(v.note) : 'Marked as a false alarm by ' + miEsc(recent.verdict_by || 'a System Admin') + '. ' + sub;
+            if (!busy) sub = v.note ? miEsc(v.note) : (v.came ? 'The last fault was marked' : 'Marked') + ' as a false alarm by ' + miEsc(recent.verdict_by || 'a System Admin') + '. ' + sub;
         } else if (back) {
             // The sign off checks never stopped passing while only the kiosk server was down. That it answers again is only
             // said when the checks closed the incident: a person can close one while the server is still down
@@ -1300,7 +1300,7 @@ function mtBandExtra(v) {
             disk = typeof mtlDiskSoon === 'function' && mt.overview && !mt.overviewStale ? mtlDiskSoon(mt.overview.disk) : null;
             // the sentence stays while a check runs, only the small line then says what is going on
             if (disk && !v.came) text = v.text.replace(/\.$/, '') + ', but ' + disk.text + '.';
-            if (disk && !busy) sub = miEsc(disk.sub) + ' ' + sub;
+            if (disk && !busy) sub = miEsc(v.came ? 'The disk: ' + miLower(disk.sub) : disk.sub) + ' ' + sub;
         }
     }
     // an incident is open that the sentence does not name: the kiosk is closed, no tablet reports, or it is only a test. A list

@@ -300,6 +300,11 @@ test('a kiosk server incident that a person closed: the sign off that was not sa
     context.status = statusOf({ change: PATHS['the check passed'], open: OPEN.open, ages: TABLETS.online, saves: one.saves, server: SERVER['the kiosk server works'], wall: { state: 'off' }, incidents: [] });
     run('incidentsList = incidents; incidentsLoadedAt = clock.now; incidentsError = null; mt.overview = status; mt.failed = false; mt.checking = false; mt.stateReadAt = clock.now; mt.health = []; mt.subHtml = null; mtPaint();');
     assert.deepEqual([byId('mt-verdict').textContent, plain(byId('mt-verdict-sub').innerHTML)], [one.head, one.came + ' The sign off checks passed. Incident closed by mei after 57 min.']);
+    // marked as a false alarm: that is said about the fault, never about the sign off
+    Object.assign(context.incidents[0], { verdict: 'false-alarm', verdict_by: 'mei', verdict_at: iso(NOW - 3 * MIN) });
+    run('incidentsList = incidents; mt.subHtml = null; mtPaint();');
+    assert.deepEqual([byId('mt-verdict').textContent, plain(byId('mt-verdict-sub').innerHTML)], [one.head, one.came + ' The latest check passed. The last fault was marked as a false alarm by mei. 1 tablet is online. Checked 2 min ago.']);
+    context.incidents[0].verdict = null;
     // the checks closed it: that the server answers again stands in the same place
     context.incidents[0].closing.reason = 'quiet';
     run('incidentsList = incidents; mt.subHtml = null; mtPaint();');
