@@ -32,10 +32,10 @@ const NEWEST_SQL = `SELECT received_at, outcome, feedback_id, save_ms FROM submi
 //   unread  not known. why:
 //             clock    a time lies in the future
 //             read     there is too much saved feedback without a journey to read
-//             waiting  newer sign offs wait in memory, because the table did not take their journeys or their end is not known yet
+//             waiting  newer sign offs wait in memory: the table did not take their journeys, their end is not known yet, or nobody got an answer
 //             old      nothing in the table says that one was saved, and the last saved feedback is older than the table reaches back.
 //                      The clean up may have taken journeys, so fewer than 3 without a save are not all there were
-// held(from, to): how many wait there (unrecorded in trace/traceStore.js). run(sql, params) resolves to rows. savedAlone(from, to, run): the saved feedback that no journey belongs to (trace/bothSides.js)
+// held(from, to): how many wait there (unrecorded and unanswered in trace/traceStore.js). run(sql, params) resolves to rows. savedAlone(from, to, run): the saved feedback that no journey belongs to (trace/bothSides.js)
 async function read({ run, savedAlone, now, held = () => 0 }) {
     const rows = (await run(NEWEST_SQL, [])).map((row) => ({ t: new Date(row.received_at).getTime(), save: saveState(row) })).filter((row) => Number.isFinite(row.t));
     if (rows.length && rows[0].t > now + AHEAD_MS) return { state: 'unread', why: 'clock' };
@@ -104,7 +104,7 @@ const { now } = createRealSaves({
     recording: () => require('../trace/traceStore').tracingOn(),
     run: async (sql, params) => (await require('../../core/db').sidePool('twin-feed', 2).promise().query(sql, params))[0],
     savedAlone: (...args) => require('../trace/bothSides').savedAlone(...args),
-    held: (from, to) => require('../trace/traceStore').unrecorded(from, to)
+    held: (from, to) => ['unrecorded', 'unanswered'].reduce((sum, name) => sum + require('../trace/traceStore')[name](from, to), 0)
 });
 
 module.exports = { read, count, createRealSaves, now, NEWEST, NEWEST_SQL };

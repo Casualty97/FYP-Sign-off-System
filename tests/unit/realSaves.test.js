@@ -174,6 +174,16 @@ test('the page asks the server which journeys wait in memory', async () => {
     try {
         const { now } = require('../../backend/features/maintenance/realSaves');
         assert.equal((await now()).state, 'saved');
+        // one that nobody has answered: a second is nothing, more than 30 seconds is not known until it is answered
+        const { newTrace } = require('../../backend/features/trace/submissionTrace').createTracer({}, { now: () => Date.now() - ago });
+        let ago = 1000;
+        newTrace('main', null);
+        assert.equal((await now()).state, 'saved');
+        ago = 40000;
+        const hangs = newTrace('main', null);
+        assert.equal((await now()).why, 'waiting');
+        hangs.finish(400, false);
+        assert.equal((await now()).state, 'saved');
         require('../../backend/features/trace/traceStore').rowFor(new Date(Date.now() - 2 * MIN)); // it never gets a row
         assert.equal((await now()).why, 'waiting');
     } finally {

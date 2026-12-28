@@ -60,6 +60,7 @@ function createTracer(store = traceStore.store, { now = Date.now, tracingOn = tr
 
     function newTrace(server, source) {
         const steps = { received: now() };
+        const closed = traceStore.stillOpen(steps.received);
         const releasesBefore = releases;
         let feedbackId = null;
         let waitedBehind = null;
@@ -174,6 +175,7 @@ function createTracer(store = traceStore.store, { now = Date.now, tracingOn = tr
                 if (step === 'released') releases += 1;
             },
             finish(status, gone) {
+                closed();
                 if (finished || first) return;
                 finished = true;
                 ended = { status, gone };

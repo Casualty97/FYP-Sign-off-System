@@ -161,5 +161,14 @@ async function tryAgain() {
 // how many sign offs came in from one time to another (ms) that are not in the table, as far as this server knows
 const unrecorded = (from, to) => [...waiting].filter((entry) => !entry.note).map((entry) => entry.at).concat(lost).filter((at) => at >= from && at <= to).length;
 
-module.exports = { store, safely, reportOnce, tracingOn, rowFor, tryAgain, unrecorded, KEEP_DAYS, MAX_WAITING };
+// the sign offs that nobody has answered yet. One whose save hangs would be in no table and in no list
+const open = new Set();
+function stillOpen(at) {
+    const entry = { at };
+    open.add(entry);
+    return () => open.delete(entry);
+}
+const unanswered = (from, to) => [...open].filter(({ at }) => at >= from && at <= to).length;
+
+module.exports = { store, safely, reportOnce, tracingOn, rowFor, tryAgain, unrecorded, stillOpen, unanswered, KEEP_DAYS, MAX_WAITING };
 // <Jun Kai end>
