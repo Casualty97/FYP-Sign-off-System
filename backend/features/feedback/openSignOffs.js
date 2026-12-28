@@ -15,7 +15,7 @@ const traceContext = require('../../core/traceContext');
 const { answerText } = require('./formInput');
 
 const KEPT_MS = 15 * 60 * 1000;
-const SENDING_MS = 2 * 60 * 1000; // as long as a press of "Send the email" keeps the next one away
+const WAITS = { again: [1000, 5000, 15000], staff: 1000 }; // ms until the record of a second tap is read again: after an error, and while staff send
 const key = crypto.randomBytes(32);
 const open = new Map(); // hash of the visitor -> { words, visitorNumber, trace, commit, thanked }, commit from commitCheck.js follow()
 
@@ -62,19 +62,33 @@ function firstThanks({ entry }) {
     return true;
 }
 
-// Whether the first of these taps sends the thank you email, asked after its answer went out. Not when staff have sent it, or
-// are sending it now (sending: the ids of routes.js), or when that cannot be read. The page saves the photo again at every tap,
-// so the names in userData become those of the record
+// Whether the first of these taps sends the thank you email, asked after its answer went out. Not when staff have sent it or
+// the record is gone. While staff are sending it (sending: the ids of routes.js) this one waits, because their try can end
+// without an email. True puts the id into sending, and routes.js takes it out when the email has ended. A record that stays
+// unreadable is written down as an email that was not sent, so that staff can send it. The page saves the photo again at
+// every tap, so the names in userData become those of the record
 async function emailIsDue(id, userData, get, sending) {
-    const record = await new Promise((resolve, reject) => {
-        get('SELECT email_sent, photo_path, processed_photo_path FROM feedback WHERE id = ?', [id], (error, row) => (error ? reject(error) : resolve(row)));
+    const read = () => new Promise((resolve, reject) => {
+        get('SELECT email_sent, photo_path, processed_photo_path FROM feedback WHERE id = ?', [id], (error, row) => (error ? reject(error) : resolve({ row })));
     });
-    if (!record || Number(record.email_sent) || sending.has(id)) return false;
-    sending.add(id); // and staff cannot send it while this one is on its way
-    setTimeout(() => sending.delete(id), SENDING_MS).unref?.();
-    const nameOf = (file) => (file ? file.split('/').pop() : null);
-    Object.assign(userData, { photoId: nameOf(record.photo_path), processedPhotoId: nameOf(record.processed_photo_path) });
-    return true;
+    for (let errors = 0; ;) {
+        const { row, error } = await read().catch((reason) => ({ error: reason }));
+        if (error && errors === WAITS.again.length) {
+            const trace = traceContext.current();
+            traceContext.note(trace, 'email_start');
+            traceContext.note(trace, 'email_done', { success: false, refused: true }); // refused: not a fault of the mail server
+            throw error;
+        }
+        if (!error && (!row || Number(row.email_sent))) return false;
+        if (!error && !sending.has(id)) {
+            sending.add(id);
+            const nameOf = (file) => (file ? file.split('/').pop() : null);
+            Object.assign(userData, { photoId: nameOf(row.photo_path), processedPhotoId: nameOf(row.processed_photo_path) });
+            return true;
+        }
+        const ms = error ? WAITS.again[errors++] : WAITS.staff;
+        await new Promise((resolve) => { setTimeout(resolve, ms); });
+    }
 }
 
 // error: from withTransaction (core/db.js). A visitor number that could not be read is left out: null would be visitor 0.
@@ -89,5 +103,5 @@ function remember(userData, error) {
     error.later.end.then((answer) => { if (answer === 'saved') setTimeout(forget, KEPT_MS).unref(); else forget(); });
 }
 
-module.exports = { ALREADY_SAVED, askAgain, firstTry, firstThanks, emailIsDue, remember };
+module.exports = { ALREADY_SAVED, WAITS, askAgain, firstTry, firstThanks, emailIsDue, remember };
 // <Jun Kai end>

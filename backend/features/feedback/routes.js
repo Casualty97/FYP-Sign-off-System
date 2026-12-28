@@ -791,6 +791,7 @@ router.post('/submit-feedback', requestLimit.kioskForms, async (req, res) => {
             console.debug(`📧 Starting thank-you email for ${emailForLog(userData.email)}...`); // <Jun Kai/>
 
             setImmediate(async () => {
+                let wentOut = false; // <Jun Kai/>
                 try {
                     const emailResult = await emailService.sendThankYouEmail(
                         userData.name,
@@ -812,6 +813,7 @@ router.post('/submit-feedback', requestLimit.kioskForms, async (req, res) => {
                             treeLeafMessage: 'Your virtual leaf has been added to the RP Xperience Centre digital tree.'
                         }
                     );
+                    wentOut = emailResult.success; // <Jun Kai/>
 
                     if (emailResult.success) {
                         console.log(`✅ Thank-you email sent to ${emailForLog(userData.email)}`); // <Jun Kai/>
@@ -833,6 +835,8 @@ router.post('/submit-feedback', requestLimit.kioskForms, async (req, res) => {
                     }
                 } catch (emailError) {
                     console.error(`❌ Thank-you email exception:`, emailError.message);
+                } finally {
+                    if (result.entry) againIn(result.feedbackId, wentOut); // <Jun Kai/> a second tap: from now on staff can send it
                 }
             });
         }
@@ -906,6 +910,11 @@ router.post('/send-email', auth.requireAuth, async (req, res) => { // <Jun Kai/>
 // the mail server said, which can hold the address of the visitor
 const sendingAgain = new Set(); // the records whose email is on its way or went out in the last 2 minutes, so a second press or a second PC does not send another one
 const AGAIN_MS = 2 * 60 * 1000;
+// the email of this record has ended: one that failed can be sent again at once
+function againIn(id, wentOut) {
+    if (wentOut) setTimeout(() => sendingAgain.delete(id), AGAIN_MS).unref();
+    else sendingAgain.delete(id);
+}
 router.post('/feedback/:id/retry-email', auth.requireAuth, async (req, res) => {
     const refuse = (status, why) => res.status(status).json({ success: false, refused: true, error: `${why}, so nothing was sent.` });
     // <Jun Kai end>
@@ -1024,8 +1033,7 @@ router.post('/feedback/:id/retry-email', auth.requireAuth, async (req, res) => {
             });
         } finally {
             // <Jun Kai start>
-            if (wentOut) setTimeout(() => sendingAgain.delete(feedback.id), AGAIN_MS).unref();
-            else sendingAgain.delete(feedback.id);
+            againIn(feedback.id, wentOut);
             // <Jun Kai end>
         }
     });

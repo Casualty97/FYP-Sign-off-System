@@ -546,43 +546,86 @@ test('staff sent the email before the visitor tapped again: thanked, and no seco
     assert.deepEqual([again.status, kiosk.commits, kiosk.told, kiosk.mails.length], [200, 1, 1, 0]);
 });
 
-test('no second email either while staff are sending one, when the record is gone or when it cannot be read', async () => {
-    const { emailIsDue } = require('../../backend/features/feedback/openSignOffs');
-    const due = (row, sending = []) => emailIsDue(7, {}, (sql, [id], callback) => callback(row instanceof Error ? row : null, id === 7 ? row : null), new Set(sending));
-    const record = { email_sent: 0, photo_path: null, processed_photo_path: null };
-    assert.deepEqual([await due(record), await due(record, [8]), await due(record, [7]), await due(null)], [true, true, false, false]);
-    await assert.rejects(due(new Error('Connection lost')));
-
-    const kiosk = open();
+// a second tap that found its first try saved, and the button "Send the email" of staff for the same record
+async function secondTap(prepare = () => {}, options = {}) {
+    const kiosk = open(options);
     cut(kiosk);
     await signOff(kiosk);
     kiosk.look = HERE;
     await until(() => kiosk.table.length);
-    kiosk.answer = (sql) => (/^SELECT email_sent, photo_path/.test(sql) ? new Error('Connection lost') : undefined);
-    assert.deepEqual([(await signOff(kiosk)).status, kiosk.told, kiosk.mails.length], [200, 1, 0]);
+    const [id] = kiosk.looks;
+    kiosk.record = (sql) => (/^\s*SELECT f\.\*, u\.name/.test(sql) ? [{ id, name: 'Siti', email_encrypted: kiosk.auth.encryptEmail(EMAIL), created_at: new Date(), metadata: '{}' }] : undefined);
+    kiosk.answer = kiosk.record;
+    kiosk.press = () => request(kiosk, 'POST', `/api/feedback/feedback/${id}/retry-email`, { body: {}, session: { user: { id: 1, username: 'staff', role: 'IT_staff' } } });
+    Object.assign(require('../../backend/features/feedback/openSignOffs').WAITS, { again: [5, 5], staff: 5 });
+    await prepare(kiosk);
+    assert.equal((await signOff(kiosk)).status, 200);
+    return kiosk;
+}
+
+test('a second tap while staff are sending the email waits for the end of that: none after one that went out, and one after one that did not', async () => {
+    const { emailIsDue, WAITS } = require('../../backend/features/feedback/openSignOffs');
+    const before = { ...WAITS };
+    WAITS.staff = 5;
+    for (const [sent, due] of [[1, false], [0, true]]) {
+        const record = { email_sent: 0, photo_path: null, processed_photo_path: null }, sending = new Set([7, 8]);
+        let end;
+        const answer = emailIsDue(7, {}, (sql, [id], callback) => callback(null, id === 7 ? record : null), sending).then((is) => { end = is; });
+        await new Promise((resolve) => setTimeout(resolve, 40));
+        assert.equal(end, undefined, 'it waits');
+        record.email_sent = sent;
+        sending.delete(7);
+        await answer;
+        assert.deepEqual([end, sending.has(7)], [due, due]);
+    }
+    assert.equal(await emailIsDue(7, {}, (sql, values, callback) => callback(null, null), new Set()), false, 'the record is gone');
+    Object.assign(WAITS, before);
 });
 
-test('staff press "Send the email" while the email of a second tap is on its way: refused, one email, and free again after 2 minutes', async (t) => {
-    const kiosk = open();
-    cut(kiosk);
-    await signOff(kiosk);
-    kiosk.look = HERE;
-    await until(() => kiosk.table.length);
-    assert.equal((await signOff(kiosk)).status, 200);
-    const [id] = kiosk.looks;
-    kiosk.answer = (sql) => (/^\s*SELECT f\.\*, u\.name/.test(sql) ? [{ id, name: 'Siti', email_encrypted: kiosk.auth.encryptEmail(EMAIL), created_at: new Date(), metadata: '{}' }] : undefined);
-    const press = () => request(kiosk, 'POST', `/api/feedback/feedback/${id}/retry-email`, { body: {}, session: { user: { id: 1, username: 'staff', role: 'IT_staff' } } });
-    const pressed = await press();
-    assert.deepEqual([pressed.status, pressed.body.refused, kiosk.mails.length], [409, true, 1]);
+test('the record cannot be read before the email of a second tap: it is asked again, and then staff can send it', async () => {
+    let fails = 2;
+    const once = await secondTap((kiosk) => { kiosk.answer = (sql) => (/^SELECT email_sent, photo_path/.test(sql) && fails-- > 0 ? new Error('Connection lost') : kiosk.record(sql)); });
+    await until(() => once.table[0].email_state === 'sent');
+    assert.equal(once.mails.length, 1);
 
-    const { emailIsDue } = require('../../backend/features/feedback/openSignOffs');
+    const never = await secondTap((kiosk) => { kiosk.answer = (sql) => (/^SELECT email_sent, photo_path/.test(sql) ? new Error('Connection lost') : kiosk.record(sql)); });
+    await until(() => never.table[0].email_state === 'failed');
+    assert.deepEqual([never.told, never.mails.length, never.table[0].email_ms], [1, 0, 0], '0 ms: the mail server had no part in it');
+    assert.deepEqual([(await never.press()).status, never.mails.length], [200, 1]);
+});
+
+test('staff press "Send the email" while the email of a second tap is on its way: refused until it has ended, however long that takes', async () => {
+    for (const works of [true, false]) {
+        let end;
+        const kiosk = await secondTap((k) => { k.mailing = () => new Promise((resolve, reject) => { end = works ? resolve : () => reject(new Error('421 busy')); }); });
+        await until(() => end);
+        kiosk.table[0].email_state = null; // a kiosk whose rows cannot be written
+        const pressed = await kiosk.press();
+        assert.deepEqual([pressed.status, pressed.body.refused, kiosk.mails.length], [409, true, 1]);
+        kiosk.mailing = null;
+        end();
+        await settle();
+        kiosk.table[0].email_state = null;
+        assert.deepEqual([(await kiosk.press()).status, kiosk.mails.length], works ? [409, 1] : [200, 2], 'after one that went out not for 2 minutes, after one that failed at once');
+    }
+});
+
+test('the email of a second tap is waited for as long as it takes, and 2 minutes more', async (t) => {
+    let end;
+    const kiosk = await secondTap((k) => { k.mailing = () => new Promise((resolve) => { end = resolve; }); });
+    await until(() => end);
+    kiosk.mailing = null;
     t.mock.timers.enable({ apis: ['setTimeout'] });
-    const sending = new Set();
-    assert.equal(await emailIsDue(7, {}, (sql, values, callback) => callback(null, { email_sent: 0 }), sending), true);
-    t.mock.timers.tick(119999);
-    assert.equal(sending.has(7), true);
-    t.mock.timers.tick(1);
-    assert.equal(sending.has(7), false);
+    const wait = async (ms) => { t.mock.timers.tick(ms); for (let i = 0; i < 50; i++) await new Promise(setImmediate); };
+    await wait(3 * 60000);
+    const status = async () => { kiosk.table[0].email_state = null; return (await kiosk.press()).status; }; // a kiosk whose rows cannot be written
+    assert.equal(await status(), 409, 'still on its way after 3 minutes');
+    end();
+    await wait(0);
+    await wait(119999);
+    assert.equal(await status(), 409);
+    await wait(1);
+    assert.equal(await status(), 200);
 });
 
 test('a second tap while the thank you email is switched off: staff can send one at once', async () => {
