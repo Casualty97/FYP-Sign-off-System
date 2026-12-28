@@ -184,7 +184,6 @@ function Invoke-Export {
         if ($changed.Gone) { Write-Bad "$($changed.Gone) of the copy were deleted on this kiosk during the export. The new PC would have them again, so nothing was exported. Run export-data.cmd again"; return $ExitRefused }
         $whole = $true
         Move-File $half $OutFile
-        $half = $null
         $mb = [Math]::Round((Get-Item -LiteralPath $OutFile).Length / 1MB, 1)
         Write-Ok "$OutFile ($mb MB)"
 

@@ -240,6 +240,7 @@ exit 0
     Test-That 'the copy took a minute and the count another one: both times are the ones before that' ($up -eq '2026-12-28 10:00:00' -and (Test-Said 'every sign off*until now (10:01:00) is in the file')) "$up, $($said -join ' / ')"
     $said.Clear(); $import = Open-ImportFile $out
     Test-That 'the import on the new PC shows the same time' ($up -and (Test-Said "*sign offs up to $up. Later ones on the old PC are not in it*")) ($said -join ' / ')
+    Test-That 'the file says which folder backend\data had on the old PC' ($import.Manifest.data -eq (Join-Path $app 'backend\data')) "$($import.Manifest.data)"
     Test-That 'the zip of an archive came along, and the half zip of one that was cut off did not' ((Test-Path (Join-Path $import.Content 'backend-data\archives\in.zip')) -and -not (Test-Path (Join-Path $import.Content 'backend-data\archives\cut.zip.partial'))) 'another list of files'
     $manifest = Join-Path $import.Content 'manifest.json'
     Write-JsonFile $manifest (Read-JsonFile $manifest | Select-Object * -ExcludeProperty copied)
@@ -264,6 +265,7 @@ exit 0
     Test-That 'no export while an archive runs: nothing is copied and an older file stays' ($code -eq 3 -and $dumped -eq 0 -and $made -eq 'old' -and -not $left -and (Test-Said 'an archive of visitor data is running*so nothing was exported. Try again when it has finished')) "exit $code, $made, $left, $($said -join ' / ')"
     foreach ($case in @(@{ Name = 'started and ended after the copy of the database'; afterDump = { $world.archives += Get-Run 2 'done' } }, @{ Name = 'started while the files were copied and still runs'; whileCopied = { $world.archives = @($file, (Get-Run 2 'running' 'held')) } }, @{ Name = 'was the first one after the list was emptied'; afterDump = { $world.archives = @((Get-Run 1 'done')) } },
         @{ Name = 'was cut off, and the kiosk ended it during the export'; World = @{ archives = @($file, (Get-Run 2 'deleting')) }; afterDump = { $world.archives[1].status = 'done' } },
+        @{ Name = 'worked from the first to the last moment, and the first question got no answer'; World = @{ down = 1; archives = @($file, (Get-Run 2 'running' 'held')) } },
         @{ Name = 'ran while the first question got no answer'; World = @{ down = 1 }; afterDump = { $world.archives += Get-Run 2 'done' } })) {
         $name = $case.Name; $case.Remove('Name'); $code = Invoke-Try $case
         Test-That "no export when an archive $name" ($code -eq 3 -and $made -eq 'old' -and -not $left -and (Test-Said 'an archive of visitor data ran during the export*so nothing was exported. Try again when it has finished')) "exit $code, $made, $left, $($said -join ' / ')"
@@ -317,7 +319,7 @@ exit 0
 
     foreach ($breaks in @('*robocopy.exe', $Tar)) {
         $code = Invoke-Try @{ breaks = $breaks }
-        Test-That "$(Split-Path $breaks -Leaf) cannot do its work: no file" ($code -eq 1 -and $made -eq 'old' -and -not $left) "exit $code, $made, $left"
+        Test-That "$(Split-Path $breaks -Leaf) cannot do its work: no file, and the reason" ($code -eq 1 -and $made -eq 'old' -and -not $left -and (Test-Said '*could not *(*exit code 9)')) "exit $code, $made, $left, $($said -join ' / ')"
     }
     $code = Invoke-Try @{ renameFails = 'yes' }
     Test-That 'the new file cannot get its name: the older one is still there' ($code -eq 1 -and $made -eq 'old' -and -not $left) "exit $code, $made, $left"
@@ -379,7 +381,10 @@ exit 0
     $load = $ast.Find({ param($n) $n -is [Management.Automation.Language.IfStatementAst] -and $n.Extent.Text -match '^if \(\$Import\) \{\s+Restore-KioskDatabase' }, $true)
     $done = New-Object Collections.ArrayList
     function Restore-KioskDatabase { [void]$done.Add('database') }
-    function Import-DataFiles { [void]$done.Add('files'); [IO.File]::WriteAllText((Join-Path $new 'backend\data\archives\came.zip'), '12345') }
+    function Import-DataFiles { # somebody made a second copy of the zip on the old PC
+        [void]$done.Add('files'); [void](New-Item -ItemType Directory -Force -Path (Join-Path $new 'backend\data\archives\second'))
+        foreach ($d in @('', 'second\')) { [IO.File]::WriteAllText((Join-Path $new "backend\data\archives\$($d)came.zip"), '12345') }
+    }
     $Import = [pscustomobject]@{ Content = $dir; Manifest = [pscustomobject]@{ data = 'C:\Old\app\backend\data' } }; $new = $app; $app = Join-Path $dir 'installed\app'
     $world = @{ archives = @((Get-Archive 1 $old 'came.zip' 5)) }; . ([scriptblock]::Create($load.Extent.Text))
     Test-That 'a new install loads the database and the files, and then writes the folder that they have after the install' (($done -join ',') -eq 'database,files' -and $world.asked -like "*UPDATE*0x$(Get-Hex ((Join-Path $app 'backend\data') + '\archives')) *IN (1)*") "$done $($world.asked)"
