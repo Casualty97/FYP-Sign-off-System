@@ -102,6 +102,8 @@ function cleaned(args) {
 const onPurpose = new Set();
 let active = null;
 
+// The code of an error stands behind its stack, where a kept line is cut off, so it is kept beside the line. Nothing else of an error is: it can hold a login or a visitor
+const isCode = (value) => typeof value === 'string' && /^[A-Z][A-Z0-9_]{2,60}$/.test(value); const codesOf = ({ code, responseCode: number, fatal }) => ({ ...(isCode(code) && { code }), ...(Number.isInteger(number) && number >= 100 && number <= 999 && { responseCode: number }), ...(fatal === true && { fatal }) });
 function eventFile(processName, dir = LOG_DIR) {
     return path.join(dir, `app-events-${processName}.jsonl`);
 }
@@ -126,7 +128,7 @@ function captureEvents(processName, { dir = LOG_DIR, maxBytes = 5 * 1024 * 1024 
         if (typeof args[0] === 'string' && args[0].startsWith(SKIP_PREFIX)) return;
         try {
             const message = withoutVisitor(util.format(...args)).slice(0, MAX_MESSAGE_CHARS);
-            const line = `${JSON.stringify({ at: new Date().toISOString(), process: processName, level, message })}\n`;
+            const line = `${JSON.stringify({ at: new Date().toISOString(), process: processName, level, message, ...codesOf(args.find((arg) => arg instanceof Error || typeof arg?.code === 'string') || { code: args.find((arg) => isCode(arg) && (Object.hasOwn(require('os').constants.errno, arg) || /^(?:ER|PROTOCOL)_/.test(arg))) }) })}\n`;
             if (size >= maxBytes) {
                 // one older file is kept; when the rename fails the file just grows and the rename is tried again next time
                 try { fs.renameSync(file, `${file}.1`); size = 0; } catch { /* ignore */ }
@@ -176,5 +178,5 @@ function emailForLog(value) {
     return `${text.slice(0, Math.min(2, at))}***${text.slice(at)}`;
 }
 
-module.exports = { setupLogging, captureEvents, keep, onPurpose, eventFile, withoutVisitor, forLog, emailForLog };
+module.exports = { setupLogging, captureEvents, keep, onPurpose, eventFile, withoutVisitor, withoutEmails, codesOf, forLog, emailForLog };
 // <Jun Kai end>
