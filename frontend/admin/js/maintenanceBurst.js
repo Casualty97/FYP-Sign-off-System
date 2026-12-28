@@ -53,7 +53,7 @@ const maintenanceBurst = (() => {
         const parts = (some) => ({ next: '', found: '', all: '', note: '', ...some });
         if (!burst.step) return parts({ found: '<h4>What was found</h4>' + view.flag + (kinds.length ? '<h5>The error lines</h5>' + linesHtml(kinds, false, more) : '') });
         // the lines of no part stand first in notKnown. Their step goes there, so that the panel names them once
-        const unknown = list(burst.others).find((o) => o.part === null), same = (o) => (o.button || {}).kind === 'file' && (burst.step.button || {}).kind === 'file', link = (o) => (view.late || same(o) ? null : o.button);
+        const unknown = list(burst.others).find((o) => o.part === null), same = (o) => ['file', 'again'].includes((o.button || {}).kind) && (burst.step.button || {}).kind === o.button.kind, link = (o) => (view.late || same(o) ? null : o.button);
         const after = (o) => (view.late ? '' : same(o) ? 'Your next step is the right one for this too.' : o.button ? 'After your next step: ' + lower(says(o.step, o.admin, view.admin)) : o.step);
         const rows = [...list(burst.others).filter((o) => o !== unknown).map((o) => ['clock', 'lead', o.found, after(o), link(o)]),
             ...list(burst.notKnown).map((n, i) => ['minus', 'unknown', 'Not known: ' + lower(n.what) + '.', miUpper(n.why) + '.' + (unknown && !i ? ' ' + after(unknown) : ''), unknown && !i ? link(unknown) : null])];

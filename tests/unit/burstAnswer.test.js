@@ -8,12 +8,12 @@ const { ofRow, WORDS } = require('../../backend/features/email/state');
 const MIN = 60000, NOW = Date.parse('2026-12-28T06:00:00Z'), GB = 1024 ** 3, ago = (m) => NOW - m * MIN; // 2:00 pm in Singapore
 const kind = (part, count, m, code = null) => ({ line: `about ${part}`, count, part, at: ago(m), code });
 // the facts: lines of these kinds, a login that worked a minute ago, a quick database, room on the drive and nothing else open
-// and a sign off that was saved just now
-const SAVED = { state: 'saved', n: 0, warns: false, savedAt: NOW, failedAt: null, shut: false, trial: { state: null, at: null, savedAt: null } };
+// and a sign off that was saved 2 minutes ago
+const SAVED = { state: 'saved', n: 0, warns: false, savedAt: ago(2), failedAt: null, shut: false, trial: { state: null, at: null, savedAt: null } };
 function answer(kinds, { mail = 'ready', login = 1, half = 'login', first, last = first, left = 0, staffAt = 0, ...facts } = {}) {
-    const about = kinds.find((k) => k.part === 'email'), total = kinds.reduce((n, k) => n + k.count, 0);
-    return answerFor({ now: NOW, closed: false, checking: false, running: false, tries: [], tests: [], saves: SAVED, test: null, db: { ms: 12, at: ago(0) }, free: 212 * GB, open: { mail: null, database: null, disk: null }, sent: { first: first ? ago(first) : null, last: last ? ago(last) : null },
-        failed: { count: left, sure: left, newest: left ? 812 : null, waits: null, way: null }, email: mail.why ? mail : { ...ofRow({ status: 'warn', summary: WORDS[mail] }), at: ago(login) },
+    const about = kinds.find((k) => k.part === 'email'), total = kinds.reduce((n, k) => n + k.count, 0), outs = [first, last].filter(Boolean).map(ago);
+    return answerFor({ now: NOW, closed: false, checking: false, running: false, tries: [], tests: [], saves: SAVED, test: null, db: { ms: 12, at: ago(0) }, free: 212 * GB, open: { mail: null, database: null, disk: null }, sent: { first: outs[0] ?? null, again: outs.find((t) => t > about?.at) ?? null, last: outs[1] ?? null }, address: [], noneTaken: false, run: { at: null, faults: [] },
+        failed: { count: left, sure: left, newest: left ? 812 : null, waits: null, way: null }, email: mail.why ? mail : { ...ofRow({ status: 'warn', summary: WORDS[mail] }), at: ago(login), seenAt: ago(login) },
         lines: { total, from: ago(5), to: NOW, kinds, email: about ? { at: about.at, line: about.line, half, code: about.code, staffAt } : null, failedLoginAt: null }, ...facts });
 }
 const mail = (count, m, code) => kind('email', count, m, code), db = (count, m) => kind('database', count, m), none = (count) => kind(null, count, 1), what = (list) => list.map((one) => one.what);
@@ -117,14 +117,14 @@ test('the database is asked about emails only when lines are about the email, an
     const quiet = reads([EVENT('error', 'x', 1)]), mails = reads([EVENT('error', 'Error details: x', 1, 'EAUTH')]), span = (m) => [new Date(ago(m)), new Date(NOW)];
     await quiet.ask(); await mails.ask();
     assert.deepEqual(quiet.asked.map(([name]) => name).sort(), ['free', 'open', 'ping']);
-    assert.deepEqual(Object.fromEntries(mails.asked.filter(([, given]) => given)), { sent: [span(20)[0], ...span(20)], failed: [span(35.5)[0], ...span(25).reverse(), span(35.5)[0]], tries: span(20) });
+    assert.deepEqual(Object.fromEntries(mails.asked.filter(([, given]) => given)), { sent: [span(1)[0], span(1)[0], ...span(25)], failed: [span(35.5)[0], ...span(25).reverse(), span(35.5)[0]], tries: span(1 + 2 / 60) });
 });
 test('an incident that opened again still knows the emails of its first time', async () => {
     const events = [EVENT('error', 'x', 3, 'PROTOCOL_CONNECTION_LOST'), EVENT('error', 'Error details: x', 70, 'EAUTH')], asked = {}, rows = async (sql, params) => ((asked[sql] = params), sql === SENT_SQL ? [{ first: null, last: new Date(ago(60)) }] : sql === FAILED_SQL ? [812, 811].map((id) => ({ id, feedback_id: id, email_state: 'failed', outcome: 'saved', server: 'main', received_at: new Date(ago(70)), committed_at: null })) : []);
     const burst = createBurst({ now: () => NOW, events: () => events, traced: () => true, login: async () => {}, ping: async () => 12, free: async () => GB, open: async () => [], test: () => null, mail: () => ({ ...ofRow({ status: 'warn', summary: WORDS.ready }), at: ago(1) }), rows, saves: async () => SAVED, run: () => null, shut: () => false });
     const said = await burst.forIncident({ id: 1, detector: 'logs', kind: 'burst', status: 'open', evidence: {}, opened_at: new Date(ago(75)) }, [['opened', 75], ['resolved', 50], ['reopened', 9]].map(([type, m], id) => ({ id, type, at: new Date(ago(m)).toISOString() })));
     assert.deepEqual([said.row, said.step.text.slice(0, 17), said.others[0].part], [4, 'Open sign off 812', 'database']);
-    assert.deepEqual([asked[SENT_SQL], asked[FAILED_SQL], asked[TRIES_SQL]].map((params) => params.map((t) => (NOW - t) / MIN)), [[9, 75, 0], [90.5, 0, 80, 90.5], [9, 0]], 'that others went out says something only since it opened again');
+    assert.deepEqual([asked[SENT_SQL], asked[FAILED_SQL], asked[TRIES_SQL]].map((params) => params.map((t) => (NOW - t) / MIN)), [[9, 70, 80, 0], [90.5, 0, 80, 90.5], [9 + 2 / 60, 0]], 'that others went out says something only since it opened again');
     const gone = (left) => answer([db(9, 3)], { mail: 'not-set-up', left, lines: { total: 9, from: ago(3), to: ago(3), kinds: [db(9, 3)], email: { at: ago(70), line: 'x', half: 'login', code: null, staffAt: 0 }, failedLoginAt: null } });
     assert.deepEqual([gone(0).step.text, gone(2).step.text.slice(0, 4)], ['Nothing to repair.', 'Open'], 'no mail account and no email that waits');
 });
