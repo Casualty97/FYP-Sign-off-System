@@ -699,7 +699,7 @@ Phone 390 x 844, light
 
 "Needs you" said 5 and showed three or four rows, and the free disk space was cut or missing. Now more rows fit, a last line says how many are not shown, and the free space stands under the chart in a low card. The five open things are test values.
 
-**The comparison:** The new page was preferred in every window where the two differ. At 1920 px they are the same.
+**The comparison:** The new page was preferred in every window where the rows or the free space differ. At 1920 px the two are the same. The disk card on a phone was a tie, so it stays as it is today.
 
 **The branch:** `look/dashboard-narrow-window`
 

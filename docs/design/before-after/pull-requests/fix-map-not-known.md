@@ -1,32 +1,35 @@
-Title: fix(maintenance): say "Not known" on the map while the server gives no answer
+Title: fix(admin): every page says "Not known" while the server gives no answer
 
-## What changed
+## What changes
 
-When the server stopped answering, the line at the top of the Maintenance page said so within seconds. But the boxes of the map and the parts of the live twin stayed green with the last answer of System Health, for up to 80 seconds.
+When the server stopped answering, the line at the top of Maintenance said so. But the map, the live twin and the Dashboard went on showing old answers in green, as if they were from now.
 
-- Every box that a check watches now says "Not known" from the same moment as the line at the top. The same is true when the last answer is older than 3 minutes, for example after the laptop slept.
-- One lost request does not empty the map.
-- When the server answers again, the page asks for the status and System Health at once, so the map is right after about 4 seconds.
-- Archive and Pledgeboard still say "Not monitored", because no check watches them.
+- **Map and live twin:** every box that a check watches says "Not known" from the same moment as the line at the top. The admin server says "Not answering" in both, in the same grey as the header. It is not red, because the page cannot tell a server that is down from its own network that is down. When its answers are errors it says "Not known".
+- **The panel of a box** says "Not known" too. Before it said "Nothing flagged. Its last check passed."
+- **Recent activity** says "Could not be read just now." and no longer "Nothing yet."
+- **Dashboard:** the cards Kiosk and System status say "Not known", with the time of the last answer. A request that hangs is given up.
+- **The header button** is not painted green again from the state before the silence, also after a page change and in a second silence. When the server is back, the header asks for the new state. On main it could show an old green for up to 42 seconds. No old answer says any more that the database answers.
+- One lost request does not empty the map. When the server answers again, the pages ask at once and are right again after a few seconds.
 
-Measured with a real server that was stopped: the untrue green stood for 52.4 seconds before and for 2.8 seconds now, which is as long as the line at the top needs.
+A database that does not answer is not part of this. The branch `fix/outage-told-in-time` is about that. Both change neighbouring lines in `maintenance.js` and its test, so the second one to be merged has two small conflicts. Both sides stay.
 
-## How I tested it
+## How it was checked
 
-- Unit tests in `tests/unit/maintenancePageRuns.test.js` and `tests/unit/maintenanceTwinPlan.test.js`. Each of the 31 rules of the change was taken out once, and a test failed each time.
-- The whole unit suite: 4620 passed, 2 skipped, none failed.
-- A helper who had built nothing compared the pictures without knowing which side is new, and called the new side clearly more honest in every window. (The frame of the Tree wall box was made plain after that.)
+- Unit tests in `tests/unit/maintenancePageRuns.test.js`, `tests/unit/maintenanceTwinPlan.test.js` and the new `tests/unit/dashboardSilentServer.test.js`. The tests for the new rules fail on main. Each rule was taken out once, and a test failed each time.
+- The whole unit suite passes: 5899 pass, 0 fail.
+- On a running copy with the network of the browser switched off, with the admin server frozen and with the admin server stopped: every box is grey after 8 to 16 seconds, and none is red. When the network or a frozen server came back, all was right again within 1 second.
+- On a running copy with the real server behind a proxy that refuses, holds or cuts the answers: three silences in a row, a page change in the silence, Refresh in the silence and a slow list of faults. All of them are right now.
+- A helper who had built nothing tried to break it, with crafted answers and 180 random silences. What it found in this change is repaired. In the random silences main showed a green box under "the server did not answer" for a long time, the new page only for a moment.
+- Another helper compared 27 pairs of pictures without knowing which side is new. It preferred the new side in all 25 pairs that differ, because the old side says "Running" and "3 online" under a line that says the server did not answer.
+- Pictures before and after: branch `design/before-after`, folder 8.
+- The full CI run with the scope everything passed. Code scanning has the same open alerts as main, none is new.
 
-Known and not changed here, because other files hold it:
+## Not covered
 
-- "Recent activity" still says "Nothing yet." while nothing could be read (`maintenanceIncidents.js`, line 204).
-- The panel of a box says "Nothing flagged. Not checked." in that time (`miPartView` in the same file).
-- In the live twin the admin server is red with "Not answering", on the map it says "Not known". An older test holds the words of the twin.
-
-## Test Specification
-
-None, because no test case describes the page while the server is silent.
-
-## Docs
-
-Updated `docs/features/maintenance.md` (the boxes of the map).
+- When the answers are errors, the Dashboard keeps the last state and says from when it is, as before.
+- When only the status is missing and everything else answers, an empty list of faults can still say "Nothing yet".
+- In rare mixes of lost and late answers the header or the map can stay grey longer than before, up to 53 seconds in one case made by hand. It is never green by mistake there.
+- With an open incident, the box says "Not known" while the panel behind it still says "Fault found".
+- While somebody edits the Dashboard, its cards are not read again, as before.
+- The page looks duller while the server is silent, because the green that was not true is gone.
+- A real Windows PC, Firefox and Safari were not checked.
