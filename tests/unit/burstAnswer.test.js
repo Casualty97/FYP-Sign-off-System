@@ -41,11 +41,11 @@ test('the answer of a refused login, with everything in it', () => {
 });
 test('the words about emails follow what went out and what did not', () => {
     const say = (kinds, given) => { const { row, found, reason, works, step } = answer(kinds, given); return [row, found, reason, works, step.text]; }, OLD = [mail(9, 4)], FRESH = [mail(9, 1, 'EMESSAGE 552')], SENT = 'An email went out again at 1:58 pm.';
-    assert.deepEqual(say(OLD, { first: 2, left: 2 }), [4, `${SENT} 2 visitor emails did not go out.`, 'An email went out after the newest error about the email (1:56 pm). Emails that failed are not sent again by themselves.',
+    assert.deepEqual(say(OLD, { first: 2, left: 2 }), [4, `${SENT} 2 visitor emails did not go out.`, 'All 9 errors are about the email. An email went out after the newest error (1:56 pm). Emails that failed are not sent again by themselves.',
         'You see that it worked when no failed visitor email is left.', 'Open sign off 812 and press "Send the email again". Then do the same for the other one.']);
     assert.match(say(OLD, { first: 2, left: 5 })[4], /the other 4\.$/);
     assert.match(say(OLD, { first: 2, left: 1 }).join(' '), /1 visitor email did not go out.*again"\.$/);
-    assert.deepEqual([say(OLD, { first: 2 })[2], say(OLD, { first: 2 })[4]], ['An email went out after the newest error about the email (1:56 pm).', 'Nothing to repair.']);
+    assert.deepEqual([say(OLD, { first: 2 })[2], say(OLD, { first: 2 })[4]], ['All 9 errors are about the email. An email went out after the newest error (1:56 pm).', 'Nothing to repair.']);
     assert.deepEqual(['not-sent', 'ready'].map((state) => say(OLD, { mail: state, first: 0.5 })[4]), ['Nothing to repair.', 'Nothing to repair.'], 'what the mail check said before the email went out is over');
     assert.match(say(OLD, { mail: 'not-sent', first: 2 })[4], /Send test/);
     assert.deepEqual([{ first: 2 }, { mail: 'not-sent' }, {}].map((given) => say(FRESH, { half: 'email', ...given })[1].split('but ')[1]), ['the newest email did not go out.', 'the newest visitor emails did not go out.', 'emails do not go out.']);
@@ -57,8 +57,8 @@ test('the words about emails follow what went out and what did not', () => {
 });
 test('the newest try decides which email is named, and a test email that went out is no failure', () => {
     const OLD = [mail(9, 4, 'EMESSAGE 552')], found = (given) => { const a = answer(OLD, { half: 'email', left: 4, ...given }); return [a.row, a.found, a.step.after && a.step.after.id]; };
-    assert.deepEqual(found({ tries: [test812(3)], test: { ok: false, at: ago(1) } }), [6, 'The mail server accepts the login, but the test email did not go out.', 812]);
-    assert.deepEqual(found({ tries: [test812(1, 'email', 700), test812(3)], test: { ok: false, at: ago(2) } }), [6, 'The mail server accepts the login, but the email of sign off 700 did not go out.', 700]);
+    assert.deepEqual(found({ tries: [test812(3)], test: { ok: false, at: ago(1) } }), [6, 'The mail server accepts the login of the kiosk, but the test email did not go out.', 812]);
+    assert.deepEqual(found({ tries: [test812(1, 'email', 700), test812(3)], test: { ok: false, at: ago(2) } }), [6, 'The mail server accepts the login of the kiosk, but the email of sign off 700 did not go out.', 700]);
     assert.equal(found({ test: { ok: true, at: ago(2) } })[0], 7);
 });
 test('who can do a step, which line belongs to it, and when its fact was read', () => {
