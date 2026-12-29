@@ -318,6 +318,43 @@ function createRunner(overrides = {}) {
         const began = seen && seen.since <= record.lastFailedAt && (seen.since >= record.since || seen.times > 1); // one that came and went began before the checks counted it
         return began && seen.until > record.lastFailedAt && seen.until <= record.until ? seen : null;
     }
+    const LEFT_MS = 30 * 1000;
+    const LAST_ASK_MS = 6 * 1000; // the last failed question of a stretch came at most so long before the first good one
+    const awayMsOf = (stretches) => stretches.reduce((ms, [from, to]) => ms + to - from, 0);
+    // Part of an outage: only the stretches in left, [[from, to]] in ms. cut: how many failed checks lie in them nobody counted
+    function partOf(record, left, cut = true) {
+        const since = left[0][0], until = left[left.length - 1][1];
+        return {
+            ...record, since, until, lastFailedAt: Math.min(Math.max(record.lastFailedAt, since), until), cut, stretches: left,
+            times: Math.max(left.length, (record.times || 1) - (record.stretches || left).length + left.length), awayMs: awayMsOf(left)
+        };
+    }
+    // A sign off that was saved while the checks got no answer proves that the database worked then: they use other connections than a
+    // sign off does. So one that came after the last failed question is the end of the outage. An earlier one cuts it, and what is
+    // left then counts from half a minute on: a shorter time can lie between two sign offs of a database that works. In one that
+    // came and went only the last part counts, because its times can be long ones in which nobody asked. null: nothing is left.
+    // savesKnown: false when the sign offs cannot be read, so nobody knows whether one was saved in that time
+    async function withoutSaves(record) {
+        const { since, until } = record;
+        let saved;
+        try {
+            saved = (await all('SELECT created_at FROM feedback WHERE created_at > ? AND created_at < ? ORDER BY created_at', [new Date(since), new Date(until)])).map((row) => new Date(row.created_at).getTime());
+        } catch (error) {
+            if (outageTracker.notThrough(error)) throw error;
+            return { ...record, savesKnown: false };
+        }
+        const stretches = record.stretches || [[since, until]];
+        let cut = false;
+        const left = stretches.flatMap(([from, to]) => {
+            const failed = to < until ? to - LAST_ASK_MS : record.lastFailedAt, inIt = saved.filter((at) => at > from && at < to);
+            const end = inIt.find((at) => at + 1000 > failed) ?? to, before = inIt.filter((at) => at + 1000 <= failed); // created_at has whole seconds
+            const parts = [from, ...before.map((at) => at + 1000)].map((at, i) => [at, before[i] ?? end]);
+            cut = cut || before.length > 0;
+            return before.length ? (record.times > 1 ? parts.slice(-1) : parts).filter((part) => part[1] - part[0] >= LEFT_MS) : parts;
+        });
+        if (left.length === stretches.length && left.every((part, i) => part[0] === stretches[i][0] && part[1] === stretches[i][1])) return record;
+        return left.length ? partOf(record, left, cut) : null;
+    }
     async function saveOutages(nowMs, aliveMs) {
         const tracked = tracker();
         if (!tracked.pending() || comesAndGoes()) return;
@@ -328,10 +365,12 @@ function createRunner(overrides = {}) {
         const services = conf.detectors && conf.detectors.services;
         const on = conf.enabled !== false && !(services && services.enabled === false);
         for (const found of records) {
-            const seen = seenEnd(found), record = { ...found, ...(seen && seen.times > 1 ? seen : { until: seen ? seen.until : found.until, about: !seen }) };
+            // stretches: from before a restart of this server, with the times that were seen then
+            const seen = seenEnd(found), record = found.stretches ? found : { ...found, ...(seen && seen.times > 1 ? seen : { until: seen ? seen.until : found.until, about: !seen }) };
             if (on) {
                 try {
-                    await engine.recordOutage({ ...record, pathFailures: pathFailures(record) });
+                    const left = await withoutSaves(found.stretches ? record : { ...record, pathFailures: pathFailures(record) });
+                    if (left) await engine.recordOutage(left);
                     state.outages = [...state.outages, { from: record.since - state.intervalSeconds * 1000, to: found.until }].slice(-outageTracker.KEEP_FINISHED);
                 } catch (error) {
                     if (outageTracker.notThrough(error)) throw error;
@@ -367,7 +406,9 @@ function createRunner(overrides = {}) {
         if (!told && conf.enabled !== false && !(services && services.enabled === false)) {
             try {
                 const stretches = seen.stretches.map(([from, to]) => [from, Math.min(to ?? until, until)]).filter(([from, to]) => from < to);
-                await engine.recordOutage({ ...seen, until, stretches, lastFailedAt: Math.min(seen.lastFailedAt, until), about: early, endKnown: true });
+                const whole = { ...seen, until, stretches, awayMs: awayMsOf(stretches), lastFailedAt: Math.min(seen.lastFailedAt, until), about: early, endKnown: true };
+                const left = stretches.length && await withoutSaves(stretches.length === seen.stretches.length ? whole : partOf(whole, stretches));
+                if (left) await engine.recordOutage(left);
                 state.outages = [...state.outages, { from: seen.since - SEEN_EARLIER_MS, to: until }].slice(-outageTracker.KEEP_FINISHED);
             } catch (error) {
                 if (outageTracker.notThrough(error)) throw error;
@@ -492,6 +533,7 @@ function createRunner(overrides = {}) {
     async function check(extra) {
         const now = d.now();
         const nowMs = now.getTime();
+        if (typeof tracker().goes === 'function') tracker().goes(comesAndGoes(), nowMs);
         // Timers stand still while the PC hibernates, so a long pause before this check means it just woke up. The pause
         // counts from the end of the last check, or from the last change of the interval when that came later. So a
         // check that took long, or a shorter interval set a while after the last check, is not taken for a wake up.

@@ -75,6 +75,43 @@ test('the database answered between two regular checks: both failed ones count, 
     } finally { s.cleanup(); }
 });
 
+test('a restart while the database comes and goes: what was seen of it is one outage that is over, and the next one begins anew', () => {
+    const s = setup();
+    try {
+        const seen = { since: T, until: null, lastFailedAt: T + 95000, failures: 20, timedOut: 0, message: 'ECONNREFUSED', pathFailures: 2, times: 2, awayMs: 40000, stretches: [[T, T + 40000], [T + 80000, null]], repeats: true };
+        const tracker = s.make();
+        fail(tracker, T + 10000);
+        tracker.goes(seen, T + 100000);
+        assert.deepEqual(tracker.read().finished, [], 'nothing is over while the server runs');
+        for (const again of [s.make(), s.make()]) {
+            const { current, finished } = again.read();
+            assert.deepEqual([current, finished.length], [null, 1]);
+            assert.deepEqual([finished[0].since, finished[0].until, finished[0].endKnown, finished[0].times, finished[0].awayMs, finished[0].pathFailures], [T, T + 100000, true, 2, 60000, 2]);
+            assert.deepEqual(finished[0].stretches, [[T, T + 40000], [T + 80000, T + 100000]]);
+            fail(again, T + 160000);
+            assert.equal(again.ready({ nowMs: T + 170000, gapMs: GAP }).length, 1, 'one failed check after it is not a part of it');
+        }
+        // a list that somebody damaged is no list, and a time in it that runs backwards neither
+        const raw = JSON.parse(fs.readFileSync(s.file, 'utf8'));
+        for (const stretches of [[], 'x', [[1]], [[5, 1]], [[1, 'x']]]) {
+            fs.writeFileSync(s.file, JSON.stringify({ ...raw, going: undefined, finished: [{ ...raw.finished[0], stretches }] }));
+            assert.equal('stretches' in s.make().read().finished[0], false, JSON.stringify(stretches));
+        }
+    } finally { s.cleanup(); }
+});
+
+test('once it no longer comes and goes a restart finds nothing of it, and nothing is written to the file before', () => {
+    const s = setup();
+    try {
+        const tracker = s.make();
+        tracker.goes(null, T);
+        assert.equal(fs.existsSync(s.file), false);
+        tracker.goes({ since: T, until: null, lastFailedAt: T, failures: 1, pathFailures: 1, times: 1, stretches: [[T, null]] }, T);
+        tracker.goes(null, T + 1000);
+        assert.deepEqual([s.make().read(), JSON.parse(fs.readFileSync(s.file, 'utf8'))], [{ current: null, finished: [] }, { current: null, finished: [] }]);
+    } finally { s.cleanup(); }
+});
+
 test('failed checks in the 5 minutes after a start count only once the database is still down after them', () => {
     const s = setup();
     try {

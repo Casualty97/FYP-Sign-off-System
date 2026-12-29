@@ -114,14 +114,14 @@ function outageAnomaly(record) {
     const found = timedOut ? 'got no answer from' : 'could not reach';
     const [from, to] = clocks(since, endKnown ? until : lastFailedAt);
     const parts = [endKnown
-        ? `The anomaly detection ${found} the MySQL database from ${from} to ${to} Singapore time (${plural(failures, 'failed check')}).`
+        ? `The anomaly detection ${found} the MySQL database from ${from} to ${to} Singapore time${record.cut ? '' : ` (${plural(failures, 'failed check')})`}.`
         : `The anomaly detection ${found} the MySQL database from ${from} Singapore time. The last failed check was at ${to}, then the server stopped or the PC went to sleep, so the time the database answered again is not known.`];
     if (timedOut) {
         const which = timedOut < failures ? `${timedOut} of these checks` : failures === 1 ? 'That check' : 'Each of these checks';
         const longest = waited ? ` (the longest wait for an answer was ${waited < 120 ? plural(waited, 'second') : plural(Math.round(waited / 60), 'minute')})` : '';
         parts.push(`${which} ended because the database did not answer in time${longest}${timedOut < failures ? '; in the others the connection to the database failed.' : '.'}`);
     }
-    parts.push('Feedback, health results and incidents could not be saved in that time, so this incident was written when the database answered again.');
+    parts.push(record.savesKnown === false ? 'This incident was written when the database answered again.' : 'Feedback, health results and incidents could not be saved in that time, so this incident was written when the database answered again.');
     if (pathFailures) parts.push(`The visitor path check could not save its test row ${pathFailures === 1 ? 'once' : plural(pathFailures, 'time')} in that time.`);
     if (message) parts.push(`Last error: ${message}`);
     return {
@@ -143,8 +143,8 @@ function comingAndGoing(record, { length, message, failures, pathFailures, timed
     const open = record.open === true, [from, to] = clocks(record.since, record.until);
     const parts = [
         `The MySQL database did not answer ${times} separate times ${open ? `since ${from}` : `between ${from} and ${to}`} Singapore time, together for about ${away < 120 ? plural(away, 'second') : lengthOf(Math.round(away / 60))}.`,
-        open ? 'It counts as working again once it has answered for a minute.' : 'After that it answered for a minute.',
-        'Feedback and health results could not be saved each time it was away.'
+        ...(open ? ['It counts as working again once it has answered for a minute.'] : record.cut ? [] : ['After that it answered for a minute.']),
+        ...(record.savesKnown === false ? [] : [open ? 'A sign off can be lost each time it is away.' : 'Feedback and health results could not be saved each time it was away.'])
     ];
     if (message) parts.push(`Last error: ${message}`);
     return {

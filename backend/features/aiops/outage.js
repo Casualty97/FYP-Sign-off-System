@@ -75,10 +75,15 @@ const ranOut = (error) => !!error && error.code === 'ETIMEDOUT';
 // later of that and the last failed check counts, so a shorter interval set during an outage does not look like a pause.
 const pauseMs = (outage, nowMs, aliveMs) => nowMs - Math.max(outage.lastFailedAt, Number.isFinite(aliveMs) ? aliveMs : -Infinity);
 
+// stretches: [from, to] of each time a database that came and went did not answer (maintenance/databaseWatch.js)
+const cameAndWent = (raw) => (Array.isArray(raw.stretches) && raw.stretches.length
+    && raw.stretches.every((s) => Array.isArray(s) && s.length === 2 && s.every(Number.isFinite) && s[0] <= s[1])
+    ? { times: num(raw.times), pathFailures: num(raw.pathFailures), stretches: raw.stretches, awayMs: raw.stretches.reduce((ms, [from, to]) => ms + to - from, 0) } : {});
+
 function cleanFinished(raw) {
     const outage = cleanOutage(raw);
     const until = raw ? num(raw.until) : null;
-    return outage && until !== null ? { ...outage, until, endKnown: raw.endKnown === true } : null;
+    return outage && until !== null ? { ...outage, until, endKnown: raw.endKnown === true, ...cameAndWent(raw) } : null;
 }
 
 // file: where the state is kept (a temp file in the tests)
@@ -88,6 +93,10 @@ function createOutage({ file = paths.dataFile(FILE_NAME) } = {}) {
         current: cleanOutage(saved.current),
         finished: (Array.isArray(saved.finished) ? saved.finished : []).map(cleanFinished).filter(Boolean).slice(-KEEP_FINISHED)
     };
+    // The server stopped while the database came and went. That outage is over with what was seen of it, and the next one begins anew:
+    // nobody knows whether the database worked in the time without a server
+    const before = cleanFinished(saved.going);
+    if (before) Object.assign(state, { current: null, finished: [...state.finished, before].slice(-KEEP_FINISHED) });
 
     function save() {
         try { writeJsonAtomic(file, state); } catch (error) { console.warn(`[aiops] could not save ${FILE_NAME}: ${error.message}`); }
@@ -162,6 +171,15 @@ function createOutage({ file = paths.dataFile(FILE_NAME) } = {}) {
         if (state.current) state.current.between = true;
     }
 
+    // The database comes and goes (seen: databaseWatch.js outage()), or no longer (null). Kept in the file for a restart
+    function goes(seen, nowMs) {
+        if (!seen && !state.going) return;
+        const stretches = seen && seen.stretches.map(([from, to]) => [from, to ?? Math.max(from, nowMs)]);
+        if (seen) state.going = { ...seen, stretches, until: stretches[stretches.length - 1][1], endKnown: true };
+        else delete state.going;
+        save();
+    }
+
     function clear() {
         if (!pending()) return;
         state.current = null;
@@ -171,7 +189,7 @@ function createOutage({ file = paths.dataFile(FILE_NAME) } = {}) {
 
     const read = () => ({ current: state.current ? { ...state.current } : null, finished: state.finished.map((item) => ({ ...item })) });
 
-    return { failed, answered, pending, ready, written, between, clear, read };
+    return { failed, answered, pending, ready, written, between, goes, clear, read };
 }
 
 module.exports = { createOutage, withoutOutages, HICCUP_MS, unreachable, notThrough, counts, FILE_NAME, START_GRACE_MS, MIN_FAILURES, KEEP_FINISHED };

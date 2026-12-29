@@ -22,6 +22,8 @@ const KEEP_FAULTS = 50;
 const STEP_GUARD_MS = probes.STEP_TIMEOUT_MS + 1000;
 // A database step that failed is tried once more, this long after it began: a hiccup of a few seconds is no fault
 const SECOND_LOOK_MS = 6 * 1000;
+// how long the question to the open connection may take, as long as the one on a new connection (localView.js)
+const OPEN_WAIT_MS = 1500;
 
 // in this order, from the one table of parts and steps (dependencies.js, which the Maintenance page reads too); a step
 // whose part is down is skipped ("needs the database"), so it adds no second problem. Only a part's own check marks the
@@ -35,10 +37,10 @@ const worst = (states) => states.reduce((w, s) => ((RANK[s] || 0) > (RANK[w] || 
 // steps: { start, db, questions, save, mail }, each a function that answers a step result (probes.js); the tests hand in fakes
 // onRun gets every finished run (checksLog.save on the server); a failure there never stops the check
 // isDown: true while the database is known to be down (databaseWatch.js), so its step is not tried twice then
-// onNoDatabase: called at once when the database step failed. shaky: the seconds since the last failed question while the database
+// onNoDatabase: called at once when the database step failed, and onDatabase when it answered. shaky: the seconds since the last failed question while the database
 // comes and goes, else null
 // onFault is called and waited for when nothing can be saved any more by the check, before the time of that is noted
-function createRunner({ steps = null, now = () => Date.now(), getSettings = () => ({}), getQuiet = () => ({}), getWall = null, onRun = () => {}, onFault = () => {}, isDown = () => false, onNoDatabase = () => {}, shaky = () => null, getOutage = () => null, wait = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); }), firstRunDelayMs = FIRST_RUN_DELAY_MS, stepGuardMs = STEP_GUARD_MS } = {}) {
+function createRunner({ steps = null, now = () => Date.now(), getSettings = () => ({}), getQuiet = () => ({}), getWall = null, onRun = () => {}, onFault = () => {}, isDown = () => false, onNoDatabase = () => {}, onDatabase = () => {}, shaky = () => null, getOutage = () => null, wait = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); }), firstRunDelayMs = FIRST_RUN_DELAY_MS, stepGuardMs = STEP_GUARD_MS } = {}) {
     const state = { started: false, timer: null, steps, runs: [], inFlight: null, firstAt: null, lastStartAt: null, passedAt: null, fault: null, endedFaults: [] };
 
     const everySeconds = () => {
@@ -84,9 +86,9 @@ function createRunner({ steps = null, now = () => Date.now(), getSettings = () =
                 }
                 if (step.key === 'db') {
                     const ago = r.state === 'ok' ? shaky() : null;
-                    if (r.state === 'down') onNoDatabase();
+                    (r.state === 'down' ? onNoDatabase : onDatabase)();
                     // one good answer in between does not turn the pages green: visitors still lose sign offs
-                    else if (ago !== null) r = { ...r, state: 'warn', summary: `It answers now, but it comes and goes: ${ago} s ago it did not answer` };
+                    if (ago !== null) r = { ...r, state: 'warn', summary: `It answers now, but it comes and goes: ${ago} s ago it did not answer` };
                 }
             }
             if (r.state === 'down' && step.own) step.needs.forEach((part) => down.add(part));
@@ -123,6 +125,15 @@ function createRunner({ steps = null, now = () => Date.now(), getSettings = () =
     async function runFresh(options, shows) {
         const going = state.inFlight && await state.inFlight;
         return going && shows(going) ? going : runNow(options);
+    }
+
+    // Does the connection that the database step keeps open still answer? One question at a time, and one that hangs is no answer
+    let asking = null;
+    function stillAnswers() {
+        if (!state.steps || asking) return Promise.resolve(false);
+        let timer;
+        asking = Promise.resolve().then(() => state.steps.db({ trigger: 'database' })).then((r) => r.state !== 'down', () => false).finally(() => { asking = null; });
+        return Promise.race([asking, new Promise((resolve) => { timer = setTimeout(resolve, OPEN_WAIT_MS, false); })]).finally(() => clearTimeout(timer));
     }
 
     // the timer looks every 30 s whether a run is due, so a new interval in the settings applies within 30 s
@@ -249,14 +260,19 @@ function createRunner({ steps = null, now = () => Date.now(), getSettings = () =
         };
     }
 
-    return { start, stop, runNow, runFresh, status, overview, lastRun, pathInput, endedFaults: () => state.endedFaults, alarms, isStarted: () => state.started };
+    return { start, stop, runNow, runFresh, stillAnswers, status, overview, lastRun, pathInput, endedFaults: () => state.endedFaults, alarms, isStarted: () => state.started };
 }
 
 // The database stopped answering, or answers again: a check runs at once, so the pages say it now and not at the next regular
 // check. Once it is back the anomaly detection looks too, so its incident says that the outage is over when the pages do
 const checkAgain = (shows) => runner.runFresh({ trigger: 'database' }, shows);
 const watch = createDatabaseWatch({
-    ask: () => require('./localView').ping(),
+    // A new connection first, because an old one can be long dead. Without one the open connection is asked too: when only new ones fail
+    // (none is free, the password was changed, the line is slow), the sign offs are saved all the time and that is no outage
+    ask: async () => {
+        const said = await require('./localView').ping();
+        return said.answers || !await runner.stillAnswers() ? said : { answers: true };
+    },
     onDown: () => checkAgain((run) => run.steps.some((step) => step.key === 'db' && step.state === 'down')),
     onBack: () => checkAgain((run) => run.steps.every((step) => (step.key === 'db' ? step.state === 'ok' : step.state !== 'down'))).then(() => require('../aiops/engine').runNow({ extra: true }))
 });
@@ -271,6 +287,7 @@ const runner = createRunner({
     getWall: () => require('./wallPresence').state(),
     isDown: watch.isDown,
     onNoDatabase: watch.pathFailed,
+    onDatabase: watch.worked,
     shaky: watch.shaky,
     getOutage: watch.outage,
     onRun: (entry) => require('./checksLog').save(entry),

@@ -4,7 +4,7 @@
 // <Jun Kai start>
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { createDatabaseWatch, EVERY_MS, AGAIN_MS, SURE_MS, PAUSE_MS, QUIET_MS, REPEAT_MS, KEEP_STRETCHES } = require('../../backend/features/maintenance/databaseWatch');
+const { createDatabaseWatch, EVERY_MS, AGAIN_MS, SURE_MS, PAUSE_MS, QUIET_MS, REPEAT_MS, LONG_MS, KEEP_STRETCHES } = require('../../backend/features/maintenance/databaseWatch');
 const { createRunner } = require('../../backend/features/maintenance/runner');
 const { REUSE_MS } = require('../../backend/features/maintenance/localView');
 
@@ -137,7 +137,7 @@ test('the third stretch of failed questions within a minute of the one before it
 });
 
 test('a database that comes and goes is one outage, over after a minute of good answers, with one check a minute until then', async () => {
-    const end = 80000 + 8 * 80000, { told, until, watch } = lab({ works: flapping(10000, end, 40000, 40000) });
+    const end = 80000 + 8 * 80000, { told, until, watch } = lab({ works: flapping(10000, end, 40000, 40000), onDown: () => watch.pathFailed() });
     await until(end + 200000);
     const kinds = told.map((x) => x[0]), of = (kind) => told.filter((x) => x[0] === kind).map((x) => x[1]);
     assert.deepEqual(kinds.filter((k, i) => k !== kinds[i - 1]), ['down', 'back', 'down', 'back'], 'the first outage and its end at once, then one more');
@@ -154,7 +154,7 @@ test('a database that comes and goes is one outage, over after a minute of good 
 test('a failed question within 5 minutes after an outage is told at once, and one after that is a hiccup again', async () => {
     for (const [later, tells] of [[REPEAT_MS - 30000, true], [REPEAT_MS + 30000, false]]) {
         let one = null; // the first question from then on
-        const { told, until } = lab({ works: (t) => { if (one === null && t >= 50000 + later) one = t; return t !== one && (t < 10000 || t >= 50000); } });
+        const { told, until, watch } = lab({ works: (t) => { if (one === null && t >= 50000 + later) one = t; return t !== one && (t < 10000 || t >= 50000); }, onDown: () => watch.pathFailed() });
         await until(50000 + later + 40000);
         assert.ok(one !== null);
         assert.deepEqual(told.map((x) => x[0]), tells ? ['down', 'back', 'down'] : ['down', 'back'], `${later}`);
@@ -207,13 +207,80 @@ test('one good answer turns nothing green while the database comes and goes, onc
     assert.deepEqual([watch.shaky(), watch.isDown()], [null, false]);
 });
 
-test('a database that comes and goes for hours keeps the times of 50 stretches, and the count and the time of all', async () => {
-    const { until, watch } = lab({ works: flapping(10000, 3610000, 20000, 20000) });
-    await until(3800000);
+test('a database that comes and goes for hours keeps the times of 500 stretches, and the count and the time of all', async () => {
+    const { until, watch } = lab({ works: flapping(10000, 24010000, 20000, 20000) });
+    await until(24200000);
     const o = watch.outage();
-    assert.ok(o.times > 80 && o.stretches.length === KEEP_STRETCHES, `${o.times} times`);
-    assert.equal(o.stretches[KEEP_STRETCHES - 1][1], o.until, 'the last one goes on to the end');
-    assert.ok(o.awayMs > 1500000 && o.awayMs < 2300000, `${o.awayMs} ms`);
+    assert.ok(o.times > 580 && o.stretches.length === KEEP_STRETCHES, `${o.times} times`);
+    assert.equal(o.stretches.reduce((ms, [from, to]) => ms + to - from, 0), o.awayMs, 'the last one holds the time of the ones after it, and no more');
+    assert.ok(o.awayMs > 10500000 && o.awayMs < 13500000 && o.stretches[KEEP_STRETCHES - 1][1] < o.until, `${o.awayMs} ms`);
+});
+
+// ---------- what proves that the database worked ----------
+test('while the question fails and the path check passes there is no outage, and one that follows begins at most a minute early', async () => {
+    let broken = false;
+    const { told, until, watch } = lab({ works: (t) => t < 10000, onDown: () => (broken ? watch.pathFailed() : watch.worked()) });
+    await until(600000);
+    assert.equal(watch.outage().pathFailures, 0, 'nothing of it is written');
+    const downs = told.map((x) => x[1]);
+    assert.ok(downs.length >= 9 && downs.slice(1).every((at, i) => at - downs[i] >= QUIET_MS && at - downs[i] < QUIET_MS + AGAIN_MS), `one more look a minute: ${downs}`);
+    broken = true;
+    await until(680000);
+    const o = watch.outage();
+    assert.deepEqual([o.pathFailures > 0, o.times], [true, 1]);
+    assert.ok(o.since - DAY > 600000 - QUIET_MS - AGAIN_MS, `it begins ${600000 - (o.since - DAY)} ms early`);
+});
+
+test('a path check that passes ends the time before it at the last one that failed, or at the good answer in between', async () => {
+    const { until, watch } = lab({ works: (t) => t < 10000 || (t >= 62000 && t < 63000) });
+    await until(16500);
+    watch.pathFailed();
+    await until(40000);
+    watch.worked();
+    assert.equal(watch.outage().stretches[0][1], null, 'the next question tells whether it goes on');
+    await until(45000);
+    let o = watch.outage();
+    assert.deepEqual(o.stretches, [[DAY + 10000, DAY + 16500], [DAY + 41500, null]]);
+    await until(63000);
+    watch.worked();
+    await until(70000);
+    o = watch.outage();
+    assert.deepEqual([o.stretches[1], o.stretches.length, o.awayMs], [[DAY + 41500, DAY + 59000 + 3500], 3, 27500], 'one good answer and a check that passed say the same');
+});
+
+test('an outage ends with its last stretch, and a check that passed right after it changes nothing', async () => {
+    const { until, watch } = lab({ works: (t) => t < 10000 || t >= 60000 });
+    await until(16500);
+    watch.pathFailed();
+    await until(60500);
+    watch.worked();
+    await until(90000);
+    assert.deepEqual([watch.outage().stretches, watch.outage().until - DAY], [[[DAY + 10000, DAY + 62500]], 62500]);
+});
+
+test('a trouble that no page showed is no outage that was told: a hiccup soon after it is one', async () => {
+    for (const [failed, tells] of [[false, 2], [true, 3]]) {
+        const { told, until, watch } = lab({ works: (t) => (t < 10000 || t >= 25000) && !(t >= 140000 && t < 144000), onDown: () => (failed ? watch.pathFailed() : watch.worked()) });
+        await until(200000);
+        assert.deepEqual(told.map((x) => x[0]).slice(0, 3), ['down', 'back', 'down'].slice(0, tells), `path check failed: ${failed}`);
+    }
+});
+
+test('no answer for 15 seconds gets a path check although one ran less than a minute ago, once more a minute at most', async () => {
+    // an outage, then one failed question whose path check passes, and 9 seconds after it no answer for 2 minutes
+    const make = (first) => { let one = null; return lab({ works: (t) => { if (one === null && t >= 100000) one = t; return t < 10000 || (t >= 50000 && t !== one && !(one !== null && t >= one + 9000 && t < one + 129000)); }, onDown: first }); };
+    const { told, until, watch } = make(() => (told.length === 1 ? watch.pathFailed() : watch.worked()));
+    const downs = () => told.filter((x) => x[0] === 'down').map((x) => x[1]);
+    await until(220000);
+    const from = downs()[1] + 3 * AGAIN_MS, long = downs()[2] - from;
+    assert.ok(long >= LONG_MS && long < LONG_MS + AGAIN_MS, `${long} ms after it began`);
+    assert.ok(downs().length === 5 && downs().slice(1, -2).every((at, i) => downs()[i + 3] - at >= QUIET_MS), `never more than two in a minute: ${downs()}`);
+    // one that a path check saw needs no other
+    const seen = make(() => seen.watch.pathFailed());
+    await seen.until(from);
+    seen.watch.pathFailed();
+    await seen.until(from + 40000);
+    assert.equal(seen.told.filter((x) => x[0] === 'down').length, 2);
 });
 
 test('an outage that comes and goes begins at the first of its own stretches', async () => {
@@ -346,6 +413,24 @@ test('the database step says at once that it failed, and one good answer is no p
     assert.deepEqual([(await look(ok, null)).state, seen.splice(0)], ['ok', ['db', 'questions', 'mail']]);
 });
 
+test('the open connection is asked once at a time, and no answer in 1.5 seconds is none', async () => {
+    let free = null, asked = 0;
+    const { runner } = checks({ db: () => { asked += 1; return new Promise((resolve) => { free = resolve; }); } });
+    const began = Date.now(), first = runner.stillAnswers();
+    assert.equal(await runner.stillAnswers(), false, 'one question is out already');
+    assert.deepEqual([await first, asked], [false, 1]);
+    assert.ok(Date.now() - began >= 1400 && Date.now() - began < 5000);
+    free(ok);
+    await new Promise(setImmediate);
+    const next = runner.stillAnswers();
+    await new Promise(setImmediate);
+    free(ok);
+    assert.deepEqual([await next, asked], [true, 2]);
+    for (const [answer, still] of [[{ ...ok, state: 'warn' }, true], [down, false]]) assert.equal(await checks({ db: () => answer }).runner.stillAnswers(), still, answer.state);
+    assert.equal(await checks({ db: () => { throw new Error('no pool'); } }).runner.stillAnswers(), false);
+    assert.equal(await createRunner({}).stillAnswers(), false, 'the path check has not started');
+});
+
 test('a run that is still going counts for the change only when it shows it', async () => {
     const shows = (run) => run.steps.some((s) => s.key === 'db' && s.state === 'down');
     const old = checks({ db: (n) => (n === 1 ? ok : down), isDown: () => true });
@@ -368,7 +453,7 @@ test('the admin server runs a check at the change, and the anomaly detection aft
     const real = feature('maintenance/runner'), before = require.cache[real];
     delete require.cache[real];
     t.after(() => { require.cache[real] = before; });
-    stub('maintenance/databaseWatch', { createDatabaseWatch: (o) => Object.assign(use, o) && { start: (ms) => told.push('asks after ' + ms), isDown: () => world.down, pathFailed: () => told.push('path check failed'), shaky: () => world.shaky, outage: () => world.outage } });
+    stub('maintenance/databaseWatch', { createDatabaseWatch: (o) => Object.assign(use, o) && { start: (ms) => told.push('asks after ' + ms), isDown: () => world.down, pathFailed: () => told.push('path check failed'), worked: () => { world.worked = (world.worked || 0) + 1; }, shaky: () => world.shaky, outage: () => world.outage } });
     stub('maintenance/localView', { ping: async () => ({ answers: world.answers }) });
     stub('maintenance/wallPresence', { start() {}, state: () => null });
     stub('maintenance/checksLog', { warm() {}, save: (entry) => told.push(entry.trigger + ' ' + entry.steps.map((s) => s.key + ' ' + s.state).slice(0, 2).join(', ')) });
@@ -377,7 +462,7 @@ test('the admin server runs a check at the change, and the anomaly detection aft
     stub('aiops/engine', { quiet: () => ({}), runNow: async (options) => { told.push('detection ' + JSON.stringify(options)); } });
     let asked = 0;
     const good = async () => ({ state: 'ok', summary: '' });
-    stub('maintenance/probes', { makeRequester: () => null, startScreen: good, questions: good, mail: good, database: async () => { asked += 1; return world.answers ? good() : { state: 'down', summary: 'no answer' }; } });
+    stub('maintenance/probes', { makeRequester: () => null, startScreen: good, questions: good, mail: good, database: async () => { asked += 1; return world.answers || world.open ? good() : { state: 'down', summary: 'no answer' }; } });
     const runner = require(real);
     runner.startOnServer({ port: 1, host: '127.0.0.1' });
     t.after(() => runner.stop());
@@ -386,13 +471,18 @@ test('the admin server runs a check at the change, and the anomaly detection aft
     assert.equal('outage' in runner.pathInput(), false);
     await use.onDown();
     assert.deepEqual(told.splice(0), ['path check failed', 'database start ok, db down']);
-    assert.equal(asked, 1, 'the watch knows it already, so the step is not tried twice');
-    Object.assign(world, { answers: true, down: false });
-    assert.equal((await use.ask()).answers, true);
+    assert.equal(asked, 2, 'once for the question on the open connection, and once for the check: the watch knows it already, so the step is not tried twice');
+    // only new connections fail: the open one still answers, so that is no failed question
+    world.open = true;
+    assert.deepEqual(await use.ask(), { answers: true });
+    Object.assign(world, { answers: true, down: false, open: false });
+    asked = 0;
+    assert.deepEqual([(await use.ask()).answers, asked], [true, 0], 'an answer needs no second question');
     world.outage = { since: 1, until: 2 };
     assert.deepEqual(runner.pathInput().outage, { since: 1, until: 2 }, 'the anomaly detection reads it here');
     await use.onBack();
     assert.deepEqual(told.splice(0), ['database start ok, db ok', 'detection {"extra":true}']);
+    assert.equal(world.worked, 1, 'a check that passed tells the watch');
     // the regular check that is going when a database that came and went has stayed for a minute still says so: one more follows
     world.shaky = 40;
     const going = runner.runNow({ trigger: 'timer' });

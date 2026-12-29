@@ -59,6 +59,7 @@ function setup(world = {}, overrides = {}, from = START) {
                 return callback(null, w.devices);
             }
             if (w.sql) w.sql.push(sql);
+            if (/FROM feedback/.test(sql)) return w.savesError ? callback(new Error(w.savesError)) : callback(null, (w.saves || []).filter((at) => at > +params[0] && at < +params[1]).map((at) => ({ created_at: new Date(at) })));
             if (w.samplesError) return callback(new Error(w.samplesError));
             if (w.newest && /AS readAt/.test(sql)) return callback(null, [w.newest(t)]);
             if (w.samples && /INTERVAL 1 DAY ORDER BY/.test(sql)) return callback(null, w.samples(t)); // the last 24 h of samples
@@ -398,7 +399,7 @@ test('an outage too short for two failed checks gets its incident from the quest
             errors(since - 200 * 1000, since - 192 * 1000); // an earlier hiccup
             errors(since - 10 * 1000, until);
             // the timer's check comes when the database answers again, and before the second good answer says so
-            outage = { since, until: null, failures: 9, timedOut: 0, message: 'ECONNREFUSED', lastFailedAt: until - 3000, pathFailures: 1, stretches: [] };
+            outage = { since, until: null, failures: 9, timedOut: 0, message: 'ECONNREFUSED', lastFailedAt: until - 3000, pathFailures: 1, stretches: [[since, null]] };
             await s.minutes(1);
             assert.deepEqual(await all(), [], 'not told as server errors, and not told as over');
             outage = { ...outage, until };
@@ -426,7 +427,7 @@ test('an outage too short for two failed checks gets its incident from the quest
 // what the question every 10 seconds saw (databaseWatch.js outage()), seconds after t0
 const sawOutage = (t0, since, until, more = {}) => ({
     since: t0 + since * 1000, until: until === null ? null : t0 + until * 1000, lastFailedAt: t0 + ((until === null ? since : until) - 3) * 1000, failures: 9, timedOut: 0, message: 'ECONNREFUSED',
-    pathFailures: 1, times: 1, awayMs: 0, stretches: [], repeats: false, ...more
+    pathFailures: 1, times: 1, awayMs: 0, stretches: [[t0 + since * 1000, until === null ? null : t0 + until * 1000]], repeats: false, ...more
 });
 const told = async (s) => (await s.store.list({ status: 'all' })).sort((a, b) => a.id - b.id).map((i) => [i.fingerprint, i.status, i.title]);
 function withOutage(overrides = {}) {
@@ -454,6 +455,81 @@ test('the question alone writes no incident and hides no error line: a path chec
         s.world.healthRuns.push(healthRun(t0 + 20000, 'down'), healthRun(t0 + 60000, 'down'));
         await s.minutes(1);
         assert.ok((await told(s)).some((i) => i[0] === 'services:down:database'));
+    });
+});
+
+test('a sign off that was saved in the time of an outage cuts it: the database worked then', async (t) => {
+    // saves, in seconds after t0: what is left of an outage from 5 to 65 with its last failed question at 62, as [from, to] in seconds
+    const cases = [
+        [[], [5, 65], /\(9 failed checks\)/], [[1, 4, 66], [5, 65], /\(9 failed checks\)/], [[63], [5, 63], /\(9 failed checks\)/], [[61, 63], [5, 61], /./],
+        [[62], [5, 62], /./], [[8, 20], [21, 65], /Singapore time\. Feedback/], [[20, 64], [21, 64], /could not be saved in that time/], [[10, 40], null], [[30, 60], null]
+    ];
+    for (const [saves, left, words] of cases) {
+        const box = withOutage(), { s } = box;
+        t.after(s.cleanup);
+        await quietly(async () => {
+            await s.minutes(6);
+            const t0 = s.now();
+            s.world.saves = saves.map((x) => t0 + x * 1000);
+            box.outage = sawOutage(t0, 5, 65);
+            await s.minutes(2);
+            const rows = await s.store.list({ status: 'all' }), name = saves.join();
+            if (!left) return assert.deepEqual(rows, [], name);
+            assert.deepEqual(rows.map((i) => [(Date.parse(i.opened_at) - t0) / 1000, (Date.parse(i.resolved_at) - t0) / 1000]), [left], name);
+            assert.match(rows[0].explanation, words, name);
+        });
+    }
+});
+
+test('an outage that the regular checks counted is cut into its parts, and each part of half a minute stays', async (t) => {
+    const box = withOutage(), { s } = box;
+    t.after(s.cleanup);
+    await quietly(async () => {
+        await s.minutes(6);
+        const t0 = s.now();
+        s.world.dbDown = true;
+        await failMinutes(s, 5);
+        s.world.dbDown = false;
+        s.world.saves = [t0 + 100000, t0 + 110000, t0 + 200000]; // the first failed check was at 60 s, the last one at 300 s
+        await s.minutes(1);
+        const [row] = await s.store.list({ status: 'all' }), closing = (await s.store.events(row.id)).at(-1).detail;
+        assert.deepEqual(closing.stretches.map((part) => part.map((x) => (x - t0) / 1000)), [[60, 100], [111, 200], [201, 360]]);
+        assert.match(row.title, /came and went/);
+        assert.doesNotMatch(row.explanation, /answered for a minute/, 'nobody saw that');
+    });
+});
+
+test('sign offs that cannot be read are not known, so the incident does not say that none was saved', async (t) => {
+    for (const times of [1, 2]) {
+        const box = withOutage(), { s } = box;
+        t.after(s.cleanup);
+        await quietly(async () => {
+            await s.minutes(6);
+            const t0 = s.now(), stretches = times === 1 ? [[t0 + 5000, t0 + 65000]] : [[t0 + 5000, t0 + 20000], [t0 + 40000, t0 + 65000]];
+            s.world.savesError = 'the table is damaged';
+            box.outage = sawOutage(t0, 5, 65, { times, awayMs: 40000, stretches });
+            await s.minutes(2);
+            const [row] = await s.store.list({ status: 'all' });
+            assert.match(row.title, times === 1 ? /down for/ : /came and went/);
+            assert.doesNotMatch(row.explanation, /could not be saved/);
+        });
+    }
+});
+
+test('a restart while the database comes and goes keeps the times that were seen, and the good ones in between are no down time', async (t) => {
+    const box = withOutage(), { s } = box;
+    t.after(s.cleanup);
+    await quietly(async () => {
+        await s.minutes(6);
+        const t0 = s.now();
+        const going = { ...sawOutage(t0, 5, null), times: 3, repeats: true, awayMs: 80000, stretches: [[t0 + 5000, t0 + 45000], [t0 + 85000, t0 + 125000], [t0 + 165000, t0 + 170000]], lastFailedAt: t0 + 168000 };
+        createOutage({ file: s.outageFile }).goes(going, t0 + 175000); // the server that stopped
+        const again = withOutage({ outage: () => createOutage({ file: s.outageFile }) });
+        t.after(again.s.cleanup);
+        await again.s.minutes(6);
+        const [row] = await again.s.store.list({ status: 'all' }), closing = (await again.s.store.events(row.id)).at(-1).detail;
+        assert.deepEqual([row.title.split(' for ')[0], closing.stretches], ['Database came and went', going.stretches]);
+        assert.deepEqual(again.mails.filter((m) => m[0] === 'back').length, 1);
     });
 });
 
@@ -675,7 +751,7 @@ test('one outage has one length: the question every 10 seconds tells its first a
             await quietly(async () => {
                 await s.minutes(6);
                 const t0 = s.now(), at = (n) => (n === null ? null : t0 + n * S);
-                if (since !== null) outage = { since: at(since), until: until !== null && until < 60 ? at(until) : null, failures: 20, timedOut: 0, message: 'ECONNREFUSED', pathFailures: 1, stretches: [], lastFailedAt: at(since) };
+                if (since !== null) outage = { since: at(since), until: until !== null && until < 60 ? at(until) : null, failures: 20, timedOut: 0, message: 'ECONNREFUSED', pathFailures: 1, stretches: [[at(since), null]], lastFailedAt: at(since) };
                 if (since < 0 && until < 0) await s.runner.runNow(); // written when it ended
                 s.world.dbDown = true;
                 await failMinutes(s, 3);
@@ -697,7 +773,7 @@ test('what came after the first answer and before the check that saw it still be
         await quietly(async () => {
             await s.minutes(6);
             const t0 = s.now(), until = t0 + 188 * 1000;
-            outage = { since: t0 + 22 * 1000, until: null, failures: 40, timedOut: 40, message: 'x', lastFailedAt: t0 + 180 * 1000, pathFailures: 1, stretches: [] };
+            outage = { since: t0 + 22 * 1000, until: null, failures: 40, timedOut: 40, message: 'x', lastFailedAt: t0 + 180 * 1000, pathFailures: 1, stretches: [[t0 + 22 * 1000, null]] };
             s.world.dbDown = true;
             await failMinutes(s, 3);
             s.world.dbDown = false;
@@ -719,7 +795,7 @@ test('an outage that both the checks and the question saw is one incident, and n
         await quietly(async () => {
             await s.minutes(6);
             const since = s.now() + 8000;
-            outage = { since, until: null, failures: 40, timedOut: 0, message: 'ECONNREFUSED', lastFailedAt: s.now() + 170000, pathFailures: 1, stretches: [] };
+            outage = { since, until: null, failures: 40, timedOut: 0, message: 'ECONNREFUSED', lastFailedAt: s.now() + 170000, pathFailures: 1, stretches: [[since, null]] };
             s.world.dbDown = true;
             await failMinutes(s, 3);
             s.world.dbDown = false;
@@ -751,7 +827,7 @@ test('the visitor path runs of an outage that only the question saw open no seco
             const since = s.now() + 5000;
             runs.push(pathRun(since + 2000, 'down'), pathRun(since + 80 * 1000, 'down'));
             s.advance(120 * 1000);
-            outage = { since, until: s.now() - 5000, failures: 30, timedOut: 0, message: 'ECONNREFUSED', lastFailedAt: s.now() - 9000, pathFailures: 2, stretches: [] };
+            outage = { since, until: s.now() - 5000, failures: 30, timedOut: 0, message: 'ECONNREFUSED', lastFailedAt: s.now() - 9000, pathFailures: 2, stretches: [[since, s.now() - 5000]] };
             await s.runner.runNow();
             assert.deepEqual((await s.store.list({ status: 'all' })).map((i) => [i.fingerprint, i.status, i.evidence.pathFailures]), [['services:down:database', 'resolved', 2]]);
             // it is away once more, and nobody knows yet whether it comes and goes
