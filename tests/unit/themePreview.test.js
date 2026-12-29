@@ -72,6 +72,13 @@ test('the line below the title of the sample has the colour that the page gives 
     }
     tab.pick('page-background', '#FFFFFF');
     tab.pick('secondary-text', '#166534');
+    // a page with colours of its own keeps the line of the overall theme, because its own colour does not reach the head of the page
+    tab.run("themeSettings['users-page'].useGlobal = false");
+    tab.pick('secondary-text', '#1E293B', 'users-page');
+    look('users-page');
+    assert.equal(seen['--preview-sub'], '#166534');
+    assert.match(read('admin.html'), /<div id="users-page" class="page">[^]{0,900}?<div class="ui-page-header">/);
+    assert.ok(tab.run("getSelectorsForOption('users-page', 'secondary-text')").every((one) => one === '#users-page .page-header p'));
     root.theme = 'dark';
     look('global');
     assert.equal(seen['--preview-sub'], '#A7B4C4');
@@ -81,9 +88,9 @@ test('the line below the title of the sample has the colour that the page gives 
 test('the words of the preview: the name of today, and a caption that promises no more than the sample shows', async () => {
     const { tab, root } = await sample(), html = read('admin.html'), caption = () => tab.run("themePreviewCaption('Admin Overall Theme')");
     assert.equal(/id="theme-preview-for">([^<]*)</.exec(html)[1], caption());
-    assert.match(caption(), new RegExp(`Fields marked "${NOTE}" are left out`));
+    assert.match(caption(), new RegExp(`Changes show here before you save, except fields marked "${NOTE}"\\. Colours that are hard to read can be left out\\.$`));
     root.theme = 'dark';
-    assert.match(caption(), new RegExp(`only the button colour shows here.*without the fields marked "${NOTE}"`));
+    assert.match(caption(), /only the button colour shows here\. Switch to light mode to see more of the colours\.$/);
     const name = /theme-preview-header"><span>([^<]*)</.exec(html)[1];
     assert.equal(name, 'RP Xperience Centre');
     assert.ok(/<div class="header-left">\s*<h1>([^<]*)</.exec(html)[1].startsWith(name));

@@ -2029,11 +2029,11 @@ function themePreviewColours(sectionId) {
     set('--preview-text', kit.sub, THEME_KIT.muted);
     set('--preview-btn-bg', kit.accent, '#2563EB');
     set('--preview-btn-text', kit.onAccent, '#FFFFFF');
-    // the title and the line below it outside the card: the theme's text colours when they read on the page colour, as on the real pages
-    const pageColour = themeHex(colors['page-background']) || '#F3F6FA';
-    const onPage = (option) => { const text = themeChosen(colors, option); return text && themeContrast(text, pageColour) >= 4.5 ? text : null; };
-    set('--preview-title', onPage('primary-text'), THEME_KIT.text);
-    set('--preview-sub', onPage('secondary-text'), THEME_KIT.muted);
+    // the title and the line below it outside the card: the theme's text colours when they read on the page colour, as on the real
+    // pages. The line is that of the overall theme: the Secondary Text of one page does not reach the head of most pages
+    const onPage = (option, from) => { const text = themeChosen(from, option); return text && themeContrast(text, themeHex(from['page-background']) || '#F3F6FA') >= 4.5 ? text : null; };
+    set('--preview-title', onPage('primary-text', colors), THEME_KIT.text);
+    set('--preview-sub', onPage('secondary-text', themeEffectiveColors('global')), THEME_KIT.muted);
     set('--preview-header-bg', themePanel(frame, 'admin-header-bg').spots[0], '#FFFFFF');
     set('--preview-header-text', themePanelText(frame, 'primary-header-text').color, '#1E293B');
     set('--preview-nav-bg', themePanel(frame, 'navbar-background').spots[0], '#FFFFFF');
@@ -2069,8 +2069,8 @@ window.addEventListener('admin-color-scheme', () => {
 // <Jun Kai/> in dark mode a theme shows only its button colour (option A), so the preview says so instead of promising every change
 function themePreviewCaption(name) {
     return document.documentElement.dataset.theme === 'dark'
-        ? `${name}. In dark mode only the button colour shows here. Light mode shows the other colours, without the fields marked "Not in the preview".`
-        : `${name}. How the pages will look, before you save. Fields marked "Not in the preview" are left out.`;
+        ? `${name}. In dark mode only the button colour shows here. Switch to light mode to see more of the colours.`
+        : `${name}. Changes show here before you save, except fields marked "Not in the preview". Colours that are hard to read can be left out.`;
 }
 
 // Apply theme settings to the actual page using CSS selectors
