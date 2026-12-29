@@ -217,9 +217,10 @@ async function rfResend() {
     const still = () => sheet.open && !sheet.classList.contains('is-closing') && mine() && !(rf.asked && !rf.asked.quiet);
     if (rf.asksFirst || rf.mails.get(key)?.state === 'sending' || !still()) return;
     rf.asksFirst = true;
+    const name = soSendName(rfMail(t).email || {});
     const go = await uiConfirm({
-        title: 'Send the thank you email now?', confirmText: 'Send it', still,
-        message: 'It goes to the address that is stored for the sign off of ' + miStamp(t.received_at) + '. The visitor may get it twice. '
+        title: name + '?', confirmText: name, still,
+        message: 'The thank you email goes to the address that is stored for the sign off of ' + miStamp(t.received_at) + '. The visitor may get it twice. '
             + (sessionStorage.getItem('userRole') === 'system_admin' ? 'Check the address first, on the Feedback or the Archived Feedback page.' : 'Ask a system admin to check the address first.')
     });
     rf.asksFirst = false;

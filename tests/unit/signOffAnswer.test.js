@@ -62,12 +62,12 @@ test('thirteen sign offs that an earlier version of the answer got wrong', () =>
         ['the last wall page ran for less than 10 minutes', { wall: wall('brief', 16) }, 'Saved and emailed'],
         ['the watch cannot prove yet that the wall stopped', { wall: wall('waiting', 16) }, 'Saved and emailed'],
         ['the server has just started, so nothing is known about the wall yet', { wall: wall('waiting', null) }, 'Saved and emailed'],
-        ['the database had not confirmed the save, and it was saved after all', { outcome: 'save_unknown', email: none }, 'Saved, but the visitor was told that it is not known' + TELL + ' | Send it'],
+        ['the database had not confirmed the save, and it was saved after all', { outcome: 'save_unknown', email: none }, 'Saved, but the visitor was told that it is not known' + TELL + ' | Send the email'],
         ['the visitor gave up during a slow save', { outcome: 'client_gone', from: NOW - 17 * MIN - 38 * SEC }, "Saved after 38 s, but the visitor's screen left first, and the email went out"],
         ['the server failed right after the save, so no email went out', { outcome: 'error', email: none }, 'Saved, but the server answered with an error | Send the email So the visitor knows that the sign off is saved.'],
         ['the second try of a visitor whose first one was saved', { ...not, outcome: 'daily_limit' }, 'Not saved, because this email had already signed off today' + SEARCH],
         ['the same, read two days later', { ...not, outcome: 'daily_limit', savedAt: NOW - 2 * DAY }, 'Not saved, because this email had already signed off that day' + SEARCH],
-        ['the wall is behind and the email failed: the title names both, and the line of the email keeps its link', { loaded: null, wall: wall('silent', 20), email: failed, fault: 412 }, 'Saved, but the wall has not loaded the leaf yet, and the email failed | See how to fix the wall | Send it again']
+        ['the wall is behind and the email failed: the title names both, the button at the top is the email, and the help for the wall stands on the line of the leaf', { loaded: null, wall: wall('silent', 20), email: failed, fault: 412 }, 'Saved, but the wall has not loaded the leaf yet, and the email failed | Send the email again | See how to fix the wall']
     ];
     for (const [name, { fault, ...more }, want] of cases) {
         mt.overview.wall.incidentId = fault;
@@ -81,14 +81,14 @@ test('every other end: the worst thing that is true comes first, and there is ne
     const queued = { state: 'queued', ms: null, sentAt: null }, soon = { savedAt: NOW - 20 * SEC, restsAt: NOW + SEC, loaded: { kind: '3d', at: NOW - 14 * SEC } }, record = (state, more) => ({ record: { state, at: NOW - MIN, ...more } });
     const again = ' | Send the email again', tree = ' | Open Tree Settings', gone = { place: 'made-room', roomAt: NOW - 5 * MIN };
     const cases = [
-        [{}, 'Saved, on the tree and emailed'], [{ email: { state: 'none', ms: null, sentAt: null } }, 'Saved and on the tree'], [{ email: none }, 'Saved and on the tree | Send it again'], [{ email: { ...failed, sentAt: NOW - MIN } }, 'Saved, on the tree and emailed'],
+        [{}, 'Saved, on the tree and emailed'], [{ email: { state: 'none', ms: null, sentAt: null } }, 'Saved and on the tree'], [{ email: none }, 'Saved and on the tree | Send the email'], [{ email: { ...none, tried: NOW - MIN } }, 'Saved and on the tree | Send the email again'], [{ email: { ...failed, sentAt: NOW - MIN } }, 'Saved, on the tree and emailed'],
         [{ email: failed }, 'Saved and on the tree, but the email failed' + again], [{ email: { ...failed, stored: false } }, 'Saved and on the tree, but the email failed'], [{ email: queued }, 'Saved and on the tree, but the email may not have gone out' + again + FIRST],
         [{ ...gone, email: failed }, 'Saved, but the email failed' + again], [gone, 'Saved, and newer leaves have taken its place | Tell the visitor that the wall had loaded the leaf, and that newer ones took its place.'], [{ ...gone, loaded: null }, 'Saved, and newer leaves have taken its place'],
         [{ ...gone, roomAt: NOW - SEC }, 'Saved, and newer leaves are about to take its place'], [{ year: 2025 }, 'Saved, and its leaf is on the tree of 2025'], [record('archived', { leafKept: false }), 'Saved, and archived without its leaf'],
         [{ ...record('deleted'), email: failed }, 'Saved, and deleted later by an admin'], [record('gone', { why: '' }), 'Saved, but the record is gone'], [record('unread'), 'Saved, but where its leaf is could not be read'], [{ ...record('unread'), email: failed }, 'Saved, but where its leaf is could not be read'],
         [{ drawn: null, loaded: null, email: failed }, 'Saved, but the email failed' + again], [{ drawn: false }, 'Saved, but it gets no leaf on the tree'], [{ drawn: false, listed: true }, 'Saved, but it gets no leaf on the tree | Open Feedback Reports Its row near now shows which word was found. Older rows are under "Show all".'],
         [{ drawn: false, listed: true, savedAt: NOW - 2 * DAY }, 'Saved, but it gets no leaf on the tree | Open Feedback Reports Its row near then shows which word was found. Older rows are under "Show all".'], [record('off'), 'Saved, but it gets no leaf on the tree'],
-        [{ bare: true }, 'Saved, but the tree shows no leaves now' + tree], [{ hidden: true, email: failed }, 'Saved, but the wall shows no leaves now, and the email failed' + tree + ' | Send it again'], [{ noTree: true }, 'Saved, but the layout of the wall has no tree'],
+        [{ bare: true }, 'Saved, but the tree shows no leaves now' + tree], [{ hidden: true, email: failed }, 'Saved, but the wall shows no leaves now, and the email failed' + again + tree], [{ noTree: true }, 'Saved, but the layout of the wall has no tree'],
         // the leaf needs nobody, so the lost email has the next action
         [{ loaded: null, wall: wall('closed', 20), email: failed }, 'Saved, but the wall has not loaded the leaf yet, and the email failed' + again], [{ noTree: true, email: { ...failed, stored: false } }, 'Saved, but the layout of the wall has no tree, and the email failed'], [{ loaded: null, wall: wall('waiting', 20) }, 'Saved, but the wall has not loaded the leaf yet'],
         [{ noTree: true, email: queued }, 'Saved, but the layout of the wall has no tree | Send the email again'],
@@ -112,7 +112,7 @@ test('every other end: the worst thing that is true comes first, and there is ne
     ];
     for (const [more, want] of cases) assert.equal(told(more), want, JSON.stringify(more));
     page.role = 'admin'; // only a system admin can save there
-    assert.deepEqual([told({ bare: true }), told({ hidden: true, email: failed })], ['Saved, but the tree shows no leaves now', 'Saved, but the wall shows no leaves now, and the email failed'].map((title, i) => title + ' | Ask a system admin to change the tree settings.' + (i ? ' | Send it again' : '')));
+    assert.deepEqual([told({ bare: true }), told({ hidden: true, email: failed })], ['Saved, but the tree shows no leaves now | Ask a system admin to change the tree settings.', 'Saved, but the wall shows no leaves now, and the email failed | Send the email again']);
     page.role = 'system_admin';
     mt.overview.state = 'down';
     assert.equal(told({ ...not, outcome: 'error' }), 'Not saved, because the server hit an error | See why visitors may not be able to sign off');
@@ -180,12 +180,35 @@ test('why the email did not go out decides what comes first: the button, the add
     assert.equal(mail('address', { email: undefined, record: { state: 'gone', why: '' } }).includes('Send'), false);
 });
 
+test('an email that failed comes first, and what helps the leaf stands on the line of the leaf, once', () => {
+    const both = (more) => { const title = told(more), html = page.rfSheet(rf.openTrace), at = html.indexOf('<em>Leaf</em>'); return [title, words(html.slice(0, at)), words(html.slice(at, html.indexOf('</li>', at)))]; };
+    const behind = { loaded: null, wall: wall('silent', 20), email: failed }, LOOKS = LOOK.slice(3), was = page.role;
+    mt.overview.wall.incidentId = undefined;
+    let [title, above, leaf] = both(behind);
+    assert.equal(title, 'Saved, but the wall has not loaded the leaf yet, and the email failed | Send the email again');
+    assert.ok(!above.includes('Look at the wall') && leaf.endsWith(LOOKS), leaf);
+    // the visitor is asked first, and the wall keeps its own line
+    [title, above, leaf] = both({ ...behind, email: { ...failed, why: 'unsure' } });
+    assert.match(title, /, and the email may not have gone out \| First ask the visitor whether it arrived, .* \| Send the email again$/);
+    assert.ok(!above.includes('Look at the wall') && leaf.endsWith(LOOKS), leaf);
+    // a system admin gets the page that helps, with its reason, and another admin the sentence
+    [title, , leaf] = both({ drawn: false, listed: true, email: failed });
+    assert.equal(title, 'Saved, but it gets no leaf on the tree, and the email failed | Send the email again | Open Feedback Reports');
+    assert.match(leaf, /Open Feedback Reports Its row near .* shows which word was found\./);
+    page.role = 'admin';
+    assert.ok(both({ hidden: true, email: failed })[2].endsWith('Ask a system admin to change the tree settings.'));
+    // no email can be sent, or the email went out: the leaf keeps its place at the top
+    assert.deepEqual([told({ ...behind, email: { ...failed, stored: false } }), told({ ...behind, email: {} })], ['Saved, but the wall has not loaded the leaf yet, and the email failed' + LOOK, 'Saved, but the wall has not loaded the leaf yet' + LOOK]);
+    assert.ok(!both({ ...behind, email: {} })[2].includes('Look at the wall'), 'not twice');
+    page.role = was;
+});
+
 test('"Send the email again": one question, one email, and what became of it', async () => {
-    const asked = [], posts = [], quiet = [];
+    const asked = [], posts = [], quiet = [], names = [];
     let say, answer, panel = 0;
     page.maintenanceBurst = { sent: () => { panel += 1; } }; // the fault panel under the sheet
     parts['mt-journey'] = { open: true, classList: { contains: () => false } };
-    Object.assign(page, { rfAsk: (link) => { quiet.push(link); }, uiConfirm: (options) => { asked.push(options.message); return new Promise((resolve) => { say = resolve; }); }, fetch: (url, { method, signal }) => { posts.push(method + ' ' + url); assert.ok(signal instanceof AbortSignal, 'the page does not wait for ever'); return new Promise((resolve, reject) => { answer = (status, body) => (status ? resolve({ status, json: async () => body }) : reject(new Error('gone'))); }); } });
+    Object.assign(page, { rfAsk: (link) => { quiet.push(link); }, uiConfirm: (options) => { asked.push(options.message); names.push([options.title, options.confirmText]); return new Promise((resolve) => { say = resolve; }); }, fetch: (url, { method, signal }) => { posts.push(method + ' ' + url); assert.ok(signal instanceof AbortSignal, 'the page does not wait for ever'); return new Promise((resolve, reject) => { answer = (status, body) => (status ? resolve({ status, json: async () => body }) : reject(new Error('gone'))); }); } });
     const sheet = () => top(parts['mt-journey-in'].innerHTML), line = () => / Email (.*?) Leaf /.exec(words(parts['mt-journey-in'].innerHTML))[1];
     const LEFT = 'Saved and on the tree, but the email failed | Send the email again', TRY = 'Nothing confirmed that it was sent. The try ended after 9.0 s.';
     const press = async (status, body) => { rf.mails.clear(); told({ email: failed }); page.rfResend(); say(true); await settle(); answer(status, body); await settle(); };
@@ -194,7 +217,8 @@ test('"Send the email again": one question, one email, and what became of it', a
     page.rfResend(); page.rfResend();
     say(false);
     await settle();
-    assert.deepEqual([asked, posts], [['It goes to the address that is stored for the sign off of then. The visitor may get it twice. Check the address first, on the Feedback or the Archived Feedback page.'], []], 'Cancel sends nothing');
+    assert.deepEqual(names, [['Send the email again?', 'Send the email again']], 'the question and its button have the name of the button that was pressed');
+    assert.deepEqual([asked, posts], [['The thank you email goes to the address that is stored for the sign off of then. The visitor may get it twice. Check the address first, on the Feedback or the Archived Feedback page.'], []], 'Cancel sends nothing');
     page.role = 'admin';
     page.rfResend();
     assert.match(asked[1], /twice\. Ask a system admin to check the address first\.$/);
