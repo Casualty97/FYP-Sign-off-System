@@ -88,15 +88,15 @@ function rfHoldFocus() {
 
 // The next action of the open journey: a page of the admin, the fault about the wall, or the answer at the top of this page.
 // A journey that came from a link does not go back to where it came from then
-function rfGo({ to, id }) {
+function rfGo({ to, id, rf: own = 'go' }) {
     if (to === 'fault') {
-        rfKeepPlace('go');
+        rfKeepPlace(own); // its own name, because the line of the leaf can have such a button beside the one at the top
         rfStepOn('incident=' + id, String(id));
         mtShowIncident(id);
         return;
     }
     if (id) { // one visitor on the Feedback or the Archived Feedback page, as the number of the sign off above
-        rfKeepPlace('go');
+        rfKeepPlace(own);
         location.hash = rfRecordLink(to === 'archive' ? 'Archived Feedback' : 'Feedback', id);
         return;
     }
@@ -222,9 +222,10 @@ async function rfResend() {
     const still = () => sheet.open && !sheet.classList.contains('is-closing') && mine() && !(rf.asked && !rf.asked.quiet);
     if (rf.asksFirst || rf.mails.get(key)?.state === 'sending' || !still()) return;
     rf.asksFirst = true;
+    const name = soSendName(rfMail(t).email || {});
     const go = await uiConfirm({
-        title: 'Send the thank you email now?', confirmText: 'Send it', still,
-        message: 'It goes to the address that is stored for the sign off of ' + miStamp(t.received_at) + '. The visitor may get it twice. '
+        title: name + '?', confirmText: name, still,
+        message: 'The thank you email goes to the address that is stored for the sign off of ' + miStamp(t.received_at) + '. The visitor may get it twice. '
             + (sessionStorage.getItem('userRole') === 'system_admin' ? 'Check the address first, on the Feedback or the Archived Feedback page.' : 'Ask a system admin to check the address first.')
     });
     rf.asksFirst = false;
@@ -251,10 +252,10 @@ async function rfResend() {
     const at = miClock(new Date(rfNow()).toISOString());
     // signed out, or signed in as somebody else: nothing was sent, and the page itself says why
     if (status === 401 || status === 412) { rf.mails.delete(key); rfPaintSheet(); if (mine()) rfAloud(''); }
-    else if (!answer) put('not', 'The answer of the server did not arrive, so it is not known whether it was sent. Look here again in a few minutes.', { had });
+    else if (!answer) put('not', 'The answer of the server did not arrive, so it is not known whether it was sent. Look here again in a few minutes.', { had, pressed: true });
     else if (answer.success) put('took', 'The mail server took it at ' + at + '.' + (answer.flagUpdated ? '' : ' That could not be written into its record.'));
     else if (answer.refused) put('not', 'At ' + at + ': ' + answer.error, { had });
-    else put('not', (answer.why === 'unsure' ? 'It is not known whether the try at ' + at + ' worked. ' : 'The try at ' + at + ' did not work. ') + (answer.said || 'Nothing confirmed that it was sent.'), { had, why: answer.why, said: answer.said, next: answer.next });
+    else put('not', (answer.why === 'unsure' ? 'It is not known whether the try at ' + at + ' worked. ' : 'The try at ' + at + ' did not work. ') + (answer.said || 'Nothing confirmed that it was sent.'), { had, pressed: true, why: answer.why, said: answer.said, next: answer.next });
     // an incident file counts this email: the one under the sheet is read again, and a read that was sent before does not count as new
     if (typeof mi !== 'undefined') mi.files.forEach((entry) => { entry.sent = 0; });
     if (typeof mi !== 'undefined' && mi.fileId) miLoadFile(mi.fileId);
