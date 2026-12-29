@@ -12,9 +12,9 @@
 // takes longer, because the questions wait for each other: about 540 entries. Both are less than 2 MB.
 //
 // A sign off that was saved like every other one is known for 15 minutes too, because its answer can get lost on the way to
-// the tablet. Here only the mark counts that the page makes for each stay on the last check (nextVisitor.js): nothing can be
-// changed there, so the same mark is the same sign off, also without a name. The words are compared all the same. Another
-// person with the same email has another mark. 1000 are kept at most, about 1 MB, and the oldest one goes first.
+// the tablet. Here only the mark counts that the page makes when the last check opens (nextVisitor.js): nothing can be changed
+// while it stays open, so the same mark is the same sign off, also without a name. The words are compared all the same.
+// Another person with the same email has another mark. 1000 are kept at most, about 12 MB, and the oldest one goes first.
 // <Jun Kai start>
 const crypto = require('crypto');
 const fs = require('fs');
