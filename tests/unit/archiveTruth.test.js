@@ -94,6 +94,18 @@ test('a commit without an answer: the run says what really became of the records
     assert.deepEqual([row(id).status, row(id).error_message, left(), zips()], ['saved', KEPT, ALL_LEFT, 1]);
 });
 
+test('an archive takes the number of its sign offs off their earlier tries, also when the answer of the commit is lost', async () => {
+    for (const [answer, numbers] of [[null, [null, null, 'a-9']], ['lost after', [null, null, 'a-9']], ['lost before', ['a-1', 'a-1', 'a-9']]]) {
+        fresh();
+        db.exec('DELETE FROM submission_traces');
+        for (const [visit, feedback] of [['a-1', null], ['a-1', 1], ['a-9', null]]) db.add('submission_traces', { feedback_id: feedback, visit });
+        db.onCommit = answer;
+        await start();
+        await idle();
+        assert.deepEqual([left().records, db.rows('SELECT visit FROM submission_traces ORDER BY id').map((one) => one.visit)], [answer === 'lost before' ? 2 : 0, numbers]);
+    }
+});
+
 test('an old transaction that is still open: nothing is said before it has ended', async () => {
     for (const [ends, status, records] of [['commit', 'done', NOTHING_LEFT], ['rollback', 'saved', ALL_LEFT]]) {
         fresh();
@@ -358,7 +370,7 @@ test('a sign off that is deleted for good takes its number off its earlier tries
     for (const [id, visitor, active] of [[1, 1, 1], [2, 2, 1], [3, 3, 1], [4, 1, 0]]) db.add('feedback', { id, user_id: visitor, comment: 'x', metadata: '{}', is_active: active, created_at: OLD });
     for (const [visit, feedback] of [['a-1', null], ['a-2', null], ['a-1', null], ['a-1', 1], ['a-2', 2], ['a-3', 3], ['a-4', null], ['a-5', null], ['a-5', 4], [null, null]]) db.add('submission_traces', { feedback_id: feedback, server: 'main', outcome: feedback ? 'saved' : 'error', visit });
     const deletedCounts = require('../../backend/features/archive/deletedCounts');
-    const gone = (where, params, visitors) => new Promise((resolve, reject) => { deletedCounts.deleteWhere('feedback', where, params, (error, deleted) => (error ? reject(error) : resolve(deleted)), visitors); });
+    const gone = (where, params, visitors, table = 'feedback') => new Promise((resolve, reject) => { deletedCounts.deleteWhere(table, where, params, (error, deleted) => (error ? reject(error) : resolve(deleted)), visitors); });
     const numbers = () => db.rows('SELECT visit FROM submission_traces ORDER BY id').map((row) => row.visit);
     const become = async (expected, why) => { await until(() => JSON.stringify(numbers()) === JSON.stringify(expected), { ms: 2000 }).catch(() => {}); assert.deepEqual(numbers(), expected, why); };
     assert.equal(await gone('id = ?', [2]), 1);
@@ -372,6 +384,11 @@ test('a sign off that is deleted for good takes its number off its earlier tries
     await gone('id = ?', [1], '1 = 1');
     await become([null, null, null, null, null, null, 'a-4', null, null, null], 'the journeys stay, without the number');
     assert.equal(db.rows('SELECT id FROM submission_traces').length, 10);
+    // a lost and found report has no tries
+    db.add('lost_found_reports', { id: 1, created_at: OLD }); db.asked.length = 0;
+    assert.equal(await gone('id = ?', [1], null, 'lost_found_reports'), 1);
+    for (let i = 0; i < 5; i++) await new Promise((resolve) => { setImmediate(resolve); });
+    assert.equal(db.asked.some(({ sql }) => /submission_traces/.test(sql)), false);
 });
 
 test('a checked file is not thrown away when only the last line of the run was not saved', async () => {

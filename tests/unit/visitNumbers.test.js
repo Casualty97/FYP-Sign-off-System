@@ -115,6 +115,19 @@ test('a saved sign off is known without a number of its own, and when no more ca
     assert.deepEqual(after({ name: 'Dan Ng', email: 'dan@example.com' }), ['4']);
 });
 
+test('one save takes one place, and two visitors without an email have nothing in common', async () => {
+    const visits = make({ maxSaved: 2 }), first = visits.tap(ann);
+    first.saved(); first.saved(); visits.tap(ben).saved();
+    assert.deepEqual(numbers(visits, { name: 'Cat Ho', email: 'cat@example.com' }), [`${RUN}-3`], 'there was room for both');
+    fs.mkdirSync(path.join(home, 'photos'), { recursive: true });
+    const got = [];
+    for (const name of ['Dan Ng', 'Eve Ong']) {
+        fs.writeFileSync(path.join(home, 'photos', `${name}.png`), name);
+        const tap = visits.tap({ name, photoId: `${name}.png` }, assert.fail); await tap.ready; got.push(tap.visit());
+    }
+    assert.deepEqual(got, [`${RUN}-4`, `${RUN}-5`]);
+});
+
 test('a photo that was read after the save does not make its own sign off a second one', async () => {
     fs.mkdirSync(path.join(home, 'photos'), { recursive: true }); fs.writeFileSync(path.join(home, 'photos', 'late.png'), 'late picture');
     const visits = make(), userData = { email: 'eve@example.com', photoId: 'late.png' }, tap = visits.tap(userData, assert.fail);
