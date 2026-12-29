@@ -166,7 +166,8 @@ rename, and the next run finishes the update.
 
 In the step with administrator rights this line is only on the screen once the step has ended, because it runs in a window of its own.
 
-When a new install fails and its folders cannot be deleted either, the run names them. Delete them by hand before you run `install.cmd` again.
+When a new install into an empty folder fails and its own folders cannot be deleted either, the run names them. Delete them by
+hand before you run `install.cmd` again.
 
 ## Update, in order
 
