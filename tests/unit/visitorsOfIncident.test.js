@@ -209,6 +209,7 @@ test('only who was saved for certain is told: "at least" when one more can be, a
     assert.equal(ends([...five('a-1', F), ...five('a-2', F), ...five('a-3', S), later(2, 'a-1')], lost), 'was saved, and at least 1 more in the hour after it ended.');
     // there were no more than these, so "at least" would say too much
     assert.equal(ends([...five('a-1', F), ...five('a-2', F), later(2, 'a-1'), later(3, 'a-2')], lost), 'were saved, but both got through in the hour after it ended.');
+    assert.equal(ends([...five('a-1', F), ...five('a-3', S), later(2, 'a-1')], lost), 'was saved, and 1 more in the hour after it ended.');
     assert.equal(ends([...five('a-1', F), ...five('a-2', F), later(2, null)], lost), 'were saved.');
     assert.deepEqual([savedLater([], [later(1, 'a-1')]), savedLater(rows('a-1', F), [])], [{ sure: 0, most: 0 }, { sure: 0, most: 0 }]);
 });
@@ -223,6 +224,8 @@ test('a saved one whose number names a visitor of the incident is that visitor, 
     assert.equal(ends([...two, later(2, 'a-16=14?')]), 'were saved.');
     // the other way round: the first try was before the incident, and that page is the one that is saved. The same when two pages name a third
     for (const visit of ['a-4', 'a-4?', 'a-9=4?']) assert.equal(savedLater(rows('a-5=4?', F), [later(2, visit)]).sure, 1, visit);
+    // both pages failed in it: each one that is saved counts with its own number
+    assert.deepEqual(savedLater([...rows('a-5=4?', F), ...rows('a-4', F)], [later(2, 'a-4'), later(3, 'a-5=4?')]), { sure: 2, most: 2 });
     // the same counter of another start or of the other server is somebody else
     for (const visit of ['b-15=1?', 'a-15=11?', 'a-11']) assert.equal(savedLater(rows('a-1', F), [later(2, visit)]).sure, 0, visit);
 });
