@@ -172,8 +172,10 @@ test('one that can be such a visitor is told as "up to", and nothing is told whe
     assert.equal(ends([...five('a-1', F), ...five('a-2', S), later(3, 'a-8?')]), 'was saved, and maybe 1 more in the hour after it ended.');
     assert.equal(ends([...five('a-1', F), ...five('a-2', F), ...five('a-3', F), later(2, 'a-7?'), later(3, 'a-8?')]), 'were saved, but up to 2 got through in the hour after it ended.');
     // the first try had no name yet, and the page was loaded again before the second one: that has a number of its own
-    assert.equal(ends([...five('a-1', F), ...five('a-2?', F), later(1, 'a-1'), later(2, 'a-3')]), 'none was saved, but 1 to 2 got through in the hour after it ended.');
-    assert.deepEqual([savedLater([...rows('a-1', F), ...rows('a-2?', F)], [later(1, 'a-2?'), later(2, 'a-3')]), savedLater(rows('a-2?', F, S), [later(2, 'a-3')])], [{ sure: 1, most: 1 }, { sure: 0, most: 0 }], 'it was saved itself');
+    assert.equal(ends([...five('a-1', F), ...five('a-2??', F), later(1, 'a-1'), later(2, 'a-3')]), 'none was saved, but 1 to 2 got through in the hour after it ended.');
+    assert.deepEqual([savedLater([...rows('a-1', F), ...rows('a-2??', F)], [later(1, 'a-2??'), later(2, 'a-3')]), savedLater(rows('a-2??', F, S), [later(2, 'a-3')])], [{ sure: 1, most: 1 }, { sure: 0, most: 0 }], 'it was saved itself');
+    // one with a name keeps its number, so another one is somebody else
+    assert.equal(ends([...five('a-1', F), ...five('a-2?', F), later(2, 'a-3')]), 'none was saved.');
     // two starts of the server in the incident: another number of one of them can be the visitor of the other
     assert.equal(ends([...five('a-1', F), ...five('b-1', F), later(2, 'b-9')]), 'none was saved, but maybe 1 got through in the hour after it ended.');
     // the same number is counted once, and one that came in while it was open is one of the first count

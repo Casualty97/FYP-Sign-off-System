@@ -38,12 +38,12 @@ function tally(rows, { waiting = 0, others = false } = {}) {
 
 // Of the sign offs in rows that were not saved there: { sure, most }, how many were saved later. after: the saved tries from after
 // the rows. The same number is sure. A saved one without a number, with "?" or of another start or server can be of one of them, and
-// one of others (saved without a row) too. When a try in rows has no number or one with "?", or waits to be written, each saved one can
-// be: who sent an empty form first and came back with a name has a new number
+// one of others (saved without a row) too. When a try in rows has no number, or waits to be written, each saved one can be. The same with
+// "??": who sent a form without a name first and then comes back with one has a new number
 function savedLater(rows, after, { others = 0, waiting = 0 } = {}) {
     const done = new Set(rows.filter((r) => saveState(r) === 'saved').map((r) => r.visit)), failed = rows.filter((r) => saveState(r) !== 'saved');
     const open = new Set(failed.map((r) => r.visit).filter((visit) => visit && !done.has(visit))), nameless = waiting + failed.filter((r) => !r.visit).length, runs = new Set([...open].map(runOf));
-    const found = new Set(after.map((r) => r.visit).filter((visit) => open.has(visit))), unsure = nameless || [...open].some((visit) => visit.endsWith('?') && !found.has(visit));
+    const found = new Set(after.map((r) => r.visit).filter((visit) => open.has(visit))), unsure = nameless || [...open].some((visit) => visit.endsWith('??') && !found.has(visit));
     const maybe = others + after.filter(({ visit }) => !open.has(visit) && (unsure || !visit || visit.endsWith('?') || runs.size > 1 || !runs.has(runOf(visit)))).length;
     return { sure: found.size, most: found.size + Math.min(maybe, open.size - found.size + nameless) };
 }
