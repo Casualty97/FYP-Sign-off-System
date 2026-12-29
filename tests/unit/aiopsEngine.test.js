@@ -594,6 +594,23 @@ test('when only the connections of the question and of the path check fail, noth
     });
 });
 
+test('a time that ended at a check while the question goes on failing counts when a sign off in it was lost, and the times before it stay', async (t) => {
+    // the checks answer at 60 and 120 s
+    for (const [stretches, lost, left] of [[[[5, null]], [30], [[5, 60]]], [[[5, null]], [], null], [[[1, 20], [30, null]], [], [[1, 20]]], [[[1, 20], [30, null]], [40], [[1, 20], [30, 60]]]]) await quietly(async () => {
+        const box = withOutage(), { s } = box, name = JSON.stringify([stretches, lost]);
+        t.after(s.cleanup);
+        await s.minutes(6);
+        const t0 = s.now(), S = 1000;
+        loseSignOffs(s, t0, lost.map((at) => ({ at })));
+        box.outage = sawOutage(t0, stretches[0][0], null, { times: stretches.length, stretches: stretches.map((part) => part.map((x) => x && t0 + x * S)), lastFailedAt: t0 + 118 * S });
+        await s.minutes(2);
+        const [row] = await s.store.list({ status: 'all' });
+        if (!left) return assert.equal(row, undefined, name);
+        const parts = (await s.store.events(row.id)).at(-1).detail.stretches || [[Date.parse(row.opened_at), Date.parse(row.resolved_at)]];
+        assert.deepEqual(parts.map((part) => part.map((x) => (x - t0) / S)), left, name);
+    });
+});
+
 test('while the sign offs are not recorded nobody can say which were lost, so half a minute decides and the incident says it', async (t) => {
     const before = process.env.SIGNOFF_TRACE;
     t.after(() => { if (before === undefined) delete process.env.SIGNOFF_TRACE; else process.env.SIGNOFF_TRACE = before; });
