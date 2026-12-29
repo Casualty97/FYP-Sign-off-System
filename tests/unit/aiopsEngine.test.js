@@ -680,6 +680,28 @@ test('when the lost sign offs cannot be read, a part of half a minute still coun
     });
 });
 
+test('a check that got an answer early in a database that comes and goes does not end the outage there', async (t) => {
+    await quietly(async () => {
+        const box = withOutage(), { s } = box;
+        t.after(s.cleanup);
+        await s.minutes(6);
+        const t0 = s.now(), S = 1000, all = [...Array(16)].map((_, i) => [t0 + (5 + 30 * i) * S, t0 + (30 + 30 * i) * S]);
+        const upTo = (n, more) => sawOutage(t0, 5, null, { times: n, stretches: [...all.slice(0, n - 1), [all[n - 1][0], null]], ...more });
+        // each check falls into a good moment. At the first one the database went away twice, and nobody knows yet that it goes on
+        box.outage = upTo(2, {});
+        await s.minutes(1);
+        for (let n = 4; n <= 16; n += 2) {
+            box.outage = upTo(n, { repeats: true });
+            await s.minutes(1);
+        }
+        assert.deepEqual((await told(s)).map((i) => i[2]), ['Database comes and goes']);
+        box.outage = sawOutage(t0, 5, 480, { times: 16, stretches: all, awayMs: 400 * S });
+        await s.minutes(2);
+        const [row] = await s.store.list({ status: 'all' }), closing = (await s.store.events(row.id)).filter((e) => e.type === 'resolved').pop();
+        assert.deepEqual([row.status, row.title, row.evidence.awaySeconds, closing.detail.stretches.length, iso(closing.at)], ['resolved', 'Database came and went for 8 minutes', 400, 16, iso(t0 + 480 * S)]);
+    });
+});
+
 test('an open incident of a database that came and went is closed also when nothing proves how long it was away, and its own times are not counted', async (t) => {
     for (const lost of [[], [35]]) await quietly(async () => {
         const box = withOutage(), { s } = box;

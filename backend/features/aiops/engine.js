@@ -433,9 +433,10 @@ function createRunner(overrides = {}) {
             state.databaseBackAt = Math.max(state.databaseBackAt, nowMs); // the failed path checks before now belong to its incident
             return;
         }
-        // This check got an answer. When the question goes on failing for longer than the outage, it ended here all the same
-        const reached = state.reached && state.reached.since === seen.since ? state.reached.at : null;
-        if (reached === null && !seen.until) state.reached = { since: seen.since, at: nowMs };
+        // This check got an answer. When the question goes on failing for longer than the outage, it ended here all the same. Not
+        // when the question got an answer too and failed again after that: then the database went away once more
+        const reached = state.reached && state.reached.since === seen.since && state.reached.times === seen.times ? state.reached.at : null;
+        if (reached === null && !seen.until) state.reached = { since: seen.since, times: seen.times, at: nowMs };
         const early = reached !== null && reached > seen.since && (!seen.until || seen.until - reached > SEEN_EARLIER_MS);
         const until = early ? reached : seen.until;
         if (!until) return;
