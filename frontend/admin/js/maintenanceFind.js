@@ -34,7 +34,8 @@ function rfFindOpen(opener, kind = 'newest', query = { at: 'now' }) {
 }
 
 // Asks the server. Only the newest question counts, so an answer that comes after a newer question is dropped.
-// kind: 'newest' (nothing chosen yet), 'near' a moment, 'all' of a stretch, or 'more' for the next page of it
+// kind: 'newest' (nothing chosen yet), 'near' a moment, 'all' of a stretch, 'more' for the next page of it, or 'left': the ones whose
+// email still has to be sent again (backend/features/trace/emailsLeft.js)
 async function rfFindAsk(kind, query) {
     const f = rf.find, my = f.asked = { kind, query };
     f.typed = null;
@@ -43,7 +44,7 @@ async function rfFindAsk(kind, query) {
     setTimeout(() => { my.slow = true; rfPaintSheet(); }, RF_SLOW_MS);
     let data = null, error = null;
     try {
-        data = await incidentsFetch('/api/admin/twin/find?' + new URLSearchParams(query), { cache: 'no-store', signal: stop.signal });
+        data = await incidentsFetch(kind === 'left' ? '/api/admin/twin/emails-left' : '/api/admin/twin/find?' + new URLSearchParams(query), { cache: 'no-store', signal: stop.signal });
         if (!Array.isArray(data.traces)) throw Object.assign(new Error('no list'), { status: 200 });
     } catch (err) {
         data = null;
@@ -122,6 +123,7 @@ function rfFindBack() {
     const row = inner.querySelector('[data-trace="' + CSS.escape(f.row) + '"]');
     inner.scrollTop = row ? f.scroll : 0; // a time that was typed before can have brought another list
     (row || inner.querySelector('h4'))?.focus({ preventScroll: true });
+    if (f.list && f.list.kind === 'left' && !f.asked) rfFindAsk('left', {}); // an email that was sent meanwhile leaves the list
 }
 
 // ---- the list as HTML, from the last answer ----
@@ -132,6 +134,7 @@ const rfWithin = ({ rows, data }) => rows.filter((t) => miMs(t.received_at) >= d
 
 // nothing was found: near a moment that is so when even the nearest one came more than 15 minutes from it
 function rfNone(list) {
+    if (list.kind === 'left') return list.rows.length ? null : { title: 'No visitor email has to be sent again', lines: ['That goes for the sign offs of the last ' + list.data.days + ' days whose steps are recorded.', list.data.off && SO_OFF].filter(Boolean) };
     if (list.kind === 'newest') return list.rows.length ? null : { title: 'No sign off is recorded in the last ' + list.data.kept_days + ' days', lines: [soSaving(list.data), list.data.off && SO_OFF].filter(Boolean) };
     return rfWithin(list) ? null : noneText(list.data, list.query.at);
 }
@@ -141,13 +144,14 @@ function rfFoundHead(list) {
     const { kind, query, data, error, rows } = list, none = error || rfNone(list), now = data && miMs(data.at);
     if (none) return [none.title, ''];
     if (kind === 'newest') return ['The newest sign offs', 'Read at ' + soTime(now)];
+    if (kind === 'left') return ['Visitors still without their email', (data.count > rows.length ? 'The newest ' + rfNumber(rows.length) + ' of ' + rfNumber(data.count) : rfNumber(rows.length)) + ' from the last ' + data.days + ' days'];
     const n = kind === 'near' ? rfWithin(list) : rows.length, of = data.count, shown = n === 1 ? ' is shown' : ' are shown';
     if (kind === 'near') return ['Nearest to ' + soWhen(query.at, now), of === null ? 'How many there were could not be counted' : of > n ? rfNumber(n) + ' of the ' + rfNumber(of) + ' within 15 minutes' + shown : rfNumber(n) + ' within 15 minutes'];
     return [soWhen(data.from, now) + ' to ' + soWhen(data.to, data.from), of > n ? rfNumber(n) + ' of ' + rfNumber(of) + shown : rfNumber(n) + (of === null ? shown : n === 1 ? ' sign off' : ' sign offs')];
 }
 
 function rfFoundRow(t, ref, data) {
-    const row = soRow(t, ref, data);
+    const row = t.left ? leftRow(t, ref) : soRow(t, ref, data);
     return '<button type="button" class="rf-row" data-kind="' + row.kind + '" data-trace="' + miEsc(t.id) + '" title="Open the journey of this feedback">'
         + '<i></i><time>' + (row.day ? miEsc(row.day) + '<br>' : '') + miEsc(row.time) + '</time><b>' + miEsc(row.title) + '</b><span class="rf-rest">' + miEsc(row.missing) + '</span>'
         + '<span>' + miEsc(row.took) + '</span></button>';
@@ -157,7 +161,7 @@ function rfFoundRow(t, ref, data) {
 // beginning, so the nearest first is the order of the day there. While half a time stands in the fields each one tells its day. Many
 // stretches are told once above the list (soFold)
 function rfFoundRows({ kind, query, data, rows, next }, half) {
-    const ref = kind === 'newest' ? miMs(data.at) : kind === 'near' ? query.at : data.from, times = rows.map((t) => miMs(t.received_at)), last = next ? times.at(-1) : Infinity, day = half ? null : ref;
+    const ref = kind === 'newest' || kind === 'left' ? miMs(data.at) : kind === 'near' ? query.at : data.from, times = rows.map((t) => miMs(t.received_at)), last = next ? times.at(-1) : Infinity, day = half ? null : ref;
     const place = (from, to) => Math.max(from - ref, ref - to), [told, holes] = soFold((data.recording ? data.recording.holes : []).filter((h) => h.from <= last), day, kind === 'all' ? NaN : ref);
     return (told && '<p class="ui-text">' + miEsc(told) + '</p>') + '<div class="rf-list">' + [
         ...rows.map((t, i) => [place(times[i], times[i]), rfFoundRow(t, day, data)]),
@@ -171,6 +175,7 @@ function rfFound({ asked, list, half }) {
     const head = '<h4 class="ui-mode-label" tabindex="-1">' + miEsc(title) + '</h4>' + (note ? '<p class="mt-file-meta">' + miEsc(note) + '</p>' : '');
     if (error) return head + (error.why ? says(error.why) + rfFindButton('retry', asked ? 'Reading again…' : 'Try again', !!asked) : '');
     const none = rfNone(list), to = rfNearest(data);
+    if (kind === 'left' && !none) return head + leftSay(data).map(says).join('') + rfFoundRows(list, half) + (data.off ? says(SO_OFF) : '');
     if (none) return head + none.lines.map(says).join('') + (none.todo ? '<p class="ui-text"><b>' + miEsc(none.todo) + '</b></p>' : '') + (kind === 'near' && to ? rfFindButton('near', 'Show ' + soWhen(to, data.from)) : '');
     const all = (data.count === null ? rows.length >= RF_PAGE : data.count > rfWithin(list)) && 'Show all ' + (data.count === null ? '' : rfNumber(data.count) + ' ') + 'from ' + soWhen(data.from, data.to) + ' to ' + soWhen(data.to, data.to);
     const left = data.count > rows.length ? Math.min(RF_PAGE, data.count - rows.length) : RF_PAGE;

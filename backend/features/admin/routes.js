@@ -496,14 +496,14 @@ function buildJourneyPassport(rows) {
 // Dashboard intervention alerts for staff action. <Jun Kai start> The database counts, see alertCounts.js
 router.get('/intervention-alerts', auth.requireAuth, async (req, res) => {
     try {
-        const activeCampaign = getActiveCampaignSettings(), counts = await require('./alertCounts').read();
+        const activeCampaign = getActiveCampaignSettings(), [counts, left] = await Promise.all([require('./alertCounts').read(), require('../trace/emailsLeft').note()]);
         let health = null;
         try {
             health = resolveHealthDetails();
         } catch (healthError) {
             console.warn('Intervention alert health check unavailable:', healthError.message);
         }
-        res.json({ success: true, generatedAt: new Date().toISOString(), activeCampaign, alerts: getInterventionAlerts(counts, health, activeCampaign) });
+        res.json({ success: true, generatedAt: new Date().toISOString(), activeCampaign, alerts: getInterventionAlerts(counts, health, activeCampaign, left) });
     } catch (error) {
         console.error('Error loading the numbers for the alerts:', error);
         res.status(500).json({ success: false, error: 'The alerts could not be read from the database' });
@@ -1825,7 +1825,7 @@ function getCampaignKeywordList(campaign) {
 }
 
 // <Jun Kai start> from the counts of alertCounts.js: a text that was written 30 times is one item with n 30
-function getInterventionAlerts(counts, health, campaign = null) {
+function getInterventionAlerts(counts, health, campaign = null, left = null) { // <Jun Kai/> left: the visitor emails that did not go out (trace/emailsLeft.js)
     const { feedback: todayFeedback, pledges: todayPledges, photos: todayPhotos } = counts.today;
     const pledgeRate = todayFeedback > 0 ? todayPledges / todayFeedback : 1;
     const photoRate = todayFeedback > 0 ? todayPhotos / todayFeedback : 1;
@@ -1846,6 +1846,9 @@ function getInterventionAlerts(counts, health, campaign = null) {
     const focusThisWeek = about(thisWeek), focusPreviousWeek = about(texts.filter(item => !item.thisWeek)); // <Jun Kai/>
 
     const alerts = [];
+    // <Jun Kai start> open: what the button of its row in "Needs you" opens. calm: nobody can do anything about it now, so it does not count there
+    if (left) alerts.push({ ...buildInterventionAlert('visitor-emails-left', left.calm ? 'low' : 'medium', left.title, left.text, left.action, left.metric), calm: left.calm, ...(left.unread ? {} : { open: 'emails-left' }) });
+    // <Jun Kai end>
 
     if (focusThisWeek >= 2 && focusThisWeek >= Math.max(2, Math.ceil(focusPreviousWeek * 1.5))) {
         const focusTitle = campaign?.title ? `${campaign.title} comments increased this week` : 'Food waste comments increased this week';

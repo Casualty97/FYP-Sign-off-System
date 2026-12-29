@@ -149,5 +149,11 @@ async function send(sendEmail) {
     }
 }
 
-module.exports = { send, sendReport, STOPPED, SHARE_STOPPED, MAX_EMAILS, ONE_ADDRESS };
+// whether the next visitor email would be held back by the limit of all devices together
+async function full() {
+    await countInDatabase();
+    return sentInADay() + onTheWay.length >= MAX_EMAILS;
+}
+
+module.exports = { send, sendReport, full, STOPPED, SHARE_STOPPED, MAX_EMAILS, ONE_ADDRESS };
 // <Jun Kai end>

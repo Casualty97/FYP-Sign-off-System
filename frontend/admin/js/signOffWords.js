@@ -131,6 +131,17 @@ function soRow(t, ref, found) {
     };
 }
 
+// One row of the list "Visitors still without their email" (emailsLeft.js on the server): why it did not go out, and what staff tried
+function leftRow(t, ref) {
+    const { do: todo, text, tried } = t.left, at = miMs(t.received_at);
+    return { kind: 'person', day: soDateOf(at, ref), time: soSeconds(at), title: todo === 'ask' ? 'The email may not have gone out' : 'The email did not go out', missing: text + (tried ? ' Staff sent it again ' + (soDateOf(tried, ref) ? 'on ' : 'at ') + soWhen(tried, ref) + ', and nothing confirmed that it went out.' : ''), took: '' };
+}
+// what to do with the rows, above them. stop: why none can go out now
+const leftSay = ({ stop, count, ask }) => [
+    stop ? 'None of them can go out now. ' + stop + '.' : 'Open one and press "Send the email again" there. The kiosk does not send them again by itself.',
+    ask ? (ask === count ? 'Ask these visitors first whether the email arrived. Else it can arrive twice.' : 'Where it says "may not have gone out", ask the visitor first. Else the email can arrive twice.') : ''
+].filter(Boolean);
+
 // A stretch in which a form can have left no record (holesOf in backend/features/trace/findSignOffs.js)
 const SO_HOLE = {
     database: 'the database was away, so a form sent then may have left no record.', // most are written down once it is back (rowFor in traceStore.js)

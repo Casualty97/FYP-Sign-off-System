@@ -240,7 +240,7 @@ function emailNow(f) {
     if (!state && f.outcome === 'error') return say('not-started', null, `None is recorded. The server answered this sign off with an error. After that an email goes out only when the visitor sends the same again or staff send it.${later}`, again);
     if (firstTryRuns(state, age, f.id, f.outcome)) return say('on-its-way', null, `On its way to the mail server.${age >= -SLACK_MS && age < EMAIL_SOON_MS ? '' : ' The end of the try is not recorded yet.'}${tried ? staff : ''}`);
     if (!state && age >= -SLACK_MS && age < EMAIL_SOON_MS) return say('not-yet', null, 'Nothing is recorded about it yet.');
-    if (state === 'queued') return say('queued', null, `One was due, but whether it was sent is not recorded.${later}`, again);
+    if (state === 'queued') return say('queued', null, `One was due, but whether it was sent is not recorded.${later}`, { ...again, ...(again.again ? { next: mailWhy.next('unsure') } : {}) }); // it can have arrived too
     return say('not-recorded', null, `Nothing is recorded about it, so it is not known whether one was sent.${later}`, again);
 }
 
