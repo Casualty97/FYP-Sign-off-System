@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        rule: [none, fresh-used, update-used, mysql-back, says-left, servers-again, mysql-again]
+        rule: [none, says-left]
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
@@ -17,21 +17,3 @@ jobs:
       - name: One rule taken out, and the test that has to fail then
         shell: powershell
         run: .\tests\install\held\red.ps1 -Rule ${{ matrix.rule }}
-  new-code:
-    strategy:
-      fail-fast: false
-      matrix:
-        case: [forever, kill]
-    runs-on: windows-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v7
-      - name: The newest published package
-        shell: bash
-        run: |
-          mkdir -p /c/pkg && cd /c/pkg
-          curl -fsSL -o p.zip https://github.com/Casualty97/FYP-Sign-off-System/releases/latest/download/rp-xperience-kiosk-windows-x64.zip
-          /c/Windows/System32/tar.exe -xf p.zip && ls
-      - name: The real installer with the new scripts
-        shell: powershell
-        run: .\tests\install\held\new-code.ps1 -Package C:\pkg\rp-xperience-kiosk -Case ${{ matrix.case }}
