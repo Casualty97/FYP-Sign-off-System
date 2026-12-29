@@ -55,6 +55,10 @@ function Move-File($From, $To) { & $real['Move-File'] $From $To; Tick "$(Split-P
 function Remove-File($Path) { & $real['Remove-File'] $Path; Tick "deleted $(Split-Path $Path -Leaf)" }
 function Remove-Tree($Path) {
     if ($hold -and "$Path" -like $hold -and [IO.Directory]::Exists($Path)) { return $false }
+    if ($hold -and [IO.Directory]::Exists($Path) -and @([IO.Directory]::GetDirectories($Path) | Where-Object { $_ -like $hold }).Count) {
+        foreach ($d in [IO.Directory]::GetDirectories($Path)) { if ($d -notlike $hold) { [IO.Directory]::Delete($d, $true) } }
+        return $false
+    }
     if ([IO.Directory]::Exists($Path)) {
         foreach ($f in @([IO.Directory]::GetFiles($Path, '*', 'AllDirectories') | Select-Object -First 2)) { [IO.File]::Delete($f) }
         Tick "half deleted $(Split-Path $Path -Leaf)"
@@ -543,6 +547,11 @@ try {
 
     New-Root; [void][IO.Directory]::CreateDirectory("$root\app.old"); $hold = '*\app.old'; $end = Invoke-Update; $hold = ''
     Test-That 'a folder of an earlier update that could not be deleted stops the next one while the kiosk is still open' ($end -eq 'STOP:1' -and (Get-Build) -eq 7 -and (Test-Has 'nothing was changed') -and (Start-AtSignIn) -like 'started 7*') "$end, build $(Get-Build)"
+
+    New-Root; $migration = 'none'; [IO.Directory]::Delete($root, $true); $hold = '*\app.new'; $end = Invoke-Update; $hold = ''
+    $left = (Test-Path "$root\app.new") -and -not (Test-Path "$root\app"); $says = Test-Has 'The next run of install.cmd deletes it and begins again'
+    $again = Invoke-Update
+    Test-That 'a new install whose folder a program holds is undone and says what is left, and the next run installs' ($end -eq 'STOP:1' -and $left -and $says -and $again -eq 'done' -and (Get-Build) -eq 8 -and -not (Test-Path "$root\app.new")) "$end, app.new left $left, said $says, then $again, build $(Get-Build)"
 
     foreach ($left in @($true, $false)) {
         New-Root; $stops = 0
