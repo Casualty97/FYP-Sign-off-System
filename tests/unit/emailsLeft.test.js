@@ -74,7 +74,9 @@ test('who is in the list and who is not', async () => {
     const tested = async (ago, one) => { const w = world([{ ago: at, why: 'address', ...one }]); return (await emailsLeft.list({ ...w.given, tested: () => NOW - ago })).count; };
     assert.deepEqual([await tested(HOUR), await tested(3 * HOUR)], [0, 1], 'a good test email after it says the same as an email of a visitor');
     assert.deepEqual([await tested(at - 5000, { ms: 9000 }), await tested(at - 11000, { ms: 9000 })], [1, 0], 'one that went out before this try ended says nothing about it');
-    for (const outcome of ['error', 'save_unknown']) assert.deepEqual([await tested(at - 30 * MIN, { trace: { outcome } }), await tested(at - 41 * MIN, { trace: { outcome } })], [1, 0], 'after an error the email can have been tried only at a second tap');
+    for (const outcome of ['error', 'save_unknown', 'client_gone', 'saved_late']) assert.deepEqual([await tested(at - 30 * MIN, { trace: { outcome } }), await tested(at - 41 * MIN, { trace: { outcome } })], [1, 0], 'the email can have been tried only at a second tap');
+    // an email that staff sent for a sign off that is older than this list went out too
+    assert.deepEqual([await ids([{ ago: at, why: 'address' }, { ago: 8 * DAY, record: { email_sent: 1, email_sent_at: NOW - HOUR }, tries: [[SENT, HOUR]] }]), await ids([{ ago: at, why: 'address' }, { ago: 8 * DAY, tries: [[SENT, 3 * HOUR]] }])], [[], [1]]);
     // the tries of one visitor say nothing about another one, and one in the second of the arrival counts
     assert.deepEqual((await emailsLeft.list(world([{ ago: at, tries: [[TRIED, HOUR]] }, { ago: HOUR, tries: [[SENT, 30 * MIN]] }, { ago: 90 * MIN }]).given)).traces.map((t) => [t.feedback_id, t.left.tried]), [[3, null], [1, NOW - HOUR]]);
     assert.deepEqual([await left({ ago: at, tries: [[SENT, at + 900]] }), (await left({ ago: at, tries: [[SENT, at + 1100]] })).do], [null, 'send']);
@@ -99,6 +101,8 @@ test('each row says why, what staff tried last, and whether it has to wait', asy
     assert.equal((await left({ ...two, state: 'queued', why: 'refused', ms: null })).text, 'Whether it was sent is not recorded.');
     const waits = async (why, ago) => !!(await left({ ago, why })).waits;
     assert.equal((await left({ ago: 59 * MIN, why: 'later' })).waits, NOW + MIN + 950, 'an hour after the try ended');
+    assert.equal((await left({ ago: 59 * MIN, why: 'later', trace: { outcome: 'error' } })).waits, NOW + MIN + 950, 'and not longer for a second tap');
+    assert.deepEqual([(await left({ ago: 50 * MIN, why: 'later', tries: [[LOST, 40 * MIN]] })).waits, (await left({ ago: 50 * MIN, why: 'later', tries: [[TRIED, 40 * MIN]] })).waits > NOW], [null, true], 'who is asked first has not to wait');
     assert.deepEqual([await waits('later', 59 * MIN), await waits('later', 61 * MIN), await waits('day', 9 * HOUR), await waits('day', 11 * HOUR), await waits('refused', MIN)], [true, false, true, false, false], 'an hour, and the end of the day in Singapore');
     const at = (text) => Date.parse(text), day = (text) => emailsLeft.freeFrom('day', at(text));
     assert.deepEqual([day('2026-12-28T15:59:00Z'), day('2026-12-28T16:01:00Z'), emailsLeft.freeFrom('refused', NOW)], [at('2026-12-28T16:00:00Z'), at('2026-12-29T16:00:00Z'), 0], 'a minute before and after midnight in Singapore');
@@ -124,6 +128,7 @@ test('the words for the Dashboard', async () => {
     const wait = { ago: 10 * MIN, why: 'later' };
     assert.deepEqual(await say([wait, wait]), ['2 visitor emails did not go out', 'They have to wait. The mail server asked to try again later.', true]);
     assert.equal((await say([wait, sent]))[2], false, 'one of them can be sent now');
+    assert.deepEqual(await say([{ ...wait, tries: [[LOST, 5 * MIN]] }]), ['A visitor email may not have gone out', 'Ask the visitor first. It can be there already.', false]);
     assert.equal((await emailsLeft.list(world([wait, wait]).given)).stop, 'The mail server asked to try again later', 'the list says the same as the row');
     let stops = 0;
     const none = { ...world([]).given, stop: async () => { stops += 1; return 'Mail is not set up'; } };
@@ -167,9 +172,11 @@ test('when no email can go out now: both switched off, a mail account that does 
     // as the list asks it: with the newest email that went out, or the newest good test email
     let test = null; t.mock.method(require('../../backend/features/email/adminRoutes'), 'lastTest', () => test);
     const at = (ago) => new Date(NOW - ago).toISOString(), real = async (more) => { const { given } = world([{ ago: 3 * HOUR }], more); return (await emailsLeft.list({ ...given, stop: emailsLeft.stopNow, tested: emailsLeft.testAt })).stop; };
+    // without anything given it asks the same ones
+    const own = async () => { const { run, saved, now } = world([{ ago: 3 * HOUR }]).given; return (await emailsLeft.list({ run, saved, now })).stop; };
     Object.assign(mail, { code: 'refused', fault: true, enter: false, words: 'Cannot log in to the mail server', at: at(HOUR) });
     assert.deepEqual([await real(), await real({ others: [2 * HOUR] }), await real({ others: [30 * MIN] })], [mail.words, mail.words, null]);
-    for (const [one, stop] of [[{ ok: true, at: at(30 * MIN) }, null], [{ ok: true, at: at(2 * HOUR) }, mail.words], [{ ok: false, at: at(30 * MIN) }, mail.words], [{ ok: false, at: at(10 * MIN), sentAt: at(30 * MIN) }, null], [{ ok: true, at: at(-HOUR) }, mail.words]]) { test = one; assert.equal(await real(), stop, JSON.stringify(one)); }
+    for (const [one, stop] of [[{ ok: true, at: at(30 * MIN) }, null], [{ ok: true, at: at(2 * HOUR) }, mail.words], [{ ok: false, at: at(30 * MIN) }, mail.words], [{ ok: false, at: at(10 * MIN), sentAt: at(30 * MIN) }, null], [{ ok: true, at: at(-HOUR) }, mail.words]]) { test = one; assert.deepEqual([await real(), await own()], [stop, stop], JSON.stringify(one)); }
     Object.assign(mail, { code: 'ready', fault: false });
     flags.thankYouEmailEnabled = false; assert.equal(await emailsLeft.stopNow(), null, 'the badge email still goes out');
     flags.badgeEmailEnabled = false; assert.equal(await emailsLeft.stopNow(), 'Both visitor emails are switched off in Kiosk Settings');

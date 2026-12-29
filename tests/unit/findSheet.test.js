@@ -842,13 +842,28 @@ test('the visitors without their email: opened from the Dashboard, what to do st
     const back = async () => { await p.press('[data-trace="1"]'); await p.press('[data-rf="back"]'); };
     await back();
     await p.last().not(500);
+    assert.match(p.document.getElementById('mt-journey-say').textContent, /^The list could not be read again\. Visitors still/);
     assert.match(p.found(), /^Visitors still without their email 2 from the last 7 days The list could not be read again\. .*Try again .*10:12:00 am .*11:00:00 pm /, 'the rows stay');
     await p.press('[data-rf="retry"]');
     await back(); // while that one is still asked
-    await p.last().ok(answer([three[0]]));
+    await p.last().ok(answer([three[0], three[2]]));
     assert.doesNotMatch(p.found(), /could not be read/);
+    // it was sent in the journey: the row says so before the list is read again
+    await p.press('[data-trace="1"]');
+    await p.journeys.at(-1).ok({ at: iso(NOW), trace: row(1, T(-1, 0), { email_state: 'failed' }), now: { email: { key: 'later', ok: true, text: 'x' } } });
+    await p.press('[data-rf="back"]');
+    assert.match(p.found(), /10:12:00 am The email did not go out .* 25 Dec 11:00:00 pm An email went out$/);
+    await p.last().ok(answer([three[0]]));
+    assert.equal(p.focused(), 'h4', 'it was the last row and is gone, so the keyboard goes to the heading');
+    // a time that was typed is asked, and the way back from a journey does not take its place
+    p.type('2026-12-26', '09:00'); await p.pass(500);
+    const typed = p.last().url, asks = p.asks.length;
+    assert.match(typed, /find\?at=/);
+    await p.press('[data-trace="3"]'); await p.press('[data-rf="back"]');
+    assert.deepEqual([p.asks.length, p.last().url], [asks, typed]);
+    p.run('rfFindAsk("left", {})');
+    await p.last().ok(answer([three[0]]));
     assert.match(p.found(), /^Visitors still without their email 1 from the last 7 days /);
-    assert.equal(p.focused(), 'h4', 'the row is gone, so the keyboard goes to the heading');
     await p.press('.mt-x');
     assert.equal(p.focused(), 'mt-sign-find');
 });

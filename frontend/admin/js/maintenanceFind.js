@@ -70,7 +70,7 @@ async function rfFindAsk(kind, query) {
     // the button that was pressed is gone: the keyboard goes on at the first new row, or at the top of the new list
     if (had && last === null && !same) document.getElementById('mt-journey-in').scrollTop = 0;
     if (had && !box.contains(document.activeElement)) ((last !== null && box.querySelector('[data-trace="' + CSS.escape(last) + '"] ~ [data-trace]')) || (f.list.rows[place] && box.querySelector('[data-trace="' + CSS.escape(f.list.rows[place].id) + '"]')) || box.querySelector('h4'))?.focus({ preventScroll: true });
-    rfAloud(rfFoundHead(f.list).filter(Boolean).join('. '));
+    rfAloud((same && error ? 'The list could not be read again. ' : '') + rfFoundHead(f.list).filter(Boolean).join('. '));
 }
 
 // The day and the time that stand in the fields now. While they are not whole nothing is asked, and a line under them says so
@@ -126,7 +126,7 @@ function rfFindBack() {
     const row = inner.querySelector('[data-trace="' + CSS.escape(f.row) + '"]');
     inner.scrollTop = row ? f.scroll : 0; // a time that was typed before can have brought another list
     (row || inner.querySelector('h4'))?.focus({ preventScroll: true });
-    if (f.list && f.list.kind === 'left') rfFindAsk('left', {}); // an email that was sent meanwhile leaves the list
+    if (f.list && f.list.kind === 'left' && (!f.asked || f.asked.kind === 'left')) rfFindAsk('left', {}); // an email that was sent meanwhile leaves the list
 }
 
 // ---- the list as HTML, from the last answer ----

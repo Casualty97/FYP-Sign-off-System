@@ -25,7 +25,9 @@ const OPEN_SQL = `${HINT} id, created_at FROM feedback WHERE id IN (?) AND is_ac
     AND EXISTS (SELECT 1 FROM users u WHERE u.id = feedback.user_id AND u.email_encrypted != '')`;
 // one that went out can miss in its record, when the database could not be written then
 const TRIES_SQL = `${HINT} target_id AS id, action, created_at FROM audit_logs WHERE action IN ${TRIES} AND created_at >= ? AND target_id IN (?) ORDER BY created_at, id`;
-const LAST_SQL = `${HINT} MAX(email_sent_at) AS last FROM feedback WHERE created_at >= ? AND email_sent_at <= ?`; // created_at has an index, email_sent_at none
+// when the newest email went out: of these days, or one that staff sent for an older sign off. created_at has an index, email_sent_at none
+const LAST_SQL = `${HINT} MAX(email_sent_at) AS last FROM feedback WHERE created_at >= ? AND email_sent_at <= ?
+    UNION ALL SELECT MAX(created_at) FROM audit_logs WHERE action = 'RESEND_VISITOR_EMAIL' AND created_at >= ? AND created_at <= ?`;
 
 // What is left to do for one of them, or null: 'send' it again, or 'ask' the visitor first, because the email can be there already.
 // why: the word of the first try (email/mailWhy.js), null when it is not known. tries: the ones of staff, the oldest first, true when the
@@ -67,18 +69,19 @@ async function read({ run, saved, now, tested }) {
     const since = now - DAYS * DAY_MS, traces = await run(TRACES_SQL, [new Date(since), new Date(now + DAY_MS), new Date(since)]);
     const ended = traces.filter((t) => !firstTryRuns(t.email_state, now - (t.committed_at || t.received_at), triedOf(t), t.outcome)), ids = ended.map((t) => t.feedback_id);
     if (!ids.length) return { rows: [], last: 0 };
-    const [records, tries, words, [{ last: sent }]] = await Promise.all([saved(OPEN_SQL, [ids]), run(TRIES_SQL, [new Date(since), ids]), emailWhy.read(run, ended), saved(LAST_SQL, [new Date(since), new Date(now)])]);
-    const last = Math.max(+sent, tested(now)), open = new Map(records.map((record) => [record.id, record])), rows = [];
+    const range = [new Date(since), new Date(now)], [records, tries, words, sent] = await Promise.all([saved(OPEN_SQL, [ids]), run(TRIES_SQL, [new Date(since), ids]), emailWhy.read(run, ended), saved(LAST_SQL, [...range, ...range])]);
+    const last = Math.max(...sent.map((row) => +row.last), tested(now)), open = new Map(records.map((record) => [record.id, record])), rows = [];
     for (const t of ended) {
         const record = open.get(t.feedback_id), own = tries.filter((a) => a.id === t.feedback_id && +a.created_at >= +t.received_at - 1000); // whole seconds. An older one is about another sign off with this number
         if (!record || !sameSignOff(t, record)) continue;
         open.delete(t.feedback_id); // two rows can have the same number, and the newest one is its sign off
         if (own.some((a) => a.action === 'RESEND_VISITOR_EMAIL')) continue;
-        // after an error the email can have gone out only at a second tap, whose time is not recorded: so its try ended up to that much later
-        const why = words.get(t.id) ?? null, endedAt = +(t.committed_at || t.received_at) + (t.email_ms || 0) + (['error', 'save_unknown'].includes(t.outcome) ? SECOND_TAP_MS : 0);
-        const lost = own.map((a) => a.action === 'RESEND_VISITOR_EMAIL_UNSURE'), todo = leftOf({ state: t.email_state, why, tries: lost, went: last > endedAt });
+        // when the first answer did not reach the visitor, the email can have gone out only at a second tap, whose time is not recorded (firstTryRuns).
+        // So its try can have ended that much later
+        const why = words.get(t.id) ?? null, endedAt = +(t.committed_at || t.received_at) + (t.email_ms || 0), latest = endedAt + (t.outcome === 'saved' ? 0 : SECOND_TAP_MS);
+        const lost = own.map((a) => a.action === 'RESEND_VISITOR_EMAIL_UNSURE'), todo = leftOf({ state: t.email_state, why, tries: lost, went: last > latest });
         if (!todo) continue;
-        const text = t.email_state === 'queued' ? 'Whether it was sent is not recorded.' : !t.email_state ? 'Nothing is recorded about the first try.' : mailWhy.said(why) || (t.email_ms === 0 ? 'The kiosk held it back itself.' : 'Why is not recorded.'), free = freeFrom(why, endedAt);
+        const text = t.email_state === 'queued' ? 'Whether it was sent is not recorded.' : !t.email_state ? 'Nothing is recorded about the first try.' : mailWhy.said(why) || (t.email_ms === 0 ? 'The kiosk held it back itself.' : 'Why is not recorded.'), free = todo === 'send' ? freeFrom(why, endedAt) : 0; // who is asked first has not to wait
         rows.push({ ...t, left: { do: todo, text, tried: own.length ? +own.at(-1).created_at : null, lost: lost.at(-1) || false, waits: free > now ? free : null } });
     }
     return { rows, last };
