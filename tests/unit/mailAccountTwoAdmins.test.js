@@ -422,8 +422,10 @@ test('blanks in a file that was written by hand are no change of this page', asy
     assert.deepEqual([ben.value('sender-email'), ben.names()], ['', []]);
 });
 
-test('an emptied password field is no password of this page', async () => {
-    const ben = await page('ben');
+test('an emptied password field is no password of this page, and after a save the field shows that one is saved', async () => {
+    const cara = await page('cara'); cara.type('smtp-pass', ''); await cara.save();
+    assert.deepEqual([saved().custom.pass, cara.value('smtp-pass'), cara.names()], [OWN, MASK, []], 'the saved one stays');
+    write(ACCOUNT); const ben = await page('ben');
     write({ ...ACCOUNT, senderEmail: 'anna@example.test' });
     ben.type('smtp-pass', ''); await ben.save();
     assert.doesNotMatch(ben.windows[0].message, /password/i);

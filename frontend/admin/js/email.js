@@ -18,7 +18,6 @@ const EMAIL_FIELDS = {
   outlook: { user: ['outlook-user', 'Outlook address'], pass: ['outlook-pass', 'Outlook password'] },
   custom: { host: ['smtp-host', 'SMTP host'], port: ['smtp-port', 'SMTP port'], secure: ['smtp-secure', 'Connection'], user: ['smtp-user', 'SMTP username'], pass: ['smtp-pass', 'SMTP password'] }
 };
-const EMAIL_MASK = '********';
 let emailSeen = null; // the account as the server gave it to this page: { config, sign, by, problem }
 let emailTyped = new Map(); // what was typed for each account and is not saved, also for one that is not chosen now: { field id: value }
 
@@ -378,7 +377,8 @@ async function saveEmailConfig() {
     emailSeen = { config: data.config, sign: data.sign, by: data.by };
     // the password that was just saved is no new one for the next save, which could put it back over the one of somebody else
     const pass = document.getElementById(EMAIL_FIELDS[form.provider].pass[0]);
-    if (form[form.provider].pass) { pass.value = EMAIL_MASK; unsavedTake(pass); }
+    pass.value = emailSavedText(data.config, form.provider, 'pass');
+    unsavedTake(pass);
   }
   setEmailStatus('success', data.message || 'Saved successfully.');
   loadEmailHealth(true);
