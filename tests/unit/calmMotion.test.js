@@ -139,7 +139,7 @@ test('a button keeps its whole size for the pointer while it is held, so a press
     const [small] = styles.filter((r) => /:active/.test(r.head) && /(^|;|\s)scale: /.test(r.body)), whole = styles.find((r) => r.inside === small.inside && r.head === small.head + '::before');
     assert.ok(whole && /content: ""; position: absolute;/.test(whole.body), 'for the same buttons');
     const [, part, px] = /inset: calc\(-([\d.]+)% - (\d+)px\)/.exec(whole.body).map(Number), by = Number(/scale: ([\d.]+)/.exec(small.body)[1]);
-    for (const wide of [30, 36, 104, 178, 400]) assert.ok(by * ((wide - 2) * (1 + 2 * part / 100) + 2 * px) > wide - 0.1, wide + ' px, with its line of 1 px');
+    for (const wide of [30, 36, 104, 178, 400]) assert.ok(by * ((wide - 2) * (1 + 2 * part / 100) + 2 * px) >= wide + 1, wide + ' px, with its line of 1 px and what the browser rounds');
 });
 
 test('three speeds with a reason, and what leaves is quicker than what comes', () => {
@@ -230,6 +230,7 @@ test('the second press on the X of a panel does not reach Logout under it, by mo
             assert.equal(press(out, at, wait, more), LOST, name + ', ' + what);
         }
         assert.equal(press(out, 1408, 10), LOST, name + ': a third one in the same half second');
+        assert.equal(press(out, 1408, 0, { detail: 0 }), 'counts', name + ': a key right after a press that was lost');
         assert.equal(press(out, 1408, 200), 'counts', name + ': half a second is over');
         open();
         press(x, 1408, 2000, { then: shut });

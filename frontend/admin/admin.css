@@ -7230,7 +7230,7 @@ input:checked + .slider:before {
 @media (prefers-reduced-motion: no-preference) {
     button:is(.ui-btn, .mt-btn, .mt-alerts-btn, .mt-time-tog, .mt-x, .wg-add, .wg-acts > *, .theme-toggle, .logout-btn):active:not(:disabled, [aria-disabled="true"], #tree-adjustment-page *, #asset-page *) { scale: 0.97; }
     /* for the pointer it keeps its whole size, or a press at its very edge slips off it */
-    button:is(.ui-btn, .mt-btn, .mt-alerts-btn, .mt-time-tog, .mt-x, .wg-add, .wg-acts > *, .theme-toggle, .logout-btn):active:not(:disabled, [aria-disabled="true"], #tree-adjustment-page *, #asset-page *)::before { content: ""; position: absolute; inset: calc(-1.6% - 1px); }
+    button:is(.ui-btn, .mt-btn, .mt-alerts-btn, .mt-time-tog, .mt-x, .wg-add, .wg-acts > *, .theme-toggle, .logout-btn):active:not(:disabled, [aria-disabled="true"], #tree-adjustment-page *, #asset-page *)::before { content: ""; position: absolute; inset: calc(-1.6% - 2px); }
 }
 /* <Jun Kai end> */
 .ui-btn:disabled { opacity: 0.5; cursor: not-allowed; }
