@@ -41,6 +41,47 @@ public static class WhoHolds
         }
     }
 
+    // Quick: is it open anywhere? An opening for itself alone (no share) that asks for no contents is refused then
+    static bool IsHeld(string path)
+    {
+        Asked++;
+        using (SafeFileHandle file = CreateFileW(path, 0x10000, 0, IntPtr.Zero, 3, 0x02200000, IntPtr.Zero))
+        {
+            if (!file.IsInvalid) return false;
+            int error = Marshal.GetLastWin32Error();
+            if (error == 32) return true;
+            if (error != 2 && error != 3) { Refused++; LastError = "open " + error + " " + path; }
+            return false;
+        }
+    }
+    // the same answer as In, but only what the quick look finds is asked about
+    public static string[] Quick(string folder)
+    {
+        Asked = 0; Refused = 0; LastError = ""; Whole = true;
+        List<string> held = new List<string>();
+        Stack<string> todo = new Stack<string>();
+        todo.Push(folder);
+        while (todo.Count > 0)
+        {
+            string dir = todo.Pop();
+            if (IsHeld(dir)) held.Add(dir);
+            try
+            {
+                foreach (string file in Directory.GetFiles(dir)) if (IsHeld(file)) held.Add(file);
+                foreach (string sub in Directory.GetDirectories(dir)) todo.Push(sub);
+            }
+            catch (Exception e) { Refused++; LastError = e.GetType().Name + " " + dir; }
+        }
+        List<string> found = new List<string>();
+        foreach (string path in held)
+        {
+            int[] pids = Of(path);
+            if (pids.Length == 0) found.Add("0|" + path);
+            foreach (int pid in pids) found.Add(pid + "|" + path);
+        }
+        return found.ToArray();
+    }
+
     // "process id|path" of everything that is open in the folder
     public static string[] In(string folder, int maxMs)
     {

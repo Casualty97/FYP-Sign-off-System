@@ -5,11 +5,11 @@ on:
 permissions:
   contents: read
 jobs:
-  hunt:
+  hunt-install:
     strategy:
       fail-fast: false
       matrix:
-        mode: [asis, realtime, scan, slow, slowscan]
+        busy: [0, 2, 4, 5, 6]
     runs-on: windows-latest
     timeout-minutes: 40
     steps:
@@ -20,24 +20,6 @@ jobs:
           mkdir -p /c/pkg && cd /c/pkg
           curl -fsSL -o p.zip https://github.com/Casualty97/FYP-Sign-off-System/releases/latest/download/rp-xperience-kiosk-windows-x64.zip
           /c/Windows/System32/tar.exe -xf p.zip && rm p.zip && ls
-      - name: Unpack, use, rename
+      - name: New installs, one after another
         shell: powershell
-        run: .\tests\install\held\hunt.ps1 -Package C:\pkg\rp-xperience-kiosk -Mode ${{ matrix.mode }} -Rounds 6
-  installer:
-    strategy:
-      fail-fast: false
-      matrix:
-        seconds: [5, 60]
-    runs-on: windows-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v7
-      - name: The newest published package
-        shell: bash
-        run: |
-          mkdir -p /c/pkg && cd /c/pkg
-          curl -fsSL -o p.zip https://github.com/Casualty97/FYP-Sign-off-System/releases/latest/download/rp-xperience-kiosk-windows-x64.zip
-          /c/Windows/System32/tar.exe -xf p.zip && rm p.zip && ls
-      - name: The published installer, while a file of the new folder is held
-        shell: powershell
-        run: .\tests\install\held\install-held.ps1 -Package C:\pkg\rp-xperience-kiosk -Seconds ${{ matrix.seconds }}
+        run: .\tests\install\held\hunt-install.ps1 -Package C:\pkg\rp-xperience-kiosk -Busy ${{ matrix.busy }}
