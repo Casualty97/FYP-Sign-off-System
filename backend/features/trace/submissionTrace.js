@@ -182,7 +182,7 @@ function createTracer(store = traceStore.store, { now = Date.now, tracingOn = tr
                 if (step === 'committed') {
                     const id = detail && detail.feedbackId;
                     if (!Number.isInteger(id) || id <= 0) return;
-                    numbered().saved();
+                    tap.saved();
                     if (!finished) feedbackId = id;
                 }
                 steps[step] = now();
