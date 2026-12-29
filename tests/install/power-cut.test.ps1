@@ -565,7 +565,7 @@ try {
     }
 
     New-Root; $migration = 'none'; [IO.Directory]::Delete($root, $true); $hold = '*\app.new'; $end = Invoke-Update; $hold = ''
-    $left = (Test-Path "$root\app.new") -and -not (Test-Path "$root\app"); $says = Test-Has "delete this folder by hand: $root\app.new"
+    $left = (Test-Path "$root\app.new") -and -not (Test-Path "$root\app"); $says = @($said | Where-Object { $_ -like "*delete this folder by hand: *\$(Split-Path $root -Leaf)\app.new" }).Count -eq 1
     if ($left) { [IO.Directory]::Delete("$root\app.new", $true) }; $again = Invoke-Update
     Test-That 'a new install whose folder a program holds is undone and says what is left, and once that is deleted the next run installs' ($end -eq 'STOP:1' -and $left -and $says -and $again -eq 'done' -and (Get-Build) -eq 8 -and -not (Test-Path "$root\app.new")) "$end, app.new left $left, said $says, then $again, build $(Get-Build)"
 
