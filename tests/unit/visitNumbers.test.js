@@ -150,6 +150,19 @@ test('one address takes 100 of the 500 places at most, so the tablets keep their
     assert.deepEqual(numbers(none, ann, ben), [`${RUN}-1`, null]);
 });
 
+test('a second tap that gets the answer of the first one is the same sign off: no row, and its number is free again', async () => {
+    const visits = make(), { rows, tracer } = recorder(visits);
+    const first = tracer.newTrace('main', 't', ann); first.mark('committed', { feedbackId: 7 }); first.finish(null, true); await settle();
+    const second = tracer.newTrace('main', 't', ann);
+    assert.equal(visits.size(), 1);
+    second.mark('same_again', first); second.finish(200, false); await settle();
+    assert.deepEqual([rows.length, rows[0].visit, visits.size()], [1, `${RUN}-1`, 0]);
+    // the first one is not known yet: both have one number, and it stays until that is known
+    const unknown = tracer.newTrace('main', 't', ben); unknown.mark('commit_unknown', { feedbackId: 8, waitedMs: 0, end: new Promise(() => {}) }); unknown.finish(500, false);
+    const again = tracer.newTrace('main', 't', ben); again.mark('same_again', unknown); again.finish(500, false); await settle();
+    assert.deepEqual([rows.length, visits.size(), numbers(visits, ben)], [1, 1, [`${RUN}-3`]]);
+});
+
 test('the number gets the address of the connection, and a request without one is recorded all the same', async () => {
     const given = [], rows = [], visits = { tap: (userData, report, address) => { given.push(address); return { ready: null, visit: () => null, saved() {} }; } };
     const tracer = createTracer({ addTrace: async (row) => { rows.push(row.outcome); } }, { tracingOn: () => true, visits });

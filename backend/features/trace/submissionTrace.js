@@ -169,8 +169,13 @@ function createTracer(store = traceStore.store, { now = Date.now, tracingOn = tr
 
         return {
             answered,
+            saved: () => steps.committed !== undefined,
             mark(step, detail) {
-                if (step === 'same_again') { first = detail; return; }
+                if (step === 'same_again') {
+                    first = detail;
+                    if (first && first.saved()) tap.saved(); // no row holds the number of this tap, so it must not stay taken
+                    return;
+                }
                 if (step === 'email_start' || step === 'email_done') return first ? first.mark(step, detail) : emailStep(step, detail);
                 if (steps[step] !== undefined) return;
                 if (step === 'committed') {
