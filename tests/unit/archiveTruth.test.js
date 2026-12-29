@@ -94,6 +94,18 @@ test('a commit without an answer: the run says what really became of the records
     assert.deepEqual([row(id).status, row(id).error_message, left(), zips()], ['saved', KEPT, ALL_LEFT, 1]);
 });
 
+test('an archive takes the number of its sign offs off their earlier tries, also when the answer of the commit is lost', async () => {
+    for (const [answer, numbers] of [[null, [null, null, 'a-9']], ['lost after', [null, null, 'a-9']], ['lost before', ['a-1', 'a-1', 'a-9']]]) {
+        fresh();
+        db.exec('DELETE FROM submission_traces');
+        for (const [visit, feedback] of [['a-1', null], ['a-1', 1], ['a-9', null]]) db.add('submission_traces', { feedback_id: feedback, visit });
+        db.onCommit = answer;
+        await start();
+        await idle();
+        assert.deepEqual([left().records, db.rows('SELECT visit FROM submission_traces ORDER BY id').map((one) => one.visit)], [answer === 'lost before' ? 2 : 0, numbers]);
+    }
+});
+
 test('an old transaction that is still open: nothing is said before it has ended', async () => {
     for (const [ends, status, records] of [['commit', 'done', NOTHING_LEFT], ['rollback', 'saved', ALL_LEFT]]) {
         fresh();
