@@ -70,6 +70,8 @@ test('a closed incident says how many emails of that time are still missing, and
     // the list goes back 7 days, so all emails of the incident are in it only when it opened in that time
     assert.equal(to({}, { emailsFailed: 2, emailsLater: 0 }, 7 * DAY - 61 * MIN), '2 visitor emails failed then, and no later ones are on record.' + LIST + END);
     assert.equal(to({}, { emailsFailed: 2, emailsLater: 0 }, 7 * DAY - 60 * MIN), '2 visitor emails failed then, and no later ones are on record.' + END);
+    // one that opened again: its emails are counted from then on, and so are the 7 days
+    assert.equal(to({ opened_at: iso(NOW - 9 * DAY) }, { emailsFailed: 2, emailsLater: 0 }), '2 visitor emails failed then, and no later ones are on record.' + LIST + END);
     assert.equal(to({ detector: 'test' }, { emailsFailed: 2, emailsLater: 0 }), 'Nothing now.');
     // over, but not closed yet: the same
     assert.equal(short(row({ look: 'gone' }), { file: { guidance, impact: { visitors: 'ok', open: true, from: iso(NOW - 60 * MIN), during: { received: 9, saved: 9, emailsFailed: 1, emailsLater: 0 } } } })['What to do'], '1 visitor email failed then, and no later one is on record.' + ONE + END);
