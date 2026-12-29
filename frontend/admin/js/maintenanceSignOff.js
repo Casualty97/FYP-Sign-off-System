@@ -95,6 +95,11 @@ function rfGo({ to, id }) {
         mtShowIncident(id);
         return;
     }
+    if (id) { // one visitor on the Feedback or the Archived Feedback page, as the number of the sign off above
+        rfKeepPlace('go');
+        location.hash = rfRecordLink(to === 'archive' ? 'Archived Feedback' : 'Feedback', id);
+        return;
+    }
     rfLeave();
     if (to !== 'band') { showPage(to); return; }
     rfAddress(null, 'maintenance');

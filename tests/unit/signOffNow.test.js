@@ -426,11 +426,15 @@ test('the reads together: a leaf on the tree, one that made room, one that the w
     const inArchive = rowsOf(39);
     inArchive[24].archive_status = 'archived';
     assert.match((await ask(answers({ rows: inArchive }))).email.text, /on the Archived Feedback page\.$/);
+    // the page that lists the record, for the link of its number
+    const off = rowsOf(39), pageOf = async (rows) => (await ask(answers({ rows }))).page;
+    off[24].is_active = 0;
+    assert.deepEqual([await pageOf(rowsOf(39)), await pageOf(inArchive), await pageOf(off), await pageOf(rowsOf(24))], ['Feedback', 'Archived Feedback', '', '']);
     // another record has the number now, and its email is not the one of this sign off
     const other = rowsOf(39);
     other[24] = { ...other[24], created_at: date(NOW - 2 * MIN), email_sent_at: date(NOW - MIN) };
     is = await ask(answers({ rows: other }), { trace: trace({ email_state: 'failed' }) });
-    assert.deepEqual([is.leaf.key, is.email.key], ['gone', 'failed']);
+    assert.deepEqual([is.leaf.key, is.email.key, is.page], ['gone', 'failed', ''], 'and no link leads to the other visitor');
     // runs that took nothing: one that only made a file, one that failed, and other things in the audit log
     const took = { finished_at: date(NOW - MIN), feedback_before: date(NOW - 2 * MIN) };
     assert.equal(await key({ rows: old, runs: [{ ...took, finished_at: null, status: 'cleaning' }] }), 'archived', 'this one still deletes the photos');

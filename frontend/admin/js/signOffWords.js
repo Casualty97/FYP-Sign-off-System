@@ -54,7 +54,7 @@ function answerOf(t, { leaf, email = {}, failed, now, wallFault, noSignOffs, sys
     if (key === 'unread' && !email.again) return say('Saved, but where its leaf is could not be read');
     // email.next: what the server says to do before it is sent again (backend/features/email/mailWhy.js). After an address that was not taken, and when the
     // visitor can have the email already, that comes first, and the line of the email still has the link to send it
-    const again = !email.again ? null : email.key === 'unsure' ? email.next || null : ['address', 'own'].includes(email.why) ? (systemAdmin ? soSearch(email.next) : email.next)
+    const again = !email.again ? null : email.key === 'unsure' ? email.next || null : ['address', 'own'].includes(email.why) ? (systemAdmin ? { ...soSearch(email.next), id: t.feedback_id } : email.next)
         : { label: 'Send the email again', to: 'resend', ...(email.next ? { why: email.next } : {}) }, lost = email.ok === false, unsure = email.key === 'unsure';
     if (leaf.ok === false) {
         const [text, act] = SO_AWAY[key] || ['its leaf is not on the tree'];

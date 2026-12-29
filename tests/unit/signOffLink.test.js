@@ -26,7 +26,7 @@ function browser(hash = '#feedback-data', role = 'admin') {
             addEventListener: (type, run) => { const before = hears[type]; hears[type] = before ? (event) => { before(event); run(event); } : run; }, contains: () => false, querySelector: () => null, querySelectorAll: () => [], focus() { p.document.activeElement = e; }, ...more };
         return e;
     };
-    const pages = Object.fromEntries(['dashboard', 'maintenance', 'feedback-data', 'users', 'server-schedule'].map((name) => [name + '-page', el({ id: name + '-page' })]));
+    const pages = Object.fromEntries(['dashboard', 'maintenance', 'feedback-data', 'archive', 'users', 'server-schedule'].map((name) => [name + '-page', el({ id: name + '-page' })]));
     Object.values(pages).forEach((page) => page.classList.add('page'));
     // the link in the open side panel of the Feedback page
     pages['feedback-data-page'].querySelectorAll = () => (p.link ? [p.link] : []);
@@ -39,7 +39,7 @@ function browser(hash = '#feedback-data', role = 'admin') {
     const none = () => {};
     const ctx = vm.createContext({
         console, setTimeout: (run, ms) => (ms === 12000 ? setTimeout(run, p.waitMs).unref() : setTimeout(run, ms)), clearTimeout, setInterval: none, AbortController, Date: class extends Date { static now() { return NOW; } }, document: p.document, CSS: { escape: String }, Element: class {},
-        location: { pathname: '/admin', search: '', get hash() { return here().hash; } }, event: undefined,
+        location: { pathname: '/admin', search: '', get hash() { return here().hash; }, set hash(to) { p.follow(to); } }, event: undefined,
         history: { get state() { return here().state; }, replaceState(state, title, url) { here().state = state; if (url) here().hash = url.includes('#') ? url.slice(url.indexOf('#')) : ''; }, pushState(state) { p.entries.splice(p.at + 1, Infinity, { hash: here().hash, state }); p.at += 1; }, back() { p.went.push(p.at); moved(() => { p.at -= 1; }); } },
         addEventListener: (type, run) => { const first = p.hears[type]; p.hears[type] = first ? (event) => { first(event); run(event); } : run; }, matchMedia: () => ({ matches: true }), scrollTo: none,
         sessionStorage: { getItem: (k) => ({ loggedUser: p.user, userRole: role })[k] || null }, showNotification: (text) => { p.said = text; p.note = { text, on: 'page' }; },
@@ -50,10 +50,11 @@ function browser(hash = '#feedback-data', role = 'admin') {
         escapeHtmlSafe: String, getFeedbackAnswerPreview: () => '', adminAiAllows: () => false
     });
     ctx.window = ctx;
-    for (const name of ['loadMaintenance', 'startMaintenancePolling', 'loadIncidentsPage', 'startIncidentsPolling', 'loadFeedbackData', 'loadUserManagementData', 'loadIdleSignOutCard', 'loadDashboardData']) ctx[name] = () => { p.loaded.push(name); };
+    for (const name of ['loadMaintenance', 'startMaintenancePolling', 'loadIncidentsPage', 'startIncidentsPolling', 'loadFeedbackData', 'loadArchiveData', 'initializeDeletionControls', 'initAutomatedArchiving', 'loadUserManagementData', 'loadIdleSignOutCard', 'loadDashboardData']) ctx[name] = () => { p.loaded.push(name); };
     SCRIPTS.forEach((name) => vm.runInContext(read(name), ctx, { filename: name + '.js' }));
     p.run = (code) => vm.runInContext(code, ctx);
     p.run('stopAssetPolling = () => {}');
+    p.run('feedbackView = { want: null }; archiveView = { want: null }'); // the lists of the two pages (feedbackList.test.js)
     p.on = () => Object.keys(pages).filter((name) => pages[name].classList.contains('active')).join();
     p.dialog = dialog;
     p.range = range;
@@ -99,6 +100,62 @@ test('from the link on the Feedback page to the journey, and closing it goes bac
     await p.follow('#users');
     await p.move(-1);
     assert.deepEqual([p.on(), p.document.activeElement], ['feedback-data-page', null]);
+});
+
+test('the number of a sign off leads to that visitor on the page that has the record, and Back to the same sheet', async () => {
+    const LINK = (hash, page) => '<a class="ui-link" data-rf="record" href="' + hash + '" title="Open this visitor on the ' + page + ' page">Feedback 7341</a>';
+    const ADDRESS = { ...NOWS, email: { key: 'failed', ok: false, text: 'It did not go out.', again: true, why: 'address', next: 'Look at the address on the Feedback page.' } };
+    for (const [role, page, hash, opens, view] of [['admin', 'Feedback', '#feedback=7341', 'feedback-data', 'feedbackView'], ['system_admin', 'Archived Feedback', '#archive=7341', 'archive', 'archiveView']]) {
+        const p = browser('#maintenance', role), wants = () => [p.run('feedbackView.want'), p.run('archiveView.want')];
+        await p.start();
+        // the sheet was opened with a click on its row, so no other page waits behind it
+        p.run('rfOpen = (t) => rfShow(String(t.id), t, "row", rfLink(t))');
+        p.run('rfOpen(' + JSON.stringify(row()) + ')');
+        p.run('rf.now = ' + JSON.stringify({ ...NOWS, page }) + '; rfPaintSheet()');
+        assert.ok(p.html().includes(LINK(hash, page)), p.html().slice(0, 600));
+        p.dialog.hears.click({ detail: 1, target: { closest: (q) => (q === '[data-rf="record"]' ? {} : null) } });
+        await p.follow(hash);
+        assert.deepEqual([p.dialog.open, p.on(), p.hash(), p.run(view + '.want'), wants().filter(Boolean).length], [false, opens + '-page', '#' + opens, 7341, 1]);
+        await p.move(-1);
+        assert.deepEqual([p.dialog.open, p.on(), p.hash(), p.run('rf.place.at')], [true, 'maintenance-page', '#signoff=7341', 'record']);
+        await p.asks.at(-1).ok({ trace: row() });
+        const steps = p.went.length;
+        p.run('rfClose()');
+        await settle();
+        await settle();
+        assert.deepEqual([p.on(), p.hash(), p.went.length], ['maintenance-page', '#maintenance', steps], 'closing it stays on Maintenance');
+    }
+    // the address itself, in a new tab and on the page that is open already
+    const p = browser('#feedback=0015');
+    await p.start();
+    assert.deepEqual([p.on(), p.hash(), p.run('feedbackView.want'), p.loaded.filter((name) => name === 'loadFeedbackData').length], ['feedback-data-page', '#feedback-data', 15, 1]);
+    await p.follow('#feedback=16');
+    assert.deepEqual([p.on(), p.hash(), p.run('feedbackView.want'), p.loaded.filter((name) => name === 'loadFeedbackData').length], ['feedback-data-page', '#feedback-data', 16, 2]);
+    for (const bad of ['#feedback=0', '#feedback=x', '#feedback=1&x', '#archive=16']) { // an admin may not open the archive
+        await p.follow(bad);
+        assert.deepEqual([p.on(), p.run('feedbackView.want'), p.run('archiveView.want'), p.said], ['feedback-data-page', 16, null, 'This address names no page that your account can open.'], bad);
+        p.said = '';
+    }
+    // no link without a record that this account can open: gone, not read, archived for an admin, and the first moment
+    const q = browser('#signoff=7341');
+    await q.start();
+    assert.ok(!q.html().includes('data-rf="record"'));
+    for (const page of ['', undefined, 'Archived Feedback']) {
+        q.run('rf.asked = null; rf.openTrace = ' + JSON.stringify(row()) + '; rf.openId = "9"; rf.now = ' + JSON.stringify({ ...NOWS, page }) + '; rfPaintSheet()');
+        assert.ok(q.sheet().includes(' Feedback 7341 ') && !q.html().includes('data-rf="record"'), String(page));
+    }
+    // the button about a wrong address opens that visitor, and the one about a sign off without a record only the page
+    const s = browser('#signoff=7341', 'system_admin');
+    await s.start();
+    await s.asks[0].ok({ trace: row({ email_state: 'failed' }), now: { ...ADDRESS, page: 'Feedback' } });
+    assert.match(s.html(), /data-rf="go" data-to="feedback-data" data-id="7341">Look on the Feedback page</);
+    s.run('rfGo({ to: "feedback-data", id: "7341" })');
+    await settle();
+    await settle();
+    assert.deepEqual([s.on(), s.run('feedbackView.want'), s.entries.length], ['feedback-data-page', 7341, 2]);
+    s.run('feedbackView.want = null');
+    s.run('rfGo({ to: "feedback-data" })');
+    assert.equal(s.run('feedbackView.want'), null);
 });
 
 test('a link pasted into a new tab opens after the sign in, and closing it stays on Maintenance', async () => {
@@ -533,7 +590,7 @@ test('the side panel of a visitor has the link, and keeps the keyboard on it whe
     p.link = { focus() { p.back = true; } };
     p.run('document').getElementById = (id) => (id === 'feedback-panel' ? side : null);
     p.run("lists = { rows: [{ id: 7341, name: 'Siti' }] }; view = makeSubmissionList({ key: 'feedback', name: 'v', pageId: 'x', list: () => lists.rows, decrypted: () => ({}) }); view.openId = 7341; view.sync()");
-    assert.match(side.innerHTML, /<h3[^>]*>Siti<\/h3>\s*<p>[^<]*<\/p>\s*<a class="ui-link fb-journey" href="#signoff=7341">What happened to this sign off<\/a>/);
+    assert.match(side.innerHTML, /<h3[^>]*>Siti<\/h3>\s*<p>Feedback 7341, submitted Date unknown<\/p>\s*<a class="ui-link fb-journey" href="#signoff=7341">What happened to this sign off<\/a>/);
     assert.equal(p.back, undefined, 'the keyboard was somewhere else');
     p.document.activeElement = p.link;
     p.run('view.sync()');
