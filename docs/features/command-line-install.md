@@ -143,6 +143,24 @@ folder and the console window they run in, for example the `cmd /k` window "Rest
 startAll.js is ended first, before its two servers, because since 8 Dec 2026 it starts the admin server again
 when that ends by itself.
 
+### When a program holds the folder
+
+Windows does not rename a folder while a program has a file in it open, or while a command window stands in it. A virus
+scanner that still reads the new files can do that too. So the installer does not give up at the first refusal: it tries again every
+2 seconds for up to 2 minutes (`Move-Folder` in `KioskCommon.ps1`). After the third refusal one line on the screen says what
+it waits for and which program has which file open, for example "a command window (cmd, process 4711)". If the folder is
+still held after 2 minutes, the run stops like any other failure, and the error names the program and says what to do.
+Windows does not always tell which program it is, and then the error says that as well.
+
+Before `app.new` becomes `app`, and before every rename of `app` in an update, it also waits until no node.exe or python.exe of
+that folder runs any more. Windows would allow that rename, but the program would lose its files.
+
+In an update the kiosk is closed during this wait, so each of the two renames can make the closed time up to 2 minutes
+longer. Giving up earlier would cost more, because the previous version has to come back first. Nothing is written while it waits, so a
+power cut in the wait is the same as one just before the rename, and the next run finishes the update.
+
+When a new install fails and `app.new` cannot be deleted either, the run says so, and the next `install.cmd` deletes it and begins again.
+
 ## Update, in order
 
 Run `install.cmd` (or `update.cmd`) of a newer package, or `app\update.cmd`:
@@ -397,7 +415,8 @@ elsewhere if a build older than the last three may be needed again.
 ## Tests
 
 CI job `installer-checks` (Windows runner): runs `tests/install/kiosk-data.test.ps1` (the passphrase lock, and what the export and
-the import say about the file, in Windows PowerShell and in PowerShell 7) and
+the import say about the file, in Windows PowerShell and in PowerShell 7), `tests/install/held-folder.test.ps1` (a folder that
+real programs hold: the wait, the name in the error, and what is an error at once) and
 `tests/install/installer-checks.test.ps1` (refusals, the dry run on a fake package, the nightly skip of a put back
 build, which old backups an update deletes, and that every command the scripts call exists). They make their own small
 files, so they do not wait for the package.
@@ -411,8 +430,8 @@ run once, in one of the parts. `ci-summary` proves that the six parts together d
 
 CI job `package` (three more Windows runners, at the same time): each one builds the package, then runs its part of
 `tests/install/package-flow.ps1`. A part that needs an installed kiosk with a visitor and older backups makes one itself, so no runner
-waits for another one, and `-Part` left out runs all parts one after another. Together they do: the one command install from a download, the MySQL service stopped and started
-again, a repair through the package's `install.cmd`, an update through its `update.cmd` with a "Restart application" window open, three failed updates
+waits for another one, and `-Part` left out runs all parts one after another. Together they do: the one command install from a download while another program has a file of the new folder open, the MySQL service stopped and started
+again, a repair through the package's `install.cmd`, an update through its `update.cmd` with a "Restart application" window open and a file of the app folder held, three failed updates
 that must put everything back (the third fails the update check), a nightly run that does not try that build again,
 a refused older package, the installed `update.cmd` with another source, an export with the kiosk open, one in PowerShell 7 while
 a visitor signs off, one that is refused because an archive runs, one after that archive was cut off, one that is refused because

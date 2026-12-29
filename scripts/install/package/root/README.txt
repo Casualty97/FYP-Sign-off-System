@@ -102,6 +102,10 @@ WHAT IS INSTALLED
   "RP Xperience Centre Kiosk - tablets to the kiosk server" (TCP 3000, Private and Domain networks only)
   Hibernate and wake timers are not set up by this package; they belong to the system level setup of the PC.
 
+WHEN IT SAYS "WAITING UNTIL ... CAN BE MOVED"
+  Another program has a file of the kiosk's folder open. The line names it when Windows knows it. Close that program, or wait:
+  a virus scanner stops by itself. After 2 minutes the run stops, and says what to do.
+
 CHECKS AND LOGS
   checksums.sha256 lists every file of this package; install.cmd checks them before it changes anything.
   Every run writes a log to C:\RPXperienceKiosk\data\logs (before that folder exists: %TEMP%\rp-xperience-kiosk).
