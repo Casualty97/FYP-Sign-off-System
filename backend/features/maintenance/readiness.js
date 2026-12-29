@@ -75,8 +75,8 @@ function expected(seen, hours, now) {
     return now - hours.since >= SETTLE_MS || Date.parse(seen.lastAt) >= hours.since;
 }
 
-// meant: a System Admin said that the kiosk stays closed (policyChanges.keep). noOpening: Operating Hours close the kiosk, no policy
-// opens it again, and nobody said that this is meant.
+// meant: whether a System Admin said that the kiosk stays closed (policyChanges.keep), null when nobody looked. noOpening: Operating
+// Hours close the kiosk, no policy opens it again, and nobody said that this is meant.
 // status: runner.status(). open: openState.current(), null when it cannot be read. hours: hoursOf(). tablets: the Tablets
 // check of System Health, made for this answer, null when it cannot be read. level:
 //   fault, attention  the last run found a fault, or something that needs a look
@@ -91,7 +91,7 @@ function expected(seen, hours, now) {
 //                     or there is none on record
 // saves: the one answer of realSaves.now(), whatever the level is. warns is false while the kiosk is closed: nobody can sign off then, so
 // what was not saved before is told, and is no fault of now
-function decide({ status, open, meant = false, hours = null, tablets, saves, now }) {
+function decide({ status, open, meant = null, hours = null, tablets, saves, now }) {
     const run = (status && status.lastRun) || null;
     const missing = noAnswer(run), seen = tabletsOf(tablets, now), due = expected(seen, hours, now);
     const gone = seen.state === 'stopped' || (seen.state === 'none-today' && due);
@@ -111,7 +111,7 @@ function decide({ status, open, meant = false, hours = null, tablets, saves, now
         return seen.online && isOpen === true && !fault && ['saved', 'none'].includes(real.state) ? 'ready' : 'passed';
     };
     return { level: levelOf(), runAt: run ? run.at : null, clockBack, open: isOpen, opensAt: (isOpen === false && open.opensAt) || null, byAdmin: isOpen === false && !!open.byAdmin,
-        noOpening: isOpen === false && !open.byAdmin && !open.opensAt && !meant,
+        noOpening: isOpen === false && !open.byAdmin && !open.opensAt && meant === false,
         noAnswer: run ? missing : [], tablets: { ...seen, gone, expected: due },
         saves: { state: real.state, why: real.why || null, n: real.n || 0, unknown: real.unknown || 0, warns, first: real.first || null, last: real.last || null, readAt: real.readAt || null } };
 }

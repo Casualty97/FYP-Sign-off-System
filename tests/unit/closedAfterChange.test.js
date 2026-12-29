@@ -7,6 +7,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const vm = require('node:vm');
 
 process.env.TZ = 'Asia/Singapore'; // the policies count in the zone of the PC
 const DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'closed-after-change-'));
@@ -25,7 +26,7 @@ const JS = path.join(__dirname, '../../frontend/admin/js');
 const PAGE = fs.readFileSync(path.join(JS, 'maintenance.js'), 'utf8').replace(/\r\n/g, '\n');
 const MIN = 60000;
 const t = (text) => new Date(`${text}:00+08:00`); // '2027-01-04T18:05', the time in Singapore
-const iso = (ms) => new Date(ms).toISOString();
+const iso = (ms) => new Date(ms).toISOString(), t0 = Date.UTC(2027, 0, 6);
 const words = (html) => html.replace(/<[^>]*>/g, ' ').replace(/ +/g, ' ').replace(/ ([.,])/g, '$1').trim();
 const said = (text) => JSON.parse(JSON.stringify(text === undefined ? null : text)); // a value of the page's own context
 
@@ -237,7 +238,7 @@ function pressing(seen, { check, yes = [true, true, true] }) {
     page.set({ ask: async (options) => { asked.push(said({ ...options, still: Boolean(options.still) })); return yes[asked.length - 1]; }, answer: async (change) => { n += 1; return JSON.parse(JSON.stringify(check(n, change))); },
         send: async (url, options) => { sent.push([url, options.method]); return { change: { at: iso(seen.now), who: 'jane' } }; }, tell: (text) => told.push(text) });
     page.run('uiConfirm = ask; policyCheck = answer; incidentsFetch = send; showNotification = tell; mtPaint = () => {}; mtCheckNow = () => {}; miShowPart("kiosk");');
-    return { asked, sent, told, press: () => page.run(`miPolicyDo('undo', '${seen.change.id}')`) };
+    return { asked, sent, told, press: () => page.run(`miAskRestore('${seen.change.id}')`) };
 }
 
 test('"Restore previous settings" asks first and says exactly what goes and what the kiosk does then', async () => {
@@ -290,6 +291,22 @@ test('after a restore the page says whether the kiosk is open or when it opens',
     assert.match(night[1], /^Visitors see the closed screen until 8:00 am\. What happened Previous settings restored at 3:00 am by ben\. Operating Hours are as they were before the change, and the kiosk opens 8:00 am\.$/);
     assert.equal(morning[0], 'The kiosk is open again.');
     assert.match(morning[1], /and the kiosk is open\.$/);
+});
+
+test('a Stop policy that never ends reads the same on System Health and on the Dashboard', async (t) => {
+    const { open } = world({ first: EVERY, saves: [['2027-01-05T09:00', [stop(), ...EVERY]]], now: '2027-01-05T09:01' });
+    assert.deepEqual([open.opensAt, open.closedBy], [null, 'Holiday']);
+    const scheduler = require('../../backend/features/serverControl/scheduler'), state = { enabled: true, mode: 'auto', activeSchedules: 2, activePolicies: 1, kiosk: open, stoppedBy: { schedule: 'Holiday', until: null } };
+    t.mock.method(scheduler, 'getStatus', (done) => done(state));
+    const health = await require('../../backend/features/health/checks').checkAutomation();
+    assert.deepEqual([health.status, health.summary], ['warn', 'AUTO mode but no enabled policy opens the kiosk again, so the kiosk page stays closed']);
+    Object.assign(state, { kiosk: { ...open, opensAt: iso(t0) }, stoppedBy: { schedule: 'Holiday', until: iso(t0) } });
+    assert.equal((await require('../../backend/features/health/checks').checkAutomation()).status, 'ok', 'a Stop policy that ends is a normal plan');
+    const page = vm.createContext({ window: { matchMedia: () => ({ matches: true }) }, console, setTimeout, performance, escapeHtmlSafe: String, uiIcon: () => '',
+        fetch: async () => ({ ok: true, status: 200, json: async () => ({ success: true, kiosk_running: true, kiosk: open }) }) });
+    vm.runInContext(fs.readFileSync(path.join(JS, 'dashboardWidgets.js'), 'utf8') + '\nthis.widgets = dashboardWidgets;', page);
+    await page.widgets.load(['kiosk']);
+    assert.match(words(page.widgets.html({ type: 'kiosk', size: 'M' }, { w: 400, h: 200 }, 'Kiosk')), /closed by the Stop policy "Holiday", and no policy opens it again/);
 });
 
 test('an account that is no System Admin reads who changed the hours, without a button that would be refused', () => {

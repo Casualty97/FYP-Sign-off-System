@@ -77,8 +77,8 @@ const kioskQuiet = () => quietMark('services:down:kiosk');
 const wallNow = (open) => ({ ...wallPresence.state(), incidentId: open.wallId, quiet: quietMark('path:fault:wall') });
 
 const openNow = () => { try { return require('../serverControl/openState').current(); } catch { return null; } };
-// a System Admin said that the kiosk stays closed (Keep it closed)
-const closedMeant = () => { try { return Boolean((policyChanges.pending() || {}).kept); } catch { return false; } };
+// whether a System Admin said that the kiosk stays closed (Keep it closed). Only asked while no policy opens it again
+const closedMeant = (open) => { if (!open || open.open || open.opensAt) return null; try { return Boolean((policyChanges.pending() || {}).kept); } catch { return false; } };
 
 // The tablets as they are now: the newest round of System Health can be minutes old, and the band must not say that
 // visitors can sign off while the map beside it shows every tablet offline. null when the database does not answer in time
@@ -89,7 +89,8 @@ async function withReadiness(status) {
     const [tablets, saves] = await Promise.all([tabletsNow(), require('./realSaves').now(runner.endedFaults())]), now = Date.now();
     let hours = null;
     try { hours = readiness.hoursOf(require('../serverControl/openState').policiesInForce(), now); } catch { /* no hours are known */ }
-    return { ...status, readiness: readiness.decide({ status, open: openNow(), meant: closedMeant(), hours, tablets, saves, now }) };
+    const open = openNow();
+    return { ...status, readiness: readiness.decide({ status, open, meant: closedMeant(open), hours, tablets, saves, now }) };
 }
 
 // GET /api/admin/maintenance/status  ok, warn, down or unknown, the last run, when the next one is due and readiness

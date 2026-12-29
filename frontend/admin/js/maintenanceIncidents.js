@@ -1453,13 +1453,14 @@ function miRestoreSays(c, check) {
 // it takes away what somebody typed, so it asks first
 async function miAskRestore(id) {
     const c = mi.policy.change, still = () => incidentsPageOpen() && mi.policyOn;
-    if (!c || String(c.id) !== String(id) || !(await policyConfirmClose({ kind: 'undo', id: c.id }, { title: 'Restore the previous settings?', confirmText: 'Restore previous settings', still }, (check) => miRestoreSays(c, check)))) return false;
-    if (!still()) showNotification('Nothing was changed, because the page does not show this change any more.', 'warning');
-    return still();
+    if (mi.policy.doing || !c || String(c.id) !== String(id)) return;
+    if (!(await policyConfirmClose({ kind: 'undo', id: c.id }, { title: 'Restore the previous settings?', confirmText: 'Restore previous settings', still }, (check) => miRestoreSays(c, check)))) return;
+    if (still()) await miPolicyDo('undo', id);
+    else showNotification('Nothing was changed, because the page does not show this change any more.', 'warning');
 }
 
 async function miPolicyDo(kind, id) {
-    if (mi.policy.doing || !id || (kind === 'undo' && !(await miAskRestore(id))) || mi.policy.doing) return;
+    if (mi.policy.doing || !id) return;
     mi.policy.doing = kind;
     mtPaint();
     try {
@@ -2425,7 +2426,7 @@ function miAct(event) {
         }
         case 'print': miPrint(); break;
         case 'to-incidents': miCopyLink(); break;
-        case 'policy-undo': miPolicyDo('undo', el.dataset.id); break;
+        case 'policy-undo': miAskRestore(el.dataset.id); break;
         case 'policy-keep': miPolicyDo('keep', el.dataset.id); break;
         default:
     }
