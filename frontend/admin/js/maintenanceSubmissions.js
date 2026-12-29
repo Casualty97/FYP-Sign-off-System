@@ -455,10 +455,12 @@ function rfPaintSheet() {
 function rfSheet(t) {
     const o = rfOutcome(t), total = rfTotal(t), { leaf, failed, at, last } = rf.now || {}, mail = rfMail(t), overview = typeof mt === 'undefined' ? null : mt.overview;
     const says = answerOf(t, { leaf, email: mail.email, failed, now: rfNow(), wallFault: overview && overview.wall && overview.wall.incidentId, noSignOffs: !!overview && (overview.state === 'down' || maintenanceVerdict.signOffs(overview, Date.now()).warns), systemAdmin: sessionStorage.getItem('userRole') === 'system_admin' });
-    const act = says.act && (says.act.to === 'resend' ? rfMailButton('mt-btn is-main', says.act.label, mail)
-        : '<button type="button" class="mt-btn is-main" data-rf="go" data-to="' + says.act.to + '"' + (says.act.id ? ' data-id="' + miEsc(says.act.id) + '"' : '') + '>' + miEsc(says.act.label) + '</button>');
-    // the title can be about the leaf while the email did not go out either: then the line of the email has the link
-    const link = mail.email && mail.email.again && !(says.act && says.act.to === 'resend') ? rfMailButton('ui-link', mail.email.key === 'not-started' ? 'Send it' : mail.email.next ? 'Send the email again' : 'Send it again', mail) : ''; // next: the button gave its place to what comes first, and other pages name it
+    const button = (act, cls, own = 'go') => (act.to === 'resend' ? rfMailButton(cls, act.label, mail)
+        : '<button type="button" class="' + cls + '" data-rf="' + own + '" data-to="' + act.to + '"' + (act.id ? ' data-id="' + miEsc(act.id) + '"' : '') + '>' + miEsc(act.label) + '</button>');
+    const act = says.act && button(says.act, 'mt-btn is-main');
+    // something else can come before the email, for example the question to the visitor: then the line of the email has the link
+    const link = mail.email && mail.email.again && !(says.act && says.act.to === 'resend') ? rfMailButton('ui-link', soSendName(mail.email), mail) : '';
+    const help = says.leaf || '', leafDo = typeof help === 'string' ? help : help.why || '';
     const next = mail.email && mail.email.next, first = next && (says.todo || (says.act && says.act.why)) !== next ? next : ''; // what to do before it is sent again stands beside the link, when the step above is about something else
     const took = leaf && leaf.took;
     const slow = slowSay(t, rf.usual.get(rf.openId)), read = !!leaf || !!mail.email;
@@ -470,7 +472,7 @@ function rfSheet(t) {
     return rfHead(says.title, meta) + (slow ? '<div class="mt-file-meta">' + miEsc(slow) + '</div>' : '') + (act || says.todo ? '<div class="rf-do">' + (act || '') + (says.todo || says.act.why ? '<p>' + miEsc(says.todo || says.act.why) + '</p>' : '') + '</div>' : '')
         + '<ul class="mt-log is-steps rf-next">'
         + rfItem(rfNowItem('Email', mail.email, 'is-bad', mail.email && mail.email.key === 'sent' ? rfUsual(rf.openId, t, 'email', rfMs(t.email_ms)) : null, mail.text, first), link)
-        + rfItem(rfNowItem('Leaf', leaf, 'is-wait', took ? rfUsual(rf.openId, t, 'wall' + took.kind, took.ms) : null)) + '</ul>'
+        + rfItem(rfNowItem('Leaf', leaf, 'is-wait', took ? rfUsual(rf.openId, t, 'wall' + took.kind, took.ms) : null, '', leafDo), help.label ? button(help, 'ui-link', 'go-leaf') : '') + '</ul>'
         + (rf.failed && rfYoung(t) ? '<p class="rf-foot">Last read at ' + miClock(new Date((rf.look || rf).at).toISOString()) + ', newer readings could not be read.</p>' : '')
         + '<details class="rf-steps"' + (rf.steps ? ' open' : '') + '><summary data-rf="steps">How long each step took' + (total !== null ? ': ' + rfDur(total) + ' in all' : '') + '</summary>'
         + rfServer(t, total) + '<ul class="mt-log is-steps rf-next">' + rfNext(t, o) + '</ul>'
@@ -483,10 +485,10 @@ const rfMailKey = (t) => t.feedback_id + ' ' + miMs(t.received_at);
 
 // the line of the email, with what this page knows and the server's line does not say yet: an email that was sent again
 function rfMail(t) {
-    const { email } = rf.now || {}, mail = rf.mails.get(rfMailKey(t));
+    const { email: read } = rf.now || {}, mail = rf.mails.get(rfMailKey(t)), email = read && mail && mail.pressed ? { ...read, tried: read.tried || true } : read;
     // what the server says by now comes first: it went out, or the failed try is written down. Why nothing was sent stays, also
     // when it cannot be sent again now
-    const tried = email && (email.tried || null), written = !!mail && mail.had !== undefined && tried !== mail.had;
+    const tried = read && (read.tried || null), written = !!mail && mail.had !== undefined && tried !== mail.had;
     // the record of a failed try does not say why it failed. So the reason stays here, until there is another try after it
     if (written && mail.own === undefined) Object.assign(mail, { own: tried, text: '' });
     if (!mail || !email || email.ok || (written && mail.own !== tried)) return { email };
@@ -677,7 +679,7 @@ function rfBind() {
         else if (event.target.closest('[data-rf="again"]')) { if (rf.asked && !rf.asked.again) rfAsk(rf.asked.key, rf.way); }
         else if (event.target.closest('[data-rf="steps"]')) rf.steps = !event.target.closest('details').open;
         else if (event.target.closest('[data-rf="resend"]')) rfResend();
-        else if (event.target.closest('[data-rf="go"]')) rfGo(event.target.closest('[data-rf="go"]').dataset);
+        else if (event.target.closest('[data-rf="go"], [data-rf="go-leaf"]')) rfGo(event.target.closest('[data-rf="go"], [data-rf="go-leaf"]').dataset);
         else if (event.target.closest('[data-rf="replay"]')) rfPlay('replay');
         else if (rf.downOut && outside(event) && !twice) rfClose();
     });

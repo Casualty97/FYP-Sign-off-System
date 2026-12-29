@@ -1,7 +1,7 @@
 // Owner: Role 3, Jun Kai.
 // <Jun Kai start>
 // The answer on top of the journey sheet (maintenanceSubmissions.js): one title, the worst thing that is true now, and at
-// most one next action. What is true comes from the key and ok of the two lines about the leaf and the email, which the
+// most one next action at the top. What is true comes from the key and ok of the two lines about the leaf and the email, which the
 // server works out (backend/features/trace/signOffNow.js). Their sentences are never read here.
 
 const SO_LOOK = "Look at the wall screen. Its page may be closed, frozen, showing an earlier year, or opened at the admin server's address.";
@@ -34,9 +34,14 @@ const soDay = (ms) => new Intl.DateTimeFormat('en-SG', { timeZone: 'Asia/Singapo
 // a row whose first answer was an error. The row does not say more about it
 const soSecondTry = (t) => (t.outcome === 'error' || t.outcome === 'save_unknown') && !!t.email_state && rfSaveState(t) === 'saved';
 
+// The name of the button that sends the email of a sign off, wherever it stands: the guide of a mail fault and the list of the emails that did not go out name it too.
+// tried: when staff tried it, null when that could not be read, and undefined when nobody did
+const soSendName = (email) => (['not-started', 'not-recorded'].includes(email.key) && email.tried === undefined ? 'Send the email' : 'Send the email again');
+
 // t: the row of the sign off. leaf, email: the two lines, undefined while they are still being read. failed: they could not
 // be read. now: the server's clock. wallFault: the open fault about the wall. noSignOffs: the last check found that visitors
-// cannot sign off. systemAdmin: only this role can save the tree settings. Gives { title, act: { label, to, id, why } or null, todo: a sentence or '' }
+// cannot sign off. systemAdmin: only this role can save the tree settings. Gives { title, act: { label, to, id, why } or null, todo: a sentence or '' }.
+// leaf: what helps the leaf, in the same form or as a sentence, when the email takes the place at the top. It stands on the line of the leaf then
 function answerOf(t, { leaf, email = {}, failed, now, wallFault, noSignOffs, systemAdmin }) {
     const say = (title, act = null) => ({ title, act: typeof act === 'string' ? null : act, todo: typeof act === 'string' ? act : '' });
     const today = soDay(miMs(t.received_at)) === soDay(now), near = 'near ' + (today ? miClock : miStamp)(t.received_at); // a name alone can be another sign off
@@ -55,22 +60,25 @@ function answerOf(t, { leaf, email = {}, failed, now, wallFault, noSignOffs, sys
     // email.next: what the server says to do before it is sent again (backend/features/email/mailWhy.js). After an address that was not taken, and when the
     // visitor can have the email already, that comes first, and the line of the email still has the link to send it
     const again = !email.again ? null : email.key === 'unsure' ? email.next || null : ['address', 'own'].includes(email.why) ? (systemAdmin ? soSearch(email.next) : email.next)
-        : { label: 'Send the email again', to: 'resend', ...(email.next ? { why: email.next } : {}) }, lost = email.ok === false, unsure = email.key === 'unsure';
+        : { label: soSendName(email), to: 'resend', ...(email.next ? { why: email.next } : {}) }, lost = email.ok === false,
+        // its try is over and nothing says that it went out, or nothing is recorded about the first one and the try of staff did not work
+        unsure = ['unsure', 'queued'].includes(email.key) || !!(again && email.tried);
     if (leaf.ok === false) {
         const [text, act] = SO_AWAY[key] || ['its leaf is not on the tree'];
         const help = act === 'word' ? leaf.listed && { label: 'Open Feedback Reports', to: 'feedback-report', why: 'Its row ' + near + ' shows which word was found. Older rows are under "Show all".' }
             : act === 'wall' ? (wallFault ? { label: 'See how to fix the wall', to: 'fault', id: wallFault } : leaf.look && SO_LOOK) : act === SO_TREE && !systemAdmin ? 'Ask a system admin to change the tree settings.' : act;
-        return say('Saved, but ' + text + (lost ? ', and the email failed' : unsure ? ', and the email may not have gone out' : ''), help || (lost || unsure ? again : null)); // a lost email is never hidden
+        const first = lost || unsure ? again : null; // the visitor waits for the email, and the leaf comes by itself once the wall loads it. A lost email is never hidden
+        return { ...say('Saved, but ' + text + (lost ? ', and the email failed' : unsure ? ', and the email may not have gone out' : ''), first || help), ...(first && help ? { leaf: help } : {}) };
     }
     // who has left can only be reached by email. One that went out told the visitor, so nobody has to do it any more
     const tell = 'Tell the visitor that the sign off is saved.', later = email.key === 'later', told = later || email.key === 'sent', why = 'So the visitor knows that the sign off is saved.', gone = t.outcome === 'client_gone' || t.outcome === 'saved_late';
-    const sent = lost || email.key === 'queued', left = told ? null : again && (sent || gone) ? (again.to === 'resend' ? { why, ...again, ...(sent ? {} : { label: 'Send the email' }) } : again) : tell;
-    const end = later ? ', and an email went out later' : told ? ', and the email went out' : lost ? ', and the email failed' : unsure ? ', and the email may not have gone out' : '', waited = t.committed_at ? miMs(t.committed_at) - miMs(t.received_at) : 0;
+    const sent = lost || unsure, left = told ? null : again && (sent || gone) ? (again.to === 'resend' ? { why, ...again } : again) : tell;
+    const end = later ? ', and an email went out later' : told ? ', and the email went out' : lost ? ', and the email failed' : email.key === 'unsure' ? ', and the email may not have gone out' : '', waited = t.committed_at ? miMs(t.committed_at) - miMs(t.received_at) : 0;
     if (t.outcome === 'saved_late') return say("Saved late, after the visitor's screen had left" + end, left);
-    if (SO_FIRST[t.outcome] && !soSecondTry(t)) return say('Saved' + (t.outcome === 'client_gone' && waited >= SO_SLOW_MS ? ' after ' + rfDur(waited) : '') + ', but ' + SO_FIRST[t.outcome] + end, t.outcome === 'error' && again && again.to === 'resend' ? { why, ...again, label: 'Send the email' } : left);
+    if (SO_FIRST[t.outcome] && !soSecondTry(t)) return say('Saved' + (t.outcome === 'client_gone' && waited >= SO_SLOW_MS ? ' after ' + rfDur(waited) : '') + ', but ' + SO_FIRST[t.outcome] + end, t.outcome === 'error' && again && again.to === 'resend' ? { why, ...again } : left);
     const on = leaf.ok ? 'Saved and on the tree' : 'Saved', total = rfTotal(t);
     if (lost) return say(on + ', but the email failed', again);
-    if (unsure || email.key === 'queued') return say(on + ', but the email may not have gone out', again);
+    if (unsure) return say(on + ', but the email may not have gone out', again);
     if (key === 'wall-soon' || key === 'landing') return say('Saved, and its leaf is on the way');
     if (email.key === 'on-its-way') return say(on + ', and the email is on its way');
     if (t.outcome === 'saved' && total >= SO_SLOW_MS) return say(on + ', but the answer took ' + rfDur(total));
