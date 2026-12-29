@@ -76,7 +76,7 @@ try {
     $clock = [Diagnostics.Stopwatch]::StartNew()
     $p = Start-Process -FilePath 'powershell.exe' -ArgumentList '-NoProfile', '-Command', "`"Set-Location '$work'; & powershell.exe -NoProfile -ExecutionPolicy Bypass -File '$script'`"" -WorkingDirectory $from -WindowStyle Hidden -PassThru -RedirectStandardOutput $out
     $started += $p; $ended = $p.WaitForExit(100000); $seconds = [Math]::Round($clock.Elapsed.TotalSeconds, 1)
-    $end = "$([IO.File]::ReadAllText($out))" -replace '\s+', ' '
+    $end = $(if ($ended) { [IO.File]::ReadAllText($out) -replace '\s+', ' ' } else { 'it still waits' })
     Test-That 'a window that this run was started from: no wait, and nobody is told to close it' ($ended -and (Test-Stayed) -and $end -like "*process $($p.Id)) has*" -and $end -like '*do not close it now*' -and $end -notlike '*Close it and run*') "$end ($seconds s)"
 
     New-Folder; $FolderWait = 120

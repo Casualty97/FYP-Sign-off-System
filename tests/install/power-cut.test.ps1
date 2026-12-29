@@ -480,7 +480,15 @@ try {
     $open.Dispose()
     Test-That 'a MySQL that start-kiosk.cmd started from inside the app folder is started again, so the folder can be renamed' ($end -eq 'done' -and (Get-Build) -eq 8 -and $mysqlAnswers) "$end, build $(Get-Build), MySQL answers $mysqlAnswers"
 
-    # MySQL as a program: the new program files cannot take their place
+    # MySQL as a program: the old one still runs, so its folder stays where it is until it has ended
+    New-Root; $migration = 'none'; $mysqlInPackage = '8.4.12'; $runs = 3
+    & {
+        function Get-KioskProcesses($Root, $Names) { if (-not $Names -and $Root -like '*\mysql' -and $runs -gt 0) { $script:runs--; return [pscustomobject]@{ Name = 'mysqld.exe'; ProcessId = 9 } } }
+        $script:end = Invoke-Update
+    }
+    Test-That 'an update waits for the end of the old MySQL before it puts its program files away' ($end -eq 'done' -and $runs -eq 0 -and (Get-MySqlVersion $root) -eq '8.4.12') "$end, asked $(3 - $runs) times while it ran, MySQL $(Get-MySqlVersion $root)"
+
+    # the new program files cannot take their place
     New-Root; $migration = 'none'; $mysqlInPackage = '8.4.12'; $hold = '*\mysql.new'; $end = Invoke-Update; $hold = ''; $mysqlInPackage = '8.4.11'
     Test-That 'when the folder of the new MySQL stays held, the old MySQL is back in its place for the version before' ($end -eq 'STOP:1' -and (Get-Build) -eq 7 -and (Get-MySqlVersion $root) -eq '8.4.11') "$end, build $(Get-Build), MySQL $(Get-MySqlVersion $root)"
 
