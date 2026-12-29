@@ -52,7 +52,9 @@ test('a slow save gate while an archive run was deleting supports the archive ca
     const { out, used } = await run(INC, { journeys: rows(5, { gate_ms: 900 }), health: [] }, { archives: [{ s: T0 - MIN, f: T0 + 20 * MIN, status: 'done' }] });
     assert.equal(out.state, 'judged');
     assert.equal(out.anySlow, true);
-    assert.equal(out.signOffs, 5);
+    assert.deepEqual([out.signOffs, out.each], [5, true]);
+    const tries = await run(INC, { journeys: rows(5, { gate_ms: 900, visit: 'a-1', outcome: 'error', feedback_id: null }), health: [] });
+    assert.deepEqual([tries.out.signOffs, tries.out.each], [5, false], 'five tries of one visitor');
     assert.deepEqual(out.causes.map((c) => c.cause), times.CAUSES);
     assert.equal(cause(out, 'gate').verdict, 'supported');
     assert.match(cause(out, 'gate').because, /middle time of 900 ms, usually 3 ms/);

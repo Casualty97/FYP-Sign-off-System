@@ -382,6 +382,9 @@ test('no list, sheet or playback asks for the number', () => {
     const root = path.join(__dirname, '..', '..', 'backend', 'features'), code = (name) => fs.readFileSync(path.join(root, name), 'utf8').replace(/^\s*\/\/.*$/gm, '');
     const readers = fs.readdirSync(root, { recursive: true }).filter((name) => /\.js$/.test(name) && /submission_traces/.test(code(name)));
     assert.ok(readers.length > 8, readers.join());
-    assert.deepEqual(readers.filter((name) => /\bvisit\b/.test(code(name))).map((name) => path.basename(name)), ['traceStore.js']);
+    assert.deepEqual(readers.filter((name) => /\bvisit\b/.test(code(name))).map((name) => path.basename(name)).sort(), ['traceStore.js', 'visitors.js']);
+    // the reader of the incident file, which sends counts (visitorsOfIncident.test.js)
+    const asks = fs.readdirSync(root, { recursive: true }).filter((name) => /\.js$/.test(name) && /addVisits/.test(code(name)));
+    assert.deepEqual(asks.map((name) => path.basename(name)).sort(), ['impact.js', 'visitors.js']);
 });
 // <Jun Kai end>

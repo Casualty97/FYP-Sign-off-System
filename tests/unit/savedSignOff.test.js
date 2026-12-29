@@ -1242,7 +1242,7 @@ test('the impact of an incident: a save answered with an error is no failure and
     const impact = require('../../backend/features/maintenance/impact');
     const MIN = 60000, end = Date.parse('2026-12-20T04:00:00Z');
     const ctx = { test: false, clock: () => '12:00', at: () => 'at 12:00', short: (s) => Math.round(s / 60) + ' min' };
-    const row = (t, outcome, more = {}) => ({ t, outcome, feedback_id: null, server: 'main', line_ms: 1, gate_ms: 1, save_ms: 20, reply_ms: 2, committed_at: new Date(t).toISOString(), wall2d_ms: null, wall3d_ms: null, ...more });
+    const row = (t, outcome, more = {}) => ({ t, outcome, feedback_id: null, visit: `a-${t}`, server: 'main', line_ms: 1, gate_ms: 1, save_ms: 20, reply_ms: 2, committed_at: new Date(t).toISOString(), wall2d_ms: null, wall3d_ms: null, ...more });
     const win = { from: end - 30 * MIN, to: end, realTo: end, open: false, cut: false, afterTo: end + 60 * MIN, reopened: false };
     const read = (journeys, incident = {}, more = {}) => impact.receipt(incident, { journeys, saved: { rows: [], cut: null }, walks: [], snaps: [] }, win, end + 120 * MIN, end - 100 * MIN, more);
     const saved = (t, more) => row(t, 'saved', { feedback_id: 50, ...more }), erred = (t, more) => row(t, 'error', { feedback_id: 43, emailed_at: null, ...more });
