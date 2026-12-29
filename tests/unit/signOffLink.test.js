@@ -590,7 +590,7 @@ test('the side panel of a visitor has the link, and keeps the keyboard on it whe
     p.link = { focus() { p.back = true; } };
     p.run('document').getElementById = (id) => (id === 'feedback-panel' ? side : null);
     p.run("lists = { rows: [{ id: 7341, name: 'Siti' }] }; view = makeSubmissionList({ key: 'feedback', name: 'v', pageId: 'x', list: () => lists.rows, decrypted: () => ({}) }); view.openId = 7341; view.sync()");
-    assert.match(side.innerHTML, /<h3[^>]*>Siti<\/h3>\s*<p>Feedback 7341, submitted Date unknown<\/p>\s*<a class="ui-link fb-journey" href="#signoff=7341">What happened to this sign off<\/a>/);
+    assert.match(side.innerHTML, /<h3[^>]*>Siti<\/h3>\s*<p>Feedback 7341, Date unknown<\/p>\s*<a class="ui-link fb-journey" href="#signoff=7341">What happened to this sign off<\/a>/);
     assert.equal(p.back, undefined, 'the keyboard was somewhere else');
     p.document.activeElement = p.link;
     p.run('view.sync()');

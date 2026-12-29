@@ -4,6 +4,7 @@
 // list or an error, and the page says "Loading" or what went wrong, whatever is typed in its search meanwhile.
 // The real module runs on a stand in pool and the real page scripts on a stand in page. Run: npm run test:unit
 // <Jun Kai start>
+process.env.TZ = 'Asia/Singapore'; // the lists hold Singapore times, and the pages run on PCs there
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -116,7 +117,7 @@ for (const key of ['feedback', 'archive']) {
         await load(120);
         assert.deepEqual([rowsOf(page, key).length, rowsOf(page, key).filter((id) => id < 0), page.info()], [25, [-120], 'Showing 26 to 50 of 60']);
         assert.equal(head()[0], 'Visitor 120');
-        assert.match(head()[1], /^Feedback 120, submitted 0?2 Dec 2026, 10:19:07 am$/i);
+        assert.match(head()[1], /^Feedback 120, 0?2 Dec 2026, 10:19:07 am$/i);
         assert.deepEqual([page.notes.length, page.run(`${view}.want`)], [0, null], 'only once');
         // another one is asked for: the panel of the first one is closed while the list loads
         page.run(`${view}.want = 101`);

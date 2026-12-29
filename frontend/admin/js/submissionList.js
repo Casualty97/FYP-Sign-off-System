@@ -164,7 +164,6 @@ function makeSubmissionList(cfg) {
     function openWanted(id) {
         const has = (rows) => rows.some((item) => Number(item.id) === id);
         if (!has(cfg.all())) {
-            if (view.openId === id) view.close(false);
             showNotification(`There is no feedback ${id} on this page now. It may have been ${cfg.key === 'archive' ? '' : 'archived or '}deleted.`, 'warning');
             return;
         }
@@ -308,7 +307,7 @@ function makeSubmissionList(cfg) {
         <header class="ui-sidepanel-head">
             <div>
                 <h3 id="${p}-title" tabindex="-1">${escapeHtmlSafe(name)}</h3>
-                <p>Feedback ${id}, submitted ${escapeHtmlSafe(submissionDateText(feedback, true))}</p>
+                <p>Feedback ${id}, ${escapeHtmlSafe(submissionDateText(feedback, true))}</p>
                 ${submissionJourneyGone(feedback) ? '' : `<a class="ui-link fb-journey" href="#signoff=${id}">What happened to this sign off</a>`}
             </div>
             <button type="button" class="ui-btn ui-btn-icon" onclick="${cfg.name}.close()" title="Close" aria-label="Close this submission">${uiIcon('close', 16)}</button>
