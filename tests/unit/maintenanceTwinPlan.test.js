@@ -469,4 +469,41 @@ test('the legs play one feedback after another, and wait while that feedback sti
     assert.ok(plan.stageEvents(plays).every((e) => e.kind === 'leg'));
     assert.deepEqual(plan.stageEvents(null), []);
 });
+
+// the larger view: each value next to its name, and no name without a value
+const at = (ago) => new Date(NOW - ago).toISOString();
+
+test('the larger view adds only what a check, a reading or a tablet really said', () => {
+    const list = [
+        { key: 'database', status: 'ok', latencyMs: 18.6, summary: '' }, { key: 'kiosk', status: 'warn', latencyMs: 28, summary: '' }, { key: 'email', status: 'ok', latencyMs: 300, summary: '', detail: { sender: 'set' }, cached: true },
+        { key: 'ollama', status: 'off', latencyMs: 5, summary: '' }, { key: 'tablets', status: 'ok', detail: { devices: [tablet('Off', false, { last_seen: at(400000) }), tablet('On', true, { last_seen: at(20000) })] } }
+    ];
+    const steps = okSteps().concat({ key: 'save', label: 'Save', state: 'ok', ms: 11, summary: '' });
+    const got = plan.details({ o: overview({ steps }), health: list, healthAt: at(60000), live: { memory: { usedMb: 1536, totalMb: 16384 }, disk: { usedGb: 193.4, totalGb: 252 } }, walls: { '2d': null, '3d': screen(3600000) }, display: '3d', now: NOW });
+    const clock = (ago) => mv.when(NOW - ago, NOW);
+    assert.deepEqual(got.admin, [['Start screen', '120 ms'], ['Checked', clock(120000)]]);
+    assert.deepEqual(got.db, [['Answer', '19 ms'], ['Test save', '11 ms'], ['Checked', clock(60000)]]);
+    assert.deepEqual(got.kiosk, [['Answer', '28 ms'], ['Checked', clock(60000)]]);
+    // a mail answer kept from an earlier round does not say when it was, so it gets no time
+    assert.deepEqual(got.email, [['Answer', '300 ms']]);
+    assert.deepEqual(got.hw, [['Memory used', '1.5 GB of 16.0 GB'], ['Disk free', '58.6 GB']]);
+    assert.deepEqual(got.tree, [['Leaves loaded', clock(3600000)]]);
+    // the same order as the stands in the scene: the tablet that is online first
+    assert.deepEqual([got.t1, got.t2, got.t3], [[['Last heartbeat', clock(20000)]], [['Last heartbeat', clock(400000)]], undefined]);
+    // nothing is measured on these
+    assert.deepEqual([got.ai, got.archive, got.pledge], [undefined, undefined, undefined]);
+});
+
+test('a value nobody measured has no name in the larger view, and a part that is down has no answer time', () => {
+    assert.deepEqual(plan.details(), {});
+    assert.deepEqual(plan.details({ o: overview({ steps: [] }), health: checks(), live: { memory: null, disk: null }, now: NOW }).hw, undefined);
+    const down = plan.details({ o: overview({ kioskDown: { since: at(600000) }, steps: withStep('start', { state: 'bad', ms: 900 }) }), now: NOW, healthAt: at(60000),
+        health: [{ key: 'kiosk', status: 'down', latencyMs: 4000, summary: 'Not reachable' }, { key: 'database', status: 'ok', latencyMs: null, summary: 'Connected' }, { key: 'email', status: 'unknown', latencyMs: null }] });
+    assert.deepEqual(down.kiosk.map(([name]) => name), ['Checked', 'Down since']);
+    assert.deepEqual(down.admin.map(([name]) => name), ['Checked'], 'the time of a failed step is not an answer time');
+    assert.deepEqual(down.db.map(([name]) => name), ['Checked']);
+    assert.equal(down.email, undefined);
+    // no time for the round of checks: no "Checked"
+    assert.equal(plan.details({ health: checks({ devices: [] }), now: NOW }).kiosk, undefined);
+});
 // <Jun Kai end>
