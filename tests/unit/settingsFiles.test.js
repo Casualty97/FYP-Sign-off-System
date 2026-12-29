@@ -485,7 +485,8 @@ test('a mail account file that cannot be read is told as that, not as "no accoun
         assert.equal(email.getEmailConfig().provider, '', 'which provider it was is not known');
         // the page sends its masked password back: without the old one there is nothing to keep, so it asks for it
         const masked = await send(adminRoutes, 'PUT', '/email-config', { provider: 'gmail', senderEmail: 'new@example.com', gmail: { user: 'u', pass: '********' } });
-        assert.deepEqual([masked.status, masked.body.error], [400, 'Missing gmail settings: pass']);
+        assert.equal(masked.status, 409);
+        assert.match(masked.body.error, /^Not saved\. The mail account file \(emailConfig\.json\) could not be read: .* To save the account new, type its password too\.$/);
         assert.deepEqual(copiesOf(MAIL.name), [], 'nothing was saved, so nothing was copied');
         const saved = await send(adminRoutes, 'PUT', '/email-config', { provider: 'gmail', senderEmail: 'new@example.com', gmail: { user: 'u', pass: 'made-up' } });
         assert.equal(saved.body.success, true);
@@ -558,7 +559,7 @@ test('a login the mail server does not accept is not saved, and the page says wh
     assert.equal(asked.filter((q) => /INSERT INTO audit_logs/.test(q.sql)).length, 0);
     mailServer = async () => true;
     const { status, body: { success, message, config, ...more } } = await put(gmail('made-up-new'));
-    assert.deepEqual([status, success, message, config.gmail, Object.keys(more)], [200, true, 'Saved. The mail server accepted the settings.', { user: 'made-up-login', pass: '********' }, ['sign', 'by']]);
+    assert.deepEqual([status, success, message, config.gmail, Object.keys(more)], [200, true, 'Saved. The mail server accepted the settings.', { user: 'made-up-login', pass: '********' }, ['sign', 'by', 'problem']]);
     assert.equal(email.getEmailConfig().gmail.pass, 'made-up-new');
 });
 

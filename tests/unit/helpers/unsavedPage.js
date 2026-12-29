@@ -50,6 +50,7 @@ function open(saved = {}, more = {}, code = '') {
     for (const id of ['save-timer-countdown-btn', 'refresh-timer-btn', 'email-save', 'vip-add-btn', 'asset-range-alert']) element(id);
     let mail = [], html = '';
     element('email-fields', { querySelectorAll: () => mail });
+    element('email-form', { inert: false });
     Object.defineProperty(byId.get('email-fields'), 'innerHTML', { get: () => html, set(text) { html = text; mail.forEach(({ id }) => byId.delete(id)); mail = [...text.matchAll(/<(input|select)[^>]* id="([^"]+)"/g)].map(([, tag, id]) => field(id, tag === 'select' ? { value: 'false', options: ['false', 'true'] } : {})); } });
     p.kiosk = [];
     p.tree = [];
@@ -79,7 +80,7 @@ function open(saved = {}, more = {}, code = '') {
     };
     const none = () => {}, session = new Map([['loggedUser', 'staff'], ['userRole', 'system_admin']]);
     const ctx = vm.createContext({
-        console: { log: none, warn: (...text) => { p.warned = text.join(' '); }, error: none }, document, fetch, setTimeout: (run, ms) => (ms > 100 ? 0 : setTimeout(run, ms)), clearTimeout: none, setInterval: none, clearInterval: none, structuredClone, URL, performance,
+        console: { log: none, warn: (...text) => { p.warned = text.join(' '); }, error: none }, document, fetch, setTimeout: (run, ms) => (ms > 100 ? 0 : setTimeout(run, ms)), clearTimeout: none, setInterval: none, clearInterval: none, structuredClone, URL, AbortSignal, performance,
         MutationObserver: class { constructor(run) { p.library = run; } observe() {} }, Element: class {}, Event: class { constructor(type) { this.type = type; } }, HashChangeEvent: class { constructor(type, own) { Object.assign(this, { type }, own); } },
         location: { pathname: '/admin', search: '', get hash() { return p.steps[p.at]; }, set hash(to) { p.address(to); } }, scrollTo: none, scrollY: 0, event: undefined,
         history: { state: null, replaceState(state, title, url) { p.steps[p.at] = url.includes('#') ? url.slice(url.indexOf('#')) : ''; }, pushState: none, go(by) { p.went = by; p.at += by; } },
