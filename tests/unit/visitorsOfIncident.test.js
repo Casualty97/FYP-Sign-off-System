@@ -190,6 +190,7 @@ test('only who was saved for certain is told: "at least" when one more can be, a
     // the same number is counted once, and one that came in while it was open is one of the first count
     assert.equal(ends([...five('a-1', F), ...five('a-2?', F), later(2, 'a-2?')]), 'none was saved, but 1 got through in the hour after it ended.');
     assert.equal(ends([...five('a-1', F), row(END - SEC, 'a-2?', S, { committed_at: new Date(END + 5 * SEC) })]), '1 was saved.');
+    assert.equal(ends([...five('a-1', F), ...five('a-3', F), row(END - SEC, 'a-2?', S, { committed_at: new Date(END + 5 * SEC) }), later(2, 'a-1')]), '1 was saved, and 1 more in the hour after it ended.');
     // saved without a row, also in the second in which it ended
     assert.equal(ends(five('a-1', F), { saved: [alone(END + 5 * MIN)] }), 'were saved.');
     assert.equal(ends([...two, later(2, 'a-1')], { saved: [alone(END + 5 * MIN)] }), 'were saved, but at least 1 got through in the hour after it ended.');
@@ -202,6 +203,7 @@ test('only who was saved for certain is told: "at least" when one more can be, a
     assert.equal(ends([...five('a-1', S), ...five('b-1', F), later(2, 'b-1')]), '1 was saved, and 1 more in the hour after it ended.');
     // a saved one without a number is no try that waits for its save
     assert.equal(ends([...five('a-1', F), ...rows(null, S), later(2, 'a-9')]), '1 was saved.');
+    assert.deepEqual(savedLater([...rows('a-1', F), ...rows('a-2', F), ...rows(null, S)], [later(2, 'a-1'), later(3, 'a-9')]), { sure: 1, most: 1 });
     // the list of the incident was cut: nothing is said about the ones in it
     assert.equal(ends([...five('a-1', S), ...five('a-2', F), later(2, 'a-2')], { cut: END - MIN }), 'was saved.');
     // a row of the hour after is missing: only the sure ones, as "at least"
