@@ -28,7 +28,7 @@ const dashboardWidgets = (function () {
         days: { url: '/api/admin/leaf-pledge-trends?days=6', pick: (d) => d.data },
         alerts: { url: '/api/admin/intervention-alerts', pick: (d) => d.alerts },
         passport: { url: '/api/admin/journey-passport', pick: (d) => d.passport },
-        kiosk: { url: '/api/admin/server/status', pick: (d) => d },
+        kiosk: { url: '/api/admin/server/status', pick: (d) => d, wait: 8000 },
         overview: { url: '/api/admin/maintenance/overview', pick: (d) => d.overview },
         // the database check answers 500 with the reason when the database is down: an answer, not a failed load
         database: { url: '/api/test-db', pick: (d) => d, anyStatus: true },
@@ -47,18 +47,44 @@ const dashboardWidgets = (function () {
         archive: { url: '/api/admin/visitor-archive/overview', pick: (d) => d },
         audit: { url: '/api/admin/audit-logs?limit=8', pick: (d) => d.logs }
     };
-    // name -> { status: 'loading' | 'ok' | 'error', value, pending, at: when it last came back, failed: the last try failed }
+    // A request without an answer is given up after this time, or after its own wait. Then its old numbers say that they are old,
+    // and the next round asks again. Without it a server that hangs left the whole board as it was
+    const WAIT_MS = 20000;
+    // name -> { status: 'loading' | 'ok' | 'error', value, pending, at: when it last came back, failed: the last try failed,
+    // silent: the last try got no answer from the server }
     const held = {};
+    let serverSilent = false;
     let changed = () => {};
     let signOff = null; // what the header button says about the sign off checks ({ s, text, sub, real, came, checks, grey, unsaved }, maintenance.js mtPaintDot), null before its first answer
     let signedOut = false;
 
+    // The newest request tells whether the server answers. When that changes, the button in the header asks at once too, so it does
+    // not say something else than the widgets for up to a minute
+    function heard(entry, silent) {
+        entry.silent = silent;
+        if (silent === serverSilent) return;
+        serverSilent = silent;
+        if (typeof refreshMaintenanceDot === 'function') refreshMaintenanceDot(true);
+    }
+
     async function request(name) {
-        const source = SOURCES[name];
-        const response = await fetch(source.url, { cache: 'no-store' });
+        const source = SOURCES[name], entry = held[name];
+        // an old browser without this has no limit and waits like before
+        const signal = typeof AbortSignal === 'function' && AbortSignal.timeout ? AbortSignal.timeout(source.wait || WAIT_MS) : undefined;
+        let response, data, whole = false;
+        try {
+            response = await fetch(source.url, { cache: 'no-store', signal });
+            if (response.status !== 401) data = await response.json();
+            whole = true;
+        } catch (error) {
+            whole = !!response && error.name === 'SyntaxError'; // it came to its end and is no JSON
+            throw error;
+        } finally {
+            // an answer that breaks off half way is none, like on the Maintenance page
+            heard(entry, !whole);
+        }
         // the session is gone: core.js takes the page back to the sign in, and the board stops asking
         if (response.status === 401) { signedOut = true; throw new Error('signed out'); }
-        const data = await response.json();
         if (!source.anyStatus && (!response.ok || !data.success)) throw new Error(data.error || 'HTTP ' + response.status);
         const value = source.pick(data);
         if (value === undefined || value === null) throw new Error('the answer holds no data');
@@ -73,8 +99,9 @@ const dashboardWidgets = (function () {
         const jobs = [];
         new Set(names).forEach((name) => {
             if (!SOURCES[name]) return;
-            const entry = held[name] || (held[name] = { status: 'loading', value: null, pending: null, at: 0, good: 0, failed: false });
+            const entry = held[name] || (held[name] = { status: 'loading', value: null, pending: null, at: 0, good: 0, failed: false, silent: false });
             if (!entry.pending && (again || entry.status !== 'ok')) {
+                const wasSilent = entry.silent;
                 entry.pending = request(name).then((value) => {
                     const same = quiet && entry.status === 'ok' && !entry.failed && sgtDay(entry.good) === sgtDay(Date.now()) && JSON.stringify(value) === JSON.stringify(entry.value);
                     entry.status = 'ok';
@@ -84,7 +111,7 @@ const dashboardWidgets = (function () {
                     return !same;
                 }, (error) => {
                     (quiet ? console.debug : console.error)('Dashboard: could not load ' + name + ':', error);
-                    const first = !entry.failed;
+                    const first = !entry.failed || entry.silent !== wasSilent;
                     entry.failed = true;
                     // a quiet load keeps the last numbers, which then say from when they are, or the sentence that they could not be loaded
                     if (quiet && entry.status !== 'loading') return first && entry.status === 'ok';
@@ -111,6 +138,8 @@ const dashboardWidgets = (function () {
     }
     // The newest numbers could not be read: the time of the oldest ones still shown, or '' when every entry is new
     const oldSince = (names) => names.map((name) => held[name]).filter((e) => e && e.status === 'ok' && e.failed && e.good).map((e) => e.good).sort((a, b) => a - b)[0] || 0;
+    // the server gave no answer: what it said before is not how things are now
+    const silent = (name) => got(name).status !== 'loading' && got(name).silent === true;
     const say = (text, kind) => '<p class="wg-state' + (kind ? ' is-' + kind : '') + '">' + esc(text) + '</p>';
     // the sentence a widget shows while its numbers load, or when they could not be read
     const instead = (state, what) => (state === 'error' ? say(what + ' could not be loaded. Press Refresh to try again.', 'error') : say('Loading...'));
@@ -171,11 +200,12 @@ const dashboardWidgets = (function () {
     // a word in the place of the number; a long one is drawn smaller so it fits a small widget
     const word = (text) => '<div class="wg-value ' + (String(text).length > 7 ? 'is-text' : 'is-word') + '">' + esc(text) + '</div>';
     // A number with a note: the drawing goes under them on a small widget and beside them on a medium one. more: a
-    // line under the note on a medium widget.
-    function stat(size, head, note, drawing, more) {
+    // line under the note on a medium widget. low: the widget has no room for three texts, so that line goes under the drawing.
+    function stat(size, head, note, drawing, more, low) {
         const lead = head + '<div class="wg-note">' + note + '</div>';
         if (size === 'S') return lead + (drawing ? '<div class="wg-fill">' + drawing + '</div>' : '');
-        return '<div class="wg-row"><div class="wg-col is-lead">' + lead + (more ? '<div class="wg-note">' + more + '</div>' : '') + '</div><div class="wg-col"><div class="wg-fill is-first">' + (drawing || '') + '</div></div></div>';
+        const last = more ? '<div class="wg-note">' + more + '</div>' : '';
+        return '<div class="wg-row"><div class="wg-col is-lead">' + lead + (low ? '' : last) + '</div><div class="wg-col"><div class="wg-fill is-first">' + (drawing || '') + '</div>' + (low ? last : '') + '</div></div>';
     }
     // One row of a list: a dot (none without a tone), a title over one or two lines, and a few words on the right. A
     // text that is cut short shows whole when the pointer rests on it. tag: a small label before the second line.
@@ -184,6 +214,25 @@ const dashboardWidgets = (function () {
         (more ? '<span class="wg-item-more" title="' + esc(more) + '">' + esc(more) + '</span>' : '') + '</div>' + (side ? '<em>' + esc(side) + '</em>' : '') +
         (incident ? '<button type="button" class="ui-link" data-open-incident="' + esc(incident) + '" aria-label="Open ' + esc(title) + '">Open</button>' : '') + '</div>';
     const rowsThatFit = (box, rowHeight, used) => Math.max(1, Math.floor((box.h - CHROME - (used || 0)) / rowHeight));
+    // How wide a text is drawn. Letters differ too much in width to count them. font: its weight and size (.wg-item in admin.css)
+    let pen = null;
+    function textWidth(text, font) {
+        if (!pen) pen = document.createElement('canvas').getContext('2d');
+        if (!pen) return text.length * 7.2; // a browser can refuse the canvas: too wide is better than cut
+        pen.font = font + ' ' + getComputedStyle(document.body).fontFamily;
+        return pen.measureText(text).width;
+    }
+    // The rows of Needs you. In a large card (roomy) a title may take two lines, which makes only its own row higher. The count in the
+    // title says how many need somebody, so a line says how many of them have no row. A lower card says it when that costs no row
+    function needsRows(box, rows, roomy) {
+        // what the edges, the dot and the word on the right leave for the title
+        const free = (r) => box.w - 52 - (r.button ? 10 + textWidth(r.button, '600 13px') : r.side ? 10 + textWidth(r.side, '650 12px') : 0);
+        const high = rows.map((r) => (roomy && textWidth(r.title, '600 13px') > free(r) ? 66 : 49)), room = box.h - CHROME + 3; // the last row has no gap, the first no line above it
+        const fit = (space) => { let n = 0; while (n < rows.length && (space -= high[n]) >= 0) n++; return n; };
+        const most = Math.max(1, fit(room)), beside = fit(room - 24), waiting = (from) => rows.slice(from).filter((r) => !r.calm).length;
+        const told = waiting(most) > 0 && (roomy || beside === most), shown = told ? beside : most, rest = told ? waiting(shown) : 0;
+        return rows.slice(0, shown).map((r) => r.html).join('') + (rest ? '<div class="wg-note">' + rest + ' more ' + (rest === 1 ? 'needs' : 'need') + ' you, not shown here</div>' : '');
+    }
 
     // ---------- reading the answers ----------
     const trendValues = (data) => (data.feedbackData || []).map(count);
@@ -497,11 +546,11 @@ const dashboardWidgets = (function () {
             }
         },
         kiosk: {
-            icon: 'monitor', tone: 'orange', page: 'server-schedule', needs: () => ['kiosk'],
+            icon: 'monitor', tone: 'orange', page: 'server-schedule', needs: () => ['kiosk'], tellsSilence: true,
             render: (it) => {
                 const entry = got('kiosk');
                 if (entry.status === 'loading') return say('Checking...');
-                let word = 'Unknown', note = 'the status could not be read', dot = 'off', rows = '';
+                let word = 'Not known', note = 'the status could not be read', dot = 'off', rows = '';
                 if (entry.status === 'ok') {
                     // what the kiosk screens show: the kiosk server keeps running in off hours and after Close kiosk,
                     // while the kiosk page shows its closed screen (kiosk: the kiosk pages' own answer)
@@ -515,6 +564,12 @@ const dashboardWidgets = (function () {
                     note = !running ? 'the kiosk server is not answering' + (kiosk.open === false ? ', and the kiosk is ' + closed : '') : open ? 'the kiosk page is open' : closed;
                     dot = open ? 'on' : running ? 'off' : 'down';
                     rows = legend([['Kiosk server', running ? 'green' : 'red', running ? 'Online' : 'Offline'], ['Kiosk page', open ? 'green' : 'soft', open ? 'Open' : 'Closed']]);
+                }
+                if (silent('kiosk')) {
+                    note = 'the server gave no answer' + (entry.status === 'ok' ? ', the kiosk was ' + word.toLowerCase() + ' at ' + clock(entry.good).replace(' ', '\u00a0') : ''); // the time stays on one line
+                    word = 'Not known';
+                    dot = 'off';
+                    rows = '';
                 }
                 const lead = '<div class="wg-value is-word"><i class="wg-dot is-' + dot + '"></i>' + word + '</div><div class="wg-note">' + esc(note) + '</div>';
                 return it.size === 'S' || !rows ? lead : '<div class="wg-row"><div class="wg-col is-lead">' + lead + '</div><div class="wg-col">' + rows + '</div></div>';
@@ -532,11 +587,12 @@ const dashboardWidgets = (function () {
                 if (!incidents.length && !list.length) return unread ? say(unread + '. Press Refresh to try again.', 'error') : say('No open incident and no alert', 'ok');
                 // a large widget has room for a title of two lines
                 const roomy = it.size === 'L';
-                const rows = incidents.map((i) => [i.calm, item(i.tone, i.title, i.sub, '', '', '', i.id)]).concat(list.map((a) => [false, item(DOT[severity(a)] || 'amber', a.title || 'Alert', a.message || '', LEVEL[severity(a)] || '')]));
+                const rows = incidents.map((i) => ({ calm: i.calm, button: 'Open', title: i.title, html: item(i.tone, i.title, i.sub, '', '', '', i.id) }))
+                    .concat(list.map((a) => ({ calm: false, side: LEVEL[severity(a)], title: a.title || 'Alert', html: item(DOT[severity(a)] || 'amber', a.title || 'Alert', a.message || '', LEVEL[severity(a)] || '') })));
                 // what somebody handles already stands below everything that waits
-                rows.sort((a, b) => a[0] - b[0]);
-                const drawn = (unread ? [item('soft', unread, 'Press Refresh to try again')] : []).concat(rows.map((r) => r[1]));
-                return '<div class="wg-list' + (roomy ? ' is-roomy' : '') + '">' + drawn.slice(0, rowsThatFit(box, roomy ? 66 : 49, -2)).join('') + '</div>';
+                rows.sort((a, b) => a.calm - b.calm);
+                const drawn = (unread ? [{ calm: true, title: unread, html: item('soft', unread, 'Press Refresh to try again') }] : []).concat(rows);
+                return '<div class="wg-list' + (roomy ? ' is-roomy' : '') + '">' + needsRows(box, drawn, roomy) + '</div>';
             }
         },
         alerts: {
@@ -560,15 +616,16 @@ const dashboardWidgets = (function () {
             }
         },
         status: {
-            icon: 'server', tone: 'orange', page: 'health', needs: () => ['kiosk', 'database'],
+            icon: 'server', tone: 'orange', page: 'health', needs: () => ['kiosk', 'database'], tellsSilence: true,
             render: (it) => {
                 const kiosk = got('kiosk'), database = got('database');
                 if (kiosk.status === 'loading' || database.status === 'loading') return say('Checking...');
                 const kioskOk = kiosk.status === 'ok' && Boolean(kiosk.value.kiosk_running);
                 const databaseOk = database.status === 'ok' && String(database.value.message || '').includes('working');
-                const rows = legend([['Kiosk server', kioskOk ? 'green' : 'red', kiosk.status === 'error' ? 'Error' : kioskOk ? 'Online' : 'Offline'],
-                    ['Database', databaseOk ? 'green' : 'red', database.status === 'error' ? 'Disconnected' : databaseOk ? 'Connected' : 'Error']], it.size === 'S');
-                const lead = '<div class="wg-value is-text">' + (kioskOk && databaseOk ? 'Both are working' : 'Something needs a look') + '</div>';
+                const noKiosk = silent('kiosk'), noDatabase = silent('database');
+                const rows = legend([['Kiosk server', noKiosk ? 'soft' : kioskOk ? 'green' : 'red', noKiosk ? 'Not known' : kiosk.status === 'error' ? 'Error' : kioskOk ? 'Online' : 'Offline'],
+                    ['Database', noDatabase ? 'soft' : databaseOk ? 'green' : 'red', noDatabase ? 'Not known' : database.status === 'error' ? 'Disconnected' : databaseOk ? 'Connected' : 'Error']], it.size === 'S');
+                const lead = '<div class="wg-value is-text">' + (noKiosk && noDatabase ? 'The server gave no answer' : noKiosk || noDatabase ? 'Something is not known' : kioskOk && databaseOk ? 'Both are working' : 'Something needs a look') + '</div>';
                 return it.size === 'S' ? lead + rows : '<div class="wg-row"><div class="wg-col is-lead">' + lead + '</div><div class="wg-col">' + rows + '</div></div>';
             }
         },
@@ -602,7 +659,7 @@ const dashboardWidgets = (function () {
         // how long until the project drive is full: disk.left, in the words every page has from the server (backend maintenance/predict.js)
         forecast: {
             icon: 'disk', tone: 'graphite', page: 'hardware', needs: () => ['hwSeries'],
-            render: (it) => {
+            render: (it, box) => {
                 const state = waiting('hwSeries');
                 if (state) return instead(state, 'The disk forecast');
                 const series = got('hwSeries').value, forecast = series.forecast || {}, disk = forecast.disk;
@@ -623,7 +680,7 @@ const dashboardWidgets = (function () {
                 // the rough range of the estimate always stands beside it, or at what speed it is. A copy that is over is named on
                 // the Hardware and Maintenance pages, this card has no room for it
                 const range = !time ? '' : left.range ? ' (' + (left.unit === 'days' ? left.range.replace(/ days$/, '') : left.range) + ')' : left.kind === 'days' ? '' : ' ' + left.brief;
-                return stat(it.size, head, (left.kind === 'none' ? 'the disk is not filling up' : left.kind === 'over' ? 'the estimated full date is over' : left.kind === 'due' ? 'the estimated full date is here' : 'until the disk is full') + range + (old ? ', ' + old : ''), used.length >= 2 ? line(used, 100, false, tips) : '', old ? '' : esc(free));
+                return stat(it.size, head, (left.kind === 'none' ? 'the disk is not filling up' : left.kind === 'over' ? 'the estimated full date is over' : left.kind === 'due' ? 'the estimated full date is here' : 'until the disk is full') + range + (old ? ', ' + old : ''), used.length >= 2 ? line(used, 100, false, tips) : '', old ? '' : esc(free), box.h < 156); // lower than that the third text is cut or touches the edge
             }
         },
         // the open incidents, the worst first, and the last one that closed. A closed incident is not always a fixed one
@@ -723,7 +780,8 @@ const dashboardWidgets = (function () {
         let end = '', body;
         try {
             end = T.end ? T.end(it) : '';
-            const since = oldSince(T.needs(it));
+            // a widget that says by itself that nothing is known shows no time of old numbers
+            const since = T.tellsSilence && T.needs(it).some(silent) ? 0 : oldSince(T.needs(it));
             if (since) end = '<span class="wg-tag is-amber" title="The newest numbers could not be read">From ' + clock(since) + '</span>';
             body = T.render(it, box);
         } catch (error) {

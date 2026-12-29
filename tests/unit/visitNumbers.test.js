@@ -152,8 +152,13 @@ test('a table without the column keeps every journey, and another fault is still
     await store.addTrace(row);
     assert.equal(asked.length, 3); assert.doesNotMatch(asked[2][0], /visit/);
     for (const [sql, params] of asked) assert.equal((sql.match(/\?/g) || []).length, params.length);
+    // why its email did not go out is still kept, that is another column
+    asked.length = 0;
+    await store.addTrace({ ...row, emailState: 'failed', emailWhy: 'address' }); await settle();
+    assert.deepEqual(asked.map(([sql]) => (/email_why/.test(sql) ? 'why' : /visit/.test(sql) ? 'with' : 'without')), ['with', 'without', 'why']);
+    asked.length = 0;
     answer = () => { throw Object.assign(new Error('gone'), { code: 'ECONNREFUSED' }); };
-    await assert.rejects(store.addTrace(row), /gone/); assert.equal(asked.length, 4);
+    await assert.rejects(store.addTrace(row), /gone/); assert.equal(asked.length, 1);
 });
 
 test('a deleted sign off takes its number off all its tries, and a database without the column deletes as before', async () => {

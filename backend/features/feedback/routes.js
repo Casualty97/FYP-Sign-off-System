@@ -71,6 +71,7 @@ const fs = require('fs');
 const db = require('../../core/db'); // Import database connection
 const emailService = require('../email/service');
 const mailAccount = require('../email/state'); // <Jun Kai/>
+const mailWhy = require('../email/mailWhy'); // <Jun Kai/> why an email did not go out
 const auth = require('../../core/auth');
 const { forLog, emailForLog } = require('../../core/log'); // <Jun Kai/> no line breaks from requests, emails masked
 const requestLimit = require('../../core/requestLimit'); // <Jun Kai/> request limits per address
@@ -1023,7 +1024,8 @@ router.post('/feedback/:id/retry-email', auth.requireAuth, async (req, res) => {
                 res.json({
                     success: false,
                     refused: Boolean(emailResult.refused || emailResult.switchedOff), // <Jun Kai/> the limit of the kiosk, or both emails are switched off
-                    error: emailResult.refused || emailResult.switchedOff ? emailResult.error : 'Nothing confirmed that it was sent.' // <Jun Kai/> the words of the mail server can hold the address
+                    error: emailResult.refused || emailResult.switchedOff ? emailResult.error : 'Nothing confirmed that it was sent.', // <Jun Kai/> the words of the mail server can hold the address
+                    why: emailResult.why || null, said: mailWhy.said(emailResult.why), next: mailWhy.next(emailResult.why, req.session?.user?.role === 'system_admin', feedback.archive_status === 'archived' ? 'Archived Feedback' : 'Feedback') // <Jun Kai/> one word of a fixed list, its sentence and what comes before the next try
                 });
             }
         } catch (error) {
