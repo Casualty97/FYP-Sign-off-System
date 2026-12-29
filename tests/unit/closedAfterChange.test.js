@@ -1,0 +1,322 @@
+// Owner: Role 3, Jun Kai. <Jun Kai start>
+// A kiosk that Operating Hours closed after somebody changed them. Off hours with a next opening are never a fault. A kiosk
+// that no policy opens again is one, in every place that speaks of it. The saves run through the real functions of the server
+// and the real scripts of the Maintenance page, each at its own time.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+process.env.TZ = 'Asia/Singapore'; // the policies count in the zone of the PC
+const DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'closed-after-change-'));
+process.env.SCHEDULE_CONFIG_PATH = path.join(DIR, 'kiosk-schedules.json');
+process.env.POLICY_CHANGES_PATH = path.join(DIR, 'policy-changes.json');
+const control = require('../../backend/features/serverControl/control');
+const openState = require('../../backend/features/serverControl/openState');
+const policies = require('../../backend/features/serverControl/policies');
+const changes = require('../../backend/features/serverControl/policyChanges');
+const draftCheck = require('../../backend/features/serverControl/draftCheck');
+const { decide } = require('../../backend/features/maintenance/readiness');
+const { incidentPage } = require('./helpers/incidentPage');
+const { tabletsCheck, SAVES } = require('./helpers/readiness');
+
+const JS = path.join(__dirname, '../../frontend/admin/js');
+const PAGE = fs.readFileSync(path.join(JS, 'maintenance.js'), 'utf8').replace(/\r\n/g, '\n');
+const MIN = 60000;
+const t = (text) => new Date(`${text}:00+08:00`); // '2027-01-04T18:05', the time in Singapore
+const iso = (ms) => new Date(ms).toISOString();
+const words = (html) => html.replace(/<[^>]*>/g, ' ').replace(/ +/g, ' ').replace(/ ([.,])/g, '$1').trim();
+const said = (text) => JSON.parse(JSON.stringify(text === undefined ? null : text)); // a value of the page's own context
+
+const week = (start_time, end_time, more = {}) => ({ id: 1, schedule_name: 'Weekdays', action: 'active', is_active: true, schedule_type: 'weekly', days_of_week: [2, 3, 4, 5, 6], start_time, end_time, ...more });
+const day = (date, more = {}) => ({ id: 2, schedule_name: 'Test day', action: 'active', is_active: true, schedule_type: 'specific_date', specific_date: date, start_time: '08:00', end_time: '18:00', ...more });
+const stop = (more = {}) => ({ id: 3, schedule_name: 'Holiday', action: 'stop', is_active: true, schedule_type: 'daily', start_time: '00:00', end_time: '00:00', ...more });
+
+test.after(() => fs.rmSync(DIR, { recursive: true, force: true }));
+
+// saves: [time, list, who] one after the other, from the list `first` on. Then what the server and the page say at `now`
+function world({ first = [], saves, now, keep = null, mode = 'auto', modeAt = null, env = {}, byAdmin = false, lost = false }) {
+    fs.rmSync(changes.FILE, { force: true });
+    let list = first;
+    const entries = saves.map(([at, after, who = 'jane']) => { const entry = changes.record({ who, before: list, after, at: t(at).getTime() }); list = after; return entry; });
+    control.writeSchedulesConfig({ schedules: list });
+    if (keep) changes.keep(entries[entries.length - 1].id, 'jane', { at: t(keep).getTime() });
+    if (lost) fs.rmSync(changes.FILE, { force: true });
+    const moment = t(now), work = { env, readMode: () => mode, readClosed: () => (byAdmin ? { by: 'jane' } : null) };
+    const opts = { now: moment, work, modeSince: () => modeAt && t(modeAt).toISOString() };
+    const change = changes.pending(opts);
+    return { change, opts, open: openState.work({ ...work, now: moment }), meant: Boolean(change && change.kept), id: entries.length ? entries[entries.length - 1].id : null, now: moment.getTime() };
+}
+
+// the page of the Maintenance with this answer: the band, whether a card opens by itself, the card behind a click on the
+// kiosk box, the box, and the button in the header
+function pageOf({ change, open, meant, now }, { role = 'system_admin', steps = {}, state = 'ok', undone = null, ...more } = {}) {
+    const page = incidentPage(now);
+    page.parts['maintenance-page'] = { classList: { contains: () => true } };
+    const status = { state, alarms: 'on', faults: [], week: null, lastRun: { at: iso(now - 2 * MIN), state,
+        steps: ['start', 'db', 'questions', 'save', 'mail'].map((key) => ({ key, state: 'ok', ms: 12, summary: 'works', detail: key === 'questions' ? { count: 3 } : key === 'start' ? open : null, ...steps[key] })) }, ...more };
+    status.readiness = decide({ status, open, meant, tablets: tabletsCheck([20, 40]), saves: SAVES, now });
+    page.run(fs.readFileSync(path.join(JS, 'maintenanceLocal.js'), 'utf8') + '\n' + /function mtVerdict\(\) \{[\s\S]*?\n\}/.exec(PAGE)[0]);
+    page.set({ o: status, change: change && JSON.parse(JSON.stringify(change)), undone, sessionStorage: { getItem: () => role } });
+    page.run(`mt.overview = o; mt.loaded = true; mt.health = [{ key: 'kiosk', status: 'ok', summary: 'Reachable' }]; mt.localMode = null; incidentsList = []; incidentsLoadedAt = Date.now(); mi.html = new WeakMap();
+        mtIncidentsRepaint = () => {}; miAutoShow = miPolicyLoad = () => {}; mi.policy.change = change; mi.policy.undone = undone;`);
+    return page;
+}
+function look(seen, opts) {
+    const page = pageOf(seen, opts);
+    const band = said(page.run('(() => { const v = mtVerdict(), said = mtBandExtra(v); return { s: said.s || v.s, text: said.text, sub: said.sub, pill: said.pill, act: (mtBandAct(v, said) || {}).label || null, own: mi.policyOn }; })()'));
+    const header = said(page.run('(() => { const v = maintenanceVerdict.verdict(o); return [v.s, v.dot, v.text]; })()'));
+    const box = said(page.run("(() => { const n = maintenanceVerdict.nodes(o, mt.health).kiosk; return [n.s, n.line, n.title]; })()"));
+    const clicked = page.run("miHideFault = () => {}; miShowPart('kiosk'); mi.policyOn");
+    page.run(`${clicked ? 'miPolicyView' : 'miPartView'}(document.getElementById('mt-fault'))`);
+    const card = { policy: clicked, tone: page.parts['mt-fault'].dataset.tone, tag: words(page.parts['mt-f-tag'].innerHTML), title: page.parts['mt-f-title'].textContent, sub: page.parts['mt-f-sub'].textContent, body: words(page.parts['mt-f-body'].innerHTML), html: page.parts['mt-f-body'].innerHTML };
+    return { page, band, header, box, card };
+}
+
+const STUCK = 'The kiosk is closed, and no policy opens it again.', CLOSED = 'The kiosk is closed by Operating Hours.';
+const until = (when) => `Visitors see the closed screen until ${when}.`;
+
+// off hours with a next opening. line: what the band says about the change, or null when the change is not what is special now
+const CALM = [
+    ['the first policy, saved in the evening', { saves: [['2027-01-04T18:05', [week('08:00', '17:00')]]], now: '2027-01-04T18:06' }, 'Tue 8:00 am', 'jane added "Weekdays" in Operating Hours at 6:05 pm.'],
+    ['the same evening after midnight', { saves: [['2027-01-04T18:05', [week('08:00', '17:00')]]], now: '2027-01-05T00:32' }, '8:00 am', 'jane added "Weekdays" in Operating Hours on Mon 6:05 pm.'],
+    ['three evenings later it is a normal evening', { saves: [['2027-01-04T18:05', [week('08:00', '17:00')]]], now: '2027-01-07T23:00' }, 'Fri 8:00 am', null],
+    ['Friday evening to Monday', { saves: [['2027-01-04T18:05', [week('08:00', '17:00')]]], now: '2027-01-08T23:00' }, 'Mon 8:00 am', null],
+    ['a day that ends earlier', { first: [week('08:00', '18:00')], saves: [['2027-01-08T15:05', [week('08:00', '17:00')]]], now: '2027-01-08T17:30' }, 'Mon 8:00 am', 'jane edited "Weekdays" in Operating Hours at 3:05 pm.'],
+    ['the same after the old end of the day, when both lists say closed', { first: [week('08:00', '18:00')], saves: [['2027-01-08T15:05', [week('08:00', '17:00')]]], now: '2027-01-08T19:00' }, 'Mon 8:00 am', null],
+    ['the same on the next working day', { first: [week('08:00', '18:00')], saves: [['2027-01-08T15:05', [week('08:00', '17:00')]]], now: '2027-01-11T17:30' }, 'Tue 8:00 am', null],
+    ['hours that begin later, on the next morning', { first: [week('08:00', '17:00')], saves: [['2027-01-06T15:00', [week('10:00', '19:00')]]], now: '2027-01-07T09:00' }, '10:00 am', 'jane edited "Weekdays" in Operating Hours on Wed 3:00 pm.'],
+    ['a day taken out, on the first of those days', { first: [week('08:00', '17:00')], saves: [['2027-01-06T15:00', [week('08:00', '17:00', { days_of_week: [2, 3, 4, 5] })]]], now: '2027-01-08T10:00' }, 'Mon 8:00 am', 'jane edited "Weekdays" in Operating Hours on Wed 3:00 pm.'],
+    ['a day taken out, a week later', { first: [week('08:00', '17:00')], saves: [['2027-01-06T15:00', [week('08:00', '17:00', { days_of_week: [2, 3, 4, 5] })]]], now: '2027-01-15T10:00' }, 'Mon 8:00 am', null],
+    ['one policy deleted, the other one opens on Saturday', { first: [week('08:00', '17:00'), week('10:00', '15:00', { id: 5, schedule_name: 'Saturday', days_of_week: [7] })], saves: [['2027-01-05T10:00', [week('10:00', '15:00', { id: 5, schedule_name: 'Saturday', days_of_week: [7] })]]], now: '2027-01-05T10:05' }, 'Sat 10:00 am', 'jane deleted "Weekdays" in Operating Hours at 10:00 am.'],
+    ['9:00 typed instead of 18:00, in the middle of the day', { first: [week('08:00', '18:00')], saves: [['2027-01-12T09:50', [week('08:00', '09:00')]]], now: '2027-01-12T10:00' }, 'Wed 8:00 am', 'jane edited "Weekdays" in Operating Hours at 9:50 am.'],
+    ['a Stop that ends later today', { first: [week('08:00', '18:00')], saves: [['2027-01-12T13:30', [stop({ schedule_name: 'Cleaning', start_time: '13:00', end_time: '17:00' }), week('08:00', '18:00')]]], now: '2027-01-12T14:00' }, '5:00 pm', 'jane added "Cleaning" in Operating Hours at 1:30 pm.'],
+    ['a public holiday that was saved the week before', { first: [week('08:00', '17:00')], saves: [['2027-01-26T15:00', [day('2027-02-05', { action: 'stop', schedule_name: 'New Year', start_time: '00:00', end_time: '00:00' }), week('08:00', '17:00')]]], now: '2027-02-05T10:00' }, 'Mon 8:00 am', 'jane added "New Year" in Operating Hours on 26 Jan, 3:00 pm.'],
+    ['the end of the year', { first: [week('08:00', '17:00')], saves: [['2026-12-31T16:00', [week('08:00', '16:30')]]], now: '2026-12-31T16:45' }, 'Fri 8:00 am', 'jane edited "Weekdays" in Operating Hours at 4:00 pm.'],
+    ['the first minutes of the new year', { first: [week('08:00', '17:00')], saves: [['2026-12-31T16:00', [week('08:00', '16:30')]]], now: '2027-01-01T00:05' }, '8:00 am', null],
+    ['the wrong month was typed, so the next opening is far away', { saves: [['2027-01-05T09:00', [day('2027-07-05')]]], now: '2027-02-20T12:00' }, 'Mon, 5 Jul 8:00 am', 'jane added "Test day" in Operating Hours on 5 Jan, 9:00 am.']
+];
+for (const [name, at, opens, line] of CALM) {
+    test(`off hours with a next opening are no fault: ${name}`, () => {
+        const seen = world(at), { band, header, box, card } = look(seen);
+        assert.deepEqual([band.s, band.text, band.pill, band.own], ['meant', CLOSED, '', false], 'the band is calm and no card opens by itself');
+        assert.ok(band.sub.includes(until(opens)), band.sub);
+        assert.deepEqual([header, box.slice(0, 2)], [['meant', 'Closed', CLOSED], ['closed', 'Opens ' + opens]]);
+        if (line) {
+            assert.ok(band.sub.startsWith(line.replace(/"/g, '&quot;')), band.sub);
+            assert.equal(band.act, 'Look at the change');
+            assert.deepEqual([card.policy, card.tone, card.tag, card.title, card.sub], [true, 'grey', 'Closed', CLOSED, `Opens ${opens}.`]);
+        } else assert.deepEqual([seen.change, band.act, card.policy, card.title], [null, null, false, 'Kiosk server'], band.sub);
+        for (const text of [band.sub, card.body, card.title]) assert.doesNotMatch(text, /opening hours|Nothing reopens|no policy opens/, text);
+    });
+}
+
+// closed, and no policy opens it again. since: when it really closed. back: putting the last change back helps
+const EVERY = [week('08:00', '17:00')], OVER = [day('2027-01-13')];
+const STUCKS = [
+    ['a policy for one day that is over', { saves: [['2027-01-13T10:00', OVER]], now: '2027-01-14T10:00' }, 'Wed 6:00 pm', true],
+    ['the same in the minute it closes', { saves: [['2027-01-13T10:00', OVER]], now: '2027-01-13T18:00' }, '6:00 pm', true],
+    ['the same three weeks later', { saves: [['2027-01-13T10:00', OVER]], now: '2027-02-03T10:00' }, 'Wed, 13 Jan 6:00 pm', true],
+    ['the normal hours were switched off while a policy for one day was left', { first: [...OVER, ...EVERY], saves: [['2027-01-13T10:00', [...OVER, week('08:00', '17:00', { is_active: false })]]], now: '2027-01-14T03:00' }, 'Wed 6:00 pm', true],
+    ['the last Active policy was deleted at night and a Stop policy stays', { first: [stop({ schedule_type: 'weekly', days_of_week: [1] }), ...EVERY], saves: [['2027-01-05T22:00', [stop({ schedule_type: 'weekly', days_of_week: [1] })]]], now: '2027-01-05T22:01' }, '10:00 pm', true],
+    ['a Stop policy that never ends', { first: EVERY, saves: [['2027-01-05T09:00', [stop(), ...EVERY]]], now: '2027-01-05T09:01' }, '9:00 am', true],
+    ['the policy of the one day got another name afterwards', { saves: [['2027-01-13T10:00', OVER], ['2027-01-14T09:00', [day('2027-01-13', { schedule_name: 'Test' })], 'ben']], now: '2027-01-14T10:00' }, '9:00 am', false]
+];
+for (const [name, at, since, back] of STUCKS) {
+    test(`a kiosk that no policy opens again is a fault in every place: ${name}`, () => {
+        const seen = world(at), { band, header, box, card } = look(seen);
+        assert.deepEqual([band.s, band.text, band.pill, band.own], ['warn', STUCK, 'Closed', true], 'amber, and the card opens by itself');
+        assert.deepEqual([header, box], [['warn', 'Needs a look: kiosk closed', STUCK], ['warn', 'Closed now', 'Closed by Operating Hours, and no policy opens it again']]);
+        assert.deepEqual([card.policy, card.tone, card.tag, card.title, card.sub], [true, 'amber', 'No opening planned', STUCK, `Closed since ${since}.`]);
+        assert.match(card.body, /Nothing reopens it until Operating Hours changes\..*Was the kiosk closed on purpose\?/);
+        assert.match(card.html, back ? /class="mt-btn is-main" data-act="policy-undo"/ : /class="mt-btn is-main" data-act="hours">Open Operating Hours</);
+        assert.equal(card.html.includes('policy-undo'), back, 'the last change is only offered to be put back when that opens the kiosk');
+        assert.match(card.html, /data-act="policy-keep"/);
+    });
+}
+
+test('"Closed since" names a time at which the kiosk was closed, also after the mode was switched, and no time when that is not known', () => {
+    const closedAt = (seen, ms) => openState.work({ ...seen.opts.work, now: new Date(ms) }).open === false;
+    for (const [name, at] of [...CALM.filter((c) => c[3]), ...STUCKS]) {
+        const seen = world(at), since = Date.parse(seen.change.since);
+        assert.ok(closedAt(seen, since), `${name}: ${seen.change.since}`);
+        assert.ok(since <= seen.now, name);
+    }
+    // saved in manual mode at 3 pm, the mode was switched to automatic at 7 pm
+    const late = { saves: [['2027-01-13T19:10', [day('2027-01-12')]]], now: '2027-01-13T21:00', modeAt: '2027-01-13T20:00' };
+    assert.equal(world(late).change.since, t('2027-01-13T20:00').toISOString());
+    // the clock of the PC was set back behind the save
+    const back = world({ saves: [['2027-01-13T10:00', [day('2027-01-12')]]], now: '2027-01-13T09:00' });
+    assert.deepEqual([back.change.since, look(back).card.sub], [null, '']);
+});
+
+test('nothing is a fault while the policies do not close the kiosk, or an admin closed it', () => {
+    const at = { saves: [['2027-01-13T10:00', OVER]], now: '2027-01-14T10:00' };
+    for (const more of [{ mode: 'manual' }, { mode: 'unknown' }, { env: { KIOSK_AUTOMATION: 'off' } }, { env: { KIOSK_AUTOMATION: 'dry-run' } }]) {
+        const seen = world({ ...at, ...more });
+        assert.deepEqual([seen.change, seen.open.open, look(seen).header[0]], [null, true, 'ok'], JSON.stringify(more));
+    }
+    const hand = world({ ...at, mode: 'manual', byAdmin: true });
+    assert.deepEqual([hand.change, look(hand).band.text, look(hand).band.act], [null, 'The kiosk is closed by an admin.', 'Open Operating Hours']);
+});
+
+test('"Keep it closed" counts from the last closing on, so an answer from before a planned day does not hide what comes after it', () => {
+    const at = { saves: [['2027-01-11T18:00', OVER]], now: '2027-01-14T10:00' };
+    const meant = look(world({ ...at, keep: '2027-01-13T19:00' }));
+    assert.deepEqual([meant.band.s, meant.band.text, meant.band.pill, meant.header[0], meant.box[0]], ['meant', CLOSED, 'Closed on purpose', 'meant', 'closed']);
+    const before = look(world({ ...at, keep: '2027-01-11T18:05' })); // the day was still to come then
+    assert.deepEqual([before.band.s, before.band.text, before.header[0]], ['warn', STUCK, 'warn']);
+});
+
+test('a kiosk that no policy opens again is a fault without a name when nobody knows who changed the hours', () => {
+    const seen = world({ saves: [['2027-01-13T10:00', OVER]], now: '2027-01-14T10:00', lost: true }), { band, header, card } = look(seen);
+    assert.deepEqual([seen.change, band.s, band.text, band.act, header[0]], [null, 'warn', STUCK, 'Open Operating Hours', 'warn']);
+    assert.deepEqual([card.policy, card.tone], [false, 'amber']);
+    assert.match(card.body, /closed now, closed by Operating Hours, and no policy opens it again/);
+    assert.equal(look(seen, { role: 'IT_staff' }).band.act, null, 'Operating Hours is only for a System Admin');
+});
+
+test('a mail account or a test table that does not work does not hide a kiosk that no policy opens again', () => {
+    const stuck = world({ saves: [['2027-01-13T10:00', OVER]], now: '2027-01-14T10:00' });
+    const mail = { state: 'warn', steps: { mail: { state: 'warn', summary: 'the mail server cannot be reached', detail: { status: 'down' } } } };
+    const both = look(stuck, mail);
+    assert.deepEqual([both.band.s, both.band.text, both.band.act, both.header[2]], ['warn', STUCK, null, STUCK]);
+    assert.match(both.page.run('maintenanceVerdict.verdict(o)').sub, /emails may not be sent/);
+    // a fault that stops the sign off still comes first
+    const down = look(stuck, { state: 'down', steps: { db: { state: 'down', summary: 'No answer' } } });
+    assert.equal(down.band.s, 'fault');
+    // and in normal off hours the mail account is the sentence, as before
+    const calm = look(world({ saves: [['2027-01-04T18:05', EVERY]], now: '2027-01-04T18:06' }), mail);
+    assert.match(calm.band.text, /emails may not be sent/);
+});
+
+// ---- the way back ----
+const undoCheck = (seen) => draftCheck.check({ kind: 'undo', id: seen.id }, { now: new Date(seen.now), work: seen.opts.work });
+
+test('the check of "Restore previous settings" says what goes, what comes back and what the kiosk does then, and saves nothing', () => {
+    const first = world({ saves: [['2027-01-04T18:05', EVERY]], now: '2027-01-05T00:32' });
+    const file = fs.readFileSync(process.env.SCHEDULE_CONFIG_PATH, 'utf8'), kept = fs.readFileSync(changes.FILE, 'utf8');
+    const open = undoCheck(first);
+    assert.deepEqual([open.kind, open.open, open.opensNow, open.closesAt, open.why, open.newlyEndless], ['undo', true, true, null, 'no-policy', true]);
+    assert.deepEqual([open.undo.gone.map((p) => p.schedule_name), open.undo.back, open.undo.changed, open.undo.opensAt], [['Weekdays'], [], [], t('2027-01-05T08:00').toISOString()]);
+    assert.deepEqual([fs.readFileSync(process.env.SCHEDULE_CONFIG_PATH, 'utf8'), fs.readFileSync(changes.FILE, 'utf8')], [file, kept]);
+    const typed = undoCheck(world({ first: [week('08:00', '18:00')], saves: [['2027-01-12T09:50', [week('08:00', '09:00', { updated_at: 'x' })]]], now: '2027-01-12T10:00' }));
+    assert.deepEqual(typed.undo.changed.map((c) => [c.now.end_time, c.then.end_time]), [['09:00', '18:00']]);
+    assert.equal(typed.closesAt, t('2027-01-12T18:00').toISOString());
+    // at night the old hours leave it closed until the morning
+    const night = undoCheck(world({ first: [...OVER, ...EVERY], saves: [['2027-01-13T10:00', OVER]], now: '2027-01-14T03:00' }));
+    assert.deepEqual([night.open, night.opensNow, night.opensAt, night.undo.back.length], [false, false, t('2027-01-14T08:00').toISOString(), 1]);
+    // only the order
+    const a = week('08:00', '17:00'), b = stop({ schedule_type: 'weekly', days_of_week: [2] });
+    const order = undoCheck(world({ first: [a, b], saves: [['2027-01-04T10:00', [b, a]]], now: '2027-01-04T10:01' }));
+    assert.deepEqual([order.undo.order, order.undo.changed, order.undo.gone, order.undo.back], [true, [], [], []]);
+});
+
+test('the check refuses what Undo would refuse, with the same words', () => {
+    const seen = world({ saves: [['2027-01-04T18:05', EVERY]], now: '2027-01-04T18:06' });
+    const answers = (id) => [draftCheck.check({ kind: 'undo', id }, { now: new Date(seen.now), work: seen.opts.work }), changes.undo(id, 'ben')].map(({ status, error }) => [status, error]);
+    const [gone, goneUndo] = answers(99);
+    assert.deepEqual([gone, gone[0]], [goneUndo, 404]);
+    const twice = [...EVERY, day('2027-01-13')];
+    control.writeSchedulesConfig({ schedules: twice });
+    const [other, otherUndo] = answers(seen.id);
+    assert.deepEqual([other, other[0]], [otherUndo, 409], 'the file was changed by hand');
+    changes.record({ who: 'jane', before: EVERY, after: twice, at: seen.now });
+    const [newer, newerUndo] = answers(seen.id);
+    assert.deepEqual([newer, newer[0]], [newerUndo, 409]);
+    assert.match(newer[1], /A newer Operating Hours change exists/);
+    assert.deepEqual(control.readSchedulesConfig().schedules, twice, 'nothing was written');
+});
+
+// the page with the answers of the server above. check(n) gives the n-th answer; asked collects the windows
+function pressing(seen, { check, yes = [true, true, true] }) {
+    const page = pageOf(seen), asked = [], sent = [], told = [];
+    page.run(fs.readFileSync(path.join(JS, 'serverControl.js'), 'utf8'));
+    let n = 0;
+    page.set({ ask: async (options) => { asked.push(said({ ...options, still: Boolean(options.still) })); return yes[asked.length - 1]; }, answer: async (change) => { n += 1; return JSON.parse(JSON.stringify(check(n, change))); },
+        send: async (url, options) => { sent.push([url, options.method]); return { change: { at: iso(seen.now), who: 'jane' } }; }, tell: (text) => told.push(text) });
+    page.run('uiConfirm = ask; policyCheck = answer; incidentsFetch = send; showNotification = tell; mtPaint = () => {}; mtCheckNow = () => {}; miShowPart("kiosk");');
+    return { asked, sent, told, press: () => page.run(`miPolicyDo('undo', '${seen.change.id}')`) };
+}
+
+test('"Restore previous settings" asks first and says exactly what goes and what the kiosk does then', async () => {
+    const at = world({ saves: [['2027-01-04T18:05', EVERY]], now: '2027-01-05T00:32' });
+    const no = pressing(at, { check: () => undoCheck(at), yes: [false] });
+    await no.press();
+    assert.deepEqual([no.asked.length, no.sent], [1, []], 'Cancel changes nothing');
+    const [{ title, message, confirmText, danger, still }] = no.asked;
+    assert.deepEqual([title, confirmText, danger, still], ['Restore the previous settings?', 'Restore previous settings', true, true]);
+    assert.equal(message, ['jane added "Weekdays" in Operating Hours on Mon 6:05 pm.', '"Weekdays" is deleted: Active, Mon, Tue, Wed, Thu, Fri, 8:00 am to 5:00 pm.',
+        'This opens the kiosk now, and nothing closes it again: with no enabled policy it is open day and night. That is outside the hours that are set now: they open it today 8:00 am.'].join('\n\n'));
+    const yes = pressing(at, { check: () => undoCheck(at) });
+    await yes.press();
+    assert.deepEqual([yes.asked.length, yes.sent], [1, [[`/api/admin/maintenance/policy-change/${at.change.id}/undo`, 'POST']]]);
+
+    const typed = world({ first: [week('08:00', '18:00')], saves: [['2027-01-12T09:50', [week('08:00', '09:00')], 'ben']], now: '2027-01-12T10:00' }), one = pressing(typed, { check: () => undoCheck(typed), yes: [false] });
+    await one.press();
+    assert.equal(one.asked[0].message, ['ben edited "Weekdays" in Operating Hours at 9:50 am.', '"Weekdays" goes back to what it was.\nHours: now 8:00 am to 9:00 am, before 8:00 am to 6:00 pm.',
+        'This opens the kiosk now. It closes again Today 6:00 pm. That is outside the hours that are set now: they open it tomorrow 8:00 am.'].join('\n\n'));
+
+    const night = world({ first: [...OVER, ...EVERY], saves: [['2027-01-13T10:00', OVER]], now: '2027-01-14T03:00' }), late = pressing(night, { check: () => undoCheck(night), yes: [false] });
+    await late.press();
+    assert.equal(late.asked[0].message, ['jane deleted "Weekdays" in Operating Hours on Wed 10:00 am.', '"Weekdays" comes back: Active, Mon, Tue, Wed, Thu, Fri, 8:00 am to 5:00 pm.',
+        'The kiosk stays closed now. It opens again Today 8:00 am.'].join('\n\n'));
+});
+
+test('it asks again when the restore would do something else by the time of the answer', async () => {
+    const list = { first: [week('08:00', '18:00')], saves: [['2027-01-12T09:50', [week('08:00', '09:00')]]] };
+    const day = world({ ...list, now: '2027-01-12T17:59' }), evening = { ...day, now: t('2027-01-12T18:01').getTime() };
+    const two = pressing(day, { check: (n) => undoCheck(n === 1 ? day : evening) });
+    await two.press();
+    assert.deepEqual([two.asked.length, two.sent.length], [2, 1]);
+    assert.match(two.asked[0].message, /This opens the kiosk now\./);
+    assert.match(two.asked[1].message, /The kiosk stays closed now\. It opens again Tomorrow 8:00 am\./);
+});
+
+test('after a restore the page says whether the kiosk is open or when it opens', () => {
+    const list = { first: [...OVER, ...EVERY], saves: [['2027-01-13T10:00', OVER]] };
+    const card = (now) => {
+        const seen = world({ ...list, now });
+        assert.equal(changes.undo(seen.id, 'ben', { at: seen.now }).status, 200);
+        const undone = changes.lastUndo({ now: new Date(seen.now), work: seen.opts.work }), after = { change: changes.pending(seen.opts), open: openState.work({ ...seen.opts.work, now: new Date(seen.now) }), meant: false, now: seen.now };
+        assert.equal(after.change, null);
+        const page = pageOf(after, { undone });
+        page.run("mi.policyOn = true; miPolicyView(document.getElementById('mt-fault'))");
+        return [page.parts['mt-f-title'].textContent, words(page.parts['mt-f-body'].innerHTML)];
+    };
+    const night = card('2027-01-14T03:00'), morning = card('2027-01-14T10:00');
+    assert.equal(night[0], CLOSED);
+    assert.match(night[1], /^Visitors see the closed screen until 8:00 am\. What happened Previous settings restored at 3:00 am by ben\. Operating Hours are as they were before the change, and the kiosk opens 8:00 am\.$/);
+    assert.equal(morning[0], 'The kiosk is open again.');
+    assert.match(morning[1], /and the kiosk is open\.$/);
+});
+
+test('an account that is no System Admin reads who changed the hours, without a button that would be refused', () => {
+    for (const at of [CALM[0][1], STUCKS[0][1]]) {
+        const { card } = look(world(at), { role: 'IT_staff' });
+        assert.doesNotMatch(card.html, /<button/);
+        assert.match(card.body, /A System Admin can/);
+        assert.match(card.body, /jane added/);
+    }
+});
+
+test('a year of evenings: the page never calls off hours with a next opening a fault', () => {
+    const lists = [EVERY, [week('08:00', '18:00')], [week('08:00', '09:00')], [stop({ start_time: '12:00', end_time: '13:00' }), ...EVERY], [week('20:00', '02:00', { schedule_type: 'daily' })], [day('2027-06-01'), ...EVERY]];
+    let closed = 0;
+    for (const before of [[], ...lists]) for (const after of lists) {
+        if (before === after) continue;
+        fs.rmSync(changes.FILE, { force: true });
+        changes.record({ who: 'jane', before, after, at: t('2027-01-04T18:05').getTime() });
+        control.writeSchedulesConfig({ schedules: after });
+        for (let at = t('2027-01-04T18:07').getTime(); at < t('2027-12-31T00:00').getTime(); at += 53 * 3600000 + 7 * MIN) {
+            const now = new Date(at), work = { env: {}, readMode: () => 'auto', readClosed: () => null }, state = openState.work({ now, work, ...work }), change = changes.pending({ now, work, modeSince: () => null });
+            if (state.open) { assert.equal(change, null); continue; }
+            closed += 1;
+            assert.ok(state.opensAt && (!change || change.opensAt === state.opensAt), `${now} ${JSON.stringify(change)}`);
+            if (change) assert.equal(policies.winnerAt(before, now) || !before.length ? true : false, true, 'only while the earlier hours would have it open');
+        }
+    }
+    assert.ok(closed > 1000, `${closed} closed moments looked at`);
+});
+// <Jun Kai end>

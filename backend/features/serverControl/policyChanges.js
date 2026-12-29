@@ -3,7 +3,8 @@
 // Operating Hours saves, so a save that closed the kiosk can be put back (Undo) or kept (Keep) from Maintenance &
 // Diagnostics. The policy routes stay as they are: a middleware in front of them copies the list before each save and
 // records the change after it, only when the list really changed. Kept in a file, so it also works while MySQL is down.
-// The kiosk cannot know whether a close was meant, so it changes nothing by itself: a System Admin decides.
+// Off hours with a next opening are normal, whoever changed the hours. A kiosk that no policy opens again is a fault. The
+// kiosk cannot know whether that was meant, so it changes nothing by itself: a System Admin decides.
 const fs = require('fs');
 const crypto = require('crypto');
 const control = require('./control');
@@ -81,41 +82,84 @@ function record({ who, before, after, at = Date.now(), undoOf = null, file = FIL
     return entry;
 }
 
-// for the page: the newest save, while it is the reason the kiosk is closed now. That is worked out when the page asks,
-// not at the save, so a Stop policy that starts later counts once it starts, and a close that ended shows nothing.
-// opts.work goes to openState.work (the tests give it the mode and the environment).
-function pending({ now = new Date(), file = FILE, current = null, work = {} } = {}) {
+// whether a list alone has the kiosk open at a moment, in automatic mode: without an enabled policy it is always open
+const openBy = (list, at) => {
+    const winner = policies.winnerAt(list, at);
+    return !list.some(policies.isEnabled) || (!!winner && policies.actionOf(winner.policy) === 'active');
+};
+const switches = (list, from, to) => policies.transitions(list, from, to);
+
+// The first time that a change closes the kiosk at a time it used to be open, the change is the news. The next time these
+// are just the hours. began: when the kiosk closed this time
+function isNews(change, began) {
+    const from = new Date(change.at);
+    const moments = [from, ...switches(change.before, from, began).map((c) => c.at), ...switches(change.after, from, began).map((c) => c.at)];
+    return !moments.some((at) => at < began && openBy(change.before, at) && !openBy(change.after, at));
+}
+
+// For the page: the newest save, while the kiosk is closed by it. That is worked out when the page asks, not at the save, so
+// a Stop policy that starts later counts once it starts, and a close that ended shows nothing.
+//   opensAt  the next opening. With one these are normal off hours, and the change is only told while it is news: null after that
+//   null     no policy opens the kiosk again: the fault. helps: whether the list before the save would open it, now or later
+//   since    when the kiosk closed, null when that is not known
+//   kept     who said that it is meant. In the fault only an answer given after the kiosk closed counts
+// opts.work goes to openState.work (the tests give it the mode and the environment). modeSince: when the mode was last
+// saved, because the policies of before did not close anything then.
+function pending({ now = new Date(), file = FILE, current = null, work = {}, modeSince = () => control.readModeConfig().last_updated } = {}) {
     const change = readAll(file).slice(-1)[0];
     if (!change || change.undoneBy) return null;
     const list = current || control.readSchedulesConfig().schedules;
     if (!same(list, change.after)) return null;
-    const open = (policyList) => openState.work({ ...work, now, readPolicies: () => policyList }).open;
-    if (open(list) || !open(change.before)) return null;
-    return { id: change.id, at: change.at, who: change.who, summary: change.summary, kept: change.kept || null };
+    const by = (policyList) => openState.work({ ...work, now, readPolicies: () => policyList });
+    const is = by(list), was = by(change.before);
+    if (is.open || is.byAdmin) return null;
+    const at = new Date(change.at), closed = switches(list, at, new Date(now.getTime() + 1)).filter((c) => !c.on).pop(), began = closed ? closed.at : at;
+    if (is.opensAt && !(was.open && isNews(change, began))) return null;
+    const since = new Date(Math.max(began, Date.parse(modeSince()) || 0));
+    const kept = change.kept && (is.opensAt || Date.parse(change.kept.at) >= began) ? change.kept : null;
+    return { id: change.id, at: change.at, who: change.who, summary: change.summary, kept,
+        opensAt: is.opensAt, since: since <= now ? since.toISOString() : null, helps: was.open || Boolean(was.opensAt) };
 }
 
-// for the page after an Undo: { at, who } while the newest change is an Undo of the past 10 minutes
-function lastUndo({ now = new Date(), file = FILE } = {}) {
+// for the page after an Undo: { at, who } while the newest change is an Undo of the past 10 minutes, and what the kiosk does now
+function lastUndo({ now = new Date(), file = FILE, work = {} } = {}) {
     const change = readAll(file).slice(-1)[0];
     if (!change || !change.undoOf || change.undoneBy || now.getTime() - Date.parse(change.at) > 10 * 60000) return null;
-    return { at: change.at, who: change.who };
+    const { open, opensAt = null } = openState.work({ ...work, now });
+    return { at: change.at, who: change.who, open, opensAt };
+}
+
+// What putting the list from before a save back does to the policies: { gone, back, changed: [{ now, then }], order }
+function takesBack({ before, after }) {
+    const bare = (p) => ({ ...p, updated_at: null, is_active: policies.isEnabled(p) }), find = (list, p) => list.find((one) => one.id === p.id);
+    const changed = after.map((p) => ({ now: p, then: find(before, p) })).filter((c) => c.then && !same(bare(c.now), bare(c.then)));
+    const ids = (list, other) => list.filter((p) => find(other, p)).map((p) => p.id);
+    return { gone: after.filter((p) => !find(before, p)), back: before.filter((p) => !find(after, p)), changed, order: !same(ids(before, after), ids(after, before)) };
 }
 
 // Undo and Keep while another program holds the list of changes: it is still kept, so staff can try again
 const HELD = { status: 503, error: 'The list of Operating Hours changes cannot be opened just now. Try again in a moment.' };
 
-// Undo: the list before the save goes back, only while this save is still the newest and nothing changed since. note: the
-// policies are back, but the list of changes does not say so
-function undo(id, who, { file = FILE, at = Date.now() } = {}) {
+// the save that can be taken back: { change }, or why not: { status, error }. schedules: the policies of now
+function undoable(id, schedules, file = FILE) {
     let list;
     try { list = load(file) || []; } catch { return HELD; }
     const change = list.find((c) => c.id === id);
     if (!change) return { status: 404, error: 'That Operating Hours change is no longer kept.' };
     if (change.undoneBy) return { status: 409, error: 'That change was already undone.' };
     if (list[list.length - 1] !== change) return { status: 409, error: 'A newer Operating Hours change exists. Undo that one first.' };
+    if (!same(schedules, change.after)) return { status: 409, error: 'Operating Hours changed since this save, so Undo would lose that change.' };
+    return { change };
+}
+
+// Undo: the list before the save goes back, only while this save is still the newest and nothing changed since. note: the
+// policies are back, but the list of changes does not say so
+function undo(id, who, { file = FILE, at = Date.now() } = {}) {
+    let change;
     try {
-        const config = control.policiesToChange();
-        if (!same(config.schedules, change.after)) return { status: 409, error: 'Operating Hours changed since this save, so Undo would lose that change.' };
+        const config = control.policiesToChange(), found = undoable(id, config.schedules, file);
+        if (found.error) return found;
+        change = found.change;
         control.writeSchedulesConfig({ ...config, schedules: copy(change.before) });
     } catch (error) {
         return { status: error.status || 500, error: error.forStaff || 'The policies could not be saved.' };
@@ -247,5 +291,5 @@ function middleware(req, res, next) {
     next();
 }
 
-module.exports = { record, pending, lastUndo, undo, keep, saveAgain, middleware, summary, readAll, forPage, newer, FILE };
+module.exports = { record, pending, lastUndo, takesBack, undoable, undo, keep, saveAgain, middleware, summary, readAll, forPage, newer, FILE };
 // <Jun Kai end>

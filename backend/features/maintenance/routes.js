@@ -28,6 +28,7 @@ const windows = require('./windows'); // <Jun Kai/>
 const archiveRoom = require('./archiveRoom');
 const localView = require('./localView');
 const { createOneRead } = require('./oneRead');
+const policyChanges = require('../serverControl/policyChanges');
 
 const router = express.Router();
 
@@ -76,6 +77,8 @@ const kioskQuiet = () => quietMark('services:down:kiosk');
 const wallNow = (open) => ({ ...wallPresence.state(), incidentId: open.wallId, quiet: quietMark('path:fault:wall') });
 
 const openNow = () => { try { return require('../serverControl/openState').current(); } catch { return null; } };
+// a System Admin said that the kiosk stays closed (Keep it closed)
+const closedMeant = () => { try { return Boolean((policyChanges.pending() || {}).kept); } catch { return false; } };
 
 // The tablets as they are now: the newest round of System Health can be minutes old, and the band must not say that
 // visitors can sign off while the map beside it shows every tablet offline. null when the database does not answer in time
@@ -86,7 +89,7 @@ async function withReadiness(status) {
     const [tablets, saves] = await Promise.all([tabletsNow(), require('./realSaves').now(runner.endedFaults())]), now = Date.now();
     let hours = null;
     try { hours = readiness.hoursOf(require('../serverControl/openState').policiesInForce(), now); } catch { /* no hours are known */ }
-    return { ...status, readiness: readiness.decide({ status, open: openNow(), hours, tablets, saves, now }) };
+    return { ...status, readiness: readiness.decide({ status, open: openNow(), meant: closedMeant(), hours, tablets, saves, now }) };
 }
 
 // GET /api/admin/maintenance/status  ok, warn, down or unknown, the last run, when the next one is due and readiness
@@ -232,11 +235,10 @@ router.post('/check-now', auth.requireAuth, requestLimit.manualChecks, async (re
 
 // An Operating Hours save that closed the kiosk. The page offers Undo and Keep to a System Admin; the kiosk itself
 // changes nothing, because it cannot know whether the close was meant.
-const policyChanges = require('../serverControl/policyChanges');
 const changeId = (req) => (/^\d{1,10}$/.test(String(req.params.id)) ? Number(req.params.id) : 0);
 
-// GET /api/admin/maintenance/policy-change  change: the newest save while it is the reason the kiosk is closed, or null;
-// undone: { at, who } for 10 minutes after an Undo, or null
+// GET /api/admin/maintenance/policy-change  change: the newest save while the kiosk is closed by it (policyChanges.pending), or
+// null; undone: { at, who, open, opensAt } for 10 minutes after an Undo, or null
 router.get('/policy-change', auth.requireAuth, (req, res) => {
     try {
         res.json({ success: true, change: policyChanges.pending(), undone: policyChanges.lastUndo() });
@@ -255,7 +257,7 @@ router.post('/policy-change/:id/undo', auth.requireAdmin, (req, res) => {
     console.log(`↩️ Operating Hours change ${changeId(req)} undone by ${who}`);
     // the visitor path is checked again, so the page shows the open kiosk straight away
     if (runner.isStarted()) runner.runNow({ trigger: 'undo', by: who }).catch(() => {});
-    res.json({ success: true, change: result.change, note: result.note });
+    res.json({ success: true, change: result.change, undone: policyChanges.lastUndo(), note: result.note });
 });
 
 // POST /api/admin/maintenance/policy-change/:id/keep  the close was meant: nothing changes, the page stops asking
