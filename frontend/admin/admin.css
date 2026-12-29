@@ -7803,10 +7803,7 @@ html:has(.inc-drawer[open]) { overflow: hidden; }
 .policy-rules-more p.ui-help { margin: 8px 0 2px 13px; max-width: 760px; line-height: 1.5; }
 
 /* the page settles in once when it opens; the 30 and 60 second refreshes never animate */
-@keyframes uiPageIn { from { opacity: 0; transform: translateY(4px); } }
-#health-page.active, #hardware-page.active, #server-schedule-page.active, #visitor-archive-page.active { animation: uiPageIn 0.24s cubic-bezier(0.16, 1, 0.3, 1); }
 @media (prefers-reduced-motion: reduce) {
-    #health-page.active, #hardware-page.active, #server-schedule-page.active, #visitor-archive-page.active { animation: none; }
     .health-card, .policy-rules-more summary::before { transition: none; }
 }
 /* <Jun Kai end> */
@@ -10522,7 +10519,7 @@ html:not([data-theme="dark"]) .wg-add.is-on { color: color-mix(in srgb, var(--wg
 }
 html[data-theme="dark"] { --mt-box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3); --mt-hw-disk: #cbd5e1; --mt-shade: rgba(0, 0, 0, 0.55); --mt-sheet-shadow: 0 18px 50px rgba(0, 0, 0, 0.55), 0 2px 8px rgba(0, 0, 0, 0.35); }
 
-#maintenance-page.mt-page.active { display: flex; flex-direction: column; gap: 14px; box-sizing: border-box; padding: 28px 30px 30px; animation: uiPageIn 0.24s cubic-bezier(0.16, 1, 0.3, 1); }
+#maintenance-page.mt-page.active { display: flex; flex-direction: column; gap: 14px; box-sizing: border-box; padding: 28px 30px 30px; }
 .mt-card { box-sizing: border-box; border: 1px solid var(--l3-card-edge); border-radius: 20px; background: var(--l3-card); box-shadow: var(--l3-card-shadow); color: var(--wg-ink); }
 .mt-page h3 { margin: 0; font-size: 16px; font-weight: 650; line-height: 1.4; letter-spacing: -0.005em; color: var(--wg-ink); }
 .mt-page svg { flex: 0 0 auto; }
@@ -11438,7 +11435,7 @@ dialog.rf-sheet.is-closing::backdrop { animation: rf-fade-out 0.15s ease-in forw
     .mt-file-body { grid-template-columns: minmax(0, 1fr); align-content: start; }
 }
 @media (prefers-reduced-motion: reduce) {
-    #maintenance-page.mt-page.active, .mt-pill[data-s="checking"] i, .mt-pill[data-s="fixing"] i, .mt-node.is-busy .mt-n-ic::after, .mt-node.is-lit::after, .mt-status.is-new > i::after, .mt-row.is-new, .mt-sec, .mt-fault, .mt-shade, .mt-file, .rf-live.is-on i, dialog.rf-sheet[open], dialog.rf-sheet::backdrop { animation: none; }
+    .mt-pill[data-s="checking"] i, .mt-pill[data-s="fixing"] i, .mt-node.is-busy .mt-n-ic::after, .mt-node.is-lit::after, .mt-status.is-new > i::after, .mt-row.is-new, .mt-sec, .mt-fault, .mt-shade, .mt-file, .rf-live.is-on i, dialog.rf-sheet[open], dialog.rf-sheet::backdrop { animation: none; }
     .mt-looking i { animation-duration: 2s; }
     .mt-time, .mt-time .mt-lanes, .mt-time-tog svg { transition: none; }
 }
