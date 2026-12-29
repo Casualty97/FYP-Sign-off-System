@@ -222,7 +222,9 @@ test('"Send the email again": one question, one email, and what became of it', a
     // nothing is on record: the first one is "Send the email", and after a try of this page it is the next one, also before the server has written it down
     const first = async (status, body) => { rf.mails.clear(); const before = told({ email: none }); page.rfResend(); say(true); await settle(); answer(status, body); await settle(); return [before, sheet()]; };
     for (const [status, body, title, label] of [[200, { success: false, why: 'refused', said: 'x' }, ', but the email may not have gone out', 'Send the email again'], [0, null, ', but the email may not have gone out', 'Send the email again'], [200, { success: false, refused: true, error: 'The limit.' }, '', 'Send the email']]) assert.deepEqual(await first(status, body), ['Saved and on the tree | Send the email', `Saved and on the tree${title} | ${label}`]);
-    assert.deepEqual(names.splice(1), [1, 2, 3].map(() => ['Send the email?', 'Send the email']));
+    await first(200, { success: false, why: 'refused', said: 'x' });
+    assert.deepEqual([told({ email: { ...none, sentAt: NOW } }), told({ email: { ...none, stored: false } })], ['Saved, on the tree and emailed', 'Saved and on the tree'], 'it went out from another PC, or no email can be sent any more');
+    assert.deepEqual(names.splice(1), [1, 2, 3, 4].map(() => ['Send the email?', 'Send the email']));
     rf.mails.clear(); [asked, posts, quiet].forEach((list) => { list.length = 0; }); asked.push(''); panel = 0; told({ email: failed });
     page.role = 'admin';
     page.rfResend();

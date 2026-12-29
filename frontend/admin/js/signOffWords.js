@@ -62,7 +62,7 @@ function answerOf(t, { leaf, email = {}, failed, now, wallFault, noSignOffs, sys
     const again = !email.again ? null : email.key === 'unsure' ? email.next || null : ['address', 'own'].includes(email.why) ? (systemAdmin ? soSearch(email.next) : email.next)
         : { label: soSendName(email), to: 'resend', ...(email.next ? { why: email.next } : {}) }, lost = email.ok === false,
         // its try is over and nothing says that it went out, or nothing is recorded about the first one and the try of staff did not work
-        unsure = ['unsure', 'queued'].includes(email.key) || !!(again && !lost && email.tried);
+        unsure = ['unsure', 'queued'].includes(email.key) || !!(again && email.tried);
     if (leaf.ok === false) {
         const [text, act] = SO_AWAY[key] || ['its leaf is not on the tree'];
         const help = act === 'word' ? leaf.listed && { label: 'Open Feedback Reports', to: 'feedback-report', why: 'Its row ' + near + ' shows which word was found. Older rows are under "Show all".' }
