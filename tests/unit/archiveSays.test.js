@@ -13,7 +13,8 @@ const vm = require('node:vm');
 
 const { archiveDb, fasterClock } = require('./helpers/archiveDb');
 const { request } = require('./helpers/kioskRoutes');
-const wait = fasterClock(100);
+const { until } = require('./helpers/until');
+fasterClock(100);
 const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'archive-says-'));
 const db = archiveDb(folder);
 const dbFile = require.resolve('../../backend/core/db');
@@ -50,7 +51,7 @@ function fresh() {
 }
 let visits = 0;
 const ask = (method, url, body) => { visits++; return request({ app }, method, `/api${url}`, { body, session: { user: { id: 1, username: 'staff', role: 'system_admin' }, visits }, waitMs: 6000000 }); };
-const settled = async () => { for (const end = Date.now() + 8000; runner.isBusy(); await wait(5)) if (Date.now() > end) throw new Error('the run did not end'); for (let turn = 0; turn < 20; turn++) await new Promise(setImmediate); };
+const settled = async () => { await until(() => !runner.isBusy()); for (let turn = 0; turn < 20; turn++) await new Promise(setImmediate); };
 const audits = () => db.rows('SELECT action, target_type, target_id FROM audit_logs ORDER BY rowid');
 
 test('the audit log says whether an archive deleted the records or kept them', async () => {

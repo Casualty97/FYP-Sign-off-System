@@ -6,6 +6,7 @@
 const express = require('express');
 const auth = require('../../core/auth');
 const findSignOffs = require('./findSignOffs');
+const emailsLeft = require('./emailsLeft');
 const twinFeed = require('./twinFeed');
 const usualTimes = require('./usualTimes');
 const signOffPast = require('./signOffPast');
@@ -54,6 +55,18 @@ router.get('/find', auth.requireAuth, async (req, res) => {
     } catch (error) {
         twinFeed.reportOnce(error);
         res.status(500).json({ success: false, error: 'The sign offs could not be read. Try again.' });
+    }
+});
+
+// GET /api/admin/twin/emails-left  the sign offs of the last 7 days whose email did not go out and still has to be sent again,
+// newest first, each with what is known about it (emailsLeft.js)
+router.get('/emails-left', auth.requireAuth, async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    try {
+        res.json({ success: true, ...(await emailsLeft.list()) });
+    } catch (error) {
+        twinFeed.reportOnce(error);
+        res.status(500).json({ success: false, error: 'The emails could not be read. Try again.' });
     }
 });
 

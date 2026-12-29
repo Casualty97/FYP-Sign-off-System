@@ -1037,6 +1037,7 @@ function runAll(input, settings) {
             const rounds = markRounds(runs, everySeconds), last = rounds[rounds.length - 1];
             const old = !last || toMs(now) - last.at > wakeGapMs(everySeconds);
             const found = old ? [] : detectServices({ runs, before: data.health && data.health.before, now, sensitivity, quiet, everySeconds });
+            if (data.outage) found.unshift(data.outage); // the database comes and goes (engine.js)
             if (!old) still.push(...stillBad(rounds, quiet));
             // a follow-up reading holds the database only, so it is not a run
             const full = runs.filter((entry) => !(entry && entry.followUp === true)).length;

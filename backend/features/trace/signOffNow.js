@@ -205,11 +205,16 @@ function firstTryRuns(state, age, id, outcome) {
 // the newest of these times, null when there is none
 const lastOf = (audit, action, ...more) => Math.max(...more, ...(audit || []).filter((a) => a.action === action).map((a) => +a.created_at)) || null;
 
-// f: { id, now, saved, outcome, savedAt, record, email: { state, ms, sentAt, tried, stored (is there an address) }, systemAdmin }. tried: when staff
+// f: { id, now, saved, outcome, savedAt, record, email: { state, ms, sentAt, tried, lost, stored (is there an address) }, systemAdmin }. lost: when the
+// answer of the mail server to a try of staff was lost, so the visitor can have that email and is asked first (emailsLeft.js). tried: when staff
 // last sent it again and nothing confirmed that it went out, null when that could not be read. "sent" means that the mail server took
 // it, not that it arrived. sentAt is written for every email of this sign off that the mail server took, the newest one stays.
 // again: true when nothing says that it went out and staff can send it (POST /api/feedback/feedback/:id/retry-email)
 function emailNow(f) {
+    const email = emailOf(f);
+    return email.again && f.email.lost ? { ...email, key: 'unsure', ok: null, next: mailWhy.next('unsure') } : email;
+}
+function emailOf(f) {
     const say = (key, ok, text, more) => ({ key, ok, text, ...more }), { state, ms, sentAt, tried } = f.email, age = f.now - f.savedAt;
     const again = f.record.state === 'here' && f.email.stored ? { again: true, ...(tried ? { tried } : {}) } : {};
     if (f.saved === 'not-saved') return say('not-saved', null, `None was due, because this sign off was not saved.${f.outcome === 'daily_limit' ? LIMIT : ''}`);
@@ -221,7 +226,7 @@ function emailNow(f) {
     if (state === 'none' && f.email.why) return say('none', null, `None was sent. ${mailWhy.said(f.email.why)}`);
     if (state === 'none') return say('none', null, 'None was due. The visitor gave no email address, the thank you email is switched off, or no mail account was set up.');
     const known = ['here', 'off'].includes(f.record.state) || f.saved !== 'saved';
-    const staff = tried ? ` Staff tried to send it ${at(tried, f.now)}, but nothing confirmed that it went out.` : tried === null ? ' Whether staff sent it again could not be read.' : '';
+    const staff = tried ? ` Staff ${tried === f.email.lost ? `sent it ${at(tried, f.now)}, but the answer of the mail server was lost` : `tried to send it ${at(tried, f.now)}, but nothing confirmed that it went out`}.` : tried === null ? ' Whether staff sent it again could not be read.' : '';
     const later = staff + (known || tried === null ? '' : f.record.state === 'unread' ? ' Whether one was sent later could not be read.' : ' Whether one was sent later is not known.');
     // the word that was kept when the first try ended (email/mailWhy.js). next: what to do before it is sent again
     const { why } = f.email, ended = ms > 0 ? ` The try ended after ${dur(ms)}.` : '', first = tried ? ' at the first try' : '';
@@ -240,7 +245,7 @@ function emailNow(f) {
     if (!state && f.outcome === 'error') return say('not-started', null, `None is recorded. The server answered this sign off with an error. After that an email goes out only when the visitor sends the same again or staff send it.${later}`, again);
     if (firstTryRuns(state, age, f.id, f.outcome)) return say('on-its-way', null, `On its way to the mail server.${age >= -SLACK_MS && age < EMAIL_SOON_MS ? '' : ' The end of the try is not recorded yet.'}${tried ? staff : ''}`);
     if (!state && age >= -SLACK_MS && age < EMAIL_SOON_MS) return say('not-yet', null, 'Nothing is recorded about it yet.');
-    if (state === 'queued') return say('queued', null, `One was due, but whether it was sent is not recorded.${later}`, again);
+    if (state === 'queued') return say('queued', null, `One was due, but whether it was sent is not recorded.${later}`, { ...again, ...(again.again ? { next: mailWhy.next('unsure') } : {}) }); // it can have arrived too
     return say('not-recorded', null, `Nothing is recorded about it, so it is not known whether one was sent.${later}`, again);
 }
 
@@ -273,7 +278,7 @@ const DELETED_SQL = `SELECT action, created_at FROM audit_logs WHERE action IN (
     AND created_at >= ? AND (action != 'DELETE_FEEDBACK' OR target_id = ?)`;
 const FIRST_SQL = 'SELECT id, outcome, email_state, received_at, committed_at FROM submission_traces WHERE feedback_id = ?';
 // what became of "Send the email again" (core/auditActions.js)
-const RESENT_SQL = `SELECT action, created_at FROM audit_logs WHERE action IN ('RESEND_VISITOR_EMAIL', 'RESEND_VISITOR_EMAIL_FAILED')
+const RESENT_SQL = `SELECT action, created_at FROM audit_logs WHERE action IN ('RESEND_VISITOR_EMAIL', 'RESEND_VISITOR_EMAIL_FAILED', 'RESEND_VISITOR_EMAIL_UNSURE')
     AND created_at >= ? AND target_id = ?`;
 // a run that is cleaning has deleted the records and is still at their photos (archive/visitorRunner.js)
 const RUNS_SQL = `SELECT finished_at, feedback_before FROM visitor_archives
@@ -382,12 +387,13 @@ async function now(trace, { run, record, now: clockNow = Date.now, wall = wallNo
         if (there) facts.listed = row.archive_status === 'not_archived' && !!texts && isFeedbackFlagged([row.comment, ...(texts[0] ? texts[0].all_answers : [])]);
         // The Audit Logs know an email that its record misses: the database could not be written then, or the record is gone since. What
         // they say is about another sign off when that one has the number now
-        if (there || (rows && !row)) Object.assign(facts.email, { stored: there && !!Number(row.has_email), sentAt: lastOf(resent, 'RESEND_VISITOR_EMAIL', there ? +row.email_sent_at : 0), tried: resent ? lastOf(resent, 'RESEND_VISITOR_EMAIL_FAILED', 0) || undefined : null });
+        if (there || (rows && !row)) Object.assign(facts.email, { stored: there && !!Number(row.has_email), sentAt: lastOf(resent, 'RESEND_VISITOR_EMAIL', there ? +row.email_sent_at : 0), lost: lastOf(resent, 'RESEND_VISITOR_EMAIL_UNSURE', 0),
+            tried: resent ? lastOf(resent, 'RESEND_VISITOR_EMAIL_FAILED', lastOf(resent, 'RESEND_VISITOR_EMAIL_UNSURE', 0) || 0) || undefined : null });
         return { leaf: leafNow(facts), email: emailNow(facts), row };
     } finally {
         clearTimeout(timer);
     }
 }
 
-module.exports = { now, noResend, firstTryRuns, triedOf, EMAIL_SOON_MS, treeLine, treeText, sameSignOff, recordNow, drawn, placeOf, roomSince, restAt, leafNow, emailNow, RECORD_SQL, TEXTS_SQL, RESENT_SQL, treeSettings };
+module.exports = { now, noResend, firstTryRuns, triedOf, SECOND_TAP_MS, EMAIL_SOON_MS, treeLine, treeText, sameSignOff, recordNow, drawn, placeOf, roomSince, restAt, leafNow, emailNow, RECORD_SQL, TEXTS_SQL, RESENT_SQL, treeSettings };
 // <Jun Kai end>

@@ -59,7 +59,7 @@ const dashboardWidgets = (function () {
     let signedOut = false;
 
     // The newest request tells whether the server answers. When that changes, the button in the header asks at once too, so it does
-    // not say something else than the widgets for up to a minute
+    // not say something else than the widgets until its next round
     function heard(entry, silent) {
         entry.silent = silent;
         if (silent === serverSilent) return;
@@ -272,10 +272,10 @@ const dashboardWidgets = (function () {
             sub: over(i) ? 'Not found any more by the newest check' : i.status === 'acknowledged' ? 'Being handled' + (i.acknowledged_by ? ' by ' + i.acknowledged_by : '') : 'Open incident, opened ' + ago(i.opened_at) }))
             .sort((a, b) => a.calm - b.calm || a.rank - b.rank);
     }
-    // the alerts that need staff, the most urgent first
-    function needsList() {
+    // the alerts that need staff, the most urgent first. all: also the calm ones, about which nobody can do anything now
+    function needsList(all) {
         const order = { high: 0, medium: 1 };
-        return allAlerts().filter((a) => a.id !== 'monitoring-normal' && severity(a) !== 'low').sort((a, b) => (order[severity(a)] ?? 2) - (order[severity(b)] ?? 2));
+        return allAlerts().filter((a) => a.id !== 'monitoring-normal' && (a.calm ? all : severity(a) !== 'low')).sort((a, b) => (order[severity(a)] ?? 2) - (order[severity(b)] ?? 2));
     }
     // how many incidents and alerts need staff, or null while neither is known
     const needsCount = () => ([got('alerts'), got('incidents')].some((e) => e.status === 'ok') ? needsIncidents().filter((i) => !i.calm).length + needsList().length : null);
@@ -295,7 +295,7 @@ const dashboardWidgets = (function () {
         const can = (p && (p.s !== 'off' || p.grey) ? (p.checks || p.text) + ' ' : '') + real; // whether visitors can sign off, when the checks know it
         if (incidents.length && !first) return { tone: incidents[0].rank ? 'warn' : 'fault', text: incidents[0].title, sub: (real ? can.trim() : can + incidents[0].sub + '.') + also, id: incidents[0].id };
         if (first) return { tone: p.s === 'fault' ? 'fault' : 'warn', text: p.text, sub: ([p.sub, p.real].filter(Boolean).join(' ') + also).trim(), id: '' };
-        if (alerts.length) return { tone: 'warn', text: alerts[0].title || 'Alert', sub: [alerts[0].message, p && p.real].filter(Boolean).join(' ') + also };
+        if (alerts.length) return { tone: 'warn', text: alerts[0].title || 'Alert', sub: [alerts[0].message, p && p.real].filter(Boolean).join(' ') + also, ...(alerts[0].open ? { id: alerts[0].open } : {}) };
         if (unread) return { tone: 'warn', text: unread, sub: can + 'Press Refresh to try again.' };
         const none = 'No open incident and no alert.' + (old || (needsIncidents().length ? ' What is still listed is being handled or was not found any more.' : ''));
         if (!p) return { tone: 'calm', text: none, sub: 'Reading the last sign off check.' };
@@ -557,7 +557,7 @@ const dashboardWidgets = (function () {
                     const running = Boolean(entry.value.kiosk_running), kiosk = entry.value.kiosk || { open: running }, open = running && Boolean(kiosk.open);
                     const closed = kiosk.byAdmin ? 'closed by an admin until Start kiosk'
                         : kiosk.opensAt ? 'closed in off hours, opens ' + formatPlannedTime(kiosk.opensAt).replace(/^To/, 'to') // like on Operating Hours: a day has its date
-                        : kiosk.closedBy ? 'closed by the Stop policy "' + kiosk.closedBy + '"'
+                        : kiosk.closedBy ? 'closed by the Stop policy "' + kiosk.closedBy + '", and no policy opens it again'
                         : 'closed, and no policy opens it again';
                     word = !running ? 'Stopped' : open ? 'Open' : 'Closed';
                     // both are told: a planned closing does not explain a kiosk server that is down
@@ -583,12 +583,15 @@ const dashboardWidgets = (function () {
                 if (states.includes('loading')) return say('Checking...');
                 // a list that could not be read is said first: without it nothing here says that all is well
                 const unread = states[0] !== 'error' ? (states[1] === 'error' ? 'The alerts could not be read' : '') : states[1] === 'error' ? 'The incidents and the alerts could not be read' : 'The incidents could not be read';
-                const incidents = needsIncidents(), list = needsList();
-                if (!incidents.length && !list.length) return unread ? say(unread + '. Press Refresh to try again.', 'error') : say('No open incident and no alert', 'ok');
+                const incidents = needsIncidents(), list = needsList(true);
+                if (!incidents.length && !list.length) return unread ? say(unread + '. Press Refresh to try again.', 'error') : say('No open incident and no alert', oldSince(['incidents', 'alerts']) ? '' : 'ok'); // how it was then is no green dot now
                 // a large widget has room for a title of two lines
                 const roomy = it.size === 'L';
                 const rows = incidents.map((i) => ({ calm: i.calm, button: 'Open', title: i.title, html: item(i.tone, i.title, i.sub, '', '', '', i.id) }))
-                    .concat(list.map((a) => ({ calm: false, side: LEVEL[severity(a)], title: a.title || 'Alert', html: item(DOT[severity(a)] || 'amber', a.title || 'Alert', a.message || '', LEVEL[severity(a)] || '') })));
+                    .concat(list.map((a) => {
+                        const side = a.open ? '' : LEVEL[severity(a)] || ''; // open: a button like the one of an incident (openIncidentsPage) stands there instead
+                        return { calm: !!a.calm, side: side, button: a.open && 'Open', title: a.title || 'Alert', html: item(a.calm ? 'soft' : DOT[severity(a)] || 'amber', a.title || 'Alert', a.message || '', side, '', '', a.open) };
+                    }));
                 // what somebody handles already stands below everything that waits
                 rows.sort((a, b) => a.calm - b.calm);
                 const drawn = (unread ? [{ calm: true, title: unread, html: item('soft', unread, 'Press Refresh to try again') }] : []).concat(rows);
@@ -777,18 +780,23 @@ const dashboardWidgets = (function () {
     // in pixels, name: its name from the server's list of widgets.
     function html(it, box, name) {
         const T = TYPES[it.type];
-        let end = '', body;
+        let end = '', body, under = ''; // <Jun Kai/>
         try {
             end = T.end ? T.end(it) : '';
             // a widget that says by itself that nothing is known shows no time of old numbers
             const since = T.tellsSilence && T.needs(it).some(silent) ? 0 : oldSince(T.needs(it));
             if (since) end = '<span class="wg-tag is-amber" title="The newest numbers could not be read">From ' + clock(since) + '</span>';
+            // <Jun Kai start>
+            // beside this time a small card has no room for its name, so the time stands under the name there. In a narrower
+            // card the icon stands small beside the name, and in the narrowest it has no room at all
+            if (since && box.w < 250) under = ' is-under' + (box.w < 141 ? ' is-bare' : box.w < 171 ? ' is-small' : '');
+            // <Jun Kai end>
             body = T.render(it, box);
         } catch (error) {
             console.error('Dashboard: could not draw the ' + it.type + ' widget:', error);
             body = say('This widget could not be drawn.', 'error');
         }
-        return '<div class="wg-top"><span class="wg-glyph">' + icon(T.icon, 15) + '</span><span class="wg-label" title="' + esc(name) + '">' + esc(name) + '</span>' + (end ?'<span class="wg-top-end">' + end + '</span>' : '') + '</div><div class="wg-body">' + body + '</div>';
+        return '<div class="wg-top' + under + '"><span class="wg-glyph">' + icon(T.icon, 15) + '</span><span class="wg-label" title="' + esc(name) + '">' + esc(name) + '</span>' + (end ?'<span class="wg-top-end">' + end + '</span>' : '') + '</div><div class="wg-body">' + body + '</div>';
     }
 
     // the big numbers count up from 0 when they arrive

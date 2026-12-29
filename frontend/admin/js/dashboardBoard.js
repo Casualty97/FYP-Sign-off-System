@@ -863,6 +863,9 @@ const dashboardBoard = (function () {
     }).observe(board);
     window.addEventListener('resize', () => { if (galleryOpen) place(); });
 
-    return { load: load };
+    // the database stopped answering, or answers again (maintenance.js): the lists are read now and not at the next round
+    const again = () => { if (ready && document.visibilityState === 'visible') { tick(); restartPoll(); } };
+
+    return { load: load, again: again };
 }());
 // <Jun Kai end>

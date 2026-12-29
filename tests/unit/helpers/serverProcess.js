@@ -8,12 +8,14 @@
 // watch: modules whose start() is only counted. started: { './core/auditSince': 1 }
 // refused: addresses that cannot be opened, with the error: { '::1': 'EAFNOSUPPORT' }. ended: the exit code of a server that
 // then stopped by itself, or null
+const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
 
 const BACKEND = path.join(__dirname, '..', '..', '..', 'backend');
 
-function inside(file, watch, refused) {
+function inside(file, watch, refused, core, data) {
     const Module = require('module'), fs = require('fs'), os = require('os'), http = require('http'), https = require('https'), net = require('net'), child = require('child_process');
     const ports = [], started = {};
     let told = false, broke = '', ended = null;
@@ -46,6 +48,8 @@ function inside(file, watch, refused) {
     http.Server.prototype.listen = listen;
     https.Server.prototype.listen = listen;
     process.on('uncaughtException', (e) => { broke = String((e && e.stack) || e).slice(0, 600); tell(); });
+    // the data folder of this copy can hold files of a server that runs or was killed, so the start gets an empty one
+    Object.assign(require(core), { DATA: data, dataFile: (name) => `${data}/${name}` });
     require(file);
     setTimeout(tell, 100);
 }
@@ -54,7 +58,11 @@ function startServer(name, { env = {}, watch = [], refused = {} } = {}) {
     const own = { ...process.env, DB_HOST: '127.0.0.1', DB_PORT: '1', DB_NAME: 'dp_kiosk_db_citest', KIOSK_AUTOMATION: 'off', PLEDGE_SENTIMENT_MODE: 'rules', EMAIL_LOOKUP_FILL: 'off', SESSION_SECRET: 'only-for-this-test', ...env };
     // the runner of the unit tests marks its own children with this name, and this process is none of them
     delete own.NODE_TEST_CONTEXT;
-    const run = spawnSync(process.execPath, ['-e', `(${inside})(${JSON.stringify(path.resolve(BACKEND, name))}, ${JSON.stringify(watch)}, ${JSON.stringify(refused)})`], { encoding: 'utf8', timeout: 60000, env: own, cwd: BACKEND });
+    const data = fs.mkdtempSync(path.join(os.tmpdir(), 'server-start-'));
+    const given = [path.resolve(BACKEND, name), watch, refused, path.join(BACKEND, 'core', 'paths'), data].map((value) => JSON.stringify(value)).join(', ');
+    let run;
+    try { run = spawnSync(process.execPath, ['-e', `(${inside})(${given})`], { encoding: 'utf8', timeout: 60000, env: own, cwd: BACKEND }); }
+    finally { fs.rmSync(data, { recursive: true, force: true }); }
     const text = `${run.stdout}${run.stderr}`, found = /^START (.*)$/m.exec(run.stdout || '');
     const { broke, ...rest } = found ? JSON.parse(found[1]) : { broke: text.slice(-600) || 'it said nothing' };
     if (broke) throw new Error(`${name} did not get through its start: ${broke}`);

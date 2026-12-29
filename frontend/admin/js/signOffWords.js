@@ -54,7 +54,7 @@ function answerOf(t, { leaf, email = {}, failed, now, wallFault, noSignOffs, sys
     if (key === 'unread' && !email.again) return say('Saved, but where its leaf is could not be read');
     // email.next: what the server says to do before it is sent again (backend/features/email/mailWhy.js). After an address that was not taken, and when the
     // visitor can have the email already, that comes first, and the line of the email still has the link to send it
-    const again = !email.again ? null : ['address', 'own'].includes(email.why) ? (systemAdmin ? soSearch(email.next) : email.next) : email.key === 'unsure' ? email.next || null
+    const again = !email.again ? null : email.key === 'unsure' ? email.next || null : ['address', 'own'].includes(email.why) ? (systemAdmin ? soSearch(email.next) : email.next)
         : { label: 'Send the email again', to: 'resend', ...(email.next ? { why: email.next } : {}) }, lost = email.ok === false, unsure = email.key === 'unsure';
     if (leaf.ok === false) {
         const [text, act] = SO_AWAY[key] || ['its leaf is not on the tree'];
@@ -130,6 +130,18 @@ function soRow(t, ref, found) {
         title: t.outcome === 'saved' ? 'Saved' : o.short, missing: o.saved ? (wall ? 'Loaded by the wall, ' : 'No wall load recorded, ') + mail : '', took: total === null ? '' : rfDur(total)
     };
 }
+
+// One row of the list "Visitors still without their email" (emailsLeft.js on the server): why it did not go out, and what staff tried
+function leftRow(t, ref) {
+    const { do: todo, text, tried, lost } = t.left, at = miMs(t.received_at);
+    if (t.emailed_at) return { kind: 'ok', day: soDateOf(at, ref), time: soSeconds(at), title: 'An email went out', missing: '', took: '' }; // it was sent just now, and the list is not read again yet
+    return { kind: 'person', day: soDateOf(at, ref), time: soSeconds(at), title: todo === 'ask' ? 'The email may not have gone out' : 'The email did not go out', missing: text + (tried ? ' Staff ' + (lost ? 'sent it ' : 'tried to send it ') + (soDateOf(tried, ref) ? 'on ' : 'at ') + soWhen(tried, ref) + (lost ? ', but the answer was lost.' : ', but nothing confirmed that it went out.') : ''), took: '' };
+}
+// what to do with the rows, above them. stop: why none can go out now
+const leftSay = ({ stop, count, ask }) => [
+    stop ? 'None of them can go out now. ' + stop + '.' : 'Open one and press "Send the email again" there. The kiosk does not send them again by itself.',
+    ask ? (ask === count ? 'Ask these visitors first whether the email arrived. Else it can arrive twice.' : 'Where it says "may not have gone out", ask the visitor first. Else the email can arrive twice.') : ''
+].filter(Boolean);
 
 // A stretch in which a form can have left no record (holesOf in backend/features/trace/findSignOffs.js)
 const SO_HOLE = {

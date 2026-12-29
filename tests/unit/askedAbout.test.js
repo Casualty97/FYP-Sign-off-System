@@ -149,4 +149,27 @@ test('a key that is held down presses nothing in a window', () => {
     assert.equal(stopped({ target: at() }), false, 'outside of a window as before');
     assert.equal(stopped({ target: {} }), false, 'and on the document itself');
 });
+
+test('a window with a wait takes no yes right after it opened, and Cancel at once', async () => {
+    const b = browser(), ask = (more) => { const seen = {}; b.page.uiConfirm({ title: 'Restore them?', ...more }).then((answer) => { seen.answer = answer; }); return seen; };
+    let clock = 1000;
+    b.page.performance = { now: () => clock };
+    const two = ask({ wait: 500 });
+    clock += 499; // the second press of a double click
+    b.press();
+    await settle();
+    assert.deepEqual([two.answer, b.made[0].open], [undefined, true], 'the question stays');
+    clock += 1;
+    b.press();
+    await settle();
+    assert.deepEqual([two.answer, b.made[0].open], [true, false]);
+    const no = ask({ wait: 500 });
+    b.made.at(-1).querySelector('[data-ui-cancel]').own.click();
+    await settle();
+    assert.equal(no.answer, false);
+    const plain = ask();
+    b.press();
+    await settle();
+    assert.equal(plain.answer, true, 'the other windows are as before');
+});
 // <Jun Kai end>

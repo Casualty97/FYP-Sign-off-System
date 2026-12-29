@@ -43,10 +43,10 @@ Module._load = load;
 const source = fs.readFileSync(path.resolve(__dirname, '../../backend/features/admin/routes.js'), 'utf8').replace(/\r\n/g, '\n');
 const part = (from, to) => { const start = source.indexOf(from); assert.ok(start > 0, from); return source.slice(start, source.indexOf(to, start)); };
 const { judge, names } = require('../../backend/features/analysis/wordRules');
-let health = null, campaign = {}, route = null;
+let health = null, campaign = {}, route = null, emails = async () => null; // emails: what trace/emailsLeft.js says
 new Function('router', 'auth', 'require', 'resolveHealthDetails', 'parametersConfigStore', 'normalizeInsightText', 'judge', 'names',
     part("\nrouter.get('/intervention-alerts'", '// RP Xperience Centre Journey Passport dashboard summary') + part('\nfunction isUsefulInsightText(', '\nfunction countKeywordHits(') + part('\nconst asksForReview = ', '\nfunction buildSuggestedActions(') + part('\nfunction buildInterventionAlert(', '// AI Insight Summary for admin feedback analysis'))(
-    { get: (url, ...handlers) => { route = handlers.at(-1); } }, {}, () => alertCounts, () => health, { readParametersConfig: () => ({ campaignSettings: campaign }) },
+    { get: (url, ...handlers) => { route = handlers.at(-1); } }, {}, (name) => (name === './alertCounts' ? alertCounts : { note: () => emails() }), () => health, { readParametersConfig: () => ({ campaignSettings: campaign }) },
     (value) => String(value || '').replace(/\s+/g, ' ').trim(), judge, names);
 const answer = () => new Promise((resolve) => { const res = { code: 200, status(code) { res.code = code; return res; }, json: (body) => resolve({ status: res.code, body }) }; route({ query: {} }, res); });
 const alerts = async () => { const { status, body } = await answer(); assert.equal(status, 200); return body.alerts; };
@@ -60,7 +60,21 @@ const CAMERA = { ok: true, cameraCaptureEnabled: true }, STORAGE = { ok: true };
 
 test.beforeEach((t) => {
     t.mock.timers.enable({ apis: ['Date'], now: at('2026-12-26T17:30:00').getTime() }); // Saturday, the week began on 21 December
-    signOffs = []; asked = []; fail = () => null; health = { camera: CAMERA, storage: STORAGE }; campaign = {};
+    signOffs = []; asked = []; fail = () => null; emails = async () => null; health = { camera: CAMERA, storage: STORAGE }; campaign = {};
+});
+
+test('visitor emails that did not go out are an alert, first of its level, and only one that can be done now asks for somebody', async () => {
+    const left = { title: '5 visitor emails did not go out', text: 'Open the list.', action: 'Send them.', metric: '5 left', calm: false };
+    emails = async () => left;
+    add(4, '2026-12-26', { comment: '' });
+    assert.deepEqual(await ids(), ['high low-pledge-rate-today', 'medium visitor-emails-left']);
+    const { calm, open, title, message, suggestedAction, metric } = (await alerts())[1];
+    assert.deepEqual({ calm, open, title, message, suggestedAction, metric }, { calm: false, open: 'emails-left', title: left.title, message: left.text, suggestedAction: left.action, metric: left.metric });
+    signOffs = []; add(4, '2026-12-26');
+    left.calm = true;
+    assert.deepEqual([await ids(), (await alerts())[0].calm], [['low visitor-emails-left'], true], 'and nothing says that all is well');
+    Object.assign(left, { calm: false, unread: true });
+    assert.deepEqual([await ids(), (await alerts())[0].open], [['medium visitor-emails-left'], undefined], 'nothing to open when it could not be read');
 });
 
 test('with the same visitors every day no topic grows, however busy the centre is', async () => {

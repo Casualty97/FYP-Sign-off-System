@@ -53,7 +53,7 @@ function spanHours(rows) {
 // kiosk meant to be on (both null when unknown).
 function assembleInput({
     now, intervalSeconds, rows, hourRows, memoryBuckets, diskBuckets, diskPoints, totalGb, percent, readAt,
-    runs, runsBefore, healthEverySeconds, devices, events, known, historyHours, quiet, awakeSeconds, watchSeconds, path
+    runs, runsBefore, healthEverySeconds, devices, events, known, historyHours, quiet, awakeSeconds, watchSeconds, path, outage
 } = {}) {
     const at = toMs(now), hour = sgtHour(at === null ? Date.now() : at);
     const [ofHour, lead] = [true, false].map((wanted) => (Array.isArray(hourRows) ? hourRows : []).filter((row) => (sgtHour(toMs(row && row.t)) === hour) === wanted));
@@ -78,6 +78,8 @@ function assembleInput({
         },
         // the visitor path check's runs (maintenance/runner.js pathInput), null when it is not running here
         path: path && Array.isArray(path.runs) ? path : null,
+        // the incident of a database that comes and goes now, or null (engine.js comesAndGoes)
+        outage: outage || null,
         quiet: quiet === true
     };
 }

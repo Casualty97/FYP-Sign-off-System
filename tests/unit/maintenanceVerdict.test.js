@@ -37,6 +37,27 @@ const card = (o, key) => { const c = mv.cards(o, { now: NOW }).find((x) => x.key
 const closedSteps = (opensAt) => withStep('start', { detail: { open: false, opensAt } });
 const fault = (step) => ({ step, severity: 'critical', title: 'Fault', since: new Date(NOW - 600000).toISOString(), runs: 2 });
 
+test('a database that comes and goes is told as that in every place, before the other steps that need a look, and never as a missing table', async () => {
+    const { createRunner } = require('../../backend/features/maintenance/runner'), { MISSING_TABLE } = require('../../backend/features/maintenance/probes');
+    const ok = async () => ({ state: 'ok', ms: 3, summary: 'ok' });
+    const goes = (await createRunner({ steps: { start: ok, db: ok, questions: ok, save: ok, mail: ok }, shaky: () => 12 }).runNow({})).steps.find((s) => s.key === 'db').summary;
+    const look = (summary, more = {}) => {
+        const o = overview({ state: Object.values(more).some((m) => m.state === 'down') ? 'down' : 'warn', steps: okSteps().map((s) => ({ ...s, ...(s.key === 'db' ? { state: 'warn', summary } : {}), ...more[s.key] })) });
+        const v = mv.verdict(o, { now: NOW });
+        return { v, said: [v.s, v.dot, v.text], box: mv.nodes(o, []).database.line, card: card(o, 'db').slice(0, 2) };
+    };
+    const GOES = ['warn', 'Needs a look: Database', 'Visitors may not be able to sign off: the database comes and goes.'];
+    const { v, ...alone } = look(goes);
+    assert.deepEqual([alone, v.mayNot, v.works, v.step], [{ said: GOES, box: 'Comes and goes', card: ['warn', 'Comes and goes'] }, true, '', 'db']);
+    for (const more of [{ start: { state: 'warn', summary: 'The certificate failed' } }, { questions: { state: 'warn', summary: 'No questions' } }, { mail: { state: 'warn', summary: 'Could not log in' } }]) {
+        assert.deepEqual(look(goes, more).said, GOES, Object.keys(more)[0]);
+    }
+    assert.match(look(goes, { start: { state: 'down', summary: 'No answer' } }).said[2], /the start screen does not open/, 'a step that failed comes first');
+    const table = look(MISSING_TABLE);
+    assert.match(table.said[2], /, but the database check cannot run: a table is missing\.$/);
+    assert.deepEqual([table.box, table.card], ['Table missing', ['warn', 'Table missing']]);
+});
+
 test('every case keeps the colour rules: green only for a fresh passed run, a fault or warning never hidden', () => {
     const shapes = {
         ok: () => overview(),

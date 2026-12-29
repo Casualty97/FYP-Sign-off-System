@@ -53,7 +53,10 @@ const pledgeRoutes = require('../../backend/features/pledgeboard/routes');
 const emailRoutes = require('../../backend/features/email/adminRoutes');
 
 // one request to a router by a signed-in System Admin: { status, body }
+// a save of the mail account says what the page had seen (mailAccountTwoAdmins.test.js): here it is the account as it is now
+const seenNow = () => require('../../backend/features/email/accountSeen').forPage();
 function send(router, method, url, body = {}) {
+    if (method === 'PUT' && url === '/email-config') body = { seen: seenNow(), ...body };
     return new Promise((resolve, reject) => {
         const req = {
             method, url, originalUrl: url, body, query: {}, headers: { 'user-agent': 'unit test' }, ip: '127.0.0.1', connection: {},
@@ -482,7 +485,8 @@ test('a mail account file that cannot be read is told as that, not as "no accoun
         assert.equal(email.getEmailConfig().provider, '', 'which provider it was is not known');
         // the page sends its masked password back: without the old one there is nothing to keep, so it asks for it
         const masked = await send(adminRoutes, 'PUT', '/email-config', { provider: 'gmail', senderEmail: 'new@example.com', gmail: { user: 'u', pass: '********' } });
-        assert.deepEqual([masked.status, masked.body.error], [400, 'Missing gmail settings: pass']);
+        assert.equal(masked.status, 409);
+        assert.match(masked.body.error, /^Not saved\. The mail account file \(emailConfig\.json\) could not be read: .* To save the account new, type its password too\.$/);
         assert.deepEqual(copiesOf(MAIL.name), [], 'nothing was saved, so nothing was copied');
         const saved = await send(adminRoutes, 'PUT', '/email-config', { provider: 'gmail', senderEmail: 'new@example.com', gmail: { user: 'u', pass: 'made-up' } });
         assert.equal(saved.body.success, true);
@@ -554,7 +558,8 @@ test('a login the mail server does not accept is not saved, and the page says wh
     }
     assert.equal(asked.filter((q) => /INSERT INTO audit_logs/.test(q.sql)).length, 0);
     mailServer = async () => true;
-    assert.deepEqual(await put(gmail('made-up-new')), { status: 200, body: { success: true, message: 'Saved. The mail server accepted the settings.' } });
+    const { status, body: { success, message, config, ...more } } = await put(gmail('made-up-new'));
+    assert.deepEqual([status, success, message, config.gmail, Object.keys(more)], [200, true, 'Saved. The mail server accepted the settings.', { user: 'made-up-login', pass: '********' }, ['sign', 'by', 'problem']]);
     assert.equal(email.getEmailConfig().gmail.pass, 'made-up-new');
 });
 
@@ -587,7 +592,7 @@ test('two saves of the mail account at the same moment: the later one does not u
     const both = async (a, b) => { waiting.length = 0; const saves = [put(a), put(b)]; await until(2); waiting[1](); const second = await saves[1]; waiting[0](); return [await saves[0], second]; };
     const [slow, quick] = await both(gmail('made-up-1', 'one@example.com'), gmail('made-up-2', 'two@example.com'));
     assert.deepEqual([quick.status, slow.status], [200, 409]);
-    assert.match(slow.body.error, /^Not saved: the saved mail account changed in the meantime\./);
+    assert.match(slow.body.error, /^Not saved: the mail account was changed after this page had read it\.$/);
     assert.equal(MAIL.read(), 'two@example.com');
     const same = await both(gmail('made-up-3'), gmail('made-up-3')); // a double click on Save
     assert.deepEqual(same.map((r) => r.status), [200, 200]);
@@ -686,13 +691,14 @@ test('a save keeps trying while the other server reads the file, and gives up wi
     const file = at('any.json');
     fs.writeFileSync(file, '{"v":0}');
     const real = fs.renameSync;
-    let refusals = 30;
-    const rename = t.mock.method(fs, 'renameSync', (from, to) => {
-        if (refusals-- > 0) throw Object.assign(new Error('EPERM: operation not permitted, rename'), { code: 'EPERM' });
+    let refusals = 30, tries = 0; // a try that Windows itself refuses is not counted
+    t.mock.method(fs, 'renameSync', (from, to) => {
+        if (refusals > 0) { refusals--; tries++; throw Object.assign(new Error('EPERM: operation not permitted, rename'), { code: 'EPERM' }); }
         real(from, to);
+        tries++;
     });
     writeJsonAtomic(file, { v: 1 });
-    assert.equal(rename.mock.callCount(), 31);
+    assert.equal(tries, 31);
     assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), { v: 1 });
     refusals = Infinity;
     const started = Date.now();
@@ -708,7 +714,8 @@ test('a settings save is on the disk before it takes the place of the old file',
     const realWrite = fs.writeFileSync;
     const realRename = fs.renameSync;
     t.mock.method(fs, 'writeFileSync', (file, data, options) => { steps.push([path.basename(String(file)).replace(/\d+/g, 'N'), options.flush, options.mode]); realWrite(file, data, options); });
-    t.mock.method(fs, 'renameSync', (from, to) => { steps.push(['rename', path.basename(to)]); realRename(from, to); });
+    // Windows can refuse it for a moment, for example while a virus scanner has the file open. The save then tries again, so only the one that worked counts
+    t.mock.method(fs, 'renameSync', (from, to) => { realRename(from, to); steps.push(['rename', path.basename(to)]); });
     realWrite(at(PARAMS.name), '{"cut');
     await quiet(() => PARAMS.save('New'));
     // the copy is for this account only: it can hold a login (Windows ignores the mode, the folder's own rights count there)

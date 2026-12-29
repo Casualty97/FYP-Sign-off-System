@@ -8,7 +8,8 @@
 //   rounds themselves, not from today's healthEverySeconds, so changing the interval does not change older days. Time
 //   with no round (PC off or asleep, admin server stopped) is not watched: it is neither up nor down.
 // - Down time: watched time after a round where the kiosk server or the database check said down, plus every database
-//   outage that outage.js wrote when the database answered again (from when the checks began to fail until then).
+//   outage that outage.js wrote when the database answered again (from when the checks began to fail until then). Of one
+//   that came and went only the times in which it did not answer (stretches in the detail of its resolved event).
 //   Uptime = (watched - down) / watched.
 // - Closed time (closed_watched_seconds, closed_down_seconds, migration 023): the part of the watched and down time
 //   when the kiosk was meant to be closed, from the snapshot saved with each round (maintenance_snapshots.meant_open).
@@ -215,7 +216,8 @@ function episodesOf(incident, events, savedStarts = new Map()) {
         const reason = ep.endEvent ? detailOf(ep.endEvent).reason : null;
         return {
             eventId: Number(ep.startEvent.id), openedAt: ep.start, resolvedAt: ep.endEvent ? ep.end : null, past: detailOf(ep.startEvent).past === true,
-            falseAlarm: reason === 'false-alarm', startedAt: null, reason: typeof reason === 'string' ? reason : null
+            falseAlarm: reason === 'false-alarm', startedAt: null, reason: typeof reason === 'string' ? reason : null,
+            stretches: ep.endEvent ? detailOf(ep.endEvent).stretches : null
         };
     });
     const last = out[out.length - 1];
@@ -242,6 +244,14 @@ function episodeRow(incident, ep, segments) {
     };
 }
 
+// The times in which the database did not answer in one episode of its incident, as [from, to] pairs: each of its own times when it
+// came and went, because it worked in between. A beginning is only known when the incident was written afterwards or names it
+function awayTimes(ep) {
+    if (Array.isArray(ep.stretches)) return ep.stretches;
+    if (ep.past) return [[ep.openedAt, ep.resolvedAt]];
+    return ep.reason === 'database-back' ? [[Math.min(ep.startedAt ?? ep.openedAt, ep.openedAt), ep.resolvedAt]] : [];
+}
+
 // the database outages that outage.js wrote once the database answered again, as down intervals: no health round can
 // be saved while the database is down, so these are the only record of that time. An outage that was already open
 // is resolved with the reason database-back; its down time starts at the since of the evidence when it has one.
@@ -251,8 +261,7 @@ function outagesOf(incidents, eventsById, savedStarts) {
         if (incident.fingerprint !== OUTAGE_FINGERPRINT) continue;
         for (const ep of episodesOf(incident, eventsById.get(Number(incident.id)), savedStarts)) {
             if (ep.resolvedAt === null) continue;
-            if (ep.past) out.push({ from: ep.openedAt, to: ep.resolvedAt });
-            else if (ep.reason === 'database-back') out.push({ from: Math.min(ep.startedAt ?? ep.openedAt, ep.openedAt), to: ep.resolvedAt });
+            for (const [from, to] of awayTimes(ep)) out.push({ from, to });
         }
     }
     return out;
@@ -549,5 +558,5 @@ function stop() {
 // wait is part of every time to recover
 const getState = () => ({ lastRun: state.lastRun, lastError: state.lastError, quietMinutes: Number((settings.read() || {}).clearAfterMinutes) || settings.DEFAULTS.clearAfterMinutes });
 
-module.exports = { RULES_VERSION, notMigrated, LONE_ROUND_MS, MIN_ROUND_GAP_MS, MAX_ROUND_GAP_MS, roundCaps, withOpen, closedIn, timeline, sumIn, unknownIn, roundsOf, episodesOf, episodeRow, outagesOf, dayRow, daysToWork, compute, record, listDays, dayOut, start, stop, getState };
+module.exports = { RULES_VERSION, notMigrated, LONE_ROUND_MS, MIN_ROUND_GAP_MS, MAX_ROUND_GAP_MS, roundCaps, withOpen, closedIn, timeline, sumIn, unknownIn, roundsOf, episodesOf, episodeRow, awayTimes, outagesOf, dayRow, daysToWork, compute, record, listDays, dayOut, start, stop, getState };
 // <Jun Kai end>

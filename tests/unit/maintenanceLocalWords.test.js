@@ -260,6 +260,8 @@ test('the band never says all working while the database is not answering, and a
     // a sentence that says visitors can sign off is not repeated under one that says they may not
     assert.equal(ml.band({ s: 'warn', base: 'warn' }, { text: 'Visitors can sign off, but the wall is not loading.' }, down()).lead, 'The last visitor path check passed.');
     assert.equal(ml.band({ s: 'warn', base: 'warn' }, { text: 'The certificate failed the check.' }, down()).lead, 'The certificate failed the check.');
+    // the last check said that the database comes and goes: that is not told twice, also not with the words of a closed kiosk
+    for (const when of ['', ' when the kiosk opens']) assert.equal(ml.band({ s: 'warn', base: 'warn' }, { text: `Visitors may not be able to sign off${when}: the database comes and goes.` }, down()).lead, 'The last visitor path check got an answer from the database.');
     assert.equal(ml.band({ s: 'off' }, {}, down()).lead, '');
     for (const v of [{ s: 'fault', base: 'fault' }, { s: 'checking', base: 'fault' }, { s: 'fault' }, { s: 'fixing', base: 'fixing' }, { s: 'fault', base: 'fixing' }]) assert.equal(ml.band(v, said, down()), null);
     // a kiosk server that is back up is good news, and a database that does not work is not
@@ -1469,7 +1471,7 @@ function pageThatPolls() {
         mtPaint: () => { page.paints += 1; }, mtLocalPaint: () => { page.panelPaints += 1; }
     });
     vm.runInContext(read('maintenanceLocal.js'), ctx, { filename: 'maintenanceLocal.js' });
-    vm.runInContext(['mtNow', 'mtLocalSigns', 'mtAsk', 'mtLost', 'mtLoad', 'mtLocalSync', 'startMaintenancePolling'].map(cut).join('\n'), ctx, { filename: 'maintenance.js' });
+    vm.runInContext(['mtNow', 'mtLocalSigns', 'mtAsk', 'mtLost', 'mtDatabaseTurned', 'mtLoad', 'mtLocalSync', 'startMaintenancePolling'].map(cut).join('\n'), ctx, { filename: 'maintenance.js' });
     page.mt = ctx.mt;
     page.run = (code) => vm.runInContext(code, ctx);
     page.asks = (url) => page.asked.filter((asked) => asked === url).length;

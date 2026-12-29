@@ -92,6 +92,10 @@ test('a pass saves through the real save signature, keeps nothing, and is used a
     tick(2000);
     await check.run({ trigger: 'timer' });
     assert.equal(calls.save, 2, 'after an hour the timer saves again');
+    // the database answers again after an outage: a pass from before it proves nothing now
+    tick(1000);
+    assert.notEqual((await check.run({ trigger: 'database' })).detail.reused, true);
+    assert.equal(calls.save, 3);
 });
 
 // two folders below a temp folder, not made yet, and a file where the second one should be when blocked is set

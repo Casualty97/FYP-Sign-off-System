@@ -72,6 +72,8 @@ function mtBuild() {
     // one header row over both views: the title on the left and the Map | Live twin switch on the right. The live twin
     // covers the map, so the card keeps its height
     pathEl.innerHTML = '<div class="mt-views" id="mt-views"><div class="mt-head"><div class="mt-map-title"><h3>Visitor sign off</h3><span id="mt-path-when"></span></div>' +
+        // Larger view stands in this row too, so the strip under the scene stays low and the scene gets the height
+        '<button type="button" class="mt-play-open mt-twin-more" title="Show the live twin in a large window">Larger view</button>' +
         '<div class="mt-view" role="group" aria-label="Show the visitor sign off as"><button type="button" data-view="map" aria-pressed="true">Map</button><button type="button" data-view="twin" aria-pressed="false">Live twin</button></div></div>' +
         '<div class="mt-map" id="mt-map"><svg class="mt-lines" aria-hidden="true"><rect class="mt-frame" rx="16"/>' + MT_EDGES.map((k) => '<path data-e="' + k + '"/>').join('') + '</svg>' +
         '<span class="mt-pc-label">Server PC</span>' +
@@ -79,7 +81,6 @@ function mtBuild() {
         '<div class="mt-twin" id="mt-twin" hidden><div class="mt-twin-stage" id="mt-twin-stage"><canvas id="mt-twin-canvas" aria-hidden="true"></canvas><div class="mt-twin-labels" id="mt-twin-labels"></div><p class="mt-twin-wait">Loading the live twin…</p><span class="mt-twin-turn">Drag to turn.</span></div>' +
         '<div class="mt-twin-foot"><span class="mt-twin-legend"><span class="mt-twin-legend-cap">Moves only on real events:</span>' + MT_TWIN_KEYS.map(([c, t]) => '<span class="mt-key" data-c="' + c + '"><i></i>' + t + '</span>').join('') + '</span>' +
         '<button type="button" class="mt-play-open" title="Show how the parts looked at a moment of the last 24 hours">Play back 24 h</button>' +
-        '<button type="button" class="mt-play-open mt-twin-more" title="Show the live twin in a large window">Larger view</button>' +
         '<div class="mt-play" hidden role="group" aria-label="Playback of the last 24 hours"><span class="mt-play-when"></span>' +
         '<span class="mt-play-track"><span class="mt-play-gaps" aria-hidden="true"></span><span class="mt-play-marks" aria-hidden="true"></span><input type="range" class="mt-play-range" step="any" aria-label="Moment to show"></span>' +
         '<span class="mt-play-say" role="status"></span><button type="button" class="mt-play-open mt-play-all" aria-haspopup="dialog" hidden></button><button type="button" class="mt-play-live">Back to live</button>' +
@@ -90,16 +91,18 @@ function mtBuild() {
         '<button type="button" class="ui-btn ui-btn-secondary" id="mt-twin-large-close">Close</button></div></div></dialog></div>' +
         '<p class="mt-twin-note" id="mt-twin-note" role="status" hidden></p><div id="mt-part-slot"></div>';
     const map = mtQ('#mt-map'), E = mt.el;
-    Object.assign(E, { band, map, svg: mtQ('.mt-lines', map), frame: mtQ('.mt-frame', map), pcLabel: mtQ('.mt-pc-label', map), head: mtQ('.mt-head', pathEl), title: mtQ('.mt-map-title', pathEl), step: {}, stepLine: {}, switcher: mtQ('.mt-view', pathEl), turn: mtQ('.mt-twin-turn', pathEl), when: mtQ('#mt-path-when'), views: mtQ('#mt-views'), twin: mtQ('#mt-twin'), note: mtQ('#mt-twin-note'), view: {}, node: {}, line: {}, edge: {}, hw: {} });
+    Object.assign(E, { band, map, svg: mtQ('.mt-lines', map), frame: mtQ('.mt-frame', map), pcLabel: mtQ('.mt-pc-label', map), head: mtQ('.mt-head', pathEl), title: mtQ('.mt-map-title', pathEl), step: {}, stepLine: {}, switcher: mtQ('.mt-view', pathEl), turn: mtQ('.mt-twin-turn', pathEl), more: mtQ('.mt-twin-more', pathEl), when: mtQ('#mt-path-when'), views: mtQ('#mt-views'), twin: mtQ('#mt-twin'), note: mtQ('#mt-twin-note'), view: {}, node: {}, line: {}, edge: {}, hw: {} });
     const pb = mtQ('.mt-play', pathEl);
-    E.play = { open: mtQ('.mt-play-open', pathEl), box: pb, legend: mtQ('.mt-twin-legend', pathEl), when: mtQ('.mt-play-when', pb), gaps: mtQ('.mt-play-gaps', pb), marks: mtQ('.mt-play-marks', pb), range: mtQ('.mt-play-range', pb), say: mtQ('.mt-play-say', pb), all: mtQ('.mt-play-all', pb), live: mtQ('.mt-play-live', pb), inc: mtQ('.mt-play-inc', pb), incName: mtQ('.mt-play-inc-name', pb) };
+    E.play = { open: mtQ('.mt-twin-foot .mt-play-open', pathEl), box: pb, legend: mtQ('.mt-twin-legend', pathEl), when: mtQ('.mt-play-when', pb), gaps: mtQ('.mt-play-gaps', pb), marks: mtQ('.mt-play-marks', pb), range: mtQ('.mt-play-range', pb), say: mtQ('.mt-play-say', pb), all: mtQ('.mt-play-all', pb), live: mtQ('.mt-play-live', pb), inc: mtQ('.mt-play-inc', pb), incName: mtQ('.mt-play-inc-name', pb) };
     mtPlayWire();
-    mtQ('.mt-twin-more', pathEl).addEventListener('click', mtTwinLarger);
+    E.more.addEventListener('click', mtTwinLarger);
     mtQ('#mt-twin-large-close').addEventListener('click', mtTwinSmaller);
     // Escape closes the window without a click, so the twin goes back here for every way of closing
     mtQ('#mt-twin-large').addEventListener('close', () => {
         E.map.after(E.twin);
-        mtQ('.mt-twin-more', E.twin).focus({ preventScroll: true });
+        mtTwinKeepOff();
+        mtTwinMore();
+        E.more.focus({ preventScroll: true });
     });
     pathEl.querySelectorAll('.mt-view button').forEach((b) => { E.view[b.dataset.view] = b; b.addEventListener('click', () => mtSetView(b.dataset.view)); });
     Object.keys(MT_NODES).forEach((id) => { E.node[id] = mtQ('[data-node="' + id + '"]', map); E.line[id] = mtQ('.mt-n-line', E.node[id]); });
@@ -230,7 +233,8 @@ function mtLayoutTall(W) {
         kt: P('M', kx, at.kiosk.b, 'L', kx, at.tree.t)
     }, [l - 8, ft, r - l + 16, fb - ft], sx + 8);
 }
-// the 3D stage starts under the header row
+// the 3D stage lies behind the header row, so its far end uses the free middle of that row; the notes in its corner start
+// under the row
 function mtFitHead() {
     const E = mt.el;
     if (!E.head) return;
@@ -475,6 +479,7 @@ function mtPaintLive() {
     // a past moment in the playback shows the readings saved then (mtPlayGo), so the live ones wait until it ends
     if (mt.twin && key !== mt.barsKey && !mt.play) mt.twin.setBars(v);
     mt.barsKey = key;
+    mtTwinMore();
     MT_READ.forEach(([k]) => {
         const el = mt.el.hw[k], x = Number.isFinite(v[k]) ? Math.round(mtClamp(v[k], 0, 100)) : null, text = x === null ? 'n/a' : x + '%';
         if (el.b.dataset.v === text) return;
@@ -546,6 +551,7 @@ async function mtLoad(source) {
     }
     // while the overview has no answer, the PC readings show whether the server still answers (mtPaint)
     if (source === 'live' && !mt.failed) mtPaintLive(); else mtPaint();
+    if (source === 'overview' && !mt.failed) mtDatabaseTurned(mt.overview);
 }
 
 function loadMaintenance() {
@@ -601,7 +607,32 @@ async function mtCheckNow() {
     }
 }
 
-// the small button in the admin header: the same verdict as the page, asked every minute on any page
+// The database stopped answering, or answers again: the newest check shows it (backend databaseWatch.js runs one then). What the page
+// read before that is asked again at once, or its parts would disagree until their next rounds. The incident of an outage is written
+// a moment after the check that ends it, so the list is asked once more
+function mtDatabaseTurned(o, onceMoreMs = 5000) {
+    const step = ((o && o.lastRun && o.lastRun.steps) || []).find((x) => x && x.key === 'db');
+    if (!step || !['ok', 'warn', 'down'].includes(step.state)) return;
+    const down = step.state === 'down', turned = mt.dbDown !== undefined && mt.dbDown !== down;
+    mt.dbDown = down;
+    if (!turned) return;
+    const again = () => {
+        if (!sessionStorage.getItem('loggedUser')) return;
+        if (incidentsPageOpen()) {
+            mt.busy.health = false; // one that is still out is older than the change, so a new one takes its turn
+            mtLoad('health');
+            loadIncidents(true);
+        } else {
+            refreshIncidentsBadge(true);
+            if (typeof dashboardBoard !== 'undefined') dashboardBoard.again();
+        }
+    };
+    again();
+    setTimeout(again, onceMoreMs);
+}
+
+// the small button in the admin header: the same verdict as the page, asked every 20 seconds on any page
+const MT_DOT_MS = 20000;
 function mtPaintDot(v) {
     const dot = document.getElementById('mt-status');
     if (!dot) return;
@@ -627,7 +658,7 @@ function mtPaintHeader() {
 // tab while still signed in: then an open fault takes every role to this page instead of the Dashboard (mtShouldLand)
 async function refreshMaintenanceDot(force, land) {
     if (!sessionStorage.getItem('loggedUser')) return;
-    if (!mtDotTimer) mtDotTimer = setInterval(() => refreshMaintenanceDot(), 60000);
+    if (!mtDotTimer) mtDotTimer = setInterval(() => refreshMaintenanceDot(), MT_DOT_MS);
     // while the page is open, its own poll keeps the dot up to date
     const page = document.getElementById('maintenance-page');
     if (force !== true && page && page.classList.contains('active')) return;
@@ -644,6 +675,7 @@ async function refreshMaintenanceDot(force, land) {
             // the page opens with the overview it kept: a click on a red button must not show the old green one first
             if (mt.overview) { mt.overview = Object.assign({}, mt.overview, data.status); mt.stateReadAt = Date.now(); }
             mt.failed = false;
+            mtDatabaseTurned(data.status);
         }
         if (land && mtShouldLand(data.status, land)) openIncidentsPage();
     } catch (err) {
@@ -688,6 +720,37 @@ function mtTwinLarger() {
     if (box.open || mt.el.twin.hidden) return;
     mtQ('.va-dialog-inner', box).append(mt.el.twin);
     box.showModal();
+    mtTwinKeepOff();
+    mtTwinMore();
+}
+
+function mtTwinIsLarge() {
+    const box = document.getElementById('mt-twin-large');
+    return !!box && box.open;
+}
+
+// the larger view has room for one more line of names and values on each label (maintenanceTwinPlan.details); in the card,
+// where the labels stay small, there is none. During the playback it holds the values of that moment only
+function mtTwinMore() {
+    if (!mt.twin || !mt.twinIn) return;
+    const p = mt.play, w = typeof rf === 'object' && rf ? rf : null;
+    // while the server gives no answer, what was read before is old, so no value stands there (a playback keeps its saved ones)
+    if (!mtTwinIsLarge() || (!p && (mt.failed || mt.twinIn.silent))) { mt.twin.setMore(null); return; }
+    try {
+        mt.twin.setMore(p ? (p.data && p.t !== null ? maintenancePlayback.details(p.data, p.t) : null) : maintenanceTwinPlan.details({ o: mt.twinIn.o, health: mt.health, healthAt: mt.healthAt, live: mt.live,
+            walls: w && w.walls, display: w ? w.display : '', now: typeof rfNow === 'function' ? rfNow() : Date.now() }));
+    } catch (err) {
+        // the line is extra: the twin keeps working without it
+        console.error('Live twin values:', err);
+    }
+}
+
+// what the labels of the 3D view keep off: the note in the corner (the time of the moment during a playback) and, in the
+// card, the title row that lies over the far end of the scene
+function mtTwinKeepOff() {
+    if (!mt.twin) return;
+    const E = mt.el, tag = E.play.tag;
+    mt.twin.setAvoid([tag.hidden ? E.turn : tag].concat(mtTwinIsLarge() ? [] : [E.title, E.more, E.switcher]));
 }
 
 // its title says what the picture is about. The sentence of the band is about now, also beside a past picture
@@ -735,8 +798,7 @@ async function mtTwinLoad() {
     const stage = document.getElementById('mt-twin-stage'), canvas = document.getElementById('mt-twin-canvas');
     mt.twin = m;
     mtQ('.mt-twin-wait', stage).hidden = true;
-    // the labels keep out from under the "Drag to turn." note in the top right corner of the stage
-    m.setAvoid(mt.el.turn);
+    mtTwinKeepOff();
     // a click on a part in the 3D view opens the same card as its box on the map
     m.setPick((id) => {
         // the cards show what is true now, so a past moment in the playback opens none
@@ -801,6 +863,7 @@ function mtTwinRepaint() {
         mtTwinFail('The live twin stopped because of an error. The map shows the same parts. Reload the page to open the live twin again.');
         return;
     }
+    mtTwinMore();
     mtTwinEvents();
 }
 
@@ -933,7 +996,7 @@ function mtPlayShow(on, text) {
         P.when.textContent = '';
         P.inc.hidden = true;
         mt.el.turn.hidden = false;
-        if (mt.twin) mt.twin.setAvoid(mt.el.turn);
+        mtTwinKeepOff();
     }
 }
 
@@ -955,6 +1018,7 @@ async function mtPlayStart(at, block, pin) {
     mt.twin.stopMotion();
     mt.twinReplay = null;
     mt.twin.setBars(null, 0, '');
+    mtTwinMore();
     P.range.disabled = true;
     P.box.setAttribute('aria-label', 'Playback of ' + stretch);
     mtPlayShow(true, 'Loading ' + stretch + '...');
@@ -1063,7 +1127,7 @@ function mtPlayGo(want, stop, how) {
     P.when.textContent = when;
     P.tag.textContent = 'Playback · ' + when;
     // the tag takes the place of the Drag to turn hint, so the labels keep off it the same way
-    if (P.tag.hidden) { P.tag.hidden = false; mt.el.turn.hidden = true; if (mt.twin) mt.twin.setAvoid(P.tag); }
+    if (P.tag.hidden) { P.tag.hidden = false; mt.el.turn.hidden = true; mtTwinKeepOff(); }
     const fb = maintenancePlayback.journeysAt(p.data, points, t, MT_PLAY_DOTS, p.sign), said = maintenancePlayback.journeysSay(p.data, fb);
     P.all.hidden = !fb.more;
     P.all.textContent = 'Show all ' + (fb.items.length + fb.more);

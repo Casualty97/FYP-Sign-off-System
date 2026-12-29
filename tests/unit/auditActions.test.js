@@ -29,7 +29,7 @@ const standIn = (name, exports) => {
 };
 const DOWN = () => Object.assign(new Error('connect ECONNREFUSED 10.9.8.7:3307'), { code: 'ECONNREFUSED' });
 const TABLET = '123e4567-e89b-42d3-a456-426614174000';
-const world = { down: false, changes: 1, mail: true };
+const world = { down: false, changes: 1, mail: true, why: undefined };
 const QUESTION = { question_text: 'How was it?', question_type: 'text', display_order: 1, is_required: 0, is_active: 1 };
 function rowsOf(sql, params) {
     if (/FROM admin_users WHERE (username|id) = \? AND is_active|WHERE username = \? AND is_active/.test(sql)) return [{ id: 1, username: params[0], role: 'system_admin' }];
@@ -58,7 +58,7 @@ standIn('../../backend/core/db', {
 });
 standIn('nodemailer', { createTransport: () => ({ verify: (done) => done && done(null, true), sendMail() { throw new Error('no mail in a test'); } }) });
 const email = require('../../backend/features/email/service');
-for (const name of ['testEmailService', 'sendEmailAndUpdateFlag', 'sendThankYouEmail']) email[name] = async () => ({ success: world.mail, error: world.mail ? undefined : 'refused' });
+for (const name of ['testEmailService', 'sendEmailAndUpdateFlag', 'sendThankYouEmail']) email[name] = async () => ({ success: world.mail, error: world.mail ? undefined : 'refused', why: world.why });
 const auth = require('../../backend/core/auth');
 auth.decryptEmail = () => 'mei@example.test';
 
@@ -174,6 +174,11 @@ test('each action leaves one row, with its text from the answer, the saved setti
     await leaves('POST /api/feedback/feedback/7/retry-email', {}, 'RESEND_VISITOR_EMAIL feedback 7');
     world.mail = false;
     await leaves('POST /api/feedback/feedback/8/retry-email', {}, 'RESEND_VISITOR_EMAIL_FAILED feedback 8'); // another record: 7 has just had its email
+    world.why = 'refused';
+    await leaves('POST /api/feedback/feedback/8/retry-email', {}, 'RESEND_VISITOR_EMAIL_FAILED feedback 8');
+    world.why = 'unsure'; // the answer of the mail server was lost, so this one can have arrived
+    await leaves('POST /api/feedback/feedback/8/retry-email', {}, 'RESEND_VISITOR_EMAIL_UNSURE feedback 8');
+    world.why = undefined;
     world.mail = true;
 
     await leaves('POST /api/admin/server-schedules', DAILY, 'ADD_POLICY policy:Weekend closed');

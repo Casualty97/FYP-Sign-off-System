@@ -50,6 +50,8 @@ app.use('/api/admin/data-export', require('../../backend/features/archive/export
 app.use('/api/admin', require('../../backend/features/admin/routes'));
 const server = http.createServer(app);
 test.before(() => new Promise((resolve) => server.listen(0, '127.0.0.1', resolve)));
+// Writing the 30 MB below took 9 s on a slow drive. Node ends an idle connection after 5 s, just when the next request uses it
+server.keepAliveTimeout = 0;
 test.after(() => new Promise((resolve) => { server.close(resolve); server.closeAllConnections(); }));
 const url = (route) => `http://127.0.0.1:${server.address().port}/api/admin/${route}`;
 const post = async (route, ip, body) => {
@@ -87,7 +89,7 @@ const EXPORTS = {
     'feedback/full': 'FEEDBACK_FULL', 'feedback/not-archived': 'FEEDBACK_NOT_ARCHIVED', 'feedback/archived': 'FEEDBACK_ARCHIVED', 'photos/all': 'PHOTOS_ALL', 'photos/not-archived': 'PHOTOS_NOT_ARCHIVED',
     'photos/archived': 'PHOTOS_ARCHIVED', 'audit-log': 'AUDIT_LOG', 'school-impact/csv': 'SCHOOL_IMPACT_CSV', 'school-impact/pdf': 'SCHOOL_IMPACT_PDF'
 };
-const until = async (done) => { for (const end = Date.now() + 8000; !done();) { if (Date.now() > end) throw new Error('it did not happen'); await new Promise((resolve) => { setTimeout(resolve, 5); }); } };
+const { until } = require('./helpers/until');
 for (const [route, name] of Object.entries(EXPORTS)) {
     test(`data-export/${route}: a download that failed has a line that says so`, async () => {
         const action = `DATA_EXPORT_${name}`;

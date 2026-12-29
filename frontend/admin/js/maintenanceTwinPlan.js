@@ -40,10 +40,12 @@ const maintenanceTwinPlan = (() => {
     // The three stands show the tablets that report, online ones first, in the server's order (by name), so a name never
     // jumps between stands. A stand with no tablet keeps its place, faded. While the kiosk is closed a tablet may be
     // switched off, so every stand turns graphite then.
-    function stands(check, closed, closedSub) {
-        const out = {};
+    function standList(check) {
         const devices = check && check.detail && Array.isArray(check.detail.devices) ? check.detail.devices.filter((d) => d && typeof d === 'object') : [];
-        const list = devices.slice().sort((a, b) => (b.online ? 1 : 0) - (a.online ? 1 : 0));
+        return devices.slice().sort((a, b) => (b.online ? 1 : 0) - (a.online ? 1 : 0));
+    }
+    function stands(check, closed, closedSub) {
+        const out = {}, list = standList(check);
         for (let i = 0; i < STANDS; i++) {
             const key = 't' + (i + 1), d = list[i];
             if (!d) { out[key] = { s: 'off', title: 'Tablet ' + (i + 1), em: '', sub: '', hidden: true }; continue; }
@@ -149,6 +151,40 @@ const maintenanceTwinPlan = (() => {
         }
         if (silent) Object.assign(parts.tree, part(n.tree));
         return { parts, cut: kioskBad };
+    }
+
+    // The line of names and values each label gets in the larger view, where there is room for it: { part: [[name, value]] }.
+    // Only what a check, a reading or a tablet really said; a value that is missing leaves its name out. o and health are
+    // the ones of model(), healthAt is when that round of checks ran (a saved check of the playback carries its own time),
+    // live the last reading of the server PC
+    function details({ o = null, health = null, healthAt = null, live = null, walls = null, display = '', now = Date.now() } = {}) {
+        const out = {}, checks = {};
+        const say = (id, name, value) => { if (value) (out[id] = out[id] || []).push([name, value]); };
+        const clock = (t) => { const at = typeof t === 'number' ? t : Date.parse(t); return Number.isFinite(at) ? maintenanceVerdict.when(at, now) : ''; };
+        const ms = (v) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.round(v) + ' ms' : '');
+        const gb = (v) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? (v < 100 ? v.toFixed(1) : String(Math.round(v))) + ' GB' : '');
+        (Array.isArray(health) ? health : []).forEach((c) => { if (c && c.key) checks[c.key] = c; });
+        // how long a part took to answer: a saved check only kept it in its sentence ("Reachable, 22 ms")
+        const took = (c) => (c.status !== 'ok' && c.status !== 'warn' ? '' : ms(c.latencyMs) || ((/(\d+ ms)$/.exec(c.summary || '') || [])[1] || ''));
+        const run = o && o.lastRun, step = (key) => (run && Array.isArray(run.steps) ? run.steps : []).find((s) => s && s.key === key && (s.state === 'ok' || s.state === 'warn')) || {};
+        say('admin', 'Start screen', ms(step('start').ms));
+        if (run) say('admin', 'Checked', clock(run.at));
+        for (const [id, key] of [['kiosk', 'kiosk'], ['db', 'database'], ['ai', 'ollama'], ['email', 'email']]) {
+            const c = checks[key];
+            if (!c || c.status === 'off' || c.status === 'unknown' || (key === 'email' && c.detail && !c.detail.sender)) continue;
+            say(id, 'Answer', took(c));
+            if (key === 'database') say(id, 'Test save', ms(step('save').ms));
+            // the mail login is only tried every 30 minutes, and an answer kept from before does not say when it was
+            if (!c.cached) say(id, 'Checked', clock(c.checkedAt || healthAt));
+        }
+        if (o && o.kioskDown && !o.kioskDown.gone) say('kiosk', 'Down since', clock(o.kioskDown.since));
+        standList(checks.tablets).slice(0, STANDS).forEach((d, i) => say('t' + (i + 1), 'Last heartbeat', clock(d.last_seen)));
+        const mem = live && live.memory, disk = live && live.disk;
+        if (mem && mem.totalMb > 0) say('hw', 'Memory used', gb(mem.usedMb / 1024) && gb(mem.usedMb / 1024) + ' of ' + gb(mem.totalMb / 1024));
+        say('hw', 'Disk free', disk && disk.totalGb > 0 ? gb(disk.totalGb - disk.usedGb) : (/^([\d.]+ GB) free/.exec((checks.disk && checks.disk.summary) || '') || [])[1]);
+        const kind = display === '2d' || display === '3d' ? display : fresher(walls), screen = kind && walls ? walls[kind] : null;
+        if (screen) say('tree', 'Leaves loaded', clock(screen.last_load_at));
+        return out;
     }
 
     // New feedback is drawn as a dot that runs from the server that took it to the database. The server writes the
@@ -386,6 +422,6 @@ const maintenanceTwinPlan = (() => {
         return { state: ms > step.p90 && diff >= floor ? 'slow' : 'usual', n, median: step.median, p90: step.p90, diff };
     }
 
-    return { model, ago, signoffs, replay, past, stages, stageEvents, events, usual, WALL_AWAY_MS };
+    return { model, details, ago, signoffs, replay, past, stages, stageEvents, events, usual, WALL_AWAY_MS };
 })();
 // <Jun Kai end>
