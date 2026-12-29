@@ -13,7 +13,7 @@
 // - the same mark with another email and another name at once: somebody else can go on with a page that was left open.
 // - one that was saved in the last 30 minutes had this mark, email or name: the answer can have been lost on its way to the
 //   tablet, so the visitor taps again.
-// - the form has no name and no email.
+// - the form has no name and no email. This one ends with "??", because a later number without a "?" can be of that visitor too.
 // To know a visitor again only hashes are kept, in memory, with a key made new at each start: until the sign off is saved, for
 // a day at most, and 30 minutes after that. There are 500 places for sign offs that are not saved, and one address gets 100 of
 // them at most, so that a device that sends form after form cannot take the places of the tablets. Without a place a tap has
@@ -51,7 +51,7 @@ function createVisits({ keptMs = KEPT_MS, max = MAX_OPEN, maxOfOne = MAX_OF_ONE,
     // who it is, those of the email and the name, and the one of the address. A correction stays in its sign off. When what is new in
     // it belongs to another one too, these two can be one visitor, so its number has to end with "?"
     function entryOf(visitor) {
-        let own = null, maybe = !visitor.typed.size || now() < unsureUntil, ofOne = 0;
+        let own = null, maybe = now() < unsureUntil, ofOne = 0;
         for (const entry of open) {
             const same = entry.id === visitor.id;
             if (same && knows(entry, visitor)) return entry;
@@ -65,7 +65,7 @@ function createVisits({ keptMs = KEPT_MS, max = MAX_OPEN, maxOfOne = MAX_OF_ONE,
             return own;
         }
         if (open.size >= max || ofOne >= maxOfOne) return null;
-        const entry = { ...visitor, visit: `${run}-${last += 1}${maybe ? '?' : ''}` };
+        const entry = { ...visitor, visit: `${run}-${last += 1}${!visitor.typed.size ? '??' : maybe ? '?' : ''}` };
         keep(open, entry, keptMs);
         return entry;
     }
