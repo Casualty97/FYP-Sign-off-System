@@ -142,6 +142,13 @@ function incidentShort(seconds) {
     return `${d} day${d === 1 ? '' : 's'}`;
 }
 
+// how long a database outage was, as its title counts it ("Database down for about 3 minutes" gives "about 3 min"), so that one
+// outage never has two lengths on a page. '' when the title names none
+function incidentLasted(incident) {
+    const [, length = ''] = / for ((?:about |less than ).+|\d.*)$/.exec(String((incident && incident.title) || '')) || [];
+    return length.replace(/(\d) minutes?/g, '$1 min').replace(/(\d) hours?/g, '$1 h');
+}
+
 function incidentMb(mb) {
     const n = Number(mb) || 0;
     return n >= 1024 ? `${(n / 1024).toFixed(1)} GB` : `${Math.round(n)} MB`;
@@ -298,9 +305,16 @@ function incidentFacts(incident) {
             if (down) add(INCIDENT_SERVICE_LABEL[incident.subject] || incidentWords(incident.subject || 'service'), late ? 'No answer' : 'Down', '', 'bad');
             else if (incidentIsNumber(e.value)) add('Answer time', incidentWithUnit(e.value, unit || 'ms'));
             if (!down && incidentIsNumber(e.baseline)) add('Usually', incidentWithUnit(e.baseline, unit || 'ms'), spread);
+            // a database that came and went, or still does (comingAndGoing in aiops/incidents.js)
+            if (down && incidentIsNumber(e.times)) {
+                add('Did not answer', `${e.times} times`, e.awaySeconds ? `about ${incidentShort(e.awaySeconds)} together` : 'how long is not known');
+                add('Since', incidentClock(e.since));
+                if (e.until) add('Until', incidentClock(e.until));
+                break;
+            }
             // a database outage written when the database answered again (outage.js): how long, from when, until when
             if (down && e.until) {
-                if (e.endKnown !== false && incidentIsNumber(e.minutes)) add(late ? 'No answer for' : 'Down for', incidentShort(e.minutes * 60), incidentIsNumber(e.runs) ? `${e.runs} failed checks` : '');
+                if (e.endKnown !== false && incidentIsNumber(e.minutes)) add(late ? 'No answer for' : 'Down for', incidentLasted(incident) || incidentShort(e.minutes * 60), incidentIsNumber(e.runs) ? `${e.runs} failed checks` : '');
                 if (e.since) add('Since', incidentClock(e.since));
                 add(e.endKnown === false ? 'Last failed check' : 'Until', incidentClock(e.until));
                 if (e.endKnown === false && e.summary) add('Last answer', incidentText(e.summary));
@@ -681,6 +695,10 @@ function startIncidentsPolling() {
 // page with that incident in its fault panel, or the worst open one when no incident is given
 function openIncidentsPage(id) {
     showPage('maintenance');
+    if (id === 'emails-left') { // the row about visitor emails in "Needs you": its list (maintenanceFind.js). A narrow window has no button in the head
+        rfFindOpen(['mt-find', 'mt-sign-find'].map((one) => document.getElementById(one)).find((button) => button && button.offsetWidth), 'left', {});
+        return;
+    }
     if (typeof mtShowIncident === 'function') mtShowIncident(id !== undefined && id !== null && id !== '' ? String(id) : null);
 }
 

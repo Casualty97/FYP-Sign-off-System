@@ -29,6 +29,25 @@ function said(inc, data = {}) {
 
 const incidentTile = (page, state) => page.run(`(({ label, value }) => ({ label, value }))(incidentFacts({ detector: 'path', subject: 'wall', status: 'open', evidence: { state: '${state}' } })[0])`);
 
+test('a database that came and went, or still does, says how often and how long it was away', () => {
+    const evidence = { status: 'down', metric: 'database', runs: 9, times: 7, awaySeconds: 200, since: iso(NOW - 20 * MIN) }, one = (more, ev = {}) => ({ detector: 'services', kind: 'down', subject: 'database', title: 'Database comes and goes', ...more, evidence: { ...evidence, ...ev } });
+    const over = { status: 'resolved', resolved_at: iso(NOW - 2 * MIN), title: 'Database came and went for 18 minutes' }, until = { until: iso(NOW - 2 * MIN) };
+    const tiles = (inc) => { const { page } = said(row(inc)); return [...page.run('incidentFacts(inc).map((f) => [f.label, f.value, f.hint || ""].join(" "))')].join(', '); };
+    assert.match(tiles(one()), /^\S+ Down ?, Did not answer 7 times about 3 min together, Since [^,]+$/);
+    assert.match(tiles(one(over, until)), /, Since [^,]+, Until [^,]+$/);
+    assert.equal(said(row(one())).flag, 'database comes and goes: it did not answer 7 times, about 3 min together');
+    // nothing proves how long
+    assert.match(tiles(one(over, { ...until, awaySeconds: 0 })), /Did not answer 7 times how long is not known,/);
+    assert.match(said(row(one(over, { ...until, awaySeconds: 0 }))).flag, /it did not answer 7 times, how long is not known$/);
+    assert.match(said(row(one(over, until))).flag, /^database came and went until .+: it did not answer 7 times, about 3 min together$/);
+});
+
+test('an outage that went on after a pause of the checks, and whose end is not on record, has no length', () => {
+    const label = (stillDown) => said(ended(10 * MIN, { detector: 'services', kind: 'down', subject: 'database', title: 'Database down', closing: { reason: null, stillDown } })).page.run('miEnding(inc)[1]');
+    assert.equal(label(null), 'Closed after 50 min');
+    assert.equal(label({ since: iso(NOW - 60 * MIN), pauses: [[iso(NOW - 40 * MIN), iso(NOW - 30 * MIN)]] }), 'Closed');
+});
+
 test('photos that cannot be saved stop only the visitors who took one', () => {
     const file = (state) => said(row({ subject: 'save', title: 'Photos cannot be saved (2 checks in a row)', evidence: { state, runs: 2, summary: 'x' } })), save = (state) => file(state).effect;
     assert.deepEqual([file('warn').part, file('down').part], ['pc', 'database']);

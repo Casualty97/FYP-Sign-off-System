@@ -305,8 +305,9 @@ document.addEventListener('keydown', (event) => {
 //   await uiAlert({ title: 'Could not save', message: 'The server did not answer.' }); // only when it must be read; else showNotification
 // Texts are set as plain text (line breaks kept), never as HTML.
 // still: for a question about something that is open on the page, for example one sign off (uiAskAbout above)
+// wait: so many milliseconds the window takes no yes, so the second press of a double click does not answer it unread
 function uiDialog(options, input) {
-    const { title = '', message = '', confirmText = 'OK', cancelText = 'Cancel', danger = false, cancel = true, byItself = false, content = null, still = null } = options || {};
+    const { title = '', message = '', confirmText = 'OK', cancelText = 'Cancel', danger = false, cancel = true, byItself = false, content = null, still = null, wait = 0 } = options || {};
     return new Promise((resolve) => {
         const opener = document.activeElement;
         const id = `ui-dialog-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
@@ -363,7 +364,7 @@ function uiDialog(options, input) {
         };
         dialog.querySelector('form').addEventListener('submit', async (event) => {
             event.preventDefault();
-            if (busy || done) return; // no second run while it checks or while it closes
+            if (busy || done || (wait && performance.now() - shown < wait)) return; // no second run while it checks or while it closes
             if (!field) return finish(cancel ? true : undefined);
             const value = field.value;
             if (input.required !== false && !value.trim()) {
@@ -403,6 +404,7 @@ function uiDialog(options, input) {
         });
         document.body.appendChild(dialog);
         dialog.showModal();
+        const shown = wait && performance.now();
         // a dialog that opens by itself, while somebody types: the keyboard goes to its heading, so the next key presses nothing
         const heading = dialog.querySelector('h3');
         if (byItself) { heading.tabIndex = -1; heading.style.outline = 'none'; heading.focus(); return; }

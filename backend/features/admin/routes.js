@@ -292,6 +292,7 @@ const https = require('https');
 const { createZipArchive } = require('../../core/zip');
 const emailService = require('../email/service');
 const emailConfigStore = require('../email/configStore');
+const accountSeen = require('../email/accountSeen'); // <Jun Kai/>
 const {
     FLAGGED_FEEDBACK_KEYWORDS,
     analyzeFlaggedPledge, // <Jun Kai/>
@@ -496,14 +497,14 @@ function buildJourneyPassport(rows) {
 // Dashboard intervention alerts for staff action. <Jun Kai start> The database counts, see alertCounts.js
 router.get('/intervention-alerts', auth.requireAuth, async (req, res) => {
     try {
-        const activeCampaign = getActiveCampaignSettings(), counts = await require('./alertCounts').read();
+        const activeCampaign = getActiveCampaignSettings(), [counts, left] = await Promise.all([require('./alertCounts').read(), require('../trace/emailsLeft').note()]);
         let health = null;
         try {
             health = resolveHealthDetails();
         } catch (healthError) {
             console.warn('Intervention alert health check unavailable:', healthError.message);
         }
-        res.json({ success: true, generatedAt: new Date().toISOString(), activeCampaign, alerts: getInterventionAlerts(counts, health, activeCampaign) });
+        res.json({ success: true, generatedAt: new Date().toISOString(), activeCampaign, alerts: getInterventionAlerts(counts, health, activeCampaign, left) });
     } catch (error) {
         console.error('Error loading the numbers for the alerts:', error);
         res.status(500).json({ success: false, error: 'The alerts could not be read from the database' });
@@ -1825,7 +1826,7 @@ function getCampaignKeywordList(campaign) {
 }
 
 // <Jun Kai start> from the counts of alertCounts.js: a text that was written 30 times is one item with n 30
-function getInterventionAlerts(counts, health, campaign = null) {
+function getInterventionAlerts(counts, health, campaign = null, left = null) { // <Jun Kai/> left: the visitor emails that did not go out (trace/emailsLeft.js)
     const { feedback: todayFeedback, pledges: todayPledges, photos: todayPhotos } = counts.today;
     const pledgeRate = todayFeedback > 0 ? todayPledges / todayFeedback : 1;
     const photoRate = todayFeedback > 0 ? todayPhotos / todayFeedback : 1;
@@ -1846,6 +1847,9 @@ function getInterventionAlerts(counts, health, campaign = null) {
     const focusThisWeek = about(thisWeek), focusPreviousWeek = about(texts.filter(item => !item.thisWeek)); // <Jun Kai/>
 
     const alerts = [];
+    // <Jun Kai start> open: what the button of its row in "Needs you" opens. calm: nobody can do anything about it now, so it does not count there
+    if (left) alerts.push({ ...buildInterventionAlert('visitor-emails-left', left.calm ? 'low' : 'medium', left.title, left.text, left.action, left.metric), calm: left.calm, ...(left.unread ? {} : { open: 'emails-left' }) });
+    // <Jun Kai end>
 
     if (focusThisWeek >= 2 && focusThisWeek >= Math.max(2, Math.ceil(focusPreviousWeek * 1.5))) {
         const focusTitle = campaign?.title ? `${campaign.title} comments increased this week` : 'Food waste comments increased this week';
@@ -6483,11 +6487,7 @@ router.post('/retention-cleanup/run', auth.requireAdmin, (req, res) => {
 router.get('/email-config', auth.requireAdmin, (req, res) => { // <Jun Kai/> System Admin only, like its page
   try {
     // Optional: return safe config (no real passwords)
-    const safe = emailConfigStore.getSafeEmailConfig
-      ? emailConfigStore.getSafeEmailConfig()
-      : emailConfigStore.getEmailConfig();
-
-    res.json({ success: true, config: safe });
+    res.json({ success: true, ...accountSeen.forPage() }); // <Jun Kai/> config, and what a save says it was made from
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
   }
@@ -6496,6 +6496,7 @@ router.get('/email-config', auth.requireAdmin, (req, res) => { // <Jun Kai/> Sys
 router.put('/email-config', auth.requireAdmin, async (req, res) => { // <Jun Kai/> System Admin only, like its page
   try {
     const incoming = req.body || {};
+    if (accountSeen.refused(res, incoming)) return; // <Jun Kai/> before the mail server is asked
 
     // If frontend sends masked password "********" or empty, keep existing password
     const existing = emailConfigStore.getEmailConfig();
@@ -6540,12 +6541,12 @@ router.put('/email-config', auth.requireAdmin, async (req, res) => { // <Jun Kai
     if (refused) return res.status(400).json({ success: false, error: refused });
     // the check can take 15 seconds: a change of the file in the meantime is not undone
     if (![existing, merged].some((cfg) => isDeepStrictEqual(cfg, emailConfigStore.getEmailConfig()))) {
-      return res.status(409).json({ success: false, error: 'Not saved: the saved mail account changed in the meantime. Open this page again to see the new settings.' });
+      return accountSeen.refuse(res);
     }
     // <Jun Kai end>
     const putBack = emailConfigStore.saveEmailConfig(merged); // <Jun Kai/>
     // <Jun Kai/> who changed the mail account and when, never the account itself
-    const logChange = () => logAudit('EMAIL_CONFIG_UPDATED', req.session.user.username, 'config', 'mail-account', req);
+    const logChange = () => { accountSeen.noteSave(req.session.user.username); logAudit('EMAIL_CONFIG_UPDATED', req.session.user.username, 'config', 'mail-account', req); };
     if (emailService.reloadEmailService) {
       try {
         await emailService.reloadEmailService(); // no restart
@@ -6557,7 +6558,7 @@ router.put('/email-config', auth.requireAdmin, async (req, res) => { // <Jun Kai
       }
     }
     logChange(); // <Jun Kai/>
-    res.json({ success: true, message: 'Saved. The mail server accepted the settings.' });
+    res.json({ success: true, message: 'Saved. The mail server accepted the settings.', ...accountSeen.forPage() }); // <Jun Kai/>
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
   }
@@ -6568,15 +6569,17 @@ router.post('/email-config/test', auth.requireAdmin, async (req, res) => { // <J
     const to = req.body?.to;
     if (!to) return res.status(400).json({ success: false, error: 'Missing "to" email.' });
 
+    // <Jun Kai/> the test goes out with the saved account. from: its sender, when the page shows an older account
+    const from = req.body.seen && accountSeen.isOlder(req.body.seen) ? { from: accountSeen.senderNow() } : {};
     const result = await emailService.testEmailService(to);
     // <Jun Kai start> the Email page's status line shows when the last test ran and how it went
     const sent = !!result && result.success !== false;
     require('../email/adminRoutes').recordTest(sent, result && result.error);
     // <Jun Kai end>
     if (!sent) {
-      return res.status(500).json({ success: false, error: (result && result.error) || 'Test email failed' });
+      return res.status(500).json({ success: false, error: (result && result.error) || 'Test email failed', ...from }); // <Jun Kai/> from
     }
-    res.json({ success: true, message: 'Test email sent successfully' });
+    res.json({ success: true, message: 'Test email sent successfully', ...from }); // <Jun Kai/> from
   } catch (err) {
     // <Jun Kai start>
     require('../email/adminRoutes').recordTest(false, err.message);

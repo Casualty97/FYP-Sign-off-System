@@ -480,7 +480,7 @@ function policyCheck(change) {
     return policyRequest('/api/admin/server-schedules/check', { method: 'POST', body: JSON.stringify(change) }, 'Could not check the change')
         .catch((error) => {
             console.warn('⚠️ Operating Hours check skipped:', error.message);
-            return [400, 401, 403, 404].includes(error.status) ? {} : null;
+            return [400, 401, 403, 404, 409].includes(error.status) ? {} : null;
         });
 }
 

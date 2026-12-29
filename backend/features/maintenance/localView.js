@@ -220,10 +220,11 @@ function createLocalView(given = {}) {
         });
     }
 
-    // requests that arrive together share one question, and the answer serves the requests of the next reuseMs too
-    function ping() {
+    // requests that arrive together share one question, and the answer serves the requests of the next reuseMs too. fresh: the
+    // question of databaseWatch.js, which counts every answer and so never takes an older one
+    function ping({ fresh = false } = {}) {
         const since = d.mono() - state.lastMono;
-        if (state.last && since >= 0 && since < d.reuseMs) return Promise.resolve(state.last);
+        if (!fresh && state.last && since >= 0 && since < d.reuseMs) return Promise.resolve(state.last);
         if (!state.inFlight) {
             state.inFlight = ask().then((result) => {
                 state.inFlight = null;

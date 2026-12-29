@@ -12,6 +12,7 @@ const path = require('node:path');
 const { performance } = require('node:perf_hooks');
 
 const { archiveDb, errorOf, fasterClock } = require('./helpers/archiveDb');
+const { until } = require('./helpers/until');
 const wait = fasterClock(200); // the two minutes of the code are 600 ms here
 const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'archive-truth-'));
 const db = archiveDb(folder);
@@ -61,7 +62,6 @@ function fresh(visitors = 2) {
 }
 const CRITERIA = { types: ['feedback'], feedbackBefore: new Date('2021-01-01T00:00:00Z'), lostFoundBefore: null, onlyResolved: false, includePhotos: true };
 const start = (more = {}) => runner.startRun({ trigger: 'manual', startedBy: 'staff', criteria: CRITERIA, deleteAfter: true, folder: ZIPS, ...more });
-const until = async (what, forMs = 5000) => { for (const end = Date.now() + forMs; !await what(); await wait(5)) if (Date.now() > end) throw new Error(`waited too long: ${what}`); };
 // what the code does on its own (the audit line): each question to the database takes one turn, also on a computer that stood still for longer than the wait
 const settled = async () => { await wait(5); for (let turn = 0; turn < 20; turn++) await new Promise(setImmediate); };
 const idle = async () => { await until(() => !runner.isBusy()); await settled(); };
@@ -435,7 +435,7 @@ test('a run of this server is not a left over, and it holds its name until its e
     first.destroy();
     assert.equal(db.names.has(nameOf(id)), false);
     assert.equal((await runner.describeRun(await runner.getRunRow(id))).status, 'running', 'not cut off, although the name is free');
-    await until(() => db.names.has(nameOf(id)), 2000);
+    await until(() => db.names.has(nameOf(id)));
     go();
     await idle();
     assert.equal(row(id).status, 'done');

@@ -30,6 +30,11 @@ const maintenanceVerdict = (() => {
         const [, look, text] = MAIL_FAULTS.find(([word]) => word.test(String(step.summary || ''))) || [null, STEP.mail.look, 'the mail check failed'];
         return { look, text };
     }
+    // The database answered this check, and a moment ago it did not (runner.js). That is no missing table: sign offs are lost each
+    // time it is away, so it stands before every other step that needs a look. A saved run only has the words
+    const goes = (step) => !!step && /comes and goes/.test(String(step.summary || ''));
+    // the short word for a step that needs a look
+    const lookOf = (step) => (step.key === 'mail' ? mailFault(step).look : goes(step) ? 'Comes and goes' : (STEP[step.key] || {}).look || 'Needs a look');
     // A mail step without an answer: nobody set an account up, or nothing was checked. A saved run only has the words
     const unsaid = (step) => (/^Mail is not set up/.test(String(step.summary || '')) ? 'Not set up' : 'Not checked');
     // The sentence at the top answers one question first: can visitors sign off now? MAY_NOT when a step that a sign off needs
@@ -75,11 +80,15 @@ const maintenanceVerdict = (() => {
     const byAdmin = (o) => { const s = stepOf(o, 'start'); return !!(s && openFrom(o, s).byAdmin); };
     const closer = (o) => (byAdmin(o) ? 'an admin' : 'Operating Hours');
     const closedText = (o) => 'The kiosk is closed by ' + closer(o) + '.';
-    // the step the verdict is about: the first that failed, else the first that needs a look
-    const worstStep = (o) => stepsOf(o).find((x) => x.state === 'down') || stepsOf(o).find((x) => x.state === 'warn') || null;
+    // Operating Hours close the kiosk, no policy opens it again, and nobody said that this is meant (readiness.js noOpening): a
+    // fault, and not normal off hours. A start screen that only needs a look (the certificate of the server) does not hide it
+    const NO_OPENING = 'The kiosk is closed, and no policy opens it again.';
+    const noOpening = (o) => { const s = stepOf(o, 'start'); return !!s && ['ok', 'warn'].includes(s.state) && openFrom(o, s).noOpening === true; };
+    // the step the verdict is about: the first that failed, else a database that comes and goes, else the first that needs a look
+    const worstStep = (o) => stepsOf(o).find((x) => x.state === 'down') || stepsOf(o).find(goes) || stepsOf(o).find((x) => x.state === 'warn') || null;
 
     // the mail login and the test table are not needed for a sign off, so the other steps still say whether it works. '' when not
-    const works = (o, step) => (o.state === 'warn' && step && ['mail', 'db'].includes(step.key) && ['start', 'questions', 'save'].every((key) => (stepOf(o, key) || {}).state === 'ok') ? able(readinessOf(o)) : '');
+    const works = (o, step) => (o.state === 'warn' && step && ['mail', 'db'].includes(step.key) && !goes(step) && ['start', 'questions', 'save'].every((key) => (stepOf(o, key) || {}).state === 'ok') ? able(readinessOf(o)) : '');
     // the sign off itself was saved, and the photo folders took no file (saveCheck.js)
     const noPhoto = (step) => step.key === 'save' && step.state === 'warn' && !!(step.detail && step.detail.photo);
     const PHOTOS_FAIL = 'Photos fail';
@@ -89,6 +98,7 @@ const maintenanceVerdict = (() => {
         if (o.state === 'down') return MAY_NOT + later + ': ' + (info ? lower(step.state === 'down' ? info.fault : info.warn) : 'the last check found a fault.');
         if (!info) return NOT_KNOWN + ': the last check found something to look at.';
         if (step.key === 'questions') return MAY_NOT + later + ': ' + lower(info.warn);
+        if (goes(step)) return MAY_NOT + later + ': the database comes and goes.';
         if (noPhoto(step)) return 'Visitors with a photo may not be able to sign off' + later + ': the photo cannot be saved.' + (signOffs(o, Date.now()).text ? '' : ' Without one it works.');
         if (works(o, step)) return works(o, step) + (step.key === 'mail' ? ', but emails may not be sent: ' + mailFault(step).text + '.' : ', but the database check cannot run: a table is missing.');
         return NOT_KNOWN + ': ' + (['mail', 'db'].includes(step.key) ? 'some checks gave no answer, and ' : '') + (step.key === 'mail' ? mailFault(step).text + '.' : lower(info.warn));
@@ -129,7 +139,7 @@ const maintenanceVerdict = (() => {
     // The server decides what may be claimed (readiness.js), and only the words are made here. An answer that does not
     // belong to the run on the page claims nothing
     const SUBJECT = { start: 'the start screen', db: 'the database', questions: 'the questions', save: 'saving a sign off', mail: 'email' };
-    const OLD_ANSWER_MS = 3 * 60000; // the header button asks every minute, the page more often
+    const OLD_ANSWER_MS = 3 * 60000; // the header button asks every 20 seconds, the page more often
     const readinessOf = (o) => (o.readiness && o.readiness.runAt === (o.lastRun ? o.lastRun.at : null) ? o.readiness : {});
     function claim(o, now) {
         const r = readinessOf(o), tab = r.tablets || {}, last = toMs(tab.lastAt), missing = r.noAnswer || [];
@@ -181,7 +191,7 @@ const maintenanceVerdict = (() => {
         return step.key === 'db' ? '' : 'Not confirmed yet.';
     }
 
-    // s: ok, warn, fault, fixing (a fault whose fix runs), meant (closed on purpose), off (not known), or checking on top
+    // s: ok, warn, fault, fixing (a fault whose fix runs), meant (closed by the hours or by an admin), off (not known), or checking on top
     // of ok, meant and off. opts.readAt: when the page got this answer, by its own clock
     function verdict(o, opts) {
         const now = (opts && opts.now) || Date.now(), readAt = opts && opts.readAt;
@@ -199,15 +209,21 @@ const maintenanceVerdict = (() => {
             else if (!run) v = { text: NOT_KNOWN + ' yet: the first check has not run.', sub: 'Press Check now to run it.', dot: 'Not checked yet' };
             else v = { text: NOT_KNOWN + ' now: the last check ran at ' + when(toMs(run.at), now) + '.', sub: 'That check ' + ({ down: 'found a fault', warn: 'needed a look' }[run.state] || 'passed') + '. Press Check now to check again.', dot: 'Not checked lately' };
             Object.assign(v, { s: 'off', pill: 'Not checked', icon: 'clock' });
+        } else if (o.state !== 'down' && noOpening(o) && !goes(stepOf(o, 'db'))) {
+            // nobody can sign off until somebody changes the hours, so this comes before a mail account that does not work, but not
+            // before a database that is down or comes and goes
+            const step = worstStep(o);
+            v = { s: 'warn', shut: true, alone: true, pill: 'Closed', icon: 'alert', text: NO_OPENING, dot: 'Needs a look: kiosk closed',
+                sub: 'Visitors see the closed screen until Operating Hours changes. ' + (o.state === 'warn' ? (step && step.key === 'start' ? STEP.start.warn : stepText(o, step)) + ' ' : '') + checkedPart(o, now) };
         } else if (o.state === 'down' || o.state === 'warn') {
             const step = worstStep(o), info = step && STEP[step.key], down = o.state === 'down';
             const text = stepText(o, step);
             v = { s: down ? 'fault' : 'warn', step: info ? step.key : undefined, mayNot: text.startsWith(MAY_NOT), works: works(o, step), pill: down ? 'Fault found' : 'Needs a look', icon: 'alert', text, sub: [step ? alarmPart(o, step) : '', checkedPart(o, now)].filter(Boolean).join(' '), dot: (down ? 'Fault: ' : 'Needs a look: ') + (info ? info.label : 'visitor path') };
         } else if (closedNow(o)) {
             // a sentence about the sign offs stands in front of this line, so it gets shorter then
-            const at = opensAt(o), also = !!signOffs(o, now).text, SEE = 'Visitors see the closed screen', how = opts && opts.mayOpen === false ? 'A System Admin can open it on Operating Hours.' : 'Start kiosk on Operating Hours opens it.';
-            v = { s: 'meant', byAdmin: byAdmin(o), pill: 'Closed', icon: 'clock', text: closedText(o), dot: 'Closed',
-                sub: byAdmin(o) ? (also ? how : SEE + '. ' + how + ' Checked ' + ago(toMs(o.lastRun.at), now) + '.') : SEE + (at ? ' until ' + when(at, now) : '') + '.' + (also ? '' : ' ' + checkedPart(o, now)) };
+            const at = opensAt(o), also = !!signOffs(o, now).text, checked = checkedPart(o, now), SEE = 'Visitors see the closed screen', how = opts && opts.mayOpen === false ? 'A System Admin can open it on Operating Hours.' : 'Start kiosk on Operating Hours opens it.';
+            v = { s: 'meant', byAdmin: byAdmin(o), pill: 'Closed', icon: 'clock', text: closedText(o), dot: 'Closed', checked,
+                sub: byAdmin(o) ? (also ? how : SEE + '. ' + how + ' Checked ' + ago(toMs(o.lastRun.at), now) + '.') : SEE + (at ? ' until ' + when(at, now) : '') + '.' + (also ? '' : ' ' + checked) };
         } else {
             v = claim(o, now);
         }
@@ -230,7 +246,7 @@ const maintenanceVerdict = (() => {
         if (v.s === 'off' && !v.level) v.alone = true;
         // a passed path check shows that a sign off can be saved, but only a tablet that reports shows that a visitor can do it
         const fine = v.level === 'ready' ? CAN : ['passed', 'quiet'].includes(v.level) ? PASSED : v.works || '';
-        const lead = v.mayNot ? v.text.replace(/\.$/, '') + ', and ' : fine ? fine + ', but ' : v.s === 'meant' ? 'The kiosk is closed, and ' : '';
+        const lead = v.mayNot ? v.text.replace(/\.$/, '') + ', and ' : fine ? fine + ', but ' : v.s === 'meant' || v.shut ? 'The kiosk is closed, and ' : '';
         const beside = (text) => (lead ? lead + lower(text) : text);
         // the page on the wall itself (o.wall, backend wallPresence.js) stopped, although the kiosk server works
         const wall = reached && (!kiosk || back) && !(ks && ks.answers === false) ? wallFact(o, now) : null;
@@ -248,13 +264,13 @@ const maintenanceVerdict = (() => {
         // The time named is the kiosk server check's own, not the visitor path check's.
         const ksAt = ks ? toMs(ks.checkedAt) : NaN;
         const ksChecked = Number.isFinite(ksAt) ? ' Checked ' + ago(ksAt, now) + '.' : '';
-        const calm = ['ok', 'meant', 'off'].includes(v.s) || !!v.level;
+        const calm = ['ok', 'meant', 'off'].includes(v.s) || !!v.level || !!v.shut;
         if (ks && ks.stale && !kiosk && reached && calm) {
             // a check too old to show the server now (System Health has not run lately) is said, never read as a pass
             v.sub += ' The kiosk server ' + (Number.isFinite(ksAt) ? 'was last checked ' + ago(ksAt, now) : 'has not been checked recently') + ', so its state now is not known.';
         }
         if (ks && ks.answers === false && !kiosk && reached && calm) {
-            if (v.s === 'meant' || ks.open === false) {
+            if (v.s === 'meant' || v.shut || ks.open === false) {
                 v.note = 'The kiosk server is not running now.';
                 v.sub = v.note + ' ' + v.sub;
             } else {
@@ -421,7 +437,7 @@ const maintenanceVerdict = (() => {
         const stepBox = (keys, okLine) => {
             const st = pick(keys), bad = st.find((x) => x.state === 'down') || st.find((x) => x.state === 'warn');
             // a short word in the box, the whole sentence of the server when the mouse is on it
-            if (bad) return { s: bad.state === 'down' ? 'fail' : 'warn', line: STEP[bad.key] ? STEP[bad.key][bad.state === 'down' ? 'down' : 'look'] : 'Needs a look', title: bad.summary };
+            if (bad) return { s: bad.state === 'down' ? 'fail' : 'warn', line: bad.state === 'down' ? (STEP[bad.key] || {}).down || 'Needs a look' : lookOf(bad), title: bad.summary };
             if (st.length && st.every((x) => x.state === 'ok')) return { s: 'ok', line: okLine, title: '' };
             return { s: 'idle', line: 'Not checked', title: '' };
         };
@@ -432,7 +448,7 @@ const maintenanceVerdict = (() => {
         else if (kc && kc.status === 'ok') out.kiosk = { s: 'ok', line: openKnown ? 'Open now' : 'Running', title: kc.summary || '' };
         else if (kc && kc.status === 'warn') out.kiosk = { s: 'warn', line: 'Needs a look', title: kc.summary || '' };
         else out.kiosk = { s: 'idle', line: openKnown ? 'Open now' : 'Not checked', title: '' };
-        if (out.kiosk.s !== 'fail' && closedNow(o)) { const at = opensAt(o), today = now || Date.now(); out.kiosk = { s: 'closed', line: at ? 'Opens ' + when(at, today) : 'Closed now', title: 'Closed by ' + closer(o) + (at ? ' until ' + when(at, today) : '') }; }
+        if (out.kiosk.s !== 'fail' && (closedNow(o) || noOpening(o))) { const at = opensAt(o), today = now || Date.now(), shut = noOpening(o); out.kiosk = { s: shut ? 'warn' : 'closed', line: at ? 'Opens ' + when(at, today) : 'Closed now', title: 'Closed by ' + closer(o) + (at ? ' until ' + when(at, today) : shut ? ', and no policy opens it again' : '') }; }
         if (out.kiosk.s !== 'fail' && kioskDown) out.kiosk = { s: 'fail', line: 'Fault open', title: '' };
         // photos go onto the disk of the server PC and not into the database
         const saving = stepOf(o, 'save'), photosFail = !!saving && noPhoto(saving);
@@ -499,7 +515,7 @@ const maintenanceVerdict = (() => {
             else if (unread) say('idle', unread[0], unread[1]);
             else if (!st) say('idle', 'Not checked');
             else if (st.state === 'down') say('fail', info.down || 'Failed', st.summary);
-            else if (st.state === 'warn') say('warn', key === 'mail' ? mailFault(st).look : noPhoto(st) ? PHOTOS_FAIL : info.look || 'Needs a look', st.summary + (real.text && '. ' + real.text));
+            else if (st.state === 'warn') say('warn', noPhoto(st) ? PHOTOS_FAIL : lookOf(st), st.summary + (real.text && '. ' + real.text));
             else if (st.state === 'skipped') say('idle', 'Not tried', st.summary);
             else if (st.state !== 'ok') say('idle', unsaid(st), st.summary);
             else if (key === 'start' && closedNow(o)) say('closed', 'Closed now', closedText(o));
@@ -536,6 +552,6 @@ const maintenanceVerdict = (() => {
         return text + 'no test sign off was tried after it.';
     }
 
-    return { STEP, NAME, ABOUT, PART, stepsFor, KIOSK_DOWN, KIOSK_BACK, closedText, signOffs, notSaved, verdict, lineOf, bandAct, chips, cards, nodes, msText, when, fixLevel, fixProof };
+    return { STEP, NAME, ABOUT, PART, stepsFor, KIOSK_DOWN, KIOSK_BACK, NO_OPENING, closedText, signOffs, notSaved, verdict, lineOf, bandAct, chips, cards, nodes, msText, when, fixLevel, fixProof };
 })();
 // <Jun Kai end>

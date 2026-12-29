@@ -65,6 +65,7 @@ const PLAIN = {
     SEND_TEST_EMAIL: 'A test email was sent',
     SEND_VISITOR_EMAIL: 'The kiosk email was sent to a visitor by hand',
     RESEND_VISITOR_EMAIL: 'The email of a feedback record was sent again',
+    RESEND_VISITOR_EMAIL_UNSURE: 'The email of a feedback record was sent again, but the answer of the mail server was lost',
     ADD_POLICY: 'An operating hours policy was added',
     EDIT_POLICY: 'An operating hours policy was edited',
     DELETE_POLICY: 'An operating hours policy was deleted',

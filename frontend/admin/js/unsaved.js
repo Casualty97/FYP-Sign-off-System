@@ -13,7 +13,7 @@ const UNSAVED_PAGES = {
     'Feedback-page-QR': { fields: '#qr-code-toggle', load: 'loadLandingPageQR' },
     'feedback-report': { fields: '#ai-cache-storage-mode', load: 'loadCacheStorageMode' },
     'digital-tree': { fields: '#vip-name-input', names: (typed) => typed.filter((field) => field.value.trim() && !vipData.some(({ name }) => vipSameName(name, field.value))).map(unsavedLabel) }, // no name, or one that is on the list: nothing to save
-    'email-management': { fields: '#email-provider, #sender-email, #email-fields :is(input, select)', load: 'loadEmailConfig' },
+    'email-management': { fields: '#email-provider, #sender-email, #email-fields :is(input, select)', load: 'loadEmailConfig', drop: () => emailGiveUp() },
     'badge-email-templates': { load: 'loadBadgeEmailTemplates', names: () => badgeTemplatesChanged(), drop: () => { badgeTemplateState.templates = { ...badgeTemplateState.loaded }; renderBadgeTemplateForm(badgeTemplateState.selectedKey); } },
     'parameter-adjustment': { fields: '#parameter-adjustment-page [data-pa-group] :is(input, select, textarea)', load: 'loadParameters' },
     'tree-adjustment': { fields: '#tree-adjustment-page :is(input, select, textarea):not(#wall-selection)', load: 'loadTreeTitleSettings loadTreeStageSelection', names: (typed) => unsavedTree(typed) },

@@ -5,7 +5,7 @@
 // about the time itself: when the kiosk recorded nothing, and whether it was closed or had no tablet online. Each of these
 // parts is null when it could not be read. Only the list itself has to be there.
 const { OUTAGE_FINGERPRINT, PUTBACK_FINGERPRINT, RESTART_FINGERPRINT } = require('../aiops/incidents');
-const { episodesOf } = require('../aiops/reliability');
+const { episodesOf, awayTimes } = require('../aiops/reliability');
 const { EMAIL_TRY_MS } = require('../email/service');
 const { sameSignOff } = require('./signOffNow');
 const { KEEP_DAYS, tracingOn } = require('./traceStore');
@@ -86,15 +86,15 @@ function holesOf({ rounds, came = [], every, away, now }, from, to) {
     return holes.filter((h) => h.from < to && h.to > from).sort((a, b) => a.from - b.from);
 }
 
-// Each time the database was away, the admin server started again or an update was put back. The rule of outagesOf in
+// Each time the database was away, the admin server started again or an update was put back. The rule of awayTimes in
 // aiops/reliability.js: a stretch that was written down when it was over tells its times. One that a check opened began earlier
 // than that, so it only counts once the database is back and its evidence tells since when. The row of an incident alone would
 // also count the time between two of its stretches. While its end is not written down to is null (0 ms), so holesOf leaves it out
 function awayOf(rows) {
     const byId = new Map();
     for (const row of rows) byId.set(row.incident_id, [...(byId.get(row.incident_id) || []), row]);
-    return [...byId.values()].flatMap((events) => episodesOf({ ...events[0], evidence: json(events[0].evidence) }, events.map((e) => ({ ...e, detail: json(e.detail) }))).filter((ep) => ep.past || ep.reason === 'database-back')
-        .map((ep) => ({ from: ep.startedAt ?? ep.openedAt, to: ep.resolvedAt, why: WHY[events[0].fingerprint] })));
+    return [...byId.values()].flatMap((events) => episodesOf({ ...events[0], evidence: json(events[0].evidence) }, events.map((e) => ({ ...e, detail: json(e.detail) })))
+        .flatMap(awayTimes).map(([from, to]) => ({ from, to, why: WHY[events[0].fingerprint] })));
 }
 
 // What the snapshots tell about the time from from to to. A snapshot counts until the next one, for holdMs at most, and never
