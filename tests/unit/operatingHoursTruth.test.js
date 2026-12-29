@@ -813,7 +813,7 @@ test('a planned opening more than 6 days away has its date on the Dashboard, on 
     // the Dashboard card with the words of Operating Hours, both real files in one page like in the browser
     class Then extends Date { constructor(...of) { super(...(of.length ? of : [NOW])); } static now() { return NOW; } }
     const page = vm.createContext({ console, Date: Then, setInterval() {}, setTimeout() {}, performance, escapeHtmlSafe: String, uiIcon: () => '', matchMedia: () => ({ matches: true }), localStorage: { getItem: () => null },
-        document: { addEventListener() {}, getElementById: () => null, querySelector: () => null },
+        document: { addEventListener() {}, getElementById: () => null, querySelector: () => null, createElement: () => ({ getContext: () => null }) },
         fetch: async () => ({ ok: true, status: 200, json: async () => ({ success: true, kiosk_running: true, kiosk: { open: false, opensAt: new Date(near + page.days * DAY_MS).toISOString() } }) }) });
     page.window = page;
     vm.runInContext(`${admin('js/historyLines.js')}\n${admin('js/serverControl.js')}\n${admin('js/dashboardWidgets.js')}\nthis.widgets = dashboardWidgets;`, page);

@@ -79,10 +79,14 @@ const dashboardBoard = (function () {
     }
 
     // the numbers of the widgets on the board (and of the gallery while it is open), and the incidents and alerts for the header
-    function numbers(again) {
+    function shown() {
         const names = ['alerts', 'incidents'];
         items.forEach((it) => names.push(...W.needsOf(it)));
-        if (galleryOpen) offered().forEach((type) => names.push(...W.needsOf({ type: type, size: types[type].defaultSize })));
+        if (galleryOpen) offered().forEach((type) => names.push(...W.needsOf(asOffered(type))));
+        return names;
+    }
+    function numbers(again) {
+        const names = shown();
         if (again) live.forEach((st) => { st.sig = ''; });
         return W.load(names, again).then(() => {
             lastLoad = Date.now();
@@ -102,7 +106,7 @@ const dashboardBoard = (function () {
     W.onChange((name, quiet) => {
         live.forEach((st) => { if (W.needsOf(st.it).includes(name)) redraw(st, quiet); });
         if (name === 'alerts' || name === 'incidents' || name === 'signOff') header();
-        if (galleryOpen) fillSoon();
+        if (galleryOpen) pictures(name);
     });
 
     // Every change is saved a moment later, one request at a time. A change made while a save is on its way is saved
@@ -288,8 +292,9 @@ const dashboardBoard = (function () {
         clearTimeout(press.timer);
         // a mouse picks a widget up straight away (that also starts edit mode); a finger scrolls, so it needs the long press
         if (!editing && e.pointerType !== 'mouse') { press = null; return; }
+        const began = !editing;
         enterEdit();
-        beginDrag(e);
+        beginDrag(e, began);
     });
     function release(e) {
         if (rs) { endResize(); return; }
@@ -304,14 +309,18 @@ const dashboardBoard = (function () {
             if (e.pointerType === 'mouse') openPage(W.types[st.it.type].page); else tapped = st;
         }
     }
-    window.addEventListener('pointerup', (e) => { release(e); drawLater(); });
-    window.addEventListener('pointercancel', (e) => { release(e); drawLater(); });
-    function beginDrag(e) {
+    // a round of the refresh that came while a widget was held is made up for
+    const letGo = (e) => { release(e); drawLater(); if (missed) tick(); };
+    window.addEventListener('pointerup', letGo);
+    window.addEventListener('pointercancel', letGo);
+    const order = () => items.map((it) => it.id).join();
+    // began: this movement of the mouse itself started edit mode
+    function beginDrag(e, began) {
         const st = press.st, p = local(e);
         clearTimeout(press.timer);
         st.el.classList.remove('is-pressed');
         // the grip is taken from where the widget is right now, so one that is still moving is caught in the air
-        drag = { st: st, gx: p.x - st.sp.x.v, gy: p.y - st.sp.y.v, e: e, trail: [], pid: press.pid };
+        drag = { st: st, gx: p.x - st.sp.x.v, gy: p.y - st.sp.y.v, e: e, trail: [], pid: press.pid, began: began, order: order() };
         press = null;
         closeMenu();
         st.hold = { x: true, y: true };
@@ -348,7 +357,7 @@ const dashboardBoard = (function () {
         if (next) { items = next; relayout(); }
     }
     function endDrag() {
-        const st = drag.st, a = drag.trail[0], b = drag.trail[drag.trail.length - 1], dt = Math.max(0.016, (b.t - a.t) / 1000);
+        const st = drag.st, a = drag.trail[0], b = drag.trail[drag.trail.length - 1], dt = Math.max(0.016, (b.t - a.t) / 1000), moved = drag.order !== order(), began = drag.began;
         try { st.el.releasePointerCapture(drag.pid); } catch { /* already released */ }
         drag = null;
         st.hold = null;
@@ -360,7 +369,9 @@ const dashboardBoard = (function () {
         st.el.classList.add('is-dropping');
         st.onRest = () => { st.el.classList.remove('is-dropping'); feel(st, 0.42, 1); };
         relayout();
-        saveSoon();
+        if (moved) saveSoon();
+        // A click with a slip of the hand moved nothing, so edit mode ends again. The click event that follows still finds edit mode on and opens nothing
+        else if (began) setTimeout(exitEdit);
     }
 
     // ---------- resize by the corner ----------
@@ -672,6 +683,18 @@ const dashboardBoard = (function () {
     function offered() {
         return Object.keys(types).filter((t) => !W.types[t].page || mayOpen(W.types[t].page));
     }
+    const asOffered = (type) => ({ type: type, size: types[type].defaultSize });
+    // the widget itself with its real numbers, small
+    function picture(type) {
+        const it = asOffered(type), w = SIZES[it.size][0] * 172 + (SIZES[it.size][0] - 1) * GAP, h = SIZES[it.size][1] * 172 + (SIZES[it.size][1] - 1) * GAP;
+        return { w: w, h: h, html: W.html(it, { w: w, h: h }, types[type].name) };
+    }
+    // new numbers only change the pictures, so the button under the pointer or with the focus stays
+    function pictures(name) {
+        tiles.querySelectorAll('.wg-tile').forEach((tile) => {
+            if (W.needsOf(asOffered(tile.dataset.type)).includes(name)) tile.querySelector('.wg-inner').innerHTML = picture(tile.dataset.type).html;
+        });
+    }
     function fill() {
         const q = search.value.trim().toLowerCase(), on = {}, all = offered();
         items.forEach((i) => { on[i.type] = 1; });
@@ -680,15 +703,14 @@ const dashboardBoard = (function () {
             '<em>' + all.filter((t) => g.key === 'all' || types[t].group === g.key).length + '</em></button>').join('');
         const list = all.filter((t) => (cat === 'all' || types[t].group === cat) && (!q || String(types[t].name).toLowerCase().includes(q)));
         tiles.innerHTML = list.map((t) => {
-            // each tile shows the widget itself with its real numbers, small
-            const T = types[t], size = T.defaultSize, w = SIZES[size][0] * 172 + (SIZES[size][0] - 1) * GAP, h = SIZES[size][1] * 172 + (SIZES[size][1] - 1) * GAP, k = Math.min(208 / w, 108 / h);
-            return '<div class="wg-tile" data-type="' + esc(t) + '"><div class="wg-prev" inert><div class="wg" data-tone="' + W.types[t].tone + '" data-size="' + esc(size) + '" style="width:' + w + 'px;height:' + h + 'px;transform:scale(' + k.toFixed(3) + ') translate(-50%,-50%)">' +
-                '<div class="wg-shake"><div class="wg-inner">' + W.html({ type: t, size: size }, { w: w, h: h }, T.name) + '</div></div></div></div>' +
+            const T = types[t], size = T.defaultSize, p = picture(t), k = Math.min(208 / p.w, 108 / p.h);
+            return '<div class="wg-tile" data-type="' + esc(t) + '"><div class="wg-prev" inert><div class="wg" data-tone="' + W.types[t].tone + '" data-size="' + esc(size) + '" style="width:' + p.w + 'px;height:' + p.h + 'px;transform:scale(' + k.toFixed(3) + ') translate(-50%,-50%)">' +
+                '<div class="wg-shake"><div class="wg-inner">' + p.html + '</div></div></div></div>' +
                 '<div class="wg-tile-foot"><div><strong>' + esc(T.name) + '</strong><span>' + T.sizes.map((s) => SIZE_NAME[s]).join(', ') + '</span></div><button type="button" class="wg-add' + (on[t] ? ' is-on' : '') + '" aria-pressed="' + (on[t] ? 'true' : 'false') + '" aria-label="' +
                 esc((on[t] ? 'Remove ' : 'Add ') + T.name) + '">' + (on[t] ? icon('tick', 14) + 'Added' : icon('plus', 14) + 'Add') + '</button></div></div>';
         }).join('') || '<p class="wg-none">No widget matches. Try another word.</p>';
     }
-    // the tiles are drawn again when numbers arrive or the board changes, keeping the place the list was scrolled to
+    // the tiles are drawn again when the board changes, keeping the place the list was scrolled to
     function fillSoon() {
         cancelAnimationFrame(fillFrame);
         fillFrame = requestAnimationFrame(() => { if (!galleryOpen) return; const top = tiles.scrollTop; fill(); tiles.scrollTop = top; });
@@ -706,13 +728,13 @@ const dashboardBoard = (function () {
     document.getElementById('wg-gallery-done').addEventListener('click', closeGallery);
 
     // ---------- the numbers refresh by themselves ----------
-    // Every 30 seconds the widgets on the board load their numbers again (not the gallery's), but only while this tab
-    // is in front, the Dashboard is the page on screen, and the admin is not editing or holding a widget. The slow
+    // Every 30 seconds the widgets on the board (and in the open gallery) load their numbers again, also in edit mode, but only
+    // while this tab is in front, the Dashboard is the page on screen, and the admin is not holding a widget. The slow
     // numbers (a year of feedback, 30 days of hardware, the archive, the audit log and two settings) load every 5
     // minutes, or at the next refresh when their last load failed. A refresh that fails keeps the numbers on screen, and a 401 (signed out) stops it.
     const EVERY = 30000, SLOW_EVERY = 300000;
     const SLOW = ['trends:year', 'hwSeries', 'overview', 'archive', 'audit', 'healthLayout', 'hwLines'];
-    let poll = 0, ticking = false, lastLoad = 0;
+    let poll = 0, ticking = false, lastLoad = 0, missed = false;
     // the next tick comes a full 30 seconds after a load the admin started
     function restartPoll() {
         clearInterval(poll);
@@ -725,10 +747,9 @@ const dashboardBoard = (function () {
     }
     function tick() {
         if (W.signedOut()) { clearInterval(poll); return; }
-        if (ticking || signOutSoon() || !ready || editing || galleryOpen || press || drag || rs || document.visibilityState !== 'visible' || !page.classList.contains('active')) return;
-        const names = ['alerts', 'incidents'];
-        items.forEach((it) => names.push(...W.needsOf(it)));
-        const due = names.filter((name) => !SLOW.includes(name) || W.age(name) > SLOW_EVERY - EVERY / 2);
+        missed = !!(press || drag || rs);
+        if (missed || ticking || signOutSoon() || !ready || document.visibilityState !== 'visible' || !page.classList.contains('active')) return;
+        const due = shown().filter((name) => !SLOW.includes(name) || W.age(name) > SLOW_EVERY - EVERY / 2);
         ticking = true;
         W.load(due, true, true).then((ok) => {
             ticking = false;

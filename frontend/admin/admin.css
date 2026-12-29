@@ -10202,6 +10202,8 @@ html[data-theme="dark"] {
 .wg-count { display: inline-grid; place-items: center; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 999px; background: color-mix(in srgb, var(--wg-red) 14%, transparent); color: var(--wg-red); font-size: 12px; font-weight: 700; }
 .wg-tag { padding: 2px 8px; border-radius: 999px; background: color-mix(in srgb, var(--wg-green) 14%, transparent); color: var(--wg-green); font-size: 12px; font-weight: 650; white-space: nowrap; }
 .wg-tag.is-amber { background: color-mix(in srgb, var(--wg-amber) 16%, transparent); color: var(--wg-amber); }
+/* on the light page the plain amber was too pale to read on its own tint */
+html:not([data-theme="dark"]) .wg-tag.is-amber { color: color-mix(in srgb, var(--wg-amber) 58%, var(--wg-ink)); }
 .wg-tag.is-red { background: color-mix(in srgb, var(--wg-red) 14%, transparent); color: var(--wg-red); }
 
 /* the small line under a number, and the big chart with its grid lines */
@@ -10376,6 +10378,7 @@ html[data-theme="dark"] .wg-hw .hw-c-disk { background-color: #cbd5e1; }
 @container wg-acts (max-height: 106px) { .wg-acts:not(.is-small) button svg { display: none; } .wg-acts button span { white-space: normal; line-height: 16px; } }
 /* the dot before the kiosk's state: green and beating while the kiosk page is open, red while the kiosk server is down */
 .wg-dot { display: inline-block; width: 9px; height: 9px; margin-right: 8px; border-radius: 50%; background: var(--wg-soft); vertical-align: 0.14em; }
+.wg-value.is-text .wg-dot { margin-right: 5px; }
 .wg-dot.is-on { background: var(--wg-green); box-shadow: 0 0 0 0 color-mix(in srgb, var(--wg-green) 50%, transparent); animation: wg-live 2.4s ease-out infinite; }
 .wg-dot.is-down { background: var(--wg-red); }
 @keyframes wg-live { 70% { box-shadow: 0 0 0 9px transparent; } 100% { box-shadow: 0 0 0 0 transparent; } }
