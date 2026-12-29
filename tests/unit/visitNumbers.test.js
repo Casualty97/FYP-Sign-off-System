@@ -16,10 +16,10 @@ require('../../backend/core/paths').UPLOADS = home;
 const asked = []; let answer = () => [];
 const file = require.resolve('../../backend/core/db');
 require.cache[file] = Object.assign(new module.constructor(file), { filename: file, loaded: true, exports: { sidePool: () => ({ promise: () => ({ query: async (sql, params) => { asked.push([sql.replace(/\s+/g, ' '), params]); return [answer(sql)]; } }) }) } });
-const { createVisits, KEPT_MS, MAX_OPEN } = require('../../backend/features/trace/visitNumbers');
+const { createVisits, KEPT_MS, MAX_OPEN, MAX_OF_ONE, SAVED_MS, MAX_SAVED } = require('../../backend/features/trace/visitNumbers');
 const { createTracer } = require('../../backend/features/trace/submissionTrace');
 const { Readable } = require('node:stream');
-const { store, forgetVisits } = require('../../backend/features/trace/traceStore');
+const { store, forgetVisits, forgetDeleted } = require('../../backend/features/trace/traceStore');
 const twinFeed = require('../../backend/features/trace/twinFeed');
 
 const ann = { name: 'Ann Lee', email: 'ann@example.com' }, ben = { name: 'Ben Tan', email: 'ben@example.com' };
@@ -27,13 +27,14 @@ const START = Date.parse('2026-12-29T01:00:00.000Z'), RUN = START.toString(36);
 const make = (more) => createVisits({ started: START, ...more });
 const numbers = (visits, ...given) => given.map((userData) => visits.tap(userData).visit());
 
-test('every tap of one visitor gets the same number until one is saved, and the next sign off gets a new one', () => {
+test('every tap of one visitor gets the same number until one is saved, and a tap after that a new one that can be the same visitor', () => {
     const visits = make();
     const [first, second, other] = [visits.tap(ann), visits.tap({ name: '  ann LEE ', email: 'ANN@example.com ' }), visits.tap(ben)];
     assert.deepEqual([first.visit(), second.visit(), other.visit()], [`${RUN}-1`, `${RUN}-1`, `${RUN}-2`]);
     second.saved();
     assert.equal(second.visit(), `${RUN}-1`, 'its own row still gets the number');
-    assert.deepEqual(numbers(visits, ann, ben), [`${RUN}-3`, `${RUN}-2`]);
+    // the answer of the save can have been lost, so this can be the second tap of one sign off
+    assert.deepEqual(numbers(visits, ann, ben), [`${RUN}-3?`, `${RUN}-2`]);
     assert.equal(visits.size(), 2);
 });
 
@@ -42,9 +43,11 @@ test('a corrected name or email, and a family with one email, get a number that 
     assert.deepEqual(numbers(visits, ann, { ...ann, name: 'Anne Lee' }, { ...ann, email: 'ann@example.org' }, { ...ann, name: 'Anne Lee' }), [`${RUN}-1`, `${RUN}-2?`, `${RUN}-3?`, `${RUN}-2?`]);
     // nothing in common: nobody can know, so it is another sign off
     assert.deepEqual(numbers(visits, { name: 'Anna', email: 'anna@example.org' }), [`${RUN}-4`]);
-    // the first of a family is saved already: the next one is somebody else
-    const family = make(), mother = family.tap(ann); mother.saved();
-    assert.deepEqual(numbers(family, { ...ann, name: 'Tim Lee' }), [`${RUN}-1`.replace('-1', '-2')]);
+    // the first one is saved already: the next one of a family, or the same visitor who got no answer and corrected the name
+    for (const next of [{ ...ann, name: 'Tim Lee' }, { ...ann, email: 'ann@example.org' }]) {
+        const family = make(); family.tap(ann).saved();
+        assert.deepEqual(numbers(family, next, ben), [`${RUN}-2?`, `${RUN}-3`]);
+    }
     // two who type the same thing count as one, as in the save
     assert.deepEqual(numbers(make(), ann, { ...ann }), [`${RUN}-1`, `${RUN}-1`]);
 });
@@ -55,14 +58,14 @@ test('without a name or an email the photo decides, and without it there is no n
     names.forEach((name, i) => fs.writeFileSync(path.join(home, 'photos', name), i === 2 ? 'another picture' : 'the same picture'));
     const visits = make(), of = async (userData) => { const tap = visits.tap(userData, assert.fail); assert.equal(tap.visit(), null); await tap.ready; return tap; };
     const [first, again, other] = [await of({ name: 'Ann Lee', photoId: id(0) }), await of({ name: 'Ann Lee', photoId: id(1) }), await of({ photoId: id(2) })];
-    assert.deepEqual([first.visit(), again.visit(), other.visit()], [`${RUN}-1`, `${RUN}-1`, `${RUN}-2`]);
+    assert.deepEqual([first.visit(), again.visit(), other.visit()], [`${RUN}-1`, `${RUN}-1`, `${RUN}-2?`], 'a form without a name and an email can be the one before with a new photo');
     // saved before the photo was read: the next one is new all the same
     const quick = visits.tap({ photoId: id(2) }, assert.fail); quick.saved(); await quick.ready;
-    assert.equal(quick.visit(), `${RUN}-2`);
-    assert.equal((await of({ photoId: id(2) })).visit(), `${RUN}-3`);
+    assert.equal(quick.visit(), `${RUN}-2?`);
+    assert.equal((await of({ photoId: id(2) })).visit(), `${RUN}-3?`);
     for (const userData of [null, undefined, {}, { name: 'Ann Lee' }, { email: 'ann@example.com' }, { name: ' ', email: 'ann@example.com' }, { name: ['Ann'], email: { a: 1 } }]) assert.deepEqual([visits.tap(userData, assert.fail).visit(), visits.tap(userData, assert.fail).ready], [null, null], JSON.stringify(userData));
     // two without a name have nothing in common by that
-    assert.deepEqual([(await of({ email: 'x@example.com', photoId: id(0) })).visit(), (await of({ email: 'y@example.com', photoId: id(2) })).visit()], [`${RUN}-1`, `${RUN}-3`]);
+    assert.deepEqual([(await of({ email: 'x@example.com', photoId: id(0) })).visit(), (await of({ email: 'y@example.com', photoId: id(2) })).visit()], [`${RUN}-1`, `${RUN}-3?`]);
     const empty = make(), two = [empty.tap({ email: 'x@example.com', photoId: id(0) }), empty.tap({ email: 'y@example.com', photoId: id(2) })];
     await two[0].ready; await two[1].ready;
     assert.ok(two.every((tap) => /-\d$/.test(tap.visit())), two.map((tap) => tap.visit()).join());
@@ -80,8 +83,62 @@ test('a photo that cannot be read in time costs the number and not the row', asy
     assert.deepEqual([stuck.visit(), hangs.mock.callCount()], [null, 1]);
 });
 
+test('a saved visitor is known for 30 minutes, which is longer than the page can keep the form without a touch', (t) => {
+    const page = fs.readFileSync(path.join(__dirname, '../../frontend/feedback/js/core.js'), 'utf8').match(/const INACTIVITY_TIMEOUT = (\d+) \* 60 \* 1000;/);
+    assert.ok(page, 'the limit of the page has another form now');
+    assert.ok(SAVED_MS > 2 * Number(page[1]) * 60 * 1000, 'the page waits so long for an answer, and shows the form so long after an error: SAVED_MS in visitNumbers.js has to be longer than both together');
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const visits = make(), after = (ms, userData) => { t.mock.timers.tick(ms); return numbers(visits, userData)[0].split('-')[1]; };
+    visits.tap(ann).saved(); visits.tap(ben).saved();
+    assert.equal(after(SAVED_MS - 1000, ann), '3?');
+    // the second tap was refused, so a third one is the same sign off, also when it comes later
+    assert.equal(after(1000, ann), '3?');
+    assert.equal(after(0, ben), '4', 'half an hour after the save it is a new sign off');
+    // only one that is saved ends its number, and once
+    const one = visits.tap(ben); one.saved(); one.saved();
+    assert.equal(after(SAVED_MS, { ...ben, name: 'Bea Tan' }), '5');
+});
+
+test('a saved sign off is known without a number of its own, and when no more can be kept every new number says so', (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    let clock = 0;
+    const visits = make({ max: 1, maxSaved: 2, now: () => clock }), after = (...given) => numbers(visits, ...given).map((visit) => visit && visit.split('-')[1]);
+    const first = visits.tap(ben), full = visits.tap(ann);
+    assert.equal(full.visit(), null, 'the list is full');
+    full.saved(); first.saved();
+    assert.deepEqual(after(ann), ['2?']);
+    visits.tap(ann).saved(); // the third one finds no place
+    const cat = { name: 'Cat Ho', email: 'cat@example.com' };
+    assert.deepEqual(after(cat), ['3?']);
+    visits.tap(cat).saved();
+    clock += SAVED_MS; t.mock.timers.tick(SAVED_MS);
+    assert.deepEqual(after({ name: 'Dan Ng', email: 'dan@example.com' }), ['4']);
+});
+
+test('a photo that was read after the save does not make its own sign off a second one', async () => {
+    fs.mkdirSync(path.join(home, 'photos'), { recursive: true }); fs.writeFileSync(path.join(home, 'photos', 'late.png'), 'late picture');
+    const visits = make(), userData = { email: 'eve@example.com', photoId: 'late.png' }, tap = visits.tap(userData, assert.fail);
+    tap.saved(); await tap.ready;
+    assert.equal(tap.visit(), `${RUN}-1`);
+    // the same photo with a corrected email, after the lost answer
+    const again = visits.tap({ ...userData, email: 'eva@example.com' }, assert.fail); await again.ready;
+    assert.equal(again.visit(), `${RUN}-2?`);
+});
+
+test('one address takes 100 of the 500 places at most, so the tablets keep theirs', () => {
+    const visits = make(), send = (i, address) => visits.tap({ name: `Name ${i}`, email: `n${i}@example.com` }, assert.fail, address).visit();
+    const flood = [...Array(600)].map((_, i) => send(i, '10.0.0.9'));
+    assert.deepEqual([flood.filter(Boolean).length, visits.size(), flood[100]], [MAX_OF_ONE, MAX_OF_ONE, null]);
+    assert.equal(send(3, '10.0.0.9'), flood[3], 'the known ones keep their number');
+    for (let tablet = 1; tablet <= 4; tablet++) assert.ok([...Array(100)].every((_, i) => send(tablet * 1000 + i, `10.0.0.${tablet}`)), `tablet ${tablet}`);
+    assert.deepEqual([visits.size(), send(9999, '10.0.0.5')], [MAX_OPEN, null]);
+    // taps without an address count as one
+    const none = make({ maxOfOne: 1 });
+    assert.deepEqual(numbers(none, ann, ben), [`${RUN}-1`, null]);
+});
+
 test('what is kept to know a visitor again ends after a day, holds 500 at most, and is no name, email or lasting mark', (t) => {
-    assert.deepEqual([KEPT_MS, MAX_OPEN], [24 * 60 * 60 * 1000, 500]);
+    assert.deepEqual([KEPT_MS, MAX_OPEN, MAX_OF_ONE, SAVED_MS, MAX_SAVED], [24 * 60 * 60 * 1000, 500, 100, 30 * 60 * 1000, 1000]);
     // a saved one leaves nothing behind that waits for the end of the day
     const cleared = t.mock.method(globalThis, 'clearTimeout'), once = make().tap(ann); once.saved();
     assert.equal(cleared.mock.callCount(), 1);
@@ -112,7 +169,7 @@ test('the rows of a visitor whose save failed three times carry one number, and 
     const { rows, send } = recorder(make());
     send(ann); send(ben); send(ann); send(ann, 7); send(ann, null, 429); send(null);
     await settle();
-    assert.deepEqual(rows.map((row) => [row.visit, row.outcome]), [[`${RUN}-1`, 'error'], [`${RUN}-2`, 'error'], [`${RUN}-1`, 'error'], [`${RUN}-1`, 'saved'], [`${RUN}-3`, 'daily_limit'], [null, 'error']]);
+    assert.deepEqual(rows.map((row) => [row.visit, row.outcome]), [[`${RUN}-1`, 'error'], [`${RUN}-2`, 'error'], [`${RUN}-1`, 'error'], [`${RUN}-1`, 'saved'], [`${RUN}-3?`, 'daily_limit'], [null, 'error']]);
 });
 
 test('a save that ends late, or whose commit is only found later, ends its number as well', async () => {
@@ -124,10 +181,10 @@ test('a save that ends late, or whose commit is only found later, ends its numbe
     let ended; const unknown = tracer.newTrace('main', 'mobile', ann);
     steps(unknown, ['line_left'], ['gate_passed'], ['commit_unknown', { feedbackId: 10, waitedMs: 5, end: new Promise((resolve) => { ended = resolve; }) }], ['released'], ['replied']);
     unknown.finish(500, false);
-    assert.equal(visits.tap(ann).visit(), `${RUN}-2`, 'not known yet: it is the same sign off');
+    assert.equal(visits.tap(ann).visit(), `${RUN}-2?`, 'not known yet: it is the same sign off');
     ended('saved'); await settle();
-    assert.equal(visits.tap(ann).visit(), `${RUN}-3`);
-    assert.equal(rows[1].visit, `${RUN}-2`);
+    assert.equal(visits.tap(ann).visit(), `${RUN}-3?`);
+    assert.equal(rows[1].visit, `${RUN}-2?`);
 });
 
 test('no journey waits for a number or is lost without one', async () => {
@@ -161,7 +218,7 @@ test('a table without the column keeps every journey, and another fault is still
     await assert.rejects(store.addTrace(row), /gone/); assert.equal(asked.length, 1);
 });
 
-test('a deleted sign off takes its number off all its tries, and a database without the column deletes as before', async () => {
+test('a sign off at the end of its keep time takes its number off all its tries, and a database without the column is cleaned as before', async () => {
     const said = [], tx = { all: async (sql, params) => { said.push([sql, params]); return [{ visit: 'a-1' }, { visit: 'a-2?' }]; }, run: async (sql, params) => { said.push([sql, params]); } };
     await forgetVisits(tx, [7, 8]);
     assert.match(said[0][0], /feedback_id IN \(\?\)/); assert.deepEqual(said[0][1], [[7, 8]]);
@@ -169,6 +226,50 @@ test('a deleted sign off takes its number off all its tries, and a database with
     said.length = 0; await forgetVisits({ ...tx, all: async () => [] }, [7]); assert.equal(said.length, 0);
     const fails = (code) => forgetVisits({ all: async () => { throw Object.assign(new Error(code), { code }); } }, [7]);
     await fails('ER_BAD_FIELD_ERROR'); await fails('ER_NO_SUCH_TABLE'); await assert.rejects(fails('ER_LOCK_DEADLOCK'));
+});
+
+test('after a delete every number without a sign off goes, and a locked table is asked again until it is done', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const turn = async () => { for (let i = 0; i < 20; i++) await new Promise((resolve) => { setImmediate(resolve); }); };
+    const names = () => asked.splice(0).map(([sql, params]) => `${sql.split(' ')[0]} ${params.flat().length}`);
+    asked.length = 0;
+    let many = [...Array(501)].map((_, i) => ({ visit: `a-${i}` }));
+    answer = (sql) => (/^SELECT/.test(sql) ? many.splice(0) : []);
+    const first = forgetDeleted(); forgetDeleted(); forgetDeleted();
+    await first;
+    assert.match(asked[0][0], /^SELECT DISTINCT visit FROM submission_traces WHERE feedback_id IS NOT NULL AND NOT EXISTS \(SELECT 1 FROM feedback WHERE feedback\.id = submission_traces\.feedback_id\) AND visit IS NOT NULL$/);
+    assert.deepEqual(names(), ['SELECT 0', 'UPDATE 500', 'UPDATE 1', 'SELECT 0'], 'three deletes at one moment ask twice');
+    // a delete that ends while it runs is looked at too
+    let during = true;
+    answer = () => { if (during) { during = false; forgetDeleted(); } return []; };
+    await forgetDeleted();
+    assert.deepEqual(names(), ['SELECT 0', 'SELECT 0']);
+    // locked, and a minute later free again
+    let locked = true;
+    answer = (sql) => { if (/^UPDATE/.test(sql) && locked) throw Object.assign(new Error('locked'), { code: 'ER_LOCK_WAIT_TIMEOUT' }); return /^SELECT/.test(sql) ? [{ visit: 'a-1' }] : []; };
+    await forgetDeleted();
+    assert.deepEqual(names(), ['SELECT 0', 'UPDATE 1']);
+    t.mock.timers.tick(59000); await turn(); assert.deepEqual(names(), []);
+    t.mock.timers.tick(1000); await turn(); assert.deepEqual(names(), ['SELECT 0', 'UPDATE 1'], 'still locked');
+    locked = false;
+    t.mock.timers.tick(60000); await turn(); assert.deepEqual(names(), ['SELECT 0', 'UPDATE 1']);
+    t.mock.timers.tick(10 * 60000); await turn(); assert.deepEqual(names(), [], 'done');
+    // before migration 028 there is nothing to do, now or later
+    answer = () => { throw Object.assign(new Error('no column'), { code: 'ER_BAD_FIELD_ERROR' }); };
+    await forgetDeleted(); names();
+    t.mock.timers.tick(10 * 60000); await turn(); assert.deepEqual(names(), []);
+    answer = () => [];
+});
+
+test('each clean up also takes the numbers that a stopped server left over', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+    asked.length = 0; answer = () => [];
+    const stop = createTracer({ cleanUp: async () => {} }, { tracingOn: () => true }).startCleanup(3600000), turn = async () => { for (let i = 0; i < 20; i++) await new Promise((resolve) => { setImmediate(resolve); }); };
+    const times = () => asked.splice(0).filter(([sql]) => /^SELECT DISTINCT visit .* NOT EXISTS/.test(sql)).length;
+    t.mock.timers.tick(59000); await turn(); assert.equal(times(), 0);
+    t.mock.timers.tick(1000); await turn(); assert.equal(times(), 1, 'a minute after the start');
+    t.mock.timers.tick(3600000 - 60000); await turn(); assert.equal(times(), 1, 'and at each round');
+    stop();
 });
 
 test('no list, sheet or playback asks for the number', () => {

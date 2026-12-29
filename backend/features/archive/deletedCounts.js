@@ -9,6 +9,7 @@ const { toSgtDay } = require('./visitorSchedule');
 const saveGate = require('./saveGate');
 const { patient } = require('./runLock');
 const oneDeletion = require('./oneDeletion');
+const { forgetDeleted } = require('../trace/traceStore');
 
 const TABLE = 'deleted_record_counts';
 const KINDS = Object.freeze({
@@ -110,11 +111,7 @@ async function deleteCounted(tx, table, ids, { keepLeaves = null } = {}) {
         if (!rows.length) continue;
         const kept = keepLeaves ? await keepLeaves(tx, rows, source.kinds) : null;
         await save(tx, tally(rows, withoutKeptLeaves(source.kinds, kept)));
-        const gone = rows.map((row) => row.id);
-        // the number of a sign off on its tries goes too (trace/visitNumbers.js), also of the ones that go with their visitor
-        const signOffs = table === 'users' ? (await tx.all('SELECT id FROM feedback WHERE user_id IN (?)', [gone])).map((row) => row.id) : table === 'feedback' ? gone : [];
-        if (signOffs.length) await require('../trace/traceStore').forgetVisits(tx, signOffs);
-        deleted += await tx.run(`DELETE FROM ${table} WHERE id IN (?)`, [gone]);
+        deleted += await tx.run(`DELETE FROM ${table} WHERE id IN (?)`, [rows.map((row) => row.id)]);
     }
     return deleted;
 }
@@ -181,6 +178,7 @@ function deleteWhere(table, where, params, callback, visitors = null, still = as
         if (await patient(() => stillThere(table, sent.ids), 15 * 1000, 500).catch(() => { throw error; })) throw Object.assign(new Error(error.message), { nothingDeleted: true });
         return sent;
     }).then(async (result) => {
+        if (table === 'feedback' || table === 'users') forgetDeleted(); // the number of a sign off on its tries goes too (trace/visitNumbers.js), and nobody waits for it
         // once more, the table too: an analysis that read the records just before the commit must not store them again either
         result.notCleared = await forget(result.texts).catch(() => result.notCleared);
         return result;
