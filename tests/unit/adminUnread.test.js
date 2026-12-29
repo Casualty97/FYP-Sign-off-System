@@ -20,7 +20,7 @@ function pageOf(files, answers = {}) {
     const document = { getElementById: (id) => (html.includes(`id="${id}"`) || /^(gmail|outlook|smtp)-/.test(id) ? (parts[id] ??= element(id)) : null), querySelector: () => null, querySelectorAll: () => [],
         addEventListener: (type, fn) => { (heard[type] = heard[type] || []).push(fn); } };
     const page = vm.createContext({
-        document, answers, console: { log() {}, warn() {}, error() {}, debug() {} }, setTimeout() {}, clearTimeout() {}, setInterval() {}, clearInterval() {}, localStorage: { getItem: () => null, setItem() {} }, sessionStorage: { getItem: () => 'tester' },
+        document, answers, AbortSignal, console: { log() {}, warn() {}, error() {}, debug() {} }, setTimeout() {}, clearTimeout() {}, setInterval() {}, clearInterval() {}, localStorage: { getItem: () => null, setItem() {} }, sessionStorage: { getItem: () => 'tester' },
         uiPill: (tone, words) => words, uiIcon: () => '', escapeHtml: String, escapeHtmlSafe: String, uiFileProblem() {}, showNotification() {},
         fetch: async (url) => {
             const key = Object.keys(answers).find((part) => url.includes(part));

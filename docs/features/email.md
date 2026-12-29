@@ -56,6 +56,23 @@ Sends the thank-you and badge emails through Gmail, Outlook or custom SMTP from 
 
 When the file with the mail account (backend/data/emailConfig.json) is damaged, the page says that the saved account cannot be read, and not that no account is set up. Both servers go on with the login that worked last. Only a server that starts while the file is damaged has none. A copy of the damaged file is kept before a new account is saved (see "A settings file that is cut off or damaged" in [parameters.md](parameters.md)). That copy can hold the old login, so it stays in backend/data: git ignores it and the data export leaves it out. A change of the mail account leaves a line in Audit Logs with who and when, never the account itself.
 
+**Two admins with the Mail Account page open** (29 Dec 2026)
+
+Until 29 Dec 2026 every save sent the whole form. When Anna had changed the sender address and Ben, with the page open since before, then changed only the SMTP username, his save put the old sender address back and nobody was told. Now a save says which account the page had read (`seen`), and `backend/features/email/accountSeen.js` compares that with the saved one, first before the mail server is asked and again after its answer.
+
+- When any part of the account is another one now, nothing is saved and the mail server is not asked. A window says who saved it last and when, what every changed part is now and what it was before. The answer brings the account of now along, so the form then has the newer values and keeps what was typed. A second press of Save saves it. The card at the top and the preview are read again too.
+- The account is refused as a whole, and not part by part as on Kiosk Settings, because the parts belong to one login.
+- When the provider was changed meanwhile, the form stays at the own provider while something is typed in its fields, and the window says so.
+- Another provider that is chosen in the list shows its saved account and not empty fields. So a port that nobody touched is never saved as 587, and what was typed there and given up does not come back with a refusal.
+- While the account is read or the mail server is asked, nobody can type into the form or choose another provider, so what stands there is what is saved. That ends with the answer, or after a minute without one. After a save without an answer the page says that it is not known whether the account was saved. Save is grey while the account is read.
+- When the page was left before the answer came, a save that was not taken is told as a short message on the page that is open then. A page that was opened again meanwhile reads the account once more when the save has ended.
+- A password is never compared or told in clear. The page only knows whether one is saved. When a password was typed here, the window says that the saved one can be another one now too. A page without a new password just keeps the one that is saved.
+- Who saved it last is only known for the time since the admin server started, else the window says that it is not known. Audit Logs has every save.
+- A file that is damaged or cannot be opened is no change of somebody. The page says what is wrong with it when it is opened and when a save needs the saved password. When the whole login was typed, a damaged file is written new. A file that another program holds open can be read again when that program is done. If the file can be read again by then, the window says that this page did not have the account.
+- What was typed for a provider that is not on the form stays there until the page is opened again. After a refusal the window names it.
+- "Send test" always uses the saved account. When the page shows an older one, the line under the button says so and names the sender.
+- An admin page that was open before this change came cannot save the mail account: it is asked to load the page again.
+
 **Which login an email goes out with** (26 Dec 2026)
 
 Two servers send emails, the main server (server.js) and the kiosk server (kioskServer.js), and the Mail Account page saves in the main server only. So each server looks before every email whether the file with the mail account is another one now, and reads it again only then. It compares the size and the times of the file, never its contents.
@@ -128,6 +145,23 @@ When the first try of a visitor's email fails, one word of a fixed list is kept 
 - A feedback number can be given again after the table was emptied. So a sign off without a word takes an older one away.
 - The word is about the first try. When staff send the email again and that fails, the open page says why, and it is not kept. After a refresh the sheet only says that staff tried it and that nothing confirmed it.
 - The lists ("Recent feedback", "Find a sign off"), the live twin and the count in the incident file only know that the first email failed, not the word. The word goes with its row after 30 days.
+
+**Visitors still without their email** (29 Dec 2026)
+
+The kiosk tries each visitor email once. Until 29 Dec 2026 the visitors whose email failed were forgotten when the incident of the mail server closed itself: the Dashboard was green again, and nothing said that somebody still had to send these emails. Now `backend/features/trace/emailsLeft.js` keeps them for 7 days. "Needs you" on the Dashboard has one row with their number, and its button opens their list in the sheet "Find a sign off" (`GET /api/admin/twin/emails-left`). Each row says why the email did not go out and when staff last tried it. A click opens the sign off, and "Send the email again" is there. Nothing is sent without a person, and the limits of the kiosk for visitor emails stay.
+
+Who is in the list: a sign off of the last 7 days whose first email failed, or whose first try has no end on record, with a record that is there and holds an address. A sign off without any note about a first try comes in when staff tried to send its email and it failed. Who leaves it:
+
+- An email went out. The record or Audit Logs say so.
+- The address was not accepted. The kiosk itself found that it is no address, or the mail server refused it and took another email (a good test email counts too) after that. Before another one went out, the mail server can be refusing everybody, so the visitor stays (the same rule as in the guide of a burst of errors).
+- The answer of the mail server was lost twice, the second time after staff had asked the visitor and sent it again. After one lost answer the list says to ask the visitor first, because the email can have arrived.
+- The record was deleted or switched off, or 7 days are over.
+
+A try of staff that failed does not take a visitor out, because a login that was refused again helps nobody. Audit Logs keep whether such a try surely failed (`RESEND_VISITOR_EMAIL_FAILED`) or its answer was lost (`RESEND_VISITOR_EMAIL_UNSURE`). A try from before 29 Dec 2026 counts as one that failed. More about its reason is not kept.
+
+When none can go out now, the row on the Dashboard is grey, says why ("They have to wait. Cannot log in to the mail server.") and does not count as something that needs somebody. That is so while both visitor emails are switched off, while no mail account is set up or the newest mail check found a fault, while the limit of all devices together is reached, and while the mail server asked for time (an hour, or until the next day). A mail check that is old or was not done stops nothing, and neither does a refused login from before the newest email that went out. When the saved account is gone but the server still holds a login that works, the row stays amber, because the emails can go out. A sign off where the visitor is asked first never waits for a time that the mail server asked for. The reading of all this waits 3 seconds at most. When it fails, the row says that the emails could not be checked.
+
+The list only knows sign offs whose steps are recorded (`submission_traces`). It leaves out a sign off that has no first try on record until staff tried to send its email, and one that was made while no mail account was set up. The sheet of such a sign off still says what is known.
 
 **The two switches of the visitor email** (Kiosk Settings, step 8, 26 Dec 2026)
 

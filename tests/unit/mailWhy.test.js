@@ -65,7 +65,8 @@ test('each way a try can end has its own word, for a small and for a large email
         gone: 'lost', hangsUp: 'lost', silent: 'slow', tooBig: 'no', notNow: 'later', day: 'day', lost: 'unsure', noAnswer: 'unsure'
     };
     for (const text of [SMALL, LARGE]) for (const [how, want] of Object.entries(WANT)) assert.equal((await tryAt(how, { text })).why, want, `${how} ${text.length}`);
-    assert.equal((await tryAt('half', { text: LARGE })).why, 'lost', 'only a part of the email had arrived');
+    // 12 MB: what fits into the buffers of the system as a whole counts as handed over, and on some machines these hold several MB
+    assert.equal((await tryAt('half', { text: LARGE.repeat(4), wait: 4000 })).why, 'lost', 'only a part of the email had arrived');
 });
 
 test('the whole email was handed over only when the server had agreed to take it: else it surely did not go out', async () => {

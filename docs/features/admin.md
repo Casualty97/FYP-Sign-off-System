@@ -97,7 +97,7 @@ Generated from the route snapshot plus hand-written notes on 2026-10-31. Update 
 
 An admin page holds the settings as they were when it was opened. Until 26 Dec 2026 a save sent all of them back. When Anna saved a setting while Ben had the same page open, the next save of Ben put the old value back, and nobody was told. This could switch the deletion of visitor data on again, or make somebody a System Admin again who had just lost that role.
 
-Now a save sends, next to the new values, a list called `seen`: what each setting that it saves was when the page was opened. `backend/core/olderPage.js` compares that list with what is saved now. When a setting is something else now, and not what this page chose too, the server answers 409 with `changed` (the names) and `now` (the values), and writes nothing. Lost & Found has a check of its own, because there it is one status. A request without `seen` (a script, or the wall layout) is saved as before.
+Now a save sends, next to the new values, a list called `seen`: what each setting that it saves was when the page was opened. `backend/core/olderPage.js` compares that list with what is saved now. When a setting is something else now, and not what this page chose too, the server answers 409 with `changed` (the names) and `now` (the values), and writes nothing. Lost & Found has a check of its own, because there it is one status. A request without `seen` (a script, or the wall layout) is saved as before, only for the mail account it is refused.
 
 | Page | What a save sends | When somebody else changed it in between |
 |---|---|---|
@@ -107,6 +107,7 @@ Now a save sends, next to the new values, a list called `seen`: what each settin
 | Pledgeboard | the decision and the one that the page showed | another decision: refused with a sentence |
 | Detection settings | only the changed settings. The detectors count as one setting, and so do the fixes, the AI adviser (its switch and its model) and who to call (the name and the number) | the same setting: refused with a sentence |
 | Hardware settings | only the changed numbers and the lines of the changed parts | the same number or part: refused with a sentence |
+| Mail Account | the whole form | any part of the account: refused. A window says who changed what, the form takes the newer values and keeps what was typed ([email.md](email.md)) |
 | Visitor Data Archive, Start Screen Text, Badge Emails | the whole form | any setting of that form: refused with a sentence |
 | Feedback QR Code | reads the saved texts again right before it saves its switch | the texts stay |
 | Photo Timer, the sign out time, the offline time of the tablets, the AI switches | one value | the last save counts, as before |

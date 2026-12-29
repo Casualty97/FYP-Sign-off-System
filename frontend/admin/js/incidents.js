@@ -695,6 +695,10 @@ function startIncidentsPolling() {
 // page with that incident in its fault panel, or the worst open one when no incident is given
 function openIncidentsPage(id) {
     showPage('maintenance');
+    if (id === 'emails-left') { // the row about visitor emails in "Needs you": its list (maintenanceFind.js). A narrow window has no button in the head
+        rfFindOpen(['mt-find', 'mt-sign-find'].map((one) => document.getElementById(one)).find((button) => button && button.offsetWidth), 'left', {});
+        return;
+    }
     if (typeof mtShowIncident === 'function') mtShowIncident(id !== undefined && id !== null && id !== '' ? String(id) : null);
 }
 
