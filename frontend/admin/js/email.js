@@ -19,7 +19,7 @@ const EMAIL_FIELDS = {
   custom: { host: ['smtp-host', 'SMTP host'], port: ['smtp-port', 'SMTP port'], secure: ['smtp-secure', 'Connection'], user: ['smtp-user', 'SMTP username'], pass: ['smtp-pass', 'SMTP password'] }
 };
 let emailSeen = null; // the account as the server gave it to this page: { config, sign, by, problem }. null while it is read, and when it could not be read
-let emailLoads = 0; // only the newest load fills the form
+let emailLoading = null; // the load that is on its way: Reset during it waits for the same answer, so none can come late
 const EMAIL_ASK_MS = 60000; // the kiosk gives the mail server 15 seconds, so after a minute no answer comes any more
 let emailTyped = new Map(); // what was typed for each account and is not saved, also for one that is not chosen now: { field id: value }
 
@@ -54,6 +54,14 @@ function renderEmailFields() {
     emailFieldsOf(before).forEach(([, field]) => unsavedTake(field)); // a field that is not on the form is no change of this page
   }
   const provider = document.getElementById('email-provider').value;
+  emailDraw(provider);
+  emailFill(provider);
+}
+
+// What was typed is given up, also for a provider that is not chosen now
+function emailGiveUp() {
+  const provider = document.getElementById('email-provider').value;
+  emailTyped.clear();
   emailDraw(provider);
   emailFill(provider);
 }
@@ -192,8 +200,11 @@ async function loadEmailConfig() {
     emailAgain = true;
     return;
   }
+  await (emailLoading ??= emailRead().finally(() => { emailLoading = null; }));
+}
+
+async function emailRead() {
   // nothing can be typed or saved until the account is there
-  const load = emailLoads += 1;
   [emailTyped, emailSeen] = [new Map(), null];
   document.getElementById('email-form').inert = document.getElementById('email-save').disabled = true;
   // <Jun Kai end>
@@ -205,7 +216,6 @@ async function loadEmailConfig() {
         signal: AbortSignal.timeout(EMAIL_ASK_MS) // <Jun Kai/>
     });
     const data = await res.json();
-    if (load !== emailLoads) return; // <Jun Kai/> it was asked again since
 
     if (!res.ok || !data.success) {
       emailConfigUnread(data.error || 'no answer'); // <Jun Kai/>
@@ -228,7 +238,7 @@ async function loadEmailConfig() {
     loadEmailPreview();
   } catch (err) {
     console.error(err);
-    if (load === emailLoads) emailConfigUnread('no answer from the server'); // <Jun Kai/>
+    emailConfigUnread('no answer from the server'); // <Jun Kai/>
   }
 }
 

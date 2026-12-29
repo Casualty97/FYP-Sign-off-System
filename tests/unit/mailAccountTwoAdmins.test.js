@@ -394,7 +394,7 @@ test('a page that was opened again during the save says that the account could n
     assert.equal(anna.get('email-save').disabled, true);
 });
 
-test('nothing can be typed or saved while the account is read, and only the newest answer fills the form', async () => {
+test('nothing can be typed or saved while the account is read, and Reset during it waits for the same answer', async () => {
     const ben = await page('ben'), real = ben.ctx.fetch, waits = [];
     ben.ctx.fetch = async (url, options) => { if (options?.method || !/email-config$/.test(url)) return real(url, options); assert.ok(options.signal, 'it does not wait for ever'); const given = await real(url, options); return new Promise((done, no) => { waits.push({ go: () => done(given), no: () => no(new Error('no answer')) }); }); };
     const held = () => [ben.get('email-form').inert, ben.get('email-save').disabled];
@@ -403,18 +403,32 @@ test('nothing can be typed or saved while the account is read, and only the newe
     assert.deepEqual(held(), [true, true]);
     await ben.save();
     assert.deepEqual([logins.length, ben.windows.length], [0, 0], 'Save does nothing while it is read');
-    write({ ...ACCOUNT, senderEmail: 'anna@example.test' });
     const second = ben.press('loadEmailConfig()'); await settle();
-    waits[1].go(); await second; await settle();
-    assert.deepEqual([...held(), ben.value('sender-email')], [false, false, 'anna@example.test']);
-    waits[0].go(); await first; await settle();
-    assert.equal(ben.value('sender-email'), 'anna@example.test', 'the older answer comes too late');
-    const third = ben.press('loadEmailConfig()'), fourth = ben.press('loadEmailConfig()'); await settle();
-    waits[3].go(); await fourth; await settle(); waits[2].no(); await third; await settle();
-    assert.deepEqual([...held(), ben.status()], [false, false, 'Settings loaded'], 'nor does an older failure');
-    const last = ben.press('loadEmailConfig()'); await settle(); waits[4].no(); await last; await settle();
+    assert.equal(waits.length, 1, 'no second load, so none can answer late');
+    waits[0].go(); await Promise.all([first, second]); await settle();
+    assert.deepEqual([...held(), ben.status(), ben.names()], [false, false, 'Settings loaded', []]);
+    write({ ...ACCOUNT, senderEmail: 'anna@example.test' });
+    const last = ben.press('loadEmailConfig()'); await settle(); waits[1].no(); await last; await settle();
     assert.deepEqual(held(), [false, true]);
     assert.match(ben.status(), /^The saved settings could not be read/);
+    const after = ben.press('loadEmailConfig()'); await settle(); waits[2].go(); await after; await settle();
+    assert.deepEqual([...held(), ben.value('sender-email')], [false, false, 'anna@example.test'], 'the next one is asked anew');
+});
+
+test('what was given up with Reset does not come back, also not with a second press before the answer', async () => {
+    const ben = await page('ben'), real = ben.ctx.fetch, waits = [];
+    ben.type('smtp-host', 'given-up.example.test'); ben.type('smtp-pass', NEW);
+    ben.type('email-provider', 'gmail'); ben.run('renderEmailFields()'); ben.draws = true;
+    ben.ctx.addEventListener('change', ({ target }) => { if (target.id === 'email-provider') ben.run('renderEmailFields()'); }); // its onchange
+    ben.ctx.fetch = async (url, options) => { if (options?.method || !/email-config$/.test(url)) return real(url, options); const given = await real(url, options); return new Promise((done) => { waits.push(() => done(given)); }); };
+    ben.answer = true;
+    const first = ben.press('loadEmailConfig()'); await settle();
+    assert.deepEqual([ben.value('email-provider'), ben.value('smtp-host'), ben.value('smtp-pass')], ['custom', 'mail.example.test', MASK]);
+    const second = ben.press('loadEmailConfig()'); await settle();
+    waits.forEach((go) => go()); await Promise.all([first, second]); await settle();
+    assert.deepEqual([ben.value('smtp-host'), ben.value('smtp-pass'), ben.names(), ben.status()], ['mail.example.test', MASK, [], 'Settings loaded']);
+    ben.type('sender-email', 'ben@example.test'); await ben.save();
+    assert.deepEqual([saved().custom.host, saved().custom.pass === ACCOUNT.custom.pass, saved().senderEmail], ['mail.example.test', true, 'ben@example.test']);
 });
 
 test('a page that was opened again during the save does not say "Saved" when the file cannot be read', async () => {
