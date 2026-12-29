@@ -13,8 +13,8 @@ const BLOCK = 1000; // submissions whose answers one question reads
 // Until 26 December 2026 the kiosk page could send the rating of the visitor before. Migration 027 came after that repair, so
 // its time in this database says from when a rating is sure. A kiosk page that was open during the update keeps its old
 // script until it loads itself again, so one day more is not sure. Only a database that shows that it was new at 027 needs no
-// such day: its first migration and its first account are at most ten minutes older, and no sign off came before. The admin
-// page and the clean up never delete that account, so a kiosk whose old sign offs are gone still shows that it was in use.
+// such day: its first migration and its first account are at most ten minutes older, and no sign off came before. No clean
+// up deletes that account, so a kiosk whose old sign offs are gone still shows that it was in use. Without it the day counts.
 // On a kiosk in use a time of 027 before that repair (1798298141) comes from a wrong clock, and then no rating is sure.
 const SURE_SQL = `
     SELECT CASE
