@@ -90,7 +90,7 @@ test('the mark of the visit ties the tries together, and an odd one counts as no
     kiosk.onCommit = (answer) => { kiosk.records.clear(); answer(Object.assign(new Error('full'), { code: 'ER_DISK_FULL', errno: 1021, sqlState: 'HY000' })); };
     const visitMark = newMark();
     for (const more of [{ name: '', email: '' }, { name: 'Siti', email: '' }, {}]) await tap(kiosk, newMark(), { visitMark, ...more });
-    assert.deepEqual(numbers(), ['1?', '1?', '1?']);
+    assert.deepEqual(numbers(), ['1??', '1??', '1??']);
     for (const odd of ['', 'x', 'A'.repeat(32), newMark() + '0', [newMark()], { a: 1 }, 7, null, true, '__proto__']) await tap(kiosk, newMark(), { visitMark: odd, name: 'Ali', email: '' });
     assert.deepEqual(numbers(), Array(10).fill(null));
 });

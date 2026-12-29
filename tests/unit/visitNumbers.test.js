@@ -54,8 +54,8 @@ test('the tries of one mark are one visitor, whatever is corrected step by step,
     // the name first, then the email, and the first version once more
     assert.deepEqual(marked(visits, ['a', typo], ['a', { ...typo, name: ann.name }], ['a', ann], ['a', typo]), ['1', '1', '1', '1']);
     // first nothing, then only a name, then both
-    assert.deepEqual(marked(visits, ['b', {}], ['b', { name: ben.name }], ['b', ben], ['b', {}]), ['2?', '2?', '2?', '2?']);
-    assert.deepEqual(marked(make(), ['c', {}], ['d', {}], ['c', null]), ['1?', '2?', '1?'], 'nobody can know whether two without a name are two');
+    assert.deepEqual(marked(visits, ['b', {}], ['b', { name: ben.name }], ['b', ben], ['b', {}]), ['2??', '2??', '2??', '2??']);
+    assert.deepEqual(marked(make(), ['c', {}], ['d', {}], ['c', null]), ['1??', '2??', '1??'], 'nobody can know whether two without a name are two');
 });
 
 test('another mark with the same name or email can be the same visitor or somebody else, and never one for certain', () => {
@@ -207,7 +207,7 @@ test('what is kept to know a visitor again ends after a day, holds 500 at most, 
     assert.deepEqual(numbers(visits, ann), [`${RUN}-3`]);
     // the number of a server that starts again says that it is of another run
     assert.deepEqual(numbers(createVisits({ started: START + 5000 }), ann), [`${(START + 5000).toString(36)}-1`]);
-    assert.ok(`${Date.now().toString(36)}-99999999?`.length <= 20, 'the column holds 20 characters');
+    assert.ok(`${Date.now().toString(36)}-99999999??`.length <= 20, 'the column holds 20 characters');
 });
 
 const steps = (trace, ...names) => { for (const [step, detail] of names) trace.mark(step, detail); };
