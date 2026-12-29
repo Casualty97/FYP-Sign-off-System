@@ -223,7 +223,8 @@ test('while the question fails and the path check passes there is no outage, and
     await until(600000);
     assert.equal(watch.outage().pathFailures, 0, 'nothing of it is written');
     const downs = told.map((x) => x[1]);
-    assert.ok(downs.length >= 9 && downs.slice(1).every((at, i) => at - downs[i] >= QUIET_MS && at - downs[i] < QUIET_MS + AGAIN_MS), `one more look a minute: ${downs}`);
+    const gaps = downs.slice(1).map((at, i) => at - downs[i]), long = gaps.filter((ms) => ms < QUIET_MS);
+    assert.ok(downs.length >= 9 && gaps.every((ms) => ms >= LONG_MS && ms < QUIET_MS + AGAIN_MS) && long.length === 2, `one more look a minute, and a second one in 5 minutes: ${gaps}`);
     broken = true;
     await until(680000);
     const o = watch.outage();

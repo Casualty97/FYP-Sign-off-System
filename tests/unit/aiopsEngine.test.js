@@ -499,6 +499,27 @@ test('an outage that the regular checks counted is cut into its parts, and each 
     });
 });
 
+test('a database that came and went: of a time with a sign off in it only the parts stay in which a check of the detection failed too', async (t) => {
+    const box = withOutage(), { s } = box;
+    t.after(s.cleanup);
+    await quietly(async () => {
+        await s.minutes(6);
+        const t0 = s.now(), S = 1000, goes = { ...sawOutage(t0, 5, null), times: 2, repeats: true, stretches: [[t0 + 5 * S, t0 + 15 * S], [t0 + 70 * S, null]] };
+        box.outage = goes;
+        await s.minutes(1); // answers at 60
+        s.world.dbDown = true;
+        await failMinutes(s, 2); // 120 and 180 fail
+        s.world.dbDown = false;
+        await s.minutes(3); // 240, 300 and 360 answer, and the question goes on failing
+        s.world.saves = [t0 + 190 * S];
+        box.outage = { ...goes, until: t0 + 400 * S, lastFailedAt: t0 + 397 * S, repeats: false, stretches: [goes.stretches[0], [t0 + 70 * S, t0 + 400 * S]], awayMs: 340 * S };
+        await s.minutes(1);
+        const [row] = (await s.store.list({ status: 'all' })).filter((i) => i.fingerprint === 'services:down:database'), closing = (await s.store.events(row.id)).filter((e) => e.type === 'resolved').pop().detail;
+        assert.deepEqual(closing.stretches.map((part) => part.map((x) => (x - t0) / S)), [[5, 15], [70, 190]]);
+        assert.equal(row.evidence.awaySeconds, 130);
+    });
+});
+
 test('sign offs that cannot be read are not known, so the incident does not say that none was saved', async (t) => {
     for (const times of [1, 2]) {
         const box = withOutage(), { s } = box;
@@ -582,7 +603,7 @@ test('when only new connections go on failing, the outage ended at the first che
             assert.deepEqual((await told(one.s)).map((i) => i[2]), [title]);
             one.s.cleanup();
         }
-        // no answer again in between: the first one was no end
+        // no answer again after it: the first one was no end, but the database worked then
         const two = withOutage(), from = await two.s.minutes(6).then(() => two.s.now());
         two.outage = sawOutage(from, 10, null);
         await two.s.minutes(1);
@@ -592,7 +613,8 @@ test('when only new connections go on failing, the outage ended at the first che
         two.outage = sawOutage(from, 10, 150);
         two.s.advance(40000);
         await two.s.runner.runNow({ extra: true });
-        assert.deepEqual((await told(two.s)).map((i) => i[2]), ['Database down for 2 minutes']);
+        assert.deepEqual((await told(two.s)).map((i) => i[2]), ['Database came and went for 2 minutes']);
+        assert.deepEqual((await two.s.store.events(1)).at(-1).detail.stretches.map((part) => part.map((x) => (x - from) / 1000)), [[10, 60], [61, 150]]);
         two.s.cleanup();
     });
 });
@@ -661,7 +683,7 @@ test('a database that comes and goes is one open incident until it has stayed fo
         s.advance(60 * S);
         await s.runner.runNow({ extra: true });
         const [row] = await s.store.list({ status: 'all' }), history = (await s.store.events(row.id)).map((e) => e.type);
-        assert.deepEqual([(await told(s)).length, row.status, row.title, row.evidence.until], [1, 'resolved', 'Database came and went for 5 minutes', iso(until)]);
+        assert.deepEqual([(await told(s)).length, row.status, row.title, row.evidence.until], [1, 'resolved', 'Database came and went for 5 minutes', iso(t0 + 405 * S)], 'the last check of before got an answer 5 seconds earlier');
         assert.deepEqual(history.filter((type) => !['seen', 'advice'].includes(type)), ['opened', 'resolved', 'reopened', 'resolved']);
         const closing = (await s.store.events(row.id)).filter((e) => e.type === 'resolved').pop();
         assert.deepEqual([closing.detail.reason, closing.detail.stretches.length], ['database-back', 6]);

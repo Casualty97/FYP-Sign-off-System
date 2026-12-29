@@ -19,7 +19,7 @@ const PAUSE_MS = 30 * 1000;
 // every question got an answer. Until then a path check follows a failed question at most once a minute
 const HICCUPS = 3, QUIET_MS = 60 * 1000, REPEAT_MS = 5 * 60 * 1000;
 // A failed question whose path check was skipped, because one ran less than a minute ago, gets one all the same when no answer came
-// for so long. That is at most one more a minute
+// for so long. That is at most one more a minute, and one in 5 minutes when the path checks pass while the question fails
 const LONG_MS = 15 * 1000;
 // so many stretches are told with their own times. The ones after that are put together behind the last one
 const KEEP_STRETCHES = 500;
@@ -108,7 +108,7 @@ function createDatabaseWatch({ ask, onDown, onBack, now = () => performance.now(
                 Object.assign(state, { down: true, chain: null, outage: state.known ? state.failing : null });
                 tellDown(at);
             } else if (state.down && at - state.toldAt >= QUIET_MS && (state.repeats || state.workedAt >= state.toldAt)) tellDown(at);
-            else if (state.down && state.repeats && untold(at)) {
+            else if (state.down && untold(at)) {
                 state.longAt = at;
                 tellDown(at);
             }
@@ -116,10 +116,10 @@ function createDatabaseWatch({ ask, onDown, onBack, now = () => performance.now(
         schedule(state.down || state.failedAt !== null ? AGAIN_MS : EVERY_MS);
     }
 
-    // no answer for long, and no path check has seen it
+    // no answer for long, and no path check has seen it: the last one was skipped, or it passed before
     function untold(at) {
-        const from = state.failing.stretches.length ? lastOf(state.failing)[0] : at;
-        return at - from >= LONG_MS && !(state.pathFailedAt >= from) && (state.longAt === null || at - state.longAt >= QUIET_MS);
+        const from = lastOf(state.failing)[0], skipped = state.repeats || state.workedAt >= state.toldAt;
+        return skipped && at - from >= LONG_MS && !(state.pathFailedAt >= from) && (state.longAt === null || at - state.longAt >= (state.repeats ? QUIET_MS : REPEAT_MS));
     }
 
     // the first question comes after delayMs, because a MySQL that starts later than the servers is no outage

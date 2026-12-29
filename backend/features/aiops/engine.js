@@ -73,6 +73,8 @@ function createRunner(overrides = {}) {
         databaseBackAt: 0,
         // the newest outages with an incident, [{ from, to }] in ms, from the last check before each (outage.js withoutOutages)
         outages: [],
+        // the newest checks that reached the database or found it away, [{ at, answered }] in ms: more than half a day of them
+        checks: [],
         // since: of the newest outage saveSeen() looked at
         seenSince: null
     };
@@ -329,10 +331,11 @@ function createRunner(overrides = {}) {
             times: Math.max(left.length, (record.times || 1) - (record.stretches || left).length + left.length), awayMs: awayMsOf(left)
         };
     }
-    // A sign off that was saved while the checks got no answer proves that the database worked then: they use other connections than a
-    // sign off does. So one that came after the last failed question is the end of the outage. An earlier one cuts it, and what is
-    // left then counts from half a minute on: a shorter time can lie between two sign offs of a database that works. In one that
-    // came and went only the last part counts, because its times can be long ones in which nobody asked. null: nothing is left.
+    const checked = (answered) => { state.checks = [...state.checks, { at: d.now().getTime(), answered }].slice(-1000); };
+    // A sign off that was saved, or a check of this engine that got an answer, proves that the database worked then: they use other
+    // connections than the question does. The first one after the last failed question is the end of the outage. An earlier one cuts
+    // it, and what is left then counts from half a minute on: a shorter time can lie between two sign offs of a database that works.
+    // In one that came and went a part also needs a failed check of this engine. null: nothing is left.
     // savesKnown: false when the sign offs cannot be read, so nobody knows whether one was saved in that time
     async function withoutSaves(record) {
         const { since, until } = record;
@@ -343,14 +346,16 @@ function createRunner(overrides = {}) {
             if (outageTracker.notThrough(error)) throw error;
             return { ...record, savesKnown: false };
         }
+        const worked = [...saved, ...state.checks.filter((check) => check.answered).map((check) => check.at)].sort((a, b) => a - b);
+        const counts = ([from, to]) => to - from >= LEFT_MS && (!(record.times > 1) || state.checks.some((check) => !check.answered && check.at >= from && check.at <= to));
         const stretches = record.stretches || [[since, until]];
         let cut = false;
         const left = stretches.flatMap(([from, to]) => {
-            const failed = to < until ? to - LAST_ASK_MS : record.lastFailedAt, inIt = saved.filter((at) => at > from && at < to);
+            const failed = to < until ? to - LAST_ASK_MS : record.lastFailedAt, inIt = worked.filter((at) => at > from && at < to);
             const end = inIt.find((at) => at + 1000 > failed) ?? to, before = inIt.filter((at) => at + 1000 <= failed); // created_at has whole seconds
             const parts = [from, ...before.map((at) => at + 1000)].map((at, i) => [at, before[i] ?? end]);
             cut = cut || before.length > 0;
-            return before.length ? (record.times > 1 ? parts.slice(-1) : parts).filter((part) => part[1] - part[0] >= LEFT_MS) : parts;
+            return before.length ? parts.filter(counts) : parts;
         });
         if (left.length === stretches.length && left.every((part, i) => part[0] === stretches[i][0] && part[1] === stretches[i][1])) return record;
         return left.length ? partOf(record, left, cut) : null;
@@ -550,6 +555,7 @@ function createRunner(overrides = {}) {
             if (waiting) throw waiting;
             await writeOutages(nowMs, aliveMs);
             const result = await engine.tick();
+            checked(true);
             // this check reached the database: failures too few to count are forgotten
             if (extra) tracker().between();
             else if (!comesAndGoes()) tracker().clear();
@@ -571,6 +577,7 @@ function createRunner(overrides = {}) {
             return result;
         } catch (error) {
             const tracked = tracker();
+            if (outageTracker.notThrough(error)) checked(isHeld(error));
             if (outageTracker.unreachable(error)) state.reached = null; // no answer again, so the outage was not over
             if (isHeld(error)) {
                 // The database answers, and only a statement of the monitoring waits (a locked table, no free
