@@ -29,6 +29,8 @@ if ($Case -eq 'forever') {
     $code = Install $Package @('-Role', 'WallPC')
     "RESULT 1: exit $code; the holder is $($h.Id); left: $(@(Get-ChildItem $root -Recurse -File -ErrorAction SilentlyContinue | Select-Object -First 5 | ForEach-Object { $_.FullName.Substring($root.Length) }) -join ', ')"
     Stop-Process -Id $h.Id -Force; Start-Sleep -Seconds 2
+    Get-ChildItem $root -Recurse -ErrorAction SilentlyContinue | Select-Object -First 8 | ForEach-Object { "left: $($_.FullName)" }
+    Move-Item "$root\app.new" 'C:\put-away' # what the message asks for
     $code = Install $Package @('-Role', 'WallPC')
     "RESULT 2: exit $code; app there: $(Test-Path "$root\app\version.json"), app.new there: $(Test-Path "$root\app.new")"
 } else {
