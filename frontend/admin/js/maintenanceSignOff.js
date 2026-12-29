@@ -88,9 +88,9 @@ function rfHoldFocus() {
 
 // The next action of the open journey: a page of the admin, the fault about the wall, or the answer at the top of this page.
 // A journey that came from a link does not go back to where it came from then
-function rfGo({ to, id }) {
+function rfGo({ to, id, rf: own = 'go' }) {
     if (to === 'fault') {
-        rfKeepPlace('go');
+        rfKeepPlace(own); // its own name, because the line of the leaf can have such a button beside the one at the top
         rfStepOn('incident=' + id, String(id));
         mtShowIncident(id);
         return;
@@ -247,10 +247,10 @@ async function rfResend() {
     const at = miClock(new Date(rfNow()).toISOString());
     // signed out, or signed in as somebody else: nothing was sent, and the page itself says why
     if (status === 401 || status === 412) { rf.mails.delete(key); rfPaintSheet(); if (mine()) rfAloud(''); }
-    else if (!answer) put('not', 'The answer of the server did not arrive, so it is not known whether it was sent. Look here again in a few minutes.', { had });
+    else if (!answer) put('not', 'The answer of the server did not arrive, so it is not known whether it was sent. Look here again in a few minutes.', { had, pressed: true });
     else if (answer.success) put('took', 'The mail server took it at ' + at + '.' + (answer.flagUpdated ? '' : ' That could not be written into its record.'));
     else if (answer.refused) put('not', 'At ' + at + ': ' + answer.error, { had });
-    else put('not', (answer.why === 'unsure' ? 'It is not known whether the try at ' + at + ' worked. ' : 'The try at ' + at + ' did not work. ') + (answer.said || 'Nothing confirmed that it was sent.'), { had, why: answer.why, said: answer.said, next: answer.next });
+    else put('not', (answer.why === 'unsure' ? 'It is not known whether the try at ' + at + ' worked. ' : 'The try at ' + at + ' did not work. ') + (answer.said || 'Nothing confirmed that it was sent.'), { had, pressed: true, why: answer.why, said: answer.said, next: answer.next });
     // an incident file counts this email: the one under the sheet is read again, and a read that was sent before does not count as new
     if (typeof mi !== 'undefined') mi.files.forEach((entry) => { entry.sent = 0; });
     if (typeof mi !== 'undefined' && mi.fileId) miLoadFile(mi.fileId);

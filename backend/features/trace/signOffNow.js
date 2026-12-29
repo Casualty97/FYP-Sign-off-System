@@ -216,7 +216,7 @@ function emailNow(f) {
 }
 function emailOf(f) {
     const say = (key, ok, text, more) => ({ key, ok, text, ...more }), { state, ms, sentAt, tried } = f.email, age = f.now - f.savedAt;
-    const again = f.record.state === 'here' && f.email.stored ? { again: true, ...(tried ? { tried } : {}) } : {};
+    const again = f.record.state === 'here' && f.email.stored ? { again: true, ...(tried !== undefined ? { tried } : {}) } : {};
     if (f.saved === 'not-saved') return say('not-saved', null, `None was due, because this sign off was not saved.${f.outcome === 'daily_limit' ? LIMIT : ''}`);
     // the pages with the addresses only list the records that are there and switched on
     const check = ` If it did not arrive, the visitor can look in the spam folder${f.record.state !== 'here' ? '' : `, ${f.systemAdmin ? 'and you' : 'or a system admin'} can check the address on the ${f.record.page} page`}.`;

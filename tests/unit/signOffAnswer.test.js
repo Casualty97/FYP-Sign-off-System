@@ -1,5 +1,5 @@
 // Owner: Role 3, Jun Kai.
-// The answer on top of the journey sheet (frontend/admin/js/signOffWords.js): one title and at most one next action. Every
+// The answer on top of the journey sheet (frontend/admin/js/signOffWords.js): one title and at most one next action at the top. Every
 // case goes the whole way: facts, the two lines of the server (signOffNow.js), and what the real sheet then shows.
 // Run: npm run test:unit
 // <Jun Kai start>
@@ -76,12 +76,12 @@ test('thirteen sign offs that an earlier version of the answer got wrong', () =>
     mt.overview.wall.incidentId = null;
 });
 
-test('every other end: the worst thing that is true comes first, and there is never more than one next action', () => {
-    const FIRST = ' First ask the visitor whether it arrived, also in the spam folder. If you send it again without asking, it can arrive twice.'; // the end of the try is not on record
+test('every other end: the worst thing that is true comes first, and there is never more than one next action at the top', () => {
+    const FIRST = ' First ask the visitor whether the email arrived, also in the spam folder. If you send it again without asking, it can arrive twice.'; // the end of the try is not on record
     const queued = { state: 'queued', ms: null, sentAt: null }, soon = { savedAt: NOW - 20 * SEC, restsAt: NOW + SEC, loaded: { kind: '3d', at: NOW - 14 * SEC } }, record = (state, more) => ({ record: { state, at: NOW - MIN, ...more } });
     const again = ' | Send the email again', tree = ' | Open Tree Settings', gone = { place: 'made-room', roomAt: NOW - 5 * MIN };
     const cases = [
-        [{}, 'Saved, on the tree and emailed'], [{ email: { state: 'none', ms: null, sentAt: null } }, 'Saved and on the tree'], [{ email: none }, 'Saved and on the tree | Send the email'], [{ email: { ...none, tried: NOW - MIN } }, 'Saved and on the tree | Send the email again'], [{ email: { ...failed, sentAt: NOW - MIN } }, 'Saved, on the tree and emailed'],
+        [{}, 'Saved, on the tree and emailed'], [{ email: { state: 'none', ms: null, sentAt: null } }, 'Saved and on the tree'], [{ email: none }, 'Saved and on the tree | Send the email'], [{ email: { ...none, tried: NOW - MIN } }, 'Saved and on the tree, but the email may not have gone out' + again], [{ email: { ...none, tried: null } }, 'Saved and on the tree' + again], [{ email: { ...failed, sentAt: NOW - MIN } }, 'Saved, on the tree and emailed'],
         [{ email: failed }, 'Saved and on the tree, but the email failed' + again], [{ email: { ...failed, stored: false } }, 'Saved and on the tree, but the email failed'], [{ email: queued }, 'Saved and on the tree, but the email may not have gone out' + again + FIRST],
         [{ ...gone, email: failed }, 'Saved, but the email failed' + again], [gone, 'Saved, and newer leaves have taken its place | Tell the visitor that the wall had loaded the leaf, and that newer ones took its place.'], [{ ...gone, loaded: null }, 'Saved, and newer leaves have taken its place'],
         [{ ...gone, roomAt: NOW - SEC }, 'Saved, and newer leaves are about to take its place'], [{ year: 2025 }, 'Saved, and its leaf is on the tree of 2025'], [record('archived', { leafKept: false }), 'Saved, and archived without its leaf'],
@@ -91,7 +91,7 @@ test('every other end: the worst thing that is true comes first, and there is ne
         [{ bare: true }, 'Saved, but the tree shows no leaves now' + tree], [{ hidden: true, email: failed }, 'Saved, but the wall shows no leaves now, and the email failed' + again + tree], [{ noTree: true }, 'Saved, but the layout of the wall has no tree'],
         // the leaf needs nobody, so the lost email has the next action
         [{ loaded: null, wall: wall('closed', 20), email: failed }, 'Saved, but the wall has not loaded the leaf yet, and the email failed' + again], [{ noTree: true, email: { ...failed, stored: false } }, 'Saved, but the layout of the wall has no tree, and the email failed'], [{ loaded: null, wall: wall('waiting', 20) }, 'Saved, but the wall has not loaded the leaf yet'],
-        [{ noTree: true, email: queued }, 'Saved, but the layout of the wall has no tree | Send the email again'],
+        [{ noTree: true, email: queued }, 'Saved, but the layout of the wall has no tree, and the email may not have gone out' + again + FIRST], [{ noTree: true, email: { ...none, tried: NOW - MIN } }, 'Saved, but the layout of the wall has no tree, and the email may not have gone out' + again], [{ noTree: true, email: none }, 'Saved, but the layout of the wall has no tree | Send the email'],
         [{ outcome: 'error', email: { ...none, stored: false } }, 'Saved, but the server answered with an error' + TELL], [{ wall: wall('running', 5) }, 'Saved and emailed'],
         [{ loaded: null, wall: wall('closed', 20) }, 'Saved, but the wall has not loaded the leaf yet'], [{ ...gone, loaded: null, wall: wall('silent', 20) }, 'Saved, but the wall has not loaded the leaf' + LOOK], [{ wall: wall('closed', 5) }, 'Saved and emailed'],
         [{ ...soon }, 'Saved, and its leaf is on the way'], ...[{ place: null }, { bare: null }].map((more) => [{ ...soon, loaded: null, wall: wall('running', 0.5), ...more }, 'Saved and emailed']), [{ ...soon, loaded: null, wall: wall('running', 0.5), email: queued }, 'Saved, and its leaf is on the way'], [{ ...soon, restsAt: NOW - SEC, email: queued }, 'Saved and on the tree, and the email is on its way'],
@@ -158,7 +158,7 @@ test('why the email did not go out decides what comes first: the button, the add
     const SAME = 'Sending it again to the same address ends the same way. ';
     assert.deepEqual(['refused', 'address', 'own', 'unsure', null].map((why) => mail(why)), [
         LOST + 'Send the email again ' + LOGIN, LOST + 'Look on the Feedback page ' + SAME + 'Look on the Feedback page whether the address is right.' + LINK, LOST + 'Look on the Feedback page ' + SAME + 'Look on the Feedback page whether the address is right.' + LINK,
-        'Saved and on the tree, but the email may not have gone out | First ask the visitor whether it arrived, also in the spam folder. If you send it again without asking, it can arrive twice.' + LINK, LOST + 'Send the email again']);
+        'Saved and on the tree, but the email may not have gone out | First ask the visitor whether the email arrived, also in the spam folder. If you send it again without asking, it can arrive twice.' + LINK, LOST + 'Send the email again']);
     const ARCHIVE = 'Look on the Archived Feedback page ' + SAME + 'Look on the Archived Feedback page whether the address is right.' + LINK, archived = { record: { ...facts({}).record, page: 'Archived Feedback' } };
     assert.equal(mail('address', archived), LOST + ARCHIVE, 'the page that lists this sign off');
     assert.equal(page.rfSheet(rf.openTrace).includes('data-to="archive"'), true);
@@ -170,7 +170,7 @@ test('why the email did not go out decides what comes first: the button, the add
     assert.match(mail('unsure', { bare: true }), /^Saved, but the tree shows no leaves now, and the email may not have gone out \| /);
     // what to do before it is sent again stands beside the link when the step is about the leaf, and once only
     const leaf = (why) => { mail(why, { bare: true }); return words(page.rfSheet(rf.openTrace)); }, times = (why, text) => leaf(why).split(text).length - 1;
-    assert.deepEqual([times('unsure', 'First ask the visitor whether it arrived'), times('later', 'Wait an hour after that try'), times('address', 'Sending it again to the same address ends the same way')], [1, 1, 1]);
+    assert.deepEqual([times('unsure', 'First ask the visitor whether the email arrived'), times('later', 'Wait an hour after that try'), times('address', 'Sending it again to the same address ends the same way')], [1, 1, 1]);
     mail('unsure'); assert.equal(words(page.rfSheet(rf.openTrace)).split('First ask the visitor').length - 1, 1);
     // a visitor whose screen had left can only be reached by email
     assert.equal(mail('address', { outcome: 'client_gone' }), "Saved, but the visitor's screen left first, and the email failed | Look on the Feedback page " + SAME + 'Look on the Feedback page whether the address is right.' + LINK);
@@ -189,7 +189,7 @@ test('an email that failed comes first, and what helps the leaf stands on the li
     assert.ok(!above.includes('Look at the wall') && leaf.endsWith(LOOKS), leaf);
     // the visitor is asked first, and the wall keeps its own line
     [title, above, leaf] = both({ ...behind, email: { ...failed, why: 'unsure' } });
-    assert.match(title, /, and the email may not have gone out \| First ask the visitor whether it arrived, .* \| Send the email again$/);
+    assert.match(title, /, and the email may not have gone out \| First ask the visitor whether the email arrived, .* \| Send the email again$/);
     assert.ok(!above.includes('Look at the wall') && leaf.endsWith(LOOKS), leaf);
     // a system admin gets the page that helps, with its reason, and another admin the sentence
     [title, , leaf] = both({ drawn: false, listed: true, email: failed });
@@ -219,6 +219,11 @@ test('"Send the email again": one question, one email, and what became of it', a
     await settle();
     assert.deepEqual(names, [['Send the email again?', 'Send the email again']], 'the question and its button have the name of the button that was pressed');
     assert.deepEqual([asked, posts], [['The thank you email goes to the address that is stored for the sign off of then. The visitor may get it twice. Check the address first, on the Feedback or the Archived Feedback page.'], []], 'Cancel sends nothing');
+    // nothing is on record: the first one is "Send the email", and after a try of this page it is the next one, also before the server has written it down
+    const first = async (status, body) => { rf.mails.clear(); const before = told({ email: none }); page.rfResend(); say(true); await settle(); answer(status, body); await settle(); return [before, sheet()]; };
+    for (const [status, body, title, label] of [[200, { success: false, why: 'refused', said: 'x' }, ', but the email may not have gone out', 'Send the email again'], [0, null, ', but the email may not have gone out', 'Send the email again'], [200, { success: false, refused: true, error: 'The limit.' }, '', 'Send the email']]) assert.deepEqual(await first(status, body), ['Saved and on the tree | Send the email', `Saved and on the tree${title} | ${label}`]);
+    assert.deepEqual(names.splice(1), [1, 2, 3].map(() => ['Send the email?', 'Send the email']));
+    rf.mails.clear(); [asked, posts, quiet].forEach((list) => { list.length = 0; }); asked.push(''); panel = 0; told({ email: failed });
     page.role = 'admin';
     page.rfResend();
     assert.match(asked[1], /twice\. Ask a system admin to check the address first\.$/);
@@ -248,7 +253,7 @@ test('"Send the email again": one question, one email, and what became of it', a
         assert.doesNotMatch(parts['mt-journey-in'].innerHTML, /siti@/);
     }
     // the whole email was on its way: the visitor can have it, so nothing here pushes the next one. Also when the try is written down as a failed one
-    const ASK = 'First ask the visitor whether it arrived.', UNSURE = 'Saved and on the tree, but the email may not have gone out | ' + ASK + ' | Send the email again', TRIED = TRY + ' Staff tried to send it at 10:19 am, but nothing confirmed that it went out. ';
+    const ASK = 'First ask the visitor whether the email arrived.', UNSURE = 'Saved and on the tree, but the email may not have gone out | ' + ASK + ' | Send the email again', TRIED = TRY + ' Staff tried to send it at 10:19 am, but nothing confirmed that it went out. ';
     await press(200, { success: false, error: 'x', why: 'unsure', said: 'Its answer did not come.', next: ASK });
     const show = (tried) => { rf.now.email = emailNow(facts({ email: { ...failed, tried } })); page.rfPaintSheet(); return [sheet(), line()]; };
     assert.deepEqual([[sheet(), line()], show(NOW), show(NOW)], [[UNSURE, TRY + ' Send the email again It is not known whether the try at now worked. Its answer did not come.'], ...[1, 2].map(() => [UNSURE, TRIED + 'Its answer did not come. Send the email again'])]);
@@ -262,7 +267,7 @@ test('"Send the email again": one question, one email, and what became of it', a
     rf.mails.clear(); told({ email: { ...failed, tried: NOW - 2 * MIN } }); page.rfResend(); say(true); await settle(); answer(200, { success: false, why: 'refused', said: 'The mail server refused the login.', next: 'Look at the login.' }); await settle();
     const role = page.role; page.role = 'system_admin';
     rf.now.email = emailNow(facts({ email: { ...failed, why: 'address', tried: NOW, lost: NOW } })); page.rfPaintSheet();
-    assert.match(sheet(), /First ask the visitor whether it arrived/);
+    assert.match(sheet(), /First ask the visitor whether the email arrived/);
     assert.doesNotMatch(sheet(), /Look on the Feedback page/, 'the answer to a try of staff was lost: the button must not say something else than its reason');
     page.role = role;
     rf.now.email = emailNow(facts({ email: { ...failed, stored: false } })); page.rfPaintSheet();
