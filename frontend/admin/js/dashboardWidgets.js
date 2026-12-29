@@ -557,7 +557,7 @@ const dashboardWidgets = (function () {
                     const running = Boolean(entry.value.kiosk_running), kiosk = entry.value.kiosk || { open: running }, open = running && Boolean(kiosk.open);
                     const closed = kiosk.byAdmin ? 'closed by an admin until Start kiosk'
                         : kiosk.opensAt ? 'closed in off hours, opens ' + formatPlannedTime(kiosk.opensAt).replace(/^To/, 'to') // like on Operating Hours: a day has its date
-                        : kiosk.closedBy ? 'closed by the Stop policy "' + kiosk.closedBy + '"'
+                        : kiosk.closedBy ? 'closed by the Stop policy "' + kiosk.closedBy + '", and no policy opens it again'
                         : 'closed, and no policy opens it again';
                     word = !running ? 'Stopped' : open ? 'Open' : 'Closed';
                     // both are told: a planned closing does not explain a kiosk server that is down
@@ -780,18 +780,23 @@ const dashboardWidgets = (function () {
     // in pixels, name: its name from the server's list of widgets.
     function html(it, box, name) {
         const T = TYPES[it.type];
-        let end = '', body;
+        let end = '', body, under = ''; // <Jun Kai/>
         try {
             end = T.end ? T.end(it) : '';
             // a widget that says by itself that nothing is known shows no time of old numbers
             const since = T.tellsSilence && T.needs(it).some(silent) ? 0 : oldSince(T.needs(it));
             if (since) end = '<span class="wg-tag is-amber" title="The newest numbers could not be read">From ' + clock(since) + '</span>';
+            // <Jun Kai start>
+            // beside this time a small card has no room for its name, so the time stands under the name there. In a narrower
+            // card the icon stands small beside the name, and in the narrowest it has no room at all
+            if (since && box.w < 250) under = ' is-under' + (box.w < 141 ? ' is-bare' : box.w < 171 ? ' is-small' : '');
+            // <Jun Kai end>
             body = T.render(it, box);
         } catch (error) {
             console.error('Dashboard: could not draw the ' + it.type + ' widget:', error);
             body = say('This widget could not be drawn.', 'error');
         }
-        return '<div class="wg-top"><span class="wg-glyph">' + icon(T.icon, 15) + '</span><span class="wg-label" title="' + esc(name) + '">' + esc(name) + '</span>' + (end ?'<span class="wg-top-end">' + end + '</span>' : '') + '</div><div class="wg-body">' + body + '</div>';
+        return '<div class="wg-top' + under + '"><span class="wg-glyph">' + icon(T.icon, 15) + '</span><span class="wg-label" title="' + esc(name) + '">' + esc(name) + '</span>' + (end ?'<span class="wg-top-end">' + end + '</span>' : '') + '</div><div class="wg-body">' + body + '</div>';
     }
 
     // the big numbers count up from 0 when they arrive

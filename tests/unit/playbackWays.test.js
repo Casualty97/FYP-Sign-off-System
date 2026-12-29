@@ -37,7 +37,7 @@ function pageAt(now, answer) {
     P.inc = el('inc', { querySelector: (s) => keys[/data-stop="(\w+)"/.exec(s)[1]] });
     mt.el = { play: P, twin: el('twin', { querySelector: () => el('stage') }), turn: el('turn'), note: el('note'), views: el('views'), view: { map: part('map'), twin: part('twin button') } };
     const dots = [], painted = [];
-    mt.twin = { paint: (model) => painted.push(plain(model.parts)), stopMotion() {}, setBars() {}, setAvoid() {}, isShown: () => true, dotsBusy: () => [], dotIds: () => [], pulse: (plans, click) => { dots.push(plain(plans)); page.click = click; } };
+    mt.twin = { paint: (model) => painted.push(plain(model.parts)), stopMotion() {}, setBars() {}, setAvoid() {}, setMore() {}, isShown: () => true, dotsBusy: () => [], dotIds: () => [], pulse: (plans, click) => { dots.push(plain(plans)); page.click = click; } };
     mt.twinLoad = Promise.resolve();
     page.mtFitHead = page.mtTwinStep = () => {};
     page.mtPlayWire();
