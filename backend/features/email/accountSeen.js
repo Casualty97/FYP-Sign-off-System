@@ -46,8 +46,8 @@ function refuse(res, more = '') {
 // gives true when the save is not taken, and has answered it then
 function refused(res, body) {
     if (body.seen && typeof body.seen === 'object') {
-        // the saved password is meant, and it cannot be read now
-        if (forPage().problem && passOf(body) === MASK) return refuse(res, ' To save the account new, type its password too.');
+        // no password was typed, so the saved one is meant, and it cannot be read now. A file that another program holds open can be read again later
+        if (forPage().problem && [undefined, '', MASK].includes(passOf(body))) return refuse(res, configStore.emailConfigState() === 'unreadable' ? '' : ' To save the account new, type its password too.');
         return isOlder(body.seen, body) && refuse(res);
     }
     res.status(409).json({ success: false, error: OLD_PAGE });

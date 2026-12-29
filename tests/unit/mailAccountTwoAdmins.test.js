@@ -394,6 +394,51 @@ test('a page that was opened again during the save says that the account could n
     assert.equal(anna.get('email-save').disabled, true);
 });
 
+test('nothing can be typed or saved while the account is read, and only the newest answer fills the form', async () => {
+    const ben = await page('ben'), real = ben.ctx.fetch, waits = [];
+    ben.ctx.fetch = async (url, options) => { if (options?.method || !/email-config$/.test(url)) return real(url, options); assert.ok(options.signal, 'it does not wait for ever'); const given = await real(url, options); return new Promise((done, no) => { waits.push({ go: () => done(given), no: () => no(new Error('no answer')) }); }); };
+    const held = () => [ben.get('email-form').inert, ben.get('email-save').disabled];
+    assert.deepEqual(held(), [false, false]);
+    const first = ben.press('loadEmailConfig()'); await settle();
+    assert.deepEqual(held(), [true, true]);
+    await ben.save();
+    assert.deepEqual([logins.length, ben.windows.length], [0, 0], 'Save does nothing while it is read');
+    write({ ...ACCOUNT, senderEmail: 'anna@example.test' });
+    const second = ben.press('loadEmailConfig()'); await settle();
+    waits[1].go(); await second; await settle();
+    assert.deepEqual([...held(), ben.value('sender-email')], [false, false, 'anna@example.test']);
+    waits[0].go(); await first; await settle();
+    assert.equal(ben.value('sender-email'), 'anna@example.test', 'the older answer comes too late');
+    const third = ben.press('loadEmailConfig()'), fourth = ben.press('loadEmailConfig()'); await settle();
+    waits[3].go(); await fourth; await settle(); waits[2].no(); await third; await settle();
+    assert.deepEqual([...held(), ben.status()], [false, false, 'Settings loaded'], 'nor does an older failure');
+    const last = ben.press('loadEmailConfig()'); await settle(); waits[4].no(); await last; await settle();
+    assert.deepEqual(held(), [false, true]);
+    assert.match(ben.status(), /^The saved settings could not be read/);
+});
+
+test('a page that was opened again during the save does not say "Saved" when the file cannot be read', async () => {
+    const anna = await page('anna'), held = waiting();
+    anna.type('sender-email', 'new-sender@example.test'); const save = anna.save(); await settle();
+    anna.answer = true; await anna.show('dashboard'); await anna.show('email-management'); await settle();
+    const real = anna.ctx.fetch; anna.ctx.fetch = async (url, options) => { if (!options?.method && /email-config$/.test(url)) write('{ "provider": "cust'); return real(url, options); };
+    held.go(); await save; await settle();
+    assert.match(anna.status(), /^The mail account file \(emailConfig\.json\) could not be read/);
+});
+
+test('without a typed password a save says what is wrong with the file, and only asks for the password when that helps', async (t) => {
+    const ben = await page('ben');
+    write('{ "provider": "cust');
+    ben.type('smtp-pass', ''); await ben.save();
+    assert.match(ben.status(), /^Not saved\. The mail account file \(emailConfig\.json\) could not be read: .* To save the account new, type its password too\.$/);
+    const state = require('../../backend/features/email/configStore'), seen = require('../../backend/features/email/accountSeen'), said = {};
+    t.mock.method(state, 'emailConfigState', () => 'unreadable'); t.mock.method(state, 'emailConfigProblem', () => 'It could not be opened just now.');
+    const res = { status: (code) => { said.code = code; return res; }, json: (body) => { said.error = body.error; } };
+    assert.equal(seen.refused(res, { provider: 'custom', custom: { pass: MASK }, seen: { config: {}, sign: '' } }), true);
+    assert.deepEqual(said, { code: 409, error: 'Not saved. It could not be opened just now.' }, 'its password does not open a file that another program holds');
+    assert.equal(seen.refused(res, { provider: 'custom', custom: { pass: NEW }, seen: { config: {}, sign: '' } }), false, 'a whole login goes on');
+});
+
 test('a save that failed after its page was left is told on the page that is open then', async () => {
     const anna = await page('anna'), held = {};
     answer = () => new Promise((done, not) => { held.no = () => not(Object.assign(new Error('no'), { code: 'EAUTH' })); });

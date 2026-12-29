@@ -18,7 +18,9 @@ const EMAIL_FIELDS = {
   outlook: { user: ['outlook-user', 'Outlook address'], pass: ['outlook-pass', 'Outlook password'] },
   custom: { host: ['smtp-host', 'SMTP host'], port: ['smtp-port', 'SMTP port'], secure: ['smtp-secure', 'Connection'], user: ['smtp-user', 'SMTP username'], pass: ['smtp-pass', 'SMTP password'] }
 };
-let emailSeen = null; // the account as the server gave it to this page: { config, sign, by, problem }
+let emailSeen = null; // the account as the server gave it to this page: { config, sign, by, problem }. null while it is read, and when it could not be read
+let emailLoads = 0; // only the newest load fills the form
+const EMAIL_ASK_MS = 60000; // the kiosk gives the mail server 15 seconds, so after a minute no answer comes any more
 let emailTyped = new Map(); // what was typed for each account and is not saved, also for one that is not chosen now: { field id: value }
 
 const emailProviderOf = (cfg) => String(cfg.provider || 'gmail').toLowerCase();
@@ -177,6 +179,7 @@ async function emailAccountOlder({ error, ...newer }) {
 function emailConfigUnread(why) {
   emailSeen = null;
   setEmailStatus('error', `The saved settings could not be read: ${String(why).replace(/[.]$/, '')}. Press Reset to try again.`);
+  document.getElementById('email-form').inert = false;
   document.getElementById('email-save').disabled = true;
   loadEmailHealth();
   loadEmailPreview();
@@ -189,15 +192,20 @@ async function loadEmailConfig() {
     emailAgain = true;
     return;
   }
-  emailTyped = new Map();
+  // nothing can be typed or saved until the account is there
+  const load = emailLoads += 1;
+  [emailTyped, emailSeen] = [new Map(), null];
+  document.getElementById('email-form').inert = document.getElementById('email-save').disabled = true;
   // <Jun Kai end>
   try {
     setEmailStatus('info', 'Loading email settings...');
 
     const res = await fetch('/api/admin/email-config', {
-        credentials: 'include'
+        credentials: 'include',
+        signal: AbortSignal.timeout(EMAIL_ASK_MS) // <Jun Kai/>
     });
     const data = await res.json();
+    if (load !== emailLoads) return; // <Jun Kai/> it was asked again since
 
     if (!res.ok || !data.success) {
       emailConfigUnread(data.error || 'no answer'); // <Jun Kai/>
@@ -215,12 +223,12 @@ async function loadEmailConfig() {
     // <Jun Kai end>
 
     setEmailStatus(data.problem ? 'error' : 'success', data.problem || 'Settings loaded'); // <Jun Kai/>
-    document.getElementById('email-save').disabled = false; // <Jun Kai/>
+    document.getElementById('email-form').inert = document.getElementById('email-save').disabled = false; // <Jun Kai/>
     loadEmailHealth();
     loadEmailPreview();
   } catch (err) {
     console.error(err);
-    emailConfigUnread('no answer from the server'); // <Jun Kai/>
+    if (load === emailLoads) emailConfigUnread('no answer from the server'); // <Jun Kai/>
   }
 }
 
@@ -337,7 +345,6 @@ async function loadEmailPreview() {
 
 // <Jun Kai start>
 let emailSaving = false, emailAgain = false; // again: the page was loaded again while a save was on its way
-const EMAIL_ASK_MS = 60000; // the kiosk gives the mail server 15 seconds, so after a minute no answer comes any more
 // While the mail server is asked nobody can type into the form: what stands there is what is saved
 async function saveEmailConfig() {
   if (emailSaving || !emailSeen) return;
@@ -371,7 +378,7 @@ async function saveEmailConfig() {
   if (left) return;
   if (again) {
     await loadEmailConfig();
-    if (!emailSeen) return; // the page says that the account could not be read
+    if (!emailSeen || emailSeen.problem) return; // the page says that the account could not be read
   } else {
     saved();
     emailSeen = { config: data.config, sign: data.sign, by: data.by };
