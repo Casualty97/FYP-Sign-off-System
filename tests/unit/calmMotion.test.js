@@ -204,7 +204,7 @@ function presses() {
     const press = (target, x, wait, { y = 40, detail = 1, moved = 0, then = () => {} } = {}) => {
         const lost = [];
         clock += wait;
-        for (const kind of detail ? ['pointerdown', 'mousedown', 'click'] : ['click']) {
+        for (const kind of detail ? ['pointerdown', 'mousedown', 'click', 'dblclick'] : ['click']) {
             let stopped = false, kept = false;
             hear[kind]({ detail: kind === 'pointerdown' ? 0 : detail, timeStamp: clock, clientX: kind === 'pointerdown' ? x : x + moved, clientY: y, target, preventDefault() { kept = true; }, stopImmediatePropagation() { stopped = true; } });
             if (stopped) lost.push(kind + (kept ? ' and what it does' : ''));
@@ -214,7 +214,7 @@ function presses() {
     };
     return { el, press };
 }
-const LOST = 'pointerdown, mousedown and what it does, click and what it does';
+const LOST = 'pointerdown, mousedown and what it does, click and what it does, dblclick and what it does';
 const panels = (el) => [['inc-drawer', 'DIALOG'], ['rf-sheet', 'DIALOG'], ['mt-file', 'ASIDE'], ['ui-sidepanel', 'ASIDE']].map(([name, tag]) => {
     const panel = el(tag, name, null, tag === 'DIALOG' ? { open: true } : { hidden: false });
     return { name, panel, open: () => Object.assign(panel, tag === 'DIALOG' ? { open: true } : { hidden: false }), shut: () => Object.assign(panel, tag === 'DIALOG' ? { open: false } : { hidden: true }) };
@@ -223,7 +223,7 @@ const panels = (el) => [['inc-drawer', 'DIALOG'], ['rf-sheet', 'DIALOG'], ['mt-f
 test('the second press on the X of a panel does not reach Logout under it, by mouse, pen or finger', () => {
     const { el, press } = presses(), out = el('BUTTON', 'logout-btn');
     for (const { name, panel, open, shut } of panels(el)) {
-        const x = el('svg', '', el('BUTTON', 'x', panel));
+        const x = el('svg', '', el(name === 'ui-sidepanel' ? 'A' : 'BUTTON', 'x', panel)); // a link that leads away from the panel closes it too
         for (const [what, at, wait, more] of [['the same place', 1408, 150], ['the click of a finger is moved to Logout', 1408, 100, { moved: -40 }], ['a shaking hand', 1386, 250, { y: 55 }], ['slowly', 1408, 480]]) {
             open();
             assert.equal(press(x, 1408, 2000, { then: shut }), 'counts', name);

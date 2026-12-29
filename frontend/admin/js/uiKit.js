@@ -310,7 +310,7 @@ for (const kind of ['mousedown', 'click', 'dblclick']) document.addEventListener
     if (!event.detail) return; // pressed with the keyboard
     if (uiPressLost) { event.preventDefault(); event.stopImmediatePropagation(); return; }
     if (kind !== 'click') return;
-    const panel = event.target.closest?.('button, a, input, label, summary')?.closest('.ui-sidepanel, .mt-file, .inc-drawer, .rf-sheet');
+    const panel = event.target.closest?.('button, a')?.closest('.ui-sidepanel, .mt-file, .inc-drawer, .rf-sheet');
     uiShutBy = panel && uiPressAt ? { panel, at: event.timeStamp, ...uiPressAt } : null;
 }, true);
 
