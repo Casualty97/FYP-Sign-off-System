@@ -87,7 +87,8 @@ test('each answer that a page is drawn from carries it, a save writes no text of
     assert.deepEqual(await carried(), [DESK, DESK, DESK]);
     assert.equal((await send(aiops, 'put', '/settings', { itName: 'a\nb' })).field, 'itName');
     assert.deepEqual(audits, [['AIOPS_SETTINGS_UPDATE', 'staff', 'aiops', null]]);
-    assert.doesNotMatch(said.join('\n'), /Service Desk|6510/);
+    // the whole number: a file name with a time in it can hold 6510 by chance
+    assert.doesNotMatch(said.join('\n'), /Service Desk|6510[^0-9]?3000/);
     const gate = (router, method, url) => router.stack.find((layer) => layer.route && layer.route.path === url && layer.route.methods[method]).route.stack.slice(0, -1).map((step) => step.handle);
     for (const [router, url] of [[aiops, '/status'], [health, '/'], [maintenance, '/local']]) assert.ok(gate(router, 'get', url).includes(requireAuth), url);
     assert.ok(gate(aiops, 'put', '/settings').includes(requireAdmin));

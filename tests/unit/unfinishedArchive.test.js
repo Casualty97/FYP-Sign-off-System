@@ -362,7 +362,8 @@ test('the records in the zip cannot be read: its manifest still says whose it is
     spoil(zip);
     await assert.rejects(writer.readArchiveData(zip));
     fs.rmSync(`${zip}.sha256`);
-    db.exec(`UPDATE visitor_archives SET started_at = '${WHEN}' WHERE id = ${id}`);
+    // the real start is kept in finished_at: on a slow computer the end is seconds later, and the zip knows the start
+    db.exec(`UPDATE visitor_archives SET finished_at = started_at, started_at = '${WHEN}' WHERE id = ${id}`);
     const refused = await remove(id, { there: 0 });
     assert.deepEqual([refused.status, fs.existsSync(zip)], [409, true]);
     assert.match(refused.body.error, /belongs to another archive/);
