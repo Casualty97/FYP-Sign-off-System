@@ -213,6 +213,27 @@ test('an email that was switched off while it waited is none, not a failed one',
     assert.deepEqual([await ended(90, { refused: true }), await ended(90), await ended(0), await ended(-60000)], [['failed', 0], ['failed', 90], ['failed', 1], ['failed', 1]], '0 only when the kiosk held it back itself');
 });
 
+test('why an email did not go out stands in the row, or comes with its state after the reply, and never beside one that went out', async () => {
+    const store = rowsStore();
+    const { tracer } = clockTracer(store);
+    const run = async (detail, after) => {
+        const trace = tracer.newTrace('main', 'mobile');
+        trace.mark('committed', { feedbackId: 9 });
+        if (after) trace.finish(200, false);
+        trace.mark('email_start');
+        trace.mark('email_done', detail);
+        if (!after) trace.finish(200, false);
+        await settle();
+        return after ? store.emails.at(-1).email.why : store.rows.at(-1).emailWhy;
+    };
+    for (const after of [false, true]) {
+        assert.equal(await run({ success: false, why: 'login' }, after), 'login');
+        assert.equal(await run({ success: false, none: true, why: 'off' }, after), 'off');
+        assert.equal(await run({ success: false }, after), undefined);
+        assert.equal(await run({ success: true, why: 'login' }, after), undefined);
+    }
+});
+
 test('an email that ends after the reply is added once the row is written, and never without a row', async (t) => {
     const warn = t.mock.method(console, 'warn', () => {});
     const store = rowsStore();

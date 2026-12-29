@@ -8,6 +8,8 @@
 const { isFeedbackFlagged } = require('../analysis/flagged');
 const { yearRange } = require('../archive/archivedLeaves');
 const { EMAIL_TRY_MS } = require('../email/service');
+const mailWhy = require('../email/mailWhy');
+const emailWhy = require('./emailWhy');
 const { createOneRead } = require('../maintenance/oneRead');
 const { ASK_MS, IN_USE_MS, treeShown } = require('../maintenance/wallPresence');
 const { saveState } = require('./saveState');
@@ -216,12 +218,22 @@ function emailNow(f) {
     if (state === 'none' && sentAt !== null) return say('later', true, `None was due at the save, but the mail server took one for it ${at(sentAt, f.now)}.`);
     if (sentAt !== null && (state !== 'sent' || sentAt - f.savedAt - ms > AGAIN_MS)) return say('later', true, `The mail server last took one ${at(sentAt, f.now)}.${check}`);
     if (state === 'sent') return say('sent', true, `The mail server took it${ms > 0 ? ` after ${dur(ms)}` : ''}.${check}`);
+    if (state === 'none' && f.email.why) return say('none', null, `None was sent. ${mailWhy.said(f.email.why)}`);
     if (state === 'none') return say('none', null, 'None was due. The visitor gave no email address, the thank you email is switched off, or no mail account was set up.');
     const known = ['here', 'off'].includes(f.record.state) || f.saved !== 'saved';
     const staff = tried ? ` Staff tried to send it ${at(tried, f.now)}, but nothing confirmed that it went out.` : tried === null ? ' Whether staff sent it again could not be read.' : '';
     const later = staff + (known || tried === null ? '' : f.record.state === 'unread' ? ' Whether one was sent later could not be read.' : ' Whether one was sent later is not known.');
+    // the word that was kept when the first try ended (email/mailWhy.js). next: what to do before it is sent again
+    const { why } = f.email, ended = ms > 0 ? ` The try ended after ${dur(ms)}.` : '', first = tried ? ' at the first try' : '';
+    if (state === 'failed' && why) {
+        const next = again.again ? { next: mailWhy.next(why, f.systemAdmin, f.record.page) } : {};
+        if (why === 'unsure') return say('unsure', null, `It is not known whether it went out${first}. ${mailWhy.said(why)}${ended}${later}`, { ...again, why, ...next });
+        return say('failed', false, `It did not go out${first}. ${mailWhy.said(why)}${ended}${later}`, { ...again, why, ...next });
+    }
+    const unread = f.email.whyUnread ? ' Why could not be read.' : '';
+    if (state === 'failed' && ms === 0) return say('failed', false, `The kiosk held it back itself.${unread || ' Why is not recorded.'}${later}`, again);
     // it did not leave, the mail server did not answer in time, or the limit of the kiosk held it back (visitorLimit.js)
-    if (state === 'failed') return say('failed', false, `Nothing confirmed that it was sent.${ms > 0 ? ` The try ended after ${dur(ms)}.` : ''}${ms !== null && ms < 1000 ? ' One that ends this soon can also be held back by the limit that the kiosk has for visitor emails.' : ''}${later}`, again);
+    if (state === 'failed') return say('failed', false, `Nothing confirmed that it was sent.${ended}${unread}${!unread && ms !== null && ms < 1000 ? ' One that ends this soon can also be held back by the limit that the kiosk has for visitor emails.' : ''}${later}`, again);
     // the email starts only after the answer that the feedback is saved (feedback/routes.js). After an error that answer can
     // still come, when the visitor sends the same again (feedback/openSignOffs.js), and the note about its email can get lost
     if (!state && f.outcome === 'save_unknown') return say('not-started', null, `None was sent, because the visitor was not told that the feedback is saved.${later}`, again);
@@ -333,7 +345,7 @@ async function treeLine({ run, now: clockNow = Date.now, wall = wallNow, setting
 // when it was asked for already
 async function now(trace, { run, record, now: clockNow = Date.now, wall = wallNow, settings = treeSettings, systemAdmin = false, failed = () => {} }) {
     const saved = saveState(trace), nowMs = clockNow(), arrived = +trace.received_at, savedAt = trace.committed_at ? +trace.committed_at : arrived;
-    const facts = { id: triedOf(trace), now: nowMs, saved, outcome: trace.outcome, savedAt, from: arrived, systemAdmin, record: { state: 'unread' }, email: { state: trace.email_state, ms: trace.email_ms ?? null, sentAt: null, stored: false } };
+    const facts = { id: triedOf(trace), now: nowMs, saved, outcome: trace.outcome, savedAt, from: arrived, systemAdmin, record: { state: 'unread' }, email: { state: trace.email_state, ms: trace.email_ms ?? null, why: null, sentAt: null, stored: false } };
     if (saved !== 'saved') return { leaf: leafNow(facts), email: emailNow(facts) };
 
     let timer;
@@ -351,8 +363,9 @@ async function now(trace, { run, record, now: clockNow = Date.now, wall = wallNo
         // why the record is gone is asked as soon as that is known, whatever the other parts take
         const why = async () => { const rows = await mine; return !rows || isThere(rows) ? [null, null, null] : Promise.all([part(() => run(KEPT_SQL, [id])), part(() => run(DELETED_SQL, [since, id])), part(() => run(RUNS_SQL, [since]))]); };
         const mails = () => (['sent', 'none'].includes(trace.email_state) ? [] : run(RESENT_SQL, [since, id])); // else staff cannot send it again
-        const [rows, texts, leaves, bare, [kept, audit, runs], resent] = await Promise.all([mine, id ? part(() => run(TEXTS_SQL, [[id]])) : null, newest, tree && part(() => isBare(tree, newest, settings.count)), why(), id ? part(async () => mails()) : null]);
+        const [words, rows, texts, leaves, bare, [kept, audit, runs], resent] = await Promise.all([part(() => emailWhy.read(run, [trace])), mine, id ? part(() => run(TEXTS_SQL, [[id]])) : null, newest, tree && part(() => isBare(tree, newest, settings.count)), why(), id ? part(async () => mails()) : null]);
         const row = rows && rows[0], there = isThere(rows);
+        Object.assign(facts.email, words ? { why: words.get(trace.id) ?? null } : { whyUnread: true });
         const times = (one) => audit && audit.filter((a) => (a.action === 'DELETE_FEEDBACK') === one).map((a) => +a.created_at);
         const loads = ['2d', '3d'].filter((kind) => trace[`wall${kind}_at`]).map((kind) => ({ kind, at: +trace[`wall${kind}_at`] })).sort((a, b) => a.at - b.at);
         const is = there && texts ? drawn(row.comment, texts[0]) : there && drawn(row.comment, null) === false ? false : undefined;
