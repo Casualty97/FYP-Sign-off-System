@@ -2203,11 +2203,11 @@ function miFileHistory(extra, inc) {
 // below or the panel say, and none of them guesses
 // Nothing is left to do about the fault, but a visitor whose email failed in that time can still wait for it. The list behind "Needs you" goes back 7 days (DAYS in backend/features/trace/emailsLeft.js)
 function miMailsLeft(inc, extra) {
-    const { emailsFailed = 0, emailsLater = 0, emailsUnread = 0 } = (extra.file && extra.file.impact && extra.file.impact.during) || {}, n = emailsFailed - emailsLater;
+    const met = (extra.file && extra.file.impact) || {}, { emailsFailed = 0, emailsLater = 0, emailsGone = 0, emailsUnread = 0 } = met.during || {}, n = emailsFailed - emailsLater - emailsGone;
     if (!(n > 0) || inc.test || inc.detector === 'test') return '';
     if (emailsUnread) return ' Whether the visitor emails that failed then went out later could not be read.';
     return ' ' + (n === 1 ? '1 visitor email that failed then has' : n + ' visitor emails that failed then have') + ' no later one on record.'
-        + (Date.now() - miMs(inc.opened_at) < 7 * 86400000 ? ' The ones that can still be sent stand under "Needs you" on the Dashboard.' : '');
+        + (Date.now() - miMs(met.from) < 7 * 86400000 ? ' The ones that can still be sent stand under "Needs you" on the Dashboard.' : '');
 }
 function miFileShort(key, inc, extra, end) {
     const done = miDone(inc), test = inc.test || inc.detector === 'test', over = !done && !test ? miOver(inc) : '', false0 = inc.verdict === 'false-alarm';

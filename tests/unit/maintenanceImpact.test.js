@@ -63,6 +63,7 @@ test('submissions are counted by what happened to them', () => {
     assert.deepEqual(impact.countJourneys([]), { received: 0, saved: 0, late: 0, answeredError: 0, limit: 0, failed: 0, unknown: 0, emailsSent: 0, emailsFailed: 0, emailsLater: 0, emailsUnknown: 0, answeredLater: 0, answeredUnread: 0, slowestMs: null, slowestAtLeast: false });
     // an email that went out later. null: none did, missing: not known
     const at = new Date(T0 + HOUR), saved = (outcome, more) => row(T0, outcome, { feedback_id: 9, ...more });
+    assert.deepEqual(((c) => [c.emailsFailed, c.emailsLater, c.emailsGone, c.emailsUnread])(impact.countJourneys([saved('saved', { email_state: 'failed', no_record: true }), saved('saved', { email_state: 'failed' })])), [2, 0, 1, 1], 'a record that is gone is not one that could not be read');
     const later = impact.countJourneys([saved('error', { emailed_at: at }), saved('error', { emailed_at: null }), saved('error'), saved('saved', { email_state: 'failed', emailed_at: at }), saved('saved', { email_state: 'failed', emailed_at: null }), saved('client_gone', { emailed_at: at }), saved('client_gone', { emailed_at: null })]);
     assert.deepEqual([later.answeredError, later.answeredLater, later.answeredUnread, later.emailsFailed, later.emailsLater, later.emailsSent, later.emailsUnknown, later.emailsUnread], [3, 1, 1, 2, 1, 1, 1, undefined]);
 });
