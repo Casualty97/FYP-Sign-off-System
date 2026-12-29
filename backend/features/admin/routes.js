@@ -1764,8 +1764,10 @@ function buildSuggestedActions(concerns, sentiment, byRules) {
 
     if (actions.length === 0) {
         actions.push({
-            title: 'Nothing to act on yet',
-            action: 'No common concern was found in the negative responses. The ratings are not read for this.', // <Jun Kai/>
+            // <Jun Kai start> says what was read: a low rating without words is a reason to act too
+            title: 'No common concern in the words of the answers',
+            action: 'Only the words were read, not the ratings. A visitor who gave a low rating and wrote nothing is not counted here. The Feedback page shows the ratings.',
+            // <Jun Kai end>
             priority: 'Low'
         });
     }

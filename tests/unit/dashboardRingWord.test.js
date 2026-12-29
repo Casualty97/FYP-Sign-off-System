@@ -6,6 +6,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const vm = require('node:vm');
 
 const read = (...file) => fs.readFileSync(path.join(__dirname, '..', '..', 'frontend', 'admin', ...file), 'utf8');
 const css = read('admin.css').replace(/\/\*[\s\S]*?\*\//g, '');
@@ -44,5 +45,17 @@ test('beside a small ring the word is the first line of the list', () => {
 
 test('the word is never smaller than in a large ring', () => {
     assert.ok(Number.parseFloat(inSmall('.wg-rings-mid span', 'font-size')) >= Number(/\.wg-rings-mid span \{ font-size: (\d+)px/.exec(css)[1]));
+});
+
+test('"Without email" does not say that the visitor left none: the clean up deletes emails too (retention.js)', async () => {
+    const context = vm.createContext({
+        window: { matchMedia: () => ({ matches: true }) }, console, setTimeout, performance, AbortSignal, uiIcon: () => '', escapeHtmlSafe: String,
+        fetch: async () => ({ ok: true, status: 200, json: async () => ({ success: true, stats: { withEmail: 3, withoutEmail: 1 } }) })
+    });
+    vm.runInContext(read('js', 'dashboardWidgets.js') + '\nthis.widgets = dashboardWidgets;', context);
+    await context.widgets.load(['feedback']);
+    const html = context.widgets.html({ type: 'breakdown', size: 'M' }, { w: 540, h: 260 }, 'Feedback breakdown');
+    const tips = [...new Set([...html.matchAll(/data-tip="([^"]*)"/g)].map((m) => m[1]))].sort();
+    assert.deepEqual(tips, ['1 without email, 25%|No email address was left, or it was deleted at the end of its keep time', '3 with email, 75%|Feedback whose email address is still kept']);
 });
 // <Jun Kai end>

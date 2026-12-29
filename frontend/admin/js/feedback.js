@@ -102,7 +102,7 @@ function filterFeedbackData() {
                 item.date ? new Date(item.date).toLocaleString('en-SG', { timeZone: 'Asia/Singapore' }) : ''
             ].join(' ').toLowerCase();
             
-            matches = matches && (searchableText.includes(searchTerm) || Number(item.id) === submissionNumber(searchTerm)); // <Jun Kai/> or its number
+            matches = matches && (searchableText.includes(searchTerm) || Number(item.id) === submissionNumber(searchTerm) || submissionRatingFound(item, searchTerm)); // <Jun Kai/> or its number, or its rating in words
         }
         
         // Date range filter — boundaries computed in Singapore time
@@ -213,10 +213,11 @@ function getFeedbackAnswerPreview(feedback) {
         ? textAnswers
         : answers
             .filter(answer => answer && String(answer.answer_value || answer.option_label || '').trim() !== '')
+            .filter(answer => String(answer.question_type || '').toLowerCase() !== 'rating') // <Jun Kai/> a bare 4 is no text
             .map(answer => String(answer.option_label || answer.answer_value).trim());
 
     if (values.length === 0) {
-        return null;
+        return submissionRating(feedback) || null; // <Jun Kai/> in words (submissionList.js)
     }
 
     const preview = values.join(' | ');

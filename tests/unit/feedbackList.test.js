@@ -11,10 +11,12 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const Module = require('node:module');
+const { DatabaseSync } = require('node:sqlite');
 
 let asked = [];
 let answer = () => [];
-const pool = { on() {}, getConnection() {}, promise: () => ({ query: async (sql, params) => { asked.push({ sql, params }); return [await answer(sql, params, asked.length)]; } }) };
+let sure = () => [{ sure_after: 1800000000 }]; // the time from which a rating is sure. It is asked first, and only it may fail
+const pool = { on() {}, getConnection() {}, promise: () => ({ query: async (sql, params) => { if (/schema_migrations/.test(sql)) return [await sure(sql)]; asked.push({ sql, params }); return [await answer(sql, params, asked.length)]; } }) };
 const load = Module._load;
 Module._load = function (request, ...rest) { return request === 'mysql2' ? { createPool: () => pool } : load.call(this, request, ...rest); };
 const { list } = require('../../backend/features/admin/feedbackList');
@@ -75,8 +77,55 @@ test('only the Feedback page gets the notes of the admins, and each page only it
     answer = () => [];
     for (const [archived, notes, kind] of [[false, true, 'not_archived'], [true, false, 'archived']]) {
         await ask(archived);
-        assert.deepEqual([/admin_notes/.test(asked[0].sql), asked[0].params], [notes, [kind]]);
+        assert.deepEqual([/admin_notes/.test(asked[0].sql), asked[0].params], [notes, [1800000000, kind]]);
     }
+});
+
+test('a rating is sure only after the time that the database gives, and without that time none is, while the list still loads', async (t) => {
+    const before = sure, warn = t.mock.method(console, 'warn', () => {});
+    let sql = '';
+    answer = (text, params) => (isList(text) ? [{ id: 1, rating_sure: params[0] === null ? 0 : 1 }] : [reply(1, 'typed')]);
+    try {
+        // the migration is not there, its row has no time, the table cannot be read
+        for (const [gives, time, warned] of [[() => [], null, 0], [() => [{ sure_after: null }], null, 0], [() => { throw new Error('stand in'); }, null, 1], [(text) => { sql = plain(text); return [{ sure_after: 1766800000 }]; }, 1766800000, 0]]) for (const archived of [false, true]) {
+            sure = gives;
+            warn.mock.resetCalls();
+            const { status, body } = await ask(archived);
+            assert.deepEqual([status, asked[0].params[0], body.feedback[0].rating_sure, warn.mock.callCount()], [200, time, time === null ? 0 : 1, warned]);
+        }
+    } finally { sure = before; }
+    // both times are moments and no texts, and a sign off without a time is not sure
+    assert.match(plain(asked[0].sql), /COALESCE\(UNIX_TIMESTAMP\(f\.created_at\) > \?, 0\) AS rating_sure/);
+    const name = /m\.name = '([^']+)'/.exec(sql)[1];
+    assert.ok(fs.existsSync(path.join(__dirname, '..', '..', 'database', 'migrations', name)), `${name} is a migration`);
+
+    // the statement itself on small databases, where a time is its number of seconds
+    const REPAIR = Date.parse('2026-12-26T23:15:41+08:00') / 1000, DAY = 86400, at = REPAIR + 5 * DAY;
+    const from = ({ time = at, first = time - 20, accounts = [[1, time - 30]], signOffs = [] }) => {
+        const lite = new DatabaseSync(':memory:');
+        lite.function('UNIX_TIMESTAMP', (value) => value);
+        lite.exec('CREATE TABLE schema_migrations (name TEXT, applied_at INTEGER); CREATE TABLE admin_users (id INTEGER, created_at INTEGER); CREATE TABLE feedback (created_at INTEGER)');
+        for (const [table, rows] of [['schema_migrations', [['001_device_heartbeats.sql', first], [name, time]]], ['admin_users', accounts], ['feedback', signOffs.map((one) => [one])]]) {
+            for (const row of rows) lite.prepare(`INSERT INTO ${table} VALUES (${row.map(() => '?').join()})`).run(...row);
+        }
+        const row = lite.prepare(sql).get();
+        return row.sure_after === null ? null : row.sure_after - time;
+    };
+    for (const [world, gives, words] of [
+        [{}, 0, 'a new installation'],
+        [{ signOffs: [at + 1] }, 0, 'and its first visitor'],
+        [{ first: at - 600, accounts: [[1, at - 600]] }, 0, 'an installation of ten minutes'],
+        [{ first: at - 601 }, DAY, 'the first migration is older'],
+        [{ accounts: [[1, at - 601]] }, DAY, 'an old kiosk that took every migration in one go, also when its old sign offs are gone'],
+        [{ accounts: [[2, at - 30]] }, DAY, 'the first account is gone'],
+        [{ accounts: [[1, null]] }, DAY, 'the first account has no time'],
+        [{ accounts: [[1, at + 1]] }, DAY, 'the first account was made again later'],
+        [{ signOffs: [at, at + 5] }, DAY, 'a sign off in the second of 027'],
+        [{ signOffs: [at - 90 * DAY] }, DAY, 'old sign offs in a new database'],
+        [{ time: REPAIR, first: 0 }, DAY, 'a kiosk in use, and the moment of the repair'],
+        [{ time: REPAIR - 1, first: 0 }, null, 'a time before the repair is a wrong clock'],
+        [{ time: REPAIR - 500 * DAY }, 0, 'a new installation needs no right clock']
+    ]) assert.equal(from(world), gives, words);
 });
 
 // ---- the page: the real scripts of both pages on a stand in page
@@ -90,7 +139,7 @@ function openPage(key, side = null) {
         console: { log() {}, error() {}, debug() {} }, setTimeout: () => 0, clearTimeout() {}, sessionStorage: { getItem: () => 'system_admin' },
         document: { getElementById: (id) => (id === `${key}-panel` ? side : /^archive-delete-panel$/.test(id) ? { hidden: true } : el(id)), querySelectorAll: () => [], querySelector: () => null, addEventListener() {} },
         fetch: (url) => new Promise((resolve, reject) => calls.push({ url, answer: (body, status = 200) => resolve({ ok: status < 400, status, json: async () => body }), fail: () => reject(new TypeError('Failed to fetch')) })),
-        showNotification: (text) => notes.push(text), adminAiAllows: () => false, getFeedbackAnswerPreview: () => '', closeArchiveDeletePanel() {}, compareValues: () => 0,
+        showNotification: (text) => notes.push(text), adminAiAllows: () => false, formatAnswer: (text) => text, closeArchiveDeletePanel() {}, compareValues: () => 0,
         escapeHtmlSafe: (text) => String(text), uiIcon: () => '', updateEncryptionButtons() {}, updateArchiveEncryptionButtons() {}, updateArchiveSelectionCount() {}, deleteFeedback() {}
     });
     context.window = context;
@@ -286,5 +335,75 @@ for (const key of ['feedback', 'archive']) {
         const done = page.load(); page.calls[0].answer({ success: true, feedback: some }); await done;
         assert.equal(page.run(`Object.keys(${map}).length`), 0);
     });
+
+    test(`${key} page: a rating stands there as a rating and never as typed feedback, and says when it is not sure`, async () => {
+        const side = { hidden: true, innerHTML: '', contains: () => false, querySelector: () => ({ scrollTop: 0 }) }, page = openPage(key, side);
+        page.run("escapeHtmlSafe = (text) => String(text).split('<').join('&lt;')");
+        const words = (html) => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+        const [rate, text, topic, old] = ['rating', 'text', 'choice', null].map((question_type) => (answer_value) => ({ question_text: 'Q', question_type, answer_value, option_label: null }));
+        const show = async (question_answers, rating_sure) => {
+            const done = page.load();
+            page.calls.at(-1).answer({ success: true, feedback: [{ ...some[0], question_answers, rating_sure }] }); await done;
+            page.run(`${key}View.open(1)`);
+            const [typed, answers] = [/Typed feedback<\/h4>([^]*?)<\/section>/, /Questions and answers<\/h4>([^]*?)<\/section>/].map((part) => words(part.exec(side.innerHTML)[1]));
+            const [, why, cell] = /col-typed"( title="An older kiosk page [^"]*")?>([^]*?)<\/td>/.exec(page.el(`${key}-table-body`).innerHTML);
+            return { row: words(cell), why: Boolean(why), typed, answers };
+        };
+        for (const [answers, sure, row, typed] of [
+            // the panel says what was typed under Typed feedback, and everything else under its question
+            [[rate('4')], 1, 'Rated 4 of 5 1 answer', 'No typed feedback'],
+            [[text('4')], 1, '4 1 answer', '4'], // a visitor typed it
+            [[rate('1'), text('Fun')], 1, 'Fun 2 answers, rated 1 of 5', 'Fun'],
+            [[rate('4'), topic('Energy')], 1, 'Energy 2 answers, rated 4 of 5', 'No typed feedback'],
+            [[topic('Energy')], 1, 'Energy 1 answer', 'No typed feedback'],
+            [[text(' '), topic('Energy')], 1, 'Energy 2 answers', 'No typed feedback'],
+            [[text('Fun'), topic('Energy')], 1, 'Fun 2 answers', 'Fun'],
+            [[rate('5'), rate('2')], 1, 'Lowest rating 2 of 5 2 answers', 'No typed feedback'],
+            [[rate('5'), rate('2'), text('Fun')], 1, 'Fun 3 answers, lowest rating 2 of 5', 'Fun'],
+            [[rate('7')], 1, 'Rated 7 1 answer', 'No typed feedback'], // the kiosk has no such button: no end of a scale is made up
+            [[rate('4<b>')], 1, 'Rated 4&lt;b> 1 answer', 'No typed feedback'],
+            [[rate('4<b>'), text('Fun')], 1, 'Fun 2 answers, rated 4&lt;b>', 'Fun'],
+            [[rate('7'), rate('2')], 1, '2 ratings 2 answers', 'No typed feedback'],
+            [[old('4')], 1, '4 1 answer', 'No typed feedback'], // nothing says that it is a rating
+            [[rate('')], 1, 'No typed feedback 1 answer', 'No typed feedback'],
+            [[], 0, 'No typed feedback', 'No typed feedback'],
+            [[rate('4')], 0, 'Rated 4 of 5? 1 answer', 'No typed feedback'],
+            [[rate('4'), rate('2')], 0, 'Lowest rating 2 of 5? 2 answers', 'No typed feedback'],
+            [[rate('7'), rate('2')], 0, '2 ratings 2 answers', 'No typed feedback'],
+            [[rate('1'), text('Fun')], 0, 'Fun 2 answers, rated 1 of 5?', 'Fun']
+        ]) {
+            const seen = await show(answers, sure);
+            assert.deepEqual([seen.row, seen.typed, /not sure/.test(seen.answers), seen.why], [row, typed, !sure && answers.some((one) => one.question_type === 'rating'), /\?/.test(row)], JSON.stringify(answers));
+        }
+        assert.equal((await show([rate('1'), text('Fun')], 1)).answers, 'Q Rated 1 of 5 Q Fun');
+        assert.equal((await show([rate('1'), text('Fun')], 0)).answers, 'Q Rated 1 of 5 (not sure) An older kiosk page could send the rating of the visitor before, and nothing shows that this sign off came from a newer page. Q Fun');
+        assert.equal((await show([rate('4<b>')], 1)).answers, 'Q Rated 4&lt;b>');
+        assert.equal((await show([rate(''), rate(' ')], 0)).answers, 'Q No answer Q No answer');
+        // a server that says nothing about it, or something else than yes
+        for (const sure of [undefined, null, 0, '0', '', 'yes']) assert.equal((await show([rate('4')], sure)).row, 'Rated 4 of 5? 1 answer', String(sure));
+    });
+
+    test(`${key} page: the search finds a rating as the list says it, and a number finds what it always found`, async () => {
+        const page = openPage(key), [rate, text] = ['rating', 'text'].map((question_type) => (answer_value) => ({ question_text: 'Q', question_type, answer_value, option_label: null }));
+        const feedback = [['Ada', 1, rate('1')], ['Ben', 0, rate('1'), text('Fun')], ['Cy', 0, rate('5'), rate('2')], ['Dee', 1, text('5')], ['Eve', 1, rate('10')], ['Ted', 1, text('Nothing')], ['Fay', 1, rate('7'), rate('2')]]
+            .map(([name, rating_sure, ...question_answers], i) => ({ id: 101 + i, name, rating_sure, question_answers, pledge: '', date: '2026-12-02 08:00:00' }));
+        const done = page.load(); page.calls.at(-1).answer({ success: true, feedback }); await done;
+        for (const [word, names] of [
+            ['rated 1', 'Ada Ben'], ['Rated 1 of 5', 'Ada Ben'], ['1 of 5', 'Ada Ben'], ['Rated 1 of 5?', 'Ben'], ['rated 1?', 'Ben'], ['rated 10', 'Eve'], ['rated 5', ''], ['rated', 'Ada Ben Eve'],
+            ['Lowest rating 2 of 5?', 'Cy'], ['lowest', 'Cy'], ['2 ratings', 'Fay'],
+            ['ted', 'Ted'], ['rat', ''], ['nothing?', ''], ['fun', 'Ben'], // a part of a word is no rating
+            ['5', 'Cy Dee'], ['10', 'Eve'], ['7', 'Fay'], ['5?', ''], ['1 5', ''], ['3', '']
+        ]) {
+            page.type(word);
+            assert.equal([...page.el(`${key}-table-body`).innerHTML.matchAll(/<b title="([^"]+)">/g)].map((one) => one[1]).join(' '), names, word);
+        }
+    });
 }
+
+test('"of 5" is the end of the buttons on the page of the visitor', () => {
+    const buttons = /\[([\d, ]+)\]\.map\(star/.exec(fs.readFileSync(path.join(__dirname, '..', '..', 'frontend', 'feedback', 'js', 'questions.js'), 'utf8'))[1].split(',').map(Number);
+    const page = openPage('feedback'), says = (value) => page.run(`submissionRated('${value}')`);
+    assert.deepEqual(buttons.map(says), buttons.map((value) => `${value} of ${buttons.at(-1)}`));
+    assert.deepEqual([buttons[0] - 1, buttons.at(-1) + 1].map(says), [String(buttons[0] - 1), String(buttons.at(-1) + 1)]);
+});
 // <Jun Kai end>

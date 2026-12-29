@@ -51,7 +51,7 @@ The Visitors widget counts two things and its words say which: the visitors who 
 
 Feedback today, This month, Feedback trends, Leaves, Pledges and Daily leaves and pledges use one rule: a sign off counts on the day it was made, in Singapore time. It still counts after its feedback was archived, and after it was deleted, because the table deleted_record_counts keeps how many records of a day were deleted. The visitor number of the kiosk follows the same rule. Before 26 Dec 2026 these widgets left out archived feedback, so the curve of the year dropped to 0 for a month whose feedback had moved to Archived Feedback.
 
-These count something else on purpose: the Feedback page lists what is not archived, so its "This month" can show fewer rows than the widget. Feedback breakdown, Visitors, Journey Passport and Most stamps also leave out archived feedback.
+These count something else on purpose: the Feedback page lists what is not archived, so its "This month" can show fewer rows than the widget. Feedback breakdown, Visitors, Journey Passport and Most stamps also leave out archived feedback. "Without email" in Feedback breakdown also counts the temporary sign offs whose email the clean up deleted after its days, and its tip says so.
 
 **The intervention alerts** (getInterventionAlerts in backend/features/admin/routes.js, numbers from backend/features/admin/alertCounts.js, tests in tests/unit/alertCounts.test.js)
 

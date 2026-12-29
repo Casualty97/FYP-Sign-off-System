@@ -481,7 +481,8 @@ const dashboardWidgets = (function () {
                 if (state) return instead(state, 'The feedback breakdown');
                 const stats = got('feedback').value, withEmail = count(stats.withEmail), without = count(stats.withoutEmail), total = withEmail + without;
                 const share = (n) => (total ? Math.round((n / total) * 100) : 0) + '%';
-                const tips = [num(withEmail) + ' with email, ' + share(withEmail) + '|Feedback that left an email address', num(without) + ' without email, ' + share(without) + '|Feedback with no email address'];
+                // retention.js empties the email of a temporary sign off after its days, so "without" is not only who left none
+                const tips = [num(withEmail) + ' with email, ' + share(withEmail) + '|Feedback whose email address is still kept', num(without) + ' without email, ' + share(without) + '|No email address was left, or it was deleted at the end of its keep time'];
                 const drawing = ring(total ? (withEmail / total) * 100 : 0, '<strong>' + num(total) + '</strong><span>submissions</span>', tips);
                 if (it.size === 'S') return '<div class="wg-row is-centre">' + drawing + '</div>';
                 return '<div class="wg-row">' + drawing + legend([['With email', 'tone', num(withEmail), tips[0]], ['Without email', 'well', num(without), tips[1]]]) + '</div>';
