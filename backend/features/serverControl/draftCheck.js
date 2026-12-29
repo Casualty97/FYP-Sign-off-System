@@ -6,12 +6,18 @@
 const control = require('./control');
 const policies = require('./policies');
 const openState = require('./openState');
+const policyChanges = require('./policyChanges');
 
 // change: { kind: 'save', id (none for a new policy), policy } | { kind: 'toggle', id, is_active } | { kind: 'delete', id }
 // | { kind: 'enable-all' } | { kind: 'disable-all' } | { kind: 'default-order' } | { kind: 'order', ids } | { kind: 'mode', mode: 'auto' or 'manual' }.
-// Answers { list, policy } or { status, error }.
+// { kind: 'undo', id } puts the list from before the newest save back (policyChanges.undo), id: the number of that save.
+// Answers { list, policy, undo } or { status, error }.
 function draft(saved, change) {
     const kind = change && change.kind;
+    if (kind === 'undo') {
+        const { status, error, change: save } = policyChanges.undoable(Number(change.id), saved);
+        return error ? { status, error } : { list: save.before, undo: policyChanges.takesBack(save) };
+    }
     const hasId = change && change.id !== undefined && change.id !== null && change.id !== '';
     const index = hasId ? saved.findIndex((p) => p.id === Number(change.id)) : -1;
     if (hasId && index === -1) return { status: 404, error: 'Policy not found' };
@@ -32,7 +38,7 @@ function draft(saved, change) {
         const list = change.ids.map((one) => saved.find((p) => p.id === Number(one)));
         if (!list.includes(undefined)) return { list };
     }
-    return { status: 400, error: 'kind must be save, toggle, delete, enable-all, disable-all, default-order, order (with every id) or mode' };
+    return { status: 400, error: 'kind must be save, toggle, delete, enable-all, disable-all, default-order, order (with every id), mode or undo' };
 }
 
 // Open periods per day for the next `days` days, back to back parts joined. null while no policy holds the kiosk to
@@ -82,6 +88,7 @@ function check(change, { now = new Date(), work = {}, saved = null } = {}) {
         newlyEndless: after.open && Boolean(after.why) && !(before.open && before.why), // nothing closes the kiosk any more
         closedByAdmin: built.mode ? control.readModeConfig().kioskClosed || null : null,
         beatenBy: built.policy ? policies.beatenBy(built.list, built.policy, now) : [],
+        ...(built.undo && { undo: { ...built.undo, opensAt: before.opensAt } }), // what goes, and when the hours of now open the kiosk
         days: next === 'auto' ? openDays(built.list, now, work) : null
     };
 }
