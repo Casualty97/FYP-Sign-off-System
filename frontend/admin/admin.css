@@ -10152,6 +10152,15 @@ html[data-theme="dark"] {
 .wg-glyph { display: grid; place-items: center; flex: 0 0 auto; width: 26px; height: 26px; border-radius: 8px; background: color-mix(in srgb, var(--tone) 14%, transparent); color: var(--tone); }
 .wg-label { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; min-width: 0; overflow: hidden; line-height: 1.06; font-size: 12.5px; font-weight: 650; color: var(--wg-soft); }
 .wg-top-end { display: flex; align-items: center; margin-left: auto; flex: 0 0 auto; }
+/* <Jun Kai start> */
+/* the time of old numbers under the name of a small card: one line of each takes the room of the row above and its margin */
+.wg-top.is-under { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 1px 7px; height: auto; margin-bottom: 3px; }
+.wg-top.is-under .wg-glyph { grid-row: 1 / 3; align-self: start; }
+.wg-top.is-under .wg-top-end { margin-left: 0; }
+.wg-top.is-under .wg-tag { line-height: 14px; }
+.wg-top.is-bare { grid-template-columns: minmax(0, 1fr); }
+.wg-top.is-bare .wg-glyph { display: none; }
+/* <Jun Kai end> */
 .wg-body { position: relative; display: flex; flex-direction: column; flex: 1; min-height: 0; animation: wg-in 0.28s ease-out; }
 @keyframes wg-in { from { opacity: 0; } to { opacity: 1; } }
 /* what a widget says while its numbers load, when there is nothing to show, or when they could not be read */
