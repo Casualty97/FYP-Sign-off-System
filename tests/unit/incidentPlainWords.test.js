@@ -36,6 +36,9 @@ test('a database that came and went, or still does, says how often and how long 
     assert.match(tiles(one()), /^\S+ Down ?, Did not answer 7 times about 3 min together, Since [^,]+$/);
     assert.match(tiles(one(over, until)), /, Since [^,]+, Until [^,]+$/);
     assert.equal(said(row(one())).flag, 'database comes and goes: it did not answer 7 times, about 3 min together');
+    // nothing proves how long
+    assert.match(tiles(one(over, { ...until, awaySeconds: 0 })), /Did not answer 7 times how long is not known,/);
+    assert.match(said(row(one(over, { ...until, awaySeconds: 0 }))).flag, /it did not answer 7 times, how long is not known$/);
     assert.match(said(row(one(over, until))).flag, /^database came and went until .+: it did not answer 7 times, about 3 min together$/);
 });
 

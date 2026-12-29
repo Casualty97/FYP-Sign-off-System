@@ -32,7 +32,7 @@ function createDatabaseWatch({ ask, onDown, onBack, now = () => performance.now(
     // missedAt: the newest failed question. near: stretches of failed questions with less than a minute between them, and chain: the
     // outage they become when it is the third one. repeats: it comes and goes. toldAt and backAt: when onDown and onBack were called last
     const state = {
-        on: false, timer: null, down: false, failedAt: null, good: 0, askedAt: null, known: false, goodAt: null, failing: null, outage: null,
+        on: false, timer: null, down: false, failedAt: null, good: 0, askedAt: null, known: false, failing: null, outage: null,
         missedAt: null, near: 0, chain: null, repeats: false, toldAt: null, longAt: null, backAt: null, pathFailedAt: null, workedAt: null
     };
 
@@ -82,8 +82,7 @@ function createDatabaseWatch({ ask, onDown, onBack, now = () => performance.now(
         if (!state.on) return;
         if (said.answers === true) {
             Object.assign(state, { failedAt: null, good: state.good + 1 });
-            if (state.good === 1) state.goodAt = at;
-            if (state.good === BACK_AFTER || !state.down) both().forEach((outage) => answered(outage, state.goodAt));
+            both().forEach((outage) => answered(outage, now())); // it worked now, also when the next question fails again
             const quiet = !state.repeats || at - state.missedAt >= QUIET_MS;
             if (state.down && state.good >= BACK_AFTER && quiet) {
                 state.down = false;
@@ -93,11 +92,11 @@ function createDatabaseWatch({ ask, onDown, onBack, now = () => performance.now(
             }
             if (!state.down) Object.assign(state, { failing: null, known: true });
         } else {
-            if (!state.down && state.failedAt === null) {
+            if (state.failedAt === null) {
                 state.near = state.missedAt !== null && at - state.missedAt < QUIET_MS ? state.near + 1 : 1;
-                state.repeats = state.near >= HICCUPS || (state.backAt !== null && at - state.backAt < REPEAT_MS);
-                state.failing = begin();
-                if (state.near === 1 || !state.chain) state.chain = begin();
+                state.repeats = (state.down && state.repeats) || state.near >= HICCUPS || (state.backAt !== null && at - state.backAt < REPEAT_MS);
+                if (!state.down) state.failing = begin();
+                if (!state.down && (state.near === 1 || !state.chain)) state.chain = begin();
             }
             if (state.workedAt >= state.missedAt) both().filter(goesOn).forEach(doubt);
             Object.assign(state, { good: 0, missedAt: at });
@@ -146,8 +145,7 @@ function createDatabaseWatch({ ask, onDown, onBack, now = () => performance.now(
     // outage. This failed question begins a new one. With a good answer in between the question said the same as the path check
     function doubt(outage) {
         const last = lastOf(outage);
-        if (state.good) last[1] = state.goodAt;
-        else if (state.pathFailedAt > last[0]) last[1] = state.pathFailedAt;
+        if (state.pathFailedAt > last[0]) last[1] = state.pathFailedAt;
         else outage.stretches.pop();
     }
 

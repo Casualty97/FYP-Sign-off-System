@@ -608,7 +608,7 @@ function miFlag(inc) {
         const still = inc.closing && inc.closing.stillDown;
         // the check knows more than that nothing answered, for example that the server cannot be reached
         if (inc.subject === 'email' && e.summary) return ['mail', miLower(miNoStop(incidentText(String(e.summary)))), runs > 1 ? runs + ' failed checks in a row' : ''].filter(Boolean).join(', ');
-        if (incidentIsNumber(e.times)) return name + (e.until ? ' came and went until ' + miClock(e.until) : ' comes and goes') + ': it did not answer ' + e.times + ' times, about ' + incidentShort(e.awaySeconds) + ' together';
+        if (incidentIsNumber(e.times)) return name + (e.until ? ' came and went until ' + miClock(e.until) : ' comes and goes') + ': it did not answer ' + e.times + ' times, ' + (e.awaySeconds ? 'about ' + incidentShort(e.awaySeconds) + ' together' : 'how long is not known');
         // how long is not known for these two: nobody saw the end, or the checks paused in the middle
         if (e.until && e.endKnown === false) return name + ' did not answer, ' + (runs > 1 ? runs + ' failed checks in a row, the last ' : 'one failed check ') + miAt(e.until);
         if (e.until && still) return name + ' did not answer' + (still.since ? ' ' + miAt(still.since) : '') + ', and answered again ' + miAt(e.until);

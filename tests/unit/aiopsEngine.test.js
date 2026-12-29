@@ -61,6 +61,7 @@ function setup(world = {}, overrides = {}, from = START) {
             }
             if (w.sql) w.sql.push(sql);
             if (/FROM feedback/.test(sql)) return w.savesError ? callback(w.savesError === 'refused' ? refused() : new Error(w.savesError)) : callback(null, (w.saves || []).filter((at) => at > +params[0] && at < +params[1]).map((at) => ({ created_at: new Date(at) })));
+            if (/FROM submission_traces WHERE received_at >/.test(sql)) return w.lostError ? callback(new Error(w.lostError)) : callback(null, (w.lost || []).filter((row) => row.at > +params[0] && row.at < +params[1] && !(row.outcome === 'daily_limit' && /<> 'daily_limit'/.test(sql))).map((row) => ({ outcome: 'error', feedback_id: null, save_ms: 5, ...row, received_at: new Date(row.at) })));
             if (w.samplesError) return callback(new Error(w.samplesError));
             if (w.newest && /AS readAt/.test(sql)) return callback(null, [w.newest(t)]);
             if (w.samples && /INTERVAL 1 DAY ORDER BY/.test(sql)) return callback(null, w.samples(t)); // the last 24 h of samples
@@ -521,6 +522,60 @@ test('a database that came and went: of a time with a sign off in it only the pa
     });
 });
 
+test('a short part of an outage counts when a sign off in it was not saved, and without one it does not', async (t) => {
+    // the saved ones at 12, 30 and 55 s cut the outage from 5 to 65 s. From a lost one to a saved one half of the time counts. lost: the others, in seconds. left: the parts that stay
+    for (const [what, lost, left] of [
+        ['none was lost', [], null],
+        ['one was refused in the second part', [{ at: 20 }], [[16.5, 25]]],
+        ['two in the second and one in the third', [{ at: 17 }, { at: 24 }, { at: 40 }], [[15, 27], [35.5, 47.5]]],
+        ['one in the first and one in the last', [{ at: 8 }, { at: 60 }], [[5, 10], [58, 65]]],
+        ['the visitor left before the end of a save that failed', [{ at: 20, outcome: 'client_gone' }], [[16.5, 25]]],
+        ['nobody saw how it ended', [{ at: 20, outcome: 'client_gone', save_ms: null }], null],
+        ['one over the daily limit was answered as it should be', [{ at: 20, outcome: 'daily_limit' }], null],
+        ['they cannot be read', 'the table is damaged', null]
+    ]) for (const times of [1, 2]) {
+        const box = withOutage(), { s } = box;
+        t.after(s.cleanup);
+        await quietly(async () => {
+            await s.minutes(6);
+            const t0 = s.now(), S = 1000;
+            s.world.saves = [12, 30, 55].map((x) => t0 + x * S);
+            if (typeof lost === 'string') s.world.lostError = lost;
+            else s.world.lost = lost.map((row) => ({ ...row, at: t0 + row.at * S }));
+            box.outage = sawOutage(t0, 5, 65, { times });
+            await s.minutes(2);
+            const [row] = await s.store.list({ status: 'all' }), name = `${what}, ${times}`;
+            if (!left) return assert.equal(row, undefined, name);
+            const closing = (await s.store.events(row.id)).at(-1).detail, parts = closing.stretches || [[Date.parse(row.opened_at), Date.parse(row.resolved_at)]];
+            assert.deepEqual(parts.map((part) => part.map((x) => (x - t0) / S)), left, name);
+        });
+    }
+});
+
+test('an open incident of a database that came and went is closed also when nothing proves how long it was away, and its own times are not counted', async (t) => {
+    for (const lost of [[], [35]]) await quietly(async () => {
+        const box = withOutage(), { s } = box;
+        t.after(s.cleanup);
+        await s.minutes(6);
+        const t0 = s.now(), S = 1000, stretches = [[t0 + 5 * S, t0 + 25 * S], [t0 + 30 * S, t0 + 50 * S], [t0 + 62 * S, t0 + 80 * S]];
+        box.outage = sawOutage(t0, 5, null, { times: 3, repeats: true, stretches });
+        s.world.dbDown = true;
+        await failMinutes(s, 1);
+        s.world.dbDown = false;
+        await s.minutes(1);
+        assert.deepEqual((await told(s)).map((i) => i[2]), ['Database comes and goes']);
+        s.world.saves = [12, 20, 40, 70].map((x) => t0 + x * S);
+        s.world.lost = lost.map((x) => ({ at: t0 + x * S }));
+        box.outage = sawOutage(t0, 5, 80, { times: 3, stretches, awayMs: 58 * S });
+        await s.minutes(2);
+        const [row] = await s.store.list({ status: 'all' }), closing = (await s.store.events(row.id)).filter((e) => e.type === 'resolved').pop();
+        if (lost.length) return assert.deepEqual([row.status, row.title, closing.detail.stretches], ['resolved', 'Database down for less than a minute', [[t0 + 30 * S, t0 + 37.5 * S]]]);
+        assert.deepEqual([row.status, row.evidence.awaySeconds, closing.detail.stretches], ['resolved', 0, []]);
+        assert.match(row.explanation, /did not answer 3 separate times between .* Singapore time\. .*Sign offs were saved in between, so how long it was away is not known\./);
+        assert.doesNotMatch(row.explanation, /together for|could not be saved/);
+    });
+});
+
 test('sign offs that cannot be read are not known, so the incident does not say that none was saved', async (t) => {
     for (const times of [1, 2]) {
         const box = withOutage(), { s } = box;
@@ -788,6 +843,7 @@ test('one outage has one length: the question every 10 seconds tells its first a
     for (const [what, since, until, opened, resolved, title] of [
         ['both seen', 22, 188, 22, 188, 'Database down for 3 minutes'],
         ['a check failed before the first question did', 64, 188, 60, 188, 'Database down for 2 minutes'],
+        ['only the last check failed before it', 191, 215, 60, 215, 'Database down for 2 minutes'],
         ['it answered in between, before the last failed check', 22, 170, 22, 240, 'Database down for about 4 minutes'],
         ['another one, over before the checks failed', -200, -100, 60, 240, 'Database down for about 3 minutes'],
         ['a check passed after its first failed question', -20, 188, 60, 240, 'Database down for about 3 minutes'],

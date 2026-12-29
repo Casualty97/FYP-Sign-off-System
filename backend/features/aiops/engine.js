@@ -18,6 +18,7 @@ const verifyFix = require('./verifyFix');
 const outageTracker = require('./outage');
 const { createFaultMail } = require('./faultMail');
 const { errorText, isHeld } = require('../../core/dbErrors');
+const { saveState } = require('../trace/saveState');
 const processes = require('./processes');
 
 const FIRST_TICK_DELAY_MS = 90 * 1000;
@@ -317,11 +318,13 @@ function createRunner(overrides = {}) {
     }
     function seenEnd(record) {
         const seen = seenOutage();
-        const began = seen && seen.since <= record.lastFailedAt && (seen.since >= record.since || seen.times > 1); // one that came and went began before the checks counted it
+        const began = seen && seen.since <= record.lastFailedAt + FIRST_ASK_MS && (seen.since >= record.since || seen.times > 1); // one that came and went began before the checks counted it
         return began && seen.until > record.lastFailedAt && seen.until <= record.until ? seen : null;
     }
     const LEFT_MS = 30 * 1000;
+    const FIRST_ASK_MS = 12 * 1000; // a check can fail so long before the first question does
     const LAST_ASK_MS = 6 * 1000; // the last failed question of a stretch came at most so long before the first good one
+    const half = (a, b) => Math.round((a + b) / 2);
     const awayMsOf = (stretches) => stretches.reduce((ms, [from, to]) => ms + to - from, 0);
     // Part of an outage: only the stretches in left, [[from, to]] in ms. cut: how many failed checks lie in them nobody counted
     function partOf(record, left, cut = true) {
@@ -331,11 +334,23 @@ function createRunner(overrides = {}) {
             times: Math.max(left.length, (record.times || 1) - (record.stretches || left).length + left.length), awayMs: awayMsOf(left)
         };
     }
+    // When the sign offs came in that were surely not saved. The kiosk server writes their rows once the database works again
+    async function lostBetween(from, to) {
+        try {
+            const rows = await all("SELECT received_at, outcome, feedback_id, save_ms FROM submission_traces WHERE received_at > ? AND received_at < ? AND feedback_id IS NULL AND outcome <> 'daily_limit' ORDER BY received_at", [new Date(from), new Date(to)]);
+            return rows.filter((row) => saveState(row) === 'not-saved').map((row) => new Date(row.received_at).getTime());
+        } catch (error) {
+            if (outageTracker.notThrough(error)) throw error;
+            return [];
+        }
+    }
     const checked = (answered) => { state.checks = [...state.checks, { at: d.now().getTime(), answered }].slice(-1000); };
     // A sign off that was saved, or a check of this engine that got an answer, proves that the database worked then: they use other
     // connections than the question does. The first one after the last failed question is the end of the outage. An earlier one cuts
-    // it, and what is left then counts from half a minute on: a shorter time can lie between two sign offs of a database that works.
-    // In one that came and went a part also needs a failed check of this engine. null: nothing is left.
+    // it, and what is left then counts when a sign off in it was not saved. Nobody knows when the database went or came back between
+    // a saved one and that one, so half of the time between them counts. Without one it counts from half a minute on, because a
+    // shorter time can lie between two sign offs of a database that works, and in an outage that came and went it needs a failed
+    // check of this engine too. When nothing is left there was no outage (null), and one that came and went has no times.
     // savesKnown: false when the sign offs cannot be read, so nobody knows whether one was saved in that time
     async function withoutSaves(record) {
         const { since, until } = record;
@@ -347,18 +362,23 @@ function createRunner(overrides = {}) {
             return { ...record, savesKnown: false };
         }
         const worked = [...saved, ...state.checks.filter((check) => check.answered).map((check) => check.at)].sort((a, b) => a - b);
-        const counts = ([from, to]) => to - from >= LEFT_MS && (!(record.times > 1) || state.checks.some((check) => !check.answered && check.at >= from && check.at <= to));
         const stretches = record.stretches || [[since, until]];
-        let cut = false;
-        const left = stretches.flatMap(([from, to]) => {
+        const pieces = stretches.map(([from, to]) => {
             const failed = to < until ? to - LAST_ASK_MS : record.lastFailedAt, inIt = worked.filter((at) => at > from && at < to);
             const end = inIt.find((at) => at + 1000 > failed) ?? to, before = inIt.filter((at) => at + 1000 <= failed); // created_at has whole seconds
-            const parts = [from, ...before.map((at) => at + 1000)].map((at, i) => [at, before[i] ?? end]);
-            cut = cut || before.length > 0;
-            return before.length ? parts.filter(counts) : parts;
+            return [from, ...before.map((at) => at + 1000)].map((at, i) => [at, before[i] ?? end]);
         });
+        const cut = pieces.some((parts) => parts.length > 1), lost = cut ? await lostBetween(since, until) : [];
+        const long = ([from, to]) => to - from >= LEFT_MS && (!(record.times > 1) || state.checks.some((check) => !check.answered && check.at >= from && check.at <= to));
+        const counted = (part, i, parts) => {
+            const [from, to] = part, inIt = lost.filter((at) => at >= from && at <= to);
+            if (!inIt.length) return long(part) ? [part] : [];
+            return [[i ? half(from, inIt[0]) : from, i < parts.length - 1 ? half(inIt[inIt.length - 1], to) : to]];
+        };
+        const left = pieces.flatMap((parts) => (parts.length > 1 ? parts.flatMap(counted) : parts));
         if (left.length === stretches.length && left.every((part, i) => part[0] === stretches[i][0] && part[1] === stretches[i][1])) return record;
-        return left.length ? partOf(record, left, cut) : null;
+        if (!left.length) return record.times > 1 ? { ...record, stretches: [], awayMs: 0 } : null;
+        return partOf(record, left, cut);
     }
     async function saveOutages(nowMs, aliveMs) {
         const tracked = tracker();

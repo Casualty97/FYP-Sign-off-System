@@ -9,14 +9,14 @@ const { createRunner } = require('../../backend/features/maintenance/runner');
 const { REUSE_MS } = require('../../backend/features/maintenance/localView');
 
 const DAY = Date.parse('2026-12-29T02:00:00Z');
-// A watch on a clock of its own. works(t): whether the database answers a question asked at t; it takes takesMs
+// A watch on a clock of its own. works(t): whether the database answers a question asked at t; no answer takes takesMs, a good one slowMs
 // jumped(t): how far somebody has moved the clock of the PC by then
-function lab({ works, takesMs = 0, delayMs = 0, onDown, onBack, jumped = () => 0 } = {}) {
+function lab({ works, takesMs = 0, slowMs = 0, delayMs = 0, onDown, onBack, jumped = () => 0 } = {}) {
     let clock = 0, due = null;
     const asked = [], told = [];
     const timers = { setTimeout: (fn, ms) => { due = { fn, at: clock + ms }; return due; }, clearTimeout: () => { due = null; } };
     const watch = createDatabaseWatch({
-        ask: async () => { const at = clock; asked.push(at); clock += works(at) === true ? 0 : takesMs; const answer = works(at); if (answer === 'throws') throw new Error('no pool'); return { answers: answer, reason: answer === true ? null : takesMs ? 'no-answer-in-time' : 'ECONNREFUSED' }; },
+        ask: async () => { const at = clock; asked.push(at); clock += works(at) === true ? slowMs : takesMs; const answer = works(at); if (answer === 'throws') throw new Error('no pool'); return { answers: answer, reason: answer === true ? null : takesMs ? 'no-answer-in-time' : 'ECONNREFUSED' }; },
         onDown: () => { told.push(['down', clock]); return onDown && onDown(); }, onBack: () => { told.push(['back', clock]); return onBack && onBack(); },
         now: () => clock, clock: () => DAY + clock + jumped(clock), timers
     });
@@ -75,7 +75,27 @@ test('one good answer in the middle starts the count again, on the way down and 
     await back.until(60000);
     assert.deepEqual(back.told.map((x) => x[0]), ['down', 'back']);
     assert.ok(back.told[1][1] > 31000);
-    assert.deepEqual([back.watch.outage().times, back.watch.outage().stretches.length], [1, 1], 'and it is one stretch');
+    assert.deepEqual(back.watch.outage().stretches, [[DAY + 10000, DAY + 20500], [DAY + 24000, DAY + 31000]], 'it worked in between, so that is no time away');
+});
+
+test('a database that is back for only a few seconds each time: each return ends a time, and together they are what it was away', async () => {
+    for (const [away, back] of [[20000, 5000], [15000, 4000], [30000, 8000]]) for (const first of [10000, 13000, 17700]) {
+        const end = first + 600000, { until, watch } = lab({ works: flapping(first, end, away, back), onDown: () => watch.pathFailed() });
+        let real = 0;
+        for (let at = first; at < end; at += 100) if (!flapping(first, end, away, back)(at)) real += 100;
+        await until(end - 1000);
+        assert.equal(watch.outage().repeats, true, 'also when each time is long enough to be told alone');
+        await until(end + 100000);
+        const o = watch.outage(), name = `${away}/${back} from ${first}: ${o.awayMs} of ${real} ms, ${o.times} times`;
+        assert.ok(o.awayMs > 0.85 * real && o.awayMs < real + 60000, name);
+        assert.ok(Math.abs(o.times - 600000 / (away + back)) <= 1, name);
+    }
+});
+
+test('a time that a slow answer ends lasts until that answer came', async () => {
+    const { until, watch } = lab({ works: (t) => t < 10000 || t >= 30000, slowMs: 1200 });
+    await until(60000);
+    assert.deepEqual(watch.outage().stretches, [[DAY + 11200, DAY + 33400]], 'asked at 32.2 s');
 });
 
 test('a PC that slept between two failed questions is not an outage of that length', async () => {
@@ -423,6 +443,10 @@ test('the database step says at once that it failed, and one good answer is no p
     const run = await look(ok, 12);
     assert.deepEqual([run.state, db(run).state, db(run).summary, seen.splice(0)], ['warn', 'warn', 'It answers now, but it comes and goes: 12 s ago it did not answer', ['db', 'questions', 'mail']]);
     assert.deepEqual([(await look(ok, null)).state, seen.splice(0)], ['ok', ['db', 'questions', 'mail']]);
+    // a missing table is an answer too, and both are said, the database first
+    const missing = { state: 'warn', ms: 1, summary: 'Table maintenance_probe is missing' };
+    assert.equal(db(await look(missing, 12)).summary, 'It answers now, but it comes and goes: 12 s ago it did not answer. Table maintenance_probe is missing');
+    assert.equal(db(await look(missing, null)).summary, 'Table maintenance_probe is missing');
 });
 
 test('the open connection is asked once at a time, and no answer in 1.5 seconds is none', async () => {

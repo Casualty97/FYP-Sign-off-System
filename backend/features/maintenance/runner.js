@@ -85,10 +85,10 @@ function createRunner({ steps = null, now = () => Date.now(), getSettings = () =
                     r = await guarded(step, trigger);
                 }
                 if (step.key === 'db') {
-                    const ago = r.state === 'ok' ? shaky() : null;
+                    const ago = ['ok', 'warn'].includes(r.state) ? shaky() : null; // a warning is an answer too: the table is missing
                     (r.state === 'down' ? onNoDatabase : onDatabase)();
                     // one good answer in between does not turn the pages green: visitors still lose sign offs
-                    if (ago !== null) r = { ...r, state: 'warn', summary: `It answers now, but it comes and goes: ${ago} s ago it did not answer` };
+                    if (ago !== null) r = { ...r, state: 'warn', summary: `It answers now, but it comes and goes: ${ago} s ago it did not answer${r.state === 'warn' ? `. ${r.summary}` : ''}` };
                 }
             }
             if (r.state === 'down' && step.own) step.needs.forEach((part) => down.add(part));

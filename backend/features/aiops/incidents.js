@@ -137,14 +137,15 @@ function outageAnomaly(record) {
 
 // A database that keeps coming and going (maintenance/databaseWatch.js) is one incident, however often it went: open while it
 // lasts, closed once it has answered for a minute. stretches: [from, to] in ms of each time it did not answer. Only these are
-// down time (reliability.js), because the sign offs in between were saved
+// down time (reliability.js), because the sign offs in between were saved. An empty list: nothing proves how long it was away
 function comingAndGoing(record, { length, message, failures, pathFailures, timedOut }) {
-    const times = count(record.times), away = Math.max(1, Math.round(count(record.awayMs) / 1000));
+    const known = !(record.stretches && !record.stretches.length);
+    const times = count(record.times), away = known ? Math.max(1, Math.round(count(record.awayMs) / 1000)) : 0;
     const open = record.open === true, [from, to] = clocks(record.since, record.until);
     const parts = [
-        `The MySQL database did not answer ${times} separate times ${open ? `since ${from}` : `between ${from} and ${to}`} Singapore time, together for about ${away < 120 ? plural(away, 'second') : lengthOf(Math.round(away / 60))}.`,
+        `The MySQL database did not answer ${times} separate times ${open ? `since ${from}` : `between ${from} and ${to}`} Singapore time${known ? `, together for about ${away < 120 ? plural(away, 'second') : lengthOf(Math.round(away / 60))}` : ''}.`,
         ...(open ? ['It counts as working again once it has answered for a minute.'] : record.cut ? [] : ['After that it answered for a minute.']),
-        ...(record.savesKnown === false ? [] : [open ? 'A sign off can be lost each time it is away.' : 'Feedback and health results could not be saved each time it was away.'])
+        ...(!known ? ['Sign offs were saved in between, so how long it was away is not known.'] : record.savesKnown === false ? [] : [open ? 'A sign off can be lost each time it is away.' : 'Feedback and health results could not be saved each time it was away.'])
     ];
     if (message) parts.push(`Last error: ${message}`);
     return {
@@ -615,7 +616,11 @@ function createEngine({ store, detect, now = () => new Date(), settings, load, a
         if (!span) return null;
         const lastSeen = Math.min(span.until, Number(record.lastFailedAt) || span.until);
         const open = (await store.listOpen()).find((row) => row.fingerprint === OUTAGE_FINGERPRINT);
-        return savePast(outageAnomaly({ ...record, ...span, lastFailedAt: lastSeen }), { ...span, lastSeen, reason: 'database-back', cooldownMs: cooldownNow(), open });
+        if (!open && record.stretches && !record.stretches.length) return null; // nothing of it is left to tell, it only closes an open one
+        const anomaly = outageAnomaly({ ...record, ...span, lastFailedAt: lastSeen });
+        // an open one was opened by a later check, so its own times say nothing about how long the database was away
+        if (open && record.stretches) anomaly.evidence.stretches = record.stretches;
+        return savePast(anomaly, { ...span, lastSeen, reason: 'database-back', cooldownMs: cooldownNow(), open });
     }
 
     // startAll.js started the admin server again (starterRestarts.js): one incident, opened when the server ended and
