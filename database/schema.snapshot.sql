@@ -453,10 +453,12 @@ CREATE TABLE `submission_traces` (
   `email_ms` int DEFAULT NULL,
   `wall2d_at` datetime(3) DEFAULT NULL,
   `wall3d_at` datetime(3) DEFAULT NULL,
+  `visit` varchar(48) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
   `email_why` varchar(12) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
   PRIMARY KEY (`id`),
   UNIQUE KEY `uniq_submission_traces_feedback` (`feedback_id`),
-  KEY `idx_submission_traces_received` (`received_at`)
+  KEY `idx_submission_traces_received` (`received_at`),
+  KEY `idx_submission_traces_visit` (`visit`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE `twin_wall_screens` (

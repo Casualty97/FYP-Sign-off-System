@@ -90,6 +90,36 @@ test('an expired sign off loses both photos and the email, and its record stays'
     assert.equal(db.row('users', 1).last_visit, 'the day of the visit', 'the clean up is no visit');
 });
 
+test('an expired sign off loses the number it shares with its earlier tries, the others keep theirs', async () => {
+    signOff(1);
+    signOff(2, { created_at: daysAgo(6) });
+    signOff(3, { data_retention: 'longterm' });
+    let id = 0;
+    for (const [visit, feedback] of [['a-1', null], ['a-1', 1], ['a-2', null], ['a-2', 2], ['a-3', 3]]) db.add('submission_traces', { id: id += 1, feedback_id: feedback, visit });
+    const numbers = () => [1, 2, 3, 4, 5].map((n) => db.row('submission_traces', n).visit);
+    fs.writeFileSync(settingsFile, 'no settings'); // nobody knows which ones are expired, so nothing goes
+    await clean();
+    assert.deepEqual(numbers(), ['a-1', 'a-1', 'a-2', 'a-2', 'a-3']);
+    keepDays(7);
+    await clean();
+    assert.deepEqual(numbers(), [null, null, 'a-2', 'a-2', 'a-3']);
+    // with nothing expired nothing is asked about the numbers
+    db.clear();
+    signOff(2, { created_at: daysAgo(6) });
+    await clean();
+    assert.deepEqual(db.asked.filter(({ sql }) => /submission_traces/.test(sql)), []);
+});
+
+test('a database without the numbers of the tries is cleaned as before', async () => {
+    const row = signOff(1);
+    for (const code of ['ER_BAD_FIELD_ERROR', 'ER_NO_SUCH_TABLE']) {
+        db.before = (sql) => (/submission_traces/.test(sql) ? Object.assign(new Error('not there'), { code }) : null);
+        assert.deepEqual((await clean()).filter((line) => /error/.test(line)), []);
+    }
+    db.before = () => null;
+    assert.deepEqual([isThere(row.photo_path), db.row('users', 1).email_encrypted], [false, null]);
+});
+
 test('a photo that cannot be deleted keeps its path, the other photo and the email still go, and the next run finishes it', async () => {
     for (const [id, stuck, other] of [[1, 'photo_path', 'processed_photo_path'], [2, 'processed_photo_path', 'photo_path']]) {
         const row = signOff(id);
@@ -177,7 +207,7 @@ test('one line says what was really deleted, and a run with nothing left to do s
     assert.deepEqual((await clean()), ['🧹 Retention cleanup: 3 photos and 3 email addresses of expired sign offs cleared']);
     db.asked = [];
     assert.deepEqual((await clean()), [], 'the same old records do not count again');
-    assert.equal(db.asked.length, 1, 'and nothing is written for them');
+    assert.deepEqual(db.asked.map(({ sql }) => sql.split(' ')[0]), ['SELECT', 'SELECT'], 'and nothing is written for them: one question for the sign offs, one for their numbers');
     assert.equal(isThere(db.row('feedback', 4).photo_path), true);
 
     signOff(5, { photo_path: null, processed_photo_path: null });

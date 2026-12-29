@@ -5,6 +5,7 @@
 // and left to finish: a failed write is reported once and the kiosk carries on without it. The row of a sign off is kept
 // and written later (rowFor).
 const emailWhy = require('./emailWhy');
+const { firstOf } = require('./visitNumbers');
 const query = async (sql, params) => (await require('../../core/db').sidePool('submission-trace', 2).promise().query(sql, params))[0];
 
 // SIGNOFF_TRACE=off in backend/.env stops all recording
@@ -15,17 +16,18 @@ function tracingOn() {
 // A submission's own row. Feedback ids only start over when the feedback table is emptied by truncation or rebuilt (a
 // fresh install or a cleared database), so the same id can come back: a wall time older than this submission belongs
 // to the old one and is cleared.
-const ADD_TRACE_SQL = `INSERT INTO submission_traces
+// visit: the number of the sign off (visitNumbers.js). A table from before migration 028 has no such column
+const addTraceSql = (visit) => `INSERT INTO submission_traces
     (feedback_id, server, source, received_at, line_ms, gate_ms, save_ms, reply_ms, committed_at, outcome,
-     waited_behind, email_state, email_ms)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) AS added
+     waited_behind, email_state, email_ms${visit ? ', visit' : ''})
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?${visit ? ', ?' : ''}) AS added
     ON DUPLICATE KEY UPDATE
     wall2d_at = IF(submission_traces.wall2d_at >= added.received_at, submission_traces.wall2d_at, NULL),
     wall3d_at = IF(submission_traces.wall3d_at >= added.received_at, submission_traces.wall3d_at, NULL),
     server = added.server, source = added.source, received_at = added.received_at, line_ms = added.line_ms,
     gate_ms = added.gate_ms, save_ms = added.save_ms, reply_ms = added.reply_ms, committed_at = added.committed_at,
     outcome = added.outcome, waited_behind = added.waited_behind, email_state = added.email_state,
-    email_ms = added.email_ms`;
+    email_ms = added.email_ms${visit ? ', visit = added.visit' : ''}`;
 
 // The thank you email ends after the reply, so it is added to the row afterwards
 const SET_EMAIL_SQL = `UPDATE submission_traces SET email_state = ?, email_ms = ?
@@ -59,6 +61,44 @@ const WALL_SCREEN_SQL = `INSERT INTO twin_wall_screens (kind, watching_since, la
     watching_since = IF(?, fresh.watching_since, twin_wall_screens.watching_since),
     last_load_at = fresh.last_load_at`;
 
+// The number of a sign off goes from its row and from the rows of its earlier tries when its keep time ends (archive/retention.js).
+// Without ids: of every sign off that is not there any more. Before migration 028 there is no number
+const GONE = 'feedback_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM feedback WHERE feedback.id = submission_traces.feedback_id)';
+async function forgetVisits({ all, run }, feedbackIds = null) {
+    try {
+        const rows = await all(`SELECT DISTINCT visit FROM submission_traces WHERE ${feedbackIds ? 'feedback_id IN (?)' : GONE} AND visit IS NOT NULL`, feedbackIds ? [feedbackIds] : []);
+        if (!rows.length) return;
+        // a number can name another one of the same visitor ("15=12?"), and these go with it
+        const gone = new Set(rows.map((row) => firstOf(row.visit)));
+        const naming = (await all("SELECT DISTINCT visit FROM submission_traces WHERE visit LIKE '%=%'", [])).map((row) => row.visit).filter((visit) => gone.has(firstOf(visit)));
+        const visits = [...gone].flatMap((first) => [first, `${first}?`, `${first}??`]).concat(naming);
+        for (let i = 0; i < visits.length; i += 500) await run('UPDATE submission_traces SET visit = NULL WHERE visit IN (?)', [visits.slice(i, i + 500)]);
+    } catch (error) {
+        if (!['ER_BAD_FIELD_ERROR', 'ER_NO_SUCH_TABLE'].includes(error.code)) throw error;
+    }
+}
+
+// Called after a delete has been committed (archive/deletedCounts.js,
+// archive/visitorRunner.js), because the delete holds the saves of the visitors and must not wait for this table too. While the table
+// is locked or the database is away it is tried again, and what a stopped server left over goes at the next clean up
+const FORGET_AGAIN_MS = 60 * 1000;
+let forgetting = null, more = false, forgetAgain = null;
+function forgetDeleted() {
+    clearTimeout(forgetAgain); // one timer, however many deletes met the lock
+    more = true;
+    if (!forgetting) forgetting = (async () => {
+        while (more) {
+            more = false;
+            if (await safely(() => forgetVisits({ all: query, run: query }))) continue;
+            forgetAgain = setTimeout(forgetDeleted, FORGET_AGAIN_MS);
+            if (forgetAgain.unref) forgetAgain.unref();
+            break;
+        }
+        forgetting = null; // here and not after the promise: a delete that ends just now starts a run of its own
+    })();
+    return forgetting;
+}
+
 // Why an email did not go out has a write of its own after the row or the state of the email is in (emailWhy.js). Nothing waits for it.
 // One that fails is tried again like a row (rowFor), but not when the column is missing: then only the word is lost
 const keepWhy = (key, email) => {
@@ -75,8 +115,12 @@ const CLEAN_UP_SQL = `DELETE FROM submission_traces
 const store = {
     async addTrace(row, again = false) {
         if (again && !row.feedbackId && (await query(HAS_ROW_SQL, [row.server, row.receivedAt, row.outcome, row.lineMs])).length) return undefined;
-        const done = await query(ADD_TRACE_SQL, [row.feedbackId, row.server, row.source, row.receivedAt, row.lineMs, row.gateMs,
-            row.saveMs, row.replyMs, row.committedAt, row.outcome, row.waitedBehind, row.emailState, row.emailMs]);
+        const values = [row.feedbackId, row.server, row.source, row.receivedAt, row.lineMs, row.gateMs,
+            row.saveMs, row.replyMs, row.committedAt, row.outcome, row.waitedBehind, row.emailState, row.emailMs];
+        const done = await query(addTraceSql(true), [...values, row.visit || null]).catch((error) => {
+            if (!['ER_BAD_FIELD_ERROR', 'ER_DATA_TOO_LONG'].includes(error.code)) throw error;
+            return query(addTraceSql(false), values);
+        });
         keepWhy(row, { state: row.emailState, why: row.emailWhy });
         return done;
     },
@@ -184,5 +228,5 @@ function stillOpen(at) {
 }
 const unanswered = (from, to) => [...open].filter(({ at }) => at >= from && at <= to).length;
 
-module.exports = { store, safely, reportOnce, tracingOn, rowFor, tryAgain, unrecorded, stillOpen, unanswered, KEEP_DAYS, MAX_WAITING };
+module.exports = { store, forgetVisits, forgetDeleted, safely, reportOnce, tracingOn, rowFor, tryAgain, unrecorded, stillOpen, unanswered, KEEP_DAYS, MAX_WAITING };
 // <Jun Kai end>

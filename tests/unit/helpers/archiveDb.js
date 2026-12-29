@@ -18,6 +18,7 @@ const TABLES = `
     CREATE TABLE question_options (id INTEGER PRIMARY KEY, question_id INTEGER, option_label TEXT, display_order INTEGER);
     CREATE TABLE lost_found_reports (id INTEGER PRIMARY KEY, item_photo_path TEXT, contact_info TEXT, status TEXT, created_at TEXT, updated_at TEXT);
     CREATE TABLE vip_management (name TEXT);
+    CREATE TABLE submission_traces (id INTEGER PRIMARY KEY, feedback_id INTEGER, server TEXT, outcome TEXT, visit TEXT);
     CREATE TABLE feedback_analysis_cache (cache_key TEXT PRIMARY KEY, analysis_mode TEXT, model_name TEXT, normalized_text TEXT, source_text TEXT, sentiment TEXT, hit_count INTEGER, analyzed_at TEXT, last_used_at TEXT);
     CREATE TABLE archived_leaves (archive_id INTEGER, label TEXT);
     CREATE TABLE audit_logs (action TEXT, admin_username TEXT, target_type TEXT, target_id INTEGER, ip_address TEXT, user_agent TEXT);
