@@ -30,7 +30,7 @@ function pageOf({ role = 'system_admin', ai = false } = {}) {
     const press = async (act, inc) => { asked.length = 0; page.set({ el: { dataset: { act, inc } } }); const taken = page.run("mi.faultId = '12'; maintenanceBurst.press('12', el)"); await new Promise(setImmediate); return [taken, ...asked]; };
     return { page, asked, at, draw, press, html: () => page.parts['mt-f-body'].innerHTML };
 }
-const mail = (count, m, more) => kind('email', count, m, more), db = (count, m) => kind('database', count, m), OTHER = kind(null, 3, 1), FAILED = { failed: { count: 4, sure: 4, newest: 812 } }, GB = 1024 ** 3;
+const mail = (count, m, more) => kind('email', count, m, more), db = (count, m) => kind('database', count, m), OTHER = kind(null, 3, 1), FAILED = { failed: { count: 4, sure: 4, newest: 812, fails: [812, 811, 810, 700] } }, GB = 1024 ** 3;
 const TEAM = 'Give the error lines to the technical team.', FILE = 'data-act="file">Open the incident file', SEND = 'Open sign off 812 and press "Send the email again".', SIGN_OFF = 'data-act="burst-signoff" data-inc="812">Open sign off 812', NOTHING = 'Nothing to repair.';
 const out = (first, last = first) => ({ sent: { first: NOW - first * MIN, again: NOW - last * MIN, last: NOW - last * MIN } }), WORKED = 'You see that it worked when', UNSAVED_FACTS = { ...SAVED, savedAt: NOW - 4 * MIN }, ON = { ...SAVED, goes: 'test' }, UNSAVED = answer([db(38, 3)], { saves: UNSAVED_FACTS });
 

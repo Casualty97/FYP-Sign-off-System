@@ -123,6 +123,14 @@ Now a save sends, next to the new values, a list called `seen`: what each settin
 
 Tests: tests/unit/olderPage.test.js.
 
+## The number of a visitor's feedback (29 Dec 2026)
+
+Other pages name a sign off by its number ("sign off 15"). The Feedback page and the Archived Feedback page know it too (frontend/admin/js/submissionList.js).
+
+- The side panel starts with "Feedback 15" and the time to the second, because two visitors can sign off in the same minute. In the table the same words show when the mouse rests on the date.
+- The search takes the number as well: "15", "#15", "sign off 15" or "feedback 15". That one comes first and has its number under the date, because "15" also stands in many dates and answers.
+- `#feedback=15` and `#archive=15` open that visitor: the page of the table, the row and the panel. When the search or a filter leaves it out, they are cleared and the page says so. When the number is not there any more, no panel opens and the page says that it may have been archived or deleted. While the list loads, the panel of another visitor is closed.
+
 ## Typed settings are not lost without a question (26 Dec 2026)
 
 Until 26 Dec 2026 a click on another page of the menu threw away what was typed and not saved, on most pages without a word. A refresh and a closed tab did the same. Now `frontend/admin/js/unsaved.js` asks, in the same way on every page.

@@ -275,10 +275,12 @@ test('an email that went out after the first try is told, and only the one of th
     const told = (found) => [...found.traces].sort((a, b) => a.received_at - b.received_at).map((t) => (t.emailed_at ? +t.emailed_at : t.emailed_at));
     for (const query of [{ at: T(10, 4) }, { from: T(10, 0), to: T(10, 40) }]) assert.deepEqual(told(await ask(query, { rows, feedback })), want);
     assert.deepEqual(told(await ask({ from: T(10, 0), to: T(10, 40), after: `${T(10, 0)}-0` }, { rows, feedback })), want, 'the next pages too');
+    const gone = (found) => found.traces.filter((t) => t.no_record).map((t) => t.feedback_id).sort();
+    assert.deepEqual(gone(await ask({ at: T(10, 4) }, { rows, feedback })), [3, 9], 'and a record that is gone is told');
     // not read is not "none": the field is missing then
     for (const query of [{ at: T(10, 4) }, { from: T(10, 0), to: T(10, 40), after: `${T(10, 0)}-0` }]) {
         const found = await ask(query, { rows, feedback, fail: /FROM feedback/ });
-        assert.deepEqual([found.traces.length, told(found).filter((t) => t !== undefined)], [10, []]);
+        assert.deepEqual([found.traces.length, told(found).filter((t) => t !== undefined), gone(found)], [10, [], []]);
     }
     const w = world({ rows: rows.slice(6, 8) });
     await ask({ at: T(10, 4) }, w);

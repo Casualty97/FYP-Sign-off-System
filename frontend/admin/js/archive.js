@@ -38,7 +38,7 @@ function filterArchiveData() {
                 item.date ? new Date(item.date).toLocaleString('en-SG', { timeZone: 'Asia/Singapore' }) : ''
             ].join(' ').toLowerCase();
             
-            matches = matches && searchableText.includes(searchTerm);
+            matches = matches && (searchableText.includes(searchTerm) || Number(item.id) === submissionNumber(searchTerm)); // <Jun Kai/> or its number
         }
         
         // Date range — boundaries computed in Singapore time
@@ -98,6 +98,7 @@ function filterArchiveData() {
         filteredArchiveData.sort((a, b) => compareValues(a[archiveSortColumn], b[archiveSortColumn], archiveSortColumn));
         if (!archiveSortAsc) filteredArchiveData.reverse();
     }
+    filteredArchiveData = submissionNumberFirst(filteredArchiveData, searchTerm); // <Jun Kai/>
     
     // Reset to page 1
     archiveCurrentPage = 1;
@@ -125,7 +126,7 @@ const archiveView = makeSubmissionList({
     updateButtons: () => updateArchiveEncryptionButtons(),
     remove: (id) => deleteArchiveFeedback(id),
     refilter: () => filterArchiveData(),
-    clearFilters: 'clearAllArchiveFilters()',
+    clearFilters: 'clearAllArchiveFilters()', clear: () => clearAllArchiveFilters(),
     // tick boxes for System Admins (Delete selected); a single delete stays with IT admins too, as before
     tickColumn: true, canTick: () => sessionStorage.getItem('userRole') === 'system_admin', tickClass: 'archive-select-checkbox',
     onTick: () => updateArchiveSelectionCount(),

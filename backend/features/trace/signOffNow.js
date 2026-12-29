@@ -389,7 +389,7 @@ async function now(trace, { run, record, now: clockNow = Date.now, wall = wallNo
         // they say is about another sign off when that one has the number now
         if (there || (rows && !row)) Object.assign(facts.email, { stored: there && !!Number(row.has_email), sentAt: lastOf(resent, 'RESEND_VISITOR_EMAIL', there ? +row.email_sent_at : 0), lost: lastOf(resent, 'RESEND_VISITOR_EMAIL_UNSURE', 0),
             tried: resent ? lastOf(resent, 'RESEND_VISITOR_EMAIL_FAILED', lastOf(resent, 'RESEND_VISITOR_EMAIL_UNSURE', 0) || 0) || undefined : null });
-        return { leaf: leafNow(facts), email: emailNow(facts), row };
+        return { leaf: leafNow(facts), email: emailNow(facts), page: facts.record.state === 'here' ? facts.record.page : '', row }; // page: the one that lists its record
     } finally {
         clearTimeout(timer);
     }

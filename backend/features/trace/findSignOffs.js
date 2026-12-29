@@ -124,8 +124,8 @@ function aroundOf(rows, holes, from, to, holdMs) {
 }
 
 // The row of a sign off only tells its first email. emailed_at: when the mail server took one after all, from the saved feedback, or
-// null. It is missing when that is not known: it could not be read, or the record is gone. A number that was given again is another
-// feedback
+// null. It is missing when that is not known: it could not be read, or the record is gone (no_record). A number that was given again is
+// another feedback
 async function sentLater(rows, saved) {
     const open = rows.filter((t) => t.feedback_id && t.email_state !== 'sent');
     if (!open.length) return;
@@ -133,6 +133,7 @@ async function sentLater(rows, saved) {
     for (const t of open) {
         const own = kept.find((f) => f.id === t.feedback_id && sameSignOff(t, f));
         if (own) t.emailed_at = own.email_sent_at || null;
+        else t.no_record = true;
     }
 }
 
