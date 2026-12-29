@@ -13,7 +13,7 @@ const SAVED = { state: 'saved', n: 0, warns: false, savedAt: ago(2), failedAt: n
 function answer(kinds, { mail = 'ready', login = 1, half = 'login', first, last = first, left = 0, staffAt = 0, ...facts } = {}) {
     const about = kinds.find((k) => k.part === 'email'), total = kinds.reduce((n, k) => n + k.count, 0), outs = [first, last].filter(Boolean).map(ago);
     return answerFor({ now: NOW, closed: false, checking: false, running: false, tries: [], tests: [], saves: SAVED, test: null, db: { ms: 12, at: ago(0) }, free: 212 * GB, open: { mail: null, database: null, disk: null }, sent: { first: outs[0] ?? null, again: outs.find((t) => t > about?.at) ?? null, last: outs[1] ?? null }, address: [], noneTaken: false, run: { at: null, faults: [] },
-        failed: { count: left, sure: left, newest: left ? 812 : null, waits: null, way: null }, email: mail.why ? mail : { ...ofRow({ status: 'warn', summary: WORDS[mail] }), at: ago(login), seenAt: ago(login) },
+        failed: { count: left, sure: left, newest: left ? 812 : null, fails: [812], waits: null, way: null }, email: mail.why ? mail : { ...ofRow({ status: 'warn', summary: WORDS[mail] }), at: ago(login), seenAt: ago(login) },
         lines: { total, from: ago(5), to: NOW, kinds, email: about ? { at: about.at, line: about.line, half, code: about.code, staffAt } : null, failedLoginAt: null }, ...facts });
 }
 const mail = (count, m, code) => kind('email', count, m, code), db = (count, m) => kind('database', count, m), none = (count) => kind(null, count, 1), what = (list) => list.map((one) => one.what);

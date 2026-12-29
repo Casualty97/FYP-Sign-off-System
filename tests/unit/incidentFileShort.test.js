@@ -54,6 +54,24 @@ test('a fault that the newest check no longer finds, or that nobody looked for, 
     assert.doesNotMatch(gone.page.run('miEnding(inc)[2]') + old.page.run('miEnding(inc)[2]'), /keeps checking/);
 });
 
+test('a closed incident says how many emails of that time are still missing, and where to send them', () => {
+    const DAY = 24 * 60 * MIN, done = (ago) => ({ status: 'resolved', opened_at: iso(NOW - ago - 60 * MIN), resolved_at: iso(NOW - ago), resolved_by: 'auto', look: null, closing: { reason: 'quiet' } });
+    const to = (more, during, ago = 30 * MIN) => short(row({ ...done(ago), ...more }), { file: { guidance: { state: 'read', seen: [], steps: [] }, impact: { visitors: 'ok', open: false, during: { received: 9, saved: 9, ...during } } } })['What to do'];
+    const LIST = ' The ones that can still be sent stand under "Needs you" on the Dashboard.';
+    assert.equal(to({}, { emailsFailed: 3, emailsLater: 1 }), 'Nothing now. 2 visitor emails that failed then have no later one on record.' + LIST);
+    assert.equal(to({}, { emailsFailed: 1, emailsLater: 0 }), 'Nothing now. 1 visitor email that failed then has no later one on record.' + LIST);
+    // all of them went out later, none failed, and one with no result may not have been due
+    for (const during of [{ emailsFailed: 2, emailsLater: 2 }, { emailsFailed: 0, emailsLater: 0 }, { emailsUnknown: 4 }]) assert.equal(to({}, during), 'Nothing now.');
+    // the list goes back 7 days
+    assert.equal(to({}, { emailsFailed: 2, emailsLater: 0 }, 7 * DAY - MIN), 'Nothing now. 2 visitor emails that failed then have no later one on record.' + LIST);
+    assert.equal(to({}, { emailsFailed: 2, emailsLater: 0 }, 7 * DAY), 'Nothing now. 2 visitor emails that failed then have no later one on record.');
+    assert.equal(to({ detector: 'test' }, { emailsFailed: 2, emailsLater: 0 }), 'Nothing now.');
+    // over, but not closed yet: the same
+    assert.equal(short(row({ look: 'gone' }), { file: { guidance, impact: { visitors: 'ok', open: true, during: { received: 9, saved: 9, emailsFailed: 1, emailsLater: 0 } } } })['What to do'], 'Nothing now. 1 visitor email that failed then has no later one on record.' + LIST);
+    // the counts are not there yet, or could not be read: nothing is said about emails
+    for (const extra of [{}, { error: true }, { file: { guidance, impact: null } }]) assert.doesNotMatch(short(row(done(30 * MIN)), extra)['What to do'], /email/);
+});
+
 test('a closed incident, a false alarm and a test incident', () => {
     const done = { status: 'resolved', resolved_at: iso(NOW - 30 * MIN), resolved_by: 'auto', look: null, closing: { reason: 'quiet' } };
     const closed = short(row(done), { file: { guidance, impact: null } });
