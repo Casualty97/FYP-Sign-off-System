@@ -73,6 +73,8 @@ test('when the same visitor can stand behind two numbers the file says "at most"
 test('two saved ones with one number are two sign offs', () => {
     assert.deepEqual(tally(rows('a-1', S, S, F)), { tries: 3, signOffs: 2, sure: true });
     assert.deepEqual([tally([]), each(tally([]))], [{ tries: 0, signOffs: 0, sure: true }, true]);
+    const waits = tally([], { waiting: 1 });
+    assert.deepEqual([waits, each(waits)], [{ tries: 1, signOffs: 1, sure: true }, true], 'one try that is not written yet is one try and one sign off');
 });
 
 test('a saved one without a row, or a try in the memory of the server, can be of the same visitor', () => {
