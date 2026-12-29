@@ -50,7 +50,7 @@ function Copy-Folder([string]$From, [string]$To) {
 $real = @{}
 foreach ($name in @('Move-Folder', 'Move-File', 'Remove-File', 'Write-TextFile', 'Save-ToDisk', 'Save-WholeJson', 'Enter-UpdateLock', 'Compare-Build', 'Close-App')) { $real[$name] = (Get-Item "function:$name").ScriptBlock }
 # $hold: a folder that another program has open, so Windows neither renames nor deletes it
-function Move-Folder($From, $To) { if ($hold -and "$From" -like $hold) { throw "could not move $From to ${To}: it is held" }; & $real['Move-Folder'] $From $To; Tick "$(Split-Path $From -Leaf) to $(Split-Path $To -Leaf)" }
+function Move-Folder($From, $To) { if ($hold -and "$From" -like $hold) { throw "could not move $From to ${To}: it is held" }; & $real['Move-Folder'] $From $To @args; Tick "$(Split-Path $From -Leaf) to $(Split-Path $To -Leaf)" }
 function Move-File($From, $To) { & $real['Move-File'] $From $To; Tick "$(Split-Path $From -Leaf) to $(Split-Path $To -Leaf)" }
 function Remove-File($Path) { & $real['Remove-File'] $Path; Tick "deleted $(Split-Path $Path -Leaf)" }
 function Remove-Tree($Path) {
@@ -472,7 +472,7 @@ try {
 
     New-Root; $migration = 'works'
     $open = [IO.File]::Open("$root\app\uploads\photo.jpg", 'Open', 'Read', 'None')
-    & { function Get-KioskProcesses { return @('mysqld') }; function Stop-KioskMySql { $open.Dispose(); $script:mysqlAnswers = $false }; function Start-KioskMySql { $script:mysqlAnswers = $true; return $true }; $script:end = Invoke-Update }
+    & { function Get-KioskProcesses($Root, $Names) { if ($Names -contains 'mysqld.exe') { return 'mysqld' } }; function Stop-KioskMySql { $open.Dispose(); $script:mysqlAnswers = $false }; function Start-KioskMySql { $script:mysqlAnswers = $true; return $true }; $script:end = Invoke-Update }
     $open.Dispose()
     Test-That 'a MySQL that start-kiosk.cmd started from inside the app folder is started again, so the folder can be renamed' ($end -eq 'done' -and (Get-Build) -eq 8 -and $mysqlAnswers) "$end, build $(Get-Build), MySQL answers $mysqlAnswers"
 
