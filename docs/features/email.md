@@ -56,6 +56,18 @@ Sends the thank-you and badge emails through Gmail, Outlook or custom SMTP from 
 
 When the file with the mail account (backend/data/emailConfig.json) is damaged, the page says that the saved account cannot be read, and not that no account is set up. Both servers go on with the login that worked last. Only a server that starts while the file is damaged has none. A copy of the damaged file is kept before a new account is saved (see "A settings file that is cut off or damaged" in [parameters.md](parameters.md)). That copy can hold the old login, so it stays in backend/data: git ignores it and the data export leaves it out. A change of the mail account leaves a line in Audit Logs with who and when, never the account itself.
 
+**Two admins with the Mail Account page open** (29 Dec 2026)
+
+Until 29 Dec 2026 every save sent the whole form. When Anna had changed the sender address and Ben, with the page open since before, then changed only the SMTP username, his save put the old sender address back and nobody was told. Now a save says which account the page had read (`seen`), and `backend/features/email/accountSeen.js` compares that with the saved one, first before the mail server is asked and again after its answer.
+
+- When any part of the account is another one now, nothing is saved and the mail server is not asked. A window says who saved it last and when, what every changed part is now and what it was before. The form then has the newer values and keeps what was typed, and a second press of Save saves it.
+- The account is refused as a whole, and not part by part as on Kiosk Settings, because the parts belong to one login.
+- When the provider was changed meanwhile, the form stays at the own provider while something is typed in its fields, and the window says so.
+- A password is never compared or told in clear. The page only knows whether one is saved. When only the password can have changed and this page has a new one too, the window says that the account was saved again, perhaps with another password. A page without a new password just keeps the one that is saved.
+- Who saved it last is only known for the time since the admin server started, else the window says that it is not known. Audit Logs always has it.
+- "Send test" always uses the saved account. When the page shows an older one, the line under the button says so and names the sender.
+- An admin page that was open before this change came cannot save the mail account: it is asked to load the page again.
+
 **Which login an email goes out with** (26 Dec 2026)
 
 Two servers send emails, the main server (server.js) and the kiosk server (kioskServer.js), and the Mail Account page saves in the main server only. So each server looks before every email whether the file with the mail account is another one now, and reads it again only then. It compares the size and the times of the file, never its contents.
