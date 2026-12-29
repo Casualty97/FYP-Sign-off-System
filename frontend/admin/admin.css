@@ -9105,7 +9105,9 @@ html[data-theme="dark"] .theme-row-dots span { box-shadow: inset 0 0 0 1px rgba(
 #theme-settings-page .theme-current-color { min-width: 70px; border-color: var(--theme-border-color); background: var(--theme-card-bg); color: var(--theme-text-color); font-family: ui-monospace, Consolas, monospace; }
 #theme-settings-page .theme-control.disabled { opacity: 0.55; }
 
-/* the preview: a small admin page in the colours being edited */
+/* the preview: a small admin page in the colours being edited. It stays in view while the colours are picked; the page
+   area would be the scroll container otherwise, and the card would never stick */
+.page-content:has(> #theme-settings-page.active) { overflow: visible; }
 .theme-preview-card { position: sticky; top: 16px; }
 #theme-settings-page .theme-preview { padding: 0; border: 0; background: none; }
 .theme-preview { overflow: hidden; border-radius: 12px; box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.12); font-size: 11px; }
@@ -9118,7 +9120,9 @@ html[data-theme="dark"] .theme-row-dots span { box-shadow: inset 0 0 0 1px rgba(
 .theme-preview-page { padding: 12px; background: var(--preview-bg); }
 .theme-preview-title { font-size: 13px; font-weight: 700; color: var(--preview-title, var(--preview-heading)); }
 .theme-preview-text { margin-top: 2px; color: var(--preview-text); line-height: 1.4; }
-.theme-preview-card { margin-top: 10px; padding: 10px; border: 1px solid var(--preview-border); border-radius: 8px; background: var(--preview-card-bg); }
+.theme-preview-page > .theme-preview-text { color: var(--preview-sub); }
+/* only the small card of the sample: the card around it has the same class name and keeps the look of every card */
+.theme-preview-page > .theme-preview-card { margin-top: 10px; padding: 10px; border: 1px solid var(--preview-border); border-radius: 8px; background: var(--preview-card-bg); }
 .theme-preview-card-title { font-weight: 700; color: var(--preview-heading); }
 .theme-preview-buttons { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .theme-preview-btn { padding: 4px 8px; border-radius: 6px; background: var(--preview-btn-bg); color: var(--preview-btn-text); font-weight: 600; }
@@ -10202,6 +10206,8 @@ html[data-theme="dark"] {
 .wg-count { display: inline-grid; place-items: center; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 999px; background: color-mix(in srgb, var(--wg-red) 14%, transparent); color: var(--wg-red); font-size: 12px; font-weight: 700; }
 .wg-tag { padding: 2px 8px; border-radius: 999px; background: color-mix(in srgb, var(--wg-green) 14%, transparent); color: var(--wg-green); font-size: 12px; font-weight: 650; white-space: nowrap; }
 .wg-tag.is-amber { background: color-mix(in srgb, var(--wg-amber) 16%, transparent); color: var(--wg-amber); }
+/* on the light page the plain amber was too pale to read on its own tint */
+html:not([data-theme="dark"]) .wg-tag.is-amber { color: color-mix(in srgb, var(--wg-amber) 58%, var(--wg-ink)); }
 .wg-tag.is-red { background: color-mix(in srgb, var(--wg-red) 14%, transparent); color: var(--wg-red); }
 
 /* the small line under a number, and the big chart with its grid lines */
@@ -10376,6 +10382,7 @@ html[data-theme="dark"] .wg-hw .hw-c-disk { background-color: #cbd5e1; }
 @container wg-acts (max-height: 106px) { .wg-acts:not(.is-small) button svg { display: none; } .wg-acts button span { white-space: normal; line-height: 16px; } }
 /* the dot before the kiosk's state: green and beating while the kiosk page is open, red while the kiosk server is down */
 .wg-dot { display: inline-block; width: 9px; height: 9px; margin-right: 8px; border-radius: 50%; background: var(--wg-soft); vertical-align: 0.14em; }
+.wg-value.is-text .wg-dot { margin-right: 5px; }
 .wg-dot.is-on { background: var(--wg-green); box-shadow: 0 0 0 0 color-mix(in srgb, var(--wg-green) 50%, transparent); animation: wg-live 2.4s ease-out infinite; }
 .wg-dot.is-down { background: var(--wg-red); }
 @keyframes wg-live { 70% { box-shadow: 0 0 0 9px transparent; } 100% { box-shadow: 0 0 0 0 transparent; } }

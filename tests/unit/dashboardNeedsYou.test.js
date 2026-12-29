@@ -21,8 +21,8 @@ async function dashboard(answers) {
     const context = vm.createContext({
         window: { matchMedia: () => ({ matches: true }) }, console: { error() {}, debug() {} }, setTimeout, performance,
         escapeHtmlSafe: esc, uiIcon: () => '', incidentAgoText: () => '5 min ago',
-        // a stand in for the letters of a browser: 6.3 px each in a title, 6.8 in the word on the right, a Chinese one 13 px
-        document: { body: {}, createElement: () => ({ getContext: () => answers.canvas === false ? null : ({ measureText(text) { const px = { '600 13px Inter': 6.3, '650 12px Inter': 6.8 }[this.font]; return { width: [...text].reduce((sum, c) => sum + (c > '\u2e80' ? 13 : px), 0) }; } }) }) },
+        // a stand in for the letters of a browser: 6.3 px each in a title, 6.8 in the word on the right, a Chinese one 13 px. The last three are the Kiosk card's
+        document: { body: {}, createElement: () => ({ getContext: () => answers.canvas === false ? null : ({ measureText(text) { const px = { '600 13px Inter': 6.3, '650 12px Inter': 6.8, '400 12.5px Inter': 6.1, '750 30px Inter': 16, '750 20px Inter': 10.7 }[this.font]; return { width: [...text].reduce((sum, c) => sum + (c > '\u2e80' ? 13 : px), 0) }; } }) }) },
         getComputedStyle: () => ({ fontFamily: 'Inter' }),
         fetch: async (url) => {
             const key = url.includes('/aiops/incidents') ? 'incidents' : url.includes('intervention') ? 'alerts' : url.includes('server/status') ? 'kiosk' : url.includes('maintenance/overview') ? 'overview' : 'series';
