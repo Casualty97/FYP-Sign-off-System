@@ -13,7 +13,7 @@ const { signOffOf } = require('./dependencies');
 const { saveState } = require('../trace/saveState');
 const { savedAlone, savedQuery } = require('../trace/twinFeed');
 const { aloneOf, stretch, STILL_MS } = require('../trace/bothSides');
-const { tally, each, addVisits } = require('../trace/visitors');
+const { tally, savedLater, each, addVisits } = require('../trace/visitors');
 const { latestStart } = require('../aiops/episodes');
 const { closingOf, inOrder } = require('../aiops/fixRuns');
 
@@ -317,6 +317,13 @@ function receipt(incident, data, win, now = Date.now(), recordedFrom = null, { t
         const when = (r) => (savedRow(r) ? savedAt(r) : r.t);
         const first = (test, elsewhere = false) => journeys.filter((r) => later(when(r)) && counted(r) !== elsewhere && test(r) && (!firstSaved || when(r) < firstSaved.at));
         const before = (...asked) => (signOffsKnown ? first(...asked).length : null);
+        // the visitors who failed while it was open and were saved in the hour after. all: every save of that hour is on record
+        if (out.during && !win.cut && readableAfter) {
+            const came = journeys.filter((r) => r.t > end && soon(savedAt(r)));
+            // saved without a row, in the second in which it ended, or nobody knows whether it was saved: each can be one of them
+            const others = (lone ? lone.filter((f) => soon(f.t)).length : 0) + sides.atEnd + came.filter(unknownRow).length;
+            out.during.later = { ...savedLater(own, came.filter(savedRow), { others, waiting: known ? notRecorded : 0 }), all: Boolean(lone && !data.afterCut && downAt === null && !missing(end + 1, win.afterTo)) };
+        }
         const both = alone && signOffsKnown ? stretch(journeys.filter((r) => later(r.t) && counted(r) && (!firstSaved || r.t < firstSaved.at)), alone, end, win.afterTo, { ended: false }) : { pairs: 0, orFailed: false };
         const walksKnown = now - end <= KEEP.walks;
         // a timer check reuses a passed save test from the last hour (saveCheck.js), so a pass only proves the kiosk
@@ -357,7 +364,9 @@ function receipt(incident, data, win, now = Date.now(), recordedFrom = null, { t
             endSecond: Boolean(lone && lone.some((f) => f.t <= end && f.t + 1000 > end)),
             firstAlone: alone && alone.length ? { at: new Date(alone[0].t).toISOString(), afterMs: alone[0].t - end } : null,
             // via: for a kiosk server incident, 'kiosk' (saved through it) or 'wall' (its leaf reached a wall screen)
-            firstSignOff: firstSaved ? { at: new Date(firstSaved.at).toISOString(), afterMs: firstSaved.at - end, email: firstSaved.row.email_state || null, emailLater: Boolean(firstSaved.row.emailed_at), via: firstSaved.via } : null,
+            firstSignOff: firstSaved ? { at: new Date(firstSaved.at).toISOString(), afterMs: firstSaved.at - end, email: firstSaved.row.email_state || null, emailLater: Boolean(firstSaved.row.emailed_at), via: firstSaved.via,
+                // the same sign off had failed while it was open
+                again: savedLater(own, [firstSaved.row]).sure === 1 } : null,
             firstPassedCheck: firstPass ? { at: new Date(firstPass.t).toISOString(), afterMs: firstPass.t - end } : null,
             // a pass before that one whose save test ran before the end (testedAt), or at a time not recorded (null)
             firstPassedOldSave: oldSave ? { at: new Date(oldSave.t).toISOString(), afterMs: oldSave.t - end, testedAt: testedAtOf(oldSave) === null ? null : new Date(testedAtOf(oldSave)).toISOString() } : null

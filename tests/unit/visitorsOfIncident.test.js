@@ -9,7 +9,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const impact = require('../../backend/features/maintenance/impact');
-const { tally, each, addVisits } = require('../../backend/features/trace/visitors');
+const { tally, savedLater, each, addVisits } = require('../../backend/features/trace/visitors');
 const context = vm.createContext({});
 vm.runInContext(fs.readFileSync(path.join(__dirname, '..', '..', 'frontend', 'admin', 'js', 'maintenanceImpact.js'), 'utf8') + '\nthis.words = maintenanceImpact;', context);
 const { words } = context;
@@ -127,6 +127,58 @@ test('after the end: the failed tries of the visitor who got through are no sign
     const kiosk = { detector: 'services', kind: 'down', subject: 'kiosk' }, through = (r) => Object.assign(r, { server: 'kiosk' });
     assert.match(file([at(1, 'a-1', F), at(3, 'a-1', S)].map(through), { incident: kiosk }).after, / 1 try through the kiosk server failed before it\./);
     assert.match(file([at(1, 'a-1', F), at(2, 'a-1', F)].map(through), { incident: kiosk }).after, / 2 tries through the kiosk server failed in that time\./);
+});
+
+test('visitors who failed while it was open and were saved after its end are told in the first sentence', () => {
+    const later = (min, visit, outcome = S, extra = {}) => row(END + min * MIN, visit, outcome, extra), ends = (journeys, more) => file(journeys, more).lead.split(' while this incident was open ')[1];
+    const three = () => [...five('a-1', F), ...five('a-2', F), ...five('a-3', F)];
+    // none of the 15 tries was saved, and all three visitors were seconds later
+    const all = file([...three(), later(0.1, 'a-1'), later(0.2, 'a-2'), later(0.3, 'a-3')]);
+    assert.equal(all.lead, '0 of 3 sign offs sent while this incident was open were saved, but 3 got through in the hour after it ended (15 tries).');
+    assert.match(all.after, /^The first visitor sign off was saved 6 s after it ended \(02:30\) by a visitor who had failed while it was open\./);
+    assert.equal(ends([...five('a-1', S), ...five('a-2', F), later(2, 'a-2')]), 'was saved, and 1 more got through in the hour after it ended (10 tries).');
+    assert.equal(ends([...five('a-1', F), later(2, 'a-1')]), 'were saved, but it got through in the hour after it ended (5 tries).');
+    assert.equal(ends([...rows('a-1', F), later(2, 'a-1')]), 'were saved, but it got through in the hour after it ended.');
+    assert.equal(ends([...five('a-1', U), later(2, 'a-1')]), 'is not known to be saved, but it got through in the hour after it ended (5 tries).');
+    assert.equal(ends([...five('a-1', U), ...five('a-2', F), later(2, 'a-1')]), 'is known to be saved, but 1 got through in the hour after it ended (10 tries).');
+    // another visitor after the end, one who was saved while it was open, and one more than an hour later change nothing
+    for (const other of [later(2, 'a-9'), later(2, 'a-1', F), later(61, 'a-1')]) assert.equal(ends([...five('a-1', F), other]), 'were saved (5 tries).');
+    assert.equal(ends([...five('a-1', S), later(2, 'a-1')]), 'was saved (5 tries).');
+    assert.doesNotMatch(file([...five('a-1', F), later(2, 'a-9')]).after, /had failed while/);
+    assert.match(file([...five('a-1', F), later(2, 'a-1', S, { email_state: 'sent' })]).after, / by a visitor who had failed while it was open, and the thank you email was sent\./);
+});
+
+test('one that can be such a visitor is told as "at most", and nothing is told when nobody knows', () => {
+    const later = (min, visit, outcome = S) => row(END + min * MIN, visit, outcome), ends = (journeys, more) => file(journeys, more).lead.split(' while this incident was open ')[1];
+    // a corrected email, no number, after a restart, on the other server, a try that nobody could check
+    for (const maybe of [later(2, 'a-9?'), later(2, null), later(2, 'b-1'), later(2, 'a-9', U)]) assert.equal(ends([...five('a-1', F), ...five('a-2', F), maybe]), 'were saved, and at most 1 got through in the hour after it ended (10 tries).');
+    // never more than there are left: one of the two is sure, and three can be the other one
+    assert.equal(ends([...five('a-1', F), ...five('a-2', F), later(1, 'a-1'), later(2, 'a-7?'), later(3, 'a-8?'), later(4, null)]), 'were saved, but 1 to 2 got through in the hour after it ended (10 tries).');
+    // saved without a row, also in the second in which it ended
+    assert.equal(ends(five('a-1', F), { saved: [alone(END + 5 * MIN)] }), 'were saved, and at most 1 got through in the hour after it ended (5 tries).');
+    assert.match(ends(five('a-1', F), { saved: [{ id: 9002, t: END }], incident: { resolved_at: new Date(END + 300).toISOString() } }), /^were saved, and at most 1 visitor got through in the hour after it ended \(/);
+    // tries without a number, or still in the memory of the server: each saved one can be of one of them
+    assert.equal(ends([...rows(null, F, F), later(2, 'a-9')]), 'were saved, and at most 1 visitor got through in the hour after it ended (at most 2 visitors).');
+    assert.equal(ends([...five('a-1', F), later(2, 'a-9')], { waiting: [T0 + MIN] }), 'is known to be saved, and at most 1 visitor got through in the hour after it ended (at most 2 visitors).');
+    assert.equal(ends([...five('a-1', F), ...five('b-1', F), later(2, 'a-1'), later(3, 'b-1')]), 'were saved, but 2 visitors got through in the hour after it ended (at most 2 visitors).');
+    // a row of the hour after is missing: only the sure ones, as "at least"
+    const lost = { waiting: [END + 30 * MIN] };
+    assert.equal(ends([...five('a-1', F), ...five('a-2', F), later(2, 'a-1')], lost), 'were saved, but at least 1 got through in the hour after it ended (10 tries).');
+    assert.equal(ends([...five('a-1', F), ...five('a-2', F), later(2, null)], lost), 'were saved (10 tries).');
+    assert.deepEqual([savedLater([], [later(1, 'a-1')]), savedLater(rows('a-1', F), [])], [{ sure: 0, most: 0 }, { sure: 0, most: 0 }]);
+});
+
+test('the words fit to the time that has passed since the end', () => {
+    const inc = { detector: 'path', kind: 'step', subject: 'save', opened_at: new Date(T0).toISOString(), resolved_at: new Date(END).toISOString() };
+    const at = (now, more = {}) => { const r = impact.receipt(inc, { journeys: [...rows('a-1', F), row(END + 20 * SEC, 'a-1', S)], saved: { rows: [], cut: null }, journeysCut: null, walks: [], snaps: [], health: [], incidents: [], ...more }, impact.windowOf(inc, now), now, T0 - DAY); return [words.during(r, ctx).lead, r]; };
+    assert.match(at(END + 40 * SEC)[0], / were saved, but it got through after it ended so far\.$/);
+    assert.match(at(END + 12 * MIN)[0], / were saved, but it got through in the 12 min after it ended so far\.$/);
+    // the read of that hour reached its limit, so it can be more
+    assert.match(at(NOW, { afterCut: END + 30 * MIN })[0], / were saved, but it got through in the hour after it ended\.$/);
+    // an outage whose end nobody saw
+    const [, r] = at(NOW); r.after.endKnown = false;
+    assert.match(words.during(r, ctx).lead, / were saved, but it got through in the hour after the last failed check\.$/);
+    assert.match(words.recovery(at(NOW)[1], ctx).join(' '), / by a visitor who had failed while it was open\./);
 });
 
 test('the times of the steps are of tries when one visitor tapped more than once', () => {

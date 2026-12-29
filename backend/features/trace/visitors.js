@@ -37,8 +37,19 @@ function tally(rows, { waiting = 0, others = false } = {}) {
     return { tries: rows.length + waiting, signOffs, sure: !open || (signOffs === 1 && !others) || apart };
 }
 
+// Of the sign offs in rows that were not saved there: { sure, most }, how many were saved later. after: the saved tries from after
+// the rows. The same number is sure. A saved one without a number, with "?" or of another start or server can be of one of them, and
+// one of others (saved without a row) too. When a try in rows has no number, or waits to be written, each saved one can be
+function savedLater(rows, after, { others = 0, waiting = 0 } = {}) {
+    const done = new Set(rows.filter((r) => saveState(r) === 'saved').map((r) => r.visit)), failed = rows.filter((r) => saveState(r) !== 'saved');
+    const open = new Set(failed.map((r) => r.visit).filter((visit) => visit && !done.has(visit))), nameless = waiting + failed.filter((r) => !r.visit).length, runs = new Set([...open].map(runOf));
+    const found = new Set(after.map((r) => r.visit).filter((visit) => open.has(visit)));
+    const maybe = others + after.filter(({ visit }) => !open.has(visit) && (nameless || !visit || visit.endsWith('?') || runs.size > 1 || !runs.has(runOf(visit)))).length;
+    return { sure: found.size, most: found.size + Math.min(maybe, open.size - found.size + nameless) };
+}
+
 // whether every try is a sign off of its own for sure, so the two words mean the same
 const each = ({ tries, signOffs, sure }) => sure && signOffs === tries;
 
-module.exports = { addVisits, tally, each, VISITS_SQL };
+module.exports = { addVisits, tally, savedLater, each, VISITS_SQL };
 // <Jun Kai end>
