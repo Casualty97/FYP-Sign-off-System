@@ -611,11 +611,20 @@ document.addEventListener('click', (event) => {
     if (!unsavedNames().length) window.scrollTo(0, 0); // with typed settings the page asks first, and may stay (unsaved.js)
 }, { capture: true });
 
+// A link to one submission: #feedback=15 on the Feedback page, #archive=15 on the Archived Feedback page. The list opens it once it is
+// loaded (submissionList.js), and the address is the one of the page then, as when a row is clicked
+const adminSubmission = () => /^#(feedback|archive)=0*([1-9]\d{0,9})$/.exec(location.hash);
+function showSubmissions(key, link) {
+    if (link) (key === 'archive' ? archiveView : feedbackView).want = Number(link[2]);
+    showPage(key);
+}
+
 // The page named in the address, when the signed in role may open it; otherwise null. A page only a System Admin
 // may open is shown in the sidebar with data-admin-only, and showPage refuses ADMIN_ONLY_PAGES.
 function adminPageFromAddress(role = sessionStorage.getItem('userRole')) {
     // #incidents is an old address: the incidents are part of Maintenance & Diagnostics now. The history is a drawer
-    const key = { '#incidents': 'maintenance', '#schedule-history': 'server-schedule' }[location.hash] || location.hash.slice(1);
+    const one = adminSubmission();
+    const key = one ? { feedback: 'feedback-data', archive: 'archive' }[one[1]] : { '#incidents': 'maintenance', '#schedule-history': 'server-schedule' }[location.hash] || location.hash.slice(1);
     if (!/^[A-Za-z0-9-]{1,60}$/.test(key) || key === 'dashboard') return null;
     const page = document.getElementById(`${key}-page`);
     if (!page || !page.classList.contains('page')) return null;
@@ -637,7 +646,7 @@ function reopenAdminPageFromAddress() {
     const key = adminPageFromAddress();
     // an old #incidents address opens the open incident on Maintenance & Diagnostics (incidents.js)
     if (key && location.hash === '#incidents' && typeof openIncidentsPage === 'function') openIncidentsPage();
-    else if (key) showPage(key);
+    else if (key) showSubmissions(key, adminSubmission());
     else if (location.hash && !/^#reset=/.test(location.hash)) rememberAdminPage('dashboard');
 }
 
@@ -667,7 +676,8 @@ window.addEventListener('hashchange', (event) => {
     if (signOff) { openSignOff(location.hash.slice(9), page !== open); return; }
     if (incident) return; // maintenanceIncidents.js hears this event after this one and opens it
     if (/^#(incidents|schedule-history)$/.test(location.hash)) { openAdminLinkTarget(); return; }
-    if (page !== open) showPage(key);
+    const one = adminSubmission();
+    if (page !== open || one) showSubmissions(key, one);
     // back from a journey: the keyboard goes on from the link that opened it
     const came = [...page.querySelectorAll('a[href^="#signoff="]')].find((link) => event.oldURL.endsWith(link.hash));
     if (came) came.focus({ preventScroll: true });

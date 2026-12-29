@@ -398,7 +398,7 @@ function Get-FolderHolders([string]$Folder) {
     try {
         if (-not ('KioskHolders' -as [type])) { Add-Type -TypeDefinition $HolderCode -ErrorAction Stop }
         $found = [KioskHolders]::Find($Folder, 15)
-        foreach ($id in @($found.Keys | Where-Object { $_ -ne $PID })) {
+        foreach ($id in $found.Keys) {
             $p = Get-Process -Id $id -ErrorAction SilentlyContinue
             if (-not $p) { continue }
             $say = $KnownPrograms[$p.ProcessName]
@@ -414,14 +414,14 @@ function Get-FolderHolders([string]$Folder) {
     return [pscustomobject]@{ Who = (@($who | Select-Object -First 3) -join ', and '); Do = $do }
 }
 # A rename on the same drive: instant for any size. When a program has something in the folder open, it is tried again for
-# $FolderWait seconds. Nothing is written in that time, so a power cut leaves what was there before the rename.
+# $FolderWait seconds. No file of the kiosk changes in that time, so a power cut leaves what was there before the rename.
 # $Between is done after every try that failed, and gets the number of the try. -Used: for a folder with programs that the
 # installer or the kiosk starts. Windows renames it under a running program without a word, and then that program misses its
 # files, so the end of the program is waited for first
 $FolderWait = 120
 $HeldErrors = @(-2147024891, -2147024864) # "access is denied" and "it is used by another process"
 function Move-Folder([string]$From, [string]$To, [scriptblock]$Between, [switch]$Used) {
-    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $clock = [Diagnostics.Stopwatch]::StartNew(); $told = $false
     for ($try = 1; $true; $try++) {
         $own = @(if ($Used) { Get-KioskProcesses $From @('node.exe', 'python.exe') })
         $why = ''
@@ -432,15 +432,16 @@ function Move-Folder([string]$From, [string]$To, [scriptblock]$Between, [switch]
         }
         # the number of tries counts too, for a clock that is changed in between
         $over = $clock.Elapsed.TotalSeconds -ge $FolderWait -or $try -gt $FolderWait / 2
-        if ($over -or $try -eq 3) {
+        if ($over -or (-not $told -and ($try -ge 3 -or $clock.Elapsed.TotalSeconds -ge 5))) {
             $held = $(if ($own.Count) { [pscustomobject]@{ Who = "$($own[0].Name) of the kiosk still runs in it (process $($own[0].ProcessId))"; Do = 'Restart the PC and run this again' } } else { Get-FolderHolders $From })
             if ($over) { throw "could not move $From to $To, also after $([Math]::Round($clock.Elapsed.TotalSeconds)) seconds. $why$(if ($held.Who) { " In the way: $($held.Who)." }) $($held.Do)" }
             Write-Info "waiting until $From can be moved, for up to $FolderWait seconds$(if ($held.Who) { ": $($held.Who)" })"
+            $told = $true
         }
         if ($Between) { & $Between $try }
         Start-Sleep -Seconds 2
     }
-    if ($try -gt 3) { Write-Info "it could be moved after $([Math]::Round($clock.Elapsed.TotalSeconds)) seconds" }
+    if ($told) { Write-Info "it could be moved after $([Math]::Round($clock.Elapsed.TotalSeconds)) seconds" }
 }
 function Move-PathItem([string]$From, [string]$To) {
     $parent = Split-Path $To -Parent
