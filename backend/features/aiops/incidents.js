@@ -98,6 +98,9 @@ const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const lengthOf = (minutes) => (minutes <= 120 ? plural(minutes, 'minute') : plural(Math.floor(minutes / 60), 'hour') + (minutes % 60 ? ` ${plural(minutes % 60, 'minute')}` : ''));
 const count = (value) => Math.max(0, Math.floor(Number(value) || 0));
 
+// sign offs were saved in between, and nobody can say whether others were lost (engine.js withoutSaves)
+const LOST_UNKNOWN = 'Which sign offs were lost could not be read, so a part of it between two saved sign offs counts only from half a minute on.';
+
 function outageAnomaly(record) {
     const { since, until, lastFailedAt } = record;
     const endKnown = record.endKnown !== false;
@@ -122,6 +125,7 @@ function outageAnomaly(record) {
         parts.push(`${which} ended because the database did not answer in time${longest}${timedOut < failures ? '; in the others the connection to the database failed.' : '.'}`);
     }
     parts.push(record.savesKnown === false ? 'This incident was written when the database answered again.' : 'Feedback, health results and incidents could not be saved in that time, so this incident was written when the database answered again.');
+    if (record.lostKnown === false) parts.push(LOST_UNKNOWN);
     if (pathFailures) parts.push(`The visitor path check could not save its test row ${pathFailures === 1 ? 'once' : plural(pathFailures, 'time')} in that time.`);
     if (message) parts.push(`Last error: ${message}`);
     return {
@@ -147,6 +151,7 @@ function comingAndGoing(record, { length, message, failures, pathFailures, timed
         ...(open ? ['It counts as working again once it has answered for a minute.'] : record.cut ? [] : ['After that it answered for a minute.']),
         ...(!known ? ['Sign offs were saved in between, so how long it was away is not known.'] : record.savesKnown === false ? [] : [open ? 'A sign off can be lost each time it is away.' : 'Feedback and health results could not be saved each time it was away.'])
     ];
+    if (record.lostKnown === false) parts.push(LOST_UNKNOWN);
     if (message) parts.push(`Last error: ${message}`);
     return {
         detector: 'services', kind: 'down', subject: 'database', fingerprint: OUTAGE_FINGERPRINT, severity: 'critical',

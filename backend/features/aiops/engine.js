@@ -36,6 +36,7 @@ const round1 = (n) => Math.round(n * 10) / 10;
 function createRunner(overrides = {}) {
     const d = {
         db: () => require('../../core/db'),
+        tracing: () => require('../trace/traceStore').tracingOn(),
         recorder: () => require('./healthRecorder'),
         hardware: () => require('../hardware/settings'),
         control: () => require('../serverControl/control'),
@@ -336,8 +337,10 @@ function createRunner(overrides = {}) {
         };
     }
     // When the sign offs came in that were not saved because the database did not answer: the row says that it was not saved (the
-    // kiosk server writes it once the database works again), and the error line that it wrote when it ended says why
+    // kiosk server writes it once the database works again), and the error line that it wrote when it ended says why. null: nobody
+    // can say, because the sign offs are not recorded or cannot be read
     async function lostBetween(from, to) {
+        if (!d.tracing()) return null;
         try {
             const rows = await all("SELECT received_at, line_ms, gate_ms, outcome, feedback_id, save_ms FROM submission_traces WHERE received_at > ? AND received_at < ? AND feedback_id IS NULL AND outcome <> 'daily_limit' ORDER BY received_at", [new Date(from), new Date(to)]);
             reader.readNew();
@@ -347,16 +350,18 @@ function createRunner(overrides = {}) {
                 .filter((row) => lines.some((at) => at >= row.at && at <= row.at + row.tookMs + 1000)).map((row) => row.at);
         } catch (error) {
             if (outageTracker.notThrough(error)) throw error;
-            return [];
+            return null;
         }
     }
     const checked = (answered) => { state.checks = [...state.checks, { at: d.now().getTime(), answered }].slice(-1000); };
     // A sign off that was saved, or a check of this engine that got an answer, proves that the database worked then: they use other
     // connections than the question does. The first one after the last failed question is the end of the outage. An earlier one cuts
     // it, and what is left then counts when a sign off in it got no answer. Nobody knows when the database went or came back between
-    // a saved one and that one, so half of the time between them counts. Without one it counts from half a minute on, because a
-    // shorter time can lie between two sign offs of a database that works, and in an outage that came and went it needs a failed
-    // check of this engine too. When nothing is left there was no outage (null), and one that came and went has no times.
+    // a saved one and that one, so half of the time between them counts. Without one it does not count between saved sign offs: with
+    // few visitors minutes can lie between two of them while the database works. Where only checks cut it, it needs one of this
+    // engine that failed in it and half a minute. When nobody can say which sign offs were lost (lostKnown: false), half a minute
+    // is enough, or in an outage that came and went both. When nothing is left there was no outage (null), and one that came and
+    // went has no times.
     // savesKnown: false when the sign offs cannot be read, so nobody knows whether one was saved in that time
     async function withoutSaves(record) {
         const { since, until } = record;
@@ -375,16 +380,17 @@ function createRunner(overrides = {}) {
             return [from, ...before.map((at) => at + 1000)].map((at, i) => [at, before[i] ?? end]);
         });
         const cut = pieces.some((parts) => parts.length > 1), lost = cut ? await lostBetween(since, until) : [];
-        const long = ([from, to]) => to - from >= LEFT_MS && (!(record.times > 1) || state.checks.some((check) => !check.answered && check.at >= from && check.at <= to));
+        const long = ([from, to], alone) => to - from >= LEFT_MS && (alone || state.checks.some((check) => !check.answered && check.at >= from && check.at <= to));
         const counted = (part, i, parts) => {
-            const [from, to] = part, inIt = lost.filter((at) => at >= from && at <= to);
-            if (!inIt.length) return long(part) ? [part] : [];
+            const [from, to] = part, inIt = (lost || []).filter((at) => at >= from && at <= to), saves = parts.some(([at]) => saved.includes(at - 1000));
+            if (!inIt.length) return !(lost && saves) && long(part, saves && !(record.times > 1)) ? [part] : [];
             return [[i ? half(from, inIt[0]) : from, i < parts.length - 1 ? half(inIt[inIt.length - 1], to) : to]];
         };
         const left = pieces.flatMap((parts) => (parts.length > 1 ? parts.flatMap(counted) : parts));
         if (left.length === stretches.length && left.every((part, i) => part[0] === stretches[i][0] && part[1] === stretches[i][1])) return record;
-        if (!left.length) return record.times > 1 ? { ...record, stretches: [], awayMs: 0 } : null;
-        return partOf(record, left, cut);
+        const known = lost ? {} : { lostKnown: false };
+        if (!left.length) return record.times > 1 ? { ...record, ...known, stretches: [], awayMs: 0 } : null;
+        return { ...partOf(record, left, cut), ...known };
     }
     async function saveOutages(nowMs, aliveMs) {
         const tracked = tracker();
