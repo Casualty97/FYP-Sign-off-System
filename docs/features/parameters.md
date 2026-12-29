@@ -25,7 +25,7 @@ A save with one of these is refused with a sentence that says why, and nothing i
 | Setting | Refused when |
 |---|---|
 | Allowed photo formats (step 6) | none of jpg, jpeg, png and webp is in the list |
-| Max photo file size (step 6) | it is below 5 MB. A photo in its frame, as the page makes it, had up to 4.2 MB in a test with a grainy picture. An empty box or 0 means 5 MB |
+| Max photo file size (step 6) | it is below 5 MB. The visitor page makes pictures of up to 8.4 MB, and the server takes them up to twice this size (see feedback.md). An empty box or 0 means 5 MB |
 | Name length (step 3) | the shortest name allowed is above 2 characters, because many names have two letters (Li, Ng), or it is longer than the longest one |
 | Pledge length (step 5) | one of the listed pledges is shorter or longer than the rule allows, because a visitor who chooses it could not finish |
 
