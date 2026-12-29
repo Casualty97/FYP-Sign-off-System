@@ -93,7 +93,7 @@ test('a restart while the database comes and goes: what was seen of it is one ou
         }
         // a list that somebody damaged is no list, and a time in it that runs backwards neither
         const raw = JSON.parse(fs.readFileSync(s.file, 'utf8'));
-        for (const stretches of [[], 'x', [[1]], [[5, 1]], [[1, 'x']]]) {
+        for (const stretches of [[], 'x', [[1]], [[5, 1]], [[1, 'x']], [['a', 'b']]]) {
             fs.writeFileSync(s.file, JSON.stringify({ ...raw, going: undefined, finished: [{ ...raw.finished[0], stretches }] }));
             assert.equal('stretches' in s.make().read().finished[0], false, JSON.stringify(stretches));
         }

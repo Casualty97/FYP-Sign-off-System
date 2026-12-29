@@ -75,10 +75,11 @@ const ranOut = (error) => !!error && error.code === 'ETIMEDOUT';
 // later of that and the last failed check counts, so a shorter interval set during an outage does not look like a pause.
 const pauseMs = (outage, nowMs, aliveMs) => nowMs - Math.max(outage.lastFailedAt, Number.isFinite(aliveMs) ? aliveMs : -Infinity);
 
-// stretches: [from, to] of each time a database that came and went did not answer (maintenance/databaseWatch.js)
+// stretches: [from, to] of each time a database that came and went did not answer (maintenance/databaseWatch.js). cut: nobody saw
+// that it answered for a minute after them
 const cameAndWent = (raw) => (Array.isArray(raw.stretches) && raw.stretches.length
-    && raw.stretches.every((s) => Array.isArray(s) && s.length === 2 && s.every(Number.isFinite) && s[0] <= s[1])
-    ? { times: num(raw.times), pathFailures: num(raw.pathFailures), stretches: raw.stretches, awayMs: raw.stretches.reduce((ms, [from, to]) => ms + to - from, 0) } : {});
+    && raw.stretches.every((s) => Array.isArray(s) && s.every(Number.isFinite) && s[0] <= s[1])
+    ? { cut: true, times: num(raw.times), pathFailures: num(raw.pathFailures), stretches: raw.stretches, awayMs: raw.stretches.reduce((ms, [from, to]) => ms + to - from, 0) } : {});
 
 function cleanFinished(raw) {
     const outage = cleanOutage(raw);

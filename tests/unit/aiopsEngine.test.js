@@ -59,7 +59,7 @@ function setup(world = {}, overrides = {}, from = START) {
                 return callback(null, w.devices);
             }
             if (w.sql) w.sql.push(sql);
-            if (/FROM feedback/.test(sql)) return w.savesError ? callback(new Error(w.savesError)) : callback(null, (w.saves || []).filter((at) => at > +params[0] && at < +params[1]).map((at) => ({ created_at: new Date(at) })));
+            if (/FROM feedback/.test(sql)) return w.savesError ? callback(w.savesError === 'refused' ? refused() : new Error(w.savesError)) : callback(null, (w.saves || []).filter((at) => at > +params[0] && at < +params[1]).map((at) => ({ created_at: new Date(at) })));
             if (w.samplesError) return callback(new Error(w.samplesError));
             if (w.newest && /AS readAt/.test(sql)) return callback(null, [w.newest(t)]);
             if (w.samples && /INTERVAL 1 DAY ORDER BY/.test(sql)) return callback(null, w.samples(t)); // the last 24 h of samples
@@ -462,7 +462,7 @@ test('a sign off that was saved in the time of an outage cuts it: the database w
     // saves, in seconds after t0: what is left of an outage from 5 to 65 with its last failed question at 62, as [from, to] in seconds
     const cases = [
         [[], [5, 65], /\(9 failed checks\)/], [[1, 4, 66], [5, 65], /\(9 failed checks\)/], [[63], [5, 63], /\(9 failed checks\)/], [[61, 63], [5, 61], /./],
-        [[62], [5, 62], /./], [[8, 20], [21, 65], /Singapore time\. Feedback/], [[20, 64], [21, 64], /could not be saved in that time/], [[10, 40], null], [[30, 60], null]
+        [[62], [5, 62], /./], [[61.5], [5, 61.5], /\(9 failed checks\)/], [[8, 20], [21, 65], /Singapore time\. Feedback/], [[20, 64], [21, 64], /could not be saved in that time/], [[10, 40], null], [[30, 60], null]
     ];
     for (const [saves, left, words] of cases) {
         const box = withOutage(), { s } = box;
@@ -537,6 +537,26 @@ test('sign offs that cannot be read are not known, so the incident does not say 
     }
 });
 
+test('when the database is away again while the sign offs are read, the outage waits in the file and is written later', async (t) => {
+    const box = withOutage(), { s } = box;
+    t.after(s.cleanup);
+    await quietly(async () => {
+        await s.minutes(6);
+        const t0 = s.now();
+        s.world.dbDown = true;
+        await failMinutes(s, 3);
+        s.world.dbDown = false;
+        s.world.savesError = 'refused';
+        await s.minutes(2).catch(() => {});
+        assert.deepEqual(await s.store.list({ status: 'all' }), []);
+        s.world.savesError = null;
+        s.world.saves = [t0 + 100000];
+        await s.minutes(2);
+        const [row] = await s.store.list({ status: 'all' });
+        assert.deepEqual((await s.store.events(row.id)).filter((e) => e.type === 'resolved').pop().detail.stretches.map((part) => (part[0] - t0) / 1000), [60, 101]);
+    });
+});
+
 test('a restart while the database comes and goes keeps the times that were seen, and the good ones in between are no down time', async (t) => {
     const box = withOutage(), { s } = box;
     t.after(s.cleanup);
@@ -549,7 +569,9 @@ test('a restart while the database comes and goes keeps the times that were seen
         t.after(again.s.cleanup);
         await again.s.minutes(6);
         const [row] = await again.s.store.list({ status: 'all' }), closing = (await again.s.store.events(row.id)).at(-1).detail;
-        assert.deepEqual([row.title.split(' for ')[0], closing.stretches], ['Database came and went', going.stretches]);
+        assert.deepEqual([row.title, closing.stretches], ['Database came and went for 2 minutes', going.stretches], 'its times are known, so it is not about 2 minutes');
+        assert.equal(row.evidence.pathFailures, 1, 'the new server has no list of those checks');
+        assert.doesNotMatch(row.explanation, /answered for a minute/, 'no server was there to see that');
         assert.deepEqual(again.mails.filter((m) => m[0] === 'back').length, 1);
     });
 });
@@ -677,6 +699,8 @@ test('a database that comes and goes is one open incident until it has stayed fo
         assert.match(open.explanation, /did not answer 6 separate times since .* Singapore time, together for about 3 minutes\. It counts as working again once it has answered for a minute\./);
         assert.deepEqual([open.evidence.times, open.evidence.awaySeconds, open.evidence.until], [6, 180, undefined]);
         assert.deepEqual(box.mails.map((m) => m[0]), ['down'], 'two regular checks failed, also with good ones in between');
+        const kept = () => (JSON.parse(fs.readFileSync(s.outageFile, 'utf8')).going || {}).times;
+        assert.equal(kept(), 6, 'a restart now finds what was seen');
         // it stays
         const until = t0 + 410 * S;
         box.outage = { ...goes(6, true), until, repeats: false };
@@ -685,6 +709,7 @@ test('a database that comes and goes is one open incident until it has stayed fo
         const [row] = await s.store.list({ status: 'all' }), history = (await s.store.events(row.id)).map((e) => e.type);
         assert.deepEqual([(await told(s)).length, row.status, row.title, row.evidence.until], [1, 'resolved', 'Database came and went for 5 minutes', iso(t0 + 405 * S)], 'the last check of before got an answer 5 seconds earlier');
         assert.deepEqual(history.filter((type) => !['seen', 'advice'].includes(type)), ['opened', 'resolved', 'reopened', 'resolved']);
+        assert.equal(kept(), undefined);
         const closing = (await s.store.events(row.id)).filter((e) => e.type === 'resolved').pop();
         assert.deepEqual([closing.detail.reason, closing.detail.stretches.length], ['database-back', 6]);
         assert.deepEqual(box.mails.map((m) => m[0]), ['down', 'back']);

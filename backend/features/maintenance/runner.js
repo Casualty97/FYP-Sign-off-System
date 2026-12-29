@@ -130,7 +130,7 @@ function createRunner({ steps = null, now = () => Date.now(), getSettings = () =
     // Does the connection that the database step keeps open still answer? One question at a time, and one that hangs is no answer
     let asking = null;
     function stillAnswers() {
-        if (!state.steps || asking) return Promise.resolve(false);
+        if (asking) return Promise.resolve(false);
         let timer;
         asking = Promise.resolve().then(() => state.steps.db({ trigger: 'database' })).then((r) => r.state !== 'down', () => false).finally(() => { asking = null; });
         return Promise.race([asking, new Promise((resolve) => { timer = setTimeout(resolve, OPEN_WAIT_MS, false); })]).finally(() => clearTimeout(timer));

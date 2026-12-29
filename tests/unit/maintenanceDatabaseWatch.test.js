@@ -228,7 +228,7 @@ test('while the question fails and the path check passes there is no outage, and
     broken = true;
     await until(680000);
     const o = watch.outage();
-    assert.deepEqual([o.pathFailures > 0, o.times], [true, 1]);
+    assert.deepEqual([o.pathFailures > 0, o.times, o.failures < 45], [true, 1, true], 'the failed questions of before are not in it either');
     assert.ok(o.since - DAY > 600000 - QUIET_MS - AGAIN_MS, `it begins ${600000 - (o.since - DAY)} ms early`);
 });
 
@@ -247,6 +247,17 @@ test('a path check that passes ends the time before it at the last one that fail
     await until(70000);
     o = watch.outage();
     assert.deepEqual([o.stretches[1], o.stretches.length, o.awayMs], [[DAY + 41500, DAY + 59000 + 3500], 3, 27500], 'one good answer and a check that passed say the same');
+});
+
+test('a path check that failed in an earlier time says nothing about this one', async () => {
+    const { until, watch } = lab({ works: (t) => t < 10000 || (t >= 30000 && t < 600000) });
+    await until(16500);
+    watch.pathFailed();
+    await until(610000);
+    watch.worked();
+    await until(620000);
+    const o = watch.outage();
+    assert.deepEqual([o.times, o.since - DAY > 610000], [1, true]);
 });
 
 test('an outage ends with its last stretch, and a check that passed right after it changes nothing', async () => {
