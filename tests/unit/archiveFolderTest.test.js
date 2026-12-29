@@ -12,6 +12,7 @@ const path = require('node:path');
 for (const name of ['log', 'warn', 'debug', 'error', 'info']) console[name] = () => {};
 fs.fsyncSync = () => {}; // the many saves here need not reach the disk itself
 const { archiveDb, errorOf } = require('./helpers/archiveDb');
+const { until: untilIt } = require('./helpers/until');
 const DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'folder-test-'));
 const db = archiveDb(fs.mkdtempSync(path.join(os.tmpdir(), 'folder-test-db-')));
 db.exec("CREATE TABLE admin_users (id INTEGER, password_hash TEXT, is_active INTEGER); INSERT INTO admin_users VALUES (1, 'made up', 1)");
@@ -46,7 +47,7 @@ const report = async () => (await page()).folder;
 const isReady = (f) => Boolean(f.saved && f.exists && f.testedAt && !f.problem);
 const audits = () => db.rows('SELECT action FROM audit_logs').map((row) => row.action);
 const turns = async (n = 30) => { while (n--) await new Promise(setImmediate); };
-const until = async (ready) => { for (const end = Date.now() + 20000; !ready(); await turns(1)) if (Date.now() > end) throw new Error(`waited too long: ${ready}`); };
+const until = (ready) => untilIt(ready, { ms: 20000, step: () => turns(1) });
 const stillWaits = async (promise) => { let waits = true; promise.finally(() => { waits = false; }); await turns(); return waits; };
 const inside = (folder, target) => String(target) === folder || String(target).startsWith(folder + path.sep);
 const listed = (dir) => fs.readdirSync(dir, { recursive: true, withFileTypes: true }).map((entry) => { const full = path.join(entry.parentPath, entry.name), { size, mtimeMs } = fs.statSync(full); return [full, size, mtimeMs]; });

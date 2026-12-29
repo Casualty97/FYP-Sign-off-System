@@ -12,6 +12,7 @@ const { spawn, spawnSync } = require('node:child_process');
 
 for (const name of ['log', 'debug', 'warn', 'error']) console[name] = () => {};
 const { create, request, settle } = require('./helpers/kioskRoutes');
+const { until: untilIt } = require('./helpers/until');
 
 const HASH = require('bcrypt').hashSync('made up', 4);
 const STAFF = { user: { id: 1, username: 'staff', role: 'system_admin' } };
@@ -45,7 +46,7 @@ const said = (dir) => (fs.existsSync(dir) ? fs.readdirSync(dir) : []).map((name)
 });
 // the result has an id of its own that belongs to the one of the first line
 const otherId = (id) => id.replace(/[0-9a-f]/g, (digit) => (15 - parseInt(digit, 16)).toString(16));
-const until = async (done) => { for (const end = Date.now() + 8000; !done(); await settle()) if (Date.now() > end) throw new Error('it did not happen'); };
+const until = (done) => untilIt(done, { step: settle });
 
 // One deletion. atCommit() runs when the records go, atPhotos() when their photo is about to go. fail(sql) can refuse a statement
 async function deletion(action, { atCommit, atPhotos, fail = () => null, commit = null } = {}) {

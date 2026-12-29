@@ -12,6 +12,7 @@ const vm = require('node:vm');
 
 const { archiveDb, errorOf, fasterClock } = require('./helpers/archiveDb');
 const { request } = require('./helpers/kioskRoutes');
+const { until } = require('./helpers/until');
 const wait = fasterClock(200);
 const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'unfinished-archive-'));
 const db = archiveDb(folder);
@@ -51,7 +52,7 @@ const settled = async () => { await wait(5); for (let turn = 0; turn < 20; turn+
 async function run(home = ZIPS, more = {}) {
     const criteria = { types: ['feedback'], feedbackBefore: new Date('2021-01-01T00:00:00Z'), lostFoundBefore: null, onlyResolved: false, includePhotos: true };
     const id = await runner.startRun({ trigger: 'manual', startedBy: 'staff', criteria, deleteAfter: true, folder: home, ...more });
-    for (const end = Date.now() + 8000; runner.isBusy(); await wait(5)) if (Date.now() > end) throw new Error('the run did not end');
+    await until(() => !runner.isBusy());
     await settled();
     return id;
 }
@@ -450,8 +451,10 @@ test('the server asks nothing about the file itself before it knows whose it is'
         const real = fs.promises[name];
         t.mock.method(fs.promises, name, (file, ...more) => { if (!String(file).startsWith(ZIPS)) return real(file, ...more); asked.push(name); return new Promise(() => {}); });
     }
-    const refused = await Promise.race([runner.removeArchiveFile(row(id), 'deleted').catch((error) => error.message), wait(8000)]);
-    assert.match(String(refused), /belongs to another archive/);
+    let refused;
+    runner.removeArchiveFile(row(id), 'deleted').catch((error) => error.message).then((said) => { refused = String(said); });
+    await until(() => refused);
+    assert.match(refused, /belongs to another archive/);
     assert.deepEqual(asked, []);
 });
 
