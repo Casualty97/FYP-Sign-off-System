@@ -650,9 +650,13 @@ test('when the database stops or comes back, the other pages read their lists at
     const say = async (down) => { p.run('refreshMaintenanceDot(true)'); await p.last(STATUS).answer({ success: true, status: status(p.t - 1000, down) }); };
     await say('questions');
     assert.deepEqual(reads(), [0, 0], 'another step that fails says nothing about the database');
+    // these lists come from the database, so the server answers them with an error while it is down
+    const refused = async () => { for (const part of ['/aiops/status', LIST]) for (const ask of p.asked) if (!ask.done && ask.url.includes(part)) await ask.answer({ error: 'x' }, 500); };
     await say('db');
+    await refused();
     assert.deepEqual(reads(), [1, 1]);
     await p.pass(5000);
+    await refused();
     assert.deepEqual(reads(), [2, 2]);
     await say('db');
     await p.pass(5000);
@@ -686,8 +690,9 @@ test('on the open Maintenance page a database that stops or comes back renews th
     assert.deepEqual(count(), [start[0] + 2, start[1] + 1]);
     assert.match(p.map('database'), /^fail: /);
     await p.last(HEALTH).answer(healthy(p.t));
-    await p.last('/aiops/status').answer({ success: true, status: {} });
-    await p.last(LIST).answer({ success: true, incidents: [] });
+    // both come from the database, so the server answers them with an error now
+    await p.last('/aiops/status').answer({ error: 'x' }, 500);
+    await p.last(LIST).answer({ error: 'x' }, 500);
     const down = count();
     await read();
     assert.deepEqual(count(), [down[0] + 1, down[1] + 1]);
@@ -752,7 +757,7 @@ test('when the server gives no answer, every box that a check watches is not kno
     }
 });
 
-test('a database that is down is red and a server that is silent is grey, in both orders and on every page', QUICK, async () => {
+test('the button in the header is red while the database is down and grey while the server is silent, in both orders, and so is the map until the page itself asked the database', QUICK, async () => {
     const down = () => ({ success: true, overview: whole(p.t - 1000, 'db') });
     const p = await servedPage();
     const page = () => [p.button()[0], p.map('database').split(':')[0]];
@@ -772,6 +777,19 @@ test('a database that is down is red and a server that is silent is grey, in bot
     assert.equal((await both(() => 'lost'))[0], 'off');
     assert.equal((await both(null, true))[0], 'fault');
     assert.equal((await both())[0], 'ok');
+});
+
+test('on the open Maintenance page, which asks the database itself, a server that falls silent while the database is down stays amber', QUICK, async () => {
+    const p = await servedPage(), page = () => [p.button()[0], p.map('database').split(':')[0]];
+    await serve(p, undefined, { [LOCAL]: () => local(p.t, false), [OVERVIEW]: () => ({ success: true, overview: whole(p.t - 1000, 'db') }), [STATUS]: () => ({ success: true, status: status(p.t - 1000, 'db') }) });
+    await p.pass(30000);
+    assert.equal(page()[1], 'fail');
+    await serve(p, () => 'lost');
+    await p.pass(30000);
+    assert.deepEqual(page(), ['warn', 'warn'], 'the last answer of the database is shown on. Not known (off, idle) would say more exactly what is known');
+    await serve(p, undefined, { [LOCAL]: () => local(p.t, true) });
+    await p.pass(30000);
+    assert.deepEqual(page(), ['ok', 'ok']);
 });
 
 test('with the first answer after the silence the line at the top and the whole map are normal again, without waiting for their rounds', QUICK, async () => {
