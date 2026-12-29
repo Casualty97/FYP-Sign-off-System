@@ -237,8 +237,8 @@ function pressing(seen, { check, yes = [true, true, true] }) {
     let n = 0;
     page.set({ ask: async (options) => { asked.push(said({ ...options, still: Boolean(options.still) })); return yes[asked.length - 1]; }, answer: async (change) => { n += 1; return JSON.parse(JSON.stringify(check(n, change))); },
         send: async (url, options) => { sent.push([url, options.method]); return { change: { at: iso(seen.now), who: 'jane' } }; }, tell: (text) => told.push(text) });
-    page.run('uiConfirm = ask; policyCheck = answer; incidentsFetch = send; showNotification = tell; mtPaint = () => {}; mtCheckNow = () => {}; miShowPart("kiosk");');
-    return { asked, sent, told, press: () => page.run(`miAskRestore('${seen.change.id}')`) };
+    page.run('var realCheck = policyCheck; uiConfirm = ask; policyCheck = answer; incidentsFetch = send; showNotification = tell; mtPaint = () => {}; mtCheckNow = () => {}; miShowPart("kiosk");');
+    return { page, asked, sent, told, press: () => page.run(`miAskRestore('${seen.change.id}')`) };
 }
 
 test('"Restore previous settings" asks first and says exactly what goes and what the kiosk does then', async () => {
@@ -307,6 +307,90 @@ test('a Stop policy that never ends reads the same on System Health and on the D
     vm.runInContext(fs.readFileSync(path.join(JS, 'dashboardWidgets.js'), 'utf8') + '\nthis.widgets = dashboardWidgets;', page);
     await page.widgets.load(['kiosk']);
     assert.match(words(page.widgets.html({ type: 'kiosk', size: 'M' }, { w: 400, h: 200 }, 'Kiosk')), /closed by the Stop policy "Holiday", and no policy opens it again/);
+});
+
+test('the card of a change opens by itself only for the fault, also when the change was looked at in off hours before', () => {
+    const list = { saves: [['2027-01-13T10:00', OVER]] }, calm = world({ first: [], saves: [['2027-01-12T18:05', OVER]], now: '2027-01-12T18:06' }), stuck = world({ ...list, now: '2027-01-13T18:01' });
+    const page = pageOf(calm), opens = () => page.run('mi.policyOn = false; mi.faultId = mi.part = mi.step = mi.fileId = null; miPolicyAutoShow(); mi.policyOn');
+    page.run('mi.policy.shownId = null');
+    assert.equal(opens(), false, 'off hours');
+    page.run('miSelect = mtIncidentsRepaint = () => {}; miShowPolicy()'); // a click on "Look at the change"
+    page.set({ change: { ...JSON.parse(JSON.stringify(stuck.change)), id: calm.change.id } });
+    page.run('mi.policy.change = change');
+    assert.deepEqual([opens(), opens()], [true, false], 'the fault opens it, once');
+});
+
+test('a kiosk server that does not answer stands beside it', () => {
+    const stuck = world(STUCKS[0][1]), calm = world(CALM[0][1]), server = (now) => ({ kioskServer: { answers: false, open: null, checkedAt: iso(now - MIN), stale: false } });
+    const told = look(stuck, server(stuck.now)), verdict = (seen, more) => said(pageOf(seen, more).run('(() => { const { s, text, sub, note } = maintenanceVerdict.verdict(o); return { s, text, sub, note: note || null }; })()'));
+    assert.deepEqual([told.band.s, told.band.text, told.header[2]], ['warn', STUCK, STUCK]);
+    assert.equal(verdict(stuck, server(stuck.now)).note, 'The kiosk server is not running now.');
+    assert.match(verdict(stuck, { kioskServer: { answers: null, open: false, checkedAt: iso(stuck.now - 60 * MIN), stale: true } }).sub, /The kiosk server was last checked /);
+    assert.equal(verdict(stuck, { kioskDown: { id: 7, since: iso(stuck.now - MIN) } }).text, 'The kiosk is closed, and the kiosk server does not answer.');
+    const grey = look(calm, server(calm.now)).band.sub;
+    assert.equal(grey.split('The kiosk server is not running now.').length, 2, `said once: ${grey}`);
+    assert.match(grey, /jane added/);
+});
+
+test('a refusal of the server is told in its own words, and nothing is asked twice', async () => {
+    const seen = world(CALM[0][1]), one = pressing(seen, { check: () => { throw new Error('not used'); } }), refused = Object.assign(new Error('A newer Operating Hours change exists. Undo that one first.'), { status: 409 });
+    one.page.set({ refuse: async () => { throw refused; }, warn: () => {} });
+    one.page.run('policyCheck = realCheck; policyRequest = refuse; incidentsFetch = refuse;');
+    await one.press();
+    assert.deepEqual([one.asked, one.told], [[], ['A newer Operating Hours change exists. Undo that one first.']], 'no question about something the server refuses');
+    // no answer at all: it asks, and says that it is not known
+    const none = pressing(seen, { check: () => null, yes: [false] });
+    await none.press();
+    assert.match(none.asked[0].message, /What this does to the kiosk now could not be checked\.$/);
+    // the page went on to something else while the question stood there
+    const away = pressing(seen, { check: () => undoCheck(seen) });
+    away.page.run('const askNow = uiConfirm; uiConfirm = async (options) => { const yes = await askNow(options); mi.policyOn = false; return yes; };');
+    await away.press();
+    assert.deepEqual([away.asked.length, away.sent, away.told], [1, [], ['Nothing was changed, because the page does not show this change any more.']]);
+    // the card shows an older change than the page knows, or a restore runs already
+    const other = pressing(seen, { check: () => undoCheck(seen) });
+    await other.page.run("miAskRestore('99')");
+    other.page.run("mi.policy.doing = 'keep'");
+    await other.press();
+    assert.deepEqual([other.asked, other.sent], [[], []]);
+});
+
+test('what a restore changes does not count the time of a save, or a switch that says the same', () => {
+    const p = week('08:00', '17:00');
+    assert.deepEqual(changes.takesBack({ before: [{ ...p, updated_at: 'a', is_active: 1 }], after: [{ ...p, updated_at: 'b', is_active: true }] }), { gone: [], back: [], changed: [], order: false });
+    assert.equal(changes.takesBack({ before: [p], after: [{ ...p, is_active: false }] }).changed.length, 1);
+});
+
+test('the status of the Maintenance page says that no policy opens the kiosk again, until a System Admin keeps it closed', async (t) => {
+    const file = (name) => require.resolve('../../backend/features/' + name), kept = {};
+    const stub = (name, exports) => { kept[file(name)] = require.cache[file(name)]; require.cache[file(name)] = { id: file(name), filename: file(name), loaded: true, exports }; };
+    const none = (sql, params, done) => done(new Error('no database in this test')), run = { state: 'ok', faults: [], lastRun: { at: iso(Date.now()), state: 'ok', steps: [] } };
+    let open = { open: false, opensAt: null, closedBy: null }, answer = null, asked = 0;
+    stub('../core/db', { all: none, get: none, run: none, sidePool: () => ({ query: none }) });
+    stub('aiops/engine', { quiet: () => ({}), store: { list: async () => [] } });
+    stub('maintenance/runner', { status: () => run, overview: () => run, isStarted: () => true, runNow: async () => run.lastRun, endedFaults: () => [] });
+    stub('health/checks', { checkTablets: async () => tabletsCheck([20]) });
+    stub('maintenance/realSaves', { now: async () => SAVES });
+    stub('serverControl/openState', { current: () => open, policiesInForce: () => null });
+    stub('maintenance/routes', {});
+    delete require.cache[file('maintenance/routes')];
+    t.after(() => { for (const [name, was] of Object.entries(kept)) if (was) require.cache[name] = was; else delete require.cache[name]; });
+    t.mock.method(changes, 'pending', () => { asked += 1; if (answer === 'broken') throw new Error('no file'); return answer; });
+    const router = require(file('maintenance/routes'));
+    const said = () => new Promise((resolve) => router.stack.find((layer) => layer.route && layer.route.path === '/status').route.stack.slice(-1)[0].handle({ session: { user: { username: 'x' } } }, { json: (body) => resolve(body.status.readiness.noOpening) }));
+    assert.equal(await said(), true, 'nobody knows a change');
+    answer = { kept: null };
+    assert.equal(await said(), true);
+    answer = { kept: { by: 'jane', at: iso(Date.now()) } };
+    assert.equal(await said(), false);
+    answer = 'broken';
+    assert.equal(await said(), true, 'the list of changes cannot be read');
+    const before = asked;
+    for (const other of [{ open: true }, { open: false, opensAt: iso(Date.now() + MIN) }, null]) { open = other; assert.equal(await said(), false); }
+    assert.equal(asked, before, 'the list is only read while no policy opens the kiosk');
+    open = { open: false, opensAt: null, byAdmin: true };
+    answer = null;
+    assert.equal(await said(), false, 'closed by hand');
 });
 
 test('an account that is no System Admin reads who changed the hours, without a button that would be refused', () => {
