@@ -256,7 +256,8 @@ const signOffPast = (() => {
     }
 
     // What came of the sign off itself after the moment. at null: when that was is not recorded. id: the row the server read
-    function ownAfter(t, m, id, now) {
+    // mail: why its email did not go out, { why, said } from the server, or { unread }
+    function ownAfter(t, m, id, now, mail = {}) {
         const out = [], T = m.at, state = rfSaveState(t), NO_TIME = 'The journey record has no time for it.';
         const add = (label, ms, text, tone = '', proof = NO_TIME) => out.push({ label, at: ms, text, tone, proof });
         // the same moment and another row: a late save took its place, and only the newer row knows what became of it
@@ -271,9 +272,12 @@ const signOffPast = (() => {
         if (state !== 'saved') return out;
         const end = mailEnd(t), when = end === null ? ' When is not recorded.' : '', SAYS = 'The journey record says no more about it.';
         const took = end === null ? NO_TIME : `The journey record holds that the sending took ${rfDur(Number(t.email_ms))}, and not when it began. So it ended at about ${of(end, T)}, and not earlier.`;
+        const why = mail.said ? ` ${mail.said}` : mail.unread ? ' Why could not be read.' : '', KEPT = mail.said ? ' It also holds why.' : '';
         if (t.email_state === 'sent') add('Email', end, `The mail server took its email.${when}`, '', took);
-        else if (mailHeld(t)) add('Email', end, 'The kiosk did not send its email.', 'wait', 'The journey record holds 0 ms for it, as it does when the kiosk holds an email back itself.');
-        else if (t.email_state === 'failed') add('Email', end, `Its email failed.${when}`, 'bad', took);
+        else if (mailHeld(t)) add('Email', end, `The kiosk did not send its email.${why}`, 'wait', `The journey record holds 0 ms for it, as it does when the kiosk holds an email back itself.${KEPT}`);
+        else if (t.email_state === 'failed' && mail.why === 'unsure') add('Email', end, `It is not known whether its email went out.${why}`, 'wait', took + KEPT);
+        else if (t.email_state === 'failed') add('Email', end, `Its email failed.${when}${why}`, 'bad', took + KEPT);
+        else if (t.email_state === 'none' && mail.said) add('Email', null, `No email went out for it.${why}`, 'none', 'The journey record says so.');
         else if (t.email_state === 'queued') add('Email', null, `Its email was on its way.${now - T > maintenancePlayback.MAIL_FOR_MS ? ' What became of it is not recorded.' : ''}`, 'none', SAYS);
         else if (m.kind === 'arrived') add('Email', null, t.email_state === 'none' ? 'No email went out for it.' : 'Nothing is recorded about its email.', 'none', SAYS);
         for (const kind of WALLS) {
@@ -284,8 +288,10 @@ const signOffPast = (() => {
     }
 
     // Whether the sign off itself failed in the part that the fault is about. Two things that happened, and no cause
-    const sameTrouble = (t, inc, s) => (inc.detector === 'path' ? ['save', 'db'].includes(inc.subject) && s.severity !== 'warn' && t.outcome === 'error' && rfSaveState(t) === 'not-saved'
-        : inc.detector === 'services' && inc.subject === 'email' && t.email_state === 'failed' && !mailHeld(t));
+    // mail: why its email did not go out (ownAfter). Once the login had worked, or when the reason could not be read, a fault of the login is not its trouble
+    const AT_LOGIN = ['refused', 'certificate', 'login', 'account', 'unreachable'], atLogin = (mail = {}) => !mail.unread && (!mail.why || AT_LOGIN.includes(mail.why));
+    const sameTrouble = (t, inc, s, mail) => (inc.detector === 'path' ? ['save', 'db'].includes(inc.subject) && s.severity !== 'warn' && t.outcome === 'error' && rfSaveState(t) === 'not-saved'
+        : inc.detector === 'services' && inc.subject === 'email' && t.email_state === 'failed' && !mailHeld(t) && atLogin(mail));
     // Whether it was there at the sign off (during, from the server). began is the first check that failed, and the fault began at
     // any time after the last good check before it (good). Only the times say that, so it is never called the reason for anything
     // The two checks nearest to the sign off that found it. One time is not kept, or both are in one minute: without their times
@@ -339,7 +345,7 @@ const signOffPast = (() => {
         if (markedLater(s, T)) out.push('Staff marked it as a false alarm later.');
         return out.join(' ');
     }
-    function faultsAfter(t, data, T) {
+    function faultsAfter(t, data, T, mail) {
         // told: when each fault that this part or the first one tells was there, for the checks that failed (failedAfter)
         const out = [], told = [], until = T + AFTER_MS, end = data.to, later = [], before = new Set(), worse = new Set(); // later, before and worse: for the title
         let found = false; // by a check of this hour
@@ -348,7 +354,7 @@ const signOffPast = (() => {
                 out.push({ label: 'Fault', at: ms, name: titled(title, inc.title), text: text + (s.state === null ? ` Whether it changed later ${stateWhy(data)}.` : ''), id: inc.id, tone, proof: `Incident ${inc.id} ${proof}` });
             };
             if (s.past || s.from > T) {
-                const same = sameTrouble(t, inc, s);
+                const same = sameTrouble(t, inc, s, mail);
                 if (s.past && (s.answeredBy ?? s.to) !== null && (s.answeredBy ?? s.to) < data.from) continue; // over long before, in an incident that came back
                 // written down later, but by the moment: that is in the first part. Found after the hour only when it was going on, or
                 // when nobody can tell and the sign off itself failed there
@@ -380,11 +386,19 @@ const signOffPast = (() => {
 
     // The checks that failed (down), or needed a look (warn), after the moment and belong to no fault that is told, one line for each part
     const FAILS = { database: 'Database', kiosk: 'Kiosk server', email: 'Mail login', walk: 'Visitor path' };
+    // The step "Mail" of a path check only repeats the newest check of the mail login. When that one failed after the sign off, it has a line of
+    // its own already, or it belongs to a fault that is told, so the path check does not tell it a second time
+    const MAIL_KEPT_MS = 41 * MIN; // the oldest answer that the step still takes: healthRecorder.js, maxAgeMs, with a round every 5 minutes
+    function mailTold(data, { t: ms, steps }, T) {
+        if (list(steps).some((s) => s.key === 'mail' && /^The login works/.test(s.summary || ''))) return false; // it is about the emails (email/state.js), not about the login
+        const last = list(data.health).filter((r) => r.key === 'email' && r.t <= ms).reduce((a, b) => (a && a.t > b.t ? a : b), null);
+        return !!last && last.status === 'down' && last.t + WRITE_MS > T && ms - last.t <= MAIL_KEPT_MS;
+    }
     function failedAfter(data, T, now, told, state = 'down') {
         const down = state === 'down', belongs = down ? about : (inc, key, step) => touches(inc, key, step) || (step === 'mail' && inc.subject === 'email'); // a slow database needs a look and is not away
         const covered = (ms, key, step) => told.some((f) => belongs(f.inc, key, step) && f.from <= ms && (f.to === null || ms <= f.to));
         const rows = list(data.health).filter((r) => r.status === state && FAILS[r.key] && (down || r.key !== 'email') && r.t + WRITE_MS > T && !covered(r.t, r.key)).map((r) => ({ t: r.t, key: r.key, steps: [] }))
-            .concat(list(data.walks).filter((w) => w.state === state && (w.known ?? w.t) + 1000 > T).map((w) => ({ t: w.t, key: 'walk', all: failedSteps(w, state).length, steps: failedSteps(w, state).filter((step) => !covered(w.t, 'walk', step)) })).filter((w) => !w.all || w.steps.length))
+            .concat(list(data.walks).filter((w) => w.state === state && (w.known ?? w.t) + 1000 > T).map((w) => ({ t: w.t, key: 'walk', all: failedSteps(w, state).length, steps: failedSteps(w, state).filter((step) => !covered(w.t, 'walk', step) && !(step === 'mail' && mailTold(data, w, T))) })).filter((w) => !w.all || w.steps.length))
             .filter((r) => r.t <= data.to);
         // without all the incidents nobody can say that there was no fault for it
         const whole = data.incidents !== null && !list(data.incidents).some((inc) => !list(inc.stretches).length) && !((data.keptFrom || {}).faults > T);
@@ -458,11 +472,11 @@ const signOffPast = (() => {
 
     // What came of the sign off itself, for the title: only what is bad news or not known
     const isAnother = (t, id) => !none(id) && id !== t.id && t.outcome !== 'saved_late';
-    function ownShort(t, m, id) {
+    function ownShort(t, m, id, mail = {}) {
         const state = rfSaveState(t);
         if (isAnother(t, id)) return 'the record of this sign off has changed';
         if (state !== 'saved') return m.kind !== 'arrived' && !failedAnswer(t) ? '' : state === 'unknown' ? 'whether this sign off was saved is not known' : 'this sign off was not saved';
-        if (t.email_state === 'failed') return mailHeld(t) ? 'the kiosk did not send the email' : 'the email failed';
+        if (t.email_state === 'failed') return mailHeld(t) ? 'the kiosk did not send the email' : mail.why === 'unsure' ? 'the email may not have gone out' : 'the email failed';
         return t.outcome === 'saved_late' ? 'this sign off was saved late' : m.kind === 'answered' && failedAnswer(t) ? 'this sign off was saved all the same' : '';
     }
     // The title of the second part: this sign off first, then the faults, then what is missing. Each fault counts once, and one that the
@@ -488,10 +502,10 @@ const signOffPast = (() => {
     // "What happened after", oldest first: [{ label, at, text, tone, proof }], a fault also with its name and id. The last line
     // says until when somebody looked. Lines without a time stand before it. short: the title of the part
     function afterOf(t, around, old) {
-        const m = momentOf(t), T = m.at, { data, at: now } = around, faults = faultsAfter(t, data, T), failed = failedAfter(data, T, now, faults.told), looks = failedAfter(data, T, now, faults.told, 'warn'), lines = faults.lines.concat(failed.lines), o = othersOf(data, 'after');
+        const m = momentOf(t), T = m.at, { data, at: now } = around, faults = faultsAfter(t, data, T, around.email), failed = failedAfter(data, T, now, faults.told), looks = failedAfter(data, T, now, faults.told, 'warn'), lines = faults.lines.concat(failed.lines), o = othersOf(data, 'after');
         const looked = lookedUntil(data, T, now, { lines: lines.length, found: faults.found, failed: failedAnswer(t), old });
         const until = data.to < now || data.to >= T + AFTER_MS ? '' : old ? ` by ${clock(data.to, T)}` : 'now';
-        return { lines: ownAfter(t, m, around.id, now).concat(lines, looks.lines, othersLine(o, 'after', T)).sort((a, b) => (a.at ?? Infinity) - (b.at ?? Infinity) || 0).concat(looked.line), short: afterShort(ownShort(t, m, around.id), faults, failed.count, looks.count, looked.short, until, o), until };
+        return { lines: ownAfter(t, m, around.id, now, around.email).concat(lines, looks.lines, othersLine(o, 'after', T)).sort((a, b) => (a.at ?? Infinity) - (b.at ?? Infinity) || 0).concat(looked.line), short: afterShort(ownShort(t, m, around.id, around.email), faults, failed.count, looks.count, looked.short, until, o), until };
     }
     const afterList = (t, around, old = false) => afterOf(t, around, old).lines;
 

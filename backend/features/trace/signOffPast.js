@@ -11,6 +11,8 @@ const { KEEP_DAYS } = require('../maintenance/checksLog');
 const settings = require('../aiops/settings');
 const realSaves = require('../maintenance/realSaves');
 const twinFeed = require('./twinFeed');
+const mailWhy = require('../email/mailWhy');
+const emailWhy = require('./emailWhy');
 
 const SEC = 1000, MIN = 60 * SEC;
 const BEFORE_MS = 20 * MIN;             // a check speaks for the 15 minutes after it, and a fault that ended 15 minutes before is told
@@ -331,6 +333,7 @@ async function around(asked, { ask = null, now = Date.now, limitMs = READ_MS, ke
     // when it was saved, only when its own answer said so: a save that was found out later says nothing about the moment
     const saved = row.outcome === 'saved' && moment.kind !== 'arrived' ? timeOf(row.committed_at) : null;
     // the starts are asked for first, so they never wait behind the checks after the hour
+    const words = emailWhy.read(ask, [row]).then((found) => found.get(row.id) ?? null, () => undefined);
     const kept = startsOf(incidents, moment.at, ask), whole = { ...await withLaterRows(read, incidents, until, ask, limitMs * LATER_PART), at }, starts = await kept;
     for (const inc of incidents || []) for (const s of inc.stretches || []) {
         if (s.how === 'gone' && !judged(inc, whole, s)) s.how = 'by-itself';
@@ -340,7 +343,9 @@ async function around(asked, { ask = null, now = Date.now, limitMs = READ_MS, ke
     addBegan(incidents || [], moment.at, saved, row, whole, starts);
     // from when on the rows of each part must still be there. Before that they can be deleted
     const keptFrom = Object.fromEntries(Object.entries(keep()).map(([key, days]) => [key, at - days * 24 * 60 * MIN]));
-    return { at, id: row.id, moment, data: { from, to, health: read.health, walks: read.walks, stepTimes: read.stepTimes, snaps: read.snaps, incidents, oldest, keptFrom, starts: starts !== null, others: await others } };
+    // why its email did not go out (email/mailWhy.js), in the words of the first part of the page
+    const why = await words, email = why === undefined ? { unread: true } : { why, said: mailWhy.said(why) };
+    return { at, id: row.id, moment, email, data: { from, to, health: read.health, walks: read.walks, stepTimes: read.stepTimes, snaps: read.snaps, incidents, oldest, keptFrom, starts: starts !== null, others: await others } };
 }
 
 module.exports = { around, momentOf };
