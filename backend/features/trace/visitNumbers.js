@@ -14,6 +14,8 @@
 // - one that was saved in the last 30 minutes had this mark, email or name: the answer can have been lost on its way to the
 //   tablet, so the visitor taps again.
 // - the form has no name and no email. This one ends with "??", because a later number without a "?" can be of that visitor too.
+// Another mark with the same email and the same name counts as the same visitor for who was saved later, as the save itself counts
+// one email of a day. Its number then names the first one of that visitor: "15=12?" is number 15, and its visitor has number 12.
 // To know a visitor again only hashes are kept, in memory, with a key made new at each start: until the sign off is saved, for
 // a day at most, and 30 minutes after that. There are 500 places for sign offs that are not saved, and one address gets 100 of
 // them at most, so that a device that sends form after form cannot take the places of the tablets. Without a place a tap has
@@ -31,6 +33,8 @@ const MAX_SAVED = 1000;
 const small = (value) => (typeof value === 'string' ? value.trim().toLowerCase() : '');
 const shares = (entry, visitor) => [...visitor.typed].some((hash) => entry.typed.has(hash));
 const knows = (entry, visitor) => [...visitor.typed].every((hash) => entry.typed.has(hash));
+// the first number of a visitor: "run-12" for "run-15=12?" and for "run-12?"
+const firstOf = (visit) => visit.replace(/\d+=/, '').replace(/\?+$/, '');
 
 function createVisits({ keptMs = KEPT_MS, max = MAX_OPEN, maxOfOne = MAX_OF_ONE, savedMs = SAVED_MS, maxSaved = MAX_SAVED, started = Date.now(), now = () => performance.now() } = {}) {
     const key = crypto.randomBytes(32), open = new Set(), saved = new Set(), run = started.toString(36);
@@ -51,12 +55,13 @@ function createVisits({ keptMs = KEPT_MS, max = MAX_OPEN, maxOfOne = MAX_OF_ONE,
     // who it is, those of the email and the name, and the one of the address. A correction stays in its sign off. When what is new in
     // it belongs to another one too, these two can be one visitor, so its number has to end with "?"
     function entryOf(visitor) {
-        let own = null, maybe = now() < unsureUntil, ofOne = 0;
+        let own = null, twin = null, maybe = now() < unsureUntil, ofOne = 0;
         for (const entry of open) {
             const same = entry.id === visitor.id;
             if (same && knows(entry, visitor)) return entry;
             if (same && !own && (!entry.typed.size || shares(entry, visitor))) own = entry;
             else if (same || shares(entry, visitor)) maybe = true;
+            if (!same && !twin && visitor.typed.size === 2 && knows(entry, visitor)) twin = entry;
             if (entry.from === visitor.from) ofOne += 1;
         }
         for (const before of saved) if (before.id === visitor.id || shares(before, visitor)) maybe = true;
@@ -65,7 +70,8 @@ function createVisits({ keptMs = KEPT_MS, max = MAX_OPEN, maxOfOne = MAX_OF_ONE,
             return own;
         }
         if (open.size >= max || ofOne >= maxOfOne) return null;
-        const entry = { ...visitor, visit: `${run}-${last += 1}${!visitor.typed.size ? '??' : maybe ? '?' : ''}` };
+        const names = twin ? `=${firstOf(twin.visit).split('-')[1]}` : '';
+        const entry = { ...visitor, visit: `${run}-${last += 1}${names}${!visitor.typed.size ? '??' : maybe ? '?' : ''}` };
         keep(open, entry, keptMs);
         return entry;
     }
@@ -104,5 +110,5 @@ function createVisits({ keptMs = KEPT_MS, max = MAX_OPEN, maxOfOne = MAX_OF_ONE,
     return { tap, size: () => open.size };
 }
 
-module.exports = { createVisits, KEPT_MS, MAX_OPEN, MAX_OF_ONE, SAVED_MS, MAX_SAVED };
+module.exports = { createVisits, firstOf, KEPT_MS, MAX_OPEN, MAX_OF_ONE, SAVED_MS, MAX_SAVED };
 // <Jun Kai end>

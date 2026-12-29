@@ -384,6 +384,14 @@ test('a sign off that is deleted for good takes its number off its earlier tries
     await gone('id = ?', [1], '1 = 1');
     await become([null, null, null, null, null, null, 'a-4', null, null, null], 'the journeys stay, without the number');
     assert.equal(db.rows('SELECT id FROM submission_traces').length, 10);
+    // the same visitor on another page: 7 names 6, so 6 goes with 7, and 9 and 12 go with the 8 that they name. 60 and 11 stay
+    db.exec('DELETE FROM submission_traces');
+    for (const id of [5, 6]) { db.add('users', { id, name: `Visitor ${id}`, created_at: OLD, last_visit: OLD }); db.add('feedback', { id, user_id: id, comment: 'x', metadata: '{}', is_active: 1, created_at: OLD }); }
+    for (const [visit, feedback] of [['a-6?', null], ['a-7=6?', 5], ['a-8', 6], ['a-9=8?', null], ['a-12=8?', null], ['a-60', null], ['a-11=60?', null], ['b-8', null]]) db.add('submission_traces', { feedback_id: feedback, visit });
+    assert.equal(await gone('id = ?', [5]), 1);
+    await become([null, null, 'a-8', 'a-9=8?', 'a-12=8?', 'a-60', 'a-11=60?', 'b-8']);
+    assert.equal(await gone('id = ?', [6]), 1);
+    await become([null, null, null, null, null, 'a-60', 'a-11=60?', 'b-8'], 'no number names one that was deleted');
     // a lost and found report has no tries
     db.add('lost_found_reports', { id: 1, created_at: OLD }); db.asked.length = 0;
     assert.equal(await gone('id = ?', [1], null, 'lost_found_reports'), 1);

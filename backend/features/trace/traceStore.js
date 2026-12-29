@@ -5,6 +5,7 @@
 // and left to finish: a failed write is reported once and the kiosk carries on without it. The row of a sign off is kept
 // and written later (rowFor).
 const emailWhy = require('./emailWhy');
+const { firstOf } = require('./visitNumbers');
 const query = async (sql, params) => (await require('../../core/db').sidePool('submission-trace', 2).promise().query(sql, params))[0];
 
 // SIGNOFF_TRACE=off in backend/.env stops all recording
@@ -66,7 +67,12 @@ const GONE = 'feedback_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM feedback WHE
 async function forgetVisits({ all, run }, feedbackIds = null) {
     try {
         const rows = await all(`SELECT DISTINCT visit FROM submission_traces WHERE ${feedbackIds ? 'feedback_id IN (?)' : GONE} AND visit IS NOT NULL`, feedbackIds ? [feedbackIds] : []);
-        for (let i = 0; i < rows.length; i += 500) await run('UPDATE submission_traces SET visit = NULL WHERE visit IN (?)', [rows.slice(i, i + 500).map((row) => row.visit)]);
+        if (!rows.length) return;
+        // a number can name another one of the same visitor ("15=12?"), and these go with it
+        const gone = new Set(rows.map((row) => firstOf(row.visit)));
+        const naming = (await all("SELECT DISTINCT visit FROM submission_traces WHERE visit LIKE '%=%'", [])).map((row) => row.visit).filter((visit) => gone.has(firstOf(visit)));
+        const visits = [...gone].flatMap((first) => [first, `${first}?`, `${first}??`]).concat(naming);
+        for (let i = 0; i < visits.length; i += 500) await run('UPDATE submission_traces SET visit = NULL WHERE visit IN (?)', [visits.slice(i, i + 500)]);
     } catch (error) {
         if (!['ER_BAD_FIELD_ERROR', 'ER_NO_SUCH_TABLE'].includes(error.code)) throw error;
     }
@@ -112,7 +118,7 @@ const store = {
         const values = [row.feedbackId, row.server, row.source, row.receivedAt, row.lineMs, row.gateMs,
             row.saveMs, row.replyMs, row.committedAt, row.outcome, row.waitedBehind, row.emailState, row.emailMs];
         const done = await query(addTraceSql(true), [...values, row.visit || null]).catch((error) => {
-            if (error.code !== 'ER_BAD_FIELD_ERROR') throw error;
+            if (!['ER_BAD_FIELD_ERROR', 'ER_DATA_TOO_LONG'].includes(error.code)) throw error;
             return query(addTraceSql(false), values);
         });
         keepWhy(row, { state: row.emailState, why: row.emailWhy });
