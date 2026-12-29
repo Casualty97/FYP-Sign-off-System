@@ -106,6 +106,29 @@ The email is an extra, so a kiosk that nobody gave a mail account is a normal ki
 - When a page sees that the mail works again, or that it fails again, the next round of the background check takes that in. So the incident closes about 15 minutes after a repair, and it stays or comes back while the newest login fails.
 - `ofRow()` reads the words of rows, incidents and visitor checks that were saved before. A row says what it said then.
 
+**Why the email of a sign off did not go out** (29 Dec 2026)
+
+When the first try of a visitor's email fails, one word of a fixed list is kept with the sign off, in `submission_traces.email_why` (migration 029). backend/features/email/mailWhy.js makes the word and also its sentence, so the sheet of a sign off, the answer to "Send the email again" and the guide of a burst of errors on the Maintenance page all say the same.
+
+| Word | What happened | What the page says to do before it is sent again |
+|---|---|---|
+| `refused`, `certificate`, `login`, `account` | the login was refused, the certificate was not accepted, the login failed in another way before the email had begun, or there was no working mail account | look on the Mail Account page whether the login works now |
+| `unreachable`, `lost`, `slow` | the server could not be reached, the connection broke before it had the whole email, or it took too long | look whether the server PC has internet |
+| `later`, `day` | the server asked to try again later (a 4xx answer), or its daily limit is reached | wait an hour, or until the next day |
+| `address`, `own` | the server refused the address for good (a 5xx answer with 5.1.1 to 5.1.10, but not 5.1.7 or 5.1.8, which are about the sender), or the kiosk itself saw that it is no address | look whether the address is right, because sending it again ends the same way |
+| `no` | the server refused this email for another reason | sending it again can end the same way |
+| `limit`, `share` | the limit of the kiosk was reached, or one device had used its half | wait, or send it from another device |
+| `unsure` | the kiosk had read its whole email to the end for the server, but no answer came | ask the visitor whether it arrived, because a second one can arrive twice |
+| `off` | both visitor emails were switched off after the visitor was told that one comes | |
+
+- The word comes from the codes of the error. The text of the mail server is only compared with two patterns, for the address and for the daily limit. It is never kept or shown, because it can hold the address of the visitor. An address in it is left out before the comparison. `wordOf()` lets nothing pass that is not in the list.
+- How does the kiosk know that the server can have the whole email? The mail library makes the email after the login and reads it to its end only after the server agreed to take it. `watch()` notes both moments for each email. When the end was not read, the email surely did not go out. When it was read and no answer came, parts of a small email can still have been on their way. So nobody knows whether it went out, and the page says that.
+- "The mail server took it" still does not mean that it arrived.
+- The word has a write of its own after the row (backend/features/trace/emailWhy.js), and nothing waits for it. A write that fails is tried again every 5 seconds, like a row. Until then, and before migration 029, only the word is missing and the page says what it said before. So a sign off without a word is one whose reason is not known, and that includes every sign off from before this change.
+- A feedback number can be given again after the table was emptied. So a sign off without a word takes an older one away.
+- The word is about the first try. When staff send the email again and that fails, the open page says why, and it is not kept. After a refresh the sheet only says that staff tried it and that nothing confirmed it.
+- The lists ("Recent feedback", "Find a sign off"), the live twin and the count in the incident file only know that the first email failed, not the word. The word goes with its row after 30 days.
+
 **The two switches of the visitor email** (Kiosk Settings, step 8, 26 Dec 2026)
 
 | Photo thank you email | Badge details in the email | What a visitor gets |
