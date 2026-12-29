@@ -131,6 +131,18 @@ Other pages name a sign off by its number ("sign off 15"). The Feedback page and
 - The search takes the number as well: "15", "#15", "sign off 15" or "feedback 15". That one comes first and has its number under the date, because "15" also stands in many dates and answers.
 - `#feedback=15` and `#archive=15` open that visitor: the page of the table, the row and the panel. When the search or a filter leaves it out, they are cleared and the page says so. When the number is not there any more, no panel opens and the page says that it may have been archived or deleted. While the list loads, the panel of another visitor is closed.
 
+## Ratings on the Feedback pages (29 Dec 2026)
+
+A visitor who only tapped a rating used to stand in the column Typed feedback as "4". The Feedback page, the Archived Feedback page and their side panel now say what it is (frontend/admin/js/submissionList.js).
+
+- "Rated 4 of 5" when the visitor gave nothing else. When the row shows typed words or a chosen option, the rating stands beside the number of answers: "2 answers, rated 1 of 5". With more than one rating question it is the lowest one: "Lowest rating 2 of 5".
+- The question says that an answer is a rating (`question_type`), so a visitor who typed "4" still has "4" there. The database keeps no end of a scale. The kiosk page always draws five buttons, so only 1 to 5 get "of 5", and any other value stands there as it was saved.
+- Until 26 December 2026 the kiosk page could send the rating of the visitor before (see [feedback.md](feedback.md)), and the server cannot see which ratings that were. Such a sign off says "Rating not sure", and the side panel shows the saved value with one sentence on why.
+- From when a rating is sure comes from the database (backend/features/admin/feedbackList.js): migration 027 came after the repair, so the server that applied it had the repaired page. A tablet that had the old page open during the update keeps it until it loads itself again, so a kiosk that was in use before 027 gets one day more. That day is a choice and no measurement. A new installation applies all migrations in one go, before its first visitor, so all its ratings are sure. When the time cannot be read, no rating is sure and the list still loads.
+- Not covered: the CSV export and the Visitor Data Archive give the saved number without this remark. A sign off that was saved while the clock of the PC was ahead counts by that wrong time.
+
+Tests: tests/unit/feedbackList.test.js.
+
 ## Typed settings are not lost without a question (26 Dec 2026)
 
 Until 26 Dec 2026 a click on another page of the menu threw away what was typed and not saved, on most pages without a word. A refresh and a closed tab did the same. Now `frontend/admin/js/unsaved.js` asks, in the same way on every page.

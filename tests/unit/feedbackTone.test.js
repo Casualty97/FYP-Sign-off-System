@@ -98,6 +98,9 @@ test('a word counts as a whole word, and "not" is heard', async () => {
     });
 });
 
+// said also when ten visitors tapped 1 of 5, so it only speaks of what was read
+const NOTHING = 'No common concern in the words of the answers';
+
 test('only an answer with an opinion counts, and the page says how many answers were read', async () => {
     const TOPIC = 'Which topic interested you most?', STARS = 'How would you rate your experience?';
     // ten visitors answer everything; the ones without a complaint write what they learned
@@ -118,11 +121,12 @@ test('only an answer with an opinion counts, and the page says how many answers 
     assert.equal((await alerts())[0].title, 'Negative feedback needs review');
     assert.deepEqual((await report()).insights.suggestedActions.map((one) => [one.title, one.action.slice(0, 40)]), [['Many negative answers', '3 of 3 counted responses are negative. R']]);
     answers = visit('It was awful', 'awful', 'so awful', ...Array(8).fill('It was fun'));
-    assert.equal((await report()).insights.suggestedActions[0].title, 'Nothing to act on yet');
+    assert.equal((await report()).insights.suggestedActions[0].title, NOTHING);
     // nothing written: no opinion is made up from topics, stars and pledges
     answers = ten(0);
     got = await report();
     assert.deepEqual([got.sentiment.total, got.analyzedItems.length, got.insights.summary.tone], [0, 0, 'none']);
+    assert.equal(got.insights.suggestedActions[0].title, NOTHING);
     assert.equal(got.insights.summary.text, 'No opinion about the visit was found in the 20 answers.');
     assert.match(got.insights.summary.period, /20\d\d, without archived feedback$/);
 });
@@ -143,7 +147,7 @@ test('"Climate change" names no fault of the kiosk, and the pledge "Waste less f
     answers = visit('It was fun');
     pledges = Array(6).fill(preset('env-food'));
     assert.deepEqual((await alerts()).map((one) => one.id), ['monitoring-normal']);
-    assert.deepEqual((await report()).insights.suggestedActions.map((one) => one.action), ['No common concern was found in the negative responses. The ratings are not read for this.']);
+    assert.deepEqual((await report()).insights.suggestedActions.map((one) => one.action), ['Only the words were read, not the ratings. A visitor who gave a low rating and wrote nothing is not counted here. The Feedback page shows the ratings.']);
 });
 
 test('the same words under two questions may have two tones', async () => {
@@ -178,7 +182,7 @@ test('with an AI engine only the pledges are left out', async () => {
         assert.deepEqual(got.insights.topConcerns.map((one) => one.label), ['Content clarity', 'Usability or navigation confusion']);
         pledges = [];
         answers = visit('hopeless 1', 'hopeless 2', 'hopeless 3');
-        assert.equal((await report('qwen')).insights.suggestedActions[0].title, 'Nothing to act on yet');
+        assert.equal((await report('qwen')).insights.suggestedActions[0].title, NOTHING);
     } finally { models.askOllama = own; aiSettings.on = on; }
 });
 // <Jun Kai end>

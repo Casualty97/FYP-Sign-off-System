@@ -213,10 +213,11 @@ function getFeedbackAnswerPreview(feedback) {
         ? textAnswers
         : answers
             .filter(answer => answer && String(answer.answer_value || answer.option_label || '').trim() !== '')
+            .filter(answer => String(answer.question_type || '').toLowerCase() !== 'rating') // <Jun Kai/> a bare 4 is no text
             .map(answer => String(answer.option_label || answer.answer_value).trim());
 
     if (values.length === 0) {
-        return null;
+        return submissionRating(feedback) || null; // <Jun Kai/> in words (submissionList.js)
     }
 
     const preview = values.join(' | ');

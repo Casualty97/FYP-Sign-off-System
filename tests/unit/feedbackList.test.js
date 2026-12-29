@@ -14,7 +14,8 @@ const Module = require('node:module');
 
 let asked = [];
 let answer = () => [];
-const pool = { on() {}, getConnection() {}, promise: () => ({ query: async (sql, params) => { asked.push({ sql, params }); return [await answer(sql, params, asked.length)]; } }) };
+let sure = () => [{ sure_after: 1800000000 }]; // the time from which a rating is sure. It is asked first, and only it may fail
+const pool = { on() {}, getConnection() {}, promise: () => ({ query: async (sql, params) => { if (/schema_migrations/.test(sql)) return [await sure(sql)]; asked.push({ sql, params }); return [await answer(sql, params, asked.length)]; } }) };
 const load = Module._load;
 Module._load = function (request, ...rest) { return request === 'mysql2' ? { createPool: () => pool } : load.call(this, request, ...rest); };
 const { list } = require('../../backend/features/admin/feedbackList');
@@ -75,8 +76,28 @@ test('only the Feedback page gets the notes of the admins, and each page only it
     answer = () => [];
     for (const [archived, notes, kind] of [[false, true, 'not_archived'], [true, false, 'archived']]) {
         await ask(archived);
-        assert.deepEqual([/admin_notes/.test(asked[0].sql), asked[0].params], [notes, [kind]]);
+        assert.deepEqual([/admin_notes/.test(asked[0].sql), asked[0].params], [notes, [1800000000, kind]]);
     }
+});
+
+test('a rating is sure only after the time that the database gives, and without that time none is, while the list still loads', async (t) => {
+    const before = sure, warn = t.mock.method(console, 'warn', () => {});
+    let sql = '';
+    answer = (text, params) => (isList(text) ? [{ id: 1, rating_sure: params[0] === null ? 0 : 1 }] : [reply(1, 'typed')]);
+    try {
+        // the migration is not there, its row has no time, the table cannot be read
+        for (const [gives, time, warned] of [[() => [], null, 0], [() => [{ sure_after: null }], null, 0], [() => { throw new Error('stand in'); }, null, 1], [(text) => { sql = plain(text); return [{ sure_after: 1766800000 }]; }, 1766800000, 0]]) for (const archived of [false, true]) {
+            sure = gives;
+            warn.mock.resetCalls();
+            const { status, body } = await ask(archived);
+            assert.deepEqual([status, asked[0].params[0], body.feedback[0].rating_sure, warn.mock.callCount()], [200, time, time === null ? 0 : 1, warned]);
+        }
+    } finally { sure = before; }
+    // both times are moments and no texts, and a sign off without a time is not sure. The numbers run on a real MySQL in the pull request
+    assert.match(plain(asked[0].sql), /COALESCE\(UNIX_TIMESTAMP\(f\.created_at\) > \?, 0\) AS rating_sure/);
+    assert.match(sql, /UNIX_TIMESTAMP\(m\.applied_at\) \+ IF\(UNIX_TIMESTAMP\(m\.applied_at\) - UNIX_TIMESTAMP\(f\.begun\) > 3600, 86400, 0\)/);
+    const name = /m\.name = '([^']+)'/.exec(sql)[1];
+    assert.ok(fs.existsSync(path.join(__dirname, '..', '..', 'database', 'migrations', name)), `${name} is a migration`);
 });
 
 // ---- the page: the real scripts of both pages on a stand in page
@@ -90,7 +111,7 @@ function openPage(key, side = null) {
         console: { log() {}, error() {}, debug() {} }, setTimeout: () => 0, clearTimeout() {}, sessionStorage: { getItem: () => 'system_admin' },
         document: { getElementById: (id) => (id === `${key}-panel` ? side : /^archive-delete-panel$/.test(id) ? { hidden: true } : el(id)), querySelectorAll: () => [], querySelector: () => null, addEventListener() {} },
         fetch: (url) => new Promise((resolve, reject) => calls.push({ url, answer: (body, status = 200) => resolve({ ok: status < 400, status, json: async () => body }), fail: () => reject(new TypeError('Failed to fetch')) })),
-        showNotification: (text) => notes.push(text), adminAiAllows: () => false, getFeedbackAnswerPreview: () => '', closeArchiveDeletePanel() {}, compareValues: () => 0,
+        showNotification: (text) => notes.push(text), adminAiAllows: () => false, formatAnswer: (text) => text, closeArchiveDeletePanel() {}, compareValues: () => 0,
         escapeHtmlSafe: (text) => String(text), uiIcon: () => '', updateEncryptionButtons() {}, updateArchiveEncryptionButtons() {}, updateArchiveSelectionCount() {}, deleteFeedback() {}
     });
     context.window = context;
@@ -286,5 +307,50 @@ for (const key of ['feedback', 'archive']) {
         const done = page.load(); page.calls[0].answer({ success: true, feedback: some }); await done;
         assert.equal(page.run(`Object.keys(${map}).length`), 0);
     });
+
+    test(`${key} page: a rating stands there as a rating and never as typed feedback, and says when it is not sure`, async () => {
+        const side = { hidden: true, innerHTML: '', contains: () => false, querySelector: () => ({ scrollTop: 0 }) }, page = openPage(key, side);
+        const words = (html) => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+        const [rate, text, topic, old] = ['rating', 'text', 'choice', null].map((question_type) => (answer_value) => ({ question_text: 'Q', question_type, answer_value, option_label: null }));
+        const show = async (question_answers, rating_sure) => {
+            const done = page.load();
+            page.calls.at(-1).answer({ success: true, feedback: [{ ...some[0], question_answers, rating_sure }] }); await done;
+            page.run(`${key}View.open(1)`);
+            const [typed, answers] = [/Typed feedback<\/h4>([^]*?)<\/section>/, /Questions and answers<\/h4>([^]*?)<\/section>/].map((part) => words(part.exec(side.innerHTML)[1]));
+            return { row: words(/col-typed">([^]*?)<\/td>/.exec(page.el(`${key}-table-body`).innerHTML)[1]), typed, answers };
+        };
+        for (const [answers, sure, row, typed] of [
+            [[rate('4')], 1, 'Rated 4 of 5 1 answer', 'Rated 4 of 5'],
+            [[text('4')], 1, '4 1 answer', '4'], // a visitor typed it
+            [[rate('1'), text('Fun')], 1, 'Fun 2 answers, rated 1 of 5', 'Fun'],
+            [[rate('4'), topic('Energy')], 1, 'Energy 2 answers, rated 4 of 5', 'Energy'],
+            [[topic('Energy')], 1, 'Energy 1 answer', 'Energy'],
+            [[rate('5'), rate('2')], 1, 'Lowest rating 2 of 5 2 answers', 'Lowest rating 2 of 5'],
+            [[rate('5'), rate('2'), text('Fun')], 1, 'Fun 3 answers, lowest rating 2 of 5', 'Fun'],
+            [[rate('7')], 1, 'Rated 7 1 answer', 'Rated 7'], // the kiosk has no such button: no end of a scale is made up
+            [[rate('4<b>')], 1, 'Rated 4 1 answer', 'Rated 4'],
+            [[rate('7'), rate('2')], 1, '2 ratings 2 answers', '2 ratings'],
+            [[old('4')], 1, '4 1 answer', '4'], // nothing says that it is a rating
+            [[rate('')], 1, 'No typed feedback 1 answer', 'No typed feedback'],
+            [[], 0, 'No typed feedback', 'No typed feedback'],
+            [[rate('4'), rate('2')], 0, 'Rating not sure 2 answers', 'Rating not sure'],
+            [[rate('1'), text('Fun')], 0, 'Fun 2 answers, rating not sure', 'Fun']
+        ]) {
+            const seen = await show(answers, sure);
+            assert.deepEqual([seen.row, seen.typed, /not sure/i.test(seen.answers)], [row, typed, /not sure/.test(row)], JSON.stringify(answers));
+        }
+        assert.equal((await show([rate('1'), text('Fun')], 1)).answers, 'Q Rated 1 of 5 Q Fun');
+        assert.equal((await show([rate('1'), text('Fun')], 0)).answers, 'Q Not sure: 1 of 5 An older kiosk page could send the rating of the visitor before, and nothing shows that this sign off came from a newer page. Q Fun');
+        assert.equal((await show([rate(''), rate(' ')], 0)).answers, 'Q No answer Q No answer');
+        // a server that says nothing about it, or something else than yes
+        for (const sure of [undefined, null, 0, '0', '', 'yes']) assert.equal((await show([rate('4')], sure)).row, 'Rating not sure 1 answer', String(sure));
+    });
 }
+
+test('"of 5" is the end of the buttons on the page of the visitor', () => {
+    const buttons = /\[([\d, ]+)\]\.map\(star/.exec(fs.readFileSync(path.join(__dirname, '..', '..', 'frontend', 'feedback', 'js', 'questions.js'), 'utf8'))[1].split(',').map(Number);
+    const page = openPage('feedback'), says = (value) => page.run(`submissionRated('${value}')`);
+    assert.deepEqual(buttons.map(says), buttons.map((value) => `${value} of ${buttons.at(-1)}`));
+    assert.deepEqual([buttons[0] - 1, buttons.at(-1) + 1].map(says), [String(buttons[0] - 1), String(buttons.at(-1) + 1)]);
+});
 // <Jun Kai end>
