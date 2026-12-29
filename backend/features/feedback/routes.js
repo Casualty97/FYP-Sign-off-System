@@ -1025,7 +1025,7 @@ router.post('/feedback/:id/retry-email', auth.requireAuth, async (req, res) => {
                     success: false,
                     refused: Boolean(emailResult.refused || emailResult.switchedOff), // <Jun Kai/> the limit of the kiosk, or both emails are switched off
                     error: emailResult.refused || emailResult.switchedOff ? emailResult.error : 'Nothing confirmed that it was sent.', // <Jun Kai/> the words of the mail server can hold the address
-                    why: emailResult.why || null, said: mailWhy.said(emailResult.why), next: mailWhy.next(emailResult.why, req.session?.user?.role === 'system_admin') // <Jun Kai/> one word of a fixed list, its sentence and what comes before the next try
+                    why: emailResult.why || null, said: mailWhy.said(emailResult.why), next: mailWhy.next(emailResult.why, req.session?.user?.role === 'system_admin', feedback.archive_status === 'archived' ? 'Archived Feedback' : 'Feedback') // <Jun Kai/> one word of a fixed list, its sentence and what comes before the next try
                 });
             }
         } catch (error) {

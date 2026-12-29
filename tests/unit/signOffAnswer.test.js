@@ -158,6 +158,9 @@ test('why the email did not go out decides what comes first: the button, the add
     assert.deepEqual(['refused', 'address', 'own', 'unsure', null].map((why) => mail(why)), [
         LOST + 'Send the email again ' + LOGIN, LOST + 'Look on the Feedback page ' + SAME + 'Look on the Feedback page whether the address is right.' + LINK, LOST + 'Look on the Feedback page ' + SAME + 'Look on the Feedback page whether the address is right.' + LINK,
         'Saved and on the tree, but the email may not have gone out | First ask the visitor whether it arrived, also in the spam folder. Else it can arrive twice.' + LINK, LOST + 'Send the email again']);
+    const ARCHIVE = 'Look on the Archived Feedback page ' + SAME + 'Look on the Archived Feedback page whether the address is right.' + LINK, archived = { record: { ...facts({}).record, page: 'Archived Feedback' } };
+    assert.equal(mail('address', archived), LOST + ARCHIVE, 'the page that lists this sign off');
+    assert.equal(page.rfSheet(rf.openTrace).includes('data-to="archive"'), true);
     page.role = 'admin';
     const plainAdmin = ['refused', 'address'].map((why) => mail(why, { systemAdmin: false }));
     page.role = 'system_admin';
@@ -223,14 +226,17 @@ test('"Send the email again": one question, one email, and what became of it', a
     const ASK = 'First ask the visitor whether it arrived.', UNSURE = 'Saved and on the tree, but the email may not have gone out | ' + ASK + ' | Send the email again', TRIED = TRY + ' Staff tried to send it at 10:19 am, but nothing confirmed that it went out. ';
     await press(200, { success: false, error: 'x', why: 'unsure', said: 'Its answer did not come.', next: ASK });
     const show = (tried) => { rf.now.email = emailNow(facts({ email: { ...failed, tried } })); page.rfPaintSheet(); return [sheet(), line()]; };
-    assert.deepEqual([[sheet(), line()], show(NOW), show(NOW)], [[UNSURE, TRY + ' Send the email again It is not known whether the try at now worked. Its answer did not come.'], ...[1, 2].map(() => [UNSURE, TRIED + 'Send the email again Its answer did not come.'])]);
+    assert.deepEqual([[sheet(), line()], show(NOW), show(NOW)], [[UNSURE, TRY + ' Send the email again It is not known whether the try at now worked. Its answer did not come.'], ...[1, 2].map(() => [UNSURE, TRIED + 'Its answer did not come. Send the email again'])]);
     assert.deepEqual(show(NOW + 2 * MIN), [LEFT, TRIED.replace('10:19', '10:21').trim()], 'a try after it is another one');
     // another reason stays the same way, and what comes before the next try is about the newest one. Once the visitor can have an email, that stays first
     await press(200, { success: false, error: 'x', why: 'refused', said: 'The mail server refused the login.', next: 'Look at the login.' });
     assert.deepEqual([sheet(), show(NOW)], [LEFT + ' Look at the login.', [LEFT + ' Look at the login.', TRIED + 'The mail server refused the login.']]);
     rf.now.email = emailNow(facts({ email: { ...failed, why: 'unsure', tried: NOW } })); page.rfPaintSheet();
     assert.match(sheet(), /but the email may not have gone out \| First ask the visitor/);
-    assert.match(line(), /The mail server refused the login\.$/);
+    assert.match(line(), /The mail server refused the login\. Send the email again$/);
+    await press(200, { success: false, error: 'x', why: 'refused', said: 'The mail server refused the login.', next: 'Look at the login.' });
+    rf.now.email = emailNow(facts({ email: { ...failed, stored: false } })); page.rfPaintSheet();
+    assert.doesNotMatch(sheet() + line(), /Look at the login|Send/, 'nothing can be sent any more, so nothing comes before it');
     await press(200, { success: false, error: 'x', why: null, said: null, next: null });
     assert.deepEqual(show(NOW), [LEFT, TRIED.trim()], 'no reason is known: only what the server says');
     // what the server says by now comes first: the failed try is in the Audit Logs, also after the page was loaded again

@@ -226,7 +226,7 @@ function emailNow(f) {
     // the word that was kept when the first try ended (email/mailWhy.js). next: what to do before it is sent again
     const { why } = f.email, ended = ms > 0 ? ` The try ended after ${dur(ms)}.` : '', first = tried ? ' at the first try' : '';
     if (state === 'failed' && why) {
-        const next = again.again ? { next: mailWhy.next(why, f.systemAdmin) } : {};
+        const next = again.again ? { next: mailWhy.next(why, f.systemAdmin, f.record.page) } : {};
         if (why === 'unsure') return say('unsure', null, `It is not known whether it went out${first}. ${mailWhy.said(why)}${ended}${later}`, { ...again, why, ...next });
         return say('failed', false, `It did not go out${first}. ${mailWhy.said(why)}${ended}${later}`, { ...again, why, ...next });
     }

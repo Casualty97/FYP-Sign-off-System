@@ -6,7 +6,7 @@
 
 const SO_LOOK = "Look at the wall screen. Its page may be closed, frozen, showing an earlier year, or opened at the admin server's address.";
 const SO_SLOW_MS = 3000;
-const soSearch = (why) => ({ label: 'Look on the Feedback page', to: 'feedback-data', why }), SO_TREE = { label: 'Open Tree Settings', to: 'tree-adjustment' };
+const soSearch = (why) => (/ Archived Feedback page /.test(why) ? { label: 'Look on the Archived Feedback page', to: 'archive', why } : { label: 'Look on the Feedback page', to: 'feedback-data', why }), SO_TREE = { label: 'Open Tree Settings', to: 'tree-adjustment' };
 // something keeps the leaf away: how the title goes on after "Saved, but", and the page that helps. wall: somebody
 // has to look at the wall. word: the page that shows the word, when it has a row of this sign off
 const SO_AWAY = {

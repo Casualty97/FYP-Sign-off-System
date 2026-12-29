@@ -12,7 +12,7 @@ const SAID = {
     later: 'The mail server asked to try again later', certificate: 'The certificate of the mail server was not accepted'
 };
 const ACCOUNT = (admin) => (admin ? 'First look on the Mail Account page whether the login works now.' : 'First ask a system admin whether the login on the Mail Account page works now.');
-const ADDRESS = (admin) => `Sending it again to the same address ends the same way. ${admin ? 'Look on the Feedback page' : 'Ask a system admin to look on the Feedback page'} whether the address is right.`;
+const ADDRESS = (admin, page) => `Sending it again to the same address ends the same way. ${admin ? 'Look' : 'Ask a system admin to look'} on the ${page} page whether the address is right.`;
 // word: [what happened, what to do before it is sent again]
 const WORDS = {
     refused: [SAID.refused, ACCOUNT], certificate: [SAID.certificate, ACCOUNT],
@@ -67,6 +67,7 @@ const watch = (transporter) => {
 };
 
 const said = (word) => (wordOf(word) ? `${WORDS[word][0]}.` : null);
-const next = (word, admin = false) => (wordOf(word) && WORDS[word][1] ? WORDS[word][1](admin) : null);
+// page: the one that lists this sign off, Feedback or Archived Feedback
+const next = (word, admin = false, page = 'Feedback') => (wordOf(word) && WORDS[word][1] ? WORDS[word][1](admin, page) : null);
 module.exports = { whyOf, wordOf, addressOf, holdOf, watch, said, next, SAID, WORDS: Object.keys(WORDS) };
 // <Jun Kai end>

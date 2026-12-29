@@ -62,6 +62,9 @@ test('the word that a sign off keeps about its email comes before the lines of t
     assert.match(await said('login', 'later'), /The mail server asked to try again later\. Wait until 2:58 pm\. Then open sign off 812 and press "Send the email again"\./);
     assert.match(await said('login', 'day'), /its daily limit for emails is reached\. Wait until 12:00 am on \d+ \w+\. Then open sign off 812/);
     assert.match(await said('email', 'later', { sent: [] }), /^1 visitor email did not go out\. The mail server asked to try again later\. Wait until 2:58 pm\. /, 'also while its errors go on');
+    assert.match(await said('login', 'later', { failed: [WAY(90, { feedback_id: 812, email_state: 'failed', email_ms: 900, word: 'later' })] }), /try again later\. Open sign off 812 and press/, 'the hour is over');
+    assert.match(await said('email', 'later', { sent: [], tries: [3] }), /Give the error lines to the technical team/, 'staff tried it again, and that failed too');
+    assert.doesNotMatch((await kiosk({ email: [9, 0.5] }, { failed: one('unsure') }).ask()).reason, /The newest email|on its way/);
     const known = async (word) => (await kiosk({ email: [9, 0.5] }, { failed: one(word) }).ask()), [no, none] = [await known('no'), await known(undefined)];
     assert.deepEqual([no.reason.includes('The newest email: the mail server did not accept this email.'), JSON.stringify(no.notKnown).includes('Why the email does not go out'), none.reason.includes('The newest email'), JSON.stringify(none.notKnown).includes('Why the email does not go out')], [true, false, false, true], 'what is kept is not called unknown');
     const two = await kiosk({ drop: [9, 3] }, { sent: [2], failed: [...one('unsure'), WAY(5, { id: 77, feedback_id: 811, email_state: 'failed', email_ms: 900, word: 'lost' })] }).ask();

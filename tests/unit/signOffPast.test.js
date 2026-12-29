@@ -752,6 +752,8 @@ test('why its email did not go out stands in the line about it, in the words of 
         assert.doesNotMatch(JSON.stringify(then), /refused|limit of the kiosk|address of the visitor/);
         if (why === 'unsure') { assert.match(part.short, /^the email may not have gone out|, the email may not/i); assert.doesNotMatch(part.short, /email failed/); }
     }
+    const proof = async (more) => JSON.stringify(page.past.afterList(rowOf(more), (await askedFor({ faults: [on(SAVE, 200, 195)] }, rowOf(more))).answer)), one = { email_state: 'failed', email_ms: 9000 };
+    assert.deepEqual([(await proof({ ...one, email_why: 'refused' })).includes('It also holds why.'), (await proof(one)).includes('It also holds why.')], [true, false], 'where it stands');
     const off = await askedFor({ faults: [on(SAVE, 200, 195)] }, rowOf({ email_state: 'none', email_why: 'off' }));
     assert.ok(off.after.includes('No email went out for it. Both visitor emails were switched off in Kiosk Settings.'));
     const broken = await askedFor({ faults: [on(SAVE, 200, 195)], broken: ['email_why'] }, rowOf({ email_state: 'failed', email_ms: 9000 }));

@@ -459,7 +459,7 @@ function rfSheet(t) {
         : '<button type="button" class="mt-btn is-main" data-rf="go" data-to="' + says.act.to + '"' + (says.act.id ? ' data-id="' + miEsc(says.act.id) + '"' : '') + '>' + miEsc(says.act.label) + '</button>');
     // the title can be about the leaf while the email did not go out either: then the line of the email has the link
     const link = mail.email && mail.email.again && !(says.act && says.act.to === 'resend') ? rfMailButton('ui-link', mail.email.key === 'not-started' ? 'Send it' : mail.email.next ? 'Send the email again' : 'Send it again', mail) : ''; // next: the button gave its place to what comes first, and other pages name it
-    const next = mail.email && mail.email.next, first = link && next && (says.todo || (says.act && says.act.why)) !== next ? next : ''; // what to do before it is sent again stands beside the link, when the step above is about something else
+    const next = mail.email && mail.email.next, first = next && (says.todo || (says.act && says.act.why)) !== next ? next : ''; // what to do before it is sent again stands beside the link, when the step above is about something else
     const took = leaf && leaf.took;
     const slow = slowSay(t, rf.usual.get(rf.openId)), read = !!leaf || !!mail.email;
     // what stands above the folds is true now, so the line of the date says when it was read, with the day when it is another one than
@@ -488,12 +488,13 @@ function rfMail(t) {
     // when it cannot be sent again now
     const tried = email && (email.tried || null), written = !!mail && mail.had !== undefined && tried !== mail.had;
     // the record of a failed try does not say why it failed. So the reason stays here, until there is another try after it
-    if (written && mail.why && mail.own === undefined) Object.assign(mail, { own: tried, text: mail.said });
+    if (written && mail.own === undefined) Object.assign(mail, { own: tried, text: '' });
     if (!mail || !email || email.ok || (written && mail.own !== tried)) return { email };
     if (mail.state === 'took') return { email: { key: 'later', ok: true, text: mail.text } };
     // the reason of the newest try also decides what comes before the next one. But once the visitor can have an email, that stays first
-    if (!mail.why || !email.again || (email.key === 'unsure' && mail.why !== 'unsure')) return { ...mail, email };
-    return { ...mail, email: { ...email, why: mail.why, next: mail.next, ...(mail.why === 'unsure' ? { key: 'unsure', ok: null } : {}) } };
+    const told = written && mail.said ? { ...email, text: email.text + ' ' + mail.said } : email;
+    if (!mail.why || !email.again || (email.key === 'unsure' && mail.why !== 'unsure')) return { ...mail, email: told };
+    return { ...mail, email: { ...told, why: mail.why, next: mail.next, ...(mail.why === 'unsure' ? { key: 'unsure', ok: null } : {}) } };
 }
 
 const rfMailButton = (cls, label, mail) => '<button type="button" class="' + cls + '" data-rf="resend"' + (mail.state === 'sending' ? ' aria-disabled="true">Sending…' : '>' + miEsc(label)) + '</button>';
