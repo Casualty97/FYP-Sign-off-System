@@ -156,11 +156,11 @@ test('one that can be such a visitor is told as "at most", and nothing is told w
     assert.equal(ends([...five('a-1', F), ...five('a-2', F), later(1, 'a-1'), later(2, 'a-7?'), later(3, 'a-8?'), later(4, null)]), 'were saved, but 1 to 2 got through in the hour after it ended (10 tries).');
     // saved without a row, also in the second in which it ended
     assert.equal(ends(five('a-1', F), { saved: [alone(END + 5 * MIN)] }), 'were saved, and at most 1 got through in the hour after it ended (5 tries).');
-    assert.match(ends(five('a-1', F), { saved: [{ id: 9002, t: END }], incident: { resolved_at: new Date(END + 300).toISOString() } }), /^were saved, and at most 1 visitor got through in the hour after it ended \(/);
+    assert.match(ends(five('a-1', F), { saved: [{ id: 9002, t: END }], incident: { resolved_at: new Date(END + 300).toISOString() } }), /^were saved, and at most 1 of the visitors got through in the hour after it ended \(/);
     // tries without a number, or still in the memory of the server: each saved one can be of one of them
-    assert.equal(ends([...rows(null, F, F), later(2, 'a-9')]), 'were saved, and at most 1 visitor got through in the hour after it ended (at most 2 visitors).');
-    assert.equal(ends([...five('a-1', F), later(2, 'a-9')], { waiting: [T0 + MIN] }), 'is known to be saved, and at most 1 visitor got through in the hour after it ended (at most 2 visitors).');
-    assert.equal(ends([...five('a-1', F), ...five('b-1', F), later(2, 'a-1'), later(3, 'b-1')]), 'were saved, but 2 visitors got through in the hour after it ended (at most 2 visitors).');
+    assert.equal(ends([...rows(null, F, F), later(2, 'a-9')]), 'were saved, and at most 1 of the visitors got through in the hour after it ended (at most 2 visitors).');
+    assert.equal(ends([...five('a-1', F), later(2, 'a-9')], { waiting: [T0 + MIN] }), 'is known to be saved, and at most 1 of the visitors got through in the hour after it ended (at most 2 visitors).');
+    assert.equal(ends([...five('a-1', F), ...five('b-1', F), later(2, 'a-1'), later(3, 'b-1')]), 'were saved, but 2 of the visitors got through in the hour after it ended (at most 2 visitors).');
     // a row of the hour after is missing: only the sure ones, as "at least"
     const lost = { waiting: [END + 30 * MIN] };
     assert.equal(ends([...five('a-1', F), ...five('a-2', F), later(2, 'a-1')], lost), 'were saved, but at least 1 got through in the hour after it ended (10 tries).');

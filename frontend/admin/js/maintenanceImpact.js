@@ -60,7 +60,7 @@ const maintenanceImpact = (() => {
         const l = d.later, hour = a && a.lookedMs >= HOUR_MS;
         if (!l || !a || !(l.all ? l.most : l.sure)) return '';
         const n = l.sure === l.most ? String(l.sure) : l.sure ? l.sure + ' to ' + l.most : 'at most ' + l.most, last = l.most === 1 && l.sure === 1;
-        const who = last && sum === 1 ? 'it' : l.all ? n : 'at least ' + l.sure, of = sum ? (d.saved ? ' more' : '') : who.endsWith(' 1') || who === '1' ? ' visitor' : ' visitors';
+        const who = last && sum === 1 ? 'it' : l.all ? n : 'at least ' + l.sure, of = sum ? (d.saved ? ' more' : '') : ' of the visitors';
         return ', ' + (d.saved || !l.sure ? 'and ' : 'but ') + who + (who === 'it' ? '' : of) + ' got through ' + (a.lookedMs < 60000 ? '' : 'in ' + (hour ? 'the hour ' : 'the ' + ctx.short(a.lookedMs / 1000) + ' '))
             + (a.endKnown === false ? 'after the last failed check' : 'after it ended') + (hour ? '' : ' so far');
     }
