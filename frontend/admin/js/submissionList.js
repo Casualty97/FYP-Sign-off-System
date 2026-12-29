@@ -41,7 +41,7 @@ function submissionDateText(feedback, exact) {
 }
 
 // Other pages name a sign off by its number ("sign off 15"). The number that was typed in the search, or null
-const submissionNumber = (typed) => Number((/^(?:(?:sign ?off|feedback|submission|number|no\.?) *)?#? *(\d{1,10})$/i.exec(String(typed || '').trim()) || [])[1]) || null;
+const submissionNumber = (typed) => Number((/^(?:sign[ -]?off|feedback|submission)? *(?:number|no\.?|id)? *#? *(\d{1,10})$/i.exec(String(typed || '').trim()) || [])[1]) || null;
 
 // the one with that number comes first: "15" stands in many dates too
 function submissionNumberFirst(rows, typed) {
@@ -142,7 +142,7 @@ function makeSubmissionList(cfg) {
         if (mine !== loads) return;
         waiting = false;
         unread = why;
-        const want = view.want;
+        const want = pageEl()?.classList.contains('active') ? view.want : null; // another page is open by now
         view.want = null;
         missed = why ? want : null;
         sayLoading('');
@@ -352,6 +352,7 @@ function makeSubmissionList(cfg) {
         const side = panel();
         if (!feedback || !side) return;
         if (cfg.beforeOpen) cfg.beforeOpen(); // a page with a second panel closes that one first
+        view.want = null; // somebody opened this one while the list was loading for a link
         view.openId = id;
         side.innerHTML = panelHtml(feedback);
         side.hidden = false;

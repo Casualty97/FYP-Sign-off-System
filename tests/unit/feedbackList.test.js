@@ -84,7 +84,7 @@ test('only the Feedback page gets the notes of the admins, and each page only it
 const script = (name) => fs.readFileSync(path.join(__dirname, '..', '..', 'frontend', 'admin', 'js', name), 'utf8');
 function openPage(key, side = null) {
     const elements = {};
-    const el = (id) => (elements[id] ||= { id, value: '', textContent: '', innerHTML: '', style: {}, classList: { toggle() {}, add() {}, remove() {} }, querySelector: () => null, focus() {} });
+    const el = (id) => (elements[id] ||= { id, value: '', textContent: '', innerHTML: '', style: {}, classList: { toggle() {}, add() {}, remove() {}, contains: (name) => name === 'active' && !elements.left }, querySelector: () => null, focus() {} });
     const calls = [], notes = [];
     const context = vm.createContext({
         console: { log() {}, error() {}, debug() {} }, setTimeout: () => 0, clearTimeout() {}, sessionStorage: { getItem: () => 'system_admin' },
@@ -100,7 +100,7 @@ function openPage(key, side = null) {
     const table = () => el(`${key}-table-body`).innerHTML.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
     const run = key === 'feedback' ? 'loadFeedbackData()' : 'loadArchiveData()', filter = key === 'feedback' ? 'filterFeedbackData()' : 'filterArchiveData()';
     return {
-        calls, notes, table, el, load: () => vm.runInContext(run, context), info: () => el(`${key}-page-info`).textContent, note: () => el(`${key}-loading`).textContent, said: () => el(`${key}-status`).textContent, run: (code) => vm.runInContext(code, context),
+        calls, notes, table, el, left: (away) => { elements.left = away; }, load: () => vm.runInContext(run, context), info: () => el(`${key}-page-info`).textContent, note: () => el(`${key}-loading`).textContent, said: () => el(`${key}-status`).textContent, run: (code) => vm.runInContext(code, context),
         type: (word) => { el(`${key}-search-input`).value = word; vm.runInContext(filter, context); }
     };
 }
@@ -155,6 +155,19 @@ for (const key of ['feedback', 'archive']) {
         page.calls.at(-2).answer({ success: true, feedback: many }); page.calls.at(-1).answer({ success: true, feedback: many });
         await first; await second;
         assert.equal(head()[0], 'Visitor 105');
+        // somebody opens a row of the last load while the list loads for the link: that one stays
+        page.run(`${view}.want = 120`);
+        const slow = page.load();
+        page.run(`${view}.open(104)`);
+        page.calls.at(-1).answer({ success: true, feedback: many }); await slow;
+        assert.deepEqual([head()[0], page.notes.length], ['Visitor 104', 0]);
+        // the page was left before the answer: nothing is opened or said on the next one
+        page.run(`${view}.close(false); ${view}.want = 9`); page.left(true);
+        await load(0);
+        page.run(`${view}.want = 120`);
+        await load(0);
+        assert.deepEqual([side.hidden, page.notes.length, page.run(`${view}.want`)], [true, 0, null]);
+        page.left(false);
     });
 
     test(`${key} page: the search takes the number of a submission, which comes first and is shown`, async () => {
@@ -165,7 +178,7 @@ for (const key of ['feedback', 'archive']) {
         assert.deepEqual(rowsOf(page, key), [15, 7], 'its number first, then the texts with 15');
         assert.equal(page.table().match(/Feedback 15\b/g).length, 1);
         assert.match(page.el(`${key}-table-body`).innerHTML, /title="Feedback 15, 0?2 Dec 2026, 0?9:00:01 am"/i);
-        for (const typed of ['sign off 15', 'Sign Off 15', 'feedback 15', 'submission 15', 'number 15', 'no. 15', '#15', ' 15 ', 'signoff 015']) { page.type(typed); assert.equal(rowsOf(page, key)[0], 15, typed); }
+        for (const typed of ['sign off 15', 'Sign Off 15', 'feedback 15', 'submission 15', 'number 15', 'no. 15', '#15', ' 15 ', 'signoff 015', 'sign-off 15', 'feedback no 15', 'id 15', 'sign off #15']) { page.type(typed); assert.equal(rowsOf(page, key)[0], 15, typed); }
         for (const typed of ['sign off 16', 'walk 15', '15 a', '0', '#']) { page.type(typed); assert.ok(!page.table().includes('Feedback 15'), typed); }
         page.run(`document.getElementById('${key}-filter-visits').value = '3'`);
         page.type('15');
