@@ -63,6 +63,15 @@ test('the word that a sign off keeps about its email comes before the lines of t
     // the mail server asks to wait, and the first email can be there already
     assert.match(await said('later', 'unsure', { sent: [] }), /Wait an hour, until 2:57 pm\. Then ask the visitor of sign off 812 whether the email arrived, also in the spam folder, and send it again only when it did not\.$/);
     assert.match(await said('later', 'refused', { sent: [] }), /Wait an hour, until 2:57 pm\. Then open sign off 812 and press "Send the email again"\.$/);
+    // in no row somebody is told to send an email that can be there already without a word about it
+    const pair = [...one('unsure'), WAY(4, { feedback_id: 815, email_state: 'failed', email_ms: 900, word: 'refused' })], seen = new Set();
+    for (const kind of ['later', 'daily', 'email', 'login', 'drop']) for (const failed of [one('unsure'), pair, pair.toReversed()]) for (const sent of [[], [2], [2.8], [5]]) for (const tries of [[], [2.5], [2.5, 2.4, 2.3]]) {
+        const { row, step } = await kiosk({ [kind]: [9, 3] }, { sent, failed, tries }).ask(), text = JSON.stringify(step);
+        assert.doesNotMatch(text, /open sign off 812 and press/i, JSON.stringify([kind, failed.length, sent, tries, row]));
+        if (/ask the visitor of sign off 812/i.test(text)) seen.add(`${row}${step.after ? ' after' : ''}`);
+    }
+    assert.deepEqual([...seen].sort(), ['3 after', '4', '6', '6 after']);
+    assert.match(JSON.stringify((await kiosk({ email: [9, 3] }, { failed: fail, tries: [2.5] }).ask()).step), /has answered, open sign off 812 and press/, 'the sign offs could not be read');
     // the address was refused, and the try of staff after it only got as far as the login: it stays refused
     assert.doesNotMatch(await said('login', 'address', { tries: [2.5] }), /Open sign off 812 and press "Send the email again"/);
     assert.match(await said('login', 'address', { tries: [2.5] }), ADDRESS);
