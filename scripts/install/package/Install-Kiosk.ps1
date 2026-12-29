@@ -768,8 +768,6 @@ function Install-Shortcuts($Info, [string]$App) {
 
 function Undo-Fresh($Plan, $Info, [bool]$RootExisted) {
     $root = $Plan.Root
-    $stateFile = Join-Path $root 'data\install-state.json'
-    $state = Read-JsonFile $stateFile
     # the log moves back to the temp folder first: the undo may delete the install folder it was copied into
     if ($script:LogFile -and (Test-InsideRoot $root $script:LogFile)) {
         $tmpLog = Join-Path (Join-Path $env:TEMP 'rp-xperience-kiosk') (Split-Path $script:LogFile -Leaf)
@@ -796,7 +794,10 @@ function Undo-Fresh($Plan, $Info, [bool]$RootExisted) {
             $args2 = @('-Action', 'Remove', '-Root', $root, '-RuleNames', $rules)
             if (-not $RootExisted) { $args2 += '-RemoveData' }
             $r = Invoke-Machine $args2
-            if (-not $r.ok) { Write-Bad "the service and firewall rule could not be removed: $($r.error). Run uninstall.cmd -InstallDir `"$root`" as administrator." }
+            if (-not $r.ok) {
+                Write-Bad "the administrator's part of the undo did not finish: $($r.error)"
+                if ($r.refused -or (Get-ServiceState)) { Write-Bad "the service or the firewall rule is still there. Run uninstall.cmd -InstallDir `"$root`" as administrator" }
+            }
         }
         foreach ($sub in @('app.new', 'app')) { $p = Join-Path $root $sub; if (Test-Path -LiteralPath $p) { [void](Remove-Tree $p) } }
         if (-not $RootExisted -and (Test-Path -LiteralPath $root)) { [void](Remove-Tree $root) }
@@ -805,20 +806,15 @@ function Undo-Fresh($Plan, $Info, [bool]$RootExisted) {
                 $p = Join-Path $root $sub
                 if ((Test-Path -LiteralPath $p) -and @($Info.items | Where-Object { $_.id -eq $sub }).Count) { [void](Remove-Tree $p) }
             }
-            Remove-Item -LiteralPath $stateFile -Force -ErrorAction SilentlyContinue
+            Remove-Item -LiteralPath (Join-Path $root 'data\install-state.json') -Force -ErrorAction SilentlyContinue
             Remove-Item -LiteralPath (Get-InstallFile $root) -Force -ErrorAction SilentlyContinue
         }
         $left = @(@('app.new', 'app') + @(@('mysql', 'mysql-data') | Where-Object { $id = $_; @($Info.items | Where-Object { $_.id -eq $id }).Count }) | Where-Object { Test-Path -LiteralPath (Join-Path $root $_) })
         if ($left.Count -and -not $kept) {
-            $do = 'Close that program and delete it by hand before you run install.cmd again'
-            if ($state -and "$left" -eq 'app.new') {
-                # without this file the next run would take the rest for the files of somebody else, and refuse the folder
-                New-Item -ItemType Directory -Path (Join-Path $root 'data') -Force | Out-Null
-                $state.keptMoved = $false
-                Write-JsonFile $stateFile $state
-                $do = 'The next run of install.cmd deletes it and begins again'
-            }
-            Write-Note "$($left -join ', ') in $root could not be deleted, because a program has something in it open. $do"
+            # the next run would take the rest for the files of somebody else, and refuse the folder
+            $who = @($left | ForEach-Object { (Get-FolderHolders (Join-Path $root $_)).Who } | Where-Object { $_ })
+            Write-Note "not everything of this install could be deleted$(if ($who.Count) { ". In the way: $($who -join ', and ')" })"
+            foreach ($d in $left) { Write-Note "before you run install.cmd again, delete this folder by hand$(if ($d -like 'mysql*') { ', as an administrator' }): $(Join-Path $root $d)" }
         } elseif (Test-Path -LiteralPath $root) { Write-Note "kept in $root : the data of the earlier install (data\kept and mysql-data)$(if (Test-Path -LiteralPath (Get-UnfinishedFile $root)) { '. Its database can be half changed: the next run of install.cmd looks at that first' })" }
         else { Write-Ok "nothing of the install is left ($root is gone)" }
     } catch { Write-Bad "undo: $($_.Exception.Message)" }
@@ -1021,8 +1017,9 @@ function Update-MySql($Plan, $Pkg, $Info) {
         if ($replace) { [void](Expand-MySql $root (Join-Path $PackageDir 'payload\mysql.zip')) }
         Stop-KioskMySql $root ([int]$Info.mysqlPort) 'process'
         if ($replace) {
-            Move-Folder $m.Base $oldDir
-            Move-Folder $next $m.Base
+            Move-Folder $m.Base $oldDir -Used
+            # without its program files there is no database for the version that runs again after this
+            try { Move-Folder $next $m.Base } catch { Move-Folder $oldDir $m.Base; throw }
         }
         Write-MySqlIni $root $Plan.MySqlPort
         if (-not (Start-KioskMySql $root $Plan.MySqlPort 'process')) {
