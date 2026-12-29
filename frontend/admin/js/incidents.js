@@ -1282,7 +1282,6 @@ function bindIncidentsDrawer(drawer) {
     let downOut = false;
     drawer.addEventListener('pointerdown', (event) => { downOut = event.target === drawer; });
     drawer.addEventListener('click', (event) => { if (event.target === drawer && downOut) closeIncidentSettings(); });
-    drawer.addEventListener('close', () => { drawer.classList.remove('is-closing'); });
     // a text counts while it is typed: "change" comes only after the field is left, and Save would still be off then
     drawer.addEventListener('input', (event) => { if (event.target.type === 'text') incidentsUpdateDirty(); });
     drawer.addEventListener('change', (event) => {
@@ -1315,21 +1314,15 @@ async function openIncidentSettings() {
     const drawer = document.getElementById('incidents-drawer');
     if (!drawer || typeof drawer.showModal !== 'function') return;
     bindIncidentsDrawer(drawer);
-    drawer.classList.remove('is-closing');
     if (!drawer.open) drawer.showModal();
     await fillIncidentSettings();
 }
 
 function closeIncidentSettings() {
     const drawer = document.getElementById('incidents-drawer');
-    if (!drawer || !drawer.open || drawer.classList.contains('is-closing')) return;
+    if (!drawer || !drawer.open) return;
     incidentsDrawerDirty = false;
-    if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-        drawer.close();
-        return;
-    }
-    drawer.classList.add('is-closing');
-    setTimeout(() => { if (drawer.open) drawer.close(); }, 180);
+    drawer.close();
 }
 
 function readIncidentSettings() {

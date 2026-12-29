@@ -183,7 +183,7 @@ function flashPolicy(id) {
     row.classList.remove('is-new');
     row.getBoundingClientRect();
     row.classList.add('is-new');
-    row.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    row.scrollIntoView({ block: 'nearest', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
 }
 
 function policyRows(ol) {
@@ -624,7 +624,7 @@ function initPolicyDrag(ol) {
     ol.addEventListener('keydown', policyKeyDown);
 }
 
-// Moves rows with a short slide: measure, change the DOM, then animate each row from its old place
+// Moves the rows around a dragged one with a short slide: measure, change the DOM, then animate each row from its old place
 function policyFlip(ol, still, change) {
     const rows = policyRows(ol).filter((row) => row !== still);
     const before = new Map(rows.map((row) => [row, row.offsetTop]));
@@ -737,7 +737,7 @@ function policyKeyDown(event) {
     const swapWith = rows[event.key === 'ArrowUp' ? index - 1 : index + 1];
     if (!swapWith) return;
     const before = rows.map((r) => r.dataset.id);
-    policyFlip(ol, null, () => ol.insertBefore(row, event.key === 'ArrowUp' ? swapWith : swapWith.nextElementSibling));
+    ol.insertBefore(row, event.key === 'ArrowUp' ? swapWith : swapWith.nextElementSibling); // no slide: the keyboard never waits for one
     handle.focus();
     savePolicyOrder(policyRows(ol).map((r) => r.dataset.id), before, row);
 }
@@ -1821,14 +1821,12 @@ function bindScheduleHistory(drawer) {
     drawer.dataset.bound = '1';
     drawer.addEventListener('cancel', (event) => { event.preventDefault(); closeScheduleHistory(); });
     drawer.addEventListener('click', (event) => { if (event.target === drawer) closeScheduleHistory(); });
-    drawer.addEventListener('close', () => { drawer.classList.remove('is-closing'); });
 }
 
 function openScheduleHistory() {
     const drawer = document.getElementById('schedule-history-drawer');
     if (!drawer || typeof drawer.showModal !== 'function') return;
     bindScheduleHistory(drawer);
-    drawer.classList.remove('is-closing');
     if (!drawer.open) drawer.showModal();
     scheduleHistory.shown = HISTORY_STEP;
     loadAutomationStatus();
@@ -1836,12 +1834,6 @@ function openScheduleHistory() {
 
 function closeScheduleHistory() {
     const drawer = document.getElementById('schedule-history-drawer');
-    if (!drawer || !drawer.open || drawer.classList.contains('is-closing')) return;
-    if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-        drawer.close();
-        return;
-    }
-    drawer.classList.add('is-closing');
-    setTimeout(() => { if (drawer.open) drawer.close(); }, 180);
+    if (drawer && drawer.open) drawer.close();
 }
 // <Jun Kai end>

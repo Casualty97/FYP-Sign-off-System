@@ -7172,6 +7172,21 @@ input:checked + .slider:before {
 /* ==================== UI KIT (Role 3 pages: operating hours, system health, hardware) ==================== */
 /* Calm, institutional look: 1px borders, 12px radius, one accent, status as dots, no emoji. */
 
+/* <Jun Kai start> what moves: one curve (a quick start and a soft end) and three speeds, for the answer to a press, for something
+   small like a switch or a menu, and for a panel or a sheet */
+:root { --mo-ease: cubic-bezier(0.23, 1, 0.32, 1); --mo-press: 0.1s; --mo-small: 0.16s; --mo-panel: 0.24s; }
+/* for somebody who asked the computer for less motion everything is simply there, also what a script moves. A ring that turns stands
+   still beside its word. Left out: the pages of the tree, the assets and the pulse, and the line under a scrolled sheet, which only
+   follows the wheel */
+@media (prefers-reduced-motion: reduce) {
+    body :not(#tree-adjustment-page, #tree-adjustment-page *, #asset-page, #asset-page *, #pulse-page, #pulse-page *, .rf-top),
+    body :not(#tree-adjustment-page *, #asset-page *, #pulse-page *)::before, body :not(#tree-adjustment-page *, #asset-page *, #pulse-page *)::after,
+    body :not(#tree-adjustment-page *, #asset-page *, #pulse-page *)::backdrop { animation: none !important; transition: none !important; }
+    /* the bar of a running fix only fills, and the sentence above it says the same */
+    .mt-bar { visibility: hidden; }
+}
+/* <Jun Kai end> */
+
 .nav-icon { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; opacity: 0.85; flex-shrink: 0; }
 .nav-icon svg { width: 18px; height: 18px; }
 .nav-item.active .nav-icon { opacity: 1; }
@@ -7208,8 +7223,16 @@ input:checked + .slider:before {
 /* <Jun Kai end> */
 .ui-pill-info { background: rgba(37, 99, 235, 0.1); color: #1d4ed8; }
 
-.ui-btn { display: inline-flex; align-items: center; gap: 8px; height: 36px; padding: 0 14px; border-radius: 8px; font-size: 13px; font-weight: 600; font-family: inherit; border: 1px solid transparent; cursor: pointer; transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease; white-space: nowrap; }
+.ui-btn { display: inline-flex; align-items: center; gap: 8px; height: 36px; padding: 0 14px; border-radius: 8px; font-size: 13px; font-weight: 600; font-family: inherit; border: 1px solid transparent; cursor: pointer; transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease, scale var(--mo-press) var(--mo-ease); white-space: nowrap; }
 .ui-btn svg { width: 16px; height: 16px; }
+/* <Jun Kai start> a real button answers the press itself: a little smaller for as long as it is held. Links, rows, cards, fields and
+   switches keep their place, and so does a button that is switched off */
+@media (prefers-reduced-motion: no-preference) {
+    button:is(.ui-btn, .mt-btn, .mt-alerts-btn, .mt-time-tog, .mt-x, .wg-add, .wg-acts > *, .theme-toggle, .logout-btn):active:not(:disabled, [aria-disabled="true"], #tree-adjustment-page *, #asset-page *) { scale: 0.97; }
+    /* for the pointer it keeps its whole size, or a press at its very edge slips off it */
+    button:is(.ui-btn, .mt-btn, .mt-alerts-btn, .mt-time-tog, .mt-x, .wg-add, .wg-acts > *, .theme-toggle, .logout-btn):active:not(:disabled, [aria-disabled="true"], #tree-adjustment-page *, #asset-page *)::before { content: ""; position: absolute; inset: calc(-1.6% - 2px); }
+}
+/* <Jun Kai end> */
 .ui-btn:disabled { opacity: 0.5; cursor: not-allowed; }
 .ui-btn-primary { background: var(--theme-btn-primary-bg); color: var(--theme-btn-primary-text); }
 .ui-btn-primary:hover:not(:disabled) { filter: brightness(0.94); }
@@ -7546,14 +7569,14 @@ input:checked + .slider:before {
 
 /* the settings drawer: a modal dialog from the right */
 html:has(.inc-drawer[open]) { overflow: hidden; }
+/* <Jun Kai start> the scrollbar of the page comes back when the drawer has left (0.14 s): earlier it would push the drawer to the left */
+@media screen and (prefers-reduced-motion: no-preference) {
+    html { transition: overflow 0s 0.14s allow-discrete; }
+    html:has(.inc-drawer[open]) { transition: none; }
+}
+/* <Jun Kai end> */
 .inc-drawer { position: fixed; inset: 0 0 0 auto; width: min(560px, 100vw); max-width: none; height: 100%; max-height: none; margin: 0; padding: 0; border: 0; border-left: 1px solid var(--theme-border-color); background: var(--theme-card-bg); color: var(--theme-text-color); box-shadow: -24px 0 64px rgba(15, 23, 42, 0.2); overflow: hidden; }
 .inc-drawer::backdrop { background: rgba(15, 23, 42, 0.45); }
-.inc-drawer[open] { animation: incDrawerIn 0.26s cubic-bezier(0.23, 1, 0.32, 1); }
-.inc-drawer[open]::backdrop { animation: vaFadeIn 0.2s ease-out; }
-.inc-drawer.is-closing { animation: incDrawerOut 0.18s ease-in forwards; }
-.inc-drawer.is-closing::backdrop { animation: vaFadeOut 0.18s ease-in forwards; }
-@keyframes incDrawerIn { from { opacity: 0; transform: translateX(40px); } to { opacity: 1; transform: none; } }
-@keyframes incDrawerOut { to { opacity: 0; transform: translateX(40px); } }
 .inc-drawer-inner { display: flex; flex-direction: column; height: 100%; }
 .inc-drawer-head { display: flex; justify-content: space-between; align-items: flex-start; flex-shrink: 0; gap: 16px; padding: 20px 24px 16px; border-bottom: 1px solid var(--theme-border-color); }
 .inc-drawer-head h3 { margin: 0 0 4px; font-size: 18px; font-weight: 700; line-height: 1.3; color: var(--theme-text-color); }
@@ -7679,7 +7702,6 @@ html:has(.inc-drawer[open]) { overflow: hidden; }
 }
 @media (prefers-reduced-motion: reduce) {
     .inc-mode span, .inc-level span, .inc-advanced > summary::before { transition: none; }
-    .inc-drawer[open], .inc-drawer[open]::backdrop, .inc-drawer.is-closing, .inc-drawer.is-closing::backdrop { animation: none; }
 }
 /* <Jun Kai end> */
 
@@ -7802,11 +7824,7 @@ html:has(.inc-drawer[open]) { overflow: hidden; }
 .policy-rules-more summary:focus-visible { outline: 2px solid var(--theme-btn-primary-bg); outline-offset: 2px; }
 .policy-rules-more p.ui-help { margin: 8px 0 2px 13px; max-width: 760px; line-height: 1.5; }
 
-/* the page settles in once when it opens; the 30 and 60 second refreshes never animate */
-@keyframes uiPageIn { from { opacity: 0; transform: translateY(4px); } }
-#health-page.active, #hardware-page.active, #server-schedule-page.active, #visitor-archive-page.active { animation: uiPageIn 0.24s cubic-bezier(0.16, 1, 0.3, 1); }
 @media (prefers-reduced-motion: reduce) {
-    #health-page.active, #hardware-page.active, #server-schedule-page.active, #visitor-archive-page.active { animation: none; }
     .health-card, .policy-rules-more summary::before { transition: none; }
 }
 /* <Jun Kai end> */
@@ -8223,7 +8241,7 @@ html[data-theme="dark"] .recovery-page .ui-events li:last-child { border-bottom:
 /* <Jun Kai start> */
 /* Light / Dark mode (12 Nov 2026): the moon / sun button in the top bar, and the dark values of the theme variables.
    frontend/admin/js/colorScheme.js adds a dark twin of every colour rule above, so only the variables are set here. */
-.theme-toggle { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; width: 38px; height: 38px; padding: 0; border: 1px solid rgba(148, 163, 184, 0.45); border-radius: 10px; background: transparent; color: var(--theme-text-color); cursor: pointer; transition: background-color 0.15s ease, border-color 0.15s ease; }
+.theme-toggle { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; width: 38px; height: 38px; padding: 0; border: 1px solid rgba(148, 163, 184, 0.45); border-radius: 10px; background: transparent; color: var(--theme-text-color); cursor: pointer; transition: background-color 0.15s ease, border-color 0.15s ease, scale var(--mo-press) var(--mo-ease); }
 .theme-toggle:hover { background: rgba(148, 163, 184, 0.16); border-color: rgba(148, 163, 184, 0.7); }
 .theme-toggle:focus-visible { outline: 2px solid #3b82f6; outline-offset: 2px; }
 .theme-toggle svg { width: 18px; height: 18px; }
@@ -8466,7 +8484,7 @@ body::before { content: ""; position: fixed; inset: 0; z-index: -1; background: 
 .admin-header .user-role { color: var(--l3-head-muted); }
 .admin-header .theme-toggle { color: var(--l3-head-text); }
 .admin-header .user-avatar { flex-shrink: 0; width: 36px; height: 36px; font-size: 14px; background: var(--l3-avatar); }
-.admin-header .logout-btn { padding: 9px 16px; border: 1px solid var(--l3-btn-edge); border-radius: 10px; background: var(--l3-btn); color: var(--l3-btn-text); transition: background-color 0.15s ease; }
+.admin-header .logout-btn { padding: 9px 16px; border: 1px solid var(--l3-btn-edge); border-radius: 10px; background: var(--l3-btn); color: var(--l3-btn-text); transition: background-color 0.15s ease, scale var(--mo-press) var(--mo-ease); }
 .admin-header .logout-btn:hover { background: var(--l3-btn-hover); }
 .admin-header .logout-btn:focus-visible { outline: 2px solid var(--l3-focus); outline-offset: 2px; }
 .admin-content { min-height: calc(100vh - 78px); }
@@ -8713,6 +8731,20 @@ html:has(.page.active .va-savebar:not([hidden]) .va-savebar-confirm:not([hidden]
 .ui-sidepanel[hidden] { display: none; }
 @keyframes uiSidepanelIn { from { transform: translateX(28px); opacity: 0; } to { transform: none; opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .ui-sidepanel { animation: none; } }
+/* <Jun Kai start> what stands over a page comes in from the right and leaves quicker, over a shorter way. The browser does it from the
+   real state (hidden, or a dialog that is closed), so nothing waits for it: the page takes the next press and the keyboard at once, and
+   a panel opened again on its way out turns round where it is. The side panel of a list goes at once: the list under it is wide again at once too.
+   A browser that does not know this shows and hides them at once */
+.mt-file, .mt-shade, .inc-drawer, .rf-sheet, :is(.inc-drawer, .rf-sheet)::backdrop { transition: opacity var(--mo-panel) var(--mo-ease), transform var(--mo-panel) var(--mo-ease), display var(--mo-panel) allow-discrete, overlay var(--mo-panel) allow-discrete; }
+:is(.mt-file, .mt-shade)[hidden], :is(.inc-drawer, .rf-sheet):not([open]), :is(.inc-drawer, .rf-sheet):not([open])::backdrop { opacity: 0; pointer-events: none; transition-duration: 0.14s; }
+.mt-file[hidden], :is(.inc-drawer, .rf-sheet):not([open]) { transform: translateX(12px); }
+@starting-style {
+    .mt-file, .mt-shade, :is(.inc-drawer, .rf-sheet)[open], :is(.inc-drawer, .rf-sheet)[open]::backdrop { opacity: 0; }
+    .mt-file, :is(.inc-drawer, .rf-sheet)[open] { transform: translateX(40px); }
+    /* over the sheet of a sign off the file never lets the words under it through */
+    .rf-sheet > .mt-file { opacity: 1; }
+}
+/* <Jun Kai end> */
 .ui-sidepanel-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 18px 20px 14px; border-bottom: 1px solid var(--theme-border-color); }
 .ui-sidepanel-head h3 { margin: 0 0 4px; font-size: 18px; font-weight: 700; color: var(--theme-text-color); overflow-wrap: anywhere; }
 .ui-sidepanel-head h3:focus { outline: none; }
@@ -10172,7 +10204,9 @@ html[data-theme="dark"] {
 .wg-top.is-bare { grid-template-columns: minmax(0, 1fr); }
 .wg-top.is-bare .wg-glyph { display: none; }
 /* <Jun Kai end> */
-.wg-body { position: relative; display: flex; flex-direction: column; flex: 1; min-height: 0; animation: wg-in 0.28s ease-out; }
+.wg-body { position: relative; display: flex; flex-direction: column; flex: 1; min-height: 0; }
+/* only the first numbers of a widget come in softly; a refresh changes them where they stand */
+.is-coming .wg-body { animation: wg-in 0.28s ease-out; }
 @keyframes wg-in { from { opacity: 0; } to { opacity: 1; } }
 /* what a widget says while its numbers load, when there is nothing to show, or when they could not be read */
 .wg-state { margin: auto 0; font-size: 13px; line-height: 1.45; color: var(--wg-soft); }
@@ -10245,7 +10279,8 @@ html:not([data-theme="dark"]) .wg-tag.is-amber { color: color-mix(in srgb, var(-
 .wg-bars { display: flex; align-items: flex-end; gap: 8px; height: 100%; }
 .wg-bars > div { display: flex; flex-direction: column; flex: 1; height: 100%; min-width: 0; }
 .wg-pair { display: flex; align-items: flex-end; justify-content: center; gap: 3px; flex: 1; min-height: 0; }
-.wg-pair i { position: relative; display: block; width: 42%; max-width: 16px; min-height: 3px; border-radius: 5px 5px 2px 2px; background: var(--tone); transform-origin: bottom; animation: wg-grow 0.6s cubic-bezier(0.2, 0.9, 0.25, 1) backwards; }
+.wg-pair i { position: relative; display: block; width: 42%; max-width: 16px; min-height: 3px; border-radius: 5px 5px 2px 2px; background: var(--tone); transform-origin: bottom; }
+.is-coming .wg-pair i { animation: wg-grow 0.6s cubic-bezier(0.2, 0.9, 0.25, 1) backwards; }
 .wg-pair i + i { background: color-mix(in srgb, var(--tone) 38%, transparent); }
 .wg-pair i u { position: absolute; left: 50%; bottom: 100%; margin-bottom: 3px; transform: translateX(-50%); font-size: 12px; font-weight: 650; font-style: normal; text-decoration: none; color: var(--wg-soft); font-variant-numeric: tabular-nums; }
 .wg[data-size="L"] .wg-pair { gap: 5px; }
@@ -10304,7 +10339,8 @@ html[data-theme="dark"] .wg-list > .wg-item:first-child { border-top: 0; }
 .wg-hbar.is-tight div { grid-template-columns: 156px 1fr 34px; }
 .wg-hbar span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--wg-soft); }
 .wg-hbar u { display: block; height: 8px; border-radius: 6px; background: var(--wg-well); overflow: hidden; }
-.wg-hbar u i { display: block; height: 100%; border-radius: 6px; background: var(--tone); transform-origin: left; animation: wg-wide 0.7s cubic-bezier(0.2, 0.9, 0.25, 1) backwards; }
+.wg-hbar u i { display: block; height: 100%; border-radius: 6px; background: var(--tone); transform-origin: left; }
+.is-coming :is(.wg-hbar u i, .wg-hw-bar u) { animation: wg-wide 0.7s cubic-bezier(0.2, 0.9, 0.25, 1) backwards; }
 @keyframes wg-wide { from { transform: scaleX(0); } }
 .wg-hbar b { text-align: right; font-weight: 700; font-variant-numeric: tabular-nums; }
 .wg-sub { margin: 10px 0 6px; font-size: 12px; font-weight: 650; line-height: 14px; letter-spacing: 0.02em; color: var(--wg-soft); }
@@ -10335,7 +10371,7 @@ html[data-theme="dark"] .wg-list > .wg-item:first-child { border-top: 0; }
 .wg-hw-tile .wg-hw-num.hw-key-value small { margin-left: 1px; font-size: 12px; font-weight: 700; color: inherit; }
 .wg-hw-none { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12px; font-weight: 650; letter-spacing: 0; color: var(--wg-soft); }
 .wg-hw-bar { height: 4px; margin-top: 7px; border-radius: 3px; background: var(--wg-well); overflow: hidden; }
-.wg-hw-bar u { display: block; height: 100%; border-radius: 3px; transform-origin: left; animation: wg-wide 0.7s cubic-bezier(0.2, 0.9, 0.25, 1) backwards; }
+.wg-hw-bar u { display: block; height: 100%; border-radius: 3px; transform-origin: left; }
 .wg-hw-M { gap: 6px; }
 .wg-hw-M .wg-hw-tile { padding: 8px; }
 .wg-hw-M .wg-hw-top { gap: 4px; }
@@ -10373,19 +10409,17 @@ html[data-theme="dark"] .wg-hw .hw-c-disk { background-color: #cbd5e1; }
 .wg-day-x { display: flex; justify-content: space-between; margin-top: 6px; font-size: 12px; color: var(--wg-soft); }
 .wg-acts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; flex: 1; min-height: 0; }
 .wg-acts.is-small { grid-template-columns: 1fr 1fr; }
-.wg-acts button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; min-width: 0; min-height: 0; padding: 0 4px; border: 0; border-radius: 14px; background: var(--wg-well); color: var(--wg-ink); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; transition: transform 0.1s ease-out, background 0.15s; }
-.wg-acts button:active { transform: scale(0.94); }
+.wg-acts button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; min-width: 0; min-height: 0; padding: 0 4px; border: 0; border-radius: 14px; background: var(--wg-well); color: var(--wg-ink); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; transition: scale var(--mo-press) var(--mo-ease), background 0.15s; }
 .wg-acts button svg { flex: 0 0 auto; color: var(--tone); }
 .wg-acts button span { max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 /* on a low card the names matter more than the pictures */
 .wg-acts { container: wg-acts / size; }
 @container wg-acts (max-height: 106px) { .wg-acts:not(.is-small) button svg { display: none; } .wg-acts button span { white-space: normal; line-height: 16px; } }
-/* the dot before the kiosk's state: green and beating while the kiosk page is open, red while the kiosk server is down */
+/* the dot before the kiosk's state: green while the kiosk page is open, red while the kiosk server is down */
 .wg-dot { display: inline-block; width: 9px; height: 9px; margin-right: 8px; border-radius: 50%; background: var(--wg-soft); vertical-align: 0.14em; }
 .wg-value.is-text .wg-dot { margin-right: 5px; }
-.wg-dot.is-on { background: var(--wg-green); box-shadow: 0 0 0 0 color-mix(in srgb, var(--wg-green) 50%, transparent); animation: wg-live 2.4s ease-out infinite; }
+.wg-dot.is-on { background: var(--wg-green); }
 .wg-dot.is-down { background: var(--wg-red); }
-@keyframes wg-live { 70% { box-shadow: 0 0 0 9px transparent; } 100% { box-shadow: 0 0 0 0 transparent; } }
 .wg-table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 12.5px; }
 .wg-table th { padding: 0 0 6px; border: 0; background: none; text-align: left; text-transform: none; letter-spacing: 0; font-size: 12px; font-weight: 650; line-height: 14px; color: var(--wg-soft); }
 .wg-table td { padding: 7px 0; border: 0; border-top: 1px solid var(--wg-line); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; line-height: 17px; }
@@ -10420,8 +10454,8 @@ html[data-theme="dark"] .wg-hw .hw-c-disk { background-color: #cbd5e1; }
 .wg-empty strong { font-size: 17px; color: var(--wg-ink); }
 
 /* the widget gallery: a panel that rises from the bottom, the board stays in view above it */
-.wg-gallery { position: fixed; z-index: 60; bottom: 14px; display: flex; flex-direction: column; box-sizing: border-box; height: min(45vh, 430px); border: 1px solid var(--l3-edge); border-radius: 24px; background: var(--wg-panel); box-shadow: var(--wg-panel-shadow); -webkit-backdrop-filter: blur(26px) saturate(170%); backdrop-filter: blur(26px) saturate(170%); transform: translateY(calc(100% + 30px)); visibility: hidden; transition: transform 0.46s cubic-bezier(0.22, 1, 0.3, 1), visibility 0s 0.46s; color: var(--wg-ink); }
-.wg-gallery.is-open { transform: none; visibility: visible; transition-delay: 0s; }
+.wg-gallery { position: fixed; z-index: 60; bottom: 14px; display: flex; flex-direction: column; box-sizing: border-box; height: min(45vh, 430px); border: 1px solid var(--l3-edge); border-radius: 24px; background: var(--wg-panel); box-shadow: var(--wg-panel-shadow); -webkit-backdrop-filter: blur(26px) saturate(170%); backdrop-filter: blur(26px) saturate(170%); transform: translateY(calc(100% + 30px)); visibility: hidden; transition: transform var(--mo-small) var(--mo-ease), visibility 0s var(--mo-small); color: var(--wg-ink); }
+.wg-gallery.is-open { transform: none; visibility: visible; transition: transform var(--mo-panel) var(--mo-ease); }
 .wg-gallery-head { display: flex; align-items: center; gap: 14px; padding: 14px 18px 10px; }
 .wg-gallery-head h3 { margin: 0; font-size: 16px; font-weight: 700; color: var(--wg-ink); }
 .wg-gallery-head p { margin: 0; font-size: 12.5px; color: var(--wg-soft); }
@@ -10440,20 +10474,18 @@ html:not([data-theme="dark"]) .wg-cats button:not(.is-on) em { opacity: 1; }
 .wg-tile { display: flex; flex-direction: column; gap: 9px; padding: 12px; border-radius: 18px; background: var(--wg-well); }
 .wg-prev { position: relative; height: 112px; }
 .wg-prev .wg { left: 50%; top: 50%; pointer-events: none; transform-origin: 0 0; }
-.wg-prev .wg-body, .wg-prev .wg-pair i, .wg-prev .wg-hbar u i { animation: none; }
 .wg-tile-foot { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .wg-tile-foot div { min-width: 0; flex: 1; }
 .wg-tile-foot strong { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 13px; font-weight: 650; }
 .wg-tile-foot span { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12px; color: var(--wg-soft); }
-.wg-add { display: inline-flex; align-items: center; gap: 5px; flex: 0 0 auto; height: 30px; padding: 0 12px; border: 0; border-radius: 999px; background: var(--theme-btn-primary-bg); color: var(--theme-btn-primary-text); font: inherit; font-size: 12.5px; font-weight: 650; cursor: pointer; transition: transform 0.1s ease-out; }
-.wg-add:active { transform: scale(0.94); }
+.wg-add { display: inline-flex; align-items: center; gap: 5px; flex: 0 0 auto; height: 30px; padding: 0 12px; border: 0; border-radius: 999px; background: var(--theme-btn-primary-bg); color: var(--theme-btn-primary-text); font: inherit; font-size: 12.5px; font-weight: 650; cursor: pointer; transition: scale var(--mo-press) var(--mo-ease); }
 .wg-add.is-on { background: color-mix(in srgb, var(--wg-green) 16%, transparent); color: var(--wg-green); }
 /* on the light page the plain green was too pale to read on its own tint */
 html:not([data-theme="dark"]) .wg-add.is-on { color: color-mix(in srgb, var(--wg-green) 62%, var(--wg-ink)); }
 .wg-none { grid-column: 1 / -1; padding: 30px; text-align: center; color: var(--wg-soft); font-size: 13px; }
 
-.wg-menu { position: fixed; z-index: 90; min-width: 190px; padding: 6px; border: 1px solid var(--l3-edge); border-radius: 14px; background: var(--wg-panel); box-shadow: var(--wg-menu-shadow); -webkit-backdrop-filter: blur(24px) saturate(170%); backdrop-filter: blur(24px) saturate(170%); color: var(--wg-ink); animation: wg-pop 0.18s cubic-bezier(0.2, 0.9, 0.3, 1.15); }
-@keyframes wg-pop { from { opacity: 0; transform: scale(0.9); } }
+.wg-menu { position: fixed; z-index: 90; min-width: 190px; padding: 6px; border: 1px solid var(--l3-edge); border-radius: 14px; background: var(--wg-panel); box-shadow: var(--wg-menu-shadow); -webkit-backdrop-filter: blur(24px) saturate(170%); backdrop-filter: blur(24px) saturate(170%); color: var(--wg-ink); animation: wg-pop var(--mo-small) var(--mo-ease); }
+@keyframes wg-pop { from { opacity: 0; transform: scale(0.95); } }
 .wg-menu button { display: flex; align-items: center; gap: 9px; width: 100%; height: 32px; padding: 0 10px; border: 0; border-radius: 8px; background: transparent; color: inherit; font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
 .wg-menu button:hover { background: var(--theme-btn-primary-bg); color: var(--theme-btn-primary-text); }
 .wg-menu button svg { width: 15px; height: 15px; flex: 0 0 auto; }
@@ -10462,8 +10494,8 @@ html:not([data-theme="dark"]) .wg-add.is-on { color: color-mix(in srgb, var(--wg
 .wg-menu button.is-danger { color: var(--wg-red); }
 .wg-menu button.is-danger:hover { background: var(--wg-red); color: var(--wg-on-colour); }
 
-.wg-toast { position: fixed; z-index: 95; left: 50%; bottom: 28px; display: flex; align-items: center; gap: 14px; padding: 10px 16px; border-radius: 999px; background: var(--wg-toast); color: var(--wg-toast-ink); font-size: 13px; box-shadow: var(--wg-menu-shadow); transform: translate(-50%, 80px); opacity: 0; visibility: hidden; transition: transform 0.4s cubic-bezier(0.22, 1, 0.3, 1), opacity 0.25s, visibility 0s 0.4s; }
-.wg-toast.is-on { transform: translate(-50%, 0); opacity: 1; visibility: visible; transition-delay: 0s; }
+.wg-toast { position: fixed; z-index: 95; left: 50%; bottom: 28px; display: flex; align-items: center; gap: 14px; padding: 10px 16px; border-radius: 999px; background: var(--wg-toast); color: var(--wg-toast-ink); font-size: 13px; box-shadow: var(--wg-menu-shadow); transform: translate(-50%, 80px); opacity: 0; visibility: hidden; transition: transform var(--mo-small) var(--mo-ease), opacity var(--mo-small), visibility 0s var(--mo-small); }
+.wg-toast.is-on { transform: translate(-50%, 0); opacity: 1; visibility: visible; transition: transform var(--mo-panel) var(--mo-ease), opacity var(--mo-panel); }
 .wg-toast.is-high { bottom: calc(min(45vh, 430px) + 30px); }
 .wg-toast button { padding: 0; border: 0; background: transparent; color: var(--wg-toast-link); font: inherit; font-weight: 700; cursor: pointer; }
 
@@ -10490,7 +10522,7 @@ html:not([data-theme="dark"]) .wg-add.is-on { color: color-mix(in srgb, var(--wg
 @media (prefers-reduced-motion: reduce) {
     .wg-editing .wg:not(.is-dragging):not(.is-resizing) .wg-shake { animation: none; }
     .wg-editing .wg .wg-inner { outline: 2px dashed var(--wg-line); outline-offset: -2px; }
-    .wg-pair i, .wg-hbar u i, .wg-hw-bar u, .wg-dot.is-on, .wg-body, .wg-menu { animation: none; }
+    .is-coming :is(.wg-pair i, .wg-hbar u i, .wg-hw-bar u, .wg-body), .wg-menu { animation: none; }
     .wg-gallery, .wg-toast, .wg-board, .wg-tip, .wg-tip.is-on { transition-duration: 0.01s; }
 }
 /* <Jun Kai end> */
@@ -10522,7 +10554,7 @@ html:not([data-theme="dark"]) .wg-add.is-on { color: color-mix(in srgb, var(--wg
 }
 html[data-theme="dark"] { --mt-box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3); --mt-hw-disk: #cbd5e1; --mt-shade: rgba(0, 0, 0, 0.55); --mt-sheet-shadow: 0 18px 50px rgba(0, 0, 0, 0.55), 0 2px 8px rgba(0, 0, 0, 0.35); }
 
-#maintenance-page.mt-page.active { display: flex; flex-direction: column; gap: 14px; box-sizing: border-box; padding: 28px 30px 30px; animation: uiPageIn 0.24s cubic-bezier(0.16, 1, 0.3, 1); }
+#maintenance-page.mt-page.active { display: flex; flex-direction: column; gap: 14px; box-sizing: border-box; padding: 28px 30px 30px; }
 .mt-card { box-sizing: border-box; border: 1px solid var(--l3-card-edge); border-radius: 20px; background: var(--l3-card); box-shadow: var(--l3-card-shadow); color: var(--wg-ink); }
 .mt-page h3 { margin: 0; font-size: 16px; font-weight: 650; line-height: 1.4; letter-spacing: -0.005em; color: var(--wg-ink); }
 .mt-page svg { flex: 0 0 auto; }
@@ -10550,10 +10582,13 @@ html[data-theme="dark"] { --mt-box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3); --mt-hw
 .mt-pill[data-s="checking"] i, .mt-pill[data-s="fixing"] i { animation: mt-blink 0.9s ease-in-out infinite alternate; }
 @keyframes mt-blink { to { opacity: 0.25; } }
 /* the gear that opens the detection settings */
-.mt-alerts-btn { display: inline-grid; place-items: center; flex: 0 0 auto; width: 36px; height: 36px; padding: 0; border: 1px solid var(--theme-border-color); border-radius: 10px; background: var(--theme-card-bg); color: var(--wg-ink); cursor: pointer; transition: border-color 0.15s, color 0.15s; }
+.mt-alerts-btn { display: inline-grid; place-items: center; flex: 0 0 auto; width: 36px; height: 36px; padding: 0; border: 1px solid var(--theme-border-color); border-radius: 10px; background: var(--theme-card-bg); color: var(--wg-ink); cursor: pointer; transition: border-color 0.15s, color 0.15s, scale var(--mo-press) var(--mo-ease); }
 .mt-alerts-btn:hover, .mt-alerts-btn[aria-expanded="true"] { border-color: color-mix(in srgb, var(--wg-blue) 55%, transparent); color: var(--wg-blue); }
 .mt-alerts-btn:focus-visible { outline: 2px solid var(--l3-focus); outline-offset: 2px; }
 #mt-check { min-width: 104px; justify-content: center; }
+/* one request checks all five steps, so one ring in the button says it runs, and every step and part keeps its last result */
+#mt-check.is-busy { padding: 0 10px; }
+#mt-check.is-busy::before { content: ""; box-sizing: border-box; flex: 0 0 auto; width: 12px; height: 12px; border: 2px solid color-mix(in srgb, currentColor 35%, transparent); border-top-color: currentColor; border-radius: 50%; animation: mt-spin 0.9s linear infinite; }
 
 .mt-grid { display: grid; grid-template-columns: minmax(0, 1fr) var(--mt-side-w); gap: 14px; }
 .mt-side { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
@@ -10595,8 +10630,7 @@ html[data-theme="dark"] .mt-band-ic, html[data-theme="dark"] .mt-step-ic i { col
 .mt-step strong { display: block; font-size: 15px; font-weight: 650; line-height: 1.35; }
 .mt-step-line { display: block; font-size: 13px; line-height: 1.4; color: var(--wg-soft); font-variant-numeric: tabular-nums; }
 .mt-step[data-s="warn"] .mt-step-line, .mt-step[data-s="fail"] .mt-step-line { font-weight: 650; color: color-mix(in srgb, var(--c) 66%, var(--wg-ink)); }
-/* while a check runs, and while its walk goes from step to step in the live twin */
-.mt-step.is-busy .mt-step-ic i { background: var(--wg-blue); animation: mt-blink 0.9s ease-in-out infinite alternate; }
+/* while the walk of a check goes from step to step in the live twin */
 .mt-step.is-wait { opacity: 0.6; }
 .mt-step.is-now { border-color: color-mix(in srgb, var(--wg-violet) 60%, transparent); box-shadow: 0 0 0 4px color-mix(in srgb, var(--wg-violet) 14%, transparent); }
 
@@ -10642,8 +10676,6 @@ html[data-theme="dark"] .mt-band-ic, html[data-theme="dark"] .mt-step-ic i { col
 /* a box no check watches: dashed, so an expected state never looks like one a check saw */
 .mt-node[data-k] { border-style: dashed; box-shadow: none; }
 .mt-node[data-k="unknown"] { border-color: color-mix(in srgb, var(--wg-soft) 55%, transparent); }
-.mt-node.is-busy { --c: var(--wg-blue); border-color: color-mix(in srgb, var(--wg-blue) 65%, transparent); }
-.mt-node.is-busy .mt-n-ic::after { content: ""; position: absolute; inset: -3px; border: 2px solid color-mix(in srgb, var(--wg-blue) 24%, transparent); border-top-color: var(--wg-blue); border-radius: 50%; animation: mt-spin 0.7s linear infinite; }
 @keyframes mt-spin { to { transform: rotate(360deg); } }
 .mt-node.is-lit::after { content: ""; position: absolute; inset: -1px; border-radius: 12px; animation: mt-ring 0.75s ease-out; pointer-events: none; }
 @keyframes mt-ring { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--c) 60%, transparent); } 100% { box-shadow: 0 0 0 10px transparent; } }
@@ -10663,7 +10695,7 @@ html[data-theme="dark"] .mt-band-ic, html[data-theme="dark"] .mt-step-ic i { col
 .mt-hw b { font-size: var(--mt-hw-b); font-weight: 800; line-height: 1; color: color-mix(in srgb, var(--c) 66%, var(--wg-ink)); font-variant-numeric: tabular-nums; }
 .mt-hw b small { margin-left: 0.5px; font-size: var(--mt-hw-s); font-weight: 700; }
 .mt-hw i { grid-column: 1 / -1; height: var(--mt-hw-i); overflow: hidden; border-radius: 2px; background: color-mix(in srgb, var(--c) 18%, transparent); }
-.mt-hw u { display: block; width: 0; height: 100%; border-radius: 2px; background: var(--c); transition: width 0.6s cubic-bezier(0.22, 1, 0.36, 1); }
+.mt-hw u { display: block; width: 0; height: 100%; border-radius: 2px; background: var(--c); transition: width var(--mo-panel) var(--mo-ease); }
 /* Map | Live twin. The live twin covers the map, which stays in place unseen, so the card keeps its
    height. twin/maintenanceTwin.js reads the --tw- colours from the stage for the 3D scene. */
 .mt-view { display: inline-flex; flex: 0 0 auto; padding: 3px; border-radius: 11px; background: var(--wg-well); border: 1px solid var(--wg-line); }
@@ -10823,8 +10855,6 @@ button.mt-row:focus-visible, .rf-row:focus-visible { outline: 2px solid var(--l3
 .mt-sign { flex: 0 0 auto; padding: 14px 20px 8px; }
 .rf-live { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; line-height: 1.3; white-space: nowrap; color: var(--wg-soft); }
 .rf-live i { width: 6px; height: 6px; border-radius: 50%; background: var(--wg-green); }
-.rf-live.is-on i { animation: rf-live 2s ease-in-out infinite; }
-@keyframes rf-live { 50% { opacity: 0.3; } }
 .rf-list > .mt-soft { margin: 4px 0 8px; font-size: 13px; line-height: 1.4; color: var(--wg-soft); }
 .rf-row { --c: var(--wg-green); display: grid; grid-template-columns: 8px 104px minmax(0, 330px) minmax(0, 1fr) 10px; align-items: center; gap: 0 12px; box-sizing: border-box; width: 100%; padding: 8px 0; border: 0; border-top: 1px solid var(--wg-line); background: none; color: var(--wg-soft); font: inherit; font-size: 13px; line-height: 1.45; text-align: left; font-variant-numeric: tabular-nums; cursor: pointer; }
 .rf-row:first-child { border-top: 0; }
@@ -10849,9 +10879,8 @@ button.mt-row:focus-visible, .rf-row:focus-visible { outline: 2px solid var(--l3
 .mt-time-say h3 { flex: 0 0 auto; }
 .mt-week { min-width: 0; font-size: 14px; line-height: 1.45; color: var(--wg-soft); font-variant-numeric: tabular-nums; }
 .mt-time-acts { display: flex; align-items: center; flex: 0 0 auto; gap: 14px; margin-left: auto; }
-.mt-time-tog { display: inline-flex; align-items: center; gap: 5px; box-sizing: border-box; height: 30px; padding: 0 10px 0 13px; border: 1px solid var(--theme-border-color); border-radius: 999px; background: var(--theme-card-bg); color: var(--wg-ink); font: inherit; font-size: 13px; font-weight: 600; line-height: 1; white-space: nowrap; cursor: pointer; transition: border-color 0.15s, transform 0.1s ease-out; }
+.mt-time-tog { display: inline-flex; align-items: center; gap: 5px; box-sizing: border-box; height: 30px; padding: 0 10px 0 13px; border: 1px solid var(--theme-border-color); border-radius: 999px; background: var(--theme-card-bg); color: var(--wg-ink); font: inherit; font-size: 13px; font-weight: 600; line-height: 1; white-space: nowrap; cursor: pointer; transition: border-color 0.15s, scale var(--mo-press) var(--mo-ease); }
 .mt-time-tog:hover { border-color: color-mix(in srgb, var(--wg-blue) 55%, transparent); }
-.mt-time-tog:active { transform: scale(0.96); }
 .mt-time-tog:focus-visible { outline: 2px solid var(--l3-focus, #2563eb); outline-offset: 2px; }
 .mt-time-tog svg { color: var(--wg-soft); transform: rotate(180deg); transition: transform 0.3s cubic-bezier(0.22, 1, 0.36, 1); }
 /* the closed bar says how many incidents the week had, and how many are still open */
@@ -10997,7 +11026,7 @@ button.mt-row:focus-visible, .rf-row:focus-visible { outline: 2px solid var(--l3
 .mt-fault-tag { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 750; line-height: 1.3; letter-spacing: 0.06em; text-transform: uppercase; color: color-mix(in srgb, var(--c) 66%, var(--wg-ink)); }
 .mt-fault-tag i { width: 7px; height: 7px; border-radius: 50%; background: var(--c); }
 /* the round close button of the fault panel and of the incident file */
-.mt-x { display: grid; place-items: center; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 50%; background: var(--wg-well); color: var(--wg-ink); cursor: pointer; }
+.mt-x { display: grid; place-items: center; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 50%; background: var(--wg-well); color: var(--wg-ink); cursor: pointer; transition: scale var(--mo-press) var(--mo-ease); }
 .mt-x:hover { background: color-mix(in srgb, var(--theme-text-color) 11%, transparent); }
 .mt-x:focus-visible { outline: 2px solid var(--l3-focus); outline-offset: 2px; }
 .mt-fault-head strong { font-size: 18px; font-weight: 700; line-height: 1.25; letter-spacing: -0.005em; }
@@ -11094,7 +11123,7 @@ html[data-theme="dark"] .mt-go-k { color: #8db8ff; }
 .mt-foot-links .mt-false, .mt-foot-links .mt-soft { margin-left: auto; font-size: 13px; color: var(--wg-soft); }
 .mt-foot-links .mt-false:hover { color: var(--wg-ink); }
 /* a section of the fault panel; the incident file has the same heading with a number in front */
-.mt-sec { margin-top: 11px; padding-top: 11px; border-top: 1px solid var(--wg-line); animation: mt-new 0.4s cubic-bezier(0.2, 0.9, 0.3, 1); }
+.mt-sec { margin-top: 11px; padding-top: 11px; border-top: 1px solid var(--wg-line); }
 .mt-sec h4, .mt-fsec h4 { display: flex; align-items: center; gap: 7px; margin: 0 0 5px; font-size: 12px; font-weight: 700; line-height: 1.2; letter-spacing: 0.06em; text-transform: uppercase; color: var(--wg-soft); }
 .mt-sec h4 i, .mt-fsec h4 i { display: grid; place-items: center; width: 16px; height: 16px; border-radius: 50%; background: var(--wg-well); color: var(--wg-ink); font-style: normal; font-size: 12px; letter-spacing: 0; }
 .mt-sec p { margin: 0; font-size: 14px; line-height: 1.5; text-wrap: pretty; }
@@ -11116,10 +11145,9 @@ html[data-theme="dark"] .mt-go-k { color: #8db8ff; }
 .mt-flag .mt-btn { flex: 0 0 auto; }
 .mt-gap { margin-top: 7px !important; }
 .mt-btns { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
-.mt-btn { height: 32px; padding: 0 14px; border: 1px solid var(--theme-border-color); border-radius: 8px; background: var(--theme-card-bg); color: var(--wg-ink); font: inherit; font-size: 13px; font-weight: 600; line-height: 1; white-space: nowrap; cursor: pointer; transition: background 0.15s, border-color 0.15s, transform 0.1s ease-out; }
+.mt-btn { height: 32px; padding: 0 14px; border: 1px solid var(--theme-border-color); border-radius: 8px; background: var(--theme-card-bg); color: var(--wg-ink); font: inherit; font-size: 13px; font-weight: 600; line-height: 1; white-space: nowrap; cursor: pointer; transition: background 0.15s, border-color 0.15s, scale var(--mo-press) var(--mo-ease); }
 .mt-btn[data-act="again"]::after { content: "Check again"; display: block; height: 0; overflow: hidden; visibility: hidden; } /* <Jun Kai/> as wide with "Checking", so that nothing moves */
 .mt-btn:hover { border-color: color-mix(in srgb, var(--wg-blue) 55%, transparent); }
-.mt-btn:active { transform: scale(0.96); }
 .mt-btn:focus-visible { outline: 2px solid var(--l3-focus); outline-offset: 2px; }
 .mt-btn.is-main { border-color: transparent; background: var(--theme-btn-primary-bg); color: var(--theme-btn-primary-text); }
 .mt-btn.is-quiet { border-color: transparent; background: transparent; color: var(--wg-soft); }
@@ -11178,13 +11206,8 @@ html:not([data-theme="dark"]) .mt-likely:not(.is-low) { color: color-mix(in srgb
 .mt-proc ul, .mt-proc ol { margin: 0; padding-left: 18px; }
 
 /* the incident file: a sheet from the right with what changed before the incident, the readings at that moment and how it ended */
-.mt-shade { position: fixed; z-index: 70; inset: 0; background: var(--mt-shade); animation: mt-fade 0.2s ease-out; }
-@keyframes mt-fade { from { opacity: 0; } }
-.mt-file { position: fixed; z-index: 71; top: 10px; right: 10px; bottom: 10px; display: flex; flex-direction: column; box-sizing: border-box; width: min(700px, calc(100% - 20px)); padding: 12px 20px 14px; overflow: hidden auto; border: 1px solid var(--theme-border-color); border-radius: 22px; background: var(--mt-sheet); box-shadow: var(--mt-sheet-shadow); color: var(--wg-ink); animation: mt-file 0.34s cubic-bezier(0.22, 1, 0.3, 1); }
-@keyframes mt-file { from { opacity: 0; transform: translateX(40px); } }
-/* over the sheet of a sign off it never lets the words under it through */
-@media (prefers-reduced-motion: no-preference) { .rf-sheet > .mt-file { animation-name: mt-over; } }
-@keyframes mt-over { from { transform: translateX(40px); } }
+.mt-shade { position: fixed; z-index: 70; inset: 0; background: var(--mt-shade); }
+.mt-file { position: fixed; z-index: 71; top: 10px; right: 10px; bottom: 10px; display: flex; flex-direction: column; box-sizing: border-box; width: min(700px, calc(100% - 20px)); padding: 12px 20px 14px; overflow: hidden auto; border: 1px solid var(--theme-border-color); border-radius: 22px; background: var(--mt-sheet); box-shadow: var(--mt-sheet-shadow); color: var(--wg-ink); }
 .mt-file-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; }
 .mt-file-kicker { font-size: 12px; font-weight: 750; line-height: 1.3; letter-spacing: 0.06em; text-transform: uppercase; color: var(--wg-soft); }
 .mt-file-head h3 { grid-column: 1; margin: 0; font-size: 19px; font-weight: 700; line-height: 1.22; letter-spacing: -0.012em; color: var(--wg-ink); }
@@ -11230,15 +11253,11 @@ html:not([data-theme="dark"]) .mt-likely:not(.is-low) { color: color-mix(in srgb
    page. It is a modal dialog, so the keyboard stays inside it, Escape closes it, and the idle notice still opens above it.
    The dimmed page uses plain colours, because the backdrop of a dialog does not see the page's colour variables in every
    browser */
-dialog.rf-sheet { position: fixed; inset: 10px 10px 10px auto; box-sizing: border-box; width: min(520px, calc(100% - 20px)); max-width: none; height: auto; max-height: none; margin: 0; padding: 0; overflow: hidden; border: 1px solid var(--theme-border-color); border-radius: 22px; background: var(--mt-sheet); box-shadow: var(--mt-sheet-shadow); color: var(--wg-ink); }
-dialog.rf-sheet[open] { display: flex; flex-direction: column; animation: mt-file 0.34s cubic-bezier(0.22, 1, 0.3, 1); }
-dialog.rf-sheet::backdrop { background: rgba(15, 23, 42, 0.32); animation: mt-fade 0.2s ease-out; }
+dialog.rf-sheet { position: fixed; flex-direction: column; inset: 10px 10px 10px auto; box-sizing: border-box; width: min(520px, calc(100% - 20px)); max-width: none; height: auto; max-height: none; margin: 0; padding: 0; overflow: hidden; border: 1px solid var(--theme-border-color); border-radius: 22px; background: var(--mt-sheet); box-shadow: var(--mt-sheet-shadow); color: var(--wg-ink); }
+dialog.rf-sheet[open] { display: flex; }
+dialog.rf-sheet::backdrop { background: rgba(15, 23, 42, 0.32); }
 html[data-theme="dark"] dialog.rf-sheet::backdrop { background: rgba(0, 0, 0, 0.55); }
-dialog.rf-sheet.is-still:not(.is-closing) { animation: none; }
-dialog.rf-sheet.is-closing { animation: rf-out 0.15s ease-in forwards; }
-dialog.rf-sheet.is-closing::backdrop { animation: rf-fade-out 0.15s ease-in forwards; }
-@keyframes rf-out { to { opacity: 0; transform: translateX(40px); } }
-@keyframes rf-fade-out { to { opacity: 0; } }
+dialog.rf-sheet.is-still { transition: none; }
 .rf-sheet-in { flex: 1 1 auto; box-sizing: border-box; min-height: 0; padding: 12px 20px 14px; overflow: hidden auto; }
 .rf-sheet-in .mt-file-meta { margin-bottom: 10px; }
 /* the row with the close button stays in view, and a line comes under it as soon as the sheet has moved. The keyboard never stops behind it */
@@ -11438,7 +11457,7 @@ dialog.rf-sheet.is-closing::backdrop { animation: rf-fade-out 0.15s ease-in forw
     .mt-file-body { grid-template-columns: minmax(0, 1fr); align-content: start; }
 }
 @media (prefers-reduced-motion: reduce) {
-    #maintenance-page.mt-page.active, .mt-pill[data-s="checking"] i, .mt-pill[data-s="fixing"] i, .mt-node.is-busy .mt-n-ic::after, .mt-node.is-lit::after, .mt-status.is-new > i::after, .mt-row.is-new, .mt-sec, .mt-fault, .mt-shade, .mt-file, .rf-live.is-on i, dialog.rf-sheet[open], dialog.rf-sheet::backdrop { animation: none; }
+    .mt-pill[data-s="checking"] i, .mt-pill[data-s="fixing"] i, #mt-check.is-busy::before, .mt-node.is-lit::after, .mt-status.is-new > i::after, .mt-row.is-new, .mt-fault { animation: none; }
     .mt-looking i { animation-duration: 2s; }
     .mt-time, .mt-time .mt-lanes, .mt-time-tog svg { transition: none; }
 }
@@ -11459,12 +11478,12 @@ dialog.rf-sheet.is-closing::backdrop { animation: rf-fade-out 0.15s ease-in forw
 /* printing an incident file: while the print runs the page carries the class mt-print-file, and then only the file is
    printed, over the full width of the paper, in black on white, without its buttons */
 @media print {
-    html.mt-print-file body *:not(#mt-file, #mt-file *, :has(#mt-file)), html.mt-print-file body::before { display: none !important; }
+    html.mt-print-file body *:not(#mt-file, #mt-file *, :has(#mt-file)), html.mt-print-file body::before { display: none !important; transition: none !important; }
     html.mt-print-file #mt-file :is(.mt-x, .mt-file-back, .mt-file-later), html.mt-print-file #mt-file .mt-file-foot, html.mt-print-file #mt-file .inc-card-all { display: none !important; }
     html.mt-print-file #mt-file :is(.inc-case, .inc-address) { break-inside: avoid; }
     html.mt-print-file, html.mt-print-file :has(#mt-file) { display: block !important; position: static !important; width: auto !important; height: auto !important; min-height: 0 !important; max-height: none !important; margin: 0 !important; padding: 0 !important; overflow: visible !important; border: 0 !important; background: #fff !important; box-shadow: none !important; transform: none !important; animation: none !important; color-scheme: light !important; }
     /* the colours of the light theme, so a file opened in the dark theme prints the same */
-    html.mt-print-file #mt-file { --wg-ink: #000; --wg-soft: #475569; --wg-line: #d5d9df; --wg-well: #f1f3f5; --wg-blue: #2563eb; --wg-green: #059669; --wg-red: #dc2626; --wg-amber: #d97706; --wg-graphite: #475569; --wg-violet: #7c3aed; --mt-hw-disk: #1e293b; --mt-sheet: #fff; --theme-card-bg: #fff; --theme-text-color: #000; --theme-border-color: #d5d9df; position: static; display: block; width: auto; height: auto; padding: 0; overflow: visible; border: 0; border-radius: 0; background: #fff; box-shadow: none; color: #000; animation: none; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    html.mt-print-file #mt-file { --wg-ink: #000; --wg-soft: #475569; --wg-line: #d5d9df; --wg-well: #f1f3f5; --wg-blue: #2563eb; --wg-green: #059669; --wg-red: #dc2626; --wg-amber: #d97706; --wg-graphite: #475569; --wg-violet: #7c3aed; --mt-hw-disk: #1e293b; --mt-sheet: #fff; --theme-card-bg: #fff; --theme-text-color: #000; --theme-border-color: #d5d9df; position: static; display: block; width: auto; height: auto; padding: 0; overflow: visible; border: 0; border-radius: 0; background: #fff; box-shadow: none; color: #000; transition: none; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
     html.mt-print-file #mt-file .mt-fsec { break-inside: avoid; }
     /* section 6 can be longer than a page, so only each finding is kept together */
     html.mt-print-file #mt-file .mt-fsec.mt-inv { break-inside: auto; }
@@ -11481,7 +11500,6 @@ dialog.rf-sheet.is-closing::backdrop { animation: rf-fade-out 0.15s ease-in forw
 .mt-local:focus-visible { outline: 2px solid var(--l3-focus); outline-offset: 2px; }
 .mt-local-top p { margin: 2px 0 0; font-size: 13px; line-height: 1.38; text-wrap: pretty; }
 .mt-local-top .mt-soft { font-size: 13px; color: var(--wg-soft); }
-.mt-local .mt-sec { animation: none; }
 .mt-local-list, .mt-local-items { display: grid; gap: 3px; margin: 2px 0 0; padding: 0 0 0 16px; font-size: 13px; line-height: 1.38; }
 .mt-local-items { padding: 0; list-style: none; }
 .mt-local-items li { padding-top: 3px; }

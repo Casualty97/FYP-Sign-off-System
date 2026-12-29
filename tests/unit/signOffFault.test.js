@@ -296,11 +296,11 @@ test('Forward opens the file again, and the way back finds the sign off also whe
     assert.equal(p.seen(), 'file over sheet');
     await p.press('[data-act="back-file"]');
     assert.deepEqual([p.seen(), p.hash(), p.key(), p.open()], ['sheet', '#signoff=41', key, ['part-then']]);
-    // pressed while the sheet is still fading out: it is opened anew, and does not go away with the file
+    // pressed right after the sheet was closed: it is opened anew, and does not go away with the file
     const asked = () => p.asks.filter((a) => /signoff/.test(a.url)).length, before = asked();
-    p.dialog.classList.add('is-closing');
+    p.dialog.open = false;
     await p.follow('#signoff=41&then=1');
-    assert.deepEqual([asked() - before, p.dialog.classList.contains('is-closing'), p.seen()], [1, false, 'file over sheet']);
+    assert.deepEqual([asked() - before, p.dialog.open, p.seen()], [1, true, 'file over sheet']);
     // and from the list of "Find a sign off", which has no journey open but still knows the last one
     await p.escape();
     p.run('rf.openId = null');
@@ -638,7 +638,7 @@ test('the report is printed from the page as always, and the copied link is told
     const wide = pageStyle(['.rf-past a.ui-link:not(:hover)', '.mt-file > .mt-file-later'])(1440);
     assert.equal(wide('.mt-file > .mt-file-later', 'margin'), '9px 0 0');
     assert.equal(wide('.rf-past a.ui-link:not(:hover)', 'text-decoration'), 'none');
-    assert.match(css, /\.rf-sheet > \.mt-file \{ animation-name: mt-over; \}[^@]*@keyframes mt-over \{ from \{ transform: translateX\(40px\); \} \}/, 'the words under it never show through');
-    assert.match(css, /dialog\.rf-sheet\.is-still:not\(\.is-closing\) \{ animation: none; \}/);
+    assert.match(css, /\.rf-sheet > \.mt-file \{ opacity: 1; \}/, 'the words under it never show through');
+    assert.match(css, /dialog\.rf-sheet\.is-still \{ transition: none; \}/);
 });
 // <Jun Kai end>

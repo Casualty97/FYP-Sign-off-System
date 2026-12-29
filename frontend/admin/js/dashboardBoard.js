@@ -87,7 +87,6 @@ const dashboardBoard = (function () {
     }
     function numbers(again) {
         const names = shown();
-        if (again) live.forEach((st) => { st.sig = ''; });
         return W.load(names, again).then(() => {
             lastLoad = Date.now();
             // the time under the title is the time of a full load (the first one, Refresh, the Dashboard opened again)
@@ -236,22 +235,22 @@ const dashboardBoard = (function () {
         el.setAttribute('aria-label', T.name + ' widget');
         el.innerHTML = '<div class="wg-shake"><div class="wg-inner"></div><button type="button" class="wg-remove" aria-label="Remove ' + esc(T.name) + '">' + icon('minus', 14) + '</button>' +
             '<button type="button" class="wg-resize" aria-label="Resize ' + esc(T.name) + '"' + (T.sizes.length < 2 ? ' hidden' : '') + '></button></div>';
-        const st = { id: it.id, it: it, el: el, inner: el.querySelector('.wg-inner'), sp: {}, r: 0.42, z: 1, pw: -1, ph: -1, po: -1, box: null, sig: '' };
+        const st = { id: it.id, it: it, el: el, inner: el.querySelector('.wg-inner'), sp: {}, r: 0.42, z: 1, pw: -1, ph: -1, po: -1, box: null, came: false };
         KEYS.forEach((k) => { st.sp[k] = spring(k === 's' || k === 'o' ? 1 : 0); });
         board.appendChild(el);
         live.set(it.id, st);
         return st;
     }
-    // fills a widget; its big numbers count up when they are new, but not when the refresh every 30 seconds (quiet)
-    // brings them
-    function draw(st, quiet) {
+    // fills a widget. Only its first numbers fade in: every later answer is simply there
+    function draw(st) {
         if (!st.box) return;
         // the part the tip points at is about to be replaced
         if (st === tipOn) { later.delete(st); hideTip(); }
         st.el.dataset.size = st.it.size;
+        const first = !st.came && W.answered(st.it);
+        st.inner.classList.toggle('is-coming', first);
+        if (first) { st.came = true; setTimeout(() => st.inner.classList.remove('is-coming'), 1500); }
         st.inner.innerHTML = W.html(st.it, st.box, types[st.it.type].name);
-        const sig = Array.from(st.inner.querySelectorAll('[data-count]'), (n) => n.dataset.count).join(',');
-        if (sig !== st.sig) { st.sig = sig; if (sig && !quiet) W.countUp(st.inner); }
     }
     const leave = (st) => {
         st.sp.s.t = 0.6;
@@ -769,14 +768,14 @@ const dashboardBoard = (function () {
     const later = new Set();
     const busy = () => !!(menu || press || drag || rs);
     function redraw(st, quiet) {
-        if (quiet && (busy() || st === tipOn)) later.add(st); else draw(st, quiet);
+        if (quiet && (busy() || st === tipOn)) later.add(st); else draw(st);
     }
     function drawLater() {
         if (busy() || !later.size) return;
         later.forEach((st) => {
             if (st === tipOn) return;
             later.delete(st);
-            if (live.get(st.id) === st) draw(st, true);
+            if (live.get(st.id) === st) draw(st);
         });
     }
 

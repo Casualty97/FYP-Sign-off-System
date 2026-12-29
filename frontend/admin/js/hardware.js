@@ -1540,7 +1540,6 @@ function bindHardwareDrawer(drawer) {
     drawer.dataset.bound = '1';
     drawer.addEventListener('cancel', (event) => { event.preventDefault(); closeHardwareSettings(); });
     drawer.addEventListener('click', (event) => { if (event.target === drawer) closeHardwareSettings(); });
-    drawer.addEventListener('close', () => { drawer.classList.remove('is-closing'); });
     drawer.addEventListener('input', hardwareDrawerChanged);
     drawer.addEventListener('change', hardwareDrawerChanged);
 }
@@ -1550,20 +1549,14 @@ function openHardwareSettings() {
     if (!drawer || typeof drawer.showModal !== 'function') return;
     bindHardwareDrawer(drawer);
     fillHardwareDrawer();
-    drawer.classList.remove('is-closing');
     if (!drawer.open) drawer.showModal();
 }
 
 function closeHardwareSettings() {
     const drawer = document.getElementById('hardware-drawer');
-    if (!drawer || !drawer.open || drawer.classList.contains('is-closing')) return;
+    if (!drawer || !drawer.open) return;
     hardwareDrawerWaiting = false;
-    if (HARDWARE_REDUCE_MOTION) {
-        drawer.close();
-        return;
-    }
-    drawer.classList.add('is-closing');
-    setTimeout(() => { if (drawer.open) drawer.close(); }, 180);
+    drawer.close();
 }
 
 // the settings the server has now, into the drawer

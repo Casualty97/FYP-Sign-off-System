@@ -1,5 +1,9 @@
 // Owner: Role 3, Jun Kai.
 // Small UI helpers shared by the admin page scripts: monochrome SVG icons and status pills (no emoji in the UI).
+
+// a graph is simply there for somebody who asked the computer for less motion, it does not grow
+if (typeof Chart !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches) Chart.defaults.animation = false;
+
 const UI_ICON_PATHS = {
     grid: '<rect x="3" y="3" width="7" height="7"></rect><rect x="14" y="3" width="7" height="7"></rect><rect x="14" y="14" width="7" height="7"></rect><rect x="3" y="14" width="7" height="7"></rect>',
     message: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path>',
@@ -287,6 +291,35 @@ function uiDropQuestions() {
     for (const { still, drop } of [...uiAskedAbout.values()]) if (!still()) drop();
 }
 window.addEventListener('hashchange', () => setTimeout(uiDropQuestions)); // after the page has opened what the address names
+
+// The page under a panel takes the next press as soon as the panel is closed, so the second press of a double click on its X would land
+// on what was under it, and at the top right that is Logout. For half a second after a press on a button or a link in the panel that
+// closed it, a press nearer than the X is wide does nothing. A press beside the panel closes it too, but that hand is where it wants to
+// be, so its next press counts. The place is the one of pointerdown: the browser moves the click of a finger to the nearest button
+const UI_TWICE_MS = 500, UI_TWICE_PX = 32;
+let uiPressAt = null, uiShutBy = null, uiPressLost = false;
+document.addEventListener('pointerdown', (event) => {
+    const was = uiShutBy;
+    uiPressAt = { x: event.clientX, y: event.clientY };
+    uiPressLost = !!was && event.timeStamp - was.at <= UI_TWICE_MS && Math.hypot(uiPressAt.x - was.x, uiPressAt.y - was.y) <= UI_TWICE_PX
+        && (was.panel.tagName === 'DIALOG' ? !was.panel.open : was.panel.hidden);
+    if (uiPressLost) event.stopImmediatePropagation();
+}, true);
+// mousedown as well, because it moves the keyboard to the button under it
+for (const kind of ['mousedown', 'click', 'dblclick']) document.addEventListener(kind, (event) => {
+    if (!event.detail) return; // pressed with the keyboard
+    if (uiPressLost) { event.preventDefault(); event.stopImmediatePropagation(); return; }
+    if (kind !== 'click') return;
+    const panel = event.target.closest?.('button, a')?.closest('.ui-sidepanel, .mt-file, .inc-drawer, .rf-sheet');
+    uiShutBy = panel && uiPressAt ? { panel, at: event.timeStamp, ...uiPressAt } : null;
+}, true);
+
+// The mark of one event runs once. While its class stays, the browser runs it again each time its page is left and opened again
+for (const kind of ['animationend', 'animationcancel']) document.addEventListener(kind, ({ target, animationName }) => {
+    if (!['mt-ring', 'mt-new', 'mt-status-ping', 'policyFlash'].includes(animationName)) return;
+    // set again in the meantime: the old run is cancelled and the new one goes on
+    if (!target.getAnimations({ subtree: true }).some((a) => a.animationName === animationName)) target.closest('.is-lit, .is-new')?.classList.remove('is-lit', 'is-new');
+}, true);
 
 // A key that is held down repeats. The press that opened a window must not press the button in it as well
 document.addEventListener('keydown', (event) => {
