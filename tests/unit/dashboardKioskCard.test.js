@@ -10,7 +10,7 @@ const vm = require('node:vm');
 
 const FILE = fs.readFileSync(path.join(__dirname, '../../frontend/admin/js/dashboardWidgets.js'), 'utf8');
 // the width of one letter in each size of the card, as measured in the page
-const LETTER = { '400 12.5px Inter': 6.1, '750 30px Inter': 16, '750 20px Inter': 11.3 };
+const LETTER = { '400 12.5px Inter': 5.7, '750 30px Inter': 16, '750 20px Inter': 11.3 };
 const BY = { open: false, closedBy: 'Weekend and holidays' }, HOURS = { open: false, opensAt: 'Tomorrow 8:00 am' };
 const AGAIN = 'no policy opens it again', BOTH = 'the kiosk server is not answering, and the kiosk is closed in off hours, opens tomorrow 8:00 am';
 
@@ -34,7 +34,7 @@ function roomBelow({ kind, word, note, beside }, w, h) {
     const big = kind === 'is-word', first = (big ? 17 : 14) + word.length * LETTER[big ? '750 30px Inter' : '750 20px Inter'], inside = w - 34;
     const wide = beside ? Math.max(inside * 0.42, first) : inside;
     let lines = 1, used = 0;
-    for (const part of note.split(' ')) { const long = part.length * 6.1; if (used && used + 6.1 + long > wide) { lines += 1; used = long; } else used += (used ? 6.1 : 0) + long; }
+    for (const part of note.split(' ')) { const long = part.length * 5.7; if (used && used + 5.7 + long > wide) { lines += 1; used = long; } else used += (used ? 5.7 : 0) + long; }
     // the padding, the title row, the word on one line or two, and the sentence
     return h - 48 - (big ? 31 : 24) * (first > inside ? 2 : 1) - 5 - lines * 17;
 }

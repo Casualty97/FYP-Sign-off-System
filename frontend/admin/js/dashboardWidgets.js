@@ -586,12 +586,12 @@ const dashboardWidgets = (function () {
                     rows = '';
                 }
                 // in a small card the word gets smaller when it would not stand on one line with its dot
-                const whole = 17 + textWidth(word, '750 30px'), wide = box.w - 34, long = it.size === 'S' && whole > wide;
+                const wide = box.w - 34, long = it.size === 'S' && 17 + textWidth(word, '750 30px') > wide;
                 // under the word, down to 6 px above the edge of the card
                 const high = box.h - CHROME + 3 - (!long ? 31 : 14 + textWidth(word, '750 20px') > wide ? 48 : 24);
                 const lead = (note) => '<div class="wg-value ' + (long ? 'is-text' : 'is-word') + '"><i class="wg-dot is-' + dot + '"></i>' + word + '</div><div class="wg-note"' + (note === notes[0] ? '' : ' title="' + esc(notes[0]) + '"') + '>' + esc(note) + '</div>';
                 // the two states stand beside the sentence only while the whole sentence fits there. Without them it has the width of the card
-                if (it.size !== 'S' && rows && noteThatFits([notes[0]], Math.max(wide * 0.42, whole), high)) {
+                if (it.size !== 'S' && rows && noteThatFits([notes[0]], wide * 0.42, high)) {
                     return '<div class="wg-row"><div class="wg-col is-lead">' + lead(notes[0]) + '</div><div class="wg-col">' + rows + '</div></div>';
                 }
                 return lead(noteThatFits(notes, wide, high) || notes[notes.length - 1]);
