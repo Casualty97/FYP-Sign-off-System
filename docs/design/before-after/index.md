@@ -813,7 +813,7 @@ Phone 390 x 844, light
 
 When the newest numbers cannot be read, a card says from when its numbers are. In the small cards of the Dashboard that label pushed the name away, so nobody could tell which number it was. Now the same label stands under the name. In a narrow card the icon stands small beside the name.
 
-**The comparison:** The new page was preferred in all 10 pictures that differ. At 1920 px the two are the same. The price: in a small "Feedback breakdown" card the ring is a little smaller.
+**The comparison:** The new page was preferred in all 10 pictures that differ. At 1920 px the two are the same. Outside the title rows nothing changed. The price: the title row is a little fuller, and the two longest names end with dots in a narrow card.
 
 **The branch:** `look/old-numbers-keep-their-name`
 
