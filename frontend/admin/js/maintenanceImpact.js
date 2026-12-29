@@ -55,11 +55,12 @@ const maintenanceImpact = (() => {
     }
 
     // The end of the first sentence of section 3: how many of the visitors who failed in this time were saved in the hour after it.
-    // left: how many of them there are, sure: or at most. "up to" and not "at most", which is said of the visitors who came
+    // left: how many of them there are, sure: or at most. Only who was saved for certain is counted: "at least" when one more of
+    // them can be, and nothing when nobody is certain, because then it can be somebody who was never here
     function savedSoon(d, a, left, sure) {
         const l = d.later;
-        if (!l || !a || !(l.all ? l.most : l.sure)) return '';
-        const whole = l.sure === left, n = whole || (l.all && l.sure === l.most) ? l.sure : !l.all ? 'at least ' + l.sure : l.sure ? l.sure + ' to ' + l.most : l.most === 1 ? 'maybe 1' : 'up to ' + l.most;
+        if (!l || !a || !l.sure) return '';
+        const whole = l.sure === left, n = whole || (l.all && l.sure === l.most) ? l.sure : 'at least ' + l.sure;
         return (d.saved ? ', and ' + n + ' more ' : ', but ' + (!sure || !whole ? n : left === 1 ? 'it' : left === 2 ? 'both' : 'all ' + left) + ' got through ')
             + (a.lookedMs >= HOUR_MS ? 'in the hour after ' : 'since ') + (a.endKnown === false ? 'the last failed check' : 'it ended');
     }

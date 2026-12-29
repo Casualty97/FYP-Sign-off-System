@@ -4,6 +4,7 @@
 // saved. Only the incident file asks for it (maintenance/impact.js), and it sends the counts and never a number.
 // <Jun Kai start>
 const { saveState } = require('./saveState');
+const { firstOf } = require('./visitNumbers');
 
 const VISITS_SQL = 'SELECT id, server, visit FROM submission_traces WHERE received_at BETWEEN ? AND ? AND visit IS NOT NULL';
 
@@ -17,6 +18,7 @@ async function addVisits(rows, run) {
 }
 
 const runOf = (visit) => visit.split('-')[0];
+const countOf = (visit) => parseInt(visit.split('-')[1], 10);
 
 // { tries, signOffs, sure }. A saved try ends its sign off, so two saved ones are two, also of one person who came twice.
 // sure: signOffs is the number itself. Otherwise it is the most there can be: a try without a number, one that ends with "?"
@@ -37,15 +39,20 @@ function tally(rows, { waiting = 0, others = false } = {}) {
 }
 
 // Of the sign offs in rows that were not saved there: { sure, most }, how many were saved later. after: the saved tries from after
-// the rows. The same number is sure. A saved one without a number, with "?" or of another start or server can be of one of them, and
-// one of others (saved without a row) too. When a try in rows has no number, or waits to be written, each saved one can be. The same with
-// "??": who sent a form without a name first and then comes back with one has a new number
+// the rows. Sure is one with the same number, and one whose number names the same first one (firstOf in visitNumbers.js): the same
+// name and email count as the same visitor. most: also the ones that can be of a visitor who is left. Those are the ones of
+// others (saved without a row), without a number or with "?", of another start or server, and every one when a try in rows has no
+// number or waits to be written. One left with "??" can be behind each of them, and one with "?" can have an earlier number:
+// two pages were open, and the visitor went back to the first
 function savedLater(rows, after, { others = 0, waiting = 0 } = {}) {
     const done = new Set(rows.filter((r) => saveState(r) === 'saved').map((r) => r.visit)), failed = rows.filter((r) => saveState(r) !== 'saved');
-    const open = new Set(failed.map((r) => r.visit).filter((visit) => visit && !done.has(visit))), nameless = waiting + failed.filter((r) => !r.visit).length, runs = new Set([...open].map(runOf));
-    const found = new Set(after.map((r) => r.visit).filter((visit) => open.has(visit))), unsure = nameless || [...open].some((visit) => visit.endsWith('??') && !found.has(visit));
-    const maybe = others + after.filter(({ visit }) => !open.has(visit) && (unsure || !visit || visit.endsWith('?') || runs.size > 1 || !runs.has(runOf(visit)))).length;
-    return { sure: found.size, most: found.size + Math.min(maybe, open.size - found.size + nameless) };
+    const open = [...new Set(failed.map((r) => r.visit).filter((visit) => visit && !done.has(visit)))], nameless = waiting + failed.filter((r) => !r.visit).length;
+    const among = (visit) => visit && (open.includes(visit) ? visit : open.find((one) => firstOf(one) === firstOf(visit)));
+    const found = new Set(after.map((r) => among(r.visit)).filter(Boolean)), left = open.filter((one) => !found.has(one));
+    const canBe = (visit) => nameless || !visit || visit.endsWith('?')
+        || left.some((one) => runOf(one) !== runOf(visit) || one.endsWith('??') || (one.endsWith('?') && countOf(visit) < countOf(one)));
+    const maybe = others + after.filter(({ visit }) => !among(visit) && canBe(visit)).length;
+    return { sure: found.size, most: found.size + Math.min(maybe, left.length + nameless) };
 }
 
 // whether every try is a sign off of its own for sure, so the two words mean the same
