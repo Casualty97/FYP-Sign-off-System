@@ -76,18 +76,20 @@ async function forgetVisits({ all, run }, feedbackIds = null) {
 // archive/visitorRunner.js), because the delete holds the saves of the visitors and must not wait for this table too. While the table
 // is locked or the database is away it is tried again, and what a stopped server left over goes at the next clean up
 const FORGET_AGAIN_MS = 60 * 1000;
-let forgetting = null, more = false;
+let forgetting = null, more = false, forgetAgain = null;
 function forgetDeleted() {
+    clearTimeout(forgetAgain); // one timer, however many deletes met the lock
     more = true;
     if (!forgetting) forgetting = (async () => {
         while (more) {
             more = false;
             if (await safely(() => forgetVisits({ all: query, run: query }))) continue;
-            const timer = setTimeout(forgetDeleted, FORGET_AGAIN_MS);
-            if (timer.unref) timer.unref();
+            forgetAgain = setTimeout(forgetDeleted, FORGET_AGAIN_MS);
+            if (forgetAgain.unref) forgetAgain.unref();
             break;
         }
-    })().finally(() => { forgetting = null; });
+        forgetting = null; // here and not after the promise: a delete that ends just now starts a run of its own
+    })();
     return forgetting;
 }
 

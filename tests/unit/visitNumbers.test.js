@@ -268,6 +268,22 @@ test('after a delete every number without a sign off goes, and a locked table is
     answer = () => { if (during) { during = false; forgetDeleted(); } return []; };
     await forgetDeleted();
     assert.deepEqual(names(), ['SELECT 0', 'SELECT 0']);
+    // at whatever moment it ends, also while the run before it is just finishing
+    for (let steps = 0; steps < 20; steps++) {
+        let before = null;
+        answer = () => {
+            if (before === null) {
+                let step = Promise.resolve();
+                for (let i = 0; i < steps; i++) step = step.then(() => {});
+                step.then(() => { before = asked.length; forgetDeleted(); });
+                before = 0;
+            }
+            return [];
+        };
+        asked.length = 0; forgetDeleted(); await turn();
+        assert.ok(asked.length > before && before > 0, `the delete ${steps} steps later was forgotten`);
+    }
+    names();
     // locked, and a minute later free again
     let locked = true;
     answer = (sql) => { if (/^UPDATE/.test(sql) && locked) throw Object.assign(new Error('locked'), { code: 'ER_LOCK_WAIT_TIMEOUT' }); return /^SELECT/.test(sql) ? [{ visit: 'a-1' }] : []; };
@@ -278,6 +294,14 @@ test('after a delete every number without a sign off goes, and a locked table is
     locked = false;
     t.mock.timers.tick(60000); await turn(); assert.deepEqual(names(), ['SELECT 0', 'UPDATE 1']);
     t.mock.timers.tick(10 * 60000); await turn(); assert.deepEqual(names(), [], 'done');
+    // three deletes while it is locked, and one after it: one more try, not three
+    locked = true;
+    for (let i = 0; i < 3; i++) { await forgetDeleted(); t.mock.timers.tick(5000); }
+    names();
+    t.mock.timers.tick(59000); await turn(); assert.deepEqual(names(), ['SELECT 0', 'UPDATE 1']);
+    locked = false;
+    await forgetDeleted(); names();
+    t.mock.timers.tick(10 * 60000); await turn(); assert.deepEqual(names(), [], 'the delete after it has done the work');
     // before migration 028 there is nothing to do, now or later
     answer = () => { throw Object.assign(new Error('no column'), { code: 'ER_BAD_FIELD_ERROR' }); };
     await forgetDeleted(); names();
