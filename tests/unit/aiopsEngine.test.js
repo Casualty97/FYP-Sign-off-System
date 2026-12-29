@@ -19,6 +19,7 @@ const START = Date.parse('2026-11-11T02:00:00Z'); // 10:00 in Singapore
 const MINUTE = 60 * 1000;
 const HOUR = 60 * MINUTE;
 const iso = (ms) => new Date(ms).toISOString();
+const held = () => Object.assign(new Error('a statement of the monitoring waits'), { held: true }); // the database answers, only that waits
 const refused = () => Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:3306'), { code: 'ECONNREFUSED', fatal: true });
 // policies work in the local time of the PC, so the windows are set around the local hour of START: ON_NOW holds
 // the first hours of every test, OFF_NOW only opens 12 hours later
@@ -48,12 +49,12 @@ function setup(world = {}, overrides = {}, from = START) {
     const reachable = new Proxy(store, {
         get(target, key) {
             const value = target[key];
-            return typeof value === 'function' ? (...args) => (w.dbDown ? Promise.reject(refused()) : value.apply(target, args)) : value;
+            return typeof value === 'function' ? (...args) => (w.dbDown ? Promise.reject(w.dbDown === 'held' ? held() : refused()) : value.apply(target, args)) : value;
         }
     });
     const db = {
         all(sql, params, callback) {
-            if (w.dbDown) return callback(refused());
+            if (w.dbDown) return callback(w.dbDown === 'held' ? held() : refused());
             if (/device_heartbeats/.test(sql)) {
                 if (w.heartbeatsMissing) return callback(Object.assign(new Error('no such table'), { code: 'ER_NO_SUCH_TABLE' }));
                 return callback(null, w.devices);
@@ -511,12 +512,12 @@ test('a database that came and went: of a time with a sign off in it only the pa
         await failMinutes(s, 2); // 120 and 180 fail
         s.world.dbDown = false;
         await s.minutes(3); // 240, 300 and 360 answer, and the question goes on failing
-        s.world.saves = [t0 + 190 * S];
+        s.world.saves = [t0 + 12 * S, t0 + 110 * S, t0 + 190 * S];
         box.outage = { ...goes, until: t0 + 400 * S, lastFailedAt: t0 + 397 * S, repeats: false, stretches: [goes.stretches[0], [t0 + 70 * S, t0 + 400 * S]], awayMs: 340 * S };
         await s.minutes(1);
         const [row] = (await s.store.list({ status: 'all' })).filter((i) => i.fingerprint === 'services:down:database'), closing = (await s.store.events(row.id)).filter((e) => e.type === 'resolved').pop().detail;
-        assert.deepEqual(closing.stretches.map((part) => part.map((x) => (x - t0) / S)), [[5, 15], [70, 190]]);
-        assert.equal(row.evidence.awaySeconds, 130);
+        assert.deepEqual(closing.stretches.map((part) => part.map((x) => (x - t0) / S)), [[5, 12], [111, 190]], 'no check failed from 70 to 110');
+        assert.equal(row.evidence.awaySeconds, 86);
     });
 });
 
@@ -626,18 +627,22 @@ test('when only new connections go on failing, the outage ended at the first che
             one.s.cleanup();
         }
         // no answer again after it: the first one was no end, but the database worked then
-        const two = withOutage(), from = await two.s.minutes(6).then(() => two.s.now());
-        two.outage = sawOutage(from, 10, null);
-        await two.s.minutes(1);
-        two.s.world.dbDown = true;
-        await failMinutes(two.s, 1);
-        two.s.world.dbDown = false;
-        two.outage = sawOutage(from, 10, 150);
-        two.s.advance(40000);
-        await two.s.runner.runNow({ extra: true });
-        assert.deepEqual((await told(two.s)).map((i) => i[2]), ['Database came and went for 2 minutes']);
-        assert.deepEqual((await two.s.store.events(1)).at(-1).detail.stretches.map((part) => part.map((x) => (x - from) / 1000)), [[10, 60], [61, 150]]);
-        two.s.cleanup();
+        for (const [first, saves, left] of [[false, [], [[10, 60], [61, 150]]], [false, [100], [[10, 60], [61, 100], [101, 150]]], ['held', [], [[10, 60], [61, 150]]]]) {
+            const two = withOutage(), from = await two.s.minutes(6).then(() => two.s.now());
+            two.outage = sawOutage(from, 10, null);
+            two.s.world.dbDown = first;
+            if (first) await assert.rejects(() => two.s.minutes(1), /waits/); else await two.s.minutes(1);
+            two.s.world.dbDown = true;
+            await failMinutes(two.s, 1);
+            two.s.world.dbDown = false;
+            two.s.world.saves = saves.map((at) => from + at * 1000);
+            two.outage = sawOutage(from, 10, 150);
+            two.s.advance(40000);
+            await two.s.runner.runNow({ extra: true });
+            assert.deepEqual((await told(two.s)).map((i) => i[2]), ['Database came and went for 2 minutes']);
+            assert.deepEqual((await two.s.store.events(1)).at(-1).detail.stretches.map((part) => part.map((x) => (x - from) / 1000)), left);
+            two.s.cleanup();
+        }
     });
 });
 
@@ -696,7 +701,7 @@ test('a database that comes and goes is one open incident until it has stayed fo
             assert.deepEqual((await told(s)).map((i) => i.slice(1)), [['open', 'Database comes and goes']], `${times} times`);
         }
         const open = (await s.store.list({ status: 'all' }))[0];
-        assert.match(open.explanation, /did not answer 6 separate times since .* Singapore time, together for about 3 minutes\. It counts as working again once it has answered for a minute\./);
+        assert.match(open.explanation, /did not answer 6 separate times since .* Singapore time, together for about 3 minutes\. It counts as working again once it has answered for a minute\. A sign off can be lost each time it is away\./);
         assert.deepEqual([open.evidence.times, open.evidence.awaySeconds, open.evidence.until], [6, 180, undefined]);
         assert.deepEqual(box.mails.map((m) => m[0]), ['down'], 'two regular checks failed, also with good ones in between');
         const kept = () => (JSON.parse(fs.readFileSync(s.outageFile, 'utf8')).going || {}).times;
