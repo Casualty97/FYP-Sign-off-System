@@ -84,7 +84,7 @@ function browser(cards, { hash = '#maintenance' } = {}) {
         if (p.hold && p.hold.test(url)) return;
         if (id) setImmediate(() => (cards[id] ? send(cards[id]) : no(404)));
         else if (/incident-file/.test(url)) setImmediate(() => no(500));
-        else if (/\/twin\/signoff/.test(url)) setImmediate(() => send({ at: iso(NOW), kept_days: 30, saved_at: null, trace: p.trace, now: { email: { key: 'sent', ok: true, text: 'The mail server took it.' }, leaf: p.leaf || { key: 'on-tree', ok: true, text: 'On the tree.' } }, walls: { '2d': null, '3d': null }, display: '3d' }));
+        else if (/\/twin\/signoff/.test(url)) setImmediate(() => send({ at: iso(NOW), kept_days: 30, saved_at: null, trace: p.trace, now: { email: p.email || { key: 'sent', ok: true, text: 'The mail server took it.' }, leaf: p.leaf || { key: 'on-tree', ok: true, text: 'On the tree.' } }, walls: { '2d': null, '3d': null }, display: '3d' }));
         else if (/\/twin\/around/.test(url)) setImmediate(() => send(p.around));
     });
     run('incidentsFetch = fetched; incidentsStatus = {}; incidentsLoadedAt = Date.now(); mtIncidentsRepaint = () => { document.getElementById("mt-fault").hidden = !mi.faultId; if (mi.faultId) miFaultView(document.getElementById("mt-fault")); };'
@@ -348,6 +348,21 @@ test('from the file on to the fault panel, and back from there to the fault in t
     assert.deepEqual([d.seen(), d.entries.map((e) => e.hash)], ['panel 2', ['#signoff=41', '#incident=2']]);
     await d.move(-1);
     assert.deepEqual([d.seen(), d.key()], ['sheet', keyOf(d, KEYS.after)]);
+});
+
+test('a button at the top and one on the line of the leaf: the keyboard stays on its own one, and Back leads to it', async () => {
+    const p = await sheet({ leaf: { key: 'wall-away', ok: false, text: 'No wall is asking for its leaves now.' } });
+    p.email = { key: 'failed', ok: false, text: 'It did not go out.', again: true, why: 'address', next: 'Look at the address.' };
+    p.run('mt.overview.wall = { incidentId: 2 }; rfAsk(rfLink(rf.openTrace), "quiet")');
+    await settle();
+    assert.deepEqual(['go', 'go-leaf'].map((key) => p.find(`[data-rf="${key}"]`).dataset.to), ['feedback-data', 'fault']);
+    p.find('[data-rf="go-leaf"]').focus();
+    p.run('rf.now.leaf.text += " Read again."; rfPaintSheet()');
+    assert.equal(p.key(), 'go-leaf');
+    await p.press('[data-rf="go-leaf"]');
+    assert.equal(p.seen(), 'panel 2');
+    await p.press('[data-act="to-signoff"]');
+    assert.deepEqual([p.seen(), p.key()], ['sheet', 'go-leaf']);
 });
 
 test('"See how to fix the wall" is a step of its own, and leads back to that button', async () => {

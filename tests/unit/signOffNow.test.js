@@ -545,7 +545,7 @@ test('what became of the email that staff sent again: from its record or the Aud
     assert.deepEqual(await email([press(9), press(2)]), ['failed', FAILED + BACK, NOW - 2 * MIN, true], 'the last try');
     assert.deepEqual(await email([press(2, undefined, 26), press(18)]), ['failed', FAILED, undefined, true], 'the try of another sign off, and one from before this save');
     // the answer to a try of staff was lost: the visitor can have that email, so it is asked for first, also after a later try that surely failed
-    const LOST = 'RESEND_VISITOR_EMAIL_UNSURE', NEXT = 'First ask the visitor whether it arrived', full = async (audit, more) => { const { key, ok, text, tried, next = '' } = (await ask(answers({ rows, audit }), { trace: trace({ email_state: 'failed', ...more }) })).email; return [key, ok, text, tried, next.includes(NEXT)]; };
+    const LOST = 'RESEND_VISITOR_EMAIL_UNSURE', NEXT = 'First ask the visitor whether the email arrived', full = async (audit, more) => { const { key, ok, text, tried, next = '' } = (await ask(answers({ rows, audit }), { trace: trace({ email_state: 'failed', ...more }) })).email; return [key, ok, text, tried, next.includes(NEXT)]; };
     assert.deepEqual(await full([press(9), press(2, LOST)]), ['unsure', null, FAILED + ' Staff sent it at 10:17 am, but the answer of the mail server was lost.', NOW - 2 * MIN, true]);
     assert.deepEqual(await full([press(9, LOST), press(2)]), ['unsure', null, FAILED + BACK, NOW - 2 * MIN, true]);
     assert.equal((await full([press(9, LOST), press(2, 'RESEND_VISITOR_EMAIL')]))[0], 'later', 'the next one went out');
@@ -554,7 +554,7 @@ test('what became of the email that staff sent again: from its record or the Aud
     // the record and the Audit Logs: the newer one is told
     const written = rows.map((r) => (r.id === 25 ? { ...r, email_sent_at: date(NOW - MIN) } : r));
     assert.match((await email([press(5, 'RESEND_VISITOR_EMAIL')], {}, {}, written))[1], /^The mail server last took one at 10:18 am\./);
-    assert.deepEqual(await email([], {}, { resent: () => { throw new Error('down'); } }), ['failed', FAILED + ' Whether staff sent it again could not be read.', undefined, true]);
+    assert.deepEqual(await email([], {}, { resent: () => { throw new Error('down'); } }), ['failed', FAILED + ' Whether staff sent it again could not be read.', null, true], 'not read is not the same as nobody');
     assert.deepEqual(await email([press(2)], { email_state: null, outcome: 'error' }), ['not-started', 'None is recorded. The server answered this sign off with an error. After that an email goes out only when the visitor sends the same again or staff send it.' + BACK, NOW - 2 * MIN, true]);
     assert.deepEqual(await email([press(2)], { email_state: null, outcome: 'save_unknown' }), ['not-started', 'None was sent, because the visitor was not told that the feedback is saved.' + BACK, NOW - 2 * MIN, true]);
     assert.deepEqual(await email([], { email_state: null }), ['not-recorded', 'Nothing is recorded about it, so it is not known whether one was sent.', undefined, true]);
