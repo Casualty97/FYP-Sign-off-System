@@ -126,6 +126,7 @@ test('after the end: the failed tries of the visitor who got through are no sign
     assert.match(file([at(1, 'a-1', F), at(2, 'b-1', 'daily_limit'), at(3, 'a-3', S)]).after, / 1 sign off failed before it\./);
     const kiosk = { detector: 'services', kind: 'down', subject: 'kiosk' }, through = (r) => Object.assign(r, { server: 'kiosk' });
     assert.match(file([at(1, 'a-1', F), at(3, 'a-1', S)].map(through), { incident: kiosk }).after, / 1 try through the kiosk server failed before it\./);
+    assert.match(file([row(T0 + MIN, 'a-1', F), at(3, 'a-1', S)].map(through), { incident: kiosk }).after, /^The first sign off through the kiosk server was saved 3 min after it ended \(02:33\) by a visitor who had failed while it was open\./);
     assert.match(file([at(1, 'a-1', F), at(2, 'a-1', F)].map(through), { incident: kiosk }).after, / 2 tries through the kiosk server failed in that time\./);
 });
 
@@ -166,6 +167,10 @@ test('one that can be such a visitor is told as "at most", and nothing is told w
     assert.equal(ends([...rows(null, F, F), later(2, 'a-9')]), 'were saved, and at most 1 of the visitors got through in the hour after it ended (at most 2 visitors).');
     assert.equal(ends([...five('a-1', F), later(2, 'a-9')], { waiting: [T0 + MIN] }), 'is known to be saved, and at most 1 of the visitors got through in the hour after it ended (at most 2 visitors).');
     assert.equal(ends([...five('a-1', F), ...five('b-1', F), later(2, 'a-1'), later(3, 'b-1')]), 'were saved, but 2 of the visitors got through in the hour after it ended (at most 2 visitors).');
+    // a saved one without a number is no try that waits for its save
+    assert.equal(ends([...five('a-1', F), ...rows(null, S), later(2, 'a-9')]), 'was saved (at most 2 visitors).');
+    // the list of the incident was cut: nothing is said about the ones in it
+    assert.equal(ends([...five('a-1', S), ...five('a-2', F), later(2, 'a-2')], { cut: END - MIN }), 'was saved.');
     // a row of the hour after is missing: only the sure ones, as "at least"
     const lost = { waiting: [END + 30 * MIN] };
     assert.equal(ends([...five('a-1', F), ...five('a-2', F), later(2, 'a-1')], lost), 'were saved, but at least 1 got through in the hour after it ended (10 tries).');
@@ -182,10 +187,14 @@ test('the words fit to the time that has passed since the end', () => {
     assert.match(at(NOW, { afterCut: END + 30 * MIN })[0], / were saved, but it got through in the hour after it ended\.$/);
     // the saved feedback of that hour could not be read, or the database was down again in it
     const two = [...rows('a-1', F, F), ...rows('a-2', F), row(END + 20 * SEC, 'a-1', S)];
-    for (const gone of [{ saved: null }, { health: [{ key: 'database', status: 'down', t: END + 30 * MIN }] }]) {
+    for (const gone of [{ saved: null }, { health: [{ key: 'database', status: 'down', t: END + 30 * MIN }] }, { afterCut: END + 30 * MIN }]) {
         assert.match(at(NOW, { journeys: two, ...gone })[0], / saved, but at least 1 got through in the hour after it ended \(3 tries\)\.$/);
         assert.deepEqual(at(NOW, { journeys: [...two.slice(0, 3), row(END + 20 * SEC, null, S)], ...gone })[1].during.later, { sure: 0, most: 1, all: false });
     }
+    // the recorder was switched off after the end: a deleted sign off of that hour is in no list, so nothing is said
+    const off = impact.receipt(inc, { journeys: rows('a-1', F), saved: { rows: [alone(END + 5 * MIN)], cut: null }, journeysCut: null, walks: [], snaps: [], health: [], incidents: [] }, impact.windowOf(inc, NOW), NOW, T0 - DAY, { tracing: false });
+    assert.equal(off.during.later, undefined);
+    assert.doesNotMatch(words.during(off, ctx).lead, /got through/);
     // an outage whose end nobody saw
     const [, r] = at(NOW); r.after.endKnown = false;
     assert.match(words.during(r, ctx).lead, / were saved, but it got through in the hour after the last failed check\.$/);
