@@ -318,7 +318,7 @@ for (const kind of ['mousedown', 'click', 'dblclick']) document.addEventListener
 for (const kind of ['animationend', 'animationcancel']) document.addEventListener(kind, ({ target, animationName }) => {
     if (!['mt-ring', 'mt-new', 'mt-status-ping', 'policyFlash'].includes(animationName)) return;
     // set again in the meantime: the old run is cancelled and the new one goes on
-    if (!target.getAnimations({ subtree: true }).some((a) => a.animationName === animationName)) target.classList.remove('is-lit', 'is-new');
+    if (!target.getAnimations({ subtree: true }).some((a) => a.animationName === animationName)) target.closest('.is-lit, .is-new')?.classList.remove('is-lit', 'is-new');
 }, true);
 
 // A key that is held down repeats. The press that opened a window must not press the button in it as well

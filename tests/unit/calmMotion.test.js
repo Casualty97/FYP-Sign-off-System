@@ -259,13 +259,13 @@ test('the mark of one event runs once, also when its page is left and opened aga
     vm.runInContext(source.slice(at, source.indexOf('\n}, true);', at) + 10), page);
     for (const [kind, name, mark] of [['animationend', 'mt-ring', 'is-lit'], ['animationcancel', 'mt-ring', 'is-lit'], ['animationend', 'mt-new', 'is-new'], ['animationend', 'mt-status-ping', 'is-new'], ['animationend', 'policyFlash', 'is-new']]) {
         assert.ok(styles.some((r) => r.body.includes('animation: ' + name + ' ') && r.head.includes('.' + mark)), name + ' is the animation of a mark');
-        const box = (runs) => { const has = new Set([mark, 'mt-node']); return { has, classList: { remove: (...names) => names.forEach((n) => has.delete(n)) }, getAnimations: () => runs.map((animationName) => ({ animationName })) }; };
+        const box = (runs) => { const has = new Set([mark, 'mt-node']); return { has, target: { closest: (list) => (list.split(', ').includes('.' + mark) ? { classList: { remove: (...names) => names.forEach((n) => has.delete(n)) } } : null), getAnimations: () => runs.map((animationName) => ({ animationName })) } }; };
         const over = box(['mt-spin']), again = box([name]), other = box([]);
-        hear[kind]({ target: over, animationName: name });
+        hear[kind]({ target: over.target, animationName: name });
         assert.deepEqual([...over.has], ['mt-node'], kind + ' ' + name);
-        hear[kind]({ target: again, animationName: name });
+        hear[kind]({ target: again.target, animationName: name });
         assert.ok(again.has.has(mark), 'set again in the meantime: the new run goes on');
-        hear[kind]({ target: other, animationName: 'mt-spin' });
+        hear[kind]({ target: other.target, animationName: 'mt-spin' });
         assert.ok(other.has.has(mark), 'another animation says nothing about it');
     }
 });
