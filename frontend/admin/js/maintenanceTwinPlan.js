@@ -65,9 +65,9 @@ const maintenanceTwinPlan = (() => {
 
     // Step 1 asks this server for the start screen. The map's Admin server box already counts it, so the colour comes
     // from that box and only the words name the start screen. When the page cannot read the check at all, the admin
-    // server is the one not answering.
+    // server is the one not answering. That is no proof of a fault: the network of the person who reads can be down too.
     function admin(node, chips, failed) {
-        if (failed) return { s: 'bad', sub: 'Not answering' };
+        if (failed) return { s: 'off', sub: 'Not answering' };
         const out = part(node);
         const start = chips.find((c) => c && c.key === 'start');
         if (start && (start.s === 'fail' || start.s === 'warn')) {
@@ -113,13 +113,14 @@ const maintenanceTwinPlan = (() => {
     // o: the overview (null when it could not be read), nodes: the map's boxes after the open incidents coloured them,
     // chips: the step chips, health: the System Health checks, walls and display: from the Recent feedback card,
     // now: the server's clock, kiosk: what the verdict knows about the kiosk server ('down', 'back' or ''); without it the
-    // mark of the status counts
-    function model({ o = null, nodes = {}, chips = [], health = null, walls = null, display = '', wallsLoaded = false, now = Date.now(), failed = false, kiosk: known } = {}) {
+    // mark of the status counts. last: the last answer of System Health, for the names of the tablets while health is empty.
+    // silent: the server gives the page no answer
+    function model({ o = null, nodes = {}, chips = [], health = null, last = null, walls = null, display = '', wallsLoaded = false, now = Date.now(), failed = false, silent = false, kiosk: known } = {}) {
         const checks = {};
         (Array.isArray(health) ? health : []).forEach((c) => { if (c && c.key) checks[c.key] = c; });
         const n = nodes || {};
         const closed = !!(n.kiosk && n.kiosk.s === 'closed');
-        const kiosk = kioskServer(checks.kiosk, known === undefined ? !!(o && o.kioskDown && !o.kioskDown.gone) : known === 'down');
+        const kiosk = silent ? part(n.kiosk) : kioskServer(checks.kiosk, known === undefined ? !!(o && o.kioskDown && !o.kioskDown.gone) : known === 'down');
         // The rails to the screens are cut only while the kiosk server is really not running: the check found it down,
         // or no check answered and its fault is open. The fault stays open for a while after the server is back, until
         // the readings stay normal and it closes itself, and the screens work again in that time.
@@ -127,8 +128,9 @@ const maintenanceTwinPlan = (() => {
         const kioskBad = kiosk.s === 'bad' && !running;
         // the screens the kiosk server serves, from the lines of the one table (maintenanceDependencies.js)
         const lost = new Set(kioskBad ? maintenanceDependencies.unwatchedUsers('kiosk') : []);
-        const parts = Object.assign(stands(checks.tablets, closed, closedText(n.kiosk)), {
-            admin: admin(n.admin, Array.isArray(chips) ? chips : [], failed),
+        const names = checks.tablets ? null : (Array.isArray(last) ? last : []).find((c) => c && c.key === 'tablets');
+        const parts = Object.assign(stands(checks.tablets || names, closed, closedText(n.kiosk)), {
+            admin: admin(n.admin, !silent && Array.isArray(chips) ? chips : [], failed),
             kiosk,
             db: Object.assign(part(n.database), { em: 'MySQL' }),
             ai: part(n.ai),
@@ -140,6 +142,12 @@ const maintenanceTwinPlan = (() => {
             pledge: lost.has('pledge') ? { s: 'warn', sub: 'Kiosk server down' } : part(n.pledge),
             tree: wall(n.tree, walls, display, wallsLoaded, now, lost.has('tree'))
         });
+        // tablets that only an older answer names keep their stands, with the map's words and nothing about how they are
+        if (names && !closed) {
+            ['t1', 't2', 't3'].filter((id) => !parts[id].hidden).forEach((id) => Object.assign(parts[id], { s: 'off', sub: part(n.tablets).sub }));
+            parts['t' + STANDS].em = '';
+        }
+        if (silent) Object.assign(parts.tree, part(n.tree));
         return { parts, cut: kioskBad };
     }
 
