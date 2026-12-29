@@ -68,7 +68,9 @@ function readModeConfig() {
 
 // Throws the reason in staff words (error.forStaff) when nothing was saved
 function writeModeConfig(config) {
-    config.last_updated = new Date().toISOString();
+    const before = modeFile.lastGood();
+    // when the mode was switched. Close kiosk, Start kiosk and the same mode saved again do not move it (policyChanges.pending)
+    config.last_updated = (before && before.mode === config.mode && before.last_updated) || new Date().toISOString();
     modeFile.save(config);
     console.debug(`✅ Mode file updated: ${config.mode}`);
     // <Jun Kai end>

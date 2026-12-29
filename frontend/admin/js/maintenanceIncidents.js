@@ -973,33 +973,55 @@ function miPartView(fault) {
     });
 }
 
-// an Operating Hours save that closed the kiosk in opening hours: what it does, and for a System Admin the way back or to keep it
+// An Operating Hours save that closed the kiosk, and for a System Admin the way back. c.opensAt: normal off hours, told in grey
+// while the change is news. Without it no policy opens the kiosk again, which a System Admin repairs or keeps
+const miWhen = (iso) => maintenanceVerdict.when(miMs(iso), Date.now());
+const miPolicySays = (c) => c.who + ' ' + c.summary + ' in Operating Hours ' + miAt(c.at);
 function miPolicyView(fault) {
     const c = mi.policy.change, back = !c ? mi.policy.undone : null, P = miPanelParts();
-    const kept = c && c.kept, undoing = mi.policy.doing === 'undo';
+    if (c && c.opensAt) { miHoursView(fault, c); return; }
+    const kept = c && c.kept, undoing = mi.policy.doing === 'undo', shut = back && back.open === false;
     fault.dataset.tone = back || kept ? 'green' : 'amber';
     fault.classList.remove('is-failed');
-    miSet(P.tag, '<i></i>' + (back ? 'Settings restored' : kept ? 'Closed on purpose' : 'Closed in opening hours'));
-    miText(P.title, back ? 'The kiosk is open again.' : kept ? 'The kiosk is closed by Operating Hours.' : 'The kiosk is closed in opening hours.');
-    miText(P.sub, back ? 'Restored ' + miAt(back.at) + '.' : 'Found ' + miAt(c.at) + '.');
+    miSet(P.tag, '<i></i>' + (back ? 'Settings restored' : kept ? 'Closed on purpose' : 'No opening planned'));
+    miText(P.title, back && !shut ? 'The kiosk is open again.' : back || kept ? 'The kiosk is closed by Operating Hours.' : maintenanceVerdict.NO_OPENING);
+    miText(P.sub, back ? 'Restored ' + miAt(back.at) + '.' : c.since ? 'Closed since ' + miWhen(c.since) + '.' : '');
     const last = mt.overview && !mt.failed && mt.overview.state === 'ok' ? mt.overview.readiness : null, checked = !!last && !last.noAnswer.some((m) => m.step !== 'mail');
-    const rows = back ? [['ok', 'Visitors no longer see the closed screen.']]
+    const opens = shut && back.opensAt ? miWhen(back.opensAt) : '', helps = !c || c.helps !== false; // not: the list before the newest save would not open the kiosk either
+    const rows = shut ? [['off', 'Visitors see the closed screen' + (opens ? ' until ' + opens : '') + '.']] : back ? [['ok', 'Visitors no longer see the closed screen.']]
         : kept ? [['off', 'Visitors see the closed screen until Operating Hours opens the kiosk again.']]
             : [['bad', 'Visitors see the closed screen.'], ['off', 'Nothing reopens it until Operating Hours changes.'], ...(checked ? [miSignOffRow()] : [])];
     let act;
-    if (back) act = '<div class="mt-do" data-s="done"><p><b>Previous settings restored ' + miEsc(miAt(back.at)) + '</b> by ' + miEsc(back.who) + '. Operating Hours are as they were before the change, and the kiosk is open.</p></div>';
+    if (back) act = '<div class="mt-do" data-s="done"><p><b>Previous settings restored ' + miEsc(miAt(back.at)) + '</b> by ' + miEsc(back.who) + '. Operating Hours are as they were before the change, and the kiosk ' + (!shut ? 'is open' : opens ? 'opens ' + miEsc(opens) : 'is closed') + '.</p></div>';
     else if (kept) act = '<div class="mt-do" data-s="done"><p><b>Kept</b> by ' + miEsc(kept.by) + ' ' + miEsc(miAt(kept.at)) + '. The kiosk stays closed by Operating Hours.</p></div>';
     else if (undoing) act = '<div class="mt-do"><p>Restoring the previous settings. The visitor path is checked once more after that.</p></div>';
-    else if (sessionStorage.getItem('userRole') !== 'system_admin') act = '<div class="mt-do"><p>A System Admin can restore the previous settings or keep the kiosk closed.</p></div>';
+    else if (sessionStorage.getItem('userRole') !== 'system_admin') act = '<div class="mt-do"><p>A System Admin can ' + (helps ? 'restore the previous settings' : 'change Operating Hours') + ' or keep the kiosk closed.</p></div>';
     else {
         const dis = mi.policy.doing ? ' disabled' : '';
-        act = '<div class="mt-do"><p class="mt-go-q">Was the kiosk closed on purpose?</p><p class="mt-go-why">If nobody meant to close it, restore the previous settings and the kiosk opens again.</p><div class="mt-btns">' +
-            '<button type="button" class="mt-btn is-main" data-act="policy-undo" data-id="' + miEsc(c.id) + '"' + dis + '>Restore previous settings</button>' +
+        act = '<div class="mt-do"><p class="mt-go-q">Was the kiosk closed on purpose?</p><p class="mt-go-why">If nobody meant to close it, ' + (helps ? 'restore the previous settings and the kiosk opens again.' : 'change the policies on Operating Hours.') + '</p><div class="mt-btns">' +
+            (helps ? miRestoreButton(c, ' is-main') : '<button type="button" class="mt-btn is-main" data-act="hours">Open Operating Hours</button>') +
             '<button type="button" class="mt-btn" data-act="policy-keep" data-id="' + miEsc(c.id) + '"' + dis + '>Keep it closed</button></div></div>';
     }
-    const flag = c ? '<div class="mt-flag"><span><b>Changed:</b> ' + miEsc(c.who) + ' ' + miEsc(c.summary) + ' in Operating Hours ' + miEsc(miAt(c.at)) + '</span></div>' : '';
+    const flag = c ? '<div class="mt-flag"><span><b>' + (c.known === false ? 'Last change' : 'Changed') + ':</b> ' + miEsc(miPolicySays(c)) + '</span></div>' : '';
     miSet(P.body, miEffectHtml(rows) + '<div class="mt-todo"><div class="mt-go"><p class="mt-go-k">' + (back || kept ? 'What happened' : undoing ? 'Being restored' : 'Your next step') + '</p>' + act + '</div></div>' +
         '<div class="mt-known">' + (flag ? '<h4>What was found</h4>' + flag : '') + '</div>');
+    miSet(P.foot, '<div class="mt-foot-links"><button type="button" class="ui-link" data-act="hours">Open Operating Hours</button></div>');
+}
+
+const miRestoreButton = (c, main = '') => '<button type="button" class="mt-btn' + main + '" data-act="policy-undo" data-id="' + miEsc(c.id) + '"' + (mi.policy.doing ? ' disabled' : '') + '>Restore previous settings</button>';
+
+// off hours with a next opening, the first time that a change makes them: nothing is wrong, and a slip can be put right
+function miHoursView(fault, c) {
+    const P = miPanelParts(), opens = miWhen(c.opensAt), admin = sessionStorage.getItem('userRole') === 'system_admin';
+    fault.dataset.tone = 'grey';
+    fault.classList.remove('is-failed');
+    miSet(P.tag, '<i></i>Closed');
+    miText(P.title, 'The kiosk is closed by Operating Hours.');
+    miText(P.sub, 'Opens ' + opens + '.');
+    const act = mi.policy.doing === 'undo' ? '<p>Restoring the previous settings. The visitor path is checked once more after that.</p>'
+        : admin ? '<p>If they are not, change them on Operating Hours or restore the previous settings.</p><div class="mt-btns">' + miRestoreButton(c) + '</div>' : '<p>A System Admin can change them on Operating Hours.</p>';
+    miSet(P.body, miEffectHtml([['off', 'Visitors see the closed screen until ' + opens + '.']]) + '<div class="mt-todo"><div class="mt-go"><p class="mt-go-k">Nothing to do if these hours are right</p><div class="mt-do">' + act + '</div></div></div>' +
+        '<div class="mt-known"><h4>What was found</h4><div class="mt-flag"><span><b>Changed:</b> ' + miEsc(miPolicySays(c)) + '. Without that, the kiosk would be open now.</span></div></div>');
     miSet(P.foot, '<div class="mt-foot-links"><button type="button" class="ui-link" data-act="hours">Open Operating Hours</button></div>');
 }
 
@@ -1120,7 +1142,7 @@ function miShowPolicy() {
     mi.step = null;
     mi.policyOn = true;
     mi.pop = true;
-    if (mi.policy.change) mi.policy.shownId = mi.policy.change.id;
+    if (mi.policy.change && !mi.policy.change.opensAt) mi.policy.shownId = mi.policy.change.id; // in off hours it can still turn into a fault
     miSelect(null);
     mtIncidentsRepaint();
 }
@@ -1327,13 +1349,13 @@ function mtBandExtra(v) {
         else if (open.length) pill = 'Test incident';
         if (over && base === 'ok' && !busy && !disk) sub = (miLook(real[0]) === 'gone' ? (v.real ? '' : 'The newest check did not find the last fault any more. ') + (miAtTablets(real[0]) ? miAtTablets(real[0]) + ' ' : '') : 'The last fault was found ' + miEsc(miAt(real[0].last_seen_at)) + (miWhyOld(real[0]) ? '. ' + miEsc(miWhyOld(real[0])[0]) : ' and has not been checked lately.') + ' ') + sub;
     }
-    // an Operating Hours save closed the kiosk: a System Admin undoes it or keeps it
-    const policy = base === 'meant' && !busy ? miPolicyBand(v) : null;
+    // an Operating Hours save closed the kiosk. In normal off hours (policy.calm) it is only told
+    const policy = (base === 'meant' || v.shut) && !busy ? miPolicyBand(v) : null;
     const named = v.incidentId === undefined || v.incidentId === null ? null : miIncident(v.incidentId);
     // The button belongs to the sentence. A fault of a step: its own incident counts, not another one (it may not be open yet, then
     // the button opens the step). A sentence with a next step of its own (the tablets, Operating Hours, the disk), or one that no
     // incident belongs to (v.alone), never gets the button of an incident it does not name: only the pill tells of that one
-    const own = v.alone || v.byAdmin || v.warns || policy || disk;
+    const own = v.alone || v.byAdmin || v.warns || (policy && !policy.calm) || disk;
     const first = named && !miDone(named) ? named : miOpen().find((i) => (v.step ? !i.test && miStepOf(i) === v.step : v.link === 'tablets' ? known && !i.test && i.detector === 'tablets' && !miLook(i) : !own && (known || v.open)));
     const go = { first, step: v.step, back, disk: !!disk };
     const line = () => maintenanceVerdict.lineOf(v, sub, miEsc(v.real || ''), text !== v.text, text);
@@ -1353,7 +1375,7 @@ function mtBandExtra(v) {
 // away: the next step of that panel is not on the screen
 function mtBandAct(v, said) {
     const go = said.go || {}, part = (is, on) => (is ? { ...is, away: !on || miPanelAway() } : null), inc = (i) => i && part({ id: i.id, fix: miBandFix(i) }, mi.faultId === String(i.id));
-    return maintenanceVerdict.bandAct({ fault: inc(go.first), step: part(go.step && { step: go.step }, mi.step === go.step), change: part(go.policy && {}, mi.policyOn), ended: inc(go.back), byAdmin: v.byAdmin && incidentsIsAdmin(), tablets: v.link === 'tablets', signoffs: v.link === 'signoffs', disk: go.disk });
+    return maintenanceVerdict.bandAct({ fault: inc(go.first), step: part(go.step && { step: go.step }, mi.step === go.step), change: part(go.policy && {}, mi.policyOn), ended: inc(go.back), byAdmin: (v.byAdmin || (v.shut && !go.policy)) && incidentsIsAdmin(), tablets: v.link === 'tablets', signoffs: v.link === 'signoffs', disk: go.disk });
 }
 
 // a press on the button of the band also moves the keyboard to the panel it opened
@@ -1390,29 +1412,56 @@ function miPolicyLoad() {
         .finally(() => { mi.policy.loading = false; mtPaint(); });
 }
 
-// the band only says what happened; the two buttons are in the panel (miPolicyView)
+// the band only says what happened; the buttons are in the panel (miPolicyView)
 function miPolicyBand(v) {
     const c = mi.policy.change;
     if (!c) return null;
+    // mtBandExtra puts the note about a kiosk server that is not running in front, and the time of the check moves to the map
+    if (c.opensAt) return { calm: true, text: v.text, pill: '', tone: '', sub: miEsc(miPolicySays(c) + '. ' + [v.note && v.note + ' ', v.checked && ' ' + v.checked].reduce((all, part) => (part ? all.replace(part, '') : all), v.sub)) };
     if (c.kept) {
         return { text: v.text, pill: 'Closed on purpose', tone: 'meant',
             sub: miEsc(c.kept.by) + ' kept the change ' + miAt(c.kept.at) + '. The kiosk stays closed by Operating Hours.' };
     }
     const sub = mi.policy.doing === 'undo' ? 'Restoring the previous settings. The visitor path is checked once more after that.'
-        : miEsc(c.who) + ' ' + miEsc(c.summary) + ' in Operating Hours ' + miAt(c.at) + '.';
-    return { text: 'The kiosk is closed in opening hours.', pill: 'Closed', tone: 'warn', sub };
+        : (c.known === false ? 'Last change: ' : '') + miEsc(miPolicySays(c)) + '.'; // known: that save closed it
+    return { text: maintenanceVerdict.NO_OPENING, pill: 'Closed', tone: 'warn', sub };
 }
 
 
 // a change that closed the kiosk opens its card once, when the panel shows nothing else. A card that was closed stays closed.
 function miPolicyAutoShow() {
     const c = mi.policy.change;
-    if (!c || c.kept || mi.policy.shownId === c.id || !incidentsPageOpen()) return;
+    if (!c || c.kept || c.opensAt || mi.policy.shownId === c.id || !incidentsPageOpen()) return;
     mi.policy.shownId = c.id;
     if (mi.faultId || mi.part || mi.step || mi.policyOn || mi.fileId) return;
     mi.policyOn = true;
     mi.pop = true;
     mi.auto = true;
+}
+
+// What "Restore previous settings" takes away and brings back, and what the kiosk does right after it: the server works it out
+// (draftCheck.js), and the words are the ones of Operating Hours (serverControl.js)
+function miRestoreSays(c, check) {
+    if (check && !check.undo) return ''; // the server refuses the restore, and says why
+    const full = (p) => (policyIsStop(p) ? 'Stop' : 'Active') + ', ' + policyRepeatText(p) + ', ' + policyHoursText(p) + '.', name = (p) => '"' + p.schedule_name + '"', undo = check ? check.undo : null;
+    const lines = undo ? [...undo.gone.map((p) => name(p) + ' is deleted: ' + full(p)), ...undo.back.map((p) => name(p) + ' comes back: ' + full(p)),
+        ...undo.changed.map((p) => name(p.now) + ' goes back to what it was.\n' + policyDifferences(p.then, p.now)), ...(undo.order ? ['The policies go back to the order they had.'] : [])] : [];
+    const outside = check && check.opensNow && undo.opensAt ? ' That is outside the hours that are set now: they open it ' + formatPlannedTime(undo.opensAt).replace(/^To/, 'to') + '.' : '';
+    return [miPolicySays(c) + '.', lines.join('\n'), policyEffect(check) + outside].filter(Boolean).join('\n\n');
+}
+
+// It takes away what somebody typed, so it asks first. One press is one question, also while the answer of the server takes long:
+// after Cancel nothing may go out. When the page shows something else by then, or somebody kept the change, nothing is asked
+async function miAskRestore(id) {
+    const c = mi.policy.change, kept = () => mi.policy.change && mi.policy.change.kept, still = () => incidentsPageOpen() && mi.policyOn && !kept();
+    if (mi.policy.asking || mi.policy.doing || !c || String(c.id) !== String(id)) return;
+    mi.policy.asking = true;
+    try {
+        let told = '';
+        if (!(await policyConfirmClose({ kind: 'undo', id: c.id }, { title: 'Restore the previous settings?', confirmText: 'Restore previous settings', still, wait: 500 }, (check) => (told = still() ? miRestoreSays(c, check) : told)))) return;
+        if (still()) await miPolicyDo('undo', id);
+        else showNotification('Nothing was changed, because ' + (kept() ? kept().by + ' pressed "Keep it closed" in the meantime.' : 'the page does not show this change any more.'), 'warning');
+    } finally { mi.policy.asking = false; }
 }
 
 async function miPolicyDo(kind, id) {
@@ -1423,7 +1472,7 @@ async function miPolicyDo(kind, id) {
         const data = await incidentsFetch('/api/admin/maintenance/policy-change/' + encodeURIComponent(id) + '/' + kind, { method: 'POST', body: '{}' });
         if (kind === 'undo') {
             mi.policy.change = null;
-            mi.policy.undone = { at: data.change.at, who: data.change.who };
+            mi.policy.undone = data.undone || { at: data.change.at, who: data.change.who };
             showNotification('Operating Hours are back as they were before the change.' + (data.note ? ' ' + data.note : ''), data.note ? 'warning' : 'success');
         } else {
             mi.policy.change = { ...mi.policy.change, kept: data.kept };
@@ -1434,8 +1483,9 @@ async function miPolicyDo(kind, id) {
         mi.policy.doing = null;
         mi.policy.at = 0;
     }
-    // the kiosk opens straight away after an Undo, so the path is checked again for the band and the map
-    if (kind === 'undo') mtCheckNow(); else mtPaint();
+    // the kiosk opens straight away after an Undo, so the path is checked again for the band and the map. After Keep the server
+    // no longer calls it a fault
+    if (kind === 'undo') mtCheckNow(); else { mtPaint(); mtLoad('overview'); }
     miPolicyLoad();
 }
 
@@ -1516,7 +1566,7 @@ function miFeedRows() {
     if (runMs !== null && steps.length && !told) {
         const ok = steps.filter((x) => x.state === 'ok').length;
         const title = bad ? (bad.state === 'down' ? 'Check failed: ' : 'Needs a look: ') + (maintenanceVerdict.NAME[bad.key] || 'a step') : ok === steps.length ? 'All ' + ok + ' checks passed' : ok + ' of ' + steps.length + ' checks passed';
-        const how = bad ? '' : mtVerdict().base === 'meant' ? maintenanceVerdict.closedText(o) : ok === steps.length ? '' : 'The rest could not be checked.';
+        const v = bad ? {} : mtVerdict(), how = bad ? '' : v.shut ? maintenanceVerdict.NO_OPENING : v.base === 'meant' ? maintenanceVerdict.closedText(o) : ok === steps.length ? '' : 'The rest could not be checked.';
         rows.push({ ms: runMs, at: run.at, id: fault && fault.incidentId ? fault.incidentId : null, kind: bad ? (bad.state === 'down' ? 'bad' : 'look') : 'ok', title, how });
     }
     // a failed check, then what is open in the order the band and the panel use, then the rest by time
@@ -2382,7 +2432,7 @@ function miAct(event) {
         }
         case 'print': miPrint(); break;
         case 'to-incidents': miCopyLink(); break;
-        case 'policy-undo': miPolicyDo('undo', el.dataset.id); break;
+        case 'policy-undo': miAskRestore(el.dataset.id); break;
         case 'policy-keep': miPolicyDo('keep', el.dataset.id); break;
         default:
     }

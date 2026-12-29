@@ -75,6 +75,10 @@ const maintenanceVerdict = (() => {
     const byAdmin = (o) => { const s = stepOf(o, 'start'); return !!(s && openFrom(o, s).byAdmin); };
     const closer = (o) => (byAdmin(o) ? 'an admin' : 'Operating Hours');
     const closedText = (o) => 'The kiosk is closed by ' + closer(o) + '.';
+    // Operating Hours close the kiosk, no policy opens it again, and nobody said that this is meant (readiness.js noOpening): a
+    // fault, and not normal off hours. A start screen that only needs a look (the certificate of the server) does not hide it
+    const NO_OPENING = 'The kiosk is closed, and no policy opens it again.';
+    const noOpening = (o) => { const s = stepOf(o, 'start'); return !!s && ['ok', 'warn'].includes(s.state) && openFrom(o, s).noOpening === true; };
     // the step the verdict is about: the first that failed, else the first that needs a look
     const worstStep = (o) => stepsOf(o).find((x) => x.state === 'down') || stepsOf(o).find((x) => x.state === 'warn') || null;
 
@@ -181,7 +185,7 @@ const maintenanceVerdict = (() => {
         return step.key === 'db' ? '' : 'Not confirmed yet.';
     }
 
-    // s: ok, warn, fault, fixing (a fault whose fix runs), meant (closed on purpose), off (not known), or checking on top
+    // s: ok, warn, fault, fixing (a fault whose fix runs), meant (closed by the hours or by an admin), off (not known), or checking on top
     // of ok, meant and off. opts.readAt: when the page got this answer, by its own clock
     function verdict(o, opts) {
         const now = (opts && opts.now) || Date.now(), readAt = opts && opts.readAt;
@@ -199,15 +203,20 @@ const maintenanceVerdict = (() => {
             else if (!run) v = { text: NOT_KNOWN + ' yet: the first check has not run.', sub: 'Press Check now to run it.', dot: 'Not checked yet' };
             else v = { text: NOT_KNOWN + ' now: the last check ran at ' + when(toMs(run.at), now) + '.', sub: 'That check ' + ({ down: 'found a fault', warn: 'needed a look' }[run.state] || 'passed') + '. Press Check now to check again.', dot: 'Not checked lately' };
             Object.assign(v, { s: 'off', pill: 'Not checked', icon: 'clock' });
+        } else if (o.state !== 'down' && noOpening(o)) {
+            // nobody can sign off until somebody changes the hours, so this comes before a mail account that does not work
+            const step = worstStep(o);
+            v = { s: 'warn', shut: true, alone: true, pill: 'Closed', icon: 'alert', text: NO_OPENING, dot: 'Needs a look: kiosk closed',
+                sub: 'Visitors see the closed screen until Operating Hours changes. ' + (o.state === 'warn' ? (step && step.key === 'start' ? STEP.start.warn : stepText(o, step)) + ' ' : '') + checkedPart(o, now) };
         } else if (o.state === 'down' || o.state === 'warn') {
             const step = worstStep(o), info = step && STEP[step.key], down = o.state === 'down';
             const text = stepText(o, step);
             v = { s: down ? 'fault' : 'warn', step: info ? step.key : undefined, mayNot: text.startsWith(MAY_NOT), works: works(o, step), pill: down ? 'Fault found' : 'Needs a look', icon: 'alert', text, sub: [step ? alarmPart(o, step) : '', checkedPart(o, now)].filter(Boolean).join(' '), dot: (down ? 'Fault: ' : 'Needs a look: ') + (info ? info.label : 'visitor path') };
         } else if (closedNow(o)) {
             // a sentence about the sign offs stands in front of this line, so it gets shorter then
-            const at = opensAt(o), also = !!signOffs(o, now).text, SEE = 'Visitors see the closed screen', how = opts && opts.mayOpen === false ? 'A System Admin can open it on Operating Hours.' : 'Start kiosk on Operating Hours opens it.';
-            v = { s: 'meant', byAdmin: byAdmin(o), pill: 'Closed', icon: 'clock', text: closedText(o), dot: 'Closed',
-                sub: byAdmin(o) ? (also ? how : SEE + '. ' + how + ' Checked ' + ago(toMs(o.lastRun.at), now) + '.') : SEE + (at ? ' until ' + when(at, now) : '') + '.' + (also ? '' : ' ' + checkedPart(o, now)) };
+            const at = opensAt(o), also = !!signOffs(o, now).text, checked = checkedPart(o, now), SEE = 'Visitors see the closed screen', how = opts && opts.mayOpen === false ? 'A System Admin can open it on Operating Hours.' : 'Start kiosk on Operating Hours opens it.';
+            v = { s: 'meant', byAdmin: byAdmin(o), pill: 'Closed', icon: 'clock', text: closedText(o), dot: 'Closed', checked,
+                sub: byAdmin(o) ? (also ? how : SEE + '. ' + how + ' Checked ' + ago(toMs(o.lastRun.at), now) + '.') : SEE + (at ? ' until ' + when(at, now) : '') + '.' + (also ? '' : ' ' + checked) };
         } else {
             v = claim(o, now);
         }
@@ -230,7 +239,7 @@ const maintenanceVerdict = (() => {
         if (v.s === 'off' && !v.level) v.alone = true;
         // a passed path check shows that a sign off can be saved, but only a tablet that reports shows that a visitor can do it
         const fine = v.level === 'ready' ? CAN : ['passed', 'quiet'].includes(v.level) ? PASSED : v.works || '';
-        const lead = v.mayNot ? v.text.replace(/\.$/, '') + ', and ' : fine ? fine + ', but ' : v.s === 'meant' ? 'The kiosk is closed, and ' : '';
+        const lead = v.mayNot ? v.text.replace(/\.$/, '') + ', and ' : fine ? fine + ', but ' : v.s === 'meant' || v.shut ? 'The kiosk is closed, and ' : '';
         const beside = (text) => (lead ? lead + lower(text) : text);
         // the page on the wall itself (o.wall, backend wallPresence.js) stopped, although the kiosk server works
         const wall = reached && (!kiosk || back) && !(ks && ks.answers === false) ? wallFact(o, now) : null;
@@ -248,13 +257,13 @@ const maintenanceVerdict = (() => {
         // The time named is the kiosk server check's own, not the visitor path check's.
         const ksAt = ks ? toMs(ks.checkedAt) : NaN;
         const ksChecked = Number.isFinite(ksAt) ? ' Checked ' + ago(ksAt, now) + '.' : '';
-        const calm = ['ok', 'meant', 'off'].includes(v.s) || !!v.level;
+        const calm = ['ok', 'meant', 'off'].includes(v.s) || !!v.level || !!v.shut;
         if (ks && ks.stale && !kiosk && reached && calm) {
             // a check too old to show the server now (System Health has not run lately) is said, never read as a pass
             v.sub += ' The kiosk server ' + (Number.isFinite(ksAt) ? 'was last checked ' + ago(ksAt, now) : 'has not been checked recently') + ', so its state now is not known.';
         }
         if (ks && ks.answers === false && !kiosk && reached && calm) {
-            if (v.s === 'meant' || ks.open === false) {
+            if (v.s === 'meant' || v.shut || ks.open === false) {
                 v.note = 'The kiosk server is not running now.';
                 v.sub = v.note + ' ' + v.sub;
             } else {
@@ -432,7 +441,7 @@ const maintenanceVerdict = (() => {
         else if (kc && kc.status === 'ok') out.kiosk = { s: 'ok', line: openKnown ? 'Open now' : 'Running', title: kc.summary || '' };
         else if (kc && kc.status === 'warn') out.kiosk = { s: 'warn', line: 'Needs a look', title: kc.summary || '' };
         else out.kiosk = { s: 'idle', line: openKnown ? 'Open now' : 'Not checked', title: '' };
-        if (out.kiosk.s !== 'fail' && closedNow(o)) { const at = opensAt(o), today = now || Date.now(); out.kiosk = { s: 'closed', line: at ? 'Opens ' + when(at, today) : 'Closed now', title: 'Closed by ' + closer(o) + (at ? ' until ' + when(at, today) : '') }; }
+        if (out.kiosk.s !== 'fail' && (closedNow(o) || noOpening(o))) { const at = opensAt(o), today = now || Date.now(), shut = noOpening(o); out.kiosk = { s: shut ? 'warn' : 'closed', line: at ? 'Opens ' + when(at, today) : 'Closed now', title: 'Closed by ' + closer(o) + (at ? ' until ' + when(at, today) : shut ? ', and no policy opens it again' : '') }; }
         if (out.kiosk.s !== 'fail' && kioskDown) out.kiosk = { s: 'fail', line: 'Fault open', title: '' };
         // photos go onto the disk of the server PC and not into the database
         const saving = stepOf(o, 'save'), photosFail = !!saving && noPhoto(saving);
@@ -536,6 +545,6 @@ const maintenanceVerdict = (() => {
         return text + 'no test sign off was tried after it.';
     }
 
-    return { STEP, NAME, ABOUT, PART, stepsFor, KIOSK_DOWN, KIOSK_BACK, closedText, signOffs, notSaved, verdict, lineOf, bandAct, chips, cards, nodes, msText, when, fixLevel, fixProof };
+    return { STEP, NAME, ABOUT, PART, stepsFor, KIOSK_DOWN, KIOSK_BACK, NO_OPENING, closedText, signOffs, notSaved, verdict, lineOf, bandAct, chips, cards, nodes, msText, when, fixLevel, fixProof };
 })();
 // <Jun Kai end>
