@@ -363,7 +363,8 @@ function createRunner(overrides = {}) {
     // is enough, or in an outage that came and went both. When nothing is left there was no outage (null), and one that came and
     // went has no times.
     // savesKnown: false when the sign offs cannot be read, so nobody knows whether one was saved in that time
-    async function withoutSaves(record) {
+    // doubt: a check of this engine ended the last time and the question went on failing, so that time needs the same proof
+    async function withoutSaves(record, doubt = false) {
         const { since, until } = record;
         let saved;
         try {
@@ -379,14 +380,14 @@ function createRunner(overrides = {}) {
             const end = inIt.find((at) => at + 1000 > failed) ?? to, before = inIt.filter((at) => at + 1000 <= failed); // created_at has whole seconds
             return [from, ...before.map((at) => at + 1000)].map((at, i) => [at, before[i] ?? end]);
         });
-        const cut = pieces.some((parts) => parts.length > 1), lost = cut ? await lostBetween(since, until) : [];
+        const cut = pieces.some((parts) => parts.length > 1), lost = cut || doubt ? await lostBetween(since, until) : [];
         const long = ([from, to], alone) => to - from >= LEFT_MS && (alone || state.checks.some((check) => !check.answered && check.at >= from && check.at <= to));
         const counted = (part, i, parts) => {
             const [from, to] = part, inIt = (lost || []).filter((at) => at >= from && at <= to), saves = parts.some(([at]) => saved.includes(at - 1000));
             if (!inIt.length) return !(lost && saves) && long(part, saves && !(record.times > 1)) ? [part] : [];
             return [[i ? half(from, inIt[0]) : from, i < parts.length - 1 ? half(inIt[inIt.length - 1], to) : to]];
         };
-        const left = pieces.flatMap((parts) => (parts.length > 1 ? parts.flatMap(counted) : parts));
+        const left = pieces.flatMap((parts, i) => (parts.length > 1 || (doubt && i === pieces.length - 1) ? parts.flatMap(counted) : parts));
         if (left.length === stretches.length && left.every((part, i) => part[0] === stretches[i][0] && part[1] === stretches[i][1])) return record;
         const known = lost ? {} : { lostKnown: false };
         if (!left.length) return record.times > 1 ? { ...record, ...known, stretches: [], awayMs: 0 } : null;
@@ -443,8 +444,9 @@ function createRunner(overrides = {}) {
         if (!told && conf.enabled !== false && !(services && services.enabled === false)) {
             try {
                 const stretches = seen.stretches.map(([from, to]) => [from, Math.min(to ?? until, until)]).filter(([from, to]) => from < to);
+                const last = seen.stretches[stretches.length - 1] || [], end = last[1] ?? seen.until, doubt = !end || end - until > SEEN_EARLIER_MS;
                 const whole = { ...seen, until, stretches, awayMs: awayMsOf(stretches), lastFailedAt: Math.min(seen.lastFailedAt, until), about: early, endKnown: true };
-                const left = stretches.length && await withoutSaves(stretches.length === seen.stretches.length ? whole : partOf(whole, stretches));
+                const left = stretches.length && await withoutSaves(stretches.length === seen.stretches.length ? whole : partOf(whole, stretches), doubt);
                 if (left) await engine.recordOutage(left);
                 state.outages = [...state.outages, { from: seen.since - SEEN_EARLIER_MS, to: until }].slice(-outageTracker.KEEP_FINISHED);
             } catch (error) {

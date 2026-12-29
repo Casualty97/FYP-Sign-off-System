@@ -573,7 +573,7 @@ test('a short part of an outage counts when a sign off in it got no answer, and 
     }
 });
 
-test('when only the connections of the question and of the path check fail, a saved sign off proves that there was no outage, however few visitors come', async (t) => {
+test('when only the connections of the question and of the path check fail, nothing is written, however few visitors come', async (t) => {
     // the question fails for 15 minutes. The checks of the detection get their answer each minute, or (hard) fail too
     for (const [every, hard] of [[25, false], [40, false], [90, false], [0, false], [40, true], [90, true]]) await quietly(async () => {
         const box = withOutage(), { s } = box, name = `a visitor every ${every} s, ${hard}`;
@@ -590,7 +590,7 @@ test('when only the connections of the question and of the path check fail, a sa
         box.outage = sawOutage(t0, 5, 905);
         await s.minutes(3);
         const wrote = (await s.store.list({ status: 'all' })).map((i) => [i.opened_at, i.resolved_at]);
-        assert.deepEqual(wrote, every ? [] : [[iso(t0 + 5 * S), iso(t0 + 60 * S)]], name); // nobody there: up to the first answer of a check
+        assert.deepEqual(wrote, [], name);
     });
 });
 
