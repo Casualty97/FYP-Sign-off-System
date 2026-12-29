@@ -1814,6 +1814,7 @@ function createColorControl(option, sectionId, isDisabled) {
     const currentColor = themeSafeColor(normalizeThemeColor(themeSettings[sectionId]?.colors[option.id] || option.default), normalizeThemeColor(option.default)); // <Jun Kai/>
     
     const hint = themeTextHint(sectionId, option.id); // <Jun Kai/>
+    const about = [option.description, themeNotInPreview(sectionId, option) && 'Not in the preview.'].filter(Boolean).join('. '); // <Jun Kai/>
     const selectors = getSelectorsForOption(sectionId, option.id);
     const selectorCount = selectors.length;
     
@@ -1839,7 +1840,7 @@ function createColorControl(option, sectionId, isDisabled) {
             <span>${option.label}</span>
             ${selectorCount > 1 ? `<span class="selector-count">(${selectorCount} elements)</span>` : ''}
         </div>
-        <div class="theme-control-description">${option.description || ''}</div>
+        <div class="theme-control-description">${about}</div>
         ${hint ? `<div class="theme-status theme-control-hint" data-kind="warn">${hint}</div>` : ''}
         <div class="theme-control-input">
             <div class="theme-swatch-list" role="list" aria-label="${option.label} color presets">
@@ -1995,12 +1996,29 @@ async function resetAllToDefaults() {
 
 // Update preview
 function updatePreview(sectionId) {
-    // <Jun Kai start> a small page: header, sidebar and a card, in the colours this page shows
+    // <Jun Kai start>
     const preview = document.getElementById('theme-preview');
     if (!preview) return;
+    const look = themePreviewColours(sectionId);
+    // in dark mode the preview is a dark admin page with only the theme's accent, as the real pages show it (themeKitDark)
+    if (document.documentElement.dataset.theme === 'dark') {
+        Object.assign(look, { '--preview-bg': '#0B1120', '--preview-header-bg': '#0F172A', '--preview-header-text': '#F1F5F9', '--preview-nav-bg': '#0F172A',
+            '--preview-nav-text': '#CBD5E1', '--preview-card-bg': THEME_KIT.darkCard, '--preview-border': '#263244', '--preview-heading': '#E5E7EB',
+            '--preview-text': '#A7B4C4', '--preview-sub': '#A7B4C4', '--preview-title': '#F1F5F9', '--preview-btn-bg': '#2563EB', '--preview-btn-text': '#FFFFFF' });
+        const button = themeChosen(themeEffectiveColors(sectionId), 'button-color');
+        const fill = button ? themeReadable(button, ['#FFFFFF'], 4.5, '#000000') : null;
+        if (fill && themeContrast(fill, THEME_KIT.darkCard) >= 3) look['--preview-btn-bg'] = fill;
+    }
+    Object.entries(look).forEach(([name, value]) => preview.style.setProperty(name, value));
+    // <Jun Kai end>
+}
+
+// <Jun Kai start> the colours of the sample in light mode: a small page with header, sidebar and a card, as this row makes it
+function themePreviewColours(sectionId) {
+    const look = {};
     const colors = themeEffectiveColors(sectionId);
     const frame = themeEffectiveColors('admin-dashboard');
-    const set = (name, value, fallback) => preview.style.setProperty(name, themeSafeColor(value, fallback));
+    const set = (name, value, fallback) => { look[name] = themeSafeColor(value, fallback); };
     set('--preview-bg', colors['page-background'], '#F3F6FA');
     // the card and its texts and the buttons as the pages will really show them (option A: a colour that would not read
     // is left out, the accent is darkened until white text reads on it)
@@ -2011,26 +2029,34 @@ function updatePreview(sectionId) {
     set('--preview-text', kit.sub, THEME_KIT.muted);
     set('--preview-btn-bg', kit.accent, '#2563EB');
     set('--preview-btn-text', kit.onAccent, '#FFFFFF');
-    // the page title outside the card: the main text colour when it reads on the page colour, as on the real pages
-    const title = themeChosen(colors, 'primary-text');
-    const pageColour = themeHex(colors['page-background']) || '#F3F6FA';
-    set('--preview-title', title && themeContrast(title, pageColour) >= 4.5 ? title : null, THEME_KIT.text);
+    // the title and the line below it outside the card: the theme's text colours when they read on the page colour, as on the real
+    // pages. The line is that of the overall theme: the Secondary Text of one page does not reach the head of most pages
+    const onPage = (option, from) => { const text = themeChosen(from, option); return text && themeContrast(text, themeHex(from['page-background']) || '#F3F6FA') >= 4.5 ? text : null; };
+    set('--preview-title', onPage('primary-text', colors), THEME_KIT.text);
+    set('--preview-sub', onPage('secondary-text', themeEffectiveColors('global')), THEME_KIT.muted);
     set('--preview-header-bg', themePanel(frame, 'admin-header-bg').spots[0], '#FFFFFF');
     set('--preview-header-text', themePanelText(frame, 'primary-header-text').color, '#1E293B');
     set('--preview-nav-bg', themePanel(frame, 'navbar-background').spots[0], '#FFFFFF');
     set('--preview-nav-text', themePanelText(frame, 'navbar-secondary-text').color, '#334155');
-    // in dark mode the preview is a dark admin page with only the theme's accent, as the real pages show it (themeKitDark)
-    if (document.documentElement.dataset.theme === 'dark') {
-        const dark = { '--preview-bg': '#0B1120', '--preview-header-bg': '#0F172A', '--preview-header-text': '#F1F5F9', '--preview-nav-bg': '#0F172A',
-            '--preview-nav-text': '#CBD5E1', '--preview-card-bg': THEME_KIT.darkCard, '--preview-border': '#263244', '--preview-heading': '#E5E7EB',
-            '--preview-text': '#A7B4C4', '--preview-title': '#F1F5F9', '--preview-btn-bg': '#2563EB', '--preview-btn-text': '#FFFFFF' };
-        const button = themeChosen(colors, 'button-color');
-        const fill = button ? themeReadable(button, ['#FFFFFF'], 4.5, '#000000') : null;
-        if (fill && themeContrast(fill, THEME_KIT.darkCard) >= 3) dark['--preview-btn-bg'] = fill;
-        Object.entries(dark).forEach(([name, value]) => preview.style.setProperty(name, value));
-    }
-    // <Jun Kai end>
+    return look;
 }
+
+// true when none of the colours that a field offers changes the sample. It tries each one on a copy of the settings, because
+// it depends on the others: a button text shows only with a button colour of its own
+function themeNotInPreview(sectionId, option) {
+    const kept = themeSettings, own = (kept[sectionId] || {}).colors || {};
+    const look = (colors) => {
+        themeSettings = { ...kept, [sectionId]: { useGlobal: false, colors } };
+        return JSON.stringify(themePreviewColours(sectionId));
+    };
+    try {
+        const now = look(own);
+        return !getPresetOptionsForColor(option, own[option.id] || option.default).some(({ value }) => look({ ...own, [option.id]: value }) !== now);
+    } finally {
+        themeSettings = kept;
+    }
+}
+// <Jun Kai end>
 
 // <Jun Kai/> the preview follows a Light / Dark switch right away (colorScheme.js sends admin-color-scheme)
 window.addEventListener('admin-color-scheme', () => {
@@ -2043,8 +2069,8 @@ window.addEventListener('admin-color-scheme', () => {
 // <Jun Kai/> in dark mode a theme shows only its button colour (option A), so the preview says so instead of promising every change
 function themePreviewCaption(name) {
     return document.documentElement.dataset.theme === 'dark'
-        ? `${name}. In dark mode only the button colour shows here. Switch to light mode to see the other colours.`
-        : `${name}. Changes show here before you save.`;
+        ? `${name}. In dark mode only the button colour shows here. Switch to light mode to see more of the colours.`
+        : `${name}. Changes show here before you save. Fields marked "Not in the preview" do not. Colours that are hard to read can be left out.`;
 }
 
 // Apply theme settings to the actual page using CSS selectors
