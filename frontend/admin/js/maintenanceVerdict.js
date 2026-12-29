@@ -32,7 +32,7 @@ const maintenanceVerdict = (() => {
     }
     // The database answered this check, and a moment ago it did not (runner.js). That is no missing table: sign offs are lost each
     // time it is away, so it stands before every other step that needs a look. A saved run only has the words
-    const goes = (step) => !!step && step.key === 'db' && step.state === 'warn' && /comes and goes/.test(String(step.summary || ''));
+    const goes = (step) => !!step && /comes and goes/.test(String(step.summary || ''));
     // the short word for a step that needs a look
     const lookOf = (step) => (step.key === 'mail' ? mailFault(step).look : goes(step) ? 'Comes and goes' : (STEP[step.key] || {}).look || 'Needs a look');
     // A mail step without an answer: nobody set an account up, or nothing was checked. A saved run only has the words
