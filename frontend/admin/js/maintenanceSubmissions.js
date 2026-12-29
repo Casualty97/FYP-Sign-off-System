@@ -404,7 +404,7 @@ function rfClosed() {
     rf.leaving = false;
 }
 
-// The two buttons that close the sheet and go on in the twin (rfClosed). The sheet fades out first, and only the first press counts
+// The two buttons that close the sheet and go on in the twin (rfClosed). Only the first press counts
 function rfPlay(what) {
     if (rf.replay || rf.play) return;
     rf[what] = rf.openTrace;

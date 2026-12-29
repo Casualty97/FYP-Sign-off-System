@@ -7229,6 +7229,8 @@ input:checked + .slider:before {
    switches keep their place, and so does a button that is switched off */
 @media (prefers-reduced-motion: no-preference) {
     button:is(.ui-btn, .mt-btn, .mt-alerts-btn, .mt-time-tog, .mt-x, .wg-add, .wg-acts > *, .theme-toggle, .logout-btn):active:not(:disabled, [aria-disabled="true"], #tree-adjustment-page *, #asset-page *) { scale: 0.97; }
+    /* for the pointer it keeps its whole size, or a press at its very edge slips off it */
+    button:is(.ui-btn, .mt-btn, .mt-alerts-btn, .mt-time-tog, .mt-x, .wg-add, .wg-acts > *, .theme-toggle, .logout-btn):active:not(:disabled, [aria-disabled="true"], #tree-adjustment-page *, #asset-page *)::before { content: ""; position: absolute; inset: calc(-1.6% - 1px); }
 }
 /* <Jun Kai end> */
 .ui-btn:disabled { opacity: 0.5; cursor: not-allowed; }
@@ -7567,6 +7569,12 @@ input:checked + .slider:before {
 
 /* the settings drawer: a modal dialog from the right */
 html:has(.inc-drawer[open]) { overflow: hidden; }
+/* <Jun Kai start> the scrollbar of the page comes back when the drawer has left (0.14 s): earlier it would push the drawer to the left */
+@media screen and (prefers-reduced-motion: no-preference) {
+    html { transition: overflow 0s 0.14s allow-discrete; }
+    html:has(.inc-drawer[open]) { transition: none; }
+}
+/* <Jun Kai end> */
 .inc-drawer { position: fixed; inset: 0 0 0 auto; width: min(560px, 100vw); max-width: none; height: 100%; max-height: none; margin: 0; padding: 0; border: 0; border-left: 1px solid var(--theme-border-color); background: var(--theme-card-bg); color: var(--theme-text-color); box-shadow: -24px 0 64px rgba(15, 23, 42, 0.2); overflow: hidden; }
 .inc-drawer::backdrop { background: rgba(15, 23, 42, 0.45); }
 .inc-drawer-inner { display: flex; flex-direction: column; height: 100%; }
@@ -7816,7 +7824,6 @@ html:has(.inc-drawer[open]) { overflow: hidden; }
 .policy-rules-more summary:focus-visible { outline: 2px solid var(--theme-btn-primary-bg); outline-offset: 2px; }
 .policy-rules-more p.ui-help { margin: 8px 0 2px 13px; max-width: 760px; line-height: 1.5; }
 
-/* the page settles in once when it opens; the 30 and 60 second refreshes never animate */
 @media (prefers-reduced-motion: reduce) {
     .health-card, .policy-rules-more summary::before { transition: none; }
 }
@@ -8720,17 +8727,19 @@ html:has(.page.active .va-savebar:not([hidden]) .va-savebar-confirm:not([hidden]
 .ui-pager-buttons { display: inline-flex; gap: 8px; }
 
 /* the side panel: under the top bar, the full height of the window, the list stays usable beside it */
-.ui-sidepanel { position: fixed; top: 92px; right: 14px; bottom: 14px; z-index: 60; width: min(480px, calc(100vw - 28px)); display: flex; flex-direction: column; overflow: hidden; background: var(--theme-card-bg); border: 1px solid var(--theme-border-color); border-radius: 18px; box-shadow: 0 24px 60px rgba(15, 23, 42, 0.22); }
+.ui-sidepanel { position: fixed; top: 92px; right: 14px; bottom: 14px; z-index: 60; width: min(480px, calc(100vw - 28px)); display: flex; flex-direction: column; overflow: hidden; background: var(--theme-card-bg); border: 1px solid var(--theme-border-color); border-radius: 18px; box-shadow: 0 24px 60px rgba(15, 23, 42, 0.22); animation: uiSidepanelIn 0.24s cubic-bezier(0.23, 1, 0.32, 1); }
 .ui-sidepanel[hidden] { display: none; }
+@keyframes uiSidepanelIn { from { transform: translateX(28px); opacity: 0; } to { transform: none; opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .ui-sidepanel { animation: none; } }
 /* <Jun Kai start> what stands over a page comes in from the right and leaves quicker, over a shorter way. The browser does it from the
    real state (hidden, or a dialog that is closed), so nothing waits for it: the page takes the next press and the keyboard at once, and
-   a panel opened again on its way out turns round where it is. A browser that does not know this shows and hides them at once */
-.ui-sidepanel, .mt-file, .mt-shade, .inc-drawer, .rf-sheet, :is(.inc-drawer, .rf-sheet)::backdrop { transition: opacity var(--mo-panel) var(--mo-ease), transform var(--mo-panel) var(--mo-ease), display var(--mo-panel) allow-discrete, overlay var(--mo-panel) allow-discrete; }
-:is(.ui-sidepanel, .mt-file, .mt-shade)[hidden], :is(.inc-drawer, .rf-sheet):not([open]), :is(.inc-drawer, .rf-sheet):not([open])::backdrop { opacity: 0; pointer-events: none; transition-duration: 0.14s; }
-:is(.ui-sidepanel, .mt-file)[hidden], :is(.inc-drawer, .rf-sheet):not([open]) { transform: translateX(12px); }
+   a panel opened again on its way out turns round where it is. The side panel of a list goes at once: the list under it is wide again at once too.
+   A browser that does not know this shows and hides them at once */
+.mt-file, .mt-shade, .inc-drawer, .rf-sheet, :is(.inc-drawer, .rf-sheet)::backdrop { transition: opacity var(--mo-panel) var(--mo-ease), transform var(--mo-panel) var(--mo-ease), display var(--mo-panel) allow-discrete, overlay var(--mo-panel) allow-discrete; }
+:is(.mt-file, .mt-shade)[hidden], :is(.inc-drawer, .rf-sheet):not([open]), :is(.inc-drawer, .rf-sheet):not([open])::backdrop { opacity: 0; pointer-events: none; transition-duration: 0.14s; }
+.mt-file[hidden], :is(.inc-drawer, .rf-sheet):not([open]) { transform: translateX(12px); }
 @starting-style {
-    .ui-sidepanel, .mt-file, .mt-shade, :is(.inc-drawer, .rf-sheet)[open], :is(.inc-drawer, .rf-sheet)[open]::backdrop { opacity: 0; }
-    .ui-sidepanel { transform: translateX(28px); }
+    .mt-file, .mt-shade, :is(.inc-drawer, .rf-sheet)[open], :is(.inc-drawer, .rf-sheet)[open]::backdrop { opacity: 0; }
     .mt-file, :is(.inc-drawer, .rf-sheet)[open] { transform: translateX(40px); }
     /* over the sheet of a sign off the file never lets the words under it through */
     .rf-sheet > .mt-file { opacity: 1; }
@@ -10406,7 +10415,7 @@ html[data-theme="dark"] .wg-hw .hw-c-disk { background-color: #cbd5e1; }
 /* on a low card the names matter more than the pictures */
 .wg-acts { container: wg-acts / size; }
 @container wg-acts (max-height: 106px) { .wg-acts:not(.is-small) button svg { display: none; } .wg-acts button span { white-space: normal; line-height: 16px; } }
-/* the dot before the kiosk's state: green and beating while the kiosk page is open, red while the kiosk server is down */
+/* the dot before the kiosk's state: green while the kiosk page is open, red while the kiosk server is down */
 .wg-dot { display: inline-block; width: 9px; height: 9px; margin-right: 8px; border-radius: 50%; background: var(--wg-soft); vertical-align: 0.14em; }
 .wg-value.is-text .wg-dot { margin-right: 5px; }
 .wg-dot.is-on { background: var(--wg-green); }

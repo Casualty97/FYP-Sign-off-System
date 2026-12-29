@@ -178,7 +178,7 @@ function closeOverlayPanel(refocus = true) {
     const panel = document.getElementById('overlay-panel');
     const id = overlayOpenId;
     overlayOpenId = null;
-    if (panel) uiPanelAway(panel);
+    if (panel) { panel.hidden = true; panel.innerHTML = ''; }
     document.getElementById('overlay-page')?.classList.remove('ui-has-sidepanel');
     document.querySelectorAll('#overlay-page .ov-card.is-open').forEach((card) => card.classList.remove('is-open'));
     if (refocus && id !== null) document.querySelector(`#overlay-page .ov-card[data-overlay-id="${id}"] .ov-name`)?.focus({ preventScroll: true });
@@ -468,7 +468,7 @@ async function closeAddOverlayModal(force = false) {
     ['desktop', 'mobile'].forEach((kind) => clearOverlayUploadPreview(kind, false));
     overlayAdding = false;
     const panel = document.getElementById('overlay-panel');
-    if (panel) { uiPanelAway(panel); panel.onclick = null; }
+    if (panel) { panel.hidden = true; panel.innerHTML = ''; panel.onclick = null; }
     document.getElementById('overlay-page')?.classList.remove('ui-has-sidepanel');
     const opener = overlayAddOpener;
     overlayAddOpener = null;

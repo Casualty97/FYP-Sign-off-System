@@ -135,6 +135,13 @@ test('a real button answers the press, and nothing else on a page does', () => {
     assert.equal(says(':root', '--mo-press'), '0.1s');
 });
 
+test('a button keeps its whole size for the pointer while it is held, so a press at its very edge counts', () => {
+    const [small] = styles.filter((r) => /:active/.test(r.head) && /(^|;|\s)scale: /.test(r.body)), whole = styles.find((r) => r.inside === small.inside && r.head === small.head + '::before');
+    assert.ok(whole && /content: ""; position: absolute;/.test(whole.body), 'for the same buttons');
+    const [, part, px] = /inset: calc\(-([\d.]+)% - (\d+)px\)/.exec(whole.body).map(Number), by = Number(/scale: ([\d.]+)/.exec(small.body)[1]);
+    for (const wide of [30, 36, 104, 178, 400]) assert.ok(by * ((wide - 2) * (1 + 2 * part / 100) + 2 * px) > wide - 0.1, wide + ' px, with its line of 1 px');
+});
+
 test('three speeds with a reason, and what leaves is quicker than what comes', () => {
     const speed = (name) => parseFloat(says(':root', name));
     assert.ok(speed('--mo-press') < speed('--mo-small') && speed('--mo-small') < speed('--mo-panel') && speed('--mo-panel') <= 0.25, 'press, small, panel');
@@ -149,7 +156,7 @@ test('three speeds with a reason, and what leaves is quicker than what comes', (
 test('what stands over a page leaves quicker and over a shorter way than it came, from its real state', () => {
     const START = '@starting-style ', px = (value) => Number(/translateX\((\d+)px\)/.exec(value)[1]);
     const find = (part, inside) => styles.filter((r) => r.inside === inside && r.head.includes(part));
-    for (const part of ['.ui-sidepanel', '.mt-file', '.inc-drawer', '.rf-sheet']) {
+    for (const part of ['.mt-file', '.inc-drawer', '.rf-sheet']) {
         const moves = (list) => list.map((r) => /transform: (translateX[^;]+);/.exec(r.body)).filter(Boolean).map((m) => px(m[1]));
         const [into] = moves(find(part, START)), [away] = moves(find(part, '').filter((r) => /\[hidden\]|:not\(\[open\]\)/.test(r.head)));
         assert.ok(into >= 28 && away > 0 && away * 2 < into, part + ' ' + into + ' ' + away);
@@ -173,48 +180,93 @@ test('a drawer is closed when it is told to, and not a moment later', () => {
     }
 });
 
-test('a side panel keeps its words on its way out, and one that was opened again keeps the new ones', () => {
-    const timers = new Map();
-    const page = vm.createContext({ setTimeout: (fn) => { timers.set(timers.size + 1, fn); return timers.size; }, clearTimeout: (id) => timers.delete(id) });
-    vm.runInContext(cutOut(script('uiKit'), 'function uiPanelAway('), page);
-    const run = () => { const all = [...timers.values()]; timers.clear(); all.forEach((fn) => fn()); }, panel = { hidden: false, innerHTML: 'one' };
-    page.uiPanelAway(panel);
-    assert.deepEqual([panel.hidden, panel.innerHTML], [true, 'one']);
-    Object.assign(panel, { hidden: false, innerHTML: 'two' }); // opened again
-    run();
-    assert.equal(panel.innerHTML, 'two');
-    page.uiPanelAway(panel);
-    page.uiPanelAway(panel);
-    assert.equal(timers.size, 1);
-    run();
-    assert.equal(panel.innerHTML, '');
+test('the scrollbar of the page comes back when a drawer has left, and not under it', () => {
+    const block = '@media screen and (prefers-reduced-motion: no-preference) ', away = styles.find((r) => r.inside === '' && r.head.includes(':not([open])') && /transition-duration/.test(r.body));
+    assert.equal(says('html:has(.inc-drawer[open])', 'overflow'), 'hidden');
+    const [, wait] = /^overflow 0s ([\d.]+s) allow-discrete$/.exec(says('html', 'transition', block));
+    assert.equal(wait, /transition-duration: ([\d.]+s)/.exec(away.body)[1], 'as long as the drawer takes to leave');
+    assert.equal(says('html:has(.inc-drawer[open])', 'transition', block), 'none', 'it goes at once when a drawer opens');
 });
 
-test('the second press of a double click on the X of a panel does not reach the button under it', () => {
-    let hear;
-    const source = script('uiKit'), at = source.indexOf('let uiLastPress');
-    const page = vm.createContext({ document: { addEventListener: (kind, fn) => { hear = fn; } } });
-    vm.runInContext(source.slice(at, source.indexOf('\n}, true);', at) + 10), page);
-    const drawer = { tagName: 'DIALOG', open: true }, file = { tagName: 'ASIDE', hidden: false };
+test('the side panel of a list goes at once, because the list under it is wide again at once', () => {
+    assert.equal(says('.ui-sidepanel[hidden]', 'display'), 'none');
+    assert.match(says('.ui-sidepanel', 'animation'), /^uiSidepanelIn 0\.24s /);
+    assert.deepEqual(styles.filter((r) => r.on.some((s) => /\.ui-sidepanel(\[hidden\])?$/.test(s)) && /transition/.test(r.body)).map((r) => r.head), []);
+});
+
+// the part of uiKit.js that listens to presses, with the elements of a page: each knows its tag, its class and what it stands in
+function presses() {
+    const source = script('uiKit'), at = source.indexOf('const UI_TWICE_MS'), hear = {}, page = vm.createContext({ document: { addEventListener: (kind, fn, first) => { assert.equal(first, true, kind + ' is heard before the page hears it'); hear[kind] = fn; } } });
+    vm.runInContext(source.slice(at, source.indexOf('// The mark of one event', at)), page);
+    const el = (tagName, name, inside, more) => ({ tagName, inside, ...more, closest(list) { return list.split(', ').some((s) => s === tagName.toLowerCase() || s === '.' + name) ? this : inside ? inside.closest(list) : null; } });
     let clock = 0;
-    const press = (panel, x, wait, detail = 1) => { let stopped = false; clock += wait; hear({ detail, timeStamp: clock, clientX: x, clientY: 40, target: { closest: () => panel }, preventDefault() {}, stopImmediatePropagation() { stopped = true; } }); return stopped; };
-    for (const [panel, shut, open] of [[drawer, () => { drawer.open = false; }, () => { drawer.open = true; }], [file, () => { file.hidden = true; }, () => { file.hidden = false; }]]) {
-        assert.equal(press(panel, 1400, 2000), false);
-        shut();
-        assert.equal(press(null, 1401, 150), true, 'at the same place');
-        assert.equal(press(null, 1401, 150), false, 'a third press is meant');
+    // one press as the browser tells it. moved: where the browser puts the click of a finger
+    const press = (target, x, wait, { y = 40, detail = 1, moved = 0, then = () => {} } = {}) => {
+        const lost = [];
+        clock += wait;
+        for (const kind of detail ? ['pointerdown', 'mousedown', 'click'] : ['click']) {
+            let stopped = false, kept = false;
+            hear[kind]({ detail: kind === 'pointerdown' ? 0 : detail, timeStamp: clock, clientX: kind === 'pointerdown' ? x : x + moved, clientY: y, target, preventDefault() { kept = true; }, stopImmediatePropagation() { stopped = true; } });
+            if (stopped) lost.push(kind + (kept ? ' and what it does' : ''));
+        }
+        if (!lost.length) then();
+        return lost.length ? lost.join(', ') : 'counts';
+    };
+    return { el, press };
+}
+const LOST = 'pointerdown, mousedown and what it does, click and what it does';
+const panels = (el) => [['inc-drawer', 'DIALOG'], ['rf-sheet', 'DIALOG'], ['mt-file', 'ASIDE'], ['ui-sidepanel', 'ASIDE']].map(([name, tag]) => {
+    const panel = el(tag, name, null, tag === 'DIALOG' ? { open: true } : { hidden: false });
+    return { name, panel, open: () => Object.assign(panel, tag === 'DIALOG' ? { open: true } : { hidden: false }), shut: () => Object.assign(panel, tag === 'DIALOG' ? { open: false } : { hidden: true }) };
+});
+
+test('the second press on the X of a panel does not reach Logout under it, by mouse, pen or finger', () => {
+    const { el, press } = presses(), out = el('BUTTON', 'logout-btn');
+    for (const { name, panel, open, shut } of panels(el)) {
+        const x = el('svg', '', el('BUTTON', 'x', panel));
+        for (const [what, at, wait, more] of [['the same place', 1408, 150], ['the click of a finger is moved to Logout', 1408, 100, { moved: -40 }], ['a shaking hand', 1386, 250, { y: 55 }], ['slowly', 1408, 480]]) {
+            open();
+            assert.equal(press(x, 1408, 2000, { then: shut }), 'counts', name);
+            assert.equal(press(out, at, wait, more), LOST, name + ', ' + what);
+        }
+        assert.equal(press(out, 1408, 10), LOST, name + ': a third one in the same half second');
+        assert.equal(press(out, 1408, 200), 'counts', name + ': half a second is over');
         open();
-        press(panel, 1400, 2000); shut();
-        assert.equal(press(null, 1100, 60), false, 'another place counts at once');
+        press(x, 1408, 2000, { then: shut });
+        assert.equal(press(out, 1365, 60), 'counts', name + ': the middle of Logout, away from the X');
+        assert.equal(press(out, 1408, 5), 'counts', name + ': the hand has pressed something else since');
         open();
-        press(panel, 1400, 2000); shut();
-        assert.equal(press(null, 1400, 700), false, 'a later press is no double click');
+        press(x, 1408, 2000, { then: shut });
+        assert.equal(press(out, 1408, 5, { detail: 0 }), 'counts', name + ': the keyboard never waits');
         open();
-        press(panel, 1400, 2000);
-        assert.equal(press(panel, 1400, 100), false, 'the panel is still there: both presses are for it');
-        shut();
-        assert.equal(press(null, 1400, 5, 0), false, 'the keyboard never waits');
+        press(x, 1408, 2000);
+        assert.equal(press(x, 1408, 100), 'counts', name + ' is still open: both presses are for it');
+    }
+});
+
+test('a press beside a panel closes it, and the same place pressed again counts', () => {
+    const { el, press } = presses(), menu = el('A', 'nav-item');
+    for (const { name, panel, shut, open } of panels(el)) for (const [what, target] of [['the dimmed page, which belongs to a dialog', panel], ['a part of the panel that is no control', el('P', 'x', panel)], ['what dims the page under a file', el('DIV', 'mt-shade')]]) {
         open();
+        press(target, 90, 2000, { then: shut });
+        assert.equal(press(menu, 90, 250), 'counts', name + ': ' + what);
+    }
+});
+
+test('the mark of one event runs once, also when its page is left and opened again', () => {
+    const source = script('uiKit'), at = source.indexOf('// The mark of one event'), hear = {};
+    const page = vm.createContext({ document: { addEventListener: (kind, fn) => { hear[kind] = fn; } } });
+    vm.runInContext(source.slice(at, source.indexOf('\n}, true);', at) + 10), page);
+    for (const [kind, name, mark] of [['animationend', 'mt-ring', 'is-lit'], ['animationcancel', 'mt-ring', 'is-lit'], ['animationend', 'mt-new', 'is-new'], ['animationend', 'mt-status-ping', 'is-new'], ['animationend', 'policyFlash', 'is-new']]) {
+        assert.ok(styles.some((r) => r.body.includes('animation: ' + name + ' ') && r.head.includes('.' + mark)), name + ' is the animation of a mark');
+        const box = (runs) => { const has = new Set([mark, 'mt-node']); return { has, classList: { remove: (...names) => names.forEach((n) => has.delete(n)) }, getAnimations: () => runs.map((animationName) => ({ animationName })) }; };
+        const over = box(['mt-spin']), again = box([name]), other = box([]);
+        hear[kind]({ target: over, animationName: name });
+        assert.deepEqual([...over.has], ['mt-node'], kind + ' ' + name);
+        hear[kind]({ target: again, animationName: name });
+        assert.ok(again.has.has(mark), 'set again in the meantime: the new run goes on');
+        hear[kind]({ target: other, animationName: 'mt-spin' });
+        assert.ok(other.has.has(mark), 'another animation says nothing about it');
     }
 });
 

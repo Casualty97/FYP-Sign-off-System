@@ -413,7 +413,7 @@ function makeSubmissionList(cfg) {
         const side = panel();
         const id = view.openId;
         view.openId = null;
-        if (side) uiPanelAway(side);
+        if (side) { side.hidden = true; side.innerHTML = ''; }
         if (!cfg.keepRoom || !cfg.keepRoom()) pageEl()?.classList.remove('ui-has-sidepanel');
         if (!refocus) return;
         const row = id === null ? null : rowOf(id);
