@@ -261,6 +261,10 @@ test('the page was loaded again or left while a save was on its way: the next sa
     held.go(); await first; await settle();
     assert.equal(saved().senderEmail, 'new-sender@example.test');
     assert.deepEqual([anna.value('sender-email'), anna.names(), anna.status()], ['new-sender@example.test', [], 'Saved. The mail server accepted the settings.'], 'the page shows what was saved');
+    const all = anna.ctx.fetch, reads = []; anna.ctx.fetch = (url, options) => { if (!options?.method && /email-config$/.test(url)) reads.push(url); return all(url, options); };
+    anna.type('smtp-user', 'kiosk two'); first = anna.save(); await settle(); held.go(); await first; await settle();
+    assert.deepEqual([saved().custom.user, reads.length], ['kiosk two', 0], 'only the save during which it was loaded again reads it once more');
+    anna.ctx.fetch = all;
     anna.type('sender-email', 'third@example.test');
     first = anna.save(); await settle();
     const real = anna.ctx.fetch; anna.ctx.fetch = async () => { throw new Error('no answer'); };
