@@ -222,6 +222,16 @@ const dashboardWidgets = (function () {
         pen.font = font + ' ' + getComputedStyle(document.body).fontFamily;
         return pen.measureText(text).width;
     }
+    // the first of these notes that fits whole into this width and height. A name longer than the whole line never fits
+    function noteThatFits(notes, width, height) {
+        const font = '400 12.5px', space = textWidth(' ', font);
+        return notes.find((note) => {
+            const wide = note.split(' ').map((part) => textWidth(part, font));
+            let lines = 1, used = 0;
+            wide.forEach((w) => { if (used && used + space + w > width) { lines += 1; used = w; } else used += (used ? space : 0) + w; });
+            return lines * 17 <= height && Math.max(...wide) <= width;
+        });
+    }
     // The rows of Needs you. In a large card (roomy) a title may take two lines, which makes only its own row higher. The count in the
     // title says how many need somebody, so a line says how many of them have no row. A lower card says it when that costs no row
     function needsRows(box, rows, roomy) {
@@ -547,10 +557,11 @@ const dashboardWidgets = (function () {
         },
         kiosk: {
             icon: 'monitor', tone: 'orange', page: 'server-schedule', needs: () => ['kiosk'], tellsSilence: true,
-            render: (it) => {
+            render: (it, box) => {
                 const entry = got('kiosk');
                 if (entry.status === 'loading') return say('Checking...');
-                let word = 'Not known', note = 'the status could not be read', dot = 'off', rows = '';
+                // notes: the whole sentence first, then shorter ones for a card that has no room for it
+                let word = 'Not known', notes = ['the status could not be read'], dot = 'off', rows = '';
                 if (entry.status === 'ok') {
                     // what the kiosk screens show: the kiosk server keeps running in off hours and after Close kiosk,
                     // while the kiosk page shows its closed screen (kiosk: the kiosk pages' own answer)
@@ -561,18 +572,29 @@ const dashboardWidgets = (function () {
                         : 'closed, and no policy opens it again';
                     word = !running ? 'Stopped' : open ? 'Open' : 'Closed';
                     // both are told: a planned closing does not explain a kiosk server that is down
-                    note = !running ? 'the kiosk server is not answering' + (kiosk.open === false ? ', and the kiosk is ' + closed : '') : open ? 'the kiosk page is open' : closed;
+                    const down = 'the kiosk server is not answering';
+                    notes = !running ? (kiosk.open === false ? [down + ', and the kiosk is ' + closed] : []).concat(down)
+                        : open ? ['the kiosk page is open'] : [closed].concat(kiosk.closedBy && !kiosk.byAdmin && !kiosk.opensAt ? 'closed, and no policy opens it again' : []);
                     dot = open ? 'on' : running ? 'off' : 'down';
                     rows = legend([['Kiosk server', running ? 'green' : 'red', running ? 'Online' : 'Offline'], ['Kiosk page', open ? 'green' : 'soft', open ? 'Open' : 'Closed']]);
                 }
                 if (silent('kiosk')) {
-                    note = 'the server gave no answer' + (entry.status === 'ok' ? ', the kiosk was ' + word.toLowerCase() + ' at ' + clock(entry.good).replace(' ', '\u00a0') : ''); // the time stays on one line
+                    const none = 'the server gave no answer';
+                    notes = (entry.status === 'ok' ? [none + ', the kiosk was ' + word.toLowerCase() + ' at ' + clock(entry.good).replace(' ', '\u00a0')] : []).concat(none); // the time stays on one line
                     word = 'Not known';
                     dot = 'off';
                     rows = '';
                 }
-                const lead = '<div class="wg-value is-word"><i class="wg-dot is-' + dot + '"></i>' + word + '</div><div class="wg-note">' + esc(note) + '</div>';
-                return it.size === 'S' || !rows ? lead : '<div class="wg-row"><div class="wg-col is-lead">' + lead + '</div><div class="wg-col">' + rows + '</div></div>';
+                // in a small card the word gets smaller when it would not stand on one line with its dot
+                const whole = 17 + textWidth(word, '750 30px'), wide = box.w - 34, long = it.size === 'S' && whole > wide;
+                // under the word, down to 6 px above the edge of the card
+                const high = box.h - CHROME + 3 - (!long ? 31 : 14 + textWidth(word, '750 20px') > wide ? 48 : 24);
+                const lead = (note) => '<div class="wg-value ' + (long ? 'is-text' : 'is-word') + '"><i class="wg-dot is-' + dot + '"></i>' + word + '</div><div class="wg-note"' + (note === notes[0] ? '' : ' title="' + esc(notes[0]) + '"') + '>' + esc(note) + '</div>';
+                // the two states stand beside the sentence only while the whole sentence fits there. Without them it has the width of the card
+                if (it.size !== 'S' && rows && noteThatFits([notes[0]], Math.max(wide * 0.42, whole), high)) {
+                    return '<div class="wg-row"><div class="wg-col is-lead">' + lead(notes[0]) + '</div><div class="wg-col">' + rows + '</div></div>';
+                }
+                return lead(noteThatFits(notes, wide, high) || notes[notes.length - 1]);
             }
         },
         needs: {

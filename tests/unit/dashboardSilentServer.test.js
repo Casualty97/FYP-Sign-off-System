@@ -21,7 +21,7 @@ function board() {
     class Signal { constructor() { this.aborted = false; this.ends = []; } end() { this.aborted = true; this.ends.forEach((f) => f()); } }
     const context = vm.createContext({
         window: { matchMedia: () => ({ matches: true }) }, console: { error() {}, debug() {} }, setTimeout, performance, uiIcon: () => '', formatPlannedTime: String,
-        escapeHtmlSafe: String, incidentAgoText: () => '', refreshMaintenanceDot: (force) => { assert.equal(force, true); p.header += 1; },
+        escapeHtmlSafe: String, incidentAgoText: () => '', document: { createElement: () => ({ getContext: () => null }) }, refreshMaintenanceDot: (force) => { assert.equal(force, true); p.header += 1; },
         AbortSignal: Object.assign(function () {}, { timeout: (ms) => { const s = new Signal(); p.waits.push(ms); p.limits.push(s); return s; } }),
         fetch: (url, { signal }) => {
             p.asked += 1;
