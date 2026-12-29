@@ -156,7 +156,7 @@ Before `app.new` becomes `app`, and before every rename of `app` in an update, i
 that folder runs any more. Windows would allow that rename, but the program would lose its files.
 
 In an update the kiosk is closed during this wait, so each of the two renames can make the closed time up to 2 minutes
-longer. Giving up earlier would cost more, because the previous version has to come back first. Nothing is written while it waits, so a
+longer. Giving up earlier would cost more, because the previous version has to come back first. No file of the kiosk changes while it waits, so a
 power cut in the wait is the same as one just before the rename, and the next run finishes the update.
 
 When a new install fails and `app.new` cannot be deleted either, the run says so, and the next `install.cmd` deletes it and begins again.

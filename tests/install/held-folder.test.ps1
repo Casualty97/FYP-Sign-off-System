@@ -96,7 +96,7 @@ try {
     New-Folder; $FolderWait = 10; $rounds.Clear()
     $open = [IO.File]::Open("$from\package.json", 'Open', 'Read', 'None')
     $end = Invoke-Move { param($Try) [void]$rounds.Add($Try); Start-Sleep -Seconds 4 }; $open.Dispose()
-    Test-That 'a slow step between two tries does not make the whole wait longer' ($end -like 'could not move*' -and $rounds.Count -ge 1 -and $rounds.Count -le 3) "$seconds s, after the tries $rounds"
+    Test-That 'a slow step between two tries does not make the whole wait longer, and the line is still said' ($end -like 'could not move*' -and $rounds.Count -ge 1 -and $rounds.Count -le 3 -and "$said" -like 'waiting until*') "$seconds s, after the tries $rounds, $said"
 
     New-Folder; $FolderWait = 120; $sleeps = 0
     $p = Start-Holder "$from\package.json" 60
