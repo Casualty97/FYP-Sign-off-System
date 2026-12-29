@@ -9,8 +9,8 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const FILE = fs.readFileSync(path.join(__dirname, '../../frontend/admin/js/dashboardWidgets.js'), 'utf8');
-// the width of one letter in each size of the card, as measured in the page
-const LETTER = { '400 12.5px Inter': 5.7, '750 30px Inter': 16, '750 20px Inter': 11.3 };
+// the width of one letter in each size of the card: the mean over a sentence, as measured in the page
+const LETTER = { '400 12.5px Inter': 5.5, '750 30px Inter': 16.9, '750 20px Inter': 11.7 };
 const BY = { open: false, closedBy: 'Weekend and holidays' }, HOURS = { open: false, opensAt: 'Tomorrow 8:00 am' };
 const AGAIN = 'no policy opens it again', BOTH = 'the kiosk server is not answering, and the kiosk is closed in off hours, opens tomorrow 8:00 am';
 
@@ -34,7 +34,7 @@ function roomBelow({ kind, word, note, beside }, w, h) {
     const big = kind === 'is-word', first = (big ? 17 : 14) + word.length * LETTER[big ? '750 30px Inter' : '750 20px Inter'], inside = w - 34;
     const wide = beside ? Math.max(inside * 0.42, first) : inside;
     let lines = 1, used = 0;
-    for (const part of note.split(' ')) { const long = part.length * 5.7; if (used && used + 5.7 + long > wide) { lines += 1; used = long; } else used += (used ? 5.7 : 0) + long; }
+    for (const part of note.split(' ')) { const long = part.length * 5.5; if (used && used + 5.5 + long > wide) { lines += 1; used = long; } else used += (used ? 5.5 : 0) + long; }
     // the padding, the title row, the word on one line or two, and the sentence
     return h - 48 - (big ? 31 : 24) * (first > inside ? 2 : 1) - 5 - lines * 17;
 }
@@ -42,8 +42,8 @@ const STATES = {
     open: [{ kiosk_running: true, kiosk: { open: true } }], hours: [{ kiosk_running: true, kiosk: HOURS }], admin: [{ kiosk_running: true, kiosk: { open: false, byAdmin: true } }], policy: [{ kiosk_running: true, kiosk: BY }],
     nothing: [{ kiosk_running: true, kiosk: { open: false } }], stopped: [{ kiosk_running: false, kiosk: { open: true } }], both: [{ kiosk_running: false, kiosk: HOURS }], silent: [{ kiosk_running: true, kiosk: { open: true } }, true], error: [null]
 };
-// the card on the board from 960 to 1920 px and on a phone: the wide one is two squares and the gap between them
-const SIDES = Array.from({ length: 110 }, (_, i) => 145 + i);
+// the card on the board from a window of 360 px (142 px a side) to 1920 px: the wide one is two squares and the gap between them
+const SIDES = Array.from({ length: 113 }, (_, i) => 142 + i);
 
 test('no state of the card is cut, small or wide, in a card of every width', async () => {
     let checked = 0;
@@ -58,7 +58,7 @@ test('no state of the card is cut, small or wide, in a card of every width', asy
             checked += 1;
         }
     }
-    assert.equal(checked, 9 * 110 * 2);
+    assert.equal(checked, 9 * 113 * 2);
 });
 
 test('the wide card always has the whole sentence, and the two states beside it while there is room', async () => {
