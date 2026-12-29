@@ -784,9 +784,9 @@ const dashboardWidgets = (function () {
             const since = T.tellsSilence && T.needs(it).some(silent) ? 0 : oldSince(T.needs(it));
             if (since) end = '<span class="wg-tag is-amber" title="The newest numbers could not be read">From ' + clock(since) + '</span>';
             // <Jun Kai start>
-            // beside this time a small card has no room for its name, so the time stands under the name there. The smallest
-            // cards have no room for the icon beside the time
-            if (since && box.w < 246) under = box.w < 170 ? ' is-under is-bare' : ' is-under';
+            // beside this time a small card has no room for its name, so the time stands under the name there. In a narrower
+            // card the icon stands small beside the name, and in the narrowest it has no room at all
+            if (since && box.w < 246) under = ' is-under' + (box.w < 141 ? ' is-bare' : box.w < 170 ? ' is-small' : '');
             // <Jun Kai end>
             body = T.render(it, box);
         } catch (error) {
