@@ -94,4 +94,10 @@ test('a number is right from its first frame: no script counts it up', () => {
     assert.doesNotMatch(widgets, /requestAnimationFrame|setInterval|nodeValue|countUp/);
     assert.doesNotMatch(script('dashboardBoard'), /countUp|data-count/);
 });
+
+test('one request checks all five steps, so one ring in the button turns and every step and part keeps its last result', () => {
+    assert.match(says('#mt-check.is-busy::before', 'animation'), /^mt-spin .* infinite$/);
+    assert.deepEqual(styles.filter((r) => r.on.some((s) => /\.mt-(step|node)\.is-busy/.test(s))).map((r) => r.head), []);
+    assert.equal(script('maintenance').split("toggle('is-busy'").length - 1, 1, 'only the button is marked');
+});
 // <Jun Kai end>

@@ -493,6 +493,7 @@ test('Check now ends after its time limit, and an answer that comes later is not
     await p.flush();
     const check = p.last(CHECK);
     assert.equal(p.id('mt-check').textContent, 'Checking');
+    assert.equal(p.id('mt-check-say').textContent, '', 'the line at the top says it already');
     // newer overviews find a fault while the check is still out
     await p.answers([[OVERVIEW, () => ({ success: true, overview: whole(p.t, 'db') })]]);
     await p.pass(44900);
@@ -502,6 +503,11 @@ test('Check now ends after its time limit, and an answer that comes later is not
     assert.deepEqual(p.notes, ['Check now gave no answer in 45 seconds. If the check still ends, the Maintenance page shows its result by itself.']);
     await check.answer({ success: true, run: {}, status: status(p.t - 44000) });
     assert.equal(p.head(), 'Visitors may not be able to sign off: the database does not answer.');
+    // while the line at the top names a fault, a screen reader still hears once that a check runs
+    p.run('mtCheckNow()');
+    assert.deepEqual([p.id('mt-check-say').textContent, p.id('mt-check').textContent], ['Checking the five steps now.', 'Checking']);
+    await p.last(CHECK).answer({ success: true, run: {}, status: status(p.t) });
+    assert.deepEqual([p.id('mt-check-say').textContent, p.id('mt-check').textContent], ['', 'Check now']);
 });
 
 test('the time limit of Check now is longer than the longest path check', () => {

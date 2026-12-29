@@ -247,7 +247,6 @@ function mtPaintSteps(cards) {
     cards.forEach((c) => {
         const el = E.step[c.key], key = c.s + '|' + c.text;
         if (!el) return;
-        el.classList.toggle('is-busy', mt.checking);
         if (el.title !== c.title) el.title = c.title;
         if (el.dataset.key === key) return;
         el.dataset.key = key;
@@ -339,6 +338,9 @@ function mtPaint() {
     const btn = document.getElementById('mt-check');
     btn.disabled = mt.checking;
     btn.textContent = mt.checking ? 'Checking' : 'Check now';
+    // for a screen reader: the band is read out by itself, but while it names a fault it does not say that a check started
+    if (mt.checking !== btn.classList.contains('is-busy')) document.getElementById('mt-check-say').textContent = mt.checking && !said.sub.includes('Checking the five steps') ? 'Checking the five steps now.' : '';
+    btn.classList.toggle('is-busy', mt.checking);
     mtPaintSteps(mtStepCards());
     // an answer with an error is an answer, also one to the PC readings, so then the admin server is not called "Not answering"
     const lost = silent && mt.failed && !mt.failStatus && !mt.liveStatus;
@@ -355,7 +357,6 @@ function mtPaint() {
         if (el.dataset.s !== n.s) el.dataset.s = n.s;
         // expected or unknown: a box no check watches, drawn apart from one a check saw
         if (n.k) el.dataset.k = n.k; else delete el.dataset.k;
-        el.classList.toggle('is-busy', mt.checking && !!MT_NODES[id].steps);
         el.classList.toggle('is-gone', !!n.gone);
         if (id === 'pc') { el.title = (!n.title ? '' : n.own ? n.title + ' ' : 'Disk: ' + n.title + '. ') + 'Click to see the server PC.'; return; }
         if (E.line[id].textContent !== n.line) E.line[id].textContent = n.line;

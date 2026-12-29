@@ -10553,6 +10553,9 @@ html[data-theme="dark"] { --mt-box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3); --mt-hw
 .mt-alerts-btn:hover, .mt-alerts-btn[aria-expanded="true"] { border-color: color-mix(in srgb, var(--wg-blue) 55%, transparent); color: var(--wg-blue); }
 .mt-alerts-btn:focus-visible { outline: 2px solid var(--l3-focus); outline-offset: 2px; }
 #mt-check { min-width: 104px; justify-content: center; }
+/* one request checks all five steps, so one ring in the button says it runs, and every step and part keeps its last result */
+#mt-check.is-busy { padding: 0 10px; }
+#mt-check.is-busy::before { content: ""; box-sizing: border-box; flex: 0 0 auto; width: 12px; height: 12px; border: 2px solid color-mix(in srgb, currentColor 35%, transparent); border-top-color: currentColor; border-radius: 50%; animation: mt-spin 0.9s linear infinite; }
 
 .mt-grid { display: grid; grid-template-columns: minmax(0, 1fr) var(--mt-side-w); gap: 14px; }
 .mt-side { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
@@ -10594,8 +10597,7 @@ html[data-theme="dark"] .mt-band-ic, html[data-theme="dark"] .mt-step-ic i { col
 .mt-step strong { display: block; font-size: 15px; font-weight: 650; line-height: 1.35; }
 .mt-step-line { display: block; font-size: 13px; line-height: 1.4; color: var(--wg-soft); font-variant-numeric: tabular-nums; }
 .mt-step[data-s="warn"] .mt-step-line, .mt-step[data-s="fail"] .mt-step-line { font-weight: 650; color: color-mix(in srgb, var(--c) 66%, var(--wg-ink)); }
-/* while a check runs, and while its walk goes from step to step in the live twin */
-.mt-step.is-busy .mt-step-ic i { background: var(--wg-blue); animation: mt-blink 0.9s ease-in-out infinite alternate; }
+/* while the walk of a check goes from step to step in the live twin */
 .mt-step.is-wait { opacity: 0.6; }
 .mt-step.is-now { border-color: color-mix(in srgb, var(--wg-violet) 60%, transparent); box-shadow: 0 0 0 4px color-mix(in srgb, var(--wg-violet) 14%, transparent); }
 
@@ -10641,8 +10643,6 @@ html[data-theme="dark"] .mt-band-ic, html[data-theme="dark"] .mt-step-ic i { col
 /* a box no check watches: dashed, so an expected state never looks like one a check saw */
 .mt-node[data-k] { border-style: dashed; box-shadow: none; }
 .mt-node[data-k="unknown"] { border-color: color-mix(in srgb, var(--wg-soft) 55%, transparent); }
-.mt-node.is-busy { --c: var(--wg-blue); border-color: color-mix(in srgb, var(--wg-blue) 65%, transparent); }
-.mt-node.is-busy .mt-n-ic::after { content: ""; position: absolute; inset: -3px; border: 2px solid color-mix(in srgb, var(--wg-blue) 24%, transparent); border-top-color: var(--wg-blue); border-radius: 50%; animation: mt-spin 0.7s linear infinite; }
 @keyframes mt-spin { to { transform: rotate(360deg); } }
 .mt-node.is-lit::after { content: ""; position: absolute; inset: -1px; border-radius: 12px; animation: mt-ring 0.75s ease-out; pointer-events: none; }
 @keyframes mt-ring { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--c) 60%, transparent); } 100% { box-shadow: 0 0 0 10px transparent; } }
@@ -11435,7 +11435,7 @@ dialog.rf-sheet.is-closing::backdrop { animation: rf-fade-out 0.15s ease-in forw
     .mt-file-body { grid-template-columns: minmax(0, 1fr); align-content: start; }
 }
 @media (prefers-reduced-motion: reduce) {
-    .mt-pill[data-s="checking"] i, .mt-pill[data-s="fixing"] i, .mt-node.is-busy .mt-n-ic::after, .mt-node.is-lit::after, .mt-status.is-new > i::after, .mt-row.is-new, .mt-fault, .mt-shade, .mt-file, dialog.rf-sheet[open], dialog.rf-sheet::backdrop { animation: none; }
+    .mt-pill[data-s="checking"] i, .mt-pill[data-s="fixing"] i, #mt-check.is-busy::before, .mt-node.is-lit::after, .mt-status.is-new > i::after, .mt-row.is-new, .mt-fault, .mt-shade, .mt-file, dialog.rf-sheet[open], dialog.rf-sheet::backdrop { animation: none; }
     .mt-looking i { animation-duration: 2s; }
     .mt-time, .mt-time .mt-lanes, .mt-time-tog svg { transition: none; }
 }
