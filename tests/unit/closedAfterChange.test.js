@@ -87,6 +87,7 @@ const CALM = [
     ['a day that ends earlier', { first: [week('08:00', '18:00')], saves: [['2027-01-08T15:05', [week('08:00', '17:00')]]], now: '2027-01-08T17:30' }, 'Mon 8:00 am', 'jane edited "Weekdays" in Operating Hours at 3:05 pm.'],
     ['the same after the old end of the day, when both lists say closed', { first: [week('08:00', '18:00')], saves: [['2027-01-08T15:05', [week('08:00', '17:00')]]], now: '2027-01-08T19:00' }, 'Mon 8:00 am', null],
     ['the same on the next working day', { first: [week('08:00', '18:00')], saves: [['2027-01-08T15:05', [week('08:00', '17:00')]]], now: '2027-01-11T17:30' }, 'Tue 8:00 am', null],
+    ['the same in the minute it closes on the next working day', { first: [week('08:00', '18:00')], saves: [['2027-01-08T15:05', [week('08:00', '17:00')]]], now: '2027-01-11T17:00' }, 'Tue 8:00 am', null],
     ['hours that begin later, on the next morning', { first: [week('08:00', '17:00')], saves: [['2027-01-06T15:00', [week('10:00', '19:00')]]], now: '2027-01-07T09:00' }, '10:00 am', 'jane edited "Weekdays" in Operating Hours on Wed 3:00 pm.'],
     ['a day taken out, on the first of those days', { first: [week('08:00', '17:00')], saves: [['2027-01-06T15:00', [week('08:00', '17:00', { days_of_week: [2, 3, 4, 5] })]]], now: '2027-01-08T10:00' }, 'Mon 8:00 am', 'jane edited "Weekdays" in Operating Hours on Wed 3:00 pm.'],
     ['a day taken out, a week later', { first: [week('08:00', '17:00')], saves: [['2027-01-06T15:00', [week('08:00', '17:00', { days_of_week: [2, 3, 4, 5] })]]], now: '2027-01-15T10:00' }, 'Mon 8:00 am', null],
@@ -252,7 +253,9 @@ function pressing(seen, { check, yes = [true, true, true] }) {
     page.set({ ask: async (options) => { asked.push(said({ ...options, still: Boolean(options.still) })); return yes[asked.length - 1]; }, answer: async (change) => { n += 1; return JSON.parse(JSON.stringify(check(n, change))); },
         send: async (url, options) => { sent.push([url, options.method]); return { change: { at: iso(seen.now), who: 'jane' } }; }, tell: (text) => told.push(text) });
     page.run('var realCheck = policyCheck; uiConfirm = ask; policyCheck = answer; incidentsFetch = send; showNotification = tell; mtPaint = () => {}; mtCheckNow = () => {}; miShowPart("kiosk");');
-    return { page, asked, sent, told, press: () => page.run(`miAskRestore('${seen.change.id}')`) };
+    return { page, asked, sent, told, keep: () => page.run(`miPolicyDo('keep', '${seen.change.id}')`),
+        // a click on the button of the card. ran: what the click started
+        press: () => page.run(`(() => { let ran; const real = miAskRestore; miAskRestore = (id) => (ran = real(id)); try { miAct({ target: { closest: () => ({ dataset: { act: 'policy-undo', id: '${seen.change.id}' } }) } }); } finally { miAskRestore = real; } return ran; })()`) };
 }
 
 test('"Restore previous settings" asks first and says exactly what goes and what the kiosk does then', async () => {
@@ -287,6 +290,7 @@ test('it asks again when the restore would do something else by the time of the 
     assert.deepEqual([two.asked.length, two.sent.length], [2, 1]);
     assert.match(two.asked[0].message, /This opens the kiosk now\./);
     assert.match(two.asked[1].message, /The kiosk stays closed now\. It opens again Tomorrow 8:00 am\./);
+    assert.doesNotMatch(two.asked[1].message, /outside the hours/, 'only when it opens the kiosk now');
 });
 
 test('after a restore the page says whether the kiosk is open or when it opens', () => {
@@ -342,6 +346,22 @@ test('Recent activity and the panel for a database that does not answer know tha
         const local = said(page.run("(() => { const v = mtVerdict(); return maintenanceLocal.band(v, mtBandExtra(v), null, 'down'); })()"));
         assert.deepEqual([local.text, local.lead], ['The database is not reachable.', text], 'nobody can sign off now anyway');
     }
+});
+
+test('in off hours the button of the band belongs to a fault that is open, and the line about the change stays', () => {
+    const page = pageOf(world(CALM[0][1])), fault = { id: 31, detector: 'spike', kind: 'high', subject: 'cpu', status: 'open', severity: 'warning', title: 'CPU higher than usual: 84%', evidence: { metric: 'cpu', value: 84 }, opened_at: iso(t('2027-01-04T17:50').getTime()), last_seen_at: iso(t('2027-01-04T18:05').getTime()) };
+    page.set({ list: [fault] });
+    const seen = said(page.run('incidentsList = list; (() => { const v = mtVerdict(), extra = mtBandExtra(v), act = mtBandAct(v, extra); return [v.s, extra.pill, extra.sub, act && act.act, act && String(act.inc)]; })()'));
+    assert.deepEqual([seen[0], seen[1], seen[3], seen[4]], ['meant', 'Fault open', 'show-fault', '31']);
+    assert.match(seen[2], /^jane added/);
+});
+
+test('after Keep the page asks the server again, so the header and the band turn grey together', async () => {
+    const one = pressing(world(STUCKS[0][1]), { check: () => null }), loaded = [];
+    one.page.set({ load: (what) => loaded.push(what), kept: async () => ({ kept: { by: 'jane', at: iso(0) } }) });
+    one.page.run('mtLoad = load; incidentsFetch = kept;');
+    await one.keep();
+    assert.deepEqual([loaded, one.asked], [['overview'], []]);
 });
 
 test('a kiosk server that does not answer stands beside it', () => {

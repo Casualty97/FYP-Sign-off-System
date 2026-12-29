@@ -1478,8 +1478,9 @@ async function miPolicyDo(kind, id) {
         mi.policy.doing = null;
         mi.policy.at = 0;
     }
-    // the kiosk opens straight away after an Undo, so the path is checked again for the band and the map
-    if (kind === 'undo') mtCheckNow(); else mtPaint();
+    // the kiosk opens straight away after an Undo, so the path is checked again for the band and the map. After Keep the server
+    // no longer calls it a fault
+    if (kind === 'undo') mtCheckNow(); else { mtPaint(); mtLoad('overview'); }
     miPolicyLoad();
 }
 
