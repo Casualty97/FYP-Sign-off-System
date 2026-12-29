@@ -200,6 +200,7 @@ test('an email that failed comes first, and what helps the leaf stands on the li
     // no email can be sent, or the email went out: the leaf keeps its place at the top
     assert.deepEqual([told({ ...behind, email: { ...failed, stored: false } }), told({ ...behind, email: {} })], ['Saved, but the wall has not loaded the leaf yet, and the email failed' + LOOK, 'Saved, but the wall has not loaded the leaf yet' + LOOK]);
     assert.ok(!both({ ...behind, email: {} })[2].includes('Look at the wall'), 'not twice');
+    assert.equal(told({ ...behind, email: none }), 'Saved, but the wall has not loaded the leaf yet' + LOOK + ' | Send the email', 'nobody knows that an email is missing');
     page.role = was;
 });
 
