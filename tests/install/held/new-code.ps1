@@ -41,7 +41,7 @@ if ($Case -eq 'forever') {
     $h = Hold "$root\app.new\package.json" "$root\app.new\backend\.env"
     $p = Start-Process powershell.exe -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "$newer\installer\Install-Kiosk.ps1", '-InstallDir', $root, '-NonInteractive' -WindowStyle Hidden -PassThru
     $clock = [Diagnostics.Stopwatch]::StartNew(); $line = $null
-    while (-not $line -and $clock.Elapsed.TotalMinutes -lt 12 -and -not $p.HasExited) { Start-Sleep -Milliseconds 500; $line = Get-ChildItem "$root\data\logs" -Filter *.log | Select-String -SimpleMatch 'waiting until' | Select-Object -First 1 }
+    while (-not $line -and $clock.Elapsed.TotalMinutes -lt 12 -and -not $p.HasExited) { Start-Sleep -Milliseconds 500; $line = Get-ChildItem "$root\data\logs", "$env:TEMP\rp-xperience-kiosk" -Filter *.log -ErrorAction SilentlyContinue | Select-String -SimpleMatch 'waiting until' | Select-Object -First 1 }
     Start-Sleep -Seconds 5
     & taskkill.exe /f /t /pid $p.Id | Out-Null; Get-Process mysqld, node -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
     Say "$($line.Line)"
