@@ -142,7 +142,7 @@ function pending({ now = new Date(), file = FILE, current = null, work = {}, mod
     if (is.opensAt && !openBy(change.before, now)) return null;
     const saved = new Date(change.at), shut = closedSince(all, now), again = shut > saved; // the hours closed it after the save
     if (is.opensAt && !isNews(change, again ? shut : saved)) return null;
-    const cause = is.opensAt ? change : closedBySave(all, (before) => { const was = by(before); return was.open || was.opensAt; });
+    const cause = closedBySave(all, (before) => { const was = by(before); return was.open || was.opensAt; });
     const { at, who, summary: did } = cause || change, switched = Date.parse(modeSince()) || 0, since = shut && new Date(Math.max(shut, switched));
     // not compared with the save itself: the clock of the PC can be set back behind it
     const kept = change.kept && Date.parse(change.kept.at) >= Math.max(switched, again ? shut : 0) ? change.kept : null;
