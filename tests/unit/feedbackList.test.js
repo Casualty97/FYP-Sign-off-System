@@ -318,7 +318,8 @@ for (const key of ['feedback', 'archive']) {
             page.calls.at(-1).answer({ success: true, feedback: [{ ...some[0], question_answers, rating_sure }] }); await done;
             page.run(`${key}View.open(1)`);
             const [typed, answers] = [/Typed feedback<\/h4>([^]*?)<\/section>/, /Questions and answers<\/h4>([^]*?)<\/section>/].map((part) => words(part.exec(side.innerHTML)[1]));
-            return { row: words(/col-typed">([^]*?)<\/td>/.exec(page.el(`${key}-table-body`).innerHTML)[1]), typed, answers };
+            const [, why, cell] = /col-typed"( title="An older kiosk page [^"]*")?>([^]*?)<\/td>/.exec(page.el(`${key}-table-body`).innerHTML);
+            return { row: words(cell), why: Boolean(why), typed, answers };
         };
         for (const [answers, sure, row, typed] of [
             [[rate('4')], 1, 'Rated 4 of 5 1 answer', 'Rated 4 of 5'],
@@ -335,18 +336,20 @@ for (const key of ['feedback', 'archive']) {
             [[old('4')], 1, '4 1 answer', '4'], // nothing says that it is a rating
             [[rate('')], 1, 'No typed feedback 1 answer', 'No typed feedback'],
             [[], 0, 'No typed feedback', 'No typed feedback'],
-            [[rate('4'), rate('2')], 0, 'Rating not sure 2 answers', 'Rating not sure'],
-            [[rate('1'), text('Fun')], 0, 'Fun 2 answers, rating not sure', 'Fun']
+            [[rate('4')], 0, 'Rated 4 of 5? 1 answer', 'Rated 4 of 5?'],
+            [[rate('4'), rate('2')], 0, 'Lowest rating 2 of 5? 2 answers', 'Lowest rating 2 of 5?'],
+            [[rate('7'), rate('2')], 0, '2 ratings 2 answers', '2 ratings'],
+            [[rate('1'), text('Fun')], 0, 'Fun 2 answers, rated 1 of 5?', 'Fun']
         ]) {
             const seen = await show(answers, sure);
-            assert.deepEqual([seen.row, seen.typed, /not sure/i.test(seen.answers)], [row, typed, /not sure/.test(row)], JSON.stringify(answers));
+            assert.deepEqual([seen.row, seen.typed, /not sure/.test(seen.answers), seen.why], [row, typed, !sure && answers.some((one) => one.question_type === 'rating'), /\?/.test(row)], JSON.stringify(answers));
         }
         assert.equal((await show([rate('1'), text('Fun')], 1)).answers, 'Q Rated 1 of 5 Q Fun');
-        assert.equal((await show([rate('1'), text('Fun')], 0)).answers, 'Q Not sure: 1 of 5 An older kiosk page could send the rating of the visitor before, and nothing shows that this sign off came from a newer page. Q Fun');
+        assert.equal((await show([rate('1'), text('Fun')], 0)).answers, 'Q Rated 1 of 5 (not sure) An older kiosk page could send the rating of the visitor before, and nothing shows that this sign off came from a newer page. Q Fun');
         assert.equal((await show([rate('4<b>')], 1)).answers, 'Q Rated 4&lt;b>');
         assert.equal((await show([rate(''), rate(' ')], 0)).answers, 'Q No answer Q No answer');
         // a server that says nothing about it, or something else than yes
-        for (const sure of [undefined, null, 0, '0', '', 'yes']) assert.equal((await show([rate('4')], sure)).row, 'Rating not sure 1 answer', String(sure));
+        for (const sure of [undefined, null, 0, '0', '', 'yes']) assert.equal((await show([rate('4')], sure)).row, 'Rated 4 of 5? 1 answer', String(sure));
     });
 }
 

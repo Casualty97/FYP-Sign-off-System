@@ -75,13 +75,14 @@ const submissionRatings = (feedback) => (Array.isArray(feedback.question_answers
 const submissionRatingSure = (feedback) => Number(feedback.rating_sure) === 1;
 const SUBMISSION_NOT_SURE = 'An older kiosk page could send the rating of the visitor before, and nothing shows that this sign off came from a newer page.';
 
-// "Rated 4 of 5", or '' without a rating. A sign off with more than one rating names the lowest, never a sum
+// "Rated 4 of 5", or '' without a rating. A sign off with more than one rating names the lowest, never a sum. A rating that
+// is not sure keeps its number and gets a question mark: "Rated 4 of 5?". Longer words made the rows higher at 1366 px
 function submissionRating(feedback) {
     const given = submissionRatings(feedback);
     if (!given.length) return '';
-    if (!submissionRatingSure(feedback)) return 'Rating not sure';
-    if (given.length === 1) return `Rated ${submissionRated(given[0])}`;
-    return given.every(submissionOnScale) ? `Lowest rating ${submissionRated(given.sort()[0])}` : `${given.length} ratings`;
+    if (given.length > 1 && !given.every(submissionOnScale)) return `${given.length} ratings`;
+    const words = given.length === 1 ? `Rated ${submissionRated(given[0])}` : `Lowest rating ${submissionRated(given.sort()[0])}`;
+    return submissionRatingSure(feedback) ? words : `${words}?`;
 }
 
 // "2 answers", and the rating behind it when the row shows something else: "2 answers, rated 1 of 5"
@@ -263,7 +264,7 @@ function makeSubmissionList(cfg) {
             ${tick}<td class="col-visitor"><span class="ui-who"><span class="ui-avatar" style="--ui-hue: ${SUBMISSION_AVATAR_HUES[id % SUBMISSION_AVATAR_HUES.length]}" aria-hidden="true">${escapeHtmlSafe(submissionInitials(name))}</span><span class="ui-who-text"><b title="${escapeHtmlSafe(name)}">${escapeHtmlSafe(name)}</b>${emailLine(feedback)}</span></span></td>
             <td class="ui-num col-visits">${Number(feedback.visits) || 1}</td>
             <td class="fb-wrap col-pledge">${pledge ? `<span class="ui-clamp">${escapeHtmlSafe(pledge)}</span>` : '<span class="ui-muted">No pledge</span>'}</td>
-            <td class="fb-wrap col-typed">${typed ? `<span class="ui-clamp">${escapeHtmlSafe(typed)}</span>` : '<span class="ui-muted">No typed feedback</span>'}${answers ? `<button type="button" class="ui-link" data-fb-answers>${escapeHtmlSafe(submissionAnswerCount(feedback, answers, typed))}</button>` : ''}</td>
+            <td class="fb-wrap col-typed"${submissionRating(feedback).endsWith('?') ? ` title="${SUBMISSION_NOT_SURE}"` : ''}>${typed ? `<span class="ui-clamp">${escapeHtmlSafe(typed)}</span>` : '<span class="ui-muted">No typed feedback</span>'}${answers ? `<button type="button" class="ui-link" data-fb-answers>${escapeHtmlSafe(submissionAnswerCount(feedback, answers, typed))}</button>` : ''}</td>
             <td class="col-kept">${submissionKeptBadge(feedback)}</td>
             <td class="col-photos"><span class="ui-thumbs">${submissionThumb(feedback, 'raw')}${submissionThumb(feedback, 'processed')}</span></td>
             <td class="ui-time fb-date-cell col-date" title="Feedback ${id}, ${escapeHtmlSafe(submissionDateText(feedback, true))}">${escapeHtmlSafe(submissionDateText(feedback))}${id === typedNumber ? `<br><b>Feedback ${id}</b>` : ''}</td>
@@ -331,7 +332,7 @@ function makeSubmissionList(cfg) {
                 ? `<button type="button" class="ui-link" onclick="translateAdminTextToEnglish('${p}-answer-${n}', '${p}-answer-english-${n}', this)">Translate to English</button><div class="ui-text fb-translated" id="${p}-answer-english-${n}" aria-live="polite"></div>`
                 : '';
             const rated = type === 'rating' ? submissionRated(String(value || '').trim()) : null, sure = submissionRatingSure(feedback);
-            const shown = rated ? `${sure ? 'Rated' : 'Not sure:'} ${escapeHtmlSafe(rated)}` : value && rated === null ? formatAnswer(String(value), type) : '<em>No answer</em>';
+            const shown = rated ? `Rated ${escapeHtmlSafe(rated)}${sure ? '' : ' (not sure)'}` : value && rated === null ? formatAnswer(String(value), type) : '<em>No answer</em>';
             const why = rated && !sure ? `<small>${SUBMISSION_NOT_SURE}</small>` : '';
             return `<li><small>${escapeHtmlSafe((answer && answer.question_text) || `Question ${n + 1}`)}</small><span id="${p}-answer-${n}">${shown}</span>${why}${translate}</li>`;
         }).join('');
