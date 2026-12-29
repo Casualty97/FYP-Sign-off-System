@@ -76,9 +76,9 @@ const maintenanceVerdict = (() => {
     const closer = (o) => (byAdmin(o) ? 'an admin' : 'Operating Hours');
     const closedText = (o) => 'The kiosk is closed by ' + closer(o) + '.';
     // Operating Hours close the kiosk, no policy opens it again, and nobody said that this is meant (readiness.js noOpening): a
-    // fault, and not normal off hours
+    // fault, and not normal off hours. A start screen that only needs a look (the certificate of the server) does not hide it
     const NO_OPENING = 'The kiosk is closed, and no policy opens it again.';
-    const noOpening = (o) => { const s = stepOf(o, 'start'); return closedNow(o) && openFrom(o, s).noOpening === true; };
+    const noOpening = (o) => { const s = stepOf(o, 'start'); return !!s && ['ok', 'warn'].includes(s.state) && openFrom(o, s).noOpening === true; };
     // the step the verdict is about: the first that failed, else the first that needs a look
     const worstStep = (o) => stepsOf(o).find((x) => x.state === 'down') || stepsOf(o).find((x) => x.state === 'warn') || null;
 
@@ -205,8 +205,9 @@ const maintenanceVerdict = (() => {
             Object.assign(v, { s: 'off', pill: 'Not checked', icon: 'clock' });
         } else if (o.state !== 'down' && noOpening(o)) {
             // nobody can sign off until somebody changes the hours, so this comes before a mail account that does not work
+            const step = worstStep(o);
             v = { s: 'warn', shut: true, alone: true, pill: 'Closed', icon: 'alert', text: NO_OPENING, dot: 'Needs a look: kiosk closed',
-                sub: 'Visitors see the closed screen until Operating Hours changes. ' + (o.state === 'warn' ? stepText(o, worstStep(o)) + ' ' : '') + checkedPart(o, now) };
+                sub: 'Visitors see the closed screen until Operating Hours changes. ' + (o.state === 'warn' ? (step && step.key === 'start' ? STEP.start.warn : stepText(o, step)) + ' ' : '') + checkedPart(o, now) };
         } else if (o.state === 'down' || o.state === 'warn') {
             const step = worstStep(o), info = step && STEP[step.key], down = o.state === 'down';
             const text = stepText(o, step);
@@ -440,7 +441,7 @@ const maintenanceVerdict = (() => {
         else if (kc && kc.status === 'ok') out.kiosk = { s: 'ok', line: openKnown ? 'Open now' : 'Running', title: kc.summary || '' };
         else if (kc && kc.status === 'warn') out.kiosk = { s: 'warn', line: 'Needs a look', title: kc.summary || '' };
         else out.kiosk = { s: 'idle', line: openKnown ? 'Open now' : 'Not checked', title: '' };
-        if (out.kiosk.s !== 'fail' && closedNow(o)) { const at = opensAt(o), today = now || Date.now(), shut = noOpening(o); out.kiosk = { s: shut ? 'warn' : 'closed', line: at ? 'Opens ' + when(at, today) : 'Closed now', title: 'Closed by ' + closer(o) + (at ? ' until ' + when(at, today) : shut ? ', and no policy opens it again' : '') }; }
+        if (out.kiosk.s !== 'fail' && (closedNow(o) || noOpening(o))) { const at = opensAt(o), today = now || Date.now(), shut = noOpening(o); out.kiosk = { s: shut ? 'warn' : 'closed', line: at ? 'Opens ' + when(at, today) : 'Closed now', title: 'Closed by ' + closer(o) + (at ? ' until ' + when(at, today) : shut ? ', and no policy opens it again' : '') }; }
         if (out.kiosk.s !== 'fail' && kioskDown) out.kiosk = { s: 'fail', line: 'Fault open', title: '' };
         // photos go onto the disk of the server PC and not into the database
         const saving = stepOf(o, 'save'), photosFail = !!saving && noPhoto(saving);

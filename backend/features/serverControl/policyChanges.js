@@ -103,6 +103,16 @@ function closedSince(all, now) {
     return null;
 }
 
+// The save after which no policy opens the kiosk any more: the newest one with a list before it that still would, now or later. A
+// save after it that only gave a policy another name is not the one. null when no save that is kept did it
+function closedBySave(all, opens) {
+    for (let i = all.length - 1; i >= 0; i--) {
+        if (opens(all[i].before)) return all[i];
+        if (i && !same(all[i - 1].after, all[i].before)) return null;
+    }
+    return null;
+}
+
 // The first time that a change closes the kiosk at a time it used to be open, the change is the news. The next time these
 // are just the hours. began: when the kiosk closed this time
 function isNews(change, began) {
@@ -114,25 +124,30 @@ function isNews(change, began) {
 // For the page: the newest save, while the kiosk is closed by it. That is worked out when the page asks, not at the save, so
 // a Stop policy that starts later counts once it starts, and a close that ended shows nothing.
 //   opensAt  the next opening. With one these are normal off hours, and the change is only told while it is news: null after that
-//   null     no policy opens the kiosk again: the fault. helps: whether the list before the save would open it, now or later
+//   null     no policy opens the kiosk again: the fault. Then at, who and summary are the save that took the last opening away,
+//            also when a newer one came after it. known: false when no save that is kept did, then they are the newest one
+//   id       always the newest save, the one that Undo and Keep are about. helps: whether it is the one named, so Undo helps
 //   since    when the kiosk closed, null when that is not known
-//   kept     who said that it is meant. In the fault only an answer given after the kiosk closed counts
-// opts.work goes to openState.work (the tests give it the mode and the environment). modeSince: when the mode was last
-// saved, because the policies of before did not close anything then.
+//   kept     who said that it is meant. An answer from before this closing does not count
+// opts.work goes to openState.work (the tests give it the mode and the environment). modeSince: when the mode was
+// switched, because the policies of before did not close anything then.
 function pending({ now = new Date(), file = FILE, current = null, work = {}, modeSince = () => control.readModeConfig().last_updated } = {}) {
     const all = readAll(file), change = all[all.length - 1];
     if (!change || change.undoneBy) return null;
     const list = current || control.readSchedulesConfig().schedules;
     if (!same(list, change.after)) return null;
     const by = (policyList) => openState.work({ ...work, now, readPolicies: () => policyList });
-    const is = by(list), was = by(change.before);
+    const is = by(list);
     if (is.open || is.byAdmin) return null;
-    const at = new Date(change.at), closed = switches(list, at, new Date(now.getTime() + 1)).filter((c) => !c.on).pop(), began = closed ? closed.at : at;
-    if (is.opensAt && !(was.open && isNews(change, began))) return null;
-    const shut = closedSince(all, now), since = shut && new Date(Math.max(shut, Date.parse(modeSince()) || 0));
-    const kept = change.kept && (is.opensAt || Date.parse(change.kept.at) >= began) ? change.kept : null;
-    return { id: change.id, at: change.at, who: change.who, summary: change.summary, kept,
-        opensAt: is.opensAt, since: since && since <= now ? since.toISOString() : null, helps: was.open || Boolean(was.opensAt) };
+    if (is.opensAt && !openBy(change.before, now)) return null;
+    const saved = new Date(change.at), shut = closedSince(all, now), again = shut > saved; // the hours closed it after the save
+    if (is.opensAt && !isNews(change, again ? shut : saved)) return null;
+    const cause = is.opensAt ? change : closedBySave(all, (before) => { const was = by(before); return was.open || was.opensAt; });
+    const { at, who, summary: did } = cause || change, switched = Date.parse(modeSince()) || 0, since = shut && new Date(Math.max(shut, switched));
+    // not compared with the save itself: the clock of the PC can be set back behind it
+    const kept = change.kept && Date.parse(change.kept.at) >= Math.max(switched, again ? shut : 0) ? change.kept : null;
+    return { id: change.id, at, who, summary: did, known: Boolean(cause), kept,
+        opensAt: is.opensAt, since: since && since <= now ? since.toISOString() : null, helps: cause === change };
 }
 
 // for the page after an Undo: { at, who } while the newest change is an Undo of the past 10 minutes, and what the kiosk does now
@@ -166,14 +181,17 @@ function undoable(id, schedules, file = FILE) {
     return { change };
 }
 
-// Undo: the list before the save goes back, only while this save is still the newest and nothing changed since. note: the
-// policies are back, but the list of changes does not say so
-function undo(id, who, { file = FILE, at = Date.now() } = {}) {
+// Undo: the list before the save goes back, only while this save is still the newest and nothing changed since. Not over the
+// answer of another System Admin, which the page of this one may not show yet. note: the policies are back, but the list of
+// changes does not say so
+function undo(id, who, { file = FILE, at = Date.now(), ...opts } = {}) {
     let change;
     try {
         const config = control.policiesToChange(), found = undoable(id, config.schedules, file);
         if (found.error) return found;
         change = found.change;
+        const { kept } = (change.kept && pending({ ...opts, file, now: new Date(at) })) || {};
+        if (kept) return { status: 409, error: `Nothing was changed, because ${kept.by} pressed "Keep it closed" in the meantime.` };
         control.writeSchedulesConfig({ ...config, schedules: copy(change.before) });
     } catch (error) {
         return { status: error.status || 500, error: error.forStaff || 'The policies could not be saved.' };

@@ -13,6 +13,7 @@ process.env.TZ = 'Asia/Singapore'; // the policies count in the zone of the PC
 const DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'closed-after-change-'));
 process.env.SCHEDULE_CONFIG_PATH = path.join(DIR, 'kiosk-schedules.json');
 process.env.POLICY_CHANGES_PATH = path.join(DIR, 'policy-changes.json');
+Object.assign(require('../../backend/core/paths'), { dataFile: (name) => path.join(DIR, name), DATA: DIR });
 const control = require('../../backend/features/serverControl/control');
 const openState = require('../../backend/features/serverControl/openState');
 const policies = require('../../backend/features/serverControl/policies');
@@ -256,7 +257,7 @@ function pressing(seen, { check, yes = [true, true, true] }) {
     const page = pageOf(seen), asked = [], sent = [], told = [];
     page.run(fs.readFileSync(path.join(JS, 'serverControl.js'), 'utf8'));
     let n = 0;
-    page.set({ ask: async (options) => { asked.push(said({ ...options, still: Boolean(options.still) })); return yes[asked.length - 1]; }, answer: async (change) => { n += 1; return JSON.parse(JSON.stringify(check(n, change))); },
+    page.set({ ask: async (options) => { asked.push(said({ ...options, still: Boolean(options.still) })); return yes[asked.length - 1]; }, answer: async (change) => { n += 1; return JSON.parse(JSON.stringify(await check(n, change))); },
         send: async (url, options) => { sent.push([url, options.method]); return { change: { at: iso(seen.now), who: 'jane' } }; }, tell: (text) => told.push(text) });
     page.run('var realCheck = policyCheck; uiConfirm = ask; policyCheck = answer; incidentsFetch = send; showNotification = tell; mtPaint = () => {}; mtCheckNow = () => {}; miShowPart("kiosk");');
     return { page, asked, sent, told, keep: () => page.run(`miPolicyDo('keep', '${seen.change.id}')`),
@@ -455,6 +456,151 @@ test('an account that is no System Admin reads who changed the hours, without a 
         assert.match(card.body, /A System Admin can/);
         assert.match(card.body, /jane added/);
     }
+});
+
+test('the fault names the save after which nothing opened the kiosk any more, also when somebody saved again after it', () => {
+    const endless = [['2027-01-05T10:00', [stop(), ...EVERY], 'ben'], ['2027-01-05T10:05', [stop({ schedule_name: 'New Year' }), ...EVERY], 'jane']];
+    const named = (seen) => look(seen).band.sub.replace(/&quot;/g, '"');
+    const seen = world({ first: EVERY, saves: endless, now: '2027-01-05T10:10' });
+    assert.equal(named(seen), 'ben added "Holiday" in Operating Hours at 10:00 am.');
+    assert.match(look(seen).card.body, /What was found Changed: ben added &quot;Holiday&quot;/);
+    assert.deepEqual([seen.change.id, seen.change.helps, seen.change.known], [seen.id, false, true], 'Undo and Keep stay with the newest save');
+    // the hours closed it at 5 pm as on every day. The save at 6 pm took the next opening away, and not the save that made the hours
+    const evening = world({ first: [], saves: [['2027-01-04T12:00', EVERY], ['2027-01-05T18:00', [day('2027-01-04')], 'ben'], ['2027-01-05T18:05', [day('2027-01-04', { schedule_name: 'Old' })], 'kim']], now: '2027-01-05T19:00' });
+    assert.deepEqual([evening.change.who, evening.change.since], ['ben', t('2027-01-05T17:00').toISOString()]);
+    // the day of the policy was still to come when it got another name
+    assert.equal(world({ first: EVERY, saves: [['2027-01-12T10:00', OVER], ['2027-01-13T12:00', [day('2027-01-13', { schedule_name: 'Test' })], 'ben']], now: '2027-01-14T10:00' }).change.who, 'jane');
+    // no save that is kept did it, or one between them is missing: it only tells of the last change
+    const older = { first: [stop()], saves: [['2027-01-05T10:05', [stop({ schedule_name: 'New Year' })]]], now: '2027-01-05T10:10' };
+    assert.equal(named(world(older)), 'Last change: jane edited "New Year" in Operating Hours at 10:05 am.');
+    assert.match(look(world(older)).card.body, /What was found Last change: jane edited/);
+    world({ first: EVERY, saves: [...endless, ['2027-01-05T10:07', [stop({ schedule_name: 'Feast' }), ...EVERY], 'kim']], now: '2027-01-05T10:10' });
+    const log = JSON.parse(fs.readFileSync(changes.FILE, 'utf8'));
+    log.changes.splice(1, 1);
+    fs.writeFileSync(changes.FILE, JSON.stringify(log));
+    const gap = changes.pending(seen.opts);
+    assert.deepEqual([gap.who, gap.known, gap.helps], ['kim', false, false]);
+    // an account without the right only reads of a restore when there is one
+    const staff = (at) => look(world(at), { role: 'IT_staff' }).card.body;
+    assert.match(staff(STUCKS[0][1]), /A System Admin can restore the previous settings or keep the kiosk closed\./);
+    assert.match(staff({ first: EVERY, saves: endless, now: '2027-01-05T10:10' }), /A System Admin can change Operating Hours or keep the kiosk closed\./);
+});
+
+test('"Keep it closed" does not count for a closing after the mode was switched, and counts when the clock was set back', () => {
+    const at = { saves: [['2026-12-30T10:00', [day('2026-12-29')]]], keep: '2026-12-30T18:00', now: '2027-01-25T10:05' };
+    assert.equal(look(world(at)).header[0], 'meant');
+    const again = world({ ...at, modeAt: '2027-01-25T10:00' }), { band, header, box } = look(again); // manual mode from 4 January on, and automatic again
+    assert.deepEqual([band.s, band.text, header[0], box[0], again.change.kept], ['warn', STUCK, 'warn', 'warn', null]);
+    assert.equal(changes.keep(again.id, 'ben', { ...again.opts, at: again.now }).kept.by, 'ben', 'and it can be answered again');
+    assert.equal(world({ ...at, modeAt: '2026-12-30T17:00' }).change.kept.by, 'jane', 'switched before the answer');
+    const back = world({ first: EVERY, saves: [['2027-01-05T10:00', [stop(), ...EVERY]]], keep: '2027-01-05T09:06', now: '2027-01-05T09:07' });
+    assert.deepEqual([back.change.kept.by, look(back).header[0]], ['jane', 'meant']);
+});
+
+test('the time of the mode is the time it was switched, not the one of the same mode saved again or of Close kiosk', (t) => {
+    t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2027, 0, 25, 2) });
+    const since = () => control.readModeConfig().last_updated, first = iso(Date.now());
+    control.writeModeConfig({ mode: 'manual', updated_by: 'jane' });
+    assert.equal(since(), first);
+    t.mock.timers.tick(20 * MIN);
+    control.writeModeConfig({ mode: 'manual', updated_by: 'ben' });
+    control.setKioskClosed('jane');
+    control.setKioskClosed(null);
+    assert.deepEqual([since(), control.readModeConfig().updated_by], [first, 'ben']);
+    control.writeModeConfig({ mode: 'auto', updated_by: 'ben' });
+    assert.equal(since(), iso(Date.now()));
+});
+
+test('a normal evening long after the last change does not count through all the days since then', (t) => {
+    const at = { first: [week('08:00', '18:00')], saves: [['2026-01-08T15:05', [week('08:00', '17:00')]]], now: '2027-01-12T22:00' }, seen = world(at), real = policies.transitions, days = [];
+    t.mock.method(policies, 'transitions', (list, from, to) => { days.push((to - from) / 86400000); return real(list, from, to); });
+    assert.equal(changes.pending(seen.opts), null);
+    assert.ok(Math.max(0, ...days) < 40, `${Math.max(...days)} days at once`);
+    // the check of this test: between the old and the new end of the day it has to look
+    changes.pending({ ...seen.opts, now: new Date('2027-01-12T17:30:00+08:00') });
+    assert.ok(Math.max(...days) > 300);
+});
+
+test('a start screen that only needs a look does not hide a kiosk that no policy opens again, and one that failed does', () => {
+    const stuck = world(STUCKS[0][1]), step = (state, summary) => ({ state, steps: { start: { state, summary, detail: null } } });
+    const old = look(stuck, step('warn', "The server's own certificate failed the check (CERT_HAS_EXPIRED)"));
+    assert.deepEqual([old.band.text, old.header, old.box, old.card.policy], [STUCK, ['warn', 'Needs a look: kiosk closed', STUCK], ['warn', 'Closed now', 'Closed by Operating Hours, and no policy opens it again'], true]);
+    assert.match(old.page.run('maintenanceVerdict.verdict(o)').sub, /^Visitors see the closed screen until Operating Hours changes\. The certificate of the start screen failed the check\. Checked/);
+    const down = look(stuck, step('down', 'No answer: ECONNREFUSED'));
+    assert.deepEqual([down.header.slice(0, 2), down.box.slice(0, 2)], [['fault', 'Fault: Start screen'], ['ok', 'Running']]);
+    const calm = look(world(CALM[0][1]), step('warn', 'x'));
+    assert.deepEqual([calm.header[1], calm.box[1]], ['Needs a look: Start screen', 'Running'], 'normal off hours: as before');
+});
+
+test('one press is one question, also while the server is slow, and after Cancel nothing goes out', async () => {
+    const seen = world(CALM[0][1]), answers = [], slow = () => new Promise((done) => answers.push(() => done(undoCheck(seen)))), settle = () => new Promise((done) => setImmediate(done));
+    const one = pressing(seen, { check: slow, yes: [false, true] });
+    const both = [one.press(), one.press()];
+    await settle();
+    assert.equal(answers.length, 1, 'the second press asks the server nothing');
+    answers[0]();
+    await Promise.all(both);
+    assert.deepEqual([one.asked.length, one.asked[0].wait, one.sent, one.told], [1, 500, [], []]);
+    // and the button works again after Cancel, and after an error
+    one.page.run('const real = policyCheck; policyCheck = async () => { throw new Error("x"); };');
+    await assert.rejects(one.press());
+    one.page.run('policyCheck = real');
+    const next = one.press();
+    await settle();
+    answers[1]();
+    await settle();
+    answers[2]();
+    await next;
+    assert.deepEqual([one.asked.length, one.sent.length], [2, 1]);
+});
+
+test('a change that another System Admin kept in the meantime is not restored, and the page says who kept it', async () => {
+    const at = STUCKS[0][1], seen = world(at), KEPT = 'Nothing was changed, because ben pressed "Keep it closed" in the meantime.';
+    const kept = 'mi.policy.change = { ...mi.policy.change, kept: { by: "ben", at: "2027-01-14T01:59:00Z" } };';
+    // the page knows it already: while the question stands there, or while the first answer was on its way
+    const open = pressing(seen, { check: () => undoCheck(seen) });
+    open.page.run(`const askNow = uiConfirm; uiConfirm = async (options) => { const yes = await askNow(options); ${kept} return yes; };`);
+    await open.press();
+    assert.deepEqual([open.asked.length, open.sent, open.told], [1, [], [KEPT]]);
+    const early = pressing(seen, { check: () => { early.page.run(kept); return undoCheck(seen); } });
+    await early.press();
+    assert.deepEqual([early.asked, early.sent, early.told], [[], [], [KEPT]], 'no question about it');
+    // the page asks every 10 seconds, so the server looks as well
+    assert.equal(changes.keep(seen.id, 'ben', { ...seen.opts, at: seen.now }).status, 200);
+    assert.deepEqual(changes.undo(seen.id, 'jane', { ...seen.opts, at: seen.now + 2000 }), { status: 409, error: KEPT });
+    assert.deepEqual(control.readSchedulesConfig().schedules, OVER, 'nothing was written');
+    // an answer that does not count any more stops nobody
+    const old = world({ saves: [['2027-01-11T18:00', OVER]], keep: '2027-01-11T18:05', now: at.now });
+    assert.equal(changes.undo(old.id, 'jane', { ...old.opts, at: old.now }).status, 200);
+});
+
+test('while a restore runs both buttons are off, and after it the page shows the answer of the server and checks the path again', async () => {
+    const seen = world(STUCKS[0][1]), one = pressing(seen, { check: () => undoCheck(seen) }), checked = [], undone = { at: iso(seen.now), who: 'jane', open: false, opensAt: iso(seen.now + 60 * MIN) };
+    let off = null;
+    const buttons = () => { one.page.run("miPolicyView(document.getElementById('mt-fault'))"); return (one.page.parts['mt-f-body'].innerHTML.match(/<button[^>]*data-act="policy-(undo|keep)"[^>]*>/g) || []).map((b) => / disabled>/.test(b)); };
+    assert.deepEqual(buttons(), [false, false]);
+    one.page.run('mi.policy.doing = "keep"');
+    assert.deepEqual(buttons(), [true, true]);
+    one.page.run('mi.policy.doing = null');
+    const calm = pressing(world(CALM[0][1]), { check: () => null });
+    calm.page.run("mi.policy.doing = 'keep'; miPolicyView(document.getElementById('mt-fault'))");
+    assert.match(calm.page.parts['mt-f-body'].innerHTML, /data-act="policy-undo"[^>]* disabled>/);
+    one.page.set({ back: async () => { off = one.page.run('mi.policy.doing'); return { change: { at: iso(0), who: 'x' }, undone }; }, again: () => checked.push(1) });
+    one.page.run('incidentsFetch = back; mtCheckNow = again;');
+    await one.press();
+    assert.deepEqual([off, said(one.page.run('mi.policy.undone')), one.page.run('mi.policy.change'), checked.length], ['undo', undone, null, 1]);
+    buttons();
+    assert.match(words(one.page.parts['mt-f-body'].innerHTML), /the kiosk opens 11:00 am/);
+});
+
+test('the question names the order when the order is all that comes back, and a kept change opens no card', async () => {
+    const a = week('08:00', '17:00'), b = stop({ schedule_type: 'weekly', days_of_week: [2] }), seen = world({ first: [a, b], saves: [['2027-01-04T10:00', [b, a]]], now: '2027-01-04T10:01' });
+    const one = pressing(seen, { check: () => undoCheck(seen), yes: [false] });
+    await one.press();
+    assert.equal(one.asked[0].message.split('\n\n')[1], 'The policies go back to the order they had.');
+    const page = pageOf(world({ ...STUCKS[0][1], keep: '2027-01-14T09:00' }));
+    page.run('mi.policy.shownId = null; mi.policyOn = false; mi.faultId = mi.part = mi.step = mi.fileId = null; miPolicyAutoShow()');
+    assert.equal(page.run('mi.policyOn'), false);
 });
 
 test('half a year of evenings: the page never calls off hours with a next opening a fault', () => {

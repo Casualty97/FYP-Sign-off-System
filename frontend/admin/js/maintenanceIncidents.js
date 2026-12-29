@@ -986,7 +986,7 @@ function miPolicyView(fault) {
     miText(P.title, back && !shut ? 'The kiosk is open again.' : back || kept ? 'The kiosk is closed by Operating Hours.' : maintenanceVerdict.NO_OPENING);
     miText(P.sub, back ? 'Restored ' + miAt(back.at) + '.' : c.since ? 'Closed since ' + miWhen(c.since) + '.' : '');
     const last = mt.overview && !mt.failed && mt.overview.state === 'ok' ? mt.overview.readiness : null, checked = !!last && !last.noAnswer.some((m) => m.step !== 'mail');
-    const opens = shut && back.opensAt ? miWhen(back.opensAt) : '';
+    const opens = shut && back.opensAt ? miWhen(back.opensAt) : '', helps = !c || c.helps !== false; // not: the list before the newest save would not open the kiosk either
     const rows = shut ? [['off', 'Visitors see the closed screen' + (opens ? ' until ' + opens : '') + '.']] : back ? [['ok', 'Visitors no longer see the closed screen.']]
         : kept ? [['off', 'Visitors see the closed screen until Operating Hours opens the kiosk again.']]
             : [['bad', 'Visitors see the closed screen.'], ['off', 'Nothing reopens it until Operating Hours changes.'], ...(checked ? [miSignOffRow()] : [])];
@@ -994,15 +994,14 @@ function miPolicyView(fault) {
     if (back) act = '<div class="mt-do" data-s="done"><p><b>Previous settings restored ' + miEsc(miAt(back.at)) + '</b> by ' + miEsc(back.who) + '. Operating Hours are as they were before the change, and the kiosk ' + (!shut ? 'is open' : opens ? 'opens ' + miEsc(opens) : 'is closed') + '.</p></div>';
     else if (kept) act = '<div class="mt-do" data-s="done"><p><b>Kept</b> by ' + miEsc(kept.by) + ' ' + miEsc(miAt(kept.at)) + '. The kiosk stays closed by Operating Hours.</p></div>';
     else if (undoing) act = '<div class="mt-do"><p>Restoring the previous settings. The visitor path is checked once more after that.</p></div>';
-    else if (sessionStorage.getItem('userRole') !== 'system_admin') act = '<div class="mt-do"><p>A System Admin can restore the previous settings or keep the kiosk closed.</p></div>';
+    else if (sessionStorage.getItem('userRole') !== 'system_admin') act = '<div class="mt-do"><p>A System Admin can ' + (helps ? 'restore the previous settings' : 'change Operating Hours') + ' or keep the kiosk closed.</p></div>';
     else {
-        // the list before the save would not open the kiosk either, so putting it back is no way out
-        const dis = mi.policy.doing ? ' disabled' : '', helps = c.helps !== false;
-        act = '<div class="mt-do"><p class="mt-go-q">Was the kiosk closed on purpose?</p><p class="mt-go-why">If nobody meant to close it, ' + (helps ? 'restore the previous settings and the kiosk opens again.' : 'switch on or add an Active policy on Operating Hours.') + '</p><div class="mt-btns">' +
+        const dis = mi.policy.doing ? ' disabled' : '';
+        act = '<div class="mt-do"><p class="mt-go-q">Was the kiosk closed on purpose?</p><p class="mt-go-why">If nobody meant to close it, ' + (helps ? 'restore the previous settings and the kiosk opens again.' : 'change the policies on Operating Hours.') + '</p><div class="mt-btns">' +
             (helps ? miRestoreButton(c, ' is-main') : '<button type="button" class="mt-btn is-main" data-act="hours">Open Operating Hours</button>') +
             '<button type="button" class="mt-btn" data-act="policy-keep" data-id="' + miEsc(c.id) + '"' + dis + '>Keep it closed</button></div></div>';
     }
-    const flag = c ? '<div class="mt-flag"><span><b>Changed:</b> ' + miEsc(miPolicySays(c)) + '</span></div>' : '';
+    const flag = c ? '<div class="mt-flag"><span><b>' + (c.known === false ? 'Last change' : 'Changed') + ':</b> ' + miEsc(miPolicySays(c)) + '</span></div>' : '';
     miSet(P.body, miEffectHtml(rows) + '<div class="mt-todo"><div class="mt-go"><p class="mt-go-k">' + (back || kept ? 'What happened' : undoing ? 'Being restored' : 'Your next step') + '</p>' + act + '</div></div>' +
         '<div class="mt-known">' + (flag ? '<h4>What was found</h4>' + flag : '') + '</div>');
     miSet(P.foot, '<div class="mt-foot-links"><button type="button" class="ui-link" data-act="hours">Open Operating Hours</button></div>');
@@ -1423,7 +1422,7 @@ function miPolicyBand(v) {
             sub: miEsc(c.kept.by) + ' kept the change ' + miAt(c.kept.at) + '. The kiosk stays closed by Operating Hours.' };
     }
     const sub = mi.policy.doing === 'undo' ? 'Restoring the previous settings. The visitor path is checked once more after that.'
-        : miEsc(miPolicySays(c)) + '.';
+        : (c.known === false ? 'Last change: ' : '') + miEsc(miPolicySays(c)) + '.'; // known: that save closed it
     return { text: maintenanceVerdict.NO_OPENING, pill: 'Closed', tone: 'warn', sub };
 }
 
@@ -1450,13 +1449,18 @@ function miRestoreSays(c, check) {
     return [miPolicySays(c) + '.', lines.join('\n'), policyEffect(check) + outside].filter(Boolean).join('\n\n');
 }
 
-// it takes away what somebody typed, so it asks first
+// It takes away what somebody typed, so it asks first. One press is one question, also while the answer of the server takes long:
+// after Cancel nothing may go out. When the page shows something else by then, or somebody kept the change, nothing is asked
 async function miAskRestore(id) {
-    const c = mi.policy.change, still = () => incidentsPageOpen() && mi.policyOn;
-    if (mi.policy.doing || !c || String(c.id) !== String(id)) return;
-    if (!(await policyConfirmClose({ kind: 'undo', id: c.id }, { title: 'Restore the previous settings?', confirmText: 'Restore previous settings', still }, (check) => miRestoreSays(c, check)))) return;
-    if (still()) await miPolicyDo('undo', id);
-    else showNotification('Nothing was changed, because the page does not show this change any more.', 'warning');
+    const c = mi.policy.change, kept = () => mi.policy.change && mi.policy.change.kept, still = () => incidentsPageOpen() && mi.policyOn && !kept();
+    if (mi.policy.asking || mi.policy.doing || !c || String(c.id) !== String(id)) return;
+    mi.policy.asking = true;
+    try {
+        let told = '';
+        if (!(await policyConfirmClose({ kind: 'undo', id: c.id }, { title: 'Restore the previous settings?', confirmText: 'Restore previous settings', still, wait: 500 }, (check) => (told = still() ? miRestoreSays(c, check) : told)))) return;
+        if (still()) await miPolicyDo('undo', id);
+        else showNotification('Nothing was changed, because ' + (kept() ? kept().by + ' pressed "Keep it closed" in the meantime.' : 'the page does not show this change any more.'), 'warning');
+    } finally { mi.policy.asking = false; }
 }
 
 async function miPolicyDo(kind, id) {
