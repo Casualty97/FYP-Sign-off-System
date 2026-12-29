@@ -41,5 +41,11 @@ function tooManyParts(bytes) {
 // one of the four kinds a Lost & Found report may bring, by its first bytes
 const isPicture = (bytes) => isPngOrJpeg(bytes) || isGif(bytes) || (bytes.toString('latin1', 0, 4) === 'RIFF' && bytes.toString('latin1', 8, 12) === 'WEBP');
 
-module.exports = { plainName, insideUploads, isPngOrJpeg, isGif, isPicture, tooManyParts };
+// The most MB that a picture of the visitor page may have. The page takes a photo file up to the size in Kiosk Settings and
+// sends PNGs that it makes of it, and those can be larger than the file: 4.7 MB became 6.2 MB, so Submit refused a photo that
+// the page had accepted. Twice the setting has room for all of them: 8.4 MB is the most that the page can make (1600 x 1600
+// with every pixel random), and the setting is never below 5 (features/parameters/visitorPage.js).
+const pageMadeMb = (rules) => 2 * (Number(rules.maxPhotoFileSizeMb) || 5);
+
+module.exports = { plainName, insideUploads, isPngOrJpeg, isGif, isPicture, tooManyParts, pageMadeMb };
 // <Jun Kai end>
