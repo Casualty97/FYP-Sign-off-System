@@ -239,6 +239,8 @@ test('"Send the email again": one question, one email, and what became of it', a
     assert.doesNotMatch(sheet() + line(), /Look at the login|Send/, 'nothing can be sent any more, so nothing comes before it');
     await press(200, { success: false, error: 'x', why: null, said: null, next: null });
     assert.deepEqual(show(NOW), [LEFT, TRIED.trim()], 'no reason is known: only what the server says');
+    rf.mails.clear(); told({ email: { ...failed, why: 'refused' } }); page.rfResend(); say(true); await settle(); answer(200, { success: false, why: null }); await settle();
+    assert.equal(sheet(), LEFT + ' First look on the Mail Account page whether the login works now.', 'what comes before it is still the one of the first try');
     // what the server says by now comes first: the failed try is in the Audit Logs, also after the page was loaded again
     const BACK = TRY + ' Staff tried to send it at 10:17 am, but nothing confirmed that it went out.', server = (tried) => { rf.now.email = emailNow(facts({ email: { ...failed, tried } })); page.rfPaintSheet(); return line(); };
     await press(200, { success: false, refused: false, error: 'x' });
