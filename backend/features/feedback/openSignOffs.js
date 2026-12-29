@@ -14,7 +14,7 @@
 // A sign off that was saved like every other one is known for 15 minutes too, because its answer can get lost on the way to
 // the tablet. Here only the mark counts that the page makes when the last check opens (nextVisitor.js): nothing can be changed
 // while it stays open, so the same mark is the same sign off, also without a name. The words are compared all the same.
-// Another person with the same email has another mark. 1000 are kept at most, about 12 MB, and the oldest one goes first.
+// Another person with the same email has another mark. 1000 are kept at most, less than 3 MB, and the oldest one goes first.
 // <Jun Kai start>
 const crypto = require('crypto');
 const fs = require('fs');
@@ -56,29 +56,37 @@ function savedWith(mark, userData) {
     return entry && entry.words === signOffOf(userData) ? entry : null;
 }
 
+function forget(mark, entry) {
+    clearTimeout(entry.end); // it would hold the entry until then
+    if (saved.get(mark) === entry) saved.delete(mark);
+}
+
 // Called in the line of saves, right after the save was confirmed. An extra like the passport (recentSignOff.js): when it
 // fails, the sign off is saved and answered all the same, and a second tap reads what the daily limit says
 function keep(userData, mark, result) {
     if (!mark) return;
     try {
-        const entry = { words: signOffOf(userData), visitorNumber: userData.visitorNumber ?? undefined, trace: traceContext.current(), commit: { feedbackId: result.feedbackId } };
+        const entry = { words: signOffOf(userData), visitorNumber: userData.visitorNumber ?? undefined, trace: traceContext.current(), commit: { feedbackId: result.feedbackId }, saveId: result.saveId };
         saved.set(mark, entry);
-        if (saved.size > MAX_SAVED) saved.delete(saved.keys().next().value);
-        setTimeout(() => { if (saved.get(mark) === entry) saved.delete(mark); }, KEPT_MS).unref();
+        if (saved.size > MAX_SAVED) forget(...saved.entries().next().value);
+        entry.end = setTimeout(() => forget(mark, entry), KEPT_MS);
+        entry.end.unref();
         result.kept = entry;
     } catch (error) { console.warn('A second tap of this sign off will not be known:', error.message); }
 }
 
 const RECORD_SQL = 'SELECT email_sent, photo_path, processed_photo_path FROM feedback WHERE id = ?';
+const STILL_SQL = 'SELECT metadata FROM feedback WHERE id = ?'; // it holds the saveId: an emptied table gives the same numbers again
 
 // Looks now how the first try of this visitor ended. Called before the line of saves, so that nobody else waits for
 // the answer. Gives { entry, answer } for firstTry(), or null when there is no first try. One that was saved can only be
-// gone because staff deleted it
+// gone because staff deleted it, and then this visitor can have tapped again since, without an answer of the COMMIT
 async function askAgain(userData, mark, get) {
     const before = savedWith(mark, userData);
     if (before) {
-        const answer = await new Promise((resolve) => { get(RECORD_SQL, [before.commit.feedbackId], (error, row) => resolve(error ? null : row ? 'saved' : 'not-saved')); });
-        return { entry: before, before, answer };
+        const answer = await new Promise((resolve) => { get(STILL_SQL, [before.commit.feedbackId], (error, row) => resolve(error ? null : String(row?.metadata).includes(before.saveId) ? 'saved' : 'not-saved')); });
+        if (answer !== 'not-saved') return { entry: before, before, answer };
+        forget(mark, before);
     }
     const entry = open.size ? open.get(hashesOf(userData).visitor) : null;
     return entry ? { entry, answer: await entry.commit.look() } : null;
@@ -106,10 +114,14 @@ function firstTry(userData, asked, mark) {
     return { feedbackId: entry.commit.feedbackId, visitorNumber: entry.visitorNumber, entry, anybody: !sure && !before };
 }
 
-// True for the first answer that says "saved": only that one tells the walls and sends the email. kept: from keep()
-function firstThanks({ entry, kept = entry }) {
-    if (kept?.thanked) return false;
-    if (kept) kept.thanked = true;
+// True for the first answer that says "saved": only that one tells the walls and sends the email. A later one promises an
+// email when that one did, because staff can switch the emails on or off meanwhile. kept: from keep()
+function firstThanks({ entry, kept = entry }, { data }) {
+    if (kept?.thanked) {
+        if (data) Object.assign(data, kept.email);
+        return false;
+    }
+    if (kept) Object.assign(kept, { thanked: true, email: data && { emailQueued: data.emailQueued, emailQueuedMessage: data.emailQueuedMessage, combinedEmailQueued: data.combinedEmailQueued } });
     return true;
 }
 

@@ -775,7 +775,7 @@ router.post('/submit-feedback', requestLimit.kioskForms, async (req, res) => {
             delete responseData.data;
         }
         // <Jun Kai end>
-        if (!openSignOffs.firstThanks(result)) return res.json(responseData); // <Jun Kai/> one more tap: the walls and the email are done
+        if (!openSignOffs.firstThanks(result, responseData)) return res.json(responseData); // <Jun Kai/> one more tap: the walls and the email are done
         // The save is committed before the kiosk shows success.
         res.json(responseData);
         console.debug(`✅ Feedback saved and response sent in ${Date.now() - startTime}ms`);

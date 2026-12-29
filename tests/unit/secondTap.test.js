@@ -17,7 +17,7 @@ for (const name of ['log', 'warn', 'error', 'debug']) console[name] = (...args) 
 const TABLET = '192.168.50.77';
 const EMAIL = 'siti@example.com';
 const TOMORROW = 'This email has already submitted 1 feedback form today. Please try again tomorrow.';
-const RECORD = /^SELECT email_sent, photo_path/;
+const RECORD = /^SELECT (metadata|email_sent, photo_path)/;
 const newMark = () => crypto.randomBytes(16).toString('hex');
 
 const kiosks = [];
@@ -30,11 +30,12 @@ function open({ limit = 1, tracing = true, needsName = true } = {}) {
     kiosks.push(kiosk);
     Object.assign(kiosk, { table: [], told: 0, before: 0, reads: 0, unreadable: false });
     require.cache[require.resolve('../../backend/features/tree/routes.js')].exports.nudgeTreeScreens = () => { kiosk.told++; };
-    kiosk.answer = (sql) => {
+    kiosk.answer = (sql, params) => {
         if (/SUM\(record_count\)/.test(sql)) return [{ count: kiosk.before + kiosk.records.size }];
         if (/FROM users/.test(sql)) return kiosk.records.size ? [{ id: 7, name: 'Siti', email_encrypted: kiosk.auth.encryptEmail(EMAIL), visit_count: 1 }] : [];
         if (/COUNT\(\*\) AS count/.test(sql)) return [{ count: kiosk.records.size }];
         if (RECORD.test(sql)) { kiosk.reads++; if (kiosk.unreadable) return Object.assign(new Error('gone'), { code: 'ECONNRESET' }); }
+        if (/^SELECT metadata FROM feedback/.test(sql)) return kiosk.records.has(params[0]) ? [{ metadata: kiosk.metadata.get(params[0]) }] : [];
         return undefined;
     };
     const store = {
@@ -99,6 +100,14 @@ test('the same person on a second tablet never gets the answer of the first save
     }
 });
 
+test('a mark that is no text never costs the sign off', async () => {
+    for (const mark of [{ toString: 1 }, [newMark()], 7, null, true]) {
+        const kiosk = open();
+        assert.equal((await tap(kiosk, mark)).status, 200, JSON.stringify(mark));
+        refused(await tap(kiosk, mark));
+    }
+});
+
 test('a mark that the page cannot have made is none', async () => {
     const kiosk = open();
     for (const odd of ['', 'x', 'A'.repeat(32), newMark() + '0', [newMark()], { a: 1 }, 7, null, true, '__proto__']) {
@@ -141,6 +150,55 @@ test('staff deleted the sign off before the second tap: nobody is thanked for it
     assert.deepEqual([status, body.success, counts(kiosk)], [200, true, [2, 2, 2]]);
     assert.equal((await tap(kiosk, mark)).status, 200);
     assert.deepEqual(counts(kiosk), [2, 2, 2], 'from now on the new one is the first');
+});
+
+// one commit without an answer, and MySQL is away until the visitor has read that nobody could check
+const loseCommit = async (kiosk, ...given) => {
+    kiosk.onCommit = (answer) => { kiosk.onCommit = null; answer(Object.assign(new Error('Connection lost'), { code: 'PROTOCOL_CONNECTION_LOST', fatal: true })); };
+    kiosk.away = true;
+    kiosk.look = () => new Error('connect ECONNREFUSED');
+    assert.match((await tap(kiosk, ...given)).body.message, /could not check/);
+    kiosk.away = false;
+    kiosk.look = (id, metadata) => [{ metadata }];
+};
+
+test('staff deleted the sign off, and nobody could check the save of the second tap: the third one gets its thank you', async () => {
+    for (const limit of [1, 0]) {
+        const kiosk = open({ limit }), mark = newMark();
+        await tap(kiosk, mark);
+        kiosk.records.clear();
+        await loseCommit(kiosk, mark);
+        for (const { status } of await Promise.all([tap(kiosk, mark), tap(kiosk, mark)])) assert.equal(status, 200);
+        assert.deepEqual([kiosk.records.size, counts(kiosk)], [1, [2, 2, 2]], `limit ${limit}`);
+    }
+});
+
+test('the table was emptied and its numbers start again: the record of somebody else is not the one of the first tap', async () => {
+    const kiosk = open({ limit: 0 }), mark = newMark();
+    await tap(kiosk, mark);
+    const [id] = kiosk.records.keys();
+    kiosk.metadata.set(id, JSON.stringify({ saveId: crypto.randomUUID() })); // the visitor who has this number now
+    assert.deepEqual([(await tap(kiosk, mark)).status, kiosk.commits], [200, 2]);
+    // staff changed the record meanwhile, and MySQL or a script wrote it with spaces
+    const latest = [...kiosk.records.keys()].pop();
+    kiosk.metadata.set(latest, JSON.stringify({ ...JSON.parse(kiosk.metadata.get(latest)), pledgeStatus: 'approved' }, null, 2));
+    assert.deepEqual([(await tap(kiosk, mark)).status, kiosk.commits], [200, 2]);
+});
+
+test('staff switch the emails on or off between the two taps: the second answer promises what the first one did', async () => {
+    for (const [first, then] of [[false, true], [true, false]]) {
+        const kiosk = open(), mark = newMark(), flags = kiosk.config.featureFlags;
+        const emails = (on) => Object.assign(flags, { thankYouEmailEnabled: on, badgeEmailEnabled: on });
+        emails(first);
+        const one = await tap(kiosk, mark);
+        assert.equal(one.body.data.emailQueued, first);
+        const row = JSON.stringify(kiosk.table);
+        emails(then);
+        const { submittedAt, ...data } = (await tap(kiosk, mark)).body.data, { submittedAt: before, ...same } = one.body.data;
+        assert.ok(submittedAt >= before);
+        assert.deepEqual([data, kiosk.mails.length, JSON.stringify(kiosk.table)], [same, first ? 1 : 0, row]);
+        emails(true);
+    }
 });
 
 test('the record cannot be read: the visitor reads that it could not be checked, never "saved" and never "try again"', async () => {
@@ -215,6 +273,16 @@ test('it is forgotten after 15 minutes, and 1000 are kept at most: then a second
     assert.equal(many.commits, 4);
 });
 
+test('a sign off that had to go before its 15 minutes leaves nothing behind that waits for their end', async (t) => {
+    const plain = setTimeout, stop = clearTimeout, waiting = new Set();
+    t.mock.method(global, 'setTimeout', (work, ms, ...rest) => { if (ms !== 15 * 60 * 1000) return plain(work, ms, ...rest); const timer = { unref() {} }; waiting.add(timer); return timer; });
+    t.mock.method(global, 'clearTimeout', (timer) => (waiting.delete(timer) ? undefined : stop(timer)));
+    open();
+    const openSignOffs = require('../../backend/features/feedback/openSignOffs');
+    for (let i = 0; i < 1500; i++) openSignOffs.keep({ name: 'V' + i }, newMark(), { feedbackId: 1000 + i });
+    assert.equal(waiting.size, 1000);
+});
+
 test('the 15 minutes end while a second tap waits in the line of saves: it still gets the answer of the first one', async (t) => {
     const plain = setTimeout, ends = [];
     t.mock.method(global, 'setTimeout', (work, ms, ...rest) => (ms === 15 * 60 * 1000 ? { unref() { ends.push(work); } } : plain(work, ms, ...rest)));
@@ -235,12 +303,7 @@ test('the 15 minutes end while a second tap waits in the line of saves: it still
 
 test('a sign off with other words after one that could not be checked: its second tap gets its own answer', async () => {
     const kiosk = open({ limit: 0 }), mark = newMark(), other = { answers: { 2: 'something else' } };
-    kiosk.onCommit = (answer) => { kiosk.onCommit = null; answer(Object.assign(new Error('Connection lost'), { code: 'PROTOCOL_CONNECTION_LOST', fatal: true })); };
-    kiosk.away = true;
-    kiosk.look = () => new Error('connect ECONNREFUSED');
-    assert.match((await tap(kiosk, newMark())).body.message, /could not check/);
-    kiosk.away = false;
-    kiosk.look = (id, metadata) => [{ metadata }];
+    await loseCommit(kiosk, newMark());
     const second = await tap(kiosk, mark, other);
     assert.deepEqual([second.status, second.body.data.visitorNumber, kiosk.commits], [200, 2, 2]);
     kiosk.look = null; // MySQL answers no question about the first one any more
