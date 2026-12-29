@@ -443,6 +443,55 @@ test('a thank you page that cannot be drawn to its end still ends the sending an
     assert.equal(page.shown(), 'start');
 });
 
+test('once the sign off is saved, a part of the thank you page that fails is left out, and nothing asks to send it again', async () => {
+    const PARTS = ['showFlowPage', 'setupBadgeReward', 'setupCelebrationMoment', 'setupVisitorMilestone', 'setupJourneyPassport', 'setupKeepsakeDownload', 'setRpBearMood', 'signOffSent'];
+    const saves = (page) => page.requests.filter(({ url }) => url.endsWith('/submit-feedback')).map(({ options }) => JSON.parse(options.body).userData.name).join();
+    for (const bad of [null, ...PARTS]) {
+        for (const how of ['throw new Error("odd answer")', 'return Promise.reject(new Error("odd answer"))']) {
+            const page = openPage(), button = page.get('#confirmation-page .consent-button');
+            button.innerHTML = 'Submit';
+            page.answer = async () => ({ ok: true, json: async () => ({ success: true, data: {} }) });
+            // each part writes down that it ran. The bad one fails after the save only, as with an answer it cannot read
+            page.ran = [];
+            for (const name of PARTS) {
+                page.run(`{ const step = ${name}; ${name} = (...given_) => { if (given.saving) { given.ran.push('${name}'); if ('${name}' === ${JSON.stringify(bad)}) { ${how} } } return ${['showFlowPage', 'signOffSent'].includes(name) ? 'step(...given_)' : 'undefined'}; }; }`);
+            }
+            page.run("userData.name = 'Visitor A'; showFlowPage('confirmation-page'); finalSubmit()");
+            page.saving = true;
+            await settle();
+            const label = `${bad} ${how}`, opened = bad !== 'showFlowPage';
+            assert.deepEqual([...new Set(page.ran)].sort(), [...PARTS].sort(), `${label}: every other part ran`);
+            assert.deepEqual([page.get('confirmation-form-alert').textContent, page.shown()], ['', opened ? 'thankyou-page' : 'confirmation-page'], label);
+            if (!opened) assert.deepEqual([button.disabled, button.innerHTML === 'Submit'], [true, false], 'the button of a sign off that is saved stays off');
+            page.saving = false;
+            page.run('finalSubmit()'); // a tap while the page slides away
+            await settle();
+            assert.equal(saves(page), 'Visitor A', `${label}: sent once`);
+            // the page goes back to the start by itself, and the next visitor has a normal button
+            await page.pass(10 * 60000 + 1000);
+            assert.deepEqual([page.shown(), button.innerHTML, button.disabled, page.run("document.body.classList.contains('submitting-feedback')")], ['start', 'Submit', false, false], label);
+            page.run("userData.name = 'Visitor B'; showFlowPage('confirmation-page'); finalSubmit()");
+            await settle();
+            assert.deepEqual([saves(page), page.shown()], ['Visitor A,Visitor B', 'thankyou-page'], label);
+        }
+    }
+});
+
+test('a sign off that is not saved gives the button back with its reason, as before', async () => {
+    for (const [answer, reason] of [[{ success: false, message: 'The email is not right.' }, 'The email is not right.'], [{ success: false, errors: [{ message: 'one' }, { message: 'two' }] }, 'one\ntwo'], [null, 'the connection broke']]) {
+        const page = openPage(), button = page.get('#confirmation-page .consent-button');
+        button.innerHTML = 'Submit';
+        page.answer = async (url) => { if (!answer && url.endsWith('/submit-feedback')) throw new Error('the connection broke'); return { ok: true, json: async () => answer || { success: true } }; };
+        page.run("userData.name = 'Visitor A'; showFlowPage('confirmation-page'); finalSubmit()");
+        await settle();
+        assert.deepEqual([page.shown(), page.get('confirmation-form-alert').textContent, button.innerHTML, button.disabled], ['confirmation-page', reason, 'Submit', false]);
+        page.answer = async () => ({ ok: true, json: async () => ({ success: true, data: {} }) });
+        page.run("['setupCelebrationMoment', 'setupVisitorMilestone', 'setupJourneyPassport'].forEach((name) => { window[name] = () => {}; }); finalSubmit()");
+        await settle();
+        assert.equal(page.shown(), 'thankyou-page', 'and the next press sends it');
+    }
+});
+
 test('the start page is there at once, also when the server does not answer, with or without the QR code as before', async () => {
     for (const [saved, shown, hidden] of [[true, 'land-page-qrcode', 'land-page-no-qrcode'], [false, 'land-page-no-qrcode', 'land-page-qrcode'], [null, 'land-page-no-qrcode', 'land-page-qrcode']]) {
         const page = openPage();

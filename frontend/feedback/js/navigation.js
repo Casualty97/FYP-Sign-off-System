@@ -142,6 +142,7 @@ function goBackToStyle() {
 
 // Final submission with photo saving
 function finalSubmit() {
+    if (userData.saved) return; // <Jun Kai/> a tap while the page slides away sends nothing again
     const submitBtn = document.querySelector('#confirmation-page .consent-button');
     const originalText = submitBtn.innerHTML;
     const mine = userData; // <Jun Kai/> a late answer does nothing when this visitor has left
@@ -197,23 +198,31 @@ function finalSubmit() {
         console.log('Feedback submitted successfully:', data);
         const submissionData = data.data || data;
         
+        // <Jun Kai start>
+        // It is saved. A part of the thank you page that fails from here on is left out and the others go on: the catch below would
+        // say that the sign off failed, and give Submit back
+        userData.saved = true;
+        const show = async (part) => { try { await part(); } catch (error) { console.error('A part of the thank you page is left out:', error); } };
+        // <Jun Kai end>
         // Show thank you page
-        showFlowPage('thankyou-page');
+        show(() => showFlowPage('thankyou-page'));
         
         // Show the visitor which badge/leaf reward they unlocked.
-        setupBadgeReward(submissionData);
-        setupCelebrationMoment(submissionData);
+        show(() => setupBadgeReward(submissionData));
+        show(() => setupCelebrationMoment(submissionData));
         // Show visitor number and milestone confetti on thank-you page - changes made by nick
-        setupVisitorMilestone(submissionData);
-        setupJourneyPassport(submissionData);
-        setupKeepsakeDownload(submissionData); // Downloadable visitor keepsake (DONE BY NICK)
+        show(() => setupVisitorMilestone(submissionData));
+        show(() => setupJourneyPassport(submissionData));
+        show(() => setupKeepsakeDownload(submissionData)); // Downloadable visitor keepsake (DONE BY NICK)
 
         // Reset button
-        submitBtn.innerHTML = originalText;
-        submitBtn.disabled = false;
-        document.body.classList.remove('submitting-feedback');
-        setRpBearMood(null);
-        signOffSent(submissionData); // <Jun Kai/> nextVisitor.js
+        if (activeFlowPageId === 'thankyou-page') { // <Jun Kai/> else it stays off until the next visitor (clearVisitor)
+            submitBtn.innerHTML = originalText;
+            submitBtn.disabled = false;
+            document.body.classList.remove('submitting-feedback');
+        }
+        show(() => setRpBearMood(null));
+        show(() => signOffSent(submissionData)); // <Jun Kai/> nextVisitor.js
     })
     .catch(error => {
         if (mine !== userData) return; // <Jun Kai/>
