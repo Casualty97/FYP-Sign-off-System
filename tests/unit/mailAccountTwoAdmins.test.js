@@ -65,7 +65,7 @@ test('the second save does not put the old sender back: it is refused, the page 
     assert.equal(ben.windows.length, 1);
     const { title, message } = ben.windows[0];
     assert.equal(title, 'Not saved: the mail account was changed');
-    assert.match(message, /^anna changed the mail account at \d+:\d\d [ap]m, after this page had read it\.\n\nSender address: now new-sender@example\.test, before kiosk@example\.test\.\n\nThe form has the newer values and keeps what you changed\. Save again when it is right\.$/);
+    assert.match(message, /^anna saved the mail account last, at \d+:\d\d [ap]m, after this page had read it\.\n\nSender address: now new-sender@example\.test, before kiosk@example\.test\.\n\nThe form has the newer values and keeps what you changed\. Save again when it is right\.$/);
     assert.match(ben.status(), /^Not saved: the mail account was changed after this page had read it\.$/);
     assert.deepEqual([ben.value('sender-email'), ben.value('smtp-user'), ben.names()], ['new-sender@example.test', 'kiosk two', ['smtp-user']], 'what was typed still counts as not saved');
     await ben.save();
@@ -126,7 +126,7 @@ test('a new password on both pages: the second one is refused, and one that was 
     assert.deepEqual(anna.names(), []);
     ben.type('smtp-pass', 'made up for three'); await ben.save();
     assert.equal(saved().custom.pass, NEW);
-    assert.match(ben.windows[0].message, /\n\nIt was saved again, perhaps with another password\. Yours stays in the form\.\n\n/);
+    assert.match(ben.windows[0].message, /\n\nSMTP password: it may be another one now\. Yours stays in the form\.\n\n/);
     assert.equal(ben.value('smtp-pass'), 'made up for three');
     const dora = await page('dora'); write({ ...saved(), gmail: { user: 'centre@example.test', pass: NEW } }); dora.type('email-provider', 'gmail'); dora.type('gmail-user', 'centre@example.test'); dora.type('gmail-pass', 'made up for four'); await dora.save();
     assert.match(dora.windows[0].message, /\nGmail app password: now saved, before none\. Yours stays in the form\.\n/);
@@ -203,14 +203,148 @@ test('a damaged file can be written new, but not over an account that was repair
     assert.match(ben.windows[0].message, /Provider: now Gmail, before none\./);
 });
 
-test('the newer account cannot be read after a refusal: the page says so and saves nothing', async () => {
+test('the account of now comes with the refusal, so the form never waits for a second answer', async () => {
     const ben = await page('ben');
     write({ ...ACCOUNT, senderEmail: 'new@example.test' });
     const real = ben.ctx.fetch; ben.type('smtp-user', 'typed');
     ben.ctx.fetch = async (url, options = {}) => { if (options.method) return real(url, options); throw new Error('no answer'); };
     await ben.save();
-    assert.match(ben.status(), /^The saved settings could not be read: no answer from the server\. Press Reset to try again\.$/);
-    assert.deepEqual([ben.windows.length, ben.get('email-save').disabled, ben.value('smtp-user')], [0, true, 'typed']);
-    assert.equal(store.getSafeEmailConfig().senderEmail, 'new@example.test');
+    assert.match(ben.status(), /^Not saved: the mail account was changed after this page had read it\.$/);
+    assert.deepEqual([ben.windows.length, ben.value('sender-email'), ben.value('smtp-user'), ben.names()], [1, 'new@example.test', 'typed', ['smtp-user']]);
+    await ben.save();
+    assert.deepEqual([saved().senderEmail, saved().custom.user], ['new@example.test', 'typed']);
+});
+
+// a save that waits for the mail server until go() is called
+function waiting() { const held = {}; answer = () => new Promise((done) => { held.go = () => done(true); }); return held; }
+
+test('the page was loaded again or left while a save was on its way: the next save is not made from an older account', async () => {
+    const anna = await page('anna'), held = waiting();
+    anna.type('sender-email', 'new-sender@example.test');
+    let first = anna.save(); await settle();
+    anna.answer = true;
+    await anna.press('loadEmailConfig()'); await settle();
+    assert.equal(anna.value('sender-email'), 'kiosk@example.test', 'the change was given up on the page, but its save was made already');
+    held.go(); await first; await settle();
+    assert.equal(saved().senderEmail, 'new-sender@example.test');
+    assert.deepEqual([anna.value('sender-email'), anna.names(), anna.status()], ['new-sender@example.test', [], 'Saved. The mail server accepted the settings.'], 'the page shows what was saved');
+    anna.type('sender-email', 'third@example.test');
+    first = anna.save(); await settle();
+    const real = anna.ctx.fetch; anna.ctx.fetch = async () => { throw new Error('no answer'); };
+    await anna.press('loadEmailConfig()'); await settle();
+    held.go(); await first; await settle();
+    assert.deepEqual([anna.get('email-save').disabled, saved().senderEmail], [true, 'third@example.test'], 'Save stays grey as long as the saved account could not be read');
+    anna.ctx.fetch = real;
+    await anna.show('dashboard'); await anna.show('email-management'); await settle();
+    anna.type('sender-email', 'fourth@example.test');
+    first = anna.save(); await settle();
+    await anna.show('dashboard');
+    held.go(); await first; await settle();
+    assert.equal(anna.windows.length, 0);
+});
+
+test('a refusal opens no window over another page, and none over a form that was loaded again', async () => {
+    const ben = await page('ben');
+    let held = waiting();
+    ben.answer = true;
+    ben.type('smtp-user', 'typed'); let first = ben.save(); await settle();
+    await ben.show('dashboard');
+    write({ ...ACCOUNT, senderEmail: 'meanwhile@example.test' });
+    held.go(); await first; await settle();
+    assert.deepEqual([ben.page(), ben.windows.length, ben.said], ['dashboard', 0, 'Not saved: the mail account was changed after this page had read it.']);
+    await ben.show('email-management'); await settle();
+    held = waiting(); ben.said = null;
+    ben.type('smtp-user', 'typed'); first = ben.save(); await settle();
+    await ben.press('loadEmailConfig()'); await settle();
+    write({ ...ACCOUNT, senderEmail: 'again@example.test' });
+    held.go(); await first; await settle();
+    assert.deepEqual([ben.windows.length, ben.said, ben.value('smtp-user')], [0, 'Not saved: the mail account was changed after this page had read it.', 'kiosk']);
+    ben.type('smtp-user', 'typed'); answer = async () => true; await ben.save();
+    assert.equal(ben.windows.length, 1, 'the next save is told');
+});
+
+test('another provider shows its saved account, and a look at it or a text that was given up is no change', async () => {
+    const both = { ...ACCOUNT, provider: 'outlook', outlook: { user: 'centre@example.test', pass: OWN }, custom: { ...ACCOUNT.custom, port: 465, secure: true } };
+    write(both);
+    let ben = await page('ben');
+    const fields = (...ids) => ids.map((id) => ben.value(id));
+    ben.type('email-provider', 'custom');
+    assert.deepEqual([fields('smtp-host', 'smtp-port', 'smtp-secure', 'smtp-user', 'smtp-pass'), ben.names()], [['mail.example.test', '465', 'true', 'kiosk', MASK], ['email-provider']]);
+    ben.type('smtp-host', 'given-up.example.test'); ben.type('smtp-user', 'given up');
+    ben.type('email-provider', 'outlook');
+    assert.deepEqual(ben.names(), []);
+    ben.type('sender-email', 'ben@example.test');
+    write({ ...both, provider: 'custom' });
+    await ben.save();
+    assert.deepEqual([fields('email-provider', 'smtp-host', 'smtp-port', 'smtp-secure', 'smtp-user'), ben.names()], [['custom', 'mail.example.test', '465', 'true', 'kiosk'], ['sender-email']], 'what was given up does not come back in the form that is saved next');
+    assert.match(ben.windows[0].message, /\n\nProvider: now Custom SMTP, before Outlook \(Office 365\)\.\n\n/);
+    await ben.save();
+    assert.deepEqual([saved().custom, saved().senderEmail], [both.custom, 'ben@example.test']);
+    // he stays at Custom: the port and the kind of connection that he never touched are the saved ones
+    write(both); ben = await page('ben');
+    ben.type('email-provider', 'custom'); ben.type('smtp-user', 'typed');
+    write({ ...both, provider: 'custom', senderEmail: 'anna@example.test' });
+    await ben.save(); await ben.save();
+    assert.deepEqual([saved().custom.port, saved().custom.secure, saved().custom.user, saved().senderEmail], [465, true, 'typed', 'anna@example.test']);
+    // only looked at
+    write(both); ben = await page('ben');
+    ben.type('email-provider', 'gmail'); ben.type('email-provider', 'outlook'); ben.type('sender-email', 'ben@example.test');
+    write({ ...both, provider: 'gmail', gmail: { user: 'new@example.test', pass: NEW } });
+    await ben.save();
+    assert.deepEqual([fields('email-provider', 'gmail-user', 'gmail-pass'), ben.names()], [['gmail', 'new@example.test', MASK], ['sender-email']]);
+    await ben.press('loadEmailConfig()'); await settle();
+    write(both); ben = await page('ben'); ben.answer = true;
+    ben.type('email-provider', 'custom'); ben.type('smtp-host', 'given-up.example.test'); ben.type('email-provider', 'outlook');
+    write({ ...both, provider: 'custom' });
+    await ben.press('loadEmailConfig()'); await settle();
+    assert.deepEqual([fields('email-provider', 'smtp-host'), ben.names()], [['custom', 'mail.example.test'], []], 'Reset shows the saved account and nothing else');
+});
+
+test('what was typed for another provider is still there after a refusal, and what was typed during the check too', async () => {
+    const ben = await page('ben');
+    ben.type('smtp-user', 'typed before');
+    ben.type('email-provider', 'gmail'); ben.type('gmail-user', 'ben@example.test'); ben.type('gmail-pass', NEW);
+    write({ ...ACCOUNT, senderEmail: 'anna@example.test' });
+    await ben.save();
+    assert.deepEqual([ben.value('email-provider'), ben.value('gmail-user'), ben.value('gmail-pass')], ['gmail', 'ben@example.test', NEW]);
+    ben.type('email-provider', 'custom');
+    assert.deepEqual([ben.value('smtp-user'), ben.names()], ['typed before', ['smtp-user']]);
+    const held = waiting(), cara = await page('cara');
+    cara.type('smtp-host', 'first.example.test'); cara.type('smtp-pass', 'first'); const first = cara.save(); await settle();
+    cara.type('smtp-host', 'second.example.test'); cara.type('smtp-pass', 'second');
+    write({ ...ACCOUNT, provider: 'outlook', outlook: { user: 'centre@example.test', pass: NEW } });
+    held.go(); await first; await settle();
+    assert.deepEqual(['email-provider', 'smtp-host', 'smtp-pass'].map((id) => cara.value(id)), ['custom', 'second.example.test', 'second']);
+});
+
+test('the window says that a password can be another one too, and never that something of this page stays when nothing was typed', async () => {
+    const [anna, ben, cara] = [await page('anna'), await page('ben'), await page('cara')];
+    anna.type('sender-email', 'anna@example.test'); anna.type('smtp-pass', NEW); await anna.save();
+    ben.type('smtp-pass', 'made up for three'); await ben.save();
+    assert.match(ben.windows[0].message, /\n\nSender address: now anna@example\.test, before kiosk@example\.test\.\nSMTP password: it may be another one now\. Yours stays in the form\.\n\n/);
+    const held = waiting(); await cara.press('loadEmailConfig()'); await settle();
+    cara.type('smtp-user', 'typed'); const first = cara.save(); await settle();
+    write({ ...saved(), custom: { ...saved().custom, pass: 'made up for four' } });
+    held.go(); await first; await settle();
+    assert.match(cara.windows[0].message, /\n\nEvery part that can be shown is the same\. The password may be another one now\.\n\n/);
+    assert.equal(saved().custom.pass, 'made up for four');
+});
+
+test('a file that cannot be read is no change of somebody: the page names the file and leaves the form', async () => {
+    const [anna, ben] = [await page('anna'), await page('ben')];
+    anna.type('smtp-user', 'two'); await anna.save(); await ben.press('loadEmailConfig()'); await settle();
+    ben.field('email-test-to'); ben.type('email-test-to', 'staff@example.test');
+    ben.type('sender-email', 'ben@example.test');
+    write('{ "provider": "cust');
+    await ben.test();
+    assert.doesNotMatch(ben.status(), /which was changed after this page/);
+    await ben.save();
+    assert.deepEqual([ben.windows.length, ben.value('smtp-host'), ben.value('sender-email')], [0, 'mail.example.test', 'ben@example.test'], ben.status());
+    ben.type('smtp-pass', NEW); await ben.save(); // typed again, it repairs the file, as before
+    assert.deepEqual([saved().custom.pass, saved().custom.host, saved().senderEmail, ben.windows.length], [NEW, 'mail.example.test', 'ben@example.test', 0]);
+    answer = async () => { write('{ "provider": "cust'); return true; };
+    ben.type('smtp-user', 'three'); await ben.save();
+    assert.match(ben.status(), /^Not saved\. The mail account file \(emailConfig\.json\) could not be read: it is cut off or damaged\./);
+    assert.deepEqual([ben.windows.length, ben.value('smtp-user')], [0, 'three']);
 });
 // <Jun Kai end>

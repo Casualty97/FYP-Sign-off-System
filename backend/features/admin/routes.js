@@ -6538,7 +6538,7 @@ router.put('/email-config', auth.requireAdmin, async (req, res) => { // <Jun Kai
     if (refused) return res.status(400).json({ success: false, error: refused });
     // the check can take 15 seconds: a change of the file in the meantime is not undone
     if (![existing, merged].some((cfg) => isDeepStrictEqual(cfg, emailConfigStore.getEmailConfig()))) {
-      return res.status(409).json({ success: false, changed: true, error: accountSeen.CHANGED });
+      return accountSeen.refuse(res);
     }
     // <Jun Kai end>
     const putBack = emailConfigStore.saveEmailConfig(merged); // <Jun Kai/>

@@ -22,23 +22,29 @@ function forPage() {
     return { config: configStore.getSafeEmailConfig(), sign, by: last && last.sign === sign ? { who: last.who, at: last.at } : null };
 }
 
+// A file that cannot be read now says nothing about what somebody saved, so it is no newer account
+const noFile = () => ['damaged', 'unreadable', 'gone'].includes(configStore.emailConfigState());
 // Is the account another one now than the page had. Another password only counts when this page has a new one too, else the one that
-// was saved stays
-function isOlder(seen, typed) {
-    const now = forPage();
-    return PARTS.some((name) => at(seen.config, name) !== at(now.config, name)) || (typed && seen.sign !== now.sign);
+// was saved stays. body: the save, or nothing for a test
+function isOlder(seen, body = {}) {
+    const now = forPage(), own = String(body.provider ?? now.config.provider).toLowerCase(), pass = ['gmail', 'outlook', 'custom'].includes(own) && body[own]?.pass;
+    return !noFile() && (PARTS.some((name) => at(seen.config, name) !== at(now.config, name)) || Boolean(pass && pass !== MASK && seen.sign !== now.sign));
 }
-const typedPassword = (body) => ['gmail', 'outlook', 'custom'].some((name) => name === String(body.provider).toLowerCase() && body[name]?.pass && body[name].pass !== MASK);
 
 const OLD_PAGE = 'This page is older than the last update of the kiosk, so nothing was changed. Load it again (F5), then make the change once more.';
 const CHANGED = 'Not saved: the mail account was changed after this page had read it.';
 const senderNow = () => { const { config } = forPage(); return config.senderEmail || config[config.provider]?.user || ''; };
-// answers 409 and gives true when the save is not taken
-function refused(res, body) {
-    const known = body.seen && typeof body.seen === 'object';
-    if (known && !isOlder(body.seen, typedPassword(body))) return false;
-    res.status(409).json(known ? { success: false, changed: true, error: CHANGED } : { success: false, error: OLD_PAGE });
+// the answer to a save that is not taken: the account of now, which the page shows then, or what is wrong with its file
+function refuse(res) {
+    const now = forPage();
+    res.status(409).json(noFile() ? { success: false, error: `Not saved. ${configStore.emailConfigProblem()}` } : { success: false, changed: true, error: CHANGED, ...now });
     return true;
 }
-module.exports = { forPage, noteSave, isOlder, senderNow, refused, CHANGED };
+// gives true when the save is not taken, and has answered it then
+function refused(res, body) {
+    if (body.seen && typeof body.seen === 'object') return isOlder(body.seen, body) && refuse(res);
+    res.status(409).json({ success: false, error: OLD_PAGE });
+    return true;
+}
+module.exports = { forPage, noteSave, isOlder, senderNow, refuse, refused };
 // <Jun Kai end>

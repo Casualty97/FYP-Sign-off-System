@@ -60,11 +60,14 @@ When the file with the mail account (backend/data/emailConfig.json) is damaged, 
 
 Until 29 Dec 2026 every save sent the whole form. When Anna had changed the sender address and Ben, with the page open since before, then changed only the SMTP username, his save put the old sender address back and nobody was told. Now a save says which account the page had read (`seen`), and `backend/features/email/accountSeen.js` compares that with the saved one, first before the mail server is asked and again after its answer.
 
-- When any part of the account is another one now, nothing is saved and the mail server is not asked. A window says who saved it last and when, what every changed part is now and what it was before. The form then has the newer values and keeps what was typed, and a second press of Save saves it.
+- When any part of the account is another one now, nothing is saved and the mail server is not asked. A window says who saved it last and when, what every changed part is now and what it was before. The answer brings the account of now along, so the form then has the newer values and keeps what was typed, also what was typed while the mail server was asked. A second press of Save saves it.
 - The account is refused as a whole, and not part by part as on Kiosk Settings, because the parts belong to one login.
 - When the provider was changed meanwhile, the form stays at the own provider while something is typed in its fields, and the window says so.
-- A password is never compared or told in clear. The page only knows whether one is saved. When only the password can have changed and this page has a new one too, the window says that the account was saved again, perhaps with another password. A page without a new password just keeps the one that is saved.
-- Who saved it last is only known for the time since the admin server started, else the window says that it is not known. Audit Logs always has it.
+- Another provider that is chosen in the list shows its saved account and not empty fields. So a port that nobody touched is never saved as 587, and what was typed there and given up does not come back with a refusal.
+- When the page was left or loaded again before the answer came, a refusal is only a short message, because the form with the typed values is gone. After a save that worked, a page that was loaded again reads the account once more.
+- A password is never compared or told in clear. The page only knows whether one is saved. When a password was typed here, the window says that the saved one can be another one now too. A page without a new password just keeps the one that is saved.
+- Who saved it last is only known for the time since the admin server started, else the window says that it is not known. Audit Logs has every save.
+- A file that is damaged or cannot be opened is no change of somebody. The save goes on as without this rule: the page names what is wrong with the file, or the file is written new when the whole login was typed.
 - "Send test" always uses the saved account. When the page shows an older one, the line under the button says so and names the sender.
 - An admin page that was open before this change came cannot save the mail account: it is asked to load the page again.
 

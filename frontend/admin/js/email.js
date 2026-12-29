@@ -11,13 +11,53 @@ function setEmailStatus(type, message) {
   el.innerHTML = `<span class="ui-pill ui-pill-${tone}"><span class="ui-dot"></span>${escapeHtmlSafe(message)}</span>`;
 }
 
-// The fields of the other mail account go away with a new choice. What was in them is kept, so choosing back brings it back
-let emailFieldsKept = new Map();
+const EMAIL_PROVIDERS = { gmail: 'Gmail', outlook: 'Outlook (Office 365)', custom: 'Custom SMTP' };
+// the fields of each provider, and what staff read about them
+const EMAIL_FIELDS = {
+  gmail: { user: ['gmail-user', 'Gmail address'], pass: ['gmail-pass', 'Gmail app password'] },
+  outlook: { user: ['outlook-user', 'Outlook address'], pass: ['outlook-pass', 'Outlook password'] },
+  custom: { host: ['smtp-host', 'SMTP host'], port: ['smtp-port', 'SMTP port'], secure: ['smtp-secure', 'Connection'], user: ['smtp-user', 'SMTP username'], pass: ['smtp-pass', 'SMTP password'] }
+};
+const EMAIL_MASK = '********';
+let emailSeen = null; // the account as the server gave it to this page: { config, sign, by }
+let emailLoads = 0; // a save that ends after the page was loaded again knows it by this number
+let emailTyped = new Map(); // what was typed for each account and is not saved, also for one that is not chosen now: { field id: value }
+
+const emailProviderOf = (cfg) => String(cfg.provider || 'gmail').toLowerCase();
+const emailSavedText = (cfg, provider, part) => String(cfg[provider]?.[part] ?? { port: 587, secure: false }[part] ?? '');
+const emailFieldsOf = (provider) => Object.entries(EMAIL_FIELDS[provider]).map(([part, [id]]) => [part, document.getElementById(id)]);
+
+// Notes what was typed into the fields on the form
+function emailKeep(provider) {
+  for (const [part, field] of emailFieldsOf(provider)) {
+    const typed = part === 'pass' ? field.value : field.value.trim();
+    if (typed === emailSavedText(emailSeen?.config || {}, provider, part)) emailTyped.delete(field.id); else emailTyped.set(field.id, field.value);
+  }
+}
+
+// Fills the fields on the form with the saved account, which is no change, and then with what was typed there
+function emailFill(provider) {
+  for (const [part, field] of emailFieldsOf(provider)) {
+    field.value = emailSavedText(emailSeen?.config || {}, provider, part);
+    unsavedTake(field);
+    if (emailTyped.has(field.id)) field.value = emailTyped.get(field.id);
+  }
+}
+
+// The choice of another provider: the fields of the one before go away, and choosing it again brings back what was typed there
 function renderEmailFields() {
-  const provider = document.getElementById('email-provider')?.value || 'gmail';
+  const before = Object.keys(EMAIL_FIELDS).find((provider) => emailFieldsOf(provider)[0][1]);
+  if (before) {
+    emailKeep(before);
+    emailFieldsOf(before).forEach(([, field]) => unsavedTake(field)); // a field that is not on the form is no change of this page
+  }
+  const provider = document.getElementById('email-provider').value;
+  emailDraw(provider);
+  emailFill(provider);
+}
+
+function emailDraw(provider) {
   const container = document.getElementById('email-fields');
-  if (!container) return;
-  container.querySelectorAll('input, select').forEach((field) => emailFieldsKept.set(field.id, field.value));
 
   if (provider === 'gmail') {
     container.innerHTML = `
@@ -72,72 +112,59 @@ function renderEmailFields() {
         </div>
       </div>`;
   }
-  container.querySelectorAll('input, select').forEach((field) => { if (emailFieldsKept.has(field.id)) field.value = emailFieldsKept.get(field.id); });
 }
 // <Jun Kai end>
 
 // <Jun Kai start>
-const EMAIL_PROVIDERS = { gmail: 'Gmail', outlook: 'Outlook (Office 365)', custom: 'Custom SMTP' };
-// the fields of each provider, and what staff read about them
-const EMAIL_FIELDS = {
-  gmail: { user: ['gmail-user', 'Gmail address'], pass: ['gmail-pass', 'Gmail app password'] },
-  outlook: { user: ['outlook-user', 'Outlook address'], pass: ['outlook-pass', 'Outlook password'] },
-  custom: { host: ['smtp-host', 'SMTP host'], port: ['smtp-port', 'SMTP port'], secure: ['smtp-secure', 'Connection'], user: ['smtp-user', 'SMTP username'], pass: ['smtp-pass', 'SMTP password'] }
-};
-const EMAIL_MASK = '********';
-let emailSeen = null; // the account as the server gave it to this page: { config, sign, by }
-
-function emailFill(cfg, provider) {
-  for (const [part, [id]] of Object.entries(EMAIL_FIELDS[provider] || {})) {
-    document.getElementById(id).value = part === 'secure' ? String(!!cfg[provider]?.secure) : cfg[provider]?.[part] ?? (part === 'port' ? 587 : '');
-  }
-}
-
 // What stands in the form now, as a save sends it
 function emailForm() {
   const provider = document.getElementById('email-provider').value;
   const form = { provider, senderEmail: document.getElementById('sender-email').value.trim(), gmail: {}, outlook: {}, custom: {} };
-  for (const [part, [id]] of Object.entries(EMAIL_FIELDS[provider])) {
-    const value = document.getElementById(id)?.value ?? '';
+  for (const [part, { value }] of emailFieldsOf(provider)) {
     form[provider][part] = part === 'pass' ? value : part === 'port' ? Number(value || 587) : part === 'secure' ? value === 'true' : value.trim();
   }
   return form;
 }
 
-// 'SMTP host: now ..., before ...' for each part that somebody else changed; form: what stands in the form now. A password is never told
+// 'SMTP host: now ..., before ...' for each part that is another one now; form: what stands in the form now. A password is never told
 function emailDifferences(was, now, form) {
   const rows = [['Provider', (c) => c.provider, (value) => EMAIL_PROVIDERS[value] || 'none'], ['Sender address', (c) => c.senderEmail]];
   for (const [provider, parts] of Object.entries(EMAIL_FIELDS)) for (const [part, [, label]] of Object.entries(parts)) {
     rows.push([label, (c) => c[provider]?.[part], { pass: (value) => (value ? 'saved' : 'none'), secure: (value) => (value === 'true' ? 'SSL' : 'STARTTLS') }[part], part === 'pass', provider]);
   }
   const list = rows.flatMap(([label, get, say = (value) => value || 'empty', secret, provider = form.provider]) => {
-    const [before, value, mine] = [was, now, form].map((c) => String(get(c) ?? ''));
-    if (value === before) return [];
-    const stays = provider === form.provider && mine !== value ? ` Yours stays in the form${secret ? '' : `: ${say(mine)}`}.` : '';
-    return [`${label}: now ${say(value)}, before ${say(before)}.${stays}`];
+    const [before, value, mine] = [was, now, form].map((c) => String(get(c) ?? '')), own = provider === form.provider && mine !== value;
+    // the page is not told whether a saved password is another one now
+    if (value === before) return secret && own && value ? [`${label}: it may be another one now. Yours stays in the form.`] : [];
+    return [`${label}: now ${say(value)}, before ${say(before)}.${own ? ` Yours stays in the form${secret ? '' : `: ${say(mine)}`}.` : ''}`];
   });
-  return list.length ? list.join('\n') : 'It was saved again, perhaps with another password. Yours stays in the form.';
+  return list.length ? list.join('\n') : 'Every part that can be shown is the same. The password may be another one now.';
 }
 
-// The server did not take a save, because somebody else saved the account after this page had read it. The form takes the newer values and
-// keeps what was typed, and only a second press of Save saves it
-async function emailAccountOlder(mine) {
-  const was = emailSeen;
-  await loadEmailConfig(); // unsaved.js puts back what was typed
-  if (!emailSeen) return; // the newer one could not be read: the page says so
-  const now = emailSeen, typed = Object.entries(EMAIL_FIELDS[mine.provider]).filter(([part]) => String(mine[mine.provider][part]) !== String(was.config[mine.provider]?.[part] ?? ''));
-  // typed for a provider that is not the saved one any more: the form stays at it, or what was typed would be out of sight
-  if (typed.length && document.getElementById('email-provider').value !== mine.provider) {
-    document.getElementById('email-provider').value = mine.provider;
-    renderEmailFields();
-    emailFill(now.config, mine.provider);
-    for (const [id] of Object.values(EMAIL_FIELDS[mine.provider])) unsavedTake(document.getElementById(id));
-    for (const [part, [id]] of typed) document.getElementById(id).value = String(mine[mine.provider][part]);
+// The server did not take a save, because the account is another one than this page had read. newer: the account of now. The form takes
+// its values and keeps what was typed, and only a second press of Save saves it
+async function emailAccountOlder({ error, ...newer }) {
+  const was = emailSeen.config, now = newer.config, form = emailForm(), own = form.provider;
+  const select = document.getElementById('email-provider'), sender = document.getElementById('sender-email');
+  emailKeep(own);
+  // the own provider stays when it was chosen here, or when something is typed for it. A newer one shows nothing that was typed for it
+  // and given up before
+  const typed = own !== emailProviderOf(was) || emailFieldsOf(own).some(([, { id }]) => emailTyped.has(id)), chosen = typed ? own : emailProviderOf(now);
+  emailSeen = newer;
+  if (chosen !== own) {
+    emailDraw(chosen);
+    emailFieldsOf(chosen).forEach(([, { id }]) => emailTyped.delete(id));
   }
-  setEmailStatus('error', 'Not saved: the mail account was changed after this page had read it.');
-  const when = now.by && new Date(now.by.at), today = when && when.toDateString() === new Date().toDateString();
-  const who = when ? `${now.by.who} changed the mail account ${today ? '' : `on ${when.toLocaleDateString('en-SG', { day: 'numeric', month: 'short' })} `}at ${when.toLocaleTimeString('en-SG', { hour: 'numeric', minute: '2-digit' })}, after this page had read it.` : 'The mail account was changed after this page had read it. Who changed it is not known.';
-  await uiAlert({ title: 'Not saved: the mail account was changed', message: `${who}\n\n${emailDifferences(was.config, now.config, emailForm())}\n\nThe form has the newer values and keeps what you changed. Save again when it is right.` });
+  for (const [field, value, mine] of [[select, emailProviderOf(now), chosen], [sender, now.senderEmail, form.senderEmail === was.senderEmail ? now.senderEmail : sender.value]]) {
+    field.value = value;
+    unsavedTake(field);
+    field.value = mine;
+  }
+  emailFill(chosen);
+  setEmailStatus('error', error);
+  const when = newer.by && new Date(newer.by.at), today = when && when.toDateString() === new Date().toDateString();
+  const who = when ? `${newer.by.who} saved the mail account last, ${today ? '' : `on ${when.toLocaleDateString('en-SG', { day: 'numeric', month: 'short' })} `}at ${when.toLocaleTimeString('en-SG', { hour: 'numeric', minute: '2-digit' })}, after this page had read it.` : 'The mail account was changed after this page had read it. Who changed it is not known.';
+  await uiAlert({ title: 'Not saved: the mail account was changed', message: `${who}\n\n${emailDifferences(was, now, emailForm())}\n\nThe form has the newer values and keeps what you changed. Save again when it is right.` });
 }
 
 // The saved settings did not come: the fields hold nothing of them, so they cannot be saved, and the status and the preview
@@ -152,6 +179,7 @@ function emailConfigUnread(why) {
 // <Jun Kai end>
 
 async function loadEmailConfig() {
+  emailLoads += 1; // <Jun Kai/>
   try {
     setEmailStatus('info', 'Loading email settings...');
 
@@ -167,16 +195,14 @@ async function loadEmailConfig() {
 
     const cfg = data.config || {};
 
-    // set base fields
-    document.getElementById('email-provider').value = cfg.provider || 'gmail';
+    // <Jun Kai start>
+    emailSeen = { config: cfg, sign: data.sign, by: data.by };
+    emailTyped = new Map();
+    document.getElementById('email-provider').value = emailProviderOf(cfg);
     document.getElementById('sender-email').value = cfg.senderEmail || '';
-
-    // render fields first (so inputs exist)
-    renderEmailFields();
-
-    emailFill(cfg, cfg.provider); // <Jun Kai/>
-    emailSeen = { config: cfg, sign: data.sign, by: data.by }; // <Jun Kai/>
-    emailFieldsKept = new Map(); // <Jun Kai/>
+    emailDraw(emailProviderOf(cfg)); // unsaved.js puts back what was typed since the page asked
+    for (const [part, field] of emailFieldsOf(emailProviderOf(cfg))) field.value = emailSavedText(cfg, emailProviderOf(cfg), part);
+    // <Jun Kai end>
 
     setEmailStatus('success', 'Settings loaded');
     document.getElementById('email-save').disabled = false; // <Jun Kai/>
@@ -300,10 +326,11 @@ async function loadEmailPreview() {
 }
 
 // <Jun Kai start>
+let emailSaving = false; // a second press would be from an older state than the first one saves
 async function saveEmailConfig() {
-  const button = document.getElementById('email-save');
-  if (button.disabled || !emailSeen) return;
-  button.disabled = true; // a second press would be from an older state than the first one saves
+  if (emailSaving || !emailSeen) return;
+  emailSaving = true;
+  const load = emailLoads;
   try {
     setEmailStatus('info', 'Checking the login with the mail server, this can take 15 seconds...');
     const saved = unsavedSent(), form = emailForm();
@@ -315,20 +342,26 @@ async function saveEmailConfig() {
     });
 
     const data = await res.json();
+    // the page was left or loaded again since the click: then its form is another one, and what was typed for this save is gone
+    const left = unsavedOpen !== 'email-management', again = load !== emailLoads;
     if (data.changed) {
-      await emailAccountOlder(form);
+      if (left || again) showNotification(data.error, 'error');
+      else await emailAccountOlder({ error: data.error, config: data.config, sign: data.sign, by: data.by });
       return;
     }
     if (!res.ok || !data.success) {
       setEmailStatus('error', data.error || 'Save failed.');
       return;
     }
-
-    saved();
-    emailSeen = { config: data.config, sign: data.sign, by: data.by };
-    // the password that was just saved is no new one for the next save, which could put it back over the one of somebody else
-    const pass = document.getElementById(EMAIL_FIELDS[form.provider].pass[0]);
-    if (pass && form[form.provider].pass && pass.value === form[form.provider].pass) { pass.value = EMAIL_MASK; unsavedTake(pass); }
+    if (left) return;
+    if (again) await loadEmailConfig(); // it may have read the account from before this save
+    else {
+      saved();
+      emailSeen = { config: data.config, sign: data.sign, by: data.by };
+      // the password that was just saved is no new one for the next save, which could put it back over the one of somebody else
+      const pass = document.getElementById(EMAIL_FIELDS[form.provider].pass[0]);
+      if (pass && form[form.provider].pass && pass.value === form[form.provider].pass) { pass.value = EMAIL_MASK; unsavedTake(pass); }
+    }
     setEmailStatus('success', data.message || 'Saved successfully.');
     loadEmailHealth(true);
     loadEmailPreview();
@@ -336,7 +369,7 @@ async function saveEmailConfig() {
     console.error(err);
     setEmailStatus('error', 'Save failed.');
   } finally {
-    button.disabled = !emailSeen;
+    emailSaving = false;
   }
 }
 // <Jun Kai end>
@@ -361,7 +394,7 @@ async function sendTestEmail() {
     const data = await res.json();
     const other = data.from === undefined ? '' : ` It used the account that is saved now${data.from && ` (${data.from})`}, which was changed after this page had read it. Press Reset to see it.`; // <Jun Kai/>
     if (!res.ok || !data.success) {
-      setEmailStatus('error', (data.error || 'Test email failed.') + other);
+      setEmailStatus('error', (data.error || 'Test email failed.').replace(/[^.!?]$/, other ? '$&.' : '$&') + other); // <Jun Kai/> other
       loadEmailHealth();
       return;
     }

@@ -50,7 +50,7 @@ function open(saved = {}, more = {}, code = '') {
     for (const id of ['save-timer-countdown-btn', 'refresh-timer-btn', 'email-save', 'vip-add-btn', 'asset-range-alert']) element(id);
     let mail = [], html = '';
     element('email-fields', { querySelectorAll: () => mail });
-    Object.defineProperty(byId.get('email-fields'), 'innerHTML', { get: () => html, set(text) { html = text; mail = [...text.matchAll(/<(input|select)[^>]* id="([^"]+)"/g)].map(([, tag, id]) => field(id, tag === 'select' ? { value: 'false', options: ['false', 'true'] } : {})); } });
+    Object.defineProperty(byId.get('email-fields'), 'innerHTML', { get: () => html, set(text) { html = text; mail.forEach(({ id }) => byId.delete(id)); mail = [...text.matchAll(/<(input|select)[^>]* id="([^"]+)"/g)].map(([, tag, id]) => field(id, tag === 'select' ? { value: 'false', options: ['false', 'true'] } : {})); } });
     p.kiosk = [];
     p.tree = [];
     const document = {
