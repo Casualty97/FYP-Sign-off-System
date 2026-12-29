@@ -11,7 +11,7 @@
 const paths = require('../../core/paths');
 const { readJson, writeJsonAtomic } = require('../../core/jsonFile');
 const { NOT_ANSWERING, errorText, isHeld } = require('../../core/dbErrors');
-const { partOf } = require('./errorParts');
+const { partOf, ofSignOff } = require('./errorParts');
 
 const FILE_NAME = 'aiops-outage.json';
 const START_GRACE_MS = 5 * 60 * 1000; // after a boot MySQL often starts later than the servers, which wait for it (db.js): no incident yet
@@ -52,6 +52,8 @@ function ofDatabase(event, port) {
     const message = String(event.message);
     return SAYS_SO.test(message) || (CODES.test(message) && (partOf(event) === 'database' || (ADDRESS.exec(message) || [])[1] === port));
 }
+// When a sign off got no answer from the database, by the lines that the kiosk server wrote about it
+const unansweredAt = (events, port = String(process.env.DB_PORT || 3306)) => events.filter((e) => e.level === 'error' && ofSignOff(e) && ofDatabase(e, port)).map((e) => Date.parse(e.at));
 const HICCUP_MS = 15 * 1000, HICCUP_LOOK_MS = 10 * 60 * 1000;
 // events: the log lines, each with at, level and message. outages: [{ from, to }] in ms, the ones that have an incident, which tells these errors.
 // A hiccup: all such lines of the last 10 minutes came within 15 seconds. Two hiccups, or a longer one, count like any other error
@@ -193,5 +195,5 @@ function createOutage({ file = paths.dataFile(FILE_NAME) } = {}) {
     return { failed, answered, pending, ready, written, between, goes, clear, read };
 }
 
-module.exports = { createOutage, withoutOutages, HICCUP_MS, unreachable, notThrough, counts, FILE_NAME, START_GRACE_MS, MIN_FAILURES, KEEP_FINISHED };
+module.exports = { unansweredAt, createOutage, withoutOutages, HICCUP_MS, unreachable, notThrough, counts, FILE_NAME, START_GRACE_MS, MIN_FAILURES, KEEP_FINISHED };
 // <Jun Kai end>

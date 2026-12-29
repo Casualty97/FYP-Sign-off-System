@@ -61,7 +61,7 @@ function setup(world = {}, overrides = {}, from = START) {
             }
             if (w.sql) w.sql.push(sql);
             if (/FROM feedback/.test(sql)) return w.savesError ? callback(w.savesError === 'refused' ? refused() : new Error(w.savesError)) : callback(null, (w.saves || []).filter((at) => at > +params[0] && at < +params[1]).map((at) => ({ created_at: new Date(at) })));
-            if (/FROM submission_traces WHERE received_at >/.test(sql)) return w.lostError ? callback(new Error(w.lostError)) : callback(null, (w.lost || []).filter((row) => row.at > +params[0] && row.at < +params[1] && !(row.outcome === 'daily_limit' && /<> 'daily_limit'/.test(sql))).map((row) => ({ outcome: 'error', feedback_id: null, save_ms: 5, ...row, received_at: new Date(row.at) })));
+            if (/FROM submission_traces WHERE received_at >/.test(sql)) return w.lostError ? callback(new Error(w.lostError)) : callback(null, (w.lost || []).filter((row) => row.at > +params[0] && row.at < +params[1] && !(row.outcome === 'daily_limit' && /<> 'daily_limit'/.test(sql))).map((row) => ({ outcome: 'error', feedback_id: null, line_ms: 1, gate_ms: 1, save_ms: 5, ...row, received_at: new Date(row.at) })));
             if (w.samplesError) return callback(new Error(w.samplesError));
             if (w.newest && /AS readAt/.test(sql)) return callback(null, [w.newest(t)]);
             if (w.samples && /INTERVAL 1 DAY ORDER BY/.test(sql)) return callback(null, w.samples(t)); // the last 24 h of samples
@@ -522,7 +522,15 @@ test('a database that came and went: of a time with a sign off in it only the pa
     });
 });
 
-test('a short part of an outage counts when a sign off in it was not saved, and without one it does not', async (t) => {
+// sign offs that were not saved, at so many seconds after t0. says: the error line that the kiosk server wrote after tookS seconds
+const REFUSED = '❌ Error in submit-feedback: Error: connect ECONNREFUSED 127.0.0.1:' + (process.env.DB_PORT || 3306);
+function loseSignOffs(s, t0, rows) {
+    s.world.lost = rows.map((row) => ({ ...row, at: t0 + row.at * 1000 }));
+    const lines = rows.filter((row) => row.says !== null).map(({ at, tookS = 0.007, says = REFUSED }) => JSON.stringify({ at: iso(t0 + (at + tookS) * 1000), process: 'kiosk', level: 'error', message: says }) + '\n');
+    fs.appendFileSync(path.join(path.dirname(s.outageFile), 'app-events-server.jsonl'), lines.join(''));
+}
+
+test('a short part of an outage counts when a sign off in it got no answer, and without one it does not', async (t) => {
     // the saved ones at 12, 30 and 55 s cut the outage from 5 to 65 s. From a lost one to a saved one half of the time counts. lost: the others, in seconds. left: the parts that stay
     for (const [what, lost, left] of [
         ['none was lost', [], null],
@@ -532,6 +540,12 @@ test('a short part of an outage counts when a sign off in it was not saved, and 
         ['the visitor left before the end of a save that failed', [{ at: 20, outcome: 'client_gone' }], [[16.5, 25]]],
         ['nobody saw how it ended', [{ at: 20, outcome: 'client_gone', save_ms: null }], null],
         ['one over the daily limit was answered as it should be', [{ at: 20, outcome: 'daily_limit' }], null],
+        ['it hung for 10 seconds before the save began', [{ at: 15, gate_ms: null, save_ms: null, tookS: 10, says: '❌ Error in submit-feedback: Error: MySQL gave no answer within 10 seconds' }], [[14, 22.5]]],
+        // not saved for another reason, or nobody knows why: that proves nothing about the database
+        ['a table was missing', [{ at: 20, says: "❌ Error in submit-feedback: Error: Table 'kiosk.users' doesn't exist" }], null],
+        ['the kiosk wrote no line about it', [{ at: 20, says: null }], null],
+        ['the line is about another request', [{ at: 20, says: '❌ GET /api/feedback/questions failed: Error: connect ECONNREFUSED 127.0.0.1:' + (process.env.DB_PORT || 3306) }], null],
+        ['the line came long after it ended', [{ at: 20, tookS: 8 }], null],
         ['they cannot be read', 'the table is damaged', null]
     ]) for (const times of [1, 2]) {
         const box = withOutage(), { s } = box;
@@ -541,7 +555,7 @@ test('a short part of an outage counts when a sign off in it was not saved, and 
             const t0 = s.now(), S = 1000;
             s.world.saves = [12, 30, 55].map((x) => t0 + x * S);
             if (typeof lost === 'string') s.world.lostError = lost;
-            else s.world.lost = lost.map((row) => ({ ...row, at: t0 + row.at * S }));
+            else loseSignOffs(s, t0, lost);
             box.outage = sawOutage(t0, 5, 65, { times });
             await s.minutes(2);
             const [row] = await s.store.list({ status: 'all' }), name = `${what}, ${times}`;
@@ -565,7 +579,7 @@ test('an open incident of a database that came and went is closed also when noth
         await s.minutes(1);
         assert.deepEqual((await told(s)).map((i) => i[2]), ['Database comes and goes']);
         s.world.saves = [12, 20, 40, 70].map((x) => t0 + x * S);
-        s.world.lost = lost.map((x) => ({ at: t0 + x * S }));
+        loseSignOffs(s, t0, lost.map((at) => ({ at })));
         box.outage = sawOutage(t0, 5, 80, { times: 3, stretches, awayMs: 58 * S });
         await s.minutes(2);
         const [row] = await s.store.list({ status: 'all' }), closing = (await s.store.events(row.id)).filter((e) => e.type === 'resolved').pop();

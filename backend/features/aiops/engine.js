@@ -324,6 +324,7 @@ function createRunner(overrides = {}) {
     const LEFT_MS = 30 * 1000;
     const FIRST_ASK_MS = 12 * 1000; // a check can fail so long before the first question does
     const LAST_ASK_MS = 6 * 1000; // the last failed question of a stretch came at most so long before the first good one
+    const LONGEST_SAVE_MS = 15 * 1000; // a sign off that waits for the database ends by then
     const half = (a, b) => Math.round((a + b) / 2);
     const awayMsOf = (stretches) => stretches.reduce((ms, [from, to]) => ms + to - from, 0);
     // Part of an outage: only the stretches in left, [[from, to]] in ms. cut: how many failed checks lie in them nobody counted
@@ -334,11 +335,16 @@ function createRunner(overrides = {}) {
             times: Math.max(left.length, (record.times || 1) - (record.stretches || left).length + left.length), awayMs: awayMsOf(left)
         };
     }
-    // When the sign offs came in that were surely not saved. The kiosk server writes their rows once the database works again
+    // When the sign offs came in that were not saved because the database did not answer: the row says that it was not saved (the
+    // kiosk server writes it once the database works again), and the error line that it wrote when it ended says why
     async function lostBetween(from, to) {
         try {
-            const rows = await all("SELECT received_at, outcome, feedback_id, save_ms FROM submission_traces WHERE received_at > ? AND received_at < ? AND feedback_id IS NULL AND outcome <> 'daily_limit' ORDER BY received_at", [new Date(from), new Date(to)]);
-            return rows.filter((row) => saveState(row) === 'not-saved').map((row) => new Date(row.received_at).getTime());
+            const rows = await all("SELECT received_at, line_ms, gate_ms, outcome, feedback_id, save_ms FROM submission_traces WHERE received_at > ? AND received_at < ? AND feedback_id IS NULL AND outcome <> 'daily_limit' ORDER BY received_at", [new Date(from), new Date(to)]);
+            reader.readNew();
+            const lines = outageTracker.unansweredAt(reader.events((d.now().getTime() - from) / 3600000 + 1));
+            const tookMs = (row) => (row.gate_ms === null || row.save_ms === null ? LONGEST_SAVE_MS : Number(row.line_ms) + Number(row.gate_ms) + Number(row.save_ms));
+            return rows.filter((row) => saveState(row) === 'not-saved').map((row) => ({ at: new Date(row.received_at).getTime(), tookMs: tookMs(row) }))
+                .filter((row) => lines.some((at) => at >= row.at && at <= row.at + row.tookMs + 1000)).map((row) => row.at);
         } catch (error) {
             if (outageTracker.notThrough(error)) throw error;
             return [];
@@ -347,7 +353,7 @@ function createRunner(overrides = {}) {
     const checked = (answered) => { state.checks = [...state.checks, { at: d.now().getTime(), answered }].slice(-1000); };
     // A sign off that was saved, or a check of this engine that got an answer, proves that the database worked then: they use other
     // connections than the question does. The first one after the last failed question is the end of the outage. An earlier one cuts
-    // it, and what is left then counts when a sign off in it was not saved. Nobody knows when the database went or came back between
+    // it, and what is left then counts when a sign off in it got no answer. Nobody knows when the database went or came back between
     // a saved one and that one, so half of the time between them counts. Without one it counts from half a minute on, because a
     // shorter time can lie between two sign offs of a database that works, and in an outage that came and went it needs a failed
     // check of this engine too. When nothing is left there was no outage (null), and one that came and went has no times.
