@@ -619,7 +619,9 @@ function createEngine({ store, detect, now = () => new Date(), settings, load, a
         if (!open && record.stretches && !record.stretches.length) return null; // nothing of it is left to tell, it only closes an open one
         const anomaly = outageAnomaly({ ...record, ...span, lastFailedAt: lastSeen });
         // an open one was opened by a later check, so its own times say nothing about how long the database was away
+        const goes = open && open.evidence && count(open.evidence.times) > 0; // opened as "comes and goes", at the check that saw it
         if (open && record.stretches) anomaly.evidence.stretches = record.stretches;
+        else if (goes && record.endKnown !== false) anomaly.evidence.stretches = [[span.since, span.until]];
         return savePast(anomaly, { ...span, lastSeen, reason: 'database-back', cooldownMs: cooldownNow(), open });
     }
 

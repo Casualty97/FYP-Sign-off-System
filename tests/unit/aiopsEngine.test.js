@@ -579,13 +579,24 @@ test('when the lost sign offs cannot be read, a part of half a minute still coun
         await s.minutes(2);
         const [row] = await s.store.list({ status: 'all' });
         assert.deepEqual([row.opened_at, row.resolved_at], [iso(t0 + 13 * S), iso(t0 + 65 * S)]);
+        assert.equal('stretches' in (await s.store.events(row.id)).filter((e) => e.type === 'resolved').pop().detail, false, 'its own times are the ones of the outage');
         // later the incident is open, and a single time leaves nothing
-        const t1 = s.now(), open = { status: 'open', title: 'Database down', resolved_at: null };
+        const t1 = s.now(), open = { status: 'open', title: 'Database down', resolved_at: null, evidence: { ...row.evidence, times: 3 } };
         await s.store.update(row.id, open);
         s.world.saves = [t1 + 12 * S, t1 + 25 * S];
         box.outage = sawOutage(t1, 5, 35);
         await s.minutes(1);
         assert.equal((await s.store.list({ status: 'all' }))[0].title, 'Database down');
+        // and one that is written closes it with its own times, although the incident opened before
+        const t2 = s.now();
+        s.world.saves = [];
+        box.outage = sawOutage(t2, 5, null);
+        s.world.dbDown = true;
+        await failMinutes(s, 2);
+        s.world.dbDown = false;
+        box.outage = sawOutage(t2, 5, 125);
+        await s.minutes(1);
+        assert.deepEqual((await s.store.events(row.id)).filter((e) => e.type === 'resolved').pop().detail.stretches, [[t2 + 5 * S, t2 + 125 * S]]);
     });
 });
 
