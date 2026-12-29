@@ -187,15 +187,17 @@ function undo(id, who, { file = FILE, at = Date.now() } = {}) {
     }
 }
 
-// Keep: the close was meant. Nothing changes, the page stops asking.
-function keep(id, who, { file = FILE, at = Date.now() } = {}) {
+// Keep: the close was meant. Nothing changes, the page stops asking. The first answer stays, until one from before the kiosk closed
+// does not count any more (pending)
+function keep(id, who, { file = FILE, at = Date.now(), ...opts } = {}) {
     let list;
     try { list = load(file) || []; } catch { return HELD; }
     const change = list.find((c) => c.id === id);
     if (!change) return { status: 404, error: 'That Operating Hours change is no longer kept.' };
     if (change.undoneBy) return { status: 409, error: 'That change was already undone.' };
     if (list[list.length - 1] !== change) return { status: 409, error: 'A newer Operating Hours change exists.' };
-    if (!change.kept) change.kept = { by: String(who || 'unknown'), at: new Date(at).toISOString() };
+    const asked = change.kept && pending({ ...opts, file, now: new Date(at) });
+    if (!change.kept || (asked && !asked.kept)) change.kept = { by: String(who || 'unknown'), at: new Date(at).toISOString() };
     try { writeAll(list, file); } catch (error) {
         console.error('⚠️ Could not save the Keep of an Operating Hours change:', error.message);
         return { status: 500, error: 'The list of Operating Hours changes could not be saved. Try again in a moment.' };

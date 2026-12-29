@@ -1447,7 +1447,7 @@ function miRestoreSays(c, check) {
     const lines = undo ? [...undo.gone.map((p) => name(p) + ' is deleted: ' + full(p)), ...undo.back.map((p) => name(p) + ' comes back: ' + full(p)),
         ...undo.changed.map((p) => name(p.now) + ' goes back to what it was.\n' + policyDifferences(p.then, p.now)), ...(undo.order ? ['The policies go back to the order they had.'] : [])] : [];
     const outside = check && check.opensNow && undo.opensAt ? ' That is outside the hours that are set now: they open it ' + formatPlannedTime(undo.opensAt).replace(/^To/, 'to') + '.' : '';
-    return [miPolicySays(c) + '.', ...lines, policyEffect(check) + outside].join('\n\n');
+    return [miPolicySays(c) + '.', lines.join('\n'), policyEffect(check) + outside].filter(Boolean).join('\n\n');
 }
 
 // it takes away what somebody typed, so it asks first

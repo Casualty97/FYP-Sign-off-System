@@ -183,6 +183,12 @@ test('"Keep it closed" counts from the last closing on, so an answer from before
     assert.deepEqual([meant.band.s, meant.band.text, meant.band.pill, meant.header[0], meant.box[0]], ['meant', CLOSED, 'Closed on purpose', 'meant', 'closed']);
     const before = look(world({ ...at, keep: '2027-01-11T18:05' })); // the day was still to come then
     assert.deepEqual([before.band.s, before.band.text, before.header[0]], ['warn', STUCK, 'warn']);
+    // so it is asked again, and the new answer counts. After that the first one stays
+    const seen = world({ ...at, keep: '2027-01-11T18:05' });
+    for (const [who, when] of [['ben', '2027-01-14T10:00'], ['kim', '2027-01-14T10:01']]) assert.equal(changes.keep(seen.id, who, { ...seen.opts, at: t(when).getTime() }).kept.by, 'ben');
+    const again = changes.pending({ ...seen.opts, now: t('2027-01-14T10:05') });
+    assert.equal(again.kept.by, 'ben');
+    assert.equal(look({ ...seen, change: again, meant: true }).header[0], 'meant');
 });
 
 test('a kiosk that no policy opens again is a fault without a name when nobody knows who changed the hours', () => {
@@ -280,6 +286,11 @@ test('"Restore previous settings" asks first and says exactly what goes and what
     await late.press();
     assert.equal(late.asked[0].message, ['jane deleted "Weekdays" in Operating Hours on Wed 10:00 am.', '"Weekdays" comes back: Active, Mon, Tue, Wed, Thu, Fri, 8:00 am to 5:00 pm.',
         'The kiosk stays closed now. It opens again Today 8:00 am.'].join('\n\n'));
+
+    // several policies stand below each other, without an empty line between them
+    const more = world({ first: [...EVERY, day('2027-01-20')], saves: [['2027-01-05T09:00', [stop()]]], now: '2027-01-05T09:01' }), list = pressing(more, { check: () => undoCheck(more), yes: [false] });
+    await list.press();
+    assert.equal(list.asked[0].message.split('\n\n')[1], '"Holiday" is deleted: Stop, Every day, All day.\n"Weekdays" comes back: Active, Mon, Tue, Wed, Thu, Fri, 8:00 am to 5:00 pm.\n"Test day" comes back: Active, Wed, 20 Jan 2027, 8:00 am to 6:00 pm.');
 });
 
 test('it asks again when the restore would do something else by the time of the answer', async () => {
