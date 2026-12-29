@@ -67,6 +67,9 @@ test('the word that a sign off keeps about its email comes before the lines of t
     assert.doesNotMatch((await kiosk({ email: [9, 0.5] }, { failed: one('unsure') }).ask()).reason, /The newest email|on its way/);
     const known = async (word) => (await kiosk({ email: [9, 0.5] }, { failed: one(word) }).ask()), [no, none] = [await known('no'), await known(undefined)];
     assert.deepEqual([no.reason.includes('The newest email: the mail server did not accept this email.'), JSON.stringify(no.notKnown).includes('Why the email does not go out'), none.reason.includes('The newest email'), JSON.stringify(none.notKnown).includes('Why the email does not go out')], [true, false, false, true], 'what is kept is not called unknown');
+    const before = async (word) => JSON.stringify((await kiosk({ login: [9, 3] }, { sent: [2], failed: one(word) }).ask()).notKnown).includes('Why emails failed before');
+    assert.deepEqual([await before('refused'), await before(undefined)], [false, true]);
+    assert.match(await said('login', 'later', { sent: [] }), /Whether emails go out is not known\. Wait until 2:58 pm\. Then open sign off 812/, 'the wait counts there too');
     const two = await kiosk({ drop: [9, 3] }, { sent: [2], failed: [...one('unsure'), WAY(5, { id: 77, feedback_id: 811, email_state: 'failed', email_ms: 900, word: 'lost' })] }).ask();
     assert.match(`${two.found} ${two.step.text}`, /1 visitor email did not go out\. The connection to the mail server was lost before the server had the whole email\. It is not known whether 1 more arrived, because the answer of the mail server did not come\. Open sign off 811 and press "Send the email again"\. Then this panel names the other one\.$/, 'the one that surely did not go out is sent first, and the other one is not simply sent too');
     const both = await kiosk({ drop: [9, 3] }, { sent: [2], failed: [...one('unsure'), WAY(20, { id: 78, feedback_id: 810 })] }).ask();
