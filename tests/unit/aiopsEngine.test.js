@@ -629,6 +629,20 @@ test('while the sign offs are not recorded nobody can say which were lost, so ha
         if (!left) return assert.equal(row, undefined);
         assert.deepEqual([row.opened_at, row.resolved_at], left.map((x) => iso(t0 + x * S)));
         assert.match(row.explanation, /Which sign offs were lost could not be read/);
+        // cut by a check that got its answer at 60 s, and nobody signed off: then nothing is said about sign offs in between
+        const none = withOutage(), from = await none.s.minutes(6).then(() => none.s.now());
+        t.after(none.s.cleanup);
+        none.outage = sawOutage(from, 10, null);
+        await none.s.minutes(1);
+        none.s.world.dbDown = true;
+        await failMinutes(none.s, 1);
+        none.s.world.dbDown = false;
+        none.outage = sawOutage(from, 10, 150);
+        none.s.advance(40000);
+        await none.s.runner.runNow({ extra: true });
+        const [one] = await none.s.store.list({ status: 'all' });
+        assert.deepEqual([one.opened_at, one.resolved_at], [iso(from + 61 * S), iso(from + 150 * S)]);
+        assert.doesNotMatch(one.explanation, /Which sign offs were lost/);
     });
 });
 
@@ -685,7 +699,8 @@ test('an open incident of a database that came and went is closed also when noth
         const [row] = await s.store.list({ status: 'all' }), closing = (await s.store.events(row.id)).filter((e) => e.type === 'resolved').pop();
         if (lost.length) return assert.deepEqual([row.status, row.title, closing.detail.stretches], ['resolved', 'Database down for less than a minute', [[t0 + 30 * S, t0 + 37.5 * S]]]);
         assert.deepEqual([row.status, row.evidence.awaySeconds, closing.detail.stretches], ['resolved', 0, []]);
-        assert.match(row.explanation, /did not answer 3 separate times between .* Singapore time\. .*Sign offs were saved in between, so how long it was away is not known\./);
+        assert.match(row.explanation, /did not answer 3 separate times between .* Singapore time\. .*The database answered in between, so how long it was away is not known\./);
+        assert.doesNotMatch(row.explanation, /ign offs were saved/);
         assert.doesNotMatch(row.explanation, /together for|could not be saved/);
     });
 });

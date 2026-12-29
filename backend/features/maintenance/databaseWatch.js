@@ -1,11 +1,13 @@
 // Owner: Role 3, Jun Kai.
 // Does the database answer? The visitor path check asks that every 5 minutes, so the pages told an outage up to 5 minutes
-// late, and told it for up to 5 minutes after it was over. This asks one short question every 10 seconds
+// late, and told it for up to 5 minutes after it was over. This asks one short question every 6 to 10 seconds
 // (localView.ping, on a connection of its own, so no visitor waits for it). It says nothing itself: it starts a
 // visitor path check as soon as the answer changed, and every page reads that check. The tests are in
 // tests/unit/maintenanceDatabaseWatch.test.js.
 // <Jun Kai start>
-const EVERY_MS = 10 * 1000;
+// the longest and the shortest pause between two questions while it answers. Each pause has another length: with a steady one a
+// database that goes away in the same rhythm would answer every question
+const EVERY_MS = 10 * 1000, SOONEST_MS = 6 * 1000;
 // from the beginning of one question to the next after an answer that failed, and while the database is down, with a short pause in any case
 const AGAIN_MS = 3500, SHORTEST_MS = 500;
 // A hiccup of a few seconds is no outage: every question must have failed for this long, from the first one to the last one
@@ -26,7 +28,8 @@ const KEEP_STRETCHES = 500;
 
 // ask() resolves to { answers, reason } (localView.ping). onDown() and onBack() are called once for each change.
 // clock: the time of day of the first failed question. Every length comes from now(), because a clock that somebody sets jumps
-function createDatabaseWatch({ ask, onDown, onBack, now = () => performance.now(), clock = () => Date.now(), timers = { setTimeout, clearTimeout } }) {
+// chance: a number from 0 up to 1 for the length of each pause, 0 for the longest one
+function createDatabaseWatch({ ask, onDown, onBack, now = () => performance.now(), clock = () => Date.now(), timers = { setTimeout, clearTimeout }, chance = Math.random }) {
     // failing: the failed questions since the last good answer; it becomes the outage. known: the database has answered before,
     // because one that was never there since the start is no outage. stretches: [from, to] in now() of each time it did not answer
     // missedAt: the newest failed question. near: stretches of failed questions with less than a minute between them, and chain: the
@@ -113,7 +116,7 @@ function createDatabaseWatch({ ask, onDown, onBack, now = () => performance.now(
             }
         }
         // a question that hung is followed sooner, or the next one would miss a return of a few seconds
-        schedule(state.down || state.failedAt !== null ? Math.max(SHORTEST_MS, AGAIN_MS - (now() - at)) : EVERY_MS);
+        schedule(state.down || state.failedAt !== null ? Math.max(SHORTEST_MS, AGAIN_MS - (now() - at)) : EVERY_MS - chance() * (EVERY_MS - SOONEST_MS));
     }
 
     // no answer for long, and no path check has seen it: the last one was skipped, or it passed before
@@ -174,5 +177,5 @@ function createDatabaseWatch({ ask, onDown, onBack, now = () => performance.now(
     return { start, stop, isDown: () => state.down, pathFailed, worked, shaky, outage };
 }
 
-module.exports = { createDatabaseWatch, EVERY_MS, AGAIN_MS, SURE_MS, BACK_AFTER, PAUSE_MS, HICCUPS, QUIET_MS, REPEAT_MS, LONG_MS, KEEP_STRETCHES };
+module.exports = { createDatabaseWatch, EVERY_MS, SOONEST_MS, AGAIN_MS, SURE_MS, BACK_AFTER, PAUSE_MS, HICCUPS, QUIET_MS, REPEAT_MS, LONG_MS, KEEP_STRETCHES };
 // <Jun Kai end>

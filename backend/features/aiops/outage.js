@@ -113,7 +113,7 @@ function createOutage({ file = paths.dataFile(FILE_NAME) } = {}) {
 
     // a failed check; true when it was the database not answering. gapMs: a longer pause since the last failed check
     // means the PC was asleep or the server was off, so the earlier outage ends at its last failed check. seenSince: when the
-    // question every 10 seconds got no answer first (maintenance/databaseWatch.js), up to a minute before a check noticed it
+    // question every 6 to 10 seconds got no answer first (maintenance/databaseWatch.js), up to a minute before a check noticed it
     function failed(error, { nowMs, awakeSince, gapMs, aliveMs = null, seenSince = null }) {
         if (!unreachable(error)) return false;
         if (state.current && pauseMs(state.current, nowMs, aliveMs) > gapMs) {

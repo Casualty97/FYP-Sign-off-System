@@ -254,7 +254,7 @@ function createRunner(overrides = {}) {
         try { return d.maintenance(); } catch { return null; }
     }
 
-    // Between two questions of databaseWatch.js lie 10 seconds, so the first errors of an outage came up to that much earlier
+    // Between two questions of databaseWatch.js lie up to 10 seconds, so the first errors of an outage came up to that much earlier
     const SEEN_EARLIER_MS = 15 * 1000;
     // the outages whose error lines are told already, and the one that still goes on (or whose end nobody has confirmed yet)
     function outagesNow(nowMs) {
@@ -303,7 +303,7 @@ function createRunner(overrides = {}) {
     async function databaseAnswers() {
         try { await store.listOpen(); } catch (error) { if (!error.sqlState || outageTracker.unreachable(error)) throw error; }
     }
-    // The first and the last moment of an outage come from the question every 10 seconds (maintenance/databaseWatch.js), because a
+    // The first and the last moment of an outage come from the question every 6 to 10 seconds (maintenance/databaseWatch.js), because a
     // check of this engine notices both up to a minute late. When that question did not see the outage from its beginning to its
     // end (for example the admin server started again in the middle), the end of the checks stays and the incident says "about"
     const seenOutage = () => (pathRuns() || {}).outage || null;
@@ -382,14 +382,15 @@ function createRunner(overrides = {}) {
         });
         const cut = pieces.some((parts) => parts.length > 1), lost = cut || doubt ? await lostBetween(since, until) : [];
         const long = ([from, to], alone) => to - from >= LEFT_MS && (alone || state.checks.some((check) => !check.answered && check.at >= from && check.at <= to));
+        const bySave = (parts) => parts.some(([at]) => saved.includes(at - 1000));
         const counted = (part, i, parts) => {
-            const [from, to] = part, inIt = (lost || []).filter((at) => at >= from && at <= to), saves = parts.some(([at]) => saved.includes(at - 1000));
+            const [from, to] = part, inIt = (lost || []).filter((at) => at >= from && at <= to), saves = bySave(parts);
             if (!inIt.length) return !(lost && saves) && long(part, saves && !(record.times > 1)) ? [part] : [];
             return [[i ? half(from, inIt[0]) : from, i < parts.length - 1 ? half(inIt[inIt.length - 1], to) : to]];
         };
         const left = pieces.flatMap((parts, i) => (parts.length > 1 || (doubt && i === pieces.length - 1) ? parts.flatMap(counted) : parts));
         if (left.length === stretches.length && left.every((part, i) => part[0] === stretches[i][0] && part[1] === stretches[i][1])) return record;
-        const known = lost ? {} : { lostKnown: false };
+        const known = lost || !pieces.some(bySave) ? {} : { lostKnown: false };
         if (!left.length) return record.times > 1 ? { ...record, ...known, stretches: [], awayMs: 0 } : null;
         return { ...partOf(record, left, cut), ...known };
     }
@@ -422,7 +423,7 @@ function createRunner(overrides = {}) {
     }
 
     // An outage that was too short for 2 failed checks, but long enough for the visitor path check to tell it on the pages
-    // (maintenance/databaseWatch.js asks every 10 seconds). Visitors lost their sign offs in it, so it gets the same incident. No
+    // (maintenance/databaseWatch.js asks every 6 to 10 seconds). Visitors lost their sign offs in it, so it gets the same incident. No
     // email: it is over, and the checks of this engine did not count it. Without a failed path check nothing is written: the
     // question alone needs a new connection, and it fails while every sign off is saved when only that is not to be had
     async function saveSeen(nowMs) {

@@ -98,7 +98,7 @@ const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const lengthOf = (minutes) => (minutes <= 120 ? plural(minutes, 'minute') : plural(Math.floor(minutes / 60), 'hour') + (minutes % 60 ? ` ${plural(minutes % 60, 'minute')}` : ''));
 const count = (value) => Math.max(0, Math.floor(Number(value) || 0));
 
-// sign offs were saved in between, and nobody can say whether others were lost (engine.js withoutSaves)
+// sign offs were saved in that time, and nobody can say whether others were lost (engine.js withoutSaves)
 const LOST_UNKNOWN = 'Which sign offs were lost could not be read, so a part of it between two saved sign offs counts only from half a minute on.';
 
 function outageAnomaly(record) {
@@ -149,7 +149,7 @@ function comingAndGoing(record, { length, message, failures, pathFailures, timed
     const parts = [
         `The MySQL database did not answer ${times} separate times ${open ? `since ${from}` : `between ${from} and ${to}`} Singapore time${known ? `, together for about ${away < 120 ? plural(away, 'second') : lengthOf(Math.round(away / 60))}` : ''}.`,
         ...(open ? ['It counts as working again once it has answered for a minute.'] : record.cut ? [] : ['After that it answered for a minute.']),
-        ...(!known ? ['Sign offs were saved in between, so how long it was away is not known.'] : record.savesKnown === false ? [] : [open ? 'A sign off can be lost each time it is away.' : 'Feedback and health results could not be saved each time it was away.'])
+        ...(!known ? ['The database answered in between, so how long it was away is not known.'] : record.savesKnown === false ? [] : [open ? 'A sign off can be lost each time it is away.' : 'Feedback and health results could not be saved each time it was away.'])
     ];
     if (record.lostKnown === false) parts.push(LOST_UNKNOWN);
     if (message) parts.push(`Last error: ${message}`);

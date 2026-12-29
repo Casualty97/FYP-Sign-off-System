@@ -4,21 +4,21 @@
 // <Jun Kai start>
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { createDatabaseWatch, EVERY_MS, AGAIN_MS, SURE_MS, PAUSE_MS, QUIET_MS, REPEAT_MS, LONG_MS, KEEP_STRETCHES } = require('../../backend/features/maintenance/databaseWatch');
+const { createDatabaseWatch, EVERY_MS, SOONEST_MS, AGAIN_MS, SURE_MS, PAUSE_MS, QUIET_MS, REPEAT_MS, LONG_MS, KEEP_STRETCHES } = require('../../backend/features/maintenance/databaseWatch');
 const { createRunner } = require('../../backend/features/maintenance/runner');
 const { REUSE_MS, createLocalView } = require('../../backend/features/maintenance/localView');
 
 const DAY = Date.parse('2026-12-29T02:00:00Z');
 // A watch on a clock of its own. works(t): whether the database answers a question asked at t; no answer takes takesMs, a good one slowMs
-// jumped(t): how far somebody has moved the clock of the PC by then
-function lab({ works, takesMs = 0, slowMs = 0, delayMs = 0, onDown, onBack, jumped = () => 0 } = {}) {
+// jumped(t): how far somebody has moved the clock of the PC by then. chance(): the length of the next pause, the longest one unless a test says so
+function lab({ works, takesMs = 0, slowMs = 0, delayMs = 0, onDown, onBack, jumped = () => 0, chance = () => 0 } = {}) {
     let clock = 0, due = null;
     const asked = [], told = [];
     const timers = { setTimeout: (fn, ms) => { due = { fn, at: clock + ms }; return due; }, clearTimeout: () => { due = null; } };
     const watch = createDatabaseWatch({
         ask: async () => { const at = clock; asked.push(at); clock += works(at) === true ? slowMs : takesMs; const answer = works(at); if (answer === 'throws') throw new Error('no pool'); return { answers: answer, reason: answer === true ? null : takesMs ? 'no-answer-in-time' : 'ECONNREFUSED' }; },
         onDown: () => { told.push(['down', clock]); return onDown && onDown(); }, onBack: () => { told.push(['back', clock]); return onBack && onBack(); },
-        now: () => clock, clock: () => DAY + clock + jumped(clock), timers
+        now: () => clock, clock: () => DAY + clock + jumped(clock), timers, chance
     });
     const settle = async () => { for (let i = 0; i < 8; i++) await Promise.resolve(); };
     // everything that is due up to that moment. jump: the PC slept, so the timer fires that much late
@@ -27,7 +27,7 @@ function lab({ works, takesMs = 0, slowMs = 0, delayMs = 0, onDown, onBack, jump
     return { watch, asked, told, until };
 }
 
-test('a database that answers is asked every 10 seconds and starts nothing', async () => {
+test('a database that answers is asked every 6 to 10 seconds and starts nothing', async () => {
     const { asked, told, until, watch } = lab({ works: () => true });
     await until(60000);
     assert.deepEqual(asked, [0, 10000, 20000, 30000, 40000, 50000, 60000]);
@@ -388,6 +388,42 @@ test('nothing is asked before its first question is due, nor after it was stoppe
     watch.stop();
     await until(200000);
     assert.equal(asked.length, 1);
+});
+
+test('each pause has another length, so a database that goes away in the rhythm of the question is told', async () => {
+    const turns = (list) => { let i = 0; return () => list[i++ % list.length]; };
+    const steady = lab({ works: () => true, chance: turns([0, 0.5, 0.999]) });
+    await steady.until(30000);
+    assert.deepEqual(steady.asked, [0, 10000, 18000, 24004, 34004].filter((at) => at <= 30000));
+    assert.deepEqual([EVERY_MS, SOONEST_MS], [10000, 6000]);
+    // away for 6 of every 10 seconds, for 10 minutes. The steady pause finds it well each time: that is the case
+    const away = (from) => ({ works: (t) => t < from || (t - from) % 10000 >= 6000 || t > from + 600000 });
+    for (const from of [11000, 12000, 13000]) {
+        const same = lab(away(from));
+        await same.until(from + 600000);
+        assert.deepEqual([same.told, same.watch.isDown()], [[], false], `steady, from ${from}`);
+        for (const list of [[0.3, 0.8, 0.1, 0.6], [0.9, 0.2, 0.5], [0.1, 0.35, 0.7, 0.95, 0.5]]) {
+            const other = lab({ ...away(from), chance: turns(list) });
+            await other.until(from + 600000);
+            assert.ok(other.told[0] && other.told[0][1] - from <= 90000, `${list} from ${from}: ${other.told[0]}`);
+        }
+    }
+    // while it is down the pause is the short one, whatever chance says
+    const down = lab({ works: (t) => t < 10000, chance: () => 0.999 });
+    await down.until(30000);
+    assert.deepEqual(down.asked.map((at, i, all) => at - (all[i - 1] ?? at)).slice(3), down.asked.slice(3).map(() => AGAIN_MS));
+});
+
+test('without another source each pause is drawn at random', async () => {
+    const real = Math.random, waits = [];
+    Math.random = () => 0.5;
+    try {
+        const watch = createDatabaseWatch({ ask: async () => ({ answers: true }), onDown() {}, onBack() {}, now: () => 0, timers: { setTimeout: (fn, ms) => { waits.push([fn, ms]); return {}; }, clearTimeout() {} } });
+        watch.start();
+        waits[0][0]();
+        for (let i = 0; i < 8; i++) await Promise.resolve();
+        assert.deepEqual(waits.map((wait) => wait[1]), [0, 8000]);
+    } finally { Math.random = real; }
 });
 
 test('an answer that comes after the watch was stopped starts nothing', async () => {
