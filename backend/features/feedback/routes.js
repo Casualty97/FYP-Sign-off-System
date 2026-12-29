@@ -684,11 +684,11 @@ router.post('/submit-feedback', requestLimit.kioskForms, async (req, res) => {
 
         // Use the connection address, never an address or VIP flag supplied by the form.
         const vipTablet = isVipTabletSubmission(parameterConfig.contentSettings?.vipTabletIp, req.socket.remoteAddress);
-        const asked = await openSignOffs.askAgain(userData); // <Jun Kai/> a second tap: is the first try saved?
+        const asked = await openSignOffs.askAgain(userData, requestBody.signOffMark, db.getInTime); // <Jun Kai/> a second tap: is the first try saved?
         const { dailyLimitCheck, visitorNumber, result } = await enqueueFeedbackSubmission(async () => {
             // <Jun Kai start> a second tap: it stops here while the first try is not known, and when that one was found
             // saved after all, this answer, this visitor number and this email belong to it
-            const firstTry = openSignOffs.firstTry(userData, asked);
+            const firstTry = openSignOffs.firstTry(userData, asked, requestBody.signOffMark);
             if (firstTry) return { dailyLimitCheck: { allowed: true }, visitorNumber: firstTry.visitorNumber, result: firstTry };
             // <Jun Kai end>
             const saveDone = await saveGate.enterSave();
@@ -704,6 +704,7 @@ router.post('/submit-feedback', requestLimit.kioskForms, async (req, res) => {
                         (error, saved) => error ? reject(error) : resolve(saved)
                     );
                 });
+                openSignOffs.keep(userData, requestBody.signOffMark, result); // <Jun Kai/> its answer can get lost on the way to the tablet
                 return { dailyLimitCheck, visitorNumber, result };
             } finally {
                 saveDone();
