@@ -85,6 +85,15 @@ function submissionRating(feedback) {
     return submissionRatingSure(feedback) ? words : `${words}?`;
 }
 
+// The search finds the rating as the list says it: "rated 1", "rated 1 of 5", "lowest rating". Whole words only, because
+// "ted" is a name, and with a question mark only what is not sure. A search without a letter finds what the visitor gave
+function submissionRatingFound(feedback, term) {
+    const shown = submissionRating(feedback).toLowerCase();
+    if (!/[a-z]/.test(term) || (term.includes('?') && !shown.endsWith('?'))) return false;
+    const words = (text) => ` ${(text.match(/[\p{L}\p{N}.]+/gu) || []).join(' ')} `;
+    return words(shown).includes(words(term));
+}
+
 // "2 answers", and the rating behind it when the row shows something else: "2 answers, rated 1 of 5"
 function submissionAnswerCount(feedback, answers, shown) {
     const rating = submissionRating(feedback) === shown ? '' : submissionRating(feedback);
@@ -314,8 +323,9 @@ function makeSubmissionList(cfg) {
         const list = cfg.list();
         const name = feedback.name || 'Anonymous';
         const pledge = String(feedback.pledge || '').trim();
-        const typed = getFeedbackAnswerPreview(feedback);
         const answers = Array.isArray(feedback.question_answers) ? feedback.question_answers : [];
+        // the list shows a chosen option or the rating when nothing was typed. Here they stand below, under their question
+        const typed = answers.some((answer) => answer && String(answer.question_type || '').toLowerCase() === 'text' && String(answer.answer_value || '').trim()) ? getFeedbackAnswerPreview(feedback) : '';
         const index = list.findIndex((item) => Number(item.id) === id);
         const admin = sessionStorage.getItem('userRole') === 'system_admin';
         const p = `${cfg.key}-panel`;

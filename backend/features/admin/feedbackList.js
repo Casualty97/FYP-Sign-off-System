@@ -12,12 +12,18 @@ const BLOCK = 1000; // submissions whose answers one question reads
 
 // Until 26 December 2026 the kiosk page could send the rating of the visitor before. Migration 027 came after that repair, so
 // its time in this database says from when a rating is sure. A kiosk page that was open during the update keeps its old
-// script until it loads itself again, so a kiosk that was in use before 027 gets one day more. A new installation takes
-// every migration in one go, before its first visitor, and needs no such day.
+// script until it loads itself again, so one day more is not sure. Only a database that shows that it was new at 027 needs no
+// such day: its first migration and its first account are at most ten minutes older, and no sign off came before. The admin
+// page and the clean up never delete that account, so a kiosk whose old sign offs are gone still shows that it was in use.
+// On a kiosk in use a time of 027 before that repair (1798298141) comes from a wrong clock, and then no rating is sure.
 const SURE_SQL = `
-    SELECT UNIX_TIMESTAMP(m.applied_at) + IF(UNIX_TIMESTAMP(m.applied_at) - UNIX_TIMESTAMP(f.begun) > 3600, 86400, 0) AS sure_after
+    SELECT CASE
+        WHEN UNIX_TIMESTAMP(m.applied_at) - UNIX_TIMESTAMP((SELECT MIN(applied_at) FROM schema_migrations)) <= 600
+            AND UNIX_TIMESTAMP(m.applied_at) - UNIX_TIMESTAMP((SELECT created_at FROM admin_users WHERE id = 1)) BETWEEN 0 AND 600
+            AND NOT EXISTS (SELECT 1 FROM feedback WHERE created_at <= m.applied_at) THEN UNIX_TIMESTAMP(m.applied_at)
+        WHEN UNIX_TIMESTAMP(m.applied_at) >= 1798298141 THEN UNIX_TIMESTAMP(m.applied_at) + 86400
+        END AS sure_after
     FROM schema_migrations m
-    JOIN (SELECT MIN(applied_at) AS begun FROM schema_migrations) f
     WHERE m.name = '027_users_email_lookup_valid.sql'`;
 
 // DATE_FORMAT gives the Singapore time as text, so every page shows the same time. The id keeps two submissions of one second in the same order on every load

@@ -102,7 +102,7 @@ function filterFeedbackData() {
                 item.date ? new Date(item.date).toLocaleString('en-SG', { timeZone: 'Asia/Singapore' }) : ''
             ].join(' ').toLowerCase();
             
-            matches = matches && (searchableText.includes(searchTerm) || Number(item.id) === submissionNumber(searchTerm)); // <Jun Kai/> or its number
+            matches = matches && (searchableText.includes(searchTerm) || Number(item.id) === submissionNumber(searchTerm) || submissionRatingFound(item, searchTerm)); // <Jun Kai/> or its number, or its rating in words
         }
         
         // Date range filter — boundaries computed in Singapore time
