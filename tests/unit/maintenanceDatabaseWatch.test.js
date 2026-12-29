@@ -92,6 +92,26 @@ test('a database that is back for only a few seconds each time: each return ends
     }
 });
 
+test('it goes on coming and going after a long time away in it, and an outage that is over keeps its times to itself', async () => {
+    // over at about 60 s, away again from 300 s on for more than 5 minutes after that, with one good answer in it
+    const long = lab({ works: (t) => t < 10000 || (t >= 60000 && t < 300000) || (t >= 420000 && t < 423500) || t >= 460000 });
+    await long.until(30000);
+    long.watch.pathFailed();
+    await long.until(310000);
+    long.watch.pathFailed();
+    await long.until(440000);
+    assert.deepEqual([long.watch.outage().repeats, long.watch.outage().times], [true, 2]);
+    await long.until(500000);
+    assert.equal(long.watch.isDown(), true, 'a minute of good answers ends it, not two answers');
+    // one good answer in a first outage, and the third time comes 20 s after that one was over
+    const next = lab({ works: (t) => t < 10000 || (t >= 20000 && t < 23500) || (t >= 40000 && t < 70000) || t >= 90000 });
+    await next.until(65000);
+    const [first, second] = next.watch.outage().stretches;
+    assert.ok(next.told.length === 2 && first[0] === DAY + 10000 && second[1] < DAY + 50000);
+    await next.until(85000);
+    assert.ok(next.watch.outage().since >= DAY + 70000, 'the new one begins with its own first failed question');
+});
+
 test('a time that a slow answer ends lasts until that answer came', async () => {
     const { until, watch } = lab({ works: (t) => t < 10000 || t >= 30000, slowMs: 1200 });
     await until(60000);
