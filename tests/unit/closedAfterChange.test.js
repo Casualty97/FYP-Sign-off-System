@@ -332,7 +332,7 @@ test('a Stop policy that never ends reads the same on System Health and on the D
     assert.deepEqual([health.status, health.summary], ['warn', 'AUTO mode but no enabled policy opens the kiosk again, so the kiosk page stays closed']);
     Object.assign(state, { kiosk: { ...open, opensAt: iso(t0) }, stoppedBy: { schedule: 'Holiday', until: iso(t0) } });
     assert.equal((await require('../../backend/features/health/checks').checkAutomation()).status, 'ok', 'a Stop policy that ends is a normal plan');
-    const page = vm.createContext({ window: { matchMedia: () => ({ matches: true }) }, console, setTimeout, performance, escapeHtmlSafe: String, uiIcon: () => '',
+    const page = vm.createContext({ window: { matchMedia: () => ({ matches: true }) }, console, setTimeout, performance, escapeHtmlSafe: String, uiIcon: () => '', document: { createElement: () => ({ getContext: () => null }) },
         fetch: async () => ({ ok: true, status: 200, json: async () => ({ success: true, kiosk_running: true, kiosk: open }) }) });
     vm.runInContext(fs.readFileSync(path.join(JS, 'dashboardWidgets.js'), 'utf8') + '\nthis.widgets = dashboardWidgets;', page);
     await page.widgets.load(['kiosk']);
