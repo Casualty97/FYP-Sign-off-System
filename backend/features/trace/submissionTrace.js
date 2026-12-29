@@ -237,7 +237,7 @@ function createTracer(store = traceStore.store, { now = Date.now, tracingOn = tr
             let trace;
             try {
                 const device = req.body && req.body.device;
-                trace = newTrace(server, typeof device === 'string' && device ? device.slice(0, 16) : null, req.body && req.body.userData, plain(req.socket.remoteAddress));
+                trace = newTrace(server, typeof device === 'string' && device ? device.slice(0, 16) : null, req.body && req.body.userData, plain(req.socket?.remoteAddress));
                 follow(trace, res);
             } catch (error) {
                 traceStore.reportOnce(error);

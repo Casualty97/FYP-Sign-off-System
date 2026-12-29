@@ -137,6 +137,17 @@ test('one address takes 100 of the 500 places at most, so the tablets keep their
     assert.deepEqual(numbers(none, ann, ben), [`${RUN}-1`, null]);
 });
 
+test('the number gets the address of the connection, and a request without one is recorded all the same', async () => {
+    const given = [], rows = [], visits = { tap: (userData, report, address) => { given.push(address); return { ready: null, visit: () => null, saved() {} }; } };
+    const tracer = createTracer({ addTrace: async (row) => { rows.push(row.outcome); } }, { tracingOn: () => true, visits });
+    for (const socket of [{ remoteAddress: '::ffff:10.0.0.7' }, { remoteAddress: 'fe80::1%4' }, {}, undefined]) {
+        const ends = {}, res = { statusCode: 500, json() {}, end() {}, on: (name, step) => { ends[name] = step; } };
+        await new Promise((done) => { tracer.watchSubmissions('main')({ method: 'POST', path: '/submit-feedback', body: { userData: ann }, headers: {}, socket }, res, done); });
+        ends.finish(); await settle();
+    }
+    assert.deepEqual([given, rows], [['10.0.0.7', 'fe80::1', '', ''], ['error', 'error', 'error', 'error']]);
+});
+
 test('what is kept to know a visitor again ends after a day, holds 500 at most, and is no name, email or lasting mark', (t) => {
     assert.deepEqual([KEPT_MS, MAX_OPEN, MAX_OF_ONE, SAVED_MS, MAX_SAVED], [24 * 60 * 60 * 1000, 500, 100, 30 * 60 * 1000, 1000]);
     // a saved one leaves nothing behind that waits for the end of the day
