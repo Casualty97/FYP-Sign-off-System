@@ -26,19 +26,24 @@ const MT_EDGES = maintenanceDependencies.drawnEdges();
 // the line each step travels, to the box the step tries: a line is dashed when every step on it could not be checked
 const MT_EDGE_STEPS = Object.fromEntries(maintenanceDependencies.EDGES.filter((e) => e.path).map((e) => [e.key, maintenanceDependencies.edgeSteps(e.key)]));
 const MT_READ = [['cpu', 'CPU'], ['mem', 'Memory'], ['gpu', 'GPU'], ['disk', 'Disk']];
+// how long one answer about the database shows that the server answers: the question goes out every 9 seconds and has 8 to be answered
+const MT_HEARD_MS = 20000;
 const MT_TWIN_KEYS = [['blue', 'Sign off as the server saw it'], ['green', 'Tablet heartbeat'], ['violet', 'Path check'], ['graphite', 'Health check'], ['cut', 'Cut off']];
 
 const mt = { built: false, loaded: false, overview: null, failed: false, failText: '', health: null, live: null, checking: false, busy: {}, el: {}, G: { x: {}, y: {}, w: {}, h: {}, W: 0 }, snug: false,
     twin: null, twinIn: null, twinLoad: null, twinDead: false, twinStop: null, bars: null, barsKey: '',
     // the answer of GET /maintenance/local while the database is in doubt, when it was asked and the last question (on
     // mtNow's clock), the answers that decide the panel, its state and the timer of a question asked at once
-    local: null, localAt: 0, localAsked: -Infinity, localBusy: false, localHtml: '', localVotes: [], localMode: null, localSoon: 0,
+    local: null, localAt: 0, localHeard: false, localAsked: -Infinity, localBusy: false, localHtml: '', localVotes: [], localMode: null, localSoon: 0,
     // when the overview request that is out started, when the last one that ended started, and the status of a failed one
     overviewSince: 0, overviewFrom: null, failStatus: null,
     // the number of the newest request of each source (mtLoad), whether the last overview request brought no answer, and
     // the PC's time of the last one that did
-    asks: {}, overviewStale: false, overviewReadAt: null, stateReadAt: null };
-let mtTimer = null, mtTick = 0, mtDotTimer = null;
+    asks: {}, overviewStale: false, overviewReadAt: null, stateReadAt: null,
+    // whether the server gives the page no answer now (mtPaint), the last answer of System Health (health is empty while it
+    // does not count), and whether the last request of System Health brought no answer
+    silent: false, healthLast: null, healthStale: false };
+let mtTimer = null, mtTick = 0, mtDotTimer = null, mtDotAsked = 0, mtDotSaid = 0; // the questions of the button in the header, and the newest one that ended
 
 // a steady clock for the waits and ages of the database panel: a computer clock that is set back or forward moves
 // Date.now(), but not this one
@@ -296,7 +301,17 @@ function mtPaintBandAct() {
 // already shows a newer status on the other pages. Opening the page paints it again.
 function mtPaint() {
     if (!mt.built || !incidentsPageOpen()) return;
-    const E = mt.el, o = mt.failed ? null : mt.overview, v = mtVerdict();
+    const E = mt.el, o = mt.failed ? null : mt.overview, v = mtVerdict(), wasSilent = mt.silent;
+    // The server gives no answer: the line at the top has none and the PC readings, asked more often, got none either, or
+    // the last answer is too old for that line (OLD_ANSWER_MS in maintenanceVerdict.js). Then no box is known, whatever
+    // System Health said before. While the PC readings still come, or the question about the database, one lost request empties nothing
+    const heard = mt.localHeard === true && mtNow() - mt.localAt < MT_HEARD_MS;
+    const silent = mt.silent = mt.failed ? !mt.live && !heard : Number.isFinite(mt.stateReadAt) && Math.abs(Date.now() - mt.stateReadAt) > 3 * 60000;
+    if (silent) {
+        mt.health = null;
+        // the list of the incidents cannot be read either, also while its own question still hangs. Its next good load clears this
+        if (typeof incidentsError !== 'undefined' && !incidentsError) incidentsError = 'The server gives no answer.';
+    } else if (mt.healthLast && !mt.healthStale) mt.health = mt.healthLast;
     // the band is read out when it changes, so it is only written when the words changed
     let said = typeof mtBandExtra === 'function' ? mtBandExtra(v) : { text: v.text, sub: escapeHtml(maintenanceVerdict.lineOf(v, v.sub, v.real)) };
     // a new overview can end the panel or change its state
@@ -325,10 +340,15 @@ function mtPaint() {
     btn.disabled = mt.checking;
     btn.textContent = mt.checking ? 'Checking' : 'Check now';
     mtPaintSteps(mtStepCards());
-    const nodes = maintenanceVerdict.nodes(o, mt.health, undefined, v.kiosk);
+    // an answer with an error is an answer, also one to the PC readings, so then the admin server is not called "Not answering"
+    const lost = silent && mt.failed && !mt.failStatus && !mt.liveStatus;
+    maintenanceLocal.silence(silent, lost);
+    const nodes = silent ? maintenanceVerdict.nodes(null, null) : maintenanceVerdict.nodes(o, mt.health, undefined, v.kiosk);
+    // a part that was switched off does not come back while System Health has no answer
+    if (!mt.health) nodes.ai.gone = maintenanceVerdict.nodes(null, mt.healthLast).ai.gone;
     // an open incident colours its part too
     if (typeof mtIncidentTones === 'function') mtIncidentTones(nodes);
-    // and a database that does not work now is not left green by a check from before
+    // a server that is silent leaves no box known, and a database that does not work now is not left green by a check from before
     maintenanceLocal.tone(nodes, mt.local, mt.localMode);
     Object.keys(MT_NODES).forEach((id) => {
         const n = nodes[id], el = E.node[id];
@@ -337,7 +357,7 @@ function mtPaint() {
         if (n.k) el.dataset.k = n.k; else delete el.dataset.k;
         el.classList.toggle('is-busy', mt.checking && !!MT_NODES[id].steps);
         el.classList.toggle('is-gone', !!n.gone);
-        if (id === 'pc') { el.title = (n.title ? 'Disk: ' + n.title + '. ' : '') + 'Click to see the server PC.'; return; }
+        if (id === 'pc') { el.title = (!n.title ? '' : n.own ? n.title + ' ' : 'Disk: ' + n.title + '. ') + 'Click to see the server PC.'; return; }
         if (E.line[id].textContent !== n.line) E.line[id].textContent = n.line;
         el.title = n.title;
         el.setAttribute('aria-label', MT_NODES[id].name + ': ' + n.line);
@@ -358,7 +378,7 @@ function mtPaint() {
     if (typeof mtPaintTimeline === 'function') mtPaintTimeline(o, mt.overviewStale, mt.overviewReadAt);
     if (typeof mtPaintReliability === 'function') mtPaintReliability();
     mtPaintLive();
-    mt.twinIn = { o, nodes, chips: maintenanceVerdict.chips(o), kiosk: v.kiosk };
+    mt.twinIn = { silent, lost, o, nodes, chips: maintenanceVerdict.chips(o), kiosk: v.kiosk };
     mtTwinRepaint();
     mtLocalPaint();
     mt.band = { v, said, down };
@@ -367,12 +387,18 @@ function mtPaint() {
     const told = down && v.warns ? { sub: '', real: maintenanceVerdict.signOffs(o, Date.now()).text } : {};
     if (mt.loaded) mtPaintDot(down ? { ...v, s: down.s, base: down.s, grey: false, came: '', dot: down.dot, pill: down.pill, text: down.text, ...told } : v);
     mtLocalSync();
+    // The server answers again: what is still missing is asked now and not at its next round, which is up to a minute away
+    // for System Health. A request that still hangs gives up its turn
+    if (wasSilent && !silent) {
+        (mt.failed ? ['overview', 'health'] : ['health']).forEach((source) => { mt.busy[source] = false; mtLoad(source); });
+        if (typeof loadIncidents === 'function') loadIncidents(true, true);
+    }
 }
 
 // what the page knows about the database, for the panel's state (maintenanceLocal.judge) and for whether to ask the route
 function mtLocalSigns() {
     // Check now clears mt.failed but brings no week or timeline, so only a new overview answer counts as read
-    return { local: mt.local, mode: mt.localMode, now: mtNow(), overview: mt.overview, overviewFailed: mt.failed || mt.overviewStale === true, failStatus: mt.failStatus,
+    return { local: mt.local, mode: mt.localMode, now: mtNow(), silent: mt.silent === true, overview: mt.overview, overviewFailed: mt.failed || mt.overviewStale === true, failStatus: mt.failStatus,
         overviewFrom: mt.overviewFrom, overviewWaitMs: mt.overviewSince ? mtNow() - mt.overviewSince : 0,
         incidentsStatus: typeof incidentsErrorStatus === 'undefined' ? null : incidentsErrorStatus };
 }
@@ -403,7 +429,9 @@ async function mtLocalSync(quick) {
     const page = document.getElementById('maintenance-page');
     if (!mt.built || mt.localBusy || !page || !page.classList.contains('active') || !sessionStorage.getItem('loggedUser')) return;
     const soon = quick === true;
-    if (!(soon || maintenanceLocal.hint(mtLocalSigns())) || !maintenanceLocal.due(mt.local, mtNow() - mt.localAsked, soon)) return;
+    // while nothing else answers, this answer also shows whether the server does (mtPaint), so it is asked as often as in a fault
+    const alone = mt.failed && !mt.live;
+    if (!(soon || (alone && Number.isFinite(mt.liveStatus)) || maintenanceLocal.hint(mtLocalSigns())) || !maintenanceLocal.due(alone && !soon ? null : mt.local, mtNow() - mt.localAsked, soon)) return;
     mt.localBusy = true;
     const asked = mtNow();
     mt.localAsked = asked;
@@ -413,9 +441,10 @@ async function mtLocalSync(quick) {
         const data = await mtAsk('/api/admin/maintenance/local', 8000);
         mt.local = data.local || null;
         // its ages count from the question, so a slow answer never reads newer than it is
-        mt.localAt = asked;
+        mt.localAt = asked; mt.localHeard = true;
         mt.localVotes = maintenanceLocal.vote(mt.localVotes, mt.local, mtNow());
     } catch (err) {
+        mt.localHeard = false;
         // signed out: the sign in page takes over. Any other failure keeps the last answer, and the panel says how old it is
         if (err.status === 401) {
             mt.local = null; mt.localVotes = []; mt.localMode = null;
@@ -503,28 +532,30 @@ async function mtLoad(source) {
             mt.overview = data.overview; mt.failed = false; mt.overviewStale = false; mt.failStatus = null; mt.overviewFrom = from; mt.overviewReadAt = mt.stateReadAt = Date.now();
             mt.header = { ...data.overview, readAt: mt.stateReadAt };
         } else if (source === 'health') {
-            mt.health = data.health && data.health.checks;
+            mt.health = mt.healthLast = data.health && data.health.checks;
+            mt.healthStale = false;
             mt.healthAt = data.health ? data.health.checkedAt || null : null;
-        } else mt.live = data.live;
+        } else { mt.live = data.live; mt.liveStatus = null; }
     } catch (err) {
         if (!mine() || err.status === 401) return;
         // no answer in time is not an answer: the overview counts as not read, never as read and empty
         if (source === 'overview') {
             mtLost(err);
             mt.overviewStale = true; mt.overviewFrom = from;
-        } else if (source === 'health') mt.health = null;
-        else mt.live = null;
+        } else if (source === 'health') { mt.health = null; mt.healthStale = true; } else { mt.live = null; mt.liveStatus = err.status || 0; }
     } finally {
         if (mine()) {
             mt.busy[source] = false;
             if (source === 'overview') { mt.loaded = true; mt.overviewSince = 0; }
         }
     }
-    if (source === 'live') mtPaintLive(); else mtPaint();
+    // while the overview has no answer, the PC readings show whether the server still answers (mtPaint)
+    if (source === 'live' && !mt.failed) mtPaintLive(); else mtPaint();
 }
 
 function loadMaintenance() {
     mtBuild();
+    mt.localHeard = false; // an answer from before the page was left does not show that the server answers now
     mtPaint();
     mtLoad('overview');
     mtLoad('health');
@@ -569,6 +600,7 @@ async function mtCheckNow() {
         // request that is still out is older than this check, so a new one takes its turn
         mt.busy.overview = false;
         mtLoad('overview');
+        if (typeof maintenanceBurst !== 'undefined') maintenanceBurst.follow(); // <Jun Kai/> the open fault panel says the same as the band above it
         // the page was left while the check ran: the header asks for the new state now and not up to a minute later
         if (!incidentsPageOpen()) refreshMaintenanceDot(true);
     }
@@ -604,24 +636,29 @@ async function refreshMaintenanceDot(force, land) {
     // while the page is open, its own poll keeps the dot up to date
     const page = document.getElementById('maintenance-page');
     if (force !== true && page && page.classList.contains('active')) return;
-    const from = mtNow();
-    // the open page reads the state itself, and an overview that was asked later knows more than this answer
-    const old = () => (incidentsPageOpen() && mt.loaded) || (mt.overviewFrom !== null && mt.overviewFrom > from);
+    const from = mtNow(), ask = ++mtDotAsked;
+    // the open page reads the state itself, and an overview or a question here that was asked later knows more than this answer
+    const old = () => ask < mtDotSaid || (incidentsPageOpen() && mt.loaded) || (mt.overviewFrom !== null && mt.overviewFrom > from);
     try {
         const data = await mtAsk('/api/admin/maintenance/status', 8000);
         if (!old()) {
+            mtDotSaid = ask;
             mt.header = { ...data.status, readAt: Date.now() }; // the number in the menu goes by it too (miHeader in maintenanceIncidents.js)
             mtPaintHeader();
             if (typeof incidentsBadgeAgain === 'function') incidentsBadgeAgain();
             // the page opens with the overview it kept: a click on a red button must not show the old green one first
-            if (mt.overview) { mt.overview = Object.assign({}, mt.overview, data.status); mt.failed = false; mt.stateReadAt = Date.now(); }
+            if (mt.overview) { mt.overview = Object.assign({}, mt.overview, data.status); mt.stateReadAt = Date.now(); }
+            mt.failed = false;
         }
         if (land && mtShouldLand(data.status, land)) openIncidentsPage();
     } catch (err) {
         if (err.status === 401 || old()) return;
+        mtDotSaid = ask;
         mt.header = null;
         mtPaintDot(maintenanceVerdict.verdict(null, { failed: true }));
         mtLost(err);
+        // nobody asks for the PC readings while another page is open, so the old ones do not show that the server answers
+        mt.live = mt.liveStatus = null; mt.localHeard = false;
     }
 }
 
@@ -788,7 +825,7 @@ function mtTwinRepaint() {
             else if (p.word) mt.twin.paint(maintenancePlayback.blank(p.word));
         } else {
             mt.twin.paint(maintenanceTwinPlan.model(Object.assign({}, mt.twinIn, {
-                health: mt.health, failed: mt.failed,
+                health: mt.health, last: mt.healthLast, failed: mt.twinIn.lost,
                 walls: w && w.walls, display: w ? w.display : '', wallsLoaded: !!(w && w.loaded),
                 now: typeof rfNow === 'function' ? rfNow() : Date.now()
             })));

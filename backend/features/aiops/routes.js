@@ -164,12 +164,14 @@ router.get('/incidents/:id', auth.requireAuth, async (req, res) => {
         const newest = { ...newestStarted(events), reopened: last('reopened'), resolved: last('resolved') };
         const fix = fixOn(incident, conf, newest);
         if (fix) Object.assign(fix, fixRules(incident, fix, events, newest.reopened, conf)); // <Jun Kai/>
-        const help = playbooks.helpFor(incident, lastAdvice ? lastAdvice.detail : null, { fixKey: fix ? fix.key : null, localAi: settings.localAiOn(conf) });
+        // burst: for a burst of server errors the part they come from and the one next step (maintenance/burst.js), else null
+        const burst = fixes.isTest(incident) ? null : await require('../maintenance/burst').forIncident(incident, events); // <Jun Kai/>
+        const help = playbooks.helpFor(incident, lastAdvice ? lastAdvice.detail : null, { fixKey: fix ? fix.key : null, localAi: settings.localAiOn(conf), burst });
         // started: when its newest opening began. The incident file is read for that opening, so the page can compare the two
         // fixKind: a fix exists for this kind of incident even when it is not on offer (switched off, or resolved)
         // guide: the step by step help for a slow database, with its saved steps. They are left out of events for that
         const shown = guide.forIncident(incident, events);
-        res.json({ success: true, incident: { ...incident, test: fixes.isTest(incident), fixRun: fixRun(newest), closing: closingOf(incident, newest, conf) }, started: startedAt(incident, events), events: shownEvents(shown.events), guide: shown.guide, help, fix, fixKind: fixes.fixFor(incident), floor: chartFloor(incident) });
+        res.json({ success: true, incident: { ...incident, test: fixes.isTest(incident), fixRun: fixRun(newest), closing: closingOf(incident, newest, conf) }, started: startedAt(incident, events), events: shownEvents(shown.events), guide: shown.guide, burst, help, fix, fixKind: fixes.fixFor(incident), floor: chartFloor(incident) });
     } catch (error) { fail(res, error, 'load the incident'); }
 });
 

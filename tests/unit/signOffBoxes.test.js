@@ -319,7 +319,7 @@ test('the two parts as they are drawn: a hollow grey dot only for what is not kn
     const html = p.past().replace(/\s/g, ' '), first = html.indexOf('>Known at 10:30 am'), cut = html.indexOf('>What happened after');
     assert.ok(first > 0 && cut > first);
     assert.deepEqual([html.indexOf('Database slow') > cut, html.indexOf('10:40') > cut, html.includes('Database slow &lt;b&gt;.'), html.includes('slow <b>')], [true, true, true, false]);
-    for (const line of ['<li class="is-bad"><i></i><em class="rf-kind">Fault</em><span><b>Wall quiet.</b> Open since 10:10 am.</span></li>', '<li><i></i><em>Database</em><span>Checked at 10:28 am. It was fine.</span></li>',
+    for (const line of ['<li class="is-bad"><i></i><em class="rf-kind">Fault</em><span><a class="ui-link" href="#signoff=x&amp;then=1" data-rf="fault-then-1-0" title="Open the incident file">Wall quiet.</a> Open since 10:10 am.</span></li>', '<li><i></i><em>Database</em><span>Checked at 10:28 am. It was fine.</span></li>',
         '<li class="is-none"><i></i><em>Kiosk server</em><span><small class="rf-usual">No check is recorded in the 15 minutes before.</small></span></li>']) assert.ok(html.includes(line), line);
 });
 
@@ -377,7 +377,7 @@ test('long titles and large numbers are drawn whole, and every fault has its row
     a.data.incidents = [...later.map((title, i) => fault(100 + i, title, at + (2 * i + 1) * MIN, at + 55 * MIN)).reverse(), ...open.map((title, i) => fault(i + 1, title, at - (60 - i) * MIN, at + 50 * MIN))];
     p.show(t);
     await p.asks[0].ok(a);
-    const [then, after] = p.past().split('data-rf="part-after"').map((html) => [...html.split('data-rf="how-')[0].matchAll(/<li[^>]*><i><\/i><em[^>]*>(.*?)<\/em><span>(?:<b>(.*?)<\/b>)?/g)].map((m) => [m[1].replace(/\s/g, ' '), (m[2] || '').replace(/\s/g, ' ')]));
+    const [then, after] = p.past().split('data-rf="part-after"').map((html) => [...html.split('data-rf="how-')[0].matchAll(/<li[^>]*><i><\/i><em[^>]*>(.*?)<\/em><span>(?:<(?:b|a [^>]*)>(.*?)<\/[ab]>)?/g)].map((m) => [m[1].replace(/\s/g, ' '), (m[2] || '').replace(/\s/g, ' ')]));
     assert.deepEqual(then.filter(([label]) => label === 'Fault').map(([, title]) => title), open.map((title) => title + '.'));
     const found = after.filter(([, title]) => title), clock = (min) => (min < 30 ? '10:' + (30 + min) : '11:' + String(min - 30).padStart(2, '0')) + ' am';
     assert.deepEqual(found.slice(0, 20), later.map((title, i) => [clock(2 * i + 1), title + '.']));
@@ -511,7 +511,7 @@ test('the row with the close button stays in view, and a phone leaves out the wo
     const p = sheet(), t = row(), at = T0 + 75;
     p.show(t);
     await p.asks[0].ok(answer(t, { data: { ...answer().data, incidents: [{ ...fault(null), openedAt: at - 9 * MIN, stretches: [{ ...fault(null).stretches[0], from: at - 9 * MIN, toldAt: at - 9 * MIN, began: undefined, marks: [], pauses: [] }] }] } }));
-    assert.deepEqual([...p.html().matchAll(/<em class="rf-kind">([^<]*)<[/]em><span><b>([^<]*)</g)].map((m) => [m[1], m[2]]), [['Fault', 'Kiosk server not reachable.']]);
+    assert.deepEqual([...p.html().matchAll(/<em class="rf-kind">([^<]*)<[/]em><span><a [^>]*>([^<]*)</g)].map((m) => [m[1], m[2]]), [['Fault', 'Kiosk server not reachable.']]);
     p.show(row({ id: 10, feedback_id: 42 }));
     await p.asks[1].ok(answer(row({ id: 10, feedback_id: 42 }), { data: { ...answer().data, incidents: null } }));
     assert.deepEqual([p.html().includes('rf-kind'), /<em>Faults<[/]em>/.test(p.html())], [false, true]);
