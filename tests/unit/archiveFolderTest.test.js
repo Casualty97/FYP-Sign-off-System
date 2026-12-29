@@ -308,7 +308,7 @@ test('a save writes only the new folder, tests it as the file names it, and then
     ]) {
         await fresh();
         const seen = [], renamed = [];
-        t.mock.method(fs, 'renameSync', (from, to) => { renamed.push(to); return rename(from, to); });
+        t.mock.method(fs, 'renameSync', (from, to) => { rename(from, to); renamed.push(to); }); // one that Windows refuses is tried again
         t.mock.method(files, 'prepareFolder', (dir) => { seen.push([dir, inFile(), noted(), audits(), renamed.splice(0)]); return real(dir); });
         const { status, body } = await save(change);
         assert.deepEqual([status, seen], [200, [[during.folder, during, null, [], change.folder ? [FILE] : []]]], body.error);

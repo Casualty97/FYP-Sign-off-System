@@ -686,13 +686,14 @@ test('a save keeps trying while the other server reads the file, and gives up wi
     const file = at('any.json');
     fs.writeFileSync(file, '{"v":0}');
     const real = fs.renameSync;
-    let refusals = 30;
-    const rename = t.mock.method(fs, 'renameSync', (from, to) => {
-        if (refusals-- > 0) throw Object.assign(new Error('EPERM: operation not permitted, rename'), { code: 'EPERM' });
+    let refusals = 30, tries = 0; // a try that Windows itself refuses is not counted
+    t.mock.method(fs, 'renameSync', (from, to) => {
+        if (refusals > 0) { refusals--; tries++; throw Object.assign(new Error('EPERM: operation not permitted, rename'), { code: 'EPERM' }); }
         real(from, to);
+        tries++;
     });
     writeJsonAtomic(file, { v: 1 });
-    assert.equal(rename.mock.callCount(), 31);
+    assert.equal(tries, 31);
     assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), { v: 1 });
     refusals = Infinity;
     const started = Date.now();
