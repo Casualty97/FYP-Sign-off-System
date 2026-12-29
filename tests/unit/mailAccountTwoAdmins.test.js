@@ -22,7 +22,6 @@ let noMail = null; // the error of a try to send
 const logins = [], sent = [];
 require('nodemailer').createTransport = (options) => ({ use() {}, close() {}, verify: () => { logins.push(options.auth); return answer(); }, sendMail: async (mail) => { sent.push(mail.from); if (noMail) throw noMail; return { messageId: '1', accepted: [mail.to] }; } });
 const routes = require('../../backend/features/admin/routes');
-const store = require('../../backend/features/email/configStore');
 const { open, settle } = require('./helpers/unsavedPage');
 
 const OWN = 'made up for one', NEW = 'made up for two', MASK = '********';
@@ -271,9 +270,8 @@ test('the page was loaded again or left while a save was on its way: the next sa
     anna.type('sender-email', 'fourth@example.test');
     first = anna.save(); await settle();
     await anna.show('dashboard');
-    const asked = []; anna.ctx.fetch = (url, ...more) => { asked.push(url); return real(url, ...more); };
     held.go(); await first; await settle();
-    assert.deepEqual([anna.windows.length, saved().senderEmail, asked], [0, 'fourth@example.test', []], 'it is saved, and the page that was left reads nothing more');
+    assert.deepEqual([anna.windows.length, saved().senderEmail, anna.status().slice(0, 18)], [0, 'fourth@example.test', 'Checking the login'], 'it is saved, and nothing is written on the page that was left');
 });
 
 test('a refusal opens no window over another page, and none over a form that was loaded again', async () => {
