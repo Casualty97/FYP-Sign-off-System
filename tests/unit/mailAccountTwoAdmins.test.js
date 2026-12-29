@@ -264,13 +264,16 @@ test('the page was loaded again or left while a save was on its way: the next sa
     await anna.press('loadEmailConfig()'); await settle();
     held.go(); await first; await settle();
     assert.deepEqual([anna.get('email-save').disabled, saved().senderEmail], [true, 'third@example.test'], 'Save stays grey as long as the saved account could not be read');
+    const before = anna.status(); await anna.save();
+    assert.equal(anna.status(), before, 'and nothing is sent when it is pressed all the same');
     anna.ctx.fetch = real;
     await anna.show('dashboard'); await anna.show('email-management'); await settle();
     anna.type('sender-email', 'fourth@example.test');
     first = anna.save(); await settle();
     await anna.show('dashboard');
+    const asked = []; anna.ctx.fetch = (url, ...more) => { asked.push(url); return real(url, ...more); };
     held.go(); await first; await settle();
-    assert.equal(anna.windows.length, 0);
+    assert.deepEqual([anna.windows.length, saved().senderEmail, asked], [0, 'fourth@example.test', []], 'it is saved, and the page that was left reads nothing more');
 });
 
 test('a refusal opens no window over another page, and none over a form that was loaded again', async () => {
