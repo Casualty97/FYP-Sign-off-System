@@ -431,6 +431,15 @@ test('what was given up with Reset does not come back, also not with a second pr
     assert.deepEqual([saved().custom.host, saved().custom.pass === ACCOUNT.custom.pass, saved().senderEmail], ['mail.example.test', true, 'ben@example.test']);
 });
 
+test('Reset gives up what was typed for a provider that is not chosen any more, also without a question', async () => {
+    const ben = await page('ben'), choose = (name) => { ben.type('email-provider', name); ben.run('renderEmailFields()'); };
+    choose('gmail'); ben.type('gmail-user', 'given-up@example.test'); choose('custom');
+    assert.deepEqual(ben.names(), []);
+    await ben.press('loadEmailConfig()'); await settle();
+    choose('gmail');
+    assert.equal(ben.value('gmail-user'), ACCOUNT.gmail?.user || '');
+});
+
 test('a page that was opened again during the save does not say "Saved" when the file cannot be read', async () => {
     const anna = await page('anna'), held = waiting();
     anna.type('sender-email', 'new-sender@example.test'); const save = anna.save(); await settle();
