@@ -702,6 +702,25 @@ test('a check that got an answer early in a database that comes and goes does no
     });
 });
 
+test('a second outage that ends at a check is told too, while the question goes on failing', async (t) => {
+    const box = withOutage(), { s } = box, ends = [];
+    t.after(s.cleanup);
+    await quietly(async () => {
+        await s.minutes(6);
+        for (let i = 0; i < 2; i++) {
+            const t0 = s.now();
+            loseSignOffs(s, t0, [{ at: 30 }]);
+            box.outage = sawOutage(t0, 5, null, { lastFailedAt: t0 + 118000 });
+            await s.minutes(2);
+            ends.push(iso(t0 + 60000));
+            const closed = [];
+            for (const row of await s.store.list({ status: 'all' })) closed.push(...(await s.store.events(row.id)).filter((e) => e.type === 'resolved').map((e) => iso(e.at)));
+            assert.deepEqual(closed.sort(), ends, `after outage ${i + 1}`);
+            await s.minutes(20);
+        }
+    });
+});
+
 test('an open incident of a database that came and went is closed also when nothing proves how long it was away, and its own times are not counted', async (t) => {
     for (const lost of [[], [35]]) await quietly(async () => {
         const box = withOutage(), { s } = box;
