@@ -10153,15 +10153,16 @@ html[data-theme="dark"] {
 .wg-label { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; min-width: 0; overflow: hidden; line-height: 1.06; font-size: 12.5px; font-weight: 650; color: var(--wg-soft); }
 .wg-top-end { display: flex; align-items: center; margin-left: auto; flex: 0 0 auto; }
 /* <Jun Kai start> */
-/* the time of old numbers under the name of a small card: one line of each takes the room of the row above and its margin */
-.wg-top.is-under { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0 7px; height: auto; margin-bottom: 3px; }
+/* the time of old numbers under the name of a small card. Both together take exactly the room of the row above and its margin,
+   so nothing below them moves or is cut. A long name ends with dots, as it has one line only */
+.wg-top.is-under { display: grid; grid-template-columns: auto minmax(0, 1fr); align-content: start; gap: 0 7px; height: 31px; margin-bottom: 3px; }
 .wg-top.is-under .wg-glyph { grid-row: 1 / 3; align-self: start; }
-.wg-top.is-under .wg-label { padding-bottom: 2px; }
+.wg-top.is-under .wg-label { display: block; margin-top: -1px; padding-bottom: 2px; white-space: nowrap; text-overflow: ellipsis; }
 .wg-top.is-under .wg-top-end { margin-left: 0; }
 .wg-top.is-under .wg-tag { line-height: 13px; }
 /* no room for the icon beside the time: it stands small beside the name, which may use a part of the edge of the card */
-.wg-top.is-small { column-gap: 4px; margin-right: -11px; }
-.wg-top.is-small .wg-glyph { grid-row: 1; width: 16px; height: 16px; margin: -2px 0 0; border-radius: 5px; }
+.wg-top.is-small, .wg-top.is-bare { column-gap: 4px; margin-right: -11px; }
+.wg-top.is-small .wg-glyph { grid-row: 1; width: 16px; height: 16px; margin: -3px 0 0; border-radius: 5px; }
 .wg-top.is-small .wg-glyph svg { width: 11px; height: 11px; }
 .wg-top.is-small .wg-top-end { grid-column: 1 / 3; }
 .wg-top.is-bare { grid-template-columns: minmax(0, 1fr); }

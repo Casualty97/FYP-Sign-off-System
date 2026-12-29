@@ -786,7 +786,7 @@ const dashboardWidgets = (function () {
             // <Jun Kai start>
             // beside this time a small card has no room for its name, so the time stands under the name there. In a narrower
             // card the icon stands small beside the name, and in the narrowest it has no room at all
-            if (since && box.w < 246) under = ' is-under' + (box.w < 141 ? ' is-bare' : box.w < 170 ? ' is-small' : '');
+            if (since && box.w < 250) under = ' is-under' + (box.w < 141 ? ' is-bare' : box.w < 171 ? ' is-small' : '');
             // <Jun Kai end>
             body = T.render(it, box);
         } catch (error) {
