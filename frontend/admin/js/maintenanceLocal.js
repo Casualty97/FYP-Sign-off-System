@@ -140,6 +140,9 @@ const maintenanceLocal = (() => {
     // s.now: the page's steady clock, so votes older than 5 minutes no longer count. The same input gives the same state
     function judge(mode, votes, s) {
         const x = s || {}, now = num(x.now), was = MODES.includes(mode) ? mode : null;
+        // the server gives no answer at all, so an old vote no longer says that the database answers, and starts no panel.
+        // One that already says that the database does not work stays
+        if (x.silent === true) return was === 'down' || was === 'mixed' ? was : null;
         const list = (Array.isArray(votes) ? votes : []).filter((v) => isObj(v) && typeof v.ok === 'boolean' && num(v.seen) !== null && (now === null || v.seen >= now - VOTES_FOR_MS));
         if (!list.length) return was;
         const parts = unread(x), failed = list.some((v) => !v.ok);
@@ -185,15 +188,27 @@ const maintenanceLocal = (() => {
         return { s: 'warn', icon: 'alert', pill: said.pill || 'Needs a look', dot: w.title, text, lead };
     }
 
-    // The Database box of the map while the panel shows: the green of a path check that ran before the database stopped
-    // working is not kept. A box that already shows a fault or an open incident keeps its own words, but not one that only tells of the
+    // Whether the server gives the page no answer at all (mtPaint). Then nothing is known of a box that a check watches, on
+    // the map and in the panel that a click on the box opens: both of them come to tone()
+    const WATCHED = ['tablets', 'admin', 'ai', 'kiosk', 'database', 'email', 'tree', 'pc'];
+    // away: the last question got no answer at all, so the admin server is not answering, in the words of the live twin. It
+    // stays grey like the header: the network of the person who reads can be down too, and then the server is fine
+    let silent = false, away = false;
+    const silence = (on, lost) => { silent = on === true; away = lost === true; };
+
+    // The boxes of the map while the server is silent, and the Database box while the panel shows: the green of a path check
+    // that ran before the database stopped working is not kept. A box that already shows a fault or an open incident keeps its own words, but not one that only tells of the
     // sign offs of visitors (signOffs)
     function tone(nodes, local, mode) {
         const node = isObj(nodes) ? nodes.database : null, w = wordsOf(modeOf(local, mode), local);
+        // own: the box brings its words for the panel too. k: the dashed frame is only for a box that no check watches
+        if (silent && isObj(nodes)) WATCHED.forEach((id) => { if (isObj(nodes[id])) Object.assign(nodes[id], { s: 'idle', line: 'Not known', title: 'The page has no new answer from the server.', own: true, k: null }); });
+        if (away && isObj(nodes) && isObj(nodes.admin)) nodes.admin.line = 'Not answering';
         if (!w || !isObj(node) || node.s === 'fail' || (node.s === 'warn' && !node.signOffs)) return;
         node.s = 'warn';
         node.line = w.box;
         node.title = w.tip;
+        if (silent) node.own = false;
     }
 
     // The five steps at the top of the page, by the same rule: Saving says what the panel knows, and the two steps that
@@ -500,7 +515,7 @@ const maintenanceLocal = (() => {
             panel.parts.map(part).join('') + changes;
     }
 
-    return { hint, shows, due, againMs, vote, judge, soon, unread, band, tone, toneSteps, saved, view, html, span, waits,
+    return { hint, shows, due, againMs, vote, judge, soon, unread, band, silence, tone, toneSteps, saved, view, html, span, waits,
         ASK_EVERY_MS, ASK_CALM_MS, SLOW_OVERVIEW_MS, OLD_AFTER_MS, VOTES_KEPT, VOTES_FOR_MS, TITLE };
 })();
 // <Jun Kai end>
