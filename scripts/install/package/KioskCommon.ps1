@@ -339,13 +339,126 @@ function Remove-LeftExport {
         Write-Note "$($d.FullName) is left from an earlier export. It holds visitor data that is not locked. Delete it by hand when no export runs"
     }
 }
-# A rename on the same drive: instant for any size. Antivirus or an open Explorer window can hold it for a moment.
-function Move-Folder([string]$From, [string]$To, [int]$Tries = 6) {
-    for ($try = 1; $try -le $Tries; $try++) {
-        try { [IO.Directory]::Move($From, $To); return } catch { $last = $_.Exception.Message }
+# ---- a folder that a program has open ----
+# Windows does not rename a folder while a program has a file or a folder in it open or stands in it. It keeps a list of these
+# programs for every file and folder. One question takes some milliseconds, so it is only asked where an opening for this
+# program alone is refused. No contents are read, so a virus scanner has nothing new to look at
+$HolderCode = @'
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
+public static class KioskHolders
+{
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern SafeFileHandle CreateFileW(string name, uint access, uint share, IntPtr security, uint how, uint flags, IntPtr template);
+    [DllImport("ntdll.dll")]
+    static extern int NtQueryInformationFile(SafeFileHandle file, [Out] IntPtr[] status, [Out] IntPtr[] answer, int bytes, int question);
+    static SafeFileHandle Open(string path, uint access, uint share) { return CreateFileW(path, access, share, IntPtr.Zero, 3, 0x02200000, IntPtr.Zero); }
+    static void Look(string path, Dictionary<int, string> found)
+    {
+        using (SafeFileHandle alone = Open(path, 0x10000, 0)) { if (!alone.IsInvalid || Marshal.GetLastWin32Error() != 32) return; }
+        IntPtr[] answer = new IntPtr[512];
+        using (SafeFileHandle any = Open(path, 0x80, 7))
+        {
+            if (any.IsInvalid || NtQueryInformationFile(any, new IntPtr[2], answer, answer.Length * IntPtr.Size, 47) != 0) return;
+        }
+        int count = (int)(answer[0].ToInt64() & 0xFFFF);
+        for (int i = 1; i <= count && i < answer.Length; i++) if (!found.ContainsKey((int)answer[i].ToInt64())) found.Add((int)answer[i].ToInt64(), path);
+    }
+    public static Dictionary<int, string> Find(string folder, int seconds)
+    {
+        Dictionary<int, string> found = new Dictionary<int, string>();
+        Stack<string> todo = new Stack<string>();
+        Stopwatch clock = Stopwatch.StartNew();
+        todo.Push(folder);
+        while (todo.Count > 0 && clock.Elapsed.TotalSeconds < seconds)
+        {
+            string dir = todo.Pop();
+            Look(dir, found);
+            try
+            {
+                foreach (string file in Directory.GetFiles(dir)) Look(file, found);
+                foreach (string sub in Directory.GetDirectories(dir)) if ((File.GetAttributes(sub) & FileAttributes.ReparsePoint) == 0) todo.Push(sub);
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+        return found;
+    }
+}
+'@
+$KnownPrograms = @{ MsMpEng = 'the virus scanner of Windows'; SearchIndexer = 'the search of Windows'; SearchProtocolHost = 'the search of Windows'; explorer = 'a window of File Explorer'; cmd = 'a command window'; powershell = 'a command window'; pwsh = 'a command window'; System = 'Windows itself' }
+# This program and the command windows it was started from. One of them that stands in the folder never leaves it, and a
+# person who closes it ends this run in the middle
+function Get-OwnWindows {
+    $ids = @($PID)
+    $at = Get-CimInstance Win32_Process -Filter "ProcessId = $PID" -ErrorAction SilentlyContinue
+    while ($at -and $ids.Count -lt 12) {
+        $up = Get-CimInstance Win32_Process -Filter "ProcessId = $($at.ParentProcessId)" -ErrorAction SilentlyContinue
+        # Windows gives a number again once its program has ended, so a younger one is not the parent
+        if (-not $up -or $up.CreationDate -gt $at.CreationDate -or $up.Name -notmatch '^(cmd|powershell|pwsh)\.exe$') { break }
+        $ids += [int]$up.ProcessId
+        $at = $up
+    }
+    return $ids
+}
+# In words who has something in the folder open, and what a person can do. Who is '' when Windows does not tell, and that
+# never means "nobody". Own: it is a window of this run itself, so waiting does not help
+function Get-FolderHolders([string]$Folder) {
+    $who = @(); $names = @(); $own = $false
+    try {
+        if (-not ('KioskHolders' -as [type])) { Add-Type -TypeDefinition $HolderCode -ErrorAction Stop }
+        $found = [KioskHolders]::Find($Folder, 15)
+        $mine = @(if ($found.Count) { Get-OwnWindows })
+        foreach ($id in $found.Keys) {
+            $p = Get-Process -Id $id -ErrorAction SilentlyContinue
+            if (-not $p) { continue }
+            $say = $KnownPrograms[$p.ProcessName]
+            if (-not $say) { $say = "$($p.Description)" }
+            if (-not $say) { $say = 'the program' }
+            $names += $p.ProcessName
+            if ($mine -contains $id -and [IO.Directory]::Exists($found[$id])) { $own = $true }
+            $who += "$say ($($p.ProcessName), process $id) has $($found[$id]) open"
+        }
+    } catch { Write-Log 'INFO' "it could not be asked who has $Folder open: $($_.Exception.Message)" }
+    $do = 'Close it and run this again. If you cannot close it, restart the PC first'
+    if (-not $who.Count) { $do = 'Windows does not say which program it is. It can be a virus scanner that still reads the new files, or this Windows account has no right to rename the folder. Wait a few minutes and run this again. If that does not help, restart the PC first' }
+    elseif ($own) { $do = 'That is the window this run was started from, so do not close it now. When this run has ended, start it again from a window that stands in another folder' }
+    elseif (-not @($names | Where-Object { $_ -notmatch '^(MsMpEng|Search\w+)$' }).Count) { $do = 'It stops by itself: wait a few minutes and run this again' }
+    return [pscustomobject]@{ Who = (@($who | Select-Object -First 3) -join ', and '); Do = $do; Own = $own }
+}
+# A rename on the same drive: instant for any size. When a program has something in the folder open, it is tried again for
+# $FolderWait seconds. No file of the kiosk changes in that time, so a power cut leaves what was there before the rename.
+# $Between is done after every try that failed, and gets the number of the try. -Used: for a folder with programs that the
+# installer or the kiosk starts. Windows renames it under a running program without a word, and then that program misses its
+# files, so the end of the program is waited for first
+$FolderWait = 120
+$HeldErrors = @(-2147024891, -2147024864) # "access is denied" and "it is used by another process"
+function Move-Folder([string]$From, [string]$To, [scriptblock]$Between, [switch]$Used) {
+    $clock = [Diagnostics.Stopwatch]::StartNew(); $told = $false
+    for ($try = 1; $true; $try++) {
+        $own = @(if ($Used) { Get-KioskProcesses $From })
+        $why = ''
+        if (-not $own.Count) {
+            try { [IO.Directory]::Move($From, $To); break } catch { $e = $_.Exception.GetBaseException() }
+            if ($HeldErrors -notcontains $e.HResult) { throw "could not move $From to ${To}: $($e.Message)" }
+            $why = $e.Message
+        }
+        # the number of tries counts too, for a clock that is changed in between
+        $over = $clock.Elapsed.TotalSeconds -ge $FolderWait -or $try -gt $FolderWait / 2
+        if ($over -or (-not $told -and ($try -ge 3 -or $clock.Elapsed.TotalSeconds -ge 5))) {
+            $held = $(if ($own.Count) { [pscustomobject]@{ Who = "$($own[0].Name) of the kiosk still runs in it (process $($own[0].ProcessId))"; Do = 'Restart the PC and run this again'; Own = $false } } else { Get-FolderHolders $From })
+            if ($over -or $held.Own) { throw "could not move $From to $To, also after $([Math]::Round($clock.Elapsed.TotalSeconds)) seconds. $why$(if ($held.Who) { " In the way: $($held.Who)." }) $($held.Do)" }
+            Write-Info "waiting until $From can be moved, for up to $FolderWait seconds$(if ($held.Who) { ": $($held.Who)" })"
+            $told = $true
+        }
+        if ($Between) { & $Between $try }
         Start-Sleep -Seconds 2
     }
-    throw "could not move $From to ${To}: $last"
+    if ($told) { Write-Info "it could be moved after $([Math]::Round($clock.Elapsed.TotalSeconds)) seconds" }
 }
 function Move-PathItem([string]$From, [string]$To) {
     $parent = Split-Path $To -Parent

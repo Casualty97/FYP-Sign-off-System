@@ -594,6 +594,8 @@ jobs:
         run: |
           .\tests\install\kiosk-data.test.ps1
           if ($LASTEXITCODE -ne 0) { exit 1 }
+          .\tests\install\held-folder.test.ps1
+          if ($LASTEXITCODE -ne 0) { exit 1 }
           .\tests\install\installer-checks.test.ps1
           if ($LASTEXITCODE -ne 0) { exit 1 }
 

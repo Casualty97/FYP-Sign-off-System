@@ -50,11 +50,15 @@ function Copy-Folder([string]$From, [string]$To) {
 $real = @{}
 foreach ($name in @('Move-Folder', 'Move-File', 'Remove-File', 'Write-TextFile', 'Save-ToDisk', 'Save-WholeJson', 'Enter-UpdateLock', 'Compare-Build', 'Close-App')) { $real[$name] = (Get-Item "function:$name").ScriptBlock }
 # $hold: a folder that another program has open, so Windows neither renames nor deletes it
-function Move-Folder($From, $To) { if ($hold -and "$From" -like $hold) { throw "could not move $From to ${To}: it is held" }; & $real['Move-Folder'] $From $To; Tick "$(Split-Path $From -Leaf) to $(Split-Path $To -Leaf)" }
+function Move-Folder($From, $To) { if ($hold -and "$From" -like $hold) { throw "could not move $From to ${To}: it is held" }; & $real['Move-Folder'] $From $To @args; Tick "$(Split-Path $From -Leaf) to $(Split-Path $To -Leaf)" }
 function Move-File($From, $To) { & $real['Move-File'] $From $To; Tick "$(Split-Path $From -Leaf) to $(Split-Path $To -Leaf)" }
 function Remove-File($Path) { & $real['Remove-File'] $Path; Tick "deleted $(Split-Path $Path -Leaf)" }
 function Remove-Tree($Path) {
     if ($hold -and "$Path" -like $hold -and [IO.Directory]::Exists($Path)) { return $false }
+    if ($hold -and [IO.Directory]::Exists($Path) -and @([IO.Directory]::GetDirectories($Path) | Where-Object { $_ -like $hold }).Count) {
+        foreach ($d in [IO.Directory]::GetDirectories($Path)) { if ($d -notlike $hold) { [IO.Directory]::Delete($d, $true) } }
+        return $false
+    }
     if ([IO.Directory]::Exists($Path)) {
         foreach ($f in @([IO.Directory]::GetFiles($Path, '*', 'AllDirectories') | Select-Object -First 2)) { [IO.File]::Delete($f) }
         Tick "half deleted $(Split-Path $Path -Leaf)"
@@ -472,9 +476,21 @@ try {
 
     New-Root; $migration = 'works'
     $open = [IO.File]::Open("$root\app\uploads\photo.jpg", 'Open', 'Read', 'None')
-    & { function Get-KioskProcesses { return @('mysqld') }; function Stop-KioskMySql { $open.Dispose(); $script:mysqlAnswers = $false }; function Start-KioskMySql { $script:mysqlAnswers = $true; return $true }; $script:end = Invoke-Update }
+    & { function Get-KioskProcesses($Root, $Names) { if ($Names -contains 'mysqld.exe') { return 'mysqld' } }; function Stop-KioskMySql { $open.Dispose(); $script:mysqlAnswers = $false }; function Start-KioskMySql { $script:mysqlAnswers = $true; return $true }; $script:end = Invoke-Update }
     $open.Dispose()
     Test-That 'a MySQL that start-kiosk.cmd started from inside the app folder is started again, so the folder can be renamed' ($end -eq 'done' -and (Get-Build) -eq 8 -and $mysqlAnswers) "$end, build $(Get-Build), MySQL answers $mysqlAnswers"
+
+    # MySQL as a program: the old one still runs, so its folder stays where it is until it has ended
+    New-Root; $migration = 'none'; $mysqlInPackage = '8.4.12'; $runs = 3
+    & {
+        function Get-KioskProcesses($Root, $Names) { if (-not $Names -and $Root -like '*\mysql' -and $runs -gt 0) { $script:runs--; return [pscustomobject]@{ Name = 'mysqld.exe'; ProcessId = 9 } } }
+        $script:end = Invoke-Update
+    }
+    Test-That 'an update waits for the end of the old MySQL before it puts its program files away' ($end -eq 'done' -and $runs -eq 0 -and (Get-MySqlVersion $root) -eq '8.4.12') "$end, asked $(3 - $runs) times while it ran, MySQL $(Get-MySqlVersion $root)"
+
+    # the new program files cannot take their place
+    New-Root; $migration = 'none'; $mysqlInPackage = '8.4.12'; $hold = '*\mysql.new'; $end = Invoke-Update; $hold = ''; $mysqlInPackage = '8.4.11'
+    Test-That 'when the folder of the new MySQL stays held, the old MySQL is back in its place for the version before' ($end -eq 'STOP:1' -and (Get-Build) -eq 7 -and (Get-MySqlVersion $root) -eq '8.4.11') "$end, build $(Get-Build), MySQL $(Get-MySqlVersion $root)"
 
     New-Root; $migration = 'works'
     & { function Remove-File($Path) { if ($Path -like '*update-unfinished*') { throw 'held' }; & $real['Remove-File'] $Path }; $script:end = Invoke-Update }
@@ -543,6 +559,23 @@ try {
 
     New-Root; [void][IO.Directory]::CreateDirectory("$root\app.old"); $hold = '*\app.old'; $end = Invoke-Update; $hold = ''
     Test-That 'a folder of an earlier update that could not be deleted stops the next one while the kiosk is still open' ($end -eq 'STOP:1' -and (Get-Build) -eq 7 -and (Test-Has 'nothing was changed') -and (Start-AtSignIn) -like 'started 7*') "$end, build $(Get-Build)"
+
+    # a program of the kiosk that still runs in the folder: the rename waits for its end. Windows would allow it
+    foreach ($what in @('a new install', 'an update')) {
+        New-Root; $migration = 'none'; if ($what -eq 'a new install') { [IO.Directory]::Delete($root, $true) }
+        $runs = 3; $early = @()
+        & {
+            function Get-KioskProcesses($Root, $Names) { if (-not $Names -and $Root -like '*\app.new' -and $runs -gt 0) { $script:runs--; return [pscustomobject]@{ Name = 'node.exe'; ProcessId = 9 } } }
+            function Move-Folder($From, $To) { & $real['Move-Folder'] $From $To @args; if ($From -like '*\app.new' -and $runs) { $script:early += "$runs" } }
+            $script:end = Invoke-Update
+        }
+        Test-That "$what waits for the end of a program that still runs in app.new before the rename" ($end -eq 'done' -and (Get-Build) -eq 8 -and $runs -eq 0 -and -not $early.Count) "$end, build $(Get-Build), asked $(3 - $runs) times while it ran"
+    }
+
+    New-Root; $migration = 'none'; [IO.Directory]::Delete($root, $true); $hold = '*\app.new'; $end = Invoke-Update; $hold = ''
+    $left = (Test-Path "$root\app.new") -and -not (Test-Path "$root\app"); $says = @($said | Where-Object { $_ -like "*delete this folder by hand: *\$(Split-Path $root -Leaf)\app.new" }).Count -eq 1
+    if ($left) { [IO.Directory]::Delete("$root\app.new", $true) }; $again = Invoke-Update
+    Test-That 'a new install whose folder a program holds is undone and says what is left, and once that is deleted the next run installs' ($end -eq 'STOP:1' -and $left -and $says -and $again -eq 'done' -and (Get-Build) -eq 8 -and -not (Test-Path "$root\app.new")) "$end, app.new left $left, said $says, then $again, build $(Get-Build)"
 
     foreach ($left in @($true, $false)) {
         New-Root; $stops = 0
