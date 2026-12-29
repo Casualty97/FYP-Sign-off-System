@@ -76,6 +76,8 @@ test('another mark with the same name and the same email names the first number 
     // the first one is saved, and its other pages are still open
     visits.tap({ visitMark: 'a', userData: ann }).saved();
     assert.deepEqual(marked(visits, ['d', ann], ['e', { ...ann, name: 'Tim Lee' }], ['f', { name: ann.name }], ['g', {}]), ['4=1?', '5?', '6?', '7??'], 'only both together');
+    // a second page that got the same email only later has its number already. The next page still names the first one
+    assert.deepEqual(marked(make(), ['a', ann], ['b', { ...ann, email: 'an@example.com' }], ['b', ann], ['c', ann]), ['1', '2?', '2?', '3=1?']);
     // a visitor who is saved everywhere is not open any more, so nobody is named
     const saved = make(); saved.tap({ visitMark: 'a', userData: ann }).saved();
     assert.deepEqual(marked(saved, ['b', ann]), ['2?']);
