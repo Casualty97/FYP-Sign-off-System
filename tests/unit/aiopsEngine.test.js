@@ -61,7 +61,7 @@ function setup(world = {}, overrides = {}, from = START) {
             }
             if (w.sql) w.sql.push(sql);
             if (/FROM feedback/.test(sql)) return w.savesError ? callback(w.savesError === 'refused' ? refused() : new Error(w.savesError)) : callback(null, (w.saves || []).filter((at) => at > +params[0] && at < +params[1]).map((at) => ({ created_at: new Date(at) })));
-            if (/FROM submission_traces WHERE received_at >/.test(sql)) return w.lostError ? callback(new Error(w.lostError)) : callback(null, (w.lost || []).filter((row) => row.at > +params[0] && row.at < +params[1] && !(row.outcome === 'daily_limit' && /<> 'daily_limit'/.test(sql))).map((row) => ({ outcome: 'error', feedback_id: null, line_ms: 1, gate_ms: 1, save_ms: 5, ...row, received_at: new Date(row.at) })));
+            if (/FROM submission_traces WHERE received_at >/.test(sql)) return w.lostError ? callback(w.lostError === 'refused' ? refused() : new Error(w.lostError)) : callback(null, (w.lost || []).filter((row) => row.at > +params[0] && row.at < +params[1] && !(row.outcome === 'daily_limit' && /<> 'daily_limit'/.test(sql))).map((row) => ({ outcome: 'error', feedback_id: null, line_ms: 1, gate_ms: 1, save_ms: 5, ...row, received_at: new Date(row.at) })));
             if (w.samplesError) return callback(new Error(w.samplesError));
             if (w.newest && /AS readAt/.test(sql)) return callback(null, [w.newest(t)]);
             if (w.samples && /INTERVAL 1 DAY ORDER BY/.test(sql)) return callback(null, w.samples(t)); // the last 24 h of samples
@@ -546,6 +546,7 @@ test('a short part of an outage counts when a sign off in it got no answer, and 
         ['the kiosk wrote no line about it', [{ at: 20, says: null }], null],
         ['the line is about another request', [{ at: 20, says: '❌ GET /api/feedback/questions failed: Error: connect ECONNREFUSED 127.0.0.1:' + (process.env.DB_PORT || 3306) }], null],
         ['the line came long after it ended', [{ at: 20, tookS: 8 }], null],
+        ['the line came before it', [{ at: 20, tookS: -3 }], null],
         ['they cannot be read', 'the table is damaged', null]
     ]) for (const times of [1, 2]) {
         const box = withOutage(), { s } = box;
@@ -564,6 +565,28 @@ test('a short part of an outage counts when a sign off in it got no answer, and 
             assert.deepEqual(parts.map((part) => part.map((x) => (x - t0) / S)), left, name);
         });
     }
+});
+
+test('when the lost sign offs cannot be read, a part of half a minute still counts, and one that leaves nothing changes no open incident', async (t) => {
+    const box = withOutage(), { s } = box;
+    t.after(s.cleanup);
+    await quietly(async () => {
+        await s.minutes(6);
+        const t0 = s.now(), S = 1000;
+        s.world.saves = [t0 + 12 * S];
+        s.world.lostError = 'the table is damaged';
+        box.outage = sawOutage(t0, 5, 65);
+        await s.minutes(2);
+        const [row] = await s.store.list({ status: 'all' });
+        assert.deepEqual([row.opened_at, row.resolved_at], [iso(t0 + 13 * S), iso(t0 + 65 * S)]);
+        // later the incident is open, and a single time leaves nothing
+        const t1 = s.now(), open = { status: 'open', title: 'Database down', resolved_at: null };
+        await s.store.update(row.id, open);
+        s.world.saves = [t1 + 12 * S, t1 + 25 * S];
+        box.outage = sawOutage(t1, 5, 35);
+        await s.minutes(1);
+        assert.equal((await s.store.list({ status: 'all' }))[0].title, 'Database down');
+    });
 });
 
 test('an open incident of a database that came and went is closed also when nothing proves how long it was away, and its own times are not counted', async (t) => {
@@ -608,19 +631,19 @@ test('sign offs that cannot be read are not known, so the incident does not say 
 });
 
 test('when the database is away again while the sign offs are read, the outage waits in the file and is written later', async (t) => {
-    const box = withOutage(), { s } = box;
-    t.after(s.cleanup);
-    await quietly(async () => {
+    for (const error of ['savesError', 'lostError']) await quietly(async () => {
+        const box = withOutage(), { s } = box;
+        t.after(s.cleanup);
         await s.minutes(6);
         const t0 = s.now();
         s.world.dbDown = true;
         await failMinutes(s, 3);
         s.world.dbDown = false;
-        s.world.savesError = 'refused';
+        s.world.saves = [t0 + 100000];
+        s.world[error] = 'refused';
         await s.minutes(2).catch(() => {});
         assert.deepEqual(await s.store.list({ status: 'all' }), []);
-        s.world.savesError = null;
-        s.world.saves = [t0 + 100000];
+        s.world[error] = null;
         await s.minutes(2);
         const [row] = await s.store.list({ status: 'all' });
         assert.deepEqual((await s.store.events(row.id)).filter((e) => e.type === 'resolved').pop().detail.stretches.map((part) => (part[0] - t0) / 1000), [60, 101]);
