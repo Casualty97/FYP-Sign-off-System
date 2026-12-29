@@ -376,7 +376,6 @@ async function saveEmailConfig() {
   } else {
     saved();
     emailSeen = { config: data.config, sign: data.sign, by: data.by };
-    Object.values(EMAIL_FIELDS[form.provider]).forEach(([id]) => emailTyped.delete(id));
     // the password that was just saved is no new one for the next save, which could put it back over the one of somebody else
     const pass = document.getElementById(EMAIL_FIELDS[form.provider].pass[0]);
     if (form[form.provider].pass) { pass.value = EMAIL_MASK; unsavedTake(pass); }
