@@ -69,8 +69,9 @@ test('the second tap of a saved sign off gets the answer of the first one: same 
     assert.deepEqual([counts(kiosk), kiosk.table], [[1, 1, 1], [['saved', [...kiosk.records.keys()][0], 'sent']]]);
 });
 
-// the incident file counts sign offs with the number of the visitor (trace/visitNumbers.js)
+// the incident file counts sign offs with the number of the visitor (trace/visitNumbers.js, trace/visitors.js)
 test('a second tap that gets the first answer is no second visitor, and one that is refused can be the same one', async () => {
+    const { tally } = require('../../backend/features/trace/visitors');
     for (const visitMark of [newMark(), undefined]) {
         const kiosk = open(), mark = newMark(), ends = () => kiosk.numbers.map(({ outcome, visit }) => `${outcome} ${visit.split('-')[1]}`);
         kiosk.onCommit = (answer) => { kiosk.records.clear(); answer(Object.assign(new Error('full'), { code: 'ER_DISK_FULL', errno: 1021, sqlState: 'HY000' })); };
@@ -78,10 +79,10 @@ test('a second tap that gets the first answer is no second visitor, and one that
         kiosk.onCommit = null;
         assert.equal((await tap(kiosk, mark, { visitMark })).status, 200); // saved, and this answer never reached the tablet
         assert.equal((await tap(kiosk, mark, { visitMark })).status, 200);
-        assert.deepEqual(ends(), ['error 1', 'error 1', 'saved 1']);
+        assert.deepEqual([ends(), tally(kiosk.numbers)], [['error 1', 'error 1', 'saved 1'], { tries: 3, signOffs: 1, sure: true }]);
         // the page was loaded again, so its marks are new
         refused(await tap(kiosk, newMark(), { visitMark: visitMark && newMark() }));
-        assert.equal(ends()[3], 'daily_limit 2?');
+        assert.deepEqual([ends()[3], tally(kiosk.numbers)], ['daily_limit 2?', { tries: 4, signOffs: 2, sure: false }]);
     }
 });
 

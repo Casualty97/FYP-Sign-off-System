@@ -55,14 +55,13 @@ const maintenanceImpact = (() => {
     }
 
     // The end of the first sentence of section 3: how many of the visitors who failed in this time were saved in the hour after it.
-    // sum: the sign offs in that sentence, 0 when it counts tries
-    function savedSoon(d, a, sum, ctx) {
-        const l = d.later, hour = a && a.lookedMs >= HOUR_MS;
+    // left: how many of them there are, sure: or at most. "up to" and not "at most", which is said of the visitors who came
+    function savedSoon(d, a, left, sure) {
+        const l = d.later;
         if (!l || !a || !(l.all ? l.most : l.sure)) return '';
-        const n = l.sure === l.most ? String(l.sure) : l.sure ? l.sure + ' to ' + l.most : 'at most ' + l.most, last = l.most === 1 && l.sure === 1;
-        const who = last && sum === 1 ? 'it' : l.all ? n : 'at least ' + l.sure, of = sum ? (d.saved ? ' more' : '') : ' of the visitors';
-        return ', ' + (d.saved || !l.sure ? 'and ' : 'but ') + who + (who === 'it' ? '' : of) + ' got through ' + (a.lookedMs < 60000 ? '' : 'in ' + (hour ? 'the hour ' : 'the ' + ctx.short(a.lookedMs / 1000) + ' '))
-            + (a.endKnown === false ? 'after the last failed check' : 'after it ended') + (hour ? '' : ' so far');
+        const whole = l.sure === left, n = whole || (l.all && l.sure === l.most) ? l.sure : !l.all ? 'at least ' + l.sure : l.sure ? l.sure + ' to ' + l.most : l.most === 1 ? 'maybe 1' : 'up to ' + l.most;
+        return (d.saved ? ', and ' + n + ' more ' : ', but ' + (!sure || !whole ? n : left === 1 ? 'it' : left === 2 ? 'both' : 'all ' + left) + ' got through ')
+            + (a.lookedMs >= HOUR_MS ? 'in the hour after ' : 'since ') + (a.endKnown === false ? 'the last failed check' : 'it ended');
     }
 
     // section 3: { lead, lines, soft } or null for a test incident
@@ -97,7 +96,7 @@ const maintenanceImpact = (() => {
             const t = d.tries, each = !t || (t.sure && t.signOffs === t.tries), sent = word(each);
             // early: came in shortly before and saved in it. e: what is on record of the saved ones that the first sentence counts
             const early = s ? s.early : d.early || 0;
-            let e = d;
+            let e = d, colon = ': ';
             const cut = r.journeysCut || (s && s.cut), it = (k) => (k === s.saved ? (k === 1 ? 'it' : 'they') : k === 1 ? 'one of the saved ones' : k + ' of the saved ones');
             if (!alone && !all && !early && !(s && s.sent)) {
                 out.lead = near ? 'No visitor sign off is known to be saved ' + span + '.' : none(!half && !cut, known ? 'visitor sign off that came in or was saved ' : 'saved visitor sign off ') + span + '.';
@@ -114,13 +113,17 @@ const maintenanceImpact = (() => {
                     (came <= saved ? '.' : each ? ', of at least ' + came + ' that' + be(came) + ' sent.' : ', in at least ' + came + ' tries.');
             } else {
                 // a sign off that nobody could check is not counted as lost
-                const sum = !each && t.sure && !cut ? t.signOffs : all, of = word(each || sum < all)(sum), soon = cut ? '' : savedSoon(d, r.after, each || t.sure ? sum : 0, ctx), more = each || cut ? '.' : ' (' + (sum < all ? all + ' tries' : 'at most ' + plural(t.signOffs, 'visitor')) + ').';
-                if ((d.unknown || n || half) && !d.saved && !cut) out.lead = (sum === 1 ? 'The one sign off' : 'None of the ' + of) + ' sent ' + span + (sum === 1 ? ' is not known to be saved' : ' is known to be saved') + soon + more;
-                else out.lead = (cut || near || d.unknown || n || half ? 'At least ' : '') + d.saved + ' of ' + of + ' sent ' + span + (d.saved === 1 ? ' was' : ' were') + ' saved' + soon + more;
+                const sum = each || cut ? all : t.signOffs, of = word(!cut || each)(sum), soon = cut ? '' : savedSoon(d, r.after, sum - d.saved, each || t.sure), doubt = d.unknown || n || half;
+                if (!each && !t.sure && !cut) {
+                    out.lead = sent(all) + (sum < all ? ' from ' + (sum > 1 ? 'at most ' : '') + plural(sum, 'visitor') : '') + ' came ' + span + ': '
+                        + (d.saved ? (doubt || near ? 'at least ' : '') + d.saved + be(d.saved) + ' saved' : doubt || near ? 'none is known to be saved' : 'none was saved') + soon + '.';
+                    colon = '. ';
+                } else if (doubt && !d.saved && !cut) out.lead = (sum === 1 ? 'The one sign off' : 'None of the ' + of) + ' sent ' + span + (sum === 1 ? ' is not known to be saved' : ' is known to be saved') + soon + '.';
+                else out.lead = (cut || near || doubt ? 'At least ' : '') + d.saved + ' of ' + of + ' sent ' + span + be(d.saved) + ' saved' + soon + '.';
             }
             // rows can be lost while the database is down. Said in this first sentence, because the top of the file shows only this one
-            if (r.databaseDown || r.unrecordedWhy === 'database') out.lead = 'The database was down in this time, so only the sign offs that the server knows of are counted: ' + out.lead[0].toLowerCase() + out.lead.slice(1);
-            else if (half && (all || early)) out.lead = 'The saved feedback of this time could not be read, so only the sign offs that the server knows of are counted: ' + out.lead[0].toLowerCase() + out.lead.slice(1);
+            if (r.databaseDown || r.unrecordedWhy === 'database') out.lead = 'The database was down in this time, so only the sign offs that the server knows of are counted' + colon + out.lead[0].toLowerCase() + out.lead.slice(1);
+            else if (half && (all || early)) out.lead = 'The saved feedback of this time could not be read, so only the sign offs that the server knows of are counted' + colon + out.lead[0].toLowerCase() + out.lead.slice(1);
             const why = since ? WHY.begun(ctx.clock(Date.parse(since.recordsFrom))) : WHY[r.unrecordedWhy || r.visitors] || '', fresh = s ? s.fresh : 0, lost = alone - fresh, cap = (text) => text[0].toUpperCase() + text.slice(1);
             // 16 minutes: STILL_MS in bothSides.js
             if (fresh) out.lines.push(cap(it(fresh)) + be(fresh) + ' saved in the last 16 minutes, so how ' + (fresh === 1 ? 'it' : 'they') + ' went can still be written down.');
