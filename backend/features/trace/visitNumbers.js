@@ -61,7 +61,7 @@ function createVisits({ keptMs = KEPT_MS, max = MAX_OPEN, maxOfOne = MAX_OF_ONE,
             if (same && knows(entry, visitor)) return entry;
             if (same && !own && (!entry.typed.size || shares(entry, visitor))) own = entry;
             else if (same || shares(entry, visitor)) maybe = true;
-            if (!same && !twin && visitor.typed.size === 2 && knows(entry, visitor)) twin = entry;
+            if (!twin && visitor.typed.size === 2 && knows(entry, visitor)) twin = entry;
             if (entry.from === visitor.from) ofOne += 1;
         }
         for (const before of saved) if (before.id === visitor.id || shares(before, visitor)) maybe = true;
