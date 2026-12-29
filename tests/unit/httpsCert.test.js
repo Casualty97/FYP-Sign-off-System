@@ -121,8 +121,8 @@ test('another program holds the old files for a moment: the new certificate is s
     let refused = 0;
     t.mock.method(fs, 'renameSync', (from, to) => {
         if (refused % 4 < 3) { refused++; throw Object.assign(new Error('operation not permitted'), { code: 'EPERM' }); }
-        refused++;
-        return rename(from, to);
+        rename(from, to);
+        refused++; // only when it worked: Windows itself can refuse it too, and then it is tried again
     });
     const warnings = [];
     const made = httpsCert.loadOrMake(dir, { log() {}, warn: (m) => warnings.push(m) });

@@ -3,6 +3,15 @@
 // <Jun Kai start>
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+// an empty data folder: the real one can hold the run-state.json of a server that runs or was killed, and its old time
+// holds the hourly clean up back
+const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'health-recorder-'));
+test.after(() => fs.rmSync(DATA, { recursive: true, force: true }));
+Object.assign(require('../../backend/core/paths'), { DATA, dataFile: (name) => path.join(DATA, name) });
 const {
     createRecorder, FIRST_RUN_DELAY_MS, FOLLOW_UP_MS, EMAIL_EVERY_MS, EMAIL_RETRY_MS, KEEP_RUNS_MS, PRUNE_EVERY_MS
 } = require('../../backend/features/aiops/healthRecorder');

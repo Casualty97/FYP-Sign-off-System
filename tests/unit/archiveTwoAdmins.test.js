@@ -12,6 +12,7 @@ const vm = require('node:vm');
 
 const { archiveDb, errorOf, fasterClock } = require('./helpers/archiveDb');
 const { request } = require('./helpers/kioskRoutes');
+const { until: untilIt } = require('./helpers/until');
 const wait = fasterClock(100); // half a second of the code is 5 ms here
 const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'two-admins-'));
 const db = archiveDb(folder);
@@ -55,9 +56,9 @@ function fresh() {
 }
 let visits = 0;
 const ask = (method, url, body) => { visits++; return request({ app }, method, `/api${url}`, { body, session: { user: { id: 1, username: 'staff', role: 'system_admin' }, visits }, waitMs: 6000000 }); };
-const ended = async () => { for (const end = Date.now() + 8000; runner.isBusy(); await wait(5)) if (Date.now() > end) throw new Error('the run did not end'); };
+const ended = () => untilIt(() => !runner.isBusy());
 // a busy PC needs longer than a few milliseconds, so a test waits for the thing itself
-const until = async (came) => { for (const end = Date.now() + 20000; !came(); await wait(1)) if (Date.now() > end) throw new Error('it did not come'); };
+const until = (came) => untilIt(came, { ms: 20000, step: () => wait(1) });
 const START = { password: PASSWORD, types: ['feedback'], feedbackBefore: '2021-01-01', deleteAfter: true };
 const archives = () => db.rows('SELECT id FROM visitor_archives').length;
 const zips = () => fs.readdirSync(ZIPS).filter((name) => name.endsWith('.zip')).length;
@@ -401,7 +402,7 @@ test('a drive hangs while its file is read: the other deletions go on', async (t
     const read = writer.readArchiveData;
     t.mock.method(writer, 'readArchiveData', (file) => new Promise((resolve) => { answer = () => resolve(read(file)); }));
     const stuck = removeFile(id, { there: 3 });
-    for (const end = Date.now() + 5000; !answer && Date.now() < end;) await wait(2);
+    await until(() => answer);
     assert.deepEqual([await deleteRecords(), signOffs()], [3, 0]);
     answer();
     assert.deepEqual([(await stuck).status, zips()], [409, 1], 'and the file is looked at after that');
@@ -473,7 +474,7 @@ test('an archive waits with its deletion while somebody deletes a file', async (
     fresh();
     const turn = await takeTurn((work) => oneDeletion.ofFile(0, work));
     assert.equal((await ask('POST', '/runs', { ...START, leaves: 'keep' })).status, 202);
-    for (const end = Date.now() + 5000; !db.rows("SELECT id FROM visitor_archives WHERE status = 'deleting'").length && Date.now() < end;) await wait(5);
+    await until(() => db.rows("SELECT id FROM visitor_archives WHERE status = 'deleting'").length);
     await wait(12);
     assert.deepEqual([signOffs(), runner.isBusy()], [3, true]);
     turn.end();
