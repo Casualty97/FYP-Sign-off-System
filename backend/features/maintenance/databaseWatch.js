@@ -6,8 +6,8 @@
 // tests/unit/maintenanceDatabaseWatch.test.js.
 // <Jun Kai start>
 const EVERY_MS = 10 * 1000;
-// after an answer that failed, and while the database is down. Longer than the time in which ping() gives the same answer again
-const AGAIN_MS = 3500;
+// from the beginning of one question to the next after an answer that failed, and while the database is down, with a short pause in any case
+const AGAIN_MS = 3500, SHORTEST_MS = 500;
 // A hiccup of a few seconds is no outage: every question must have failed for this long, from the first one to the last one
 const SURE_MS = 6 * 1000;
 // as many good answers in a row end it, so a database that comes and goes is not called back at its first answer
@@ -112,7 +112,8 @@ function createDatabaseWatch({ ask, onDown, onBack, now = () => performance.now(
                 tellDown(at);
             }
         }
-        schedule(state.down || state.failedAt !== null ? AGAIN_MS : EVERY_MS);
+        // a question that hung is followed sooner, or the next one would miss a return of a few seconds
+        schedule(state.down || state.failedAt !== null ? Math.max(SHORTEST_MS, AGAIN_MS - (now() - at)) : EVERY_MS);
     }
 
     // no answer for long, and no path check has seen it: the last one was skipped, or it passed before

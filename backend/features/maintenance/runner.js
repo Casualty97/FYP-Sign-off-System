@@ -270,7 +270,7 @@ const watch = createDatabaseWatch({
     // A new connection first, because an old one can be long dead. Without one the open connection is asked too: when only new ones fail
     // (none is free, the password was changed, the line is slow), the sign offs are saved all the time and that is no outage
     ask: async () => {
-        const said = await require('./localView').ping();
+        const said = await require('./localView').ping({ fresh: true });
         return said.answers || !await runner.stillAnswers() ? said : { answers: true };
     },
     onDown: () => checkAgain((run) => run.steps.some((step) => step.key === 'db' && step.state === 'down')),

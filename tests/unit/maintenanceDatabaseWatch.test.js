@@ -6,7 +6,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { createDatabaseWatch, EVERY_MS, AGAIN_MS, SURE_MS, PAUSE_MS, QUIET_MS, REPEAT_MS, LONG_MS, KEEP_STRETCHES } = require('../../backend/features/maintenance/databaseWatch');
 const { createRunner } = require('../../backend/features/maintenance/runner');
-const { REUSE_MS } = require('../../backend/features/maintenance/localView');
+const { REUSE_MS, createLocalView } = require('../../backend/features/maintenance/localView');
 
 const DAY = Date.parse('2026-12-29T02:00:00Z');
 // A watch on a clock of its own. works(t): whether the database answers a question asked at t; no answer takes takesMs, a good one slowMs
@@ -404,8 +404,27 @@ test('an answer that comes after the watch was stopped starts nothing', async ()
     assert.deepEqual([asked.length, told], [1, []]);
 });
 
-test('a question is never asked again within the time in which the same answer is handed out', () => {
-    assert.ok(AGAIN_MS > REUSE_MS && EVERY_MS > REUSE_MS);
+test('a question that hung is followed 3.5 seconds after it began, and half a second after its end at the earliest', async () => {
+    for (const [takesMs, gap] of [[0, 3500], [2500, 3500], [3400, 3900], [6000, 6500]]) {
+        const { asked, until } = lab({ works: (t) => t < 10000, takesMs });
+        await until(60000);
+        assert.deepEqual([asked[2] - asked[1], asked[3] - asked[2]], [gap, gap], `${takesMs} ms`);
+    }
+    // so a return of 3 seconds is seen between questions that hang for 2.5 s
+    const { until, watch } = lab({ works: flapping(10000, 310000, 15000, 3000), takesMs: 2500, onDown: () => watch.pathFailed() });
+    await until(309000);
+    assert.ok(watch.outage().times >= 15, `${watch.outage().times} of 17`);
+});
+
+test('the watch counts every answer, so it never gets the one that the pages share', async () => {
+    let asked = 0;
+    const view = createLocalView({ pool: () => ({ getConnection: (done) => { asked += 1; done(Object.assign(new Error('refused'), { code: 'ECONNREFUSED' })); } }) });
+    await view.ping();
+    await view.ping();
+    assert.equal(asked, 1);
+    assert.equal((await view.ping({ fresh: true })).answers, false);
+    assert.equal(asked, 2);
+    assert.ok(REUSE_MS > 0);
 });
 
 // ---------- the check that runs then ----------
@@ -510,7 +529,7 @@ test('the admin server runs a check at the change, and the anomaly detection aft
     delete require.cache[real];
     t.after(() => { require.cache[real] = before; });
     stub('maintenance/databaseWatch', { createDatabaseWatch: (o) => Object.assign(use, o) && { start: (ms) => told.push('asks after ' + ms), isDown: () => world.down, pathFailed: () => told.push('path check failed'), worked: () => { world.worked = (world.worked || 0) + 1; }, shaky: () => world.shaky, outage: () => world.outage } });
-    stub('maintenance/localView', { ping: async () => ({ answers: world.answers }) });
+    stub('maintenance/localView', { ping: async (how) => { assert.deepEqual(how, { fresh: true }); return { answers: world.answers }; } });
     stub('maintenance/wallPresence', { start() {}, state: () => null });
     stub('maintenance/checksLog', { warm() {}, save: (entry) => told.push(entry.trigger + ' ' + entry.steps.map((s) => s.key + ' ' + s.state).slice(0, 2).join(', ')) });
     stub('maintenance/realSaves', { now: async () => null });
