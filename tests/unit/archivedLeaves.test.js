@@ -194,7 +194,6 @@ function fakeTx() {
         all: async (sql, params) => {
             if (/FROM feedback WHERE/.test(sql)) { calls.push({ type: 'lock', sql }); return LOCKED.filter((row) => params[0].includes(row.id)).map((row) => ({ ...row })); }
             if (/FROM feedback_answers/.test(sql)) { calls.push({ type: 'answers', sql }); return []; }
-            if (/^SELECT DISTINCT visit FROM submission_traces/.test(sql)) return []; // the numbers of the tries (trace/visitNumbers.js)
             if (/FROM vip_management/.test(sql)) { calls.push({ type: 'vips', sql }); return [{ name: 'Jun Kai Tan' }, { name: null }]; }
             throw new Error(`unexpected query: ${sql}`);
         },
