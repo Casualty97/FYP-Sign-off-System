@@ -27,7 +27,7 @@ const WORDS = {
     limit: ['The limit of the kiosk for visitor emails was reached', () => 'It can go out once fewer emails were sent in the past 24 hours.'],
     share: ['One device had used its half of the visitor emails, and this one came from it', () => 'It can go out when you send it from another device.'],
     off: ['Both visitor emails were switched off in Kiosk Settings', null],
-    unsure: ['The whole email was on its way, but the answer of the mail server did not come', () => 'First ask the visitor whether it arrived, also in the spam folder. Else it can arrive twice.']
+    unsure: ['The whole email was on its way, but the answer of the mail server did not come', () => 'First ask the visitor whether it arrived, also in the spam folder. If you send it again without asking, it can arrive twice.']
 };
 const wordOf = (value) => (typeof value === 'string' && Object.hasOwn(WORDS, value) ? value : null);
 

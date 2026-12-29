@@ -157,7 +157,7 @@ test('why the email did not go out decides what comes first: the button, the add
     const SAME = 'Sending it again to the same address ends the same way. ';
     assert.deepEqual(['refused', 'address', 'own', 'unsure', null].map((why) => mail(why)), [
         LOST + 'Send the email again ' + LOGIN, LOST + 'Look on the Feedback page ' + SAME + 'Look on the Feedback page whether the address is right.' + LINK, LOST + 'Look on the Feedback page ' + SAME + 'Look on the Feedback page whether the address is right.' + LINK,
-        'Saved and on the tree, but the email may not have gone out | First ask the visitor whether it arrived, also in the spam folder. Else it can arrive twice.' + LINK, LOST + 'Send the email again']);
+        'Saved and on the tree, but the email may not have gone out | First ask the visitor whether it arrived, also in the spam folder. If you send it again without asking, it can arrive twice.' + LINK, LOST + 'Send the email again']);
     const ARCHIVE = 'Look on the Archived Feedback page ' + SAME + 'Look on the Archived Feedback page whether the address is right.' + LINK, archived = { record: { ...facts({}).record, page: 'Archived Feedback' } };
     assert.equal(mail('address', archived), LOST + ARCHIVE, 'the page that lists this sign off');
     assert.equal(page.rfSheet(rf.openTrace).includes('data-to="archive"'), true);
