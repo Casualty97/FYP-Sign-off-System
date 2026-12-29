@@ -557,7 +557,7 @@ const dashboardWidgets = (function () {
                     const running = Boolean(entry.value.kiosk_running), kiosk = entry.value.kiosk || { open: running }, open = running && Boolean(kiosk.open);
                     const closed = kiosk.byAdmin ? 'closed by an admin until Start kiosk'
                         : kiosk.opensAt ? 'closed in off hours, opens ' + formatPlannedTime(kiosk.opensAt).replace(/^To/, 'to') // like on Operating Hours: a day has its date
-                        : kiosk.closedBy ? 'closed by the Stop policy "' + kiosk.closedBy + '"'
+                        : kiosk.closedBy ? 'closed by the Stop policy "' + kiosk.closedBy + '", and no policy opens it again'
                         : 'closed, and no policy opens it again';
                     word = !running ? 'Stopped' : open ? 'Open' : 'Closed';
                     // both are told: a planned closing does not explain a kiosk server that is down
