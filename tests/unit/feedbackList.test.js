@@ -4,6 +4,7 @@
 // list or an error, and the page says "Loading" or what went wrong, whatever is typed in its search meanwhile.
 // The real module runs on a stand in pool and the real page scripts on a stand in page. Run: npm run test:unit
 // <Jun Kai start>
+process.env.TZ = 'Asia/Singapore'; // the lists hold Singapore times, and the pages run on PCs there
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -81,30 +82,109 @@ test('only the Feedback page gets the notes of the admins, and each page only it
 // ---- the page: the real scripts of both pages on a stand in page
 
 const script = (name) => fs.readFileSync(path.join(__dirname, '..', '..', 'frontend', 'admin', 'js', name), 'utf8');
-function openPage(key) {
+function openPage(key, side = null) {
     const elements = {};
-    const el = (id) => (elements[id] ||= { id, value: '', textContent: '', innerHTML: '', style: {}, classList: { toggle() {}, add() {}, remove() {} }, querySelector: () => null, focus() {} });
-    const calls = [];
+    const el = (id) => (elements[id] ||= { id, value: '', textContent: '', innerHTML: '', style: {}, classList: { toggle() {}, add() {}, remove() {}, contains: (name) => name === 'active' && !elements.left }, querySelector: () => null, focus() {} });
+    const calls = [], notes = [];
     const context = vm.createContext({
         console: { log() {}, error() {}, debug() {} }, setTimeout: () => 0, clearTimeout() {}, sessionStorage: { getItem: () => 'system_admin' },
-        document: { getElementById: (id) => (id === `${key}-panel` ? null : el(id)), querySelectorAll: () => [], querySelector: () => null, addEventListener() {} },
+        document: { getElementById: (id) => (id === `${key}-panel` ? side : /^archive-delete-panel$/.test(id) ? { hidden: true } : el(id)), querySelectorAll: () => [], querySelector: () => null, addEventListener() {} },
         fetch: (url) => new Promise((resolve, reject) => calls.push({ url, answer: (body, status = 200) => resolve({ ok: status < 400, status, json: async () => body }), fail: () => reject(new TypeError('Failed to fetch')) })),
+        showNotification: (text) => notes.push(text), adminAiAllows: () => false, getFeedbackAnswerPreview: () => '', closeArchiveDeletePanel() {}, compareValues: () => 0,
         escapeHtmlSafe: (text) => String(text), uiIcon: () => '', updateEncryptionButtons() {}, updateArchiveEncryptionButtons() {}, updateArchiveSelectionCount() {}, deleteFeedback() {}
     });
     context.window = context;
     vm.runInContext(`let allFeedbackData = [], filteredFeedbackData = [], feedbackCurrentPage = 1, allArchiveData = [], filteredArchiveData = [], archiveCurrentPage = 1;
         let decryptedEmailMap = {}, isAnyEmailDecrypted = false, encryptedFeedbackIds = [], decryptedArchiveEmailMap = {}, isAnyArchiveEmailDecrypted = false, encryptedArchiveIds = [];
-        const feedbackItemsPerPage = 25, archiveItemsPerPage = 25;\n${script('submissionList.js')}\n${script('feedback.js')}\n${script('archive.js')}`, context, { filename: 'pages.js' });
+        const feedbackItemsPerPage = 25, archiveItemsPerPage = 25;\n${script('submissionList.js')}\n${script('feedback.js')}\n${script('archive.js')}\n${script('feedbackFilters.js')}`, context, { filename: 'pages.js' });
     const table = () => el(`${key}-table-body`).innerHTML.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
     const run = key === 'feedback' ? 'loadFeedbackData()' : 'loadArchiveData()', filter = key === 'feedback' ? 'filterFeedbackData()' : 'filterArchiveData()';
     return {
-        calls, table, el, load: () => vm.runInContext(run, context), info: () => el(`${key}-page-info`).textContent, note: () => el(`${key}-loading`).textContent, said: () => el(`${key}-status`).textContent, run: (code) => vm.runInContext(code, context),
+        calls, notes, table, el, left: (away) => { elements.left = away; }, load: () => vm.runInContext(run, context), info: () => el(`${key}-page-info`).textContent, note: () => el(`${key}-loading`).textContent, said: () => el(`${key}-status`).textContent, run: (code) => vm.runInContext(code, context),
         type: (word) => { el(`${key}-search-input`).value = word; vm.runInContext(filter, context); }
     };
 }
+const many = Array.from({ length: 60 }, (_, i) => ({ id: 160 - i, name: `Visitor ${160 - i}`, pledge: '', visits: 1, date: `2026-12-02 10:${String(59 - i % 60).padStart(2, '0')}:07`, question_answers: [] }));
+// the ids of the rows on the table, in their order, and the one that is marked
+const rowsOf = (page, key) => [...page.el(`${key}-table-body`).innerHTML.matchAll(/<tr data-feedback-id="(\d+)"[^>]*?( class="is-open")?>/g)].map((m) => Number(m[1]) * (m[2] ? -1 : 1));
 const some = [{ id: 1, name: 'Ada', pledge: 'Walk to school', date: '2026-12-01 10:00:00', question_answers: [] }];
 
 for (const key of ['feedback', 'archive']) {
+    test(`${key} page: a link to one submission opens its page of the table, its row and its panel, and never another visitor`, async () => {
+        const part = { scrollTop: 0, contains: () => false }, side = { hidden: true, innerHTML: '', contains: () => false, querySelector: (q) => (q === '.ui-sidepanel-body' ? part : null) };
+        const page = openPage(key, side), view = `${key}View`, head = () => (side.hidden ? null : /<h3[^>]*>([^<]*)<\/h3>\s*<p>([^<]*)<\/p>/.exec(side.innerHTML).slice(1));
+        const load = async (want, body, status) => { if (want) page.run(`${view}.want = ${want}`); const done = page.load(); page.calls.at(-1).answer(body || { success: true, feedback: many }, status); await done; };
+        await load(120);
+        assert.deepEqual([rowsOf(page, key).length, rowsOf(page, key).filter((id) => id < 0), page.info()], [25, [-120], 'Showing 26 to 50 of 60']);
+        assert.equal(head()[0], 'Visitor 120');
+        assert.match(head()[1], /^Feedback 120, 0?2 Dec 2026, 10:19:07 am$/i);
+        assert.deepEqual([page.notes.length, page.run(`${view}.want`)], [0, null], 'only once');
+        // another one is asked for: the panel of the first one is closed while the list loads
+        page.run(`${view}.want = 101`);
+        const done = page.load();
+        assert.equal(side.hidden, true);
+        page.calls.at(-1).answer({ success: true, feedback: many }); await done;
+        assert.deepEqual([head()[0], page.info()], ['Visitor 101', 'Showing 51 to 60 of 60']);
+        // the search leaves it out: it is cleared, and the page says so
+        page.type('visitor 15');
+        await load(101);
+        assert.deepEqual([head()[0], page.el(`${key}-search-input`).value, page.notes.splice(0)], ['Visitor 101', '', ['The search and the filters were cleared, because they left out feedback 101.']]);
+        // a search that has it stays
+        page.type('visitor 10');
+        await load(103);
+        assert.deepEqual([head()[0], page.el(`${key}-search-input`).value, page.notes.length], ['Visitor 103', 'visitor 10', 0]);
+        page.type('');
+        // it is not there any more, also when its panel was open: no visitor is open then, and the page says what is known
+        await load(103, { success: true, feedback: many.filter(({ id }) => id !== 103) });
+        assert.deepEqual([side.hidden, rowsOf(page, key).length, page.notes.splice(0)], [true, 25, [`There is no feedback 103 on this page now. It may have been ${key === 'archive' ? '' : 'archived or '}deleted.`]]);
+        // the list could not be read: nothing is said about the submission, and "Try again" still opens it
+        await load(104, { success: false, error: 'No' }, 500);
+        assert.deepEqual([side.hidden, page.notes.length, page.run(`${view}.want`)], [true, 0, null]);
+        page.type('x'); page.type('');
+        const again = /onclick="([^"]*)">Try again/.exec(page.el(`${key}-table-body`).innerHTML)[1];
+        page.run(again);
+        page.calls.at(-1).answer({ success: true, feedback: many }); await new Promise(setImmediate);
+        assert.equal(head()[0], 'Visitor 104');
+        // a load without a link after that opens nothing by itself
+        page.run(`${view}.close(false)`);
+        await load(0);
+        assert.equal(side.hidden, true);
+        // two loads at the same time: the link counts for the one that is shown
+        page.run(`${view}.want = 105`);
+        const first = page.load(), second = page.load();
+        page.calls.at(-2).answer({ success: true, feedback: many }); page.calls.at(-1).answer({ success: true, feedback: many });
+        await first; await second;
+        assert.equal(head()[0], 'Visitor 105');
+        // somebody opens a row of the last load while the list loads for the link: that one stays
+        page.run(`${view}.want = 120`);
+        const slow = page.load();
+        page.run(`${view}.open(104)`);
+        page.calls.at(-1).answer({ success: true, feedback: many }); await slow;
+        assert.deepEqual([head()[0], page.notes.length], ['Visitor 104', 0]);
+        // the page was left before the answer: nothing is opened or said on the next one
+        page.run(`${view}.close(false); ${view}.want = 9`); page.left(true);
+        await load(0);
+        page.run(`${view}.want = 120`);
+        await load(0);
+        assert.deepEqual([side.hidden, page.notes.length, page.run(`${view}.want`)], [true, 0, null]);
+        page.left(false);
+    });
+
+    test(`${key} page: the search takes the number of a submission, which comes first and is shown`, async () => {
+        const page = openPage(key), all = [{ id: 15, name: 'Ada', visits: 1, date: '2026-12-02 09:00:01', question_answers: [] }, { id: 7, name: 'Ben', visits: 15, date: '2026-12-02 09:00:02', question_answers: [] }, { id: 150, name: 'Cho', visits: 1, date: '2026-12-02 09:00:03', question_answers: [] }].reverse();
+        const done = page.load(); page.calls[0].answer({ success: true, feedback: all }); await done;
+        assert.ok(!page.table().includes('Feedback 1'), 'today as before');
+        page.type('15');
+        assert.deepEqual(rowsOf(page, key), [15, 7], 'its number first, then the texts with 15');
+        assert.equal(page.table().match(/Feedback 15\b/g).length, 1);
+        assert.match(page.el(`${key}-table-body`).innerHTML, /title="Feedback 15, 0?2 Dec 2026, 0?9:00:01 am"/i);
+        for (const typed of ['sign off 15', 'Sign Off 15', 'feedback 15', 'submission 15', 'number 15', 'no. 15', '#15', ' 15 ', 'signoff 015', 'sign-off 15', 'feedback no 15', 'id 15', 'sign off #15']) { page.type(typed); assert.equal(rowsOf(page, key)[0], 15, typed); }
+        for (const typed of ['sign off 16', 'walk 15', '15 a', '0', '#']) { page.type(typed); assert.ok(!page.table().includes('Feedback 15'), typed); }
+        page.run(`document.getElementById('${key}-filter-visits').value = '3'`);
+        page.type('15');
+        assert.deepEqual(rowsOf(page, key), [], 'the other filters count for the number too');
+    });
+
     test(`${key} page: before the first answer it says Loading, also while somebody types in the search`, async () => {
         const page = openPage(key);
         const done = page.load();
