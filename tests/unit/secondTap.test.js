@@ -81,6 +81,22 @@ test('only the mark says that it is the same sign off: another person with the s
     assert.deepEqual(counts(kiosk), [1, 1, 1]);
     const other = await tap(kiosk, mark, { email: 'ali@example.com', name: 'Ali' });
     assert.deepEqual([other.status, other.body.data.visitorNumber, kiosk.commits], [200, 2, 2], 'another email is a sign off of its own');
+    assert.equal((await tap(open({ limit: 0 }), mark)).status, 200);
+    const free = open({ limit: 0 });
+    for (const email of [EMAIL, 'ali@example.com']) assert.equal((await tap(free, mark, { email })).status, 200);
+    assert.equal(free.commits, 2, 'the email alone makes it another one too');
+});
+
+test('the same person on a second tablet never gets the answer of the first save, and neither does another person with this email', async () => {
+    for (const [limit, status] of [[1, 429], [0, 200]]) {
+        const kiosk = open({ limit }), mark = newMark(), second = newMark(), third = newMark();
+        const first = await tap(kiosk, mark);
+        const others = [await tap(kiosk, second, { ip: '192.168.50.78' }), await tap(kiosk, third, { ip: '192.168.50.79', name: 'Ali' })];
+        assert.deepEqual(others.map((answer) => [answer.status, answer.body.data?.visitorNumber]), limit ? [[status, undefined], [status, undefined]] : [[status, 2], [status, 3]]);
+        assert.deepEqual(counts(kiosk), limit ? [1, 1, 1] : [3, 3, 3]);
+        const again = await tap(kiosk, mark);
+        assert.deepEqual([again.status, again.body.data.visitorNumber, kiosk.commits], [200, first.body.data.visitorNumber, limit ? 1 : 3]);
+    }
 });
 
 test('a mark that the page cannot have made is none', async () => {
@@ -191,13 +207,45 @@ test('it is forgotten after 15 minutes, and 1000 are kept at most: then a second
     assert.equal(many.commits, 3, 'the oldest one had to go');
     // an old end takes nothing newer with it: the same mark, saved again after staff deleted the first one
     many.records.clear();
-    const [old] = ends;
-    await tap(many, second);
+    const old = ends.slice();
+    await tap(many, oldest);
     assert.equal(many.commits, 4);
-    ends[1]();
-    old();
-    await tap(many, second);
+    for (const end of old) end();
+    await tap(many, oldest);
     assert.equal(many.commits, 4);
+});
+
+test('the 15 minutes end while a second tap waits in the line of saves: it still gets the answer of the first one', async (t) => {
+    const plain = setTimeout, ends = [];
+    t.mock.method(global, 'setTimeout', (work, ms, ...rest) => (ms === 15 * 60 * 1000 ? { unref() { ends.push(work); } } : plain(work, ms, ...rest)));
+    const kiosk = open({ limit: 0 }), mark = newMark();
+    await tap(kiosk, mark);
+    let commit;
+    kiosk.onCommit = (answer) => { commit = answer; };
+    const other = tap(kiosk, newMark(), { name: 'Lim', email: 'lim@example.com' });
+    await settle(60);
+    const again = tap(kiosk, mark);
+    await settle(60);
+    for (const end of ends) end();
+    commit();
+    await other;
+    const { status, body } = await again;
+    assert.deepEqual([status, body.data.visitorNumber, kiosk.commits], [200, 1, 2]);
+});
+
+test('a sign off with other words after one that could not be checked: its second tap gets its own answer', async () => {
+    const kiosk = open({ limit: 0 }), mark = newMark(), other = { answers: { 2: 'something else' } };
+    kiosk.onCommit = (answer) => { kiosk.onCommit = null; answer(Object.assign(new Error('Connection lost'), { code: 'PROTOCOL_CONNECTION_LOST', fatal: true })); };
+    kiosk.away = true;
+    kiosk.look = () => new Error('connect ECONNREFUSED');
+    assert.match((await tap(kiosk, newMark())).body.message, /could not check/);
+    kiosk.away = false;
+    kiosk.look = (id, metadata) => [{ metadata }];
+    const second = await tap(kiosk, mark, other);
+    assert.deepEqual([second.status, second.body.data.visitorNumber, kiosk.commits], [200, 2, 2]);
+    kiosk.look = null; // MySQL answers no question about the first one any more
+    const again = await tap(kiosk, mark, other);
+    assert.deepEqual([again.status, again.body.data?.visitorNumber, kiosk.commits], [200, 2, 2]);
 });
 
 test('the mark is written nowhere, and the recorder does not matter', async () => {
