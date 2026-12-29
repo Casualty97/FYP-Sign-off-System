@@ -76,7 +76,7 @@ const auth = require('../../core/auth');
 const { forLog, emailForLog } = require('../../core/log'); // <Jun Kai/> no line breaks from requests, emails masked
 const requestLimit = require('../../core/requestLimit'); // <Jun Kai/> request limits per address
 const answerLimit = require('../../core/answerLimit'); // <Jun Kai/> how long a sign off waits for MySQL
-const { plainName, insideUploads, isPngOrJpeg, isPicture } = require('../../core/photoFiles'); // <Jun Kai/> photo names from the kiosk are plain file names only
+const { plainName, insideUploads, isPngOrJpeg, isPicture, pageMadeMb } = require('../../core/photoFiles'); // <Jun Kai/> photo names from the kiosk are plain file names only
 const parametersConfigStore = require('../parameters/store');
 const { validateFeedbackSubmission } = require('./validationRules');
 const { analyzePledgeSentiment } = require('./pledgeSentiment');
@@ -460,10 +460,10 @@ router.post('/save-photo', requestLimit.kioskForms, (req, res) => {
         const parsedPhoto = parsePhotoDataUrl(photo);
         const buffer = Buffer.from(parsedPhoto.base64Data, 'base64');
         if (!isPngOrJpeg(buffer)) return res.status(400).json({ error: UNREADABLE }); // <Jun Kai/> the page sends PNG only
-        const maxBytes = (Number(validationRules.maxPhotoFileSizeMb) || 5) * 1024 * 1024;
-        if (buffer.length > maxBytes) {
-            return res.status(400).json({ error: `Photo exceeds ${validationRules.maxPhotoFileSizeMb || 5}MB limit` });
-        }
+        // <Jun Kai start>
+        const maxMb = pageMadeMb(validationRules);
+        if (buffer.length > maxMb * 1024 * 1024) return res.status(400).json({ error: `Photo exceeds ${maxMb}MB limit` });
+        // <Jun Kai end>
 
         // Generate filename with user name, device, and timestamp
         const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
@@ -542,7 +542,7 @@ router.post('/save-processed-photo', requestLimit.kioskForms, async (req, res) =
 
         const maxBytes = mimeType === 'image/gif'
             ? Math.max(configuredMaxBytes, 15 * 1024 * 1024)
-            : configuredMaxBytes; // Allow email-friendly animated boomerang GIFs - changes made by nick
+            : pageMadeMb(validationRules) * 1024 * 1024; // <Jun Kai/> Allow email-friendly animated boomerang GIFs - changes made by nick
         if (buffer.length > maxBytes) {
             const limitMb = Math.round(maxBytes / (1024 * 1024));
             return res.status(400).json({ error: `Processed photo exceeds ${limitMb}MB limit` });
@@ -684,11 +684,11 @@ router.post('/submit-feedback', requestLimit.kioskForms, async (req, res) => {
 
         // Use the connection address, never an address or VIP flag supplied by the form.
         const vipTablet = isVipTabletSubmission(parameterConfig.contentSettings?.vipTabletIp, req.socket.remoteAddress);
-        const asked = await openSignOffs.askAgain(userData); // <Jun Kai/> a second tap: is the first try saved?
+        const asked = await openSignOffs.askAgain(userData, requestBody.signOffMark, db.getInTime); // <Jun Kai/> a second tap: is the first try saved?
         const { dailyLimitCheck, visitorNumber, result } = await enqueueFeedbackSubmission(async () => {
             // <Jun Kai start> a second tap: it stops here while the first try is not known, and when that one was found
             // saved after all, this answer, this visitor number and this email belong to it
-            const firstTry = openSignOffs.firstTry(userData, asked);
+            const firstTry = openSignOffs.firstTry(userData, asked, requestBody.signOffMark);
             if (firstTry) return { dailyLimitCheck: { allowed: true }, visitorNumber: firstTry.visitorNumber, result: firstTry };
             // <Jun Kai end>
             const saveDone = await saveGate.enterSave();
@@ -704,6 +704,7 @@ router.post('/submit-feedback', requestLimit.kioskForms, async (req, res) => {
                         (error, saved) => error ? reject(error) : resolve(saved)
                     );
                 });
+                openSignOffs.keep(userData, requestBody.signOffMark, result); // <Jun Kai/> its answer can get lost on the way to the tablet
                 return { dailyLimitCheck, visitorNumber, result };
             } finally {
                 saveDone();
@@ -774,7 +775,7 @@ router.post('/submit-feedback', requestLimit.kioskForms, async (req, res) => {
             delete responseData.data;
         }
         // <Jun Kai end>
-        if (!openSignOffs.firstThanks(result)) return res.json(responseData); // <Jun Kai/> one more tap: the walls and the email are done
+        if (!openSignOffs.firstThanks(result, responseData)) return res.json(responseData); // <Jun Kai/> one more tap: the walls and the email are done
         // The save is committed before the kiosk shows success.
         res.json(responseData);
         console.debug(`✅ Feedback saved and response sent in ${Date.now() - startTime}ms`);

@@ -102,7 +102,7 @@ function filterFeedbackData() {
                 item.date ? new Date(item.date).toLocaleString('en-SG', { timeZone: 'Asia/Singapore' }) : ''
             ].join(' ').toLowerCase();
             
-            matches = matches && searchableText.includes(searchTerm);
+            matches = matches && (searchableText.includes(searchTerm) || Number(item.id) === submissionNumber(searchTerm)); // <Jun Kai/> or its number
         }
         
         // Date range filter — boundaries computed in Singapore time
@@ -162,6 +162,7 @@ function filterFeedbackData() {
         filteredFeedbackData.sort((a, b) => compareValues(a[feedbackSortColumn], b[feedbackSortColumn], feedbackSortColumn));
         if (!feedbackSortAsc) filteredFeedbackData.reverse();
     }
+    filteredFeedbackData = submissionNumberFirst(filteredFeedbackData, searchTerm); // <Jun Kai/>
     
     // Reset to page 1
     feedbackCurrentPage = 1;
@@ -189,7 +190,7 @@ const feedbackView = makeSubmissionList({
     updateButtons: () => updateEncryptionButtons(),
     remove: (id) => deleteFeedback(id),
     refilter: () => filterFeedbackData(),
-    clearFilters: 'clearAllFeedbackFilters()',
+    clearFilters: 'clearAllFeedbackFilters()', clear: () => clearAllFeedbackFilters(),
     emptyText: 'No feedback yet. A submission shows here as soon as a visitor sends one.',
     filteredText: 'No submission matches these filters.',
 });

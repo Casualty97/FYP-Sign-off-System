@@ -216,7 +216,7 @@ function emailNow(f) {
 }
 function emailOf(f) {
     const say = (key, ok, text, more) => ({ key, ok, text, ...more }), { state, ms, sentAt, tried } = f.email, age = f.now - f.savedAt;
-    const again = f.record.state === 'here' && f.email.stored ? { again: true, ...(tried ? { tried } : {}) } : {};
+    const again = f.record.state === 'here' && f.email.stored ? { again: true, ...(tried !== undefined ? { tried } : {}) } : {};
     if (f.saved === 'not-saved') return say('not-saved', null, `None was due, because this sign off was not saved.${f.outcome === 'daily_limit' ? LIMIT : ''}`);
     // the pages with the addresses only list the records that are there and switched on
     const check = ` If it did not arrive, the visitor can look in the spam folder${f.record.state !== 'here' ? '' : `, ${f.systemAdmin ? 'and you' : 'or a system admin'} can check the address on the ${f.record.page} page`}.`;
@@ -389,7 +389,7 @@ async function now(trace, { run, record, now: clockNow = Date.now, wall = wallNo
         // they say is about another sign off when that one has the number now
         if (there || (rows && !row)) Object.assign(facts.email, { stored: there && !!Number(row.has_email), sentAt: lastOf(resent, 'RESEND_VISITOR_EMAIL', there ? +row.email_sent_at : 0), lost: lastOf(resent, 'RESEND_VISITOR_EMAIL_UNSURE', 0),
             tried: resent ? lastOf(resent, 'RESEND_VISITOR_EMAIL_FAILED', lastOf(resent, 'RESEND_VISITOR_EMAIL_UNSURE', 0) || 0) || undefined : null });
-        return { leaf: leafNow(facts), email: emailNow(facts), row };
+        return { leaf: leafNow(facts), email: emailNow(facts), page: facts.record.state === 'here' ? facts.record.page : '', row }; // page: the one that lists its record
     } finally {
         clearTimeout(timer);
     }
