@@ -416,7 +416,7 @@ test('an outage too short for two failed checks gets its incident from the quest
             for (const off of [conf, conf.detectors.services]) {
                 const t = s.now() + 10 * 1000;
                 off.enabled = false;
-                outage = { ...outage, since: t, until: t + 40 * 1000, lastFailedAt: t + 37 * 1000 };
+                outage = { ...outage, since: t, until: t + 40 * 1000, lastFailedAt: t + 37 * 1000, stretches: [[t, t + 40 * 1000]] };
                 await s.minutes(2);
                 off.enabled = true;
                 await s.minutes(1);
