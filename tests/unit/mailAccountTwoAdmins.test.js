@@ -434,8 +434,11 @@ test('without a typed password a save says what is wrong with the file, and only
     const state = require('../../backend/features/email/configStore'), seen = require('../../backend/features/email/accountSeen'), said = {};
     t.mock.method(state, 'emailConfigState', () => 'unreadable'); t.mock.method(state, 'emailConfigProblem', () => 'It could not be opened just now.');
     const res = { status: (code) => { said.code = code; return res; }, json: (body) => { said.error = body.error; } };
-    assert.equal(seen.refused(res, { provider: 'custom', custom: { pass: MASK }, seen: { config: {}, sign: '' } }), true);
-    assert.deepEqual(said, { code: 409, error: 'Not saved. It could not be opened just now.' }, 'its password does not open a file that another program holds');
+    for (const custom of [{ pass: MASK }, { pass: '' }, {}]) {
+        said.code = said.error = null;
+        assert.equal(seen.refused(res, { provider: 'custom', custom, seen: { config: {}, sign: '' } }), true);
+        assert.deepEqual(said, { code: 409, error: 'Not saved. It could not be opened just now.' }, 'its password does not open a file that another program holds');
+    }
     assert.equal(seen.refused(res, { provider: 'custom', custom: { pass: NEW }, seen: { config: {}, sign: '' } }), false, 'a whole login goes on');
 });
 
