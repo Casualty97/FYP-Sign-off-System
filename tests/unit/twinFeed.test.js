@@ -409,7 +409,7 @@ test('a feedback number opens its journey, unless the feedback with that number 
     // its own two lines come with it, with the time of the wall's load itself: this wall had the leaf 41 s before the server knew of the save
     const own = await ask('7341', { traces: [row({ wall2d_at: new Date(ARRIVED + 500) })], made: 0 });
     assert.match(own.found.now.leaf.text, /^The 2D wall loaded it at 10:00 am\. /);
-    assert.deepEqual([Object.keys(own.found.now), own.asked.filter((q) => q.sql === RECORD_SQL).length], [['leaf', 'email'], 1], 'and the record is asked for once');
+    assert.deepEqual([Object.keys(own.found.now).filter((key) => key !== 'page'), own.asked.filter((q) => q.sql === RECORD_SQL).length], [['leaf', 'email'], 1], 'and the record is asked for once');
     assert.match(own.asked[1].sql, /wall2d_at, wall3d_at FROM submission_traces/);
     // the time of the answer is from before its reads, so a list that was read meanwhile counts as the newer one
     let clock = ARRIVED + 60000;

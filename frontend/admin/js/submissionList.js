@@ -15,7 +15,7 @@
 //   all/setAll, list/setList, page/setPage, perPage     the page's own state (all records, filtered records, page number)
 //   decrypted, resetDecrypted, markDecrypted, setEncryptedIds, updateButtons     the email state kept by encryption.js
 //   remove(id) asks for the password and deletes one record (feedbackDeletion.js)
-//   clearFilters, refilter     the page's own functions
+//   clearFilters, clear, refilter     the page's own functions, clearFilters as the text of a button
 //   tickColumn true: the table starts with a tick column; canTick() decides if the role gets the boxes (class
 //              cfg.tickClass) and onTick() runs after a change
 //   columns    how many columns the table has; emptyText / filteredText for an empty list
@@ -33,10 +33,20 @@ function submissionInitials(name) {
     return (words[0][0] + (words.length > 1 ? words[words.length - 1][0] : '')).toUpperCase();
 }
 
-function submissionDateText(feedback) {
+// exact: with the seconds, because two visitors can sign off in the same minute
+function submissionDateText(feedback, exact) {
     const date = new Date(feedback.date);
     if (Number.isNaN(date.getTime())) return 'Date unknown';
-    return date.toLocaleString('en-SG', { timeZone: 'Asia/Singapore', year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+    return date.toLocaleString('en-SG', { timeZone: 'Asia/Singapore', year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', ...(exact ? { second: '2-digit' } : {}) });
+}
+
+// Other pages name a sign off by its number ("sign off 15"). The number that was typed in the search, or null
+const submissionNumber = (typed) => Number((/^(?:sign[ -]?off|feedback|submission)? *(?:number|no\.?|id)? *#? *(\d{1,10})$/i.exec(String(typed || '').trim()) || [])[1]) || null;
+
+// the one with that number comes first: "15" stands in many dates too
+function submissionNumberFirst(rows, typed) {
+    const number = submissionNumber(typed), own = number && rows.find((item) => Number(item.id) === number);
+    return own ? [own, ...rows.filter((item) => item !== own)] : rows;
 }
 
 // the journey of a sign off is kept for 30 days (KEEP_DAYS in backend/features/trace/traceStore.js), so an older one has no link
@@ -66,7 +76,9 @@ function makeSubmissionList(cfg) {
     const pageEl = () => el(cfg.pageId);
     const rowOf = (id) => document.querySelector(`#${cfg.key}-table-body tr[data-feedback-id="${id}"]`);
     const canDelete = () => (cfg.canDelete ? cfg.canDelete() : ['IT_admin', 'system_admin'].includes(sessionStorage.getItem('userRole')));
-    const view = { openId: null }; // openId: the submission the side panel shows, null while it is closed
+    // openId: the submission the side panel shows, null while it is closed. want: the one that the next answer of the server opens, for a
+    // link to one submission (#feedback=15, navigation.js)
+    const view = { openId: null, want: null };
 
     // the line under a visitor's name: the email once it is decrypted, "Encrypted" while it is locked, or "No email"
     function emailLine(feedback) {
@@ -106,6 +118,7 @@ function makeSubmissionList(cfg) {
     let loads = 0; // only the newest load counts: an older answer that comes late changes nothing
     let waiting = true; // no answer yet: a search that finds nothing in the rows of the last load says Loading too
     let unread = ''; // why the last load failed
+    let missed = null; // and the submission that it was asked for
     const gone = new Set(); // deleted while the list loads: the answer on its way can still hold them
     // a line of its own beside the status, which may still say that a visitor's photo could not be deleted
     const sayLoading = (text) => { const line = el(`${cfg.key}-loading`); if (line) line.textContent = text; };
@@ -113,6 +126,7 @@ function makeSubmissionList(cfg) {
         const mine = ++loads;
         const again = cfg.all().length > 0;
         waiting = true;
+        if (view.want !== null && view.openId !== null && view.openId !== view.want) view.close(); // never another visitor under a link to this one
         const onTryAgain = !again && tbody()?.contains?.(document.activeElement); // the next line takes the button away
         if (again) sayLoading('Loading the list again. The rows shown are from the last load.');
         else view.render();
@@ -128,11 +142,15 @@ function makeSubmissionList(cfg) {
         if (mine !== loads) return;
         waiting = false;
         unread = why;
+        const want = pageEl()?.classList.contains('active') ? view.want : null; // another page is open by now
+        view.want = null;
+        missed = why ? want : null;
         sayLoading('');
         const page = cfg.page(), at = document.activeElement, row = at?.closest?.('tr[data-feedback-id]')?.dataset.feedbackId;
         const inList = tbody()?.contains?.(at) || (onTryAgain && at === document.body), inPanel = panel()?.contains?.(at);
         cfg.setAll(rows.filter((item) => !gone.has(Number(item.id))));
         cfg.refilter(); // draws page 1, with every email locked
+        if (want !== null && !why) { openWanted(want); return; }
         // the list came again: the reader stays on the page, and the keyboard in the list or in the open panel
         if (page > 1 && view.openId === null) {
             cfg.setPage(Math.max(1, Math.min(page, Math.ceil(cfg.list().length / cfg.perPage))));
@@ -141,6 +159,22 @@ function makeSubmissionList(cfg) {
         const to = inList ? rowOf(row) || tbody().querySelector('tr[data-feedback-id], button') : inPanel && !panel().contains(document.activeElement) ? el(`${cfg.key}-panel-title`) : null;
         to?.focus({ preventScroll: true });
     };
+
+    // the submission of a link: its page of the table, its row and its panel
+    function openWanted(id) {
+        const has = (rows) => rows.some((item) => Number(item.id) === id);
+        if (!has(cfg.all())) {
+            showNotification(`There is no feedback ${id} on this page now. It may have been ${cfg.key === 'archive' ? '' : 'archived or '}deleted.`, 'warning');
+            return;
+        }
+        if (!has(cfg.list())) {
+            cfg.clear();
+            showNotification(`The search and the filters were cleared, because they left out feedback ${id}.`, 'info');
+        }
+        view.openId = id;
+        view.render();
+        view.open(id);
+    }
 
     view.pager = (totalItems, totalPages) => {
         const prevBtn = el(`prev-${cfg.key}-btn`);
@@ -175,7 +209,7 @@ function makeSubmissionList(cfg) {
 
         if (list.length === 0) {
             const words = waiting ? 'Loading the list'
-                : unread ? `<span class="audit-error" role="alert">The list could not be loaded: ${escapeHtmlSafe(unread.replace(/[.]$/, ''))}.</span> <button type="button" class="ui-link" onclick="${cfg.name}.load()">Try again</button>`
+                : unread ? `<span class="audit-error" role="alert">The list could not be loaded: ${escapeHtmlSafe(unread.replace(/[.]$/, ''))}.</span> <button type="button" class="ui-link" onclick="${cfg.name}.want = ${missed}; ${cfg.name}.load()">Try again</button>`
                     : cfg.all().length === 0 ? cfg.emptyText
                         : `${cfg.filteredText} <button type="button" class="ui-link" onclick="${cfg.clearFilters}">Clear filters</button>`;
             body.innerHTML = `<tr><td colspan="${cfg.columns}" class="ui-empty"><div class="ui-empty-words">${words}</div></td></tr>`;
@@ -187,6 +221,7 @@ function makeSubmissionList(cfg) {
         }
 
         const mayDelete = canDelete();
+        const typedNumber = submissionNumber(el(`${cfg.key}-search-input`)?.value);
         const mayTick = cfg.tickColumn && cfg.canTick ? cfg.canTick() : false;
         body.innerHTML = pageData.map((feedback) => {
             const id = Number(feedback.id);
@@ -202,7 +237,7 @@ function makeSubmissionList(cfg) {
             <td class="fb-wrap col-typed">${typed ? `<span class="ui-clamp">${escapeHtmlSafe(typed)}</span>` : '<span class="ui-muted">No typed feedback</span>'}${answers ? `<button type="button" class="ui-link" data-fb-answers>${answers} ${answers === 1 ? 'answer' : 'answers'}</button>` : ''}</td>
             <td class="col-kept">${submissionKeptBadge(feedback)}</td>
             <td class="col-photos"><span class="ui-thumbs">${submissionThumb(feedback, 'raw')}${submissionThumb(feedback, 'processed')}</span></td>
-            <td class="ui-time fb-date-cell col-date">${escapeHtmlSafe(submissionDateText(feedback))}</td>
+            <td class="ui-time fb-date-cell col-date" title="Feedback ${id}, ${escapeHtmlSafe(submissionDateText(feedback, true))}">${escapeHtmlSafe(submissionDateText(feedback))}${id === typedNumber ? `<br><b>Feedback ${id}</b>` : ''}</td>
             <td class="col-bin"><span class="ui-actions">${mayDelete ? `<button type="button" class="ui-btn ui-btn-icon ui-danger" data-fb-delete title="Delete this submission" aria-label="Delete the submission of ${escapeHtmlSafe(name)}">${uiIcon('trash', 15)}</button>` : ''}</span></td>
         </tr>`;
         }).join('');
@@ -272,7 +307,7 @@ function makeSubmissionList(cfg) {
         <header class="ui-sidepanel-head">
             <div>
                 <h3 id="${p}-title" tabindex="-1">${escapeHtmlSafe(name)}</h3>
-                <p>Submitted ${escapeHtmlSafe(submissionDateText(feedback))}</p>
+                <p>Feedback ${id}, ${escapeHtmlSafe(submissionDateText(feedback, true))}</p>
                 ${submissionJourneyGone(feedback) ? '' : `<a class="ui-link fb-journey" href="#signoff=${id}">What happened to this sign off</a>`}
             </div>
             <button type="button" class="ui-btn ui-btn-icon" onclick="${cfg.name}.close()" title="Close" aria-label="Close this submission">${uiIcon('close', 16)}</button>
@@ -317,6 +352,7 @@ function makeSubmissionList(cfg) {
         const side = panel();
         if (!feedback || !side) return;
         if (cfg.beforeOpen) cfg.beforeOpen(); // a page with a second panel closes that one first
+        view.want = null; // somebody opened this one while the list was loading for a link
         view.openId = id;
         side.innerHTML = panelHtml(feedback);
         side.hidden = false;
