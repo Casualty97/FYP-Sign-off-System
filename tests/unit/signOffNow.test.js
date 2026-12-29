@@ -544,6 +544,11 @@ test('what became of the email that staff sent again: from its record or the Aud
     assert.deepEqual(await email([]), ['failed', FAILED, undefined, true]);
     assert.deepEqual(await email([press(9), press(2)]), ['failed', FAILED + BACK, NOW - 2 * MIN, true], 'the last try');
     assert.deepEqual(await email([press(2, undefined, 26), press(18)]), ['failed', FAILED, undefined, true], 'the try of another sign off, and one from before this save');
+    // the answer to a try of staff was lost: the visitor can have that email, so it is asked for first, also after a later try that surely failed
+    const LOST = 'RESEND_VISITOR_EMAIL_UNSURE', NEXT = 'First ask the visitor whether it arrived', full = async (audit, more) => { const { key, ok, text, tried, next = '' } = (await ask(answers({ rows, audit }), { trace: trace({ email_state: 'failed', ...more }) })).email; return [key, ok, text, tried, next.includes(NEXT)]; };
+    assert.deepEqual(await full([press(9), press(2, LOST)]), ['unsure', null, FAILED + ' Staff sent it at 10:17 am, but the answer of the mail server was lost.', NOW - 2 * MIN, true]);
+    assert.deepEqual(await full([press(9, LOST), press(2)]), ['unsure', null, FAILED + BACK, NOW - 2 * MIN, true]);
+    assert.equal((await full([press(9, LOST), press(2, 'RESEND_VISITOR_EMAIL')]))[0], 'later', 'the next one went out');
     // it went out, but the record could not be written: the Audit Logs still know it
     assert.equal((await email([press(2, 'RESEND_VISITOR_EMAIL'), press(1)]))[1].slice(0, 42), 'The mail server last took one at 10:17 am.');
     // the record and the Audit Logs: the newer one is told

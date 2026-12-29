@@ -818,25 +818,35 @@ test('the playback of the live twin opens all sign offs of its moment, with exac
 });
 
 test('the visitors without their email: opened from the Dashboard, what to do stands first, each row says why, and one that was sent leaves', async () => {
-    const p = browser(), left = (id, at, more) => row(id, at, { email_state: 'failed', left: { do: 'send', text: 'The mail server refused the login.', tried: null, waits: false, ...more } });
+    const p = browser(), left = (id, at, more) => row(id, at, { email_state: 'failed', left: { do: 'send', text: 'The mail server refused the login.', tried: null, lost: false, waits: null, ...more } });
     const answer = (traces, more) => ({ at: iso(NOW), days: 7, count: traces.length, ask: 0, stop: null, off: false, traces, ...more });
     const source = fs.readFileSync(path.join(ROOT, 'frontend/admin/js/incidents.js'), 'utf8').replace(/\r\n/g, '\n');
     p.run(/\nfunction openIncidentsPage\(id\) \{[\s\S]*?\n\}/.exec(source)[0]);
     p.document.getElementById('mt-sign-find').offsetWidth = 90; // a narrow window hides the one in the head
     p.run("openIncidentsPage('emails-left')");
     assert.deepEqual([p.went, p.dialog.open, p.last().url], [['maintenance'], true, '/api/admin/twin/emails-left']);
-    const three = [left(3, T(10, 12)), left(2, T(9, 40), { tried: T(10, 20) }), left(1, T(-1, 0), { do: 'ask', text: 'The whole email was on its way, but the answer of the mail server did not come.', tried: T(-1, 30) })];
+    const three = [left(3, T(10, 12)), left(2, T(9, 40), { tried: T(10, 20) }), left(1, T(-1, 0), { do: 'ask', text: 'The whole email was on its way, but the answer of the mail server did not come.', tried: T(-1, 30), lost: true })];
     await p.last().ok(answer(three, { ask: 1 }));
     assert.equal(p.found().replace(/&quot;/g, '"'), 'Visitors still without their email 3 from the last 7 days Open one and press "Send the email again" there. The kiosk does not send them again by itself. Where it says "may not have gone out", ask the visitor first. Else the email can arrive twice. '
-        + '10:12:00 am The email did not go out The mail server refused the login. 9:40:00 am The email did not go out The mail server refused the login. Staff sent it again at 10:20 am, and nothing confirmed that it went out. '
-        + '25 Dec 11:00:00 pm The email may not have gone out The whole email was on its way, but the answer of the mail server did not come. Staff sent it again on 25 Dec, 11:30 pm, and nothing confirmed that it went out.');
+        + '10:12:00 am The email did not go out The mail server refused the login. 9:40:00 am The email did not go out The mail server refused the login. Staff tried to send it at 10:20 am, but nothing confirmed that it went out. '
+        + '25 Dec 11:00:00 pm The email may not have gone out The whole email was on its way, but the answer of the mail server did not come. Staff sent it on 25 Dec, 11:30 pm, but the answer was lost.');
     assert.equal(p.html().split('data-kind="person"').length, 4, 'amber');
     await p.press('[data-trace="2"]');
     assert.match(words(p.inner.innerHTML), /^Back to the list /);
     await p.press('[data-rf="back"]');
     assert.equal(p.focused(), '2');
     assert.equal(p.asks.length, 2, 'the list is asked again');
+    p.inner.scrollTop = 640;
+    await p.last().ok(answer([three[0], three[2]]));
+    assert.deepEqual([p.focused(), p.inner.scrollTop], ['1', 640], 'the keyboard goes on at the row that took its place, and the list does not jump');
+    const back = async () => { await p.press('[data-trace="1"]'); await p.press('[data-rf="back"]'); };
+    await back();
+    await p.last().not(500);
+    assert.match(p.found(), /^Visitors still without their email 2 from the last 7 days The list could not be read again\. .*Try again .*10:12:00 am .*11:00:00 pm /, 'the rows stay');
+    await p.press('[data-rf="retry"]');
+    await back(); // while that one is still asked
     await p.last().ok(answer([three[0]]));
+    assert.doesNotMatch(p.found(), /could not be read/);
     assert.match(p.found(), /^Visitors still without their email 1 from the last 7 days /);
     assert.equal(p.focused(), 'h4', 'the row is gone, so the keyboard goes to the heading');
     await p.press('.mt-x');

@@ -54,7 +54,10 @@ async function rfFindAsk(kind, query) {
     if (rf.find !== f || f.asked !== my) return;
     f.asked = null;
     const last = kind === 'more' ? f.list.rows.at(-1).id : null;
-    if (kind !== 'more') f.list = { kind, query, data, error, rows: data ? data.traces : [], next: data && data.next };
+    // read again after a journey: the place in the list stays, and so do its rows when they could not be read again
+    const same = kind === 'left' && !!f.list && f.list.kind === 'left' && !!f.list.data, place = same ? f.list.rows.findIndex((row) => String(row.id) === f.row) : -1;
+    if (same && error) f.list.late = error.why || error.title;
+    else if (kind !== 'more') f.list = { kind, query, data, error, rows: data ? data.traces : [], next: data && data.next };
     else if (error) f.list.late = error.why || error.title;
     else {
         // the late save of a row that is listed already came in as a new row, or it stands in the list by now (rfFindBack)
@@ -65,8 +68,8 @@ async function rfFindAsk(kind, query) {
     rfPaintSheet();
     if (rf.openId) return; // a journey was opened from the list meanwhile
     // the button that was pressed is gone: the keyboard goes on at the first new row, or at the top of the new list
-    if (had && last === null) document.getElementById('mt-journey-in').scrollTop = 0;
-    if (had && !box.contains(document.activeElement)) ((last !== null && box.querySelector('[data-trace="' + CSS.escape(last) + '"] ~ [data-trace]')) || box.querySelector('h4'))?.focus({ preventScroll: true });
+    if (had && last === null && !same) document.getElementById('mt-journey-in').scrollTop = 0;
+    if (had && !box.contains(document.activeElement)) ((last !== null && box.querySelector('[data-trace="' + CSS.escape(last) + '"] ~ [data-trace]')) || (f.list.rows[place] && box.querySelector('[data-trace="' + CSS.escape(f.list.rows[place].id) + '"]')) || box.querySelector('h4'))?.focus({ preventScroll: true });
     rfAloud(rfFoundHead(f.list).filter(Boolean).join('. '));
 }
 
@@ -123,7 +126,7 @@ function rfFindBack() {
     const row = inner.querySelector('[data-trace="' + CSS.escape(f.row) + '"]');
     inner.scrollTop = row ? f.scroll : 0; // a time that was typed before can have brought another list
     (row || inner.querySelector('h4'))?.focus({ preventScroll: true });
-    if (f.list && f.list.kind === 'left' && !f.asked) rfFindAsk('left', {}); // an email that was sent meanwhile leaves the list
+    if (f.list && f.list.kind === 'left') rfFindAsk('left', {}); // an email that was sent meanwhile leaves the list
 }
 
 // ---- the list as HTML, from the last answer ----
@@ -175,7 +178,7 @@ function rfFound({ asked, list, half }) {
     const head = '<h4 class="ui-mode-label" tabindex="-1">' + miEsc(title) + '</h4>' + (note ? '<p class="mt-file-meta">' + miEsc(note) + '</p>' : '');
     if (error) return head + (error.why ? says(error.why) + rfFindButton('retry', asked ? 'Reading again…' : 'Try again', !!asked) : '');
     const none = rfNone(list), to = rfNearest(data);
-    if (kind === 'left' && !none) return head + leftSay(data).map(says).join('') + rfFoundRows(list, half) + (data.off ? says(SO_OFF) : '');
+    if (kind === 'left' && !none) return head + (late ? says('The list could not be read again. ' + late) + rfFindButton('retry', asked ? 'Reading again…' : 'Try again', !!asked) : '') + leftSay(data).map(says).join('') + rfFoundRows(list, half) + (data.off ? says(SO_OFF) : '');
     if (none) return head + none.lines.map(says).join('') + (none.todo ? '<p class="ui-text"><b>' + miEsc(none.todo) + '</b></p>' : '') + (kind === 'near' && to ? rfFindButton('near', 'Show ' + soWhen(to, data.from)) : '');
     const all = (data.count === null ? rows.length >= RF_PAGE : data.count > rfWithin(list)) && 'Show all ' + (data.count === null ? '' : rfNumber(data.count) + ' ') + 'from ' + soWhen(data.from, data.to) + ' to ' + soWhen(data.to, data.to);
     const left = data.count > rows.length ? Math.min(RF_PAGE, data.count - rows.length) : RF_PAGE;

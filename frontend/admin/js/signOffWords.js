@@ -133,8 +133,8 @@ function soRow(t, ref, found) {
 
 // One row of the list "Visitors still without their email" (emailsLeft.js on the server): why it did not go out, and what staff tried
 function leftRow(t, ref) {
-    const { do: todo, text, tried } = t.left, at = miMs(t.received_at);
-    return { kind: 'person', day: soDateOf(at, ref), time: soSeconds(at), title: todo === 'ask' ? 'The email may not have gone out' : 'The email did not go out', missing: text + (tried ? ' Staff sent it again ' + (soDateOf(tried, ref) ? 'on ' : 'at ') + soWhen(tried, ref) + ', and nothing confirmed that it went out.' : ''), took: '' };
+    const { do: todo, text, tried, lost } = t.left, at = miMs(t.received_at);
+    return { kind: 'person', day: soDateOf(at, ref), time: soSeconds(at), title: todo === 'ask' ? 'The email may not have gone out' : 'The email did not go out', missing: text + (tried ? ' Staff ' + (lost ? 'sent it ' : 'tried to send it ') + (soDateOf(tried, ref) ? 'on ' : 'at ') + soWhen(tried, ref) + (lost ? ', but the answer was lost.' : ', but nothing confirmed that it went out.') : ''), took: '' };
 }
 // what to do with the rows, above them. stop: why none can go out now
 const leftSay = ({ stop, count, ask }) => [
