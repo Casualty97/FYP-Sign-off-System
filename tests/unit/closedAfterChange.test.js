@@ -376,6 +376,19 @@ test('after Keep the page asks the server again, so the header and the band turn
     assert.deepEqual([loaded, one.asked], [['overview'], []]);
 });
 
+test('a database that does not answer, or comes and goes, is named before a kiosk that no policy opens again, and the box of the kiosk goes on saying that', () => {
+    const none = { state: 'skipped', summary: 'Not tried' }, MAY = 'Visitors may not be able to sign off when the kiosk opens: the database ';
+    const down = { state: 'down', steps: { db: { state: 'down', summary: 'The database did not answer: ECONNREFUSED' }, questions: none, save: none } };
+    const goes = { state: 'warn', steps: { db: { state: 'warn', summary: 'It answers now, but it comes and goes: 12 s ago it did not answer' } } };
+    for (const [answer, s, dot, text, database] of [[down, 'fault', 'Fault: Database', MAY + 'does not answer.', 'No answer'], [goes, 'warn', 'Needs a look: Database', MAY + 'comes and goes.', 'Comes and goes']]) {
+        const { band, header, box, page } = look(world(STUCKS[0][1]), answer);
+        assert.deepEqual([band.s, band.text, header], [s, text, [s, dot, text]]);
+        assert.deepEqual([box, page.run('maintenanceVerdict.nodes(o, mt.health).database.line')], [['warn', 'Closed now', 'Closed by Operating Hours, and no policy opens it again'], database]);
+    }
+    // a table that is missing stops no sign off, so there the kiosk that stays closed comes first
+    assert.equal(look(world(STUCKS[0][1]), { state: 'warn', steps: { db: { state: 'warn', summary: 'Table maintenance_probe is missing: run npm run db:migrate' } } }).band.text, STUCK);
+});
+
 test('a kiosk server that does not answer stands beside it', () => {
     const stuck = world(STUCKS[0][1]), calm = world(CALM[0][1]), server = (now) => ({ kioskServer: { answers: false, open: null, checkedAt: iso(now - MIN), stale: false } });
     const told = look(stuck, server(stuck.now)), verdict = (seen, more) => said(pageOf(seen, more).run('(() => { const { s, text, sub, note } = maintenanceVerdict.verdict(o); return { s, text, sub, note: note || null }; })()'));
