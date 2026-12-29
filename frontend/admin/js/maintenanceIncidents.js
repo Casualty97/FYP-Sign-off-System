@@ -2205,9 +2205,9 @@ function miFileHistory(extra, inc) {
 function miMailsLeft(inc, extra) {
     const met = (extra.file && extra.file.impact) || {}, { emailsFailed = 0, emailsLater = 0, emailsGone = 0, emailsUnread = 0 } = met.during || {}, n = emailsFailed - emailsLater - emailsGone;
     if (!(n > 0) || inc.test || inc.detector === 'test') return '';
-    if (emailsUnread) return ' Whether the visitor emails that failed then went out later could not be read.';
-    return ' ' + (n === 1 ? '1 visitor email that failed then has' : n + ' visitor emails that failed then have') + ' no later one on record.'
-        + (Date.now() - miMs(met.from) < 7 * 86400000 ? ' The ones that can still be sent stand under "Needs you" on the Dashboard.' : '');
+    if (emailsUnread) return 'Whether the visitor emails that failed then went out later could not be read. ';
+    return (n === 1 ? '1 visitor email failed then, and no later one is on record.' : n + ' visitor emails failed then, and no later ones are on record.')
+        + (Date.now() - miMs(met.from) < 7 * 86400000 ? (n === 1 ? ' If it can still be sent, it stands' : ' The ones that can still be sent stand') + ' under "Needs you" on the Dashboard. ' : ' ');
 }
 function miFileShort(key, inc, extra, end) {
     const done = miDone(inc), test = inc.test || inc.detector === 'test', over = !done && !test ? miOver(inc) : '', false0 = inc.verdict === 'false-alarm';
@@ -2215,7 +2215,7 @@ function miFileShort(key, inc, extra, end) {
     const cause = seen.length ? 'The readings show: ' + miNoStop(miStr(seen[0].title)) + (seen.length > 1 ? ', and ' + (seen.length - 1) + ' more' : '') + '. That does not prove the cause.' : g && g.state === 'read' && !false0 ? 'The readings name no cause, so it is not known.' : '';
     const effect = miEffectRows(inc)[0][1];
     const met = test || !extra.file ? null : maintenanceImpact.during(extra.file.impact || null, miImpactCtx(inc));
-    const go = done ? '' : miBandFix(inc), rest = miIsOver(inc) || go === 'over' || miTabletRests(inc), mails = miMailsLeft(inc, extra), none = ((done || rest) && miTabletsAfter(inc) || (mails ? 'The fault needs nothing more.' : 'Nothing now.')) + mails;
+    const go = done ? '' : miBandFix(inc), rest = miIsOver(inc) || go === 'over' || miTabletRests(inc), mails = miMailsLeft(inc, extra), none = mails + ((done || rest) && miTabletsAfter(inc) || (mails ? 'The fault needs nothing more.' : 'Nothing now.'));
     const rows = [
         ['What happened', effect + (cause ? ' ' + cause : '')],
         ['Is it over', '<b>' + miEsc(over ? { gone: 'Not found any more', old: 'Not checked lately', fixed: 'Fix ran, checks passed' }[over] : end[1]) + '.</b> ' + miEsc(end[2]), true],
