@@ -217,4 +217,15 @@ test('the second press of a double click on the X of a panel does not reach the 
         open();
     }
 });
+
+test('a rule that is moved with the arrow keys is at its new place at once', () => {
+    const rows = ['a', 'b'].map((id) => ({ dataset: { id }, style: {} })), list = { insertBefore: (row, before) => { rows.splice(rows.indexOf(row), 1); rows.splice(before ? rows.indexOf(before) : rows.length, 0, row); } };
+    rows.forEach((row, i) => { row.parentElement = list; Object.defineProperty(row, 'nextElementSibling', { get: () => rows[rows.indexOf(row) + 1] || null }); Object.defineProperty(row, 'offsetTop', { get: () => rows.indexOf(row) * 66 }); row.getBoundingClientRect = () => ({}); row.nr = i; });
+    const [first] = rows, handle = { closest: () => first, focused: 0, focus() { this.focused += 1; } }, saved = [];
+    const page = vm.createContext({ policyOrderSaving: false, policyRows: () => [...rows], savePolicyOrder: (ids) => saved.push(ids) });
+    vm.runInContext(cutOut(script('serverControl'), 'function policyFlip(') + cutOut(script('serverControl'), 'function policyKeyDown('), page);
+    page.policyKeyDown({ key: 'ArrowDown', preventDefault() {}, target: { closest: () => handle } });
+    assert.deepEqual([rows.map((r) => r.dataset.id), JSON.parse(JSON.stringify(saved)), handle.focused], [['b', 'a'], [['b', 'a']], 1]);
+    assert.deepEqual(rows.map((r) => r.style), [{}, {}], 'no row is put back to slide');
+});
 // <Jun Kai end>
