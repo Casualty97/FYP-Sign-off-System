@@ -24,7 +24,7 @@ let emailLoads = 0; // a save that ends after the page was loaded again knows it
 let emailTyped = new Map(); // what was typed for each account and is not saved, also for one that is not chosen now: { field id: value }
 
 const emailProviderOf = (cfg) => String(cfg.provider || 'gmail').toLowerCase();
-const emailSavedText = (cfg, provider, part) => String(cfg[provider]?.[part] ?? { port: 587, secure: false }[part] ?? '');
+const emailSavedText = (cfg, provider, part) => String(cfg[provider]?.[part] ?? (part === 'secure' ? false : ''));
 const emailFieldsOf = (provider) => Object.entries(EMAIL_FIELDS[provider]).map(([part, [id]]) => [part, document.getElementById(id)]);
 
 // Notes what was typed into the fields on the form

@@ -18,8 +18,9 @@ const database = (sql, params, done) => { if (/audit_logs/.test(sql)) audit.push
 const db = require.resolve('../../backend/core/db');
 require.cache[db] = { id: db, filename: db, loaded: true, exports: { all: database, get: database, run: database, query: database, pool: {}, promise: () => ({ query: async () => [[]] }), sidePool: () => ({ promise: () => ({ query: async () => [[]] }) }) } };
 let answer = async () => true;
+let noMail = null; // the error of a try to send
 const logins = [], sent = [];
-require('nodemailer').createTransport = (options) => ({ use() {}, close() {}, verify: () => { logins.push(options.auth); return answer(); }, sendMail: async (mail) => { sent.push(mail.from); return { messageId: '1', accepted: [mail.to] }; } });
+require('nodemailer').createTransport = (options) => ({ use() {}, close() {}, verify: () => { logins.push(options.auth); return answer(); }, sendMail: async (mail) => { sent.push(mail.from); if (noMail) throw noMail; return { messageId: '1', accepted: [mail.to] }; } });
 const routes = require('../../backend/features/admin/routes');
 const store = require('../../backend/features/email/configStore');
 const { open, settle } = require('./helpers/unsavedPage');
@@ -89,7 +90,7 @@ test('every part of the account counts, also the one of a provider that is not c
         [{ custom: { ...other.custom, host: 'two.example.test' } }, 'SMTP host: now two.example.test, before mail.example.test.'], [{ custom: { ...other.custom, port: 465 } }, 'SMTP port: now 465, before 587.'],
         [{ custom: { ...other.custom, secure: true } }, 'Connection: now SSL, before STARTTLS.'], [{ custom: { ...other.custom, user: 'two' } }, 'SMTP username: now two, before kiosk.'],
         [{ gmail: { user: 'two@example.test', pass: '' } }, 'Gmail address: now two@example.test, before centre@example.test.'], [{ gmail: { user: 'centre@example.test', pass: NEW } }, 'Gmail app password: now saved, before none.'],
-        [{ outlook: { user: 'two@example.test', pass: '' } }, 'Outlook address: now two@example.test, before empty.'], [{ outlook: { user: '', pass: NEW } }, 'Outlook password: now saved, before none.'], [{ senderEmail: '' }, 'Sender address: now empty, before kiosk@example.test.']
+        [{ outlook: { user: 'two@example.test', pass: '' } }, 'Outlook address: now two@example.test, before empty.'], [{ outlook: { user: '', pass: NEW } }, 'Outlook password: now saved, before none.'], [{ custom: { ...other.custom, pass: '' } }, 'SMTP password: now none, before saved.'], [{ senderEmail: '' }, 'Sender address: now empty, before kiosk@example.test.']
     ]) {
         write(ACCOUNT);
         const ben = await page('ben');
@@ -176,6 +177,9 @@ test('no answer holds a password, whatever a page says it had seen, and a page f
     assert.match(body.sign, /^[0-9a-f]{64}$/);
     await send('PUT', '/email-config', { ...ACCOUNT, custom: { ...ACCOUNT.custom, pass: MASK }, senderEmail: 'x@example.test', seen: body }, 'ben');
     assert.deepEqual([answers.at(-1).status, JSON.stringify(answers).includes(OWN)], [200, false]);
+    const { provider: left, ...hand } = ACCOUNT; // made by hand, without a provider: the saved one counts
+    await send('PUT', '/email-config', { ...hand, senderEmail: 'x@example.test', custom: { ...ACCOUNT.custom, pass: 'guess' }, seen: { config: (await send('GET', '/email-config', undefined, 'ben')).body.config, sign: body.sign } }, 'ben');
+    assert.deepEqual([left, answers.at(-1).status, saved().custom.pass], ['custom', 409, OWN]);
 });
 
 test('the test message says which account it used when the page shows an older one', async () => {
@@ -190,6 +194,10 @@ test('the test message says which account it used when the page shows an older o
     assert.equal(ben.value('email-test-to'), 'staff@example.test');
     await anna.test();
     assert.equal(anna.status(), 'Test email sent successfully.', 'the page that saved it shows it');
+    write({ ...ACCOUNT, senderEmail: '', custom: { ...ACCOUNT.custom, user: 'kiosk@two.example.test' } });
+    noMail = Object.assign(new Error('connect ECONNREFUSED'), { code: 'ESOCKET' });
+    try { await ben.test(); } finally { noMail = null; }
+    assert.match(ben.status(), /[^.]\. It used the account that is saved now \(kiosk@two\.example\.test\), which was changed after this page had read it\. Press Reset to see it\.$/);
 });
 
 test('a damaged file can be written new, but not over an account that was repaired meanwhile', async () => {
@@ -213,6 +221,28 @@ test('the account of now comes with the refusal, so the form never waits for a s
     assert.deepEqual([ben.windows.length, ben.value('sender-email'), ben.value('smtp-user'), ben.names()], [1, 'new@example.test', 'typed', ['smtp-user']]);
     await ben.save();
     assert.deepEqual([saved().senderEmail, saved().custom.user], ['new@example.test', 'typed']);
+});
+
+test('the own choice of a provider stays after a refusal, and spaces or a text that was typed back are no change', async () => {
+    const both = { ...ACCOUNT, outlook: { user: 'centre@example.test', pass: OWN } };
+    write(both);
+    const [ben, cara, dora] = [await page('ben'), await page('cara'), await page('dora')];
+    ben.type('email-provider', 'outlook');
+    cara.type('smtp-user', 'kiosk two '); await cara.save();
+    assert.equal(saved().custom.user, 'kiosk two');
+    await ben.save();
+    assert.deepEqual([ben.windows.length, ben.value('email-provider'), ben.value('outlook-user'), ben.names()], [1, 'outlook', 'centre@example.test', ['email-provider']]);
+    await ben.save();
+    assert.equal(saved().provider, 'outlook');
+    cara.type('sender-email', 'cara@example.test'); await cara.save();
+    assert.equal(cara.value('email-provider'), 'outlook', 'the space after the name that she saved is no text of hers');
+    dora.type('smtp-host', 'typed.example.test'); dora.type('email-provider', 'gmail'); dora.type('email-provider', 'custom');
+    assert.equal(dora.value('smtp-host'), 'typed.example.test');
+    dora.type('smtp-host', 'mail.example.test'); dora.type('email-provider', 'gmail'); dora.type('email-provider', 'custom');
+    assert.deepEqual([dora.value('smtp-host'), dora.names()], ['mail.example.test', []]);
+    const early = open(); // the list is used before the account was read
+    early.type('email-provider', 'custom'); early.run('renderEmailFields()');
+    assert.equal(early.value('smtp-secure'), 'false', 'a choice is never empty');
 });
 
 // a save that waits for the mail server until go() is called
