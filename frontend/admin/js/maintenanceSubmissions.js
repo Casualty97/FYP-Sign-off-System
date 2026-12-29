@@ -265,7 +265,6 @@ function rfPaintLive() {
     const live = document.getElementById('mt-sign-live');
     if (!live) return;
     const open = !!rf.stream && rf.stream.readyState === EventSource.OPEN;
-    live.classList.toggle('is-on', open && !rf.failed);
     rfSet(live, rf.failed ? 'Trying again' : open ? '<i></i>Live' : '');
 }
 

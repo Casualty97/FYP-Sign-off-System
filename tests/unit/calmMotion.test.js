@@ -36,4 +36,20 @@ test('an animation that is named has its keyframes, so nothing is left of one th
     assert.ok(named.length > 20, named.length + ' names');
     assert.deepEqual(named.filter((n) => !frames.has(n) && n !== 'none' && n !== 'var'), []);
 });
+
+// What may go on for as long as it lasts: something that works at this moment, and the board while it is being arranged.
+// The others are the parts of the old Dashboard and of the tree, which are not of these pages
+const WORKING = /login-ring|skel|is-busy|is-active|"checking"|"fixing"|mt-looking|wg-editing|^#dashboard-page \.refresh-btn svg$|^\.status-|loading-spinner|name-scroll-track|leaf3d-/;
+test('nothing pulses for as long as it is only fine', () => {
+    const endless = styles.filter((r) => animated(r) && /infinite/.test(r.body));
+    assert.ok(endless.length > 8, endless.length + ' endless ones');
+    assert.deepEqual(endless.flatMap((r) => r.on).filter((s) => !WORKING.test(s)), []);
+});
+
+test('a mark of something that just happened stays, and it runs once', () => {
+    for (const [selector, name] of [['.mt-node.is-lit::after', 'mt-ring'], ['.mt-status.is-new > i::after', 'mt-status-ping'], ['.mt-row.is-new', 'mt-new']]) {
+        const rule = styles.find((r) => r.on.includes(selector) && animated(r));
+        assert.ok(rule && rule.body.includes(name) && !rule.body.includes('infinite'), selector);
+    }
+});
 // <Jun Kai end>
