@@ -89,6 +89,20 @@ const openBy = (list, at) => {
 };
 const switches = (list, from, to) => policies.transitions(list, from, to);
 
+// When the policies closed the kiosk this time. A save made while it was closed already changes nothing about that, so this goes
+// back from save to save. null when the list of changes does not reach that far
+function closedSince(all, now) {
+    let until = new Date(now.getTime() + 1), next = null;
+    for (const change of [...all].reverse()) {
+        if (next && !same(change.after, next.before)) return null;
+        const at = new Date(change.at), off = switches(change.after, at, until).filter((c) => !c.on).pop();
+        if (off || openBy(change.before, at)) return off ? off.at : at;
+        until = at;
+        next = change;
+    }
+    return null;
+}
+
 // The first time that a change closes the kiosk at a time it used to be open, the change is the news. The next time these
 // are just the hours. began: when the kiosk closed this time
 function isNews(change, began) {
@@ -106,7 +120,7 @@ function isNews(change, began) {
 // opts.work goes to openState.work (the tests give it the mode and the environment). modeSince: when the mode was last
 // saved, because the policies of before did not close anything then.
 function pending({ now = new Date(), file = FILE, current = null, work = {}, modeSince = () => control.readModeConfig().last_updated } = {}) {
-    const change = readAll(file).slice(-1)[0];
+    const all = readAll(file), change = all[all.length - 1];
     if (!change || change.undoneBy) return null;
     const list = current || control.readSchedulesConfig().schedules;
     if (!same(list, change.after)) return null;
@@ -115,10 +129,10 @@ function pending({ now = new Date(), file = FILE, current = null, work = {}, mod
     if (is.open || is.byAdmin) return null;
     const at = new Date(change.at), closed = switches(list, at, new Date(now.getTime() + 1)).filter((c) => !c.on).pop(), began = closed ? closed.at : at;
     if (is.opensAt && !(was.open && isNews(change, began))) return null;
-    const since = new Date(Math.max(began, Date.parse(modeSince()) || 0));
+    const shut = closedSince(all, now), since = shut && new Date(Math.max(shut, Date.parse(modeSince()) || 0));
     const kept = change.kept && (is.opensAt || Date.parse(change.kept.at) >= began) ? change.kept : null;
     return { id: change.id, at: change.at, who: change.who, summary: change.summary, kept,
-        opensAt: is.opensAt, since: since <= now ? since.toISOString() : null, helps: was.open || Boolean(was.opensAt) };
+        opensAt: is.opensAt, since: since && since <= now ? since.toISOString() : null, helps: was.open || Boolean(was.opensAt) };
 }
 
 // for the page after an Undo: { at, who } while the newest change is an Undo of the past 10 minutes, and what the kiosk does now

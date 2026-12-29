@@ -213,9 +213,9 @@ const maintenanceVerdict = (() => {
             v = { s: down ? 'fault' : 'warn', step: info ? step.key : undefined, mayNot: text.startsWith(MAY_NOT), works: works(o, step), pill: down ? 'Fault found' : 'Needs a look', icon: 'alert', text, sub: [step ? alarmPart(o, step) : '', checkedPart(o, now)].filter(Boolean).join(' '), dot: (down ? 'Fault: ' : 'Needs a look: ') + (info ? info.label : 'visitor path') };
         } else if (closedNow(o)) {
             // a sentence about the sign offs stands in front of this line, so it gets shorter then
-            const at = opensAt(o), also = !!signOffs(o, now).text, SEE = 'Visitors see the closed screen', how = opts && opts.mayOpen === false ? 'A System Admin can open it on Operating Hours.' : 'Start kiosk on Operating Hours opens it.';
-            v = { s: 'meant', byAdmin: byAdmin(o), pill: 'Closed', icon: 'clock', text: closedText(o), dot: 'Closed',
-                sub: byAdmin(o) ? (also ? how : SEE + '. ' + how + ' Checked ' + ago(toMs(o.lastRun.at), now) + '.') : SEE + (at ? ' until ' + when(at, now) : '') + '.' + (also ? '' : ' ' + checkedPart(o, now)) };
+            const at = opensAt(o), also = !!signOffs(o, now).text, checked = checkedPart(o, now), SEE = 'Visitors see the closed screen', how = opts && opts.mayOpen === false ? 'A System Admin can open it on Operating Hours.' : 'Start kiosk on Operating Hours opens it.';
+            v = { s: 'meant', byAdmin: byAdmin(o), pill: 'Closed', icon: 'clock', text: closedText(o), dot: 'Closed', checked,
+                sub: byAdmin(o) ? (also ? how : SEE + '. ' + how + ' Checked ' + ago(toMs(o.lastRun.at), now) + '.') : SEE + (at ? ' until ' + when(at, now) : '') + '.' + (also ? '' : ' ' + checked) };
         } else {
             v = claim(o, now);
         }

@@ -1416,8 +1416,8 @@ function miPolicyLoad() {
 function miPolicyBand(v) {
     const c = mi.policy.change;
     if (!c) return null;
-    // the note about a kiosk server that is not running stands in v.sub too, and mtBandExtra puts it in front
-    if (c.opensAt) return { calm: true, text: v.text, pill: '', tone: '', sub: miEsc(miPolicySays(c) + '. ' + (v.note ? v.sub.replace(v.note + ' ', '') : v.sub)) };
+    // mtBandExtra puts the note about a kiosk server that is not running in front, and the time of the check moves to the map
+    if (c.opensAt) return { calm: true, text: v.text, pill: '', tone: '', sub: miEsc(miPolicySays(c) + '. ' + [v.note && v.note + ' ', v.checked && ' ' + v.checked].reduce((all, part) => (part ? all.replace(part, '') : all), v.sub)) };
     if (c.kept) {
         return { text: v.text, pill: 'Closed on purpose', tone: 'meant',
             sub: miEsc(c.kept.by) + ' kept the change ' + miAt(c.kept.at) + '. The kiosk stays closed by Operating Hours.' };
@@ -1560,7 +1560,7 @@ function miFeedRows() {
     if (runMs !== null && steps.length && !told) {
         const ok = steps.filter((x) => x.state === 'ok').length;
         const title = bad ? (bad.state === 'down' ? 'Check failed: ' : 'Needs a look: ') + (maintenanceVerdict.NAME[bad.key] || 'a step') : ok === steps.length ? 'All ' + ok + ' checks passed' : ok + ' of ' + steps.length + ' checks passed';
-        const how = bad ? '' : mtVerdict().base === 'meant' ? maintenanceVerdict.closedText(o) : ok === steps.length ? '' : 'The rest could not be checked.';
+        const v = bad ? {} : mtVerdict(), how = bad ? '' : v.shut ? maintenanceVerdict.NO_OPENING : v.base === 'meant' ? maintenanceVerdict.closedText(o) : ok === steps.length ? '' : 'The rest could not be checked.';
         rows.push({ ms: runMs, at: run.at, id: fault && fault.incidentId ? fault.incidentId : null, kind: bad ? (bad.state === 'down' ? 'bad' : 'look') : 'ok', title, how });
     }
     // a failed check, then what is open in the order the band and the panel use, then the rest by time
