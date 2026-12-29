@@ -10169,7 +10169,9 @@ html[data-theme="dark"] {
 .wg-top.is-bare { grid-template-columns: minmax(0, 1fr); }
 .wg-top.is-bare .wg-glyph { display: none; }
 /* <Jun Kai end> */
-.wg-body { position: relative; display: flex; flex-direction: column; flex: 1; min-height: 0; animation: wg-in 0.28s ease-out; }
+.wg-body { position: relative; display: flex; flex-direction: column; flex: 1; min-height: 0; }
+/* only the first numbers of a widget come in softly; a refresh changes them where they stand */
+.is-coming .wg-body { animation: wg-in 0.28s ease-out; }
 @keyframes wg-in { from { opacity: 0; } to { opacity: 1; } }
 /* what a widget says while its numbers load, when there is nothing to show, or when they could not be read */
 .wg-state { margin: auto 0; font-size: 13px; line-height: 1.45; color: var(--wg-soft); }
@@ -10242,7 +10244,8 @@ html:not([data-theme="dark"]) .wg-tag.is-amber { color: color-mix(in srgb, var(-
 .wg-bars { display: flex; align-items: flex-end; gap: 8px; height: 100%; }
 .wg-bars > div { display: flex; flex-direction: column; flex: 1; height: 100%; min-width: 0; }
 .wg-pair { display: flex; align-items: flex-end; justify-content: center; gap: 3px; flex: 1; min-height: 0; }
-.wg-pair i { position: relative; display: block; width: 42%; max-width: 16px; min-height: 3px; border-radius: 5px 5px 2px 2px; background: var(--tone); transform-origin: bottom; animation: wg-grow 0.6s cubic-bezier(0.2, 0.9, 0.25, 1) backwards; }
+.wg-pair i { position: relative; display: block; width: 42%; max-width: 16px; min-height: 3px; border-radius: 5px 5px 2px 2px; background: var(--tone); transform-origin: bottom; }
+.is-coming .wg-pair i { animation: wg-grow 0.6s cubic-bezier(0.2, 0.9, 0.25, 1) backwards; }
 .wg-pair i + i { background: color-mix(in srgb, var(--tone) 38%, transparent); }
 .wg-pair i u { position: absolute; left: 50%; bottom: 100%; margin-bottom: 3px; transform: translateX(-50%); font-size: 12px; font-weight: 650; font-style: normal; text-decoration: none; color: var(--wg-soft); font-variant-numeric: tabular-nums; }
 .wg[data-size="L"] .wg-pair { gap: 5px; }
@@ -10301,7 +10304,8 @@ html[data-theme="dark"] .wg-list > .wg-item:first-child { border-top: 0; }
 .wg-hbar.is-tight div { grid-template-columns: 156px 1fr 34px; }
 .wg-hbar span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--wg-soft); }
 .wg-hbar u { display: block; height: 8px; border-radius: 6px; background: var(--wg-well); overflow: hidden; }
-.wg-hbar u i { display: block; height: 100%; border-radius: 6px; background: var(--tone); transform-origin: left; animation: wg-wide 0.7s cubic-bezier(0.2, 0.9, 0.25, 1) backwards; }
+.wg-hbar u i { display: block; height: 100%; border-radius: 6px; background: var(--tone); transform-origin: left; }
+.is-coming :is(.wg-hbar u i, .wg-hw-bar u) { animation: wg-wide 0.7s cubic-bezier(0.2, 0.9, 0.25, 1) backwards; }
 @keyframes wg-wide { from { transform: scaleX(0); } }
 .wg-hbar b { text-align: right; font-weight: 700; font-variant-numeric: tabular-nums; }
 .wg-sub { margin: 10px 0 6px; font-size: 12px; font-weight: 650; line-height: 14px; letter-spacing: 0.02em; color: var(--wg-soft); }
@@ -10332,7 +10336,7 @@ html[data-theme="dark"] .wg-list > .wg-item:first-child { border-top: 0; }
 .wg-hw-tile .wg-hw-num.hw-key-value small { margin-left: 1px; font-size: 12px; font-weight: 700; color: inherit; }
 .wg-hw-none { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12px; font-weight: 650; letter-spacing: 0; color: var(--wg-soft); }
 .wg-hw-bar { height: 4px; margin-top: 7px; border-radius: 3px; background: var(--wg-well); overflow: hidden; }
-.wg-hw-bar u { display: block; height: 100%; border-radius: 3px; transform-origin: left; animation: wg-wide 0.7s cubic-bezier(0.2, 0.9, 0.25, 1) backwards; }
+.wg-hw-bar u { display: block; height: 100%; border-radius: 3px; transform-origin: left; }
 .wg-hw-M { gap: 6px; }
 .wg-hw-M .wg-hw-tile { padding: 8px; }
 .wg-hw-M .wg-hw-top { gap: 4px; }
@@ -10436,7 +10440,6 @@ html:not([data-theme="dark"]) .wg-cats button:not(.is-on) em { opacity: 1; }
 .wg-tile { display: flex; flex-direction: column; gap: 9px; padding: 12px; border-radius: 18px; background: var(--wg-well); }
 .wg-prev { position: relative; height: 112px; }
 .wg-prev .wg { left: 50%; top: 50%; pointer-events: none; transform-origin: 0 0; }
-.wg-prev .wg-body, .wg-prev .wg-pair i, .wg-prev .wg-hbar u i { animation: none; }
 .wg-tile-foot { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .wg-tile-foot div { min-width: 0; flex: 1; }
 .wg-tile-foot strong { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 13px; font-weight: 650; }
@@ -10486,7 +10489,7 @@ html:not([data-theme="dark"]) .wg-add.is-on { color: color-mix(in srgb, var(--wg
 @media (prefers-reduced-motion: reduce) {
     .wg-editing .wg:not(.is-dragging):not(.is-resizing) .wg-shake { animation: none; }
     .wg-editing .wg .wg-inner { outline: 2px dashed var(--wg-line); outline-offset: -2px; }
-    .wg-pair i, .wg-hbar u i, .wg-hw-bar u, .wg-body, .wg-menu { animation: none; }
+    .is-coming :is(.wg-pair i, .wg-hbar u i, .wg-hw-bar u, .wg-body), .wg-menu { animation: none; }
     .wg-gallery, .wg-toast, .wg-board, .wg-tip, .wg-tip.is-on { transition-duration: 0.01s; }
 }
 /* <Jun Kai end> */
@@ -11088,7 +11091,7 @@ html[data-theme="dark"] .mt-go-k { color: #8db8ff; }
 .mt-foot-links .mt-false, .mt-foot-links .mt-soft { margin-left: auto; font-size: 13px; color: var(--wg-soft); }
 .mt-foot-links .mt-false:hover { color: var(--wg-ink); }
 /* a section of the fault panel; the incident file has the same heading with a number in front */
-.mt-sec { margin-top: 11px; padding-top: 11px; border-top: 1px solid var(--wg-line); animation: mt-new 0.4s cubic-bezier(0.2, 0.9, 0.3, 1); }
+.mt-sec { margin-top: 11px; padding-top: 11px; border-top: 1px solid var(--wg-line); }
 .mt-sec h4, .mt-fsec h4 { display: flex; align-items: center; gap: 7px; margin: 0 0 5px; font-size: 12px; font-weight: 700; line-height: 1.2; letter-spacing: 0.06em; text-transform: uppercase; color: var(--wg-soft); }
 .mt-sec h4 i, .mt-fsec h4 i { display: grid; place-items: center; width: 16px; height: 16px; border-radius: 50%; background: var(--wg-well); color: var(--wg-ink); font-style: normal; font-size: 12px; letter-spacing: 0; }
 .mt-sec p { margin: 0; font-size: 14px; line-height: 1.5; text-wrap: pretty; }
@@ -11432,7 +11435,7 @@ dialog.rf-sheet.is-closing::backdrop { animation: rf-fade-out 0.15s ease-in forw
     .mt-file-body { grid-template-columns: minmax(0, 1fr); align-content: start; }
 }
 @media (prefers-reduced-motion: reduce) {
-    .mt-pill[data-s="checking"] i, .mt-pill[data-s="fixing"] i, .mt-node.is-busy .mt-n-ic::after, .mt-node.is-lit::after, .mt-status.is-new > i::after, .mt-row.is-new, .mt-sec, .mt-fault, .mt-shade, .mt-file, dialog.rf-sheet[open], dialog.rf-sheet::backdrop { animation: none; }
+    .mt-pill[data-s="checking"] i, .mt-pill[data-s="fixing"] i, .mt-node.is-busy .mt-n-ic::after, .mt-node.is-lit::after, .mt-status.is-new > i::after, .mt-row.is-new, .mt-fault, .mt-shade, .mt-file, dialog.rf-sheet[open], dialog.rf-sheet::backdrop { animation: none; }
     .mt-looking i { animation-duration: 2s; }
     .mt-time, .mt-time .mt-lanes, .mt-time-tog svg { transition: none; }
 }
@@ -11475,7 +11478,6 @@ dialog.rf-sheet.is-closing::backdrop { animation: rf-fade-out 0.15s ease-in forw
 .mt-local:focus-visible { outline: 2px solid var(--l3-focus); outline-offset: 2px; }
 .mt-local-top p { margin: 2px 0 0; font-size: 13px; line-height: 1.38; text-wrap: pretty; }
 .mt-local-top .mt-soft { font-size: 13px; color: var(--wg-soft); }
-.mt-local .mt-sec { animation: none; }
 .mt-local-list, .mt-local-items { display: grid; gap: 3px; margin: 2px 0 0; padding: 0 0 0 16px; font-size: 13px; line-height: 1.38; }
 .mt-local-items { padding: 0; list-style: none; }
 .mt-local-items li { padding-top: 3px; }

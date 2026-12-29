@@ -10,7 +10,6 @@ const dashboardWidgets = (function () {
     const num = (value) => count(value).toLocaleString();
     const f1 = (n) => (Math.round(n * 10) / 10).toString();
     const icon = (name, size) => uiIcon(name, size || 16);
-    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     // what a widget's frame takes of its height: the padding, the title row and the border
     const CHROME = 64;
     const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -196,7 +195,7 @@ const dashboardWidgets = (function () {
     // rows: [label, colour name, value, the words of its tip]; plain: no dot, the value takes the colour
     const legend = (rows, plain) => '<div class="wg-legend' + (plain ? ' is-plain' : '') + '">' + rows.map((r) => '<div class="is-' + r[1] + '"' + tipAttr(r[3]) + '><i></i><span>' + esc(r[0]) + '</span><b>' + esc(r[2]) + '</b></div>').join('') + '</div>';
     // unit: a small word after the number, like "days"
-    const value = (v, unit) => '<div class="wg-value" data-count="' + count(v) + '">' + num(v) + (unit ? '<small>' + esc(unit) + '</small>' : '') + '</div>';
+    const value = (v, unit) => '<div class="wg-value">' + num(v) + (unit ? '<small>' + esc(unit) + '</small>' : '') + '</div>';
     // a word in the place of the number; a long one is drawn smaller so it fits a small widget
     const word = (text) => '<div class="wg-value ' + (String(text).length > 7 ? 'is-text' : 'is-word') + '">' + esc(text) + '</div>';
     // A number with a note: the drawing goes under them on a small widget and beside them on a medium one. more: a
@@ -498,7 +497,7 @@ const dashboardWidgets = (function () {
                 const stats = got('feedback').value;
                 // the first number counts people, the others sign offs: somebody who came twice is one visitor with two sign offs
                 return '<div class="wg-stats">' + [[holders, 'Visitors with feedback'], [stats.withEmail, 'Sign offs with an email'], [stats.withPhoto, 'Sign offs with a photo'], [stats.longterm, 'Sign offs kept long term']]
-                    .map((s) => '<div><strong data-count="' + count(s[0]) + '">' + num(s[0]) + '</strong><span>' + s[1] + '</span></div>').join('') + '</div>';
+                    .map((s) => '<div><strong>' + num(s[0]) + '</strong><span>' + s[1] + '</span></div>').join('') + '</div>';
             }
         },
         passport: {
@@ -768,7 +767,7 @@ const dashboardWidgets = (function () {
                 const lead = head + '<div class="wg-note">' + (!auto.enabled ? 'automatic archiving' : days === null ? 'no next archive yet' : auto.waitsForClock ? 'to the next archive, at the earliest' : days === 0 ? 'the next archive is due' : 'to the next archive') + '</div>';
                 if (it.size === 'S') return lead;
                 // files on a drive that did not answer are not counted as kept, so 0 or their size would not be true then
-                const files = (n, what) => '<div><strong data-count="' + n + '">' + num(n) + '</strong><span>' + (n === 1 ? 'file' : 'files') + what + '</span></div>', kept = count(totals.files), unchecked = count(totals.unchecked);
+                const files = (n, what) => '<div><strong>' + num(n) + '</strong><span>' + (n === 1 ? 'file' : 'files') + what + '</span></div>', kept = count(totals.files), unchecked = count(totals.unchecked);
                 return '<div class="wg-row"><div class="wg-col is-lead">' + lead + '</div><div class="wg-col"><div class="wg-stats is-one">' + (kept || !unchecked ? files(kept, ' kept') : '') +
                     (unchecked ? files(unchecked, ' not checked') : '<div><strong>' + esc(bytes(totals.bytes)) + '</strong><span>on the disk</span></div>') + '</div></div></div>';
             }
@@ -822,23 +821,11 @@ const dashboardWidgets = (function () {
         return '<div class="wg-top' + under + '"><span class="wg-glyph">' + icon(T.icon, 15) + '</span><span class="wg-label" title="' + esc(name) + '">' + esc(name) + '</span>' + (end ?'<span class="wg-top-end">' + end + '</span>' : '') + '</div><div class="wg-body">' + body + '</div>';
     }
 
-    // the big numbers count up from 0 when they arrive
-    function countUp(root) {
-        if (reduce) return;
-        root.querySelectorAll('[data-count]').forEach((el) => {
-            const end = Number(el.dataset.count), node = el.firstChild, start = performance.now();
-            if (!end || !node) return;
-            (function tick(now) {
-                const k = Math.min(1, (now - start) / 750);
-                node.nodeValue = Math.round(end * (1 - Math.pow(1 - k, 3))).toLocaleString();
-                if (k < 1) requestAnimationFrame(tick);
-            }(start));
-        });
-    }
-
     return {
-        types: TYPES, html: html, load: load, countUp: countUp, needsCount: needsCount, answer: answer, rangeOf: rangeOf,
+        types: TYPES, html: html, load: load, needsCount: needsCount, answer: answer, rangeOf: rangeOf,
         needsOf: (it) => (TYPES[it.type] ? TYPES[it.type].needs(it) : []),
+        // whether everything a widget shows has been answered, also with an error
+        answered: (it) => TYPES[it.type].needs(it).every((name) => got(name).status !== 'loading'),
         onChange: (fn) => { changed = fn; },
         signOff: (said) => { signOff = said; changed('signOff', true); },
         // how long ago an entry last came back, and whether a load was answered 401. Infinity before its first load and

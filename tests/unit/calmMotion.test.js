@@ -3,7 +3,18 @@
 // What moves on the admin pages and what stands still, read from the style sheet and the scripts, without a browser.
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
 const { css } = require('./helpers/pageStyle');
+
+const script = (name) => fs.readFileSync(path.join(__dirname, '..', '..', 'frontend', 'admin', 'js', name + '.js'), 'utf8').split('\r\n').join('\n');
+// one function of a page script, from its first line to the line that closes it
+function cutOut(source, first) {
+    const at = source.indexOf(first), indent = first.match(/^ */)[0];
+    assert.ok(at >= 0, first + ' is found');
+    return source.slice(at, source.indexOf('\n' + indent + '}', at) + indent.length + 2);
+}
 
 // every rule of the style sheet: its selectors, what it says, and the blocks it stands in (@media, @starting-style)
 const RULES = [];
@@ -51,5 +62,36 @@ test('a mark of something that just happened stays, and it runs once', () => {
         const rule = styles.find((r) => r.on.includes(selector) && animated(r));
         assert.ok(rule && rule.body.includes(name) && !rule.body.includes('infinite'), selector);
     }
+});
+
+test('a widget softens in with its first numbers, and a refresh only changes them', () => {
+    const board = script('dashboardBoard'), said = new Set(), timers = [];
+    const page = vm.createContext({ W: { answered: () => page.here, html: () => 'numbers' }, types: { today: { name: 'Feedback today' } }, tipOn: null, later: new Set(), hideTip() {}, here: false, setTimeout: (fn) => timers.push(fn) });
+    vm.runInContext(cutOut(board, '    function draw(st'), page);
+    const st = { box: { w: 1, h: 1 }, it: { type: 'today', size: 'S' }, el: { dataset: {} }, came: false, inner: { innerHTML: '', querySelectorAll: () => [], classList: { toggle: (name, on) => (on ? said.add(name) : said.delete(name)), remove: (name) => said.delete(name) } } };
+    page.draw(st);
+    assert.deepEqual([...said], [], 'while it loads');
+    page.here = true;
+    page.draw(st);
+    assert.deepEqual([...said], ['is-coming'], 'its first numbers');
+    page.draw(st);
+    assert.deepEqual([...said], [], 'a refresh in the middle of it');
+    said.add('is-coming');
+    timers.forEach((fn) => fn());
+    assert.deepEqual([...said], [], 'and it is over by itself, so opening the page again shows no second one');
+    for (const part of ['.wg-body', '.wg-pair i', '.wg-hbar u i', '.wg-hw-bar u']) assert.equal(says(part, 'animation'), undefined, part);
+    assert.match(says('.is-coming .wg-body', 'animation'), /^wg-in /);
+});
+
+test('the parts of a fault come with their panel, not one after the other', () => {
+    assert.ok(says('.mt-sec', 'margin-top'), 'the rule of a part is found');
+    assert.deepEqual(styles.filter((r) => animated(r) && r.on.some((s) => /\.mt-f?sec\b/.test(s))).map((r) => r.head), []);
+});
+
+test('a number is right from its first frame: no script counts it up', () => {
+    const widgets = script('dashboardWidgets');
+    assert.match(widgets, /class="wg-value"/);
+    assert.doesNotMatch(widgets, /requestAnimationFrame|setInterval|nodeValue|countUp/);
+    assert.doesNotMatch(script('dashboardBoard'), /countUp|data-count/);
 });
 // <Jun Kai end>
