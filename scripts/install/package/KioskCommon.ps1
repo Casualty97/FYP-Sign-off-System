@@ -391,13 +391,28 @@ public static class KioskHolders
 }
 '@
 $KnownPrograms = @{ MsMpEng = 'the virus scanner of Windows'; SearchIndexer = 'the search of Windows'; SearchProtocolHost = 'the search of Windows'; explorer = 'a window of File Explorer'; cmd = 'a command window'; powershell = 'a command window'; pwsh = 'a command window'; System = 'Windows itself' }
+# This program and the command windows it was started from. One of them that stands in the folder never leaves it, and a
+# person who closes it ends this run in the middle
+function Get-OwnWindows {
+    $ids = @($PID)
+    $at = Get-CimInstance Win32_Process -Filter "ProcessId = $PID" -ErrorAction SilentlyContinue
+    while ($at -and $ids.Count -lt 12) {
+        $up = Get-CimInstance Win32_Process -Filter "ProcessId = $($at.ParentProcessId)" -ErrorAction SilentlyContinue
+        # Windows gives a number again once its program has ended, so a younger one is not the parent
+        if (-not $up -or $up.CreationDate -gt $at.CreationDate -or $up.Name -notmatch '^(cmd|powershell|pwsh)\.exe$') { break }
+        $ids += [int]$up.ProcessId
+        $at = $up
+    }
+    return $ids
+}
 # In words who has something in the folder open, and what a person can do. Who is '' when Windows does not tell, and that
-# never means "nobody"
+# never means "nobody". Own: it is a window of this run itself, so waiting does not help
 function Get-FolderHolders([string]$Folder) {
-    $who = @(); $names = @()
+    $who = @(); $names = @(); $own = $false
     try {
         if (-not ('KioskHolders' -as [type])) { Add-Type -TypeDefinition $HolderCode -ErrorAction Stop }
         $found = [KioskHolders]::Find($Folder, 15)
+        $mine = @(if ($found.Count) { Get-OwnWindows })
         foreach ($id in $found.Keys) {
             $p = Get-Process -Id $id -ErrorAction SilentlyContinue
             if (-not $p) { continue }
@@ -405,13 +420,15 @@ function Get-FolderHolders([string]$Folder) {
             if (-not $say) { $say = "$($p.Description)" }
             if (-not $say) { $say = 'the program' }
             $names += $p.ProcessName
+            if ($mine -contains $id -and [IO.Directory]::Exists($found[$id])) { $own = $true }
             $who += "$say ($($p.ProcessName), process $id) has $($found[$id]) open"
         }
     } catch { Write-Log 'INFO' "it could not be asked who has $Folder open: $($_.Exception.Message)" }
     $do = 'Close it and run this again. If you cannot close it, restart the PC first'
-    if (-not $who.Count) { $do = 'Windows does not say which program it is. It can be a virus scanner that still reads the new files: wait a few minutes and run this again. If that does not help, restart the PC first' }
+    if (-not $who.Count) { $do = 'Windows does not say which program it is. It can be a virus scanner that still reads the new files, or this Windows account has no right to rename the folder. Wait a few minutes and run this again. If that does not help, restart the PC first' }
+    elseif ($own) { $do = 'That is the window this run was started from, so do not close it now. When this run has ended, start it again from a window that stands in another folder' }
     elseif (-not @($names | Where-Object { $_ -notmatch '^(MsMpEng|Search\w+)$' }).Count) { $do = 'It stops by itself: wait a few minutes and run this again' }
-    return [pscustomobject]@{ Who = (@($who | Select-Object -First 3) -join ', and '); Do = $do }
+    return [pscustomobject]@{ Who = (@($who | Select-Object -First 3) -join ', and '); Do = $do; Own = $own }
 }
 # A rename on the same drive: instant for any size. When a program has something in the folder open, it is tried again for
 # $FolderWait seconds. No file of the kiosk changes in that time, so a power cut leaves what was there before the rename.
@@ -423,7 +440,7 @@ $HeldErrors = @(-2147024891, -2147024864) # "access is denied" and "it is used b
 function Move-Folder([string]$From, [string]$To, [scriptblock]$Between, [switch]$Used) {
     $clock = [Diagnostics.Stopwatch]::StartNew(); $told = $false
     for ($try = 1; $true; $try++) {
-        $own = @(if ($Used) { Get-KioskProcesses $From @('node.exe', 'python.exe') })
+        $own = @(if ($Used) { Get-KioskProcesses $From })
         $why = ''
         if (-not $own.Count) {
             try { [IO.Directory]::Move($From, $To); break } catch { $e = $_.Exception.GetBaseException() }
@@ -433,8 +450,8 @@ function Move-Folder([string]$From, [string]$To, [scriptblock]$Between, [switch]
         # the number of tries counts too, for a clock that is changed in between
         $over = $clock.Elapsed.TotalSeconds -ge $FolderWait -or $try -gt $FolderWait / 2
         if ($over -or (-not $told -and ($try -ge 3 -or $clock.Elapsed.TotalSeconds -ge 5))) {
-            $held = $(if ($own.Count) { [pscustomobject]@{ Who = "$($own[0].Name) of the kiosk still runs in it (process $($own[0].ProcessId))"; Do = 'Restart the PC and run this again' } } else { Get-FolderHolders $From })
-            if ($over) { throw "could not move $From to $To, also after $([Math]::Round($clock.Elapsed.TotalSeconds)) seconds. $why$(if ($held.Who) { " In the way: $($held.Who)." }) $($held.Do)" }
+            $held = $(if ($own.Count) { [pscustomobject]@{ Who = "$($own[0].Name) of the kiosk still runs in it (process $($own[0].ProcessId))"; Do = 'Restart the PC and run this again'; Own = $false } } else { Get-FolderHolders $From })
+            if ($over -or $held.Own) { throw "could not move $From to $To, also after $([Math]::Round($clock.Elapsed.TotalSeconds)) seconds. $why$(if ($held.Who) { " In the way: $($held.Who)." }) $($held.Do)" }
             Write-Info "waiting until $From can be moved, for up to $FolderWait seconds$(if ($held.Who) { ": $($held.Who)" })"
             $told = $true
         }

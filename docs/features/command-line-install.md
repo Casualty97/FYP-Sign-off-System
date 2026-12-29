@@ -152,14 +152,21 @@ it waits for and which program has which file open, for example "a command windo
 still held after 2 minutes, the run stops like any other failure, and the error names the program and says what to do.
 Windows does not always tell which program it is, and then the error says that as well.
 
-Before `app.new` becomes `app`, and before every rename of `app` in an update, it also waits until no node.exe or python.exe of
-that folder runs any more. Windows would allow that rename, but the program would lose its files.
+Before `app.new` becomes `app`, before every rename of `app` in an update, and before the MySQL program files make room for newer
+ones, it also waits until no node.exe, python.exe or mysqld.exe of that folder runs any more. Windows would allow that rename,
+but the program would lose its files.
 
-In an update the kiosk is closed during this wait, so each of the two renames can make the closed time up to 2 minutes
-longer. Giving up earlier would cost more, because the previous version has to come back first. No file of the kiosk changes while it waits, so a
-power cut in the wait is the same as one just before the rename, and the next run finishes the update.
+The window that the installer was started from can also be the one that stands in the folder. It never leaves, so the run stops
+after some seconds and says not to close it, but to start again from another folder.
 
-When a new install fails and `app.new` cannot be deleted either, the run says so, and the next `install.cmd` deletes it and begins again.
+In an update the kiosk is closed during this wait, and every folder that is renamed has its own 2 minutes, so several held
+folders make the closed time longer one after another. Giving up earlier would cost more, because the previous version has to
+come back first. No file of the kiosk changes while it waits, so a power cut in the wait is the same as one just before the
+rename, and the next run finishes the update.
+
+In the step with administrator rights this line is only on the screen once the step has ended, because it runs in a window of its own.
+
+When a new install fails and its folders cannot be deleted either, the run names them. Delete them by hand before you run `install.cmd` again.
 
 ## Update, in order
 

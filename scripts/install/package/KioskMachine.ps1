@@ -100,7 +100,7 @@ function Install-MySqlFiles {
         }
         if (-not (Remove-Tree $old)) { throw "$old could not be deleted" }
         $next = Expand-MySql $Root $MySqlZip
-        Move-Folder $m.Base $old
+        Move-Folder $m.Base $old -Used
         try { Move-Folder $next $m.Base } catch { Move-Folder $old $m.Base; throw }
         # the old program files (with the old my.ini) stay until the new MySQL answers, so they can come back
         $script:MySqlOld = $old

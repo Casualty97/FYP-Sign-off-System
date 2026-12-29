@@ -480,6 +480,10 @@ try {
     $open.Dispose()
     Test-That 'a MySQL that start-kiosk.cmd started from inside the app folder is started again, so the folder can be renamed' ($end -eq 'done' -and (Get-Build) -eq 8 -and $mysqlAnswers) "$end, build $(Get-Build), MySQL answers $mysqlAnswers"
 
+    # MySQL as a program: the new program files cannot take their place
+    New-Root; $migration = 'none'; $mysqlInPackage = '8.4.12'; $hold = '*\mysql.new'; $end = Invoke-Update; $hold = ''; $mysqlInPackage = '8.4.11'
+    Test-That 'when the folder of the new MySQL stays held, the old MySQL is back in its place for the version before' ($end -eq 'STOP:1' -and (Get-Build) -eq 7 -and (Get-MySqlVersion $root) -eq '8.4.11') "$end, build $(Get-Build), MySQL $(Get-MySqlVersion $root)"
+
     New-Root; $migration = 'works'
     & { function Remove-File($Path) { if ($Path -like '*update-unfinished*') { throw 'held' }; & $real['Remove-File'] $Path }; $script:end = Invoke-Update }
     $boot = Start-AtSignIn; $fault = Get-Fault (Invoke-Repair) @('Ann', 'Ben')
@@ -553,7 +557,7 @@ try {
         New-Root; $migration = 'none'; if ($what -eq 'a new install') { [IO.Directory]::Delete($root, $true) }
         $runs = 3; $early = @()
         & {
-            function Get-KioskProcesses($Root, $Names) { if ($Names -contains 'node.exe' -and $Root -like '*\app.new' -and $runs -gt 0) { $script:runs--; return [pscustomobject]@{ Name = 'node.exe'; ProcessId = 9 } } }
+            function Get-KioskProcesses($Root, $Names) { if (-not $Names -and $Root -like '*\app.new' -and $runs -gt 0) { $script:runs--; return [pscustomobject]@{ Name = 'node.exe'; ProcessId = 9 } } }
             function Move-Folder($From, $To) { & $real['Move-Folder'] $From $To @args; if ($From -like '*\app.new' -and $runs) { $script:early += "$runs" } }
             $script:end = Invoke-Update
         }
@@ -561,9 +565,9 @@ try {
     }
 
     New-Root; $migration = 'none'; [IO.Directory]::Delete($root, $true); $hold = '*\app.new'; $end = Invoke-Update; $hold = ''
-    $left = (Test-Path "$root\app.new") -and -not (Test-Path "$root\app"); $says = Test-Has 'The next run of install.cmd deletes it and begins again'
-    $again = Invoke-Update
-    Test-That 'a new install whose folder a program holds is undone and says what is left, and the next run installs' ($end -eq 'STOP:1' -and $left -and $says -and $again -eq 'done' -and (Get-Build) -eq 8 -and -not (Test-Path "$root\app.new")) "$end, app.new left $left, said $says, then $again, build $(Get-Build)"
+    $left = (Test-Path "$root\app.new") -and -not (Test-Path "$root\app"); $says = Test-Has "delete this folder by hand: $root\app.new"
+    if ($left) { [IO.Directory]::Delete("$root\app.new", $true) }; $again = Invoke-Update
+    Test-That 'a new install whose folder a program holds is undone and says what is left, and once that is deleted the next run installs' ($end -eq 'STOP:1' -and $left -and $says -and $again -eq 'done' -and (Get-Build) -eq 8 -and -not (Test-Path "$root\app.new")) "$end, app.new left $left, said $says, then $again, build $(Get-Build)"
 
     foreach ($left in @($true, $false)) {
         New-Root; $stops = 0
