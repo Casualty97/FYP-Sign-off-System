@@ -292,6 +292,7 @@ const https = require('https');
 const { createZipArchive } = require('../../core/zip');
 const emailService = require('../email/service');
 const emailConfigStore = require('../email/configStore');
+const accountSeen = require('../email/accountSeen'); // <Jun Kai/>
 const {
     FLAGGED_FEEDBACK_KEYWORDS,
     analyzeFlaggedPledge, // <Jun Kai/>
@@ -6483,11 +6484,7 @@ router.post('/retention-cleanup/run', auth.requireAdmin, (req, res) => {
 router.get('/email-config', auth.requireAdmin, (req, res) => { // <Jun Kai/> System Admin only, like its page
   try {
     // Optional: return safe config (no real passwords)
-    const safe = emailConfigStore.getSafeEmailConfig
-      ? emailConfigStore.getSafeEmailConfig()
-      : emailConfigStore.getEmailConfig();
-
-    res.json({ success: true, config: safe });
+    res.json({ success: true, ...accountSeen.forPage() }); // <Jun Kai/> config, and what a save says it was made from
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
   }
@@ -6496,6 +6493,7 @@ router.get('/email-config', auth.requireAdmin, (req, res) => { // <Jun Kai/> Sys
 router.put('/email-config', auth.requireAdmin, async (req, res) => { // <Jun Kai/> System Admin only, like its page
   try {
     const incoming = req.body || {};
+    if (accountSeen.refused(res, incoming)) return; // <Jun Kai/> before the mail server is asked
 
     // If frontend sends masked password "********" or empty, keep existing password
     const existing = emailConfigStore.getEmailConfig();
@@ -6540,12 +6538,12 @@ router.put('/email-config', auth.requireAdmin, async (req, res) => { // <Jun Kai
     if (refused) return res.status(400).json({ success: false, error: refused });
     // the check can take 15 seconds: a change of the file in the meantime is not undone
     if (![existing, merged].some((cfg) => isDeepStrictEqual(cfg, emailConfigStore.getEmailConfig()))) {
-      return res.status(409).json({ success: false, error: 'Not saved: the saved mail account changed in the meantime. Open this page again to see the new settings.' });
+      return accountSeen.refuse(res);
     }
     // <Jun Kai end>
     const putBack = emailConfigStore.saveEmailConfig(merged); // <Jun Kai/>
     // <Jun Kai/> who changed the mail account and when, never the account itself
-    const logChange = () => logAudit('EMAIL_CONFIG_UPDATED', req.session.user.username, 'config', 'mail-account', req);
+    const logChange = () => { accountSeen.noteSave(req.session.user.username); logAudit('EMAIL_CONFIG_UPDATED', req.session.user.username, 'config', 'mail-account', req); };
     if (emailService.reloadEmailService) {
       try {
         await emailService.reloadEmailService(); // no restart
@@ -6557,7 +6555,7 @@ router.put('/email-config', auth.requireAdmin, async (req, res) => { // <Jun Kai
       }
     }
     logChange(); // <Jun Kai/>
-    res.json({ success: true, message: 'Saved. The mail server accepted the settings.' });
+    res.json({ success: true, message: 'Saved. The mail server accepted the settings.', ...accountSeen.forPage() }); // <Jun Kai/>
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
   }
@@ -6568,15 +6566,17 @@ router.post('/email-config/test', auth.requireAdmin, async (req, res) => { // <J
     const to = req.body?.to;
     if (!to) return res.status(400).json({ success: false, error: 'Missing "to" email.' });
 
+    // <Jun Kai/> the test goes out with the saved account. from: its sender, when the page shows an older account
+    const from = req.body.seen && accountSeen.isOlder(req.body.seen) ? { from: accountSeen.senderNow() } : {};
     const result = await emailService.testEmailService(to);
     // <Jun Kai start> the Email page's status line shows when the last test ran and how it went
     const sent = !!result && result.success !== false;
     require('../email/adminRoutes').recordTest(sent, result && result.error);
     // <Jun Kai end>
     if (!sent) {
-      return res.status(500).json({ success: false, error: (result && result.error) || 'Test email failed' });
+      return res.status(500).json({ success: false, error: (result && result.error) || 'Test email failed', ...from }); // <Jun Kai/> from
     }
-    res.json({ success: true, message: 'Test email sent successfully' });
+    res.json({ success: true, message: 'Test email sent successfully', ...from }); // <Jun Kai/> from
   } catch (err) {
     // <Jun Kai start>
     require('../email/adminRoutes').recordTest(false, err.message);
