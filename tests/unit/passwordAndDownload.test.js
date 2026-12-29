@@ -89,7 +89,7 @@ const EXPORTS = {
     'feedback/full': 'FEEDBACK_FULL', 'feedback/not-archived': 'FEEDBACK_NOT_ARCHIVED', 'feedback/archived': 'FEEDBACK_ARCHIVED', 'photos/all': 'PHOTOS_ALL', 'photos/not-archived': 'PHOTOS_NOT_ARCHIVED',
     'photos/archived': 'PHOTOS_ARCHIVED', 'audit-log': 'AUDIT_LOG', 'school-impact/csv': 'SCHOOL_IMPACT_CSV', 'school-impact/pdf': 'SCHOOL_IMPACT_PDF'
 };
-const until = async (done) => { for (const end = Date.now() + 8000; !done();) { if (Date.now() > end) throw new Error('it did not happen'); await new Promise((resolve) => { setTimeout(resolve, 5); }); } };
+const { until } = require('./helpers/until');
 for (const [route, name] of Object.entries(EXPORTS)) {
     test(`data-export/${route}: a download that failed has a line that says so`, async () => {
         const action = `DATA_EXPORT_${name}`;

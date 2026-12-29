@@ -17,7 +17,9 @@ const FILE = path.join(DIR, 'waiting-checks.jsonl');
 const DB = require.resolve('../../backend/core/db');
 const LOG = require.resolve('../../backend/features/maintenance/checksLog');
 const MIN = 60000, DAY = 24 * 60 * MIN;
-const NOW = Math.floor(Date.now() / 1000) * 1000;
+// The timeline has blocks of three hours. NOW is the middle of the last whole one, so the checks of the minutes before it
+// are in the same block, whatever the time is when the tests run
+const BLOCK = 180 * MIN, NOW = Math.floor(Date.now() / BLOCK) * BLOCK - BLOCK / 2;
 const iso = (ms) => new Date(ms).toISOString();
 
 const text = (value) => (value instanceof Date ? value.toISOString() : value);
