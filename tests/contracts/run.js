@@ -251,9 +251,10 @@ check('env: process.env names and backend/.env.example agree', () => {
 });
 
 // ---------------------------------------------------------------- 7. SQL tables exist
-check('sql: every table name in backend SQL exists in database/schema.sql or a migration', () => {
+check('sql: every table name in backend SQL exists in database/schema.sql, a migration or the migration runner', () => {
   const migrationFiles = fs.readdirSync(path.join(ROOT, 'database/migrations')).filter((f) => f.endsWith('.sql')).sort();
-  const schema = read('database/schema.sql') + String.fromCharCode(10) + migrationFiles.map((f) => read('database/migrations/' + f)).join(String.fromCharCode(10));
+  const schema = read('database/schema.sql') + String.fromCharCode(10) + migrationFiles.map((f) => read('database/migrations/' + f)).join(String.fromCharCode(10))
+    + read('database/migrate.js'); // the runner makes its own table, schema_migrations
   const tables = new Set([...schema.matchAll(/CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?`?(\w+)`?/gi)].map((m) => m[1].toLowerCase()));
   const KW = new Set(['select', 'dual', 'information_schema', 'current_timestamp', 'where', 'set', 'values', 'and', 'or', 'on', 'as', 'the', 'a', 'to', 'new', 'if', 'is']);
   const problems = []; const seen = new Set();
@@ -266,7 +267,7 @@ check('sql: every table name in backend SQL exists in database/schema.sql or a m
       const before = lineText.slice(0, lineText.indexOf(m[0]) + 1);
       if (!/['"`]/.test(before) && !/^\s*(SELECT|FROM|JOIN|INSERT|UPDATE|DELETE|WHERE|LEFT|INNER|RIGHT)/i.test(lineText)) continue;
       const key = `${t}@${f}`; if (seen.has(key)) continue; seen.add(key);
-      problems.push(`${f}:${lineOf(text, m.index)} refers to table "${m[1]}" which schema.sql does not create`);
+      problems.push(`${f}:${lineOf(text, m.index)} refers to table "${m[1]}" which neither schema.sql, a migration nor migrate.js creates`);
     }
   }
   return problems;
