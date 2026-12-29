@@ -154,15 +154,16 @@ function Undo-Update([string]$Root, $Note) {
     if (-not (Remove-AppFolder $new $app $Root)) { Write-Note "$new could not be deleted, the next run tries again" }
     Open-App $app
 }
-# A blocked start can come in between and hold the folder, so the servers of this folder are stopped once more
+# A blocked start can come in between and hold the folder, so the servers of this folder are stopped before every try
 function Move-App([string]$Root, [string]$From, [string]$To) {
-    # start-kiosk.cmd may have been opened a moment ago: its program only shows up some seconds later, and then holds the folder
-    for ($round = 1; $true; $round++) {
+    [void](Stop-KioskServers $Root)
+    Move-Folder $From $To -Used {
+        param($Try)
+        # start-kiosk.cmd may have been opened a moment ago: its program only shows up some seconds later, and then holds the folder
         [void](Stop-KioskServers $Root)
-        try { Move-Folder $From $To 2; return } catch { if ($round -ge 12) { throw } }
         # a MySQL that start-kiosk.cmd of an older version started stands in the app folder and holds it for as long as it runs
         $info = Get-InstallInfo $Root
-        if ($round -eq 1 -and $info -and "$($info.mode)" -ne 'service' -and @(Get-KioskProcesses $Root @('mysqld.exe')).Count) {
+        if ($Try -eq 2 -and $info -and "$($info.mode)" -ne 'service' -and @(Get-KioskProcesses $Root @('mysqld.exe')).Count) {
             Stop-KioskMySql $Root ([int]$info.mysqlPort) 'process'
             [void](Start-KioskMySql $Root ([int]$info.mysqlPort) 'process')
         }
@@ -724,7 +725,7 @@ function Install-Fresh($Plan, $Pkg, $Admin, $Import) {
         }
         Test-Fail 'after-files'
         if (Test-Path -LiteralPath $noteFile) { Remove-File $noteFile }
-        Move-Folder $new $app
+        Move-Folder $new $app -Used
         if ($script:KeptIn) { $script:KeptIn = $app }
 
         if ($Plan.Role -eq 'WallPC') {
@@ -767,6 +768,8 @@ function Install-Shortcuts($Info, [string]$App) {
 
 function Undo-Fresh($Plan, $Info, [bool]$RootExisted) {
     $root = $Plan.Root
+    $stateFile = Join-Path $root 'data\install-state.json'
+    $state = Read-JsonFile $stateFile
     # the log moves back to the temp folder first: the undo may delete the install folder it was copied into
     if ($script:LogFile -and (Test-InsideRoot $root $script:LogFile)) {
         $tmpLog = Join-Path (Join-Path $env:TEMP 'rp-xperience-kiosk') (Split-Path $script:LogFile -Leaf)
@@ -802,10 +805,21 @@ function Undo-Fresh($Plan, $Info, [bool]$RootExisted) {
                 $p = Join-Path $root $sub
                 if ((Test-Path -LiteralPath $p) -and @($Info.items | Where-Object { $_.id -eq $sub }).Count) { [void](Remove-Tree $p) }
             }
-            Remove-Item -LiteralPath (Join-Path $root 'data\install-state.json') -Force -ErrorAction SilentlyContinue
+            Remove-Item -LiteralPath $stateFile -Force -ErrorAction SilentlyContinue
             Remove-Item -LiteralPath (Get-InstallFile $root) -Force -ErrorAction SilentlyContinue
         }
-        if (Test-Path -LiteralPath $root) { Write-Note "kept in $root : the data of the earlier install (data\kept and mysql-data)$(if (Test-Path -LiteralPath (Get-UnfinishedFile $root)) { '. Its database can be half changed: the next run of install.cmd looks at that first' })" }
+        $left = @(@('app.new', 'app') + @(@('mysql', 'mysql-data') | Where-Object { $id = $_; @($Info.items | Where-Object { $_.id -eq $id }).Count }) | Where-Object { Test-Path -LiteralPath (Join-Path $root $_) })
+        if ($left.Count -and -not $kept) {
+            $do = 'Close that program and delete it by hand before you run install.cmd again'
+            if ($state -and "$left" -eq 'app.new') {
+                # without this file the next run would take the rest for the files of somebody else, and refuse the folder
+                New-Item -ItemType Directory -Path (Join-Path $root 'data') -Force | Out-Null
+                $state.keptMoved = $false
+                Write-JsonFile $stateFile $state
+                $do = 'The next run of install.cmd deletes it and begins again'
+            }
+            Write-Note "$($left -join ', ') in $root could not be deleted, because a program has something in it open. $do"
+        } elseif (Test-Path -LiteralPath $root) { Write-Note "kept in $root : the data of the earlier install (data\kept and mysql-data)$(if (Test-Path -LiteralPath (Get-UnfinishedFile $root)) { '. Its database can be half changed: the next run of install.cmd looks at that first' })" }
         else { Write-Ok "nothing of the install is left ($root is gone)" }
     } catch { Write-Bad "undo: $($_.Exception.Message)" }
 }
