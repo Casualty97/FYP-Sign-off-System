@@ -186,9 +186,8 @@ function emailConfigUnread(why) {
 
 async function loadEmailConfig() {
   // <Jun Kai start>
-  if (emailSaving) { // the save reads the account again when it ends
+  if (emailSaving) { // the save reads the account again when it ends, and its line stays until then
     emailAgain = true;
-    setEmailStatus('info', EMAIL_CHECKING);
     return;
   }
   emailTyped = new Map();
@@ -339,14 +338,13 @@ async function loadEmailPreview() {
 
 // <Jun Kai start>
 let emailSaving = false, emailAgain = false; // again: the page was loaded again while a save was on its way
-const EMAIL_CHECKING = 'Checking the login with the mail server, this can take 15 seconds...';
 const EMAIL_ASK_MS = 60000; // the kiosk gives the mail server 15 seconds, so after a minute no answer comes any more
 // While the mail server is asked nobody can type into the form: what stands there is what is saved
 async function saveEmailConfig() {
   if (emailSaving || !emailSeen) return;
   const saved = unsavedSent(), form = emailForm(), box = document.getElementById('email-form');
   [emailSaving, emailAgain, box.inert] = [true, false, true];
-  setEmailStatus('info', EMAIL_CHECKING);
+  setEmailStatus('info', 'Checking the login with the mail server, this can take 15 seconds...');
   let data;
   try {
     const res = await fetch('/api/admin/email-config', {

@@ -410,7 +410,7 @@ test('after a refusal the card at the top and the preview are read again too', a
 test('blanks in a file that was written by hand are no change of this page', async () => {
     write({ ...ACCOUNT, senderEmail: ' kiosk@example.test ', custom: { ...ACCOUNT.custom, user: 'kiosk ', host: 'mail.example.test' } });
     const ben = await page('ben');
-    write({ ...ACCOUNT, senderEmail: 'anna@example.test', custom: { ...ACCOUNT.custom, user: 'anna' } });
+    write({ ...ACCOUNT, senderEmail: ' anna@example.test', custom: { ...ACCOUNT.custom, user: 'anna' } });
     ben.type('smtp-port', '465'); await ben.save();
     assert.match(ben.windows[0].message, /\n\nSender address: now anna@example\.test, before kiosk@example\.test\.\nSMTP username: now anna, before kiosk\.\n\n/);
     assert.deepEqual([ben.value('sender-email'), ben.value('smtp-user'), ben.value('smtp-port')], ['anna@example.test', 'anna', '465']);
