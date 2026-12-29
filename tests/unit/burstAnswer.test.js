@@ -13,7 +13,7 @@ const SAVED = { state: 'saved', n: 0, warns: false, savedAt: ago(2), failedAt: n
 function answer(kinds, { mail = 'ready', login = 1, half = 'login', first, last = first, left = 0, staffAt = 0, ...facts } = {}) {
     const about = kinds.find((k) => k.part === 'email'), total = kinds.reduce((n, k) => n + k.count, 0), outs = [first, last].filter(Boolean).map(ago);
     return answerFor({ now: NOW, closed: false, checking: false, running: false, tries: [], tests: [], saves: SAVED, test: null, db: { ms: 12, at: ago(0) }, free: 212 * GB, open: { mail: null, database: null, disk: null }, sent: { first: outs[0] ?? null, again: outs.find((t) => t > about?.at) ?? null, last: outs[1] ?? null }, address: [], noneTaken: false, run: { at: null, faults: [] },
-        failed: { count: left, sure: left, newest: left ? 812 : null, fails: [812], waits: null, way: null }, email: mail.why ? mail : { ...ofRow({ status: 'warn', summary: WORDS[mail] }), at: ago(login), seenAt: ago(login) },
+        failed: { count: left, sure: left, newest: left ? 812 : null, ids: [812, 811, 810, 809].slice(0, left), fails: [812, 811, 810, 809].slice(0, left), waits: null, way: null }, email: mail.why ? mail : { ...ofRow({ status: 'warn', summary: WORDS[mail] }), at: ago(login), seenAt: ago(login) },
         lines: { total, from: ago(5), to: NOW, kinds, email: about ? { at: about.at, line: about.line, half, code: about.code, staffAt } : null, failedLoginAt: null }, ...facts });
 }
 const mail = (count, m, code) => kind('email', count, m, code), db = (count, m) => kind('database', count, m), none = (count) => kind(null, count, 1), what = (list) => list.map((one) => one.what);
@@ -57,7 +57,7 @@ test('the words about emails follow what went out and what did not', () => {
     const odd = answer([mail(9, 4)], { half: 'email', first: 5, last: 5, left: 1, tries: [test812(3)] }), again = answer([mail(9, 4)], { first: 2 });
     assert.deepEqual([odd.works, what(odd.notKnown), what(again.notKnown), again.works], ['You see that it worked when the email of sign off 812 goes out.', ['Why the email of sign off 812 does not go out'], ['Why emails failed before'], 'This incident closes by itself when no new errors come.']);
     const some = (left, ...more) => answer([mail(9, 4)], { half: 'email', first: 5, last: 5, left, tries: [test812(3), ...more] }).step.after.text;
-    assert.deepEqual([some(4, test812(4, 'login', 7), test812(4, 'login', 8)), some(4, test812(4, 'email', 7))].map((text) => text.slice(0, 11)), ['The other 3', 'The other 2'], 'a try that failed at the login is worth another one');
+    assert.deepEqual([some(4, test812(4, 'login', 7), test812(4, 'login', 8)), some(4, test812(4, 'email', 811))].map((text) => text.slice(0, 11)), ['The other 3', 'The other 2'], 'a try that failed at the login is worth another one');
     assert.deepEqual([some(3), some(2), some(1)].map((text) => text.replace(/ ?After the technical team has answered, open sign off 812 and press "Send the email again"\.$/, '')), ['The other 2 may go out now: send them again too.', 'The other one may go out now: send it again too.', '']);
 });
 test('the newest try decides which email is named, and a test email that went out is no failure', () => {
@@ -117,14 +117,22 @@ test('the database is asked about emails only when lines are about the email, an
     const quiet = reads([EVENT('error', 'x', 1)]), mails = reads([EVENT('error', 'Error details: x', 1, 'EAUTH')]), span = (m) => [new Date(ago(m)), new Date(NOW)];
     await quiet.ask(); await mails.ask();
     assert.deepEqual(quiet.asked.map(([name]) => name).sort(), ['free', 'open', 'ping']);
-    assert.deepEqual(Object.fromEntries(mails.asked.filter(([, given]) => given)), { sent: [span(1)[0], span(1)[0], ...span(25)], failed: [span(35.5)[0], ...span(25).reverse(), span(35.5)[0]], tries: span(1 + 2 / 60) });
+    assert.deepEqual(Object.fromEntries(mails.asked.filter(([, given]) => given)), { sent: [span(1)[0], span(1)[0], ...span(25)], failed: [span(35.5)[0], ...span(25).reverse(), span(35.5)[0]], tries: span(25) });
 });
 test('an incident that opened again still knows the emails of its first time', async () => {
     const events = [EVENT('error', 'x', 3, 'PROTOCOL_CONNECTION_LOST'), EVENT('error', 'Error details: x', 70, 'EAUTH')], asked = {}, rows = async (sql, params) => ((asked[sql] = params), sql === SENT_SQL ? [{ first: null, last: new Date(ago(60)) }] : sql === FAILED_SQL ? [812, 811].map((id) => ({ id, feedback_id: id, email_state: 'failed', outcome: 'saved', server: 'main', received_at: new Date(ago(70)), committed_at: null })) : []);
     const burst = createBurst({ now: () => NOW, events: () => events, traced: () => true, login: async () => {}, ping: async () => 12, free: async () => GB, open: async () => [], test: () => null, mail: () => ({ ...ofRow({ status: 'warn', summary: WORDS.ready }), at: ago(1) }), rows, saves: async () => SAVED, run: () => null, shut: () => false });
     const said = await burst.forIncident({ id: 1, detector: 'logs', kind: 'burst', status: 'open', evidence: {}, opened_at: new Date(ago(75)) }, [['opened', 75], ['resolved', 50], ['reopened', 9]].map(([type, m], id) => ({ id, type, at: new Date(ago(m)).toISOString() })));
     assert.deepEqual([said.row, said.step.text.slice(0, 17), said.others[0].part], [4, 'Open sign off 812', 'database']);
-    assert.deepEqual([asked[SENT_SQL], asked[FAILED_SQL], asked[TRIES_SQL]].map((params) => params.map((t) => (NOW - t) / MIN)), [[9, 70, 80, 0], [90.5, 0, 80, 90.5], [9 + 2 / 60, 0]], 'that others went out says something only since it opened again');
+    assert.deepEqual([asked[SENT_SQL], asked[FAILED_SQL], asked[TRIES_SQL]].map((params) => params.map((t) => (NOW - t) / MIN)), [[9, 70, 80, 0], [90.5, 0, 80, 90.5], [80, 0]], 'that others went out says something only since it opened again');
+    // a try of the first time is none of this time, but when its answer was lost the visitor can have the email
+    for (const [lost, words] of [[1, /^Ask the visitor of sign off 812 whether the email arrived/], [0, /^Open sign off 812 and press "Send the email again"\./]]) {
+        const before = createBurst({ now: () => NOW, events: () => events, traced: () => true, login: async () => {}, ping: async () => 12, free: async () => GB, open: async () => [], test: () => null, mail: () => ({ ...ofRow({ status: 'warn', summary: WORDS.ready }), at: ago(1) }), saves: async () => SAVED, run: () => null, shut: () => false,
+            rows: async (sql, params) => (sql === TRIES_SQL ? [{ id: 812, at: new Date(ago(55)), settled: 0, lost }] : (await rows(sql, params)).slice(0, 1)) });
+        const now = await before.forIncident({ id: 1, detector: 'logs', kind: 'burst', status: 'open', evidence: {}, opened_at: new Date(ago(75)) }, [['opened', 75], ['resolved', 50], ['reopened', 9]].map(([type, m], id) => ({ id, type, at: new Date(ago(m)).toISOString() })));
+        assert.match(now.step.text, words);
+        assert.equal(now.row, 4);
+    }
     const gone = (left) => answer([db(9, 3)], { mail: 'not-set-up', left, lines: { total: 9, from: ago(3), to: ago(3), kinds: [db(9, 3)], email: { at: ago(70), line: 'x', half: 'login', code: null, staffAt: 0 }, failedLoginAt: null } });
     assert.deepEqual([gone(0).step.text, gone(2).step.text.slice(0, 4)], ['Nothing to repair.', 'Open'], 'no mail account and no email that waits');
 });

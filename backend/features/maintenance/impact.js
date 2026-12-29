@@ -79,7 +79,7 @@ function windowOf(incident, now = Date.now(), episodeAt = null) {
 // failed (nothing was saved), unknown (nobody saw how the save ended), and what happened to their thank you emails
 // (emailsUnknown: saved, and nothing says that no email was due or how it ended. After an error answer none is due).
 // emailed_at: an email that went out later, for example when staff sent it (sentLater in findSignOffs.js). emailsLater: of the
-// failed ones. answeredLater: of answeredError, and answeredUnread: of those, the ones for which this is not known
+// failed ones, and emailsUnread: of those, the ones for which it was not read (only there when there are some). answeredLater: of answeredError, and answeredUnread: of those, the ones for which this is not known
 function countJourneys(rows) {
     const out = { received: 0, saved: 0, late: 0, answeredError: 0, answeredLater: 0, answeredUnread: 0, limit: 0, failed: 0, unknown: 0, emailsSent: 0, emailsFailed: 0, emailsLater: 0, emailsUnknown: 0, slowestMs: null, slowestAtLeast: false };
     for (const r of rows) {
@@ -98,6 +98,7 @@ function countJourneys(rows) {
         else if (r.email_state === 'failed') {
             out.emailsFailed += 1;
             if (r.emailed_at) out.emailsLater += 1;
+            else if (r.emailed_at === undefined) out.emailsUnread = (out.emailsUnread || 0) + 1;
         } else if (savedRow(r) && r.email_state !== 'none' && (r.outcome !== 'error' || r.email_state)) out[r.emailed_at ? 'emailsSent' : 'emailsUnknown'] += 1;
         if (savedRow(r)) {
             // the slowest is "at least" only when a row with a step missing is still slower than every complete one

@@ -62,9 +62,11 @@ test('a closed incident says how many emails of that time are still missing, and
     assert.equal(to({}, { emailsFailed: 1, emailsLater: 0 }), 'The fault needs nothing more. 1 visitor email that failed then has no later one on record.' + LIST);
     // all of them went out later, none failed, and one with no result may not have been due
     for (const during of [{ emailsFailed: 2, emailsLater: 2 }, { emailsFailed: 0, emailsLater: 0 }, { emailsUnknown: 4 }]) assert.equal(to({}, during), 'Nothing now.');
-    // the list goes back 7 days
-    assert.equal(to({}, { emailsFailed: 2, emailsLater: 0 }, 7 * DAY - MIN), 'The fault needs nothing more. 2 visitor emails that failed then have no later one on record.' + LIST);
-    assert.equal(to({}, { emailsFailed: 2, emailsLater: 0 }, 7 * DAY), 'The fault needs nothing more. 2 visitor emails that failed then have no later one on record.');
+    // whether one went out later was not read: no number then
+    assert.equal(to({}, { emailsFailed: 3, emailsLater: 0, emailsUnread: 1 }), 'The fault needs nothing more. Whether the visitor emails that failed then went out later could not be read.');
+    // the list goes back 7 days, so all emails of the incident are in it only when it opened in that time
+    assert.equal(to({}, { emailsFailed: 2, emailsLater: 0 }, 7 * DAY - 61 * MIN), 'The fault needs nothing more. 2 visitor emails that failed then have no later one on record.' + LIST);
+    assert.equal(to({}, { emailsFailed: 2, emailsLater: 0 }, 7 * DAY - 60 * MIN), 'The fault needs nothing more. 2 visitor emails that failed then have no later one on record.');
     assert.equal(to({ detector: 'test' }, { emailsFailed: 2, emailsLater: 0 }), 'Nothing now.');
     // over, but not closed yet: the same
     assert.equal(short(row({ look: 'gone' }), { file: { guidance, impact: { visitors: 'ok', open: true, during: { received: 9, saved: 9, emailsFailed: 1, emailsLater: 0 } } } })['What to do'], 'The fault needs nothing more. 1 visitor email that failed then has no later one on record.' + LIST);
