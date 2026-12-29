@@ -122,4 +122,16 @@ test('a graph is simply there for somebody who asked for less motion', () => {
         assert.equal(page.Chart.defaults.animation === false, less);
     }
 });
+
+test('a real button answers the press, and nothing else on a page does', () => {
+    const press = styles.filter((r) => /:active/.test(r.head) && /(^|;|\s)scale: /.test(r.body));
+    assert.equal(press.length, 1);
+    assert.equal(press[0].inside, '@media (prefers-reduced-motion: no-preference) ');
+    assert.match(press[0].head, /^button:is\(\.ui-btn, .*\):active:not\(:disabled, \[aria-disabled="true"\], /, 'a button, and not one that is switched off');
+    assert.match(press[0].body, /scale: 0\.97;/);
+    // the same speed for each of them, and no other size left from before
+    for (const part of ['.ui-btn', '.mt-btn', '.mt-alerts-btn', '.mt-time-tog', '.mt-x', '.wg-add', '.wg-acts button', '.theme-toggle', '.admin-header .logout-btn']) assert.match(String(says(part, 'transition')), /scale var\(--mo-press\) var\(--mo-ease\)/, part);
+    assert.deepEqual(styles.filter((r) => /:active/.test(r.head) && /transform: scale/.test(r.body)).map((r) => r.head), []);
+    assert.equal(says(':root', '--mo-press'), '0.1s');
+});
 // <Jun Kai end>

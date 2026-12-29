@@ -7223,8 +7223,14 @@ input:checked + .slider:before {
 /* <Jun Kai end> */
 .ui-pill-info { background: rgba(37, 99, 235, 0.1); color: #1d4ed8; }
 
-.ui-btn { display: inline-flex; align-items: center; gap: 8px; height: 36px; padding: 0 14px; border-radius: 8px; font-size: 13px; font-weight: 600; font-family: inherit; border: 1px solid transparent; cursor: pointer; transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease; white-space: nowrap; }
+.ui-btn { display: inline-flex; align-items: center; gap: 8px; height: 36px; padding: 0 14px; border-radius: 8px; font-size: 13px; font-weight: 600; font-family: inherit; border: 1px solid transparent; cursor: pointer; transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease, scale var(--mo-press) var(--mo-ease); white-space: nowrap; }
 .ui-btn svg { width: 16px; height: 16px; }
+/* <Jun Kai start> a real button answers the press itself: a little smaller for as long as it is held. Links, rows, cards, fields and
+   switches keep their place, and so does a button that is switched off */
+@media (prefers-reduced-motion: no-preference) {
+    button:is(.ui-btn, .mt-btn, .mt-alerts-btn, .mt-time-tog, .mt-x, .wg-add, .wg-acts > *, .theme-toggle, .logout-btn):active:not(:disabled, [aria-disabled="true"], #tree-adjustment-page *, #asset-page *) { scale: 0.97; }
+}
+/* <Jun Kai end> */
 .ui-btn:disabled { opacity: 0.5; cursor: not-allowed; }
 .ui-btn-primary { background: var(--theme-btn-primary-bg); color: var(--theme-btn-primary-text); }
 .ui-btn-primary:hover:not(:disabled) { filter: brightness(0.94); }
@@ -8235,7 +8241,7 @@ html[data-theme="dark"] .recovery-page .ui-events li:last-child { border-bottom:
 /* <Jun Kai start> */
 /* Light / Dark mode (12 Nov 2026): the moon / sun button in the top bar, and the dark values of the theme variables.
    frontend/admin/js/colorScheme.js adds a dark twin of every colour rule above, so only the variables are set here. */
-.theme-toggle { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; width: 38px; height: 38px; padding: 0; border: 1px solid rgba(148, 163, 184, 0.45); border-radius: 10px; background: transparent; color: var(--theme-text-color); cursor: pointer; transition: background-color 0.15s ease, border-color 0.15s ease; }
+.theme-toggle { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; width: 38px; height: 38px; padding: 0; border: 1px solid rgba(148, 163, 184, 0.45); border-radius: 10px; background: transparent; color: var(--theme-text-color); cursor: pointer; transition: background-color 0.15s ease, border-color 0.15s ease, scale var(--mo-press) var(--mo-ease); }
 .theme-toggle:hover { background: rgba(148, 163, 184, 0.16); border-color: rgba(148, 163, 184, 0.7); }
 .theme-toggle:focus-visible { outline: 2px solid #3b82f6; outline-offset: 2px; }
 .theme-toggle svg { width: 18px; height: 18px; }
@@ -8478,7 +8484,7 @@ body::before { content: ""; position: fixed; inset: 0; z-index: -1; background: 
 .admin-header .user-role { color: var(--l3-head-muted); }
 .admin-header .theme-toggle { color: var(--l3-head-text); }
 .admin-header .user-avatar { flex-shrink: 0; width: 36px; height: 36px; font-size: 14px; background: var(--l3-avatar); }
-.admin-header .logout-btn { padding: 9px 16px; border: 1px solid var(--l3-btn-edge); border-radius: 10px; background: var(--l3-btn); color: var(--l3-btn-text); transition: background-color 0.15s ease; }
+.admin-header .logout-btn { padding: 9px 16px; border: 1px solid var(--l3-btn-edge); border-radius: 10px; background: var(--l3-btn); color: var(--l3-btn-text); transition: background-color 0.15s ease, scale var(--mo-press) var(--mo-ease); }
 .admin-header .logout-btn:hover { background: var(--l3-btn-hover); }
 .admin-header .logout-btn:focus-visible { outline: 2px solid var(--l3-focus); outline-offset: 2px; }
 .admin-content { min-height: calc(100vh - 78px); }
@@ -10389,8 +10395,7 @@ html[data-theme="dark"] .wg-hw .hw-c-disk { background-color: #cbd5e1; }
 .wg-day-x { display: flex; justify-content: space-between; margin-top: 6px; font-size: 12px; color: var(--wg-soft); }
 .wg-acts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; flex: 1; min-height: 0; }
 .wg-acts.is-small { grid-template-columns: 1fr 1fr; }
-.wg-acts button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; min-width: 0; min-height: 0; padding: 0 4px; border: 0; border-radius: 14px; background: var(--wg-well); color: var(--wg-ink); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; transition: transform 0.1s ease-out, background 0.15s; }
-.wg-acts button:active { transform: scale(0.94); }
+.wg-acts button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; min-width: 0; min-height: 0; padding: 0 4px; border: 0; border-radius: 14px; background: var(--wg-well); color: var(--wg-ink); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; transition: scale var(--mo-press) var(--mo-ease), background 0.15s; }
 .wg-acts button svg { flex: 0 0 auto; color: var(--tone); }
 .wg-acts button span { max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 /* on a low card the names matter more than the pictures */
@@ -10459,8 +10464,7 @@ html:not([data-theme="dark"]) .wg-cats button:not(.is-on) em { opacity: 1; }
 .wg-tile-foot div { min-width: 0; flex: 1; }
 .wg-tile-foot strong { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 13px; font-weight: 650; }
 .wg-tile-foot span { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12px; color: var(--wg-soft); }
-.wg-add { display: inline-flex; align-items: center; gap: 5px; flex: 0 0 auto; height: 30px; padding: 0 12px; border: 0; border-radius: 999px; background: var(--theme-btn-primary-bg); color: var(--theme-btn-primary-text); font: inherit; font-size: 12.5px; font-weight: 650; cursor: pointer; transition: transform 0.1s ease-out; }
-.wg-add:active { transform: scale(0.94); }
+.wg-add { display: inline-flex; align-items: center; gap: 5px; flex: 0 0 auto; height: 30px; padding: 0 12px; border: 0; border-radius: 999px; background: var(--theme-btn-primary-bg); color: var(--theme-btn-primary-text); font: inherit; font-size: 12.5px; font-weight: 650; cursor: pointer; transition: scale var(--mo-press) var(--mo-ease); }
 .wg-add.is-on { background: color-mix(in srgb, var(--wg-green) 16%, transparent); color: var(--wg-green); }
 /* on the light page the plain green was too pale to read on its own tint */
 html:not([data-theme="dark"]) .wg-add.is-on { color: color-mix(in srgb, var(--wg-green) 62%, var(--wg-ink)); }
@@ -10564,7 +10568,7 @@ html[data-theme="dark"] { --mt-box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3); --mt-hw
 .mt-pill[data-s="checking"] i, .mt-pill[data-s="fixing"] i { animation: mt-blink 0.9s ease-in-out infinite alternate; }
 @keyframes mt-blink { to { opacity: 0.25; } }
 /* the gear that opens the detection settings */
-.mt-alerts-btn { display: inline-grid; place-items: center; flex: 0 0 auto; width: 36px; height: 36px; padding: 0; border: 1px solid var(--theme-border-color); border-radius: 10px; background: var(--theme-card-bg); color: var(--wg-ink); cursor: pointer; transition: border-color 0.15s, color 0.15s; }
+.mt-alerts-btn { display: inline-grid; place-items: center; flex: 0 0 auto; width: 36px; height: 36px; padding: 0; border: 1px solid var(--theme-border-color); border-radius: 10px; background: var(--theme-card-bg); color: var(--wg-ink); cursor: pointer; transition: border-color 0.15s, color 0.15s, scale var(--mo-press) var(--mo-ease); }
 .mt-alerts-btn:hover, .mt-alerts-btn[aria-expanded="true"] { border-color: color-mix(in srgb, var(--wg-blue) 55%, transparent); color: var(--wg-blue); }
 .mt-alerts-btn:focus-visible { outline: 2px solid var(--l3-focus); outline-offset: 2px; }
 #mt-check { min-width: 104px; justify-content: center; }
@@ -10861,9 +10865,8 @@ button.mt-row:focus-visible, .rf-row:focus-visible { outline: 2px solid var(--l3
 .mt-time-say h3 { flex: 0 0 auto; }
 .mt-week { min-width: 0; font-size: 14px; line-height: 1.45; color: var(--wg-soft); font-variant-numeric: tabular-nums; }
 .mt-time-acts { display: flex; align-items: center; flex: 0 0 auto; gap: 14px; margin-left: auto; }
-.mt-time-tog { display: inline-flex; align-items: center; gap: 5px; box-sizing: border-box; height: 30px; padding: 0 10px 0 13px; border: 1px solid var(--theme-border-color); border-radius: 999px; background: var(--theme-card-bg); color: var(--wg-ink); font: inherit; font-size: 13px; font-weight: 600; line-height: 1; white-space: nowrap; cursor: pointer; transition: border-color 0.15s, transform 0.1s ease-out; }
+.mt-time-tog { display: inline-flex; align-items: center; gap: 5px; box-sizing: border-box; height: 30px; padding: 0 10px 0 13px; border: 1px solid var(--theme-border-color); border-radius: 999px; background: var(--theme-card-bg); color: var(--wg-ink); font: inherit; font-size: 13px; font-weight: 600; line-height: 1; white-space: nowrap; cursor: pointer; transition: border-color 0.15s, scale var(--mo-press) var(--mo-ease); }
 .mt-time-tog:hover { border-color: color-mix(in srgb, var(--wg-blue) 55%, transparent); }
-.mt-time-tog:active { transform: scale(0.96); }
 .mt-time-tog:focus-visible { outline: 2px solid var(--l3-focus, #2563eb); outline-offset: 2px; }
 .mt-time-tog svg { color: var(--wg-soft); transform: rotate(180deg); transition: transform 0.3s cubic-bezier(0.22, 1, 0.36, 1); }
 /* the closed bar says how many incidents the week had, and how many are still open */
@@ -11009,7 +11012,7 @@ button.mt-row:focus-visible, .rf-row:focus-visible { outline: 2px solid var(--l3
 .mt-fault-tag { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 750; line-height: 1.3; letter-spacing: 0.06em; text-transform: uppercase; color: color-mix(in srgb, var(--c) 66%, var(--wg-ink)); }
 .mt-fault-tag i { width: 7px; height: 7px; border-radius: 50%; background: var(--c); }
 /* the round close button of the fault panel and of the incident file */
-.mt-x { display: grid; place-items: center; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 50%; background: var(--wg-well); color: var(--wg-ink); cursor: pointer; }
+.mt-x { display: grid; place-items: center; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 50%; background: var(--wg-well); color: var(--wg-ink); cursor: pointer; transition: scale var(--mo-press) var(--mo-ease); }
 .mt-x:hover { background: color-mix(in srgb, var(--theme-text-color) 11%, transparent); }
 .mt-x:focus-visible { outline: 2px solid var(--l3-focus); outline-offset: 2px; }
 .mt-fault-head strong { font-size: 18px; font-weight: 700; line-height: 1.25; letter-spacing: -0.005em; }
@@ -11128,10 +11131,9 @@ html[data-theme="dark"] .mt-go-k { color: #8db8ff; }
 .mt-flag .mt-btn { flex: 0 0 auto; }
 .mt-gap { margin-top: 7px !important; }
 .mt-btns { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
-.mt-btn { height: 32px; padding: 0 14px; border: 1px solid var(--theme-border-color); border-radius: 8px; background: var(--theme-card-bg); color: var(--wg-ink); font: inherit; font-size: 13px; font-weight: 600; line-height: 1; white-space: nowrap; cursor: pointer; transition: background 0.15s, border-color 0.15s, transform 0.1s ease-out; }
+.mt-btn { height: 32px; padding: 0 14px; border: 1px solid var(--theme-border-color); border-radius: 8px; background: var(--theme-card-bg); color: var(--wg-ink); font: inherit; font-size: 13px; font-weight: 600; line-height: 1; white-space: nowrap; cursor: pointer; transition: background 0.15s, border-color 0.15s, scale var(--mo-press) var(--mo-ease); }
 .mt-btn[data-act="again"]::after { content: "Check again"; display: block; height: 0; overflow: hidden; visibility: hidden; } /* <Jun Kai/> as wide with "Checking", so that nothing moves */
 .mt-btn:hover { border-color: color-mix(in srgb, var(--wg-blue) 55%, transparent); }
-.mt-btn:active { transform: scale(0.96); }
 .mt-btn:focus-visible { outline: 2px solid var(--l3-focus); outline-offset: 2px; }
 .mt-btn.is-main { border-color: transparent; background: var(--theme-btn-primary-bg); color: var(--theme-btn-primary-text); }
 .mt-btn.is-quiet { border-color: transparent; background: transparent; color: var(--wg-soft); }
