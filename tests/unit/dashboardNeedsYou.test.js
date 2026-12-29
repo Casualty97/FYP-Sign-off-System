@@ -250,6 +250,19 @@ test('the rows and the last line of a large Needs you add up to its count in eve
     assert.deepEqual(card(page, 289), { rows: 4, count: 4, said: undefined });
 });
 
+test('a row about emails that have to wait counts in no line, and the room for its button is kept', async () => {
+    const calm = { ...EMAILS, severity: 'low', calm: true };
+    const page = await dashboard({ incidents: FIVE, alerts: [...ALERTS.slice(0, 2), calm] });
+    await page.load('needs');
+    assert.deepEqual(card(page, 289), { rows: 4, count: 4, said: undefined }, 'only the grey row is not shown, and it needs nobody');
+    // a row with a title that just fits needs a second line for it once the button stands beside it
+    const wide = (more) => ({ ...EMAILS, title: '1284 visitor emails did not go out', ...more });
+    page.answers.incidents = [];
+    page.answers.alerts = [1, 2, 3, 4, 5].map((n) => wide({ id: 'x' + n }));
+    await page.load('needs', true);
+    assert.deepEqual([270, 300, 311].map((w) => card(page, w, 'L', 300).rows), [3, 3, 4], 'without the room for the button it says 4 at 270 px and cuts the last one');
+});
+
 test('titles of two lines never push a row out of the card, and what is handled already is not said to need somebody', async () => {
     const long = (more) => incident({ title: 'Memory went up from 41 % to 93 % between 9 am and 11 am', ...more });
     const page = await dashboard({ incidents: [1, 2, 3, 4, 5].map((id) => long({ id })), alerts: [] });

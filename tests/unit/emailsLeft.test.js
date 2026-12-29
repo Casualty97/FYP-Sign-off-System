@@ -83,6 +83,8 @@ test('each row says why, what staff tried last, and whether it has to wait', asy
     assert.equal((await left({ ...two, state: 'queued', why: 'refused', ms: null })).text, 'Whether it was sent is not recorded.');
     const waits = async (why, ago) => (await left({ ago, why })).waits;
     assert.deepEqual([await waits('later', 59 * MIN), await waits('later', 61 * MIN), await waits('day', 9 * HOUR), await waits('day', 11 * HOUR), await waits('refused', MIN)], [true, false, true, false, false], 'an hour, and the end of the day in Singapore');
+    const at = (text) => Date.parse(text), day = (text) => emailsLeft.freeFrom('day', at(text));
+    assert.deepEqual([day('2026-12-28T15:59:00Z'), day('2026-12-28T16:01:00Z'), emailsLeft.freeFrom('refused', NOW)], [at('2026-12-28T16:00:00Z'), at('2026-12-29T16:00:00Z'), 0], 'a minute before and after midnight in Singapore');
 });
 
 test('a sign off with two rows is counted once, by the newest one, and the answer holds 100 rows and the whole count', async () => {
