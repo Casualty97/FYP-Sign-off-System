@@ -5,35 +5,15 @@ on:
 permissions:
   contents: read
 jobs:
-  hunt-clean:
+  red:
     strategy:
       fail-fast: false
       matrix:
-        busy: [4, 5, 6, 7]
+        rule: [none, fresh-used, update-used, state-back, servers-again, mysql-again]
     runs-on: windows-latest
-    timeout-minutes: 35
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
-      - name: The newest published package
-        shell: bash
-        run: |
-          mkdir -p /c/pkg && cd /c/pkg
-          curl -fsSL -o p.zip https://github.com/Casualty97/FYP-Sign-off-System/releases/latest/download/rp-xperience-kiosk-windows-x64.zip
-          /c/Windows/System32/tar.exe -xf p.zip && ls
-      - name: Unpack, use, rename, and ask only after a refusal
+      - name: One rule taken out, and the test that has to fail then
         shell: powershell
-        run: .\tests\install\held\hunt-clean.ps1 -Package C:\pkg\rp-xperience-kiosk -Busy ${{ matrix.busy }}
-  kill:
-    runs-on: windows-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v7
-      - name: The newest published package
-        shell: bash
-        run: |
-          mkdir -p /c/pkg && cd /c/pkg
-          curl -fsSL -o p.zip https://github.com/Casualty97/FYP-Sign-off-System/releases/latest/download/rp-xperience-kiosk-windows-x64.zip
-          /c/Windows/System32/tar.exe -xf p.zip && ls
-      - name: An update that is killed while it waits for app.new
-        shell: powershell
-        run: .\tests\install\held\new-code.ps1 -Package C:\pkg\rp-xperience-kiosk -Case kill
+        run: .\tests\install\held\red.ps1 -Rule ${{ matrix.rule }}
