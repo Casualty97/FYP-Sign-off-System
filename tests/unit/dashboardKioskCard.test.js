@@ -10,7 +10,7 @@ const vm = require('node:vm');
 
 const FILE = fs.readFileSync(path.join(__dirname, '../../frontend/admin/js/dashboardWidgets.js'), 'utf8');
 // the width of one letter in each size of the card, as measured in the page
-const LETTER = { '400 12.5px Inter': 6.1, '750 30px Inter': 16, '750 20px Inter': 10.7 };
+const LETTER = { '400 12.5px Inter': 6.1, '750 30px Inter': 16, '750 20px Inter': 11.3 };
 const BY = { open: false, closedBy: 'Weekend and holidays' }, HOURS = { open: false, opensAt: 'Tomorrow 8:00 am' };
 const AGAIN = 'no policy opens it again', BOTH = 'the kiosk server is not answering, and the kiosk is closed in off hours, opens tomorrow 8:00 am';
 
@@ -52,6 +52,8 @@ test('no state of the card is cut, small or wide, in a card of every width', asy
         for (const h of SIDES) for (const [size, w] of [['S', h], ['M', 2 * h + 16]]) {
             const drawn = draw(size, w, h), room = roomBelow(drawn, w, h);
             assert.ok(room >= 0, `${state} ${size} ${w} by ${h}: ${room} px, "${drawn.note}"`);
+            // the two states only leave when the whole sentence has no room beside them, with 8 px to the edge
+            if (size === 'M' && !drawn.beside && !['silent', 'error'].includes(state)) assert.ok(roomBelow({ ...drawn, beside: true }, w, h) < 8, `${state} ${w} by ${h}: the states could stay`);
             checked += 1;
         }
     }

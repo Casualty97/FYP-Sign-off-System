@@ -76,7 +76,7 @@ async function dashboard() {
         tick: async () => { p.round(); await settle(); },
         press: (id) => { const b = new Part(id); b.id = id; b.closest = () => b; fire(get('wg-head-actions').on, 'click', { target: b }); fire(get(id).on, 'click', { target: b }); },
         key: (key) => fire(windowOn, 'keydown', { key }),
-        down(type, at, pointerType = 'mouse') { fire(board.on, 'pointerdown', { button: 0, target: widget(type), clientX: at.x, clientY: at.y, pointerId: 1, pointerType }); },
+        down(type, at, pointerType = 'mouse', target = null) { fire(board.on, 'pointerdown', { preventDefault() {}, button: 0, target: target || widget(type), clientX: at.x, clientY: at.y, pointerId: 1, pointerType }); },
         move(at, pointerType = 'mouse') { fire(windowOn, 'pointermove', { clientX: at.x, clientY: at.y, pointerId: 1, pointerType, target: board }); if (p.frame) { const f = p.frame; p.frame = null; f(performance.now()); } },
         up(type, target) {
             fire(windowOn, 'pointerup', { type: 'pointerup', clientX: 0, clientY: 0, pointerId: 1, pointerType: 'mouse', target: widget(type) });
@@ -125,17 +125,21 @@ test('the open gallery asks for its own numbers too, and only its pictures chang
 });
 
 test('while a widget is held nothing changes, and the round it missed is made up for when it is let go', async () => {
-    const p = await dashboard();
+    const p = await dashboard(), corner = () => Object.assign(new Part('corner'), { closest: (sel) => (sel === '.wg' ? p.widget('today') : sel === '.wg-resize' ? {} : null) });
     p.press('wg-edit');
-    p.down('today', p.cell(0));
-    p.move({ x: p.cell(0).x + 30, y: p.cell(0).y });
-    p.asked.length = 0;
-    p.today = 19;
-    await p.tick();
-    assert.deepEqual([p.asked.length, /^Feedback today 12 /.test(p.said('today'))], [0, true]);
-    p.up('today');
-    await settle();
-    assert.match(p.said('today'), /^Feedback today 19 /);
+    let was = 12;
+    for (const [how, target, dx] of [['pressed', null, 0], ['dragged', null, 30], ['pulled by its corner', corner(), 30]]) {
+        p.down('today', p.cell(0), 'mouse', target);
+        if (dx) p.move({ x: p.cell(0).x + dx, y: p.cell(0).y });
+        p.asked.length = 0;
+        p.today = was + 7;
+        await p.tick();
+        assert.deepEqual([p.asked.length, p.said('today').startsWith(`Feedback today ${was} `)], [0, true], how);
+        p.up('today');
+        await settle();
+        was += 7;
+        assert.ok(p.said('today').startsWith(`Feedback today ${was} `), `${how}: ${p.said('today')}`);
+    }
     // nothing was missed any more, so the next release asks for nothing
     p.asked.length = 0;
     p.down('today', p.cell(0));
