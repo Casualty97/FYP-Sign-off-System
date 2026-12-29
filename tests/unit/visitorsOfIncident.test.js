@@ -226,6 +226,8 @@ test('a saved one whose number names a visitor of the incident is that visitor, 
     for (const visit of ['a-4', 'a-4?', 'a-9=4?']) assert.equal(savedLater(rows('a-5=4?', F), [later(2, visit)]).sure, 1, visit);
     // both pages failed in it: each one that is saved counts with its own number
     assert.deepEqual(savedLater([...rows('a-5=4?', F), ...rows('a-4', F)], [later(2, 'a-4'), later(3, 'a-5=4?')]), { sure: 2, most: 2 });
+    // one that names both is counted for the first of them, so 9 is the one who is left, and 8 can be an earlier number of 9
+    assert.deepEqual(savedLater([...rows('a-5=4?', F), ...rows('a-9=4?', F)], [later(2, 'a-12=4?'), later(3, 'a-8')]), { sure: 1, most: 2 });
     // the same counter of another start or of the other server is somebody else
     for (const visit of ['b-15=1?', 'a-15=11?', 'a-11']) assert.equal(savedLater(rows('a-1', F), [later(2, visit)]).sure, 0, visit);
 });

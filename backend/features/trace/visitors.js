@@ -47,7 +47,7 @@ function tally(rows, { waiting = 0, others = false } = {}) {
 function savedLater(rows, after, { others = 0, waiting = 0 } = {}) {
     const done = new Set(rows.filter((r) => saveState(r) === 'saved').map((r) => r.visit)), failed = rows.filter((r) => saveState(r) !== 'saved');
     const open = new Set(failed.map((r) => r.visit).filter((visit) => visit && !done.has(visit))), nameless = waiting + failed.filter((r) => !r.visit).length;
-    const firsts = new Map([...open].map((one) => [firstOf(one), one])), among = (visit) => visit && (open.has(visit) ? visit : firsts.get(firstOf(visit)));
+    const firsts = new Map([...open].reverse().map((one) => [firstOf(one), one])), among = (visit) => visit && (open.has(visit) ? visit : firsts.get(firstOf(visit)));
     const found = new Set(after.map((r) => among(r.visit)).filter(Boolean)), left = [...open].filter((one) => !found.has(one));
     const runs = new Set(left.map(runOf)), unnamed = left.some((one) => one.endsWith('??')), newest = left.reduce((most, one) => (one.endsWith('?') ? Math.max(most, countOf(one)) : most), 0);
     const canBe = (visit) => nameless || !visit || visit.endsWith('?') || unnamed || runs.size > 1 || !runs.has(runOf(visit)) || countOf(visit) < newest;
