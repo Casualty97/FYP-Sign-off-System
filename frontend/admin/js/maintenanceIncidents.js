@@ -2201,7 +2201,7 @@ function miFileHistory(extra, inc) {
 
 // The answer first: what happened, whether it is over, what visitors met and what to do now. Every line repeats what the parts
 // below or the panel say, and none of them guesses
-// "Nothing now." is about the fault. A visitor whose email failed in that time can still wait for it. The list behind "Needs you" goes back 7 days (DAYS in backend/features/trace/emailsLeft.js)
+// Nothing is left to do about the fault, but a visitor whose email failed in that time can still wait for it. The list behind "Needs you" goes back 7 days (DAYS in backend/features/trace/emailsLeft.js)
 function miMailsLeft(inc, extra) {
     const { emailsFailed = 0, emailsLater = 0 } = (extra.file && extra.file.impact && extra.file.impact.during) || {}, n = emailsFailed - emailsLater;
     if (!(n > 0) || inc.test || inc.detector === 'test') return '';
@@ -2214,7 +2214,7 @@ function miFileShort(key, inc, extra, end) {
     const cause = seen.length ? 'The readings show: ' + miNoStop(miStr(seen[0].title)) + (seen.length > 1 ? ', and ' + (seen.length - 1) + ' more' : '') + '. That does not prove the cause.' : g && g.state === 'read' && !false0 ? 'The readings name no cause, so it is not known.' : '';
     const effect = miEffectRows(inc)[0][1];
     const met = test || !extra.file ? null : maintenanceImpact.during(extra.file.impact || null, miImpactCtx(inc));
-    const go = done ? '' : miBandFix(inc), rest = miIsOver(inc) || go === 'over' || miTabletRests(inc), none = ((done || rest) && miTabletsAfter(inc) || 'Nothing now.') + miMailsLeft(inc, extra);
+    const go = done ? '' : miBandFix(inc), rest = miIsOver(inc) || go === 'over' || miTabletRests(inc), mails = miMailsLeft(inc, extra), none = ((done || rest) && miTabletsAfter(inc) || (mails ? 'The fault needs nothing more.' : 'Nothing now.')) + mails;
     const rows = [
         ['What happened', effect + (cause ? ' ' + cause : '')],
         ['Is it over', '<b>' + miEsc(over ? { gone: 'Not found any more', old: 'Not checked lately', fixed: 'Fix ran, checks passed' }[over] : end[1]) + '.</b> ' + miEsc(end[2]), true],
