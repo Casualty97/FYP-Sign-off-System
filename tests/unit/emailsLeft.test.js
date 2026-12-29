@@ -70,10 +70,11 @@ test('who is in the list and who is not', async () => {
     ]) assert.equal((await left({ ago: at, ...one }, more))?.do ?? null, expected, name);
     assert.equal((await left({ ago: at, why: 'address' })).do, 'send', 'no other email went out since, so the mail server may refuse everybody');
     assert.equal((await left({ ago: at, why: 'address' }, { others: [3 * HOUR] })).do, 'send', 'nor does one from before it say anything');
+    assert.equal((await left({ ago: at, why: 'address' }, { others: [-HOUR] })).do, 'send', 'nor one whose time is still to come, because the clock was set back');
     const tested = async (ago, one) => { const w = world([{ ago: at, why: 'address', ...one }]); return (await emailsLeft.list({ ...w.given, tested: () => NOW - ago })).count; };
     assert.deepEqual([await tested(HOUR), await tested(3 * HOUR)], [0, 1], 'a good test email after it says the same as an email of a visitor');
     assert.deepEqual([await tested(at - 5000, { ms: 9000 }), await tested(at - 11000, { ms: 9000 })], [1, 0], 'one that went out before this try ended says nothing about it');
-    assert.deepEqual([await tested(at - 30 * MIN, { trace: { outcome: 'error' } }), await tested(at - 41 * MIN, { trace: { outcome: 'save_unknown' } })], [1, 0], 'after an error the email can have been tried only at a second tap');
+    for (const outcome of ['error', 'save_unknown']) assert.deepEqual([await tested(at - 30 * MIN, { trace: { outcome } }), await tested(at - 41 * MIN, { trace: { outcome } })], [1, 0], 'after an error the email can have been tried only at a second tap');
     // the tries of one visitor say nothing about another one, and one in the second of the arrival counts
     assert.deepEqual((await emailsLeft.list(world([{ ago: at, tries: [[TRIED, HOUR]] }, { ago: HOUR, tries: [[SENT, 30 * MIN]] }, { ago: 90 * MIN }]).given)).traces.map((t) => [t.feedback_id, t.left.tried]), [[3, null], [1, NOW - HOUR]]);
     assert.deepEqual([await left({ ago: at, tries: [[SENT, at + 900]] }), (await left({ ago: at, tries: [[SENT, at + 1100]] })).do], [null, 'send']);
