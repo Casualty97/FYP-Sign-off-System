@@ -336,10 +336,11 @@ function mtPaint() {
         sub.scrollTop = sub.scrollLeft = 0;
     }
     const btn = document.getElementById('mt-check');
+    const turns = btn.disabled !== mt.checking;
     btn.disabled = mt.checking;
     btn.textContent = mt.checking ? 'Checking' : 'Check now';
     // for a screen reader: the band is read out by itself, but while it names a fault it does not say that a check started
-    if (mt.checking !== btn.classList.contains('is-busy')) document.getElementById('mt-check-say').textContent = mt.checking && !said.sub.includes('Checking the five steps') ? 'Checking the five steps now.' : '';
+    if (turns) document.getElementById('mt-check-say').textContent = mt.checking && !said.sub.includes('Checking the five steps') ? 'Checking the five steps now.' : '';
     btn.classList.toggle('is-busy', mt.checking);
     mtPaintSteps(mtStepCards());
     // an answer with an error is an answer, also one to the PC readings, so then the admin server is not called "Not answering"

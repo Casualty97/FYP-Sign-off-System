@@ -1821,14 +1821,12 @@ function bindScheduleHistory(drawer) {
     drawer.dataset.bound = '1';
     drawer.addEventListener('cancel', (event) => { event.preventDefault(); closeScheduleHistory(); });
     drawer.addEventListener('click', (event) => { if (event.target === drawer) closeScheduleHistory(); });
-    drawer.addEventListener('close', () => { drawer.classList.remove('is-closing'); });
 }
 
 function openScheduleHistory() {
     const drawer = document.getElementById('schedule-history-drawer');
     if (!drawer || typeof drawer.showModal !== 'function') return;
     bindScheduleHistory(drawer);
-    drawer.classList.remove('is-closing');
     if (!drawer.open) drawer.showModal();
     scheduleHistory.shown = HISTORY_STEP;
     loadAutomationStatus();
@@ -1836,12 +1834,6 @@ function openScheduleHistory() {
 
 function closeScheduleHistory() {
     const drawer = document.getElementById('schedule-history-drawer');
-    if (!drawer || !drawer.open || drawer.classList.contains('is-closing')) return;
-    if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-        drawer.close();
-        return;
-    }
-    drawer.classList.add('is-closing');
-    setTimeout(() => { if (drawer.open) drawer.close(); }, 180);
+    if (drawer && drawer.open) drawer.close();
 }
 // <Jun Kai end>

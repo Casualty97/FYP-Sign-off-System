@@ -7569,12 +7569,6 @@ input:checked + .slider:before {
 html:has(.inc-drawer[open]) { overflow: hidden; }
 .inc-drawer { position: fixed; inset: 0 0 0 auto; width: min(560px, 100vw); max-width: none; height: 100%; max-height: none; margin: 0; padding: 0; border: 0; border-left: 1px solid var(--theme-border-color); background: var(--theme-card-bg); color: var(--theme-text-color); box-shadow: -24px 0 64px rgba(15, 23, 42, 0.2); overflow: hidden; }
 .inc-drawer::backdrop { background: rgba(15, 23, 42, 0.45); }
-.inc-drawer[open] { animation: incDrawerIn 0.26s cubic-bezier(0.23, 1, 0.32, 1); }
-.inc-drawer[open]::backdrop { animation: vaFadeIn 0.2s ease-out; }
-.inc-drawer.is-closing { animation: incDrawerOut 0.18s ease-in forwards; }
-.inc-drawer.is-closing::backdrop { animation: vaFadeOut 0.18s ease-in forwards; }
-@keyframes incDrawerIn { from { opacity: 0; transform: translateX(40px); } to { opacity: 1; transform: none; } }
-@keyframes incDrawerOut { to { opacity: 0; transform: translateX(40px); } }
 .inc-drawer-inner { display: flex; flex-direction: column; height: 100%; }
 .inc-drawer-head { display: flex; justify-content: space-between; align-items: flex-start; flex-shrink: 0; gap: 16px; padding: 20px 24px 16px; border-bottom: 1px solid var(--theme-border-color); }
 .inc-drawer-head h3 { margin: 0 0 4px; font-size: 18px; font-weight: 700; line-height: 1.3; color: var(--theme-text-color); }
@@ -7700,7 +7694,6 @@ html:has(.inc-drawer[open]) { overflow: hidden; }
 }
 @media (prefers-reduced-motion: reduce) {
     .inc-mode span, .inc-level span, .inc-advanced > summary::before { transition: none; }
-    .inc-drawer[open], .inc-drawer[open]::backdrop, .inc-drawer.is-closing, .inc-drawer.is-closing::backdrop { animation: none; }
 }
 /* <Jun Kai end> */
 
@@ -8727,10 +8720,22 @@ html:has(.page.active .va-savebar:not([hidden]) .va-savebar-confirm:not([hidden]
 .ui-pager-buttons { display: inline-flex; gap: 8px; }
 
 /* the side panel: under the top bar, the full height of the window, the list stays usable beside it */
-.ui-sidepanel { position: fixed; top: 92px; right: 14px; bottom: 14px; z-index: 60; width: min(480px, calc(100vw - 28px)); display: flex; flex-direction: column; overflow: hidden; background: var(--theme-card-bg); border: 1px solid var(--theme-border-color); border-radius: 18px; box-shadow: 0 24px 60px rgba(15, 23, 42, 0.22); animation: uiSidepanelIn 0.24s cubic-bezier(0.23, 1, 0.32, 1); }
+.ui-sidepanel { position: fixed; top: 92px; right: 14px; bottom: 14px; z-index: 60; width: min(480px, calc(100vw - 28px)); display: flex; flex-direction: column; overflow: hidden; background: var(--theme-card-bg); border: 1px solid var(--theme-border-color); border-radius: 18px; box-shadow: 0 24px 60px rgba(15, 23, 42, 0.22); }
 .ui-sidepanel[hidden] { display: none; }
-@keyframes uiSidepanelIn { from { transform: translateX(28px); opacity: 0; } to { transform: none; opacity: 1; } }
-@media (prefers-reduced-motion: reduce) { .ui-sidepanel { animation: none; } }
+/* <Jun Kai start> what stands over a page comes in from the right and leaves quicker, over a shorter way. The browser does it from the
+   real state (hidden, or a dialog that is closed), so nothing waits for it: the page takes the next press and the keyboard at once, and
+   a panel opened again on its way out turns round where it is. A browser that does not know this shows and hides them at once */
+.ui-sidepanel, .mt-file, .mt-shade, .inc-drawer, .rf-sheet, :is(.inc-drawer, .rf-sheet)::backdrop { transition: opacity var(--mo-panel) var(--mo-ease), transform var(--mo-panel) var(--mo-ease), display var(--mo-panel) allow-discrete, overlay var(--mo-panel) allow-discrete; }
+:is(.ui-sidepanel, .mt-file, .mt-shade)[hidden], :is(.inc-drawer, .rf-sheet):not([open]), :is(.inc-drawer, .rf-sheet):not([open])::backdrop { opacity: 0; pointer-events: none; transition-duration: 0.14s; }
+:is(.ui-sidepanel, .mt-file)[hidden], :is(.inc-drawer, .rf-sheet):not([open]) { transform: translateX(12px); }
+@starting-style {
+    .ui-sidepanel, .mt-file, .mt-shade, :is(.inc-drawer, .rf-sheet)[open], :is(.inc-drawer, .rf-sheet)[open]::backdrop { opacity: 0; }
+    .ui-sidepanel { transform: translateX(28px); }
+    .mt-file, :is(.inc-drawer, .rf-sheet)[open] { transform: translateX(40px); }
+    /* over the sheet of a sign off the file never lets the words under it through */
+    .rf-sheet > .mt-file { opacity: 1; }
+}
+/* <Jun Kai end> */
 .ui-sidepanel-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 18px 20px 14px; border-bottom: 1px solid var(--theme-border-color); }
 .ui-sidepanel-head h3 { margin: 0 0 4px; font-size: 18px; font-weight: 700; color: var(--theme-text-color); overflow-wrap: anywhere; }
 .ui-sidepanel-head h3:focus { outline: none; }
@@ -11192,13 +11197,8 @@ html:not([data-theme="dark"]) .mt-likely:not(.is-low) { color: color-mix(in srgb
 .mt-proc ul, .mt-proc ol { margin: 0; padding-left: 18px; }
 
 /* the incident file: a sheet from the right with what changed before the incident, the readings at that moment and how it ended */
-.mt-shade { position: fixed; z-index: 70; inset: 0; background: var(--mt-shade); animation: mt-fade 0.2s ease-out; }
-@keyframes mt-fade { from { opacity: 0; } }
-.mt-file { position: fixed; z-index: 71; top: 10px; right: 10px; bottom: 10px; display: flex; flex-direction: column; box-sizing: border-box; width: min(700px, calc(100% - 20px)); padding: 12px 20px 14px; overflow: hidden auto; border: 1px solid var(--theme-border-color); border-radius: 22px; background: var(--mt-sheet); box-shadow: var(--mt-sheet-shadow); color: var(--wg-ink); animation: mt-file 0.34s cubic-bezier(0.22, 1, 0.3, 1); }
-@keyframes mt-file { from { opacity: 0; transform: translateX(40px); } }
-/* over the sheet of a sign off it never lets the words under it through */
-@media (prefers-reduced-motion: no-preference) { .rf-sheet > .mt-file { animation-name: mt-over; } }
-@keyframes mt-over { from { transform: translateX(40px); } }
+.mt-shade { position: fixed; z-index: 70; inset: 0; background: var(--mt-shade); }
+.mt-file { position: fixed; z-index: 71; top: 10px; right: 10px; bottom: 10px; display: flex; flex-direction: column; box-sizing: border-box; width: min(700px, calc(100% - 20px)); padding: 12px 20px 14px; overflow: hidden auto; border: 1px solid var(--theme-border-color); border-radius: 22px; background: var(--mt-sheet); box-shadow: var(--mt-sheet-shadow); color: var(--wg-ink); }
 .mt-file-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; }
 .mt-file-kicker { font-size: 12px; font-weight: 750; line-height: 1.3; letter-spacing: 0.06em; text-transform: uppercase; color: var(--wg-soft); }
 .mt-file-head h3 { grid-column: 1; margin: 0; font-size: 19px; font-weight: 700; line-height: 1.22; letter-spacing: -0.012em; color: var(--wg-ink); }
@@ -11244,15 +11244,11 @@ html:not([data-theme="dark"]) .mt-likely:not(.is-low) { color: color-mix(in srgb
    page. It is a modal dialog, so the keyboard stays inside it, Escape closes it, and the idle notice still opens above it.
    The dimmed page uses plain colours, because the backdrop of a dialog does not see the page's colour variables in every
    browser */
-dialog.rf-sheet { position: fixed; inset: 10px 10px 10px auto; box-sizing: border-box; width: min(520px, calc(100% - 20px)); max-width: none; height: auto; max-height: none; margin: 0; padding: 0; overflow: hidden; border: 1px solid var(--theme-border-color); border-radius: 22px; background: var(--mt-sheet); box-shadow: var(--mt-sheet-shadow); color: var(--wg-ink); }
-dialog.rf-sheet[open] { display: flex; flex-direction: column; animation: mt-file 0.34s cubic-bezier(0.22, 1, 0.3, 1); }
-dialog.rf-sheet::backdrop { background: rgba(15, 23, 42, 0.32); animation: mt-fade 0.2s ease-out; }
+dialog.rf-sheet { position: fixed; flex-direction: column; inset: 10px 10px 10px auto; box-sizing: border-box; width: min(520px, calc(100% - 20px)); max-width: none; height: auto; max-height: none; margin: 0; padding: 0; overflow: hidden; border: 1px solid var(--theme-border-color); border-radius: 22px; background: var(--mt-sheet); box-shadow: var(--mt-sheet-shadow); color: var(--wg-ink); }
+dialog.rf-sheet[open] { display: flex; }
+dialog.rf-sheet::backdrop { background: rgba(15, 23, 42, 0.32); }
 html[data-theme="dark"] dialog.rf-sheet::backdrop { background: rgba(0, 0, 0, 0.55); }
-dialog.rf-sheet.is-still:not(.is-closing) { animation: none; }
-dialog.rf-sheet.is-closing { animation: rf-out 0.15s ease-in forwards; }
-dialog.rf-sheet.is-closing::backdrop { animation: rf-fade-out 0.15s ease-in forwards; }
-@keyframes rf-out { to { opacity: 0; transform: translateX(40px); } }
-@keyframes rf-fade-out { to { opacity: 0; } }
+dialog.rf-sheet.is-still { transition: none; }
 .rf-sheet-in { flex: 1 1 auto; box-sizing: border-box; min-height: 0; padding: 12px 20px 14px; overflow: hidden auto; }
 .rf-sheet-in .mt-file-meta { margin-bottom: 10px; }
 /* the row with the close button stays in view, and a line comes under it as soon as the sheet has moved. The keyboard never stops behind it */
@@ -11452,7 +11448,7 @@ dialog.rf-sheet.is-closing::backdrop { animation: rf-fade-out 0.15s ease-in forw
     .mt-file-body { grid-template-columns: minmax(0, 1fr); align-content: start; }
 }
 @media (prefers-reduced-motion: reduce) {
-    .mt-pill[data-s="checking"] i, .mt-pill[data-s="fixing"] i, #mt-check.is-busy::before, .mt-node.is-lit::after, .mt-status.is-new > i::after, .mt-row.is-new, .mt-fault, .mt-shade, .mt-file, dialog.rf-sheet[open], dialog.rf-sheet::backdrop { animation: none; }
+    .mt-pill[data-s="checking"] i, .mt-pill[data-s="fixing"] i, #mt-check.is-busy::before, .mt-node.is-lit::after, .mt-status.is-new > i::after, .mt-row.is-new, .mt-fault { animation: none; }
     .mt-looking i { animation-duration: 2s; }
     .mt-time, .mt-time .mt-lanes, .mt-time-tog svg { transition: none; }
 }
@@ -11473,12 +11469,12 @@ dialog.rf-sheet.is-closing::backdrop { animation: rf-fade-out 0.15s ease-in forw
 /* printing an incident file: while the print runs the page carries the class mt-print-file, and then only the file is
    printed, over the full width of the paper, in black on white, without its buttons */
 @media print {
-    html.mt-print-file body *:not(#mt-file, #mt-file *, :has(#mt-file)), html.mt-print-file body::before { display: none !important; }
+    html.mt-print-file body *:not(#mt-file, #mt-file *, :has(#mt-file)), html.mt-print-file body::before { display: none !important; transition: none !important; }
     html.mt-print-file #mt-file :is(.mt-x, .mt-file-back, .mt-file-later), html.mt-print-file #mt-file .mt-file-foot, html.mt-print-file #mt-file .inc-card-all { display: none !important; }
     html.mt-print-file #mt-file :is(.inc-case, .inc-address) { break-inside: avoid; }
     html.mt-print-file, html.mt-print-file :has(#mt-file) { display: block !important; position: static !important; width: auto !important; height: auto !important; min-height: 0 !important; max-height: none !important; margin: 0 !important; padding: 0 !important; overflow: visible !important; border: 0 !important; background: #fff !important; box-shadow: none !important; transform: none !important; animation: none !important; color-scheme: light !important; }
     /* the colours of the light theme, so a file opened in the dark theme prints the same */
-    html.mt-print-file #mt-file { --wg-ink: #000; --wg-soft: #475569; --wg-line: #d5d9df; --wg-well: #f1f3f5; --wg-blue: #2563eb; --wg-green: #059669; --wg-red: #dc2626; --wg-amber: #d97706; --wg-graphite: #475569; --wg-violet: #7c3aed; --mt-hw-disk: #1e293b; --mt-sheet: #fff; --theme-card-bg: #fff; --theme-text-color: #000; --theme-border-color: #d5d9df; position: static; display: block; width: auto; height: auto; padding: 0; overflow: visible; border: 0; border-radius: 0; background: #fff; box-shadow: none; color: #000; animation: none; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    html.mt-print-file #mt-file { --wg-ink: #000; --wg-soft: #475569; --wg-line: #d5d9df; --wg-well: #f1f3f5; --wg-blue: #2563eb; --wg-green: #059669; --wg-red: #dc2626; --wg-amber: #d97706; --wg-graphite: #475569; --wg-violet: #7c3aed; --mt-hw-disk: #1e293b; --mt-sheet: #fff; --theme-card-bg: #fff; --theme-text-color: #000; --theme-border-color: #d5d9df; position: static; display: block; width: auto; height: auto; padding: 0; overflow: visible; border: 0; border-radius: 0; background: #fff; box-shadow: none; color: #000; transition: none; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
     html.mt-print-file #mt-file .mt-fsec { break-inside: avoid; }
     /* section 6 can be longer than a page, so only each finding is kept together */
     html.mt-print-file #mt-file .mt-fsec.mt-inv { break-inside: auto; }

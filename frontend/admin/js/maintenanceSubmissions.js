@@ -27,7 +27,7 @@ const rf = {
     traces: new Map(), order: [], walls: {}, display: '', at: 0, atLocal: 0, seen: new Map(), fresh: [], loaded: false, failed: false,
     stageSeen: new Map(), stagePlays: [],
     all: false, busy: false, again: false, lastFetch: 0, stream: null, streamFailedAt: 0,
-    openId: null, openTrace: null, replay: null, closeTimer: 0, leaving: false, downOut: false, html: new WeakMap(), bound: false,
+    openId: null, openTrace: null, replay: null, leaving: false, downOut: false, html: new WeakMap(), bound: false,
     find: null, // "Find a sign off" while its list is in the sheet, also under a journey that was opened from it (maintenanceFind.js)
     asked: null, look: null, way: '', // the open journey: the question to the server, when its own answer was read, and how it was opened
     steps: false, // the four steps of the open journey are unfolded
@@ -295,8 +295,6 @@ function rfUnveil(dialog) {
 function rfShow(id, t, how, link) {
     const dialog = document.getElementById('mt-journey');
     if (!dialog) return;
-    clearTimeout(rf.closeTimer);
-    dialog.classList.remove('is-closing');
     rf.openId = id;
     rf.key = link;
     rf.place = null;
@@ -361,11 +359,8 @@ function rfClose() {
     if (!dialog || !dialog.open) return;
     if (rf.over) { rfOverClose(); return; } // the incident file over it goes first
     if (rf.find && rf.openId && !rf.replay && !rf.play) { rfFindBack(); return; }
-    clearTimeout(rf.closeTimer);
-    const end = () => { dialog.close(); rfClosed(); };
-    if (matchMedia('(prefers-reduced-motion: reduce)').matches) { end(); return; }
-    dialog.classList.add('is-closing');
-    rf.closeTimer = setTimeout(() => { if (dialog.open) end(); }, 150);
+    dialog.close();
+    rfClosed();
 }
 
 // the admin left the page or signed out: close at once, and leave the focus where it is
@@ -383,9 +378,8 @@ function rfLeave() {
 function rfClosed() {
     const dialog = document.getElementById('mt-journey');
     if ((!rf.openId && !rf.find) || dialog.open) return;
-    clearTimeout(rf.closeTimer);
     rfOverDrop();
-    dialog.classList.remove('is-closing', 'is-still');
+    dialog.classList.remove('is-still');
     const id = rf.openId, find = rf.find;
     rf.openId = null;
     rf.openTrace = null;

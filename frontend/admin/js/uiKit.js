@@ -292,6 +292,26 @@ function uiDropQuestions() {
 }
 window.addEventListener('hashchange', () => setTimeout(uiDropQuestions)); // after the page has opened what the address names
 
+// Closes a side panel. It counts as closed at once, and its words stay in it until it has left the screen (admin.css .ui-sidepanel)
+function uiPanelAway(panel) {
+    panel.hidden = true;
+    clearTimeout(panel.uiEmpty);
+    panel.uiEmpty = setTimeout(() => { if (panel.hidden) panel.innerHTML = ''; }, 200);
+}
+
+// A panel that closes takes the next press off nobody, so the second press of a double click on its X would land on what was under
+// it, and at the top right that is Logout. At the same place such a second press does nothing
+let uiLastPress = null;
+document.addEventListener('click', (event) => {
+    if (!event.detail) return; // pressed with the keyboard
+    const was = uiLastPress, panel = event.target.closest?.('.ui-sidepanel, .mt-file, .inc-drawer, .rf-sheet');
+    uiLastPress = { at: event.timeStamp, x: event.clientX, y: event.clientY, panel };
+    if (!was || !was.panel || event.timeStamp - was.at > 500 || Math.hypot(event.clientX - was.x, event.clientY - was.y) > 6) return;
+    if (was.panel.tagName === 'DIALOG' ? was.panel.open : !was.panel.hidden) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+}, true);
+
 // A key that is held down repeats. The press that opened a window must not press the button in it as well
 document.addEventListener('keydown', (event) => {
     if (event.repeat && event.key === 'Enter' && event.target.closest?.('dialog, .modal') && !event.target.closest('textarea')) event.preventDefault();

@@ -140,7 +140,8 @@ function openPage(key, side = null) {
         document: { getElementById: (id) => (id === `${key}-panel` ? side : /^archive-delete-panel$/.test(id) ? { hidden: true } : el(id)), querySelectorAll: () => [], querySelector: () => null, addEventListener() {} },
         fetch: (url) => new Promise((resolve, reject) => calls.push({ url, answer: (body, status = 200) => resolve({ ok: status < 400, status, json: async () => body }), fail: () => reject(new TypeError('Failed to fetch')) })),
         showNotification: (text) => notes.push(text), adminAiAllows: () => false, formatAnswer: (text) => text, closeArchiveDeletePanel() {}, compareValues: () => 0,
-        escapeHtmlSafe: (text) => String(text), uiIcon: () => '', updateEncryptionButtons() {}, updateArchiveEncryptionButtons() {}, updateArchiveSelectionCount() {}, deleteFeedback() {}
+        escapeHtmlSafe: (text) => String(text), uiIcon: () => '', updateEncryptionButtons() {}, updateArchiveEncryptionButtons() {}, updateArchiveSelectionCount() {}, deleteFeedback() {},
+        uiPanelAway(panel) { Object.assign(panel, { hidden: true, innerHTML: '' }); }
     });
     context.window = context;
     vm.runInContext(`let allFeedbackData = [], filteredFeedbackData = [], feedbackCurrentPage = 1, allArchiveData = [], filteredArchiveData = [], archiveCurrentPage = 1;

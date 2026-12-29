@@ -145,4 +145,76 @@ test('three speeds with a reason, and what leaves is quicker than what comes', (
     assert.equal(says('.mt-hw u', 'transition'), 'width var(--mo-panel) var(--mo-ease)');
     assert.match(frames.get('wg-pop'), /scale\(0\.95\)/, 'a menu does not grow out of nothing');
 });
+
+test('what stands over a page leaves quicker and over a shorter way than it came, from its real state', () => {
+    const START = '@starting-style ', px = (value) => Number(/translateX\((\d+)px\)/.exec(value)[1]);
+    const find = (part, inside) => styles.filter((r) => r.inside === inside && r.head.includes(part));
+    for (const part of ['.ui-sidepanel', '.mt-file', '.inc-drawer', '.rf-sheet']) {
+        const moves = (list) => list.map((r) => /transform: (translateX[^;]+);/.exec(r.body)).filter(Boolean).map((m) => px(m[1]));
+        const [into] = moves(find(part, START)), [away] = moves(find(part, '').filter((r) => /\[hidden\]|:not\(\[open\]\)/.test(r.head)));
+        assert.ok(into >= 28 && away > 0 && away * 2 < into, part + ' ' + into + ' ' + away);
+        const all = find(part, '');
+        assert.ok(all.some((r) => /transition: opacity .*display var\(--mo-panel\) allow-discrete/.test(r.body)), part + ' is seen until it is gone');
+        assert.ok(all.some((r) => /pointer-events: none; transition-duration: 0\.14s/.test(r.body)), part + ' is gone quickly and takes no press on its way');
+    }
+    assert.ok(styles.some((r) => r.inside === START && r.on.includes('.rf-sheet > .mt-file') && /opacity: 1/.test(r.body)), 'over the sheet of a sign off no word shines through');
+    assert.ok(styles.some((r) => r.inside === '@media print ' && r.head.includes('body *:not(#mt-file') && /transition: none !important/.test(r.body)), 'on paper nothing is on its way out');
+});
+
+test('a drawer is closed when it is told to, and not a moment later', () => {
+    for (const [file, name, extra] of [['incidents', 'closeIncidentSettings', { incidentsDrawerDirty: true }], ['hardware', 'closeHardwareSettings', { hardwareDrawerWaiting: true }], ['serverControl', 'closeScheduleHistory', {}]]) {
+        const drawer = { open: true, close() { this.open = false; }, classList: { contains: () => false, add() {} } };
+        const page = vm.createContext({ ...extra, HARDWARE_REDUCE_MOTION: false, window: { matchMedia: () => ({ matches: false }) }, setTimeout() {}, document: { getElementById: () => drawer } });
+        vm.runInContext(cutOut(script(file), 'function ' + name + '('), page);
+        page[name]();
+        assert.equal(drawer.open, false, name);
+        page[name]();
+        assert.equal(drawer.open, false, name + ' a second time');
+    }
+});
+
+test('a side panel keeps its words on its way out, and one that was opened again keeps the new ones', () => {
+    const timers = new Map();
+    const page = vm.createContext({ setTimeout: (fn) => { timers.set(timers.size + 1, fn); return timers.size; }, clearTimeout: (id) => timers.delete(id) });
+    vm.runInContext(cutOut(script('uiKit'), 'function uiPanelAway('), page);
+    const run = () => { const all = [...timers.values()]; timers.clear(); all.forEach((fn) => fn()); }, panel = { hidden: false, innerHTML: 'one' };
+    page.uiPanelAway(panel);
+    assert.deepEqual([panel.hidden, panel.innerHTML], [true, 'one']);
+    Object.assign(panel, { hidden: false, innerHTML: 'two' }); // opened again
+    run();
+    assert.equal(panel.innerHTML, 'two');
+    page.uiPanelAway(panel);
+    page.uiPanelAway(panel);
+    assert.equal(timers.size, 1);
+    run();
+    assert.equal(panel.innerHTML, '');
+});
+
+test('the second press of a double click on the X of a panel does not reach the button under it', () => {
+    let hear;
+    const source = script('uiKit'), at = source.indexOf('let uiLastPress');
+    const page = vm.createContext({ document: { addEventListener: (kind, fn) => { hear = fn; } } });
+    vm.runInContext(source.slice(at, source.indexOf('\n}, true);', at) + 10), page);
+    const drawer = { tagName: 'DIALOG', open: true }, file = { tagName: 'ASIDE', hidden: false };
+    let clock = 0;
+    const press = (panel, x, wait, detail = 1) => { let stopped = false; clock += wait; hear({ detail, timeStamp: clock, clientX: x, clientY: 40, target: { closest: () => panel }, preventDefault() {}, stopImmediatePropagation() { stopped = true; } }); return stopped; };
+    for (const [panel, shut, open] of [[drawer, () => { drawer.open = false; }, () => { drawer.open = true; }], [file, () => { file.hidden = true; }, () => { file.hidden = false; }]]) {
+        assert.equal(press(panel, 1400, 2000), false);
+        shut();
+        assert.equal(press(null, 1401, 150), true, 'at the same place');
+        assert.equal(press(null, 1401, 150), false, 'a third press is meant');
+        open();
+        press(panel, 1400, 2000); shut();
+        assert.equal(press(null, 1100, 60), false, 'another place counts at once');
+        open();
+        press(panel, 1400, 2000); shut();
+        assert.equal(press(null, 1400, 700), false, 'a later press is no double click');
+        open();
+        press(panel, 1400, 2000);
+        assert.equal(press(panel, 1400, 100), false, 'the panel is still there: both presses are for it');
+        shut();
+        assert.equal(press(null, 0, 5, 0), false, 'the keyboard never waits');
+        open();
+    }
+});
 // <Jun Kai end>
