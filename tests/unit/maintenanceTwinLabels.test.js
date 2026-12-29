@@ -142,7 +142,7 @@ function fitOf(cost, { compact = true, fits = () => true, wrong = () => 0, good 
         controls: { target: { copy() {} }, update() {} }
     });
     vm.runInContext(`${row('BACK')}\n${row('ROOM')}\n${fn('search')}\n${fn('fit')}\nfit();`, page);
-    return Object.assign(page.CAM, { lean: lean(), label });
+    return Object.assign(page.CAM, { lean: lean(), label, leanNow: lean, again: () => page.fit() });
 }
 
 test('the scene is drawn as large as its labels allow', () => {
@@ -172,6 +172,11 @@ test('the labels leave their extra line out where there is no room for it, so th
     // or the scene would be drawn much smaller; a little smaller is worth the values
     const far = (steps) => all((n, lean) => (lean || n >= steps ? 50 : 5000));
     assert.deepEqual([far(3).lean, far(3).n, far(4).lean, far(4).n], [false, 3, true, 0]);
+    // and it comes back when there is room again
+    let tight = true;
+    const later = all(() => 50, { good: (n, lean) => lean || !tight }), seen = [later.lean];
+    for (tight of [true, false]) { later.again(); seen.push(later.leanNow()); }
+    assert.deepEqual(seen, [true, true, false]);
     // without the line, and in a small stage that never shows it, there is nothing to leave out
     assert.equal(all(() => 50, { more: '[]', good: () => false }).lean, false);
     assert.equal(all(() => 50, { compact: true, good: () => false }).lean, false);
@@ -180,19 +185,24 @@ test('the labels leave their extra line out where there is no room for it, so th
 });
 
 test('a label that gets a lot longer or shorter fits the scene again, a small change does not', () => {
-    const fits = (w, h, fw = 100, fh = 40) => {
-        const L = { on: true, w, h, fw, fh }, late = [];
+    const pageOf = (w, h, fw = 100, fh = 40) => {
+        const L = { on: true, w, h, fw, fh }, late = new Map();
         const page = vm.createContext({
-            labelsEl: { getClientRects: () => [1] }, sizesDirty: true, measureSizes() {}, CAM: {}, LABELS: new Map(), rq: 0, fitW: 500, setTimeout: (f) => late.push(f), refit() { page.asked = page.fitW; },
-            arrange: () => ({ at: new Map() }), placeDots() {}, asked: null
+            labelsEl: { getClientRects: () => [1] }, sizesDirty: true, measureSizes() { page.sizesDirty = false; }, CAM: {}, LABELS: new Map(), fitW: 500,
+            setTimeout: (f, ms) => { late.set(late.size + 1, { f, ms }); return late.size; }, clearTimeout: (id) => { if (late.has(id)) late.get(id).off = true; }, refit() { page.asked = page.fitW; },
+            arrange: () => ({ at: new Map(), ok: page.good }), placeDots() {}, asked: null, good: true
         });
         page.LABELS.set('db', L);
         L.on = true; L.box = null; L.line = { style: {} };
-        vm.runInContext(fn('layout'), page);
+        vm.runInContext(`${row('CALM')}\nlet rq = 0;\n${fn('layout')}`, page);
         page.LABELS.values().next().value.box = { l: 0, t: 0, r: 1, b: 1 };
         Object.assign(L, { el: { style: {} }, route: { x: 0, y: 0, ex: 0, ey: 0 }, line: { style: {}, setAttribute() {} } });
+        return { page, L, waits: () => [...late.values()].filter((t) => !t.off), again: () => { page.sizesDirty = true; page.layout(); } };
+    };
+    const fits = (...sizes) => {
+        const { page, waits } = pageOf(...sizes);
         page.layout();
-        late.forEach((f) => f());
+        waits().forEach((t) => t.f());
         return page.asked === 0;
     };
     assert.equal(fits(110, 40), false, 'one more digit');
@@ -201,6 +211,24 @@ test('a label that gets a lot longer or shorter fits the scene again, a small ch
     assert.equal(fits(100, 58), true, 'one more line');
     assert.equal(fits(100, 22), true, 'one line less');
     assert.equal(fits(100, 40, -1, -1), true, 'a tablet that came back');
+    // while every label has a good place the scene waits until the labels rest, so a playback does not make it grow and shrink
+    const p = pageOf(130, 40);
+    p.again();
+    p.again();
+    assert.deepEqual(p.waits().map((t) => t.ms), [1000], 'each change starts the wait again');
+    // a frame of a turn changes no label, so it leaves the wait alone
+    const [wait] = p.waits();
+    p.page.layout();
+    assert.deepEqual(p.waits(), [wait]);
+    assert.equal(p.waits()[0], wait);
+    // no good place any more: at once
+    p.page.good = false;
+    p.again();
+    assert.deepEqual(p.waits().map((t) => t.ms), [0]);
+    // the label is as long as at the fit again: nothing to do
+    p.L.w = 100;
+    p.again();
+    assert.equal(p.waits().length, 0);
 });
 
 test('a label stays where it stood until another place is a lot better', () => {
@@ -221,7 +249,7 @@ test('a label stays where it stood until another place is a lot better', () => {
     assert.ok(place(b.page).at('own').b < own.t, 'it leaves a part it would cover');
     // each layout keeps the places for the next one, and a view that is fitted or eased back starts without them
     assert.match(fn('layout'), /L\.stood = p\.way;/);
-    assert.equal(code.match(/L\.stood = null/g).length, 3);
+    assert.equal(code.match(/L\.stood = null/g).length, 4);
 });
 
 test('the labels choose again from where all of them stand, not as if the others were gone', () => {
@@ -261,9 +289,37 @@ test('a line does not run under another label, and a label over a third of anoth
     assert.match(fn('readBodies'), /PARTS\[id\]\.ring \? \[PARTS\[id\]\.ring\]/);
 });
 
-test('a finger that moves up or down over the scene scrolls the page', () => {
-    // set after the mouse controls, which take every touch for themselves
-    assert.ok(code.indexOf("canvas.style.touchAction = 'pan-y';") > code.indexOf('new OrbitControls(camera, canvas)'));
+test('a finger that moves up or down scrolls the page over the card, and turns the scene in the larger view', () => {
+    // the mouse controls take every touch for themselves, so their own setting is cleared after them and the style sheet decides
+    assert.ok(code.indexOf("canvas.style.touchAction = '';") > code.indexOf('new OrbitControls(camera, canvas)'));
+    const touch = (selector) => [...css.matchAll(/^([^{}\n]+) \{ touch-action: ([^;]+); \}$/gm)].filter((m) => m[1] === selector).map((m) => m[2]);
+    assert.deepEqual([touch('#mt-twin-canvas'), touch('.mt-twin-large #mt-twin-canvas')], [['pan-y'], ['none']]);
+});
+
+test('the extra line is a name and its value, and no word on it is crossed out', () => {
+    const make = (tag) => ({ tag, kids: [], append(...k) { this.kids.push(...k); }, replaceChildren(...k) { this.kids = k; } }), el = make('div'), label = { key: 'db', el, more: '[]' };
+    let asked = 0;
+    const page = vm.createContext({ LABELS: new Map([['db', label]]), document: { createElement: make }, queueLayout: () => { asked += 1; } });
+    vm.runInContext(fn('setMore'), page);
+    page.setMore({ db: [['Answer', '9 ms'], ['Checked', '3:36 am']] });
+    const line = el.kids[0];
+    assert.deepEqual([line.tag, line.className, line.kids.map((k) => [k.tag, k.kids[0], k.kids[1].tag, k.kids[1].textContent])], ['span', 'more', [['span', 'Answer ', 'b', '9 ms'], ['span', 'Checked ', 'b', '3:36 am']]]);
+    // the same values again ask for no new places
+    page.setMore({ db: [['Answer', '9 ms'], ['Checked', '3:36 am']] });
+    assert.equal(asked, 1);
+    page.setMore(null);
+    assert.deepEqual([line.kids.length, asked], [0, 2]);
+});
+
+test('a hidden scene forgets the places of a turned view', () => {
+    const label = { stood: 'beside the turned part' }, seen = [];
+    const page = vm.createContext({
+        shown: true, clearDots() {}, clearTraces() {}, raf: 0, lastT: 0, easeRaf: 0, cancelAnimationFrame() {}, anims: new Set(), LABELS: new Map([['db', label]]), CAM: { az: 1, el: 2, d: 3, t: 4 },
+        place: () => seen.push(label.stood)
+    });
+    vm.runInContext(fn('hide'), page);
+    page.hide();
+    assert.deepEqual(seen, [null], 'before the view goes back to the fitted one');
 });
 
 test('the scene has the whole card behind its title row, and the row keeps its buttons', () => {

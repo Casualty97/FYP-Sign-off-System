@@ -1149,17 +1149,22 @@ function arrange(notes = noteBoxes(), kinds = KIND) {
     for (const [L, { p }] of keep.at) { L.box = p.box; L.route = p.line; }
     return keep;
 }
+// how long the labels keep their sizes before the scene is fitted to them, in ms
+const CALM = 1000;
 let rq = 0;
 function layout() {
     if (!labelsEl.getClientRects().length) { sizesDirty = true; return; }
-    if (sizesDirty) {
-        measureSizes();
-        // a label that is a lot longer or shorter than at the fit (another state, a tablet that came back) fits the scene again
-        if (CAM && [...LABELS.values()].some((L) => L.on && (L.fw < 0 || Math.abs(L.w - L.fw) > 24 || Math.abs(L.h - L.fh) > 4)) && !rq) {
-            rq = setTimeout(() => { rq = 0; fitW = 0; refit(); }, 0);
-        }
+    const measured = sizesDirty;
+    if (measured) measureSizes();
+    const got = arrange();
+    for (const [L, { p }] of got.at) L.stood = p.way;
+    // a label that is a lot longer or shorter than at the fit (another state, a tablet that came back) fits the scene again:
+    // at once when a label has no good place now, else when they rest, or a playback would make the scene grow and shrink
+    if (measured && CAM) {
+        clearTimeout(rq);
+        const other = [...LABELS.values()].some((L) => L.on && (L.fw < 0 || Math.abs(L.w - L.fw) > 24 || Math.abs(L.h - L.fh) > 4));
+        if (other) rq = setTimeout(() => { fitW = 0; refit(); }, got.ok ? CALM : 0);
     }
-    for (const [L, { p }] of arrange().at) L.stood = p.way;
     for (const L of LABELS.values()) {
         const b = L.on ? L.box : null;
         L.line.style.display = b ? '' : 'none';
@@ -1787,8 +1792,8 @@ controls.enableDamping = false;
 controls.enableZoom = false;
 controls.enablePan = false;
 controls.rotateSpeed = 0.45;
-// a finger that moves up or down scrolls the page, because on a phone the scene fills most of the screen; sideways it turns the scene
-canvas.style.touchAction = 'pan-y';
+// the controls keep every finger for the scene. In the card a finger that moves up or down scrolls the page, see admin.css
+canvas.style.touchAction = '';
 // the camera's matrix is only brought up to date when the scene is drawn, so it is updated here first, or the labels
 // and chips are placed from the view one drag step back and a chip can land on its own dot while the view turns.
 // A fast mouse sends several steps for one drawn frame, so the labels are placed once, just before that frame
@@ -1916,6 +1921,8 @@ export function hide() {
     easeRaf = 0;
     for (const a of anims) a(0, true);
     anims.clear();
+    // the places in a turned view are none to start from in the fitted one
+    for (const L of LABELS.values()) L.stood = null;
     if (CAM) place(CAM.az, CAM.el, CAM.d, CAM.t);
 }
 // model comes from maintenanceTwinPlan.model(): one entry per part with its state and its label texts, and cut when
