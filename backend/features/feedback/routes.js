@@ -76,7 +76,7 @@ const auth = require('../../core/auth');
 const { forLog, emailForLog } = require('../../core/log'); // <Jun Kai/> no line breaks from requests, emails masked
 const requestLimit = require('../../core/requestLimit'); // <Jun Kai/> request limits per address
 const answerLimit = require('../../core/answerLimit'); // <Jun Kai/> how long a sign off waits for MySQL
-const { plainName, insideUploads, isPngOrJpeg, isPicture } = require('../../core/photoFiles'); // <Jun Kai/> photo names from the kiosk are plain file names only
+const { plainName, insideUploads, isPngOrJpeg, isPicture, pageMadeMb } = require('../../core/photoFiles'); // <Jun Kai/> photo names from the kiosk are plain file names only
 const parametersConfigStore = require('../parameters/store');
 const { validateFeedbackSubmission } = require('./validationRules');
 const { analyzePledgeSentiment } = require('./pledgeSentiment');
@@ -460,10 +460,10 @@ router.post('/save-photo', requestLimit.kioskForms, (req, res) => {
         const parsedPhoto = parsePhotoDataUrl(photo);
         const buffer = Buffer.from(parsedPhoto.base64Data, 'base64');
         if (!isPngOrJpeg(buffer)) return res.status(400).json({ error: UNREADABLE }); // <Jun Kai/> the page sends PNG only
-        const maxBytes = (Number(validationRules.maxPhotoFileSizeMb) || 5) * 1024 * 1024;
-        if (buffer.length > maxBytes) {
-            return res.status(400).json({ error: `Photo exceeds ${validationRules.maxPhotoFileSizeMb || 5}MB limit` });
-        }
+        // <Jun Kai start>
+        const maxMb = pageMadeMb(validationRules);
+        if (buffer.length > maxMb * 1024 * 1024) return res.status(400).json({ error: `Photo exceeds ${maxMb}MB limit` });
+        // <Jun Kai end>
 
         // Generate filename with user name, device, and timestamp
         const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
@@ -542,7 +542,7 @@ router.post('/save-processed-photo', requestLimit.kioskForms, async (req, res) =
 
         const maxBytes = mimeType === 'image/gif'
             ? Math.max(configuredMaxBytes, 15 * 1024 * 1024)
-            : configuredMaxBytes; // Allow email-friendly animated boomerang GIFs - changes made by nick
+            : pageMadeMb(validationRules) * 1024 * 1024; // <Jun Kai/> Allow email-friendly animated boomerang GIFs - changes made by nick
         if (buffer.length > maxBytes) {
             const limitMb = Math.round(maxBytes / (1024 * 1024));
             return res.status(400).json({ error: `Processed photo exceeds ${limitMb}MB limit` });
