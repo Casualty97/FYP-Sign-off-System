@@ -154,6 +154,11 @@ test('one that can be such a visitor is told as "at most", and nothing is told w
     for (const maybe of [later(2, 'a-9?'), later(2, null), later(2, 'b-1'), later(2, 'a-9', U)]) assert.equal(ends([...five('a-1', F), ...five('a-2', F), maybe]), 'were saved, and at most 1 got through in the hour after it ended (10 tries).');
     // never more than there are left: one of the two is sure, and three can be the other one
     assert.equal(ends([...five('a-1', F), ...five('a-2', F), later(1, 'a-1'), later(2, 'a-7?'), later(3, 'a-8?'), later(4, null)]), 'were saved, but 1 to 2 got through in the hour after it ended (10 tries).');
+    // two starts of the server in the incident: another number of one of them can be the visitor of the other
+    assert.equal(ends([...five('a-1', F), ...five('b-1', F), later(2, 'b-9')]), 'were saved, and at most 1 of the visitors got through in the hour after it ended (at most 2 visitors).');
+    // the same number is counted once, and one that came in while it was open is one of the first count
+    assert.equal(ends([...five('a-1', F), ...five('a-2?', F), later(2, 'a-2?')]), 'were saved, but 1 of the visitors got through in the hour after it ended (at most 2 visitors).');
+    assert.equal(ends([...five('a-1', F), row(END - SEC, 'a-2?', S, { committed_at: new Date(END + 5 * SEC) })]), 'was saved (at most 2 visitors).');
     // saved without a row, also in the second in which it ended
     assert.equal(ends(five('a-1', F), { saved: [alone(END + 5 * MIN)] }), 'were saved, and at most 1 got through in the hour after it ended (5 tries).');
     assert.match(ends(five('a-1', F), { saved: [{ id: 9002, t: END }], incident: { resolved_at: new Date(END + 300).toISOString() } }), /^were saved, and at most 1 of the visitors got through in the hour after it ended \(/);
@@ -175,6 +180,12 @@ test('the words fit to the time that has passed since the end', () => {
     assert.match(at(END + 12 * MIN)[0], / were saved, but it got through in the 12 min after it ended so far\.$/);
     // the read of that hour reached its limit, so it can be more
     assert.match(at(NOW, { afterCut: END + 30 * MIN })[0], / were saved, but it got through in the hour after it ended\.$/);
+    // the saved feedback of that hour could not be read, or the database was down again in it
+    const two = [...rows('a-1', F, F), ...rows('a-2', F), row(END + 20 * SEC, 'a-1', S)];
+    for (const gone of [{ saved: null }, { health: [{ key: 'database', status: 'down', t: END + 30 * MIN }] }]) {
+        assert.match(at(NOW, { journeys: two, ...gone })[0], / saved, but at least 1 got through in the hour after it ended \(3 tries\)\.$/);
+        assert.deepEqual(at(NOW, { journeys: [...two.slice(0, 3), row(END + 20 * SEC, null, S)], ...gone })[1].during.later, { sure: 0, most: 1, all: false });
+    }
     // an outage whose end nobody saw
     const [, r] = at(NOW); r.after.endKnown = false;
     assert.match(words.during(r, ctx).lead, / were saved, but it got through in the hour after the last failed check\.$/);
