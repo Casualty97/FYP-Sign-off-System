@@ -191,6 +191,7 @@ test('error lines that only say that the database did not answer are left out fo
     // another fault in the same minutes keeps its lines
     for (const message of ['TypeError: x is not a function', 'connect ECONNREFUSED 127.0.0.1:3000', 'connect ETIMEDOUT 142.250.1.108:587', 'getaddrinfo ENOTFOUND smtp.gmail.com', 'ER_NO_SUCH_TABLE: Table does not exist', 'read ECONNRESET'])
         assert.equal(left([line(100, message)], outage), 1, message);
+    for (const code of ['ENOTFOUND', 'EAI_AGAIN', 'ETIMEDOUT']) assert.equal(left([{ ...line(100, `Mail login failed: getaddrinfo ${code} smtp.gmail.com`), code }], outage), 1, 'the mail server, ' + code);
     // the mail server gives the same codes, with no address in the line: how the line begins says whose it is, also in a hiccup
     const mail = (ago) => ({ ...line(ago, '❌ Failed to send email: Error: read ECONNRESET'), code: 'ECONNRESET' });
     assert.deepEqual([left([mail(100)], outage), left([mail(12), mail(8), mail(4)])], [1, 3]);

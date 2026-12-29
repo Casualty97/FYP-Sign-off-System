@@ -39,6 +39,12 @@ test('a database that came and went, or still does, says how often and how long 
     assert.match(said(row(one(over, until))).flag, /^database came and went until .+: it did not answer 7 times, about 3 min together$/);
 });
 
+test('an outage that went on after a pause of the checks, and whose end is not on record, has no length', () => {
+    const label = (stillDown) => said(ended(10 * MIN, { detector: 'services', kind: 'down', subject: 'database', title: 'Database down', closing: { reason: null, stillDown } })).page.run('miEnding(inc)[1]');
+    assert.equal(label(null), 'Closed after 50 min');
+    assert.equal(label({ since: iso(NOW - 60 * MIN), pauses: [[iso(NOW - 40 * MIN), iso(NOW - 30 * MIN)]] }), 'Closed');
+});
+
 test('photos that cannot be saved stop only the visitors who took one', () => {
     const file = (state) => said(row({ subject: 'save', title: 'Photos cannot be saved (2 checks in a row)', evidence: { state, runs: 2, summary: 'x' } })), save = (state) => file(state).effect;
     assert.deepEqual([file('warn').part, file('down').part], ['pc', 'database']);
