@@ -13,6 +13,7 @@ const VISITOR_TEXTS = '#pledge-preview-category, #pledge-preview-text, #pledge-p
 // The language and the bear's voice stay: they belong to the screen, not to a visitor.
 function clearVisitor() {
     if (document.body.classList.contains('submitting-feedback')) endSending(); // the sign off never got an answer
+    window.visitMark = newMark();
     leaveCamera();
     stopBoomerangPreview();
     userData = { selectedFaceAccessory: 'none' };
@@ -77,10 +78,20 @@ function selectFirstFrame() {
     (frames.find((frame) => frame.dataset.themeId === chosen) || frames[0])?.onclick();
 }
 
+// When the answer of the server gets lost on the way, the visitor taps Submit again, and the server knows by this mark that
+// it is the same sign off (feedback/openSignOffs.js). Each page that opens gets a new one: while the last check stays open
+// nothing of the sign off can change, and who goes Back can change it. It is random and says nothing about the visitor.
+const newMark = () => (window.crypto ? Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('') : undefined);
+
+// A second mark stays the same from the start page until the page goes back there (clearVisitor), so the server can count five
+// tries of one visitor as one (trace/visitNumbers.js).
+window.visitMark = newMark();
+
 // showFlowPage() (flowPages.js) calls this before it opens a page.
 function pageOpens(pageId) {
     // a framed photo that the page before still makes finds nobody (`mine` in overlays.js); finalSubmit() goes on after its page
     if (pageId !== 'thankyou-page') userData = { ...userData };
+    window.signOffMark = newMark();
     leaveCamera(); // the camera page opens it again by itself
     // "Continue Without a Photo": a photo that was picked before, or is still being checked, is not sent
     if (pageId === 'confirmation-page' && userData.photoSkipped) emptyUploadPage();

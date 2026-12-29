@@ -37,6 +37,7 @@ function cleanSignOff(body) {
     const refuse = (field, message) => errors.push({ field, message });
     body.device = shortText(body.device);
     body.theme = shortText(body.theme);
+    for (const mark of ['signOffMark', 'visitMark']) if (typeof body[mark] !== 'string' || !/^[0-9a-f]{32}$/.test(body[mark])) body[mark] = ''; // nextVisitor.js makes them
     if (!isRecord(body.userData)) body.userData = {};
     const userData = body.userData;
 

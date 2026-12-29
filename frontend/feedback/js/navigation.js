@@ -182,7 +182,8 @@ function finalSubmit() {
                 userData: userData,
                 device: currentDevice,
                 theme: selectedTheme,
-                retention: LONG_TERM_RETENTION
+                retention: LONG_TERM_RETENTION,
+                signOffMark: window.signOffMark, visitMark: window.visitMark // <Jun Kai/> nextVisitor.js
             })
         });
     }).then(response => response.json())

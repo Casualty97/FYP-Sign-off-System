@@ -8,7 +8,7 @@
 const { isNumber } = require('../../core/settingsFile');
 
 const PHOTO_FORMATS = ['jpg', 'jpeg', 'png', 'webp'];
-const PHOTO_MB = 5; // a photo in its frame, as the page makes it (PNG, 1920 x 1080), had up to 4.2 MB with the grain of a camera
+const PHOTO_MB = 5; // the page makes pictures of up to 8.4 MB, and the server takes twice the setting (pageMadeMb in core/photoFiles.js)
 const NAME_MIN = 2; // many names have two letters (Li, Ng), and the page and the server count only the letters
 const isText = (value) => typeof value === 'string';
 const formats = (value) => [...new Set((Array.isArray(value) ? value.filter(isText) : isText(value) ? value.split(',') : [])
@@ -26,7 +26,7 @@ const CHECKS = [
     },
     {
         keys: ['maxPhotoFileSizeMb'], wrong: (rules) => number(rules.maxPhotoFileSizeMb, PHOTO_MB) < PHOTO_MB,
-        why: () => `the largest photo size (step 6, Photo) is below ${PHOTO_MB} MB. A photo that the kiosk takes can have more than 4 MB, so it would refuse its own photos. Enter ${PHOTO_MB} or more.`
+        why: () => `the largest photo size (step 6, Photo) is below ${PHOTO_MB} MB. The visitor page makes pictures of up to 8.4 MB, and the kiosk takes them up to twice the size that is set here, so it would refuse its own photos. Enter ${PHOTO_MB} or more.`
     },
     {
         keys: ['nameMinLength'], wrong: (rules) => number(rules.nameMinLength, 0) > NAME_MIN,
