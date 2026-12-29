@@ -2070,7 +2070,7 @@ window.addEventListener('admin-color-scheme', () => {
 function themePreviewCaption(name) {
     return document.documentElement.dataset.theme === 'dark'
         ? `${name}. In dark mode only the button colour shows here. Switch to light mode to see more of the colours.`
-        : `${name}. Changes show here before you save, except fields marked "Not in the preview". Colours that are hard to read can be left out.`;
+        : `${name}. Changes show here before you save. Fields marked "Not in the preview" do not. Colours that are hard to read can be left out.`;
 }
 
 // Apply theme settings to the actual page using CSS selectors

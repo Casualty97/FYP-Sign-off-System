@@ -88,7 +88,7 @@ test('the line below the title of the sample has the colour that the page gives 
 test('the words of the preview: the name of today, and a caption that promises no more than the sample shows', async () => {
     const { tab, root } = await sample(), html = read('admin.html'), caption = () => tab.run("themePreviewCaption('Admin Overall Theme')");
     assert.equal(/id="theme-preview-for">([^<]*)</.exec(html)[1], caption());
-    assert.match(caption(), new RegExp(`Changes show here before you save, except fields marked "${NOTE}"\\. Colours that are hard to read can be left out\\.$`));
+    assert.match(caption(), new RegExp(`Changes show here before you save\\. Fields marked "${NOTE}" do not\\. Colours that are hard to read can be left out\\.$`));
     root.theme = 'dark';
     assert.match(caption(), /only the button colour shows here\. Switch to light mode to see more of the colours\.$/);
     const name = /theme-preview-header"><span>([^<]*)</.exec(html)[1];
@@ -100,6 +100,10 @@ test('the preview can stay in view: the page area is no scroll container while t
     const css = read('admin.css');
     assert.match(css, /^\.page-content:has\(> #theme-settings-page\.active\) \{ overflow: visible; \}$/m);
     assert.match(css, /^\.theme-preview-card \{ position: sticky; top: 16px; \}$/m);
+    // the look of the small card in the sample does not reach the card around it, which has the same class name
+    const rules = [...css.matchAll(/^ *([^{}\n]*\.theme-preview-card) \{([^}]*)\}/gm)].filter(([, , body]) => /background|border|padding|margin/.test(body));
+    assert.deepEqual(rules.map(([, selector]) => selector), ['.theme-preview-page > .theme-preview-card']);
+    assert.match(read('admin.html'), /<div class="ui-card theme-preview-card">/);
     assert.match(css, /@media \(max-width: 1100px\) \{\s*\.theme-layout \{ grid-template-columns: 1fr; \}\s*\.theme-preview-card \{ position: static; order: -1; \}/);
 });
 // <Jun Kai end>

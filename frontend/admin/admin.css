@@ -9121,7 +9121,8 @@ html[data-theme="dark"] .theme-row-dots span { box-shadow: inset 0 0 0 1px rgba(
 .theme-preview-title { font-size: 13px; font-weight: 700; color: var(--preview-title, var(--preview-heading)); }
 .theme-preview-text { margin-top: 2px; color: var(--preview-text); line-height: 1.4; }
 .theme-preview-page > .theme-preview-text { color: var(--preview-sub); }
-.theme-preview-card { margin-top: 10px; padding: 10px; border: 1px solid var(--preview-border); border-radius: 8px; background: var(--preview-card-bg); }
+/* only the small card of the sample: the card around it has the same class name and keeps the look of every card */
+.theme-preview-page > .theme-preview-card { margin-top: 10px; padding: 10px; border: 1px solid var(--preview-border); border-radius: 8px; background: var(--preview-card-bg); }
 .theme-preview-card-title { font-weight: 700; color: var(--preview-heading); }
 .theme-preview-buttons { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .theme-preview-btn { padding: 4px 8px; border-radius: 6px; background: var(--preview-btn-bg); color: var(--preview-btn-text); font-weight: 600; }
