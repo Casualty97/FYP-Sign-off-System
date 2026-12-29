@@ -1,5 +1,9 @@
 // Owner: Role 3, Jun Kai.
 // Small UI helpers shared by the admin page scripts: monochrome SVG icons and status pills (no emoji in the UI).
+
+// a graph is simply there for somebody who asked the computer for less motion, it does not grow
+if (typeof Chart !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches) Chart.defaults.animation = false;
+
 const UI_ICON_PATHS = {
     grid: '<rect x="3" y="3" width="7" height="7"></rect><rect x="14" y="3" width="7" height="7"></rect><rect x="14" y="14" width="7" height="7"></rect><rect x="3" y="14" width="7" height="7"></rect>',
     message: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path>',

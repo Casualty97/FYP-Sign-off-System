@@ -100,4 +100,26 @@ test('one request checks all five steps, so one ring in the button turns and eve
     assert.deepEqual(styles.filter((r) => r.on.some((s) => /\.mt-(step|node)\.is-busy/.test(s))).map((r) => r.head), []);
     assert.equal(script('maintenance').split("toggle('is-busy'").length - 1, 1, 'only the button is marked');
 });
+
+const LESS = '@media (prefers-reduced-motion: reduce) ';
+test('with less motion nothing moves, whatever rule or script asks for it', () => {
+    const all = styles.filter((r) => r.inside === LESS && /animation: none !important; transition: none !important;/.test(r.body));
+    assert.equal(all.length, 1);
+    for (const part of ['', '::before', '::after', '::backdrop']) assert.match(all[0].head, new RegExp('body :not\\([^)]*\\)' + part + '(,|$)'), part || 'the elements');
+    // the pages of teammates are left as they are
+    for (const page of ['tree-adjustment', 'asset', 'pulse']) assert.equal(all[0].head.split('#' + page + '-page *').length - 1, 4, page);
+    assert.equal(says('.mt-bar', 'visibility', LESS), 'hidden');
+    const files = fs.readdirSync(path.join(__dirname, '..', '..', 'frontend', 'admin', 'js')).filter((f) => f.endsWith('.js')).map((f) => f.slice(0, -3));
+    const smooth = files.flatMap((f) => script(f).split('\n').filter((l) => /behavior: /.test(l)).map((l) => f + ': ' + l.trim()));
+    assert.ok(smooth.length > 4, smooth.length + ' places scroll to something');
+    assert.deepEqual(smooth.filter((l) => /behavior: *'smooth'/.test(l)), []);
+});
+
+test('a graph is simply there for somebody who asked for less motion', () => {
+    for (const less of [true, false]) {
+        const page = vm.createContext({ Chart: { defaults: { animation: {} } }, matchMedia: () => ({ matches: less }) });
+        vm.runInContext(script('uiKit').match(/^if \(typeof Chart .*$/m)[0], page);
+        assert.equal(page.Chart.defaults.animation === false, less);
+    }
+});
 // <Jun Kai end>

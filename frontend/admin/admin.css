@@ -7172,6 +7172,21 @@ input:checked + .slider:before {
 /* ==================== UI KIT (Role 3 pages: operating hours, system health, hardware) ==================== */
 /* Calm, institutional look: 1px borders, 12px radius, one accent, status as dots, no emoji. */
 
+/* <Jun Kai start> what moves: one curve (a quick start and a soft end) and three speeds, for the answer to a press, for something
+   small like a switch or a menu, and for a panel or a sheet */
+:root { --mo-ease: cubic-bezier(0.23, 1, 0.32, 1); --mo-press: 0.1s; --mo-small: 0.16s; --mo-panel: 0.24s; }
+/* for somebody who asked the computer for less motion everything is simply there, also what a script moves. A ring that turns stands
+   still beside its word. Left out: the pages of the tree, the assets and the pulse, and the line under a scrolled sheet, which only
+   follows the wheel */
+@media (prefers-reduced-motion: reduce) {
+    body :not(#tree-adjustment-page, #tree-adjustment-page *, #asset-page, #asset-page *, #pulse-page, #pulse-page *, .rf-top),
+    body :not(#tree-adjustment-page *, #asset-page *, #pulse-page *)::before, body :not(#tree-adjustment-page *, #asset-page *, #pulse-page *)::after,
+    body :not(#tree-adjustment-page *, #asset-page *, #pulse-page *)::backdrop { animation: none !important; transition: none !important; }
+    /* the bar of a running fix only fills, and the sentence above it says the same */
+    .mt-bar { visibility: hidden; }
+}
+/* <Jun Kai end> */
+
 .nav-icon { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; opacity: 0.85; flex-shrink: 0; }
 .nav-icon svg { width: 18px; height: 18px; }
 .nav-item.active .nav-icon { opacity: 1; }

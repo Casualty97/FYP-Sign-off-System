@@ -183,7 +183,7 @@ function flashPolicy(id) {
     row.classList.remove('is-new');
     row.getBoundingClientRect();
     row.classList.add('is-new');
-    row.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    row.scrollIntoView({ block: 'nearest', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
 }
 
 function policyRows(ol) {
