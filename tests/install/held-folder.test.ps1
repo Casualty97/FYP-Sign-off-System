@@ -71,7 +71,7 @@ try {
 
     New-Folder; $FolderWait = 120
     Copy-Item -LiteralPath "$env:SystemRoot\System32\ping.exe" -Destination "$from\node.exe"
-    $p = Start-Program "$from\node.exe" '-n 9 127.0.0.1'
+    $p = Start-Program "$from\node.exe" '-n 20 127.0.0.1'
     $running = $null
     $end = Invoke-Move -Used { if ($null -eq $running) { $script:running = -not $p.HasExited } }
     Test-That 'a program of the kiosk that still runs in the folder: Windows would allow the rename, but it waits for the end' ($end -eq 'moved' -and $running -and $p.HasExited -and $p.ExitTime -le (Get-Date) -and $seconds -gt 4 -and "$said" -like "*node.exe of the kiosk still runs in it (process $($p.Id))*") "$end after $seconds s, $said"
@@ -92,6 +92,11 @@ try {
     $end = Invoke-Move { param($Try) [void]$rounds.Add($Try); if ($Try -eq 2) { $open.Dispose() } }
     Test-That 'what the caller wants done between two tries is done after each one that failed' ($end -eq 'moved' -and "$rounds" -eq '1 2') "$end, after the tries $rounds"
     $open.Dispose()
+
+    New-Folder; $FolderWait = 10; $rounds.Clear()
+    $open = [IO.File]::Open("$from\package.json", 'Open', 'Read', 'None')
+    $end = Invoke-Move { param($Try) [void]$rounds.Add($Try); Start-Sleep -Seconds 4 }; $open.Dispose()
+    Test-That 'a slow step between two tries does not make the whole wait longer' ($end -like 'could not move*' -and $rounds.Count -ge 1 -and $rounds.Count -le 3) "$seconds s, after the tries $rounds"
 
     New-Folder; $FolderWait = 120; $sleeps = 0
     $p = Start-Holder "$from\package.json" 60
