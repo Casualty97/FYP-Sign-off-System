@@ -686,13 +686,14 @@ test('a save keeps trying while the other server reads the file, and gives up wi
     const file = at('any.json');
     fs.writeFileSync(file, '{"v":0}');
     const real = fs.renameSync;
-    let refusals = 30;
-    const rename = t.mock.method(fs, 'renameSync', (from, to) => {
-        if (refusals-- > 0) throw Object.assign(new Error('EPERM: operation not permitted, rename'), { code: 'EPERM' });
+    let refusals = 30, tries = 0; // a try that Windows itself refuses is not counted
+    t.mock.method(fs, 'renameSync', (from, to) => {
+        if (refusals > 0) { refusals--; tries++; throw Object.assign(new Error('EPERM: operation not permitted, rename'), { code: 'EPERM' }); }
         real(from, to);
+        tries++;
     });
     writeJsonAtomic(file, { v: 1 });
-    assert.equal(rename.mock.callCount(), 31);
+    assert.equal(tries, 31);
     assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), { v: 1 });
     refusals = Infinity;
     const started = Date.now();
@@ -708,7 +709,8 @@ test('a settings save is on the disk before it takes the place of the old file',
     const realWrite = fs.writeFileSync;
     const realRename = fs.renameSync;
     t.mock.method(fs, 'writeFileSync', (file, data, options) => { steps.push([path.basename(String(file)).replace(/\d+/g, 'N'), options.flush, options.mode]); realWrite(file, data, options); });
-    t.mock.method(fs, 'renameSync', (from, to) => { steps.push(['rename', path.basename(to)]); realRename(from, to); });
+    // Windows can refuse it for a moment, for example while a virus scanner has the file open. The save then tries again, so only the one that worked counts
+    t.mock.method(fs, 'renameSync', (from, to) => { realRename(from, to); steps.push(['rename', path.basename(to)]); });
     realWrite(at(PARAMS.name), '{"cut');
     await quiet(() => PARAMS.save('New'));
     // the copy is for this account only: it can hold a login (Windows ignores the mode, the folder's own rights count there)

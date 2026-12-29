@@ -7,6 +7,7 @@
 // <Jun Kai start>
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { until } = require('./helpers/until');
 const Module = require('module');
 const express = require('express');
 
@@ -54,13 +55,6 @@ const traceStore = require('../../backend/features/trace/traceStore');
 const { createTracer, outcomeFor } = require('../../backend/features/trace/submissionTrace');
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
-async function waitFor(check, ms = 3000) {
-    const until = Date.now() + ms;
-    while (!check()) {
-        if (Date.now() > until) throw new Error('timed out');
-        await new Promise((resolve) => setTimeout(resolve, 5));
-    }
-}
 function deferred() {
     let resolve;
     const promise = new Promise((done) => { resolve = done; });
@@ -288,7 +282,7 @@ test('submissions that overlap each get their own steps and feedback id, whateve
         const res = await post(app.url, body);
         return { device: body.device, status: res.status, json: await res.json() };
     }));
-    await waitFor(() => store.rows.length === SAVES + 2);
+    await until(() => store.rows.length === SAVES + 2);
     await settle();
     const rowOf = (device) => store.rows.filter((row) => row.source === device);
     const saved = replies.filter((reply) => reply.device.startsWith('t'));
@@ -335,7 +329,7 @@ test('a tablet that leaves while its submission waits: the save still counts whe
     controller.abort();
     await left.promise;
     hold.resolve();
-    await waitFor(() => store.rows.length === 1);
+    await until(() => store.rows.length === 1);
     assert.equal(await reply, 'aborted');
     const [row] = store.rows;
     assert.equal(row.outcome, 'client_gone');
@@ -358,7 +352,7 @@ test('a tablet that leaves while its submission waits: the row is written after 
     await atGate.promise;
     controller.abort();
     await left.promise;
-    await waitFor(() => store.rows.length === 1);
+    await until(() => store.rows.length === 1);
     const row = { ...store.rows[0] };
     assert.equal(row.outcome, 'client_gone');
     assert.equal(row.feedbackId, null, 'not saved yet when the wait ran out');
@@ -384,11 +378,11 @@ test('a save that ends after the wait for a tablet that left is put right as sav
     await atGate.promise;
     controller.abort();
     await left.promise;
-    await waitFor(() => store.rows.length === 1);
+    await until(() => store.rows.length === 1);
     assert.equal(store.lates.length, 0, 'nothing to put right before the save ends');
     hold.resolve();
     await done.promise;
-    await waitFor(() => store.lates.length === 1);
+    await until(() => store.lates.length === 1);
     await settle();
     const [first] = store.rows;
     const [late] = store.lates;
@@ -417,7 +411,7 @@ test('a trace store that throws or rejects never reaches the submission', async 
             const res = await post(app.url, { device: 'store' });
             assert.equal(res.status, 200, code);
             assert.equal((await res.json()).success, true, code);
-            await waitFor(() => warn.mock.calls.some((call) => String(call.arguments[0]).includes(code)));
+            await until(() => warn.mock.calls.some((call) => String(call.arguments[0]).includes(code)));
         } finally {
             await app.close();
         }
@@ -456,7 +450,7 @@ test('SIGNOFF_TRACE=off records nothing and leaves no trace for the save code to
     assert.equal(found[0], null);
     process.env.SIGNOFF_TRACE = '';
     assert.equal((await post(app.url, { device: 'on' })).status, 200);
-    await waitFor(() => store.rows.length === 1);
+    await until(() => store.rows.length === 1);
     assert.notEqual(found[1], null, 'the same server records again once it is switched back on');
 });
 

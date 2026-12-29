@@ -7,6 +7,7 @@
 // <Jun Kai start>
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { until } = require('./helpers/until');
 const { EventEmitter } = require('events');
 const { AsyncResource } = require('async_hooks');
 const { NOT_ANSWERING } = require('../../backend/core/dbErrors');
@@ -643,18 +644,11 @@ function guarded(t, my, connectionLimit) {
     const inRound = (sql, then) => outcome((done) => { page.round(() => new Promise(() => { pool.query(sql, then ? () => then(done) : done); })); });
     return { pool, page, inRound };
 }
-// starts one statement and keeps what comes back; wait() gives up after 5 seconds, so a test never hangs with it
+// starts one statement and keeps what comes back; wait() gives up in the end, so a test never hangs with it
 function outcome(start) {
     const back = [];
-    let tell;
-    const came = new Promise((resolve) => { tell = resolve; });
-    start((...answer) => { back.push(answer); tell(); });
-    back.wait = async () => {
-        let limit;
-        await Promise.race([came, new Promise((resolve) => { limit = setTimeout(resolve, 5000); })]);
-        clearTimeout(limit);
-        return back;
-    };
+    start((...answer) => { back.push(answer); });
+    back.wait = async () => { await until(() => back.length); return back; };
     return back;
 }
 const rowsOf = (back) => { assert.equal(back.length, 1, 'no answer came'); assert.equal(back[0][0], null); return back[0][1].map((row) => row.said); };
@@ -709,7 +703,7 @@ test('the real pool: a write of a round that MySQL does not end is given up as h
     assert.deepEqual(rowsOf(await outside.wait()), ['INSERT INTO t VALUES (4)']);
     // MySQL ends the first write: its late answer is dropped, and statements of a round are sent again
     my.finish();
-    for (const end = Date.now() + 5000; (await page.late()) !== null; await sleep(10)) assert.ok(Date.now() < end, 'the write is still counted as out');
+    await until(async () => (await page.late()) === null); // the write is not counted as out any more
     assert.deepEqual(rowsOf(await inRound('INSERT INTO t VALUES (6)').wait()), ['INSERT INTO t VALUES (6)']);
 });
 
@@ -732,7 +726,7 @@ test('the real pool: every connection in use is told as held, and a MySQL that t
     my.wake();
     my.finish();
     await Promise.all(busy.map((one) => one.wait()));
-    for (const end = Date.now() + 5000; (await page.late()) !== null; await sleep(10)) assert.ok(Date.now() < end, 'the read is still counted as out');
+    await until(async () => (await page.late()) === null); // the read is not counted as out any more
     assert.deepEqual(rowsOf(await inRound('SELECT 4').wait()), ['SELECT 4']);
 });
 
@@ -757,6 +751,6 @@ test('db.js: round() and late() use the one guard that guardReads() hands out, a
     assert.deepEqual([...plain], [], 'it is not given up');
     my.finish();
     assert.equal((await plain.wait())[0][0], null);
-    for (const end = Date.now() + 5000; (await db.late()) !== null; await sleep(10)) assert.ok(Date.now() < end, 'the write is still counted as out');
+    await until(async () => (await db.late()) === null); // the write is not counted as out any more
 });
 // <Jun Kai end>
