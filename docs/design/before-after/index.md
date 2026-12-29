@@ -808,3 +808,63 @@ Phone 390 x 844, dark
 Phone 390 x 844, light
 
 ![17. The Dashboard in a narrow window. Disk forecast. Phone 390 x 844, light. Today left, new right](17-dashboard-in-a-narrow-window/disk-forecast/390-light.jpg)
+
+## 18. The names of the small cards
+
+When the newest numbers cannot be read, a card says from when its numbers are. In the small cards of the Dashboard that label pushed the name away, so nobody could tell which number it was. Now the same label stands under the name. In a narrow card the icon stands small beside the name.
+
+**The comparison:** The new page was preferred in all 10 pictures that differ. At 1920 px the two are the same. The price: in a small "Feedback breakdown" card the ring is a little smaller.
+
+**The branch:** `look/old-numbers-keep-their-name`
+
+### The Dashboard as it is set up at first
+
+Window 1920 x 1080, light
+
+![18. The names of the small cards. The Dashboard as it is set up at first. Window 1920 x 1080, light. Today left, new right](18-names-of-small-cards/first-dashboard/1920-light.jpg)
+
+Window 1920 x 1080, dark
+
+![18. The names of the small cards. The Dashboard as it is set up at first. Window 1920 x 1080, dark. Today left, new right](18-names-of-small-cards/first-dashboard/1920-dark.jpg)
+
+Window 1440 x 900, light
+
+![18. The names of the small cards. The Dashboard as it is set up at first. Window 1440 x 900, light. Today left, new right](18-names-of-small-cards/first-dashboard/1440-light.jpg)
+
+Window 1440 x 900, dark
+
+![18. The names of the small cards. The Dashboard as it is set up at first. Window 1440 x 900, dark. Today left, new right](18-names-of-small-cards/first-dashboard/1440-dark.jpg)
+
+Window 1024 x 700, light
+
+![18. The names of the small cards. The Dashboard as it is set up at first. Window 1024 x 700, light. Today left, new right](18-names-of-small-cards/first-dashboard/1024-light.jpg)
+
+Window 1024 x 700, dark
+
+![18. The names of the small cards. The Dashboard as it is set up at first. Window 1024 x 700, dark. Today left, new right](18-names-of-small-cards/first-dashboard/1024-dark.jpg)
+
+Phone 390 x 844, dark
+
+![18. The names of the small cards. The Dashboard as it is set up at first. Phone 390 x 844, dark. Today left, new right](18-names-of-small-cards/first-dashboard/390-dark.jpg)
+
+Phone 390 x 844, light
+
+![18. The names of the small cards. The Dashboard as it is set up at first. Phone 390 x 844, light. Today left, new right](18-names-of-small-cards/first-dashboard/390-light.jpg)
+
+### All small cards
+
+Window 1440 x 900, light
+
+![18. The names of the small cards. All small cards. Window 1440 x 900, light. Today left, new right](18-names-of-small-cards/all-small-cards/1440-light.jpg)
+
+Window 1024 x 700, dark
+
+![18. The names of the small cards. All small cards. Window 1024 x 700, dark. Today left, new right](18-names-of-small-cards/all-small-cards/1024-dark.jpg)
+
+Window 1366 x 768, light
+
+![18. The names of the small cards. All small cards. Window 1366 x 768, light. Today left, new right](18-names-of-small-cards/all-small-cards/1366-light.jpg)
+
+Phone 390 x 844, light
+
+![18. The names of the small cards. All small cards. Phone 390 x 844, light. Today left, new right](18-names-of-small-cards/all-small-cards/390-light.jpg)
