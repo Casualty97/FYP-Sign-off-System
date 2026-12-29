@@ -1159,11 +1159,12 @@ function layout() {
     const got = arrange();
     for (const [L, { p }] of got.at) L.stood = p.way;
     // a label that is a lot longer or shorter than at the fit (another state, a tablet that came back) fits the scene again:
-    // at once when a label has no good place now, else when they rest, or a playback would make the scene grow and shrink
+    // at once when a label has no good place now, else when they rest, or a playback would make the scene grow and shrink.
+    // A hidden scene has nobody to disturb, so it does not wait
     if (measured && CAM) {
         clearTimeout(rq);
         const other = [...LABELS.values()].some((L) => L.on && (L.fw < 0 || Math.abs(L.w - L.fw) > 24 || Math.abs(L.h - L.fh) > 4));
-        if (other) rq = setTimeout(() => { fitW = 0; refit(); }, got.ok ? CALM : 0);
+        if (other) rq = setTimeout(() => { fitW = 0; refit(); }, got.ok && shown ? CALM : 0);
     }
     for (const L of LABELS.values()) {
         const b = L.on ? L.box : null;
@@ -1906,6 +1907,8 @@ new ResizeObserver(refit).observe(stage);
 // the labels are placed again here, because a hidden view cannot measure them to keep them apart
 export function show() {
     shown = true;
+    // a label that changed while the Map was shown: the scene is fitted before it is seen, not a second after
+    if (sizesDirty) fitW = 0;
     refit();
     placeLabels();
 }

@@ -190,7 +190,7 @@ test('a label that gets a lot longer or shorter fits the scene again, a small ch
         const page = vm.createContext({
             labelsEl: { getClientRects: () => [1] }, sizesDirty: true, measureSizes() { page.sizesDirty = false; }, CAM: {}, LABELS: new Map(), fitW: 500,
             setTimeout: (f, ms) => { late.set(late.size + 1, { f, ms }); return late.size; }, clearTimeout: (id) => { if (late.has(id)) late.get(id).off = true; }, refit() { page.asked = page.fitW; },
-            arrange: () => ({ at: new Map(), ok: page.good }), placeDots() {}, asked: null, good: true
+            arrange: () => ({ at: new Map(), ok: page.good }), placeDots() {}, asked: null, good: true, shown: true
         });
         page.LABELS.set('db', L);
         L.on = true; L.box = null; L.line = { style: {} };
@@ -223,6 +223,10 @@ test('a label that gets a lot longer or shorter fits the scene again, a small ch
     assert.equal(p.waits()[0], wait);
     // no good place any more: at once
     p.page.good = false;
+    p.again();
+    assert.deepEqual(p.waits().map((t) => t.ms), [0]);
+    // nobody sees a hidden scene grow, so it does not wait either
+    Object.assign(p.page, { good: true, shown: false });
     p.again();
     assert.deepEqual(p.waits().map((t) => t.ms), [0]);
     // the label is as long as at the fit again: nothing to do
@@ -320,6 +324,17 @@ test('a hidden scene forgets the places of a turned view', () => {
     vm.runInContext(fn('hide'), page);
     page.hide();
     assert.deepEqual(seen, [null], 'before the view goes back to the fitted one');
+});
+
+test('what changed while the Map was shown does not make the scene jump after it is seen again', () => {
+    const fitted = (sizesDirty) => {
+        const seen = [], page = vm.createContext({ shown: false, sizesDirty, fitW: 625, refit: () => seen.push(page.shown, page.fitW), placeLabels: () => seen.push('labels') });
+        vm.runInContext(fn('show'), page);
+        page.show();
+        return seen;
+    };
+    assert.deepEqual(fitted(true), [true, 0, 'labels'], 'fitted again first');
+    assert.deepEqual(fitted(false), [true, 625, 'labels'], 'the page scrolled only: nothing to work out');
 });
 
 test('the scene has the whole card behind its title row, and the row keeps its buttons', () => {
