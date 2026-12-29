@@ -52,6 +52,7 @@ test('no state of the card is cut, small or wide, in a card of every width', asy
         for (const h of SIDES) for (const [size, w] of [['S', h], ['M', 2 * h + 16]]) {
             const drawn = draw(size, w, h), room = roomBelow(drawn, w, h);
             assert.ok(room >= 0, `${state} ${size} ${w} by ${h}: ${room} px, "${drawn.note}"`);
+            if (size === 'S') assert.equal(drawn.beside, false, `${state}: a small card has no room for the states`);
             // the two states only leave when the whole sentence has no room beside them, with 8 px to the edge
             if (size === 'M' && !drawn.beside && !['silent', 'error'].includes(state)) assert.ok(roomBelow({ ...drawn, beside: true }, w, h) < 8, `${state} ${w} by ${h}: the states could stay`);
             checked += 1;
