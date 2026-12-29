@@ -146,6 +146,23 @@ When the first try of a visitor's email fails, one word of a fixed list is kept 
 - The word is about the first try. When staff send the email again and that fails, the open page says why, and it is not kept. After a refresh the sheet only says that staff tried it and that nothing confirmed it.
 - The lists ("Recent feedback", "Find a sign off"), the live twin and the count in the incident file only know that the first email failed, not the word. The word goes with its row after 30 days.
 
+**Visitors still without their email** (29 Dec 2026)
+
+The kiosk tries each visitor email once. Until 29 Dec 2026 the visitors whose email failed were forgotten when the incident of the mail server closed itself: the Dashboard was green again, and nothing said that somebody still had to send these emails. Now `backend/features/trace/emailsLeft.js` keeps them for 7 days. "Needs you" on the Dashboard has one row with their number, and its button opens their list in the sheet "Find a sign off" (`GET /api/admin/twin/emails-left`). Each row says why the email did not go out and when staff last tried it. A click opens the sign off, and "Send the email again" is there. Nothing is sent without a person, and the limits of the kiosk for visitor emails stay.
+
+Who is in the list: a sign off of the last 7 days whose first email failed, or whose first try has no end on record, with a record that is there and holds an address. A sign off without any note about a first try comes in when staff tried to send its email and it failed. Who leaves it:
+
+- An email went out. The record or Audit Logs say so.
+- The address was not accepted. The kiosk itself found that it is no address, or the mail server refused it and took another email (a good test email counts too) after that. Before another one went out, the mail server can be refusing everybody, so the visitor stays (the same rule as in the guide of a burst of errors).
+- The answer of the mail server was lost twice, the second time after staff had asked the visitor and sent it again. After one lost answer the list says to ask the visitor first, because the email can have arrived.
+- The record was deleted or switched off, or 7 days are over.
+
+A try of staff that failed does not take a visitor out, because a login that was refused again helps nobody. Audit Logs keep whether such a try surely failed (`RESEND_VISITOR_EMAIL_FAILED`) or its answer was lost (`RESEND_VISITOR_EMAIL_UNSURE`). A try from before 29 Dec 2026 counts as one that failed. More about its reason is not kept.
+
+When none can go out now, the row on the Dashboard is grey, says why ("They have to wait. Cannot log in to the mail server.") and does not count as something that needs somebody. That is so while both visitor emails are switched off, while no mail account is set up or the newest mail check found a fault, while the limit of all devices together is reached, and while the mail server asked for time (an hour, or until the next day). A mail check that is old or was not done stops nothing, and neither does a refused login from before the newest email that went out. When the saved account is gone but the server still holds a login that works, the row stays amber, because the emails can go out. A sign off where the visitor is asked first never waits for a time that the mail server asked for. The reading of all this waits 3 seconds at most. When it fails, the row says that the emails could not be checked.
+
+The list only knows sign offs whose steps are recorded (`submission_traces`). It leaves out a sign off that has no first try on record until staff tried to send its email, and one that was made while no mail account was set up. The sheet of such a sign off still says what is known.
+
 **The two switches of the visitor email** (Kiosk Settings, step 8, 26 Dec 2026)
 
 | Photo thank you email | Badge details in the email | What a visitor gets |

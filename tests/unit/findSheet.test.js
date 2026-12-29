@@ -72,7 +72,7 @@ function browser() {
             if (url.includes('/usual')) return;
             options.signal.addEventListener('abort', () => reject(new Error('stopped')));
             const ask = { url: decodeURIComponent(url), cache: options.cache, ok: async (data) => { resolve({ success: true, ...data }); await settle(); }, not: async (status, message = 'Request failed') => { reject(Object.assign(new Error(message), status && { status })); await settle(); } };
-            (url.includes('/twin/find?') ? p.asks : url.includes('/twin/around?') ? (p.around ||= []) : (p.journeys ||= [])).push(ask);
+            (/\/twin\/(find\?|emails-left$)/.test(url) ? p.asks : url.includes('/twin/around?') ? (p.around ||= []) : (p.journeys ||= [])).push(ask);
         })
     });
     SCRIPTS.forEach((script) => script.runInContext(ctx));
@@ -815,6 +815,72 @@ test('the playback of the live twin opens all sign offs of its moment, with exac
     const old = browser();
     old.run(`rfFindOpen(document.getElementById('mt-find'), 'all', { from: ${T(-40, 0)}, to: ${T(-39, 0)} })`);
     assert.equal(old.fields()[0].value, '2026-12-24');
+});
+
+test('the visitors without their email: opened from the Dashboard, what to do stands first, each row says why, and one that was sent leaves', async () => {
+    const p = browser(), left = (id, at, more) => row(id, at, { email_state: 'failed', left: { do: 'send', text: 'The mail server refused the login.', tried: null, lost: false, waits: null, ...more } });
+    const answer = (traces, more) => ({ at: iso(NOW), days: 7, count: traces.length, ask: 0, stop: null, off: false, traces, ...more });
+    const source = fs.readFileSync(path.join(ROOT, 'frontend/admin/js/incidents.js'), 'utf8').replace(/\r\n/g, '\n');
+    p.run(/\nfunction openIncidentsPage\(id\) \{[\s\S]*?\n\}/.exec(source)[0]);
+    p.document.getElementById('mt-sign-find').offsetWidth = 90; // a narrow window hides the one in the head
+    p.run("openIncidentsPage('emails-left')");
+    assert.deepEqual([p.went, p.dialog.open, p.last().url], [['maintenance'], true, '/api/admin/twin/emails-left']);
+    const three = [left(3, T(10, 12)), left(2, T(9, 40), { tried: T(10, 20) }), left(1, T(-1, 0), { do: 'ask', text: 'The whole email was on its way, but the answer of the mail server did not come.', tried: T(-1, 30), lost: true })];
+    await p.last().ok(answer(three, { ask: 1 }));
+    assert.equal(p.found().replace(/&quot;/g, '"'), 'Visitors still without their email 3 from the last 7 days Open one and press "Send the email again" there. The kiosk does not send them again by itself. Where it says "may not have gone out", ask the visitor first. Else the email can arrive twice. '
+        + '10:12:00 am The email did not go out The mail server refused the login. 9:40:00 am The email did not go out The mail server refused the login. Staff tried to send it at 10:20 am, but nothing confirmed that it went out. '
+        + '25 Dec 11:00:00 pm The email may not have gone out The whole email was on its way, but the answer of the mail server did not come. Staff sent it on 25 Dec, 11:30 pm, but the answer was lost.');
+    assert.equal(p.html().split('data-kind="person"').length, 4, 'amber');
+    await p.press('[data-trace="2"]');
+    assert.match(words(p.inner.innerHTML), /^Back to the list /);
+    await p.press('[data-rf="back"]');
+    assert.equal(p.focused(), '2');
+    assert.equal(p.asks.length, 2, 'the list is asked again');
+    p.inner.scrollTop = 640;
+    await p.last().ok(answer([three[0], three[2]]));
+    assert.deepEqual([p.focused(), p.inner.scrollTop], ['1', 640], 'the keyboard goes on at the row that took its place, and the list does not jump');
+    const back = async () => { await p.press('[data-trace="1"]'); await p.press('[data-rf="back"]'); };
+    await back();
+    await p.last().not(500);
+    assert.match(p.document.getElementById('mt-journey-say').textContent, /^The list could not be read again\. Visitors still/);
+    assert.match(p.found(), /^Visitors still without their email 2 from the last 7 days The list could not be read again\. .*Try again .*10:12:00 am .*11:00:00 pm /, 'the rows stay');
+    await p.press('[data-rf="retry"]');
+    const asked = p.asks.length;
+    await back(); // while that one is still asked: it can be from before the email was sent
+    assert.equal(p.asks.length, asked + 1);
+    await p.last().ok(answer([three[0], three[2]]));
+    assert.doesNotMatch(p.found(), /could not be read/);
+    // it was sent in the journey: the row says so before the list is read again
+    await p.press('[data-trace="1"]');
+    await p.journeys.at(-1).ok({ at: iso(NOW), trace: row(1, T(-1, 0), { email_state: 'failed' }), now: { email: { key: 'later', ok: true, text: 'x' } } });
+    await p.press('[data-rf="back"]');
+    assert.match(p.found(), /10:12:00 am The email did not go out .* 25 Dec 11:00:00 pm An email went out$/);
+    await p.last().ok(answer([three[0]]));
+    assert.equal(p.focused(), 'h4', 'it was the last row and is gone, so the keyboard goes to the heading');
+    // a time that was typed is asked, and the way back from a journey does not take its place
+    p.type('2026-12-26', '09:00'); await p.pass(500);
+    const typed = p.last().url, asks = p.asks.length;
+    assert.match(typed, /find\?at=/);
+    await p.press('[data-trace="3"]'); await p.press('[data-rf="back"]');
+    assert.deepEqual([p.asks.length, p.last().url], [asks, typed]);
+    p.run('rfFindAsk("left", {})');
+    await p.last().ok(answer([three[0]]));
+    assert.match(p.found(), /^Visitors still without their email 1 from the last 7 days /);
+    await p.press('.mt-x');
+    assert.equal(p.focused(), 'mt-sign-find');
+});
+
+test('the visitors without their email: none, too many, none can go out now, not recorded, not read', async () => {
+    const open = async (answer) => { const p = browser(); p.run("rfFindOpen(document.getElementById('mt-find'), 'left', {})"); await (answer ? p.last().ok({ at: iso(NOW), days: 7, count: 0, ask: 0, stop: null, off: false, traces: [], ...answer }) : p.last().not(500)); return p; };
+    const one = row(1, T(10, 0), { left: { do: 'ask', text: 'Whether it was sent is not recorded.', tried: null, waits: false } });
+    assert.equal((await open({})).found(), 'No visitor email has to be sent again That goes for the sign offs of the last 7 days whose steps are recorded.');
+    assert.match((await open({ off: true })).found(), /recorded\. The steps of new sign offs are not written down now/);
+    assert.match((await open({ traces: [one], count: 1234, off: true })).found(), /^Visitors still without their email The newest 1 of 1,234 from the last 7 days .*recorded\. The steps of new sign offs are not written down now/);
+    assert.match((await open({ traces: [one], count: 1, ask: 1, stop: 'Cannot log in to the mail server' })).found(), / None of them can go out now\. Cannot log in to the mail server\. Ask these visitors first whether the email arrived\. Else it can arrive twice\. 10:00:00 am /);
+    const failed = await open(null);
+    assert.match(failed.found(), /^The sign offs could not be read .*Try again$/);
+    await failed.press('[data-rf="retry"]');
+    assert.equal(failed.last().url, '/api/admin/twin/emails-left');
 });
 
 test('the search only says where things stand, their look comes from the classes the admin has', () => {

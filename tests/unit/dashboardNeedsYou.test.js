@@ -53,6 +53,33 @@ test('open incidents stand first, the worst on top, and they count', async () =>
     assert.ok(!said.text.includes(NONE));
 });
 
+const EMAILS = { id: 'visitor-emails-left', severity: 'medium', title: '5 visitor emails did not go out', message: 'Open the list and send each one again.', open: 'emails-left', calm: false };
+test('visitor emails that did not go out have a row with a button, they count, and the line under the title leads to them', async () => {
+    const page = await dashboard({ incidents: [], alerts: [EMAILS, { ...ALERT, severity: 'medium' }] });
+    await page.load('needs');
+    const html = page.html('needs');
+    assert.match(html, /<strong title="5 visitor emails did not go out">.*?<button type="button" class="ui-link" data-open-incident="emails-left" aria-label="Open 5 visitor emails did not go out">Open<\/button>/);
+    assert.ok(!words(html.split('Few pledges')[0]).includes('Medium'), 'the button stands where the level was');
+    assert.match(words(html), /Few pledges Only 2 today Medium/);
+    assert.equal(page.widgets.needsCount(), 2);
+    const { tone, text, sub, id } = page.widgets.answer();
+    assert.deepEqual([tone, text, sub, id], ['warn', EMAILS.title, EMAILS.message + ' 1 more thing needs you.', 'emails-left']);
+    const other = await dashboard({ incidents: [], alerts: [ALERT, EMAILS] });
+    await other.load('needs');
+    assert.equal(other.widgets.answer().id, undefined, 'another alert on top has no button, as before');
+});
+
+test('emails that have to wait are told in grey and count for nobody', async () => {
+    const calm = { ...EMAILS, severity: 'low', calm: true, message: 'They have to wait. Cannot log in to the mail server.' };
+    const said = await needs({ incidents: [incident()], alerts: [calm] });
+    assert.deepEqual([said.titles, said.dots, said.count], [['Kiosk server down', EMAILS.title], ['red', 'soft'], 1]);
+    const alone = await dashboard({ incidents: [], alerts: [calm] });
+    await alone.load('needs');
+    assert.deepEqual([alone.widgets.needsCount(), alone.widgets.answer().id, alone.widgets.answer().tone], [0, undefined, 'calm']);
+    assert.match(words(alone.html('needs')), /^Card 5 visitor emails did not go out They have to wait\. Cannot log in to the mail server\. Open$/);
+    assert.deepEqual((await needs({ incidents: [], alerts: [{ ...ALERT, severity: 'low' }] })).titles, [], 'another low alert stays out, as before');
+});
+
 test('slow numbers whose last load failed are due at the next refresh, not 5 minutes later', async () => {
     const page = await dashboard({}), age = () => page.widgets.age('overview');
     assert.equal(age(), Infinity, 'never loaded');
@@ -221,6 +248,19 @@ test('the rows and the last line of a large Needs you add up to its count in eve
     page.answers.alerts = ALERTS.slice(0, 2);
     await page.load('needs', true);
     assert.deepEqual(card(page, 289), { rows: 4, count: 4, said: undefined });
+});
+
+test('a row about emails that have to wait counts in no line, and the room for its button is kept', async () => {
+    const calm = { ...EMAILS, severity: 'low', calm: true };
+    const page = await dashboard({ incidents: FIVE, alerts: [...ALERTS.slice(0, 2), calm] });
+    await page.load('needs');
+    assert.deepEqual(card(page, 289), { rows: 4, count: 4, said: undefined }, 'only the grey row is not shown, and it needs nobody');
+    // a row with a title that just fits needs a second line for it once the button stands beside it
+    const wide = (more) => ({ ...EMAILS, title: '1284 visitor emails did not go out', ...more });
+    page.answers.incidents = [];
+    page.answers.alerts = [1, 2, 3, 4, 5].map((n) => wide({ id: 'x' + n }));
+    await page.load('needs', true);
+    assert.deepEqual([270, 300, 311].map((w) => card(page, w, 'L', 300).rows), [3, 3, 4], 'without the room for the button it says 4 at 270 px and cuts the last one');
 });
 
 test('titles of two lines never push a row out of the card, and what is handled already is not said to need somebody', async () => {

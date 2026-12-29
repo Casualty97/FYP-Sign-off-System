@@ -135,6 +135,24 @@ test('emails of the same moment cannot share a place, in whatever order their co
     assert.deepEqual(results.map((result) => result.success), results.map((_, i) => i < 10), 'the first ten of them, in the order they came');
 });
 
+test('the kiosk knows before a try that no email can go out: the ones on their way count too', async () => {
+    const { full } = require('../../backend/features/email/visitorLimit');
+    earlier(MAX - 2);
+    assert.equal(await full(), false);
+    let go;
+    mailServer = () => new Promise((resolve) => { go = resolve; });
+    const first = visitor(1);
+    while (!go) await new Promise(setImmediate);
+    assert.equal(await full(), false, 'one place is left');
+    earlier(1);
+    assert.equal(await full(), true, 'the last place belongs to the one on its way');
+    go({ messageId: 'made-up', accepted: ['visitor1@example.invalid'] });
+    await first;
+    assert.equal(await full(), true);
+    clock += DAY;
+    assert.equal(await full(), false);
+});
+
 test('a sign off that is marked late does not let one email too many through', async () => {
     earlier(MAX - 1);
     const waiting = [];
