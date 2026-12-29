@@ -76,7 +76,7 @@ function open(saved = {}, more = {}, code = '') {
         if (write) p.sent.push(JSON.parse(options.body));
         if (p.late) await new Promise((resolve) => { p.lines.push(resolve); });
         const ok = !(write && p.fail);
-        return { ok, status: ok ? 200 : 500, statusText: '', headers: { get: () => null }, json: async () => (ok ? { success: true, saved: {}, ...(write ? {} : answer) } : { success: false, error: 'refused' }) };
+        return { ok, status: ok ? 200 : 500, statusText: '', headers: { get: () => null }, json: async () => (ok ? { success: true, saved: {}, ...(url.includes('email-config') && { config: {} }), ...(write ? {} : answer) } : { success: false, error: 'refused' }) };
     };
     const none = () => {}, session = new Map([['loggedUser', 'staff'], ['userRole', 'system_admin']]);
     const ctx = vm.createContext({
