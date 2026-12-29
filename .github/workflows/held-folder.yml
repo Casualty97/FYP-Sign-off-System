@@ -5,13 +5,13 @@ on:
 permissions:
   contents: read
 jobs:
-  hunt-install:
+  new-code:
     strategy:
       fail-fast: false
       matrix:
-        busy: [0, 2, 4, 5, 6]
+        case: [forever, kill]
     runs-on: windows-latest
-    timeout-minutes: 40
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
       - name: The newest published package
@@ -20,6 +20,6 @@ jobs:
           mkdir -p /c/pkg && cd /c/pkg
           curl -fsSL -o p.zip https://github.com/Casualty97/FYP-Sign-off-System/releases/latest/download/rp-xperience-kiosk-windows-x64.zip
           /c/Windows/System32/tar.exe -xf p.zip && rm p.zip && ls
-      - name: New installs, one after another
+      - name: The real installer with the new scripts
         shell: powershell
-        run: .\tests\install\held\hunt-install.ps1 -Package C:\pkg\rp-xperience-kiosk -Busy ${{ matrix.busy }}
+        run: .\tests\install\held\new-code.ps1 -Package C:\pkg\rp-xperience-kiosk -Case ${{ matrix.case }}
