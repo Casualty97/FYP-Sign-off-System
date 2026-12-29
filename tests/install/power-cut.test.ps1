@@ -548,6 +548,18 @@ try {
     New-Root; [void][IO.Directory]::CreateDirectory("$root\app.old"); $hold = '*\app.old'; $end = Invoke-Update; $hold = ''
     Test-That 'a folder of an earlier update that could not be deleted stops the next one while the kiosk is still open' ($end -eq 'STOP:1' -and (Get-Build) -eq 7 -and (Test-Has 'nothing was changed') -and (Start-AtSignIn) -like 'started 7*') "$end, build $(Get-Build)"
 
+    # a program of the kiosk that still runs in the folder: the rename waits for its end. Windows would allow it
+    foreach ($what in @('a new install', 'an update')) {
+        New-Root; $migration = 'none'; if ($what -eq 'a new install') { [IO.Directory]::Delete($root, $true) }
+        $runs = 3; $early = @()
+        & {
+            function Get-KioskProcesses($Root, $Names) { if ($Names -contains 'node.exe' -and $Root -like '*\app.new' -and $runs -gt 0) { $script:runs--; return [pscustomobject]@{ Name = 'node.exe'; ProcessId = 9 } } }
+            function Move-Folder($From, $To) { & $real['Move-Folder'] $From $To @args; if ($From -like '*\app.new' -and $runs) { $script:early += "$runs" } }
+            $script:end = Invoke-Update
+        }
+        Test-That "$what waits for the end of a program that still runs in app.new before the rename" ($end -eq 'done' -and (Get-Build) -eq 8 -and $runs -eq 0 -and -not $early.Count) "$end, build $(Get-Build), asked $(3 - $runs) times while it ran"
+    }
+
     New-Root; $migration = 'none'; [IO.Directory]::Delete($root, $true); $hold = '*\app.new'; $end = Invoke-Update; $hold = ''
     $left = (Test-Path "$root\app.new") -and -not (Test-Path "$root\app"); $says = Test-Has 'The next run of install.cmd deletes it and begins again'
     $again = Invoke-Update

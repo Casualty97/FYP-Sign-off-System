@@ -58,7 +58,7 @@ try {
 
     New-Folder; $FolderWait = 6
     $p = Start-Holder "$from\package.json" 60; $end = Invoke-Move; $p.Kill()
-    Test-That 'a file that stays open: the error names the program and the file, and says what to do' ((Test-Stayed) -and $end -like "*(powershell, process $($p.Id)) has $from\package.json open*" -and $end -like '*Close it and run this again*' -and $seconds -ge 6) "$end ($seconds s)"
+    Test-That 'a file that stays open: the error names the program and the file, and says what to do' ((Test-Stayed) -and $end -like "*(powershell, process $($p.Id)) has $from\package.json open*" -and $end -notlike "*process $PID)*" -and $end -like '*Close it and run this again*' -and $seconds -ge 6) "$end ($seconds s)"
 
     foreach ($sub in '', '\empty') {
         New-Folder

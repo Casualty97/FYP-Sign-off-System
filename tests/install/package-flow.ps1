@@ -71,13 +71,13 @@ function Open-RestartWindow([string]$R) {
     return ($LASTEXITCODE -eq 0)
 }
 # Another program that has a file of a folder open, from the moment that $Since is there until the installer has said that it
-# waits for that folder, and three seconds more
+# waits for that folder, and three seconds more. The log of a new install lies in the kiosk's folder, the one of an update in TEMP
 function Start-FileHolder([string]$File, [string]$Since) {
     $code = @"
 while (-not [IO.File]::Exists('$Since')) { Start-Sleep -Milliseconds 100 }
 `$open = [IO.File]::Open('$File', 'Open', 'Read', 'ReadWrite, Delete')
 for (`$i = 0; `$i -lt 600; `$i++) {
-    if (@(Get-ChildItem '$Root\data\logs' -Filter *.log -ErrorAction SilentlyContinue | Select-String -SimpleMatch 'waiting until $(Split-Path $File -Parent) can').Count) { break }
+    if (@(Get-ChildItem '$Root\data\logs', '$env:TEMP\rp-xperience-kiosk' -Filter *.log -ErrorAction SilentlyContinue | Select-String -SimpleMatch 'waiting until $(Split-Path $File -Parent) can').Count) { break }
     Start-Sleep -Seconds 1
 }
 Start-Sleep -Seconds 3
@@ -87,7 +87,7 @@ Start-Sleep -Seconds 3
 }
 function Test-Held([string]$What, $Holder, [string]$File) {
     if (-not $Holder.HasExited) { Stop-Process -Id $Holder.Id -Force -ErrorAction SilentlyContinue }
-    $log = @(Get-ChildItem (Join-Path $Root 'data\logs') -Filter *.log | Where-Object { Select-String -LiteralPath $_.FullName -SimpleMatch "process $($Holder.Id)) has $File open" -Quiet })
+    $log = @(Get-ChildItem (Join-Path $Root 'data\logs'), (Join-Path $env:TEMP 'rp-xperience-kiosk') -Filter *.log -ErrorAction SilentlyContinue | Where-Object { Select-String -LiteralPath $_.FullName -SimpleMatch "process $($Holder.Id)) has $File open" -Quiet })
     $lines = @($log | Get-Content | Where-Object { $_ -like "*waiting until $(Split-Path $File -Parent) can*" -or $_ -like '*it could be moved after*' })
     $lines | ForEach-Object { Write-Host "     = $_" }
     Test-That "${What}: the installer waited for the program that had $File open, and named it" ($log.Count -eq 1 -and $lines.Count -eq 2) "$($log.Count) log(s) name it, lines: $lines"
