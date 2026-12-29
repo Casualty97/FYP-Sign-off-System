@@ -310,6 +310,7 @@ for (const key of ['feedback', 'archive']) {
 
     test(`${key} page: a rating stands there as a rating and never as typed feedback, and says when it is not sure`, async () => {
         const side = { hidden: true, innerHTML: '', contains: () => false, querySelector: () => ({ scrollTop: 0 }) }, page = openPage(key, side);
+        page.run("escapeHtmlSafe = (text) => String(text).split('<').join('&lt;')");
         const words = (html) => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
         const [rate, text, topic, old] = ['rating', 'text', 'choice', null].map((question_type) => (answer_value) => ({ question_text: 'Q', question_type, answer_value, option_label: null }));
         const show = async (question_answers, rating_sure) => {
@@ -328,7 +329,8 @@ for (const key of ['feedback', 'archive']) {
             [[rate('5'), rate('2')], 1, 'Lowest rating 2 of 5 2 answers', 'Lowest rating 2 of 5'],
             [[rate('5'), rate('2'), text('Fun')], 1, 'Fun 3 answers, lowest rating 2 of 5', 'Fun'],
             [[rate('7')], 1, 'Rated 7 1 answer', 'Rated 7'], // the kiosk has no such button: no end of a scale is made up
-            [[rate('4<b>')], 1, 'Rated 4 1 answer', 'Rated 4'],
+            [[rate('4<b>')], 1, 'Rated 4&lt;b> 1 answer', 'Rated 4&lt;b>'],
+            [[rate('4<b>'), text('Fun')], 1, 'Fun 2 answers, rated 4&lt;b>', 'Fun'],
             [[rate('7'), rate('2')], 1, '2 ratings 2 answers', '2 ratings'],
             [[old('4')], 1, '4 1 answer', '4'], // nothing says that it is a rating
             [[rate('')], 1, 'No typed feedback 1 answer', 'No typed feedback'],
@@ -341,6 +343,7 @@ for (const key of ['feedback', 'archive']) {
         }
         assert.equal((await show([rate('1'), text('Fun')], 1)).answers, 'Q Rated 1 of 5 Q Fun');
         assert.equal((await show([rate('1'), text('Fun')], 0)).answers, 'Q Not sure: 1 of 5 An older kiosk page could send the rating of the visitor before, and nothing shows that this sign off came from a newer page. Q Fun');
+        assert.equal((await show([rate('4<b>')], 1)).answers, 'Q Rated 4&lt;b>');
         assert.equal((await show([rate(''), rate(' ')], 0)).answers, 'Q No answer Q No answer');
         // a server that says nothing about it, or something else than yes
         for (const sure of [undefined, null, 0, '0', '', 'yes']) assert.equal((await show([rate('4')], sure)).row, 'Rating not sure 1 answer', String(sure));
