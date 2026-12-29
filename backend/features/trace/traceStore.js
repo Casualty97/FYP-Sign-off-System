@@ -60,15 +60,35 @@ const WALL_SCREEN_SQL = `INSERT INTO twin_wall_screens (kind, watching_since, la
     watching_since = IF(?, fresh.watching_since, twin_wall_screens.watching_since),
     last_load_at = fresh.last_load_at`;
 
-// When staff or the archive delete a sign off, its number goes from its row and from the rows of its earlier tries. tx: the
-// transaction of the delete (archive/deletedCounts.js), so both happen or none does
-async function forgetVisits(tx, feedbackIds) {
+// The number of a sign off goes from its row and from the rows of its earlier tries when its keep time ends (archive/retention.js).
+// Without ids: of every sign off that is not there any more. Before migration 028 there is no number
+const GONE = 'feedback_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM feedback WHERE feedback.id = submission_traces.feedback_id)';
+async function forgetVisits({ all, run }, feedbackIds = null) {
     try {
-        const rows = await tx.all('SELECT DISTINCT visit FROM submission_traces WHERE feedback_id IN (?) AND visit IS NOT NULL', [feedbackIds]);
-        if (rows.length) await tx.run('UPDATE submission_traces SET visit = NULL WHERE visit IN (?)', [rows.map((row) => row.visit)]);
+        const rows = await all(`SELECT DISTINCT visit FROM submission_traces WHERE ${feedbackIds ? 'feedback_id IN (?)' : GONE} AND visit IS NOT NULL`, feedbackIds ? [feedbackIds] : []);
+        for (let i = 0; i < rows.length; i += 500) await run('UPDATE submission_traces SET visit = NULL WHERE visit IN (?)', [rows.slice(i, i + 500).map((row) => row.visit)]);
     } catch (error) {
-        if (!['ER_BAD_FIELD_ERROR', 'ER_NO_SUCH_TABLE'].includes(error.code)) throw error; // before migration 028 there is no number
+        if (!['ER_BAD_FIELD_ERROR', 'ER_NO_SUCH_TABLE'].includes(error.code)) throw error;
     }
+}
+
+// Called after a delete has been committed (archive/deletedCounts.js,
+// archive/visitorRunner.js), because the delete holds the saves of the visitors and must not wait for this table too. While the table
+// is locked or the database is away it is tried again, and what a stopped server left over goes at the next clean up
+const FORGET_AGAIN_MS = 60 * 1000;
+let forgetting = null, more = false;
+function forgetDeleted() {
+    more = true;
+    if (!forgetting) forgetting = (async () => {
+        while (more) {
+            more = false;
+            if (await safely(() => forgetVisits({ all: query, run: query }))) continue;
+            const timer = setTimeout(forgetDeleted, FORGET_AGAIN_MS);
+            if (timer.unref) timer.unref();
+            break;
+        }
+    })().finally(() => { forgetting = null; });
+    return forgetting;
 }
 
 // Why an email did not go out has a write of its own after the row or the state of the email is in (emailWhy.js). Nothing waits for it.
@@ -200,5 +220,5 @@ function stillOpen(at) {
 }
 const unanswered = (from, to) => [...open].filter(({ at }) => at >= from && at <= to).length;
 
-module.exports = { store, forgetVisits, safely, reportOnce, tracingOn, rowFor, tryAgain, unrecorded, stillOpen, unanswered, KEEP_DAYS, MAX_WAITING };
+module.exports = { store, forgetVisits, forgetDeleted, safely, reportOnce, tracingOn, rowFor, tryAgain, unrecorded, stillOpen, unanswered, KEEP_DAYS, MAX_WAITING };
 // <Jun Kai end>

@@ -360,10 +360,17 @@ test('a sign off that is deleted for good takes its number off its earlier tries
     const deletedCounts = require('../../backend/features/archive/deletedCounts');
     const gone = (where, params, visitors) => new Promise((resolve, reject) => { deletedCounts.deleteWhere('feedback', where, params, (error, deleted) => (error ? reject(error) : resolve(deleted)), visitors); });
     const numbers = () => db.rows('SELECT visit FROM submission_traces ORDER BY id').map((row) => row.visit);
+    const become = async (expected, why) => { await until(() => JSON.stringify(numbers()) === JSON.stringify(expected), { ms: 2000 }).catch(() => {}); assert.deepEqual(numbers(), expected, why); };
     assert.equal(await gone('id = ?', [2]), 1);
-    assert.deepEqual(numbers(), ['a-1', null, 'a-1', 'a-1', null, 'a-3', 'a-4', 'a-5', 'a-5', null]);
+    await become(['a-1', null, 'a-1', 'a-1', null, 'a-3', 'a-4', 'a-5', 'a-5', null]);
+    // the table is locked: the delete holds the saves of the visitors, so it does not wait for this table. The number goes later
+    db.before = (sql) => (/^UPDATE submission_traces/.test(sql) ? errorOf('ER_LOCK_WAIT_TIMEOUT') : null);
+    assert.equal(await gone('id = ?', [3]), 1);
+    await until(() => db.asked.some(({ sql, params }) => /^UPDATE submission_traces/.test(sql) && params.flat().includes('a-3')));
+    assert.equal(numbers()[5], 'a-3');
+    db.before = () => null;
     await gone('id = ?', [1], '1 = 1');
-    assert.deepEqual(numbers(), [null, null, null, null, null, 'a-3', 'a-4', null, null, null], 'the journeys stay, without the number');
+    await become([null, null, null, null, null, null, 'a-4', null, null, null], 'the journeys stay, without the number');
     assert.equal(db.rows('SELECT id FROM submission_traces').length, 10);
 });
 

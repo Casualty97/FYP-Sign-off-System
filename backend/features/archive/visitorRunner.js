@@ -26,6 +26,7 @@ const saveGate = require('./saveGate');
 const oneDeletion = require('./oneDeletion');
 const { patient, hold, isFree, whenLeftOver } = require('./runLock');
 const { CHOICE_JOIN } = require('../admin/feedbackList');
+const { forgetDeleted } = require('../trace/traceStore');
 
 const STATE_FILE = 'visitor-archive-state.json';
 const ACTIVE_STATUSES = ['running', 'deleting', 'cleaning'];
@@ -451,6 +452,7 @@ async function purgeAnalysisCache(feedbackRecords) {
 // Deletes the photo files of the deleted rows that no remaining row points at; returns a warning or null. Waits while the
 // database is away and throws when it stays away, because then all of it has to be done again
 async function cleanUp(photoSources, feedbackRecords) {
+    forgetDeleted(); // the numbers that tied them to their earlier tries (trace/visitNumbers.js)
     const photos = photosOfDeleted((photoSources || []).map((source) => ({ id: source.id, [source.column]: source.path })));
     let { note } = await photos.finish((sql, params) => patient(() => query(sql, params)));
     try {

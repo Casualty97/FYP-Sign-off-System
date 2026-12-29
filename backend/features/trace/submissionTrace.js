@@ -25,6 +25,7 @@ const traceContext = require('../../core/traceContext');
 const { untilAnswered, AGAIN_MS } = require('../../core/untilAnswered');
 const clockCheck = require('../../core/clockCheck');
 const { createVisits } = require('./visitNumbers');
+const { plain } = require('../../core/requestAddress');
 
 const GONE_WAIT_MS = 60 * 1000;       // a submission whose tablet left is followed this long for its save to end
 const CLEAN_UP_EVERY_MS = 6 * 60 * 60 * 1000;
@@ -60,9 +61,10 @@ function outcomeFor(status, gone, reachedLine, commitUnknown = false) {
 function createTracer(store = traceStore.store, { now = Date.now, tracingOn = traceStore.tracingOn, goneWaitMs = GONE_WAIT_MS, visits = createVisits() } = {}) {
     let releases = 0; // how many saves have ended, to count how many submissions one waited behind
 
-    function newTrace(server, source, userData = null) {
+    // address: of the connection, for the places of the numbers (visitNumbers.js). No row holds it
+    function newTrace(server, source, userData = null, address = null) {
         const steps = { received: now() };
-        const tap = visits.tap(userData, traceStore.reportOnce);
+        const tap = visits.tap(userData, traceStore.reportOnce, address);
         // the row with its number, which can still wait for the photo. The visitor has the answer by then
         function numbered(values, into) {
             const go = () => into({ ...values, visit: tap.visit() });
@@ -235,7 +237,7 @@ function createTracer(store = traceStore.store, { now = Date.now, tracingOn = tr
             let trace;
             try {
                 const device = req.body && req.body.device;
-                trace = newTrace(server, typeof device === 'string' && device ? device.slice(0, 16) : null, req.body && req.body.userData);
+                trace = newTrace(server, typeof device === 'string' && device ? device.slice(0, 16) : null, req.body && req.body.userData, plain(req.socket.remoteAddress));
                 follow(trace, res);
             } catch (error) {
                 traceStore.reportOnce(error);
@@ -245,11 +247,13 @@ function createTracer(store = traceStore.store, { now = Date.now, tracingOn = tr
         };
     }
 
-    // Deletes rows older than traceStore.KEEP_DAYS days, a minute after start and then every 6 hours (main server only)
+    // Deletes rows older than traceStore.KEEP_DAYS days, and the numbers of deleted sign offs that are still there, a minute after
+    // start and then every 6 hours (main server only)
     function startCleanup(everyMs = CLEAN_UP_EVERY_MS) {
         const run = untilAnswered(() => {
             let job;
             traceStore.safely(() => (job = store.cleanUp())); // tells about any fault once
+            traceStore.forgetDeleted();
             return job;
         }, AGAIN_MS, clockCheck.waitMs);
         const first = setTimeout(run, 60 * 1000);
