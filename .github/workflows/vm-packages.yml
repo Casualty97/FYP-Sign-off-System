@@ -1,0 +1,64 @@
+name: VM packages
+on:
+  push:
+    branches: [test/vm-packages]
+permissions:
+  contents: read
+# <Jun Kai start>
+# Only for the test VM, never merged. Two packages, and an update from the older one to the newer one.
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: old, ref: 47a620bdfb6117bb54670a57d81bd0ddc4d3d181 }
+          - { name: new, ref: '' }
+    name: ${{ matrix.name }}
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ matrix.ref }}
+          fetch-depth: 0 # the build number is the number of commits
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Build the offline package
+        run: node scripts/install/build-package.js --out C:\rpkb
+      # the upload does not take files from outside the checkout
+      - name: The two files of the package
+        shell: powershell
+        run: |
+          New-Item -ItemType Directory -Path vm-dist | Out-Null
+          Copy-Item C:\rpkb\dist\rp-xperience-kiosk-windows-x64.zip, C:\rpkb\dist\rp-xperience-kiosk-windows-x64.zip.sha256 vm-dist -ErrorAction Stop
+          Get-ChildItem vm-dist | ForEach-Object { "$($_.Name) $($_.Length)" }
+          Get-Content vm-dist\rp-xperience-kiosk-windows-x64.zip.sha256
+      - uses: actions/upload-artifact@v7
+        with:
+          name: vm-test-${{ matrix.name }}
+          path: vm-dist
+          retention-days: 14
+          if-no-files-found: error
+  try:
+    needs: [build]
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          path: packages
+          pattern: vm-test-*
+      - name: Install the older package, update with the newer one
+        shell: powershell
+        run: |
+          foreach ($name in 'old', 'new') {
+            New-Item -ItemType Directory -Path "C:\vm\$name" -Force | Out-Null
+            & "$env:SystemRoot\System32\tar.exe" -xf "packages\vm-test-$name\rp-xperience-kiosk-windows-x64.zip" -C "C:\vm\$name"
+            if ($LASTEXITCODE -ne 0) { exit 1 }
+          }
+          .\tests\install\vm-packages-try.ps1 -Old C:\vm\old\rp-xperience-kiosk -New C:\vm\new\rp-xperience-kiosk
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+# <Jun Kai end>
