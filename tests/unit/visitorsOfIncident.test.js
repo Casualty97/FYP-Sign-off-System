@@ -186,6 +186,7 @@ test('only who was saved for certain is told: "at least" when one more can be, a
     // two starts of the server in the incident: another number of one of them can be the visitor who is left of the other
     assert.equal(ends([...five('a-1', F), ...five('b-1', F), later(2, 'b-9'), later(3, 'b-1')]), 'none was saved, but at least 1 got through in the hour after it ended.');
     assert.equal(ends([...five('a-1', F), ...five('b-1', F), later(2, 'b-9'), later(3, 'a-1')]), 'none was saved, but 1 got through in the hour after it ended.');
+    assert.deepEqual(savedLater([...rows('a-1', F), ...rows('b-1', F), ...rows('b-2', F)], [later(2, 'b-2'), later(3, 'b-9')]), { sure: 1, most: 2 }, 'the visitor of a-1 after a restart');
     // the same number is counted once, and one that came in while it was open is one of the first count
     assert.equal(ends([...five('a-1', F), ...five('a-2?', F), later(2, 'a-2?')]), 'none was saved, but 1 got through in the hour after it ended.');
     assert.equal(ends([...five('a-1', F), row(END - SEC, 'a-2?', S, { committed_at: new Date(END + 5 * SEC) })]), '1 was saved.');
@@ -246,6 +247,8 @@ test('who had two pages open and goes back to the first one after the end can be
     assert.match(file([...open, later('a-6'), later('a-4')]).lead, /but at least 1 got through in the hour after it ended\.$/);
     // a later number without "?" has nothing in common with 5, and one with a name of its own from the start (6) has no earlier number
     for (const [rowsOf, visit] of [[open, 'a-7'], [five('a-6', F), 'a-4']]) assert.deepEqual(savedLater(rowsOf, [later(visit)]), { sure: 0, most: 0 });
+    // with two of them the newest one counts: 7 is earlier than 9
+    assert.deepEqual(savedLater([...rows('a-9?', F), ...rows('a-5?', F), ...rows('a-1', F)], [later('a-1'), later('a-7')]), { sure: 1, most: 2 });
     // 5 itself is saved, so 4 is somebody else
     assert.deepEqual(savedLater(open, [later('a-5?'), later('a-4')]), { sure: 1, most: 1 });
 });
