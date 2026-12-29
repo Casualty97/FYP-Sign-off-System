@@ -1080,7 +1080,7 @@ Do it twice, each time starting from the older build (the snapshot from after pa
 
 The folders are only switched in the later step "Switch to the new version", which renames `app` to `app.old` and
 `app.new` to `app` (`Install-Update` in `scripts/install/package/Install-Kiosk.ps1`) and moves the settings, keys,
-visitor photos and logs in between. That step is only renames and is over in a moment, so it is hard to hit by hand. If the folder list of step 4 shows `app.old` and no `app`,
+visitor photos and logs in between. That step is only renames and is normally over in a moment, so it is hard to hit by hand (it waits up to 2 minutes when a program holds the folder). If the folder list of step 4 shows `app.old` and no `app`,
 the cut landed inside it. Write that down as a third case.
 
 A cut can also land after the switch, while the step "Check the new version" runs or while the folder `app.old` is
