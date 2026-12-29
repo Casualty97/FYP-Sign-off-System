@@ -46,11 +46,11 @@ function tally(rows, { waiting = 0, others = false } = {}) {
 // two pages were open, and the visitor went back to the first
 function savedLater(rows, after, { others = 0, waiting = 0 } = {}) {
     const done = new Set(rows.filter((r) => saveState(r) === 'saved').map((r) => r.visit)), failed = rows.filter((r) => saveState(r) !== 'saved');
-    const open = [...new Set(failed.map((r) => r.visit).filter((visit) => visit && !done.has(visit)))], nameless = waiting + failed.filter((r) => !r.visit).length;
-    const among = (visit) => visit && (open.includes(visit) ? visit : open.find((one) => firstOf(one) === firstOf(visit)));
-    const found = new Set(after.map((r) => among(r.visit)).filter(Boolean)), left = open.filter((one) => !found.has(one));
-    const canBe = (visit) => nameless || !visit || visit.endsWith('?')
-        || left.some((one) => runOf(one) !== runOf(visit) || one.endsWith('??') || (one.endsWith('?') && countOf(visit) < countOf(one)));
+    const open = new Set(failed.map((r) => r.visit).filter((visit) => visit && !done.has(visit))), nameless = waiting + failed.filter((r) => !r.visit).length;
+    const firsts = new Map([...open].map((one) => [firstOf(one), one])), among = (visit) => visit && (open.has(visit) ? visit : firsts.get(firstOf(visit)));
+    const found = new Set(after.map((r) => among(r.visit)).filter(Boolean)), left = [...open].filter((one) => !found.has(one));
+    const runs = new Set(left.map(runOf)), unnamed = left.some((one) => one.endsWith('??')), newest = left.reduce((most, one) => (one.endsWith('?') ? Math.max(most, countOf(one)) : most), 0);
+    const canBe = (visit) => nameless || !visit || visit.endsWith('?') || unnamed || runs.size > 1 || !runs.has(runOf(visit)) || countOf(visit) < newest;
     const maybe = others + after.filter(({ visit }) => !among(visit) && canBe(visit)).length;
     return { sure: found.size, most: found.size + Math.min(maybe, left.length + nameless) };
 }

@@ -230,6 +230,13 @@ test('a saved one whose number names a visitor of the incident is that visitor, 
     for (const visit of ['b-15=1?', 'a-15=11?', 'a-11']) assert.equal(savedLater(rows('a-1', F), [later(2, visit)]).sure, 0, visit);
 });
 
+test('5,000 failed ones and 5,000 saved ones are compared in no time, because the sign offs of the visitors wait meanwhile', () => {
+    const many = (first, make) => [...Array(5000)].map((_, i) => make(first + i)), started = performance.now();
+    assert.deepEqual(savedLater(many(1, (n) => rows(`a-${n}`, F)[0]), many(10000, (n) => row(END + MIN, `a-${n}=${n - 1000}?`, S))), { sure: 0, most: 5000 });
+    const ms = performance.now() - started;
+    assert.ok(ms < 2000, `it took ${Math.round(ms)} ms`);
+});
+
 test('who had two pages open and goes back to the first one after the end can be missing', () => {
     // the first try on page one came before the incident, so its number 4 has no try in here. The second page has the same email and another name
     const later = (visit) => row(END + 2 * MIN, visit, S), open = [...five('a-5?', F), ...five('a-6', F)];
