@@ -236,6 +236,11 @@ test('"Send the email again": one question, one email, and what became of it', a
     assert.match(sheet(), /but the email may not have gone out \| First ask the visitor/);
     assert.match(line(), /The mail server refused the login\. Send the email again$/);
     rf.mails.clear(); told({ email: { ...failed, tried: NOW - 2 * MIN } }); page.rfResend(); say(true); await settle(); answer(200, { success: false, why: 'refused', said: 'The mail server refused the login.', next: 'Look at the login.' }); await settle();
+    const role = page.role; page.role = 'system_admin';
+    rf.now.email = emailNow(facts({ email: { ...failed, why: 'address', tried: NOW, lost: NOW } })); page.rfPaintSheet();
+    assert.match(sheet(), /First ask the visitor whether it arrived/);
+    assert.doesNotMatch(sheet(), /Look on the Feedback page/, 'the answer to a try of staff was lost: the button must not say something else than its reason');
+    page.role = role;
     rf.now.email = emailNow(facts({ email: { ...failed, stored: false } })); page.rfPaintSheet();
     assert.doesNotMatch(sheet() + line(), /Look at the login|Send/, 'nothing can be sent any more, so nothing comes before it');
     await press(200, { success: false, error: 'x', why: null, said: null, next: null });

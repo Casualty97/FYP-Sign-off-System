@@ -845,7 +845,9 @@ test('the visitors without their email: opened from the Dashboard, what to do st
     assert.match(p.document.getElementById('mt-journey-say').textContent, /^The list could not be read again\. Visitors still/);
     assert.match(p.found(), /^Visitors still without their email 2 from the last 7 days The list could not be read again\. .*Try again .*10:12:00 am .*11:00:00 pm /, 'the rows stay');
     await p.press('[data-rf="retry"]');
-    await back(); // while that one is still asked
+    const asked = p.asks.length;
+    await back(); // while that one is still asked: it can be from before the email was sent
+    assert.equal(p.asks.length, asked + 1);
     await p.last().ok(answer([three[0], three[2]]));
     assert.doesNotMatch(p.found(), /could not be read/);
     // it was sent in the journey: the row says so before the list is read again
