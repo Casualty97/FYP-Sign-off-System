@@ -4,6 +4,7 @@
 // It has a small pool of its own, so a trace never takes a connection that a save is waiting for. Every write is started
 // and left to finish: a failed write is reported once and the kiosk carries on without it. The row of a sign off is kept
 // and written later (rowFor).
+const emailWhy = require('./emailWhy');
 const query = async (sql, params) => (await require('../../core/db').sidePool('submission-trace', 2).promise().query(sql, params))[0];
 
 // SIGNOFF_TRACE=off in backend/.env stops all recording
@@ -70,6 +71,15 @@ async function forgetVisits(tx, feedbackIds) {
     }
 }
 
+// Why an email did not go out has a write of its own after the row or the state of the email is in (emailWhy.js). Nothing waits for it.
+// One that fails is tried again like a row (rowFor), but not when the column is missing: then only the word is lost
+const keepWhy = (key, email) => {
+    rowFor(key.receivedAt)(() => emailWhy.keep(query, key, email).catch((error) => {
+        if (error.code !== 'ER_BAD_FIELD_ERROR') throw error;
+        reportOnce(error);
+    }), true);
+};
+
 const KEEP_DAYS = 30;
 const CLEAN_UP_SQL = `DELETE FROM submission_traces
     WHERE COALESCE(received_at, wall2d_at, wall3d_at) < NOW(3) - INTERVAL ${KEEP_DAYS} DAY`;
@@ -79,15 +89,17 @@ const store = {
         if (again && !row.feedbackId && (await query(HAS_ROW_SQL, [row.server, row.receivedAt, row.outcome, row.lineMs])).length) return undefined;
         const values = [row.feedbackId, row.server, row.source, row.receivedAt, row.lineMs, row.gateMs,
             row.saveMs, row.replyMs, row.committedAt, row.outcome, row.waitedBehind, row.emailState, row.emailMs];
-        try {
-            return await query(addTraceSql(true), [...values, row.visit || null]);
-        } catch (error) {
+        const done = await query(addTraceSql(true), [...values, row.visit || null]).catch((error) => {
             if (error.code !== 'ER_BAD_FIELD_ERROR') throw error;
             return query(addTraceSql(false), values);
-        }
+        });
+        keepWhy(row, { state: row.emailState, why: row.emailWhy });
+        return done;
     },
-    setEmail(key, email) {
-        return query(SET_EMAIL_SQL, [email.state, email.ms, key.feedbackId, key.receivedAt]);
+    async setEmail(key, email) {
+        const done = await query(SET_EMAIL_SQL, [email.state, email.ms, key.feedbackId, key.receivedAt]);
+        keepWhy(key, email);
+        return done;
     },
     // the new row first, so a failed write leaves the old row instead of none
     async savedLate(row) {
@@ -115,7 +127,7 @@ function reportOnce(error) {
     const code = (error && (error.code || error.message)) || 'unknown';
     if (reported.has(code)) return;
     reported.add(code);
-    console.warn(`Submission trace: ${code}${error && error.code === 'ER_NO_SUCH_TABLE' ? ' (run npm run db:migrate)' : ''}; submissions carry on without it.`);
+    console.warn(`Submission trace: ${code}${error && ['ER_NO_SUCH_TABLE', 'ER_BAD_FIELD_ERROR'].includes(error.code) ? ' (run npm run db:migrate)' : ''}; submissions carry on without it.`);
 }
 
 // Runs one write and never throws or rejects, whatever the write does: resolves true when it went through

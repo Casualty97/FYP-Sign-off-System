@@ -134,12 +134,12 @@ async function send(sendEmail) {
         if (sentInADay() + onTheWay.indexOf(place) >= MAX_EMAILS) {
             heldBack.note('limit');
             sayPaused('visitors', `Emails to visitors are paused: the kiosk reached its own limit of ${MAX_EMAILS} in 24 hours. Sign offs are still saved, and emails to admins still go out. If the centre did not have that many visitors, someone may be using the form to send emails: look at the newest sign offs`);
-            return { success: false, refused: true, error: STOPPED };
+            return { success: false, refused: true, why: 'limit', error: STOPPED };
         }
         if (over) {
             heldBack.note('share');
             sayPaused('share', `One device used its half of the visitor emails (${ONE_ADDRESS} in 24 hours), so more emails from there are not sent. Sign offs are still saved, and other devices still send. If it is a tablet of the centre, give it a name under System Health, Tablets`);
-            return { success: false, refused: true, error: SHARE_STOPPED };
+            return { success: false, refused: true, why: 'share', error: SHARE_STOPPED };
         }
         const result = await sendEmail();
         if (result.success) sent.push({ at: performance.now(), address: place.address });

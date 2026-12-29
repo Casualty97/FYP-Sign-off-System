@@ -34,6 +34,7 @@ const { forLog, emailForLog, onPurpose } = require('../../core/log'); // <Jun Ka
 const { getEmailConfig, emailConfigProblem, emailConfigMark } = require('./configStore');
 const { mailFault } = require('./mailFault'); // <Jun Kai/>
 const accountState = require('./state'); // <Jun Kai/>
+const mailWhy = require('./mailWhy'); // <Jun Kai/> why an email did not go out, as one word
 const { getBadgeEmailTemplates } = require('./templateStore');
 const parametersConfigStore = require('../parameters/store');
 
@@ -1063,6 +1064,7 @@ function buildTransport(cfg, limits = {}) {
     }
 
     // <Jun Kai start>
+    mailWhy.watch(transporter);
     return { transporter, senderEmail, provider };
 }
 
@@ -1160,19 +1162,20 @@ onPurpose.add(NOT_SET_UP);
 function loginOrRefusal() {
     try { return currentAccount(); } catch (error) {
         if (accountState.ofFile() !== 'not-set-up') throw error;
-        return { refusal: { success: false, refused: true, error: NOT_SET_UP } };
+        return { refusal: { success: false, refused: true, why: 'account', error: NOT_SET_UP } };
     }
 }
 // <Jun Kai end>
 
 // Send thank you email with photo attachment
 async function sendThankYouEmail(name, email, photoFilename, pledgeText, visitOptions = {}) {
+    const stages = {}; // <Jun Kai/> how far this email came (mailWhy.js)
     try {
         const parameterConfig = parametersConfigStore.readParametersConfig();
         // <Jun Kai start> "Photo thank you email" and "Badge details in the email" are looked at here, so every email follows
         // them: from both servers, one that waited in the queue, and one that staff send again
         const { thankYouEmailEnabled, badgeEmailEnabled } = parameterConfig.featureFlags || {};
-        if (thankYouEmailEnabled === false && badgeEmailEnabled === false && !visitOptions.previewTransport) return { success: false, switchedOff: true, error: SWITCHED_OFF };
+        if (thankYouEmailEnabled === false && badgeEmailEnabled === false && !visitOptions.previewTransport) return { success: false, switchedOff: true, why: 'off', error: SWITCHED_OFF };
         if (thankYouEmailEnabled === false) photoFilename = null;
         // <Jun Kai end>
         const emailContent = parameterConfig.emailContent || {};
@@ -1234,6 +1237,7 @@ async function sendThankYouEmail(name, email, photoFilename, pledgeText, visitOp
                 console.error('❌ Email transporter not initialized and reload failed:', e.message);
                 return {
                     success: false,
+                    why: 'account', // <Jun Kai/>
                     error: 'Email transporter not initialized. Please check SMTP configuration.'
                 };
             }
@@ -1244,6 +1248,7 @@ async function sendThankYouEmail(name, email, photoFilename, pledgeText, visitOp
             console.error('❌ Invalid email address:', emailForLog(email)); // <Jun Kai/>
             return {
                 success: false,
+                why: 'own', // <Jun Kai/>
                 error: 'Invalid email address'
             };
         }
@@ -1412,7 +1417,7 @@ ${footerNote}
 
         console.debug(`📤 Sending email to: ${emailForLog(email)}`); // <Jun Kai/>
         // <Jun Kai start>
-        const info = await login.transporter.sendMail({ ...mailOptions, signal: AbortSignal.timeout(SENDING_MS) }); // it closes the connection too
+        const info = await login.transporter.sendMail({ ...mailOptions, stages, signal: AbortSignal.timeout(SENDING_MS) }); // it closes the connection too
         // <Jun Kai end>
         
         console.debug('✅ Email sent successfully!');
@@ -1433,6 +1438,7 @@ ${footerNote}
         
         return {
             success: false,
+            why: mailWhy.whyOf(err, stages), // <Jun Kai/>
             error: err.message,
             details: err.response || err.code || 'Unknown error'
         };
@@ -1742,7 +1748,7 @@ async function sendThankYouEmailTraced(...args) {
     const isPreview = Boolean(args[4] && args[4].previewTransport);
     try {
         const result = isPreview ? await sendThankYouEmail(...args) : await visitorLimit.send(() => sendThankYouEmail(...args));
-        traceContext.note(trace, 'email_done', { success: Boolean(result && result.success), ...(result && result.switchedOff ? { none: true } : {}), ...(result && result.refused ? { refused: true } : {}) });
+        traceContext.note(trace, 'email_done', { success: Boolean(result && result.success), ...(result && result.switchedOff ? { none: true } : {}), ...(result && result.refused ? { refused: true } : {}), ...(result && result.why ? { why: result.why } : {}) });
         return result;
     } catch (error) {
         traceContext.note(trace, 'email_done', { success: false });
