@@ -69,12 +69,12 @@ try {
         if (-not $p.HasExited) { $p.Kill() }
     }
 
-    # the installer started from a window that stands in the folder: that window never leaves it
+    # the installer started from a window that stands in the folder, and only the window does: it never leaves it
     New-Folder; $FolderWait = 120
     $script = Join-Path $work 'inside.ps1'; $out = Join-Path $work 'inside.txt'
     [IO.File]::WriteAllText($script, ". '$PSScriptRoot\..\..\scripts\install\package\KioskCommon.ps1'; try { Move-Folder '$from' '$to' } catch { `$_.Exception.Message }")
     $clock = [Diagnostics.Stopwatch]::StartNew()
-    $p = Start-Process -FilePath 'cmd.exe' -ArgumentList '/d /c', "powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$script`"" -WorkingDirectory $from -WindowStyle Hidden -PassThru -RedirectStandardOutput $out
+    $p = Start-Process -FilePath 'powershell.exe' -ArgumentList '-NoProfile', '-Command', "`"Set-Location '$work'; & powershell.exe -NoProfile -ExecutionPolicy Bypass -File '$script'`"" -WorkingDirectory $from -WindowStyle Hidden -PassThru -RedirectStandardOutput $out
     $started += $p; $ended = $p.WaitForExit(100000); $seconds = [Math]::Round($clock.Elapsed.TotalSeconds, 1)
     $end = "$([IO.File]::ReadAllText($out))" -replace '\s+', ' '
     Test-That 'a window that this run was started from: no wait, and nobody is told to close it' ($ended -and (Test-Stayed) -and $end -like "*process $($p.Id)) has*" -and $end -like '*do not close it now*' -and $end -notlike '*Close it and run*') "$end ($seconds s)"
