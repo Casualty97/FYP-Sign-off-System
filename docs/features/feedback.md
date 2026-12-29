@@ -92,6 +92,7 @@ What a visitor is told when something goes wrong (the end of POST /submit-feedba
   - Before it says "saved" the server reads whether the record is still there and is the one of this save (its `saveId`). When staff deleted it, the second tap is saved. The second answer promises an email when the first one did, also when staff switched the emails on or off meanwhile. When the record cannot be read, the visitor reads "The kiosk could not check whether your feedback was saved".
   - For this the server keeps the mark, a hash of the words, the visitor number, the id of the feedback and its timing row, in memory, for 15 minutes and for the newest 1000 sign offs at most (less than 3 MB). The mark is written nowhere. A server that is started again has forgotten it, and the server on port 3000 and the one on port 3003 do not know of each other.
   - The second tap has no row of its own in the live twin. The row of the first one stays.
+  - The page sends a second mark too, `visitMark`. It stays the same from the start page until the page goes back there, so the incident file can count five tries of one visitor as one sign off (docs/features/maintenance.md). It changes nothing for the visitor, and it is written nowhere either.
 - In every other case the server does not recognise a second try of the same sign off. Only the daily limit stops it, and that counts emails, not tries.
 <!-- <Jun Kai end> -->
 
