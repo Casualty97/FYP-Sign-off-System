@@ -134,4 +134,15 @@ test('a real button answers the press, and nothing else on a page does', () => {
     assert.deepEqual(styles.filter((r) => /:active/.test(r.head) && /transform: scale/.test(r.body)).map((r) => r.head), []);
     assert.equal(says(':root', '--mo-press'), '0.1s');
 });
+
+test('three speeds with a reason, and what leaves is quicker than what comes', () => {
+    const speed = (name) => parseFloat(says(':root', name));
+    assert.ok(speed('--mo-press') < speed('--mo-small') && speed('--mo-small') < speed('--mo-panel') && speed('--mo-panel') <= 0.25, 'press, small, panel');
+    for (const [closed, open] of [['.wg-gallery', '.wg-gallery.is-open'], ['.wg-toast', '.wg-toast.is-on']]) {
+        assert.match(says(closed, 'transition'), /^transform var\(--mo-small\) .*visibility 0s var\(--mo-small\)$/, closed + ' stays to be seen until it is out');
+        assert.match(says(open, 'transition'), /^transform var\(--mo-panel\) var\(--mo-ease\)/, open);
+    }
+    assert.equal(says('.mt-hw u', 'transition'), 'width var(--mo-panel) var(--mo-ease)');
+    assert.match(frames.get('wg-pop'), /scale\(0\.95\)/, 'a menu does not grow out of nothing');
+});
 // <Jun Kai end>

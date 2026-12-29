@@ -10440,8 +10440,8 @@ html[data-theme="dark"] .wg-hw .hw-c-disk { background-color: #cbd5e1; }
 .wg-empty strong { font-size: 17px; color: var(--wg-ink); }
 
 /* the widget gallery: a panel that rises from the bottom, the board stays in view above it */
-.wg-gallery { position: fixed; z-index: 60; bottom: 14px; display: flex; flex-direction: column; box-sizing: border-box; height: min(45vh, 430px); border: 1px solid var(--l3-edge); border-radius: 24px; background: var(--wg-panel); box-shadow: var(--wg-panel-shadow); -webkit-backdrop-filter: blur(26px) saturate(170%); backdrop-filter: blur(26px) saturate(170%); transform: translateY(calc(100% + 30px)); visibility: hidden; transition: transform 0.46s cubic-bezier(0.22, 1, 0.3, 1), visibility 0s 0.46s; color: var(--wg-ink); }
-.wg-gallery.is-open { transform: none; visibility: visible; transition-delay: 0s; }
+.wg-gallery { position: fixed; z-index: 60; bottom: 14px; display: flex; flex-direction: column; box-sizing: border-box; height: min(45vh, 430px); border: 1px solid var(--l3-edge); border-radius: 24px; background: var(--wg-panel); box-shadow: var(--wg-panel-shadow); -webkit-backdrop-filter: blur(26px) saturate(170%); backdrop-filter: blur(26px) saturate(170%); transform: translateY(calc(100% + 30px)); visibility: hidden; transition: transform var(--mo-small) var(--mo-ease), visibility 0s var(--mo-small); color: var(--wg-ink); }
+.wg-gallery.is-open { transform: none; visibility: visible; transition: transform var(--mo-panel) var(--mo-ease); }
 .wg-gallery-head { display: flex; align-items: center; gap: 14px; padding: 14px 18px 10px; }
 .wg-gallery-head h3 { margin: 0; font-size: 16px; font-weight: 700; color: var(--wg-ink); }
 .wg-gallery-head p { margin: 0; font-size: 12.5px; color: var(--wg-soft); }
@@ -10470,8 +10470,8 @@ html:not([data-theme="dark"]) .wg-cats button:not(.is-on) em { opacity: 1; }
 html:not([data-theme="dark"]) .wg-add.is-on { color: color-mix(in srgb, var(--wg-green) 62%, var(--wg-ink)); }
 .wg-none { grid-column: 1 / -1; padding: 30px; text-align: center; color: var(--wg-soft); font-size: 13px; }
 
-.wg-menu { position: fixed; z-index: 90; min-width: 190px; padding: 6px; border: 1px solid var(--l3-edge); border-radius: 14px; background: var(--wg-panel); box-shadow: var(--wg-menu-shadow); -webkit-backdrop-filter: blur(24px) saturate(170%); backdrop-filter: blur(24px) saturate(170%); color: var(--wg-ink); animation: wg-pop 0.18s cubic-bezier(0.2, 0.9, 0.3, 1.15); }
-@keyframes wg-pop { from { opacity: 0; transform: scale(0.9); } }
+.wg-menu { position: fixed; z-index: 90; min-width: 190px; padding: 6px; border: 1px solid var(--l3-edge); border-radius: 14px; background: var(--wg-panel); box-shadow: var(--wg-menu-shadow); -webkit-backdrop-filter: blur(24px) saturate(170%); backdrop-filter: blur(24px) saturate(170%); color: var(--wg-ink); animation: wg-pop var(--mo-small) var(--mo-ease); }
+@keyframes wg-pop { from { opacity: 0; transform: scale(0.95); } }
 .wg-menu button { display: flex; align-items: center; gap: 9px; width: 100%; height: 32px; padding: 0 10px; border: 0; border-radius: 8px; background: transparent; color: inherit; font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
 .wg-menu button:hover { background: var(--theme-btn-primary-bg); color: var(--theme-btn-primary-text); }
 .wg-menu button svg { width: 15px; height: 15px; flex: 0 0 auto; }
@@ -10480,8 +10480,8 @@ html:not([data-theme="dark"]) .wg-add.is-on { color: color-mix(in srgb, var(--wg
 .wg-menu button.is-danger { color: var(--wg-red); }
 .wg-menu button.is-danger:hover { background: var(--wg-red); color: var(--wg-on-colour); }
 
-.wg-toast { position: fixed; z-index: 95; left: 50%; bottom: 28px; display: flex; align-items: center; gap: 14px; padding: 10px 16px; border-radius: 999px; background: var(--wg-toast); color: var(--wg-toast-ink); font-size: 13px; box-shadow: var(--wg-menu-shadow); transform: translate(-50%, 80px); opacity: 0; visibility: hidden; transition: transform 0.4s cubic-bezier(0.22, 1, 0.3, 1), opacity 0.25s, visibility 0s 0.4s; }
-.wg-toast.is-on { transform: translate(-50%, 0); opacity: 1; visibility: visible; transition-delay: 0s; }
+.wg-toast { position: fixed; z-index: 95; left: 50%; bottom: 28px; display: flex; align-items: center; gap: 14px; padding: 10px 16px; border-radius: 999px; background: var(--wg-toast); color: var(--wg-toast-ink); font-size: 13px; box-shadow: var(--wg-menu-shadow); transform: translate(-50%, 80px); opacity: 0; visibility: hidden; transition: transform var(--mo-small) var(--mo-ease), opacity var(--mo-small), visibility 0s var(--mo-small); }
+.wg-toast.is-on { transform: translate(-50%, 0); opacity: 1; visibility: visible; transition: transform var(--mo-panel) var(--mo-ease), opacity var(--mo-panel); }
 .wg-toast.is-high { bottom: calc(min(45vh, 430px) + 30px); }
 .wg-toast button { padding: 0; border: 0; background: transparent; color: var(--wg-toast-link); font: inherit; font-weight: 700; cursor: pointer; }
 
@@ -10681,7 +10681,7 @@ html[data-theme="dark"] .mt-band-ic, html[data-theme="dark"] .mt-step-ic i { col
 .mt-hw b { font-size: var(--mt-hw-b); font-weight: 800; line-height: 1; color: color-mix(in srgb, var(--c) 66%, var(--wg-ink)); font-variant-numeric: tabular-nums; }
 .mt-hw b small { margin-left: 0.5px; font-size: var(--mt-hw-s); font-weight: 700; }
 .mt-hw i { grid-column: 1 / -1; height: var(--mt-hw-i); overflow: hidden; border-radius: 2px; background: color-mix(in srgb, var(--c) 18%, transparent); }
-.mt-hw u { display: block; width: 0; height: 100%; border-radius: 2px; background: var(--c); transition: width 0.6s cubic-bezier(0.22, 1, 0.36, 1); }
+.mt-hw u { display: block; width: 0; height: 100%; border-radius: 2px; background: var(--c); transition: width var(--mo-panel) var(--mo-ease); }
 /* Map | Live twin. The live twin covers the map, which stays in place unseen, so the card keeps its
    height. twin/maintenanceTwin.js reads the --tw- colours from the stage for the 3D scene. */
 .mt-view { display: inline-flex; flex: 0 0 auto; padding: 3px; border-radius: 11px; background: var(--wg-well); border: 1px solid var(--wg-line); }
