@@ -163,13 +163,13 @@ test('what stands over a page leaves quicker and over a shorter way than it came
 
 test('a drawer is closed when it is told to, and not a moment later', () => {
     for (const [file, name, extra] of [['incidents', 'closeIncidentSettings', { incidentsDrawerDirty: true }], ['hardware', 'closeHardwareSettings', { hardwareDrawerWaiting: true }], ['serverControl', 'closeScheduleHistory', {}]]) {
-        const drawer = { open: true, close() { this.open = false; }, classList: { contains: () => false, add() {} } };
+        const drawer = { open: true, closed: 0, close() { this.open = false; this.closed += 1; }, classList: { contains: () => false, add() {} } };
         const page = vm.createContext({ ...extra, HARDWARE_REDUCE_MOTION: false, window: { matchMedia: () => ({ matches: false }) }, setTimeout() {}, document: { getElementById: () => drawer } });
         vm.runInContext(cutOut(script(file), 'function ' + name + '('), page);
         page[name]();
         assert.equal(drawer.open, false, name);
         page[name]();
-        assert.equal(drawer.open, false, name + ' a second time');
+        assert.equal(drawer.closed, 1, name + ': a second time there is nothing left to close');
     }
 });
 
@@ -213,7 +213,7 @@ test('the second press of a double click on the X of a panel does not reach the 
         press(panel, 1400, 2000);
         assert.equal(press(panel, 1400, 100), false, 'the panel is still there: both presses are for it');
         shut();
-        assert.equal(press(null, 0, 5, 0), false, 'the keyboard never waits');
+        assert.equal(press(null, 1400, 5, 0), false, 'the keyboard never waits');
         open();
     }
 });
