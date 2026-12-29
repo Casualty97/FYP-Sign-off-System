@@ -708,7 +708,8 @@ test('a settings save is on the disk before it takes the place of the old file',
     const realWrite = fs.writeFileSync;
     const realRename = fs.renameSync;
     t.mock.method(fs, 'writeFileSync', (file, data, options) => { steps.push([path.basename(String(file)).replace(/\d+/g, 'N'), options.flush, options.mode]); realWrite(file, data, options); });
-    t.mock.method(fs, 'renameSync', (from, to) => { steps.push(['rename', path.basename(to)]); realRename(from, to); });
+    // Windows can refuse it for a moment, for example while a virus scanner has the file open. The save then tries again, so only the one that worked counts
+    t.mock.method(fs, 'renameSync', (from, to) => { realRename(from, to); steps.push(['rename', path.basename(to)]); });
     realWrite(at(PARAMS.name), '{"cut');
     await quiet(() => PARAMS.save('New'));
     // the copy is for this account only: it can hold a login (Windows ignores the mode, the folder's own rights count there)
