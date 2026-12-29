@@ -59,7 +59,7 @@ const dashboardWidgets = (function () {
     let signedOut = false;
 
     // The newest request tells whether the server answers. When that changes, the button in the header asks at once too, so it does
-    // not say something else than the widgets for up to a minute
+    // not say something else than the widgets until its next round
     function heard(entry, silent) {
         entry.silent = silent;
         if (silent === serverSilent) return;
@@ -584,7 +584,7 @@ const dashboardWidgets = (function () {
                 // a list that could not be read is said first: without it nothing here says that all is well
                 const unread = states[0] !== 'error' ? (states[1] === 'error' ? 'The alerts could not be read' : '') : states[1] === 'error' ? 'The incidents and the alerts could not be read' : 'The incidents could not be read';
                 const incidents = needsIncidents(), list = needsList(true);
-                if (!incidents.length && !list.length) return unread ? say(unread + '. Press Refresh to try again.', 'error') : say('No open incident and no alert', 'ok');
+                if (!incidents.length && !list.length) return unread ? say(unread + '. Press Refresh to try again.', 'error') : say('No open incident and no alert', oldSince(['incidents', 'alerts']) ? '' : 'ok'); // how it was then is no green dot now
                 // a large widget has room for a title of two lines
                 const roomy = it.size === 'L';
                 const rows = incidents.map((i) => ({ calm: i.calm, button: 'Open', title: i.title, html: item(i.tone, i.title, i.sub, '', '', '', i.id) }))

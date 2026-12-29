@@ -146,8 +146,8 @@ function setup(overrides = {}) {
         // what the next check would fail with because a statement is still out, or null (the question gets 3 seconds)
         async late() { const asked = guard.late(); await advance(3000); return asked; },
         // one check, as the timer would start it: what it gave, or the error it ended with
-        async check(waitMs = 1000) {
-            const answer = runner.runNow().then((result) => result, (error) => error);
+        async check(waitMs = 1000, options) {
+            const answer = runner.runNow(options).then((result) => result, (error) => error);
             await advance(waitMs);
             return Promise.race([answer, new Promise((resolve) => setImmediate(resolve, 'still running'))]);
         },
@@ -205,7 +205,7 @@ test('a database that hangs: each check ends, counts as a failed database check,
         const rows = await s.memory.list({ status: 'all' });
         assert.equal(rows.length, 1);
         const [row] = rows;
-        assert.equal(row.title, 'Database not answering for 10 minutes');
+        assert.equal(row.title, 'Database not answering for about 10 minutes');
         assert.equal(row.status, 'resolved');
         assert.equal(Date.parse(row.opened_at), firstAt);
         assert.equal(Date.parse(row.resolved_at), backAt);
@@ -230,7 +230,7 @@ test('a database that refuses the connection keeps its words (the control)', asy
         await s.advance(MINUTE - 1000);
         await s.check();
         const [row] = await s.memory.list({ status: 'all' });
-        assert.equal(row.title, 'Database down for 3 minutes');
+        assert.equal(row.title, 'Database down for about 3 minutes');
         assert.match(row.explanation, /^The anomaly detection could not reach the MySQL database from 9:10 am to 9:13 am Singapore time \(3 failed checks\)\. Feedback,/);
         assert.equal('timedOut' in row.evidence, false);
     } finally { s.cleanup(); }
@@ -328,7 +328,7 @@ test('a hang that ends with a restart of MySQL (every held statement gets a lost
         assert.equal((await s.check()).skipped, null);
         const rows = await s.memory.list({ status: 'all' }), { since, until } = rows[0].evidence;
         assert.deepEqual([since.slice(11, 19), until.slice(11, 19)], ['01:10:59', '01:14:06']);
-        assert.deepEqual(rows.map((row) => row.title), ['Database not answering for 4 minutes'], 'counted between the two times as the page shows them');
+        assert.deepEqual(rows.map((row) => row.title), ['Database not answering for about 4 minutes'], 'counted between the two times as the page shows them');
         assert.equal(await s.late(), null);
     } finally { s.cleanup(); }
 });
@@ -465,7 +465,7 @@ test('a shorter check interval set just before the database answers again keeps 
         await s.advance(4000);
         assert.equal((await s.check()).skipped, null);
         const [row] = await s.memory.list({ status: 'all' });
-        assert.equal(row.title, 'Database down for 18 minutes', 'the end is the first good check, not "last failed check"');
+        assert.equal(row.title, 'Database down for about 18 minutes', 'the end is the first good check, not "last failed check"');
         assert.equal(row.evidence.endKnown, true);
     } finally { s.cleanup(); }
 });
@@ -560,7 +560,7 @@ test('a lock, and then the database stops answering: the outage is counted from 
         const backAt = s.now();
         assert.equal((await s.check()).skipped, null);
         const rows = await s.memory.list({ status: 'all' });
-        assert.deepEqual(rows.map((row) => row.title), ['Database not answering for 5 minutes']);
+        assert.deepEqual(rows.map((row) => row.title), ['Database not answering for about 5 minutes']);
         assert.deepEqual([Date.parse(rows[0].opened_at), Date.parse(rows[0].resolved_at), rows[0].evidence.runs], [silentAt, backAt, 5], 'the three checks of the lock are no part of it');
     } finally { s.cleanup(); }
 });
@@ -600,7 +600,7 @@ test('the database answers again while a write of the monitoring is still out: t
         const rows = await s.memory.list({ status: 'all' });
         const outage = rows.find((row) => row.fingerprint === 'services:down:database');
         assert.deepEqual(rows.map((row) => row.fingerprint).sort(), ['services:down:database', 'services:down:kiosk']);
-        assert.deepEqual([outage.title, Date.parse(outage.opened_at), Date.parse(outage.resolved_at)], ['Database not answering for 3 minutes', silentAt, answeredAt]);
+        assert.deepEqual([outage.title, Date.parse(outage.opened_at), Date.parse(outage.resolved_at)], ['Database not answering for about 3 minutes', silentAt, answeredAt]);
         assert.deepEqual(s.w.backMails.map((mail) => [mail.since, mail.until]), [[silentAt, answeredAt]]);
     } finally { s.cleanup(); }
 });
@@ -654,7 +654,10 @@ test('one failed check with no answer, then a held one: too few to count, so it 
         const question = s.w.held.find((job) => job.text === 'SELECT 1');
         s.w.held = s.w.held.filter((job) => job !== question);
         question.done(null, []);
-        await s.advance(MINUTE - 1000);
+        // the extra check after a return neither counts a failed check nor drops one, only the regular ones do
+        assert.equal((await s.check(1000, { extra: true })).message, HELD);
+        assert.equal(s.outage().current.failures, 1);
+        await s.advance(MINUTE - 2000);
         assert.equal((await s.check()).message, HELD);
         assert.deepEqual(s.outage(), { current: null, finished: [] });
         await s.advance(MINUTE - 1000);
@@ -703,7 +706,7 @@ test('an outage that is over is kept while its incident cannot be saved because 
         await s.advance(MINUTE - 1000);
         assert.equal((await s.check()).skipped, null);
         const rows = await s.memory.list({ status: 'all' });
-        assert.deepEqual(rows.map((row) => row.title), ['Database down for 3 minutes']);
+        assert.deepEqual(rows.map((row) => row.title), ['Database down for about 3 minutes']);
         assert.deepEqual((await s.memory.events(rows[0].id)).map((event) => event.type), ['opened', 'resolved'], 'saved once, with its history');
         assert.deepEqual(s.w.backMails.map((mail) => mail.since), [downAt[0]]);
         assert.deepEqual(s.outage(), { current: null, finished: [] });
@@ -799,7 +802,7 @@ test('a sleep of the PC inside the first failed check is no part of the outage, 
             await s.advance(MINUTE - 1000);
             await s.check();
             const rows = await s.memory.list({ status: 'all' });
-            assert.deepEqual(rows.map((row) => row.title), minutes === null ? [] : [`Database not answering for ${minutes} minutes`]);
+            assert.deepEqual(rows.map((row) => row.title), minutes === null ? [] : [`Database not answering for about ${minutes} minutes`]);
             if (rows.length) assert.ok(Date.parse(rows[0].opened_at) > wokeAt, 'it begins at the first failed check after the wake up');
         } finally { s.cleanup(); }
     }
@@ -822,7 +825,7 @@ test('the PC clock is set back an hour: the start grace does not wait for that h
         await s.wake();
         await s.advance(MINUTE - 1000);
         await s.check();
-        assert.deepEqual((await s.memory.list({ status: 'all' })).map((row) => row.title), ['Database down for 10 minutes']);
+        assert.deepEqual((await s.memory.list({ status: 'all' })).map((row) => row.title), ['Database down for about 10 minutes']);
     } finally { s.cleanup(); }
 });
 
@@ -1049,6 +1052,7 @@ test('the facts of an incident on the admin page say "No answer" for a time limi
     const facts = (anomaly) => incidentFacts({ ...anomaly, status: 'resolved' }).slice(0, 2).map((tile) => `${tile.label}: ${tile.value}`).join(', ');
     assert.equal(facts(incidents.outageAnomaly({ ...base, timedOut: 2 })), 'Database: No answer, No answer for: 6 min');
     assert.equal(facts(incidents.outageAnomaly(base)), 'Database: Down, Down for: 6 min');
+    assert.equal(facts(incidents.outageAnomaly({ ...base, about: true })), 'Database: Down, Down for: about 6 min');
     const rule = { detector: 'services', kind: 'down', subject: 'database', evidence: { status: 'down', runs: 2 } };
     assert.equal(facts({ ...rule, evidence: { ...rule.evidence, noAnswer: 1 } }), 'Database: No answer, Failed checks: 2 in a row');
     assert.equal(facts(rule), 'Database: Down, Failed checks: 2 in a row');

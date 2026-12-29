@@ -21,7 +21,7 @@ function fakes({ answers = {}, settings = {}, stepGuardMs = 50, quiet = () => ({
         const answer = key in answers ? answers[key] : defaults[key];
         return typeof answer === 'function' ? answer() : answer;
     }]));
-    const runner = createRunner({ steps, now: () => clock, getSettings: () => settings, getQuiet: quiet, onFault, firstRunDelayMs: 0, stepGuardMs });
+    const runner = createRunner({ steps, now: () => clock, getSettings: () => settings, getQuiet: quiet, onFault, wait: async () => {}, firstRunDelayMs: 0, stepGuardMs });
     return { runner, calls, triggers, tick: (ms) => { clock += ms; } };
 }
 

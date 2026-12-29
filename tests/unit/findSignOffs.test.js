@@ -179,6 +179,10 @@ test('the stretches come from the tables: the rounds of one check, and each time
     for (const [w, more] of [[seen('database-back', T(10, 21)), [{ from: T(10, 21), to: T(10, 31), why: 'database' }]], [seen('gone', T(10, 21)), []], [seen(null, T(10, 21), true), []]]) {
         for (const json of [true, false]) assert.deepEqual((await at({ from: T(9, 3), to: NOW }, { ...w, json })).recording.holes, [first, ...more]);
     }
+    // a database that came and went: only the times it did not answer, because the sign offs in between were saved
+    const flapped = past(1, [[T(9, 0), T(9, 30)]]), own = [[T(9, 0), T(9, 1)], [T(9, 20), T(9, 22)]];
+    flapped.events[1].detail = JSON.stringify({ auto: true, reason: 'database-back', stretches: own });
+    assert.deepEqual((await at({ from: T(8, 30), to: NOW }, flapped)).recording.holes, own.map(([from, to]) => ({ from, to, why: 'database' })));
     // its end is not written down yet: nobody can tell until when
     const half = past(1, [[T(9, 0), T(9, 6)]]);
     assert.deepEqual((await at({ from: T(8, 30), to: NOW }, { ...half, events: half.events.slice(0, 1) })).recording.holes, []);

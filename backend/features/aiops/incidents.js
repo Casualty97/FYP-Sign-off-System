@@ -82,10 +82,11 @@ function cleanAnomaly(raw) {
 }
 
 // A database outage that outage.js counted while nothing could be saved, as a services:down:database anomaly that is
-// already over. record: { since, until, lastFailedAt, failures, message, endKnown, pathFailures, timedOut, waitedMs },
-// times in ms. timedOut: how many of the failed checks ended because no answer came in time (a database that hangs or
+// already over. record: { since, until, lastFailedAt, failures, message, endKnown, pathFailures, timedOut, waitedMs,
+// about }, times in ms. timedOut: how many of the failed checks ended because no answer came in time (a database that hangs or
 // is too slow, where a refused connection fails at once). With one of those the words say "not answering" and "got no
-// answer", which is true for both kinds, and not "down" or "could not reach".
+// answer", which is true for both kinds, and not "down" or "could not reach". about: only the checks that come once a minute
+// saw its beginning and its end, so its length is not sure.
 const OUTAGE_FINGERPRINT = 'services:down:database';
 const SGT_OFFSET = 8 * 60 * 60 * 1000;
 const clock = (value) => clockText(ms(value));
@@ -97,6 +98,9 @@ const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const lengthOf = (minutes) => (minutes <= 120 ? plural(minutes, 'minute') : plural(Math.floor(minutes / 60), 'hour') + (minutes % 60 ? ` ${plural(minutes % 60, 'minute')}` : ''));
 const count = (value) => Math.max(0, Math.floor(Number(value) || 0));
 
+// sign offs were saved in that time, and nobody can say whether others were lost (engine.js withoutSaves)
+const LOST_UNKNOWN = 'Which sign offs were lost could not be read, so a part of it between two saved sign offs counts only from half a minute on.';
+
 function outageAnomaly(record) {
     const { since, until, lastFailedAt } = record;
     const endKnown = record.endKnown !== false;
@@ -107,26 +111,55 @@ function outageAnomaly(record) {
     const message = String(record.message || '').trim().slice(0, 140);
     const timedOut = Math.min(failures, count(record.timedOut));
     const waited = Math.round(count(record.waitedMs) / 1000);
+    // the only place that counts how long it was: the pages take it from the title (incidentLasted in frontend/admin/js/incidents.js)
+    const length = until - since < 60000 ? 'less than a minute' : (record.about ? 'about ' : '') + lengthOf(minutes);
+    if (count(record.times) > 1) return comingAndGoing(record, { length, message, failures, pathFailures, timedOut });
     const found = timedOut ? 'got no answer from' : 'could not reach';
     const [from, to] = clocks(since, endKnown ? until : lastFailedAt);
     const parts = [endKnown
-        ? `The anomaly detection ${found} the MySQL database from ${from} to ${to} Singapore time (${plural(failures, 'failed check')}).`
+        ? `The anomaly detection ${found} the MySQL database from ${from} to ${to} Singapore time${record.cut ? '' : ` (${plural(failures, 'failed check')})`}.`
         : `The anomaly detection ${found} the MySQL database from ${from} Singapore time. The last failed check was at ${to}, then the server stopped or the PC went to sleep, so the time the database answered again is not known.`];
     if (timedOut) {
         const which = timedOut < failures ? `${timedOut} of these checks` : failures === 1 ? 'That check' : 'Each of these checks';
         const longest = waited ? ` (the longest wait for an answer was ${waited < 120 ? plural(waited, 'second') : plural(Math.round(waited / 60), 'minute')})` : '';
         parts.push(`${which} ended because the database did not answer in time${longest}${timedOut < failures ? '; in the others the connection to the database failed.' : '.'}`);
     }
-    parts.push('Feedback, health results and incidents could not be saved in that time, so this incident was written when the database answered again.');
+    parts.push(record.savesKnown === false ? 'This incident was written when the database answered again.' : 'Feedback, health results and incidents could not be saved in that time, so this incident was written when the database answered again.');
+    if (record.lostKnown === false) parts.push(LOST_UNKNOWN);
     if (pathFailures) parts.push(`The visitor path check could not save its test row ${pathFailures === 1 ? 'once' : plural(pathFailures, 'time')} in that time.`);
     if (message) parts.push(`Last error: ${message}`);
     return {
         detector: 'services', kind: 'down', subject: 'database', fingerprint: OUTAGE_FINGERPRINT, severity: 'critical',
-        title: `Database ${timedOut ? 'not answering' : 'down'} ${endKnown ? `for ${lengthOf(minutes)}` : `(last failed check ${to})`}`,
+        title: `Database ${timedOut ? 'not answering' : 'down'} ${endKnown ? `for ${length}` : `(last failed check ${to})`}`,
         explanation: parts.join(' '),
         evidence: {
             metric: 'database', status: 'down', runs: failures, since: iso(since), until: iso(until), minutes, value: minutes, unit: 'minutes',
             summary: message, pathFailures, endKnown, ...(timedOut ? { timedOut } : {})
+        }
+    };
+}
+
+// A database that keeps coming and going (maintenance/databaseWatch.js) is one incident, however often it went: open while it
+// lasts, closed once it has answered for a minute. stretches: [from, to] in ms of each time it did not answer. Only these are
+// down time (reliability.js), because the sign offs in between were saved. An empty list: nothing proves how long it was away
+function comingAndGoing(record, { length, message, failures, pathFailures, timedOut }) {
+    const known = !(record.stretches && !record.stretches.length);
+    const times = count(record.times), away = known ? Math.max(1, Math.round(count(record.awayMs) / 1000)) : 0;
+    const open = record.open === true, [from, to] = clocks(record.since, record.until);
+    const parts = [
+        `The MySQL database did not answer ${times} separate times ${open ? `since ${from}` : `between ${from} and ${to}`} Singapore time${known ? `, together for about ${away < 120 ? plural(away, 'second') : lengthOf(Math.round(away / 60))}` : ''}.`,
+        ...(open ? ['It counts as working again once it has answered for a minute.'] : record.cut ? [] : ['After that it answered for a minute.']),
+        ...(!known ? ['The database answered in between, so how long it was away is not known.'] : record.savesKnown === false ? [] : [open ? 'A sign off can be lost each time it is away.' : 'Feedback and health results could not be saved each time it was away.'])
+    ];
+    if (record.lostKnown === false) parts.push(LOST_UNKNOWN);
+    if (message) parts.push(`Last error: ${message}`);
+    return {
+        detector: 'services', kind: 'down', subject: 'database', fingerprint: OUTAGE_FINGERPRINT, severity: 'critical',
+        title: open ? 'Database comes and goes' : `Database came and went for ${length}`,
+        explanation: parts.join(' '),
+        evidence: {
+            metric: 'database', status: 'down', runs: failures, since: iso(record.since), value: times, unit: 'times', times, awaySeconds: away,
+            summary: message, pathFailures, endKnown: true, ...(open ? {} : { until: iso(record.until), stretches: record.stretches }), ...(timedOut ? { timedOut } : {})
         }
     };
 }
@@ -515,9 +548,11 @@ function createEngine({ store, detect, now = () => new Date(), settings, load, a
     // within that time opens and closes again (0: never), unless it was marked a false alarm: its verdict would sit on a
     // new problem. open: the incident of the same fault that is still open; it takes the times and closes
     async function savePast(anomaly, { since, until, lastSeen = until, reason, cooldownMs = 0, open = null }) {
+        // An incident that a check opened after the last time the database was away closes at the earliest when it opened
+        if (open) until = Math.max(until, ...(await store.events(open.id)).filter((event) => ['opened', 'reopened'].includes(event.type)).map((event) => ms(event.at)));
         // An outage whose end nobody saw (endKnown false) keeps when it was saved: the database answered then (answeredBy)
         const evidence = anomaly.evidence.endKnown === false ? { ...anomaly.evidence, answeredBy: iso(now()) } : anomaly.evidence;
-        const closing = (from) => ({ auto: true, reason, ...(from && from.endKnown === false ? { endKnown: false, answeredBy: from.answeredBy || null } : {}) });
+        const closing = (from) => ({ auto: true, reason, ...(from && from.endKnown === false ? { endKnown: false, answeredBy: from.answeredBy || null } : {}), ...(from && from.stretches ? { stretches: from.stretches } : {}) });
         const facts = {
             severity: anomaly.severity, title: anomaly.title, explanation: anomaly.explanation, evidence, last_seen_at: iso(lastSeen),
             status: 'resolved', resolved_at: iso(until), resolved_by: 'auto', resolve_note: null
@@ -586,7 +621,13 @@ function createEngine({ store, detect, now = () => new Date(), settings, load, a
         if (!span) return null;
         const lastSeen = Math.min(span.until, Number(record.lastFailedAt) || span.until);
         const open = (await store.listOpen()).find((row) => row.fingerprint === OUTAGE_FINGERPRINT);
-        return savePast(outageAnomaly({ ...record, ...span, lastFailedAt: lastSeen }), { ...span, lastSeen, reason: 'database-back', cooldownMs: cooldownNow(), open });
+        if (!open && record.stretches && !record.stretches.length) return null; // nothing of it is left to tell, it only closes an open one
+        const anomaly = outageAnomaly({ ...record, ...span, lastFailedAt: lastSeen });
+        // an open one was opened by a later check, so its own times say nothing about how long the database was away
+        const goes = open && open.evidence && count(open.evidence.times) > 0; // opened as "comes and goes", at the check that saw it
+        if (open && record.stretches) anomaly.evidence.stretches = record.stretches;
+        else if (goes && record.endKnown !== false) anomaly.evidence.stretches = [[span.since, span.until]];
+        return savePast(anomaly, { ...span, lastSeen, reason: 'database-back', cooldownMs: cooldownNow(), open });
     }
 
     // startAll.js started the admin server again (starterRestarts.js): one incident, opened when the server ended and
