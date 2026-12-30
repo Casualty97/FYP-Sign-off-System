@@ -1089,12 +1089,14 @@ const sayNotRead = (res) => res.status(500).json({ success: false, error: 'The f
 // <Jun Kai end>
 
 // <Jun Kai start>
-// The sign offs of today, this week and this month (signOffDays.js says what counts)
+// The sign offs of today, this week and this month (signOffDays.js says what counts). The widget Feedback today compares today with
+// yesterday up to this time of day, and it says when the kiosk has not opened yet
 const signOffDays = require('./signOffDays');
 router.get('/dashboard', auth.requireAuth, async (req, res) => {
     try {
-        const { today, week, month } = await signOffDays.totals();
-        res.json({ success: true, stats: { feedbackToday: today, feedbackThisWeek: week, feedbackThisMonth: month, feedbackSubmissions: month, timezone: 'Asia/Singapore (UTC+8)' } });
+        const { today, week, month, yesterday, yesterdayByNow } = await signOffDays.totals();
+        res.json({ success: true, stats: { feedbackToday: today, feedbackThisWeek: week, feedbackThisMonth: month, feedbackSubmissions: month, timezone: 'Asia/Singapore (UTC+8)',
+            feedbackYesterday: yesterday, feedbackYesterdayByNow: yesterdayByNow, kioskNotOpenedYet: kioskOpenState.notOpenedYet() } });
     } catch (error) {
         console.error('❌ Error fetching the feedback numbers:', error);
         sayNotRead(res);
@@ -1836,7 +1838,7 @@ function getInterventionAlerts(counts, health, campaign = null, left = null) { /
     const texts = counts.texts.map(item => ({ ...item, text: normalizeInsightText(item.text) })).filter(item => rulesCanRead(item.text));
     const sum = (items, key) => items.reduce((total, item) => total + item[key], 0);
     const thisWeek = texts.filter(item => item.thisWeek);
-    // what needs a review is not archived yet; a topic is compared with all of last week, archived or not
+    // what needs a review is not archived yet; a topic is compared with last week up to this day and time, archived or not
     const judged = thisWeek.map(item => ({ open: item.open, ...judge(item.text, item.question) })).filter(one => one.words.length > 0); // the rule of Feedback Reports
     const answersThisWeek = sum(thisWeek, 'open'), opinionsThisWeek = sum(judged, 'open');
     const negativeThisWeek = sum(judged.filter(one => one.tone === 'negative'), 'open');
@@ -1845,8 +1847,8 @@ function getInterventionAlerts(counts, health, campaign = null, left = null) { /
     const foodWasteKeywords = ['food waste', 'food', 'meal', 'leftover', 'leftovers', 'canteen', 'waste food', 'throw food'];
     const campaignKeywords = getCampaignKeywordList(campaign);
     const focusKeywords = campaignKeywords.length > 0 ? campaignKeywords : foodWasteKeywords;
-    const about = (items) => sum(items.filter(item => names(item.text, focusKeywords)), 'n'); // <Jun Kai/> whole words
-    const focusThisWeek = about(thisWeek), focusPreviousWeek = about(texts.filter(item => !item.thisWeek)); // <Jun Kai/>
+    const about = (items, key) => sum(items.filter(item => names(item.text, focusKeywords)), key); // <Jun Kai/> whole words
+    const focusThisWeek = about(thisWeek, 'n'), focusPreviousWeek = about(texts.filter(item => !item.thisWeek), 'soFar'); // <Jun Kai/>
 
     const alerts = [];
     // <Jun Kai start> open: what the button of its row in "Needs you" opens. calm: nobody can do anything about it now, so it does not count there
@@ -1854,17 +1856,20 @@ function getInterventionAlerts(counts, health, campaign = null, left = null) { /
     // <Jun Kai end>
 
     if (focusThisWeek >= 2 && focusThisWeek >= Math.max(2, Math.ceil(focusPreviousWeek * 1.5))) {
-        const focusTitle = campaign?.title ? `${campaign.title} comments increased this week` : 'Food waste comments increased this week';
+        // <Jun Kai start> more answers about a topic are no concerns by themselves: only the ones that the rules read as negative are
+        const byCampaign = campaignKeywords.length > 0; // without words of its own a campaign is not what was counted
+        const concerns = about(thisWeek.filter(item => judge(item.text, item.question).tone === 'negative'), 'n');
         alerts.push(buildInterventionAlert(
-            campaign?.title ? 'campaign-focus-comments' : 'food-waste-complaints',
-            focusThisWeek >= 4 ? 'high' : 'medium',
-            focusTitle,
-            `${focusThisWeek} campaign-related concern(s) were detected this week, compared with ${focusPreviousWeek} last week.`,
-            campaign?.title
-                ? 'Review recent feedback against the active campaign focus and update pledge examples if the same issue repeats.'
-                : 'Review recent free-text feedback for food waste patterns and share the repeated issue with the sustainability or operations lead.',
+            byCampaign ? 'campaign-focus-comments' : 'food-waste-complaints',
+            concerns >= 4 ? 'high' : concerns ? 'medium' : 'low',
+            `More answers about ${byCampaign ? campaign.title || 'the campaign' : 'food'} this week`,
+            `${focusThisWeek} answers in ${counts.days} ${counts.days === 1 ? 'day' : 'days'}, ${concerns ? `${concerns} of them negative` : 'none negative'}, against ${focusPreviousWeek} by this time last week.`,
+            !concerns ? 'None of them reads as a complaint, so nothing has to be done.'
+                : byCampaign ? 'Review recent feedback against the active campaign focus and update pledge examples if the same issue repeats.'
+                    : 'Review recent free-text feedback for food waste patterns and share the repeated issue with the sustainability or operations lead.',
             `${focusThisWeek} this week`
         ));
+        // <Jun Kai end>
     }
 
     if (todayFeedback >= 3 && pledgeRate < 0.4) {

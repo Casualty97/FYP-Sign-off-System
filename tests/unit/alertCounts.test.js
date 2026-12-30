@@ -12,15 +12,16 @@ const Module = require('module');
 
 let signOffs = [], asked = [], fail = () => null; // { at, comment, metadata, photo_path, archive_status, answers }
 const VISIT = 'How was your visit?', LEARN = 'What did you learn today?';
-function counted(texts, monday) { // what GROUP BY gives: each answer to a question once a week
+function counted(texts, monday, until) { // what GROUP BY gives: each answer to a question once a week
     const groups = new Map();
     for (const { text, question, row } of texts) {
-        const key = `${row.at >= monday} ${question} ${text}`, group = groups.get(key) || { text, question, thisWeek: row.at >= monday ? 1 : 0, n: 0, open: 0 };
+        const key = `${row.at >= monday} ${question} ${text}`, group = groups.get(key) || { text, question, thisWeek: row.at >= monday ? 1 : 0, n: 0, soFar: 0, open: 0 };
         group.n += 1;
+        group.soFar += row.at < until ? 1 : 0;
         group.open += row.archive_status === 'archived' ? 0 : 1;
         groups.set(key, group);
     }
-    return [...groups.values()].map((group) => ({ ...group, open: String(group.open) }));
+    return [...groups.values()].map((group) => ({ ...group, soFar: String(group.soFar), open: String(group.open) }));
 }
 const pool = { on() {}, getConnection() {}, promise: () => ({ query: async (sql, params) => {
     asked.push(sql);
@@ -31,7 +32,7 @@ const pool = { on() {}, getConnection() {}, promise: () => ({ query: async (sql,
         const today = since(params[0]), sum = (rule) => (today.length ? String(today.filter(rule).length) : null);
         return [[{ feedback: today.length, pledges: sum(pledge), photos: sum((row) => row.photo_path || (/f\.processed_photo_path IS NOT NULL/.test(sql) && row.processed_photo_path)) }]];
     }
-    if (/MD5\(fa\.answer_value\)/.test(sql)) return [counted(since(params[1]).flatMap((row) => (row.answers || []).map((text) => ({ text, question: row.question || VISIT, row }))), params[0])];
+    if (/MD5\(fa\.answer_value\)/.test(sql)) return [counted(since(params[2]).flatMap((row) => (row.answers || []).map((text) => ({ text, question: row.question || VISIT, row }))), params[0], params[1])];
     assert.match(sql, /archive_status = 'not_archived'/);
     return [active.filter((row) => row.archive_status !== 'archived' && pledge(row) && !(row.metadata || '').includes('"pledgeStatus":"approved"')).map((row) => ({ pledge: row.comment, metadata: row.metadata || null }))];
 } }) };
@@ -86,17 +87,47 @@ test('with the same visitors every day no topic grows, however busy the centre i
     assert.ok(asked.every((sql) => !/LIMIT/.test(sql)), 'no question stops at a number of rows');
 });
 
-test('a topic that did grow is told with the numbers of both whole weeks', async () => {
+test('a topic that did grow is told with the numbers of this week and of last week up to the same day and time', async () => {
     add(1, '2026-12-13', FOOD); // the Sunday before last week
-    add(2, '2026-12-14', FOOD); add(2, '2026-12-20', { ...FOOD, at: at('2026-12-20T23:59:59'), archive_status: 'archived' });
+    add(2, '2026-12-14', FOOD); add(2, '2026-12-19', { ...FOOD, at: at('2026-12-19T17:29:59'), archive_status: 'archived' });
+    add(30, '2026-12-19', { ...FOOD, at: at('2026-12-19T17:30:00') }); add(30, '2026-12-20', FOOD); // the rest of last week, which this week has not had yet
     add(5, '2026-12-21', { ...FOOD, at: at('2026-12-21T00:00:00') });
     assert.deepEqual(await ids(), [], 'one short of half as many again');
     add(1, '2026-12-26', FOOD);
     const [alert] = await alerts();
-    assert.deepEqual([alert.severity, alert.title, alert.message], ['high', 'Food waste comments increased this week', '6 campaign-related concern(s) were detected this week, compared with 4 last week.']);
+    assert.deepEqual([alert.severity, alert.title, alert.message], ['low', 'More answers about food this week', '6 answers in 6 days, none negative, against 4 by this time last week.']);
     campaign = { enabled: true, title: 'Solar', focusKeywords: ['solar'] };
     add(2, '2026-12-22');
-    assert.equal((await alerts())[0].title, 'Solar comments increased this week');
+    assert.equal((await alerts())[0].title, 'More answers about Solar this week');
+    // a campaign without words of its own does not count its topic: food was counted
+    campaign = { enabled: true, title: 'Solar', focusKeywords: [' '] };
+    assert.deepEqual([(await alerts())[0].title, (await alerts())[0].id], ['More answers about food this week', 'food-waste-complaints']);
+    campaign = { enabled: true, focusKeywords: ['solar'] };
+    assert.equal((await alerts())[0].title, 'More answers about the campaign this week');
+});
+
+test('more answers about a topic are concerns only when they read as negative', async () => {
+    const say = (n, text, day = '2026-12-22') => add(n, day, { answers: [text] }), told = async () => { const { severity, message, suggestedAction } = (await alerts()).find((alert) => alert.id === 'food-waste-complaints'); return [severity, message, suggestedAction.slice(0, 20)]; };
+    say(1, 'I love the food waste game', '2026-12-15'); say(4, 'I love the food waste game');
+    assert.deepEqual(await told(), ['low', '4 answers in 6 days, none negative, against 1 by this time last week.', 'None of them reads a']);
+    say(1, 'The food was bad');
+    assert.deepEqual(await told(), ['medium', '5 answers in 6 days, 1 of them negative, against 1 by this time last week.', 'Review recent free-t']);
+    say(3, 'The food was bad');
+    assert.deepEqual((await told()).slice(0, 2), ['high', '8 answers in 6 days, 4 of them negative, against 1 by this time last week.']);
+    signOffs = []; say(4, 'It is difficult to stop food waste'); signOffs.forEach((row) => { row.question = LEARN; });
+    assert.equal((await told())[0], 'low', 'a lesson, no complaint');
+});
+
+test('Monday morning is compared with last Monday morning, and not with a whole week', async (t) => {
+    t.mock.timers.setTime(at('2026-12-28T10:30:00').getTime());
+    add(1, '2026-12-21', FOOD); add(9, '2026-12-21', { ...FOOD, at: at('2026-12-21T11:00:00') }); add(20, '2026-12-24', FOOD);
+    add(3, '2026-12-28', FOOD);
+    assert.equal((await alerts()).find((alert) => alert.id === 'food-waste-complaints').message, '3 answers in 1 day, none negative, against 1 by this time last week.');
+    // the first minutes of a week, and a Sunday evening with the whole week
+    t.mock.timers.setTime(at('2026-12-28T00:01:00').getTime());
+    assert.deepEqual([(await alertCounts.read()).days, (await alertCounts.read(at('2027-01-03T23:59:59').getTime())).days], [1, 7]);
+    signOffs = signOffs.filter((row) => row.at < at('2026-12-28T00:00:00'));
+    assert.deepEqual((await ids()).filter((id) => /food/.test(id)), []);
 });
 
 test('a pledge waits when the Pledgeboard says so, however old it is', async () => {

@@ -25,7 +25,7 @@ const FILE = path.resolve(__dirname, '../../backend/features/admin/routes.js');
 const source = fs.readFileSync(FILE, 'utf8').replace(/\r\n/g, '\n');
 const text = source.slice(source.indexOf('// ==================== 5. DASHBOARD ROUTES'), source.indexOf("\nrouter.get('/visitor-trends'"));
 const routes = {};
-new Function('router', 'auth', 'db', 'require', text)({ get: (url, ...handlers) => { routes[url] = handlers.at(-1); } }, {}, db, Module.createRequire(FILE));
+new Function('router', 'auth', 'db', 'require', 'kioskOpenState', text)({ get: (url, ...handlers) => { routes[url] = handlers.at(-1); } }, {}, db, Module.createRequire(FILE), { notOpenedYet: () => false });
 routes['/status'] = incidents.stack.find((layer) => layer.route && layer.route.path === '/status').route.stack.at(-1).handle;
 
 // every answer one request got, a little after the first

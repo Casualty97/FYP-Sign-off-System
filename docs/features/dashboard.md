@@ -57,10 +57,12 @@ Feedback today, This month, Feedback trends, Leaves, Pledges and Daily leaves an
 
 These count something else on purpose: the Feedback page lists what is not archived, so its "This month" can show fewer rows than the widget. Feedback breakdown, Visitors, Journey Passport and Most stamps also leave out archived feedback. "Without email" in Feedback breakdown also counts the temporary sign offs whose email the clean up deleted after its days, and its tip says so.
 
+Feedback today says how many more or fewer there are "than by this time yesterday", because a day that is not over cannot be compared with a whole one. A small card says "yesterday by now: 9" instead. The two numbers come from the same answer of GET /api/admin/dashboard. Nothing is compared when yesterday had no feedback at all ("feedback, none yesterday"), when feedback of yesterday was deleted (the table keeps the day of a deleted record, not its time) or when the count of yesterday failed. While there is no feedback today and the kiosk page has been closed since midnight, the card says "the kiosk has not opened yet today". backend/features/serverControl/openState.js answers that (notOpenedYet), and only when the operating hours were not changed today.
+
 **The intervention alerts** (getInterventionAlerts in backend/features/admin/routes.js, numbers from backend/features/admin/alertCounts.js, tests in tests/unit/alertCounts.test.js)
 
 - The database counts every sign off of today, of this week and of last week that was not deleted. Weeks begin on Monday in Singapore. Before 26 Dec 2026 the alerts read the newest 800 answers, so from about 27 visitors a day on last week was cut short and a topic seemed to grow although the same number of visitors wrote about it.
-- A topic grew when at least 2 answers of this week are about it and at least half as many again as in all of last week. Archived feedback counts for this. The words are read by the rules of Feedback Reports (docs/features/analysis.md), and pledges are not read.
+- A topic grew when at least 2 answers of this week are about it and at least half as many again as last week up to the same day and time, so Monday morning is compared with last Monday morning. Archived feedback counts for this. The alert says how many answers there were in how many days, how many of them read as negative, and the number of last week. It is high from 4 negative answers on and medium from 1. Without a negative answer it is low: it says that more answers name the topic, and "Needs you" does not ask for anybody. The words are read by the rules of Feedback Reports (docs/features/analysis.md), and pledges are not read.
 - Negative feedback needs review: the share is negative answers out of the answers with an opinion. Archived answers are left out of the three numbers of its text (negative, opinions, answers read), because somebody has dealt with them.
 - Pledges wait for a decision: as many as the Pledgeboard lists as pending, however old they are (formatPledgeRow in backend/features/pledgeboard/routes.js decides).
 - The photo alert stays silent while the camera is switched off on Parameters, because a visitor at the kiosk has no photo step then, even when phones may still upload a photo. A folder that cannot be written is told all the same.
@@ -111,5 +113,6 @@ GET answers with the admin's board, the standard board of their role, the most w
 **Checks**
 
 - tests/unit/dashboardLayout.test.js checks a saved board, the role rule and the standard board of each role.
+- tests/unit/dashboardTodayFair.test.js checks what Feedback today compares and says, on cards of every width.
 - tests/unit/dashboardKeyboard.test.js checks the board without a mouse: the gallery, removing with Undo and the message.
 - tests/unit/dashboardPack.test.js checks where widgets go on the board, and that the standard board of each role has no empty cell.

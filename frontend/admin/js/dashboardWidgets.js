@@ -434,18 +434,21 @@ const dashboardWidgets = (function () {
     const TYPES = {
         today: {
             icon: 'message', tone: 'blue', page: 'feedback-data', needs: () => ['stats', 'trends:week'],
-            render: (it) => {
+            render: (it, box) => {
                 const state = waiting('stats');
                 if (state) return instead(state, 'The feedback numbers');
-                const today = count(got('stats').value.feedbackToday);
-                // The line is the last 7 days, which end with today. The note compares its last two days, today and
-                // yesterday. Without those daily numbers the widget shows the number alone.
+                const stats = got('stats').value, today = count(stats.feedbackToday);
+                // The line is the last 7 days, which end with today. Without those daily numbers the widget shows no line
                 const weekData = got('trends:week').status === 'ok' ? got('trends:week').value : null, week = weekData ? trendValues(weekData) : [];
-                let note = 'feedback';
-                if (week.length >= 2) {
-                    const more = week[week.length - 1] - week[week.length - 2];
-                    note = more > 0 ? '<b class="wg-up">▲ ' + num(more) + '</b> more than yesterday' : more < 0 ? '<b class="wg-down">▼ ' + num(-more) + '</b> fewer than yesterday' : 'the same as yesterday';
-                }
+                // The day is not over, so the note compares it with yesterday up to the same time of day. When the server could not
+                // count that, or yesterday had no feedback at all, nothing is compared
+                const byNow = stats.feedbackYesterdayByNow, more = today - byNow;
+                const notes = !today && stats.kioskNotOpenedYet === true ? ['the kiosk has not opened yet today', 'not opened yet today']
+                    : !Number.isInteger(byNow) ? [] : stats.feedbackYesterday === 0 ? ['feedback, none yesterday']
+                    : [(more > 0 ? '▲ ' + num(more) + ' more than' : more < 0 ? '▼ ' + num(-more) + ' fewer than' : 'the same as') + ' by this time yesterday', 'yesterday by now: ' + num(byNow)];
+                // in two lines, so the line of the week keeps its room. The number is bold, which takes some pixels
+                const wide = (box.w - 34) * (it.size === 'S' ? 1 : 0.42) - 4;
+                const note = (noteThatFits(notes, wide, 34) || 'feedback').replace(/^([▲▼]) [\d,]+/, (n, way) => '<b class="wg-' + (way === '▲' ? 'up' : 'down') + '">' + n + '</b>');
                 return stat(it.size, value(today), note, week.length >= 2 ? line(week, 0, false, trendTips(weekData)) : '');
             }
         },
