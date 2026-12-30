@@ -192,13 +192,15 @@ test('a server that ends by itself writes what waits, and so does one that MySQL
     await first.gone;
     place.silent = true;
     const second = await place.start();
-    for (const [n, kind] of [[2, 'error'], [3, 'unknown']]) {
+    for (const [n, kind] of [[2, 'error'], [3, 'unknown'], [4, 'saved']]) {
         await wait(700); // nothing else is written then
-        await second.try(n, kind);
+        await second.try(n, kind, kind === 'saved' ? 41 : null);
         await until(() => place.saved().length === n);
     }
+    await second.tell('email', { n: 4 });
+    await until(() => place.saved().some((row) => row.emailState === 'failed'));
     await second.kill();
-    assert.deepEqual(await place.settle(), [1, 2, 3]);
+    assert.deepEqual(await place.settle(), [1, 2, 3, 4]);
 });
 
 test('with the database there no file is made', async () => {

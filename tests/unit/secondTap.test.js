@@ -350,8 +350,8 @@ test('the same visit goes Back and submits again: it gets the thank you page of 
         const first = await tap(kiosk, newMark(), { visitMark }); // this answer never reached the tablet
         kiosk.before = 20; // others signed off meanwhile
         for (const again of [await tap(kiosk, newMark(), { visitMark }), await tap(kiosk, newMark(), { visitMark, name: ' SITI ' })]) {
-            const { submittedAt, userName, ...data } = again.body.data, { submittedAt: then, userName: called, ...same } = first.body.data;
-            assert.deepEqual([again.status, data, data.visitorNumber, data.emailQueued], [200, same, 1, true], `limit ${limit}`);
+            const same = { ...first.body.data, submittedAt: again.body.data.submittedAt, userName: again.body.data.userName };
+            assert.deepEqual([again.status, again.body.data, same.visitorNumber, same.emailQueued], [200, same, 1, true], `limit ${limit}`);
         }
         assert.deepEqual([counts(kiosk), kiosk.table.length, kiosk.numbers.length], [[1, 1, 1], 1, 1], `limit ${limit}`);
     }
@@ -403,17 +403,28 @@ function photo(kiosk, content) {
 }
 test('another picture or another frame after Back is a change, and the same picture under a new name is none', async () => {
     const looks = { captureMode: 'photo', selectedFaceAccessory: 'none', beautyFilterStrength: 'medium' };
-    for (const [content, change, same] of [['one', {}, true], ['two', {}, false], ['one', { theme: 'ocean' }, false], ['one', { selectedFaceAccessory: 'cap' }, false], ['one', { beautyFilterStrength: 'off' }, false], ['one', { captureMode: 'boomerang' }, false], ['gone', {}, false], ['both gone', {}, false]]) {
+    for (const [content, change, same] of [['one', {}, true], ['two', {}, false], ['one', { theme: 'ocean' }, false], ['one', { selectedFaceAccessory: 'cap' }, false], ['one', { beautyFilterStrength: 'off' }, false], ['one', { captureMode: 'boomerang' }, false], ['gone', {}, false]]) {
         const kiosk = open(), visitMark = newMark(), send = (photoId, more = {}) => tap(kiosk, newMark(), { visitMark, theme: 'nature', photoSkipped: false, photoId, ...looks, ...more });
         const first = photo(kiosk, 'one');
         assert.equal((await send(first)).status, 200);
         if (content === 'gone') fs.rmSync(path.join(kiosk.uploads, 'photos', first)); // a picture that cannot be read shows nothing
-        const next = photo(kiosk, /gone/.test(content) ? 'one' : content);
-        if (content === 'both gone') for (const name of [first, next]) fs.rmSync(path.join(kiosk.uploads, 'photos', name));
-        const again = await send(next, change);
+        const again = await send(photo(kiosk, content === 'gone' ? 'one' : content), change);
         if (same) assert.deepEqual([again.status, again.body.data.visitorNumber], [200, 1]); else savedFirst(again, JSON.stringify([content, change]));
         assert.deepEqual(counts(kiosk), [1, 1, 1]);
     }
+});
+
+// the raw photo of both taps was left out (photoOwner.js), so nothing says that the framed one is of the same picture
+test('without the raw photo nothing shows that the picture is the same', async () => {
+    const kiosk = open(), visitMark = newMark(), framed = () => {
+        const name = photo(kiosk, 'one');
+        fs.mkdirSync(path.join(kiosk.uploads, 'processed'), { recursive: true });
+        fs.renameSync(path.join(kiosk.uploads, 'photos', name), path.join(kiosk.uploads, 'processed', name));
+        return { visitMark, theme: 'nature', photoSkipped: false, processedPhotoId: name };
+    };
+    assert.equal((await tap(kiosk, newMark(), framed())).status, 200);
+    savedFirst(await tap(kiosk, newMark(), framed()));
+    assert.deepEqual(counts(kiosk), [1, 1, 1]);
 });
 
 test('the same visit: staff deleted the first one, the record cannot be read, or 15 minutes are over', async (t) => {
