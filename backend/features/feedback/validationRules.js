@@ -80,7 +80,7 @@ function validateFeedbackSubmission(payload, validationRules = {}, featureFlags 
     errors.push({ field: 'email', message: 'Email is required.' });
   }
 
-  if (email && !(buildPattern(validationRules.emailPattern).test(email) && canArrive(email))) { // <Jun Kai/> canArrive
+  if (email && !(email.length <= 254 && canArrive(email) && buildPattern(validationRules.emailPattern).test(email))) { // <Jun Kai/> the pattern is slow on a very long text
     errors.push({ field: 'email', message: 'Email format is invalid.' });
   }
   

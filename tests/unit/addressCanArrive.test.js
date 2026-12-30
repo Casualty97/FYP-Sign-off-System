@@ -101,6 +101,7 @@ test('what is no text is no address', () => {
 test('a very long text is answered at once', () => {
     const started = performance.now();
     for (const text of [`${'a.'.repeat(50000)}@x.com`, `a@${'b.'.repeat(50000)}com`, `a@${'-'.repeat(100000)}`, '<'.repeat(100000), `"${'\\'.repeat(100000)}`]) assert.equal(canArrive(text), false);
+    assert.equal(onServer(`!@!.${'!.'.repeat(40000)}@`), false);
     const ms = performance.now() - started;
     assert.ok(ms < 500, `${ms} ms`);
 });

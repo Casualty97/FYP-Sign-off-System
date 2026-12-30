@@ -1163,7 +1163,7 @@ function isValidEmail(email) {
     if (!email || typeof email !== 'string') return false;
     if (email.length > 254) return false; // <Jun Kai/> no real email is longer, and a very long one makes the pattern slow
     const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-    return emailRegex.test(email) && canArrive(email); // <Jun Kai/> canArrive
+    return canArrive(email) && emailRegex.test(email); // <Jun Kai/> canArrive, first because the pattern is slow on a very long text
 }
 
 // Count active feedback rows to estimate the current visitor number - changes made by nick
