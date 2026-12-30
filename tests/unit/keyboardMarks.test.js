@@ -38,6 +38,8 @@ test('in high contrast every state keeps a shape, and a mark that was only a sha
     assert.match(rule(high, ':is(input, select, textarea):focus-visible'), /outline: 2px solid Highlight/);
     assert.match(rule(high, '.mt-inc:focus-visible, .mt-res-band:focus-visible, .policy-seg:focus-visible'), /outline-color: Highlight/);
     assert.notEqual(rule(high, '.mt-inc'), '');
+    assert.match(rule(high, 'button:is([aria-pressed="true"], [aria-selected="true"])'), /background: Highlight !important; color: HighlightText !important;/);
+    assert.match(rule(high, '.nav-item.active'), /outline: 2px solid CanvasText/);
     // two states never look the same
     for (const pair of [['.mt-inc', '.mt-inc[data-s="open"]'], ['.mt-res-band', '.mt-res-band[data-s="open"]'], ['.health-h-o, .mt-track b', '.health-h-w, .mt-track b.is-warn'], ['.health-h-u', '.health-h-n'],
         ['.ui-switch-track', '.ui-switch input:checked + .ui-switch-track'], ['.policy-seg, .policy-swatch', '.policy-seg-stop, .policy-swatch-stop, .policy-swatch-grey']]) {

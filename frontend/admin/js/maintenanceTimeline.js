@@ -122,12 +122,7 @@ function mtlBuild() {
     });
     E.marks.addEventListener('click', (event) => {
         const m = event.target.closest('[data-mtl]');
-        if (!m) return;
-        mtlHideTip();
-        // the keyboard is on one mark and opens that one; a finger can lie on several
-        const near = event.detail === 0 ? [m] : mtlNear(m, event.clientX, event.pointerType === 'mouse' ? 0 : MTL_FINGER);
-        if (near.length > 1) mtlPick(m, near);
-        else miOpenFile(m.dataset.mtl);
+        if (m) mtlPress(m, event);
     });
     E.marks.addEventListener('pointerover', (event) => { const m = event.target.closest('[data-mtl]'); if (m) mtlIncTip(m, event.clientX); });
     E.marks.addEventListener('pointerout', (event) => { const m = event.target.closest('[data-mtl]'); if (m && !m.contains(event.relatedTarget)) mtlHideTip(); });
@@ -398,8 +393,18 @@ function mtlNear(m, x, reach) {
     })];
 }
 
+// the keyboard is on one mark and opens that one; a finger can lie on several
+function mtlPress(m, event) {
+    mtlHideTip();
+    const near = event.detail === 0 ? [m] : mtlNear(m, event.clientX, event.pointerType === 'mouse' ? 0 : MTL_FINGER);
+    if (near.length > 1) mtlPick(m, near);
+    else miOpenFile(m.dataset.mtl);
+}
+
 // several incidents under one press: a small menu names each of them, so every one can be opened
 function mtlPick(m, near) {
+    const list = near.map((mark) => miIncident(mark.dataset.mtl)).filter(Boolean).sort((a, b) => miMs(b.opened_at) - miMs(a.opened_at));
+    if (list.length < 2) return miOpenFile(m.dataset.mtl); // the list is newer than the bars: nothing to choose between
     let menu = mtl.pick;
     if (!menu) {
         menu = mtl.pick = document.createElement('div');
@@ -418,7 +423,6 @@ function mtlPick(m, near) {
             miOpenFile(b.dataset.pick);
         });
     }
-    const list = near.map((mark) => miIncident(mark.dataset.mtl)).filter(Boolean).sort((a, b) => miMs(b.opened_at) - miMs(a.opened_at));
     const head = `${list.length} incidents at this place`;
     menu.setAttribute('aria-label', head);
     menu.innerHTML = `<p aria-hidden="true">${head}</p>` + list.map((inc) => `<button type="button" data-pick="${Number(inc.id)}"><b>${miEsc(miStamp(inc.opened_at))}, ${miDone(inc) ? 'closed' : 'open'}</b>` +

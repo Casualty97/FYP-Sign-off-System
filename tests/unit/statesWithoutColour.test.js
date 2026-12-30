@@ -52,6 +52,26 @@ test('a medium tile shows the word where it has room and the sign where it has n
     assert.ok(Number(wide[1]) >= 17 + 15 + 28 + 11 + 16 + 2);
 });
 
+// ---------- the keyboard on a card ----------
+test('a card that is drawn again gives the keyboard back to its button', () => {
+    const source = read('js', 'health.js'), focused = [];
+    const doc = { activeElement: null };
+    // a card with one button; writing its outerHTML makes a new button, as the browser does
+    const card = (key) => { const made = { dataset: { key }, buttons: [{ focus(how) { focused.push([key, how]); } }], querySelectorAll: () => made.buttons, set outerHTML(html) { made.buttons = [{ focus(how) { focused.push([key, how]); } }]; } }; return made; };
+    const cards = { children: [card('server'), card('disk')] };
+    const context = vm.createContext({ document: { getElementById: () => cards, get activeElement() { return doc.activeElement; } }, bindHealthControls() {}, healthCardKeys: () => ['server', 'disk'], healthVisibleKeys: () => [], renderHealthPlaceholder: () => '',
+        healthLast: { checks: [{ key: 'server', status: 'ok' }, { key: 'disk', status: 'ok' }] }, healthCardMarkup: ['old', 'old'], renderHealthCard: (check) => `new ${check.key}` });
+    vm.runInContext(`${source.slice(source.indexOf('function renderHealthCards('), source.indexOf('// The Tablets list is the one panel'))}\nthis.draw = renderHealthCards;`, context);
+    doc.activeElement = cards.children[1].buttons[0];
+    context.draw();
+    assert.equal(JSON.stringify(focused), JSON.stringify([['disk', { preventScroll: true }]]));
+    // nothing on a card has the keyboard: nothing takes it
+    doc.activeElement = null;
+    context.healthCardMarkup = ['old', 'old'];
+    context.draw();
+    assert.equal(focused.length, 1);
+});
+
 // ---------- the blocks and the bars ----------
 test('a block that needs a look, is down or is unknown has a shape of its own', () => {
     for (const [warn, down] of [['.health-h-w', '.health-h-d'], ['.mt-track b.is-warn', '.mt-track b.is-bad']]) {

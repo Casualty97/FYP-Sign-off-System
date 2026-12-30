@@ -85,13 +85,14 @@ test('History is written when a line changed, and a list that could not be read 
 });
 
 // ---------- the names of the charts ----------
-async function board(sources, answers) {
+async function board(sources, answers, kind) {
     const context = vm.createContext({
         window: { matchMedia: () => ({ matches: true }) }, console: { error() {}, debug() {} }, setTimeout, performance, AbortSignal, uiIcon: () => '<svg></svg>', formatPlannedTime: String, escapeHtmlSafe: (t) => String(t).replace(/"/g, '&quot;'),
         fetch: async (url) => ({ ok: true, status: 200, json: async () => ({ success: true, ...answers(url) }) })
     });
     vm.runInContext(`${read('js', 'dashboardWidgets.js')}\nthis.widgets = dashboardWidgets;`, context);
     await context.widgets.load(sources);
+    context.widgets.setDailyKind(kind);
     return (it) => [...context.widgets.html(it, { w: 520, h: 260 }, 'Name').matchAll(/role="img" aria-label="([^"]*)"/g)].map((m) => m[1]);
 }
 const days = (n, value) => ({ labels: Array.from({ length: n }, (_, i) => `Mon\nDec ${i + 1}`), feedbackData: Array.from({ length: n }, (_, i) => value(i)) });
@@ -109,6 +110,12 @@ test('the trend says every day of a week, and the sum, the highest and the newes
     data = days(30, (i) => (i < 2 ? 3 : 0));
     names = await board(['trends:month'], () => ({ data }));
     assert.match(names({ type: 'trends', size: 'L', range: 'month' })[0], /the highest 3 on 2 days/);
+});
+
+test('the lines of leaves and pledges say both numbers of every day', async () => {
+    const data = { labels: ['Mon\nDec 21', 'Tue\nDec 22'], leafData: [3, 1], pledgeData: [0, 2] };
+    const names = await board(['days'], () => ({ data }), 'line');
+    assert.deepEqual(names({ type: 'daily', size: 'L' }), ['Leaves and pledges per day: Mon, Dec 21: 3 leaves, 0 pledges; Tue, Dec 22: 1 leaf, 2 pledges']);
 });
 
 test('the strip of the health checks says how many blocks of each kind, and the newest times with a fault first', async () => {

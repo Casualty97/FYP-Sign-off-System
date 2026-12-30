@@ -20,9 +20,10 @@ const box = vm.createContext({
     INCIDENTS_LIST_LIMIT: 500, console, window: { innerWidth: 390, innerHeight: 844 },
     document: { body: { appendChild() {} }, createElement: () => { page.menu = node({ offsetWidth: 280, offsetHeight: 130, open: false, showPopover() { this.open = true; }, hidePopover() { this.open = false; }, querySelector: () => node({ first: true }) }); return page.menu; } },
     mtClamp: (v, lo, hi) => Math.max(lo, Math.min(hi, v)), miIncident: (id) => INCIDENTS[id] || null, miMs: (t) => Date.parse(t), miStamp: (t) => t.slice(11, 16), miDone: (inc) => inc.done === true,
-    miEsc: (t) => String(t).replace(/</g, '&lt;'), miNoStop: (t) => t, incidentText: (t) => t, miStr: String, miOpenFile: (id) => page.opened.push(id)
+    miEsc: (t) => String(t).replace(/</g, '&lt;'), miNoStop: (t) => t, incidentText: (t) => t, miStr: String, miTimes: String, miEnding: () => ['', ''], miRestartGap: () => '', miIsRestart: () => false, miFixResult: () => 'No fix ran', miOpenFile: (id) => page.opened.push(id)
 });
-vm.runInContext(`${source}\nthis.line = { mtl, mtlNear, mtlPick, MTL_H, MTL_FINGER };`, box);
+vm.runInContext(`${source}\nmtlShowTip = (rect, html) => { this.tipSaid = html; };
+this.line = { mtl, mtlNear, mtlPick, mtlPress, mtlIncTip, MTL_H, MTL_FINGER };`, box);
 const { line } = box;
 const lay = (...marks) => { line.mtl.el.marks = { querySelectorAll: () => marks, querySelector: (sel) => marks.find((m) => sel.includes(`"${m.dataset.mtl}"`)) || null }; return marks; };
 const ids = (list) => [...list].map((m) => m.dataset.mtl).join();
@@ -53,8 +54,31 @@ test('a long bar under a short one is not offered, because it can be pressed fur
     assert.equal(ids(line.mtlNear(long, 90, line.MTL_FINGER)), '1,2');
 });
 
+test('a press: a finger on two bars asks, the mouse beside the second bar and the keyboard open the one they are on', () => {
+    const press = (m, event) => { page.opened = []; if (page.menu) page.menu.open = false; line.mtlPress(m, event); return page.menu && page.menu.open ? 'asks' : page.opened.join(); };
+    const [a, b] = lay(mark(1, 100), mark(2, 118));
+    assert.equal(press(b, { detail: 1, clientX: 120, pointerType: 'touch' }), 'asks');
+    assert.equal(press(b, { detail: 1, clientX: 120, pointerType: 'mouse' }), '2');
+    assert.equal(press(a, { detail: 0, clientX: 0, pointerType: '' }), '1');
+    const [c, d] = lay(mark(1, 100), mark(2, 102));
+    assert.equal(press(d, { detail: 1, clientX: 107, pointerType: 'mouse' }), 'asks'); // the mouse too, when both lie under it
+    assert.equal(press(c, { detail: 0, clientX: 107, pointerType: '' }), '1');
+});
+
+test('the tip says before the press that it opens a choice, and for the keyboard that it opens the file', () => {
+    const [, b] = lay(mark(1, 100), mark(2, 102));
+    line.mtlIncTip(b, 107);
+    assert.match(box.tipSaid, /Click to choose which one to open\./);
+    line.mtlIncTip(b);
+    assert.match(box.tipSaid, /Click to open its file\./);
+    const [alone] = lay(mark(1, 100));
+    line.mtlIncTip(alone, 105);
+    assert.match(box.tipSaid, /Click to open its file\./);
+});
+
 test('the choice names every incident with its time and state, the newest first, and opens the pressed one from its mark', () => {
     const [a, b] = lay(mark(1, 370), mark(2, 372));
+    page.opened = [];
     line.mtlPick(b, [b, a]);
     assert.equal(page.menu.open, true);
     assert.equal(page.menu['aria-label'], '2 incidents at this place');
@@ -65,6 +89,15 @@ test('the choice names every incident with its time and state, the newest first,
     assert.deepEqual(page.opened, ['1']);
     assert.equal(page.menu.open, false);
     assert.equal(page.focused, a); // the file gives the keyboard back to this mark
+});
+
+test('bars that the newest list no longer knows are not offered, and one alone opens at once', () => {
+    const [a, gone] = lay(mark(1, 200), mark(9, 202));
+    page.opened = [];
+    page.menu.open = false;
+    line.mtlPick(a, [a, gone]);
+    assert.deepEqual(page.opened, ['1']);
+    assert.equal(page.menu.open, false);
 });
 
 test('near the foot of the window the choice opens above the bar', () => {
