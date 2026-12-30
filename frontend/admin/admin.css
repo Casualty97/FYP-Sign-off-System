@@ -10423,6 +10423,8 @@ html[data-theme="dark"] .wg-list > .wg-item:first-child { border-top: 0; }
     .wg-hw-M .wg-hw-sign { display: none; }
 }
 @container wg-hw-small (max-height: 106px) { .wg-hw-S .wg-hw-num { display: flex; align-items: baseline; } .wg-hw-S .wg-hw-sign { order: -1; align-self: center; margin: 0 4px 0 0; } }
+/* a phone of 320 px: the row has no room for it, so it stands in the empty edge of the card behind the row and the name stays whole */
+@container wg-hw-small (max-height: 106px) and (max-width: 106px) { .wg-hw-S .wg-hw-tile { position: relative; overflow: visible; } .wg-hw-S .wg-hw-sign { position: absolute; top: calc(50% - 6px); right: -14px; margin: 0; } }
 .wg-hw-L .wg-hw-tile { padding: 11px 12px; }
 .wg-hw-L .wg-hw-num { margin-top: 4px; font-size: 30px; }
 .wg-hw-spark { --tone: currentColor; position: relative; flex: 1; min-height: 0; margin: 6px 4px 0 0; }
@@ -10995,8 +10997,9 @@ button.mt-row:focus-visible, .rf-row:focus-visible { outline: 2px solid var(--l3
 .mt-over { position: absolute; left: calc(var(--mt-name-w) + 8px); right: 0; top: 20px; bottom: 20px; }
 .mt-marks { z-index: 4; pointer-events: none; }
 .mt-inc { position: absolute; left: 0; box-sizing: border-box; min-width: 11px; height: 11px; padding: 0; border: 0; border-radius: 4px; background: var(--wg-amber); cursor: pointer; pointer-events: auto; transition: box-shadow 0.15s; }
-/* 25 by 25 px for a finger; it ends in the gaps beside the lane, so the lanes above and below keep their clicks */
-.mt-inc::before { content: ""; position: absolute; inset: -7px; }
+/* 25 by 25 px for a finger; it ends in the gaps beside the lane, so the lanes above and below keep their clicks, and it lies under
+   every bar, so a click on a bar never means the one beside it */
+.mt-inc::before { content: ""; position: absolute; z-index: -1; inset: -7px; }
 .mt-inc:hover { box-shadow: 0 0 0 3px color-mix(in srgb, var(--wg-amber) 35%, transparent); }
 .mt-inc:focus-visible { z-index: 1; outline: 2px solid var(--l3-focus); outline-offset: 2px; }
 .mt-inc[data-s="open"] { background: var(--wg-red); }

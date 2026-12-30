@@ -33,6 +33,9 @@ test('a bar is 24 px or more to press, and its edge stays inside the gaps beside
     assert.ok(line.MTL_H + 2 * edge >= 24, String(line.MTL_H + 2 * edge));
     assert.ok(line.MTL_H + 2 * edge <= Number(rows[1]) + 2 * Number(rows[2]));
     assert.equal(line.MTL_FINGER * 2, 24);
+    // the edge lies under the bars of the same layer, so it never takes the click of the bar beside it
+    assert.match(css, /\.mt-inc::before \{[^}]*z-index: -1;/);
+    assert.match(css, /\.mt-marks \{ z-index: \d+;/);
 });
 
 test('two incidents 20 minutes apart are both under the finger, a third one further on is not', () => {
@@ -46,6 +49,18 @@ test('beside a bar: the mouse means the bar it is on, a finger can mean both', (
     const [, b] = lay(mark(1, 100), mark(2, 118));
     assert.equal(ids(line.mtlNear(b, 120, 0)), '2');
     assert.equal(ids(line.mtlNear(b, 120, line.MTL_FINGER)), '2,1');
+});
+
+test('a press on the free edge of one bar that lies on another bar means the other bar', () => {
+    const [a, b] = lay(mark(1, 100), mark(2, 113));
+    assert.equal(ids(line.mtlNear(a, 114, 0)), '2'); // the edge of the first one, which has the keyboard and so lies on top
+    assert.equal(ids(line.mtlNear(b, 109, 0)), '1');
+    assert.equal(ids(line.mtlNear(b, 126, 0)), '2'); // nothing else is drawn there
+    line.mtlIncTip(a, 114);
+    assert.match(box.tipSaid, /Database &lt;slow>/); // the tip names the one that a click opens
+    page.opened = [];
+    line.mtlPress(a, { detail: 1, clientX: 114, pointerType: 'mouse' });
+    assert.deepEqual(page.opened, ['2']);
 });
 
 test('a long bar under a short one is not offered, because it can be pressed further along; pressed itself it is the first', () => {

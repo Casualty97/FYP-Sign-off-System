@@ -52,6 +52,14 @@ test('a medium tile shows the word where it has room and the sign where it has n
     assert.ok(Number(wide[1]) >= 17 + 15 + 28 + 11 + 16 + 2);
 });
 
+test('on a phone of 320 px the sign stands beside the row, so the name "Memory" stays whole', () => {
+    const narrow = /@container wg-hw-small \(max-height: 106px\) and \(max-width: (\d+)px\) \{ (.*) \}/.exec(css);
+    // the name 49, the number 27, the sign with its gap 16, padding 10 and edges 2 need 104 px in one row
+    assert.ok(Number(narrow[1]) >= 104, narrow[1]);
+    assert.match(narrow[2], /\.wg-hw-sign \{ position: absolute;[^}]*right: -14px; margin: 0; \}/);
+    assert.match(narrow[2], /\.wg-hw-tile \{ position: relative; overflow: visible; \}/); // a tile cuts what stands outside of it
+});
+
 // ---------- the keyboard on a card ----------
 test('a card that is drawn again gives the keyboard back to its button', () => {
     const source = read('js', 'health.js'), focused = [];

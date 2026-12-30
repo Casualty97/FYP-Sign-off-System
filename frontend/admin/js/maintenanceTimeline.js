@@ -385,20 +385,19 @@ function mtlHideTip() {
 }
 
 // the marks under a pointer at x, reach px to each side, the pressed one first. A long bar has a free place of its own further along,
-// so it is only offered when it was the one pressed
+// so it is only offered when it was the one pressed. A press on the free edge of one bar that hits another bar means the other one
 function mtlNear(m, x, reach) {
-    return [m, ...[...mtl.el.marks.querySelectorAll('[data-mtl]')].reverse().filter((other) => {
-        const r = other.getBoundingClientRect();
-        return other !== m && r.width <= 4 * MTL_FINGER && r.left <= x + reach && r.right >= x - reach;
-    })];
+    const hit = (mark) => { const r = mark.getBoundingClientRect(); return r.left <= x + reach && r.right >= x - reach; };
+    const others = [...mtl.el.marks.querySelectorAll('[data-mtl]')].reverse().filter((mark) => mark !== m && mark.getBoundingClientRect().width <= 4 * MTL_FINGER && hit(mark));
+    return hit(m) || !others.length ? [m, ...others] : others;
 }
 
 // the keyboard is on one mark and opens that one; a finger can lie on several
 function mtlPress(m, event) {
     mtlHideTip();
     const near = event.detail === 0 ? [m] : mtlNear(m, event.clientX, event.pointerType === 'mouse' ? 0 : MTL_FINGER);
-    if (near.length > 1) mtlPick(m, near);
-    else miOpenFile(m.dataset.mtl);
+    if (near.length > 1) mtlPick(near[0], near);
+    else miOpenFile(near[0].dataset.mtl);
 }
 
 // several incidents under one press: a small menu names each of them, so every one can be opened
@@ -435,8 +434,8 @@ function mtlPick(m, near) {
 }
 
 // x: where the pointer is; without it the keyboard is on the mark
-function mtlIncTip(m, x) {
-    const inc = miIncident(m.dataset.mtl);
+function mtlIncTip(over, x) {
+    const near = x === undefined ? [over] : mtlNear(over, x, 0), m = near[0], inc = miIncident(m.dataset.mtl);
     if (!inc) return;
     const seen = Number(inc.occurrences) || 1, more = Number(m.dataset.more) || 0;
     // the title of a restart already says how it ended, so the tip says how long the admin server was gone instead
@@ -446,7 +445,7 @@ function mtlIncTip(m, x) {
         `<span>${inc.test ? 'Test: ' : ''}${miEsc(miNoStop(incidentText(miStr(inc.title))))}.${how ? ' ' + miEsc(how) + '.' : ''}</span>` +
         `<span>${miEsc(miNoStop(mtlFixWord(inc)))}.</span>` +
         (more ? `<span>${more === 1 ? '1 more incident from about this time is' : more + ' more incidents from about this time are'} under this mark.</span>` : '') +
-        `<span>${x !== undefined && mtlNear(m, x, 0).length > 1 ? 'Click to choose which one to open.' : 'Click to open its file.'}</span>`);
+        `<span>${near.length > 1 ? 'Click to choose which one to open.' : 'Click to open its file.'}</span>`);
 }
 
 // the health block at t: its start, its end (now at the latest) and its letter (o, w, d or '' for no check), or null
