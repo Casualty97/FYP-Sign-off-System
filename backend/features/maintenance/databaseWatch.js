@@ -29,7 +29,8 @@ const KEEP_STRETCHES = 500;
 // ask() resolves to { answers, reason } (localView.ping). onDown() and onBack() are called once for each change.
 // clock: the time of day of the first failed question. Every length comes from now(), because a clock that somebody sets jumps
 // chance: a number from 0 up to 1 for the length of each pause, 0 for the longest one
-function createDatabaseWatch({ ask, onDown, onBack, now = () => performance.now(), clock = () => Date.now(), timers = { setTimeout, clearTimeout }, chance = Math.random }) {
+// onAnswer: called for the first good answer after a failed one while the database comes and goes, so for no single hiccup and no slow answer
+function createDatabaseWatch({ ask, onDown, onBack, onAnswer = null, now = () => performance.now(), clock = () => Date.now(), timers = { setTimeout, clearTimeout }, chance = Math.random }) {
     // failing: the failed questions since the last good answer; it becomes the outage. known: the database has answered before,
     // because one that was never there since the start is no outage. stretches: [from, to] in now() of each time it did not answer
     // missedAt: the newest failed question. near: stretches of failed questions with less than a minute between them, and chain: the
@@ -94,6 +95,7 @@ function createDatabaseWatch({ ask, onDown, onBack, now = () => performance.now(
                 tell(onBack);
             }
             if (!state.down) Object.assign(state, { failing: null, known: true });
+            else if (onAnswer && state.good === 1 && goes()) tell(onAnswer);
         } else {
             if (state.failedAt === null) {
                 state.near = state.missedAt !== null && at - state.missedAt < QUIET_MS ? state.near + 1 : 1;
@@ -170,7 +172,7 @@ function createDatabaseWatch({ ask, onDown, onBack, now = () => performance.now(
         if (more) told[told.length - 1] = [told[told.length - 1][0], told[told.length - 1][1] + more];
         delete rest.began; // a moment of now(), which means nothing outside
         return {
-            ...rest, since: timeOf(state.outage, stretches[0][0]), times: stretches.length, awayMs: Math.round(sum(stretches)), repeats: goes(),
+            ...rest, ...(more ? { folded: true } : {}), since: timeOf(state.outage, stretches[0][0]), times: stretches.length, awayMs: Math.round(sum(stretches)), repeats: goes(),
             stretches: told.map((stretch) => stretch.map((at) => (at === null ? null : timeOf(state.outage, at))))
         };
     }

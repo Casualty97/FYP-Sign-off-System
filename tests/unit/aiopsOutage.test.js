@@ -225,6 +225,10 @@ test('error lines that only say that the database did not answer are left out fo
         assert.equal(left([ofDriver(`${message} ${code}`, code)], outage), 0, message);
     for (const message of ['Login: the database did not answer in time', 'Error: The database does not answer', 'Error: MySQL gave no answer within 15 seconds', 'Heartbeat insert failed: Connection lost: The server closed the connection.'])
         assert.equal(left([line(100, message)], outage), 0, message);
+    // the same from a line that prints only the words of the error, or none at all
+    for (const message of ['❌ Heartbeat insert failed: connect ECONNREFUSED 127.0.0.1:3306', '❌ Heartbeat insert failed: read ECONNRESET', '❌ Heartbeat insert failed:', '❌ Q5: read ECONNRESET', 'Audit log failed: LOGIN (ECONNREFUSED)', 'Tree: the leaves could not be read: ECONNREFUSED AggregateError'])
+        assert.equal(left([line(100, message)], outage), 0, message);
+    for (const message of ['❌ Heartbeat insert failed: Too many connections', "❌ Heartbeat insert failed: Table 'kiosk.device_heartbeats' doesn't exist"]) assert.equal(left([line(100, message)], outage), 1, message);
     // another fault in the same minutes keeps its lines
     for (const message of ['TypeError: x is not a function', 'connect ECONNREFUSED 127.0.0.1:3000', 'connect ETIMEDOUT 142.250.1.108:587', 'getaddrinfo ENOTFOUND smtp.gmail.com', 'ER_NO_SUCH_TABLE: Table does not exist', 'read ECONNRESET'])
         assert.equal(left([line(100, message)], outage), 1, message);

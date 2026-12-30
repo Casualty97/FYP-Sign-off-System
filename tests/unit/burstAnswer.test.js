@@ -81,6 +81,11 @@ test('ruled out is only what a fact speaks against, and nothing that could not b
     assert.deepEqual([out({}), out({ free: BAD }), out({ open: BAD }), out({ open: { database: 5 } }), out({ db: { ms: 500, at: NOW } }), out({ mail: 'refused' }), out({ login: 9 }), out({}, [none(3)])],
         [['drive', 'database', 'mail'], ['database', 'mail'], ['drive', 'mail'], ['drive', 'mail'], ['drive', 'mail'], ['drive', 'database'], ['drive', 'database'], ['drive', 'database']]);
     assert.equal(answer([none(3)], { open: { disk: 7 } }).ruledOut[0].fact, '212.0 GB free at 2:00 pm. An incident about this drive is open, but it is not full');
+    // "Nothing to repair" says how fresh its look at the email is, because an email that stopped after that has left no line yet
+    const EMAIL = 'Whether the email works now', seen = (kinds, more) => answer(kinds, more).notKnown.find((n) => n.what === EMAIL)?.why;
+    assert.deepEqual([seen([db(5, 3)], { login: 13 }), seen([db(5, 3)], { login: 13, first: 4 }), seen([db(5, 3)], { login: 3, mail: 'refused' }), seen([db(5, 3)], { mail: 'not-checked' })],
+        ['the login to the mail server worked at 1:47 pm, and this panel looks again every minute', 'an email went out at 1:56 pm, and this panel looks again every minute', 'the last login to the mail server failed at 1:57 pm, and this panel looks again every minute', 'the kiosk has not logged in to the mail server lately, and this panel looks again every minute']);
+    assert.deepEqual([seen([db(5, 1), none(4)], { saves: ON }), seen([db(5, 3)], { off: true }), seen([db(5, 3)], { mail: 'not-set-up' }), seen([db(5, 3)], { mail: BAD }), seen([db(5, 3), mail(1, 9)], { first: 4 })], Array(5).fill(undefined));
     assert.deepEqual(what(answer([db(5, 1), none(4)], { free: BAD, saves: ON }).notKnown), ['What 4 of the errors mean', 'Why the errors of the database go on', 'How much is free on the drive of the kiosk']);
 });
 test('no lines give no step, and a part whose lines are over is only named while something is left', () => {
