@@ -21,6 +21,7 @@ const bar = (p, way) => p.get('wg-move').querySelectorAll('[data-way]').find((b)
 
 test('an arrow key moves the widget one place, at once, and the keyboard stays on it', async () => {
     const p = await editing();
+    assert.equal(p.widget('month').attributes['aria-label'], 'This month widget, place 2 of 9. Move it with the arrow keys.');
     p.widget('today').focus();
     assert.ok(p.key('ArrowRight').prevented, 'the page does not scroll');
     assert.equal(at(p), 'today');
@@ -31,6 +32,16 @@ test('an arrow key moves the widget one place, at once, and the keyboard stays o
     assert.equal(at(p), 'today');
     assert.equal(p.widget('today').attributes['aria-label'], 'Feedback today widget, place 3 of 9. Move it with the arrow keys.');
     assert.equal(await saved(p), order(p), 'Tab goes through the widgets in the saved order');
+});
+
+test('there is no slide after an arrow key, also when the widgets move', async () => {
+    const p = await editing({ moves: true });
+    for (let i = 0; i < 3; i++) p.paint();
+    const before = place(p, 'today')[0];
+    p.widget('today').focus();
+    p.key('ArrowRight');
+    p.paint();
+    assert.deepEqual([before, place(p, 'today')[0], place(p, 'month')[0]], [0, 186, 0]);
 });
 
 test('the saved order after an arrow key is the one after a drag to the same place', async () => {
@@ -73,6 +84,16 @@ test('after a widget got another size the arrow back is a new step, not an undo'
     p.paint();
     const list = (names) => names.split(',').map((type) => ({ id: type, size: type === 'today' ? 'M' : BOARD.find((w) => w.type === type).size }));
     assert.equal(order(p), p.pack.step(list(before), 'kiosk', 'up', p.metrics).map((it) => it.id).join());
+});
+
+test('the arrow back of one widget does not undo the step of another', async () => {
+    const p = await editing();
+    p.widget('today').focus();
+    p.key('ArrowRight');
+    const after = order(p);
+    p.widget('month').focus();
+    p.key('ArrowLeft');
+    assert.deepEqual([order(p), p.spoken()], [after, 'This month cannot go further to the left.']);
 });
 
 test('at the edge of the board nothing moves, nothing is saved, and it is said', async () => {
@@ -165,11 +186,13 @@ test('a board with one widget has no "Move widget"', async () => {
 
 test('a widget that is put back with Undo stands in its old place of the Tab order', async () => {
     const p = await editing(), start = order(p);
-    p.enter(p.widget('month').querySelector('.wg-remove'));
-    p.key('F6');
-    p.enter(p.focused());
-    assert.equal(order(p), start);
-    assert.equal(at(p), 'month');
+    for (const gone of [false, true]) {
+        p.enter(p.widget('month').querySelector('.wg-remove'));
+        if (gone) { p.paint(); assert.equal(p.widget('month'), undefined, 'it has faded out'); }
+        p.key('F6');
+        p.enter(p.focused());
+        assert.deepEqual([order(p), at(p)], [start, 'month']);
+    }
 });
 
 test('with less motion the dashes of edit mode do not hide where the keyboard is', () => {

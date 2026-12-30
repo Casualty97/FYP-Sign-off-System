@@ -32,7 +32,7 @@ const pool = { on() {}, getConnection() {}, promise: () => ({ query: async (sql,
         const today = since(params[0]), sum = (rule) => (today.length ? String(today.filter(rule).length) : null);
         return [[{ feedback: today.length, pledges: sum(pledge), photos: sum((row) => row.photo_path || (/f\.processed_photo_path IS NOT NULL/.test(sql) && row.processed_photo_path)) }]];
     }
-    if (/MD5\(fa\.answer_value\)/.test(sql)) return [counted(since(params[2]).flatMap((row) => (row.answers || []).map((text) => ({ text, question: row.question || VISIT, row }))), params[0], params[1])];
+    if (/MD5\(fa\.answer_value\)/.test(sql)) return [counted(since(params[2]).flatMap((row) => (row.answers || []).map((text) => ({ text, question: row.question || VISIT, row }))), params[0], /SUM\(f\.created_at < \?\) AS soFar/.test(sql) ? params[1] : Infinity)];
     assert.match(sql, /archive_status = 'not_archived'/);
     return [active.filter((row) => row.archive_status !== 'archived' && pledge(row) && !(row.metadata || '').includes('"pledgeStatus":"approved"')).map((row) => ({ pledge: row.comment, metadata: row.metadata || null }))];
 } }) };
@@ -114,8 +114,10 @@ test('more answers about a topic are concerns only when they read as negative', 
     assert.deepEqual(await told(), ['medium', '5 answers in 6 days, 1 of them negative, against 1 by this time last week.', 'Review recent free-t']);
     say(3, 'The food was bad');
     assert.deepEqual((await told()).slice(0, 2), ['high', '8 answers in 6 days, 4 of them negative, against 1 by this time last week.']);
-    signOffs = []; say(4, 'It is difficult to stop food waste'); signOffs.forEach((row) => { row.question = LEARN; });
+    signOffs = []; say(4, 'It is difficult to be honest about food'); signOffs.forEach((row) => { row.question = LEARN; });
     assert.equal((await told())[0], 'low', 'a lesson, no complaint');
+    signOffs.forEach((row) => { row.question = VISIT; });
+    assert.equal((await told())[0], 'high', 'the same words about the visit');
 });
 
 test('Monday morning is compared with last Monday morning, and not with a whole week', async (t) => {

@@ -580,7 +580,7 @@ const dashboardWidgets = (function () {
                     // in the narrowest card "Closed" stands above them already, so the last ones do not say it again
                     notes = !running ? (kiosk.open === false ? [down + ', and the kiosk is ' + closed] : []).concat(down, 'no answer')
                         : open ? ['the kiosk page is open', 'for visitors']
-                        : [closed].concat(kiosk.byAdmin ? 'by an admin' : kiosk.opensAt ? [closed.replace('closed in off hours, ', ''), 'in off hours'] : [kiosk.closedBy ? 'closed, and no policy opens it again' : [], 'no policy opens it again'].flat());
+                        : [closed].concat(kiosk.byAdmin ? 'by an admin' : kiosk.opensAt ? [closed.replace('closed in off hours, ', '')] : [kiosk.closedBy ? 'closed, and no policy opens it again' : [], 'no policy opens it again'].flat());
                     dot = open ? 'on' : running ? 'off' : 'down';
                     rows = legend([['Kiosk server', running ? 'green' : 'red', running ? 'Online' : 'Offline'], ['Kiosk page', open ? 'green' : 'soft', open ? 'Open' : 'Closed']]);
                 }

@@ -72,7 +72,8 @@ function send(target, type, more = {}) {
     return event;
 }
 
-async function dashboard({ layout = LAYOUT, width = 1100 } = {}) {
+// moves: the springs move, as without the setting for less motion
+async function dashboard({ layout = LAYOUT, width = 1100, moves = false } = {}) {
     page.focused = null;
     const parts = {}, timers = [], p = { today: 12, kiosk: { kiosk_running: true, kiosk: { open: true } }, asked: [], saved: [], sizes: [], opened: [], now: 0, scrolled: 0 };
     const get = (id) => { if (!parts[id]) { parts[id] = new Part(id); if (id.endsWith('-page')) parts[id].marks.add('page'); } return parts[id]; }, windowOn = {}, listen = (on) => (type, fn) => (on[type] = on[type] || []).push(fn);
@@ -86,7 +87,7 @@ async function dashboard({ layout = LAYOUT, width = 1100 } = {}) {
     };
     const context = vm.createContext({
         console: { error() {}, debug() {} }, performance, uiIcon: () => '', escapeHtmlSafe: String, formatPlannedTime: String, ADMIN_ONLY_PAGES: [], adminIdleMs: 0, innerHeight: 900, innerWidth: 1100,
-        sessionStorage: { getItem: () => 'system_admin' }, matchMedia: () => ({ matches: true }), scrollBy(x, y) { p.scrolled += typeof x === 'object' ? x.top : y; }, ResizeObserver: class { observe() {} }, SVGElement: class {},
+        sessionStorage: { getItem: () => 'system_admin' }, matchMedia: () => ({ matches: !moves }), scrollBy(x, y) { p.scrolled += typeof x === 'object' ? x.top : y; }, ResizeObserver: class { observe() {} }, SVGElement: class {},
         setTimeout: (fn, ms = 0) => { timers.push({ fn, at: p.now + ms }); return timers.length; }, clearTimeout: (id) => { if (timers[id - 1]) timers[id - 1].fn = null; },
         setInterval: (fn, ms) => { p.round = fn; p.every = ms; return 1; }, clearInterval() {},
         requestAnimationFrame: (fn) => { p.frame = fn; return 1; }, cancelAnimationFrame() {},

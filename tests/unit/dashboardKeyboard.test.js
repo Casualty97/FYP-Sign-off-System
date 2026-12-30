@@ -132,6 +132,9 @@ test('the message with Undo stays 10 s, and as long as the pointer or the keyboa
     p.send(p.message, 'pointerleave');
     p.pass(9900);
     assert.ok(on());
+    p.pass(200);
+    assert.equal(on(), false);
+    p.press('wg-add'); p.enter(p.tileButton('today')); p.press('wg-gallery-done'); again();
     // the keyboard is on it
     p.key('F6');
     p.pass(60000);

@@ -45,9 +45,9 @@ test('an arrow key goes to the nearest place in its direction, never the other w
         }
     }
     assert.ok(steps > 2000, String(steps));
-    // under a widget the same columns come first, although another place is as near
-    const m = board.metrics(1118), tall = items('a:M', 'b:M', 'c:M', 'd:M', 'e:M', 'f:M');
-    assert.equal(cells(board.step(tall, 'b', 'down', m), 6).find((cell) => cell.startsWith('b')), 'b:2,1,2,1');
+    // under a widget the same columns come first, although a place further to the left is one row nearer
+    const m = board.metrics(1118), tall = items('a:S', 'b:S', 'c:S', 'd:XL', 'e:L');
+    assert.equal(cells(board.step(tall, 'c', 'down', m), 6).find((cell) => cell.startsWith('c')), 'c:2,2,1,1');
     assert.equal(board.step(items('a:S'), 'a', 'right', m), null);
     assert.equal(board.step(tall, 'gone', 'right', m), null);
 });

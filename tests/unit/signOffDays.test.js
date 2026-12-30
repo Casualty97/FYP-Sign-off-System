@@ -17,8 +17,8 @@ const pool = { on() {}, getConnection() {}, promise: () => ({ query: async (sql,
     const code = fail(sql);
     if (code) throw Object.assign(new Error('stand in'), { code });
     if (!/GROUP BY/.test(sql)) { // yesterday up to this time of day
-        const [from, to, day] = params, n = signOffs.filter((r) => r.is_active !== 0 && r.at >= from && r.at < to).length;
-        return [[/deleted_record_counts/.test(sql) ? { n, gone: String(deleted.filter((r) => r.day === day && r.kind === 'feedback').reduce((sum, r) => sum + r.n, 0)) } : { n }]];
+        const [from, to, day] = params, n = signOffs.filter((r) => (r.is_active !== 0 || !/is_active = 1/.test(sql)) && r.at >= from && r.at < to).length;
+        return [[/deleted_record_counts/.test(sql) ? { n, gone: String(deleted.filter((r) => r.day === day && (r.kind === 'feedback' || !/kind = 'feedback'/.test(sql))).reduce((sum, r) => sum + r.n, 0)) } : { n }]];
     }
     const [from, to, first, last] = params;
     const live = signOffs.filter((r) => r.is_active !== 0 && (!/archive_status/.test(sql) || r.archive_status !== 'archived') && r.at >= from && r.at < to).map((r) => ({ ...r, day: dayOf(r.at) }));
