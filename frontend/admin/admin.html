@@ -866,10 +866,10 @@
                                 <div id="autoThresholdsContainer" style="margin-top: 16px; padding: 12px; background: #f8fafc; border-radius: 8px;">
                                     <div style="font-weight:600; margin-bottom:12px;">Leaf count thresholds for automatic stage</div>
                                     <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(200px,1fr)); gap:12px;">
-                                        <div><label>Stage 1 (Early Growth) min leaves:</label> <input type="number" id="threshold-stage1" min="0" step="1" value="1" style="width:100px;"></div>
-                                        <div><label>Stage 2 (Young Canopy) min leaves:</label> <input type="number" id="threshold-stage2" min="0" step="1" value="10" style="width:100px;"></div>
-                                        <div><label>Stage 3 (Mature Canopy) min leaves:</label> <input type="number" id="threshold-stage3" min="0" step="1" value="25" style="width:100px;"></div>
-                                        <div><label>Stage 4 (Full Canopy) min leaves:</label> <input type="number" id="threshold-stage4" min="0" step="1" value="50" style="width:100px;"></div>
+                                        <div><label for="threshold-stage1">Stage 1 (Early Growth) min leaves:</label> <input type="number" id="threshold-stage1" min="0" step="1" value="1" style="width:100px;"></div>
+                                        <div><label for="threshold-stage2">Stage 2 (Young Canopy) min leaves:</label> <input type="number" id="threshold-stage2" min="0" step="1" value="10" style="width:100px;"></div>
+                                        <div><label for="threshold-stage3">Stage 3 (Mature Canopy) min leaves:</label> <input type="number" id="threshold-stage3" min="0" step="1" value="25" style="width:100px;"></div>
+                                        <div><label for="threshold-stage4">Stage 4 (Full Canopy) min leaves:</label> <input type="number" id="threshold-stage4" min="0" step="1" value="50" style="width:100px;"></div>
                                     </div>
                                     <p style="font-size:12px; color:#64748b; margin-top:8px;">Current leaf count: <span id="currentLeafCount">—</span> → automatic stage: <strong id="autoStagePreview">—</strong></p>
                                 </div>
@@ -1052,7 +1052,7 @@
                                 <div style="display:grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap:16px 24px;">
                                     <!-- Background opacity -->
                                     <div>
-                                        <label>Background Opacity</label>
+                                        <label for="param-titleOpacity">Background Opacity</label>
 
                                         <div style="display:flex;align-items:center;gap:10px;">
                                             <input type="range"
@@ -1068,7 +1068,7 @@
                                     </div>
                                     <!-- Blur -->
                                     <div>
-                                        <label>Blur Amount (px)</label>
+                                        <label for="param-titleBlur">Blur Amount (px)</label>
 
                                         <div style="display:flex;align-items:center;gap:10px;">
                                             <input type="range" id="param-titleBlur" min="0" max="25" step="1" value="6" oninput="document.getElementById('param-titleBlurValue').textContent=this.value + 'px'">
@@ -1078,7 +1078,7 @@
 
                                     <!-- Border Radius -->
                                     <div>
-                                        <label>Border Radius (px)</label>
+                                        <label for="param-titleRadius">Border Radius (px)</label>
 
                                         <div style="display:flex;align-items:center;gap:10px;">
                                             <input type="range"
@@ -1095,7 +1095,7 @@
 
                                     <!-- Horizontal Padding -->
                                     <div>
-                                        <label>Horizontal Padding (px)</label>
+                                        <label for="param-titlePaddingX">Horizontal Padding (px)</label>
 
                                         <div style="display:flex;align-items:center;gap:10px;">
                                             <input type="number"
@@ -1110,7 +1110,7 @@
 
                                     <!-- Vertical Padding -->
                                     <div>
-                                        <label>Vertical Padding (px)</label>
+                                        <label for="param-titlePaddingY">Vertical Padding (px)</label>
 
                                         <div style="display:flex;align-items:center;gap:10px;">
                                             <input type="number"
@@ -1125,7 +1125,7 @@
 
                                     <!-- Position -->
                                     <div>
-                                        <label style="display:block; font-size:0.9rem; font-weight:500; color:#334155; margin-bottom:4px;">
+                                        <label for="param-titlePosition" style="display:block; font-size:0.9rem; font-weight:500; color:#334155; margin-bottom:4px;">
                                             Position
                                         </label>
                                         <select id="param-titlePosition" style="width:100%; padding:6px 8px; border:1px solid #d1d5db; border-radius:6px;">
@@ -1141,7 +1141,7 @@
 
                                     <!-- Title Text -->
                                     <div style="grid-column: 1 / -1;"> <!-- spans full width -->
-                                        <label style="display:block; font-size:0.9rem; font-weight:500; color:#334155; margin-bottom:4px;">
+                                        <label for="param-titleText" style="display:block; font-size:0.9rem; font-weight:500; color:#334155; margin-bottom:4px;">
                                             Title Text
                                         </label>
                                         <input type="text" id="param-titleText" value="🌳 RP Xperience Centre Digital Tree"
@@ -1150,7 +1150,7 @@
 
                                     <!-- Subtitle Text -->
                                     <div style="grid-column: 1 / -1;">
-                                        <label style="display:block; font-size:0.9rem; font-weight:500; color:#334155; margin-bottom:4px;">
+                                        <label for="param-subtitleText" style="display:block; font-size:0.9rem; font-weight:500; color:#334155; margin-bottom:4px;">
                                             Subtitle Text
                                         </label>
                                         <input type="text" id="param-subtitleText" value="Growing with every visitor's contribution this year"
@@ -3916,9 +3916,9 @@
                                         <!-- quick picks fill the field, Save stores it (countdown.js pickTimerCountdown) -->
                                         <div class="ui-quick" id="timer-quick" role="group" aria-label="Quick picks">
                                             <button type="button" data-seconds="0" aria-pressed="false" onclick="pickTimerCountdown(0)">Off</button>
-                                            <button type="button" data-seconds="3" aria-pressed="false" aria-label="3 seconds" onclick="pickTimerCountdown(3)">3 s</button>
-                                            <button type="button" data-seconds="5" aria-pressed="false" aria-label="5 seconds" onclick="pickTimerCountdown(5)">5 s</button>
-                                            <button type="button" data-seconds="10" aria-pressed="false" aria-label="10 seconds" onclick="pickTimerCountdown(10)">10 s</button>
+                                            <button type="button" data-seconds="3" aria-pressed="false" onclick="pickTimerCountdown(3)">3 s</button>
+                                            <button type="button" data-seconds="5" aria-pressed="false" onclick="pickTimerCountdown(5)">5 s</button>
+                                            <button type="button" data-seconds="10" aria-pressed="false" onclick="pickTimerCountdown(10)">10 s</button>
                                         </div>
                                     </div>
                                     <span class="ui-help">Whole numbers from 0 to 30. 0 switches the countdown off.</span>
