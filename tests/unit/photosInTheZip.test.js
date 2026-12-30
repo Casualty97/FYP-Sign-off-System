@@ -75,7 +75,7 @@ async function zipOf({ file_name: name }) {
     try {
         const entries = await zip.listEntries(handle), photos = new Map();
         for (const [entry, one] of entries) if (entry.startsWith('photos/')) photos.set(entry, await zip.readEntry(handle, one));
-        return { photos, manifest: await zip.readJsonEntry(handle, entries.get('manifest.json')) };
+        return { photos, manifest: await zip.readJsonEntry(handle, entries.get('manifest.json')), readme: String(await zip.readEntry(handle, entries.get('README.txt'))) };
     } finally { handle.close(); }
 }
 // the entry of a photo in the zip, whatever its last part is
@@ -123,6 +123,7 @@ test('a photo goes with its record only when it is in the zip, in whatever way i
             const gone = !isThere(`${dir}/Mei_${n + 1}.png`), inZip = entryOf(photos, n + 1, column), copy = Boolean(inZip && bytes[column].equals(inZip));
             if (gone !== copy || copy !== found) wrong.push(`${form}, ${column}: ${copy ? 'in the zip' : 'not in the zip'}, ${gone ? 'gone' : 'still on the disk'}`);
         }
+        if (![...photos.keys()].every((name) => name.endsWith('.png'))) wrong.push(`${form}, names in the zip: ${[...photos.keys()]}`);
         const told = [run.status, run.error_message, run.photo_count, run.missing_photo_count, records()].join();
         if (told !== ['done', null, found ? 3 : 0, found ? 0 : 3, 0].join()) wrong.push(`${form}, the row of the run: ${told}`);
     }
@@ -153,7 +154,8 @@ test('one look at a photo that fails is asked again, and a photo that stays unre
         const ends = [];
         run = await archive({ onFinish: ({ status }) => ends.push(status) });
         t.mock.restoreAll();
-        const { photos, manifest } = await zipOf(run);
+        const { photos, manifest, readme } = await zipOf(run);
+        assert.match(readme, /^- 1 photo \(1 photo file could not be read\)\r$/m);
         assert.deepEqual([run.status, run.error_message, run.file_state, run.visitors_deleted, ends], ['saved', UNREAD(code), 'present', 0, ['saved']], code);
         assert.deepEqual([onDisk(), records(), notes(), db.rows('SELECT id FROM users').length], ['Mei_1.png,Mei_2.png', 2, 0, 2], 'nothing went');
         assert.deepEqual([run.photo_count, run.missing_photo_count, [...photos.keys()], manifest.counts.missingPhotos, manifest.missingPhotos, manifest.unreadPhotos], [1, 0, ['photos/feedback/1-raw.png'], 0, [],
@@ -182,6 +184,15 @@ test('a folder of photos that is away is not the same as photos that are not the
     fs.rmSync(upload('photos/Mei_2.png'));
     run = await archive();
     assert.deepEqual([run.status, run.error_message, run.photo_count, run.missing_photo_count, records()], ['done', null, 3, 1, 0], 'its folder is there and it is not in it: that is sure');
+    // the folder that the path names, and not only the one of today
+    two('processed/Mei_2.png');
+    fs.rmSync(upload('photos/Mei_2.png'));
+    fs.rmdirSync(upload('processed'));
+    run = await archive();
+    assert.deepEqual([run.status, run.error_message, records()], ['saved', UNREAD('the folder processed is not there'), 2]);
+    // a file in the place of the folder
+    fs.writeFileSync(upload('processed'), '');
+    assert.equal((await archive()).error_message, UNREAD('the folder processed is not there'));
 });
 
 test('a photo that turns up after the archive looked for it stays, because it is not in the zip', async (t) => {
@@ -212,7 +223,7 @@ test('a photo that turns up after the archive looked for it stays, because it is
     put('photos/Mei_8.png');
     fs.writeFileSync(outside, 'photo');
     fs.writeFileSync(path.join(paths.DATA, 'photos-to-delete', '1.json'), JSON.stringify({ photos: [{ id: 8, column: 'photo_path', path: 'photos/Mei_8.png', file: '../old/uploads/photos/Mei_8.png' }] }));
-    assert.deepEqual([await tryAgain(query), onDisk(), fs.existsSync(outside)], [{ deleted: 0, left: 0 }, 'Mei_8.png', true]);
+    assert.deepEqual([await tryAgain(query), onDisk(), fs.existsSync(outside), notes()], [{ deleted: 0, left: 0 }, 'Mei_8.png', true, 0]);
 });
 
 // The records of a finished run are gone and its server stopped before the photos
@@ -261,6 +272,15 @@ test('after a restart only the photos go that are in the zip, for a zip of an ol
     assert.deepEqual([run.status, run.photo_count, onDisk()], ['done', 0, 'Mei_3.png'], 'the others were left out on purpose');
 });
 
+test('the list of a finished zip: only what is in it, and what was left out on purpose', () => {
+    const one = (id, more) => ({ table: 'feedback', id, column: 'photo_path', path: `photos/Mei_${id}.png`, entry: null, ...more }), file = 'photos/today.png', entry = 'photos/feedback/1-raw.png';
+    const goes = (manifest) => files.photosToDelete(manifest).map((photo) => [photo.id, photo.file]);
+    assert.deepEqual(goes({ entries: { [entry]: {} }, missingPhotos: [], photoSources: [one(1, { entry, file, leftOut: false }), one(2, { entry: 'photos/feedback/2-raw.png', file, leftOut: false }), one(3, { file, leftOut: false }), one(4, { file, leftOut: true }), one(5, { file: null, leftOut: true })] }), [[1, file], [4, file]]);
+    // an older version: Mei_2 was missing for it, Mei_3 was left out, and the last path leads out of uploads
+    assert.deepEqual(goes({ entries: { [entry]: {} }, missingPhotos: [one(2)], photoSources: [one(1, { entry }), one(2), one(3), one(4, { path: '../Mei_4.png' })] }), [[1, 'photos/Mei_1.png'], [3, 'photos/Mei_3.png']]);
+    assert.deepEqual(goes({}), []);
+});
+
 test('photos that staff left out, and temporary ones, go without a copy, and one that cannot be read does not stop them', async (t) => {
     const all = () => { two('Mei_2.png', { retention: 'temporary' }); put('photos/Mei_3.png'); add(3, { photo_path: 'photos/Mei_1.png' }); };
     all();
@@ -277,6 +297,11 @@ test('photos that staff left out, and temporary ones, go without a copy, and one
     run = await archive();
     t.mock.restoreAll();
     assert.deepEqual([run.status, run.error_message, onDisk()], ['done', null, 'Mei_3.png'], 'nothing of it had to be in the zip');
+    all();
+    noLook(t, 'Mei_2.png', 'ENOENT', 1);
+    run = await archive();
+    t.mock.restoreAll();
+    assert.deepEqual([run.status, run.missing_photo_count, onDisk()], ['done', 1, 'Mei_2.png,Mei_3.png'], 'it was told as missing, so it was not one of the photos that go');
 });
 
 test('a path that leads out of the uploads folder, to another PC or through a link is never asked, read or deleted', async (t) => {
@@ -305,6 +330,14 @@ test('a path that leads out of the uploads folder, to another PC or through a li
     const run = await archive();
     t.mock.restoreAll();
     assert.deepEqual([run.status, run.error_message, onDisk(), records()], ['saved', UNREAD('it is a link'), 'Mei_1.png,Mei_2.png', 2]);
+    // a whole drive that fails: only the first 20 photos are asked three times
+    fresh();
+    for (let id = 1; id <= 25; id++) { put(`photos/Mei_${id}.png`); add(id, { photo_path: `photos/Mei_${id}.png` }); }
+    let looks = 0;
+    t.mock.method(fs.promises, 'lstat', async () => { looks++; throw errorOf('EIO'); });
+    const broken = await archive();
+    t.mock.restoreAll();
+    assert.deepEqual([broken.status, looks, records()], ['saved', 20 * 3 + 5, 25]);
     // a folder with the name of a photo is no photo, and it is not deleted
     two('photos/Mei_5.png');
     fs.mkdirSync(upload('photos/Mei_5.png'));

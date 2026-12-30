@@ -65,10 +65,9 @@ async function look(file, tries) {
 }
 
 // '' when the folders of these places answer, otherwise why nobody knows what is in them
-async function foldersAway(folder, places) {
+async function foldersAway(places) {
     const known = Object.values(COLUMNS).map(([, name]) => name);
-    const folders = new Set([folder, ...places.map((place) => nameInUploads(place).split('/')[0].toLowerCase()).filter((name) => known.includes(name))]);
-    for (const name of folders) {
+    for (const name of new Set(places.map((place) => nameInUploads(place).split('/')[0].toLowerCase()).filter((one) => known.includes(one)))) {
         const why = await fs.promises.stat(path.join(paths.UPLOADS, name)).then((seen) => (seen.isDirectory() ? '' : 'ENOENT'), (error) => error.code || 'unknown error');
         if (why) return why === 'ENOENT' ? `the folder ${name} is not there` : why;
     }
@@ -80,14 +79,14 @@ async function foldersAway(folder, places) {
 //   gone     sure: its folder answers and it is not in it. outside: its path leads out of uploads, where nobody looks
 //   unread   nobody knows (why). file: the place that gave no answer
 async function findPhoto(photo, tries = TRIES) {
-    const { places, outside } = placesOf(photo), [, folder] = COLUMNS[photo.column];
+    const { places, outside } = placesOf(photo);
     for (const file of places) {
         const { size, why } = await look(file, tries);
         if (why) return { state: 'unread', why, file };
         if (size !== undefined) return { state: 'there', file, size };
     }
     const file = places.at(-1) || null;
-    const why = file && await foldersAway(folder, places);
+    const why = file && await foldersAway(places);
     if (why) return { state: 'unread', why, file };
     return outside ? { state: 'gone', outside, file: onNetwork(photo.path.trim()) ? photo.path.trim() : path.resolve(paths.UPLOADS, photo.path.trim()) } : { state: 'gone', file };
 }
