@@ -144,7 +144,7 @@ test('checks in a row go from the first to the last one that failed', () => {
     assert.equal(say(day({ warn: ['11:32 am to 12:02 pm'].map((t) => t.replace(/(\d+:\d+ [ap]m)/g, 'yesterday $1')) })), 'Needs a look yesterday 11:32 am to 12:02 pm.');
 });
 test('a healthy check between two failed ones makes two times', () => {
-    assert.equal(say(day({ down: ['2:32 am', '3:27 am'] })), 'Down at 2:32 am, at 3:27 am.');
+    assert.equal(say(day({ down: ['2:32 am', '3:27 am'] })), 'Down at 2:32 am, 3:27 am.');
 });
 test('two greys side by side: the line names the faint one too', () => {
     const off = { off: [['yesterday 6:00 pm', '8:00 am']] };
@@ -185,7 +185,7 @@ test('a day with more than a hundred times: the card says how many and names the
     page.open.add('server');
     const open = say(rows).replace(/<button.*/, '');
     page.open.clear();
-    assert.equal(open.split(' at ').length - 1, 10);
+    assert.equal(open.split(/ [ap]m[,.]/).length - 1, 10);
     assert.ok(open.endsWith(`These are the newest 10 of ${all} times. The blocks above show every half hour that had one. `), open);
     assert.ok(JSON.stringify(sent(rows).stretches).length < 1000);
 });

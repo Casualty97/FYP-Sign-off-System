@@ -187,7 +187,7 @@ function healthTimes(key, blocks, status) {
     const sent = Object.keys(states).flatMap((state) => of(found.list, state)), total = Object.values(found.total).reduce((sum, n) => sum + n, 0);
     const more = total - HEALTH_TIMES_SHOWN, open = healthTimesOpen.has(key), shown = open ? sent : sent.slice(0, HEALTH_TIMES_SHOWN);
     const said = Object.keys(states).filter((state) => of(shown, state).length)
-        .map((state) => `<b>${HEALTH_BLOCK_WORD[state]}</b> ${of(shown, state).map((one) => healthStretchWords(one, now, one.still && states[state] === status)).join(', ')}`).join('. ');
+        .map((state) => `<b>${HEALTH_BLOCK_WORD[state]}</b> ${of(shown, state).map((one) => healthStretchWords(one, now, one.still && states[state] === status)).join(', ').replace(/, at /g, ', ')}`).join('. ');
     const rest = open && total > sent.length ? ` These are the newest ${sent.length} of ${total} times. The blocks above show every half hour that had one.` : '';
     // two greys side by side: the line names the faint one too (it is the light one on a light page and the dark one on a dark page)
     const faint = blocks.includes('u') && blocks.includes('-') ? ' Faintest blocks: not checked.' : '';
