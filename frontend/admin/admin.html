@@ -3760,7 +3760,7 @@
                                         <div class="ui-field">
                                             <label class="ui-label" for="archive-keepRecentFeedbackCount">Keep the latest active feedback</label>
                                             <input type="number" id="archive-keepRecentFeedbackCount" class="ui-input" min="0" max="100000" step="1" placeholder="0">
-                                            <span class="ui-help">0 turns this rule off. Otherwise older feedback is archived so only the newest number stays in Feedback.</span>
+                                            <span class="ui-help">0 turns this rule off. With 10, the newest 10 stay in Feedback, however old they are, and all others move, also the ones that are younger than the chosen age.</span>
                                         </div>
                                     </div>
                                     <button type="button" class="ui-btn ui-btn-secondary pa-inline-btn" onclick="runConfiguredArchiveNow()"><span data-fb-icon="archive"></span>Run archive update now</button>

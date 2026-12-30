@@ -358,21 +358,38 @@ test('what is typed while a save is on its way stays, and the next save takes it
 test('typed while a save is on its way: a setting that somebody else saved is asked about, and the answer is saved', async () => {
     for (const pick of [true, false, null]) {
         clean();
-        let typed = { [TITLE]: 'Ben', 'param-temporaryRetentionDays': '50' };
+        let typed = { [TITLE]: 'Ben', 'campaign-pulseGoal': '50' };
         const page = openSettings({ pick: (rows) => (pick === null ? null : rows.map(() => pick)), fetch: async (...what) => { if (what[0] === 'PUT') { for (const [id, value] of Object.entries(typed)) page.set(id, value); typed = {}; } return send(routes, ...what); } });
         await page.load();
         await anna('feedbackMessages', 'thankYouTitle', 'Anna');
-        page.set('param-temporaryRetentionDays', '2.6'); // the server makes 3 of it: nobody else changed that one
+        page.set('campaign-pulseGoal', '2.6'); // the server makes 3 of it: nobody else changed that one
         await page.save();
         assert.deepEqual(page.asked.map((rows) => rows.map((row) => [row.now, row.mine])), [[['Anna', 'Ben']]]);
         const now = read(PARAMS);
-        assert.deepEqual([now.feedbackMessages.thankYouTitle, now.contentSettings.temporaryRetentionDays, page.sent.length], pick ? ['Ben', 50, 2] : ['Anna', 3, 1]);
-        assert.deepEqual([page.fields.get(TITLE).value, page.fields.get('param-temporaryRetentionDays').value], [pick === false ? 'Anna' : 'Ben', '50'], 'what was typed stays');
+        assert.deepEqual([now.feedbackMessages.thankYouTitle, now.campaignSettings.pulseGoal, page.sent.length], pick ? ['Ben', 50, 2] : ['Anna', 3, 1]);
+        assert.deepEqual([page.fields.get(TITLE).value, page.fields.get('campaign-pulseGoal').value], [pick === false ? 'Anna' : 'Ben', '50'], 'what was typed stays');
         assert.match(page.says(), /saved successfully/);
         await page.save(); // the next click takes the rest, and asks again after Go back
-        assert.deepEqual([page.asked.length, read(PARAMS).feedbackMessages.thankYouTitle, page.fields.get('param-temporaryRetentionDays').value], pick === null ? [2, 'Anna', '50'] : [1, pick ? 'Ben' : 'Anna', '50']);
-        assert.equal(read(PARAMS).contentSettings.temporaryRetentionDays, pick === null ? 3 : 50);
+        assert.deepEqual([page.asked.length, read(PARAMS).feedbackMessages.thankYouTitle, page.fields.get('campaign-pulseGoal').value], pick === null ? [2, 'Anna', '50'] : [1, pick ? 'Ben' : 'Anna', '50']);
+        assert.equal(read(PARAMS).campaignSettings.pulseGoal, pick === null ? 3 : 50);
     }
+});
+
+test('a number that cannot be right is refused with its name, and it stays in its field until it is put right', async () => {
+    clean();
+    await anna('contentSettings', 'temporaryRetentionDays', 30);
+    const page = openSettings(), days = 'param-temporaryRetentionDays';
+    await page.load();
+    page.set(TITLE, 'Ben');
+    for (const typed of ['0', '', '400', '2.6']) {
+        page.set(days, typed);
+        await page.save();
+        assert.match(page.says(), /"Temporary retention \(days\)" has to be a whole number from 1 to 365/, typed);
+        assert.deepEqual([page.fields.get(days).value, read(PARAMS).contentSettings.temporaryRetentionDays, page.fields.get(TITLE).value, read(PARAMS).feedbackMessages.thankYouTitle === 'Ben'], [typed, 30, 'Ben', false], 'nothing was saved, and what was typed is still there');
+    }
+    page.set(days, '45');
+    await page.save();
+    assert.deepEqual([read(PARAMS).contentSettings.temporaryRetentionDays, read(PARAMS).feedbackMessages.thankYouTitle], [45, 'Ben']);
 });
 
 test('Save without a change shows what is saved now', async () => {
