@@ -291,12 +291,29 @@ function getValidationRules() {
 }
 
 function matchesConfiguredPattern(value, pattern) {
+    if (!canArrive(value)) return false; // <Jun Kai/> only the email is asked about here
     try {
         return new RegExp(pattern).test(value);
     } catch (error) {
         return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
     }
 }
+
+// <Jun Kai start>
+// Can an email to this address ever arrive? The server has the same function and says what it refuses and why
+// (backend/features/email/address.js). tests/unit/addressCanArrive.test.js compares the two.
+function canArrive(address) {
+    const given = String(address || '');
+    if (given.length > 254) return false;
+    const text = given.replace(/^<(.*)>$/, '$1').replace(/(?:\.?[,;])*\.?$/, ''), at = text.lastIndexOf('@');
+    const name = text.slice(0, at), domain = text.slice(at + 1), parts = domain.split(/[.\u3002\uff0e\uff61]/), last = parts[parts.length - 1];
+    if (at < 1 || name[0] === '.' || (/[\s@()<>,;:\\[\]"]/.test(name) && !/^"[^"\\]+"$/.test(name))) return false;
+    if (/^\[[^\s[\]]+\]$/.test(domain)) return true; // the number of a mail server in place of its name
+    const plain = (part) => !/[^!-~]/.test(part); // no letter of another language in it
+    if (parts.length < 2 || (plain(last) && !/^(?:[a-z]{2,}|xn--[a-z0-9-]+)$/i.test(last))) return false;
+    return parts.every((part) => /^(?:[\w-]|[^\s!-~])+$/.test(part) && !/^-|-$/.test(part) && !(plain(part) && part.length > 63));
+}
+// <Jun Kai end>
 
 // Load countdown timer setting from server (DONE BY BERNISSA)
 async function loadCountdownTimer() {

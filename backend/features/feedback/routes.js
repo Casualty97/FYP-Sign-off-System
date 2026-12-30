@@ -72,6 +72,7 @@ const db = require('../../core/db'); // Import database connection
 const emailService = require('../email/service');
 const mailAccount = require('../email/state'); // <Jun Kai/>
 const mailWhy = require('../email/mailWhy'); // <Jun Kai/> why an email did not go out
+const { canArrive } = require('../email/address'); // <Jun Kai/>
 const auth = require('../../core/auth');
 const { forLog, emailForLog } = require('../../core/log'); // <Jun Kai/> no line breaks from requests, emails masked
 const requestLimit = require('../../core/requestLimit'); // <Jun Kai/> request limits per address
@@ -1157,7 +1158,7 @@ function isValidEmail(email) {
     if (!email || typeof email !== 'string') return false;
     if (email.length > 254) return false; // <Jun Kai/> no real email is longer, and a very long one makes the pattern slow
     const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-    return emailRegex.test(email);
+    return emailRegex.test(email) && canArrive(email); // <Jun Kai/> canArrive
 }
 
 // Count active feedback rows to estimate the current visitor number - changes made by nick

@@ -15,6 +15,8 @@
 //   rg -n "DONE BY CAEDEN|CAEDEN CHANGE SUMMARY|DONE BY XY|XY CHANGE SUMMARY" frontend backend
 // ============================================================
 
+const { canArrive } = require('../email/address'); // <Jun Kai/>
+
 function getString(value) {
   return String(value || '').trim();
 }
@@ -78,7 +80,7 @@ function validateFeedbackSubmission(payload, validationRules = {}, featureFlags 
     errors.push({ field: 'email', message: 'Email is required.' });
   }
 
-  if (email && !buildPattern(validationRules.emailPattern).test(email)) {
+  if (email && !(buildPattern(validationRules.emailPattern).test(email) && canArrive(email))) { // <Jun Kai/> canArrive
     errors.push({ field: 'email', message: 'Email format is invalid.' });
   }
   
