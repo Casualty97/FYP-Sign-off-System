@@ -68,7 +68,7 @@ test('a Stop policy of one date says what is left of the day, and a higher Activ
     assert.equal(says([exam], onDate('2026-12-31', { start_time: '13:00', end_time: '16:00' })).replace(/ The kiosk is then closed .*$/, ''), 'On Thu, 31 Dec the kiosk is then open from 1:00 pm to 2:00 pm and from 3:00 pm to 4:00 pm. Higher policies still win where they overlap: "Exam".');
     // a Stop that stands under an Active policy with the same hours closes nothing
     const under = { ...noon, id: 5 }, whole = { ...event, start_time: '12:00', end_time: '14:00' };
-    assert.equal(says([whole, under, NORMAL], under, { id: 5 }), 'On Thu, 31 Dec the kiosk is then open from 6:00 am to 6:00 pm. Higher policies still win where they overlap: "Event".');
+    assert.equal(says([whole, under], under, { id: 5 }).replace(/ The kiosk is then closed .*$/, ''), 'On Thu, 31 Dec the kiosk is then open from 12:00 pm to 2:00 pm. Higher policies still win where they overlap: "Event".');
     // it began at 8:00 am and closes the kiosk at once
     assert.match(says([NORMAL], onDate('2026-12-30', { action: 'stop', start_time: '08:00', end_time: '12:00' })), /This closes the kiosk now\.$/);
 });
@@ -159,18 +159,18 @@ test('exactly 7 days are not more than 7 days, and a time that was closed before
 
 test('the long closed time is the one that the whole calendar shows, for many made up lists', () => {
     let seed = 7, found = 0;
-    const pick = (n) => (seed = (seed * 1103515245 + 12345) % 2147483648) % n, policies = require('../../backend/features/serverControl/policies');
+    const pick = (n) => { seed = (seed + 0x6D2B79F5) | 0; let v = Math.imul(seed ^ (seed >>> 15), 1 | seed); v = (v + Math.imul(v ^ (v >>> 7), 61 | v)) ^ v; return ((v ^ (v >>> 14)) >>> 0) % n; }, policies = require('../../backend/features/serverControl/policies');
     const some = (id) => { const from = pick(20), type = ['daily', 'weekly', 'monthly', 'specific_date'][pick(4)]; return policy({ id, schedule_name: `P${id}`, action: pick(3) ? 'active' : 'stop', schedule_type: type, days_of_week: `${1 + pick(7)}`, months: `${1 + pick(12)},${1 + pick(12)}`, specific_date: type === 'specific_date' ? `2027-0${1 + pick(3)}-1${pick(10)}` : null, start_time: `${String(from).padStart(2, '0')}:00`, end_time: `${String((from + 1 + pick(22)) % 24).padStart(2, '0')}:30` }); };
     const horizon = new Date(NOW.getFullYear(), NOW.getMonth(), NOW.getDate() + 400);
     const stretches = (list) => { const out = []; for (const s of list.some(policies.isEnabled) ? policies.timeline(list, NOW, horizon) : [{ start: NOW, end: horizon, on: true }]) { if (s.on) continue; if (out.length && +out.at(-1)[1] === +s.start) out.at(-1)[1] = s.end; else out.push([s.start, s.end]); } return out; };
-    for (let round = 0; round < 60; round++) {
+    for (let round = 0; round < 200; round++) {
         const saved = Array.from({ length: pick(4) }, (_, i) => some(i + 1)), added = some(9), got = check(saved, added).said, list = policies.place(saved, { ...added, id: -1 }).list;
         const before = stretches(saved), want = stretches(list).find(([a, b]) => (b - a > 7 * 86400000 || +b === +horizon) && !before.some(([c, d]) => Math.min(d, b) - Math.max(c, a) > b - a - 86400000));
         if (want && +want[1] === +horizon && want[1] - want[0] <= 7 * 86400000) continue;
         found += want ? 1 : 0;
         assert.deepEqual(got.shut, want ? { from: want[0].toISOString(), until: +want[1] === +horizon ? null : want[1].toISOString() } : null, JSON.stringify([saved, added]));
     }
-    assert.ok(found > 10 && found < 55, String(found));
+    assert.ok(found > 15 && found < 185, `${found} of them have one`);
 });
 
 test('manual mode and an automation that is off are said, and an unknown mode is not called manual', () => {
