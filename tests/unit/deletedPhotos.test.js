@@ -287,6 +287,15 @@ test('a noted photo is not forgotten while its folder is a new one: it goes when
     assert.deepEqual([await tryAgain(query), isThere(RAW), noted()], [{ deleted: 1, left: 0 }, false, []]);
 });
 
+test('a folder that was made in the same moment as the note is not a new one', async (t) => {
+    const stat = fs.statSync, now = Date.now();
+    t.mock.method(Date, 'now', () => now);
+    t.mock.method(fs, 'statSync', (...asked) => Object.assign(stat(...asked), { birthtimeMs: now + 0.6 })); // the disk knows parts of a millisecond, the note does not
+    photosOfDeleted([ROW]);
+    for (const stored of [RAW, DONE]) fs.unlinkSync(upload(stored)); // by the other server
+    assert.deepEqual([await tryAgain(query), notes().length], [{ deleted: 0, left: 0 }, 0]);
+});
+
 test('a note always ends: the right folder without the photo, or 90 days after the new folder was made', async (t) => {
     await heldPhoto();
     swap();

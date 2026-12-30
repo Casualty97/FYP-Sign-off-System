@@ -36,10 +36,10 @@ const DELETE_MAX_MS = 10 * 60 * 1000; // a delete waits up to a minute for the s
 const OUTSIDE = 'outside the uploads folder';
 // A folder that was made after the note is not the one that the photo was in (a kiosk that was moved without its photos, a folder that
 // somebody renamed), so a photo that is missing there may lie somewhere else and come back: it stays in the note. After 90 days in the
-// new folder it counts as gone, so every note ends
+// new folder it counts as gone, so every note ends. Whole milliseconds, because the time of the note has no parts of one
 const NEW_FOLDER = 'its folder is a new one', NEW_FOR_MS = 90 * 24 * 60 * 60 * 1000;
 function isNewFolder(file, since) {
-    try { const made = fs.statSync(path.dirname(file)).birthtimeMs; return made > since && Date.now() - made < NEW_FOR_MS; } catch { return false; }
+    try { const made = Math.floor(fs.statSync(path.dirname(file)).birthtimeMs); return made > since && Date.now() - made < NEW_FOR_MS; } catch { return false; }
 }
 const notesFolder = () => path.join(paths.DATA, 'photos-to-delete');
 const sameFile = (file) => file.toLowerCase(); // Windows and MySQL both take no notice of capitals
