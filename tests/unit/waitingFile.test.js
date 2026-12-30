@@ -3,7 +3,8 @@
 // server starts again. A server of its own (helpers/waitingServer.js) is killed at every step, and the table that is counted is here,
 // outside of it: no try is there twice, and none that nobody made. Run: npm run test:unit
 // <Jun Kai start>
-const test = require('node:test');
+const { it, after } = require('node:test');
+const test = (name, work) => it(name, { timeout: 45000 }, work); // a server that never does what is waited for fails its test, and the others go on
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -14,7 +15,7 @@ const { createWaitingFile, FIELDS, MAX_BYTES } = require('../../backend/features
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'waiting-sign-offs-'));
 const servers = new Set();
-test.after(() => { for (const child of servers) child.kill('SIGKILL'); fs.rmSync(root, { recursive: true, force: true }); });
+after(() => { for (const child of servers) child.kill('SIGKILL'); fs.rmSync(root, { recursive: true, force: true }); });
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 let folders = 0;
 

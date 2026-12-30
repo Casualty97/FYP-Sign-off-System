@@ -380,8 +380,8 @@ The incident file also answers what an incident affected and whether the kiosk r
   - What it cannot do: a server that is killed (and not stopped) loses the tries of the last half second and the ones that nobody had answered yet. More than 500 tries do not fit. The state of an email that ended after the row was in the table still waits in memory only.
 - Not covered: while tries of before a restart are not in the table yet, the file counts fewer
   tries and sign offs than there were. Since 30 Dec 2026 the file says so: "The database was down in this time, and the main server started
-  again at 10:20 am, so how many visitors tried to sign off while this incident was open could not be read. A try that was not in the records
-  by then is lost." It said that the records show none. With tries on record that came after the start, a line under the counts says it. The
+  again at 10:20 am, so how many visitors tried to sign off while this incident was open could not be read. A try that was still
+  running then, or had just ended, can be missing." It said that the records show none. With tries on record that came after the start, a line under the counts says it. The
   time comes from the readings of the server (backend/data/server-readings, 3 days), so an older incident reads as before. The same when the clock of the PC was set back while the incident was open or between two
   tries: the file goes by the times on record, so a try with an earlier time can lie outside the incident, and a certain number can
   then be too low.

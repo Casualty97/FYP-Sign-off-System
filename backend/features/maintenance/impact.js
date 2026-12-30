@@ -175,9 +175,9 @@ function visitorsState(journeys, recordedFrom, from, now) {
 }
 
 // A sign off row is written to the database, so while the database is down none can be written. The server keeps the rows
-// in memory and writes them later (traceStore.js), but a server that was stopped meanwhile lost them: no rows then means
-// "not recorded", not "nobody came", and with rows there may have been more. The outage shows as a database
-// incident (written already resolved once the database answers again, aiops/incidents.js) or as database rounds that
+// in memory and in a small file and writes them later (traceStore.js, waitingFile.js). A server that was killed meanwhile lost
+// the newest ones, and the others are in the table only after its next start: no rows then means "not recorded", not "nobody
+// came", and with rows there may have been more. The outage shows as a database incident (written already resolved once the database answers again, aiops/incidents.js) or as database rounds that
 // were down. Its times: [from, to] in ms.
 const isDatabaseOutage = (r) => !!r && r.detector === 'services' && r.kind === 'down' && r.subject === 'database';
 // a reopened outage was down only in the stretches it was open (spans, playback.js), not in the gaps between them
@@ -394,7 +394,7 @@ const emailsOf = async (rows) => require('../trace/findSignOffs').sentLater(rows
 const visitsOf = (rows) => addVisits(rows, savedQuery);
 const unrecorded = (from, to) => require('../trace/traceStore').unrecorded(from, to);
 // When the main server, which takes the sign offs of the tablets, started again in a stretch, in ms or null. While the database does not
-// take the rows of sign offs they wait in its memory (trace/traceStore.js), so a restart loses them. The readings that it writes
+// take the rows of sign offs they wait in the server and in a file (trace/waitingFile.js), so a restart loses only the newest ones. The readings that it writes
 // every 30 s name its start, and they are kept for 3 days
 const mainStartedIn = async (from, to) => {
     const { admin } = await require('../aiops/serverReadings').readWindow(from, to + SNAP_EVERY_MS);
