@@ -821,6 +821,31 @@ test('a server that falls silent while the database was down is not known like i
     }
 });
 
+test('every silence says where to look, for a reader at the server PC and at another one, and an answer with an error does not', QUICK, async () => {
+    const HELP = / If this lasts, look whether this PC is on the network, and whether the server PC is on, signed in to Windows and on the network\. If they are, call IT support\.$/;
+    for (const how of ['lost', 500, 'hangs']) {
+        for (const answers of [true, false]) { // the database before the silence
+            const p = await servedPage(), sub = () => p.id('mt-verdict-sub').innerHTML, name = `${how}, database ${answers}`;
+            await serve(p, undefined, { [LOCAL]: () => local(p.t, answers) });
+            await p.pass(70000);
+            assert.doesNotMatch(sub(), /call IT/, name);
+            await serve(p, () => how);
+            await p.pass(40000);
+            assert.match(p.head(), NO_ANSWER, name);
+            assert.equal(HELP.test(sub()), how !== 500, `${name}: ${sub()}`);
+            await serve(p);
+            await p.pass(20000);
+            assert.doesNotMatch(sub(), /call IT/, `${name}, after it`);
+        }
+    }
+    // the readings of the PC still come, so the server answers and only one page of it is late
+    const p = await servedPage();
+    await serve(p, (url) => (url.includes(OVERVIEW) ? 'hangs' : null));
+    await p.pass(40000);
+    assert.match(p.head(), NO_ANSWER);
+    assert.doesNotMatch(p.id('mt-verdict-sub').innerHTML, /call IT/);
+});
+
 test('with the first answer after the silence the line at the top and the whole map are normal again, without waiting for their rounds', QUICK, async () => {
     for (const how of ['lost', 500, 'hangs']) {
         for (const wait of [19000, 61000, 78000]) {

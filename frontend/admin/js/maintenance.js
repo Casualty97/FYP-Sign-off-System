@@ -316,6 +316,7 @@ function mtPaint() {
     maintenanceLocal.silence(silent, lost); // before anything is painted: the band and the steps follow it too
     // the band is read out when it changes, so it is only written when the words changed
     let said = typeof mtBandExtra === 'function' ? mtBandExtra(v) : { text: v.text, sub: escapeHtml(maintenanceVerdict.lineOf(v, v.sub, v.real)) };
+    if (lost) said = { ...said, sub: said.sub + ' ' + MT_LOST_HELP };
     // a new overview can end the panel or change its state
     mt.localMode = maintenanceLocal.judge(mt.localMode, mt.localVotes, mtLocalSigns());
     // while the database does not work, a path check that passed before it stopped must not read as all working
@@ -507,6 +508,8 @@ function mtAsk(url, waitMs, options) {
     return Promise.race([answer, late]).finally(() => clearTimeout(timer));
 }
 
+// Nobody knows from here which PC is the one without a network, and the kiosk starts when somebody signs in to Windows on the server PC
+const MT_LOST_HELP = 'If this lasts, look whether this PC is on the network, and whether the server PC is on, signed in to Windows and on the network. If they are, call IT support.';
 // The state of the kiosk could not be read, and the page says so instead of the last state
 function mtLost(err) {
     mt.failed = true; mt.failStatus = err.status || null;
