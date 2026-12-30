@@ -274,7 +274,9 @@ const watch = createDatabaseWatch({
         return said.answers || !await runner.stillAnswers() ? said : { answers: true };
     },
     onDown: () => checkAgain((run) => run.steps.some((step) => step.key === 'db' && step.state === 'down')),
-    onBack: () => checkAgain((run) => run.steps.every((step) => (step.key === 'db' ? step.state === 'ok' : step.state !== 'down'))).then(() => require('../aiops/engine').runNow({ extra: true }))
+    onBack: () => checkAgain((run) => run.steps.every((step) => (step.key === 'db' ? step.state === 'ok' : step.state !== 'down'))).then(() => require('../aiops/engine').runNow({ extra: true })),
+    // it comes and goes: the detection may have looked in the bad moments only
+    onAnswer: () => require('../aiops/engine').lookAgain()
 });
 
 // with the level the detection learned from False alarm answers, the same one the incidents use (engine.js effective())

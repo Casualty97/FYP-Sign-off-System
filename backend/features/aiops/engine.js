@@ -595,6 +595,13 @@ function createRunner(overrides = {}) {
     // but it is no regular check: it neither counts as a failed one nor clears the ones that were counted, or the email about a
     // database that keeps coming and going would never go out
     const runTick = ({ extra = false } = {}) => inRound(() => check(extra));
+    // The regular checks come once a minute, and a database that comes and goes in such a rhythm can be away at every one of them.
+    // Its incident then only opened after the trouble. So when the newest check found it away, one more looks at its next good answer
+    // (maintenance/databaseWatch.js). It is an extra one, so it changes nothing about the email
+    function lookAgain() {
+        const last = state.checks[state.checks.length - 1];
+        return last && !last.answered ? runTick({ extra: true }) : null;
+    }
     async function check(extra) {
         const now = d.now();
         const nowMs = now.getTime();
@@ -764,7 +771,7 @@ function createRunner(overrides = {}) {
     }
 
     return {
-        start, getStatus, runNow: runTick, applySettings, counts, store, advisor, fixer,
+        start, getStatus, runNow: runTick, lookAgain, applySettings, counts, store, advisor, fixer,
         acknowledge: engine.acknowledge, resolve: engine.resolve, setVerdict, openTest: engine.openTest, learnFrom,
         runFix, quiet: engine.quiet, lookOf: engine.lookOf,
         // whether the kiosk server may be started by itself now (the same answer the automatic fixes get)

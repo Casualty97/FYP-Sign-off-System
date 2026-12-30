@@ -1004,6 +1004,27 @@ test('a database that comes and goes is one open incident until it has stayed fo
     });
 });
 
+test('a database that is away at every regular check gets its incident while it comes and goes, by one more look at a good answer', async (t) => {
+    const box = withOutage(), { s } = box;
+    t.after(s.cleanup);
+    await quietly(async () => {
+        assert.equal(s.runner.lookAgain(), null, 'no check yet');
+        await s.minutes(6);
+        assert.equal(s.runner.lookAgain(), null, 'the newest check reached it');
+        const t0 = s.now(), S = 1000;
+        box.outage = sawOutage(t0, 5, null, { times: 3, repeats: true, awayMs: 30 * S, stretches: [[t0 + 5 * S, t0 + 15 * S], [t0 + 25 * S, t0 + 35 * S], [t0 + 55 * S, null]] });
+        s.world.dbDown = true;
+        await failMinutes(s, 1);
+        await assert.rejects(() => s.runner.lookAgain()); // away again before the look
+        assert.deepEqual(box.mails, [], 'that is no second failed check');
+        s.world.dbDown = false;
+        s.advance(5 * S);
+        await s.runner.lookAgain();
+        assert.deepEqual((await told(s)).map((i) => i.slice(1)), [['open', 'Database comes and goes']]);
+        assert.equal(s.runner.lookAgain(), null, 'once for each check that did not reach it');
+    });
+});
+
 test('an incident that was opened after the last time the database was away does not close before it opened', async (t) => {
     const box = withOutage(), { s } = box;
     t.after(s.cleanup);
