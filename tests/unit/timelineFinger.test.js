@@ -1,0 +1,79 @@
+// Owner: Role 3, Jun Kai.
+// <Jun Kai start>
+// The incident bars on the time line of Maintenance under a finger: each is at least 24 by 24 px to press, and when several lie under
+// one press the page asks which one to open.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const read = (...file) => fs.readFileSync(path.join(__dirname, '..', '..', 'frontend', 'admin', ...file), 'utf8').replace(/\r\n/g, '\n');
+const css = read('admin.css'), source = read('js', 'maintenanceTimeline.js');
+
+// one part of the page, as far as the choice needs it
+const node = (props) => ({ dataset: {}, style: {}, setAttribute(name, value) { this[name] = value; }, addEventListener(type, run) { this[`on${type}`] = run; }, focus() { page.focused = this; }, ...props });
+const mark = (id, left, width = 11) => node({ dataset: { mtl: String(id) }, getBoundingClientRect: () => ({ left, right: left + width, width, top: 100, bottom: 111 }) });
+const INCIDENTS = { 1: { id: 1, title: 'Kiosk server down', opened_at: '2026-12-24T01:19:00Z', done: true }, 2: { id: 2, title: 'Database <slow>', opened_at: '2026-12-24T01:39:00Z' } };
+const page = { opened: [], focused: null, menu: null };
+const box = vm.createContext({
+    INCIDENTS_LIST_LIMIT: 500, console, window: { innerWidth: 390, innerHeight: 844 },
+    document: { body: { appendChild() {} }, createElement: () => { page.menu = node({ offsetWidth: 280, offsetHeight: 130, open: false, showPopover() { this.open = true; }, hidePopover() { this.open = false; }, querySelector: () => node({ first: true }) }); return page.menu; } },
+    mtClamp: (v, lo, hi) => Math.max(lo, Math.min(hi, v)), miIncident: (id) => INCIDENTS[id] || null, miMs: (t) => Date.parse(t), miStamp: (t) => t.slice(11, 16), miDone: (inc) => inc.done === true,
+    miEsc: (t) => String(t).replace(/</g, '&lt;'), miNoStop: (t) => t, incidentText: (t) => t, miStr: String, miOpenFile: (id) => page.opened.push(id)
+});
+vm.runInContext(`${source}\nthis.line = { mtl, mtlNear, mtlPick, MTL_H, MTL_FINGER };`, box);
+const { line } = box;
+const lay = (...marks) => { line.mtl.el.marks = { querySelectorAll: () => marks, querySelector: (sel) => marks.find((m) => sel.includes(`"${m.dataset.mtl}"`)) || null }; return marks; };
+const ids = (list) => [...list].map((m) => m.dataset.mtl).join();
+
+test('a bar is 24 px or more to press, and its edge stays inside the gaps beside the lane', () => {
+    const edge = Number(/\.mt-inc::before \{[^}]*inset: -(\d+)px;/.exec(css)[1]), rows = /\.mt-lanes \{[^}]*grid-template-rows: 16px 18px (\d+)px[^;]*; gap: (\d+)px/.exec(css);
+    assert.ok(line.MTL_H + 2 * edge >= 24, String(line.MTL_H + 2 * edge));
+    assert.ok(line.MTL_H + 2 * edge <= Number(rows[1]) + 2 * Number(rows[2]));
+    assert.equal(line.MTL_FINGER * 2, 24);
+});
+
+test('two incidents 20 minutes apart are both under the finger, a third one further on is not', () => {
+    const [a, b, far] = lay(mark(1, 100), mark(2, 102), mark(3, 140));
+    assert.equal(ids(line.mtlNear(b, 107, line.MTL_FINGER)), '2,1');
+    assert.equal(ids(line.mtlNear(a, 101, 0)), '1');
+    assert.equal(ids(line.mtlNear(far, 145, line.MTL_FINGER)), '3');
+});
+
+test('beside a bar: the mouse means the bar it is on, a finger can mean both', () => {
+    const [, b] = lay(mark(1, 100), mark(2, 118));
+    assert.equal(ids(line.mtlNear(b, 120, 0)), '2');
+    assert.equal(ids(line.mtlNear(b, 120, line.MTL_FINGER)), '2,1');
+});
+
+test('a long bar under a short one is not offered, because it can be pressed further along; pressed itself it is the first', () => {
+    const [long, short] = lay(mark(1, 50, 200), mark(2, 100));
+    assert.equal(ids(line.mtlNear(short, 105, 0)), '2');
+    assert.equal(ids(line.mtlNear(long, 90, line.MTL_FINGER)), '1,2');
+});
+
+test('the choice names every incident with its time and state, the newest first, and opens the pressed one from its mark', () => {
+    const [a, b] = lay(mark(1, 370), mark(2, 372));
+    line.mtlPick(b, [b, a]);
+    assert.equal(page.menu.open, true);
+    assert.equal(page.menu['aria-label'], '2 incidents at this place');
+    const rows = [...page.menu.innerHTML.matchAll(/<button type="button" data-pick="(\d+)"><b>([^<]*)<\/b>([^<]*(?:&lt;)?[^<]*)<\/button>/g)].map((m) => m.slice(1).join(' '));
+    assert.deepEqual(rows, ['2 01:39, open Database &lt;slow>', '1 01:19, closed Kiosk server down']);
+    assert.equal(page.menu.style.left, `${390 - 280 - 8}px`); // inside the window
+    page.menu.onclick({ target: { closest: () => ({ dataset: { pick: '1' } }) } });
+    assert.deepEqual(page.opened, ['1']);
+    assert.equal(page.menu.open, false);
+    assert.equal(page.focused, a); // the file gives the keyboard back to this mark
+});
+
+test('near the foot of the window the choice opens above the bar', () => {
+    const [a, b] = lay(mark(1, 200), mark(2, 202));
+    box.window.innerHeight = 200;
+    line.mtlPick(b, [b, a]);
+    assert.equal(page.menu.style.top, '8px');
+    box.window.innerHeight = 844;
+    line.mtlPick(b, [b, a]);
+    assert.equal(page.menu.style.top, '119px');
+});
+// <Jun Kai end>

@@ -10995,7 +10995,8 @@ button.mt-row:focus-visible, .rf-row:focus-visible { outline: 2px solid var(--l3
 .mt-over { position: absolute; left: calc(var(--mt-name-w) + 8px); right: 0; top: 20px; bottom: 20px; }
 .mt-marks { z-index: 4; pointer-events: none; }
 .mt-inc { position: absolute; left: 0; box-sizing: border-box; min-width: 11px; height: 11px; padding: 0; border: 0; border-radius: 4px; background: var(--wg-amber); cursor: pointer; pointer-events: auto; transition: box-shadow 0.15s; }
-.mt-inc::before { content: ""; position: absolute; inset: -5px -4px; }
+/* 25 by 25 px for a finger; it ends in the gaps beside the lane, so the lanes above and below keep their clicks */
+.mt-inc::before { content: ""; position: absolute; inset: -7px; }
 .mt-inc:hover { box-shadow: 0 0 0 3px color-mix(in srgb, var(--wg-amber) 35%, transparent); }
 .mt-inc:focus-visible { z-index: 1; outline: 2px solid var(--l3-focus); outline-offset: 2px; }
 .mt-inc[data-s="open"] { background: var(--wg-red); }
@@ -11006,6 +11007,11 @@ button.mt-row:focus-visible, .rf-row:focus-visible { outline: 2px solid var(--l3
 .mt-inc[data-s="open"] { background: radial-gradient(circle at center, var(--theme-card-bg) 0 2.2px, transparent 2.8px), var(--wg-red); }
 .mt-inc[data-fix="failed"]::after { border-radius: 0; }
 .mt-tip { max-width: 300px; }
+/* the choice between incidents that lie under one finger */
+.mt-pick { max-width: min(340px, calc(100vw - 16px)); max-height: 60vh; box-sizing: border-box; overflow-y: auto; }
+.mt-pick p { margin: 0; padding: 6px 12px 4px; font-size: 13px; color: var(--color-dark-gray); }
+.mt-pick button { height: auto; min-height: 44px; padding: 7px 12px; line-height: 1.35; overflow-wrap: anywhere; }
+.mt-pick b { display: block; font-size: 13px; font-weight: 600; }
 
 /* the disk prediction at the top of the side, in the colour of the Disk tile */
 .mt-ahead { flex: 0 0 auto; padding: 14px 18px 8px; }
