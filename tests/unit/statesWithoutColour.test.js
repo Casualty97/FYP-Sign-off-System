@@ -145,14 +145,17 @@ test('checks in a row go from the first to the last one that failed', () => {
 });
 test('a healthy check between two failed ones makes two times', () => {
     assert.equal(say(day({ down: ['2:32 am', '3:27 am'] })), 'Down at 2:32 am, 3:27 am.');
+    // after a time of yesterday the next one says that it is of today
+    assert.equal(say(day({ down: ['yesterday 9:42 pm', 'yesterday 11:42 pm', '2:32 am'] })), 'Down yesterday 9:42 pm, yesterday 11:42 pm, today 2:32 am.');
+    assert.equal(say(day({ down: ['yesterday 11:42 pm', '2:32 am to 2:52 am', '3:27 am'] })), 'Down yesterday 11:42 pm, today 2:32 to 2:52 am, 3:27 am.');
 });
 test('two greys side by side: the line names the faint one too', () => {
     const off = { off: [['yesterday 6:00 pm', '8:00 am']] };
-    assert.equal(say(day({ unknown: ['yesterday 10:32 am to 5:57 pm'].map((t) => t.replace('to ', 'to yesterday ')) }, off)), 'Unknown yesterday 10:32 am to 5:57 pm. Faintest blocks: not checked.');
+    assert.equal(say(day({ unknown: ['yesterday 10:32 am to 5:57 pm'].map((t) => t.replace('to ', 'to yesterday ')) }, off)), 'Unknown in every check from yesterday 10:32 am to 5:57 pm. Faintest blocks: not checked.');
     assert.equal(say(day({ down: ['8:12 am'] }, off)), 'Down at 8:12 am.');
 });
 test('nobody knows what was while the PC was off', () => {
-    assert.equal(say(day({ down: ['yesterday 5:47 pm to 8:12 am'] }, { off: [['yesterday 6:00 pm', '8:00 am']] })), 'Down yesterday 5:47 to 5:57 pm, 8:02 to 8:12 am.');
+    assert.equal(say(day({ down: ['yesterday 5:47 pm to 8:12 am'] }, { off: [['yesterday 6:00 pm', '8:00 am']] })), 'Down yesterday 5:47 to 5:57 pm, today 8:02 to 8:12 am.');
 });
 test('across midnight both days are named', () => {
     assert.equal(say(day({ down: ['yesterday 11:42 pm to 12:22 am'] })), 'Down yesterday 11:42 pm to today 12:22 am.');
@@ -170,12 +173,14 @@ test('"since" stands only while the newest check and the card both say so, and n
 });
 test('the beginning is not known when the oldest result had that state already', () => {
     assert.equal(say(day({ down: ['yesterday 10:32 am to 10:17 am'] }), 'down'), 'Down in every check since yesterday 10:32 am.');
+    assert.equal(say(day({ down: ['yesterday 10:32 am to 10:17 am'] }), 'ok'), 'Down in every check from yesterday 10:32 am to today 10:17 am.');
+    assert.equal(say(day({ down: ['yesterday 10:32 am'] })), 'Down yesterday 10:32 am.');
 });
 test('down comes first, the newest three stand there from early to late, the others wait behind a button', () => {
     const rows = day({ warn: ['yesterday 10:42 am', 'yesterday 2:32 pm', '1:32 am to 1:52 am', '6:32 am to 7:47 am'], down: ['4:32 am'] });
     assert.equal(say(rows), 'Down at 4:32 am. Needs a look 1:32 to 1:52 am, 6:32 to 7:47 am. <button type="button" class="ui-link" data-times="server" aria-expanded="false">2 more times</button>');
     page.open.add('server');
-    assert.match(say(rows), /^Down at 4:32 am\. Needs a look yesterday 10:42 am, yesterday 2:32 pm, 1:32 to 1:52 am, 6:32 to 7:47 am\. <button[^>]*aria-expanded="true">Show fewer times<\/button>$/);
+    assert.match(say(rows), /^Down at 4:32 am\. Needs a look yesterday 10:42 am, yesterday 2:32 pm, today 1:32 to 1:52 am, 6:32 to 7:47 am\. <button[^>]*aria-expanded="true">Show fewer times<\/button>$/);
     page.open.clear();
 });
 test('a day with more than a hundred times: the card says how many and names the newest ten', () => {

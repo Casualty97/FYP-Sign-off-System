@@ -165,14 +165,13 @@ function healthDay(ms, now) {
 
 // Results in a row with the same state, in words: the time of the first and of the last such result. Nothing is said about the
 // time after the last one. "since" stands only while the check still has that state, and when the oldest result of the 24 hours
-// had it already, nobody knows when it began: "in every check since"
-function healthStretchWords({ from, to, first }, now, still) {
-    const day = healthDay(from, now), start = healthClock(from), end = healthClock(to), half = (text) => text.split(/\s/).pop();
+// had it already, nobody knows when it began: "in every check". after: a time of yesterday stands right before it, so today is named
+function healthStretchWords({ from, to, first }, now, still, after = false) {
+    const day = healthDay(from, now) || (after ? 'today ' : ''), last = healthDay(to, now) || (day ? 'today ' : ''), start = healthClock(from), end = healthClock(to), half = (text) => text.split(/\s/).pop();
     if (still) return `${first ? 'in every check since' : 'since'} ${day}${start}`;
-    if (day !== healthDay(to, now)) return `${day}${start} to ${healthDay(to, now) || 'today '}${end}`;
-    if (start === end) return `${day || 'at '}${start}`;
+    if (day === last && start === end) return `${day || 'at '}${start}`;
     // "6:32 to 7:02 am": am or pm once, when both times have the same
-    return `${day}${half(start) === half(end) ? start.split(/\s/)[0] : start} to ${end}`;
+    return `${first ? 'in every check from ' : ''}${day}${day === last && half(start) === half(end) ? start.split(/\s/)[0] : start} to ${day === last ? '' : last}${end}`;
 }
 
 // The times of the checks that were not healthy, because a tip shows only under a mouse. The newest three stand on the card, those
@@ -187,7 +186,7 @@ function healthTimes(key, blocks, status) {
     const sent = Object.keys(states).flatMap((state) => of(found.list, state)), total = Object.values(found.total).reduce((sum, n) => sum + n, 0);
     const more = total - HEALTH_TIMES_SHOWN, open = healthTimesOpen.has(key), shown = open ? sent : sent.slice(0, HEALTH_TIMES_SHOWN);
     const said = Object.keys(states).filter((state) => of(shown, state).length)
-        .map((state) => `<b>${HEALTH_BLOCK_WORD[state]}</b> ${of(shown, state).map((one) => healthStretchWords(one, now, one.still && states[state] === status)).join(', ').replace(/, at /g, ', ')}`).join('. ');
+        .map((state) => `<b>${HEALTH_BLOCK_WORD[state]}</b> ${of(shown, state).map((one, i, all) => healthStretchWords(one, now, one.still && states[state] === status, i > 0 && healthDay(all[i - 1].to, now) !== '')).join(', ').replace(/, at /g, ', ')}`).join('. ');
     const rest = open && total > sent.length ? ` These are the newest ${sent.length} of ${total} times. The blocks above show every half hour that had one.` : '';
     // two greys side by side: the line names the faint one too (it is the light one on a light page and the dark one on a dark page)
     const faint = blocks.includes('u') && blocks.includes('-') ? ' Faintest blocks: not checked.' : '';
