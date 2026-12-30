@@ -805,7 +805,7 @@ test('a server that falls silent while the database was down is not known like i
             assert.deepEqual([boxes(p), page()[0], page()[2], page()[3]], [silent(how), 'off', 'off', null], `${how}, second ${s}`);
             assert.doesNotMatch(p.run('mtStepCards().map((c) => c.text).join()'), /reachable/i, `${how}, second ${s}`);
             // the panel tells its last answer as one from before
-            assert.match(p.panel(), /The database was not reachable.*The server does not answer now, so nobody knows how the database is\./);
+            assert.match(p.panel(), /The database was not reachable.*The page has no new answer from the server, so nobody knows how the database is now\./);
             assert.doesNotMatch(p.panel(), /Database not reachable|Your next step|show now|cannot be made now/);
         }
         assert.ok(since > 60, how + ': ' + since + ' seconds');

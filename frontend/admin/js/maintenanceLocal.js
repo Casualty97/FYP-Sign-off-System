@@ -460,7 +460,7 @@ const maintenanceLocal = (() => {
         const o = opts || {}, mode = modeOf(local, o.mode), w = wordsOf(mode, local);
         if (!w) return null;
         const passed = num(o.passedMs) !== null && o.passedMs > 0 ? o.passedMs : 0;
-        const old = silent ? 'The server does not answer now, so nobody knows how the database is. This panel is from its last answer, ' + ago(passed) + '. The page keeps trying.' : passed > (answered(local) ? OLD_CALM_MS : OLD_AFTER_MS) ? 'This panel could not be updated for ' + span(passed) + '. The page keeps trying.' : '';
+        const old = silent ? 'The page has no new answer from the server, so nobody knows how the database is now. This panel is from its last answer, ' + ago(passed) + '. The page keeps trying.' : passed > (answered(local) ? OLD_CALM_MS : OLD_AFTER_MS) ? 'This panel could not be updated for ' + span(passed) + '. The page keeps trying.' : '';
         const list = (Array.isArray(o.unread) ? o.unread : []).map(word).filter(Boolean);
         const notRead = ['The database answered a short check, but the page could not read ' + (list.length ? and(list) : 'some of its parts') + '.'];
         if (mode === 'partial' && !list.includes(OVERVIEW)) return { title: w.title, lead: notRead, old, parts: [], changes: [] };

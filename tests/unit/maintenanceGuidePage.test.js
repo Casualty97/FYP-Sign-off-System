@@ -276,7 +276,7 @@ test('no second request goes out while one is on its way, right after an answer,
     // the server went silent after that, so nobody knows how the database is
     Object.assign(p.mt, { localMode: 'down', silent: true });
     p.paint();
-    assert.deepEqual([p.acts(), p.text().includes('The server does not answer right now, so no step can be saved.'), p.text().includes('The database does not answer')], [[], true, false]);
+    assert.deepEqual([p.acts(), p.text().includes('The page has no new answer from the server, so no step can be saved.'), p.text().includes('The database does not answer')], [[], true, false]);
     Object.assign(p.mt, { localMode: null, silent: false });
     p.paint();
     assert.equal(p.posts().length, 2);

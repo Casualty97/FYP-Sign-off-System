@@ -665,7 +665,7 @@ test('no button is offered while a press is out, no step can be saved, the datab
     assert.equal(acts(html(g())).length, 6);
     const held = [[{ pressing: true }, {}, 'Another step for this incident is still being worked on or saved. The buttons come back when it has ended.'],
         [{}, { local: 'local' }, 'The database does not answer right now, so no step can be saved. The buttons come back when it answers.'],
-        [{}, { local: 'silent' }, 'The server does not answer right now, so no step can be saved. The buttons come back when it answers.']];
+        [{}, { local: 'silent' }, 'The page has no new answer from the server, so no step can be saved. The buttons come back when it answers.']];
     for (const [outer, view, why] of held) {
         const out = html(g(outer), view);
         hasNot(out, '<button', 'data-act', 'mt-btns');

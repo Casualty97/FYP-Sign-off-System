@@ -274,7 +274,7 @@ const maintenanceGuide = (() => {
             newer: 'The steps of this incident were saved by a newer version of the kiosk than this page knows, so they are not shown. Reload the page.',
             pressing: 'Another step for this incident is still being worked on or saved. The buttons come back when it has ended.',
             local: 'The database does not answer right now, so no step can be saved. The buttons come back when it answers.',
-            silent: 'The server does not answer right now, so no step can be saved. The buttons come back when it answers.',
+            silent: 'The page has no new answer from the server, so no step can be saved. The buttons come back when it answers.',
             // while a press is out. The server gives a press about 20 seconds at a slow database, and the page 30
             sending: 'This takes a few seconds, and up to 15 seconds while the database is slow. The result shows here by itself.',
             other: 'A step for another incident is still being worked on. The buttons can be used when it has ended.',
