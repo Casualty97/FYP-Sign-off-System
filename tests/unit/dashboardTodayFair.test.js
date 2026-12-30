@@ -8,14 +8,13 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
+const { linesOf, pen } = require('./helpers/letterWidths');
 const code = fs.readFileSync(path.join(__dirname, '../../frontend/admin/js/dashboardWidgets.js'), 'utf8');
-// the width of one letter of a note: the mean over a sentence, as in dashboardKioskCard.test.js
-const LETTER = 5.5, pen = { font: '', measureText: (text) => { assert.equal(pen.font, '400 12.5px x'); return { width: text.length * LETTER }; } };
 
 async function widget(stats, days = [5, 40, 12]) {
     const context = vm.createContext({
         window: { matchMedia: () => ({ matches: true }) }, console, setTimeout, performance, AbortSignal, uiIcon: () => '', escapeHtmlSafe: String, getComputedStyle: () => ({ fontFamily: 'x' }),
-        document: { body: {}, createElement: () => ({ getContext: () => pen }) },
+        document: { body: {}, createElement: () => ({ getContext: pen }) },
         fetch: async (url) => ({ ok: true, status: 200, json: async () => (/trends/.test(url) ? { success: true, data: { labels: days.map(() => 'Fri\nDec 4'), feedbackData: days } } : { success: true, stats }) })
     });
     vm.runInContext(code + '\nthis.widgets = dashboardWidgets;', context);
@@ -37,6 +36,7 @@ test('nothing is compared when the number of yesterday is not known, also not wi
     for (const unknown of [null, undefined, 'x', '9']) assert.equal(await note(day(12, unknown)), 'feedback', String(unknown));
     // the week of the line does not stand in for it
     assert.equal(await note({ feedbackToday: 12 }), 'feedback');
+    assert.doesNotMatch((await widget(day(12, null)))(122), /is-word/, 'one line has room under the large number');
 });
 
 test('the edges of a day: nobody yet, nobody yesterday, the first minutes, and a kiosk that has not opened', async () => {
@@ -52,20 +52,23 @@ test('the edges of a day: nobody yet, nobody yesterday, the first minutes, and a
     assert.equal(await note(day(0, 0, 40, { kioskNotOpenedYet: undefined })), 'the same as by this time yesterday');
 });
 
-test('the note never takes more than two lines, from a window of 320 px on, and always says what it compares with', async () => {
-    const seen = new Set();
-    for (const [stats, words] of [[day(12, 9), /^(<b.*<\/b> more than by this time yesterday|yesterday by now: 9)$/], [day(1500, 12345, 20000), /^(<b.*<\/b> fewer than by this time yesterday|yesterday by now: 12,345)$/],
-        [day(4, 4), /^(the same as by this time yesterday|yesterday by now: 4)$/], [day(0, 3, 9, { kioskNotOpenedYet: true }), /^(the kiosk has )?not opened yet today$/], [day(4, 0, 0), /^feedback, none yesterday$/]]) {
+test('the note stands whole in its card from a window of 320 px on, and always says what it compares with', async () => {
+    const seen = new Set(), small = new Set();
+    for (const [stats, words] of [[day(12, 9), /^(<b.*<\/b> more than by this time yesterday|9 by now yesterday)$/], [day(1500, 12345, 20000), /^(<b.*<\/b> fewer than by this time yesterday|12,345 by now yesterday)$/],
+        [day(4, 4), /^(the same as by this time yesterday|4 by now yesterday)$/], [day(0, 3, 9, { kioskNotOpenedYet: true }), /^(the kiosk has )?not opened yet today$/], [day(4, 0, 0), /^feedback, none yesterday$/]]) {
         const html = await widget(stats);
         for (let side = 122; side <= 254; side++) for (const size of ['S', 'M']) {
-            const text = noteOf(html(side, size)), room = size === 'S' ? side - 34 : (2 * side - 18) * 0.42;
-            assert.match(text, words, `${size} ${side}`);
-            let lines = 1, used = 0;
-            for (const part of text.replace(/<[^>]*>/g, '').split(' ')) { const w = part.length * LETTER; if (used && used + LETTER + w > room) { lines += 1; used = w; } else used += (used ? LETTER : 0) + w; }
-            assert.ok(lines <= 2, `${size} ${side}: ${text}`);
+            const drawn = html(side, size), text = noteOf(drawn).replace(/<[^>]*>/g, ''), room = size === 'S' ? side - 34 : (2 * side - 18) * 0.42, high = drawn.includes('is-word') ? 30.6 : 40.8;
+            assert.match(noteOf(drawn), words, `${size} ${side}`);
+            const lines = linesOf(text, room, /^[▲▼]/.test(text) ? text.indexOf(' more') + 1 || text.indexOf(' fewer') + 1 : 0);
+            // the line of the name takes 49 px, and there are 5 px above the note
+            const under = side - 49 - high - 5 - lines * 16.875;
+            assert.ok(lines <= 2 && under >= 2, `${size} ${side}: ${lines} lines, ${under} px above the edge: ${text}`);
             seen.add(text);
+            if (high < 40) small.add(side);
         }
     }
-    assert.ok(seen.has('yesterday by now: 9') && seen.has('not opened yet today'), 'the short ones were needed');
+    assert.ok(seen.has('9 by now yesterday') && seen.has('not opened yet today'), 'the short ones were needed');
+    assert.deepEqual([Math.min(...small), Math.max(...small)], [122, 131], 'the number is only smaller in the narrowest cards');
 });
 // <Jun Kai end>

@@ -447,11 +447,13 @@ const dashboardWidgets = (function () {
                 const byNow = stats.feedbackYesterdayByNow, more = today - byNow;
                 const notes = !today && stats.kioskNotOpenedYet === true ? ['the kiosk has not opened yet today', 'not opened yet today']
                     : !Number.isInteger(byNow) ? [] : stats.feedbackYesterday === 0 ? ['feedback, none yesterday']
-                    : [(more > 0 ? '▲ ' + num(more) + ' more than' : more < 0 ? '▼ ' + num(-more) + ' fewer than' : 'the same as') + ' by this time yesterday', 'yesterday by now: ' + num(byNow)];
-                // in two lines, so the line of the week keeps its room. The number is bold, which takes some pixels
-                const wide = (box.w - 34) * (it.size === 'S' ? 1 : 0.42) - 4;
-                const note = (noteThatFits(notes, wide, 34) || 'feedback').replace(/^([▲▼]) [\d,]+/, (n, way) => '<b class="wg-' + (way === '▲' ? 'up' : 'down') + '">' + n + '</b>');
-                return stat(it.size, value(today), note, week.length >= 2 ? line(week, 0, false, trendTips(weekData)) : '');
+                    : [(more > 0 ? '▲ ' + num(more) + ' more than' : more < 0 ? '▼ ' + num(-more) + ' fewer than' : 'the same as') + ' by this time yesterday', num(byNow) + ' by now yesterday'];
+                // in two lines, so the line of the week keeps its room. The number is bold, which takes some pixels. Down to 2 px above the edge
+                // of the card: in the narrowest one two lines only have room under a smaller number
+                const wide = (box.w - 34) * (it.size === 'S' ? 1 : 0.42) - 3, fits = (number) => noteThatFits(notes, wide, Math.min(34, box.h - 57 - number));
+                const under = fits(41), beside = under || fits(31), head = under || !beside ? value(today) : '<div class="wg-value is-word">' + num(today) + '</div>';
+                const note = (beside || 'feedback').replace(/^([▲▼]) [\d,]+/, (n, way) => '<b class="wg-' + (way === '▲' ? 'up' : 'down') + '">' + n + '</b>');
+                return stat(it.size, head, note, week.length >= 2 ? line(week, 0, false, trendTips(weekData)) : '');
             }
         },
         month: {
@@ -579,10 +581,11 @@ const dashboardWidgets = (function () {
                     word = !running ? 'Stopped' : open ? 'Open' : 'Closed';
                     // both are told: a planned closing does not explain a kiosk server that is down
                     const down = 'the kiosk server is not answering';
-                    // in the narrowest card "Closed" stands above them already, so the last ones do not say it again
+                    // in the narrowest card "Closed" stands above them already, so the last ones do not say it again. The time stands first there and stays on one line
+                    const at = kiosk.opensAt ? closed.split(', opens ')[1] : '', cut = at.lastIndexOf(' ', at.indexOf(':')), until = 'until ' + at.slice(cut + 1).replace(' ', '\u00a0') + ' ' + at.slice(0, cut);
                     notes = !running ? (kiosk.open === false ? [down + ', and the kiosk is ' + closed] : []).concat(down, 'no answer')
                         : open ? ['the kiosk page is open', 'for visitors']
-                        : [closed].concat(kiosk.byAdmin ? 'by an admin' : kiosk.opensAt ? [closed.replace('closed in off hours, ', '')] : [kiosk.closedBy ? 'closed, and no policy opens it again' : [], 'no policy opens it again'].flat());
+                        : [closed].concat(kiosk.byAdmin ? 'by an admin' : kiosk.opensAt ? ['opens ' + at, until, 'in off hours'] : [kiosk.closedBy ? 'closed, and no policy opens it again' : [], 'no policy opens it again'].flat());
                     dot = open ? 'on' : running ? 'off' : 'down';
                     rows = legend([['Kiosk server', running ? 'green' : 'red', running ? 'Online' : 'Offline'], ['Kiosk page', open ? 'green' : 'soft', open ? 'Open' : 'Closed']]);
                 }
@@ -598,8 +601,9 @@ const dashboardWidgets = (function () {
                 // under the word, down to 6 px above the edge of the card
                 const high = box.h - CHROME + 3 - (!long ? 31 : 14 + textWidth(word, '750 20px') > wide ? 48 : 24);
                 const lead = (note) => '<div class="wg-value ' + (long ? 'is-text' : 'is-word') + '"><i class="wg-dot is-' + dot + '"></i>' + word + '</div><div class="wg-note"' + (note === notes[0] ? '' : ' title="' + esc(notes[0]) + '"') + '>' + esc(note) + '</div>';
-                // the two states stand beside the sentence only while the whole sentence fits there. Without them it has the width of the card
-                if (it.size !== 'S' && rows && noteThatFits([notes[0]], Math.max(wide * 0.42, whole), high)) {
+                // the two states stand beside the sentence only while the whole sentence fits there. Without them it has the width of the card.
+                // The letters of the word stand 0.6 px closer than they are measured
+                if (it.size !== 'S' && rows && noteThatFits([notes[0]], Math.max(wide * 0.42, whole - 0.6 * word.length) - 1, high)) {
                     return '<div class="wg-row"><div class="wg-col is-lead">' + lead(notes[0]) + '</div><div class="wg-col">' + rows + '</div></div>';
                 }
                 return lead(noteThatFits(notes, wide, high) || notes[notes.length - 1]);

@@ -8,9 +8,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
+const { textWidth, linesOf, pen } = require('./helpers/letterWidths');
 const FILE = fs.readFileSync(path.join(__dirname, '../../frontend/admin/js/dashboardWidgets.js'), 'utf8');
-// the width of one letter in each size of the card: the mean over a sentence, as measured in the page
-const LETTER = { '400 12.5px Inter': 5.5, '750 30px Inter': 16.9, '750 20px Inter': 11.7 };
 const BY = { open: false, closedBy: 'Weekend and holidays' }, HOURS = { open: false, opensAt: 'Tomorrow 8:00 am' };
 const AGAIN = 'no policy opens it again', BOTH = 'the kiosk server is not answering, and the kiosk is closed in off hours, opens tomorrow 8:00 am';
 
@@ -18,7 +17,7 @@ async function card(answer, silentAfter) {
     let lost = false;
     const context = vm.createContext({
         window: { matchMedia: () => ({ matches: true }) }, console: { error() {}, debug() {} }, setTimeout, performance, uiIcon: () => '', escapeHtmlSafe: (v) => String(v).replace(/"/g, '&quot;'), formatPlannedTime: String,
-        document: { body: {}, createElement: () => ({ getContext: () => ({ measureText(text) { return { width: text.length * LETTER[this.font] }; } }) }) }, getComputedStyle: () => ({ fontFamily: 'Inter' }),
+        document: { body: {}, createElement: () => ({ getContext: pen }) }, getComputedStyle: () => ({ fontFamily: 'Inter' }),
         fetch: async () => { if (lost) throw new TypeError('Failed to fetch'); return { ok: !!answer, status: answer ? 200 : 500, json: async () => ({ success: !!answer, ...answer }) }; }
     });
     vm.runInContext(FILE + '\nthis.widgets = dashboardWidgets;', context);
@@ -30,13 +29,12 @@ async function card(answer, silentAfter) {
     };
 }
 // how far the last line stands above the edge of the card
-function roomBelow({ kind, word, note, beside }, w, h) {
-    const big = kind === 'is-word', first = (big ? 17 : 14) + word.length * LETTER[big ? '750 30px Inter' : '750 20px Inter'], inside = w - 34;
-    const wide = beside ? Math.max(inside * 0.42, first) : inside;
-    let lines = 1, used = 0;
-    for (const part of note.split(' ')) { const long = part.length * 5.5; if (used && used + 5.5 + long > wide) { lines += 1; used = long; } else used += (used ? 5.5 : 0) + long; }
+function roomBelow({ kind, word, note, beside }, w, h, spare = 0) {
+    // the letters of the word stand closer together: 0.02 or 0.01 of their size
+    const big = kind === 'is-word', first = big ? 17 + textWidth(word, 750, 30) - 0.6 * word.length : 14 + textWidth(word, 750, 20) - 0.2 * word.length, inside = w - 34;
+    const lines = linesOf(note, beside ? Math.max(inside * 0.42, first) - spare : inside);
     // the padding, the title row, the word on one line or two, and the sentence
-    return h - 48 - (big ? 31 : 24) * (first > inside ? 2 : 1) - 5 - lines * 17;
+    return h - 49 - (big ? 30.6 : 24) * (first > inside ? 2 : 1) - 5 - lines * 16.875;
 }
 const STATES = {
     open: [{ kiosk_running: true, kiosk: { open: true } }], hours: [{ kiosk_running: true, kiosk: HOURS }], admin: [{ kiosk_running: true, kiosk: { open: false, byAdmin: true } }], policy: [{ kiosk_running: true, kiosk: BY }],
@@ -52,10 +50,10 @@ test('no state of the card is cut, small or wide, in a card of every width', asy
         const draw = await card(...of);
         for (const h of ALL) for (const [size, w] of [['S', h], ['M', 2 * h + 16]]) {
             const drawn = draw(size, w, h), room = roomBelow(drawn, w, h);
-            assert.ok(room >= 0, `${state} ${size} ${w} by ${h}: ${room} px, "${drawn.note}"`);
+            assert.ok(room >= 2, `${state} ${size} ${w} by ${h}: ${room} px, "${drawn.note}"`);
             if (size === 'S') assert.equal(drawn.beside, false, `${state}: a small card has no room for the states`);
-            // the two states only leave when the whole sentence has no room beside them, with 8 px to the edge. A card that is too low for the whole sentence has no room for them
-            if (size === 'M' && !drawn.beside && !drawn.title && !['silent', 'error'].includes(state)) assert.ok(roomBelow({ ...drawn, beside: true }, w, h) < 8, `${state} ${w} by ${h}: the states could stay`);
+            // the two states only leave when the whole sentence has no room beside them, with 8 px to the edge and 1 px at the side. A card that is too low for the whole sentence has no room for them
+            if (size === 'M' && !drawn.beside && !drawn.title && !['silent', 'error'].includes(state)) assert.ok(roomBelow({ ...drawn, beside: true }, w, h, 1) < 8, `${state} ${w} by ${h}: the states could stay`);
             checked += 1;
         }
     }
@@ -87,8 +85,10 @@ test('a small card says less, says nothing that is not so, and keeps the whole s
 
 test('in a window of 320 px the small card still says why, in two or three words', async () => {
     const at = async (state) => { const { word, note, title } = (await card(...STATES[state]))('S', 122, 122); return [word, note, !!title]; };
-    assert.deepEqual(await at('open'), ['Open', 'for visitors', true]);
-    assert.deepEqual(await at('hours'), ['Closed', 'opens tomorrow 8:00 am', true]);
+    assert.deepEqual(await at('open'), ['Open', 'the kiosk page is open', false]);
+    assert.deepEqual(await at('hours'), ['Closed', 'until 8:00\u00a0am tomorrow', true]);
+    // the time only comes first when the sentence would be cut otherwise, and it stays on one line. A day of the next year has no room, so only the reason is told
+    for (const [opensAt, note] of [['Today 11:00 am', 'opens today 11:00 am'], ['Mon, 28 Dec 8:30 am', 'opens Mon, 28 Dec 8:30 am'], ['Mon, 13 Nov 2028 8:30 am', 'in off hours']]) assert.equal((await card({ kiosk_running: true, kiosk: { open: false, opensAt } }))('S', 122, 122).note, note);
     assert.deepEqual(await at('admin'), ['Closed', 'by an admin', true]);
     for (const state of ['policy', 'nothing']) assert.deepEqual(await at(state), ['Closed', 'no policy opens it again', true], state);
     for (const state of ['stopped', 'both']) assert.deepEqual(await at(state), ['Stopped', 'no answer', true], state);
