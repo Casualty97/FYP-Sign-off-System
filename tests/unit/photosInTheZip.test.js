@@ -675,7 +675,7 @@ test('the window asks whether the photos are really gone when most of a folder a
     page.vaOpenArchive();
     await count();
     const LABEL = 'These 7 photos are really gone. Delete the records without them.';
-    const asked = { header: 'Most photos of these records are missing. Nothing is deleted before you answer the question at the bottom.', line: '8 records cannot be archived and deleted yet, because 7 photos are missing.', photos: '1 can be read, 7 already missing', tree: '', off: true, why: text };
+    const asked = { header: 'Photos of these records are missing. Nothing is deleted before you answer the question at the bottom.', line: '8 records cannot be archived and deleted yet, because 7 photos are missing.', photos: '1 can be read, 7 already missing', tree: '8 leaves leave the tree; its year book still counts them', off: true, why: text };
     assert.deepEqual([seen(), tick()], [asked, [LABEL, false]]);
     part('va-run-password').value = 'a password';
     const enter = () => page.vaStartRun({ preventDefault() {} });
@@ -687,8 +687,8 @@ test('the window asks whether the photos are really gone when most of a folder a
     choose('va-run-delete', true);
     // the answer: the question stays in its place, and the window says again what the delete does
     choose('va-run-gone', true);
-    const answered = { header: DELETES, line: '8 records will be saved to a zip file, checked, then deleted from the database.', photos: '1 kept in the zip (64 B), 7 already missing', off: false, why: text };
-    assert.deepEqual([{ ...seen(), tree: undefined }, tick()], [{ ...answered, tree: undefined }, [LABEL, true]]);
+    const answered = { header: DELETES, line: '8 records will be saved to a zip file, checked, then deleted from the database.', photos: '1 kept in the zip (64 B), 7 already missing', tree: asked.tree, off: false, why: text };
+    assert.deepEqual([seen(), tick()], [answered, [LABEL, true]]);
     choose('va-run-gone', false);
     assert.deepEqual([seen(), tick()], [asked, [LABEL, false]]);
     // Check again keeps an answer about the same photos, and the keyboard stays on the button

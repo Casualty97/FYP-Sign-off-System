@@ -1574,7 +1574,7 @@ function vaRenderBlocked() {
     if (document.getElementById('va-archive-setup').hidden) { document.getElementById('va-run-blocked').hidden = true; return; }
     const problem = vaCannotDelete(), again = document.getElementById('va-run-again'), deleting = document.getElementById('va-run-delete').checked;
     const question = deleting && !vaPhotoProblem ? vaPhotoQuestion : null, why = question ? question.text : problem; // it stays when it is answered
-    vaSetText('va-archive-sub', problem && question ? 'Most photos of these records are missing. Nothing is deleted before you answer the question at the bottom.'
+    vaSetText('va-archive-sub', problem && question ? 'Photos of these records are missing. Nothing is deleted before you answer the question at the bottom.'
         : problem ? 'Records are only deleted when all their photos are in the zip file. That is not possible now.'
             : deleting ? 'The records below are saved to a zip file and checked, then deleted from the database. This cannot be undone.'
                 : 'The records below are saved to a zip file and checked. They stay in the database.');
@@ -1698,6 +1698,7 @@ function vaRenderPreview() {
     const c = d.counts || {};
     const types = d.criteria.types;
     const blocked = !!vaCannotDelete(), deleting = document.getElementById('va-run-delete').checked && !blocked;
+    const mayDelete = deleting || (blocked && !vaPhotoProblem); // <Jun Kai/> the tick under the question lets it start, and no line may jump then
     const numbers = vaPreviewNumbers();
     box.classList.remove('is-loading', 'is-error');
     box.dataset.drawn = '1';
@@ -1724,7 +1725,7 @@ function vaRenderPreview() {
     if (Number(c.feedback)) {
         const older = age('feedback', fbDay);
         feedback = `${vaPlural(c.feedback, 'submission')} before ${vaDayText(fbDay)}${older ? ` (${older})` : ''} from ${vaPlural(c.visitors, 'visitor')}`;
-        if (deleting && Number(c.visitorsKept)) feedback += `; ${vaNum(c.visitorsKept)} ${Number(c.visitorsKept) === 1 ? 'stays' : 'stay'} because they have newer feedback`;
+        if (mayDelete && Number(c.visitorsKept)) feedback += `; ${vaNum(c.visitorsKept)} ${Number(c.visitorsKept) === 1 ? 'stays' : 'stay'} because they have newer feedback`;
     } else if (Number(c.visitors)) {
         feedback = `${vaPlural(c.visitors, 'visitor')} with no feedback left, last visit before ${vaDayText(fbDay)}`;
     }
@@ -1736,7 +1737,7 @@ function vaRenderPreview() {
     const photos = vaPhotoParts(c, d, deleting, blocked);
     document.getElementById('va-sum-photos').innerHTML = photos.join(', ');
     document.getElementById('va-sum-photos-row').hidden = !photos.length;
-    const leaves = types.includes('feedback') ? [vaLeavesPlan(c, d.leaves, deleting), vaVipText(c.vipLeaves)].filter(Boolean).join('. ') : '';
+    const leaves = types.includes('feedback') ? [vaLeavesPlan(c, d.leaves, mayDelete), vaVipText(c.vipLeaves)].filter(Boolean).join('. ') : '';
     vaSetText('va-sum-leaves', leaves);
     document.getElementById('va-sum-leaves-row').hidden = !leaves;
     document.getElementById('va-sum-file').innerHTML = escapeHtmlSafe(`About ${vaBytes(d.estimatedBytes)}, ${vaBytes(d.freeBytes)} free`)
