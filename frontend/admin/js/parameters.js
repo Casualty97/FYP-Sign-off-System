@@ -1118,8 +1118,9 @@ function archiveUpdateText(counted, again) {
     const content = document.createElement('div');
     content.className = 'va-dialog-body';
     const add = (parent, tag, name, text) => { const part = document.createElement(tag); part.className = name; part.textContent = text; parent.append(part); return part; };
-    if (again) add(content, 'p', 'ui-note ui-note-warn', 'No record was moved, because the records or the saved settings changed since the last window. This is the new number.');
-    if (changedParameters().archiveSettings) add(content, 'p', 'ui-note ui-note-warn', 'Your changes of the archive settings are not saved, so they do not count here. The saved settings are used.');
+    const warn = (text) => { add(content, 'p', 'ui-note ui-note-warn', text).style.margin = '0 0 16px'; };
+    if (again) warn('No record was moved, because the records or the saved settings changed since the last window. This is the new number.');
+    if (changedParameters().archiveSettings) warn('Your changes of the archive settings are not saved, so they do not count here. The saved settings are used.');
     const box = add(content, 'div', 'va-preview', '');
     add(box, 'div', 'va-preview-lead', moving ? `${vaNum(moving)} of ${vaPlural(moving + staying, 'record')} ${moving === 1 ? 'moves' : 'move'} from Feedback to Archived Feedback`
         : staying > 1 ? `All ${vaNum(staying)} records stay in Feedback` : staying ? 'The only record stays in Feedback' : 'There is no record in Feedback');
@@ -1127,7 +1128,7 @@ function archiveUpdateText(counted, again) {
     if (moving) row('Submitted', days.length === 1 ? `On ${days[0]}` : `From ${days[0]} to ${days[1]}`);
     row('Rule', keep ? `The newest ${keep === 1 ? 'one stays, however old it is' : `${vaNum(keep)} stay, however old they are`}, and all others move${younger ? `, also the ${vaNum(younger)} younger than ${age}` : ''}.` : `Older than ${age}`);
     if (moving) {
-        row('What changes', 'The Dashboard, Feedback Reports, Pledgeboard, Pulse and the School impact report do not count these records any more. The leaves stay on the tree.');
+        row('What changes', 'These records leave Feedback Reports, the Pledgeboard, Pulse, the School impact report and the feedback numbers of the Dashboard. The leaves on the tree, the graphs of the Dashboard and the total of all pledges stay.');
         row('Way back', 'None: no page can move a record back. The records are not deleted, and Archived Feedback still shows them.');
     }
     row('Auto archive', counted.automatic ? 'On: the same happens by itself once a day.' : 'Off: records only move when somebody presses this button.');

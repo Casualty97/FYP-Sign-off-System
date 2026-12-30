@@ -257,7 +257,7 @@ test('a number that cannot be right is refused with a sentence, and the saved on
 // The page: its real functions, a document that keeps what is put in, and the real routes behind fetch
 const html = fs.readFileSync(path.join(FRONTEND, 'admin.html'), 'utf8');
 function openPage(answers, more = {}) {
-    const element = (tag) => ({ tag, className: '', own: '', children: [], append(...parts) { this.children.push(...parts); }, set textContent(text) { this.own = text; }, get textContent() { return this.own + this.children.map((child) => child.textContent).join(' | '); } });
+    const element = (tag) => ({ tag, className: '', style: {}, own: '', children: [], append(...parts) { this.children.push(...parts); }, set textContent(text) { this.own = text; }, get textContent() { return this.own + this.children.map((child) => child.textContent).join(' | '); } });
     const fields = new Map([...html.matchAll(/<(?:input|select|textarea)\b[^>]*\bid="([^"]+)"/g)].map(([, id]) => [id, { id, value: '', checked: false, dataset: {}, style: {}, addEventListener() {}, classList: { toggle() {}, add() {}, remove() {} } }]));
     const said = [], windows = [], sent = [], left = [...answers];
     const document = {
