@@ -228,10 +228,12 @@ test('a folder that comes back empty: an archive that deletes stops before its z
         await assert.rejects(archive({ photosGone }), { status: 409, field: 'photos', message: `The number of missing photos is 12 now, not ${photosGone}. No archive was started and nothing was deleted. Look at this window again, then start.` });
     }
     assert.deepEqual([runner.isBusy(), records()], [false, 12]);
+    assert.equal((await archive({ deleteAfter: false, photosGone: 11 })).status, 'saved', 'nothing is deleted, so nothing has to be confirmed');
+    for (const name of fs.readdirSync(ZIPS)) fs.rmSync(path.join(ZIPS, name));
     // the photos are put back: every one is in the zip, and an answer from before does no harm
     for (const name of fs.readdirSync(upload(OLD_PLACE))) fs.copyFileSync(upload(`${OLD_PLACE}/${name}`), upload(`photos/${name}`));
     const back = await archive({ photosGone: 12 });
-    assert.deepEqual([...ends(back), back.photo_count, back.missing_photo_count, fs.readdirSync(upload('photos')).length], ['done', null, 2, 0, 12, 0, 0]);
+    assert.deepEqual([...ends(back), back.photo_count, back.missing_photo_count, fs.readdirSync(upload('photos')).length], ['done', null, 1, 0, 12, 0, 0]);
 
     fresh();
     cameBackEmpty(12);
@@ -265,7 +267,8 @@ test('a kiosk with some missing photos is never asked', async () => {
         ['a whole class was deleted by hand, and this archive takes only that class', () => { kiosk(9, { gone: 9 }); kiosk(12, { from: 100, at: NEW }); }],
         ['5 of 5 in each of the three folders', () => { kiosk(5, { gone: 5 }); kiosk(5, { gone: 5, from: 20, column: 'processed_photo_path' }); kiosk(5, { gone: 5, from: 40, column: 'item_photo_path' }); }],
         ['the missing ones agreed to temporary storage only', () => kiosk(12, { gone: 12, retention: 'temporary' })],
-        ['the ones that are there have paths of other kinds', () => { kiosk(6, { gone: 6 }); for (let n = 30; n < 37; n++) { put(`photos/Mei_${n}.png`); add(n, { photo_path: `backend\\uploads\\photos\\Mei_${n}.png` }, { at: NEW }); } }]
+        ['the ones that are there have paths of other kinds', () => { kiosk(6, { gone: 6 }); for (let n = 30; n < 37; n++) { put(`photos/Mei_${n}.png`); add(n, { photo_path: `backend\\uploads\\photos\\Mei_${n}.png` }, { at: NEW }); } }],
+        ['the ones that are there are in a folder of their own', () => { kiosk(6, { gone: 6 }); fs.mkdirSync(upload('photos/2019')); for (let n = 30; n < 37; n++) { put(`photos/2019/Mei_${n}.png`); add(n, { photo_path: `photos/2019/Mei_${n}.png` }, { at: NEW }); } }]
     ]) {
         fresh();
         make();
@@ -279,6 +282,11 @@ test('a kiosk with some missing photos is never asked', async () => {
     // one more than half is enough, and a report has a folder of its own
     fresh();
     kiosk(13, { gone: 7 });
+    kiosk(5, { gone: 3, from: 20, column: 'processed_photo_path' });
+    assert.match((await archive()).error_message, /^Nothing was archived or deleted\. 7 photos are not in the folder uploads\/photos\. /);
+    // a photo of the same name in this folder is not the one that the path names, and a name with two dots is not looked for here
+    fresh();
+    for (let n = 1; n <= 6; n++) { put(`photos/Mei..${n}.png`); add(n, { photo_path: `processed/Mei..${n}.png` }); }
     assert.equal((await archive()).status, 'failed');
     fresh();
     kiosk(6, { gone: 6, column: 'item_photo_path' });
