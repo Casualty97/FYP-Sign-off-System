@@ -905,14 +905,27 @@ async function refreshTabletBattery() {
     }
 }
 
+// <Jun Kai start> the page is open, signed in and in a tab that can be seen
+function healthLookedAt() {
+    const page = document.getElementById('health-page');
+    return Boolean(!document.hidden && page && page.classList.contains('active') && sessionStorage.getItem('loggedUser'));
+}
+
+// back in the tab: the line on top says at once how old its results are, and new ones are asked without waiting for the next round
+document.addEventListener('visibilitychange', () => {
+    if (!healthLookedAt()) return;
+    renderHealthSummary();
+    loadHealth();
+});
+// <Jun Kai end>
+
 function startHealthPolling() {
     liveTabletCheck = null;
     if (healthRefreshTimer) clearInterval(healthRefreshTimer);
     if (tabletRefreshTimer) clearInterval(tabletRefreshTimer);
     tabletRefreshTimer = setInterval(refreshTabletBattery, 1000);
     healthRefreshTimer = setInterval(() => {
-        const page = document.getElementById('health-page');
-        if (page && page.classList.contains('active') && sessionStorage.getItem('loggedUser')) {
+        if (healthLookedAt()) { // <Jun Kai/> a tab that nobody looks at asks for nothing
             // <Jun Kai start> a request that hangs keeps the next one from starting, so the line on top says by itself that its results are old
             renderHealthSummary();
             // <Jun Kai end>
