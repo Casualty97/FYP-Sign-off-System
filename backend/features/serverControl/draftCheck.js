@@ -74,25 +74,41 @@ const clock = (date) => [date.getHours(), date.getMinutes()].map((n) => String(n
 // policies.timeline, also for list null: then no policy holds the kiosk to hours, and it is open day and night
 const pieces = (list, from, to) => (list ? policies.timeline(list, from, to) : [{ start: from, end: to, on: true, policy: null }]);
 
-// The open periods that begin on the day of `from`, looked at until `until`: [{ from, to, next }], next: it ends on the day after
-function openOn(list, from, until) {
+// The periods in which the kiosk is open and that begin on the day of `from`, looked at until `until`
+function openFrom(list, from, until) {
     const midnight = dayAt(from, 1), open = [];
     for (const s of pieces(list, from, until).filter((one) => one.on)) {
         const last = open.at(-1);
         if (last && +last.end === +s.start) last.end = s.end;
         else if (s.start < midnight) open.push({ start: s.start, end: s.end });
     }
-    return open.map(({ start, end }) => ({ from: clock(start), to: +end === +midnight ? '24:00' : clock(end), ...(end > midnight && { next: true }) }));
+    return open;
 }
 
-// One day with this policy on it. open: its hours (a policy over midnight is followed to its end), also: the Active policies that keep the
-// kiosk open outside of the hours of this one, as: the kiosk does just what the policy says. null when it has no hours on that day
+// The same as [{ from, to, next }], next: it ends on the day after. '24:00' is the end of the day, with next the end of the day after or later
+const openOn = (list, from, until) => openFrom(list, from, until).map(({ start, end }) => ({ from: clock(start), to: +end === +dayAt(end) ? '24:00' : clock(end), ...(end > dayAt(from, 1) && { next: true }) }));
+
+// One day with a policy on it. open: its hours. When the policy goes over midnight, a period over midnight is followed until the kiosk really
+// closes, at most to the end of the day after. also: the Active policies that keep the kiosk open outside of the hours of this one, later: the ones
+// that do it only after midnight. as: the kiosk does just what the policy says. Answers [that, the moment up to which open speaks]
 function dayOf(list, policy, day) {
-    const w = policies.windowOn(policy, day);
-    if (!w) return null;
-    const until = new Date(Math.max(dayAt(day, 1), w.endAt)), active = policies.actionOf(policy) === 'active';
-    const also = [...new Set(pieces(list, day, until).filter((s) => s.on && s.policy.id !== policy.id && (s.start < w.startAt || s.end > w.endAt)).map((s) => s.policy.schedule_name))];
-    return { open: openOn(list, day, until), also, as: active && !also.length && pieces(list, w.startAt, w.endAt).every((s) => s.on) };
+    const own = [-1, 0, 1].map((i) => policies.windowOn(policy, dayAt(day, i))), w = own[1], midnight = dayAt(day, 1), until = w && w.endAt > midnight ? dayAt(day, 2) : midnight;
+    const open = openFrom(list, day, until), told = new Date(Math.max(midnight, ...open.map((s) => s.end)));
+    const others = (from, to) => pieces(list, day, until).filter((s) => s.on && s.start >= from && s.start < to && s.policy.id !== policy.id && !own.some((one) => one && one.startAt <= s.start && s.end <= one.endAt)).map((s) => s.policy.schedule_name);
+    const also = [...new Set(others(day, midnight))], later = [...new Set(others(midnight, told))].filter((name) => !also.includes(name));
+    const as = policies.actionOf(policy) === 'active' && Boolean(w) && open.length === 1 && +open[0].start === +w.startAt && +open[0].end === +w.endAt;
+    return [{ date: policies.localYmd(day), open: openOn(list, day, until), also, later, as }, told];
+}
+
+// The day of a policy with one date. When it goes over midnight and changes the day after too, in a way that the hours of its own day do not say,
+// that day stands in next. The day after alone when it is the only one that changes, or when the first one is over
+function dateOf(was, list, policy, day, now) {
+    const [first, told] = dayOf(list, policy, day), midnight = dayAt(day, 1), end = dayAt(day, 2), over = now >= midnight;
+    if (policies.windowOn(policy, day).endAt <= midnight) return first;
+    const later = (a, b) => new Date(Math.max(a, b)), changes = (from, to) => from < to && JSON.stringify(openFrom(was, from, to)) !== JSON.stringify(openFrom(list, from, to));
+    const next = changes(later(told, now), end);
+    if (over || (next && !changes(later(day, now), midnight))) return dayOf(list, policy, midnight)[0];
+    return next ? { ...first, next: { date: policies.localYmd(midnight), open: openOn(list, midnight, end) } } : first;
 }
 
 // Whether the closed time from `from` to `end` is longer by a day at least than any that the list before the change has in it. Half an hour more
@@ -109,18 +125,21 @@ function isNew(before, from, end) {
     return false;
 }
 
-// The first time in which the kiosk is closed for more than 7 days in a row, when the change makes it that long (isNew). Such a time holds
-// 6 whole days at least, so one day in 6 is looked at. until: null when nothing opens it again in LOOK_DAYS
+// The first time in the next LOOK_DAYS that the kiosk closes for more than 7 days in a row, when the change makes it that long (isNew). Such a time
+// holds 6 whole days at least, so one day in 6 is looked at. Its end is looked for LOOK_DAYS from its own beginning. until: null when nothing opens
+// the kiosk again in that time. begun: it is closed from now on, and from is only the time of this look
 function longShut(before, after, now) {
     const part = (list, i) => pieces(list, i ? dayAt(now, i) : now, dayAt(now, i + 1)), shut = (list, i) => !part(list, i).some((s) => s.on);
-    for (let i = 0; i < LOOK_DAYS; i += 6) {
+    for (let i = 0; i < LOOK_DAYS + 6; i += 6) {
         if (!shut(after, i)) continue;
         let a = i, b = i;
         while (a > 0 && shut(after, a - 1)) a--;
-        while (b < LOOK_DAYS && shut(after, b)) b++;
-        const from = a ? part(after, a - 1).findLast((s) => s.on).end : now, until = b < LOOK_DAYS ? part(after, b).find((s) => s.on).start : null;
+        while (b < a + LOOK_DAYS && shut(after, b)) b++;
+        const from = a ? part(after, a - 1).findLast((s) => s.on).end : now, until = b < a + LOOK_DAYS ? part(after, b).find((s) => s.on).start : null;
+        if (from >= dayAt(now, LOOK_DAYS)) return null;
         if (until && until - from <= 7 * DAY_MS) continue;
-        if (isNew(before, from, until || dayAt(now, LOOK_DAYS))) return { from: from.toISOString(), until: until && until.toISOString() };
+        if (isNew(before, from, until || dayAt(from, LOOK_DAYS))) return { from: from.toISOString(), until: until && until.toISOString(), ...(from === now && { begun: true }) };
+        if (!until) return null; // nothing opens the kiosk before the last day that is looked at
         i = Math.max(i, Math.floor(b / 6) * 6);
     }
     return null;
@@ -129,7 +148,7 @@ function longShut(before, after, now) {
 // What the form says about a policy before it is saved, worked out as in automatic mode:
 //   over    { again }: its one date is over, so it would never do anything. again: the next year in which that day is still to come
 //   off     the automation is off or a dry run on this PC, so no policy counts
-//   day     one date: that day (dayOf), however far away it is
+//   day     one date: that day, however far away it is, and the day after when a policy over midnight changes it (dateOf)
 //   days    any other: the days of the next 7 whose open hours change, equal neighbours together [{ from, to, open }], and wider: the names of
 //           the policies that keep the kiosk open outside of its hours on one of these days
 //   shut    longShut
@@ -146,11 +165,11 @@ function said(before, after, policy, now, work) {
     if (!list && after.some(policies.isEnabled)) return { off: true };
     const shut = longShut(was, list, now);
     if (!enabled) return { shut };
-    if (policy.schedule_type === 'specific_date') { const [y, m, d] = policy.specific_date.split('-').map(Number); return { day: dayOf(list, policy, new Date(y, m - 1, d)), shut }; }
+    if (policy.schedule_type === 'specific_date') { const [y, m, d] = policy.specific_date.split('-').map(Number); return { day: dateOf(was, list, policy, new Date(y, m - 1, d), now), shut }; }
     const days = [], wider = new Set();
     for (let i = 0; i < 7; i++) {
         const day = dayAt(now, i), end = dayAt(now, i + 1), from = i ? day : now, date = policies.localYmd(day), open = openOn(list, day, end), last = days.at(-1);
-        (dayOf(list, policy, day)?.also || []).forEach((name) => wider.add(name));
+        if (policies.windowOn(policy, day)) { const [{ also, later }] = dayOf(list, policy, day); [...also, ...later].forEach((name) => wider.add(name)); }
         // today only what is still to come
         if (JSON.stringify(openOn(was, from, end)) === JSON.stringify(openOn(list, from, end))) continue;
         if (last && last.to === policies.localYmd(dayAt(day, -1)) && JSON.stringify(last.open) === JSON.stringify(open)) last.to = date;

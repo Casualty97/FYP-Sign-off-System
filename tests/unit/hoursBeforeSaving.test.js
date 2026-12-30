@@ -77,17 +77,56 @@ test('a policy over midnight is followed to its end, on the last day of the year
     const party = onDate('2026-12-31', { start_time: '20:00', end_time: '02:00' });
     assert.equal(says([NORMAL], party), 'On Thu, 31 Dec the kiosk is then open from 6:00 am to 6:00 pm and from 8:00 pm to 2:00 am the next day. "Normal hours" also covers this day. For shorter hours that day, add a Stop policy for the rest.');
     assert.equal(says([policy({ id: 1, schedule_type: 'weekly', days_of_week: '2' })], party), FORM);
-    // the hours of the day after it are not part of that day
-    assert.deepEqual(check([policy({ id: 1, schedule_name: 'Early', start_time: '01:00', end_time: '09:00' })], party).said.day, { open: [{ from: '01:00', to: '09:00' }, { from: '20:00', to: '02:00', next: true }], also: ['Early'], as: false });
-    // a Stop at midnight cuts it, and what comes after that is the next day
+    // the other hours of the day after it are not part of that day
+    assert.deepEqual(check([policy({ id: 1, schedule_name: 'Noon', start_time: '11:00', end_time: '12:00' })], party).said.day, { date: '2026-12-31', open: [{ from: '11:00', to: '12:00' }, { from: '20:00', to: '02:00', next: true }], also: ['Noon'], later: [], as: false });
+    // a Stop at midnight cuts it, and what comes after that is told for the next day
     const clean = policy({ id: 2, schedule_name: 'Clean', action: 'stop', start_time: '23:00', end_time: '01:00' });
-    assert.deepEqual(draftCheck.check({ kind: 'save', id: 3, policy: party }, { now: NOW, work: { env: {}, readMode: () => 'auto', readClosed: () => null }, saved: [clean, { ...party, id: 3 }] }).said.day.open, [{ from: '20:00', to: '23:00' }]);
+    assert.match(says([clean, { ...party, id: 3, start_time: '21:00', end_time: '22:00' }], party, { id: 3 }), /^On Thu, 31 Dec the kiosk is then open from 8:00 pm to 11:00 pm, and on Fri, 1 Jan 2027 open from 1:00 am to 2:00 am\. /);
     // every night: the hours after midnight are its own, and not those of somebody else
     assert.deepEqual(check([], policy({ start_time: '20:00', end_time: '02:00' })).said.wider, []);
+    // nor the ones of the night before, in which another policy has a part
+    assert.deepEqual(check([policy({ id: 1, schedule_name: 'Early', start_time: '01:00', end_time: '05:00' })], policy({ start_time: '10:00', end_time: '09:00' })).said.wider, []);
     // yesterday, and still running at 1:00 am
     const night = { ...party, specific_date: '2026-12-29' };
     assert.equal(check([NORMAL], night, { now: new Date(2026, 11, 30, 1) }).said.over, undefined);
     assert.deepEqual(check([NORMAL], night, { now: new Date(2026, 11, 30, 2) }).said.over, { again: '2027-12-29' });
+});
+
+test('a Stop of one date over midnight tells the morning after, and the day itself only when it changes', () => {
+    const night = onDate('2026-12-31', { action: 'stop', start_time: '20:00', end_time: '10:00' }), late = policy({ id: 2, schedule_name: 'Late', start_time: '20:00', end_time: '22:00' });
+    assert.equal(says([NORMAL], night), 'On Fri, 1 Jan 2027 the kiosk is then open from 10:00 am to 6:00 pm.');
+    assert.equal(says([NORMAL, late], night), 'On Thu, 31 Dec the kiosk is then open from 6:00 am to 6:00 pm, and on Fri, 1 Jan 2027 open from 10:00 am to 6:00 pm and from 8:00 pm to 10:00 pm.');
+    // only the evening changes: the next day is not told
+    assert.equal(says([NORMAL, late], { ...night, end_time: '05:00' }), 'On Thu, 31 Dec the kiosk is then open from 6:00 am to 6:00 pm.');
+    // it changes nothing at all: its own day
+    assert.equal(says([NORMAL], { ...night, end_time: '05:00' }), 'On Thu, 31 Dec the kiosk is then open from 6:00 am to 6:00 pm.');
+    // a day that is closed because of it
+    assert.equal(says([policy({ id: 1, start_time: '06:00', end_time: '09:00' })], night), 'On Fri, 1 Jan 2027 the kiosk is then closed all day.');
+    // the first policy of all, and both days are the same
+    assert.match(says([], night), /^On Thu, 31 Dec and Fri, 1 Jan 2027 the kiosk is then closed all day\. /);
+    // the event was on the next day before, and its own day is just what the form says
+    const event = onDate('2027-01-01', { id: 5, start_time: '12:00', end_time: '15:00' });
+    assert.equal(says([event, stop({ id: 6, schedule_name: 'Rest', schedule_type: 'monthly', months: '6' })], onDate('2026-12-31', { start_time: '20:00', end_time: '02:00' }), { id: 5 }).replace(/ The kiosk is then closed from .*$/, ''), `${FORM} On Fri, 1 Jan 2027 the kiosk is then open from 12:00 am to 2:00 am.`);
+    // the policy began yesterday or earlier today: the hours that are over change nothing any more
+    const from = (h) => ({ now: new Date(2027, 0, 1, h) });
+    assert.equal(says([NORMAL, late], night, from(1)), 'On Fri, 1 Jan the kiosk is then open from 10:00 am to 6:00 pm and from 8:00 pm to 10:00 pm.');
+    assert.equal(says([NORMAL, late], night, { now: new Date(2026, 11, 31, 22, 30) }), 'On Fri, 1 Jan 2027 the kiosk is then open from 10:00 am to 6:00 pm and from 8:00 pm to 10:00 pm.');
+    assert.match(says([NORMAL], onDate('2026-12-31', { start_time: '20:00', end_time: '02:00' }), from(1)), /^On Fri, 1 Jan the kiosk is then open from 12:00 am to 2:00 am and from 6:00 am to 6:00 pm\. "Normal hours" also covers this day\. /);
+    // all day is not over midnight, and neither is a policy that ends at midnight
+    assert.equal(says([NORMAL], onDate('2026-12-31', { action: 'stop', start_time: '20:00', end_time: '00:00' })), 'On Thu, 31 Dec the kiosk is then open from 6:00 am to 6:00 pm.');
+});
+
+test('a time over midnight is told to its real end, whoever keeps the kiosk open by then', () => {
+    const party = onDate('2026-12-31', { start_time: '20:00', end_time: '10:00' }), fridays = policy({ id: 2, schedule_name: 'Fridays', schedule_type: 'weekly', days_of_week: '6', start_time: '06:00' });
+    assert.equal(says([NORMAL], party), 'On Thu, 31 Dec the kiosk is then open from 6:00 am to 6:00 pm and from 8:00 pm to 6:00 pm the next day. "Normal hours" also covers this day. For shorter hours that day, add a Stop policy for the rest.');
+    assert.equal(says([fridays], party), 'On Thu, 31 Dec the kiosk is then open from 8:00 pm to 6:00 pm the next day. "Fridays" also covers the next day. For shorter hours that day, add a Stop policy for the rest.');
+    assert.match(says([NORMAL, fridays, policy({ id: 3, schedule_name: 'Fair', schedule_type: 'weekly', days_of_week: '6', start_time: '17:00', end_time: '19:00' })], party), /to 7:00 pm the next day\. "Normal hours" also covers this day\. "Fair" also covers the next day\. For shorter/);
+    // the next day begins with other hours, but not where this one ends
+    assert.equal(says([fridays], { ...party, end_time: '05:00' }), FORM);
+    // it does not close before the end of the next day
+    assert.match(says([policy({ id: 4, schedule_name: 'Open house', schedule_type: 'weekly', days_of_week: '6,7', all_day: true, start_time: '00:00', end_time: '00:00' })], party), /^On Thu, 31 Dec the kiosk is then open from 8:00 pm through all of the next day\. "Open house" also covers the next day\./);
+    // every week the same
+    assert.match(says([fridays], policy({ schedule_type: 'weekly', days_of_week: '5', start_time: '20:00', end_time: '10:00' })), /"Fridays" also covers these days\./);
 });
 
 test('a date that is over is said and asked once, with the next year in which that day comes', () => {
@@ -129,11 +168,11 @@ test('a kiosk that is closed for more than 7 days in a row is said and asked onc
     assert.equal(asks([], onDate('2026-12-31')), 'The kiosk is then closed from tomorrow 6:00 pm, and no policy opens it again within a year.');
     // the hours were moved to another month by mistake
     const typed = policy({ schedule_type: 'monthly', months: '11' });
-    assert.equal(asks([NORMAL], typed, { id: 1, was: NORMAL }), 'The kiosk is then closed for 305 days in a row, from today 9:00 am to Mon, 1 Nov 2027 8:00 am.');
+    assert.equal(asks([NORMAL], typed, { id: 1, was: NORMAL }), 'The kiosk is then closed for 305 days in a row, from now to Mon, 1 Nov 2027 8:00 am.');
     // the only Active policy is switched off in the form, and a Stop is left
     assert.match(asks([stop({ id: 2, schedule_name: 'Night' }), NORMAL], { ...NORMAL, is_active: false }, { id: 1, was: { ...NORMAL, start_time: '07:00' } }), /^$/, 'it was closed as long before');
     const night = policy({ id: 2, schedule_name: 'Night', action: 'stop', start_time: '22:00', end_time: '23:00' });
-    assert.equal(asks([night, NORMAL], { ...NORMAL, is_active: false }, { id: 1, was: NORMAL }), 'The kiosk is then closed from today 9:00 am, and no policy opens it again within a year.');
+    assert.equal(asks([night, NORMAL], { ...NORMAL, is_active: false }, { id: 1, was: NORMAL }), 'The kiosk is then closed from now, and no policy opens it again within a year.');
     // the same hours with another colour
     assert.equal(asks([], { ...onDate('2026-12-31'), id: 1 }, { was: { ...onDate('2026-12-31'), id: 1, schedule_name: 'Old' } }), '');
 });
@@ -157,20 +196,54 @@ test('exactly 7 days are not more than 7 days, and a time that was closed before
     assert.equal(check([january, NORMAL], onDate('2027-03-01', { start_time: '06:00', end_time: '20:00' })).said.shut, null);
 });
 
+// The whole calendar, without a limit that the check has: every closed time from `now` on, and the first long one in the next 400 days that is news
+const policies = require('../../backend/features/serverControl/policies');
+function closedIn(list, now, days = 900) {
+    const out = [], end = new Date(now.getFullYear(), now.getMonth(), now.getDate() + days);
+    for (const s of list.some(policies.isEnabled) ? policies.timeline(list, now, end) : []) if (!s.on) { if (out.length && +out.at(-1)[1] === +s.start) out.at(-1)[1] = s.end; else out.push([s.start, s.end]); }
+    if (out.length && +out.at(-1)[1] === +end) out.at(-1)[1] = Infinity;
+    return out;
+}
+function longest(before, after, now) {
+    const in400 = (at) => new Date(at.getFullYear(), at.getMonth(), at.getDate() + 400), day = 86400000;
+    const ends = ([a, b]) => Math.min(b, in400(a)), want = after.find((s) => s[0] < in400(now) && ends(s) - s[0] > 7 * day && !before.some(([c, d]) => Math.min(d, ends(s)) - Math.max(c, s[0]) > ends(s) - s[0] - day));
+    return want ? { from: want[0].toISOString(), until: want[1] > in400(want[0]) ? null : want[1].toISOString(), ...(+want[0] === +now && { begun: true }) } : null;
+}
+
 test('the long closed time is the one that the whole calendar shows, for many made up lists', () => {
     let seed = 7, found = 0;
-    const pick = (n) => { seed = (seed + 0x6D2B79F5) | 0; let v = Math.imul(seed ^ (seed >>> 15), 1 | seed); v = (v + Math.imul(v ^ (v >>> 7), 61 | v)) ^ v; return ((v ^ (v >>> 14)) >>> 0) % n; }, policies = require('../../backend/features/serverControl/policies');
+    const pick = (n) => { seed = (seed + 0x6D2B79F5) | 0; let v = Math.imul(seed ^ (seed >>> 15), 1 | seed); v = (v + Math.imul(v ^ (v >>> 7), 61 | v)) ^ v; return ((v ^ (v >>> 14)) >>> 0) % n; };
     const some = (id) => { const from = pick(20), type = ['daily', 'weekly', 'monthly', 'specific_date'][pick(4)]; return policy({ id, schedule_name: `P${id}`, action: pick(3) ? 'active' : 'stop', schedule_type: type, days_of_week: `${1 + pick(7)}`, months: `${1 + pick(12)},${1 + pick(12)}`, specific_date: type === 'specific_date' ? `2027-0${1 + pick(3)}-1${pick(10)}` : null, start_time: `${String(from).padStart(2, '0')}:00`, end_time: `${String((from + 1 + pick(22)) % 24).padStart(2, '0')}:30` }); };
-    const horizon = new Date(NOW.getFullYear(), NOW.getMonth(), NOW.getDate() + 400);
-    const stretches = (list) => { const out = []; for (const s of list.some(policies.isEnabled) ? policies.timeline(list, NOW, horizon) : [{ start: NOW, end: horizon, on: true }]) { if (s.on) continue; if (out.length && +out.at(-1)[1] === +s.start) out.at(-1)[1] = s.end; else out.push([s.start, s.end]); } return out; };
     for (let round = 0; round < 200; round++) {
-        const saved = Array.from({ length: pick(4) }, (_, i) => some(i + 1)), added = some(9), got = check(saved, added).said, list = policies.place(saved, { ...added, id: -1 }).list;
-        const before = stretches(saved), want = stretches(list).find(([a, b]) => (b - a > 7 * 86400000 || +b === +horizon) && !before.some(([c, d]) => Math.min(d, b) - Math.max(c, a) > b - a - 86400000));
-        if (want && +want[1] === +horizon && want[1] - want[0] <= 7 * 86400000) continue;
+        const saved = Array.from({ length: pick(4) }, (_, i) => some(i + 1)), added = some(9), list = policies.place(saved, { ...added, id: -1 }).list;
+        const want = longest(closedIn(saved, NOW), closedIn(list, NOW), NOW);
         found += want ? 1 : 0;
-        assert.deepEqual(got.shut, want ? { from: want[0].toISOString(), until: +want[1] === +horizon ? null : want[1].toISOString() } : null, JSON.stringify([saved, added]));
+        assert.deepEqual(check(saved, added).said.shut, want, JSON.stringify([saved, added]));
     }
     assert.ok(found > 15 && found < 185, `${found} of them have one`);
+});
+
+test('the long closed time on every day of a year: "within a year" is only said when nothing opens the kiosk in 400 days', () => {
+    const FIRST = new Date(2027, 0, 1, 10), normal = [NORMAL], bar = policy({ id: 2, start_time: '22:00', end_time: '02:00' });
+    // [the list, the policy, how often a long closed time is told, how often without an end]. Every fifth day meets every day of the week at every
+    // place of the look (one day in 6), and the first case takes every day
+    const cases = {
+        'Wednesday only': [normal, { ...NORMAL, schedule_type: 'weekly', days_of_week: '4' }, 0, 0], 'the first policy, Monday and Tuesday': [[], policy({ schedule_type: 'weekly', days_of_week: '2,3' }), 0, 0],
+        'a Stop on four days of the week': [normal, stop({ schedule_type: 'weekly', days_of_week: '6,7,1,2' }), 0, 0], 'a Stop on six days, with nights': [[bar], stop({ schedule_type: 'weekly', days_of_week: '1,2,3,4,5,6' }), 0, 0],
+        'a Stop in December': [normal, stop({ schedule_type: 'monthly', months: '12' }), 73, 0], 'only February': [normal, { ...NORMAL, schedule_type: 'monthly', months: '2' }, 73, 0], 'only every second month': [[], policy({ schedule_type: 'monthly', months: '1,3,5,7,8,10,12' }), 73, 0],
+        'closed in October too': [[policy({ id: 1, schedule_type: 'monthly', months: '9,10' })], policy({ schedule_type: 'monthly', months: '9' }), 73, 0],
+        'one date and nothing else': [[], onDate('2027-07-01'), 37, 2], 'one date is taken away': [[onDate('2027-07-01', { id: 1 }), stop({ id: 2, schedule_type: 'monthly', months: '1' })], onDate('2027-07-01', { is_active: false }), 37, 37]
+    };
+    for (const [name, [saved, p, told, endless]] of Object.entries(cases)) {
+        const id = p.id || (name.endsWith('away') || name.endsWith('too') ? 1 : undefined), list = policies.place(saved, { ...p, id: id || -1 }, saved.findIndex((one) => one.id === id)).list, before = closedIn(saved, FIRST, 1200), after = closedIn(list, FIRST, 1200), count = [0, 0];
+        for (let d = 0; d < 365; d += name === 'Wednesday only' ? 1 : 5) {
+            const now = new Date(2027, 0, 1 + d, 10), { shut, over } = check(saved, p, { now, id }).said, from = (times) => times.filter(([, b]) => b > now).map(([a, b]) => [a < now ? now : a, b]);
+            if (over) continue;
+            assert.deepEqual(shut, longest(from(before), from(after), now), `${name}, ${now}`);
+            if (shut) { count[0]++; if (!shut.until) count[1]++; }
+        }
+        assert.deepEqual(count, [told, endless], name);
+    }
 });
 
 test('manual mode and an automation that is off are said, and an unknown mode is not called manual', () => {

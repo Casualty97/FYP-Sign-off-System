@@ -764,7 +764,7 @@ test('page: a Stop that closes the kiosk for a month is asked about once, as a d
     await settle(await a.page.saveSchedule());
     const { message } = a.seen.windows[1];
     assert.match(message, /^This closes the kiosk now\. "Shut" decides this moment\./);
-    assert.match(message, /\n\nThe kiosk is then closed from today 10:00 am, and no policy opens it again within a year\.$/);
+    assert.match(message, /\n\nThe kiosk is then closed from now, and no policy opens it again within a year\.$/);
     assert.equal(a.seen.windows.length, 2);
 });
 
@@ -772,7 +772,34 @@ test('page: in manual mode the question about a long closed time says that it do
     const a = await opened('Ann', t, { mode: 'manual' });
     newPolicy(a, 'stop', { 'schedule-name': 'Shut', 'schedule-type': 'daily', 'policy-all-day': true });
     await settle(await a.page.saveSchedule());
-    assert.deepEqual(a.seen.windows.map((w) => w.message), ['The kiosk is then closed from today 10:00 am, and no policy opens it again within a year. Manual mode is on, so this counts only once automatic mode is on.']);
+    assert.deepEqual(a.seen.windows.map((w) => w.message), ['The kiosk is then closed from now, and no policy opens it again within a year. Manual mode is on, so this counts only once automatic mode is on.']);
+});
+
+test('page: a long closed time is asked about once, however long the question is read, and again only when it is another one', async (t) => {
+    const january = (a, over = {}) => { newPolicy(a, 'stop', { 'schedule-name': 'Holidays', 'schedule-type': 'monthly', 'policy-all-day': true, ...over }); a.inputs.month.forEach((box) => { box.checked = box.value === '1'; }); a.page.updateFormFields(); };
+    // each window is read for so many minutes, and something else can happen meanwhile
+    const questions = async (scene, type, minutes, meanwhile = async () => {}) => {
+        const a = await opened('Ann', t, scene), before = data(POLICIES).schedules;
+        type(a);
+        a.seen.answer = async () => { t.mock.timers.setTime(Date.now() + minutes * 60000); if (a.seen.windows.length === 1) await meanwhile(); return a.seen.windows.length < 4; };
+        await settle(await a.page.saveSchedule());
+        assert.notDeepEqual(data(POLICIES).schedules, before, 'it is saved');
+        return a.seen.windows.map((w) => w.message);
+    };
+    const closed = (from, to = 'Mon, 1 Feb 8:00 am') => `The kiosk is then closed for 31 days in a row, from ${from} to ${to}.`;
+    assert.deepEqual(await questions({ now: moment(31, 21, 14) }, january, 3), [closed('now')], 'it is closed already');
+    assert.deepEqual(await questions({ now: moment(31, 20, 59) }, january, 3), [closed('today 9:00 pm')], 'it closes while the question is read');
+    assert.deepEqual(await questions({ now: moment(30, 23, 59) }, january, 3), [closed('tomorrow 9:00 pm')], 'over midnight');
+    assert.deepEqual(await questions({ now: moment(31, 20, 59) }, january, 8 * 60), [closed('today 9:00 pm')], 'the window stood open all night');
+    // 7 days and 1 minute, and 2 minutes later it is not long any more
+    const most = policy(1, 'Most', { schedule_type: 'monthly', months: '1,2,3,4,5,6,7,8,9,10,11' }), last = policy(2, 'Last', { schedule_type: 'specific_date', specific_date: '2026-12-31' });
+    assert.deepEqual(await questions({ list: [last, most], now: moment(25, 7, 59) }, (a) => { a.page.editSchedule(2); typeIn(a, { 'specific-date': '2027-01-05' }); }, 2), ['The kiosk is then closed for 7 days in a row, from now to Fri, 1 Jan 8:00 am.']);
+    // a date that is over, on the day itself and after midnight
+    assert.deepEqual(await questions({ now: moment(30, 23, 59) }, (a) => newPolicy(a, 'active', { 'schedule-name': 'Visit', 'schedule-type': 'specific_date', 'specific-date': '2026-12-30', 'start-time': '07:00', 'end-time': '08:30' }), 3), ['The time of this policy is over, so it would do nothing.']);
+    // the other admin changes when it begins or ends
+    const day = policy(9, 'First day', { action: 'stop', schedule_type: 'specific_date', specific_date: '2027-02-01', all_day: true, start_time: '00:00', end_time: '00:00' });
+    assert.deepEqual(await questions({ now: moment(31, 21, 14) }, january, 1, () => send('POST', P, day, 'Bob')), [closed('now'), closed('now', 'Tue, 2 Feb 8:00 am').replace('31', '32')]);
+    assert.deepEqual(await questions({ now: moment(31, 20, 30) }, january, 1, async () => send('PUT', `${P}/2/toggle`, { is_active: false, seen: keyOf(await read(), 2) }, 'Bob')), [closed('today 9:00 pm'), closed('now')]);
 });
 
 test('page: a policy deleted while it is edited can be made again from the form', async (t) => {

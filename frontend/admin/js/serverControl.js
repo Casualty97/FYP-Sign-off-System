@@ -328,12 +328,12 @@ function policyFormCheck(p) {
 // "open from 6:00 am to 6:00 pm", "open all day", "closed all day"
 const policyIsWhole = (s) => s.from === '00:00' && s.to === '24:00';
 const policyOpenText = (open) => (!open.length ? 'closed all day' : policyIsWhole(open[0]) ? 'open all day'
-    : `open ${open.map((s) => `from ${policySpan(s)}${s.next ? ' the next day' : ''}`).join(' and ')}`);
+    : `open ${open.map((s) => (s.next && s.to === '24:00' ? `from ${policyClock(s.from)} through all of the next day` : `from ${policySpan(s)}${s.next ? ' the next day' : ''}`)).join(' and ')}`);
 // "Fri, 1 Jan 2027", in this year without the year
 const policyDayText = (ymd) => policyDateText(ymd).replace(` ${new Date().getFullYear()}`, '');
 
-function policyShutText({ from, until }) {
-    const at = formatPlannedTime(from).replace(/^To/, 'to');
+function policyShutText({ from, until, begun }) {
+    const at = begun ? 'now' : formatPlannedTime(from).replace(/^To/, 'to');
     return until ? `The kiosk is then closed for ${Math.floor((Date.parse(until) - Date.parse(from)) / 86400000)} days in a row, from ${at} to ${formatPlannedTime(until)}.`
         : `The kiosk is then closed from ${at}, and no policy opens it again within a year.`;
 }
@@ -349,11 +349,17 @@ const policyModeText = (mode) => (mode === 'auto' ? '' : `${mode === 'manual' ? 
 function policySaidText(p, { said, beatenBy = [], mode, closesNow }, sentence) {
     if (said.over) return policyOverText(p, said.over);
     if (said.off) return `${sentence} The automation is off or in a dry run on this PC, so no policy counts here now.`;
-    const { day, days, shut } = said, wider = day ? day.also : said.wider || [], names = (list) => list.map((name) => `"${name}"`).join(', ');
+    const { day, days, shut } = said, names = (list) => list.map((name) => `"${name}"`).join(', ');
     const on = day || days; // not for a disabled one
+    const kioskOn = ({ open }, ...dates) => `On ${dates.map(policyDayText).join(' and ')} the kiosk is then ${policyOpenText(open)}`;
+    const next = day && day.next, both = next && policyOpenText(next.open) === policyOpenText(day.open);
+    const covers = (list, which) => list.length && `${names(list)} also cover${list.length === 1 ? 's' : ''} ${which}.`;
+    const wider = policyIsStop(p) ? [] : (day ? [covers(day.also, 'this day'), covers(day.later, 'the next day')] : [covers(said.wider || [], 'these days')]).filter(Boolean);
     return [
-        day && !day.as ? `On ${policyDayText(p.specific_date)} the kiosk is then ${policyOpenText(day.open)}.` : sentence,
-        wider.length && !policyIsStop(p) && `${names(wider)} also cover${wider.length === 1 ? 's' : ''} ${day ? 'this day' : 'these days'}. For shorter hours${day ? ' that day' : ''}, add a Stop policy for the rest.`,
+        !day || day.as ? sentence : both ? `${kioskOn(day, day.date, next.date)}.` : `${kioskOn(day, day.date)}${next ? `, and on ${policyDayText(next.date)} ${policyOpenText(next.open)}` : ''}.`,
+        next && day.as && `${kioskOn(next, next.date)}.`,
+        ...wider,
+        wider.length && `For shorter hours${day ? ' that day' : ''}, add a Stop policy for the rest.`,
         on && beatenBy.length && `Higher policies still win where they overlap: ${names(beatenBy)}.`,
         days && (days.length ? `Changed in the next 7 days: ${days.map((d) => `${policyDayText(d.from)}${d.to === d.from ? '' : ` to ${policyDayText(d.to)}`} ${policyOpenText(d.open)}`).join(', then ')}.` : 'The open hours of the next 7 days stay as they are.'),
         shut && policyShutText(shut),
@@ -596,15 +602,19 @@ async function policyAsk(options, ask = uiConfirm) {
     return yes;
 }
 
+// The same date that is over, or the same long closed time, looked at a little later: that time ends when it did, and it begins when it did or has begun since
+const policySameOdd = (was, now) => Boolean(was.over ? now.over : was.shut && now.shut && was.shut.until === now.shut.until
+    && (was.shut.from === now.shut.from || (now.shut.begun && was.shut.from <= now.shut.from)));
+
 // Asks first when say has something to tell about the change; true when it should go ahead. After the answer it is worked out
-// once more, and asked again when the change would do something else by then
+// once more, and asked again when the change would do something else by then. The minutes that passed are nothing else
 async function policyConfirmClose(change, dialog, say = policyWarning) {
-    for (let told = ''; ;) {
-        const check = await policyCheck(change);
-        const message = say(check) || (told && check.kind ? policyEffect(check) : '');
-        if (!message || message === told) return true;
-        if (!(await policyAsk({ danger: Boolean(policyWarning(check) || (check.said && check.said.shut)), ...dialog, message }))) return false;
-        told = message;
+    for (let told = null; ;) {
+        const check = await policyCheck(change), warning = policyWarning(check), said = (check && check.said) || {}, same = told && told.warning === warning;
+        const message = say(check) || (told && !same && check.kind ? policyEffect(check) : '');
+        if (!message || (told && message === told.message) || (same && policySameOdd(told.said, said))) return true;
+        if (!(await policyAsk({ danger: Boolean(warning || said.shut), ...dialog, message }))) return false;
+        told = { message, warning, said };
     }
 }
 // <Jun Kai end>
