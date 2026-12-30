@@ -268,14 +268,14 @@ function createRunner(overrides = {}) {
         return told;
     }
     // The log lines stay after a restart, and what this server knew of the outages does not. So their times are read from their
-    // incidents, by the first check that reaches the database. One that is still open is in the file of outage.js
+    // incidents, by the first check that reaches the database. One that is still open tells the lines up to this start
     async function readOutages(nowMs) {
         if (state.outagesRead) return;
         try {
             const rows = (await store.list({ status: 'all', limit: incidents.LIST_MAX, since: nowMs - DAY })).filter((row) => row.fingerprint === incidents.OUTAGE_FINGERPRINT), earlier = [];
             for (const row of rows) {
                 for (const ep of reliability.episodesOf(row, await store.events(row.id))) {
-                    if (ep.resolvedAt !== null) earlier.push({ from: Math.min(ep.startedAt ?? ep.openedAt, ep.openedAt) - state.intervalSeconds * 1000, to: ep.resolvedAt });
+                    earlier.push({ from: Math.min(ep.startedAt ?? ep.openedAt, ep.openedAt) - state.intervalSeconds * 1000, to: ep.resolvedAt ?? state.startedAt });
                 }
             }
             state.outages = [...earlier, ...state.outages].sort((a, b) => a.to - b.to).slice(-outageTracker.KEEP_FINISHED);

@@ -440,6 +440,21 @@ test('the outages before a start are the newest of the last day, each from its r
     } finally { s.cleanup(); }
 });
 
+test('an outage that is still open at a start tells the error lines up to that start, and the ones after it count', async () => {
+    const s = setup({}, {}, START), file = path.join(path.dirname(s.outageFile), 'app-events-server.jsonl'), port = process.env.DB_PORT || 3306;
+    const say = (seconds) => fs.appendFileSync(file, JSON.stringify({ at: iso(START + seconds * 1000), process: 'server', level: 'error', message: `connect ECONNREFUSED 127.0.0.1:${port}` }) + '\n');
+    try {
+        await quietly(async () => {
+            // the database came and went, and the server started again seconds after the last time, before a check could close it
+            const at = (minutes) => iso(START - minutes * MINUTE), id = await s.store.insert({ fingerprint: 'services:down:database', detector: 'services', kind: 'down', subject: 'database', severity: 'critical', status: 'open', title: 'Database comes and goes', opened_at: at(3), last_seen_at: at(1), evidence: { since: at(4) } });
+            await s.store.addEvent(id, 'opened', {}, at(3));
+            for (const seconds of [-600, -230, -90, -5, 20, 50]) say(seconds);
+            await s.minutes(1);
+            assert.deepEqual(s.runner.countedLogs(24).map((e) => (Date.parse(e.at) - START) / 1000).sort((a, b) => a - b), [-600, 20, 50]);
+        });
+    } finally { s.cleanup(); }
+});
+
 test('an outage too short for two failed checks gets its incident from the question every 10 seconds, once, and its errors none', async () => {
     let outage = null;
     const conf = structuredClone(settings.DEFAULTS);
