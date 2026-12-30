@@ -378,11 +378,12 @@ test('each clean up also takes the numbers that a stopped server left over', asy
 
 test('no list, sheet or playback asks for the number', () => {
     for (const [name, sql] of Object.entries(twinFeed)) if (/_SQL$/.test(name)) assert.doesNotMatch(sql, /\bvisit\b|SELECT \*/, name);
-    // a page only gets what a server file reads, and only the recorder knows the number
+    // a page only gets what a server file reads, and only the recorder knows the number. realSaves.js counts by it and sends the counts
+    // (oneVisitorCountsOnce.test.js: no answer holds a number)
     const root = path.join(__dirname, '..', '..', 'backend', 'features'), code = (name) => fs.readFileSync(path.join(root, name), 'utf8').replace(/^\s*\/\/.*$/gm, '');
     const readers = fs.readdirSync(root, { recursive: true }).filter((name) => /\.js$/.test(name) && /submission_traces/.test(code(name)));
     assert.ok(readers.length > 8, readers.join());
-    assert.deepEqual(readers.filter((name) => /\bvisit\b/.test(code(name))).map((name) => path.basename(name)).sort(), ['traceStore.js', 'visitors.js']);
+    assert.deepEqual(readers.filter((name) => /\bvisit\b/.test(code(name))).map((name) => path.basename(name)).sort(), ['realSaves.js', 'traceStore.js', 'visitors.js']);
     // the reader of the incident file, which sends counts (visitorsOfIncident.test.js)
     const asks = fs.readdirSync(root, { recursive: true }).filter((name) => /\.js$/.test(name) && /addVisits/.test(code(name)));
     assert.deepEqual(asks.map((name) => path.basename(name)).sort(), ['impact.js', 'visitors.js']);

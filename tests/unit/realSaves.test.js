@@ -33,7 +33,7 @@ const minutesAgo = (got) => got.missed.map((row) => (NOW - row.t) / MIN);
 // the real statement in a real SQL engine. kinds: { received_at: minutes ago, outcome, ... }
 test('the statement gives the newest 200 sign offs, without the ones over the daily limit and the rows of a wall screen', () => {
     const { DatabaseSync } = require('node:sqlite'), db = new DatabaseSync(':memory:');
-    db.exec('CREATE TABLE submission_traces (id INTEGER PRIMARY KEY, received_at TEXT, outcome TEXT, feedback_id INTEGER, save_ms INTEGER, wall2d_at TEXT)');
+    db.exec('CREATE TABLE submission_traces (id INTEGER PRIMARY KEY, received_at TEXT, outcome TEXT, feedback_id INTEGER, save_ms INTEGER, wall2d_at TEXT, server TEXT, visit TEXT)');
     const add = db.prepare('INSERT INTO submission_traces (received_at, outcome, feedback_id, save_ms, wall2d_at) VALUES (?, ?, ?, ?, ?)');
     for (let ago = 300; ago > 10; ago--) add.run(iso(NOW - ago * MIN), 'saved', 100 - ago, 30, null);
     add.run(iso(NOW - 3 * MIN), 'error', null, 12, null);
@@ -44,17 +44,17 @@ test('the statement gives the newest 200 sign offs, without the ones over the da
     const rows = db.prepare(NEWEST_SQL).all(), ago = rows.map((row) => (NOW - Date.parse(row.received_at)) / MIN);
     assert.deepEqual(ago, [3, 4, 4, ...Array.from({ length: NEWEST - 3 }, (_, i) => 11 + i)]);
     assert.deepEqual(rows.slice(0, 3).map((row) => row.save_ms), [12, 8, null], 'of two in the same moment the later row is the newer one');
-    assert.deepEqual({ ...rows[0] }, { received_at: iso(NOW - 3 * MIN), outcome: 'error', feedback_id: null, save_ms: 12 });
+    assert.deepEqual({ ...rows[0] }, { received_at: iso(NOW - 3 * MIN), outcome: 'error', feedback_id: null, save_ms: 12, server: null, visit: null });
     db.exec("DELETE FROM submission_traces WHERE outcome = 'saved'");
     assert.equal(db.prepare(NEWEST_SQL).all().length, 3, 'also when there are fewer than 200');
 });
 
 test('the one answer: saved, none on record, or how many of the newest have no save. From three on it warns', async () => {
     const three = (await reading([SAVED, ERROR, ERROR, ERROR])).said;
-    assert.deepEqual(three, { state: 'unsaved', why: null, n: 3, unknown: 0, warns: true, first: iso(NOW - 3 * MIN), last: iso(NOW - MIN), readAt: null, failedAt: NOW - MIN });
-    assert.deepEqual((await reading([SAVED, ERROR, ERROR])).said, { ...three, n: 2, warns: false, first: iso(NOW - 2 * MIN) });
-    assert.deepEqual((await reading([SAVED, ERROR])).said, { ...three, n: 1, warns: false, first: iso(NOW - MIN) });
-    const saved = { state: 'saved', why: null, n: 0, unknown: 0, warns: false, first: null, last: null, readAt: null };
+    assert.deepEqual(three, { state: 'unsaved', why: null, n: 3, tries: 3, visitors: false, unknown: 0, warns: true, first: iso(NOW - 3 * MIN), last: iso(NOW - MIN), readAt: null, failedAt: NOW - MIN });
+    assert.deepEqual((await reading([SAVED, ERROR, ERROR])).said, { ...three, n: 2, tries: 2, warns: false, first: iso(NOW - 2 * MIN) });
+    assert.deepEqual((await reading([SAVED, ERROR])).said, { ...three, n: 1, tries: 1, warns: false, first: iso(NOW - MIN) });
+    const saved = { state: 'saved', why: null, n: 0, tries: 0, visitors: false, unknown: 0, warns: false, first: null, last: null, readAt: null };
     assert.deepEqual((await reading([ERROR, ERROR, ERROR, SAVED])).said, { ...saved, failedAt: NOW - 2 * MIN });
     assert.deepEqual((await reading([SAVED, SAVED])).said, { ...saved, failedAt: null });
     assert.deepEqual((await reading([])).said, { ...saved, state: 'none', failedAt: null });

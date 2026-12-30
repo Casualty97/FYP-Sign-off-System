@@ -154,7 +154,7 @@ test('an answer without words, or one that was cut off, is not told as "not dele
     for (const work of ['deleteSelectedArchive', 'bulkDeleteByDate']) {
         for (const status of [200, 500]) {
             const modal = {};
-            const context = vm.createContext({ console: { log() {}, error() {} }, sessionStorage: { getItem: () => 'staff' }, showNotification() {}, modal,
+            const context = vm.createContext({ console: { log() {}, error() {} }, sessionStorage: { getItem: () => 'staff' }, showNotification() {}, modal, archiveCopies: async () => '',
                 document: { querySelectorAll: () => [{ value: '5' }], getElementById: () => ({ value: '2026-09-30', textContent: '3' }) },
                 fetch: async () => ({ ok: status < 400, status, json: async () => { throw new SyntaxError('cut off'); } }) });
             vm.runInContext(`${script('archiveDeletion.js')}\nshowDeletionConfirmationModal = () => modal;`, context);

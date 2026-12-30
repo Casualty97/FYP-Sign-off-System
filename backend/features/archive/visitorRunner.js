@@ -1,5 +1,6 @@
 // Owner: Role 3, Jun Kai.
 // Visitor Data Archive runs: what is due, previews, the run itself (write, check, delete, clean up), history and recovery.
+// Nothing is deleted without a look at the finished file right before it (finishedFile.js).
 // <Jun Kai start>
 const fs = require('fs');
 const path = require('path');
@@ -22,6 +23,7 @@ const deletedCounts = require('./deletedCounts');
 const { photosOfDeleted } = require('./photoDelete');
 const archivedLeaves = require('./archivedLeaves');
 const leftFiles = require('./leftFiles');
+const finishedFile = require('./finishedFile');
 const saveGate = require('./saveGate');
 const oneDeletion = require('./oneDeletion');
 const { patient, hold, isFree, whenLeftOver } = require('./runLock');
@@ -308,12 +310,12 @@ async function runJob(job) {
     if (!job.deleteAfter) return finishRun(job, 'saved', null);
     let visitorsDeleted;
     try {
-        await setStage(job.runId, 'deleting', { status: 'deleting' });
-        visitorsDeleted = await oneDeletion.ofRun(() => deleteRecords(job));
+        visitorsDeleted = await deleteWithFile(job);
     } catch (error) {
         // the commit got no answer: the row of the run tells whether the records went with it
         if (error.commitUnknown) return patient(() => recoverRow({ id: job.runId }, job)).catch((notRead) => endLater(job, notRead));
         // the transaction rolled back, so nothing was deleted
+        if (error.fileLost) return endWithoutFile(job, error);
         if (error.recordsChanged) return finishRun(job, 'saved', CHANGED_MESSAGE);
         if (error.kioskBusy) return finishRun(job, 'saved', error.message);
         if (error.code === 'ER_NO_SUCH_TABLE') return finishRun(job, 'saved', 'The archive was saved and checked, but the database needs an update before records can be deleted: run npm run db:migrate, then archive again.');
@@ -323,7 +325,7 @@ async function runJob(job) {
     let warning = null;
     try {
         await setStage(job.runId, 'cleaning', { status: 'cleaning', visitors_deleted: visitorsDeleted });
-        warning = await cleanUp(job.selection.photoSources, job.selection.records.feedback);
+        warning = await cleanUp(job.selection.photoSources, job.selection.records.feedback, job.mark);
     } catch (error) {
         if (comesBack(error)) return endLater(job, error);
         warning = `The records were deleted, but the clean-up stopped early (${error.message}).`;
@@ -352,13 +354,30 @@ async function writeAndCheck(job) {
         await fs.promises.rename(partial, finalPath);
         await fs.promises.writeFile(sidecar, `${written.sha256}  ${job.fileName}\n`);
         await updateRun(job.runId, { file_size: written.size, file_sha256: written.sha256, key_fingerprint: meta.encryption.keyFingerprint, file_state: 'present' });
-        job.fileSize = written.size;
+        Object.assign(job, { fileSize: written.size, written: { file: finalPath, size: written.size, sha256: written.sha256, place } });
     } catch (error) {
         // another server may have finished the file by now, so only the unfinished one of this server goes
         const mine = { id: job.runId, started_at: job.startedAt, folder: job.folder, file_name: job.fileName };
         job.cleared = await leftFiles.clear(mine, async () => (await leftFiles.placeOf(job.folder)) === place, !error.takenOver);
         throw error;
     }
+}
+
+// The whole finished file is read again before the delete begins, and deleteRecords looks at it once more before its commit.
+// When it looks different there, it is read again: a program that only touches it must not stop the archive
+async function deleteWithFile(job) {
+    for (let turn = 1; ; turn++) {
+        job.mark = await finishedFile.readAgain(job.written);
+        if (turn === 1) await setStage(job.runId, 'deleting', { status: 'deleting' });
+        try { return await oneDeletion.ofRun(() => deleteRecords(job)); } catch (error) { if (error.fileLost !== 'touched' || turn === 3) throw error; }
+    }
+}
+
+async function endWithoutFile(job, error) {
+    const [status, message, fields] = finishedFile.endOf(error, job.folder);
+    // the checksum file of a zip that is not there says nothing, and it holds no visitor data
+    if (error.fileLost === 'gone') await fs.promises.rm(`${job.written.file}.sha256`, { force: true }).catch(() => {});
+    return finishRun(job, status, message, fields);
 }
 
 // Inside the delete transaction: locks the selected rows (FOR UPDATE, so nobody can change them before the commit)
@@ -428,7 +447,8 @@ function deleteRecords(job) {
                 }
                 await deletedCounts.deleteCounted({ all, run }, 'lost_found_reports', ids.lostFound);
                 await run("UPDATE visitor_archives SET status = 'cleaning', stage = 'cleaning', visitors_deleted = ? WHERE id = ?", [visitorsDeleted, job.runId]);
-                await checkpoint(); // last look just before the commit
+                await checkpoint(); // the last question to the gate before the commit
+                await finishedFile.look(job.mark); // after it, because a file that is gone cannot be brought back, and a save only waits
                 return visitorsDeleted;
             })().then((count) => { finish(null, count); }, (error) => { finish(error); });
         }, (error, count) => (error ? reject(error) : resolve(count)));
@@ -450,11 +470,16 @@ async function purgeAnalysisCache(feedbackRecords) {
 }
 
 // Deletes the photo files of the deleted rows that no remaining row points at; returns a warning or null. Waits while the
-// database is away and throws when it stays away, because then all of it has to be done again
-async function cleanUp(photoSources, feedbackRecords) {
+// database is away and throws when it stays away, because then all of it has to be done again. mark: the finished file as it
+// was read before the delete. When it is not that file any more, the photos stay: they are the only ones left
+async function cleanUp(photoSources, feedbackRecords, mark) {
     forgetDeleted(); // the numbers that tied them to their earlier tries (trace/visitNumbers.js)
-    const photos = photosOfDeleted((photoSources || []).map((source) => ({ id: source.id, [source.column]: source.path })));
-    let { note } = await photos.finish((sql, params) => patient(() => query(sql, params)));
+    // before the photos are noted: the retention clean up deletes what a note names
+    let note = await finishedFile.lookWell(mark).then(() => null, (error) => finishedFile.photosKept(error));
+    if (!note) {
+        const photos = photosOfDeleted((photoSources || []).map((source) => ({ id: source.id, [source.column]: source.path })));
+        ({ note } = await photos.finish((sql, params) => patient(() => query(sql, params))));
+    }
     try {
         await patient(() => purgeAnalysisCache(feedbackRecords || []));
     } catch (error) {
@@ -510,6 +535,18 @@ async function stillInDatabase(ids) {
     return (await countVisitorsLeft(visitors)) === visitors.length;
 }
 
+// The zip of a run that was cut off. It has to be the one that this run wrote: another stick can have the same letter, and a
+// whole zip of another archive under this name. why: what is wrong with it, or null. mark: for the look before the photos go
+async function fileOf(row, file) {
+    let mark = null, why = null;
+    try { mark = await finishedFile.readAgain({ file, size: row.file_size, sha256: row.file_sha256 }); } catch (error) {
+        why = { changed: 'the archive file is not the one that was written', unread: `the archive file could not be read (${error.why})` }[error.fileLost] || 'the archive file is missing';
+    }
+    const check = mark && await writer.verifyArchive(file);
+    if (check && !check.ok) why = `the archive file did not pass the check (${check.problems[0]})`;
+    return { mark, why, manifest: check && check.manifest };
+}
+
 // Ends a run that was cut off (restart, crash, power cut, a database that went away): never delete anything without a
 // checked manifest. job: the run of this server when its commit got no answer
 async function recoverRow({ id, stage }, job = null) {
@@ -525,26 +562,25 @@ async function recoverRow({ id, stage }, job = null) {
         ended(job || { runId: id, trigger: row.trigger_type, startedBy: row.started_by, fileName: row.file_name, fileSize: row.file_size, selection: { counts } }, status, error);
     };
     const finalPath = row.folder && row.file_name ? path.join(row.folder, row.file_name) : null;
-    const check = (row.status !== 'running' || row.file_state === 'present') && finalPath && (await files.pathExists(finalPath)) ? await writer.verifyArchive(finalPath) : null;
+    const found = (row.status !== 'running' || row.file_state === 'present') && finalPath ? await fileOf(row, finalPath) : { why: 'the archive file is missing' };
     if (row.status === 'running') {
-        if (check && check.ok) return end('saved', row.delete_records ? 'Stopped before the delete step. This archive deleted nothing.' : null);
+        if (!found.why) return end('saved', row.delete_records ? 'Stopped before the delete step. This archive deleted nothing.' : null);
         // before the stage "writing" there was no file yet
         const cleared = !finalPath || await leftFiles.clear(row, async () => stage === 'collecting' || leftFiles.inDataFolder(row.folder));
         return end('interrupted', 'The archive stopped before its file was finished. Nothing was deleted.', { file_state: cleared ? 'none' : leftFiles.LEFT });
     }
-    if (!check || !check.ok) {
-        const why = check ? `the archive file did not pass the check (${check.problems[0]})` : 'the archive file is missing';
-        if (row.status === 'deleting') return end(check ? 'saved' : 'failed', `The archive stopped during the delete step and ${why}. Check whether the records are still in the database before archiving again.`);
-        return end('done', `The records were deleted, but ${why}, so the photo clean-up was not finished.`);
+    if (found.why) {
+        if (row.status === 'deleting') return end(found.mark ? 'saved' : 'failed', `The archive stopped during the delete step and ${found.why}. Check whether the records are still in the database before archiving again.`);
+        return end('done', `The records were deleted, but ${found.why}, so the photo clean-up was not finished.`);
     }
-    const ids = check.manifest.ids || {};
+    const ids = found.manifest.ids || {};
     if (row.status === 'deleting' && await stillInDatabase(ids)) {
         return end('saved', 'Stopped before the records were deleted; they are still in the database.');
     }
     const extra = {};
     if (row.status === 'deleting') extra.visitors_deleted = (ids.visitorsDeleted || []).length - await countVisitorsLeft(ids.visitorsDeleted || []);
     const data = await writer.readArchiveData(finalPath);
-    const warning = await cleanUp(check.manifest.photoSources, data.feedback);
+    const warning = await cleanUp(found.manifest.photoSources, data.feedback, found.mark);
     return end('done', warning, extra);
 }
 

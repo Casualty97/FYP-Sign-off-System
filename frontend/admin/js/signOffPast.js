@@ -168,29 +168,39 @@ const signOffPast = (() => {
 
     // The other sign offs around it that were not saved, by the rules and with the words of Maintenance (maintenance/realSaves.js).
     // The first part has the ones in a row before it, the second one the others until an hour after it. An answer without them was not read
-    const othersOf = (data, part) => (data.others || {})[part] || { state: 'unread', why: 'read' }, count = (n) => n.toLocaleString('en-SG'), without = (o) => maintenanceVerdict.notSaved(o.n, o.unknown);
+    const othersOf = (data, part) => (data.others || {})[part] || { state: 'unread', why: 'read' }, count = (n) => n.toLocaleString('en-SG'), without = (o) => maintenanceVerdict.notSaved(o.n, o.unknown, o.visitors), whatOf = (o) => maintenanceVerdict.whatOf(o);
     const NOT_KNOWN = 'so whether they were saved is not known.', OTHERS = {
         before: { read: 'Whether the sign offs before it were saved could not be read.', waiting: `Some sign offs before it are not in the record yet, ${NOT_KNOWN}`, old: 'The sign offs before it are no longer kept.' },
         after: { read: 'Whether others were saved after it could not be read.', waiting: `Some sign offs after it are not in the record yet, ${NOT_KNOWN}`, clock: 'The clock of the server was put back, so whether others were saved after it is not known.', off: 'The server keeps no record of sign offs now, so whether others were saved after it is not known.' }
     };
     const MORE = { waiting: ' Some more are not in the record yet.', off: ' The server keeps no record of sign offs now, so more can be missing.' };
+    // The visitor of this sign off tapped before it or after it too, and that was not saved. These are no other sign offs
+    const triedText = ({ n, unknown }, part) => (n === 1 ? (part === 'before' ? 'an earlier try' : 'a later try') : `${count(n)} ${part === 'before' ? 'earlier' : 'later'} tries`) + ` of this visitor ${maintenanceVerdict.notSaved(n, unknown)}`;
+    function triedLine({ tried }, part, T) {
+        if (!tried) return [];
+        const [from, last] = [time(tried.first), time(tried.last)], text = triedText(tried, part), one = tried.n === 1;
+        return [{ label: 'Sign offs', at: part === 'after' && from > T ? from : null, text: `${text[0].toUpperCase()}${text.slice(1)}, ${one ? '' : 'the last one '}${at(last, T)}.`, tone: 'none',
+            proof: one ? `The journey record of that try, which came in ${exact(last, T)}. It has the same visitor number as this sign off.` : `The journey records of these ${count(tried.n)} tries. They have the same visitor number as this sign off. The first one came in ${exact(from, T)}, the last one ${exact(last, T)}.`, ...(part === 'after' && from > T ? { name: 'Sign offs' } : {}) }];
+    }
     // [] when they were saved, or when none came in: which of the two it was is not said. gap: another one stands between them whose
     // end was not known then, so they are not "the" ones before it
-    function othersLine(o, part, T) {
+    const othersLine = (o, part, T) => otherOnes(o, part, T).concat(triedLine(o, part, T));
+    function otherOnes(o, part, T) {
+        const lastOf = (one) => (one.tries > one.n ? 'try' : 'one');
         const line = (text, tone, proof, ms = null) => [{ label: 'Sign offs', at: ms, text, tone, proof, ...(ms === null ? {} : { name: 'Sign offs' }) }];
         if (o.state === 'unread') return line(OTHERS[part][o.why] || OTHERS[part].read, 'none', o.why === 'read' ? 'Reading the journey records from the database did not work.' : o.why === 'old' ? 'The clean up deletes old journey records.' : 'The journey records do not say it.');
         if (o.state !== 'unsaved') return [];
         const from = time(o.first), last = time(o.last), one = o.n === 1, early = part === 'after' && from <= T; // came in before it, and its end was only known later
-        const text = part === 'before' ? (one ? `${o.gap ? 'One' : 'The one'} before it, ${at(last, T)}, ${without(o)}.` : `${o.gap ? '' : 'The '}${count(o.n)} sign offs before it ${without(o)}, the last one ${at(last, T)}.`)
-            : !one ? `${count(o.n)} others ${without(o)}, the last one ${at(last, T)}.` : early ? `One that came in before it, ${at(last, T)}, ${without(o)}. That was only known later.` : `Another one ${without(o)}.`;
-        return line(text + (MORE[o.why] || ''), o.warns ? 'wait' : 'none', one ? `The journey record of that sign off, which came in ${exact(last, T)}.` : `The journey records of these ${count(o.n)} sign offs. The first one came in ${exact(from, T)}, the last one ${exact(last, T)}.`, part === 'after' && !early ? from : null);
+        const text = part === 'before' ? (one ? `${o.gap ? 'One' : 'The one'} before it, ${at(last, T)}, ${without(o)}.` : `${o.gap ? '' : 'The '}${count(o.n)} ${whatOf(o)} before it ${without(o)}, the last ${lastOf(o)} ${at(last, T)}.`)
+            : !one ? `${count(o.n)} ${o.visitors ? 'other visitors' : 'others'} ${without(o)}, the last ${lastOf(o)} ${at(last, T)}.` : early ? `One that came in before it, ${at(last, T)}, ${without(o)}. That was only known later.` : `Another one ${without(o)}.`;
+        return line(text + (MORE[o.why] || ''), o.warns ? 'wait' : 'none', one && !(o.tries > 1) ? `The journey record of that sign off, which came in ${exact(last, T)}.` : `The journey records of ${one ? `that sign off, ${count(o.tries)} tries` : `these ${count(o.n)} ${whatOf(o)}${o.tries > o.n ? `, ${count(o.tries)} tries` : ''}`}. The first one came in ${exact(from, T)}, the last one ${exact(last, T)}.`, part === 'after' && !early ? from : null);
     }
     // For the title: '' when they were saved, or when none came in. Only then it may say that no fault was there
     function othersShort(o, part, { more = false, until = '' } = {}) {
         const all = part === 'before' ? 'the sign offs before it' : 'the other sign offs';
         if (o.state === 'unread') return `${all} ${{ read: 'could not be read', old: 'are no longer kept' }[o.why] || 'are not known'}`;
-        if (o.state !== 'unsaved') return '';
-        const who = part === 'before' ? (o.n === 1 ? `${o.gap ? 'a' : 'the'} sign off before it` : `${o.gap ? '' : 'the '}${count(o.n)} sign offs before it`) : o.n === 1 ? 'another sign off' : `${count(o.n)} ${more ? 'more ' : ''}sign offs`;
+        if (o.state !== 'unsaved') return o.tried ? triedText(o.tried, part) + (until === 'now' ? (o.tried.n === 1 ? '' : ' so far') : until) : '';
+        const who = part === 'before' ? (o.n === 1 ? `${o.gap ? 'a' : 'the'} sign off before it` : `${o.gap ? '' : 'the '}${count(o.n)} ${whatOf(o)} before it`) : o.n === 1 ? 'another sign off' : `${count(o.n)} ${more ? 'more ' : ''}${whatOf(o)}`;
         return `${who} ${without(o)}${until !== 'now' ? until : o.n === 1 ? '' : ' so far'}`;
     }
     // two pieces with the same end are one: "the faults and the other sign offs could not be read"
@@ -232,7 +242,7 @@ const signOffPast = (() => {
         const open = n ? [[`${n} ${many(n, 'fault was', 'faults were')} open`], unsure && [`for ${unsure} more it is not certain`, 0, false, `maybe ${unsure} more`]] : unsure ? [[`whether ${many(unsure, '1 fault was', `${unsure} faults were`)} open is not certain`, 0, false, `maybe ${many(unsure, '1 fault was', `${unsure} faults were`)} open`]] : [];
         const some = open.length > 0, why = { unread: some ? 'some could not be read' : 'the faults could not be read', 'no-longer-kept': some ? 'others are no longer kept' : 'the faults of that time are no longer kept', 'not-recorded': some ? 'some have no history' : 'some faults have no history in the record' }[st.reasons.faults];
         const o = othersOf(data, 'before'), others = othersShort(o, 'before'), rest = o.state === 'unread' ? 1 : 0;
-        const weak = o.state === 'unsaved' ? WEAK : 0, brief = weak ? `${count(o.n)} sign ${many(o.n, 'off', 'offs')} ${without(o)}` : '';
+        const weak = o.state === 'unsaved' ? WEAK : 0, brief = weak ? `${count(o.n)} ${o.n === 1 ? 'sign off' : whatOf(o)} ${without(o)}` : '';
         if (some) return inShort([...open, why && [why, weak], [others, rest, false, brief]]);
         if (why) { const [faults, other] = together(why, others); return inShort([[faults, weak], [other, rest, false, brief]]); }
         const [needs, silent] = checksShort(st), [checks, other] = together(silent, others), rank = /be read|no longer/.test(silent) ? weak : 2, off = alarms === 'detection-off' ? 'fault alarms were off' : alarms === 'detector-off' ? 'one fault alarm was off' : '';
