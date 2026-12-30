@@ -364,7 +364,7 @@ function renderHealthSummary() {
     const sub = parts.length ? `${counts.ok} healthy, ${parts.join(', ')}.${lookAt ? ' The ones to look at are listed first.' : ''}` : `All ${counts.ok} checks on this page are healthy.`;
     // the top of the page names the cards that carry the warnings
     const warned = healthLast.checks.filter((check) => healthWarnings(check).length).map((check) => `${plural(healthWarnings(check).length, 'warning', 'warnings')} on the ${check.label} card${visible.includes(check.key) ? '' : ', which is hidden under Customise'}.`);
-    const named = ['down', 'warn', 'unknown'].map((status) => [HEALTH_STATUS_LABEL[status], checks.filter((check) => check.status === status).map((check) => check.label)])
+    const named = [['down', 'Down'], ['warn', 'Needs a look'], ['unknown', 'Unknown']].map(([status, word]) => [word, checks.filter((check) => check.status === status).map((check) => check.label)])
         .filter(([, list]) => list.length).map(([word, list]) => `${word}: ${list.join(', ')}.`);
     const shown = [[counts.ok, 'healthy']];
     if (counts.warn) shown.push([counts.warn, counts.warn === 1 ? 'needs a look' : 'need a look']);

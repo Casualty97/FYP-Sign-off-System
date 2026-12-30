@@ -59,7 +59,7 @@ test('System Health writes its status only when it changed', () => {
 
 test('one check gets well while another one fails: the sentence is the same, and which check it is now is still read aloud', () => {
     const ids = ['health-status', 'health-status-line', 'health-summary-text', 'health-status-names', 'health-status-counts'], made = parts(ids), source = read('js', 'health.js');
-    const box = vm.createContext({ document: { getElementById: (id) => made[id] || null }, uiIcon: () => '', escapeHtmlSafe: String, HEALTH_STATUS_LABEL: { down: 'Down', warn: 'Needs a look', unknown: 'Unknown' }, healthError: '', healthLast: null, healthWarnings: () => [], healthCardKeys: () => ['kiosk', 'disk', 'server'] });
+    const box = vm.createContext({ document: { getElementById: (id) => made[id] || null }, uiIcon: () => '', escapeHtmlSafe: String, healthError: '', healthLast: null, healthWarnings: () => [], healthCardKeys: () => ['kiosk', 'disk', 'server'] });
     vm.runInContext(`${cut(source, 'let healthStatusDrawn', '// <Jun Kai end>')}\nthis.draw = (kiosk, disk) => { healthLast = { checkedAt: Date.now(), readAt: Date.now(), checks: [{ key: 'kiosk', label: 'Kiosk server', status: kiosk }, { key: 'disk', label: 'Disk', status: disk }, { key: 'server', label: 'Server', status: 'ok' }] }; renderHealthSummary(); };`, box);
     const names = made['health-status-names'];
     box.draw('down', 'ok');
