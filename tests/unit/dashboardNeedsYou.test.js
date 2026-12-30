@@ -99,6 +99,28 @@ test('emails that have to wait are told in grey and count for nobody', async () 
     assert.deepEqual((await needs({ incidents: [], alerts: [{ ...ALERT, severity: 'low' }] })).titles, [], 'another low alert stays out, as before');
 });
 
+const FOOD = { id: 'food-waste-complaints', severity: 'low', calm: true, title: 'More answers about food this week', message: '4 answers in 5 days.', suggestedAction: 'Read them on the Feedback page.', metric: '4 this week', brief: '4 answers about food to read', open: 'feedback:food' };
+test('answers that somebody should read are a grey row with "Open", and nothing beside them says that there is no alert', async () => {
+    const OK = { s: 'ok', text: 'Visitors can sign off.', sub: '2 tablets are online.' }, calm = { ...EMAILS, severity: 'low', calm: true, message: 'They have to wait. Mail is not set up.', brief: '5 visitor emails did not go out. They have to wait' };
+    const said = async (incidents, alerts, path = OK) => { const page = await dashboard({ incidents, alerts }); if (path) page.widgets.signOff(path); await page.load('needs'); const { tone, text, sub, id } = page.widgets.answer(); return { line: [tone, text, sub, id], card: page.html('needs'), list: page.html('alerts', 'L'), count: page.widgets.needsCount() }; };
+    const food = await said([], [FOOD]);
+    assert.deepEqual(food.line, ['ok', 'Visitors can sign off.', 'No open incident. 4 answers about food to read.', undefined]);
+    assert.match(food.card, /<i class="is-soft".*<strong title="More answers about food this week">.*<button type="button" class="ui-link" data-open-incident="feedback:food" aria-label="Open More answers about food this week">Open<\/button>/);
+    assert.deepEqual((await said([], [calm])).line, ['ok', 'Visitors can sign off.', 'No open incident. 5 visitor emails did not go out. They have to wait.', undefined]);
+    assert.equal((await said([], [calm, FOOD])).line[2], 'No open incident. 5 visitor emails did not go out. They have to wait. 4 answers about food to read.');
+    assert.equal((await said([incident({ look: 'gone' })], [FOOD])).line[2], 'No open incident. 4 answers about food to read. The incidents that are still listed are being handled or were not found any more.');
+    assert.deepEqual((await said([], [FOOD], null)).line.slice(0, 2), ['calm', 'No open incident. 4 answers about food to read.']);
+    assert.equal((await said([], [{ ...calm, brief: undefined }])).line[2], 'No open incident. 5 visitor emails did not go out.', 'an answer without these words');
+    // the count of Needs you, the tag of the alerts and the line name the same: nobody has to do something now, and what there is stands there
+    const tag = (html) => /wg-tag is-(\w+)">([^<]*)/.exec(html).slice(1);
+    for (const [alerts, count, words] of [[[FOOD], 0, ['green', '1 low']], [[calm, FOOD], 0, ['green', '2 low']], [[ALERT, calm, FOOD], 1, ['red', '1 active']], [[{ ...FOOD, severity: 'medium', calm: false }, calm], 1, ['amber', '1 active']]]) {
+        const all = await said([], alerts);
+        assert.deepEqual([all.count, tag(all.list)], [count, words], words[1]);
+        for (const html of [all.line.join(' '), all.card, all.list]) assert.doesNotMatch(html, /no alert|No urgent|nothing has to be done/i);
+        assert.equal(all.list.split('is-soft').length - 1, alerts.filter((a) => a.calm).length, 'grey, not green, in the list of the alerts too');
+    }
+});
+
 test('slow numbers whose last load failed are due at the next refresh, not 5 minutes later', async () => {
     const page = await dashboard({}), age = () => page.widgets.age('overview');
     assert.equal(age(), Infinity, 'never loaded');

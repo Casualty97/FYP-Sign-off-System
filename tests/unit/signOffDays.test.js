@@ -9,13 +9,18 @@ const fs = require('fs');
 const path = require('path');
 const Module = require('module');
 
-let signOffs = [], deleted = [], asked = [], sent = [], fail = () => null; // sign offs: { at, comment, archive_status, is_active }
+let signOffs = [], deleted = [], asked = [], sent = [], closedSoFar = false, fail = () => null, hangs = false; // sign offs: { at, comment, archive_status, is_active }
 const dayOf = (at) => new Date(at.getTime() + 8 * 3600000).toISOString().slice(0, 10);
 const groups = (rows) => [...rows.reduce((map, r) => map.set(r.day, [...(map.get(r.day) || []), r]), new Map())];
 const pool = { on() {}, getConnection() {}, promise: () => ({ query: async (sql, params) => {
     asked.push(sql); sent = params;
     const code = fail(sql);
     if (code) throw Object.assign(new Error('stand in'), { code });
+    if (!/GROUP BY/.test(sql)) { // yesterday up to this time of day
+        if (hangs) return new Promise(() => {});
+        const [from, to, day] = params, n = signOffs.filter((r) => (r.is_active !== 0 || !/is_active = 1/.test(sql)) && r.at >= from && r.at < to).length;
+        return [[/deleted_record_counts/.test(sql) ? { n, gone: String(deleted.filter((r) => r.day === day && (r.kind === 'feedback' || !/kind = 'feedback'/.test(sql))).reduce((sum, r) => sum + r.n, 0)) } : { n }]];
+    }
     const [from, to, first, last] = params;
     const live = signOffs.filter((r) => r.is_active !== 0 && (!/archive_status/.test(sql) || r.archive_status !== 'archived') && r.at >= from && r.at < to).map((r) => ({ ...r, day: dayOf(r.at) }));
     const gone = /deleted_record_counts/.test(sql) ? deleted.filter((r) => r.day >= first && r.day <= last) : [];
@@ -30,8 +35,8 @@ Module._load = load;
 const source = fs.readFileSync(FILE, 'utf8').replace(/\r\n/g, '\n');
 const routes = {};
 for (const part of [source.slice(source.indexOf('const sayNotRead ='), source.indexOf('\n// Staff-facing sustainability')), source.slice(source.indexOf("\nrouter.get('/visitor-trends'"), source.indexOf('\n// Database test endpoint'))]) {
-    new Function('router', 'auth', 'require', 'signOffDays', 'sayNotRead', part.replace('const signOffDays = ', '').replace('const sayNotRead = ', 'sayNotRead = '))(
-        { get: (url, ...handlers) => { routes[url] = handlers.at(-1); } }, {}, () => signOffDays, signOffDays, (res) => res.status(500).json({ success: false }));
+    new Function('router', 'auth', 'require', 'signOffDays', 'kioskOpenState', 'sayNotRead', part.replace('const signOffDays = ', '').replace('const sayNotRead = ', 'sayNotRead = '))(
+        { get: (url, ...handlers) => { routes[url] = handlers.at(-1); } }, {}, () => signOffDays, signOffDays, { notOpenedYet: () => closedSoFar }, (res) => res.status(500).json({ success: false }));
 }
 const ask = (url, query = {}) => new Promise((resolve) => {
     const res = { code: 200, status(code) { res.code = code; return res; }, json: (body) => resolve({ status: res.code, body }) };
@@ -86,6 +91,42 @@ test('today, this week from Monday on and this month, each with what was archive
     assert.deepEqual([await of('2026-12-21T00:00:00'), await of('2026-12-20T23:59:59'), await of('2026-12-31T12:00:00')], [[8, 8, 14], [4, 4, 6], [0, 0, 62]], 'a Monday, a Sunday and the 31st');
 });
 
+test('yesterday is counted up to this time of day, from midnight in Singapore, beside the numbers there were', async () => {
+    signOffs = [...many(1, '2026-12-24T23:59:59'), ...many(2, '2026-12-25T00:00:00'), ...many(4, '2026-12-25T01:29:59', { archive_status: 'archived' }), ...many(8, '2026-12-25T01:30:00'), ...many(16, '2026-12-25T23:00:00'), ...many(32, '2026-12-26T00:10:00'), ...many(64, '2026-12-25T01:00:00', { is_active: 0 })];
+    const stats = async () => (await ask('/dashboard')).body.stats;
+    assert.deepEqual(await stats(), { feedbackToday: 32, feedbackThisWeek: 63, feedbackThisMonth: 63, feedbackSubmissions: 63, timezone: 'Asia/Singapore (UTC+8)', feedbackYesterday: 30, feedbackYesterdayByNow: 6, kioskNotOpenedYet: false });
+    // the first minute after midnight, and the first of a month
+    const of = async (now) => { const { yesterday, yesterdayByNow } = await signOffDays.totals(at(now).getTime()); return [yesterday, yesterdayByNow]; };
+    assert.deepEqual([await of('2026-12-26T00:00:00'), await of('2026-12-26T00:01:00'), await of('2026-12-27T00:30:00'), await of('2027-01-01T12:00:00')], [[30, 0], [30, 2], [32, 32], [0, 0]]);
+});
+
+test('yesterday up to this time is not known when feedback of yesterday was deleted, or when that question fails: the other numbers stay', async (t) => {
+    t.mock.method(console, 'error', () => {});
+    signOffs = [...many(3, '2026-12-25T01:00:00'), ...many(5, '2026-12-26T01:00:00')];
+    const now = async () => { const { status, body } = await ask('/dashboard'); return [status, body.stats.feedbackToday, body.stats.feedbackYesterdayByNow]; };
+    assert.deepEqual(await now(), [200, 5, 3]);
+    deleted = [{ day: '2026-12-24', kind: 'feedback', n: 1 }, { day: '2026-12-26', kind: 'feedback', n: 1 }, { day: '2026-12-25', kind: 'pledge', n: 1 }];
+    assert.deepEqual(await now(), [200, 6, 3], 'another day, or a pledge');
+    deleted = [{ day: '2026-12-25', kind: 'feedback', n: 1 }];
+    assert.deepEqual(await now(), [200, 5, null]);
+    deleted = [];
+    fail = (sql) => !/GROUP BY/.test(sql) && 'ETIMEDOUT';
+    assert.deepEqual(await now(), [200, 5, null]);
+    fail = (sql) => /deleted_record_counts/.test(sql) && 'ER_NO_SUCH_TABLE';
+    assert.deepEqual(await now(), [200, 5, 3], 'before migration 005 nothing was deleted');
+});
+
+test('a count of yesterday that takes too long does not hold up the numbers of today', async (t) => {
+    const waiting = () => process.getActiveResourcesInfo().filter((name) => name === 'Timeout').length, before = waiting();
+    signOffs = many(5, '2026-12-26T01:00:00');
+    hangs = true;
+    t.after(() => { hangs = false; });
+    const { today, yesterdayByNow } = await signOffDays.totals(undefined, 20);
+    assert.deepEqual([today, yesterdayByNow], [5, null], 'no comparison, like for any other count that is not known');
+    hangs = false;
+    assert.deepEqual([(await signOffDays.totals(undefined, 60000)).yesterdayByNow, waiting()], [0, before], 'no timer stays behind a count that came');
+});
+
 test('the leaves and pledges of the last days count the same way', async () => {
     signOffs = [...many(3, '2026-12-24T12:00:00', { archive_status: 'archived' }), ...many(1, '2026-12-24T12:00:00', { comment: '  ' }), ...many(2, '2026-12-26T01:00:00')];
     deleted = [{ day: '2026-12-24', kind: 'feedback', n: 5 }, { day: '2026-12-24', kind: 'pledge', n: 4 }];
@@ -106,6 +147,6 @@ test('a question that fails is an error with one line in the log, never days of 
     // before migration 005 no record can be deleted: the days are whole without that table
     signOffs = many(3, '2026-12-26T01:00:00'); asked = [];
     fail = (sql) => /deleted_record_counts/.test(sql) && 'ER_NO_SUCH_TABLE';
-    assert.deepEqual([(await ask('/dashboard')).body.stats.feedbackToday, asked.length], [3, 2]);
+    assert.deepEqual([(await ask('/dashboard')).body.stats.feedbackToday, asked.length], [3, 4]); // each of the two questions once with the table and once without
 });
 // <Jun Kai end>

@@ -1002,7 +1002,7 @@ test('a planned opening more than 6 days away has its date on the Dashboard, on 
     const line = /const mtPlayClock = .*/.exec(admin('js/maintenance.js'))[0];
     const clock = vm.runInNewContext(`const mtPlayNow = () => ${NOW}; ${line}; mtPlayClock`);
     assert.deepEqual([clock(near - DAY_MS), clock(near - 7 * DAY_MS)], ['Sun 9:00 am', 'Mon, 21 Dec, 9:00 am']);
-    return card(1).then(async (tomorrow) => assert.deepEqual([tomorrow, await card(17), await card(400)], ['tomorrow 9:00 am', 'Thu, 14 Jan 9:00 am', 'Tue, 1 Feb 2028 9:00 am']));
+    return card(1).then(async (tomorrow) => assert.deepEqual([tomorrow, await card(17), await card(400)], ['tomorrow 9:00\u00a0am', 'Thu, 14 Jan 9:00\u00a0am', 'Tue, 1 Feb 2028 9:00\u00a0am'], 'and the time stays on one line'));
 });
 
 test('a kiosk server that died is still started in automatic mode, by the approved fix and by the policies', async (t) => {
