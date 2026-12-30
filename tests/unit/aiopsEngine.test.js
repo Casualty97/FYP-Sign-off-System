@@ -486,8 +486,8 @@ const sawOutage = (t0, since, until, more = {}) => ({
 });
 const told = async (s) => (await s.store.list({ status: 'all' })).sort((a, b) => a.id - b.id).map((i) => [i.fingerprint, i.status, i.title]);
 function withOutage(overrides = {}) {
-    const box = { outage: null, mails: [] };
-    const faultMail = () => ({ outageDown: (o) => box.mails.push(['down', o.since]), outageBack: (o) => box.mails.push(['back', o.since]), sweep: async () => {}, onOpen: async () => {} });
+    const box = { outage: null, mails: [], sweeps: 0 };
+    const faultMail = () => ({ outageDown: (o) => box.mails.push(['down', o.since]), outageBack: (o) => box.mails.push(['back', o.since]), sweep: async () => { box.sweeps++; }, onOpen: async () => {} });
     const s = setup({}, { maintenance: () => ({ runs: [], intervalSeconds: 300, outage: box.outage }), faultMail, ...overrides });
     const file = path.join(path.dirname(s.outageFile), 'app-events-server.jsonl');
     return Object.assign(box, { s, lines: (from, to) => { for (let t = from; t < to; t += 1500) fs.appendFileSync(file, JSON.stringify({ at: iso(t), process: 'server', level: 'error', message: 'connect ECONNREFUSED 127.0.0.1:' + (process.env.DB_PORT || 3306) }) + '\n'); } });
@@ -1019,9 +1019,13 @@ test('a database that is away at every regular check gets its incident while it 
         assert.deepEqual(box.mails, [], 'that is no second failed check');
         s.world.dbDown = false;
         s.advance(5 * S);
-        await s.runner.lookAgain();
+        const swept = async (work) => { const before = box.sweeps; await work(); return box.sweeps - before; };
+        assert.equal(await swept(() => s.runner.lookAgain()), 0, 'no end of the outage for the emails');
         assert.deepEqual((await told(s)).map((i) => i.slice(1)), [['open', 'Database comes and goes']]);
         assert.equal(s.runner.lookAgain(), null, 'once for each check that did not reach it');
+        assert.equal(await swept(() => s.minutes(1)), 1, 'a regular check sends the emails of the other faults also now');
+        box.outage = { ...box.outage, until: s.now(), repeats: false };
+        assert.equal(await swept(() => s.runner.runNow({ extra: true })), 1, 'and so does the one at the end');
     });
 });
 

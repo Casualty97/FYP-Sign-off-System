@@ -338,8 +338,8 @@ function createRunner(overrides = {}) {
         return seen && seen.repeats ? seen : null;
     }
     function seenSince() {
-        const seen = seenOutage(), passed = state.lastResult ? Date.parse(state.lastResult.at) : 0; // a check that passed after it was an answer
-        return seen && !seen.until && !(passed > seen.since) ? seen.since : null;
+        const seen = seenOutage(), passed = state.lastResult ? Date.parse(state.lastResult.at) : 0; // a check that passed after it was an answer, but no end of one that comes and goes
+        return seen && !seen.until && (seen.repeats || !(passed > seen.since)) ? seen.since : null;
     }
     function seenEnd(record) {
         const seen = seenOutage();
@@ -597,7 +597,7 @@ function createRunner(overrides = {}) {
     const runTick = ({ extra = false } = {}) => inRound(() => check(extra));
     // The regular checks come once a minute, and a database that comes and goes in such a rhythm can be away at every one of them.
     // Its incident then only opened after the trouble. So when the newest check found it away, one more looks at its next good answer
-    // (maintenance/databaseWatch.js). It is an extra one, so it changes nothing about the email
+    // (maintenance/databaseWatch.js). Its answer is no end of the outage, so the emails tell one outage with its real beginning
     function lookAgain() {
         const last = state.checks[state.checks.length - 1];
         return last && !last.answered ? runTick({ extra: true }) : null;
@@ -624,9 +624,12 @@ function createRunner(overrides = {}) {
             await writeOutages(nowMs, aliveMs);
             const result = await engine.tick();
             checked(true);
-            // this check reached the database: failures too few to count are forgotten
-            if (extra) tracker().between();
-            else if (!comesAndGoes()) tracker().clear();
+            // this check reached the database: failures too few to count are forgotten. Not while it comes and goes, because that is
+            // one outage from its first failed check on, and its last email tells how long it was
+            if (!comesAndGoes()) {
+                if (extra) tracker().between();
+                else tracker().clear();
+            }
             if (!result.skipped) {
                 state.states = result.states || {};
                 state.notes = result.notes || {};
@@ -638,8 +641,10 @@ function createRunner(overrides = {}) {
             // fixes an admin made automatic in the settings (the kiosk start itself runs in the background)
             if (!result.skipped) await fixer.sweep().catch((error) => logOnce(`fixes: ${error.message}`));
             if (!result.skipped) await relearn(nowMs).catch((error) => logOnce(`learning: ${error.message}`));
-            // fault emails in the background, also while the detection is off: reminders and fixed emails fall due by time
-            mailLater(() => faultMail.sweep());
+            // fault emails in the background, also while the detection is off: reminders and fixed emails fall due by time. A sweep
+            // takes this answer for the end of the outage. One more look while it comes and goes is no end, or the next failed
+            // check would tell the same outage as a new one, every hour
+            if (!(extra && comesAndGoes())) mailLater(() => faultMail.sweep());
             await prune(Math.min(nowMs, d.now().getTime()), current()); // the earlier one: the clock can have been set since the check began
             state.lastError = null;
             return result;

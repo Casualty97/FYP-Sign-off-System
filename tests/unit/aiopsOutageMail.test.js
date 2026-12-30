@@ -17,6 +17,7 @@ const { createOutage } = require('../../backend/features/aiops/outage');
 const { createRestarts } = require('../../backend/features/aiops/starterRestarts');
 const { createPutBacks } = require('../../backend/features/aiops/updatePutBacks');
 const { createFaultMail } = require('../../backend/features/aiops/faultMail');
+const { createDatabaseWatch } = require('../../backend/features/maintenance/databaseWatch');
 
 const MINUTE = 60 * 1000;
 const HOUR = 60 * MINUTE;
@@ -58,7 +59,7 @@ function kiosk({ conf: changes = {}, services = true } = {}) {
         env: () => ({}), tabletNames: () => ({ all: () => ({}) }), settings: () => conf, audit: () => {}, files: () => [],
         outage: () => createOutage({ file: file('outage.json') }), restarts: () => createRestarts({ file: file('restarts.json') }),
         putBacks: () => createPutBacks({ file: file('putBacks.json') }), programmes: async () => [], localAiOn: () => false,
-        advisor: () => ({ sweep: async () => 0, getStatus: () => ({}) }), fixer: () => ({ sweep: async () => 0 }),
+        advisor: () => ({ sweep: async () => 0, getStatus: () => ({}) }), fixer: () => ({ sweep: async () => 0 }), maintenance: () => ({ runs: [], outage: w.watch ? w.watch.outage() : null }),
         now: () => new Date(w.now),
         faultMail: (theStore, current) => {
             mail = createFaultMail({
@@ -87,6 +88,26 @@ function kiosk({ conf: changes = {}, services = true } = {}) {
                 await runner.runNow().catch(() => {});
                 await settle();
             }
+        },
+        // The same with the real question of databaseWatch.js beside the checks. away(ms since now) says whether the database is away.
+        // The path check of this kiosk fails whenever the question tells it that the database is away
+        async watched(minutes, away) {
+            const from = w.now, end = from + minutes * MINUTE, look = async () => { w.dbError = away(w.now - from) ? refused() : null; await settle(); };
+            let next = null, check = from + MINUTE;
+            const watch = w.watch = createDatabaseWatch({
+                ask: async () => (away(w.now - from) ? { answers: false, reason: 'ECONNREFUSED' } : { answers: true, ms: 3 }), now: () => w.now, clock: () => w.now, chance: () => 0.5,
+                onDown: () => { if (away(w.now - from)) watch.pathFailed(); }, onBack: () => runner.runNow({ extra: true }).catch(() => {}), onAnswer: () => (runner.lookAgain() || Promise.resolve()).catch(() => {}),
+                timers: { setTimeout: (run, ms) => { next = { run, at: w.now + ms }; return {}; }, clearTimeout() {} }
+            });
+            watch.start();
+            while (Math.min(next.at, check) <= end) {
+                w.now = Math.min(next.at, check);
+                await look();
+                if (w.now === check) { check += MINUTE; await runner.runNow().catch(() => {}); } else await next.run();
+                await settle();
+            }
+            watch.stop();
+            Object.assign(w, { now: end, dbError: null });
         },
         // that many failed checks; the next one after them finds the database answering
         async down(minutes) { w.dbError = refused(); await k.run(minutes); w.dbError = null; },
@@ -302,6 +323,18 @@ test('a database that comes and goes: a "Fault" email an hour, and one last emai
         assert.deepEqual(k.log(), [`9:10 am ${FAULT}`, `10:10 am ${FAULT}`, `10:48 am ${BACK} (it was down 30 times since ${day('9:09 am')})`]);
         assert.equal(k.w.sent[2].lines[1], `It was not answering from ${day('10:36 am')} to ${day('10:38 am')} (Singapore time), 2 minutes. The checks counted 30 outages since ${day('9:09 am')}, and this was the last one.`);
     });
+});
+
+test('a database that is away at every regular check for 10 minutes and for 4 hours: one "Fault" email and a last one, each with the real beginning', async () => {
+    for (const [minutes, until, length] of [[10, '9:18 am', '10 minutes'], [240, '1:08 pm', '4 hours']]) {
+        await play({}, async (k) => {
+            const from = 55000, end = from + minutes * MINUTE; // 6 seconds away and 4 seconds back, from 5 seconds before a check on
+            await k.watched(minutes + 25, (ms) => ms >= from && ms < end && (ms - from) % 10000 < 6000);
+            assert.deepEqual(k.w.sent.map((m) => m.subject), [FAULT, `${BACK} (it was down from ${day('9:08 am')})`], `${minutes} minutes`);
+            assert.match(k.w.sent[0].lines[1], /has not reached the MySQL database since 23 Dec 2026, 9:08 am /);
+            assert.equal(k.w.sent[1].lines[1], `It was not answering from ${day('9:08 am')} to ${day(until)} (Singapore time), ${length}.`);
+        });
+    }
 });
 
 test('while the mail account does not work: what each outage gets once it works again', async () => {
