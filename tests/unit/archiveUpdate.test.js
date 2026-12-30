@@ -82,7 +82,8 @@ test('a page from before the update, which sends no number, moves nothing', asyn
 
 test('only a system admin sees the number and moves records', async () => {
     forty();
-    for (const role of ['IT_staff', null]) for (const method of ['GET', 'POST']) assert.notEqual((await send(method, '/archive/update-status', {}, role)).status, 200, `${method} ${role}`);
+    const shown = await counted();
+    for (const [role, status] of [['IT_staff', 403], [null, 401]]) for (const method of ['GET', 'POST']) assert.equal((await send(method, '/archive/update-status', { shown }, role)).status, status, `${method} ${role}`);
     assert.equal(updates().length, 0);
 });
 
@@ -181,8 +182,8 @@ test('settings that are not sure move nothing, by hand and by itself', async () 
         if (own) await assert.rejects(runByItself(normalize), /No record was moved/, name);
     }
     assert.deepEqual([updates().length, inFeedback().length], [0, 40]);
-    save({ autoArchiveEnabled: false, archiveAfterDays: 90, keepRecentFeedbackCount: 0 }, { featureFlags: { ...BUILT_IN.featureFlags, enablePhotoCapture: 'yes' } });
-    assert.equal((await counted()).moving, 30, 'a wrong setting of another group stops nothing here');
+    save({ autoArchiveEnabled: false, archiveAfterDays: 90, keepRecentFeedbackCount: 0 }, { campaignSettings: { ...BUILT_IN.campaignSettings, enabled: 'yes' } });
+    assert.deepEqual([(await counted()).moving, settings.wrong()], [30, ['campaignSettings.enabled']], 'a wrong setting of another group stops nothing here');
 });
 
 test('the database does not answer: what is not known is not claimed', async () => {
@@ -216,6 +217,12 @@ test('the daily automatic archive uses the same rule', async (t) => {
     assert.equal(updates().length, 0);
     save({ autoArchiveEnabled: true, archiveAfterDays: 90, keepRecentFeedbackCount: 15 });
     assert.deepEqual([await day(t), inFeedback()], [25, from(1, 15)]);
+    // nobody agreed to a number here, so a record that goes in between keeps none of the others back
+    db.exec("UPDATE feedback SET archive_status = 'not_archived'");
+    fs.rmSync(at('auto-archive-state.json'));
+    const real = db.withTransaction;
+    db.withTransaction = (work, done) => { db.exec('UPDATE feedback SET is_active = 0 WHERE id = 20'); real(work, done); };
+    assert.equal(await day(t).finally(() => { db.withTransaction = real; }), 24);
 });
 test('the daily automatic archive: an age that the page does not offer moves nothing, and the server goes on', async (t) => {
     forty();
@@ -237,7 +244,7 @@ test('a number that cannot be right is refused with a sentence, and the saved on
             const { status, body } = await put('contentSettings', { temporaryRetentionDays: days });
             assert.deepEqual([status, body.error, now()], [400, '"Temporary retention (days)" has to be a whole number from 1 to 365', [30, 12]], JSON.stringify(days));
         }
-        for (const count of ['', null, -1, 2.5, 100001, 'ten']) {
+        for (const count of ['', ' ', null, -1, 2.5, 100001, 'ten']) {
             const { status, body } = await put('archiveSettings', { keepRecentFeedbackCount: count });
             assert.deepEqual([status, body.error, now()], [400, '"Keep the latest active feedback" has to be a whole number from 0 to 100000', [30, 12]], JSON.stringify(count));
         }
