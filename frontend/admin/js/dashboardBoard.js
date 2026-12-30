@@ -388,17 +388,19 @@ const dashboardBoard = (function () {
     const WAYS = { left: 'to the left', right: 'to the right', up: 'up', down: 'down' }, BACK = { left: 'right', right: 'left', up: 'down', down: 'up' };
     let moving = null, trail = []; // moving: { st, began } while the bar is open. trail: the steps so far, the arrow back undoes the last one
     const nameOf = (st) => types[st.it.type].name;
+    // what the places come from: the widgets in their order and their sizes, and the columns of the board
+    const layoutKey = (list) => metrics().cols + ' ' + list.map((it) => it.id + it.size).join();
     const placeOf = (st) => 'place ' + (items.indexOf(st.it) + 1) + ' of ' + items.length;
     function nextOrder(st, way) {
         const m = metrics(), last = trail[trail.length - 1];
         if (!m) return null;
-        return last && last.id === st.id && last.way === BACK[way] && last.after === order() ? last.before : P.step(items, st.id, way, m);
+        return last && last.id === st.id && last.way === BACK[way] && last.after === layoutKey(items) ? last.before : P.step(items, st.id, way, m);
     }
     function stepTo(st, way) {
         if (drag || rs || !items.includes(st.it)) return;
         const next = nextOrder(st, way), last = trail[trail.length - 1];
         if (next) {
-            if (last && next === last.before) trail.pop(); else trail.push({ id: st.id, way: way, before: items, after: next.map((it) => it.id).join() });
+            if (last && next === last.before) trail.pop(); else trail.push({ id: st.id, way: way, before: items, after: layoutKey(next) });
             items = next;
             hideTip();
             relayout(true); // no slide: the keyboard never waits for one
@@ -622,7 +624,7 @@ const dashboardBoard = (function () {
         if (again) again.focus({ preventScroll: true });
     });
     board.addEventListener('keydown', (e) => {
-        if (e.key !== 'Enter' || editing || !e.target.classList || !e.target.classList.contains('wg')) return;
+        if (e.key !== 'Enter' || e.repeat || editing || !e.target.classList || !e.target.classList.contains('wg')) return;
         const st = live.get(e.target.dataset.id);
         if (st) openPage(W.types[st.it.type].page);
     });

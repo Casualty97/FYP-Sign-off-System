@@ -96,6 +96,17 @@ test('a widget that was removed with the keyboard hands it to the next one, F6 l
     }
 });
 
+test('a held Enter on "Remove widget" removes one widget and does not open the page of the next', async () => {
+    const p = await dashboard();
+    p.send(p.widget('today'), 'contextmenu', { clientX: 5, clientY: 5 });
+    p.enter(p.menu().querySelectorAll('[data-act]').find((b) => b.dataset.act === 'remove'));
+    assert.equal(at(p), 'month');
+    p.key('Enter', { repeat: true });
+    assert.deepEqual(p.opened, []);
+    p.key('Enter');
+    assert.deepEqual(p.opened, ['feedback-data']);
+});
+
 test('with the mouse the message is as it was, and nothing takes the keyboard', async () => {
     const p = await dashboard();
     p.press('wg-edit');

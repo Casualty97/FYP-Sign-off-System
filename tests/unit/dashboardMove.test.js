@@ -61,6 +61,20 @@ test('the arrow back undoes the last step, as often as there were steps', async 
     assert.equal(await saved(p), start);
 });
 
+test('after a widget got another size the arrow back is a new step, not an undo', async () => {
+    const p = await editing();
+    p.widget('kiosk').focus();
+    for (const way of ['down', 'down']) p.key(ARROW[way]);
+    const before = order(p);
+    p.send(p.widget('today'), 'contextmenu', { clientX: 5, clientY: 5 });
+    p.send(p.menu().querySelectorAll('[data-size]').find((b) => b.dataset.size === 'M'), 'click', { detail: 1 });
+    p.widget('kiosk').focus();
+    p.key('ArrowUp');
+    p.paint();
+    const list = (names) => names.split(',').map((type) => ({ id: type, size: type === 'today' ? 'M' : BOARD.find((w) => w.type === type).size }));
+    assert.equal(order(p), p.pack.step(list(before), 'kiosk', 'up', p.metrics).map((it) => it.id).join());
+});
+
 test('at the edge of the board nothing moves, nothing is saved, and it is said', async () => {
     const p = await editing();
     p.widget('today').focus();
