@@ -251,7 +251,7 @@ test('a file with other people\'s words, wrong values or too many rows: only goo
         return { rows: disk.read(), said, disk };
     };
     assert.deepEqual(read(JSON.stringify({ rows: [good] })).rows, [{ row: { ...good, server: 'main', receivedAt: new Date(at) }, late: false }]);
-    const wrong = [{ outcome: 'x' }, { outcome: null }, { receivedAt: '2026-12-30' }, { receivedAt: null }, { receivedAt: Date.now() + 2 * 86400000 }, { receivedAt: Date.now() - 31 * 86400000 }, { feedbackId: 0 }, { feedbackId: '41' }, { feedbackId: 1.5 },
+    const wrong = [{ outcome: 'x' }, { outcome: null }, { receivedAt: '2026-12-30' }, { receivedAt: null }, { receivedAt: Date.now() - 366 * 86400000 }, { feedbackId: 0 }, { feedbackId: '41' }, { feedbackId: 1.5 },
         { source: 'Siti' }, { lineMs: -1 }, { lineMs: 1e12 }, { lineMs: '3' }, { committedAt: 'now' }, { visit: 'Siti' }, { visit: `k-${'1'.repeat(60)}` }, { emailState: 'siti@example.com' }, { emailWhy: 'siti@example.com' }, { name: 'Siti' }, { late: 'yes' }];
     for (const change of wrong) {
         const { rows, said } = read(JSON.stringify({ rows: [{ ...good, ...change }, { ...good, lineMs: 4 }] }));
@@ -274,6 +274,32 @@ test('a file with other people\'s words, wrong values or too many rows: only goo
         assert.match(said[0], /is damaged, so the tries of visitors that waited in it for the database are lost$/);
         assert.ok(damaged.write([]) && !fs.existsSync(file), 'and the next start does not tell it again');
     }
+});
+
+test('the clock of the PC is wrong at a start: the tries stay in the file until it fits, and the log says why', async () => {
+    const at = Date.now() - 60000, row = (n, receivedAt = at) => ({ receivedAt, outcome: 'error', feedbackId: null, source: 'mobile', lineMs: n, gateMs: null, saveMs: null, replyMs: null, committedAt: null, waitedBehind: 0, visit: `k-${n}`, emailState: null, emailMs: null, emailWhy: null });
+    const dir = path.join(root, 'clock'), file = path.join(dir, 'waiting-sign-offs-main.json'), DAY = 86400000, lines = () => (fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')).rows.map((saved) => saved.lineMs) : []);
+    fs.mkdirSync(dir);
+    for (const [days, fits] of [[-2, false], [40, false], [-0.5, true], [20, true]]) {
+        const said = [], start = (now) => createWaitingFile({ server: 'main', dir, keepDays: 30, now, log: { warn: (line) => said.push(line) } });
+        fs.writeFileSync(file, JSON.stringify({ rows: [row(1), row(2)] }));
+        const wrong = start(() => Date.now() + days * DAY), found = wrong.read(), text = fs.readFileSync(file, 'utf8');
+        assert.deepEqual([found.length, said.length], fits ? [2, 0] : [0, 1], `${days} days`);
+        if (fits) continue;
+        assert.match(said[0], /^⚠️ 2 of the 2 tries in backend\/data\/waiting-sign-offs-main\.json have a time that does not fit the clock of this PC\. They stay in the file until a start at which it does$/);
+        // a try of this run comes and goes, and then nothing waits any more
+        assert.ok(wrong.write([]) && fs.readFileSync(file, 'utf8') === text);
+        assert.ok(wrong.write([{ row: { ...row(3), receivedAt: new Date() } }]));
+        assert.deepEqual(lines(), [3, 1, 2]);
+        assert.ok(wrong.write([]));
+        assert.deepEqual([lines(), start(Date.now).read().map((entry) => entry.row.lineMs)], [[1, 2], [1, 2]], 'the clock is right again');
+    }
+    // the new ones go first when there is no room for all
+    fs.writeFileSync(file, JSON.stringify({ rows: [row(1, at + 3 * DAY)] }));
+    const full = createWaitingFile({ server: 'main', dir, keepDays: 30, log: { warn() {} } });
+    full.read();
+    full.write(Array.from({ length: 500 }, (none, i) => ({ row: { ...row(i + 10), receivedAt: new Date(at) } })));
+    assert.deepEqual([lines().length, lines().includes(1)], [500, false]);
 });
 
 test('a damaged file, one that another program holds and a full disk never stop a sign off or a start', async () => {

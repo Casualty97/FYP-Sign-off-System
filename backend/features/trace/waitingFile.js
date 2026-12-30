@@ -4,7 +4,8 @@
 // could not be read. Each server has a file of its own, backend/data/waiting-sign-offs-main.json and waiting-sign-offs-kiosk.json.
 // It holds what the table submission_traces holds and nothing else: times, how each try ended, and numbers. No name, no address and no
 // answer: only the fields below are written, and each one only when it has the kind of value that belongs there.
-// At most 500 rows, less than 200 KB. A row leaves the file when it is in the table. One that is older than the table keeps its rows is left out.
+// At most 500 rows, less than 200 KB. A row leaves the file when it is in the table. The clock of a PC can be wrong at a start, so a row that
+// looks older than the table keeps its rows, or more than a day ahead, stays in the file for a later start. After a year it is left out.
 // This is an extra. A file that is damaged, missing or held by another program stops neither a sign off nor a start.
 // <Jun Kai start>
 const fs = require('fs');
@@ -16,6 +17,7 @@ const mailWhy = require('../email/mailWhy');
 const MAX_ROWS = 500;
 const MAX_BYTES = 1024 * 1024;
 const DAY = 24 * 60 * 60 * 1000;
+const YEAR = 365 * DAY;
 
 const none = (test) => (value) => value === null || test(value);
 const whole = (value) => Number.isInteger(value) && value >= 0 && value <= 2147483647; // what an INT column takes
@@ -53,6 +55,7 @@ function createWaitingFile({ server, dir = paths.DATA, keepDays, now = Date.now,
     const file = path.join(dir, `waiting-sign-offs-${server}.json`), name = path.basename(file);
     let text = null; // what the file holds, as far as this server knows
     let told = false; // a write that failed was told
+    let later = []; // rows whose time does not fit the clock, as they stand in the file
 
     // [{ row, late }], or null when another program holds the file: then it is not known what is in it, and it must not be written over
     function read() {
@@ -71,19 +74,22 @@ function createWaitingFile({ server, dir = paths.DATA, keepDays, now = Date.now,
             return [];
         }
         const seen = new Set(), rows = [];
+        later = [];
         for (const saved of list.slice(0, MAX_ROWS)) {
             const entry = fromFile(saved, server), key = JSON.stringify(saved);
-            if (!entry || seen.has(key) || entry.row.receivedAt < now() - keepDays * DAY || entry.row.receivedAt > now() + DAY) continue;
+            if (!entry || seen.has(key) || saved.receivedAt < now() - YEAR) continue;
             seen.add(key);
-            rows.push(entry);
+            if (saved.receivedAt < now() - keepDays * DAY || saved.receivedAt > now() + DAY) later.push(saved); else rows.push(entry);
         }
-        if (rows.length < list.length) log.warn(`⚠️ ${list.length - rows.length} of the ${list.length} tries in backend/data/${name} are too old, twice there or damaged, and were left out`);
+        const out = list.length - rows.length - later.length;
+        if (later.length) log.warn(`⚠️ ${later.length} of the ${list.length} tries in backend/data/${name} have a time that does not fit the clock of this PC. They stay in the file until a start at which it does`);
+        if (out) log.warn(`⚠️ ${out} of the ${list.length} tries in backend/data/${name} are too old, twice there or damaged, and were left out`);
         return rows;
     }
 
-    // entries: [{ row, late }]. True when the file holds them now. An empty list does not make a file
+    // entries: [{ row, late }]. True when the file holds them now. Nothing to keep does not make a file
     function write(entries) {
-        const next = entries.length ? JSON.stringify({ rows: entries.slice(0, MAX_ROWS).map(toFile) }) : '';
+        const rows = entries.slice(0, MAX_ROWS).map(toFile).concat(later).slice(0, MAX_ROWS), next = rows.length ? JSON.stringify({ rows }) : '';
         if (next === text) return true;
         try {
             // flush: the text is on the disk before the file gets its name, so a power cut cannot leave an empty one
