@@ -567,7 +567,8 @@ async function recoverRow({ id, stage }, job = null) {
     const finalPath = row.folder && row.file_name ? path.join(row.folder, row.file_name) : null;
     const found = (row.status !== 'running' || row.file_state === 'present') && finalPath ? await fileOf(row, finalPath) : { why: 'the archive file is missing' };
     if (row.status === 'running') {
-        if (!found.why) return end('saved', row.delete_records ? 'Stopped before the delete step. This archive deleted nothing.' : null);
+        const unread = found.why ? '' : files.unreadText(found.manifest.unreadPhotos || [], false);
+        if (!found.why) return end('saved', [row.delete_records && 'Stopped before the delete step. This archive deleted nothing.', unread].filter(Boolean).join(' ') || null);
         // before the stage "writing" there was no file yet
         const cleared = !finalPath || await leftFiles.clear(row, async () => stage === 'collecting' || leftFiles.inDataFolder(row.folder));
         return end('interrupted', 'The archive stopped before its file was finished. Nothing was deleted.', { file_state: cleared ? 'none' : leftFiles.LEFT });

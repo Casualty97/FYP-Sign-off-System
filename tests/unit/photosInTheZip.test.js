@@ -246,6 +246,19 @@ test('after a restart only the photos go that are in the zip, for a zip of an ol
     run = await restarted(run);
     assert.deepEqual([run.status, run.error_message, run.missing_photo_count, onDisk()], ['done', null, 1, 'Mei_3.png'], 'the temporary one was left out on purpose');
 
+    // stopped right after its file was finished: the photo that could not be read is told all the same
+    two();
+    noLook(t, 'Mei_2.png', 'EIO');
+    run = await archive({ deleteAfter: false });
+    t.mock.restoreAll();
+    const told = 'The archive was saved, but 1 photo could not be read (EIO), so it is not in the zip. It belongs to submission 2.';
+    for (const [deletes, message] of [[0, told], [1, `Stopped before the delete step. This archive deleted nothing. ${told}`]]) {
+        db.exec(`UPDATE visitor_archives SET status = 'running', stage = 'verifying', finished_at = NULL, error_message = NULL, delete_records = ${deletes}`);
+        await runner.ensureRecovered();
+        await settled();
+        assert.deepEqual([row(run.id).status, row(run.id).error_message, onDisk()], ['saved', message, 'Mei_1.png,Mei_2.png']);
+    }
+
     // Before 30 Dec 2026 the archive looked at one place only and did not write down the file. What it did not find there it called missing
     const older = async (criteria) => {
         two();
