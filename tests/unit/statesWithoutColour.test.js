@@ -87,14 +87,17 @@ test('a card that is drawn again gives the keyboard back to its button', () => {
 });
 
 // ---------- the blocks and the bars ----------
-test('a block that needs a look, is down or is unknown has a shape of its own', () => {
-    for (const [warn, down] of [['.health-h-w', '.health-h-d'], ['.mt-track b.is-warn', '.mt-track b.is-bad']]) {
-        assert.match(rule(warn), / top \/ 100% 58% no-repeat.* bottom \/ 100% 24% no-repeat/, warn);
+test('a block that needed a look is smaller than a healthy one, and one that was down is higher', () => {
+    // the small block is drawn inside the whole one, which stays empty and keeps its height for the tip
+    assert.match(rule('.health-h-w::before, .mt-track b.is-warn::before'), /content: ""; position: absolute; inset: 20% 0; border-radius: inherit;/);
+    for (const [warn, colour, down] of [['.health-h-w', '#e8a23a', '.health-h-d'], ['.mt-track b.is-warn', 'var(--wg-amber)', '.mt-track b.is-bad']]) {
+        assert.match(rule(warn), /background: none;/, warn);
+        assert.ok(rule(`${warn}::before`).includes(`background: ${colour};`), warn);
         assert.match(rule(down), /box-shadow: 0 -3px 0 #dc4c4c, 0 3px 0 #dc4c4c|top: 0; bottom: 0/, down);
     }
-    assert.match(rule('.health-h-u'), /inset 0 0 0 1px/);
-    assert.doesNotMatch(rule('.health-h-u'), /background/);
-    for (const calm of ['.health-h-o', '.health-h-n']) assert.doesNotMatch(rule(calm), /shadow|gradient/, calm);
+    assert.match(rule('.health-h-w'), /position: relative;/);
+    // the whole blocks: healthy, unknown and not checked
+    for (const whole of ['.health-h-o', '.health-h-u', '.health-h-n']) assert.match(rule(whole), /^\.health-h-\w \{ background: #[0-9a-f]{6}; \}$/, whole);
 });
 
 test('an open incident, its band and a failed fix differ from the others by shape', () => {

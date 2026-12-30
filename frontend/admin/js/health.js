@@ -211,7 +211,7 @@ function renderHealthLegend() {
     const hasData = !!healthHistory && Object.keys(healthHistory.checks).length > 0;
     legend.hidden = !hasData && !healthHistoryNote && !healthHistory;
     legend.querySelectorAll('.health-legend-key').forEach((key) => { key.hidden = !hasData; });
-    if (note) note.textContent = healthHistoryNote || (hasData ? 'One block is half an hour of the background checks and shows the worst result in it. The times that were not healthy stand under the blocks.' : 'The 24-hour history fills in while the server runs: the background checks run every few minutes.');
+    if (note) note.textContent = healthHistoryNote || (hasData ? 'One block is half an hour and shows the worst result in it.' : 'The 24-hour history fills in while the server runs: the background checks run every few minutes.');
 }
 
 function renderHealthPlaceholder(key) {

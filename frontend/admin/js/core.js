@@ -192,9 +192,7 @@
 //    function setDateRangePreset()    - Set date range (today/week/month) (DONE BY PRETI)
 //
 // 4. DASHBOARD MANAGEMENT (DONE BY PRETI)
-//    let visitorTrendsChart           - Visitor trends chart instance (DONE BY PRETI)
 //    let feedbackDistributionChart    - Feedback distribution chart instance (DONE BY PRETI)
-//    let currentChartRange            - Current chart time range (DONE BY PRETI)
 //    async function loadDashboardData() - Load dashboard statistics and start kiosk monitoring (DONE BY PRETI)
 //    function updateEnhancedDashboardStats() - Update dashboard stat cards (DONE BY PRETI)
 //    async function updateSystemStatus() - Check and update System Status section (Kiosk, DB) (DONE BY PRETI)
@@ -203,11 +201,7 @@
 //    function getDefaultStats()       - Get fallback statistics for offline mode (DONE BY PRETI)
 //    function refreshDashboard()      - Refresh dashboard data (DONE BY PRETI)
 //    async function loadChartData()   - Load chart data for dashboard (DONE BY PRETI)
-//    async function loadVisitorTrendsData() - Load visitor trends chart data (DONE BY PRETI)
 //    async function loadFeedbackDistributionData() - Load feedback distribution data (DONE BY PRETI)
-//    function createVisitorTrendsChart() - Create visitor trends chart (DONE BY PRETI)
-//    function createEmptyVisitorTrendsChart() - Create empty placeholder chart (DONE BY PRETI)
-//    function createVisitorTrendsChartWithSampleData() - Create chart with sample data (DONE BY PRETI)
 //    function createFeedbackDistributionChart() - Create feedback distribution chart (DONE BY PRETI)
 
 // 5. FEEDBACK DATA MANAGEMENT (NOT_ARCHIVED) (DONE BY PRETI)

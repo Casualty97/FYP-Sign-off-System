@@ -8308,11 +8308,13 @@ html[data-theme="dark"] .health-card:is(.health-unknown, .health-off) { backgrou
 .health-hist span { height: 16px; border-radius: 2px; }
 .health-h-o { background: #34b27b; }
 .health-h-n { background: #dde2e8; }
-/* A block says its state by its shape too: whole = healthy, cut near its foot like an exclamation mark = needs a look, higher than the
-   others = down, empty = unknown. The time line of Maintenance (.mt-track b) uses the same shapes */
-.health-h-w { background: linear-gradient(#e8a23a 0 0) top / 100% 58% no-repeat, linear-gradient(#e8a23a 0 0) bottom / 100% 24% no-repeat; }
+/* A block says its state by its size too: whole = healthy, smaller = needs a look, higher than the others = down. The time line of
+   Maintenance (.mt-track b) uses the same shapes. The small one is drawn inside its block, so the tip answers on the whole height */
+.health-h-w { position: relative; background: none; }
+.health-h-w::before, .mt-track b.is-warn::before { content: ""; position: absolute; inset: 20% 0; border-radius: inherit; }
+.health-h-w::before { background: #e8a23a; }
 .health-h-d { background: #dc4c4c; box-shadow: 0 -3px 0 #dc4c4c, 0 3px 0 #dc4c4c; }
-.health-h-u { box-shadow: inset 0 0 0 1px #8290a3; }
+.health-h-u { background: #aab4c2; }
 .health-legend .health-h-d { box-shadow: 0 -2px 0 #dc4c4c, 0 2px 0 #dc4c4c; }
 .health-hist-when { margin: 6px 0 0; font-size: 13px; line-height: 1.45; color: var(--color-dark-gray); }
 /* 27 px high for a finger, in a line that stays as low as before */
@@ -10964,9 +10966,10 @@ button.mt-row:focus-visible, .rf-row:focus-visible { outline: 2px solid var(--l3
 .mt-track { position: relative; min-width: 0; overflow: hidden; border-radius: 5px; background: var(--wg-well); }
 /* one bar per block of 3 hours: green when every check passed, amber when one needed a look, red when one failed */
 .mt-track b { position: absolute; top: 2px; bottom: 2px; border-radius: 2px; background: var(--wg-green); opacity: 0.75; }
-/* the same shapes as the strips of System Health: a failed block is higher, one that needed a look is cut near its foot */
+/* the same shapes as the strips of System Health: a failed block is higher, one that needed a look is smaller */
 .mt-track b.is-bad { top: 0; bottom: 0; background: var(--wg-red); opacity: 1; }
-.mt-track b.is-warn { opacity: 1; background: linear-gradient(var(--wg-amber) 0 0) top / 100% 58% no-repeat, linear-gradient(var(--wg-amber) 0 0) bottom / 100% 24% no-repeat; }
+.mt-track b.is-warn { background: none; opacity: 1; }
+.mt-track b.is-warn::before { background: var(--wg-amber); }
 /* the CPU, Memory and Disk lanes: the hourly average as a filled line (a gap where nothing was saved), with the stretches
    their incidents were open as bands behind it (amber when closed, red while open); the name shows the newest average */
 .mt-res-name { flex-direction: row; align-items: baseline; justify-content: flex-start; gap: 6px; }
@@ -11647,10 +11650,11 @@ dialog.rf-sheet.is-still { transition: none; }
     .ui-switch input:checked + .ui-switch-track::before { background: HighlightText; }
     .ui-switch input:focus-visible + .ui-switch-track { outline-color: Highlight; }
     .health-h-o, .mt-track b { background: GrayText; opacity: 1; }
-    .health-h-w, .mt-track b.is-warn { background: linear-gradient(CanvasText 0 0) top / 100% 58% no-repeat, linear-gradient(CanvasText 0 0) bottom / 100% 24% no-repeat; }
+    .health-h-w, .mt-track b.is-warn { background: none; }
+    .health-h-w::before, .mt-track b.is-warn::before { background: CanvasText; }
     .health-h-d, .health-legend .health-h-d { background: CanvasText; box-shadow: 0 -3px 0 CanvasText, 0 3px 0 CanvasText; }
     .mt-track b.is-bad { background: CanvasText; }
-    .health-h-u { box-shadow: inset 0 0 0 1px CanvasText; }
+    .health-h-u { background: none; box-shadow: inset 0 0 0 1px CanvasText; }
     .health-h-n { background: none; box-shadow: inset 0 -1px 0 GrayText; }
     .mt-track, .policy-track { outline: 1px solid GrayText; }
     .mt-res-line { stroke: CanvasText; }
