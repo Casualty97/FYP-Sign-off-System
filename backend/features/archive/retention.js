@@ -44,7 +44,8 @@ const db = require('../../core/db');
 const fs = require('fs');
 const path = require('path');
 const settingsFile = require('../../core/settingsFile').open('parametersConfig.json'); // <Jun Kai/> the number of days is in it
-const { insideUploads, plainName } = require('../../core/photoFiles'); // <Jun Kai/> stored photo paths stay inside the uploads folder
+const { plainName } = require('../../core/photoFiles'); // <Jun Kai/>
+const { AWAY, findPhoto } = require('./photoPlace'); // <Jun Kai/> stored photo paths stay inside the uploads folder
 const { deletePhoto, tryAgain } = require('./photoDelete'); // <Jun Kai/>
 const { lostFolders, lostText } = require('./photoFolders'); // <Jun Kai/>
 const { forgetVisits } = require('../trace/traceStore'); // <Jun Kai/>
@@ -131,15 +132,16 @@ async function isShownElsewhere(id, file, isOver) {
     return !others.every(isOver);
 }
 
-// A photo of an expired sign off, as it is before this run deletes anything. problem: why nobody can say whether it is there. null: no photo
-async function lookAt(feedback, { column, folder, inMetadata }) {
+// A photo of an expired sign off, as it is before this run deletes anything. problem: why nobody can say whether it is there. null: no photo.
+// It is looked for like the archive does it, because a path can be stored in more than one form (photoPlace.js)
+async function lookAt(feedback, { column, inMetadata }) {
     const stored = feedback[column];
     const name = stored || plainName(metadataOf(feedback)[inMetadata]);
     if (!name) return null;
-    const file = insideUploads(plainName(name) ? `${folder}/${plainName(name)}` : name);
-    const wasThere = file && await isThere(file);
+    const { state, file, why, outside } = await findPhoto({ column, path: name }, 1);
+    const problem = outside ? 'outside the uploads folder' : why === AWAY ? 'ENOENT' : '';
+    const wasThere = !problem && (state !== 'gone' || await isThere(file)); // when the disk does not say what is there, the delete tells why it cannot go
     if (!stored && !wasThere) return null;
-    const problem = !file ? 'outside the uploads folder' : wasThere || fs.existsSync(path.dirname(file)) ? '' : 'ENOENT';
     return { id: feedback.id, column, path: stored, at: feedback.created_at, file, wasThere, problem };
 }
 

@@ -34,6 +34,13 @@ async function deletePhoto(file) {
 const AT_ONCE = 50;    // a photo that is held takes 200 ms, and a whole folder can be held
 const DELETE_MAX_MS = 10 * 60 * 1000; // a delete waits up to a minute for the saves of the kiosk, so it is long over by then
 const OUTSIDE = 'outside the uploads folder';
+// A folder that was made after the note is not the one that the photo was in (a kiosk that was moved without its photos, a folder that
+// somebody renamed), so a photo that is missing there may lie somewhere else and come back: it stays in the note. After 90 days in the
+// new folder it counts as gone, so every note ends
+const NEW_FOLDER = 'its folder is a new one', NEW_FOR_MS = 90 * 24 * 60 * 60 * 1000;
+function isNewFolder(file, since) {
+    try { const made = fs.statSync(path.dirname(file)).birthtimeMs; return made > since && Date.now() - made < NEW_FOR_MS; } catch { return false; }
+}
 const notesFolder = () => path.join(paths.DATA, 'photos-to-delete');
 const sameFile = (file) => file.toLowerCase(); // Windows and MySQL both take no notice of capitals
 
@@ -85,8 +92,8 @@ function saveNote(note, photos) {
 
 // Deletes the photos that no record shows any more. A photo that another record shows goes with the last of them.
 // deleted: how many went now. left: { id, file, why, again } of each one that is still there, again: it is in the note.
-// running: the delete may not have come to the records yet, so a photo that is still shown stays in the note
-async function deleteAll(query, note, photos, running = false) {
+// running: the delete may not have come to the records yet, so a photo that is still shown stays in the note. since: when the note was made
+async function deleteAll(query, note, photos, running = false, since = Infinity) {
     const byFile = new Map();
     const left = [];
     const waiting = [];
@@ -107,9 +114,9 @@ async function deleteAll(query, note, photos, running = false) {
             const [{ id }] = same;
             if (shown && shown.has(sameFile(file))) { if (running) waiting.push(...same); return; }
             if (outside) { if (await isKioskPhoto(file)) left.push({ id, file, why: OUTSIDE }); return; }
-            const wasThere = fs.existsSync(file);
-            if (!shown && !wasThere && fs.existsSync(path.dirname(file))) return; // gone already
-            const why = shown ? await deletePhoto(file) : noAnswer;
+            const wasThere = fs.existsSync(file), isNew = !wasThere && isNewFolder(file, since);
+            if (!shown && !wasThere && !isNew && fs.existsSync(path.dirname(file))) return; // gone already
+            const why = !shown ? noAnswer : isNew ? NEW_FOLDER : await deletePhoto(file);
             if (why) { left.push({ id, file, why }); waiting.push(...same); } else if (wasThere) deleted++;
         }));
     }
@@ -184,8 +191,8 @@ async function tryAgain(query) {
         try {
             const photos = parseJson(await fs.promises.readFile(note)).photos
                 .filter((photo) => photo && Object.hasOwn(COLUMNS, photo.column) && typeof photo.path === 'string' && (photo.file === undefined || fileInUploads(photo.file)));
-            const running = Date.now() - parseInt(name, 10) < DELETE_MAX_MS; // the name starts with its time
-            const { deleted, left } = await deleteAll(query, note, photos, running);
+            const since = parseInt(name, 10); // the name starts with its time
+            const { deleted, left } = await deleteAll(query, note, photos, Date.now() - since < DELETE_MAX_MS, since);
             total.deleted += deleted;
             total.left += left.length;
         } catch (error) {

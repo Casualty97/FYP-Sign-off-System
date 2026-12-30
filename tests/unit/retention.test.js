@@ -171,6 +171,32 @@ test('a stored path that leaves the uploads folder deletes nothing and is not cl
     assert.match(lines.join('\n'), /1 photo could not be deleted \(outside the uploads folder\)/);
 });
 
+test('a photo in the right folder goes, in whatever form its path is stored, and no other file does', async () => {
+    const forms = ['uploads/photos/a1.png', '/uploads/photos/a2.png', 'D:\\old kiosk\\backend\\uploads\\photos\\a3.png', 'D:/old kiosk/backend/uploads/photos/a4.png', `${paths.UPLOADS.replace(/\\/g, '/')}/photos/a5.png`, '../../old/uploads/photos/a6.png'];
+    const outside = path.join(folder, 'keep');
+    fs.mkdirSync(path.join(outside, 'uploads/photos'), { recursive: true });
+    fs.writeFileSync(path.join(outside, 'uploads/photos/a7.png'), 'a file outside');
+    forms.forEach((stored, n) => { fs.writeFileSync(upload(`photos/a${n + 1}.png`), 'photo'); db.add('users', { id: n + 1, name: 'Mei' }); db.add('feedback', { id: n + 1, user_id: n + 1, data_retention: 'temporary', created_at: daysAgo(30), metadata: null, photo_path: stored, processed_photo_path: null }); });
+    db.add('users', { id: 7, name: 'Mei' });
+    db.add('feedback', { id: 7, user_id: 7, data_retention: 'temporary', created_at: daysAgo(30), metadata: null, photo_path: path.join(outside, 'uploads/photos/a7.png'), processed_photo_path: null });
+    const lines = await clean();
+    assert.deepEqual([fs.readdirSync(upload('photos')), forms.map((stored, n) => db.row('feedback', n + 1).photo_path)], [[], forms.map(() => null)]);
+    assert.equal(fs.existsSync(path.join(outside, 'uploads/photos/a7.png')), true);
+    assert.match(lines.join('\n'), /6 photos of expired sign offs cleared[\s\S]*1 photo could not be deleted \(outside the uploads folder\)\..*Feedback id 7$/);
+    assert.ok(db.row('feedback', 7).photo_path);
+});
+
+test('a photo under a path of another form stays while another sign off shows it, and its missing file is looked for like any other', async () => {
+    signOff(1, { photo_path: null, processed_photo_path: null });
+    signOff(2, { data_retention: 'longterm', processed_photo_path: null });
+    db.add('feedback', { id: 3, user_id: 1, data_retention: 'temporary', created_at: daysAgo(30), metadata: null, photo_path: '/uploads/photos/Mei_Lin_kiosk_2.png', processed_photo_path: null });
+    db.add('feedback', { id: 4, user_id: 1, data_retention: 'temporary', created_at: daysAgo(30), metadata: null, photo_path: '/uploads/photos/deleted by hand.png', processed_photo_path: null });
+    const lines = await clean();
+    assert.deepEqual([isThere('photos/Mei_Lin_kiosk_2.png'), db.row('feedback', 3).photo_path, db.row('feedback', 4).photo_path], [true, '/uploads/photos/Mei_Lin_kiosk_2.png', null]);
+    assert.match(lines.join('\n'), /1 photo of expired sign offs was not there any more, so only its path was cleared/);
+    assert.doesNotMatch(lines.join('\n'), /could not be deleted/);
+});
+
 test('a path that is only a name is looked for in the folder of its own column', async () => {
     for (const stored of ['photos/bare.png', 'processed/bare_framed.png']) fs.writeFileSync(upload(stored), 'photo');
     db.add('users', { id: 1, name: 'Mei Lin', email_encrypted: null });
