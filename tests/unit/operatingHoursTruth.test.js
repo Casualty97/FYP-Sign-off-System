@@ -670,6 +670,22 @@ test('page: the sentence of the form says the real hours of the day once the che
     typeIn(a, { 'end-time': '19:30' });
     await settle();
     assert.equal(summary(), 'The kiosk runs every day, from 1:00 pm to 7:30 pm.');
+    // another admin changes the list behind the open form: the next key asks again
+    a.seen.gone = null;
+    typeIn(a, { 'end-time': '18:00' });
+    await settle();
+    assert.match(summary(), /"Day", "Late" also cover/);
+    await send('PUT', `${P}/1/toggle`, { is_active: false, seen: keyOf(await read(), 1) }, 'Bob');
+    await a.wait(60000);
+    typeIn(a, { 'schedule-name': 'Afternoon' });
+    await settle();
+    assert.match(summary(), / "Late" also covers these days/);
+    // the policy of the form was deleted, so the server cannot check it
+    a.page.editSchedule(2);
+    await send('DELETE', `${P}/2`, { seen: keyOf(await read(), 2) }, 'Bob');
+    typeIn(a, { 'end-time': '22:00' });
+    await settle();
+    assert.equal(summary(), 'The kiosk runs every day, from 8:00 pm to 10:00 pm.');
 });
 
 test('page: an answer that comes late says nothing about newer hours or another form, and holds up no save', async (t) => {

@@ -311,15 +311,15 @@ let policyFormSaid = null, policyFormWait = null;
 
 // Asks a moment after the last change, and draws the sentence again when the answer comes. An answer to older hours is dropped, and nothing waits for it
 function policyFormCheck(p) {
-    const key = JSON.stringify([policyListKey, currentScheduleId, { ...p, schedule_name: null, color: null }]), was = policyFormSaid;
+    const key = JSON.stringify([policyListKey, { ...p, schedule_name: null, color: null }]), was = policyFormSaid;
     if (was && was.key === key && (was.asked || was.name === p.schedule_name)) return was.check;
     clearTimeout(policyFormWait);
     const now = policyFormSaid = { key, name: p.schedule_name, asked: Boolean(was), check: null };
     if (!was || policyFormProblem({ ...p, schedule_name: 'any' })) return null;
     policyFormWait = setTimeout(async () => {
         const check = await policyCheck({ kind: 'save', id: currentScheduleId || null, policy: { ...p, schedule_name: p.schedule_name || 'This policy' } });
-        if (policyFormSaid !== now || !check || !check.said) return;
-        now.check = check;
+        if (!check || !check.said) return;
+        now.check = check; // no answer to older hours or another form is drawn: these have their own
         updateFormFields();
     }, 400);
     return null;

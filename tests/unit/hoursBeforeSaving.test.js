@@ -66,6 +66,9 @@ test('a Stop policy of one date says what is left of the day, and a higher Activ
     // the other way round: a Stop of that day that stands above a new Active policy
     const exam = onDate('2026-12-31', { id: 6, schedule_name: 'Exam', action: 'stop', start_time: '14:00', end_time: '15:00' });
     assert.equal(says([exam], onDate('2026-12-31', { start_time: '13:00', end_time: '16:00' })).replace(/ The kiosk is then closed .*$/, ''), 'On Thu, 31 Dec the kiosk is then open from 1:00 pm to 2:00 pm and from 3:00 pm to 4:00 pm. Higher policies still win where they overlap: "Exam".');
+    // a Stop that stands under an Active policy with the same hours closes nothing
+    const under = { ...noon, id: 5 }, whole = { ...event, start_time: '12:00', end_time: '14:00' };
+    assert.equal(says([whole, under, NORMAL], under, { id: 5 }), 'On Thu, 31 Dec the kiosk is then open from 6:00 am to 6:00 pm. Higher policies still win where they overlap: "Event".');
     // it began at 8:00 am and closes the kiosk at once
     assert.match(says([NORMAL], onDate('2026-12-30', { action: 'stop', start_time: '08:00', end_time: '12:00' })), /This closes the kiosk now\.$/);
 });
@@ -76,6 +79,11 @@ test('a policy over midnight is followed to its end, on the last day of the year
     assert.equal(says([policy({ id: 1, schedule_type: 'weekly', days_of_week: '2' })], party), FORM);
     // the hours of the day after it are not part of that day
     assert.deepEqual(check([policy({ id: 1, schedule_name: 'Early', start_time: '01:00', end_time: '09:00' })], party).said.day, { open: [{ from: '01:00', to: '09:00' }, { from: '20:00', to: '02:00', next: true }], also: ['Early'], as: false });
+    // a Stop at midnight cuts it, and what comes after that is the next day
+    const clean = policy({ id: 2, schedule_name: 'Clean', action: 'stop', start_time: '23:00', end_time: '01:00' });
+    assert.deepEqual(draftCheck.check({ kind: 'save', id: 3, policy: party }, { now: NOW, work: { env: {}, readMode: () => 'auto', readClosed: () => null }, saved: [clean, { ...party, id: 3 }] }).said.day.open, [{ from: '20:00', to: '23:00' }]);
+    // every night: the hours after midnight are its own, and not those of somebody else
+    assert.deepEqual(check([], policy({ start_time: '20:00', end_time: '02:00' })).said.wider, []);
     // yesterday, and still running at 1:00 am
     const night = { ...party, specific_date: '2026-12-29' };
     assert.equal(check([NORMAL], night, { now: new Date(2026, 11, 30, 1) }).said.over, undefined);
@@ -105,6 +113,9 @@ test('every day, weeks and months: only the days of the next 7 that change', () 
     assert.equal(says([NORMAL], policy({ schedule_type: 'weekly', days_of_week: '7,1', end_time: '20:00' })), `${FORM} "Normal hours" also covers these days. For shorter hours, add a Stop policy for the rest. Changed in the next 7 days: Sat, 2 Jan 2027 to Sun, 3 Jan 2027 open from 6:00 am to 8:00 pm.`);
     assert.equal(says([NORMAL], stop({ schedule_type: 'weekly', days_of_week: '5' })), `${FORM} Changed in the next 7 days: Thu, 31 Dec closed all day.`);
     assert.equal(says([NORMAL], policy({ schedule_type: 'monthly', months: '6' })), `${FORM} The open hours of the next 7 days stay as they are.`);
+    // two days that are the same, with one between them that does not change
+    assert.deepEqual(check([NORMAL], policy({ schedule_type: 'weekly', days_of_week: '5,7', end_time: '20:00' })).said.days.map((d) => [d.from, d.to]), [['2026-12-31', '2026-12-31'], ['2027-01-02', '2027-01-02']]);
+    assert.equal(says([NORMAL], policy({ is_active: false, end_time: '20:00' })), FORM, 'a disabled one changes no day');
     // the first policy: until now the kiosk was open day and night
     assert.equal(says([], policy({ schedule_type: 'weekly', days_of_week: '4,2' })), `${FORM} Changed in the next 7 days: Wed, 30 Dec open from 8:00 am to 6:00 pm, then Thu, 31 Dec to Sun, 3 Jan 2027 closed all day, then Mon, 4 Jan 2027 open from 8:00 am to 6:00 pm, then Tue, 5 Jan 2027 closed all day.`);
     // hours of today that are over already change nothing today
@@ -132,9 +143,14 @@ test('exactly 7 days are not more than 7 days, and a time that was closed before
     const shut = (count) => check([...Array.from({ length: count - 1 }, (_, i) => day(i + 4)), ALL], day(count + 3)).said.shut;
     assert.equal(shut(7), null);
     assert.deepEqual(shut(8), { from: new Date(2027, 0, 4).toISOString(), until: new Date(2027, 0, 12).toISOString() });
+    // 7 days and 2 hours hold only 6 whole days
+    const two = [NORMAL, onDate('2027-01-13', { id: 2, start_time: '20:00', end_time: '21:00' })];
+    assert.deepEqual(check(two, onDate('2027-01-06'), { id: 1 }).said.shut, { from: new Date(2027, 0, 6, 18).toISOString(), until: new Date(2027, 0, 13, 20).toISOString() });
     // January was closed already: other hours for the rest of the year change nothing about that
     const january = stop({ id: 2, schedule_type: 'monthly', months: '1' });
     for (const over of [{ end_time: '17:30' }, { end_time: '19:00' }, { start_time: '10:00', end_time: '12:00' }]) assert.equal(check([january, NORMAL], { ...NORMAL, ...over }, { id: 1 }).said.shut, null);
+    // a second month is told, behind the one that is no news
+    assert.deepEqual(check([january, NORMAL], stop({ schedule_type: 'monthly', months: '3' })).said.shut, { from: new Date(2027, 1, 28, 18).toISOString(), until: new Date(2027, 3, 1, 6).toISOString() });
     // one day more at its end, and one Monday of a kiosk that is only open on Mondays
     assert.equal(check([january, NORMAL], onDate('2027-02-01', { action: 'stop', all_day: true })).said.shut.until, new Date(2027, 1, 2, 6).toISOString());
     assert.deepEqual(check([policy({ id: 1, schedule_type: 'weekly', days_of_week: '2' })], onDate('2027-01-11', { action: 'stop', all_day: true })).said.shut, { from: new Date(2027, 0, 4, 18).toISOString(), until: new Date(2027, 0, 18, 8).toISOString() });
@@ -163,6 +179,8 @@ test('manual mode and an automation that is off are said, and an unknown mode is
     assert.match(says([NORMAL], p, { mode: 'unknown' }), /\. The mode is not known, so this counts only once automatic mode is on\.$/);
     for (const KIOSK_AUTOMATION of ['off', 'dry-run']) assert.equal(says([NORMAL], p, { env: { KIOSK_AUTOMATION } }), `${FORM} The automation is off or in a dry run on this PC, so no policy counts here now.`);
     // a disabled policy keeps its own sentence
+    const higher = onDate('2026-12-31', { id: 8, schedule_name: 'Higher', action: 'stop', start_time: '14:00', end_time: '15:00' });
+    assert.equal(says([higher, NORMAL], { ...p, is_active: false }), FORM);
     assert.equal(says([NORMAL], { ...p, is_active: false }, { mode: 'manual' }), FORM);
 });
 // <Jun Kai end>
