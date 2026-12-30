@@ -233,6 +233,14 @@ const dashboardWidgets = (function () {
             return lines * 17 <= height && Math.max(...wide) <= width;
         });
     }
+    // A number and the first of these notes that stands whole under it, in two lines at most, so that the line of the days keeps its room.
+    // Down to 2 px above the edge of the card: in the narrowest one two lines only have room under a smaller number. A bold part of a
+    // note takes up to 3 px more
+    function numberAndNote(it, box, n, notes) {
+        const wide = (box.w - 34) * (it.size === 'S' ? 1 : 0.42) - 3, fits = (number) => noteThatFits(notes, wide, Math.min(34, box.h - 57 - number));
+        const under = fits(41), note = under || fits(31);
+        return [under || !note ? value(n) : '<div class="wg-value is-word">' + num(n) + '</div>', note];
+    }
     // The rows of Needs you. In a large card (roomy) a title may take two lines, which makes only its own row higher. The count in the
     // title says how many need somebody, so a line says how many of them have no row. A lower card says it when that costs no row
     function needsRows(box, rows, roomy) {
@@ -448,24 +456,22 @@ const dashboardWidgets = (function () {
                 const notes = !today && stats.kioskNotOpenedYet === true ? ['the kiosk has not opened yet today', 'not opened yet today']
                     : !Number.isInteger(byNow) ? [] : stats.feedbackYesterday === 0 ? ['feedback, none yesterday']
                     : [(more > 0 ? '▲ ' + num(more) + ' more than' : more < 0 ? '▼ ' + num(-more) + ' fewer than' : 'the same as') + ' by this time yesterday', num(byNow) + ' by now yesterday'];
-                // in two lines, so the line of the week keeps its room. The number is bold, which takes some pixels. Down to 2 px above the edge
-                // of the card: in the narrowest one two lines only have room under a smaller number
-                const wide = (box.w - 34) * (it.size === 'S' ? 1 : 0.42) - 3, fits = (number) => noteThatFits(notes, wide, Math.min(34, box.h - 57 - number));
-                const under = fits(41), beside = under || fits(31), head = under || !beside ? value(today) : '<div class="wg-value is-word">' + num(today) + '</div>';
-                const note = (beside || 'feedback').replace(/^([▲▼]) [\d,]+/, (n, way) => '<b class="wg-' + (way === '▲' ? 'up' : 'down') + '">' + n + '</b>');
+                const [head, fitting] = numberAndNote(it, box, today, notes);
+                const note = (fitting || 'feedback').replace(/^([▲▼]) [\d,]+/, (n, way) => '<b class="wg-' + (way === '▲' ? 'up' : 'down') + '">' + n + '</b>');
                 return stat(it.size, head, note, week.length >= 2 ? line(week, 0, false, trendTips(weekData)) : '');
             }
         },
         month: {
             icon: 'calendar', tone: 'blue', page: 'feedback-data', needs: () => ['stats', 'trends:month'],
-            render: (it) => {
+            render: (it, box) => {
                 const state = waiting('stats');
                 if (state) return instead(state, 'The feedback numbers');
-                const stats = got('stats').value, now = sgtNow();
+                const stats = got('stats').value, now = sgtNow(), said = 'feedback in ' + MONTHS[now.getUTCMonth()];
                 // the last 30 days end with today: the days of this month are the last ones of them
                 const monthData = got('trends:month').status === 'ok' ? got('trends:month').value : null;
                 const days = monthData ? trendValues(monthData).slice(-now.getUTCDate()) : [];
-                return stat(it.size, value(stats.feedbackThisMonth ?? stats.feedbackSubmissions), 'feedback in ' + MONTHS[now.getUTCMonth()], days.length >= 2 ? line(days, 0, false, trendTips(monthData).slice(-days.length)) : '');
+                const [head, note] = numberAndNote(it, box, stats.feedbackThisMonth ?? stats.feedbackSubmissions, [said]);
+                return stat(it.size, head, note || said, days.length >= 2 ? line(days, 0, false, trendTips(monthData).slice(-days.length)) : '');
             }
         },
         trends: {

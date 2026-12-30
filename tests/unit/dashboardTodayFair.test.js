@@ -19,7 +19,7 @@ async function widget(stats, days = [5, 40, 12]) {
     });
     vm.runInContext(code + '\nthis.widgets = dashboardWidgets;', context);
     await context.widgets.load(['stats', 'trends:week']);
-    return (side = 170, size = 'S') => context.widgets.html({ type: 'today', size }, { w: size === 'S' ? side : 2 * side + 16, h: side }, 'Feedback today');
+    return (side = 170, size = 'S', type = 'today') => context.widgets.html({ type, size }, { w: size === 'S' ? side : 2 * side + 16, h: side }, 'Feedback today');
 }
 const noteOf = (html) => /<div class="wg-note">(.*?)<\/div>/.exec(html)[1];
 const note = async (stats, ...at) => noteOf((await widget(stats))(...at));
@@ -67,6 +67,14 @@ test('the note stands whole in its card from a window of 320 px on, and always s
             seen.add(text);
             if (high < 40) small.add(side);
         }
+    }
+    // This month beside it stands whole too
+    const month = await widget(day(12, 9));
+    for (let side = 122; side <= 254; side++) for (const size of ['S', 'M']) {
+        const drawn = month(side, size, 'month'), room = size === 'S' ? side - 34 : (2 * side - 18) * 0.42, high = drawn.includes('is-word') ? 30.6 : 40.8;
+        assert.match(noteOf(drawn), /^feedback in \w+$/);
+        assert.ok(side - 49 - high - 5 - linesOf(noteOf(drawn), room) * 16.875 >= 2, `This month ${size} ${side}`);
+        assert.equal(high < 40, linesOf(noteOf(drawn), room - 3) > 1 && side < 132, 'as large as Feedback today');
     }
     assert.ok(seen.has('9 by now yesterday') && seen.has('not opened yet today'), 'the short ones were needed');
     assert.deepEqual([Math.min(...small), Math.max(...small)], [122, 131], 'the number is only smaller in the narrowest cards');
