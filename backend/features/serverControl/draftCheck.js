@@ -106,7 +106,7 @@ function dateOf(was, list, policy, day, now) {
     const [first, told] = dayOf(list, policy, day), midnight = dayAt(day, 1), end = dayAt(day, 2), over = now >= midnight;
     if (policies.windowOn(policy, day).endAt <= midnight) return first;
     const later = (a, b) => new Date(Math.max(a, b)), changes = (from, to) => from < to && JSON.stringify(openFrom(was, from, to)) !== JSON.stringify(openFrom(list, from, to));
-    const next = changes(later(told, now), end);
+    const next = changes(told, end);
     if (over || (next && !changes(later(day, now), midnight))) return dayOf(list, policy, midnight)[0];
     return next ? { ...first, next: { date: policies.localYmd(midnight), open: openOn(list, midnight, end) } } : first;
 }

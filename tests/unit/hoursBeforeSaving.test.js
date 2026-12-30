@@ -112,6 +112,8 @@ test('a Stop of one date over midnight tells the morning after, and the day itse
     assert.equal(says([NORMAL, late], night, from(1)), 'On Fri, 1 Jan the kiosk is then open from 10:00 am to 6:00 pm and from 8:00 pm to 10:00 pm.');
     assert.equal(says([NORMAL, late], night, { now: new Date(2026, 11, 31, 22, 30) }), 'On Fri, 1 Jan 2027 the kiosk is then open from 10:00 am to 6:00 pm and from 8:00 pm to 10:00 pm.');
     assert.match(says([NORMAL], onDate('2026-12-31', { start_time: '20:00', end_time: '02:00' }), from(1)), /^On Fri, 1 Jan the kiosk is then open from 12:00 am to 2:00 am and from 6:00 am to 6:00 pm\. "Normal hours" also covers this day\. /);
+    // the holiday was on the day after before: only a policy over midnight tells two days
+    assert.equal(says([stop({ id: 7, schedule_type: 'specific_date', specific_date: '2027-01-01' }), NORMAL], stop({ schedule_type: 'specific_date', specific_date: '2026-12-31' }), { id: 7 }), 'On Thu, 31 Dec the kiosk is then closed all day.');
     // all day is not over midnight, and neither is a policy that ends at midnight
     assert.equal(says([NORMAL], onDate('2026-12-31', { action: 'stop', start_time: '20:00', end_time: '00:00' })), 'On Thu, 31 Dec the kiosk is then open from 6:00 am to 6:00 pm.');
 });
@@ -194,6 +196,12 @@ test('exactly 7 days are not more than 7 days, and a time that was closed before
     assert.equal(check([january, NORMAL], onDate('2027-02-01', { action: 'stop', all_day: true })).said.shut.until, new Date(2027, 1, 2, 6).toISOString());
     assert.deepEqual(check([policy({ id: 1, schedule_type: 'weekly', days_of_week: '2' })], onDate('2027-01-11', { action: 'stop', all_day: true })).said.shut, { from: new Date(2027, 0, 4, 18).toISOString(), until: new Date(2027, 0, 18, 8).toISOString() });
     assert.equal(check([january, NORMAL], onDate('2027-03-01', { start_time: '06:00', end_time: '20:00' })).said.shut, null);
+    // it begins on the last of the 400 days that are looked at, and one day later
+    const holiday = (d) => stop({ id: 20 + d, schedule_type: 'specific_date', specific_date: `2028-02-0${d}` }), far = (d) => check([...[1, 2, 3, 4, 5, 6, 7].map(holiday), NORMAL], holiday(8), { now: new Date(2026, 11, d, 9) }).said.shut;
+    assert.deepEqual([far(28), far(27)], [{ from: new Date(2028, 0, 31, 18).toISOString(), until: new Date(2028, 1, 9, 6).toISOString() }, null]);
+    // the visit in 410 days is moved to the next months: what comes after the other one is closed for longer than before
+    const visits = [onDate('2027-07-18', { id: 1 }), onDate('2028-02-13', { id: 2 })];
+    assert.deepEqual(check(visits, onDate('2027-04-09'), { id: 2 }).said.shut, { from: new Date(2027, 6, 18, 18).toISOString(), until: null });
 });
 
 // The whole calendar, without a limit that the check has: every closed time from `now` on, and the first long one in the next 400 days that is news

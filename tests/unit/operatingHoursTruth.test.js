@@ -431,7 +431,7 @@ function pageOf(who) {
     const page = vm.createContext({
         console: { log() {}, warn() {}, error() {} }, Date, URLSearchParams, setTimeout: (work) => { work(); }, clearTimeout() {}, setInterval: (work, ms) => { timers.push([ms, work]); }, clearInterval() {}, localStorage: { getItem: () => null, setItem() {} }, sessionStorage: { getItem: () => who },
         document: { addEventListener() {}, activeElement: null, getElementById: (id) => (html.includes(`id="${id}"`) ? (elements[id] ??= element(id)) : null), querySelectorAll: group, querySelector: (rule) => { if (rule.startsWith('dialog')) return seen.shown || null; const slot = /data-slot="([^"]+)"/.exec(rule); return slot ? Object.values(elements).map((box) => box.slot(slot[1])).find(Boolean) || null : rule === '#schedule-modal .modal-submit-btn' ? button : group(rule)[0] || null; } },
-        uiConfirm: async (options) => { seen.windows.push(options); seen.shown = true; const yes = await (seen.answer ? seen.answer(options) : true); seen.shown = false; return yes; }, uiAlert: async (options) => { seen.windows.push(options); return true; },
+        uiConfirm: async (options) => { seen.windows.push(options); seen.shown = true; const yes = await (seen.answer ? seen.answer(options) : seen.windows.length < 20); seen.shown = false; return yes; }, uiAlert: async (options) => { seen.windows.push(options); return true; },
         uiPill: (tone, words) => words, uiIcon: () => '', escapeHtmlSafe: String, uiFileProblem(id, words) { page.document.getElementById(id).textContent = words || ''; },
         fetch: async (url, options = {}) => {
             const [route, search] = url.replace('/api/admin', '').split('?');
@@ -791,6 +791,9 @@ test('page: a long closed time is asked about once, however long the question is
     assert.deepEqual(await questions({ now: moment(31, 20, 59) }, january, 3), [closed('today 9:00 pm')], 'it closes while the question is read');
     assert.deepEqual(await questions({ now: moment(30, 23, 59) }, january, 3), [closed('tomorrow 9:00 pm')], 'over midnight');
     assert.deepEqual(await questions({ now: moment(31, 20, 59) }, january, 8 * 60), [closed('today 9:00 pm')], 'the window stood open all night');
+    // a kiosk that is open at night: by now the same Stop also closes it on the visitors
+    const house = policy(1, 'Open house', { all_day: true, start_time: '00:00', end_time: '00:00' }), night = await questions({ list: [house], now: moment(31, 23, 59) }, january, 3);
+    assert.deepEqual(night.map((text) => text.split('\n')[0]), [closed('tomorrow 12:00 am', 'Mon, 1 Feb 12:00 am'), 'This closes the kiosk now. "Holidays" decides this moment. It opens again Mon, 1 Feb 12:00 am.']);
     // 7 days and 1 minute, and 2 minutes later it is not long any more
     const most = policy(1, 'Most', { schedule_type: 'monthly', months: '1,2,3,4,5,6,7,8,9,10,11' }), last = policy(2, 'Last', { schedule_type: 'specific_date', specific_date: '2026-12-31' });
     assert.deepEqual(await questions({ list: [last, most], now: moment(25, 7, 59) }, (a) => { a.page.editSchedule(2); typeIn(a, { 'specific-date': '2027-01-05' }); }, 2), ['The kiosk is then closed for 7 days in a row, from now to Fri, 1 Jan 8:00 am.']);
