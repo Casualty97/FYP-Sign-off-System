@@ -18,7 +18,7 @@ const page = { focused: null }; // what has the keyboard
 class Part {
     constructor(name = '') { Object.assign(this, { name, dataset: {}, parts: {}, rows: {}, on: {}, marks: new Set(), attributes: {}, html: '', drawn: 0, hidden: false, scrollTop: 0, textContent: '', value: '', offsetWidth: 0, offsetHeight: 0, clientWidth: 1100, isConnected: true, parent: null, children: [] }); }
     style = { setProperty() {} };
-    classList = { add: (c) => this.marks.add(c), remove: (c) => this.marks.delete(c), contains: (c) => this.marks.has(c), toggle: (c, on) => (on ? this.marks.add(c) : this.marks.delete(c)) };
+    classList = { add: (c) => this.marks.add(c), remove: (c) => this.marks.delete(c), contains: (c) => this.marks.has(c) || c === this.className, toggle: (c, on) => (on ? this.marks.add(c) : this.marks.delete(c)) };
     get isWidget() { return this.className === 'wg'; }
     // what stood in it before is gone, and with it the keyboard. The buttons of the new text can be pressed
     set innerHTML(html) {

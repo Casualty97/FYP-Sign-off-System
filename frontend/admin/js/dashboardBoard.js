@@ -21,7 +21,7 @@ const dashboardBoard = (function () {
     const empty = document.getElementById('wg-empty'), failed = document.getElementById('wg-error');
     const gallery = document.getElementById('wg-gallery'), tiles = document.getElementById('wg-tiles');
     const cats = document.getElementById('wg-cats'), search = document.getElementById('wg-search');
-    const toastEl = document.getElementById('wg-toast'), spoken = document.getElementById('wg-live');
+    const toastEl = document.getElementById('wg-toast'), moveEl = document.getElementById('wg-move'), spoken = document.getElementById('wg-live');
 
     // ---------- state ----------
     const live = new Map();   // widget id -> its element, its springs and its place
@@ -204,8 +204,16 @@ const dashboardBoard = (function () {
             if (!st.box || st.box.w !== st.slot.w || st.box.h !== st.slot.h) { st.box = { w: st.slot.w, h: st.slot.h }; draw(st); }
         });
         board.style.height = (p.rows ? p.rows * (m.cell + GAP) - GAP : 0) + 'px';
+        sayPlaces();
         kick();
         return true;
+    }
+    // in edit mode a screen reader hears where a widget stands and how it moves
+    function sayPlaces() {
+        items.forEach((it, i) => {
+            const st = live.get(it.id);
+            if (st) st.el.setAttribute('aria-label', types[it.type].name + ' widget' + (editing ? ', place ' + (i + 1) + ' of ' + items.length + '. Move it with the arrow keys.' : ''));
+        });
     }
     // the widgets come in one after another the first time the board is on screen
     function enter() {
@@ -322,6 +330,7 @@ const dashboardBoard = (function () {
         drag = { st: st, gx: p.x - st.sp.x.v, gy: p.y - st.sp.y.v, e: e, trail: [], pid: press.pid, began: began, order: order() };
         press = null;
         closeMenu();
+        endMove();
         st.hold = { x: true, y: true };
         st.onRest = null;
         st.sp.s.t = 1.045;
@@ -368,10 +377,86 @@ const dashboardBoard = (function () {
         st.el.classList.add('is-dropping');
         st.onRest = () => { st.el.classList.remove('is-dropping'); feel(st, 0.42, 1); };
         relayout();
-        if (moved) saveSoon();
+        if (moved) { tabOrder(st); saveSoon(); }
         // A click with a slip of the hand moved nothing, so edit mode ends again. The click event that follows still finds edit mode on and opens nothing
         else if (began) setTimeout(exitEdit);
     }
+
+    // ---------- move without dragging ----------
+    // In edit mode the arrow keys move the widget that has the keyboard. "Move widget" in its menu opens a bar with the same
+    // four arrows, for a finger or a mouse. A step gives the order that a drag to that place gives (dashboardPack.js)
+    const WAYS = { left: 'to the left', right: 'to the right', up: 'up', down: 'down' }, BACK = { left: 'right', right: 'left', up: 'down', down: 'up' };
+    let moving = null, trail = []; // moving: { st, began } while the bar is open. trail: the steps so far, the arrow back undoes the last one
+    const nameOf = (st) => types[st.it.type].name;
+    const placeOf = (st) => 'place ' + (items.indexOf(st.it) + 1) + ' of ' + items.length;
+    function nextOrder(st, way) {
+        const m = metrics(), last = trail[trail.length - 1];
+        if (!m) return null;
+        return last && last.id === st.id && last.way === BACK[way] && last.after === order() ? last.before : P.step(items, st.id, way, m);
+    }
+    function stepTo(st, way) {
+        if (drag || rs || !items.includes(st.it)) return;
+        const next = nextOrder(st, way), last = trail[trail.length - 1];
+        if (next) {
+            if (last && next === last.before) trail.pop(); else trail.push({ id: st.id, way: way, before: items, after: next.map((it) => it.id).join() });
+            items = next;
+            hideTip();
+            relayout(true); // no slide: the keyboard never waits for one
+            tabOrder(st);
+            inView(st);
+            saveSoon();
+        }
+        spoken.textContent = nameOf(st) + (next ? ' is now at ' + placeOf(st) + '.' : ' cannot go further ' + WAYS[way] + '.');
+        if (moving) startMove(st);
+    }
+    // Tab goes through the widgets in the order they stand. The others are put around this one, because an element that is
+    // moved in the page loses the keyboard
+    function tabOrder(st) {
+        const all = items.map((it) => live.get(it.id).el), at = all.indexOf(st.el);
+        if (Array.from(board.children).filter((el) => all.includes(el)).every((el, i) => el === all[i])) return;
+        st.el.before(...all.slice(0, at));
+        board.append(...all.slice(at + 1));
+    }
+    function startMove(st, began) {
+        const another = !moving || moving.st !== st;
+        if (another) {
+            began = moving ? moving.began : began;
+            endMove();
+            moving = { st: st, began: began };
+            st.el.classList.add('is-moving');
+            moveEl.setAttribute('aria-label', 'Move ' + nameOf(st));
+            moveEl.innerHTML = '<span>Move ' + esc(nameOf(st)) + '</span>' + Object.keys(WAYS).map((way) => '<button type="button" data-way="' + way + '" aria-label="Move ' + WAYS[way] + '">' + icon('arrow', 18) + '</button>').join('') + '<button type="button" data-done="1">Done</button>';
+            moveEl.classList.add('is-on');
+        }
+        moveEl.querySelectorAll('[data-way]').forEach((b) => b.setAttribute('aria-disabled', String(!nextOrder(st, b.dataset.way))));
+        if (another) inView(st);
+    }
+    // done: Done or Escape. Edit mode that was only started for this move ends with it
+    function endMove(done) {
+        if (!moving) return;
+        const { st, began } = moving, had = moveEl.contains(document.activeElement);
+        moving = null;
+        st.el.classList.remove('is-moving');
+        moveEl.classList.remove('is-on');
+        if (had && live.has(st.id)) st.el.focus({ preventScroll: true });
+        if (done && began) exitEdit();
+    }
+    moveEl.addEventListener('click', (e) => {
+        const b = e.target.closest('button');
+        if (!b || !moving) return;
+        if (b.dataset.way) stepTo(moving.st, b.dataset.way); else endMove(true);
+    });
+    // an arrow key on a widget, or on the bar. With Ctrl, Alt, Shift or Cmd it stays the browser's
+    function arrowKey(e) {
+        const way = /^Arrow(Left|Right|Up|Down)$/.test(e.key) && !(e.ctrlKey || e.altKey || e.shiftKey || e.metaKey) ? e.key.slice(5).toLowerCase() : '';
+        if (!way || !editing) return;
+        const own = e.target.classList && e.target.classList.contains('wg') ? live.get(e.target.dataset.id) : null, st = own || (moving && moveEl.contains(e.target) ? moving.st : null);
+        if (!st) return;
+        e.preventDefault(); // the page does not scroll, also not at the edge of the board
+        stepTo(st, way);
+    }
+    board.addEventListener('keydown', arrowKey);
+    moveEl.addEventListener('keydown', arrowKey);
 
     // ---------- resize by the corner ----------
     function startResize(e, st) {
@@ -383,6 +468,7 @@ const dashboardBoard = (function () {
         st.onRest = null;
         st.el.classList.add('is-resizing');
         closeMenu();
+        endMove();
         try { st.el.setPointerCapture(e.pointerId); } catch { /* the pointer is already gone */ }
     }
     function moveResize(e) {
@@ -428,7 +514,7 @@ const dashboardBoard = (function () {
     // from: the frame of the gallery picture the widget flies out of
     function add(type, from) {
         const it = fresh(type);
-        items.push(it);
+        items = items.concat(it);
         const st = mount(it);
         relayout();
         const b = board.getBoundingClientRect();
@@ -461,7 +547,8 @@ const dashboardBoard = (function () {
     }
     // the page jumps, without a slide, to where the place of a widget is in view above the gallery
     function inView(st) {
-        const top = board.getBoundingClientRect().top + st.slot.y - 14, low = top + st.slot.h + 28 - window.innerHeight + (galleryOpen ? gallery.offsetHeight + 14 : 0);
+        const under = galleryOpen ? gallery.offsetHeight + 14 : moving ? moveEl.offsetHeight + 28 : 0;
+        const top = board.getBoundingClientRect().top + st.slot.y - 14, low = top + st.slot.h + 28 - window.innerHeight + under;
         if (top < 0) window.scrollBy(0, top); else if (low > 0) window.scrollBy(0, Math.min(low, top));
     }
     // quiet: no Undo message (the gallery's Added button puts the widget back just as fast). byKeys: the keyboard was on this
@@ -470,7 +557,8 @@ const dashboardBoard = (function () {
         const at = items.indexOf(st.it);
         if (at < 0) return;
         const name = types[st.it.type].name;
-        items.splice(at, 1);
+        if (moving && moving.st === st) endMove();
+        items = items.filter((it) => it !== st.it);
         leave(st);
         relayout();
         saveSoon();
@@ -479,7 +567,7 @@ const dashboardBoard = (function () {
         if (quiet) { spoken.textContent = name + ' removed. ' + onBoard(); return; }
         toast('Removed ' + name, 'Undo', (keys) => {
             if (items.some((i) => i.type === st.it.type)) return;
-            items.splice(Math.min(at, items.length), 0, st.it);
+            items = items.slice(0, at).concat(st.it, items.slice(at));
             if (live.get(st.id) === st) {
                 // still fading out: it turns around
                 st.onRest = null;
@@ -493,6 +581,7 @@ const dashboardBoard = (function () {
                 relayout();
                 arrive(again);
             }
+            tabOrder(live.get(st.id));
             numbers(false);
             saveSoon();
             sync();
@@ -573,6 +662,7 @@ const dashboardBoard = (function () {
         menu.setAttribute('role', 'menu');
         menu.innerHTML = T.sizes.map((size) => '<button type="button" role="menuitem" data-size="' + esc(size) + '"><span class="wg-menu-tick">' + (size === st.it.size ? icon('tick', 15) : '') + '</span>' + SIZE_NAME[size] + '</button>').join('') +
             '<hr><button type="button" role="menuitem" data-act="edit"><span class="wg-menu-tick">' + icon('grid', 15) + '</span>' + (editing ? 'Done' : 'Edit widgets') + '</button>' +
+            (items.length > 1 ? '<button type="button" role="menuitem" data-act="move"><span class="wg-menu-tick">' + icon('grip', 15) + '</span>Move widget</button>' : '') +
             '<button type="button" role="menuitem" class="is-danger" data-act="remove"><span class="wg-menu-tick">' + icon('trash', 15) + '</span>Remove widget</button>';
         document.body.appendChild(menu);
         const w = menu.offsetWidth, h = menu.offsetHeight, right = e.clientX + w > window.innerWidth - 8, low = e.clientY + h > window.innerHeight - 8;
@@ -585,8 +675,18 @@ const dashboardBoard = (function () {
             const byKeys = ev.detail === 0;
             closeMenu();
             if (b.dataset.act === 'remove') { remove(st, false, byKeys); return; }
+            if (b.dataset.act === 'move') {
+                if (!items.includes(st.it)) return;
+                const began = !editing;
+                enterEdit();
+                closeGallery();
+                startMove(st, began);
+                st.el.focus({ preventScroll: true }); // so the arrow keys work straight away
+                spoken.textContent = 'Move ' + nameOf(st) + ' with the arrow keys. Escape ends it.';
+                return;
+            }
             if (b.dataset.size) setSize(st, b.dataset.size);
-            else if (editing) exitEdit(); else enterEdit();
+            else if (editing) exitEdit(); else enterEdit(byKeys);
             if (byKeys && items.includes(st.it)) giveKeyboardTo(st.it);
         });
         // the keyboard reaches the menu too (the menu key or Shift+F10 on a widget); Escape gives the focus back
@@ -596,7 +696,7 @@ const dashboardBoard = (function () {
     window.addEventListener('pointerdown', (e) => { if (menu && !menu.contains(e.target)) closeMenu(); }, true);
 
     // ---------- edit mode and the page header ----------
-    let headSig = '', answerSig = '';
+    let headSig = '', answerSig = '', editKeys = false; // editKeys: the keyboard started edit mode, so the line under the title names the keys
     // what needs somebody now, in one line under the title, whatever widgets are on the board
     function drawAnswer() {
         const a = W.answer(), box = document.getElementById('wg-answer'), sig = JSON.stringify(a);
@@ -623,29 +723,34 @@ const dashboardBoard = (function () {
                 ? '<button type="button" class="ui-btn ui-btn-secondary" id="wg-reset">Reset</button><button type="button" class="ui-btn ui-btn-secondary" id="wg-add">' + icon('plus') + 'Add widgets</button><button type="button" class="ui-btn ui-btn-primary" id="wg-done">Done</button>'
                 : '<button type="button" class="ui-btn ui-btn-secondary wg-refresh" id="dashboard-refresh-btn">' + icon('refresh') + 'Refresh</button><button type="button" class="ui-btn ui-btn-secondary" id="wg-edit">' + icon('grid') + 'Edit widgets</button>';
         }
-        sub.textContent = editing ? 'Drag a widget to move it, pull its corner to resize it, or right click it for more.' : updated || 'Loading...';
+        sub.textContent = editing ? (editKeys ? 'Go to a widget with Tab and move it with the arrow keys. Shift F10 on it opens its menu.' : 'Drag a widget to move it, pull its corner to resize it, or right click it for more.') : updated || 'Loading...';
     }
     head.addEventListener('click', (e) => {
         const b = e.target.closest('button');
         if (!b) return;
-        if (b.id === 'wg-edit') { enterEdit(); document.getElementById('wg-done').focus({ preventScroll: true }); }
+        if (b.id === 'wg-edit') { enterEdit(e.detail === 0); document.getElementById('wg-done').focus({ preventScroll: true }); }
         else if (b.id === 'wg-done') { exitEdit(); document.getElementById('wg-edit').focus({ preventScroll: true }); }
         else if (b.id === 'wg-add') openGallery(e.detail === 0);
         else if (b.id === 'wg-reset') reset();
         else if (b.id === 'dashboard-refresh-btn') refreshDashboard();
     });
-    function enterEdit() {
+    function enterEdit(byKeys) {
         if (editing || !ready) return;
         hideTip();
         editing = true;
+        editKeys = !!byKeys;
+        sayPlaces();
         board.classList.add('wg-editing');
         header();
     }
     function exitEdit() {
         if (!editing) return;
         editing = false;
+        trail = [];
         board.classList.remove('wg-editing');
+        endMove();
         closeGallery();
+        sayPlaces();
         // the buttons of edit mode go: the keyboard goes from one of them to its widget, or to "Edit widgets"
         const at = document.activeElement, own = at && board.contains(at) ? at.closest('.wg') : null, inHead = head.contains(at);
         header();
@@ -655,6 +760,7 @@ const dashboardBoard = (function () {
     // back to the standard board: widgets that stay keep their element, the others leave or come in
     function reset() {
         const keep = {};
+        endMove();
         live.forEach((st) => { if (items.includes(st.it)) keep[st.it.type] = st; });
         items = fromSaved(standard).map((it) => {
             const st = keep[it.type];
@@ -669,13 +775,14 @@ const dashboardBoard = (function () {
         const added = items.filter((it) => !live.has(it.id)).map(mount);
         relayout();
         added.forEach(arrive);
+        if (items.length) tabOrder(live.get(items[0].id));
         kick();
         numbers(false);
         saveSoon();
         sync();
         toast('Back to the standard dashboard');
     }
-    document.getElementById('wg-empty-add').addEventListener('click', (e) => { enterEdit(); openGallery(e.detail === 0); });
+    document.getElementById('wg-empty-add').addEventListener('click', (e) => { enterEdit(e.detail === 0); openGallery(e.detail === 0); });
     document.getElementById('wg-error-retry').addEventListener('click', load);
 
     // ---------- the gallery ----------
@@ -685,6 +792,7 @@ const dashboardBoard = (function () {
     // byKeys: opened with the keyboard, which then goes into the gallery. It would have to pass the whole board to get there
     function openGallery(byKeys) {
         if (galleryOpen || !ready) return;
+        endMove();
         galleryOpen = true;
         place();
         fill();
@@ -925,7 +1033,7 @@ const dashboardBoard = (function () {
     toastEl.addEventListener('focusin', (e) => { if (!toastEl.contains(e.relatedTarget)) toastFrom = e.relatedTarget; toastWait(); });
     toastEl.addEventListener('focusout', () => { if (toastEl.classList.contains('is-on')) setTimeout(toastWait); }); // the new place has the keyboard a moment later
     // F6 goes to the button of a message and back. Escape closes a tip, then the message with the keyboard on it, the menu, the
-    // gallery and edit mode (not while another page or a dialog is open)
+    // bar of a move, the gallery and edit mode (not while another page or a dialog is open)
     window.addEventListener('keydown', (e) => {
         if (!page.classList.contains('active') || document.querySelector('dialog[open]')) return;
         if (e.key === 'F6' && !(e.ctrlKey || e.altKey || e.metaKey || e.shiftKey)) {
@@ -942,7 +1050,8 @@ const dashboardBoard = (function () {
             const st = live.get(menu.dataset.widget);
             closeMenu();
             if (st) st.el.focus({ preventScroll: true });
-        } else if (galleryOpen) closeGallery();
+        } else if (moving) endMove(true);
+        else if (galleryOpen) closeGallery();
         else exitEdit();
     });
     // The board follows its own width: the window, the sidebar and the Dashboard being opened all change it.

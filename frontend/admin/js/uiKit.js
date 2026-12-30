@@ -65,6 +65,7 @@ const UI_ICON_PATHS = {
     stamp: '<path d="M5 22h14"></path><path d="M19.27 13.73A2.5 2.5 0 0 0 17.5 13h-11A2.5 2.5 0 0 0 4 15.5V17a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-1.5c0-.66-.26-1.3-.73-1.77Z"></path><path d="M14 13V8.5C14 7 15 7 15 5a3 3 0 0 0-6 0c0 2 1 2 1 3.5V13"></path>',
     minus: '<line x1="5" y1="12" x2="19" y2="12"></line>',
     tick: '<path d="m5 12 5 5L20 7"></path>',
+    arrow: '<path d="M12 19V5"></path><path d="m6 11 6-6 6 6"></path>',
     // <Jun Kai end>
 };
 
