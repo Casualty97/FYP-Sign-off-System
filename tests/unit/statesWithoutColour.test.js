@@ -60,6 +60,12 @@ test('on a phone of 320 px the sign stands beside the row, so the name "Memory" 
     assert.match(narrow[2], /\.wg-hw-tile \{ position: relative; overflow: visible; \}/); // a tile cuts what stands outside of it
 });
 
+test('the button for more times is high enough for a finger and does not make its line higher', () => {
+    const [, margin, padding] = /margin: -(\d+)px 0; padding: (\d+)px 0; font-size: 13px/.exec(rule('.health-hist-when .ui-link'));
+    assert.ok(19 + 2 * Number(padding) >= 24); // a line of 13 px text is 19 px high
+    assert.equal(margin, padding);
+});
+
 // ---------- the keyboard on a card ----------
 test('a card that is drawn again gives the keyboard back to its button', () => {
     const source = read('js', 'health.js'), focused = [];

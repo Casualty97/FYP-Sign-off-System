@@ -41,7 +41,7 @@ test('in high contrast every state keeps a shape, and a mark that was only a sha
     assert.match(rule(high, 'button:is([aria-pressed="true"], [aria-selected="true"])'), /background: Highlight !important; color: HighlightText !important;/);
     assert.match(rule(high, '.nav-item.active'), /outline: 2px solid CanvasText/);
     // two states never look the same
-    for (const pair of [['.mt-inc', '.mt-inc[data-s="open"]'], ['.mt-res-band', '.mt-res-band[data-s="open"]'], ['.health-h-o, .mt-track b', '.health-h-w, .mt-track b.is-warn'], ['.health-h-u', '.health-h-n'],
+    for (const pair of [['.mt-inc', '.mt-inc[data-s="open"]'], ['.mt-res-band', '.mt-res-band[data-s="open"]'], ['.health-h-o, .mt-track b', '.health-h-w, .mt-track b.is-warn'], ['.health-h-u', '.health-h-n'], ['.wg-pair i, .wg-key i', '.wg-pair i + i, .wg-key span + span i'],
         ['.ui-switch-track', '.ui-switch input:checked + .ui-switch-track'], ['.policy-seg, .policy-swatch', '.policy-seg-stop, .policy-swatch-stop, .policy-swatch-grey']]) {
         const [a, b] = pair.map((selector) => { const found = rule(high, selector); assert.notEqual(found, '', selector); return /\{(.*)\}/.exec(found)[1]; });
         assert.notEqual(a, b, pair.join(' and '));
