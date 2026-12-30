@@ -146,9 +146,9 @@ test('checks in a row go from the first to the last one that failed', () => {
 test('a healthy check between two failed ones makes two times', () => {
     assert.equal(say(day({ down: ['2:32 am', '3:27 am'] })), 'Down at 2:32 am, at 3:27 am.');
 });
-test('two greys side by side: the line names the light one too', () => {
+test('two greys side by side: the line names the faint one too', () => {
     const off = { off: [['yesterday 6:00 pm', '8:00 am']] };
-    assert.equal(say(day({ unknown: ['yesterday 10:32 am to 5:57 pm'].map((t) => t.replace('to ', 'to yesterday ')) }, off)), 'Unknown yesterday 10:32 am to 5:57 pm. Lightest blocks: not checked.');
+    assert.equal(say(day({ unknown: ['yesterday 10:32 am to 5:57 pm'].map((t) => t.replace('to ', 'to yesterday ')) }, off)), 'Unknown yesterday 10:32 am to 5:57 pm. Faintest blocks: not checked.');
     assert.equal(say(day({ down: ['8:12 am'] }, off)), 'Down at 8:12 am.');
 });
 test('nobody knows what was while the PC was off', () => {

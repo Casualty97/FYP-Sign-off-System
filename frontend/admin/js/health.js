@@ -189,9 +189,9 @@ function healthTimes(key, blocks, status) {
     const said = Object.keys(states).filter((state) => of(shown, state).length)
         .map((state) => `<b>${HEALTH_BLOCK_WORD[state]}</b> ${of(shown, state).map((one) => healthStretchWords(one, now, one.still && states[state] === status)).join(', ')}`).join('. ');
     const rest = open && total > sent.length ? ` These are the newest ${sent.length} of ${total} times. The blocks above show every half hour that had one.` : '';
-    // two greys side by side: the line names the light one too
-    const light = blocks.includes('u') && blocks.includes('-') ? ' Lightest blocks: not checked.' : '';
-    return `<p class="health-hist-when">${said}.${light}${rest}${more > 0 ? ` <button type="button" class="ui-link" data-times="${escapeHtmlSafe(key)}" aria-expanded="${open}">${open ? 'Show fewer times' : `${more} more ${more === 1 ? 'time' : 'times'}`}</button>` : ''}</p>`;
+    // two greys side by side: the line names the faint one too (it is the light one on a light page and the dark one on a dark page)
+    const faint = blocks.includes('u') && blocks.includes('-') ? ' Faintest blocks: not checked.' : '';
+    return `<p class="health-hist-when">${said}.${faint}${rest}${more > 0 ? ` <button type="button" class="ui-link" data-times="${escapeHtmlSafe(key)}" aria-expanded="${open}">${open ? 'Show fewer times' : `${more} more ${more === 1 ? 'time' : 'times'}`}</button>` : ''}</p>`;
 }
 
 // Refreshed at most once a minute: the background checks run every few minutes
