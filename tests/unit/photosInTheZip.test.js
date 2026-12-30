@@ -577,7 +577,7 @@ function openWindow(answers) {
     const page = vm.createContext({
         console, Intl, setTimeout: () => 0, clearTimeout() {}, sessionStorage: { getItem: () => null }, escapeHtmlSafe: String, showNotification() {}, window: { addEventListener() {}, matchMedia: () => ({ matches: true }) },
         document: { activeElement: null, addEventListener() {}, getElementById: part, querySelectorAll: () => [] },
-        fetch: async (url, { body }) => { sent.push([url.split('/').pop(), JSON.parse(body)]); return { ok: true, status: 200, json: async () => JSON.parse(JSON.stringify({ success: true, ...answers.shift() })) }; }
+        fetch: async (url, { body }) => { sent.push([url.split('/').pop(), JSON.parse(body)]); const answer = answers.shift(); if (answer instanceof Error) throw answer; return { ok: true, status: 200, json: async () => JSON.parse(JSON.stringify({ success: true, ...answer })) }; }
     });
     vm.runInContext(fs.readFileSync(path.join(__dirname, '../../frontend/admin/js/visitorArchive.js'), 'utf8'), page);
     vm.runInContext("vaData = { settings: { feedback: { enabled: true, keep: { amount: 12, unit: 'months' } }, includePhotos: true }, due: { feedback: { beforeDay: '2021-01-01' } } }; vaOpenDialog = () => {};", page);
@@ -632,7 +632,22 @@ test('the window before an archive promises no delete while a photo cannot be re
     assert.deepEqual(seen(), { header: DELETES, line: '3 records will be saved to a zip file, checked, then deleted from the database.', photos: '2 kept in the zip (128 B), 1 already missing', tree: seen().tree, off: false, why: null });
     assert.equal(page.document.activeElement.id, 'va-run-password');
     // a run that is shown in this window has no such line
-    vm.runInContext(`vaPhotoProblem = ${JSON.stringify(HELD)}; vaSetArchiveMode('live')`, page);
+    vm.runInContext(`vaPhotoProblem = ${JSON.stringify(HELD)}; vaRenderBlocked()`, page);
+    assert.equal(seen().why, HELD);
+    page.vaSetArchiveMode('result');
     assert.equal(seen().why, null);
+
+    // a server that does not answer Check again: the reason and the button stay, so somebody can look again
+    const later = openWindow([held, new Error('no answer'), held]);
+    later.page.vaOpenArchive();
+    await later.count();
+    later.part('va-run-again').focus();
+    await later.count();
+    assert.deepEqual([later.seen().header, later.seen().line, later.seen().off, later.seen().why, later.page.document.activeElement.id], [stopped.header, 'Could not count the records: The server did not answer. Check that it is running.', true, HELD, 'va-run-again']);
+    // no type of record is chosen: then nobody has looked for a photo
+    for (const id of ['va-run-feedback', 'va-run-lostfound']) later.part(id).checked = false;
+    later.page.vaArchiveFormChanged({ target: later.part('va-run-feedback') });
+    await later.count();
+    assert.deepEqual([later.seen().header, later.seen().off, later.seen().why], [DELETES, true, null]);
 });
 // <Jun Kai end>

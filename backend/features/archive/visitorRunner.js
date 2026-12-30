@@ -311,7 +311,7 @@ async function runJob(job) {
     // a photo that nobody could read has no copy, so its record stays, and with it all the others: they are one delete. The run ends
     // before the zip, because the automatic archive tries again by itself and would leave a whole zip each time
     const unread = files.unreadText(job.selection.unreadPhotos);
-    if (job.deleteAfter && unread) return finishRun(job, 'failed', `${NOTHING_DONE} ${unread}`, { file_state: 'none' });
+    if (job.deleteAfter && unread) return finishRun(job, 'failed', `${NOTHING_DONE} ${unread}`);
     try {
         await writeAndCheck(job);
     } catch (error) {

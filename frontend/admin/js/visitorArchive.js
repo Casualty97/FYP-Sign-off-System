@@ -1556,7 +1556,7 @@ function vaRunUpdateForm() {
 
 // <Jun Kai start>
 // A photo that cannot be read would have no copy, so an archive that deletes does not start while that is so. This is the sentence of
-// the server about it ('' when every photo can be read). It stays while the window counts again, so nothing moves under the pointer
+// the server about it ('' when every photo can be read). It stays while the window counts again, and when that count fails, so nothing moves under the pointer
 let vaPhotoProblem = '';
 const vaCannotDelete = () => (document.getElementById('va-run-delete').checked ? vaPhotoProblem : '');
 
@@ -1643,8 +1643,6 @@ function vaPreviewMessage(text, isError) {
     vaSetText('va-run-preview-text', text);
     document.getElementById('va-run-summary').hidden = true;
     vaRenderPhotosNote();
-    vaPhotoProblem = '';
-    vaRenderBlocked();
 }
 
 async function vaRunPreview() {
@@ -1652,6 +1650,8 @@ async function vaRunPreview() {
     const problem = vaCriteriaProblem(criteria);
     if (problem) {
         vaPreviewMessage(problem);
+        vaPhotoProblem = ''; // <Jun Kai/> nobody looked for these photos
+        vaRenderBlocked(); // <Jun Kai/>
         // the message points at the record types and dates, so they are shown
         document.getElementById('va-run-change').open = true;
         return;
