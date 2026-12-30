@@ -36,12 +36,38 @@ async function lastDays(days, now = Date.now()) {
 // The two lines of a day under a curve: "Fri" and "Dec 26"
 const label = (date) => [{ weekday: 'short' }, { month: 'short', day: 'numeric' }].map((part) => new Date(date).toLocaleDateString('en-US', { timeZone: 'UTC', ...part })).join('\n');
 
-// Today, this week from Monday on, and this month
-async function totals(now = Date.now()) {
+// How many of yesterday's were made up to this time of day, to compare today with. null when that cannot be said: the question
+// failed, or feedback of yesterday was deleted, because of that only the day is kept and not the time
+const SO_FAR = 'SELECT COUNT(*) AS n FROM feedback WHERE is_active = 1 AND created_at >= ? AND created_at < ?';
+const GONE = "SELECT COALESCE(SUM(record_count), 0) FROM deleted_record_counts WHERE kind = 'feedback' AND record_day = ?";
+async function yesterdayByNow(now = Date.now()) {
+    const start = Math.floor((now + SGT_MS) / DAY_MS) * DAY_MS - DAY_MS, bounds = [new Date(start - SGT_MS), new Date(now - DAY_MS)];
+    const ask = async (sql, params) => (await db.pool.promise().query(sql, params))[0][0];
+    try {
+        const row = await ask(`SELECT (${SO_FAR}) AS n, (${GONE}) AS gone`, [...bounds, new Date(start).toISOString().slice(0, 10)]).catch((error) => {
+            if (error.code !== 'ER_NO_SUCH_TABLE') throw error;
+            return ask(SO_FAR, bounds);
+        });
+        return Number(row.gone || 0) > 0 ? null : Number(row.n);
+    } catch (error) {
+        console.error('⚠️ Could not count the sign offs of yesterday up to this time:', error.message);
+        return null; // the numbers of today do not wait for a comparison
+    }
+}
+
+// what the question gives, or null when it takes longer than this
+async function inTime(question, ms) {
+    let timer;
+    const late = new Promise((done) => { timer = setTimeout(done, ms, null); });
+    try { return await Promise.race([question, late]); } finally { clearTimeout(timer); }
+}
+
+// Today, this week from Monday on, and this month. Yesterday whole and up to this time of day, for which the others wait 1.5 s at most
+async function totals(now = Date.now(), wait = 1500) {
     const list = await lastDays(31, now), today = list.at(-1);
     const sum = (days) => days.reduce((n, day) => n + day.feedback, 0);
     const sinceMonday = (new Date(today.date).getUTCDay() + 6) % 7 + 1;
-    return { today: today.feedback, week: sum(list.slice(-sinceMonday)), month: sum(list.filter((day) => day.date.slice(0, 7) === today.date.slice(0, 7))) };
+    return { yesterday: list.at(-2).feedback, yesterdayByNow: await inTime(yesterdayByNow(now), wait), today: today.feedback, week: sum(list.slice(-sinceMonday)), month: sum(list.filter((day) => day.date.slice(0, 7) === today.date.slice(0, 7))) };
 }
 
 module.exports = { lastDays, totals, label };

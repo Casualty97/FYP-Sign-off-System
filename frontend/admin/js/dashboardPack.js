@@ -72,6 +72,29 @@ const dashboardPack = (function () {
         return best < 0 ? null : rest.slice(0, best).concat(held, rest.slice(best));
     }
 
-    return { SIZES: SIZES, GAP: GAP, metrics: metrics, pack: pack, px: px, reorder: reorder };
+    // One place to the left, right, up or down with an arrow key: the nearest place in that direction that another place in
+    // the order gives. Beside a widget only a place in the same rows counts, above and under it one in the same columns comes
+    // first. The new order is the one of a drag to there (reorder), or null when there is none.
+    function step(list, id, way, m) {
+        const at = list.findIndex((it) => it.id === id);
+        if (at < 0) return null;
+        const held = list[at], rest = list.filter((it) => it.id !== id), here = pack(list, m.cols).slots.get(id);
+        const flat = way === 'left' || way === 'right', on = way === 'right' || way === 'down' ? 1 : -1;
+        // how far two places are apart along one side, 0 when they share a column or a row
+        const apart = (a, long, b, wide) => Math.max(0, b - (a + long - 1), a - (b + wide - 1));
+        let best = null, bestFar = Infinity;
+        for (let k = 0; k <= rest.length; k++) {
+            const slot = pack(rest.slice(0, k).concat(held, rest.slice(k)), m.cols).slots.get(id);
+            const ahead = on * (flat ? slot.c - here.c : slot.r - here.r), aside = flat ? apart(here.r, here.h, slot.r, slot.h) : apart(here.c, here.w, slot.c, slot.w);
+            if (ahead <= 0 || (flat && aside)) continue;
+            const shift = Math.abs(flat ? slot.r - here.r : slot.c - here.c), far = (aside ? 10000 : 0) + ahead * 100 + shift;
+            if (far < bestFar) { bestFar = far; best = slot; }
+        }
+        if (!best) return null;
+        const to = px(best, m);
+        return reorder(list, id, to.x + to.w / 2, to.y + to.h / 2, m);
+    }
+
+    return { SIZES: SIZES, GAP: GAP, metrics: metrics, pack: pack, px: px, reorder: reorder, step: step };
 }());
 // <Jun Kai end>

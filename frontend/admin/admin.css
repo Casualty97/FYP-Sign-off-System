@@ -10183,6 +10183,8 @@ html[data-theme="dark"] {
 .wg-board:not(.wg-editing) .wg.is-pressed .wg-inner { transform: scale(0.975); transition-duration: 0.09s; }
 .wg:focus-visible .wg-inner { outline: 2px solid var(--l3-focus); outline-offset: 2px; }
 .wg.is-dragging, .wg.is-resizing { z-index: 30; }
+.wg.is-moving { z-index: 20; }
+.wg.is-moving .wg-inner { outline: 2px solid var(--l3-focus); outline-offset: 2px; }
 .wg.is-dragging .wg-inner, .wg.is-resizing .wg-inner { background: var(--theme-card-bg); box-shadow: var(--wg-lift); cursor: grabbing; }
 .wg.is-dropping { z-index: 29; }
 .wg.is-flying { z-index: 80; }
@@ -10245,6 +10247,9 @@ html[data-theme="dark"] {
 /* on the light page the plain amber was too pale to read on its own tint */
 html:not([data-theme="dark"]) .wg-tag.is-amber { color: color-mix(in srgb, var(--wg-amber) 58%, var(--wg-ink)); }
 .wg-tag.is-red { background: color-mix(in srgb, var(--wg-red) 14%, transparent); color: var(--wg-red); }
+/* the plain green and red too: there they take the words of the kit's pills (.ui-pill-ok and .ui-pill-down) */
+html:not([data-theme="dark"]) .wg-tag.is-green { color: #166534; }
+html:not([data-theme="dark"]) .wg-tag.is-red { color: #b91c1c; }
 
 /* the small line under a number, and the big chart with its grid lines */
 .wg-chart { position: absolute; inset: 0; }
@@ -10435,7 +10440,7 @@ html[data-theme="dark"] .wg-hw .hw-c-disk { background-color: #cbd5e1; }
 .wg-editing .wg-inner { cursor: grab; }
 .wg-editing .wg-inner > .wg-body, .wg-editing .wg-inner > .wg-top { pointer-events: none; }
 .wg-shake { position: absolute; inset: 0; }
-.wg-editing .wg:not(.is-dragging):not(.is-resizing) .wg-shake { animation: wg-wiggle 0.13s ease-in-out infinite alternate; }
+.wg-editing .wg:not(.is-dragging):not(.is-resizing):not(.is-moving) .wg-shake { animation: wg-wiggle 0.13s ease-in-out infinite alternate; }
 .wg-editing .wg:nth-child(2n) .wg-shake { animation-direction: alternate-reverse; animation-duration: 0.12s; }
 .wg-editing .wg:nth-child(3n) .wg-shake { animation-delay: -0.05s; animation-duration: 0.145s; }
 .wg[data-size="S"] { --wig: 1.5deg; }
@@ -10499,7 +10504,18 @@ html:not([data-theme="dark"]) .wg-add.is-on { color: color-mix(in srgb, var(--wg
 .wg-toast { position: fixed; z-index: 95; left: 50%; bottom: 28px; display: flex; align-items: center; gap: 14px; padding: 10px 16px; border-radius: 999px; background: var(--wg-toast); color: var(--wg-toast-ink); font-size: 13px; box-shadow: var(--wg-menu-shadow); transform: translate(-50%, 80px); opacity: 0; visibility: hidden; transition: transform var(--mo-small) var(--mo-ease), opacity var(--mo-small), visibility 0s var(--mo-small); }
 .wg-toast.is-on { transform: translate(-50%, 0); opacity: 1; visibility: visible; transition: transform var(--mo-panel) var(--mo-ease), opacity var(--mo-panel); }
 .wg-toast.is-high { bottom: calc(min(45vh, 430px) + 30px); }
+/* the arrows of "Move widget", for a finger or a mouse that does not drag; a message stands above them */
+.wg-move { gap: 8px; box-sizing: border-box; max-width: calc(100vw - 24px); padding: 8px 10px 8px 18px; border-radius: 26px; }
+.wg-move.is-on ~ .wg-toast:not(.is-high) { bottom: 100px; }
+.wg-move > span { margin-right: 6px; }
+.wg-move button { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; height: 44px; border-radius: 12px; }
+.wg-move button:hover { background: color-mix(in srgb, var(--wg-toast-ink) 14%, transparent); }
+.wg-move button[aria-disabled="true"] { opacity: 0.35; cursor: default; background: transparent; }
+.wg-move [data-way="right"] svg { transform: rotate(90deg); }
+.wg-move [data-way="down"] svg { transform: rotate(180deg); }
+.wg-move [data-way="left"] svg { transform: rotate(-90deg); }
 .wg-toast button { padding: 0; border: 0; background: transparent; color: var(--wg-toast-link); font: inherit; font-weight: 700; cursor: pointer; }
+.wg-toast kbd { margin-left: -4px; padding: 3px 6px; border: 1px solid color-mix(in srgb, var(--wg-toast-ink) 45%, transparent); border-radius: 5px; font: 600 12px/1 'Segoe UI', sans-serif; }
 
 /* the tip with the number under the pointer, and the part under the pointer standing out */
 .wg-tip { position: fixed; z-index: 96; left: 0; top: 0; max-width: 280px; padding: 6px 10px; border-radius: 10px; background: var(--wg-tip); color: var(--wg-tip-ink); font-size: 12px; line-height: 1.3; pointer-events: none; box-shadow: var(--wg-tip-shadow); opacity: 0; transition: opacity 0.12s; }
@@ -10515,6 +10531,11 @@ html:not([data-theme="dark"]) .wg-add.is-on { color: color-mix(in srgb, var(--wg
     .wg-board:not(.wg-editing) .wg-ring-fg[data-tip]:hover { stroke-width: 11; }
 }
 
+@media (max-width: 480px) {
+    .wg-move { flex-wrap: wrap; justify-content: center; width: 300px; padding: 10px; }
+    .wg-move > span { flex: 1 0 100%; margin: 2px 0 0; text-align: center; }
+    .wg-move.is-on ~ .wg-toast:not(.is-high) { bottom: 130px; }
+}
 @media (max-width: 720px) {
     .wg-header { align-items: flex-start; flex-direction: column; }
     .wg-gallery-head { flex-wrap: wrap; }
@@ -10523,7 +10544,7 @@ html:not([data-theme="dark"]) .wg-add.is-on { color: color-mix(in srgb, var(--wg
 }
 @media (prefers-reduced-motion: reduce) {
     .wg-editing .wg:not(.is-dragging):not(.is-resizing) .wg-shake { animation: none; }
-    .wg-editing .wg .wg-inner { outline: 2px dashed var(--wg-line); outline-offset: -2px; }
+    .wg-editing .wg:not(:focus-visible):not(.is-moving) .wg-inner { outline: 2px dashed var(--wg-line); outline-offset: -2px; }
     .is-coming :is(.wg-pair i, .wg-hbar u i, .wg-hw-bar u, .wg-body), .wg-menu { animation: none; }
     .wg-gallery, .wg-toast, .wg-board, .wg-tip, .wg-tip.is-on { transition-duration: 0.01s; }
 }
