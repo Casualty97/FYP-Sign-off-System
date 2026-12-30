@@ -714,7 +714,9 @@ test('the window asks whether the photos are really gone when most of a folder a
     part('va-run-again').focus();
     await count();
     assert.deepEqual([seen().header, seen().off, seen().why, tick(), page.document.activeElement.id], [DELETES, false, null, null, 'va-run-password']);
+    vm.runInContext('vaLoad = async () => {}; vaShowLive = () => {}; vaArchiveDialogShown = () => true;', page);
     await enter();
+    assert.deepEqual([sent.length, sent.at(-1)[0]], [7, 'runs']);
     assert.equal(sent.at(-1)[1].photosGone, undefined, 'no question, so no answer is sent');
 
     // what is sent, and an answer that came too late: the window counts again

@@ -108,7 +108,7 @@ async function* namedPhotos(query, column, files = []) {
     const only = names.length ? ` AND (${names.map(() => `${column} LIKE ?`).join(' OR ')})` : '';
     let id = 0, rows;
     do {
-        rows = await query(`SELECT id, ${column} AS path, created_at FROM ${COLUMNS[column][0]} WHERE id > ? AND ${column} <> ''${only} ORDER BY id LIMIT ${ROWS}`, [id, ...names]);
+        rows = await query(`SELECT ${column} AS path, id, created_at FROM ${COLUMNS[column][0]} WHERE id > ? AND ${column} <> ''${only} ORDER BY id LIMIT ${ROWS}`, [id, ...names]);
         yield rows;
         if (rows.length) id = rows.at(-1).id;
     } while (rows.length === ROWS);
