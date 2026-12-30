@@ -99,5 +99,16 @@ async function findPhoto(photo, tries = TRIES) {
     return { state: 'gone', ...(outside ? outsidePlace(photo.path) : { file }) };
 }
 
-module.exports = { AWAY, LINK, COLUMNS, onNetwork, resolveUploadPath, placesOf, outsidePlace, findPhoto, folderOf, nameInUploads, fileInUploads };
+const ROWS = 2000;
+// Every photo that the records name in a column: { path } and what else is asked for, so many at a time, because a server has more to do
+async function* namedPhotos(query, column, more = '') {
+    let id = 0, rows;
+    do {
+        rows = await query(`SELECT id, ${column} AS path${more} FROM ${COLUMNS[column][0]} WHERE id > ? AND ${column} <> '' ORDER BY id LIMIT ${ROWS}`, [id]);
+        yield rows;
+        if (rows.length) id = rows.at(-1).id;
+    } while (rows.length === ROWS);
+}
+
+module.exports = { AWAY, LINK, COLUMNS, onNetwork, resolveUploadPath, placesOf, outsidePlace, findPhoto, folderOf, nameInUploads, fileInUploads, namedPhotos };
 // <Jun Kai end>
