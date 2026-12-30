@@ -630,7 +630,8 @@ const dashboardWidgets = (function () {
             icon: 'alert', tone: 'orange', page: '', needs: () => ['alerts'],
             end: () => {
                 if (got('alerts').status !== 'ok') return '';
-                const active = allAlerts().filter((a) => severity(a) !== 'low' || a.id !== 'monitoring-normal');
+                // a low alert asks for nothing, only the emails that wait for a time of their own (calm) are still open
+                const active = allAlerts().filter((a) => severity(a) !== 'low' || a.calm);
                 const tone = active.some((a) => severity(a) === 'high') ? 'red' : active.length ? 'amber' : 'green';
                 return '<span class="wg-tag is-' + tone + '">' + (active.length ? active.length + ' active' : 'No urgent alerts') + '</span>';
             },

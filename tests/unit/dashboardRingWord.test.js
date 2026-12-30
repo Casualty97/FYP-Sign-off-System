@@ -54,7 +54,7 @@ async function drawn(type, size, answer) {
         fetch: async () => ({ ok: true, status: 200, json: async () => ({ success: true, ...answer }) })
     });
     vm.runInContext(read('js', 'dashboardWidgets.js') + '\n' + read('js', 'maintenanceReliability.js') + '\nthis.widgets = dashboardWidgets;', context);
-    await context.widgets.load(['feedback', 'passport']);
+    await context.widgets.load(['feedback', 'passport', 'alerts']);
     return context.widgets.html({ type, size }, { w: 540, h: 260 }, type);
 }
 const tipsOf = (html) => [...new Set([...html.matchAll(/data-tip="([^"]*)"/g)].map((m) => m[1]))];
@@ -70,6 +70,15 @@ test('a share that is not whole is never told as 100% or 0%, in the ring and in 
     for (const none of [[0, 0], [undefined, undefined], [null, null]]) assert.deepEqual(await ring(...none), ['0 without email, 0%'], String(none));
     const stamp = async (count, passportHolders) => tipsOf(await drawn('passport', 'M', { passport: { summary: { passportHolders }, stampBreakdown: [{ label: 'First', count }] } }))[0].split('|')[0];
     assert.deepEqual([await stamp(299, 300), await stamp(1, 300), await stamp(300, 300), await stamp(0, 300)], ['299 of 300 visitors, 99.7%', '1 of 300 visitors, 0.3%', '300 of 300 visitors, 100%', '0 of 300 visitors, 0%']);
+});
+
+test('more friendly answers about a topic are told, and the tag does not call them an active alert', async () => {
+    const tag = async (...alerts) => { const html = await drawn('alerts', 'M', { alerts: alerts.map(([id, severity, calm]) => ({ id, severity, calm, title: 'title of ' + id, message: 'x' })) }); assert.ok(alerts.every(([id]) => html.includes('title of ' + id))); return /class="wg-tag (is-\w+)">([^<]*)/.exec(html).slice(1); };
+    const food = ['food-waste-complaints', 'low'], left = ['visitor-emails-left', 'low', true];
+    assert.deepEqual(await tag(food), ['is-green', 'No urgent alerts']);
+    assert.deepEqual(await tag(['food-waste-complaints', 'high']), ['is-red', '1 active']);
+    assert.deepEqual(await tag(['low-pledge-rate-today', 'medium'], food), ['is-amber', '1 active']);
+    assert.deepEqual([await tag(left), await tag(['monitoring-normal', 'low'])], [['is-amber', '1 active'], ['is-green', 'No urgent alerts']], 'as before');
 });
 
 test('"Without email" does not say that the visitor left none: the clean up deletes emails too (retention.js)', async () => {
