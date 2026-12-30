@@ -311,8 +311,12 @@ function mtPaint() {
         // the list of the incidents cannot be read either, also while its own question still hangs. Its next good load clears this
         if (typeof incidentsError !== 'undefined' && !incidentsError) incidentsError = 'The server gives no answer.';
     } else if (mt.healthLast && !mt.healthStale) mt.health = mt.healthLast;
+    // an answer with an error is an answer, also one to the PC readings, so then the admin server is not called "Not answering"
+    const lost = silent && mt.failed && !mt.failStatus && !mt.liveStatus;
+    maintenanceLocal.silence(silent, lost); // before anything is painted: the band and the steps follow it too
     // the band is read out when it changes, so it is only written when the words changed
     let said = typeof mtBandExtra === 'function' ? mtBandExtra(v) : { text: v.text, sub: escapeHtml(maintenanceVerdict.lineOf(v, v.sub, v.real)) };
+    if (lost) said = { ...said, sub: said.sub + ' ' + MT_LOST_HELP };
     // a new overview can end the panel or change its state
     mt.localMode = maintenanceLocal.judge(mt.localMode, mt.localVotes, mtLocalSigns());
     // while the database does not work, a path check that passed before it stopped must not read as all working
@@ -343,9 +347,6 @@ function mtPaint() {
     if (turns) document.getElementById('mt-check-say').textContent = mt.checking && !said.sub.includes('Checking the five steps') ? 'Checking the five steps now.' : '';
     btn.classList.toggle('is-busy', mt.checking);
     mtPaintSteps(mtStepCards());
-    // an answer with an error is an answer, also one to the PC readings, so then the admin server is not called "Not answering"
-    const lost = silent && mt.failed && !mt.failStatus && !mt.liveStatus;
-    maintenanceLocal.silence(silent, lost);
     const nodes = silent ? maintenanceVerdict.nodes(null, null) : maintenanceVerdict.nodes(o, mt.health, undefined, v.kiosk);
     // a part that was switched off does not come back while System Health has no answer
     if (!mt.health) nodes.ai.gone = maintenanceVerdict.nodes(null, mt.healthLast).ai.gone;
@@ -423,6 +424,7 @@ function mtLocalPaint() {
         if (again) again.focus({ preventScroll: true });
     }
     if (panel && typeof box.setAttribute === 'function') box.setAttribute('aria-label', panel.title);
+    if (box.style) box.style.borderColor = mt.silent ? 'var(--l3-card-edge)' : ''; // the amber edge says that the database does not work now
     box.hidden = !html;
 }
 
@@ -506,6 +508,8 @@ function mtAsk(url, waitMs, options) {
     return Promise.race([answer, late]).finally(() => clearTimeout(timer));
 }
 
+// For a reader at any PC: nobody knows from here which one is without a network, and the kiosk starts when somebody signs in to Windows on the server PC
+const MT_LOST_HELP = 'If this lasts, check the network and that the server PC is on and signed in to Windows, or call IT.';
 // The state of the kiosk could not be read, and the page says so instead of the last state
 function mtLost(err) {
     mt.failed = true; mt.failStatus = err.status || null;

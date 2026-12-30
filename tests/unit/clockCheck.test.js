@@ -252,6 +252,9 @@ const CLEAN_UPS = {
     },
     'sign offs that move to the archived ones': async (t) => {
         t.mock.method(require('../../backend/features/parameters/store'), 'readParametersConfig', () => ({ archiveSettings: { autoArchiveEnabled: true, archiveAfterDays: 90 } }));
+        const database = require(dbFile), old = { id: 7, created_at: new Date(Date.now() - 100 * DAY), is_old: 1 };
+        t.mock.method(database, 'all', (sql, params, done) => { answer(sql, params, () => done(null, [old])); });
+        t.mock.method(database, 'withTransaction', (work, done) => work({ run: answer }, done));
         const file = require.resolve('../../backend/features/admin/routes');
         delete require.cache[file];
         t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });

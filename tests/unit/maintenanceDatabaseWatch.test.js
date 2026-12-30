@@ -11,13 +11,14 @@ const { REUSE_MS, createLocalView } = require('../../backend/features/maintenanc
 const DAY = Date.parse('2026-12-29T02:00:00Z');
 // A watch on a clock of its own. works(t): whether the database answers a question asked at t; no answer takes takesMs, a good one slowMs
 // jumped(t): how far somebody has moved the clock of the PC by then. chance(): the length of the next pause, the longest one unless a test says so
-function lab({ works, takesMs = 0, slowMs = 0, delayMs = 0, onDown, onBack, jumped = () => 0, chance = () => 0 } = {}) {
+function lab({ works, takesMs = 0, slowMs = 0, delayMs = 0, onDown, onBack, onAnswer, jumped = () => 0, chance = () => 0 } = {}) {
     let clock = 0, due = null;
     const asked = [], told = [];
     const timers = { setTimeout: (fn, ms) => { due = { fn, at: clock + ms }; return due; }, clearTimeout: () => { due = null; } };
     const watch = createDatabaseWatch({
         ask: async () => { const at = clock; asked.push(at); clock += works(at) === true ? slowMs : takesMs; const answer = works(at); if (answer === 'throws') throw new Error('no pool'); return { answers: answer, reason: answer === true ? null : takesMs ? 'no-answer-in-time' : 'ECONNREFUSED' }; },
         onDown: () => { told.push(['down', clock]); return onDown && onDown(); }, onBack: () => { told.push(['back', clock]); return onBack && onBack(); },
+        ...(onAnswer && { onAnswer: () => onAnswer(clock) }),
         now: () => clock, clock: () => DAY + clock + jumped(clock), timers, chance
     });
     const settle = async () => { for (let i = 0; i < 8; i++) await Promise.resolve(); };
@@ -189,6 +190,17 @@ test('a database that comes and goes is one outage, over after a minute of good 
     const o = watch.outage(), away = o.stretches.reduce((sum, [from, to]) => sum + to - from, 0);
     assert.deepEqual([o.times, o.awayMs, o.repeats], [o.stretches.length, away, false]);
     assert.ok(o.times === 8 && o.until === o.stretches[7][1] && Math.abs(o.until - DAY - last) <= AGAIN_MS && away < 0.6 * (o.until - o.since));
+});
+
+test('while it comes and goes the first good answer each time asks the detection to look, and no hiccup or slow answer does', async () => {
+    const run = async (works, more = {}) => { const looks = [], l = lab({ works, onDown: () => l.watch.pathFailed(), onAnswer: (at) => looks.push(at), ...more }); await l.until(400000); return { looks, asked: l.asked, works }; };
+    const away = (t) => t >= 10000 && t < 250000 && (t - 10000) % 30000 < 12000, goes = await run((t) => !away(t));
+    assert.ok(goes.looks.length >= 4, goes.looks.join());
+    for (const at of goes.looks) { const before = goes.asked.filter((t) => t < at).pop(); assert.ok(!away(at) && away(before), `${at}: the first good one after a failed one`); }
+    assert.ok(goes.looks.every((at) => at < 260000), 'not while it stays');
+    for (const [name, works] of [['healthy', () => true], ['one hiccup', (t) => t < 10000 || t >= 14000], ['down and back', (t) => t < 10000 || t >= 70000]]) assert.deepEqual((await run(works)).looks, [], name);
+    assert.deepEqual((await run((t) => t < 10000 || t > 10500, { takesMs: 20000 })).looks, [], 'one slow answer');
+    assert.deepEqual((await run((t) => !away(t), { onDown: null })).looks, [], 'no path check failed: only the question does');
 });
 
 test('a failed question within 5 minutes after an outage is told at once, and one after that is a hiccup again', async () => {
@@ -570,7 +582,7 @@ test('the admin server runs a check at the change, and the anomaly detection aft
     stub('maintenance/checksLog', { warm() {}, save: (entry) => told.push(entry.trigger + ' ' + entry.steps.map((s) => s.key + ' ' + s.state).slice(0, 2).join(', ')) });
     stub('maintenance/realSaves', { now: async () => null });
     stub('maintenance/saveCheck', { GUARD_MS: 1000, createSaveCheck: () => ({ run: async () => ({ state: 'ok', summary: '' }) }) });
-    stub('aiops/engine', { quiet: () => ({}), runNow: async (options) => { told.push('detection ' + JSON.stringify(options)); } });
+    stub('aiops/engine', { quiet: () => ({}), runNow: async (options) => { told.push('detection ' + JSON.stringify(options)); }, lookAgain: () => { told.push('detection looks again'); } });
     let asked = 0;
     const good = async () => ({ state: 'ok', summary: '' });
     stub('maintenance/probes', { makeRequester: () => null, startScreen: good, questions: good, mail: good, database: async () => { asked += 1; return world.answers || world.open ? good() : { state: 'down', summary: 'no answer' }; } });
@@ -594,6 +606,8 @@ test('the admin server runs a check at the change, and the anomaly detection aft
     await use.onBack();
     assert.deepEqual(told.splice(0), ['database start ok, db ok', 'detection {"extra":true}']);
     assert.equal(world.worked, 1, 'a check that passed tells the watch');
+    use.onAnswer();
+    assert.deepEqual(told.splice(0), ['detection looks again'], 'a good answer while it comes and goes');
     // the regular check that is going when a database that came and went has stayed for a minute still says so: one more follows
     world.shaky = 40;
     const going = runner.runNow({ trigger: 'timer' });

@@ -894,6 +894,9 @@ function miFaultView(fault) {
         const meant = inc.test || inc.verdict === 'false-alarm' ? [] : miEffectRows(inc, true).slice(0, 1);
         if (small) miSet(P.body, box ? (meant.length ? miEffectHtml(meant) : '') + '<div class="mt-todo"><div class="mt-go"><p class="mt-go-k">' + miFixTopic(inc, fix) + '</p>' + miFixHtml(inc, data) + '</div></div>' : miEffectHtml([...meant, ['ok', miOverSays(inc)]]));
     });
+    // A burst of errors has an answer of its own (maintenanceBurst.js). An older server sends none, and then its steps are drawn as
+    // before. It is asked for again every minute, also while nothing is left to do: the next check can find a fault that left no line yet
+    const burst = typeof maintenanceBurst !== 'undefined' ? maintenanceBurst.parts(key, data) : null;
     if (small) {
         if (inside && !fault.contains(document.activeElement)) miGoToPanel();
         return;
@@ -901,8 +904,6 @@ function miFaultView(fault) {
     // One step on the left, what is known on the right. An incident of a slow database has its own step by step help
     // (maintenanceGuide.js), which takes the place of "What to try" and of the flagged line. It is worked out first,
     // because it can put a newer guide into data
-    // A burst of errors has an answer of its own too (maintenanceBurst.js). An older server sends none, and then its steps are drawn as before
-    const burst = typeof maintenanceBurst !== 'undefined' ? maintenanceBurst.parts(key, data) : null;
     const guide = burst || (typeof maintenanceGuide !== 'undefined' ? maintenanceGuide.parts(key, data) : { next: '', found: '', all: '', note: '' });
     const fixBlock = !done && !fix && (guide.next || look === 'gone') ? '' : '<div class="mt-go"><p class="mt-go-k">' + miFixTopic(inc, fix) + '</p>' + miFixHtml(inc, data) + '</div>';
     miSet(P.body, miEffectHtml(miEffectRows(inc, failed)) + '<div class="mt-todo">' + withItSupport(fixBlock + guide.next + guide.note, undefined, inc.test) + '</div>' +
@@ -1750,6 +1751,15 @@ async function miLoadDetail(id) {
     }
 }
 
+// What was known when the incident opened. Its title is told anew when it gets worse, so its number is a later one: the first moment
+// has the title that was written down then. When none was kept, a title with a number in it is left out.
+// past: an outage of the database is written down when it is over, so its first title has the length already
+function miFoundWords(inc, d) {
+    if (d.past) return 'The database stopped answering';
+    const title = miNoStop(incidentText(String(d.title || (/\d/.test(inc.title) ? '' : inc.title) || '')));
+    return 'Found it' + (title ? ': ' + title : '');
+}
+
 // what the kiosk and the admins did, one line per event of the story
 function miFileSteps(inc, data) {
     const events = data && Array.isArray(data.events) ? data.events.slice() : [];
@@ -1763,7 +1773,7 @@ function miFileSteps(inc, data) {
         const d = (ev && ev.detail) || {};
         switch (ev && ev.type) {
             case 'opened':
-                out.push(['is-bad', ev.at, d.test ? 'A test incident was made' + (d.by ? ' by ' + d.by : '') : miIsRestart(inc) ? 'The admin server stopped by itself' : miIsPutBack(inc) ? 'The update to ' + miBuild(miEv(inc).to, 'a new build') + ' started' : 'Found it: ' + miNoStop(incidentText(String((miDiskOnly(inc) && d.title) || inc.title || 'a fault')))]);
+                out.push(['is-bad', ev.at, d.test ? 'A test incident was made' + (d.by ? ' by ' + d.by : '') : miIsRestart(inc) ? 'The admin server stopped by itself' : miIsPutBack(inc) ? 'The update to ' + miBuild(miEv(inc).to, 'a new build') + ' started' : miFoundWords(inc, d)]);
                 break;
             case 'reopened':
                 out.push(['is-bad', ev.at, miIsRestart(inc) ? 'The admin server stopped by itself again' : d.stillDown ? 'The checks went on, and the database still did not answer' : 'Found it again']);

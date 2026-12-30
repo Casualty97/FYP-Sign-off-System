@@ -2478,7 +2478,7 @@
                     <div class="ui-page-header">
                         <div>
                             <h2>Archived Feedback</h2>
-                            <p>Feedback older than the auto-archive period (Kiosk Settings). After its keep period, set on <button type="button" class="inline-link-btn" onclick="showPage('visitor-archive')">Visitor Data Archive</button>, feedback can be saved to disk and removed from the database.</p>
+                            <p>Feedback that moved here by the rule under Auto archive in Kiosk Settings. After its keep period, set on <button type="button" class="inline-link-btn" onclick="showPage('visitor-archive')">Visitor Data Archive</button>, feedback can be saved to disk and removed from the database.</p>
                         </div>
                         <span id="archive-deletion-controls" hidden><button type="button" class="ui-btn ui-btn-danger" onclick="openArchiveDeletePanel()"><span data-fb-icon="trash"></span>Delete by date</button></span>
                     </div>
@@ -3722,10 +3722,10 @@
 
                             <!-- Behind the scenes: Auto archive (Done by Caeden) -->
                             <section class="ui-card pa-group" id="pa-group-archive" data-pa-group="archive" data-pa-name="Auto archive" hidden>
-                                <div class="ui-card-header"><div><h3>Behind the scenes: Auto archive</h3><p>When feedback moves from Feedback into Archived Feedback, counted from each submission date.</p></div></div>
+                                <div class="ui-card-header"><div><h3>Behind the scenes: Auto archive</h3><p>Which feedback moves from Feedback into Archived Feedback: by its age, or all but the newest.</p></div></div>
                                 <div class="ui-card-body" id="archive-tab">
                                     <div class="pa-settings">
-                                        <label class="pa-setting"><span class="pa-setting-text"><strong>Auto archive</strong><small>Move feedback into Archived Feedback by itself after the chosen age</small></span><span class="ui-switch"><input type="checkbox" id="archive-autoArchiveEnabled"><span class="ui-switch-track"></span></span></label>
+                                        <label class="pa-setting"><span class="pa-setting-text"><strong>Auto archive</strong><small>Move feedback into Archived Feedback by itself once a day, by the rule below</small></span><span class="ui-switch"><input type="checkbox" id="archive-autoArchiveEnabled"><span class="ui-switch-track"></span></span></label>
                                     </div>
                                     <div class="ui-form-grid pa-form">
                                         <div class="ui-field">
@@ -3738,12 +3738,12 @@
                                                 <option value="180">6 months</option>
                                                 <option value="365">1 year</option>
                                             </select>
-                                            <span class="ui-help">For example, 1 month archives feedback 1 month after its submission date</span>
+                                            <span class="ui-help">Counts only while &quot;Keep the latest&quot; is 0. With 1 month, feedback moves 1 month after its submission date.</span>
                                         </div>
                                         <div class="ui-field">
                                             <label class="ui-label" for="archive-keepRecentFeedbackCount">Keep the latest active feedback</label>
                                             <input type="number" id="archive-keepRecentFeedbackCount" class="ui-input" min="0" max="100000" step="1" placeholder="0">
-                                            <span class="ui-help">0 turns this rule off. Otherwise older feedback is archived so only the newest number stays in Feedback.</span>
+                                            <span class="ui-help">0 turns this rule off. With 10, the newest 10 stay in Feedback, however old they are, and all others move, also the ones that are younger than the chosen age.</span>
                                         </div>
                                     </div>
                                     <button type="button" class="ui-btn ui-btn-secondary pa-inline-btn" onclick="runConfiguredArchiveNow()"><span data-fb-icon="archive"></span>Run archive update now</button>

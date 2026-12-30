@@ -16,6 +16,7 @@ const learning = require('./learning');
 const fixes = require('./fixes');
 const verifyFix = require('./verifyFix');
 const outageTracker = require('./outage');
+const reliability = require('./reliability');
 const { createFaultMail } = require('./faultMail');
 const { errorText, isHeld } = require('../../core/dbErrors');
 const { saveState } = require('../trace/saveState');
@@ -75,6 +76,8 @@ function createRunner(overrides = {}) {
         databaseBackAt: 0,
         // the newest outages with an incident, [{ from, to }] in ms, from the last check before each (outage.js withoutOutages)
         outages: [],
+        // the ones from before this start are in the database. outagesRead: they were read, once. startedAt: when this server started
+        outagesRead: false, startedAt: d.now().getTime(),
         // the newest checks that reached the database or found it away, [{ at, answered }] in ms: more than half a day of them
         checks: [],
         // since: of the newest outage saveSeen() looked at
@@ -258,8 +261,29 @@ function createRunner(overrides = {}) {
     const SEEN_EARLIER_MS = 15 * 1000;
     // the outages whose error lines are told already, and the one that still goes on (or whose end nobody has confirmed yet)
     function outagesNow(nowMs) {
-        const seen = seenOutage();
-        return seen && !seen.until && seen.pathFailures ? [...state.outages, { from: seen.since - SEEN_EARLIER_MS, to: nowMs }] : state.outages;
+        const seen = seenOutage(), told = [...state.outages];
+        // Until the outages from before this start are read, nobody knows whether an incident tells the older lines, so they do not count
+        if (!state.outagesRead) told.push({ from: -Infinity, to: Math.min(state.startedAt, nowMs) });
+        if (seen && !seen.until && seen.pathFailures) told.push({ from: seen.since - SEEN_EARLIER_MS, to: nowMs });
+        return told;
+    }
+    // The log lines stay after a restart, and what this server knew of the outages does not. So their times are read from their
+    // incidents, by the first check that reaches the database. One that is still open tells the lines up to this start
+    async function readOutages(nowMs) {
+        if (state.outagesRead) return;
+        try {
+            const rows = (await store.list({ status: 'all', limit: incidents.LIST_MAX, since: nowMs - DAY })).filter((row) => row.fingerprint === incidents.OUTAGE_FINGERPRINT), earlier = [];
+            for (const row of rows) {
+                for (const ep of reliability.episodesOf(row, await store.events(row.id))) {
+                    earlier.push({ from: Math.min(ep.startedAt ?? ep.openedAt, ep.openedAt) - state.intervalSeconds * 1000, to: ep.resolvedAt ?? state.startedAt });
+                }
+            }
+            state.outages = [...earlier, ...state.outages].sort((a, b) => a.to - b.to).slice(-outageTracker.KEEP_FINISHED);
+            state.outagesRead = true;
+        } catch (error) {
+            if (outageTracker.notThrough(error)) throw error;
+            logOnce(`earlier database outages not read: ${error.message}`);
+        }
     }
 
     // Runs from before the database answered again belong to the outage incident, so a stale "database down" health
@@ -314,8 +338,8 @@ function createRunner(overrides = {}) {
         return seen && seen.repeats ? seen : null;
     }
     function seenSince() {
-        const seen = seenOutage(), passed = state.lastResult ? Date.parse(state.lastResult.at) : 0; // a check that passed after it was an answer
-        return seen && !seen.until && !(passed > seen.since) ? seen.since : null;
+        const seen = seenOutage(), passed = state.lastResult ? Date.parse(state.lastResult.at) : 0; // a check that passed after it was an answer, but no end of one that comes and goes
+        return seen && !seen.until && (seen.repeats || !(passed > seen.since)) ? seen.since : null;
     }
     function seenEnd(record) {
         const seen = seenOutage();
@@ -328,9 +352,10 @@ function createRunner(overrides = {}) {
     const LONGEST_SAVE_MS = 15 * 1000; // a sign off that waits for the database ends by then
     const half = (a, b) => Math.round((a + b) / 2);
     const awayMsOf = (stretches) => stretches.reduce((ms, [from, to]) => ms + to - from, 0);
-    // Part of an outage: only the stretches in left, [[from, to]] in ms. cut: how many failed checks lie in them nobody counted
+    // Part of an outage: only the stretches in left, [[from, to]] in ms. cut: how many failed checks lie in them nobody counted.
+    // folded: the last stretch holds the time of all later ones (databaseWatch.js), so its end is no moment and that of the outage counts
     function partOf(record, left, cut = true) {
-        const since = left[0][0], until = left[left.length - 1][1];
+        const since = left[0][0], until = record.folded ? record.until : left[left.length - 1][1];
         return {
             ...record, since, until, lastFailedAt: Math.min(Math.max(record.lastFailedAt, since), until), cut, stretches: left,
             times: Math.max(left.length, (record.times || 1) - (record.stretches || left).length + left.length), awayMs: awayMsOf(left)
@@ -375,7 +400,8 @@ function createRunner(overrides = {}) {
         }
         const worked = [...saved, ...state.checks.filter((check) => check.answered).map((check) => check.at)].sort((a, b) => a - b);
         const stretches = record.stretches || [[since, until]];
-        const pieces = stretches.map(([from, to]) => {
+        const pieces = stretches.map(([from, to], nr) => {
+            if (record.folded && nr === stretches.length - 1) return [[from, to]]; // no answer can be placed in it
             const failed = to < until ? to - LAST_ASK_MS : record.lastFailedAt, inIt = worked.filter((at) => at > from && at < to);
             const end = inIt.find((at) => at + 1000 > failed) ?? to, before = inIt.filter((at) => at + 1000 <= failed); // created_at has whole seconds
             return [from, ...before.map((at) => at + 1000)].map((at, i) => [at, before[i] ?? end]);
@@ -571,6 +597,13 @@ function createRunner(overrides = {}) {
     // but it is no regular check: it neither counts as a failed one nor clears the ones that were counted, or the email about a
     // database that keeps coming and going would never go out
     const runTick = ({ extra = false } = {}) => inRound(() => check(extra));
+    // The regular checks come once a minute, and a database that comes and goes in such a rhythm can be away at every one of them.
+    // Its incident then only opened after the trouble. So when the newest check found it away, one more looks at its next good answer
+    // (maintenance/databaseWatch.js). Its answer is no end of the outage, so the emails tell one outage with its real beginning
+    function lookAgain() {
+        const last = state.checks[state.checks.length - 1];
+        return last && !last.answered ? runTick({ extra: true }) : null;
+    }
     async function check(extra) {
         const now = d.now();
         const nowMs = now.getTime();
@@ -589,12 +622,16 @@ function createRunner(overrides = {}) {
             // database (it is silent, or it answers and only that statement waits), and sends nothing after it
             const waiting = await late();
             if (waiting) throw waiting;
+            await readOutages(nowMs);
             await writeOutages(nowMs, aliveMs);
             const result = await engine.tick();
             checked(true);
-            // this check reached the database: failures too few to count are forgotten
-            if (extra) tracker().between();
-            else if (!comesAndGoes()) tracker().clear();
+            // this check reached the database: failures too few to count are forgotten. Not while it comes and goes, because that is
+            // one outage from its first failed check on, and its last email tells how long it was
+            if (!comesAndGoes()) {
+                if (extra) tracker().between();
+                else tracker().clear();
+            }
             if (!result.skipped) {
                 state.states = result.states || {};
                 state.notes = result.notes || {};
@@ -606,8 +643,10 @@ function createRunner(overrides = {}) {
             // fixes an admin made automatic in the settings (the kiosk start itself runs in the background)
             if (!result.skipped) await fixer.sweep().catch((error) => logOnce(`fixes: ${error.message}`));
             if (!result.skipped) await relearn(nowMs).catch((error) => logOnce(`learning: ${error.message}`));
-            // fault emails in the background, also while the detection is off: reminders and fixed emails fall due by time
-            mailLater(() => faultMail.sweep());
+            // fault emails in the background, also while the detection is off: reminders and fixed emails fall due by time. A sweep
+            // takes this answer for the end of the outage. One more look while it comes and goes is no end, or the next failed
+            // check would tell the same outage as a new one, every hour
+            if (!(extra && comesAndGoes())) mailLater(() => faultMail.sweep());
             await prune(Math.min(nowMs, d.now().getTime()), current()); // the earlier one: the clock can have been set since the check began
             state.lastError = null;
             return result;
@@ -673,7 +712,7 @@ function createRunner(overrides = {}) {
         if (extra && typeof extra.linkBase === 'function') linkBase = extra.linkBase;
         const conf = current();
         state.intervalSeconds = Number(conf.intervalSeconds) || settings.DEFAULTS.intervalSeconds;
-        state.awakeSince = d.now().getTime();
+        state.awakeSince = state.startedAt = d.now().getTime();
         d.recorder().start(current);
         reader.load();
         // the seven Example incidents were replaced by Send a test incident (17 Nov 2026): any left in the tables go once
@@ -739,7 +778,7 @@ function createRunner(overrides = {}) {
     }
 
     return {
-        start, getStatus, runNow: runTick, applySettings, counts, store, advisor, fixer,
+        start, getStatus, runNow: runTick, lookAgain, applySettings, counts, store, advisor, fixer,
         acknowledge: engine.acknowledge, resolve: engine.resolve, setVerdict, openTest: engine.openTest, learnFrom,
         runFix, quiet: engine.quiet, lookOf: engine.lookOf,
         // whether the kiosk server may be started by itself now (the same answer the automatic fixes get)
