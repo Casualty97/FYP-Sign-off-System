@@ -1087,7 +1087,7 @@ async function runConfiguredArchiveNow() {
                 return await uiAlert({ title: 'No record moves now', content: archiveUpdateText(counted, again) });
             }
             setParameterStatus('Nothing moves before you say yes.', 'info');
-            if (!(await uiConfirm({ title: 'Run the archive update now?', content: archiveUpdateText(counted, again), confirmText: `Move ${vaPlural(counted.moving, 'record')}`, wait: 500 }))) {
+            if (!(await uiConfirm({ title: 'Run the archive update now?', content: archiveUpdateText(counted, again), confirmText: `Move ${vaPlural(counted.moving, 'record')}`, danger: true, wait: 500 }))) {
                 return setParameterStatus('No record was moved.', 'info');
             }
             setParameterStatus(`Moving ${vaPlural(counted.moving, 'record')}...`, 'info');
@@ -1128,7 +1128,7 @@ function archiveUpdateText(counted, again) {
     if (moving) row('Submitted', days.length === 1 ? `On ${days[0]}` : `From ${days[0]} to ${days[1]}`);
     row('Rule', keep ? `The newest ${keep === 1 ? 'one stays, however old it is' : `${vaNum(keep)} stay, however old they are`}, and all others move${younger ? `, also the ${vaNum(younger)} younger than ${age}` : ''}.` : `Older than ${age}`);
     if (moving) {
-        row('What changes', 'These records leave Feedback Reports, the Pledgeboard, Pulse, the School impact report and the feedback numbers of the Dashboard. The leaves on the tree, the graphs of the Dashboard and the total of all pledges stay.');
+        row('What changes', 'These records leave Feedback Reports, the Pledgeboard, Pulse, the School impact report and, on the Dashboard, Feedback breakdown, the Journey Passport numbers and the alerts. Feedback today, This month, Feedback trends, the leaves on the tree and the total of all pledges stay.');
         row('Way back', 'None: no page can move a record back. The records are not deleted, and Archived Feedback still shows them.');
     }
     row('Auto archive', counted.automatic ? 'On: the same happens by itself once a day.' : 'Off: records only move when somebody presses this button.');

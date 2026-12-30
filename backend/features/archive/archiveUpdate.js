@@ -66,8 +66,12 @@ async function move(ids, exact) {
         });
     } catch (error) {
         if (!error.commitUnknown) throw error;
-        let there = 0;
-        for (const part of chunks(ids)) there += Number((await patient(() => ask("SELECT COUNT(*) AS n FROM feedback WHERE id IN (?) AND archive_status = 'archived'", [part]), 15 * 1000, 500).catch(() => [{ n: NaN }]))[0].n);
+        // 15 seconds in all, however many records it were
+        const there = await patient(async () => {
+            let count = 0;
+            for (const part of chunks(ids)) count += Number((await ask("SELECT COUNT(*) AS n FROM feedback WHERE id IN (?) AND archive_status = 'archived'", [part]))[0].n);
+            return count;
+        }, 15 * 1000, 500).catch(() => NaN);
         if (there === ids.length) return there;
         throw refuse('It is not known whether the records moved, because the database did not answer. Look at Archived Feedback before you run it again.', 503);
     }

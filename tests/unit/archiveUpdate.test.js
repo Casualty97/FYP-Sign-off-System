@@ -9,7 +9,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const vm = require('node:vm');
-const { archiveDb } = require('./helpers/archiveDb');
+const { archiveDb, errorOf, fasterClock } = require('./helpers/archiveDb');
 
 for (const name of ['log', 'warn', 'debug', 'info', 'error']) console[name] = () => {};
 const DAY = 24 * 60 * 60 * 1000, FRONTEND = path.join(__dirname, '../../frontend/admin');
@@ -200,6 +200,23 @@ test('the database does not answer: what is not known is not claimed', async () 
     assert.deepEqual([(await press(said)).body.archivedNow, inArchive().length], [30, 30], 'the database says that they moved');
 });
 
+test('the database stays away after the move: the answer comes after 15 seconds, however many records it were', async () => {
+    db.exec('BEGIN');
+    for (const id of from(1, 3500)) add(id, 100 + id / 1000);
+    db.exec('COMMIT');
+    const said = await counted(), clock = [performance.now, global.setTimeout], asked = [];
+    db.before = (sql) => { if (/COUNT\(\*\) AS n FROM feedback WHERE id IN/.test(sql)) { asked.push(performance.now()); return errorOf('ECONNREFUSED', { fatal: true }); } return null; };
+    db.onCommit = 'lost after';
+    fasterClock(200);
+    try {
+        const answer = await press(said);
+        assert.match(answer.body.error, /^It is not known whether the records moved/);
+        assert.equal(answer.status, 503);
+        const seconds = (asked.at(-1) - asked[0]) / 1000;
+        assert.ok(asked.length > 3 && seconds > 10 && seconds < 20, `asked ${asked.length} times in ${seconds.toFixed(1)} s`);
+    } finally { [performance.now, global.setTimeout] = clock; }
+});
+
 // the daily automatic archive through its timer
 async function day(t) {
     const file = require.resolve('../../backend/features/admin/routes');
@@ -272,7 +289,7 @@ function openPage(answers, more = {}) {
     };
     const ctx = vm.createContext({ document, fetch, window: { addEventListener() {} }, console, setTimeout: () => 0, clearTimeout() {}, localStorage: { getItem: () => null, setItem() {} }, loadAvailableLeafImages() {}, loadAvailableVipLeafImages() {} });
     for (const name of ['core.js', 'uiKit.js', 'kioskPreview.js', 'email.js', 'visitorArchive.js', 'parameters.js']) vm.runInContext(fs.readFileSync(path.join(FRONTEND, 'js', name), 'utf8'), ctx, { filename: name });
-    const ask = (kind) => async (options) => { windows.push([kind, options.title, options.confirmText, options.content.textContent, options.wait > 0]); const answer = kind === 'alert' ? undefined : left.shift(); return typeof answer === 'function' ? answer() : answer; };
+    const ask = (kind) => async (options) => { windows.push([kind, options.title, options.confirmText, options.content.textContent, options.wait > 0, options.danger === true]); const answer = kind === 'alert' ? undefined : left.shift(); return typeof answer === 'function' ? answer() : answer; };
     Object.assign(ctx, { uiConfirm: ask('confirm'), uiAlert: ask('alert'), setParameterStatus: (text, tone) => said.push([text, tone]), changedParameters: () => more.changes || { seen: {} } });
     return { ctx, fields, said, windows, sent, press: () => ctx.runConfiguredArchiveNow() };
 }
@@ -281,10 +298,10 @@ test('the button moves nothing before the yes, and says how many, from when to w
     forty();
     const page = openPage([false, true]);
     await page.press();
-    const [[kind, title, button, text, waits]] = page.windows;
-    assert.deepEqual([kind, title, button, waits], ['confirm', 'Run the archive update now?', 'Move 30 records', true]);
+    const [[kind, title, button, text, waits, startsOnCancel]] = page.windows;
+    assert.deepEqual([kind, title, button, waits, startsOnCancel], ['confirm', 'Run the archive update now?', 'Move 30 records', true, true]);
     const day = (days) => { const time = new Date(Date.now() - days * DAY + 8 * 60 * 60 * 1000); return `${time.getUTCDate()} ${['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][time.getUTCMonth()]} ${time.getUTCFullYear()}`; };
-    for (const part of ['30 of 40 records move from Feedback to Archived Feedback', `Submitted | From ${day(130)} to ${day(101)}`, 'Rule | Older than 3 months', 'School impact report', 'Way back | None: no page can move a record back', 'Auto archive | Off: records only move when somebody presses this button']) assert.ok(text.includes(part), `${part} in ${text}`);
+    for (const part of ['30 of 40 records move from Feedback to Archived Feedback', `Submitted | From ${day(130)} to ${day(101)}`, 'Rule | Older than 3 months', 'the School impact report and, on the Dashboard, Feedback breakdown, the Journey Passport numbers and the alerts. Feedback today, This month, Feedback trends, the leaves on the tree and the total of all pledges stay.', 'Way back | None: no page can move a record back', 'Auto archive | Off: records only move when somebody presses this button']) assert.ok(text.includes(part), `${part} in ${text}`);
     assert.doesNotMatch(text, /not saved/);
     assert.deepEqual([page.sent, inFeedback().length, page.said.at(-1)], [['GET'], 40, ['No record was moved.', 'info']]);
     await page.press();
@@ -329,6 +346,14 @@ test('the button: changes that are not saved are named, no answer is not called 
     const refused = openPage([]);
     await refused.press();
     assert.deepEqual([refused.windows, refused.said.at(-1)[1], /^No record was moved.*Archive timing/.test(refused.said.at(-1)[0])], [[], 'error', true]);
+});
+
+test('no help line says that the age alone decides: "Keep the latest" comes before it', () => {
+    const own = html.slice(html.indexOf('id="pa-group-archive"'), html.indexOf('onclick="runConfiguredArchiveNow()"')), page = html.slice(html.indexOf('id="archive-page"'), html.indexOf('id="archive-search-input"'));
+    const empty = fs.readFileSync(path.join(FRONTEND, 'js/archive.js'), 'utf8').match(/emptyText: '(Nothing is archived yet[^']*)'/)[1];
+    for (const text of [own, page, empty]) assert.doesNotMatch(text, /after the chosen age|counted from each submission date|older than the auto-archive period|For example, 1 month archives/);
+    assert.match(own, /for="archive-archiveAfterDays"[\s\S]*?<span class="ui-help">Counts only while &quot;Keep the latest&quot; is 0\./);
+    for (const text of [page, empty]) assert.match(text, /Auto archive in Kiosk Settings/);
 });
 
 test('the page sends a number as it was typed', () => {
