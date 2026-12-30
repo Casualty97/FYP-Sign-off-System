@@ -1750,6 +1750,13 @@ async function miLoadDetail(id) {
     }
 }
 
+// What was known when the incident opened. Its title is told anew when it gets worse, so its number is a later one: the first moment
+// has the title that was written down then. When none was kept, a title with a number in it is left out
+function miFoundWords(inc, d) {
+    const title = miNoStop(incidentText(String(d.title || (/\d/.test(inc.title) ? '' : inc.title) || '')));
+    return 'Found it' + (title ? ': ' + title : '');
+}
+
 // what the kiosk and the admins did, one line per event of the story
 function miFileSteps(inc, data) {
     const events = data && Array.isArray(data.events) ? data.events.slice() : [];
@@ -1763,7 +1770,7 @@ function miFileSteps(inc, data) {
         const d = (ev && ev.detail) || {};
         switch (ev && ev.type) {
             case 'opened':
-                out.push(['is-bad', ev.at, d.test ? 'A test incident was made' + (d.by ? ' by ' + d.by : '') : miIsRestart(inc) ? 'The admin server stopped by itself' : miIsPutBack(inc) ? 'The update to ' + miBuild(miEv(inc).to, 'a new build') + ' started' : 'Found it: ' + miNoStop(incidentText(String((miDiskOnly(inc) && d.title) || inc.title || 'a fault')))]);
+                out.push(['is-bad', ev.at, d.test ? 'A test incident was made' + (d.by ? ' by ' + d.by : '') : miIsRestart(inc) ? 'The admin server stopped by itself' : miIsPutBack(inc) ? 'The update to ' + miBuild(miEv(inc).to, 'a new build') + ' started' : miFoundWords(inc, d)]);
                 break;
             case 'reopened':
                 out.push(['is-bad', ev.at, miIsRestart(inc) ? 'The admin server stopped by itself again' : d.stillDown ? 'The checks went on, and the database still did not answer' : 'Found it again']);

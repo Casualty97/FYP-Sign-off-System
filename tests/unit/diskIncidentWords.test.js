@@ -70,8 +70,20 @@ test('after a big file that was there for three hours no open incident keeps its
     page.set({ inc: filling, events: events.map((e) => ({ ...e, at: new Date(e.at).toISOString() })) });
     const story = page.run('miFileSteps(inc, { events }).map((line) => line[2]).join(" | ")');
     assert.ok(story.includes(`Found it: ${first.detail.title}`), story);
-    page.set({ inc: { ...filling, detector: 'spike', kind: 'high', subject: 'cpu', fingerprint: 'spike:high:cpu' } });
-    assert.ok(page.run('miFileSteps(inc, { events }).map((line) => line[2]).join(" | ")').includes(`Found it: ${filling.title}`), 'every other incident is told as before');
+});
+
+test('the first moment of every incident has the number of that moment, or none when it was not kept', async () => {
+    const store = memoryStore(); let found = [], now = SAT;
+    const burst = (n) => ({ detector: 'logs', kind: 'burst', subject: null, fingerprint: 'logs:burst:-', severity: 'warn', title: `Server errors: ${n} in 5 minutes`, explanation: 'x', evidence: { value: n } });
+    const engine = createEngine({ store, now: () => new Date(now), settings: () => ({ enabled: true, intervalSeconds: 60, cooldownMinutes: 30, clearAfterMinutes: 10 }), load: async () => ({}), detect: () => ({ anomalies: found }) });
+    for (const n of [9, 27, 14]) { found = [burst(n)]; await engine.tick(); now += 60000; }
+    const [incident] = await store.list({ status: 'all' }), events = await store.events(incident.id), page = incidentPage(now);
+    const story = (inc, more = events) => { page.set({ inc, events: more }); return page.run('miFileSteps(inc, { events }).map((line) => line[2]).join(" | ")').split(' | ')[0]; };
+    assert.equal(incident.title, 'Server errors: 27 in 5 minutes'); // the title of the incident is its worst moment
+    assert.equal(story(incident), 'Found it: Server errors: 9 in 5 minutes');
+    const bare = events.map((e) => ({ ...e, detail: {} })); // no title was kept
+    assert.equal(story(incident, bare), 'Found it');
+    assert.equal(story({ ...incident, title: 'Kiosk server down' }, bare), 'Found it: Kiosk server down');
 });
 
 test('a disk over 90 % says the speed of the newest 24 hours too while the incident of its rise is open', async () => {
