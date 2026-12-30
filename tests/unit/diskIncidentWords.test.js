@@ -84,6 +84,8 @@ test('the first moment of every incident has the number of that moment, or none 
     const bare = events.map((e) => ({ ...e, detail: {} })); // no title was kept
     assert.equal(story(incident, bare), 'Found it');
     assert.equal(story({ ...incident, title: 'Kiosk server down' }, bare), 'Found it: Kiosk server down');
+    // an outage of the database is written down when it is over, and its title then has the length: nobody knew that at its beginning
+    assert.equal(story({ ...incident, title: 'Database down for 3 minutes' }, [{ ...bare[0], detail: { title: 'Database down for 3 minutes', past: true } }]), 'The database stopped answering');
 });
 
 test('a disk over 90 % says the speed of the newest 24 hours too while the incident of its rise is open', async () => {

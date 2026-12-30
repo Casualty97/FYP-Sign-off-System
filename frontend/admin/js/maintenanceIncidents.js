@@ -1752,8 +1752,10 @@ async function miLoadDetail(id) {
 }
 
 // What was known when the incident opened. Its title is told anew when it gets worse, so its number is a later one: the first moment
-// has the title that was written down then. When none was kept, a title with a number in it is left out
+// has the title that was written down then. When none was kept, a title with a number in it is left out.
+// past: an outage of the database is written down when it is over, so its first title has the length already
 function miFoundWords(inc, d) {
+    if (d.past) return 'The database stopped answering';
     const title = miNoStop(incidentText(String(d.title || (/\d/.test(inc.title) ? '' : inc.title) || '')));
     return 'Found it' + (title ? ': ' + title : '');
 }
