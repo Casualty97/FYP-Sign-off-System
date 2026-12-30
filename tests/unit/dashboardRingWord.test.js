@@ -47,15 +47,33 @@ test('the word is never smaller than in a large ring', () => {
     assert.ok(Number.parseFloat(inSmall('.wg-rings-mid span', 'font-size')) >= Number(/\.wg-rings-mid span \{ font-size: (\d+)px/.exec(css)[1]));
 });
 
-test('"Without email" does not say that the visitor left none: the clean up deletes emails too (retention.js)', async () => {
+// a widget on the answers given, with the real rule for a share (maintenanceReliability.js)
+async function drawn(type, size, answer) {
     const context = vm.createContext({
         window: { matchMedia: () => ({ matches: true }) }, console, setTimeout, performance, AbortSignal, uiIcon: () => '', escapeHtmlSafe: String,
-        fetch: async () => ({ ok: true, status: 200, json: async () => ({ success: true, stats: { withEmail: 3, withoutEmail: 1 } }) })
+        fetch: async () => ({ ok: true, status: 200, json: async () => ({ success: true, ...answer }) })
     });
-    vm.runInContext(read('js', 'dashboardWidgets.js') + '\nthis.widgets = dashboardWidgets;', context);
-    await context.widgets.load(['feedback']);
-    const html = context.widgets.html({ type: 'breakdown', size: 'M' }, { w: 540, h: 260 }, 'Feedback breakdown');
-    const tips = [...new Set([...html.matchAll(/data-tip="([^"]*)"/g)].map((m) => m[1]))].sort();
+    vm.runInContext(read('js', 'dashboardWidgets.js') + '\n' + read('js', 'maintenanceReliability.js') + '\nthis.widgets = dashboardWidgets;', context);
+    await context.widgets.load(['feedback', 'passport']);
+    return context.widgets.html({ type, size }, { w: 540, h: 260 }, type);
+}
+const tipsOf = (html) => [...new Set([...html.matchAll(/data-tip="([^"]*)"/g)].map((m) => m[1]))];
+
+test('a share that is not whole is never told as 100% or 0%, in the ring and in the bars of the Journey Passport', async () => {
+    const ring = async (withEmail, withoutEmail) => tipsOf(await drawn('breakdown', 'S', { stats: { withEmail, withoutEmail } })).map((tip) => tip.split('|')[0]).sort().reverse();
+    assert.deepEqual(await ring(299, 1), ['299 with email, 99.7%', '1 without email, 0.3%']);
+    assert.deepEqual(await ring(1, 299), ['299 without email, 99.7%', '1 with email, 0.3%']);
+    assert.deepEqual(await ring(5999, 1), ['5,999 with email, 99.9%', '1 without email, 0.1%']);
+    assert.deepEqual(await ring(300, 0), ['300 with email, 100%', '0 without email, 0%']);
+    assert.deepEqual(await ring(2, 1), ['2 with email, 66.7%', '1 without email, 33.3%']);
+    // nobody yet, and an answer without the two numbers: no share of nothing
+    for (const none of [[0, 0], [undefined, undefined], [null, null]]) assert.deepEqual(await ring(...none), ['0 without email, 0%'], String(none));
+    const stamp = async (count, passportHolders) => tipsOf(await drawn('passport', 'M', { passport: { summary: { passportHolders }, stampBreakdown: [{ label: 'First', count }] } }))[0].split('|')[0];
+    assert.deepEqual([await stamp(299, 300), await stamp(1, 300), await stamp(300, 300), await stamp(0, 300)], ['299 of 300 visitors, 99.7%', '1 of 300 visitors, 0.3%', '300 of 300 visitors, 100%', '0 of 300 visitors, 0%']);
+});
+
+test('"Without email" does not say that the visitor left none: the clean up deletes emails too (retention.js)', async () => {
+    const tips = tipsOf(await drawn('breakdown', 'M', { stats: { withEmail: 3, withoutEmail: 1 } })).sort();
     assert.deepEqual(tips, ['1 without email, 25%|No email address was left, or it was deleted at the end of its keep time', '3 with email, 75%|Feedback whose email address is still kept']);
 });
 // <Jun Kai end>

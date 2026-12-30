@@ -10243,6 +10243,9 @@ html[data-theme="dark"] {
 /* on the light page the plain amber was too pale to read on its own tint */
 html:not([data-theme="dark"]) .wg-tag.is-amber { color: color-mix(in srgb, var(--wg-amber) 58%, var(--wg-ink)); }
 .wg-tag.is-red { background: color-mix(in srgb, var(--wg-red) 14%, transparent); color: var(--wg-red); }
+/* the plain green and red too: there they take the words of the kit's pills (.ui-pill-ok and .ui-pill-down) */
+html:not([data-theme="dark"]) .wg-tag.is-green { color: #166534; }
+html:not([data-theme="dark"]) .wg-tag.is-red { color: #b91c1c; }
 
 /* the small line under a number, and the big chart with its grid lines */
 .wg-chart { position: absolute; inset: 0; }

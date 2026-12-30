@@ -42,23 +42,24 @@ const STATES = {
     open: [{ kiosk_running: true, kiosk: { open: true } }], hours: [{ kiosk_running: true, kiosk: HOURS }], admin: [{ kiosk_running: true, kiosk: { open: false, byAdmin: true } }], policy: [{ kiosk_running: true, kiosk: BY }],
     nothing: [{ kiosk_running: true, kiosk: { open: false } }], stopped: [{ kiosk_running: false, kiosk: { open: true } }], both: [{ kiosk_running: false, kiosk: HOURS }], silent: [{ kiosk_running: true, kiosk: { open: true } }, true], error: [null]
 };
-// the card on the board from a window of 360 px (142 px a side) to 1920 px: the wide one is two squares and the gap between them
-const SIDES = Array.from({ length: 113 }, (_, i) => 142 + i);
+// the card on the board from a window of 360 px (142 px a side) to 1920 px: the wide one is two squares and the gap between them.
+// A window of 320 px has the narrowest one, 122 px a side
+const SIDES = Array.from({ length: 113 }, (_, i) => 142 + i), ALL = Array.from({ length: 20 }, (_, i) => 122 + i).concat(SIDES);
 
 test('no state of the card is cut, small or wide, in a card of every width', async () => {
     let checked = 0;
     for (const [state, of] of Object.entries(STATES)) {
         const draw = await card(...of);
-        for (const h of SIDES) for (const [size, w] of [['S', h], ['M', 2 * h + 16]]) {
+        for (const h of ALL) for (const [size, w] of [['S', h], ['M', 2 * h + 16]]) {
             const drawn = draw(size, w, h), room = roomBelow(drawn, w, h);
             assert.ok(room >= 0, `${state} ${size} ${w} by ${h}: ${room} px, "${drawn.note}"`);
             if (size === 'S') assert.equal(drawn.beside, false, `${state}: a small card has no room for the states`);
-            // the two states only leave when the whole sentence has no room beside them, with 8 px to the edge
-            if (size === 'M' && !drawn.beside && !['silent', 'error'].includes(state)) assert.ok(roomBelow({ ...drawn, beside: true }, w, h) < 8, `${state} ${w} by ${h}: the states could stay`);
+            // the two states only leave when the whole sentence has no room beside them, with 8 px to the edge. A card that is too low for the whole sentence has no room for them
+            if (size === 'M' && !drawn.beside && !drawn.title && !['silent', 'error'].includes(state)) assert.ok(roomBelow({ ...drawn, beside: true }, w, h) < 8, `${state} ${w} by ${h}: the states could stay`);
             checked += 1;
         }
     }
-    assert.equal(checked, 9 * 113 * 2);
+    assert.equal(checked, 9 * 133 * 2);
 });
 
 test('the wide card always has the whole sentence, and the two states beside it while there is room', async () => {
@@ -82,6 +83,16 @@ test('a small card says less, says nothing that is not so, and keeps the whole s
     assert.deepEqual([silent.word, silent.note], ['Not known', 'the server gave no answer']);
     assert.match(silent.title, /the kiosk was open at \d/);
     assert.equal((await at('stopped')).title, undefined);
+});
+
+test('in a window of 320 px the small card still says why, in two or three words', async () => {
+    const at = async (state) => { const { word, note, title } = (await card(...STATES[state]))('S', 122, 122); return [word, note, !!title]; };
+    assert.deepEqual(await at('open'), ['Open', 'for visitors', true]);
+    assert.deepEqual(await at('hours'), ['Closed', 'opens tomorrow 8:00 am', true]);
+    assert.deepEqual(await at('admin'), ['Closed', 'by an admin', true]);
+    for (const state of ['policy', 'nothing']) assert.deepEqual(await at(state), ['Closed', 'no policy opens it again', true], state);
+    for (const state of ['stopped', 'both']) assert.deepEqual(await at(state), ['Stopped', 'no answer', true], state);
+    assert.deepEqual([await at('silent'), await at('error')], [['Not known', 'no answer', true], ['Not known', 'status not read', true]]);
 });
 
 test('a policy with a very long name does not push the sentence out of the card', async () => {

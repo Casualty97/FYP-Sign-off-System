@@ -59,12 +59,24 @@ for (const theme of ['light', 'dark']) {
         readable(of(themed('.wg-tag.is-amber', 'color', theme)), over(of(value('.wg-tag.is-amber', 'background')), card), 'the time of old numbers');
     });
 
+    test(`"No urgent alerts" and "2 active" of the Intervention alerts can be read in ${theme}`, () => {
+        const card = over(of('var(--l3-card)'), page), plain = (name) => value('.wg-tag', name);
+        for (const [tone, what] of [['green', 'No urgent alerts'], ['red', '2 active']]) {
+            const words = themed(`.wg-tag.is-${tone}`, 'color', theme) || plain('color');
+            readable(of(words), over(of(value(`.wg-tag.is-${tone}`, 'background') || plain('background')), card), what);
+        }
+    });
+
     test(`"Search widgets" in the empty field of the gallery can be read in ${theme}`, () => {
         // without a rule the browser takes a grey of its own, #757575
         const words = themed('.wg-gallery-head input::placeholder', 'color', theme) || '#757575';
         readable(of(words), over(of(value('.wg-gallery-head input', 'background')), panel), 'the words of the empty field');
     });
 }
+
+test('the green and the red of the alerts are the ones of the pills on every other page', () => {
+    for (const [tag, pill] of [['green', 'ok'], ['red', 'down']]) assert.equal(value(`${LIGHT} .wg-tag.is-${tag}`, 'color'), value(`.ui-pill-${pill}`, 'color'));
+});
 
 test('the darker "Added" keeps more than half of the green of the page, and the darker time more than half of its amber', () => {
     const share = /^color-mix\(in srgb, var\(--wg-green\) (\d+)%, var\(--wg-ink\)\)$/.exec(value(`${LIGHT} .wg-add.is-on`, 'color'));

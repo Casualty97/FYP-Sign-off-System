@@ -194,6 +194,8 @@ const dashboardWidgets = (function () {
     }
     // rows: [label, colour name, value, the words of its tip]; plain: no dot, the value takes the colour
     const legend = (rows, plain) => '<div class="wg-legend' + (plain ? ' is-plain' : '') + '">' + rows.map((r) => '<div class="is-' + r[1] + '"' + tipAttr(r[3]) + '><i></i><span>' + esc(r[0]) + '</span><b>' + esc(r[2]) + '</b></div>').join('') + '</div>';
+    // how many percent of all, by the rule of the Reliability card (maintenanceReliability.js): a share that is not whole never says 100% or 0%
+    const share = (n, all) => maintenanceReliability.pct(all ? Math.min(100, (n / all) * 100) : 0);
     // unit: a small word after the number, like "days"
     const value = (v, unit) => '<div class="wg-value">' + num(v) + (unit ? '<small>' + esc(unit) + '</small>' : '') + '</div>';
     // a word in the place of the number; a long one is drawn smaller so it fits a small widget
@@ -479,9 +481,8 @@ const dashboardWidgets = (function () {
                 const state = waiting('feedback');
                 if (state) return instead(state, 'The feedback breakdown');
                 const stats = got('feedback').value, withEmail = count(stats.withEmail), without = count(stats.withoutEmail), total = withEmail + without;
-                const share = (n) => (total ? Math.round((n / total) * 100) : 0) + '%';
                 // retention.js empties the email of a temporary sign off after its days, so "without" is not only who left none
-                const tips = [num(withEmail) + ' with email, ' + share(withEmail) + '|Feedback whose email address is still kept', num(without) + ' without email, ' + share(without) + '|No email address was left, or it was deleted at the end of its keep time'];
+                const tips = [num(withEmail) + ' with email, ' + share(withEmail, total) + '|Feedback whose email address is still kept', num(without) + ' without email, ' + share(without, total) + '|No email address was left, or it was deleted at the end of its keep time'];
                 const drawing = ring(total ? (withEmail / total) * 100 : 0, '<strong>' + num(total) + '</strong><span>submissions</span>', tips);
                 if (it.size === 'S') return '<div class="wg-row is-centre">' + drawing + '</div>';
                 return '<div class="wg-row">' + drawing + legend([['With email', 'tone', num(withEmail), tips[0]], ['Without email', 'well', num(without), tips[1]]]) + '</div>';
@@ -512,7 +513,7 @@ const dashboardWidgets = (function () {
                 const passport = got('passport').value, holders = count((passport.summary || {}).passportHolders);
                 if (!holders) return say("No visitor has a stamp yet. The first stamp comes with a visitor's first feedback.");
                 // one bar per stamp: how many of the visitors have it
-                const bar = (label, hint, n) => '<div' + tipAttr(num(n) + ' of ' + num(holders) + ' visitors, ' + Math.round(Math.min(100, (n / holders) * 100)) + '%|' + label + (hint ? ': ' + hint : '')) + '><span>' + esc(label) + '</span><u><i style="width:' + f1(Math.min(100, (n / holders) * 100)) + '%"></i></u><b>' + num(n) + '</b></div>';
+                const bar = (label, hint, n) => '<div' + tipAttr(num(n) + ' of ' + num(holders) + ' visitors, ' + share(n, holders) + '|' + label + (hint ? ': ' + hint : '')) + '><span>' + esc(label) + '</span><u><i style="width:' + f1(Math.min(100, (n / holders) * 100)) + '%"></i></u><b>' + num(n) + '</b></div>';
                 const stamps = (passport.stampBreakdown || []).map((s) => bar(s.label || 'Stamp', STAMP_HINTS[s.key] || '', count(s.count)));
                 if (it.size === 'M') return '<div class="wg-hbar">' + stamps.slice(0, rowsThatFit(box, 26, -9)).join('') + '</div>';
                 const topics = (passport.topicBreakdown || []).map((t) => bar(t.label || 'Topic', String(t.topic || '').replace(/-/g, ' '), count(t.count)));
@@ -561,7 +562,7 @@ const dashboardWidgets = (function () {
                 const entry = got('kiosk');
                 if (entry.status === 'loading') return say('Checking...');
                 // notes: the whole sentence first, then shorter ones for a card that has no room for it
-                let word = 'Not known', notes = ['the status could not be read'], dot = 'off', rows = '';
+                let word = 'Not known', notes = ['the status could not be read', 'status not read'], dot = 'off', rows = '';
                 if (entry.status === 'ok') {
                     // what the kiosk screens show: the kiosk server keeps running in off hours and after Close kiosk,
                     // while the kiosk page shows its closed screen (kiosk: the kiosk pages' own answer)
@@ -573,14 +574,16 @@ const dashboardWidgets = (function () {
                     word = !running ? 'Stopped' : open ? 'Open' : 'Closed';
                     // both are told: a planned closing does not explain a kiosk server that is down
                     const down = 'the kiosk server is not answering';
-                    notes = !running ? (kiosk.open === false ? [down + ', and the kiosk is ' + closed] : []).concat(down)
-                        : open ? ['the kiosk page is open'] : [closed].concat(kiosk.closedBy && !kiosk.byAdmin && !kiosk.opensAt ? 'closed, and no policy opens it again' : []);
+                    // in the narrowest card "Closed" stands above them already, so the last ones do not say it again
+                    notes = !running ? (kiosk.open === false ? [down + ', and the kiosk is ' + closed] : []).concat(down, 'no answer')
+                        : open ? ['the kiosk page is open', 'for visitors']
+                        : [closed].concat(kiosk.byAdmin ? 'by an admin' : kiosk.opensAt ? [closed.replace('closed in off hours, ', ''), 'in off hours'] : [kiosk.closedBy ? 'closed, and no policy opens it again' : [], 'no policy opens it again'].flat());
                     dot = open ? 'on' : running ? 'off' : 'down';
                     rows = legend([['Kiosk server', running ? 'green' : 'red', running ? 'Online' : 'Offline'], ['Kiosk page', open ? 'green' : 'soft', open ? 'Open' : 'Closed']]);
                 }
                 if (silent('kiosk')) {
                     const none = 'the server gave no answer';
-                    notes = (entry.status === 'ok' ? [none + ', the kiosk was ' + word.toLowerCase() + ' at ' + clock(entry.good).replace(' ', '\u00a0')] : []).concat(none); // the time stays on one line
+                    notes = (entry.status === 'ok' ? [none + ', the kiosk was ' + word.toLowerCase() + ' at ' + clock(entry.good).replace(' ', '\u00a0')] : []).concat(none, 'no answer'); // the time stays on one line
                     word = 'Not known';
                     dot = 'off';
                     rows = '';
