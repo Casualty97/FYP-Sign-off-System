@@ -457,7 +457,11 @@ test('a page that was loaded again: the mark from before only finds the sign off
         // the next visitor on this page has the same first name
         assert.equal((await tap(kiosk, newMark(), { ...more(), email: 'siti.lim@example.com' })).body.data?.visitorNumber, 2, `limit ${limit}`);
         assert.match(visits()[1], /^2/);
-        for (const odd of ['x', [visitBefore], 7]) assert.notEqual((await tap(kiosk, newMark(), { visitMark: newMark(), visitBefore: odd, answers: { 1: '1' } })).status, 409, 'an odd mark counts as none');
+    }
+    for (const odd of ['x', 'A'.repeat(32), 7]) {
+        const kiosk = open({ limit: 0 });
+        for (let i = 0; i < 2; i++) assert.equal((await tap(kiosk, newMark(), { visitMark: newMark(), visitBefore: odd })).status, 200);
+        assert.equal(kiosk.commits, 2, 'an odd mark counts as none');
     }
 });
 
