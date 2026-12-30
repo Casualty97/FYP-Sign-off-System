@@ -127,6 +127,7 @@ test('after a start of the main server in the outage nobody can say that no sign
     const db = words.during(base({ visitors: 'unrecorded', unrecordedWhy: 'database', during: null, both: { sent: 0, saved: 0, alone: 0, early: 0 }, startedAgain }), ctx);
     assert.equal(db.lead, 'The database was down in this time, and the' + LOST);
     assert.equal(db.lines[0], 'The records show no saved visitor sign off' + span + '.', 'what the records do say');
+    assert.equal(db.lines.join(' ').includes('started again'), false, 'said once');
     assert.equal(words.during(base({ startedAgain }), ctx).lead, 'The' + LOST);
     // a few that came after the start are on record
     const some = words.during(base({ databaseDown: true, startedAgain, during: { ...none, received: 1, failed: 1 } }), ctx);
