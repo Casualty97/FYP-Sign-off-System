@@ -143,6 +143,7 @@ const UNREAD = (why) => `The archive was saved, but 1 photo could not be read ($
 
 test('one look at a photo that fails is asked again, and a photo that stays unread stops the delete of the whole run', async (t) => {
     for (const code of ['EBUSY', 'EIO']) {
+        const why = code === 'EBUSY' ? 'another program may have it open, EBUSY' : code;
         two();
         noLook(t, 'Mei_2.png', code, 1);
         let run = await archive();
@@ -156,7 +157,7 @@ test('one look at a photo that fails is asked again, and a photo that stays unre
         t.mock.restoreAll();
         const { photos, manifest, readme } = await zipOf(run);
         assert.match(readme, /^- 1 photo \(1 photo file could not be read\)\r$/m);
-        assert.deepEqual([run.status, run.error_message, run.file_state, run.visitors_deleted, ends], ['saved', UNREAD(code), 'present', 0, ['saved']], code);
+        assert.deepEqual([run.status, run.error_message, run.file_state, run.visitors_deleted, ends], ['saved', UNREAD(why), 'present', 0, ['saved']], code);
         assert.deepEqual([onDisk(), records(), notes(), db.rows('SELECT id FROM users').length], ['Mei_1.png,Mei_2.png', 2, 0, 2], 'nothing went');
         assert.deepEqual([run.photo_count, run.missing_photo_count, [...photos.keys()], manifest.counts.missingPhotos, manifest.missingPhotos, manifest.unreadPhotos], [1, 0, ['photos/feedback/1-raw.png'], 0, [],
             [{ table: 'feedback', id: 2, column: 'photo_path', path: 'photos/Mei_2.png', why: code }]], 'not read is not missing');
@@ -165,7 +166,7 @@ test('one look at a photo that fails is asked again, and a photo that stays unre
         noLook(t, 'Mei_2.png', code);
         run = await archive({ deleteAfter: false });
         t.mock.restoreAll();
-        assert.deepEqual([run.status, run.error_message], ['saved', `The archive was saved, but 1 photo could not be read (${code}), so it is not in the zip. It belongs to submission 2.`]);
+        assert.deepEqual([run.status, run.error_message], ['saved', `The archive was saved, but 1 photo could not be read (${why}), so it is not in the zip. It belongs to submission 2.`]);
         // the next one finds it
         run = await archive();
         assert.deepEqual([run.status, run.error_message, (await zipOf(run)).photos.size, onDisk()], ['done', null, 2, '']);

@@ -200,7 +200,8 @@ function photosToDelete({ photoSources = [], missingPhotos = [], entries = {} })
 function unreadText(unread, deleting) {
     if (!unread.length) return '';
     const one = unread.length === 1, some = `${unread.length} ${one ? 'photo' : 'photos'}`, them = one ? 'that photo' : 'these photos', whose = `belongs to ${unread[0].table === 'feedback' ? 'submission' : 'report'} ${unread[0].id}`;
-    return `The archive was saved, but ${some} could not be read (${[...new Set(unread.map(({ why }) => why))].slice(0, 3).join(', ')}), so ${one ? 'it is' : 'they are'} not in the zip${deleting ? ' and nothing was deleted' : ''}. ${one ? 'It' : 'The first one'} ${whose}.`
+    const reasons = [...new Set(unread.map(({ why }) => why))].slice(0, 3), held = reasons.some((why) => /^(EBUSY|EPERM|EACCES)$/.test(why)) ? `another program may have ${one ? 'it' : 'them'} open, ` : '';
+    return `The archive was saved, but ${some} could not be read (${held}${reasons.join(', ')}), so ${one ? 'it is' : 'they are'} not in the zip${deleting ? ' and nothing was deleted' : ''}. ${one ? 'It' : 'The first one'} ${whose}.`
         + (deleting ? ` Archive again in a minute. When it says the same then, look at ${them} in the uploads folder of the kiosk.` : '');
 }
 
