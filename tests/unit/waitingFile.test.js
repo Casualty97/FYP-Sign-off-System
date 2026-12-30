@@ -34,7 +34,7 @@ function openPlace(server = 'main') {
             return [];
         }
         if (/^SELECT 1 FROM submission_traces WHERE feedback_id = \? AND received_at >= \? LIMIT 1$/.test(sql)) return rows.filter((row) => row.feedbackId === params[0] && row.at >= ms(params[1]));
-        if (/OR outcome = 'saved_late'\) LIMIT 1$/.test(sql)) return rows.filter((row) => row.server === params[0] && row.at === ms(params[1]) && (row.outcome === 'saved_late' || (!row.feedbackId && [row.outcome, row.lineMs, row.gateMs, row.saveMs, row.replyMs].every((value, i) => value === params[i + 2]))));
+        if (/OR outcome = 'saved_late' OR \(\? = 'save_unknown' AND line_ms <=> \?\)\) LIMIT 1$/.test(sql)) return rows.filter((row) => row.server === params[0] && row.at === ms(params[1]) && (row.outcome === 'saved_late' || (params[7] === 'save_unknown' && row.lineMs === params[8]) || (!row.feedbackId && [row.outcome, row.lineMs, row.gateMs, row.saveMs, row.replyMs].every((value, i) => value === params[i + 2]))));
         if (/^SELECT 1 FROM submission_traces WHERE feedback_id IS NULL/.test(sql)) return rows.filter((row) => !row.feedbackId && row.server === params[0] && row.at === ms(params[1]) && row.outcome === params[2] && row.lineMs === params[3]);
         if (/^DELETE FROM submission_traces WHERE feedback_id IS NULL AND outcome = 'client_gone'/.test(sql)) {
             const at = rows.findIndex((row) => !row.feedbackId && row.outcome === 'client_gone' && row.server === params[0] && row.at === ms(params[1]));
@@ -180,6 +180,23 @@ test('a visitor whose screen left and whose save ended later is one sign off, ho
         }
         await place.settle();
         assert.deepEqual(place.rows.map((row) => [row.outcome, row.feedbackId]), [['saved_late', 41]], JSON.stringify({ goneIsIn, killAt }));
+    }));
+});
+
+test('the end of a save was looked for and is found: killed before the file knows it, the try is still there once', async () => {
+    await Promise.all([['saved', 41], ['not-saved', null]].map(async ([answer, feedbackId]) => {
+        const place = openPlace();
+        place.down = true;
+        const first = await place.start();
+        await first.try(1, 'unknown', 41);
+        await until(() => place.saved().length === 1);
+        assert.equal(place.saved()[0].outcome, 'save_unknown');
+        Object.assign(place, { down: false, killAt: 1 });
+        await first.tell('found', { n: 1, how: answer });
+        await first.gone;
+        assert.equal(place.saved()[0].outcome, 'save_unknown', 'the file is the old one');
+        await place.settle();
+        assert.deepEqual(place.rows.map((row) => [row.outcome, row.feedbackId]), [['error', feedbackId]], answer);
     }));
 });
 

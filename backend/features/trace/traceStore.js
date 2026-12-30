@@ -59,10 +59,12 @@ const HAS_ROW_SQL = `SELECT 1 FROM submission_traces
 
 // The same for a row out of the file of this server (waitingFile.js), which can be in the table already: the server was stopped after
 // the write and before the file was written again. A row with this feedback id that came in later belongs to another sign off: the ids
-// started again meanwhile. A row without an id can have become a saved one (savedLate), and that one keeps its time
+// started again meanwhile. A row without an id can have become a saved one (savedLate), and that one keeps its time. One whose save was
+// still looked for can be there with the end that was found
 const HAS_ID_SQL = 'SELECT 1 FROM submission_traces WHERE feedback_id = ? AND received_at >= ? LIMIT 1';
 const HAS_TRY_SQL = `SELECT 1 FROM submission_traces WHERE server = ? AND received_at = ?
-    AND ((feedback_id IS NULL AND outcome = ? AND line_ms <=> ? AND gate_ms <=> ? AND save_ms <=> ? AND reply_ms <=> ?) OR outcome = 'saved_late') LIMIT 1`;
+    AND ((feedback_id IS NULL AND outcome = ? AND line_ms <=> ? AND gate_ms <=> ? AND save_ms <=> ? AND reply_ms <=> ?) OR outcome = 'saved_late'
+    OR (? = 'save_unknown' AND line_ms <=> ?)) LIMIT 1`;
 
 const WALL_SCREEN_SQL = `INSERT INTO twin_wall_screens (kind, watching_since, last_load_at) VALUES (?, NOW(3), NOW(3)) AS fresh
     ON DUPLICATE KEY UPDATE
@@ -143,7 +145,7 @@ const store = {
         return query(DROP_GONE_SQL, [row.server, row.receivedAt]);
     },
     async putBack({ row, late }) {
-        const there = await (row.feedbackId ? query(HAS_ID_SQL, [row.feedbackId, row.receivedAt]) : query(HAS_TRY_SQL, [row.server, row.receivedAt, row.outcome, row.lineMs, row.gateMs, row.saveMs, row.replyMs]));
+        const there = await (row.feedbackId ? query(HAS_ID_SQL, [row.feedbackId, row.receivedAt]) : query(HAS_TRY_SQL, [row.server, row.receivedAt, row.outcome, row.lineMs, row.gateMs, row.saveMs, row.replyMs, row.outcome, row.lineMs]));
         if (!there.length) return late ? store.savedLate(row) : store.addTrace(row);
         return late ? query(DROP_GONE_SQL, [row.server, row.receivedAt]) : undefined;
     },

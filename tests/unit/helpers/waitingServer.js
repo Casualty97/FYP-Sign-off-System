@@ -29,7 +29,7 @@ const DIE = {
 };
 let clock = 0;
 const tracer = createTracer(undefined, { now: () => clock, tracingOn: () => true });
-const traces = new Map();
+const traces = new Map(), ends = new Map();
 const STEPS = {
     // n names the try: it is in the time it came in and in how long it waited
     try({ n, at, kind, feedbackId }) {
@@ -41,12 +41,13 @@ const STEPS = {
         if (kind === 'gone') return trace.finish(null, true);
         trace.mark('gate_passed');
         if (kind === 'saved') trace.mark('committed', { feedbackId });
-        if (kind === 'unknown') trace.mark('commit_unknown', { waitedMs: 5, end: new Promise(() => {}) });
+        if (kind === 'unknown') trace.mark('commit_unknown', { feedbackId, waitedMs: 5, end: new Promise((resolve) => { ends.set(n, resolve); }) });
         trace.mark('released');
         trace.mark('replied');
         if (kind === 'saved') trace.answered({ success: true, data: { emailQueued: true } });
         trace.finish(kind === 'limit' ? 429 : kind === 'saved' ? 200 : 500, false);
     },
+    found({ n, how }) { ends.get(n)(how); },
     late({ n, feedbackId }) { for (const step of ['gate_passed', 'committed']) traces.get(n).mark(step, { feedbackId }); },
     email({ n }) { traces.get(n).mark('email_start'); clock += 40; traces.get(n).mark('email_done', { success: false, why: 'login' }); },
     die({ at }) { DIE[at](); },

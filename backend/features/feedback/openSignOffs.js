@@ -124,7 +124,7 @@ async function askAgain(userData, mark, get, { visitMark, theme } = {}) {
 
 // Without a name and a photo it can come from somebody else with the same email, a family for example, and nothing says so.
 // It is not saved twice and nobody is thanked for the sign off of another one: the visitor reads what is true for both.
-// Another email and not a name: with the normal limit of 1 a day for each email, a name would only lead to "try again tomorrow"
+// Another email and not a name: with the normal limit of 1 a day for each email, a name would only lead to the sentence of that limit
 const ALREADY_SAVED = 'This email address and these answers are saved already. If you sent them, you are done. If somebody else did, go back, use your own email address and submit again.';
 
 // What a visitor reads whose visit has saved a sign off already and who can have changed something since. True for both
