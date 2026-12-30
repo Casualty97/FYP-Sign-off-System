@@ -7,7 +7,7 @@ const fs = require('fs');
 const path = require('path');
 const paths = require('../../core/paths');
 const { parseJson, writeJsonAtomic } = require('../../core/jsonFile');
-const { COLUMNS, onNetwork, placesOf, outsidePlace, findPhoto, fileInUploads, realName, namedPhotos } = require('./photoPlace');
+const { COLUMNS, onNetwork, placesOf, outsidePlace, findPhoto, fileInUploads, namedPhotos } = require('./photoPlace');
 
 const TRIES = 3;
 const WAIT_MS = 100;
@@ -35,7 +35,7 @@ const AT_ONCE = 50;    // a photo that is held takes 200 ms, and a whole folder 
 const DELETE_MAX_MS = 10 * 60 * 1000; // a delete waits up to a minute for the saves of the kiosk, so it is long over by then
 const OUTSIDE = 'outside the uploads folder';
 const notesFolder = () => path.join(paths.DATA, 'photos-to-delete');
-const sameFile = (file) => realName(file).toLowerCase(); // Windows and MySQL both take no notice of capitals
+const sameFile = (file) => file.toLowerCase(); // Windows and MySQL both take no notice of capitals
 
 // { id, column, path } for every photo that these rows name. The path is exactly as it is stored, because the records are
 // asked for it again: with a space taken away it would not be found, and the photo of a record that stays would go

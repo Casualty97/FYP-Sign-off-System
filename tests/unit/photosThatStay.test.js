@@ -88,7 +88,6 @@ const FORMS = {
     'a way round': (dir, name) => `processed/../${dir}/${name}`,
     'a slash at the end': (dir, name) => `${dir}/${name}/`,
     'spaces around it': (dir, name) => ` ${dir}/${name} `,
-    'a dot at the end': (dir, name) => `${dir}/${name}.`, // Windows leaves it out
     'backend in front': (dir, name) => `backend/uploads/${dir}/${name}`,
     'a full path of another PC': (dir, name) => `D:\\old kiosk\\uploads\\${dir}\\${name}`,
     'the full path of this kiosk': (dir, name) => upload(`${dir}/${name}`),
@@ -114,7 +113,7 @@ test('a photo that a record still shows stays, in whatever way the two records s
                 add(2, other, { at: NEW });
                 const answer = await photosOfDeleted([{ id: 1, ...one }]).finish(query);
                 if (!isThere(photo) || answer.deleted || answer.note) lost.push(`delete, ${form}, ${column}${one === stays ? ', the other way round' : ''}: ${JSON.stringify(answer)}`);
-                if (/[/.]$/.test(other[column])) continue; // for a delete by hand such a path names no photo, or only on Windows
+                if (other[column].endsWith('/')) continue; // for a delete by hand such a path names no photo, so that one stays
                 // and with the last of them it goes
                 db.exec('DELETE FROM feedback; DELETE FROM lost_found_reports');
                 const last = await photosOfDeleted([{ id: 2, ...other }]).finish(query);
@@ -152,6 +151,18 @@ test('only the photo that a record shows is kept, and when nobody can say which 
     assert.ok(isThere('photos/Mei_1.png'));
 });
 
+test('staff are told about a photo outside uploads only when the last record that shows it goes', async () => {
+    fresh();
+    const place = path.join(folder, 'old kiosk', 'photos'), photo = path.join(place, 'Mei_1.png');
+    fs.mkdirSync(place, { recursive: true });
+    fs.writeFileSync(photo, 'x');
+    add(2, { photo_path: photo.replace(/\\/g, '/') }, { at: NEW });
+    const gone = () => photosOfDeleted([{ id: 1, photo_path: photo }]).finish(query);
+    assert.equal((await gone()).left, 0);
+    db.exec('DELETE FROM feedback');
+    assert.deepEqual([(await gone()).left, fs.existsSync(photo)], [1, true]);
+});
+
 test('every record is asked, not only the first 2,000, and without an answer about all of them nothing goes', async () => {
     fresh();
     db.exec("WITH RECURSIVE n(id) AS (SELECT 10 UNION ALL SELECT id + 1 FROM n WHERE id < 4500) INSERT INTO users (id, name) SELECT id, 'Visitor' FROM n; INSERT INTO feedback (id, user_id, photo_path) SELECT id, id, 'photos/other_' || id || '.png' FROM users");
@@ -166,13 +177,19 @@ test('every record is asked, not only the first 2,000, and without an answer abo
     db.exec("UPDATE feedback SET photo_path = 'photos\\Mei_1.png' WHERE id = 4500");
     assert.deepEqual([(await gone()).deleted, isThere('photos/Mei_1.png')], [0, true], 'the last of 4,491 records shows it');
     db.exec('DELETE FROM feedback WHERE id = 4500');
+    db.asked = [];
     assert.deepEqual([(await gone()).deleted, isThere('photos/Mei_1.png')], [1, false]);
+    assert.deepEqual(db.asked.map(({ params }) => params), [[0], [2009], [4009], [0], [0]]);
     // one photo: MySQL leaves out the other paths, and still finds this one behind the first 2,000
     put('photos/Mei_1.png');
     db.exec("UPDATE feedback SET photo_path = 'backend/uploads/photos/MEI_1.PNG' WHERE id = 4499");
     db.asked = [];
     assert.equal((await photosOfDeleted([{ id: 1, photo_path: 'photos/Mei_1.png' }]).finish(query)).deleted, 0); // Linux tells capitals apart and finds no photo of that name, and not sure means that it stays
     assert.deepEqual(db.asked.map(({ params }) => params), Array(3).fill([0, '%Mei_1.png%']));
+    // two photos, each shown by a record of its own
+    put('photos/Mei_2.png');
+    db.exec("UPDATE feedback SET photo_path = 'photos//Mei_2.png' WHERE id = 4498");
+    assert.equal((await photosOfDeleted([{ id: 1, photo_path: 'photos/Mei_1.png' }, { id: 1, photo_path: 'photos/Mei_2.png' }]).finish(query)).deleted, 0);
 });
 
 // ---- a folder of photos that is not the right one ----

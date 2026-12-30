@@ -730,6 +730,13 @@ test('the window asks whether the photos are really gone when most of a folder a
     await start.page.vaStartRun({ preventDefault() {} });
     assert.deepEqual([start.sent[1][0], start.sent[1][1].photosGone, start.sent[1][1].deleteAfter], ['runs', 7, true]);
     assert.deepEqual([start.part('va-run-error').textContent, start.seen().off, start.tick()], ['The number of missing photos is 6 now, not 7.', true, [LABEL.replace('7', '6'), false]]);
+    // a date is missing, so nobody looks for the photos of these records, and there is nothing to agree to
+    const broken = openWindow([lost]);
+    broken.page.vaOpenArchive();
+    await broken.count();
+    broken.choose('va-run-lostfound', true);
+    await broken.count();
+    assert.deepEqual([broken.seen().off, broken.seen().why, broken.tick(), broken.part('va-run-gone').checked], [true, null, null, false]);
     // closed and opened again: nothing is answered
     start.choose('va-run-gone', true);
     start.page.vaOpenArchive();
