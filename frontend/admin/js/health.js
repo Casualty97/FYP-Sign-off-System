@@ -135,12 +135,12 @@ function renderHealthCard(check) {
             <div class="health-card-summary">${escapeHtmlSafe(check.summary || '')}${check.cached ? '<span class="health-cached">cached</span>' : ''}</div>
             ${healthWarnings(check).map((text) => `<p class="ui-note ui-note-warn health-card-warn">${escapeHtmlSafe(text)}</p>`).join('')}
             ${lines ? `<div class="health-card-detail">${typeof withItSupport === 'function' ? withItSupport(lines, healthLast ? healthLast.itSupport : null) : lines}</div>` : ''}
-            ${healthHistoryStrip(check.key)}
+            ${healthHistoryStrip(check.key, check.status)}
         </div>`;
 }
 
 // The last 24 hours of one check: a block per half hour, the worst result in it (empty until the history has loaded)
-function healthHistoryStrip(key) {
+function healthHistoryStrip(key, status) {
     if (!healthHistory || !Object.keys(healthHistory.checks).length) return '';
     const blocks = healthHistory.checks[key];
     if (!blocks) return `<div class="health-hist-none">${key === 'ollama' ? 'No 24-hour history: Ollama is checked only while this page is open.' : 'No result recorded in the last 24 hours.'}</div>`;
@@ -153,7 +153,36 @@ function healthHistoryStrip(key) {
     }).join('');
     const others = ['d', 'w', 'u', '-'].filter((letter) => counts[letter]).map((letter) => `${counts[letter]} ${HEALTH_BLOCK_WORD[letter].toLowerCase()}`);
     const label = `Last 24 hours, in half hours: ${counts.o || 0} healthy${others.length ? `, ${others.join(', ')}` : ''}`;
-    return `<div class="health-hist" role="img" aria-label="${escapeHtmlSafe(label)}">${spans}</div><div class="health-hist-cap"><span>24 h ago</span><span>now</span></div>`;
+    return `<div class="health-hist" role="img" aria-label="${escapeHtmlSafe(label)}">${spans}</div><div class="health-hist-cap"><span>24 h ago</span><span>now</span></div>${healthTimes(key, blocks, status)}`;
+}
+
+// The times of the blocks that were not healthy, in words, because a tip shows only under a mouse: down first, the newest first.
+// Three times stand on the card, a button shows the others. A block keeps the worst result of its half hour, so a stretch says
+// "to now" only when the check still has that state, and "after 10:00 am" when it has another one again
+const HEALTH_TIMES_SHOWN = 3;
+const healthTimesOpen = new Set(); // the cards on which the button was pressed
+function healthSpan(from, to, now, still) {
+    const time = (ms) => new Date(ms).toLocaleTimeString('en-SG', { hour: 'numeric', minute: '2-digit' });
+    if (to > now) return still ? `${time(from)} to now` : `after ${time(from)}`;
+    const half = (text) => text.split(/\s/).pop();
+    // "6:30 to 7:00 am": am or pm once, when both times have the same
+    return `${half(time(from)) === half(time(to)) && to - from < 12 * 3600000 ? time(from).split(/\s/)[0] : time(from)} to ${time(to)}`;
+}
+
+function healthTimes(key, blocks, status) {
+    const { from, slotMs } = healthHistory, now = Date.now(), times = [];
+    for (const letter of ['d', 'w', 'u']) {
+        const runs = [...blocks.matchAll(new RegExp(`${letter}+`, 'g'))].reverse();
+        for (const run of runs) {
+            const start = from + run.index * slotMs, whole = run[0].length === blocks.length;
+            times.push({ letter, text: whole ? 'in every half hour' : healthSpan(start, start + run[0].length * slotMs, now, { d: 'down', w: 'warn', u: 'unknown' }[letter] === status) });
+        }
+    }
+    if (!times.length) return '';
+    const more = times.length - HEALTH_TIMES_SHOWN, open = healthTimesOpen.has(key), shown = open ? times : times.slice(0, HEALTH_TIMES_SHOWN);
+    const said = ['d', 'w', 'u'].map((letter) => [HEALTH_BLOCK_WORD[letter], shown.filter((t) => t.letter === letter)]).filter(([, list]) => list.length)
+        .map(([word, list]) => `<b>${word}</b> ${list.map((t) => t.text).join(', ')}`).join('. ');
+    return `<p class="health-hist-when">${said}.${more > 0 ? ` <button type="button" class="ui-link" data-times="${escapeHtmlSafe(key)}" aria-expanded="${open}">${open ? 'Show fewer times' : `${more} more ${more === 1 ? 'time' : 'times'}`}</button>` : ''}</p>`;
 }
 
 // Refreshed at most once a minute: the background checks run every few minutes
@@ -182,7 +211,7 @@ function renderHealthLegend() {
     const hasData = !!healthHistory && Object.keys(healthHistory.checks).length > 0;
     legend.hidden = !hasData && !healthHistoryNote && !healthHistory;
     legend.querySelectorAll('.health-legend-key').forEach((key) => { key.hidden = !hasData; });
-    if (note) note.textContent = healthHistoryNote || (hasData ? 'One block is half an hour of the background checks. Point at a block to see its time.' : 'The 24-hour history fills in while the server runs: the background checks run every few minutes.');
+    if (note) note.textContent = healthHistoryNote || (hasData ? 'One block is half an hour of the background checks and shows the worst result in it. The times that were not healthy stand under the blocks.' : 'The 24-hour history fills in while the server runs: the background checks run every few minutes.');
 }
 
 function renderHealthPlaceholder(key) {
@@ -233,7 +262,13 @@ function renderHealthCards() {
         // the 30-second refresh swaps only the cards whose text changed, so hover and the rest of the grid stay still
         const sameCards = [...cards.children].map((el) => el.dataset.key).join(',') === keys.join(',');
         if (sameCards) {
-            markup.forEach((html, i) => { if (healthCardMarkup[i] !== html) cards.children[i].outerHTML = html; });
+            markup.forEach((html, i) => {
+                if (healthCardMarkup[i] === html) return;
+                // a button of this card that has the keyboard keeps it
+                const buttons = () => [...cards.children[i].querySelectorAll('button')], at = buttons().indexOf(document.activeElement);
+                cards.children[i].outerHTML = html;
+                if (at >= 0) (buttons()[at] || buttons()[0])?.focus({ preventScroll: true });
+            });
         } else {
             cards.innerHTML = markup.join('');
         }
@@ -752,6 +787,11 @@ function bindHealthControls() {
         cards.addEventListener('click', (event) => {
             const link = event.target.closest('[data-page]');
             if (link) showPage(link.dataset.page);
+            const times = event.target.closest('[data-times]');
+            if (!times) return;
+            const key = times.dataset.times;
+            if (!healthTimesOpen.delete(key)) healthTimesOpen.add(key);
+            renderHealthCards();
         });
     }
     const panel = document.getElementById('health-customise');

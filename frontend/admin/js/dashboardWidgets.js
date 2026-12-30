@@ -360,6 +360,8 @@ const dashboardWidgets = (function () {
     // page's own classes (admin.css .hw-key-* and .hw-c-*)
     const HW_PARTS = [['cpu', 'CPU', 'CPU, the processor'], ['memory', 'Memory', 'Memory'], ['gpu', 'GPU', 'GPU, the graphics chip'], ['disk', 'Disk', 'Disk']];
     const HW_WORDS = { ok: 'Normal', warn: 'High', down: 'Critical', none: 'No reading' };
+    // the sign of a tile that has no room for its word: an empty triangle for High, a full one for Critical, so the two differ in grey too
+    const hwSign = (level) => (level !== 'warn' && level !== 'down' ? '' : '<svg class="wg-hw-sign is-' + level + '" viewBox="0 0 14 14" aria-hidden="true"><path d="M7 1.3 13 12.6H1Z"/><path d="M7 5.2v3.4M7 10.6v.1"/></svg>');
     const percent = (v) => (typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.min(100, v)) : null);
     const gb = (mb) => (count(mb) / 1024).toFixed(1);
     // each part's reading (null: no reading), its level by the alert lines of the Hardware page, and the line under it
@@ -690,7 +692,8 @@ const dashboardWidgets = (function () {
                     const tip = (n === null ? 'No reading' : n + '% in use · ' + HW_WORDS[p.level]) + '|' + p.tip + (note ? ', ' + note : '');
                     let tile = '<div class="wg-hw-tile hw-key-' + p.key + '" data-s="' + p.level + '" data-tip="' + esc(tip) + '"><div class="wg-hw-top"><span class="wg-hw-name">' + p.name + '</span>' +
                         (it.size === 'L' ? '<span class="wg-hw-pill">' + HW_WORDS[p.level] + '</span>' : it.size === 'M' ? '<i class="wg-hw-dot" aria-hidden="true"></i>' : '') + '</div>' +
-                        '<div class="wg-hw-num hw-key-value">' + (n === null ? '<span class="wg-hw-none">No reading</span>' : n + '<small>%</small>') + '</div>';
+                        (it.size === 'L' || n === null ? '' : '<span class="wg-hw-word is-' + p.level + '">' + HW_WORDS[p.level] + '</span>') +
+                        '<div class="wg-hw-num hw-key-value">' + (n === null ? '<span class="wg-hw-none">No reading</span>' : n + '<small>%</small>' + (it.size === 'L' ? '' : hwSign(p.level))) + '</div>';
                     if (it.size !== 'S') tile += '<div class="wg-hw-bar"><u class="hw-c-' + p.key + '" style="width:' + (n || 0) + '%"></u></div>';
                     if (it.size === 'L') {
                         const top = Math.min(100, Math.max(10, Math.max.apply(null, past.concat(0)) * 1.25));
