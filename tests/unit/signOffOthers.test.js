@@ -28,7 +28,7 @@ const late = (t, ms, more = {}) => saved(t, { outcome: 'saved_late', save_ms: ms
 // the real statements in a real SQL engine, on the rows of a case. broken: a word of the statement that gives no answer
 function table(rows, { own = saved(T0, { id: 1 }), broken = [], asked = [] } = {}) {
     const db = new DatabaseSync(':memory:');
-    db.exec('CREATE TABLE submission_traces (id INTEGER PRIMARY KEY, server TEXT, received_at TEXT, outcome TEXT, feedback_id INTEGER, line_ms INTEGER, gate_ms INTEGER, save_ms INTEGER, reply_ms INTEGER, committed_at TEXT)');
+    db.exec('CREATE TABLE submission_traces (id INTEGER PRIMARY KEY, server TEXT, received_at TEXT, outcome TEXT, feedback_id INTEGER, line_ms INTEGER, gate_ms INTEGER, save_ms INTEGER, reply_ms INTEGER, committed_at TEXT, visit TEXT)');
     const add = db.prepare('INSERT INTO submission_traces (id, server, received_at, outcome, feedback_id, line_ms, gate_ms, save_ms, reply_ms, committed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
     [own, ...rows].filter(Boolean).forEach((r, i) => add.run(r.id || i + 10, r.server || 'main', r.t === null ? null : iso(r.t), r.outcome, r.feedback_id, r.line_ms, r.gate_ms, r.save_ms, r.reply_ms, r.committed_at === null ? null : iso(r.committed_at)));
     return async (sql, params = []) => {
@@ -49,8 +49,8 @@ test('the ones before it count in a row up to its answer, the ones after it for 
     const rows = [error(at(-90)), saved(at(-50)), error(at(-20)), error(at(-10)), error(at(-1)), saved(at(5)), error(at(6)), saved(at(7)), error(at(59)), error(at(61))];
     const got = await look(rows);
     assert.deepEqual(got, {
-        before: { state: 'unsaved', why: null, n: 3, unknown: 0, warns: true, first: iso(at(-20)), last: iso(at(-1)), gap: false },
-        after: { state: 'unsaved', why: null, n: 2, unknown: 0, warns: false, first: iso(at(6)), last: iso(at(59)) }
+        before: { state: 'unsaved', why: null, n: 3, tries: 3, visitors: false, tried: null, unknown: 0, warns: true, first: iso(at(-20)), last: iso(at(-1)), gap: false },
+        after: { state: 'unsaved', why: null, n: 2, tries: 2, visitors: false, tried: null, unknown: 0, warns: false, first: iso(at(6)), last: iso(at(59)) }
     });
     assert.deepEqual(await both([saved(at(-5)), saved(at(5))]), ['saved', 'saved']);
     assert.deepEqual(await both([]), ['none', 'none']);

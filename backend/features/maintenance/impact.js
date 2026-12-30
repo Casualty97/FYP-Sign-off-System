@@ -393,6 +393,14 @@ const tracingOn = () => require('../trace/traceStore').tracingOn();
 const emailsOf = async (rows) => require('../trace/findSignOffs').sentLater(rows, savedQuery);
 const visitsOf = (rows) => addVisits(rows, savedQuery);
 const unrecorded = (from, to) => require('../trace/traceStore').unrecorded(from, to);
+// When the main server, which takes the sign offs of the tablets, started again in a stretch, in ms or null. While the database does not
+// take the rows of sign offs they wait in its memory (trace/traceStore.js), so a restart loses them. The readings that it writes
+// every 30 s name its start, and they are kept for 3 days
+const mainStartedIn = async (from, to) => {
+    const { admin } = await require('../aiops/serverReadings').readWindow(from, to + SNAP_EVERY_MS);
+    const starts = (admin || []).map((r) => Date.parse(r.started)).concat(Date.now() - process.uptime() * 1000).filter((t) => t > from && t <= to);
+    return starts.length ? Math.max(...starts) : null;
+};
 // the snapshot period from the health round setting. Never below the default: a round made shorter since then would
 // otherwise turn snapshots of that time into "not recorded"
 const snapEveryOf = () => {
@@ -402,7 +410,7 @@ const snapEveryOf = () => {
 
 // incident: the incidents row. A part that cannot be read gives null for that part, and a failed read gives null for
 // the whole receipt, so the rest of the incident file still opens.
-async function forIncident(incident, { load = playback.load, oldest = oldestRow, events = eventsOf, tracing = tracingOn, missing = unrecorded, snapEvery = snapEveryOf, now = Date.now(), timing, emails = load === playback.load ? emailsOf : null, visits = load === playback.load ? visitsOf : null } = {}) {
+async function forIncident(incident, { load = playback.load, oldest = oldestRow, events = eventsOf, tracing = tracingOn, missing = unrecorded, snapEvery = snapEveryOf, now = Date.now(), timing, emails = load === playback.load ? emailsOf : null, visits = load === playback.load ? visitsOf : null, started = load === playback.load ? mainStartedIn : null } = {}) {
     if (!incident || msOf(incident.opened_at) === null) return null;
     try {
         const told = incident.id ? await events(incident.id) : [], win = windowOf(incident, now, latestStart(told));
@@ -429,6 +437,9 @@ async function forIncident(incident, { load = playback.load, oldest = oldestRow,
         let snapEveryMs = SNAP_EVERY_MS;
         try { snapEveryMs = snapEvery(); } catch { /* the default period */ }
         const out = receipt(incident, data, win, now, recordedFrom, { tracing: tracing(), missing, snapEveryMs, endKnown: !closing || closing.endKnown !== false });
+        // only asked for when rows can be missing: the database was down, or its step or the save step of the path check failed and there is no row
+        const missed = out.databaseDown || out.unrecordedWhy === 'database' || (out.during && !out.during.received && incident.detector === 'path' && ['db', 'save'].includes(incident.subject)), again = started && missed ? await started(win.from, win.to).catch(() => null) : null;
+        out.startedAgain = again ? new Date(again).toISOString() : null;
         // where the sign offs spent their time (signOffTimes.js). It reads the usual times, so it runs only with the
         // real reader or when a test passes its own; a part that fails leaves timing null and the receipt as it is.
         const timer = timing !== undefined ? timing : load === playback.load ? require('./signOffTimes').forStretch : null;
@@ -445,5 +456,5 @@ async function forIncident(incident, { load = playback.load, oldest = oldestRow,
     }
 }
 
-module.exports = { forIncident, receipt, windowOf, countJourneys, openingOf, visitorsState, AFTER_MS, KEEP };
+module.exports = { forIncident, mainStartedIn, receipt, windowOf, countJourneys, openingOf, visitorsState, AFTER_MS, KEEP };
 // <Jun Kai end>

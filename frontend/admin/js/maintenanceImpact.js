@@ -99,7 +99,9 @@ const maintenanceImpact = (() => {
             const early = s ? s.early : d.early || 0;
             let e = d, colon = ': ';
             const cut = r.journeysCut || (s && s.cut), it = (k) => (k === s.saved ? (k === 1 ? 'it' : 'they') : k === 1 ? 'one of the saved ones' : k + ' of the saved ones');
-            if (!alone && !all && !early && !(s && s.sent)) {
+            // the main server started again in this time, so tries that waited in its memory are lost: "none" would say too much
+            const down = r.databaseDown || r.unrecordedWhy === 'database', again = r.startedAgain ? ' started again at ' + ctx.clock(Date.parse(r.startedAgain)) : '', LOST = ' A try that was not in the records by then is lost.', empty = !alone && !all && !early && !(s && s.sent);
+            if (empty) {
                 out.lead = near ? 'No visitor sign off is known to be saved ' + span + '.' : none(!half && !cut, known ? 'visitor sign off that came in or was saved ' : 'saved visitor sign off ') + span + '.';
                 if (known && r.open) out.soft.push('A sign off that is still being saved is only recorded once it ends.');
                 out.soft.push(QUIET);
@@ -123,8 +125,12 @@ const maintenanceImpact = (() => {
                 else out.lead = (cut || near || doubt ? 'At least ' : '') + d.saved + ' of ' + of + ' sent ' + span + be(d.saved) + ' saved' + soon + '.';
             }
             // rows can be lost while the database is down. Said in this first sentence, because the top of the file shows only this one
-            if (r.databaseDown || r.unrecordedWhy === 'database') out.lead = 'The database was down in this time, so only the sign offs that the server knows of are counted' + colon + out.lead[0].toLowerCase() + out.lead.slice(1);
+            if (empty && again) {
+                out.lines.push(out.lead);
+                out.lead = (down ? 'The database was down in this time, and the' : 'The') + ' main server' + again + ', so how many visitors tried to sign off ' + span + ' could not be read.' + LOST;
+            } else if (down) out.lead = 'The database was down in this time, so only the sign offs that the server knows of are counted' + colon + out.lead[0].toLowerCase() + out.lead.slice(1);
             else if (half && (all || early)) out.lead = 'The saved feedback of this time could not be read, so only the sign offs that the server knows of are counted' + colon + out.lead[0].toLowerCase() + out.lead.slice(1);
+            if (again && down && !empty) out.lines.push('The main server' + again + '.' + LOST + ' So there can be more tries than this file says.');
             const why = since ? WHY.begun(ctx.clock(Date.parse(since.recordsFrom))) : WHY[r.unrecordedWhy || r.visitors] || '', fresh = s ? s.fresh : 0, lost = alone - fresh, cap = (text) => text[0].toUpperCase() + text.slice(1);
             // 16 minutes: STILL_MS in bothSides.js
             if (fresh) out.lines.push(cap(it(fresh)) + be(fresh) + ' saved in the last 16 minutes, so how ' + (fresh === 1 ? 'it' : 'they') + ' went can still be written down.');

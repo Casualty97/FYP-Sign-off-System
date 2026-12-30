@@ -304,10 +304,15 @@ test('the visitor archive notes and tells a photo that stays, and its history ne
     const sources = [{ table: 'feedback', id: 7, column: 'photo_path', path: RAW }, { table: 'lost_found_reports', id: 2, column: 'item_photo_path', path: 'lost-found/Mei_Lin_keys.png' }];
     put('lost-found/Mei_Lin_keys.png');
     makeStuck(RAW);
-    assert.match((await runner.cleanUp(sources, [])).replace(/^The records were deleted, but /, ''), STUCK);
+    // the photos only go beside the finished file of the archive (finishedFile.js)
+    const zip = path.join(paths.DATA, 'finished.zip');
+    fs.mkdirSync(paths.DATA, { recursive: true });
+    fs.writeFileSync(zip, 'zip');
+    const mark = await require('../../backend/features/archive/finishedFile').readAgain({ file: zip, size: 3, sha256: require('node:crypto').createHash('sha256').update('zip').digest('hex') });
+    assert.match((await runner.cleanUp(sources, [], mark)).replace(/^The records were deleted, but /, ''), STUCK);
     assert.deepEqual([noted(), isThere('lost-found/Mei_Lin_keys.png')], [[RAW], false]);
     makeFree(RAW);
-    assert.equal(await runner.cleanUp(sources, []), null);
+    assert.equal(await runner.cleanUp(sources, [], mark), null);
     assert.equal(isThere(RAW), false);
 
     let saved;

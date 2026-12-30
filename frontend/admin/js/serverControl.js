@@ -225,6 +225,7 @@ function openPolicyModal(title, submitText) {
     modal.querySelector('.modal-title').textContent = title;
     modal.querySelector('.modal-submit-btn').textContent = submitText;
     policyFormTried = false;
+    policyFormSaid = null; // <Jun Kai/>
     updateFormFields();
     modal.style.display = 'block';
     setTimeout(() => {
@@ -303,6 +304,78 @@ function policyFormProblem(p) {
     return null;
 }
 
+// <Jun Kai start>
+// What the server says about the form as it is now: { key, name, check }, check null until the answer is there. The form of a policy that was
+// only opened asks nothing
+let policyFormSaid = null, policyFormWait = null;
+
+// Asks a moment after the last change, and draws the sentence again when the answer comes. An answer to older hours is dropped, and nothing waits for it
+function policyFormCheck(p) {
+    const key = JSON.stringify([policyListKey, { ...p, schedule_name: null, color: null }]), was = policyFormSaid;
+    if (was && was.key === key && (was.asked || was.name === p.schedule_name)) return was.check;
+    clearTimeout(policyFormWait);
+    const now = policyFormSaid = { key, name: p.schedule_name, asked: Boolean(was), check: null };
+    if (!was || policyFormProblem({ ...p, schedule_name: 'any' })) return null;
+    policyFormWait = setTimeout(async () => {
+        const check = await policyCheck({ kind: 'save', id: currentScheduleId || null, policy: { ...p, schedule_name: p.schedule_name || 'This policy' } });
+        if (!check || !check.said) return;
+        now.check = check; // no answer to older hours or another form is drawn: these have their own
+        updateFormFields();
+    }, 400);
+    return null;
+}
+
+// "open from 6:00 am to 6:00 pm", "open all day", "closed all day"
+const policyIsWhole = (s) => s.from === '00:00' && s.to === '24:00';
+const policyOpenText = (open) => (!open.length ? 'closed all day' : policyIsWhole(open[0]) ? 'open all day'
+    : `open ${open.map((s) => (s.next && s.to === '24:00' ? `from ${policyClock(s.from)} through all of the next day` : `from ${policySpan(s)}${s.next ? ' the next day' : ''}`)).join(' and ')}`);
+// "Fri, 1 Jan 2027", in this year without the year
+const policyDayText = (ymd) => policyDateText(ymd).replace(` ${new Date().getFullYear()}`, '');
+
+function policyShutText({ from, until, begun }) {
+    const at = begun ? 'now' : formatPlannedTime(from).replace(/^To/, 'to');
+    return until ? `The kiosk is then closed for ${Math.floor((Date.parse(until) - Date.parse(from)) / 86400000)} days in a row, from ${at} to ${formatPlannedTime(until)}.`
+        : `The kiosk is then closed from ${at}, and no policy opens it again within a year.`;
+}
+
+function policyOverText(p, { again }) {
+    const day = (ymd) => policyDateText(ymd).replace(/^\w+, /, '');
+    return `${p.specific_date === policyYmd(new Date()) ? 'The time of this policy' : day(p.specific_date)} is over, so it would do nothing.${again ? ` Did you mean ${day(again)}?` : ''}`;
+}
+
+const policyModeText = (mode) => (mode === 'auto' ? '' : `${mode === 'manual' ? 'Manual mode is on' : 'The mode is not known'}, so this counts only once automatic mode is on.`);
+
+// The sentence of the form once the check has answered. sentence: what the form says without it, and it stays wherever it is true
+function policySaidText(p, { said, beatenBy = [], mode, closesNow }, sentence) {
+    if (said.over) return policyOverText(p, said.over);
+    if (said.off) return `${sentence} The automation is off or in a dry run on this PC, so no policy counts here now.`;
+    const { day, days, shut } = said, names = (list) => list.map((name) => `"${name}"`).join(', ');
+    const on = day || days; // not for a disabled one
+    const kioskOn = ({ open }, ...dates) => `On ${dates.map(policyDayText).join(' and ')} the kiosk is then ${policyOpenText(open)}`;
+    const next = day && day.next, both = next && policyOpenText(next.open) === policyOpenText(day.open);
+    const covers = (list, which) => list.length && `${names(list)} also cover${list.length === 1 ? 's' : ''} ${which}.`;
+    const wider = policyIsStop(p) ? [] : (day ? [covers(day.also, 'this day'), covers(day.later, 'the next day')] : [covers(said.wider || [], 'these days')]).filter(Boolean);
+    return [
+        !day || day.as ? sentence : both ? `${kioskOn(day, day.date, next.date)}.` : `${kioskOn(day, day.date)}${next ? `, and on ${policyDayText(next.date)} ${policyOpenText(next.open)}` : ''}.`,
+        next && day.as && `${kioskOn(next, next.date)}.`,
+        ...wider,
+        wider.length && `For shorter hours${day ? ' that day' : ''}, add a Stop policy for the rest.`,
+        on && beatenBy.length && `Higher policies still win where they overlap: ${names(beatenBy)}.`,
+        days && (days.length ? `Changed in the next 7 days: ${days.map((d) => `${policyDayText(d.from)}${d.to === d.from ? '' : ` to ${policyDayText(d.to)}`} ${policyOpenText(d.open)}`).join(', then ')}.` : 'The open hours of the next 7 days stay as they are.'),
+        shut && policyShutText(shut),
+        closesNow && 'This closes the kiosk now.',
+        (on || shut) && policyModeText(mode)
+    ].filter(Boolean).join(' ');
+}
+
+// What is asked once before a save, beside the warning that every change has (policyWarning): a date that is over, or a kiosk that is
+// closed for more than 7 days in a row. Not for an edit that leaves the hours as they were
+function policyOddText(p, was, check) {
+    const said = check && check.said, same = was && was.id && POLICY_PARTS.every(([part, , text]) => ['Name', 'Colour'].includes(part) || text(p) === text(was));
+    return !said || same ? '' : said.over ? policyOverText(p, said.over) : said.shut ? [policyShutText(said.shut), policyModeText(check.mode)].filter(Boolean).join(' ') : '';
+}
+// <Jun Kai end>
+
 // Keeps the form in step with the choices and says in words what the policy will do
 function updateFormFields() {
     const type = document.getElementById('schedule-type');
@@ -332,7 +405,7 @@ function updateFormFields() {
     const box = document.getElementById('policy-summary');
     if (!box) return;
     const p = readPolicyForm();
-    const problem = policyFormProblem(p);
+    const problem = policyFormProblem(p), check = policyFormCheck(p); // <Jun Kai/>
     if (policyFormTried && problem) {
         box.textContent = problem;
         box.classList.add('is-error');
@@ -348,9 +421,9 @@ function updateFormFields() {
     const hours = p.all_day ? 'all day' : `from ${p.start_time ? policyClock(p.start_time) : '--:--'} to ${p.end_time ? policyClock(p.end_time) : '--:--'}${p.end_time && p.start_time && p.end_time <= p.start_time ? ' the next day' : ''}`;
     let text = p.action === 'stop'
         ? `The kiosk stays off ${when}, ${hours}, unless an Active policy higher in the list covers that time.`
-        : `The kiosk runs ${when}, ${hours}.`;
+        : `The kiosk runs ${when}, ${check && check.said.wider && check.said.wider.length ? 'at least ' : ''}${hours}.`; // <Jun Kai/>
     if (!p.is_active) text += ' It is saved as disabled, so it does nothing until you enable it.';
-    box.textContent = text;
+    box.textContent = check ? policySaidText(p, check, text) : text; // <Jun Kai/>
 }
 
 function policyPlacementMessage(data, created) {
@@ -380,7 +453,8 @@ async function saveSchedule() { // <Jun Kai/> async for the check below
     const id = currentScheduleId, was = policyFormWas;
     // the form can be closed, or opened for another policy, before the answer is there
     const formOpen = () => policyFormWas === was && document.getElementById('schedule-modal').style.display === 'block';
-    if (!(await policyConfirmClose({ kind: 'save', id: id || null, policy }, { title: 'Save this policy?', confirmText: 'Save anyway', cancelText: 'Keep editing' }))) {
+    if (!(await policyConfirmClose({ kind: 'save', id: id || null, policy }, { title: 'Save this policy?', confirmText: 'Save anyway', cancelText: 'Keep editing' },
+        (check) => [policyWarning(check), policyOddText(policy, was, check)].filter(Boolean).join('\n\n')))) {
         if (button) button.disabled = false;
         return;
     }
@@ -528,15 +602,19 @@ async function policyAsk(options, ask = uiConfirm) {
     return yes;
 }
 
+// The same date that is over, or the same long closed time, looked at a little later: that time ends when it did, and it begins when it did or has begun since
+const policySameOdd = (was, now) => Boolean(was.over ? now.over : was.shut && now.shut && was.shut.until === now.shut.until
+    && (was.shut.from === now.shut.from || (now.shut.begun && was.shut.from <= now.shut.from)));
+
 // Asks first when say has something to tell about the change; true when it should go ahead. After the answer it is worked out
-// once more, and asked again when the change would do something else by then
+// once more, and asked again when the change would do something else by then. The minutes that passed are nothing else
 async function policyConfirmClose(change, dialog, say = policyWarning) {
-    for (let told = ''; ;) {
-        const check = await policyCheck(change);
-        const message = say(check) || (told && check.kind ? policyEffect(check) : '');
-        if (!message || message === told) return true;
-        if (!(await policyAsk({ danger: Boolean(policyWarning(check)), ...dialog, message }))) return false;
-        told = message;
+    for (let told = null; ;) {
+        const check = await policyCheck(change), warning = policyWarning(check), said = (check && check.said) || {}, same = told && told.warning === warning;
+        const message = say(check) || (told && !same && check.kind ? policyEffect(check) : '');
+        if (!message || (told && message === told.message) || (same && policySameOdd(told.said, said))) return true;
+        if (!(await policyAsk({ danger: Boolean(warning || said.shut), ...dialog, message }))) return false;
+        told = { message, warning, said };
     }
 }
 // <Jun Kai end>
