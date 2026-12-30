@@ -40,6 +40,7 @@ const CHANGED_MESSAGE = 'Some records changed while the archive was being writte
 const MISSING_FOLDER_MESSAGE = 'The archive folder is not available. Connect the drive that holds it, then try again.';
 // a run that no server works on any more, by the last status it saved
 const NOTHING_DONE = 'Nothing was archived or deleted.';
+const ALREADY_RUNS = 'An archive is already running.';
 const OLD_PAGE = 'This page is older than the last update of the kiosk, so no archive was started. Load it again (F5), then start once more.';
 const NOT_ENDED = {
     running: 'The archive stopped before its end was saved. Nothing was deleted.',
@@ -81,14 +82,14 @@ function updateRun(id, fields) {
 }
 
 function readAutomationState() {
-    const read = readJson(paths.dataFile(STATE_FILE), {});
-    const saved = read && typeof read === 'object' && !Array.isArray(read) ? read : {};
+    const file = paths.dataFile(STATE_FILE), read = readJson(file, null), good = read && typeof read === 'object' && !Array.isArray(read);
+    const saved = good ? read : {}, damaged = !good && fs.existsSync(file); // then automaticState.js says that it is not known
     const waitMs = clockCheck.waitMs();
     const now = new Date().toISOString();
     const { enabledAt } = settingsStore.read().automatic;
     // one from before it was switched on is over, and a time ahead is from a clock that was wrong
     const failingSince = saved.failingSince <= now && saved.failingSince > (enabledAt > now ? '' : enabledAt) ? saved.failingSince : null;
-    return { ...saved, failingSince, ...(waitMs ? { waitsUntil: new Date(Date.now() + waitMs) } : {}) };
+    return { ...saved, failingSince, ...(damaged && { damaged }), ...(waitMs ? { waitsUntil: new Date(Date.now() + waitMs) } : {}) };
 }
 
 function writeAutomationState(next) {
@@ -269,7 +270,7 @@ async function setStage(runId, stage, extra = {}) {
 // photosGone: how many missing photos staff confirmed as really gone (photoFolders.js). Only the window sends it, and null when it had
 // nothing to ask. A page from before the update does not send it at all
 async function startRun({ trigger, startedBy = null, criteria, deleteAfter, folder, photosGone, req = null, onFinish = null }) {
-    if (state.busy) throw httpError(409, 'An archive is already running.');
+    if (state.busy) throw httpError(409, ALREADY_RUNS);
     const { settings, problem, status = 503 } = settingsStore.forRun();
     if (problem) throw httpError(status, problem);
     state.busy = true;
@@ -277,7 +278,7 @@ async function startRun({ trigger, startedBy = null, criteria, deleteAfter, fold
     try {
         await ensureRecovered();
         const active = await query('SELECT id FROM visitor_archives WHERE status IN (?) LIMIT 1', [ACTIVE_STATUSES]);
-        if (active.length) throw httpError(409, 'An archive is already running.');
+        if (active.length) throw httpError(409, ALREADY_RUNS);
         // The window that was confirmed says what happens to the leaves. Somebody else can have saved another choice since then
         const shown = deleteAfter && criteria.types.includes('feedback') && req && req.body ? req.body.leaves : undefined;
         // a page from before an update does not say it, and its window can have promised that the leaves stay without names
@@ -820,11 +821,9 @@ async function overview() {
     // the page counts how many files a shorter "Keep archive files" would delete
     const present = await query("SELECT id, finished_at, file_size, status, delete_records, folder, file_name FROM visitor_archives WHERE file_state = 'present' ORDER BY id DESC LIMIT 1000");
     const [last] = await query('SELECT * FROM visitor_archives ORDER BY id DESC LIMIT 1');
-    const automation = readAutomationState();
-    const lastAuto = automation.lastAutomaticResult || {};
-    const autoRow = lastAuto.runId ? await getRunRow(lastAuto.runId) : null; // a run that was ended later tells its real end here
     // asked together, so two drives that hang take 5 seconds and not 10
-    const [{ status, error }, folder, lastRun, onDisk] = await Promise.all([autoRow ? describeRun(autoRow) : lastAuto, folderTest.savedReport(), last ? describeRun(last) : null, filesOnDisk(totals, present)]);
+    const report = folderTest.savedReport();
+    const [automatic, folder, lastRun, onDisk] = await Promise.all([require('./automaticState').read(now, report), report, last ? describeRun(last) : null, filesOnDisk(totals, present)]);
     const softArchive = parametersConfigStore.readParametersConfig().archiveSettings || {};
     return {
         settings: s,
@@ -839,14 +838,7 @@ async function overview() {
             orphanVisitors: s.feedback.enabled ? Number(orphans.n) : 0,
             photos: (s.feedback.enabled ? Number(fb.photos || 0) : 0) + (s.lostFound.enabled ? Number(lf.photos || 0) : 0)
         },
-        automatic: {
-            enabled: s.automatic.enabled,
-            nextDueAt: isoOf(schedule.nextDueAt(s.automatic, automation, now)),
-            waitsForClock: Boolean(automation.waitsUntil), // the wait counts only while the PC runs, so nextDueAt is the earliest time
-            lastAt: automation.lastAutomaticAt || null,
-            lastResult: lastAuto.at ? { ...lastAuto, status, error } : null,
-            failingSince: status === 'done' ? null : automation.failingSince || null
-        },
+        automatic,
         running: state.progress ? { ...state.progress } : null,
         lastRun,
         totals: { runs: Number(totals.runs), ...onDisk },
@@ -861,7 +853,7 @@ async function overview() {
 }
 
 module.exports = {
-    ACTIVE_STATUSES, httpError, formatSize, preview, criteriaFromSettings, startRun, ensureRecovered, isBusy: () => state.busy, progressFor,
+    ACTIVE_STATUSES, ALREADY_RUNS, httpError, formatSize, preview, criteriaFromSettings, startRun, ensureRecovered, isBusy: () => state.busy, progressFor,
     getRunRow, listRuns, toRun, describeRun, archivePath, removeArchiveFile, filesToExpire, expireFiles, filesOnDisk, overview, readAutomationState, writeAutomationState,
     cleanUp, finishRun // for the unit tests
 };

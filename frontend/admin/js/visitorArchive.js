@@ -407,10 +407,9 @@ function vaRenderSummary() {
     const auto = d.automatic || {};
     const schedule = (d.settings && d.settings.automatic) || {};
     vaSetText('va-auto-value', vaScheduleText({ ...schedule, enabled: !!auto.enabled }));
-    const failing = !!auto.enabled && !!auto.failingSince;
-    document.getElementById('va-auto-value').parentElement.classList.toggle('is-problem', failing);
+    document.getElementById('va-auto-value').parentElement.classList.toggle('is-problem', ['failed', 'blocked', 'overdue', 'unknown'].includes(auto.state));
     const next = !auto.enabled ? 'Switched off' : auto.nextDueAt ? `Next: ${new Date(auto.nextDueAt) - Date.now() < 60000 ? 'within 15 minutes' : vaDateTime(auto.nextDueAt)}${auto.waitsForClock ? ' at the earliest. The PC was off or its clock was changed, so the time is checked first.' : ''}` : 'Next run not planned yet';
-    vaSetText('va-auto-hint', failing ? `Not working since ${vaDateTime(auto.failingSince)}. ${vaSentence((auto.lastResult || {}).error || 'The records were not archived')} ${next}` : next);
+    vaSetText('va-auto-hint', !auto.text ? next : ['failed', 'blocked', 'running'].includes(auto.state) ? `${auto.text} ${next}` : auto.text); // the words of the server (automaticState.js): the Dashboard says the same
 
     const last = d.lastRun;
     document.getElementById('va-last-value').classList.toggle('is-date', !!last); // a date needs more room in its tile than "None yet"

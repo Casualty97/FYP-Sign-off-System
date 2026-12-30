@@ -656,9 +656,10 @@ const dashboardBoard = (function () {
     }
 
     // what the button of a row in Needs you and of the line under the title opens: an incident, the visitor emails or the
-    // answers about a topic (feedback:<word>, feedbackFilters.js)
+    // answers about a topic (feedback:<word>, feedbackFilters.js), or a page (page:<key>)
     function openNeed(id) {
         if (id.startsWith('feedback:')) showFeedbackOfWeek(id.slice(9));
+        else if (id.startsWith('page:')) openPage(id.slice(5));
         else openIncidentsPage(id);
     }
 

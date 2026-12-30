@@ -4,6 +4,7 @@
 const settingsStore = require('./visitorSettings');
 const schedule = require('./visitorSchedule');
 const runner = require('./visitorRunner');
+const automaticState = require('./automaticState');
 const saveGate = require('./saveGate');
 const cacheStore = require('../analysis/cacheStore');
 const { comesBack } = require('../../core/dbErrors');
@@ -29,6 +30,8 @@ async function automaticArchive(settings, now) {
     const { unseen } = schedule.countsFrom(auto, saved, now);
     if (unseen) runner.writeAutomationState({ ...saved, countFrom: unseen });
     if (!schedule.isDue(auto, saved, now)) return;
+    // a failure that an archive by hand has ended is not the beginning of the next one
+    if (await automaticState.doneByHand(settings, saved, now)) runner.writeAutomationState({ ...runner.readAutomationState(), failingSince: null });
     const key = schedule.periodKey(auto, saved, now);
     const at = now.toISOString();
     const criteria = runner.criteriaFromSettings(settings, now);
@@ -66,7 +69,13 @@ async function automaticArchive(settings, now) {
     }
 }
 
+// an archive that is due at several looks in a row did not begin: automaticState.js says that it is overdue
+function noteLook(now) {
+    try { automaticState.looked(!runner.isBusy() && schedule.isDue(settingsStore.read().automatic, runner.readAutomationState(), now)); } catch (error) { console.debug(`Visitor archive: ${error.message}`); }
+}
+
 async function tick(now = new Date()) {
+    noteLook(now);
     if (state.ticking) return;
     state.ticking = true;
     const clockSure = !clockCheck.waitMs(); // asked with now: the recovery can take minutes, and the clock can be put right meanwhile

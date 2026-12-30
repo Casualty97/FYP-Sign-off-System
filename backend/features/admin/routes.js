@@ -498,14 +498,14 @@ function buildJourneyPassport(rows) {
 // Dashboard intervention alerts for staff action. <Jun Kai start> The database counts, see alertCounts.js
 router.get('/intervention-alerts', auth.requireAuth, async (req, res) => {
     try {
-        const activeCampaign = getActiveCampaignSettings(), [counts, left] = await Promise.all([require('./alertCounts').read(), require('../trace/emailsLeft').note()]);
+        const activeCampaign = getActiveCampaignSettings(), [counts, left, archive] = await Promise.all([require('./alertCounts').read(), require('../trace/emailsLeft').note(), require('../archive/automaticState').note(req.session.user.role === 'system_admin')]);
         let health = null;
         try {
             health = resolveHealthDetails();
         } catch (healthError) {
             console.warn('Intervention alert health check unavailable:', healthError.message);
         }
-        res.json({ success: true, generatedAt: new Date().toISOString(), activeCampaign, alerts: getInterventionAlerts(counts, health, activeCampaign, left) });
+        res.json({ success: true, generatedAt: new Date().toISOString(), activeCampaign, alerts: getInterventionAlerts(counts, health, activeCampaign, left, archive) });
     } catch (error) {
         console.error('Error loading the numbers for the alerts:', error);
         res.status(500).json({ success: false, error: 'The alerts could not be read from the database' });
@@ -1831,7 +1831,7 @@ function getCampaignKeywordList(campaign) {
 }
 
 // <Jun Kai start> from the counts of alertCounts.js: a text that was written 30 times is one item with n 30
-function getInterventionAlerts(counts, health, campaign = null, left = null) { // <Jun Kai/> left: the visitor emails that did not go out (trace/emailsLeft.js)
+function getInterventionAlerts(counts, health, campaign = null, left = null, archive = null) { // <Jun Kai/> left: the visitor emails that did not go out (trace/emailsLeft.js). archive: automatic archiving that needs somebody (archive/automaticState.js)
     const { feedback: todayFeedback, pledges: todayPledges, photos: todayPhotos } = counts.today;
     const pledgeRate = todayFeedback > 0 ? todayPledges / todayFeedback : 1;
     const photoRate = todayFeedback > 0 ? todayPhotos / todayFeedback : 1;
@@ -1855,6 +1855,7 @@ function getInterventionAlerts(counts, health, campaign = null, left = null) { /
     // <Jun Kai start> open: what the button of its row in "Needs you" opens. calm: the row is told but asks for nobody now, so it does not count there. brief: a calm
     // one in the words of the line under the title of the Dashboard, which never says "no alert" beside it
     if (left) alerts.push({ ...buildInterventionAlert('visitor-emails-left', left.calm ? 'low' : 'medium', left.title, left.text, left.action, left.metric), calm: left.calm, brief: left.brief, ...(left.unread ? {} : { open: 'emails-left' }) });
+    if (archive) alerts.push({ ...buildInterventionAlert('automatic-archive', 'medium', archive.title, archive.text, archive.action, archive.metric), ...(archive.open ? { open: archive.open } : {}) });
     // <Jun Kai end>
 
     if (focusThisWeek >= 2 && focusThisWeek >= Math.max(2, Math.ceil(focusPreviousWeek * 1.5))) {
