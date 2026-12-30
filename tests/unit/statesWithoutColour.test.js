@@ -43,22 +43,30 @@ test('size L keeps its word and gets no second one', async () => {
     assert.doesNotMatch(drawn.memory, /wg-hw-word|wg-hw-sign/);
 });
 
-test('a medium tile shows the word where it has room and the sign where it has none, never neither', () => {
+test('a medium tile shows the word where it has room and the sign where it has none', () => {
     const wide = /@container wg-hw \(min-height: (\d+)px\) \{\n([\s\S]*?)\n\}/.exec(css);
     assert.match(css, /\.wg-hw-M \{ container: wg-hw \/ size; \}/);
     assert.match(wide[2], /\.wg-hw-word:is\(\.is-warn, \.is-down\) \{ position: static; width: auto; height: auto; clip: auto; \}/);
     assert.match(wide[2], /\.wg-hw-sign \{ display: none; \}/);
-    assert.equal(css.split('.wg-hw-sign { display: none; }').length - 1, 1);
     // name 17, word 15, number 28, bar with its gap 11, padding 16 and edges 2
     assert.ok(Number(wide[1]) >= 17 + 15 + 28 + 11 + 16 + 2);
 });
 
-test('on a phone of 320 px the sign stands beside the row, so the name "Memory" stays whole', () => {
-    const narrow = /@container wg-hw-small \(max-height: 106px\) and \(max-width: (\d+)px\) \{ (.*) \}/.exec(css);
-    // the name 49, the number 27, the sign with its gap 16, padding 10 and edges 2 need 104 px in one row
-    assert.ok(Number(narrow[1]) >= 104, narrow[1]);
-    assert.match(narrow[2], /\.wg-hw-sign \{ position: absolute;[^}]*right: -14px; margin: 0; \}/);
-    assert.match(narrow[2], /\.wg-hw-tile \{ position: relative; overflow: visible; \}/); // a tile cuts what stands outside of it
+test('a sign that would be cut is left out: beside "100%" in a narrow medium tile, and in the row of a phone of 320 px', async () => {
+    const drawn = await tiles('M', { cpu: 100, memory: { percent: 99.4 }, gpu: { percent: 97 }, disk: { percent: null } });
+    assert.match(drawn.cpu, /wg-hw-num hw-key-value is-full"/);
+    assert.doesNotMatch(drawn.memory + drawn.gpu + drawn.disk, /is-full/);
+    // four tiles with 3 gaps of 6 px; one needs 63 px for the number, the % and the sign
+    const narrow = /@container wg-hw \(max-width: (\d+)px\) \{ \.wg-hw-M \.is-full \.wg-hw-sign \{ display: none; \} \}/.exec(css);
+    assert.ok(Number(narrow[1]) >= 4 * 62 + 18, narrow[1]);
+    assert.match(css, /@container wg-hw-small \(max-height: 106px\) and \(max-width: 106px\) \{ \.wg-hw-S \.wg-hw-sign \{ display: none; \} \}/);
+    // the state still stands in the words for a screen reader and in the tip
+    assert.match(drawn.cpu, /data-tip="100% in use · Critical\|/);
+    assert.match(drawn.cpu, /<span class="wg-hw-word is-down">Critical</);
+});
+
+test('the sign of a small tile keeps clear of the %', () => {
+    assert.match(rule('.wg-hw-S .wg-hw-sign'), /margin-left: 5px;/);
 });
 
 test('the button for more times is high enough for a finger and does not make its line higher', () => {
@@ -88,23 +96,16 @@ test('a card that is drawn again gives the keyboard back to its button', () => {
 });
 
 // ---------- the blocks and the bars ----------
-test('a block that needed a look is smaller than a healthy one, and one that was down is higher', () => {
-    // the small block is drawn inside the whole one, which stays empty and keeps its height for the tip
-    assert.match(rule('.health-h-w::before, .mt-track b.is-warn::before'), /content: ""; position: absolute; inset: 20% 0; border-radius: inherit;/);
-    for (const [warn, colour, down] of [['.health-h-w', '#e8a23a', '.health-h-d'], ['.mt-track b.is-warn', 'var(--wg-amber)', '.mt-track b.is-bad']]) {
-        assert.match(rule(warn), /background: none;/, warn);
-        assert.ok(rule(`${warn}::before`).includes(`background: ${colour};`), warn);
-        assert.match(rule(down), /box-shadow: 0 -3px 0 #dc4c4c, 0 3px 0 #dc4c4c|top: 0; bottom: 0/, down);
-    }
-    assert.match(rule('.health-h-w'), /position: relative;/);
-    // the whole blocks: healthy, unknown and not checked
-    for (const whole of ['.health-h-o', '.health-h-u', '.health-h-n']) assert.match(rule(whole), /^\.health-h-\w \{ background: #[0-9a-f]{6}; \}$/, whole);
+test('the blocks are as high as each other, only one that was down is higher on System Health and the Dashboard', () => {
+    for (const whole of ['.health-h-o', '.health-h-w', '.health-h-u', '.health-h-n']) assert.match(rule(whole), /^\.health-h-\w \{ background: #[0-9a-f]{6}; \}$/, whole);
+    assert.match(rule('.health-h-d'), /box-shadow: 0 -3px 0 #dc4c4c, 0 3px 0 #dc4c4c/);
+    // the time line of Maintenance keeps its look
+    for (const [state, colour] of [['is-bad', 'red'], ['is-warn', 'amber']]) assert.equal(rule(`.mt-track b.${state}`), `.mt-track b.${state} { background: var(--wg-${colour}); opacity: 1; }`);
+    assert.equal(rule('.mt-res-band[data-s="open"]'), '.mt-res-band[data-s="open"] { background: color-mix(in srgb, var(--wg-red) 26%, transparent); }');
 });
 
-test('an open incident, its band and a failed fix differ from the others by shape', () => {
+test('an open incident has a light point in its bar', () => {
     assert.match(rule('.mt-inc[data-s="open"]'), /radial-gradient\(circle at center/);
-    assert.match(rule('.mt-res-band[data-s="open"]'), /top \/ 100% 2px no-repeat.*bottom \/ 100% 2px no-repeat/);
-    assert.match(rule('.mt-inc[data-fix="failed"]::after'), /border-radius: 0/);
 });
 
 // ---------- the times in words ----------
@@ -144,6 +145,11 @@ test('checks in a row go from the first to the last one that failed', () => {
 });
 test('a healthy check between two failed ones makes two times', () => {
     assert.equal(say(day({ down: ['2:32 am', '3:27 am'] })), 'Down at 2:32 am, at 3:27 am.');
+});
+test('two greys side by side: the line names the light one too', () => {
+    const off = { off: [['yesterday 6:00 pm', '8:00 am']] };
+    assert.equal(say(day({ unknown: ['yesterday 10:32 am to 5:57 pm'].map((t) => t.replace('to ', 'to yesterday ')) }, off)), 'Unknown yesterday 10:32 am to 5:57 pm. Lightest blocks: not checked.');
+    assert.equal(say(day({ down: ['8:12 am'] }, off)), 'Down at 8:12 am.');
 });
 test('nobody knows what was while the PC was off', () => {
     assert.equal(say(day({ down: ['yesterday 5:47 pm to 8:12 am'] }, { off: [['yesterday 6:00 pm', '8:00 am']] })), 'Down yesterday 5:47 to 5:57 pm, 8:02 to 8:12 am.');

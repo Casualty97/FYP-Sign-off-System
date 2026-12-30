@@ -153,7 +153,7 @@ function healthHistoryStrip(key, status) {
     }).join('');
     const others = ['d', 'w', 'u', '-'].filter((letter) => counts[letter]).map((letter) => `${counts[letter]} ${HEALTH_BLOCK_WORD[letter].toLowerCase()}`);
     const label = `Last 24 hours, the worst result of each half hour: ${counts.o || 0} healthy${others.length ? `, ${others.join(', ')}` : ''}`;
-    return `<div class="health-hist" role="img" aria-label="${escapeHtmlSafe(label)}">${spans}</div><div class="health-hist-cap"><span>24 h ago</span><span>now</span></div>${healthTimes(key, status)}`;
+    return `<div class="health-hist" role="img" aria-label="${escapeHtmlSafe(label)}">${spans}</div><div class="health-hist-cap"><span>24 h ago</span><span>now</span></div>${healthTimes(key, blocks, status)}`;
 }
 
 // A time of a check in the time zone of the kiosk, and the day before it when that is not today
@@ -180,7 +180,7 @@ function healthStretchWords({ from, to, first }, now, still) {
 // An older server sends no times: then none stand here
 const HEALTH_TIMES_SHOWN = 3;
 const healthTimesOpen = new Set(); // the cards on which the button was pressed
-function healthTimes(key, status) {
+function healthTimes(key, blocks, status) {
     const found = healthHistory.stretches && healthHistory.stretches[key];
     if (!found) return '';
     const now = Date.now(), states = { d: 'down', w: 'warn', u: 'unknown' }, of = (list, state) => list.filter((one) => one.state === state).reverse();
@@ -189,7 +189,9 @@ function healthTimes(key, status) {
     const said = Object.keys(states).filter((state) => of(shown, state).length)
         .map((state) => `<b>${HEALTH_BLOCK_WORD[state]}</b> ${of(shown, state).map((one) => healthStretchWords(one, now, one.still && states[state] === status)).join(', ')}`).join('. ');
     const rest = open && total > sent.length ? ` These are the newest ${sent.length} of ${total} times. The blocks above show every half hour that had one.` : '';
-    return `<p class="health-hist-when">${said}.${rest}${more > 0 ? ` <button type="button" class="ui-link" data-times="${escapeHtmlSafe(key)}" aria-expanded="${open}">${open ? 'Show fewer times' : `${more} more ${more === 1 ? 'time' : 'times'}`}</button>` : ''}</p>`;
+    // two greys side by side: the line names the light one too
+    const light = blocks.includes('u') && blocks.includes('-') ? ' Lightest blocks: not checked.' : '';
+    return `<p class="health-hist-when">${said}.${light}${rest}${more > 0 ? ` <button type="button" class="ui-link" data-times="${escapeHtmlSafe(key)}" aria-expanded="${open}">${open ? 'Show fewer times' : `${more} more ${more === 1 ? 'time' : 'times'}`}</button>` : ''}</p>`;
 }
 
 // Refreshed at most once a minute: the background checks run every few minutes

@@ -714,7 +714,7 @@ const dashboardWidgets = (function () {
                     let tile = '<div class="wg-hw-tile hw-key-' + p.key + '" data-s="' + p.level + '" data-tip="' + esc(tip) + '"><div class="wg-hw-top"><span class="wg-hw-name">' + p.name + '</span>' +
                         (it.size === 'L' ? '<span class="wg-hw-pill">' + HW_WORDS[p.level] + '</span>' : it.size === 'M' ? '<i class="wg-hw-dot" aria-hidden="true"></i>' : '') + '</div>' +
                         (it.size === 'L' || n === null ? '' : '<span class="wg-hw-word is-' + p.level + '">' + HW_WORDS[p.level] + '</span>') +
-                        '<div class="wg-hw-num hw-key-value">' + (n === null ? '<span class="wg-hw-none">No reading</span>' : n + '<small>%</small>' + (it.size === 'L' ? '' : hwSign(p.level))) + '</div>';
+                        '<div class="wg-hw-num hw-key-value' + (n > 99 ? ' is-full' : '') + '">' + (n === null ? '<span class="wg-hw-none">No reading</span>' : n + '<small>%</small>' + (it.size === 'L' ? '' : hwSign(p.level))) + '</div>';
                     if (it.size !== 'S') tile += '<div class="wg-hw-bar"><u class="hw-c-' + p.key + '" style="width:' + (n || 0) + '%"></u></div>';
                     if (it.size === 'L') {
                         const top = Math.min(100, Math.max(10, Math.max.apply(null, past.concat(0)) * 1.25));

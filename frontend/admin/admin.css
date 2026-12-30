@@ -8308,11 +8308,8 @@ html[data-theme="dark"] .health-card:is(.health-unknown, .health-off) { backgrou
 .health-hist span { height: 16px; border-radius: 2px; }
 .health-h-o { background: #34b27b; }
 .health-h-n { background: #dde2e8; }
-/* A block says its state by its size too: whole = healthy, smaller = needs a look, higher than the others = down. The time line of
-   Maintenance (.mt-track b) uses the same shapes. The small one is drawn inside its block, so the tip answers on the whole height */
-.health-h-w { position: relative; background: none; }
-.health-h-w::before, .mt-track b.is-warn::before { content: ""; position: absolute; inset: 20% 0; border-radius: inherit; }
-.health-h-w::before { background: #e8a23a; }
+.health-h-w { background: #e8a23a; }
+/* down is higher than the others; the times of the other states stand in words under the strip */
 .health-h-d { background: #dc4c4c; box-shadow: 0 -3px 0 #dc4c4c, 0 3px 0 #dc4c4c; }
 .health-h-u { background: #aab4c2; }
 .health-legend .health-h-d { box-shadow: 0 -2px 0 #dc4c4c, 0 2px 0 #dc4c4c; }
@@ -10418,7 +10415,7 @@ html[data-theme="dark"] .wg-list > .wg-item:first-child { border-top: 0; }
 .wg-hw-sign.is-down path:first-child { fill: currentColor; }
 .wg-hw-sign.is-down path:last-child { stroke: var(--theme-card-bg); }
 .wg-hw-S .wg-hw-num, .wg-hw-M .wg-hw-num:has(.wg-hw-sign) { white-space: nowrap; }
-.wg-hw-S .wg-hw-sign { margin-left: 2px; vertical-align: -1px; }
+.wg-hw-S .wg-hw-sign { margin-left: 5px; vertical-align: -1px; }
 .wg-hw-M .wg-hw-sign { position: relative; top: -14px; margin-left: -10px; vertical-align: baseline; }
 .wg-hw-M { container: wg-hw / size; }
 @container wg-hw (min-height: 90px) {
@@ -10426,8 +10423,12 @@ html[data-theme="dark"] .wg-list > .wg-item:first-child { border-top: 0; }
     .wg-hw-M .wg-hw-sign { display: none; }
 }
 @container wg-hw-small (max-height: 106px) { .wg-hw-S .wg-hw-num { display: flex; align-items: baseline; } .wg-hw-S .wg-hw-sign { order: -1; align-self: center; margin: 0 4px 0 0; } }
-/* a phone of 320 px: the row has no room for it, so it stands in the empty edge of the card behind the row and the name stays whole */
-@container wg-hw-small (max-height: 106px) and (max-width: 106px) { .wg-hw-S .wg-hw-tile { position: relative; overflow: visible; } .wg-hw-S .wg-hw-sign { position: absolute; top: calc(50% - 6px); right: -14px; margin: 0; } }
+/* beside "100%" there is less room: the sign stands closer, and in a medium tile that would cut it, it is left out. The name and the tip
+   of the tile say the state then */
+.wg-hw-S .is-full .wg-hw-sign { margin-left: 2px; }
+@container wg-hw (max-width: 268px) { .wg-hw-M .is-full .wg-hw-sign { display: none; } }
+/* a phone of 320 px: the row has no room for a whole sign, so the state stands in the name and in the tip of the tile only */
+@container wg-hw-small (max-height: 106px) and (max-width: 106px) { .wg-hw-S .wg-hw-sign { display: none; } }
 .wg-hw-L .wg-hw-tile { padding: 11px 12px; }
 .wg-hw-L .wg-hw-num { margin-top: 4px; font-size: 30px; }
 .wg-hw-spark { --tone: currentColor; position: relative; flex: 1; min-height: 0; margin: 6px 4px 0 0; }
@@ -10966,10 +10967,8 @@ button.mt-row:focus-visible, .rf-row:focus-visible { outline: 2px solid var(--l3
 .mt-track { position: relative; min-width: 0; overflow: hidden; border-radius: 5px; background: var(--wg-well); }
 /* one bar per block of 3 hours: green when every check passed, amber when one needed a look, red when one failed */
 .mt-track b { position: absolute; top: 2px; bottom: 2px; border-radius: 2px; background: var(--wg-green); opacity: 0.75; }
-/* the same shapes as the strips of System Health: a failed block is higher, one that needed a look is smaller */
-.mt-track b.is-bad { top: 0; bottom: 0; background: var(--wg-red); opacity: 1; }
-.mt-track b.is-warn { background: none; opacity: 1; }
-.mt-track b.is-warn::before { background: var(--wg-amber); }
+.mt-track b.is-bad { background: var(--wg-red); opacity: 1; }
+.mt-track b.is-warn { background: var(--wg-amber); opacity: 1; }
 /* the CPU, Memory and Disk lanes: the hourly average as a filled line (a gap where nothing was saved), with the stretches
    their incidents were open as bands behind it (amber when closed, red while open); the name shows the newest average */
 .mt-res-name { flex-direction: row; align-items: baseline; justify-content: flex-start; gap: 6px; }
@@ -10989,8 +10988,6 @@ button.mt-row:focus-visible, .rf-row:focus-visible { outline: 2px solid var(--l3
 .mt-res-band[data-s="open"]:hover { box-shadow: inset 0 0 0 1.5px var(--wg-red); }
 /* inside the band, because the lane cuts what stands over its edge */
 .mt-res-band:focus-visible { z-index: 1; outline: 2px solid var(--l3-focus); outline-offset: -2px; }
-/* open without its colour: a line along the top and the foot of the band */
-.mt-res-band[data-s="open"] { background: linear-gradient(var(--wg-red) 0 0) top / 100% 2px no-repeat, linear-gradient(var(--wg-red) 0 0) bottom / 100% 2px no-repeat, color-mix(in srgb, var(--wg-red) 26%, transparent); }
 .mt-res .mt-lane-note { font-size: 12px; }
 .mt-lane-note { position: absolute; left: 8px; top: 50%; transform: translateY(-50%); font-size: 12px; line-height: 1.2; white-space: nowrap; color: var(--wg-soft); }
 .mt-axis { position: relative; grid-column: 2; font-size: 12px; line-height: 16px; color: var(--wg-soft); font-variant-numeric: tabular-nums; }
@@ -11010,9 +11007,8 @@ button.mt-row:focus-visible, .rf-row:focus-visible { outline: 2px solid var(--l3
 .mt-inc[data-s="open"]:hover { box-shadow: 0 0 0 3px color-mix(in srgb, var(--wg-red) 30%, transparent); }
 .mt-inc.has-fix::after { content: ""; position: absolute; right: -3px; top: -3px; width: 6px; height: 6px; border: 1.5px solid var(--theme-card-bg); border-radius: 50%; background: var(--wg-green); }
 .mt-inc[data-fix="failed"]::after { background: var(--wg-red); }
-/* open and failed without their colour: an open incident has a light point in its middle, a fix that failed a square one instead of a round one */
+/* still open without its colour: a light point in the middle of the bar. Its tip and its name say it too */
 .mt-inc[data-s="open"] { background: radial-gradient(circle at center, var(--theme-card-bg) 0 2.2px, transparent 2.8px), var(--wg-red); }
-.mt-inc[data-fix="failed"]::after { border-radius: 0; }
 .mt-tip { max-width: 300px; }
 /* the choice between incidents that lie under one finger */
 .mt-pick { max-width: min(340px, calc(100vw - 16px)); max-height: 60vh; box-sizing: border-box; overflow-y: auto; }
@@ -11633,15 +11629,23 @@ dialog.rf-sheet.is-still { transition: none; }
 /* "Show all 40" beside the words of the playback that count them */
 .mt-play-open.mt-play-all { margin-left: 0; }
 /* Windows high contrast (forced colours) takes every background and shadow away, and with them the blocks, the bars, the switches and
-   the marks of the keyboard that are only a shadow. Here they get the colours of that mode, in the same shapes as above */
+   the marks of the keyboard that are only a shadow. Here they get the colours of that mode, and what differs only by its colour on the
+   page differs by its shape: a block that needed a look is smaller, a failed one higher, an open band has a line along its top and foot,
+   a fix that failed a square mark instead of a round one */
 @media (forced-colors: active) {
     :is(input, select, textarea):focus-visible { outline: 2px solid Highlight !important; outline-offset: 1px; }
     :is(.health-hist span, .wg-strip i, .health-legend i, .mt-track b, .mt-res-band, .mt-inc, .mt-inc::after, .policy-seg, .policy-swatch, .policy-now, .ui-switch-track, .ui-switch-track::before) { forced-color-adjust: none; }
     /* the bars of the Dashboard: the first of a pair full, the second one empty, in the key too */
     .wg-pair i, .wg-key i { forced-color-adjust: none; box-sizing: border-box; border: 1px solid CanvasText; background: CanvasText; }
     .wg-pair i + i, .wg-key span + span i { background: Canvas; }
-    .wg-pair u { color: CanvasText; }
-    button:is([aria-pressed="true"], [aria-selected="true"]) { forced-color-adjust: none; background: Highlight !important; color: HighlightText !important; }
+    .wg-pair i u { color: CanvasText; }
+    /* the chosen button is filled. What stands in it takes the other colour of that pair, because it gets no colour of this mode by itself */
+    button:is([aria-pressed="true"], [aria-selected="true"]):not([data-colour]) { forced-color-adjust: none; background: Highlight !important; color: HighlightText !important; }
+    button:is([aria-pressed="true"], [aria-selected="true"]):not([data-colour]) * { background: none !important; color: HighlightText !important; }
+    button:is([aria-pressed="true"], [aria-selected="true"]) :is(.ui-dot, .hw-swatches span) { background: HighlightText !important; }
+    /* a button that is a colour keeps it, and the chosen one has a second edge */
+    button[data-colour] { forced-color-adjust: none; border: 1px solid CanvasText; }
+    button[data-colour][aria-pressed="true"] { box-shadow: 0 0 0 2px Canvas, 0 0 0 4px CanvasText; }
     .nav-item.active { outline: 2px solid CanvasText; outline-offset: -2px; }
     .nav-item.active:focus-visible { outline-color: Highlight; }
     .ui-switch-track { background: Canvas; box-shadow: inset 0 0 0 1px CanvasText; }
@@ -11650,10 +11654,11 @@ dialog.rf-sheet.is-still { transition: none; }
     .ui-switch input:checked + .ui-switch-track::before { background: HighlightText; }
     .ui-switch input:focus-visible + .ui-switch-track { outline-color: Highlight; }
     .health-h-o, .mt-track b { background: GrayText; opacity: 1; }
-    .health-h-w, .mt-track b.is-warn { background: none; }
-    .health-h-w::before, .mt-track b.is-warn::before { background: CanvasText; }
+    .health-h-w { position: relative; background: none; }
+    .mt-track b.is-warn { background: none; }
+    .health-h-w::before, .mt-track b.is-warn::before { content: ""; position: absolute; inset: 20% 0; border-radius: inherit; background: CanvasText; }
     .health-h-d, .health-legend .health-h-d { background: CanvasText; box-shadow: 0 -3px 0 CanvasText, 0 3px 0 CanvasText; }
-    .mt-track b.is-bad { background: CanvasText; }
+    .mt-track b.is-bad { top: 0; bottom: 0; background: CanvasText; }
     .health-h-u { background: none; box-shadow: inset 0 0 0 1px CanvasText; }
     .health-h-n { background: none; box-shadow: inset 0 -1px 0 GrayText; }
     .mt-track, .policy-track { outline: 1px solid GrayText; }
@@ -11664,6 +11669,7 @@ dialog.rf-sheet.is-still { transition: none; }
     .mt-inc { border: 2px solid CanvasText; background: Canvas; }
     .mt-inc[data-s="open"] { background: radial-gradient(circle at center, Canvas 0 2.2px, transparent 2.8px), CanvasText; }
     .mt-inc.has-fix::after, .mt-inc[data-fix="failed"]::after { border-color: Canvas; background: CanvasText; }
+    .mt-inc[data-fix="failed"]::after { border-radius: 0; }
     .mt-inc:focus-visible, .mt-res-band:focus-visible, .policy-seg:focus-visible { outline-color: Highlight; }
     .policy-seg, .policy-swatch { border: 1px solid CanvasText; background: Canvas !important; color: CanvasText; box-shadow: none; }
     .policy-seg-stop, .policy-swatch-stop, .policy-swatch-grey { border-style: dashed; }

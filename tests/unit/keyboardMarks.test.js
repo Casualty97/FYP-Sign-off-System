@@ -38,13 +38,22 @@ test('in high contrast every state keeps a shape, and a mark that was only a sha
     assert.match(rule(high, ':is(input, select, textarea):focus-visible'), /outline: 2px solid Highlight/);
     assert.match(rule(high, '.mt-inc:focus-visible, .mt-res-band:focus-visible, .policy-seg:focus-visible'), /outline-color: Highlight/);
     assert.notEqual(rule(high, '.mt-inc'), '');
-    assert.match(rule(high, 'button:is([aria-pressed="true"], [aria-selected="true"])'), /background: Highlight !important; color: HighlightText !important;/);
+    // the chosen button is filled, and everything in it takes the other colour of the pair; a button that is a colour keeps it
+    const chosen = 'button:is([aria-pressed="true"], [aria-selected="true"])';
+    assert.match(rule(high, `${chosen}:not([data-colour])`), /forced-color-adjust: none; background: Highlight !important; color: HighlightText !important;/);
+    assert.match(rule(high, `${chosen}:not([data-colour]) *`), /background: none !important; color: HighlightText !important;/);
+    assert.match(rule(high, `${chosen} :is(.ui-dot, .hw-swatches span)`), /background: HighlightText !important;/);
+    assert.match(rule(high, 'button[data-colour]'), /forced-color-adjust: none;/);
+    assert.match(rule(high, 'button[data-colour][aria-pressed="true"]'), /box-shadow: 0 0 0 2px Canvas, 0 0 0 4px CanvasText;/);
+    assert.match(rule(high, '.wg-pair i u'), /color: CanvasText;/); // as exact as the rule of the page, or it has no effect
     assert.match(rule(high, '.nav-item.active'), /outline: 2px solid CanvasText/);
-    // the small block keeps its size here, in the colour of this mode; without the greys of the page unknown needs an outline
-    assert.match(rule(high, '.health-h-w::before, .mt-track b.is-warn::before'), /background: CanvasText;/);
+    // the shapes stand in for the colours only here; without the greys of the page unknown needs an outline
+    assert.match(rule(high, '.health-h-w::before, .mt-track b.is-warn::before'), /content: ""; position: absolute; inset: 20% 0; border-radius: inherit; background: CanvasText;/);
+    assert.match(rule(high, '.mt-track b.is-bad'), /top: 0; bottom: 0; background: CanvasText;/);
+    assert.match(rule(high, '.mt-inc[data-fix="failed"]::after'), /border-radius: 0;/);
     assert.match(rule(high, '.health-h-u'), /background: none; box-shadow: inset 0 0 0 1px CanvasText;/);
     // two states never look the same
-    for (const pair of [['.mt-inc', '.mt-inc[data-s="open"]'], ['.mt-res-band', '.mt-res-band[data-s="open"]'], ['.health-h-o, .mt-track b', '.health-h-w, .mt-track b.is-warn'], ['.health-h-u', '.health-h-n'], ['.wg-pair i, .wg-key i', '.wg-pair i + i, .wg-key span + span i'],
+    for (const pair of [['.mt-inc', '.mt-inc[data-s="open"]'], ['.mt-res-band', '.mt-res-band[data-s="open"]'], ['.health-h-o, .mt-track b', '.health-h-w'], ['.health-h-o, .mt-track b', '.mt-track b.is-warn'], ['.health-h-u', '.health-h-n'], ['.wg-pair i, .wg-key i', '.wg-pair i + i, .wg-key span + span i'],
         ['.ui-switch-track', '.ui-switch input:checked + .ui-switch-track'], ['.policy-seg, .policy-swatch', '.policy-seg-stop, .policy-swatch-stop, .policy-swatch-grey']]) {
         const [a, b] = pair.map((selector) => { const found = rule(high, selector); assert.notEqual(found, '', selector); return /\{(.*)\}/.exec(found)[1]; });
         assert.notEqual(a, b, pair.join(' and '));
