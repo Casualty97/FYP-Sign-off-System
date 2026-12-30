@@ -1310,37 +1310,45 @@ test('the mark of the visit stays the same from the start page until the page go
     assert.deepEqual([new Set(marks).size, marks.every((mark) => /^[0-9a-f]{32}$/.test(mark))], [1 + WAYS_BACK.length, true]);
 });
 
-test('a page that is loaded again before the answer goes on with the same visit, and every other load is a new one', async () => {
+test('a page that is loaded again makes a new mark of the visit, and sends the one from before the load only while no answer came', async () => {
     const crypto = require('node:crypto').webcrypto, kept = {}, load = (more = {}) => {
         const page = openPage({ crypto, kept, ...more });
         page.answer = async (url) => { if (url.endsWith('/submit-feedback') && page.lost) throw new Error('the connection broke'); return { ok: true, json: async () => ({ success: true, data: {} }) }; };
         page.run("['setupBadgeReward', 'setupCelebrationMoment', 'setupVisitorMilestone', 'setupJourneyPassport'].forEach((name) => { window[name] = () => {}; })");
-        page.submit = async () => { page.run("showFlowPage('confirmation-page'); finalSubmit()"); await settle(); return JSON.parse(page.requests.filter(({ url }) => url.endsWith('/submit-feedback')).at(-1).options.body).visitMark; };
+        page.submit = async () => { page.run("showFlowPage('confirmation-page'); finalSubmit()"); await settle(); return JSON.parse(page.requests.filter(({ url }) => url.endsWith('/submit-feedback')).at(-1).options.body); };
         return page;
     };
     const first = load();
     first.lost = true;
     first.run("userData.name = 'Visitor A'; showFlowPage('details-page')");
     assert.deepEqual(kept, {}, 'nothing is kept before the last check');
-    const mark = await first.submit();
-    assert.deepEqual([mark, Object.values(kept)], [first.run('window.visitMark'), [mark]], 'only the random mark is kept');
-    const again = load();
-    again.lost = true;
-    assert.equal(await again.submit(), mark, 'loaded again after the lost answer');
-    again.lost = false;
-    assert.deepEqual([await again.submit(), again.shown(), kept], [mark, 'thankyou-page', {}]);
-    assert.notEqual(load().run('window.visitMark'), mark, 'the answer came, so the next load is a new visit');
+    const { visitMark: mark, visitBefore: none } = await first.submit(), marks = [mark];
+    assert.deepEqual([mark, none, Object.values(kept)], [first.run('window.visitMark'), undefined, [mark]], 'only the random mark is kept');
+    let again;
+    for (let i = 0; i < 3; i++) {
+        again = load();
+        again.lost = i < 2;
+        const { visitMark, visitBefore } = await again.submit();
+        assert.equal(visitBefore, mark, 'every load sends the first one, so the server finds the sign off also after two loads');
+        marks.push(visitMark);
+    }
+    assert.deepEqual([new Set(marks).size, again.shown(), kept], [4, 'thankyou-page', {}]);
+    const next = await load().submit();
+    assert.deepEqual([marks.includes(next.visitMark), next.visitBefore], [false, undefined], 'the answer came, so the next load is a new visit');
     for (const way of WAYS_BACK) {
+        const left = load();
+        left.lost = true;
+        await left.submit();
         const page = load(), before = page.run('window.visitMark');
         page.lost = true;
-        await page.submit();
+        assert.match((await page.submit()).visitBefore, /^[0-9a-f]{32}$/);
         page.run(way);
-        assert.deepEqual([kept, page.run('window.visitMark') !== before], [{}, true], way);
+        assert.deepEqual([kept, page.run('window.visitMark') !== before, page.run('window.visitBefore')], [{}, true, undefined], way);
     }
-    for (const odd of ['x', '', 'A'.repeat(32), `${mark}0`]) assert.match(load({ kept: { visitMark: odd } }).run('window.visitMark'), /^(?!A)[0-9a-f]{32}$/);
+    for (const odd of ['x', '', 'A'.repeat(32), `${mark}0`]) assert.equal(load({ kept: { visitMark: odd } }).run('window.visitBefore'), undefined);
     // a browser that keeps nothing, or forbids it
     const blocked = new Proxy({}, { has() { throw new Error('forbidden'); }, set() { throw new Error('forbidden'); }, deleteProperty() { throw new Error('forbidden'); } });
-    assert.match(await load({ kept: blocked }).submit(), /^[0-9a-f]{32}$/);
+    assert.match((await load({ kept: blocked }).submit()).visitMark, /^[0-9a-f]{32}$/);
 });
 
 test('a browser without random numbers signs off without a mark', async () => {
@@ -1349,6 +1357,6 @@ test('a browser without random numbers signs off without a mark', async () => {
     page.run("['setupBadgeReward', 'setupCelebrationMoment', 'setupVisitorMilestone', 'setupJourneyPassport'].forEach((name) => { window[name] = () => {}; }); showFlowPage('confirmation-page'); finalSubmit()");
     await settle();
     const sent = JSON.parse(page.requests.find(({ url }) => url.endsWith('/submit-feedback')).options.body);
-    assert.deepEqual([page.shown(), 'signOffMark' in sent, 'visitMark' in sent], ['thankyou-page', false, false]);
+    assert.deepEqual([page.shown(), 'signOffMark' in sent, 'visitMark' in sent, 'visitBefore' in sent], ['thankyou-page', false, false, false]);
 });
 // <Jun Kai end>

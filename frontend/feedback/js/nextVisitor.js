@@ -14,6 +14,7 @@ const VISITOR_TEXTS = '#pledge-preview-category, #pledge-preview-text, #pledge-p
 function clearVisitor() {
     if (document.body.classList.contains('submitting-feedback')) endSending(); // the sign off never got an answer
     window.visitMark = newMark();
+    window.visitBefore = undefined;
     keepVisit(false);
     leaveCamera();
     stopBoomerangPreview();
@@ -86,18 +87,20 @@ const newMark = () => (window.crypto ? Array.from(crypto.getRandomValues(new Uin
 
 // A second mark stays the same from the start page until the page goes back there (clearVisitor), so the server can count five
 // tries of one visitor as one (trace/visitNumbers.js), and a visitor who goes Back after a lost answer is not saved twice.
-// From the last check until the answer that the sign off is saved, this tab keeps the mark too. So a page that is loaded again in
-// between goes on with the same visit. It is only this random mark, and it goes with the tab.
+// From the last check until the answer that the sign off is saved, this tab keeps the mark too. A page that is loaded again in between
+// can be in front of the next visitor, so it makes a new mark, and sends the old one apart (visitBefore): the server only looks with it
+// whether this visitor is saved already. Two loads send the first one of them. It is only this random mark, and it goes with the tab.
 const VISIT_KEY = 'visitMark';
 function keepVisit(on) {
     try {
-        if (on) sessionStorage.setItem(VISIT_KEY, window.visitMark); else sessionStorage.removeItem(VISIT_KEY);
+        if (on) sessionStorage.setItem(VISIT_KEY, window.visitBefore || window.visitMark); else sessionStorage.removeItem(VISIT_KEY);
     } catch { /* a browser that keeps nothing: a page that is loaded again is a new visit */ }
 }
 function keptVisit() {
     try { return /^[0-9a-f]{32}$/.exec(sessionStorage.getItem(VISIT_KEY))?.[0]; } catch { return undefined; }
 }
-window.visitMark = keptVisit() || newMark();
+window.visitBefore = keptVisit();
+window.visitMark = newMark();
 
 // showFlowPage() (flowPages.js) calls this before it opens a page.
 function pageOpens(pageId) {
