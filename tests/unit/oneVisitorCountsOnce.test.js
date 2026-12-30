@@ -177,6 +177,14 @@ test('the other tries of the same visitor are told as that, and not as other sig
     assert.deepEqual(mixed.lines[0], ['The one before it, at 1:57 pm, was not saved.', 'An earlier try of this visitor was not saved, at 1:58 pm.']);
 });
 
+test('no answer that goes to a page holds the number of a visit', async () => {
+    const tap = kiosk(), rows = ['mei', 'mei', 'bob', 'cho'].map((who) => tap(who)), number = /visit"|k?[0-9a-z]+-\d+(=\d+\??)?"/;
+    assert.match(JSON.stringify({ visit: rows[0].visit }), number, 'it would be found');
+    const { saves } = await newest(rows), { before, after } = await around(rows, 1);
+    for (const said of [saves, before, after]) assert.doesNotMatch(JSON.stringify(said), number);
+    assert.deepEqual([saves.n, before.tried.n, after.n], [3, 1, 2]);
+});
+
 test('others who failed first and were saved within the hour are not told as not saved', async () => {
     const tap = kiosk(), own = tap('ann', 'saved');
     const got = await around([own, tap('bob'), tap('bob'), tap('bob', 'saved'), tap('cho')], 0);
