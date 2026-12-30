@@ -150,25 +150,25 @@ const WAIT_FOR = 20; // a photo that cannot be read is asked three times, but no
 // Every photo path of the selected rows: which files exist, which go into the zip, which are missing (sure) and which could not be
 // read (nobody knows). The sources go into the manifest: entry is the photo in the zip, file the one on the disk ('photos/x.png', null
 // when none was found), leftOut: staff chose archives without photos, or the visitor agreed to temporary storage only, outside: none was
-// found, and the path leads out of uploads
+// found, and the path leads out of uploads. uncopied: the missing ones that should be in the zip, with the time of their record (at)
 async function planPhotos(feedbackRows, lostFoundRows, includePhotos) {
     const wanted = [];
     for (const row of feedbackRows) {
         for (const column of ['photo_path', 'processed_photo_path']) {
-            if (row[column]) wanted.push({ table: 'feedback', id: row.id, column, path: row[column], temporary: isTemporary(row.data_retention) });
+            if (row[column]) wanted.push({ table: 'feedback', id: row.id, column, path: row[column], at: row.created_at, temporary: isTemporary(row.data_retention) });
         }
     }
     for (const row of lostFoundRows) {
-        if (row.item_photo_path) wanted.push({ table: 'lost_found_reports', id: row.id, column: 'item_photo_path', path: row.item_photo_path, temporary: false });
+        if (row.item_photo_path) wanted.push({ table: 'lost_found_reports', id: row.id, column: 'item_photo_path', path: row.item_photo_path, at: row.created_at, temporary: false });
     }
-    const plan = { sources: [], photos: [], missing: [], unread: [], onDisk: 0, onDiskBytes: 0, includedBytes: 0, temporaryTrimmed: 0 };
+    const plan = { sources: [], photos: [], missing: [], uncopied: [], unread: [], onDisk: 0, onDiskBytes: 0, includedBytes: 0, temporaryTrimmed: 0 };
     let waited = 0;
-    for (const { temporary, ...photo } of wanted) {
+    for (const { temporary, at, ...photo } of wanted) {
         const { state, file, size, why, folder, outside } = await findPhoto(photo, waited < WAIT_FOR ? undefined : 1);
         if (state === 'unread') waited++;
         const leftOut = !includePhotos || temporary;
         let entry = null;
-        if (state === 'gone') plan.missing.push(photo);
+        if (state === 'gone') { plan.missing.push(photo); if (!leftOut) plan.uncopied.push({ ...photo, at }); }
         else if (state === 'unread' && !leftOut) plan.unread.push({ ...photo, why, folder });
         else if (state === 'there') {
             plan.onDisk++;

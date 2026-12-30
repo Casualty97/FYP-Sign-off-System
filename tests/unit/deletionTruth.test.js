@@ -39,7 +39,7 @@ async function deletion(action, { commit = null, look = () => [], fail = () => n
         if (/visitor_save_gate/.test(text) && /^SELECT/.test(text)) return [];
         if (/^SELECT role FROM admin_users/.test(text)) return [{ role: 'system_admin' }];
         if (/^SELECT password_hash FROM admin_users/.test(text)) return [{ password_hash: HASH }];
-        if (/^SELECT \w+ AS path FROM/.test(text)) return []; // no other record shows the photo
+        if (/^SELECT \w+ AS path, id, created_at FROM/.test(text)) return []; // no other record shows the photo
         if (/^SELECT .* FROM feedback/.test(text) && !/COUNT/.test(text)) return [feedback];
         if (/^SELECT id FROM users WHERE id IN/.test(text)) return [{ id: 7 }];
         if (/^SELECT id, COALESCE\(created_at, last_visit\)/.test(text)) return [{ id: 7, created_at: feedback.created_at }];

@@ -1493,6 +1493,7 @@ function vaOpenArchive() {
     document.getElementById('va-run-summary').hidden = true;
     vaPreviewData = null;
     vaPhotoProblem = '';
+    vaAskPhotos(null);
     vaResultRun = null;
     vaSetArchiveMode('setup');
     vaRunUpdateForm();
@@ -1558,19 +1559,32 @@ function vaRunUpdateForm() {
 // A photo that cannot be read would have no copy, so an archive that deletes does not start while that is so. This is the sentence of
 // the server about it ('' when every photo can be read). It stays while the window counts again, and when that count fails, so nothing moves under the pointer
 let vaPhotoProblem = '';
-const vaCannotDelete = () => (document.getElementById('va-run-delete').checked ? vaPhotoProblem : '');
+// Most photos of a folder are missing, so the server asks whether they are really gone: { text, photos: how many }, or null. The tick
+// under it is the answer. It belongs to these photos only, so another number or another choice of records takes it away.
+// photos: all of these records that should be in the zip and are missing. The sentence only counts the ones of the folder that it names
+let vaPhotoQuestion = null;
+function vaAskPhotos(question) {
+    if (JSON.stringify(question) !== JSON.stringify(vaPhotoQuestion)) document.getElementById('va-run-gone').checked = false;
+    vaPhotoQuestion = question;
+}
+const vaCannotDelete = () => (!document.getElementById('va-run-delete').checked ? ''
+    : vaPhotoProblem || (vaPhotoQuestion && !document.getElementById('va-run-gone').checked ? vaPhotoQuestion.text : ''));
 
 // The header of the window and the line over its buttons
 function vaRenderBlocked() {
     if (document.getElementById('va-archive-setup').hidden) { document.getElementById('va-run-blocked').hidden = true; return; }
-    const problem = vaCannotDelete(), again = document.getElementById('va-run-again');
-    vaSetText('va-archive-sub', problem ? 'Records are only deleted when all their photos are in the zip file. That is not possible now.'
-        : document.getElementById('va-run-delete').checked ? 'The records below are saved to a zip file and checked, then deleted from the database. This cannot be undone.'
-            : 'The records below are saved to a zip file and checked. They stay in the database.');
-    vaSetText('va-run-blocked-text', problem);
+    const problem = vaCannotDelete(), again = document.getElementById('va-run-again'), deleting = document.getElementById('va-run-delete').checked;
+    const question = deleting && !vaPhotoProblem ? vaPhotoQuestion : null, why = question ? question.text : problem; // it stays when it is answered
+    vaSetText('va-archive-sub', problem && question ? 'Photos of these records are missing. Nothing is deleted before you answer the question at the bottom.'
+        : problem ? 'Records are only deleted when all their photos are in the zip file. That is not possible now.'
+            : deleting ? 'The records below are saved to a zip file and checked, then deleted from the database. This cannot be undone.'
+                : 'The records below are saved to a zip file and checked. They stay in the database.');
+    vaSetText('va-run-blocked-text', why);
+    document.getElementById('va-run-gone-line').hidden = !question;
+    if (question) vaSetText('va-run-gone-text', question.photos === 1 ? 'This photo is really gone. Delete the records without it.' : `All ${vaNum(question.photos)} missing photos are really gone. Delete the records without them.`);
     // the button that was pressed goes away with the problem, and the password is what comes next
-    if (!problem && document.activeElement === again) document.getElementById('va-run-password').focus({ preventScroll: true });
-    document.getElementById('va-run-blocked').hidden = !problem;
+    if (!why && document.activeElement === again) document.getElementById('va-run-password').focus({ preventScroll: true });
+    document.getElementById('va-run-blocked').hidden = !why;
 }
 // <Jun Kai end>
 
@@ -1619,8 +1633,10 @@ function vaRunUpdateSubmit() {
 function vaArchiveFormChanged(event) {
     const id = event.target.id;
     if (id === 'va-run-password') return;
+    const same = ['va-run-delete', 'va-run-keep', 'va-run-gone'].includes(id); // the same records, with another choice or an answer
+    if (!same) document.getElementById('va-run-gone').checked = false;
     vaRunUpdateForm();
-    if (id === 'va-run-delete' || id === 'va-run-keep') {
+    if (same) {
         if (vaPreviewData) vaRenderPreview();
         return;
     }
@@ -1651,6 +1667,7 @@ async function vaRunPreview() {
     if (problem) {
         vaPreviewMessage(problem);
         vaPhotoProblem = ''; // <Jun Kai/> nobody looked for these photos
+        vaAskPhotos(null); // <Jun Kai/>
         vaRenderBlocked(); // <Jun Kai/>
         // the message points at the record types and dates, so they are shown
         document.getElementById('va-run-change').open = true;
@@ -1665,6 +1682,7 @@ async function vaRunPreview() {
         if (seq !== vaPreviewSeq) return;
         vaPreviewData = { ...data, criteria };
         vaPhotoProblem = data.photoProblem || '';
+        vaAskPhotos(data.photoQuestion || null);
         vaRenderPreview();
     } catch (error) {
         if (seq !== vaPreviewSeq) return;
@@ -1681,6 +1699,7 @@ function vaRenderPreview() {
     const c = d.counts || {};
     const types = d.criteria.types;
     const blocked = !!vaCannotDelete(), deleting = document.getElementById('va-run-delete').checked && !blocked;
+    const mayDelete = deleting || (blocked && !vaPhotoProblem); // <Jun Kai/> the tick under the question lets it start, and no line may jump then
     const numbers = vaPreviewNumbers();
     box.classList.remove('is-loading', 'is-error');
     box.dataset.drawn = '1';
@@ -1692,7 +1711,8 @@ function vaRenderPreview() {
     }
     const count = numbers.records || numbers.visitors;
     const what = numbers.records ? vaPlural(numbers.records, 'record') : `${vaPlural(numbers.visitors, 'visitor')} with no feedback left`;
-    vaSetText('va-run-preview-text', blocked ? `${what} cannot be archived and deleted now, because ${vaPlural(c.unreadPhotos, 'photo')} could not be read.` : deleting
+    const reason = vaPhotoProblem ? `now, because ${vaPlural(c.unreadPhotos, 'photo')} could not be read` : blocked && `yet, because ${vaPlural(vaPhotoQuestion.photos, 'photo')} ${vaPhotoQuestion.photos === 1 ? 'is' : 'are'} missing`;
+    vaSetText('va-run-preview-text', blocked ? `${what} cannot be archived and deleted ${reason}.` : deleting
         ? `${what} will be saved to a zip file, checked, then deleted from the database.`
         : `${what} will be saved to a zip file and checked. ${count === 1 ? 'It stays' : 'They stay'} in the database.`);
 
@@ -1706,7 +1726,7 @@ function vaRenderPreview() {
     if (Number(c.feedback)) {
         const older = age('feedback', fbDay);
         feedback = `${vaPlural(c.feedback, 'submission')} before ${vaDayText(fbDay)}${older ? ` (${older})` : ''} from ${vaPlural(c.visitors, 'visitor')}`;
-        if (deleting && Number(c.visitorsKept)) feedback += `; ${vaNum(c.visitorsKept)} ${Number(c.visitorsKept) === 1 ? 'stays' : 'stay'} because they have newer feedback`;
+        if (mayDelete && Number(c.visitorsKept)) feedback += `; ${vaNum(c.visitorsKept)} ${Number(c.visitorsKept) === 1 ? 'stays' : 'stay'} because they have newer feedback`;
     } else if (Number(c.visitors)) {
         feedback = `${vaPlural(c.visitors, 'visitor')} with no feedback left, last visit before ${vaDayText(fbDay)}`;
     }
@@ -1718,7 +1738,7 @@ function vaRenderPreview() {
     const photos = vaPhotoParts(c, d, deleting, blocked);
     document.getElementById('va-sum-photos').innerHTML = photos.join(', ');
     document.getElementById('va-sum-photos-row').hidden = !photos.length;
-    const leaves = types.includes('feedback') ? [vaLeavesPlan(c, d.leaves, deleting), vaVipText(c.vipLeaves)].filter(Boolean).join('. ') : '';
+    const leaves = types.includes('feedback') ? [vaLeavesPlan(c, d.leaves, mayDelete), vaVipText(c.vipLeaves)].filter(Boolean).join('. ') : '';
     vaSetText('va-sum-leaves', leaves);
     document.getElementById('va-sum-leaves-row').hidden = !leaves;
     document.getElementById('va-sum-file').innerHTML = escapeHtmlSafe(`About ${vaBytes(d.estimatedBytes)}, ${vaBytes(d.freeBytes)} free`)
@@ -1742,7 +1762,11 @@ function vaPhotoParts(c, d, deleting, blocked = false) {
     } else if (onDisk) {
         parts.push(deleting ? `<span class="va-warn-text">${vaNum(onDisk)} deleted, not kept</span>` : escapeHtmlSafe(`${vaNum(onDisk)} left out of the zip, they stay on the server`));
     }
-    if (missing) parts.push(escapeHtmlSafe(`${vaNum(missing)} already missing`));
+    // <Jun Kai start> the question is only about the ones that should be in the zip
+    const asked = vaPhotoQuestion ? vaPhotoQuestion.photos : missing;
+    if (asked) parts.push(escapeHtmlSafe(`${vaNum(asked)} already missing`));
+    if (missing > asked) parts.push(escapeHtmlSafe(`${vaNum(missing - asked)} already missing (temporary consent)`));
+    // <Jun Kai end>
     // <Jun Kai start> nobody knows about these, so they are not "missing"
     const unread = Number(c.unreadPhotos || 0);
     if (unread) parts.push(`<span class="va-warn-text">${vaNum(unread)} could not be read${blocked ? '' : `, so ${unread === 1 ? 'it is' : 'they are'} not in the zip`}</span>`);
@@ -1774,6 +1798,7 @@ async function vaStartRun(event) {
         return;
     }
     const body = { password: password.value, ...vaPreviewData.criteria, deleteAfter: document.getElementById('va-run-delete').checked, leaves: vaPreviewData.leaves };
+    if (body.deleteAfter) body.photosGone = vaPhotoQuestion ? vaPhotoQuestion.photos : null; // <Jun Kai/> ticked, or the button would be off
     vaRunStarting = true;
     vaRunUpdateSubmit();
     try {
@@ -1792,12 +1817,12 @@ async function vaStartRun(event) {
         vaShowLive(data.runId);
         vaLoad();
     } catch (error) {
-        if (error.field === 'leaves') {
+        if (error.field === 'leaves' || error.field === 'photos') {
             errorBox.textContent = vaSentence(error.message);
             errorBox.hidden = false;
             if (!vaArchiveDialogShown()) showNotification(errorBox.textContent, 'error');
             vaLoad();
-            if (vaArchiveDialogShown()) await vaRunPreview(); // the window says what the new choice does
+            if (vaArchiveDialogShown()) await vaRunPreview(); // the window says what the new choice does, or how many photos are missing now
             errorBox.scrollIntoView({ block: 'nearest' }); // it stands below the part of the window that small screens show
         } else if (!vaArchiveDialogShown()) {
             showNotification(error.status === 409 ? 'An archive is already running.' : `The archive did not start: ${vaSentence(error.message)}`, error.status === 409 ? 'info' : 'error');

@@ -582,7 +582,10 @@ function openWindow(answers) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, '../../frontend/admin/js/visitorArchive.js'), 'utf8'), page);
     vm.runInContext("vaData = { settings: { feedback: { enabled: true, keep: { amount: 12, unit: 'months' } }, includePhotos: true }, due: { feedback: { beforeDay: '2021-01-01' } } }; vaOpenDialog = () => {};", page);
     const seen = () => ({ header: part('va-archive-sub').textContent, line: part('va-run-preview-text').textContent, photos: part('va-sum-photos').innerHTML, tree: part('va-sum-leaves').textContent, off: part('va-run-submit').disabled, why: part('va-run-blocked').hidden ? null : part('va-run-blocked-text').textContent });
-    return { page, part, sent, seen, count: () => page.vaRunPreview() };
+    // the tick under the question: null when there is none
+    const tick = () => (part('va-run-blocked').hidden || part('va-run-gone-line').hidden ? null : [part('va-run-gone-text').textContent, part('va-run-gone').checked]);
+    const choose = (id, checked) => { part(id).checked = checked; page.vaArchiveFormChanged({ target: part(id) }); };
+    return { tick, choose, page, part, sent, seen, count: () => page.vaRunPreview() };
 }
 const DELETES = 'The records below are saved to a zip file and checked, then deleted from the database. This cannot be undone.';
 
@@ -649,5 +652,102 @@ test('the window before an archive promises no delete while a photo cannot be re
     later.page.vaArchiveFormChanged({ target: later.part('va-run-feedback') });
     await later.count();
     assert.deepEqual([later.seen().header, later.seen().off, later.seen().why], [DELETES, true, null]);
+});
+
+test('the window asks whether the photos are really gone when most of a folder are missing, and only the tick lets the delete start', async (t) => {
+    fresh();
+    for (let id = 1; id <= 8; id++) add(id, { photo_path: `photos/Mei_${id}.png` });
+    put('photos/Mei_8.png');
+    const lost = await runner.preview(CRITERIA);
+    const text = lost.photoQuestion.text;
+    assert.match(text, /^7 photos are not in the folder uploads\/photos\. This folder was made new on /);
+    assert.equal(lost.photoQuestion.photos, 7);
+    noLook(t, 'Mei_7.png', 'EBUSY');
+    const both = await runner.preview(CRITERIA); // six are missing, and one cannot be read
+    t.mock.restoreAll();
+    put('photos/Mei_1.png');
+    const fewer = await runner.preview(CRITERIA);
+    for (let id = 2; id <= 7; id++) put(`photos/Mei_${id}.png`);
+    const all = await runner.preview(CRITERIA);
+    assert.deepEqual([both.photoQuestion.photos, fewer.photoQuestion.photos, all.photoQuestion], [6, 6, null]);
+
+    const { page, part, sent, seen, count, tick, choose } = openWindow([lost, lost, lost, fewer, both, all]);
+    page.vaOpenArchive();
+    await count();
+    const LABEL = 'All 7 missing photos are really gone. Delete the records without them.';
+    const asked = { header: 'Photos of these records are missing. Nothing is deleted before you answer the question at the bottom.', line: '8 records cannot be archived and deleted yet, because 7 photos are missing.', photos: '1 can be read, 7 already missing', tree: '8 leaves leave the tree; its year book still counts them', off: true, why: text };
+    assert.deepEqual([seen(), tick()], [asked, [LABEL, false]]);
+    part('va-run-password').value = 'a password';
+    const enter = () => page.vaStartRun({ preventDefault() {} });
+    await enter();
+    assert.equal(sent.length, 1, 'the Enter key does not start it');
+    // an archive that keeps the records needs no answer
+    choose('va-run-delete', false);
+    assert.deepEqual([seen().off, seen().why, tick()], [false, null, null]);
+    choose('va-run-delete', true);
+    // the answer: the question stays in its place, and the window says again what the delete does
+    choose('va-run-gone', true);
+    const answered = { header: DELETES, line: '8 records will be saved to a zip file, checked, then deleted from the database.', photos: '1 kept in the zip (64 B), 7 already missing', tree: asked.tree, off: false, why: text };
+    assert.deepEqual([seen(), tick()], [answered, [LABEL, true]]);
+    choose('va-run-gone', false);
+    assert.deepEqual([seen(), tick()], [asked, [LABEL, false]]);
+    // Check again keeps an answer about the same photos, and the keyboard stays on the button
+    choose('va-run-gone', true);
+    part('va-run-again').focus();
+    await count();
+    assert.deepEqual([seen().off, tick(), page.document.activeElement.id], [false, [LABEL, true], 'va-run-again']);
+    // another choice of records takes the answer away, before and after they are counted
+    part('va-run-lostfound-before').value = '2021-01-01';
+    choose('va-run-lostfound', true);
+    assert.equal(tick()[1], false);
+    await count();
+    assert.deepEqual([seen().off, tick()], [true, [LABEL, false]]);
+    // and so does another number
+    choose('va-run-gone', true);
+    await count();
+    assert.deepEqual([seen().off, tick()], [true, [LABEL.replace('7', '6'), false]]);
+    // a photo that cannot be read goes first, and there is nothing to agree to
+    choose('va-run-gone', true);
+    await count();
+    assert.deepEqual([seen().off, seen().why, tick()], [true, both.photoProblem, null]);
+    assert.match(seen().header, /^Records are only deleted when/);
+    part('va-run-again').focus();
+    await count();
+    assert.deepEqual([seen().header, seen().off, seen().why, tick(), page.document.activeElement.id], [DELETES, false, null, null, 'va-run-password']);
+    vm.runInContext('vaLoad = async () => {}; vaShowLive = () => {}; vaArchiveDialogShown = () => true;', page);
+    await enter();
+    assert.deepEqual([sent.length, sent.at(-1)[0]], [7, 'runs']);
+    assert.equal(sent.at(-1)[1].photosGone, null, 'no question, and the server is told so');
+
+    // what is sent, and an answer that came too late: the window counts again
+    const start = openWindow([lost, Object.assign(new Error(), { status: 409 }), fewer]);
+    start.page.vaOpenArchive();
+    await start.count();
+    start.choose('va-run-gone', true);
+    start.part('va-run-password').value = 'a password';
+    vm.runInContext("vaLoad = async () => {}; vaArchiveDialogShown = () => true; { const ask = vaRequest; vaRequest = (url, how, body) => (/runs$/.test(url) ? ask(url, how, body).catch(() => { throw Object.assign(new Error('The number of missing photos is 6 now, not 7.'), { status: 409, field: 'photos' }); }) : ask(url, how, body)); }", start.page);
+    start.part('va-run-error').scrollIntoView = () => {};
+    await start.page.vaStartRun({ preventDefault() {} });
+    assert.deepEqual([start.sent[1][0], start.sent[1][1].photosGone, start.sent[1][1].deleteAfter], ['runs', 7, true]);
+    assert.deepEqual([start.part('va-run-error').textContent, start.seen().off, start.tick()], ['The number of missing photos is 6 now, not 7.', true, [LABEL.replace('7', '6'), false]]);
+    // a date is missing, so nobody looks for the photos of these records, and there is nothing to agree to
+    const broken = openWindow([lost]);
+    broken.page.vaOpenArchive();
+    await broken.count();
+    broken.choose('va-run-lostfound', true);
+    await broken.count();
+    assert.deepEqual([broken.seen().off, broken.seen().why, broken.tick(), broken.part('va-run-gone').checked], [true, null, null, false]);
+    // the same sentence about this folder with another number in all takes the tick away. The temporary ones are told on their own
+    const more = { ...lost, photoQuestion: { ...lost.photoQuestion, photos: 9 }, counts: { ...lost.counts, missingPhotos: 12 } };
+    const sum = openWindow([lost, more]);
+    sum.page.vaOpenArchive();
+    await sum.count();
+    sum.choose('va-run-gone', true);
+    await sum.count();
+    assert.deepEqual([sum.seen().off, sum.tick(), sum.seen().line, sum.seen().photos], [true, [LABEL.replace('7', '9'), false], '8 records cannot be archived and deleted yet, because 9 photos are missing.', '1 can be read, 9 already missing, 3 already missing (temporary consent)']);
+    // closed and opened again: nothing is answered
+    start.choose('va-run-gone', true);
+    start.page.vaOpenArchive();
+    assert.deepEqual([start.part('va-run-gone').checked, start.seen().why], [false, null]);
 });
 // <Jun Kai end>

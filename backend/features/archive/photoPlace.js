@@ -99,5 +99,20 @@ async function findPhoto(photo, tries = TRIES) {
     return { state: 'gone', ...(outside ? outsidePlace(photo.path) : { file }) };
 }
 
-module.exports = { AWAY, LINK, COLUMNS, onNetwork, resolveUploadPath, placesOf, outsidePlace, findPhoto, folderOf, nameInUploads, fileInUploads };
+const ROWS = 2000, FEW = 10;
+// Every photo that the records name in a column: { path, created_at }, so many at a time, because a server has more to do. files: only
+// these are looked for. A path always holds the name of its file, so for a few files MySQL leaves out the paths without one of their
+// names. That is much less to read, and what is left is still looked at
+async function* namedPhotos(query, column, files = []) {
+    const names = files.length <= FEW ? files.map((file) => `%${path.basename(file)}%`) : [];
+    const only = names.length ? ` AND (${names.map(() => `${column} LIKE ?`).join(' OR ')})` : '';
+    let id = 0, rows;
+    do {
+        rows = await query(`SELECT ${column} AS path, id, created_at FROM ${COLUMNS[column][0]} WHERE id > ? AND ${column} <> ''${only} ORDER BY id LIMIT ${ROWS}`, [id, ...names]);
+        yield rows;
+        if (rows.length) id = rows.at(-1).id;
+    } while (rows.length === ROWS);
+}
+
+module.exports = { AWAY, LINK, COLUMNS, onNetwork, resolveUploadPath, placesOf, outsidePlace, findPhoto, folderOf, nameInUploads, fileInUploads, namedPhotos };
 // <Jun Kai end>

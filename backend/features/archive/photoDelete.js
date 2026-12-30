@@ -7,7 +7,7 @@ const fs = require('fs');
 const path = require('path');
 const paths = require('../../core/paths');
 const { parseJson, writeJsonAtomic } = require('../../core/jsonFile');
-const { COLUMNS, onNetwork, outsidePlace, findPhoto, fileInUploads } = require('./photoPlace');
+const { COLUMNS, onNetwork, placesOf, outsidePlace, findPhoto, fileInUploads, namedPhotos } = require('./photoPlace');
 
 const TRIES = 3;
 const WAIT_MS = 100;
@@ -32,7 +32,6 @@ async function deletePhoto(file) {
 // again by the retention clean up (tryAgain). Each delete has its own note, so the two servers never write the same list.
 
 const AT_ONCE = 50;    // a photo that is held takes 200 ms, and a whole folder can be held
-const IN_ONE_QUESTION = 500;
 const DELETE_MAX_MS = 10 * 60 * 1000; // a delete waits up to a minute for the saves of the kiosk, so it is long over by then
 const OUTSIDE = 'outside the uploads folder';
 const notesFolder = () => path.join(paths.DATA, 'photos-to-delete');
@@ -53,17 +52,21 @@ const placeOf = async (photo) => (photo.outside ? outsidePlace(photo.path) : pho
 const isKioskPhoto = async (file) => /[\\/](?:photos|processed|lost-found)[\\/][^\\/]+\.(?:png|jpe?g|gif|webp)$/i.test(file)
     && (onNetwork(file) || fs.promises.access(file).then(() => true, () => false));
 
-// Which of these files a record still shows, for example because the form was sent twice. Asked in every way a path is stored
+// Which of these files a record still shows, for example because the form was sent twice. Every record that stays is looked at with
+// the search of the archive (photoPlace.js), because one photo can be stored in many ways: a text that is only compared misses some.
+// When that search does not find the photo of a record, each file that its path can mean counts as shown: not sure, so it stays
 async function stillShown(query, wanted) {
-    const names = [...new Set(wanted.flatMap(({ photos, file }) => {
-        const inside = path.relative(paths.UPLOADS, file).split(path.sep).join('/');
-        return [...photos.map((photo) => photo.path), inside, `uploads/${inside}`, `/uploads/${inside}`, path.basename(file)];
-    }))];
-    const shown = new Set();
-    for (let i = 0; i < names.length; i += IN_ONE_QUESTION) {
-        for (const [column, [table]] of Object.entries(COLUMNS)) {
-            const rows = await query(`SELECT ${column} AS path FROM ${table} WHERE ${column} IN (?)`, [names.slice(i, i + IN_ONE_QUESTION)]);
-            for (const row of rows) shown.add(sameFile((await placeOf({ column, path: row.path })).file));
+    if (!wanted.length) return new Set(); // without a name every path of the database would be read
+    const asked = new Set(wanted.map(({ file }) => sameFile(file))), shown = new Set();
+    for (const column of Object.keys(COLUMNS)) {
+        for await (const rows of namedPhotos(query, column, wanted.map(({ file }) => file))) {
+            for (const { path: stored } of rows) {
+                const { places, outside } = placesOf({ column, path: stored });
+                const mine = [...places, ...(outside ? [outsidePlace(stored).file] : [])].map(sameFile).filter((file) => asked.has(file));
+                if (!mine.length) continue;
+                const { state, file } = await findPhoto({ column, path: stored }, 1);
+                for (const one of state === 'there' ? [sameFile(file)] : mine) shown.add(one);
+            }
         }
     }
     return shown;
