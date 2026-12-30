@@ -81,6 +81,9 @@ test('a visitor who was saved in the end is not one of them, and neither is a se
     assert.deepEqual([saves.state, saves.n, saves.again], ['saved', 0, null]);
     const both = await newest([saved, second, tap('dan')]);
     assert.deepEqual([both.saves.n, both.said.text, both.saves.again.saved], [1, 'The newest sign off at 1:59 pm was not saved.', false], 'the second tap is no other sign off that failed before a saved one');
+    // a try before the saved one did fail
+    const tried = await newest([tap('eve'), tap('eve', 'saved')]);
+    assert.deepEqual([tried.saves.state, tried.saves.again.to, tried.saves.failedAt], ['saved', NOW - 2 * MIN, NOW - 2 * MIN]);
 });
 
 test('a number that can be of a visitor who is counted already never makes the sentence say visitors', async () => {
@@ -113,6 +116,8 @@ test('without a number each try counts on its own, as before', async () => {
     assert.deepEqual(await words(['mei', 'mei', 'mei', 'mei'].map((who) => tap(who)), { column: false }), today);
     // any other error is no "each on its own"
     await assert.rejects(read({ run: async () => { throw Object.assign(new Error('gone'), { code: 'ECONNREFUSED' }); }, savedAlone: async () => ({ rows: [], cut: null }), now: NOW }), /gone/);
+    let asked = 0;
+    await assert.rejects(read({ run: async () => { if (!asked++) throw Object.assign(new Error('lost'), { code: 'PROTOCOL_CONNECTION_LOST' }); return []; }, savedAlone: async () => ({ rows: [], cut: null }), now: NOW }), /lost/, 'it is not asked a second time');
 });
 
 test('an end that nobody saw: one unknown try is enough, and it counts once', async () => {
@@ -135,9 +140,9 @@ test('what makes a warning counts visitors too: the time of a fault that is over
 });
 
 // ---------------------------------------------------------------- the sheet of one sign off
-const around = async (rows, own) => {
+const around = async (rows, own, { held = () => 0 } = {}) => {
     const made = timed(rows), mine = made[own], at = mine.t + 42;
-    const got = await others({ run: table(made).run, own: { ...mine, received_at: new Date(mine.t) }, at, until: at + 60 * MIN, now: NOW + 24 * 60 * MIN, savedAlone: async () => ({ rows: [], cut: null }), held: () => 0, recording: () => true });
+    const got = await others({ run: table(made).run, own: { ...mine, received_at: new Date(mine.t) }, at, until: at + 60 * MIN, now: NOW + 24 * 60 * MIN, savedAlone: async () => ({ rows: [], cut: null }), held, recording: () => true });
     const line = (part) => Array.from(page.past.othersLine(got[part], part, mine.t), (l) => l.text), short = (part) => page.past.othersShort(got[part], part);
     return { ...got, lines: [line('before'), line('after')], short: [short('before'), short('after')] };
 };
@@ -149,6 +154,9 @@ test('the sheet of the next visitor counts the one before it once', async () => 
     // three visitors in a row with this one: that is the warning
     const three = await around([...rows.slice(0, 4), tap('cho'), rows[4]], 5);
     assert.deepEqual([three.before.n, three.before.visitors, three.before.warns, three.lines[0]], [2, true, true, ['The 2 visitors before it could not sign off, the last try at 1:58 pm.']]);
+    // four taps of one visitor are too few to say it while journeys wait in memory, and three visitors are enough
+    assert.equal((await around(rows, 4, { held: () => 1 })).before.why, 'waiting');
+    assert.equal((await around([tap('eve'), tap('fay'), tap('gus'), tap('ben')], 3, { held: () => 1 })).before.n, 3);
     const after = await around([rows[4], ...rows.slice(0, 4), tap('dan')], 0);
     assert.deepEqual([after.after.n, after.after.warns, after.lines[1], after.short[1]], [2, true, ['2 other visitors could not sign off, the last try at 1:59 pm.'], '2 visitors could not sign off']);
 });
@@ -173,5 +181,11 @@ test('others who failed first and were saved within the hour are not told as not
     const tap = kiosk(), own = tap('ann', 'saved');
     const got = await around([own, tap('bob'), tap('bob'), tap('bob', 'saved'), tap('cho')], 0);
     assert.deepEqual([got.after.n, got.lines[1]], [1, ['Another one was not saved.']]);
+    // two were not saved. The one between them who was saved in the end does not make them three in a row
+    const two = await around([own, tap('hal'), tap('ida'), tap('jon'), tap('hal', 'saved')], 0);
+    assert.deepEqual([two.after.n, two.after.warns], [2, false]);
+    // the second of two taps that were on their way at once came in after the saved one of the same visitor
+    const [first, second] = [tap('kim'), tap('kim')];
+    assert.equal((await around([{ ...first, outcome: 'saved', feedback_id: 9 }, second], 0)).after.tried, null);
 });
 // <Jun Kai end>
