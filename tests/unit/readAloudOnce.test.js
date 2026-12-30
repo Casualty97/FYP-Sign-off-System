@@ -57,6 +57,26 @@ test('System Health writes its status only when it changed', () => {
     assert.equal(made['health-status-counts'].shown, '');
 });
 
+test('one check gets well while another one fails: the sentence is the same, and which check it is now is still read aloud', () => {
+    const ids = ['health-status', 'health-status-line', 'health-summary-text', 'health-status-names', 'health-status-counts'], made = parts(ids), source = read('js', 'health.js');
+    const box = vm.createContext({ document: { getElementById: (id) => made[id] || null }, uiIcon: () => '', escapeHtmlSafe: String, HEALTH_STATUS_LABEL: { down: 'Down', warn: 'Needs a look', unknown: 'Unknown' }, healthError: '', healthLast: null, healthWarnings: () => [], healthCardKeys: () => ['kiosk', 'disk', 'server'] });
+    vm.runInContext(`${cut(source, 'let healthStatusDrawn', '// <Jun Kai end>')}\nthis.draw = (kiosk, disk) => { healthLast = { checkedAt: Date.now(), readAt: Date.now(), checks: [{ key: 'kiosk', label: 'Kiosk server', status: kiosk }, { key: 'disk', label: 'Disk', status: disk }, { key: 'server', label: 'Server', status: 'ok' }] }; renderHealthSummary(); };`, box);
+    const names = made['health-status-names'];
+    box.draw('down', 'ok');
+    const line = made['health-status-line'].writes;
+    assert.equal(names.shown, 'Down: Kiosk server.');
+    box.draw('ok', 'down');
+    assert.equal(made['health-status-line'].writes, line);
+    assert.equal(names.shown, 'Down: Disk.');
+    const writes = names.writes;
+    box.draw('ok', 'down');
+    assert.equal(names.writes, writes);
+    box.draw('ok', 'ok');
+    assert.equal(names.shown, '');
+    // it stands inside the part that is read aloud, and nobody sees it
+    assert.match(/<div role="status">([\s\S]*?)\n {24}<\/div>/.exec(cut(html, 'id="health-status"', 'id="health-incidents-summary"'))[1], /<span class="ui-sr-only" id="health-status-names">/);
+});
+
 test('the preview of an email and the list of History are not read aloud at every change', () => {
     assert.doesNotMatch(tag('be-preview'), /aria-live|role=/);
     assert.doesNotMatch(tag('automation-events'), /aria-live|role=/);

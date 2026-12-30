@@ -303,7 +303,9 @@ function renderHealthPanels() {
 // on the page.
 let healthStatusDrawn = {};
 // A line is written only when its words changed: a screen reader says a line again each time it is written
-function setHealthStatus(tone, line, sub, counts) {
+// names: which checks are not healthy, only for a screen reader. The cards show it, but when one check gets well while another one fails,
+// the sentence stays the same and nothing would be said
+function setHealthStatus(tone, line, sub, counts, names = '') {
     const card = document.getElementById('health-status');
     if (!card) return;
     const write = (id, key, value, put) => {
@@ -316,6 +318,7 @@ function setHealthStatus(tone, line, sub, counts) {
     write('health-status-mark', 'mark', tone, (el) => { el.innerHTML = uiIcon({ ok: 'check', warn: 'alert', down: 'cross', muted: 'clock' }[tone] || 'info', 22); });
     write('health-status-line', 'line', line, (el) => { el.textContent = line; });
     write('health-summary-text', 'sub', sub, (el) => { el.textContent = sub; });
+    write('health-status-names', 'names', names, (el) => { el.textContent = names; });
     const words = (counts || []).map(([n, word]) => `<span><b>${n}</b>${escapeHtmlSafe(word)}</span>`).join('');
     write('health-status-counts', 'counts', words, (el) => { el.innerHTML = words; });
 }
@@ -361,12 +364,14 @@ function renderHealthSummary() {
     const sub = parts.length ? `${counts.ok} healthy, ${parts.join(', ')}.${lookAt ? ' The ones to look at are listed first.' : ''}` : `All ${counts.ok} checks on this page are healthy.`;
     // the top of the page names the cards that carry the warnings
     const warned = healthLast.checks.filter((check) => healthWarnings(check).length).map((check) => `${plural(healthWarnings(check).length, 'warning', 'warnings')} on the ${check.label} card${visible.includes(check.key) ? '' : ', which is hidden under Customise'}.`);
+    const named = ['down', 'warn', 'unknown'].map((status) => [HEALTH_STATUS_LABEL[status], checks.filter((check) => check.status === status).map((check) => check.label)])
+        .filter(([, list]) => list.length).map(([word, list]) => `${word}: ${list.join(', ')}.`);
     const shown = [[counts.ok, 'healthy']];
     if (counts.warn) shown.push([counts.warn, counts.warn === 1 ? 'needs a look' : 'need a look']);
     if (counts.down) shown.push([counts.down, 'down']);
     if (counts.unknown) shown.push([counts.unknown, 'unknown']);
     if (counts.off) shown.push([counts.off, 'off']);
-    setHealthStatus(state, line, [...files.map((file) => file.text), old ? `These results are from ${time}, no newer ones came since.` : '', sub, ...warned].filter(Boolean).join(' '), shown);
+    setHealthStatus(state, line, [...files.map((file) => file.text), old ? `These results are from ${time}, no newer ones came since.` : '', sub, ...warned].filter(Boolean).join(' '), shown, named.join(' '));
     if (at) at.textContent = `Checked at ${time}`;
 }
 // <Jun Kai end>
