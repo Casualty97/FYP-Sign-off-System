@@ -157,6 +157,9 @@ test('more records than one statement takes', async () => {
     const said = await counted();
     assert.equal((await press(said)).body.archivedNow, 2300);
     assert.deepEqual([updates().map(({ params }) => params[0].length), inFeedback()], [[1000, 1000, 300], []]);
+    db.exec("UPDATE feedback SET archive_status = 'not_archived'");
+    db.onCommit = 'lost after';
+    assert.deepEqual([(await press(said)).body.archivedNow, inFeedback()], [2300, []], 'the answer of the commit is lost, and every part is counted');
 });
 
 test('settings that are not sure move nothing, by hand and by itself', async () => {
