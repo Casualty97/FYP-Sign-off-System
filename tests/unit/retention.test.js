@@ -35,7 +35,7 @@ const keepDays = (days) => fs.writeFileSync(settingsFile, JSON.stringify({ conte
 const printed = [];
 const shown = () => printed.filter((line) => line.name !== 'debug').map((line) => line.text);
 
-test.beforeEach((t) => {
+test.beforeEach(async (t) => {
     printed.length = 0;
     for (const name of ['log', 'warn', 'error', 'debug']) t.mock.method(console, name, (...parts) => { printed.push({ name, text: parts.map(String).join(' ') }); });
     fs.rmSync(folder, { recursive: true, force: true });
@@ -44,6 +44,9 @@ test.beforeEach((t) => {
     keepDays(7);
     newServer();
     db.clear();
+    await retention.cleanupExpiredData(); // nothing to do: the server forgets the photo folders of the test before
+    printed.length = 0;
+    db.asked = [];
     t.mock.timers.enable({ apis: ['Date'], now: NOW });
 });
 test.after(() => fs.rmSync(folder, { recursive: true, force: true }));
@@ -500,6 +503,140 @@ test('when the database cannot say whether another sign off shows the photo, the
     await clean();
     assert.deepEqual([isThere(row.photo_path), isThere(row.processed_photo_path)], [true, true]);
     assert.equal(db.row('feedback', 1).photo_path, row.photo_path);
+});
+
+// ---- a photo folder that may not be the right one
+
+// The folder was moved away, and the start of a server made a new empty one
+function moveAway(name = 'photos') {
+    fs.renameSync(upload(name), upload(`${name}-elsewhere`));
+    fs.mkdirSync(upload(name));
+}
+const copyBack = (from, to, name = 'photos') => { for (let id = from; id <= to; id++) fs.copyFileSync(upload(`${name}-elsewhere/Mei_Lin_kiosk_${id}.png`), upload(`${name}/Mei_Lin_kiosk_${id}.png`)); };
+const onlyPhoto = (id, more) => signOff(id, { processed_photo_path: null, ...more });
+const pathsLeft = (ids) => ids.filter((id) => db.row('feedback', id).photo_path !== null).length;
+const eight = [1, 2, 3, 4, 5, 6, 7, 8];
+const ofFolder = (lines) => lines.filter((line) => /uploads\/photos/.test(line));
+
+test('a photo folder that came back empty: every path stays, the log names the folder once, and the photos go when they are back', async () => {
+    for (const id of eight) onlyPhoto(id);
+    signOff(9, { photo_path: null }); // the other folder is the right one
+    moveAway();
+    const lines = await clean();
+    assert.equal(pathsLeft(eight), 8);
+    assert.equal(db.row('feedback', 9).processed_photo_path, null);
+    assert.deepEqual(lines.filter((line) => /cleared/.test(line)), ['🧹 Retention cleanup: 1 photo and 9 email addresses of expired sign offs cleared'], 'nothing is called cleared that still lies somewhere');
+    assert.equal(ofFolder(lines).length, 1, lines.join('\n'));
+    assert.match(ofFolder(lines)[0], /^⚠️ Retention cleanup: 8 photos are not in the folder uploads\/photos\. This folder was made new on .*, after photos had been saved, .*Copy the photos of the right folder into this one, then check again\. /);
+    assert.doesNotMatch(lines.join('\n'), /Mei|could not be deleted/);
+    // the same again and again, so it is told once. One more is told
+    for (let run = 0; run < 3; run++) assert.deepEqual(await clean(), []);
+    onlyPhoto(10);
+    fs.unlinkSync(upload('photos/Mei_Lin_kiosk_10.png'));
+    assert.match(ofFolder(await clean())[0], /9 photos are not in the folder/);
+    copyBack(1, 8);
+    assert.deepEqual(await clean(), ['🧹 Retention cleanup: 8 photos of expired sign offs cleared']);
+    assert.deepEqual(eight.filter((id) => isThere(`photos/Mei_Lin_kiosk_${id}.png`)), []);
+    assert.equal(pathsLeft(eight), 0);
+    // it came back empty once more: that is news again
+    for (const id of [21, 22, 23, 24, 25, 26, 27, 28, 29]) onlyPhoto(id);
+    fs.rmSync(upload('photos-elsewhere'), { recursive: true });
+    moveAway();
+    assert.equal(ofFolder(await clean()).length, 1);
+});
+
+test('photos that somebody deleted by hand on a healthy kiosk: their paths are cleared, and nobody is told that they were deleted now', async () => {
+    // 40 expired photos that go in this run and 8 that are missing: the folder is judged before the run takes the 40 away
+    for (let id = 1; id <= 48; id++) onlyPhoto(id);
+    for (const id of eight) fs.unlinkSync(upload(`photos/Mei_Lin_kiosk_${id}.png`));
+    const lines = await clean();
+    assert.deepEqual(lines, [
+        '🧹 Retention cleanup: 40 photos and 48 email addresses of expired sign offs cleared',
+        '🧹 Retention cleanup: 8 photos of expired sign offs were not there any more, so only their paths were cleared'
+    ]);
+    assert.equal(pathsLeft(Array.from({ length: 48 }, (_, i) => i + 1)), 0);
+    assert.equal(db.asked.filter(({ sql }) => /AS path/.test(sql)).length, 1, 'the folder is asked about once and not for each photo');
+    // a new kiosk with a few photos is never held up
+    for (const id of [101, 102, 103, 104, 105]) { onlyPhoto(id); fs.unlinkSync(upload(`photos/Mei_Lin_kiosk_${id}.png`)); }
+    assert.match((await clean())[1], /^🧹 Retention cleanup: 5 photos of expired sign offs were not there any more/);
+    onlyPhoto(106);
+    fs.unlinkSync(upload('photos/Mei_Lin_kiosk_106.png'));
+    assert.match((await clean())[1], /^🧹 Retention cleanup: 1 photo of expired sign offs was not there any more, so only its path was cleared$/);
+});
+
+test('nobody can say whether the folder is the right one: the paths of missing photos stay, the photos that are there still go', async (t) => {
+    onlyPhoto(1);
+    onlyPhoto(2);
+    fs.unlinkSync(upload('photos/Mei_Lin_kiosk_1.png'));
+    db.before = (sql) => (/AS path/.test(sql) ? new Error('Connection lost') : null);
+    assert.match((await clean()).join('\n'), /1 step stopped with an error, the first one: Connection lost/);
+    assert.deepEqual([pathsLeft([1]), pathsLeft([2]), isThere('photos/Mei_Lin_kiosk_2.png')], [1, 0, false]);
+    db.before = () => null;
+    const readdir = fs.promises.readdir;
+    t.mock.method(fs.promises, 'readdir', (dir, ...more) => (String(dir) === upload('photos') ? Promise.reject(Object.assign(new Error('no'), { code: 'EPERM' })) : readdir.call(fs.promises, dir, ...more)));
+    assert.match((await clean()).join('\n'), /1 photo could not be deleted \(EPERM\)\. The path stays in the record and the next run tries again\. Feedback id 1/);
+    assert.equal(pathsLeft([1]), 1);
+    t.mock.restoreAll();
+});
+
+test('photos that are being copied back: a path waits one more run, and a photo that comes in the middle of a run stays for the next one', async () => {
+    for (const id of eight) onlyPhoto(id);
+    moveAway();
+    await clean();
+    copyBack(1, 5); // now most of them are there, and the copy still goes on
+    await clean();
+    assert.deepEqual([pathsLeft([1, 2, 3, 4, 5]), pathsLeft([6, 7, 8])], [0, 3]);
+    copyBack(6, 7);
+    await clean();
+    assert.deepEqual([pathsLeft(eight), isThere('photos/Mei_Lin_kiosk_6.png')], [0, false], 'the last one was really gone');
+
+    onlyPhoto(11);
+    const file = upload('photos/Mei_Lin_kiosk_11.png');
+    fs.unlinkSync(file);
+    db.before = (sql) => { if (/AS path/.test(sql)) fs.writeFileSync(file, 'photo'); };
+    await clean();
+    assert.deepEqual([pathsLeft([11]), fs.existsSync(file)], [1, true], 'nobody asked yet whether another sign off shows it');
+    db.before = () => null;
+    await clean();
+    assert.deepEqual([pathsLeft([11]), fs.existsSync(file)], [0, false]);
+});
+
+test('the folder is swapped in the middle of a run: what this run did not delete itself keeps its path', async () => {
+    for (const id of eight) onlyPhoto(id);
+    let asked = 0;
+    db.before = (sql) => { if (/id <> \?/.test(sql) && ++asked === 3) moveAway(); };
+    await clean();
+    assert.deepEqual([pathsLeft([1, 2]), pathsLeft([3, 4, 5, 6, 7, 8])], [0, 6]);
+    assert.equal(fs.readdirSync(upload('photos-elsewhere')).length, 6);
+});
+
+test('two expired sign offs that show the same photo: one photo is counted, and both paths go in the same run', async () => {
+    const row = onlyPhoto(1);
+    onlyPhoto(2, { photo_path: row.photo_path.toUpperCase().replace('PHOTOS/', 'photos/') });
+    onlyPhoto(3, { photo_path: path.basename(row.photo_path) });
+    if (process.platform !== 'win32') fs.rmSync(upload(db.row('feedback', 2).photo_path), { force: true }); // capitals name another file there
+    assert.match((await clean())[0], /: 1 photo and 3 email addresses/);
+    assert.equal(pathsLeft(process.platform === 'win32' ? [1, 2, 3] : [1, 3]), 0);
+});
+
+test('photos that this server deleted itself are not taken for a lost folder when their paths could not be cleared', async () => {
+    for (const id of eight) onlyPhoto(id);
+    db.before = (sql) => (/UPDATE feedback SET photo_path/.test(sql) ? new Error('The table is read only') : null);
+    await clean();
+    assert.deepEqual([pathsLeft(eight), fs.readdirSync(upload('photos')).length], [8, 0]);
+    db.before = () => null;
+    assert.deepEqual(ofFolder(await clean()), []);
+    assert.equal(pathsLeft(eight), 0);
+    // one that was only missing is asked about again
+    onlyPhoto(11);
+    fs.unlinkSync(upload('photos/Mei_Lin_kiosk_11.png'));
+    db.before = (sql) => (/UPDATE feedback SET photo_path/.test(sql) ? new Error('The table is read only') : null);
+    await clean();
+    db.before = () => null;
+    for (let id = 12; id <= 17; id++) onlyPhoto(id);
+    moveAway();
+    await clean();
+    assert.equal(pathsLeft([11, 12, 13, 14, 15, 16, 17]), 7);
 });
 
 // ---- photos the earlier version left behind
