@@ -117,7 +117,7 @@ test('a sign off with two rows is counted once, by the newest one, and the answe
 });
 
 test('the words for the Dashboard', async () => {
-    const say = async (signOffs, stop = null) => { const { title, text, calm } = await emailsLeft.note({ ...world(signOffs).given, stop: async () => stop }); return [title, text, calm]; };
+    const say = async (signOffs, stop = null) => { const { title, text, calm, brief } = await emailsLeft.note({ ...world(signOffs).given, stop: async () => stop }); assert.equal(brief, calm ? `${title}. ${text.split('.')[0]}` : undefined, 'the line under the title of the Dashboard: only while they have to wait'); return [title, text, calm]; };
     const sent = { ago: HOUR }, lost = { ago: HOUR, why: 'unsure' };
     assert.deepEqual(await say([sent]), ['1 visitor email did not go out', 'Open the list and send it again.', false]);
     assert.deepEqual(await say([lost]), ['A visitor email may not have gone out', 'Ask the visitor first. It can be there already.', false]);

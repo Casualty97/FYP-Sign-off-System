@@ -72,13 +72,14 @@ test('a share that is not whole is never told as 100% or 0%, in the ring and in 
     assert.deepEqual([await stamp(299, 300), await stamp(1, 300), await stamp(300, 300), await stamp(0, 300)], ['299 of 300 visitors, 99.7%', '1 of 300 visitors, 0.3%', '300 of 300 visitors, 100%', '0 of 300 visitors, 0%']);
 });
 
-test('more friendly answers about a topic are told, and the tag does not call them an active alert', async () => {
+test('the tag of the alerts counts what asks for somebody, and a calm one is low, never "no urgent alerts"', async () => {
     const tag = async (...alerts) => { const html = await drawn('alerts', 'M', { alerts: alerts.map(([id, severity, calm]) => ({ id, severity, calm, title: 'title of ' + id, message: 'x' })) }); assert.ok(alerts.every(([id]) => html.includes('title of ' + id))); return /class="wg-tag (is-\w+)">([^<]*)/.exec(html).slice(1); };
-    const food = ['food-waste-complaints', 'low'], left = ['visitor-emails-left', 'low', true];
-    assert.deepEqual(await tag(food), ['is-green', 'No urgent alerts']);
+    const food = ['food-waste-complaints', 'low', true], left = ['visitor-emails-left', 'low', true];
+    assert.deepEqual(await tag(food), ['is-green', '1 low']);
     assert.deepEqual(await tag(['food-waste-complaints', 'high']), ['is-red', '1 active']);
     assert.deepEqual(await tag(['low-pledge-rate-today', 'medium'], food), ['is-amber', '1 active']);
-    assert.deepEqual([await tag(left), await tag(['monitoring-normal', 'low'])], [['is-amber', '1 active'], ['is-green', 'No urgent alerts']], 'as before');
+    // emails that wait count in no other place either (needsCount)
+    assert.deepEqual([await tag(left), await tag(left, food), await tag(['monitoring-normal', 'low'])], [['is-green', '1 low'], ['is-green', '2 low'], ['is-green', 'No urgent alerts']]);
 });
 
 test('"Without email" does not say that the visitor left none: the clean up deletes emails too (retention.js)', async () => {

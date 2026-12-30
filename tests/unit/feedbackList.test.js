@@ -156,6 +156,21 @@ function openPage(key, side = null) {
 const many = Array.from({ length: 60 }, (_, i) => ({ id: 160 - i, name: `Visitor ${160 - i}`, pledge: '', visits: 1, date: `2026-12-02 10:${String(59 - i % 60).padStart(2, '0')}:07`, question_answers: [] }));
 // the ids of the rows on the table, in their order, and the one that is marked
 const rowsOf = (page, key) => [...page.el(`${key}-table-body`).innerHTML.matchAll(/<tr data-feedback-id="(\d+)"[^>]*?( class="is-open")?>/g)].map((m) => Number(m[1]) * (m[2] ? -1 : 1));
+test('"Open" beside a topic on the Dashboard lists the answers of this week with that word, whatever was filtered before', async () => {
+    const page = openPage('feedback'), day = (ago) => new Date(Date.now() + 8 * 3600000 - ago * 86400000).toISOString().slice(0, 10) + ' 00:00:01', opened = [];
+    page.el('feedback-data-page');
+    page.run('window').showPage = (name) => opened.push(name);
+    const row = (id, text, ago = 0) => ({ id, name: 'Visitor', visits: 1, date: day(ago), question_answers: [{ question_type: 'text', answer_value: text }] });
+    const loading = page.load(); page.calls[0].answer({ success: true, feedback: [row(1, 'There was a cockroach in my FOOD'), row(2, 'Nice tour'), row(3, 'food', 8)] }); await loading;
+    page.el('feedback-filter-visits').value = '15';
+    page.run("showFeedbackOfWeek('food')");
+    assert.deepEqual([opened, rowsOf(page, 'feedback'), page.el('feedback-search-input').value], [['feedback-data'], [1], 'food']);
+    page.run("showFeedbackOfWeek('')");
+    assert.deepEqual(rowsOf(page, 'feedback'), [1, 2], 'without a word all of this week');
+    page.left(true); // the page did not open, so its filters stay
+    page.run("showFeedbackOfWeek('food')");
+    assert.equal(page.el('feedback-search-input').value, '');
+});
 const some = [{ id: 1, name: 'Ada', pledge: 'Walk to school', date: '2026-12-01 10:00:00', question_answers: [] }];
 
 for (const key of ['feedback', 'archive']) {

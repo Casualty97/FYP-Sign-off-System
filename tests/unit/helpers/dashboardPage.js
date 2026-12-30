@@ -91,7 +91,7 @@ async function dashboard({ layout = LAYOUT, width = 1100, moves = false } = {}) 
         setTimeout: (fn, ms = 0) => { timers.push({ fn, at: p.now + ms }); return timers.length; }, clearTimeout: (id) => { if (timers[id - 1]) timers[id - 1].fn = null; },
         setInterval: (fn, ms) => { p.round = fn; p.every = ms; return 1; }, clearInterval() {},
         requestAnimationFrame: (fn) => { p.frame = fn; return 1; }, cancelAnimationFrame() {},
-        showPage: (key) => p.opened.push(key), openIncidentsPage: (id) => p.opened.push('incident ' + id), showNotification() {},
+        showPage: (key) => p.opened.push(key), openIncidentsPage: (id) => p.opened.push('incident ' + id), showFeedbackOfWeek: (word) => p.opened.push(`feedback of the week with "${word}"`), showNotification() {},
         document: { visibilityState: 'visible', addEventListener() {}, body: new Part('body'), querySelector: (sel) => (sel === '#wg-answer button' ? get('wg-answer').querySelector('button') : null),
             getElementById: get, createElement: (tag) => Object.assign(new Part(tag), { getContext: () => null }), get activeElement() { return page.focused || context.document.body; } },
         addEventListener: listen(windowOn),

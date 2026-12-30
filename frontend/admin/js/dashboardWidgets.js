@@ -283,7 +283,7 @@ const dashboardWidgets = (function () {
             sub: over(i) ? 'Not found any more by the newest check' : i.status === 'acknowledged' ? 'Being handled' + (i.acknowledged_by ? ' by ' + i.acknowledged_by : '') : 'Open incident, opened ' + ago(i.opened_at) }))
             .sort((a, b) => a.calm - b.calm || a.rank - b.rank);
     }
-    // the alerts that need staff, the most urgent first. all: also the calm ones, about which nobody can do anything now
+    // the alerts that need staff, the most urgent first. all: also the calm ones, which are told but ask for nobody now
     function needsList(all) {
         const order = { high: 0, medium: 1 };
         return allAlerts().filter((a) => a.id !== 'monitoring-normal' && (a.calm ? all : severity(a) !== 'low')).sort((a, b) => (order[severity(a)] ?? 2) - (order[severity(b)] ?? 2));
@@ -308,7 +308,9 @@ const dashboardWidgets = (function () {
         if (first) return { tone: p.s === 'fault' ? 'fault' : 'warn', text: p.text, sub: ([p.sub, p.real].filter(Boolean).join(' ') + also).trim(), id: '' };
         if (alerts.length) return { tone: 'warn', text: alerts[0].title || 'Alert', sub: [alerts[0].message, p && p.real].filter(Boolean).join(' ') + also, ...(alerts[0].open ? { id: alerts[0].open } : {}) };
         if (unread) return { tone: 'warn', text: unread, sub: can + 'Press Refresh to try again.' };
-        const none = 'No open incident and no alert.' + (old || (needsIncidents().length ? ' What is still listed is being handled or was not found any more.' : ''));
+        // a calm alert needs nobody now, but it stands in the lists below, so it is named here and the line never says "no alert"
+        const calm = needsList(true).filter((a) => a.calm).map((a) => ' ' + (a.brief || a.title || 'Alert') + '.').join('');
+        const none = (calm ? 'No open incident.' + calm : 'No open incident and no alert.') + (old || (!needsIncidents().length ? '' : (calm ? ' The incidents that are still listed are' : ' What is still listed is') + ' being handled or ' + (calm ? 'were' : 'was') + ' not found any more.'));
         if (!p) return { tone: 'calm', text: none, sub: 'Reading the last sign off check.' };
         // not known is never green, and Maintenance says what to do about it
         if (p.s === 'off') return { tone: 'calm', text: p.text, sub: (p.came ? p.came + ' ' + p.checks + ' ' : real) + (p.grey ? '' : p.sub.replace(' Press Check now to check again.', '') + ' ') + none, id: '' };
@@ -630,10 +632,10 @@ const dashboardWidgets = (function () {
             icon: 'alert', tone: 'orange', page: '', needs: () => ['alerts'],
             end: () => {
                 if (got('alerts').status !== 'ok') return '';
-                // a low alert asks for nothing, only the emails that wait for a time of their own (calm) are still open
-                const active = allAlerts().filter((a) => severity(a) !== 'low' || a.calm);
+                // the same count as in "Needs you". A calm one is not active, but "no urgent alerts" would sound like nothing is there
+                const active = needsList(), low = needsList(true).length;
                 const tone = active.some((a) => severity(a) === 'high') ? 'red' : active.length ? 'amber' : 'green';
-                return '<span class="wg-tag is-' + tone + '">' + (active.length ? active.length + ' active' : 'No urgent alerts') + '</span>';
+                return '<span class="wg-tag is-' + tone + '">' + (active.length ? active.length + ' active' : low ? low + ' low' : 'No urgent alerts') + '</span>';
             },
             render: (it, box) => {
                 const state = got('alerts').status;
@@ -643,7 +645,7 @@ const dashboardWidgets = (function () {
                 if (!all.length) return say('No intervention alerts available yet.');
                 // a large widget also shows what to do about each alert, as long as every alert still fits
                 const room = box.h - CHROME + 2, full = it.size === 'L' && all.length * 79 <= room;
-                return '<div class="wg-list">' + all.slice(0, full ? all.length : Math.max(1, Math.floor(room / 49))).map((a) => item(DOT[severity(a)] || 'green', a.title || 'Intervention alert',
+                return '<div class="wg-list">' + all.slice(0, full ? all.length : Math.max(1, Math.floor(room / 49))).map((a) => item(a.calm ? 'soft' : DOT[severity(a)] || 'green', a.title || 'Intervention alert',
                     (LEVEL[severity(a)] || 'Low') + ' · ' + (a.message || ''), a.metric || '', full ? a.suggestedAction || '' : '')).join('') + '</div>';
             }
         },

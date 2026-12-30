@@ -56,6 +56,7 @@ const ids = async () => (await alerts()).map((alert) => `${alert.severity} ${ale
 const at = (text) => new Date(text + '+08:00');
 const add = (n, day, more = {}) => { for (let i = 0; i < n; i++) signOffs.push({ at: at(`${day}T10:00:00`), comment: 'I will walk to school', metadata: '{"pledgeStatus":"approved"}', photo_path: 'x.jpg', answers: ['5', 'Solar panels follow the sun'], ...more }); };
 const FOOD = { answers: ['5', 'I learned about food waste'] };
+const UNSURE = 'The word check marked none of them as negative, but it misses many complaints.';
 const everyDay = (from, to, rule) => { for (let day = from; day <= to; day++) rule(`2026-12-${day}`); };
 const CAMERA = { ok: true, cameraCaptureEnabled: true }, STORAGE = { ok: true };
 
@@ -95,7 +96,7 @@ test('a topic that did grow is told with the numbers of this week and of last we
     assert.deepEqual(await ids(), [], 'one short of half as many again');
     add(1, '2026-12-26', FOOD);
     const [alert] = await alerts();
-    assert.deepEqual([alert.severity, alert.title, alert.message], ['low', 'More answers about food this week', '6 answers in 6 days, none negative, against 4 by this time last week.']);
+    assert.deepEqual([alert.severity, alert.title, alert.message], ['low', 'More answers about food this week', '6 answers in 6 days, against 4 by this time last week. ' + UNSURE]);
     campaign = { enabled: true, title: 'Solar', focusKeywords: ['solar'] };
     add(2, '2026-12-22');
     assert.equal((await alerts())[0].title, 'More answers about Solar this week');
@@ -109,22 +110,46 @@ test('a topic that did grow is told with the numbers of this week and of last we
 test('more answers about a topic are concerns only when they read as negative', async () => {
     const say = (n, text, day = '2026-12-22') => add(n, day, { answers: [text] }), told = async () => { const { severity, message, suggestedAction } = (await alerts()).find((alert) => alert.id === 'food-waste-complaints'); return [severity, message, suggestedAction.slice(0, 20)]; };
     say(1, 'I love the food waste game', '2026-12-15'); say(4, 'I love the food waste game');
-    assert.deepEqual(await told(), ['low', '4 answers in 6 days, none negative, against 1 by this time last week.', 'None of them reads a']);
+    assert.deepEqual(await told(), ['low', '4 answers in 6 days, against 1 by this time last week. ' + UNSURE, 'Read them on the Fee']);
     say(1, 'The food was bad');
-    assert.deepEqual(await told(), ['medium', '5 answers in 6 days, 1 of them negative, against 1 by this time last week.', 'Review recent free-t']);
+    assert.deepEqual(await told(), ['medium', '5 answers in 6 days, against 1 by this time last week. 1 of them reads as negative.', 'Review recent free-t']);
     say(3, 'The food was bad');
-    assert.deepEqual((await told()).slice(0, 2), ['high', '8 answers in 6 days, 4 of them negative, against 1 by this time last week.']);
+    assert.deepEqual((await told()).slice(0, 2), ['high', '8 answers in 6 days, against 1 by this time last week. 4 of them read as negative.']);
     signOffs = []; say(4, 'It is difficult to be honest about food'); signOffs.forEach((row) => { row.question = LEARN; });
     assert.equal((await told())[0], 'low', 'a lesson, no complaint');
     signOffs.forEach((row) => { row.question = VISIT; });
     assert.equal((await told())[0], 'high', 'the same words about the visit');
 });
 
+test('complaints that the word check does not know never read as "nothing has to be done"', async () => {
+    const COMPLAINTS = ['There was a cockroach in my food', 'The food in the canteen made me sick', 'Food poisoning after the tour lunch', 'I found a hair in the food at the canteen'];
+    const food = async () => (await alerts()).find((alert) => /food|campaign/.test(alert.id));
+    for (const text of COMPLAINTS) add(1, '2026-12-22', { answers: [text] });
+    const { severity, calm, message, suggestedAction, brief, open } = await food();
+    assert.deepEqual([severity, calm, message, suggestedAction], ['low', true, '4 answers in 6 days, against 0 by this time last week. ' + UNSURE, 'Read them on the Feedback page.']);
+    assert.deepEqual([brief, open], ['4 answers about food to read', 'feedback:food'], 'the words of the line under the title, and what "Open" shows');
+    // a search word that would leave one of them out is not used
+    add(1, '2026-12-22', { answers: ['The canteen made me sick'] });
+    assert.deepEqual([(await food()).brief, (await food()).open], ['5 answers about food to read', 'feedback:']);
+    // the Feedback page lists what is not archived, so only that is there to read
+    signOffs.slice(1).forEach((row) => { row.archive_status = 'archived'; });
+    assert.deepEqual([(await food()).brief, (await food()).open, (await food()).message.slice(0, 19)], ['1 answer about food to read', 'feedback:food', '5 answers in 6 days']);
+    signOffs[0].archive_status = 'archived';
+    assert.deepEqual([(await food()).brief, (await food()).open, (await food()).calm, (await food()).suggestedAction], ['5 answers about food, all of them archived', undefined, true, 'All of them are archived. Read them on the Archived Feedback page.']);
+    // one that reads as negative asks for somebody
+    signOffs = []; add(3, '2026-12-22', { answers: ['The food was bad'] });
+    assert.deepEqual([(await food()).severity, (await food()).calm, (await food()).open], ['medium', false, 'feedback:food']);
+    // the topic of a campaign, with a word of two parts that the search would not find when it was typed with two spaces
+    campaign = { enabled: true, title: 'Solar week', focusKeywords: ['solar panel', 'sun'] };
+    signOffs = []; add(2, '2026-12-22', { answers: ['The solar  panel was hot'] });
+    assert.deepEqual([(await food()).brief, (await food()).open], ['2 answers about Solar week to read', 'feedback:']);
+});
+
 test('Monday morning is compared with last Monday morning, and not with a whole week', async (t) => {
     t.mock.timers.setTime(at('2026-12-28T10:30:00').getTime());
     add(1, '2026-12-21', FOOD); add(9, '2026-12-21', { ...FOOD, at: at('2026-12-21T11:00:00') }); add(20, '2026-12-24', FOOD);
     add(3, '2026-12-28', FOOD);
-    assert.equal((await alerts()).find((alert) => alert.id === 'food-waste-complaints').message, '3 answers in 1 day, none negative, against 1 by this time last week.');
+    assert.equal((await alerts()).find((alert) => alert.id === 'food-waste-complaints').message, '3 answers in 1 day, against 1 by this time last week. ' + UNSURE);
     // the first minutes of a week, and a Sunday evening with the whole week
     t.mock.timers.setTime(at('2026-12-28T00:01:00').getTime());
     assert.deepEqual([(await alertCounts.read()).days, (await alertCounts.read(at('2027-01-03T23:59:59').getTime())).days], [1, 7]);

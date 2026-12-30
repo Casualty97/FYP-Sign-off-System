@@ -42,6 +42,17 @@ function setFeedbackDateRangePreset(preset) {
     filterFeedbackData();
 }
 
+// <Jun Kai start>
+// From an alert on the Dashboard: the Feedback page with the feedback of this week, and with this word in its search ('' for none)
+function showFeedbackOfWeek(word) {
+    showPage('feedback-data');
+    if (!document.getElementById('feedback-data-page')?.classList.contains('active')) return;
+    clearAllFeedbackFilters();
+    document.getElementById('feedback-search-input').value = word;
+    setFeedbackDateRangePreset('week');
+}
+// <Jun Kai end>
+
 function setArchiveDateRangePreset(preset) {
     const fromInput = document.getElementById('archive-filter-date-from');
     const toInput = document.getElementById('archive-filter-date-to');

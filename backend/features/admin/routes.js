@@ -1851,24 +1851,29 @@ function getInterventionAlerts(counts, health, campaign = null, left = null) { /
     const focusThisWeek = about(thisWeek, 'n'), focusPreviousWeek = about(texts.filter(item => !item.thisWeek), 'soFar'); // <Jun Kai/>
 
     const alerts = [];
-    // <Jun Kai start> open: what the button of its row in "Needs you" opens. calm: nobody can do anything about it now, so it does not count there
-    if (left) alerts.push({ ...buildInterventionAlert('visitor-emails-left', left.calm ? 'low' : 'medium', left.title, left.text, left.action, left.metric), calm: left.calm, ...(left.unread ? {} : { open: 'emails-left' }) });
+    // <Jun Kai start> open: what the button of its row in "Needs you" opens. calm: the row is told but asks for nobody now, so it does not count there. brief: a calm
+    // one in the words of the line under the title of the Dashboard, which never says "no alert" beside it
+    if (left) alerts.push({ ...buildInterventionAlert('visitor-emails-left', left.calm ? 'low' : 'medium', left.title, left.text, left.action, left.metric), calm: left.calm, brief: left.brief, ...(left.unread ? {} : { open: 'emails-left' }) });
     // <Jun Kai end>
 
     if (focusThisWeek >= 2 && focusThisWeek >= Math.max(2, Math.ceil(focusPreviousWeek * 1.5))) {
-        // <Jun Kai start> more answers about a topic are no concerns by themselves: only the ones that the rules read as negative are
-        const byCampaign = campaignKeywords.length > 0; // without words of its own a campaign is not what was counted
+        // <Jun Kai start> more answers about a topic are no concerns by themselves, only the ones that read as negative are. The rules know a list of words
+        // and miss many complaints ("There was a cockroach in my food"), so without a negative one somebody still has to read them
+        const byCampaign = campaignKeywords.length > 0, topic = byCampaign ? campaign.title || 'the campaign' : 'food'; // without words of its own a campaign is not what was counted
         const concerns = about(thisWeek.filter(item => judge(item.text, item.question).tone === 'negative'), 'n');
-        alerts.push(buildInterventionAlert(
+        // The Feedback page lists the ones that are not archived. Its search takes one word: the first that stands in each of them, or none
+        const listed = thisWeek.filter(item => item.open > 0 && names(item.text, focusKeywords)), toRead = sum(listed, 'open');
+        const word = focusKeywords.find(one => !one.includes(' ') && listed.every(item => item.text.toLowerCase().includes(one))) || '';
+        alerts.push({ ...buildInterventionAlert(
             byCampaign ? 'campaign-focus-comments' : 'food-waste-complaints',
             concerns >= 4 ? 'high' : concerns ? 'medium' : 'low',
-            `More answers about ${byCampaign ? campaign.title || 'the campaign' : 'food'} this week`,
-            `${focusThisWeek} answers in ${counts.days} ${counts.days === 1 ? 'day' : 'days'}, ${concerns ? `${concerns} of them negative` : 'none negative'}, against ${focusPreviousWeek} by this time last week.`,
-            !concerns ? 'None of them reads as a complaint, so nothing has to be done.'
+            `More answers about ${topic} this week`,
+            `${focusThisWeek} answers in ${counts.days} ${counts.days === 1 ? 'day' : 'days'}, against ${focusPreviousWeek} by this time last week. ${!concerns ? 'The word check marked none of them as negative, but it misses many complaints.' : `${concerns} of them ${concerns === 1 ? 'reads' : 'read'} as negative.`}`,
+            !concerns ? (toRead ? 'Read them on the Feedback page.' : 'All of them are archived. Read them on the Archived Feedback page.')
                 : byCampaign ? 'Review recent feedback against the active campaign focus and update pledge examples if the same issue repeats.'
                     : 'Review recent free-text feedback for food waste patterns and share the repeated issue with the sustainability or operations lead.',
             `${focusThisWeek} this week`
-        ));
+        ), calm: !concerns, brief: toRead ? `${toRead} ${toRead === 1 ? 'answer' : 'answers'} about ${topic} to read` : `${focusThisWeek} answers about ${topic}, all of them archived`, ...(toRead ? { open: `feedback:${word}` } : {}) });
         // <Jun Kai end>
     }
 

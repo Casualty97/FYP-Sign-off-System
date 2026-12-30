@@ -599,7 +599,7 @@ const dashboardBoard = (function () {
         if (editing) return;
         // an open incident of the Needs you card
         const incident = e.target.closest('[data-open-incident]');
-        if (incident) { openIncidentsPage(incident.dataset.openIncident); return; }
+        if (incident) { openNeed(incident.dataset.openIncident); return; }
         const range = e.target.closest('[data-range]'), kind = e.target.closest('[data-kind]'), go = e.target.closest('[data-go]');
         if (range) {
             // the period of Feedback trends is part of the layout
@@ -646,6 +646,13 @@ const dashboardBoard = (function () {
         // the incidents open on Maintenance & Diagnostics with the worst open incident in the fault panel (incidents.js)
         if (key === 'incidents') openIncidentsPage();
         else showPage(key);
+    }
+
+    // what the button of a row in Needs you and of the line under the title opens: an incident, the visitor emails or the
+    // answers about a topic (feedback:<word>, feedbackFilters.js)
+    function openNeed(id) {
+        if (id.startsWith('feedback:')) showFeedbackOfWeek(id.slice(9));
+        else openIncidentsPage(id);
     }
 
     // ---------- right click menu ----------
@@ -712,9 +719,9 @@ const dashboardBoard = (function () {
         const go = box.querySelector('button');
         go.hidden = a.id === undefined;
         go.dataset.incident = a.id === undefined ? '' : a.id;
-        go.textContent = a.id === '' ? 'Open Maintenance' : 'Show the next step';
+        go.textContent = a.id === '' ? 'Open Maintenance' : String(a.id).startsWith('feedback:') ? 'Read the answers' : 'Show the next step';
     }
-    document.querySelector('#wg-answer button').addEventListener('click', (e) => openIncidentsPage(e.currentTarget.dataset.incident));
+    document.querySelector('#wg-answer button').addEventListener('click', (e) => openNeed(e.currentTarget.dataset.incident));
     function header() {
         if (!ready) return;
         drawAnswer();
