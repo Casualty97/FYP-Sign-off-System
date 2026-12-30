@@ -27,7 +27,7 @@ function page(scripts, { session = { loggedUser: 'mei', accountId: '7', userRole
     class At extends Date { constructor(...given) { super(...(given.length ? given : [clock.now])); } static now() { return clock.now; } }
     const made = [];
     const context = vm.createContext({
-        console: { log() {}, warn() {}, error() {}, debug() {} }, Date: At, URL, clearTimeout() {}, setTimeout: (work) => { work(); return 0; },
+        console: { log() {}, warn() {}, error() {}, debug() {} }, Date: At, URL, AbortSignal, clearTimeout() {}, setTimeout: (work) => { work(); return 0; },
         setInterval: (work, every) => { const id = timers.size + 1; timers.set(id, { work, every, next: clock.now + every }); return id; }, clearInterval: (id) => { timers.delete(id); },
         sessionStorage: store(session), localStorage: store(), location: { hash: '', pathname: '/admin', reload() {} }, matchMedia: () => ({ matches: true }), addEventListener() {},
         document: { getElementById: (id) => parts[id] || null, querySelector: () => null, querySelectorAll: () => [], contains: () => false, activeElement: null, body: { appendChild() {} },
@@ -150,7 +150,7 @@ test('a short time gets 1 minute of notice, 0 means never, and a remembered or s
 
 // ---- the password before a deletion
 
-const CHECK = 'POST /api/admin/verify-password', DELETE = 'DELETE /api/admin/feedback/5';
+const COPIES = 'POST /api/admin/visitor-archive/copies', CHECK = 'POST /api/admin/verify-password', DELETE = 'DELETE /api/admin/feedback/5';
 
 function deleting(answers, session) {
     const p = page(['feedbackDeletion.js'], { answers, session });
@@ -170,21 +170,21 @@ test('nothing is deleted before the server has said yes to the password', async 
         const p = deleting({ [CHECK]: says });
         await p.context.deleteFeedback(5);
         assert.match(p.asked, /^Delete feedback 5\?[^]*cannot be undone/);
-        assert.deepEqual(p.fetched, [], 'opening the window asks for nothing');
+        assert.deepEqual(p.fetched, [COPIES], 'opening the window only asks which archive files hold a copy');
         assert.equal(await p.check('typed'), shown);
-        assert.deepEqual([p.fetched, p.bodies], [[CHECK], [{ password: 'typed' }]]);
+        assert.deepEqual([p.fetched, p.bodies], [[COPIES, CHECK], [{ ids: [5] }, { password: 'typed' }]]);
         p.close(null);
         await settle();
-        assert.deepEqual([p.fetched, p.moved], [[CHECK], []]);
+        assert.deepEqual([p.fetched, p.moved], [[COPIES, CHECK], []]);
     }
     const lost = deleting({ [CHECK]: new TypeError('Failed to fetch') });
     await lost.context.deleteFeedback(5);
     await assert.rejects(lost.check('typed'), /Failed to fetch/);
-    assert.deepEqual(lost.fetched, [CHECK]);
+    assert.deepEqual(lost.fetched, [COPIES, CHECK]);
     const out = deleting({}, {});
     await out.context.deleteFeedback(5);
     assert.equal(await out.check('typed'), 'Your session has ended. Sign in again.');
-    assert.deepEqual(out.fetched, []);
+    assert.deepEqual(out.fetched, [COPIES]);
 });
 
 test('the right password deletes the one asked for, once, and only then the list moves on', async () => {
@@ -193,8 +193,8 @@ test('the right password deletes the one asked for, once, and only then the list
         await p.context[open](5);
         assert.equal(await p.check('typed'), null);
         assert.equal(await p.check('typed'), null, 'a second Enter while the window closes');
-        assert.deepEqual([p.fetched, p.moved], [[CHECK, DELETE], []]);
-        assert.deepEqual(p.bodies[1], { password: 'typed' }, 'the server checks it again before it deletes');
+        assert.deepEqual([p.fetched, p.moved], [[COPIES, CHECK, DELETE], []]);
+        assert.deepEqual(p.bodies[2], { password: 'typed' }, 'the server checks it again before it deletes');
         p.close('typed');
         await settle();
         assert.deepEqual(p.moved, [[list, 5]]);
@@ -203,7 +203,7 @@ test('the right password deletes the one asked for, once, and only then the list
     await cancelled.context.deleteFeedback(5);
     cancelled.close(null);
     await settle();
-    assert.deepEqual([cancelled.fetched, cancelled.moved], [[], []]);
+    assert.deepEqual([cancelled.fetched, cancelled.moved], [[COPIES], []]);
     const failed = deleting({ [DELETE]: { status: 500, success: false, error: 'Not deleted' } });
     await failed.context.deleteFeedback(5);
     assert.equal(await failed.check('typed'), 'Not deleted');

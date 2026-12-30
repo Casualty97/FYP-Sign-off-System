@@ -5629,6 +5629,8 @@ input[type="color"]::-webkit-color-swatch {
 .archive-delete-dialog .archive-delete-note { margin: 0 0 16px; } /* after .ui-note in the file, so the dialog class makes it win */
 .archive-delete-note p { margin: 0 0 4px; }
 .archive-delete-note ul { margin: 0; padding-left: 18px; }
+.archive-delete-note .archive-delete-copies { margin: 8px 0 0; }
+.archive-delete-copies, .delete-access-modal .ui-dialog-text { overflow-wrap: anywhere; } /* a folder can be one long word */
 /* <Jun Kai end> */
 /* Responsive design for deletion controls */
 @media (max-width: 768px) {

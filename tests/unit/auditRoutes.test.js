@@ -46,6 +46,7 @@ const NONE = {
     'POST /api/admin/visitor-archive/settings/review': CHECK,
     'POST /api/admin/visitor-archive/folder-check': CHECK,
     'POST /api/admin/visitor-archive/preview': CHECK,
+    'POST /api/admin/visitor-archive/copies': CHECK,
     'POST /api/admin/visitor-archive/runs/:id/verify': CHECK,
     'POST /api/admin/aiops/settings/review': CHECK,
     'POST /api/admin/aiops/incidents/:id/advice': CHECK,

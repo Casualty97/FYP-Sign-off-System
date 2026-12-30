@@ -21,6 +21,7 @@ const runner = require('./visitorRunner');
 const leftFiles = require('./leftFiles');
 const unusedPhotos = require('./unusedPhotos');
 const oneDeletion = require('./oneDeletion');
+const keptCopies = require('./keptCopies');
 const settingsReview = require('./settingsReview'); // <Jun Kai/> warnings for risky settings
 
 const router = express.Router();
@@ -588,6 +589,19 @@ router.delete('/runs/:id/file', auth.requireAuth, auth.requireAdmin, async (req,
         if (error.fileGone) logAudit('VISITOR_ARCHIVE_DELETE_FILE', req.session.user.username, 'visitor_archive', Number(req.params.id), req); // <Jun Kai/>
         fail(res, error, 'file delete');
     }
+});
+
+// The question before a delete on Feedback and Archived Feedback asks whether an archive file can still hold these visitors.
+// An IT admin may delete a sign off too, so this route is not only for system administrators
+router.post('/copies', auth.requireAuth, async (req, res) => {
+    const { role } = req.session.user, { ids, before } = req.body || {};
+    if (!['IT_admin', 'system_admin'].includes(role)) return res.status(403).json({ success: false, error: 'Admin access required' });
+    const some = Array.isArray(ids) && ids.length > 0 && ids.length <= 5000 && ids.every((id) => Number.isInteger(id) && id > 0);
+    if (!some && !(typeof before === 'string' && /^\d{4}-\d\d-\d\d$/.test(before))) return res.status(400).json({ success: false, error: 'Say which sign offs.' });
+    try {
+        const found = await keptCopies.find(query, some ? { ids } : { before });
+        res.json({ success: true, text: keptCopies.sentence(found, { many: !some || ids.length > 1, withFolders: role === 'system_admin' }) });
+    } catch (error) { fail(res, error, 'copies'); }
 });
 
 // Photos that belong to no sign off: how many there are, and the button that deletes them
