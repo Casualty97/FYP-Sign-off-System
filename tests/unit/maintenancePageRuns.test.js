@@ -785,17 +785,65 @@ test('the button in the header is red while the database is down and grey while 
     assert.equal((await both())[0], 'ok');
 });
 
-test('on the open Maintenance page, which asks the database itself, a server that falls silent while the database is down stays amber', QUICK, async () => {
-    const p = await servedPage(), page = () => [p.button()[0], p.map('database').split(':')[0]];
-    await serve(p, undefined, { [LOCAL]: () => local(p.t, false), [OVERVIEW]: () => ({ success: true, overview: whole(p.t - 1000, 'db') }), [STATUS]: () => ({ success: true, status: status(p.t - 1000, 'db') }) });
-    await p.pass(30000);
-    assert.equal(page()[1], 'fail');
-    await serve(p, () => 'lost');
-    await p.pass(30000);
-    assert.deepEqual(page(), ['warn', 'warn'], 'the last answer of the database is shown on. Not known (off, idle) would say more exactly what is known');
-    await serve(p, undefined, { [LOCAL]: () => local(p.t, true) });
-    await p.pass(30000);
-    assert.deepEqual(page(), ['ok', 'ok']);
+test('a server that falls silent while the database was down is not known like in every other silence, and amber again with its first answer', QUICK, async () => {
+    for (const how of ['lost', 500, 'hangs']) {
+        const p = await servedPage(), away = { [LOCAL]: () => local(p.t, false), [OVERVIEW]: () => ({ success: true, overview: whole(p.t - 60000) }) };
+        const page = () => [p.button()[0], p.map('database'), p.run('mt.el.band.dataset.s'), p.id('mt-pill').hidden ? null : p.id('mt-pill-word').textContent];
+        const AMBER = ['warn', 'warn: Not reachable', 'warn', 'Needs a look'];
+        // the check from before passed, so only the question of the page itself knows that the database is away
+        await serve(p, (url) => (url.includes(LIST) ? 500 : null), away);
+        await p.pass(70000);
+        assert.deepEqual(page(), AMBER, how);
+        assert.match(p.head(), /the database is not reachable/);
+        assert.match(p.panel(), /Database not reachable/);
+        await serve(p, () => how);
+        let since = 0;
+        for (let s = 0; s < 90; s++) {
+            await p.pass(1000);
+            if (!NO_ANSWER.test(p.head())) { assert.deepEqual(page(), AMBER, `${how}, second ${s}: nothing changes before`); continue; }
+            since += 1;
+            assert.deepEqual([boxes(p), page()[0], page()[2], page()[3]], [silent(how), 'off', 'off', null], `${how}, second ${s}`);
+            assert.doesNotMatch(p.run('mtStepCards().map((c) => c.text).join()'), /reachable/i, `${how}, second ${s}`);
+            // the panel tells its last answer as one from before
+            assert.match(p.panel(), /The database was not reachable.*The page has no new answer from the server, so nobody knows how the database is now\./);
+            assert.equal(p.id('mt-local').style.borderColor, 'var(--l3-card-edge)', 'no amber edge');
+            assert.doesNotMatch(p.panel(), /Database not reachable|Your next step|show now|cannot be made now|until the database is back/);
+        }
+        assert.ok(since > 60, how + ': ' + since + ' seconds');
+        // it answers again and the database is still away: amber with that answer, and never green before
+        await serve(p, (url) => (url.includes(LIST) ? 500 : null), away);
+        for (let ms = 0; ms < 12000; ms += 100) { await p.pass(100); if (!NO_ANSWER.test(p.head())) assert.deepEqual(page(), AMBER, `${how}, ${ms} ms after`); }
+        assert.match(p.panel(), /Database not reachable/);
+        assert.equal(p.id('mt-local').style.borderColor, '');
+        await serve(p, undefined, { [LOCAL]: () => local(p.t, true) });
+        await p.pass(45000);
+        assert.deepEqual([page()[0], p.map('database'), p.panel()], ['ok', 'ok: Running', null], how);
+    }
+});
+
+test('every silence says where to look, for a reader at the server PC and at another one, and an answer with an error does not', QUICK, async () => {
+    const HELP = / If this lasts, check the network and that the server PC is on and signed in to Windows, or call IT\.$/;
+    for (const how of ['lost', 500, 'hangs']) {
+        for (const answers of [true, false]) { // the database before the silence
+            const p = await servedPage(), sub = () => p.id('mt-verdict-sub').innerHTML, name = `${how}, database ${answers}`;
+            await serve(p, undefined, { [LOCAL]: () => local(p.t, answers) });
+            await p.pass(70000);
+            assert.doesNotMatch(sub(), /call IT/, name);
+            await serve(p, () => how);
+            await p.pass(40000);
+            assert.match(p.head(), NO_ANSWER, name);
+            assert.equal(HELP.test(sub()), how !== 500, `${name}: ${sub()}`);
+            await serve(p);
+            await p.pass(20000);
+            assert.doesNotMatch(sub(), /call IT/, `${name}, after it`);
+        }
+    }
+    // the readings of the PC still come, so the server answers and only one page of it is late
+    const p = await servedPage();
+    await serve(p, (url) => (url.includes(OVERVIEW) ? 'hangs' : null));
+    await p.pass(40000);
+    assert.match(p.head(), NO_ANSWER);
+    assert.doesNotMatch(p.id('mt-verdict-sub').innerHTML, /call IT/);
 });
 
 test('with the first answer after the silence the line at the top and the whole map are normal again, without waiting for their rounds', QUICK, async () => {
@@ -948,14 +996,16 @@ test('an empty list of faults does not say "Nothing yet" while the server gives 
     }
 });
 
-test('the database panel keeps its own words on the map while the server is silent', QUICK, async () => {
+test('the box of a database that was away before the silence says "Not known" on the map and in its panel', QUICK, async () => {
     const p = await servedPage();
     p.run("mt.local = { database: { answers: false, reason: 'ECONNREFUSED', kind: 'unreachable' } }; mt.localMode = 'down'");
     await serve(p, () => 'lost');
     await p.pass(15000);
-    assert.deepEqual([p.map('database'), p.map('kiosk')], ['warn: Not reachable', 'idle: Not known']);
+    assert.deepEqual([p.map('database'), p.map('kiosk')], ['idle: Not known', 'idle: Not known']);
     p.run("miShowPart('database')");
-    assert.match(p.id('mt-f-body').innerHTML, /<b>Flagged:<\/b> not reachable/);
+    assert.match(p.id('mt-f-body').innerHTML, /<b>Not known\.<\/b> The page has no new answer from the server\./);
+    p.run("mt.localMode = 'mixed'; mtPaint()");
+    assert.match(p.panel(), /The database came and went.*The database came and went: some of its last checks/);
 });
 
 test('the live twin follows the map while the server is silent, and a past moment of the playback stays', QUICK, async () => {

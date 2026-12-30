@@ -123,6 +123,12 @@ test('the errors can stop while a step is left, and then nobody reads "Nothing t
     assert.match(short(waits), /What to do ?Show the next step/);
     assert.match(draw(nothing, gone), /^[^|]*\| Nothing to do for this fault/);
     assert.match(short(nothing), /What to do ?Nothing now\./);
+    // "Nothing to do" is asked for again every minute too, because the next check can find a fault that had left no line yet
+    const other = pageOf(), { asked, at } = other, ticks = () => asked.filter(Number).at(-1);
+    other.draw(nothing, gone); assert.equal(ticks(), 60000);
+    at.now += 30000; other.draw(nothing, gone); assert.equal(ticks(), 30000, 'a repaint does not start the minute again');
+    assert.match(other.draw(answer([db(38, 3)], { run: { at: NOW, faults: [{ id: 'email', name: 'Email' }] } }), gone), /Your next step \| Begin with the fault at the top/);
+    asked.length = 0; other.draw(answer([db(38, 3)], { closed: true }), { ...gone, status: 'resolved', resolved_at: ROW.last_seen_at }); assert.equal(ticks(), undefined, 'a closed one is not');
     // before the answer is there, and when it could not be read
     page.run("incidentsDetail.clear(); mi.seen.clear(); mi.faultId = '12'"); page.set({ row: gone });
     assert.deepEqual([page.run('miIsOver(row)'), words(page.run("maintenanceBurst.parts('12', null).next"))], [false, 'Your next step | Reading the incident. |']);

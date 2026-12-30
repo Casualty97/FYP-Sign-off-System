@@ -11,7 +11,7 @@
 const paths = require('../../core/paths');
 const { readJson, writeJsonAtomic } = require('../../core/jsonFile');
 const { NOT_ANSWERING, errorText, isHeld } = require('../../core/dbErrors');
-const { partOf, ofSignOff } = require('./errorParts');
+const { partOf, ofSignOff, lostDatabase } = require('./errorParts');
 
 const FILE_NAME = 'aiops-outage.json';
 const START_GRACE_MS = 5 * 60 * 1000; // after a boot MySQL often starts later than the servers, which wait for it (db.js): no incident yet
@@ -47,10 +47,11 @@ function cleanOutage(raw) {
 const SAYS_SO = /[Tt]he database (?:does|did) not answer|MySQL gave no answer within|Connection lost: The server closed the connection/;
 const CODES = new RegExp(`\\b(?:${NOT_ANSWERING.join('|')})\\b`);
 const ADDRESS = /\b(?:connect|read|write) E[A-Z]+ \S*:(\d+)\b/;
-// The mail server and the kiosk server give the same codes. Whose line it is says errorParts.js, or else the port in it
+// The mail server and the kiosk server give the same codes. Whose line it is says errorParts.js, or else the port in it. lostDatabase: also
+// a line without any words, as a lost connection to "localhost" prints it
 function ofDatabase(event, port) {
     const message = String(event.message);
-    return SAYS_SO.test(message) || (CODES.test(message) && (partOf(event) === 'database' || (ADDRESS.exec(message) || [])[1] === port));
+    return SAYS_SO.test(message) || lostDatabase(event) || (CODES.test(message) && (partOf(event) === 'database' || (ADDRESS.exec(message) || [])[1] === port));
 }
 // When a sign off got no answer from the database, by the lines that the kiosk server wrote about it
 const unansweredAt = (events, port = String(process.env.DB_PORT || 3306)) => events.filter((e) => e.level === 'error' && ofSignOff(e) && ofDatabase(e, port)).map((e) => Date.parse(e.at));
@@ -78,10 +79,10 @@ const ranOut = (error) => !!error && error.code === 'ETIMEDOUT';
 const pauseMs = (outage, nowMs, aliveMs) => nowMs - Math.max(outage.lastFailedAt, Number.isFinite(aliveMs) ? aliveMs : -Infinity);
 
 // stretches: [from, to] of each time a database that came and went did not answer (maintenance/databaseWatch.js). cut: nobody saw
-// that it answered for a minute after them
+// that it answered for a minute after them. folded: the last stretch holds the time of all later ones, so its end is no moment
 const cameAndWent = (raw) => (Array.isArray(raw.stretches) && raw.stretches.length
     && raw.stretches.every((s) => Array.isArray(s) && s.every(Number.isFinite) && s[0] <= s[1])
-    ? { cut: true, times: num(raw.times), pathFailures: num(raw.pathFailures), stretches: raw.stretches, awayMs: raw.stretches.reduce((ms, [from, to]) => ms + to - from, 0) } : {});
+    ? { cut: true, times: num(raw.times), pathFailures: num(raw.pathFailures), stretches: raw.stretches, ...(raw.folded === true ? { folded: true } : {}), awayMs: raw.stretches.reduce((ms, [from, to]) => ms + to - from, 0) } : {});
 
 function cleanFinished(raw) {
     const outage = cleanOutage(raw);
@@ -178,7 +179,7 @@ function createOutage({ file = paths.dataFile(FILE_NAME) } = {}) {
     function goes(seen, nowMs) {
         if (!seen && !state.going) return;
         const stretches = seen && seen.stretches.map(([from, to]) => [from, to ?? Math.max(from, nowMs)]);
-        if (seen) state.going = { ...seen, stretches, until: stretches[stretches.length - 1][1], endKnown: true };
+        if (seen) state.going = { ...seen, stretches, until: seen.folded ? seen.lastFailedAt : stretches[stretches.length - 1][1], endKnown: true };
         else delete state.going;
         save();
     }

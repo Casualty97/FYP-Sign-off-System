@@ -36,6 +36,7 @@ function rowsOf(sql, params) {
     if (/FROM admin_users WHERE id = \?/.test(sql)) return [{ id: Number(params[0]), username: 'another', role: 'IT_staff', is_deleted: 1 }];
     if (/FROM admin_users/.test(sql)) return [];
     if (/(COUNT|MAX)\(/i.test(sql)) return [{ count: 0, answer_count: 0, archived: 4, active: 9 }];
+    if (/AS is_old FROM feedback/.test(sql)) return [{ id: 7, created_at: new Date('2026-01-05T02:00:00Z'), is_old: 1 }]; // the archive update
     if (/FROM device_heartbeats/.test(sql)) return [{ device_id: TABLET }];
     if (/information_schema/.test(sql)) return [{ TABLE_NAME: 'overlays', table_name: 'overlays' }];
     if (/FROM questions (q WHERE q\.id|WHERE id)/.test(sql)) return world.changes ? [{ ...QUESTION, id: Number(params[0]) }] : [];
@@ -103,7 +104,7 @@ test.after(async () => {
 const send = async (route, body = {}, headers = {}) => {
     const [method, url] = route.split(' ');
     const isForm = body instanceof FormData;
-    const res = await fetch(base + url, { method, headers: { 'x-admin': 'staff', ...(isForm ? {} : { 'Content-Type': 'application/json' }), ...headers }, body: isForm ? body : JSON.stringify(body), signal: AbortSignal.timeout(15000) }).catch((error) => { throw new Error(`${route}: ${error.message}`); });
+    const res = await fetch(base + url, { method, headers: { 'x-admin': 'staff', ...(isForm ? {} : { 'Content-Type': 'application/json' }), ...headers }, body: method === 'GET' ? undefined : isForm ? body : JSON.stringify(body), signal: AbortSignal.timeout(15000) }).catch((error) => { throw new Error(`${route}: ${error.message}`); });
     const text = await res.text();
     return { status: res.status, text, answer: text.startsWith('{') ? JSON.parse(text) : null };
 };
@@ -152,7 +153,9 @@ test('each action leaves one row, with its text from the answer, the saved setti
         saw.add(entry.action);
     };
     await leaves('PUT /api/admin/feedback/7', { comment: 'x', admin_notes: '' }, 'EDIT_FEEDBACK feedback 7');
-    await leaves('POST /api/admin/archive/update-status', {}, 'UPDATE_ARCHIVE_STATUS feedback 1');
+    const { status: counted, text } = await send('GET /api/admin/archive/update-status'); // the window first, and it leaves no row
+    assert.deepEqual([counted, entries()], [200, []]);
+    await leaves('POST /api/admin/archive/update-status', { shown: JSON.parse(text) }, 'UPDATE_ARCHIVE_STATUS feedback 1');
     await leaves('POST /api/admin/users', USER, 'ADD_USER user 31');
     await leaves('PUT /api/admin/users/5', { username: 'another', full_name: 'A', role: 'IT_staff' }, 'EDIT_USER user 5');
     await leaves('DELETE /api/admin/users/5', {}, 'DELETE_USER user 5');
@@ -226,7 +229,7 @@ test('while the database is down nothing is claimed that needs it, and what is k
     const NEED = ['PUT /api/admin/feedback/7', 'POST /api/admin/archive/update-status', 'DELETE /api/admin/users/5', 'POST /api/admin/users/5/restore', 'DELETE /api/admin/users/5/permanent',
         'DELETE /api/admin/overlays/5', 'DELETE /api/admin/questions/8', 'POST /api/feedback/feedback/7/retry-email', `DELETE /api/admin/health/tablets/${TABLET}`,
         'DELETE /api/admin/feedback/7', 'POST /api/admin/saved-themes/deactivate-all', 'PUT /api/admin/saved-themes/3/activate', 'DELETE /api/admin/saved-themes/3', 'DELETE /api/admin/vips/Mei'];
-    const calls = [...NEED.map((route) => [route, {}]), ['POST /api/admin/users', USER], ['PUT /api/admin/users/5', { username: 'another', full_name: 'A', role: 'IT_staff' }], ['POST /api/admin/overlays', overlay()],
+    const calls = [...NEED.map((route) => [route, /archive\/update/.test(route) ? { shown: {} } : {}]), ['POST /api/admin/users', USER], ['PUT /api/admin/users/5', { username: 'another', full_name: 'A', role: 'IT_staff' }], ['POST /api/admin/overlays', overlay()],
         ['POST /api/admin/questions', { question_text: 'How?', question_type: 'text' }], ['PUT /api/admin/questions/8', { question_text: 'How?', seen: QUESTION }], ['PUT /api/admin/countdown-management', { countdown_seconds: 5 }],
         ['PUT /api/pledgeboard/admin/pledges/7/status', { status: 'approved' }], ['POST /api/admin/saved-themes', { theme_name: 'Ours', theme_data: { a: 1 } }], ['POST /api/admin/vips', { name: 'Mei' }]];
     calls.push(['PATCH /api/admin/lost-found-reports/3/status', { status: 'resolved', from: 'new' }], ['POST /api/admin/lost-found-reports/3/contact', { password: 'x' }], ['POST /api/admin/lost-found-reports/export.csv', { password: 'x' }], ['POST /api/admin/decrypt-email', { feedbackId: 7, password: 'x' }], ['POST /api/admin/verify-password', { password: 'x' }],

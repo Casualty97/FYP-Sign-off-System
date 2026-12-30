@@ -32,14 +32,14 @@ const maintenanceLocal = (() => {
         'visitor-save-gate': 'visitor save', 'submission-trace': 'submission trace', 'local-ping': 'database check', 'maintenance-overview': 'overview reads', 'maintenance-checks': 'path checks',
         'pending-audit': 'audit entries', 'twin-sheet': 'sign off sheets' };
     const MAY_CHANGE = 'Changes that are saved in the database may not work now: acknowledging, resolving or marking an incident, asking for advice, approving a fix and raising a test incident can fail with an error, or wait without an answer while the database hangs.';
-    // The words of each state of the panel. 'unreachable' and 'error' are the two kinds of a database that does not work:
+    // The words of each state of the panel (was: its title while the server gives no answer). 'unreachable' and 'error' are the two kinds of a database that does not work:
     // no answer came, or it answered with a MySQL error
     const WORDS = {
-        unreachable: { title: 'Database not reachable', text: 'The database is not reachable.', box: 'Not reachable', tip: 'The database did not answer the last time the admin server asked it',
+        unreachable: { title: 'Database not reachable', was: 'The database was not reachable', text: 'The database is not reachable.', box: 'Not reachable', tip: 'The database did not answer the last time the admin server asked it',
             unread: 'Cannot be read until the database is back', none: 'What is saved in the database cannot be read.' },
-        error: { title: 'Database answers with an error', text: 'The database answers with an error.', box: 'Answers with an error', tip: 'The database answered the last question of the admin server with an error',
+        error: { title: 'Database answers with an error', was: 'The database answered with an error', text: 'The database answers with an error.', box: 'Answers with an error', tip: 'The database answered the last question of the admin server with an error',
             unread: 'May not be readable while the database answers with an error', none: 'What is saved in the database may not be readable.', first: MAY_CHANGE },
-        mixed: { title: 'Database comes and goes', text: 'The database comes and goes.', box: 'Comes and goes', tip: 'Some of the last questions of the admin server reached the database and some did not',
+        mixed: { title: 'Database comes and goes', was: 'The database came and went', text: 'The database comes and goes.', box: 'Comes and goes', tip: 'Some of the last questions of the admin server reached the database and some did not',
             unread: 'May not be readable while the database comes and goes', none: 'What is saved in the database may not be readable.', first: MAY_CHANGE },
         partial: { title: 'Parts of the page could not be read', text: 'The database answers, but parts of this page could not be read.', box: 'Parts not read',
             tip: 'The database answered a short check, but parts of this page could not be read' },
@@ -141,7 +141,8 @@ const maintenanceLocal = (() => {
     function judge(mode, votes, s) {
         const x = s || {}, now = num(x.now), was = MODES.includes(mode) ? mode : null;
         // the server gives no answer at all, so an old vote no longer says that the database answers, and starts no panel.
-        // One that already says that the database does not work stays
+        // One that already says that the database does not work is kept for the first answer after the silence. Until then nobody
+        // knows how the database is, so band(), tone() and toneSteps() leave it out and the panel tells it as past
         if (x.silent === true) return was === 'down' || was === 'mixed' ? was : null;
         const list = (Array.isArray(votes) ? votes : []).filter((v) => isObj(v) && typeof v.ok === 'boolean' && num(v.seen) !== null && (now === null || v.seen >= now - VOTES_FOR_MS));
         if (!list.length) return was;
@@ -178,7 +179,7 @@ const maintenanceLocal = (() => {
     // not read as "all working". An open fault keeps its own sentence
     function band(v, said, local, mode) {
         const w = wordsOf(modeOf(local, mode), local);
-        if (!w || !isObj(v) || !isObj(said)) return null;
+        if (silent || !w || !isObj(v) || !isObj(said)) return null;
         const base = v.base || v.s;
         if (base === 'fault' || (base === 'fixing' && !v.back)) return null;
         // v.open and v.back: the sentence starts with "Visitors can sign off", which nobody knows while the database does not work
@@ -205,18 +206,17 @@ const maintenanceLocal = (() => {
         // own: the box brings its words for the panel too. k: the dashed frame is only for a box that no check watches
         if (silent && isObj(nodes)) WATCHED.forEach((id) => { if (isObj(nodes[id])) Object.assign(nodes[id], { s: 'idle', line: 'Not known', title: 'The page has no new answer from the server.', own: true, k: null }); });
         if (away && isObj(nodes) && isObj(nodes.admin)) nodes.admin.line = 'Not answering';
-        if (!w || !isObj(node) || node.s === 'fail' || (node.s === 'warn' && !node.signOffs)) return;
+        if (silent || !w || !isObj(node) || node.s === 'fail' || (node.s === 'warn' && !node.signOffs)) return;
         node.s = 'warn';
         node.line = w.box;
         node.title = w.tip;
-        if (silent) node.own = false;
     }
 
     // The five steps at the top of the page, by the same rule: Saving says what the panel knows, and the two steps that
     // need the database claim nothing from a check before it stopped working
     function toneSteps(cards, local, mode) {
         const w = wordsOf(modeOf(local, mode), local);
-        if (!w) return;
+        if (silent || !w) return;
         cards.forEach((c) => {
             if (c.s === 'fail' || (c.s === 'warn' && !c.signOffs)) return;
             if (c.key === 'db') Object.assign(c, { s: 'warn', text: w.box, title: w.tip });
@@ -460,7 +460,7 @@ const maintenanceLocal = (() => {
         const o = opts || {}, mode = modeOf(local, o.mode), w = wordsOf(mode, local);
         if (!w) return null;
         const passed = num(o.passedMs) !== null && o.passedMs > 0 ? o.passedMs : 0;
-        const old = passed > (answered(local) ? OLD_CALM_MS : OLD_AFTER_MS) ? 'This panel could not be updated for ' + span(passed) + '. The page keeps trying.' : '';
+        const old = silent ? 'The page has no new answer from the server, so nobody knows how the database is now. This panel is from its last answer, ' + ago(passed) + '. The page keeps trying.' : passed > (answered(local) ? OLD_CALM_MS : OLD_AFTER_MS) ? 'This panel could not be updated for ' + span(passed) + '. The page keeps trying.' : '';
         const list = (Array.isArray(o.unread) ? o.unread : []).map(word).filter(Boolean);
         const notRead = ['The database answered a short check, but the page could not read ' + (list.length ? and(list) : 'some of its parts') + '.'];
         if (mode === 'partial' && !list.includes(OVERVIEW)) return { title: w.title, lead: notRead, old, parts: [], changes: [] };
@@ -488,16 +488,16 @@ const maintenanceLocal = (() => {
         if (w.first) changes[0] = w.first;
         changes.splice(changes.indexOf(IN_FILES) + 1, 0, ...auditLines(isObj(local) ? local.audit : undefined, since, mark));
         return {
-            title: w.title,
-            lead: (mode === 'mixed' ? ['The database comes and goes: some of its last checks answered and some did not.'] : []).concat([last], db.answers === false ? [seen] : []),
+            title: (silent && w.was) || w.title,
+            lead: (mode === 'mixed' ? [(silent ? 'The database came and went' : 'The database comes and goes') + ': some of its last checks answered and some did not.'] : []).concat([last], db.answers === false ? [seen] : []),
             old,
             parts: [
                 ...(mode === 'mixed' || db.answers !== false ? [] : [stepPart(db, old)].filter(Boolean)),
-                { key: 'now', head: 'What the servers show now', lines: now },
+                { key: 'now', head: silent ? 'What the servers showed' : 'What the servers show now', lines: now },
                 savedPart(isObj(local) ? local.preserved : undefined, when, at),
-                { key: 'unread', head: w.unread, list: names.length ? names : [w.none] }
+                { key: 'unread', head: silent ? 'Could not be read then' : w.unread, list: names.length ? names : [w.none] }
             ],
-            changes
+            changes: silent ? [] : changes // they say what can be done now
         };
     }
 
