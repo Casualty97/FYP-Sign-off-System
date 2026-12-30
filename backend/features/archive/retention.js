@@ -26,7 +26,7 @@
 //
 // 2. CORE CLEANUP FUNCTIONS
 //    function isExpired()                 - Calculate if data has expired (DONE BY PRETI), by the time that really passed (Jun Kai)
-//    function deletePhotoFile()           - Delete photo files from filesystem (DONE BY PRETI), the path goes only when the file is gone (Jun Kai)
+//    function deletePhotoFile()           - Delete photo files from filesystem (DONE BY PRETI), the path goes only when the file is surely gone (Jun Kai)
 //    function cleanupExpiredData()        - Main cleanup function - removes expired emails and photos (DONE BY PRETI), one step after the other (Jun Kai)
 //    function cleanupAuditLogs()          - Cleanup audit logs older than 1 year (DONE BY PRETI)
 //
@@ -44,8 +44,10 @@ const db = require('../../core/db');
 const fs = require('fs');
 const path = require('path');
 const settingsFile = require('../../core/settingsFile').open('parametersConfig.json'); // <Jun Kai/> the number of days is in it
-const { insideUploads, plainName } = require('../../core/photoFiles'); // <Jun Kai/> stored photo paths stay inside the uploads folder
+const { plainName } = require('../../core/photoFiles'); // <Jun Kai/>
+const { AWAY, findPhoto } = require('./photoPlace'); // <Jun Kai/> stored photo paths stay inside the uploads folder
 const { deletePhoto, tryAgain } = require('./photoDelete'); // <Jun Kai/>
+const { lostFolders, lostText } = require('./photoFolders'); // <Jun Kai/>
 const { forgetVisits } = require('../trace/traceStore'); // <Jun Kai/>
 const { comesBack, errorText } = require('../../core/dbErrors'); // <Jun Kai/>
 const { untilAnswered, AGAIN_MS } = require('../../core/untilAnswered'); // <Jun Kai/>
@@ -130,24 +132,65 @@ async function isShownElsewhere(id, file, isOver) {
     return !others.every(isOver);
 }
 
-// The path in the record is only cleared when the file is gone: deleted now, or not there any more. A file that cannot be
-// deleted (another program has it open, for example) keeps its path, so the next run finds it there and tries again.
-// An earlier version cleared the path in that case too: such a photo is still found by its name in the metadata.
-async function deletePhotoFile(feedback, { column, folder, inMetadata }, isOver, result) {
+// A photo of an expired sign off, as it is before this run deletes anything. problem: why nobody can say whether it is there. null: no photo.
+// It is looked for like the archive does it, because a path can be stored in more than one form (photoPlace.js)
+async function lookAt(feedback, { column, inMetadata }) {
     const stored = feedback[column];
     const name = stored || plainName(metadataOf(feedback)[inMetadata]);
-    if (!name) return;
-    const file = insideUploads(plainName(name) ? `${folder}/${plainName(name)}` : name);
-    const wasThere = file && await isThere(file);
-    if (!stored && !wasThere) return;
-    if (wasThere && await isShownElsewhere(feedback.id, file, isOver)) return;
-    const problem = file ? await deletePhoto(file) : 'outside the uploads folder';
-    if (problem) {
-        result.stuck.push({ id: feedback.id, problem });
-        return;
-    }
+    if (!name) return null;
+    const { state, file, why, outside } = await findPhoto({ column, path: name }, 1);
+    const problem = outside ? 'outside the uploads folder' : why === AWAY ? 'ENOENT' : '';
+    const wasThere = !problem && (state !== 'gone' || await isThere(file)); // when the disk does not say what is there, the delete tells why it cannot go
+    if (!stored && !wasThere) return null;
+    return { id: feedback.id, column, path: stored, at: feedback.created_at, file, wasThere, problem };
+}
+
+let lostBefore = []; // the folders that were lost ones at the last run
+let toldLost = '';   // what the log said about them, so it is not said again at every run
+const deletedHere = new Set(); // photos that this server deleted, but the database did not take the change of their path
+const sameFile = (file) => file.toLowerCase(); // Windows and MySQL both take no notice of capitals
+
+// Which of the missing photos are really gone. When most photos of a folder are missing, it may not be the one that they were saved in
+// (photoFolders.js): they lie somewhere else, and only the path still leads to them. So it stays until they are back in this folder, and one run
+// longer, because a copy can still be going on. Asked once for each run and before it deletes anything: after that the few that somebody
+// deleted by hand would be most of what is left
+async function surelyGone(missing, result) {
+    const open = missing.filter(({ file }) => !deletedHere.has(sameFile(file)));
+    const { lost, unread } = await lostFolders(ask, open);
+    for (const { id, why } of unread) result.stuck.push({ id, problem: why });
+    const names = lost.map(({ folder }) => folder), wait = [...names, ...lostBefore];
+    lostBefore = names;
+    const news = lost.map(({ folder, photos }) => `${folder} ${photos}`).join();
+    if (news && news !== toldLost) console.warn(`⚠️ Retention cleanup: ${lostText(lost)} They belong to expired sign offs. Their paths stay in the records, and the clean up deletes them when they are back. When they are really gone, nothing has to be done.`);
+    toldLost = news;
+    const isOpen = ({ id, column }) => wait.includes(PHOTOS.find((photo) => photo.column === column).folder) || unread.some((photo) => photo.id === id && photo.column === column);
+    return new Set(missing.filter((photo) => !open.includes(photo) || !isOpen(photo)));
+}
+
+// The path in the record is only cleared when the file is gone: deleted by this run, or surely not there any more. A file that cannot be
+// deleted (another program has it open, for example) keeps its path, so the next run finds it there and tries again.
+// An earlier version cleared the path in that case too: such a photo is still found by its name in the metadata.
+async function deletePhotoFile(photo, gone, isOver, result) {
+    const { id, column, path: stored, file, wasThere, problem } = photo;
+    if (problem) { result.stuck.push({ id, problem }); return; }
+    let isDeleted = false;
+    if (wasThere) {
+        if (await isShownElsewhere(id, file, isOver)) return;
+        isDeleted = await isThere(file);
+        const why = isDeleted && await deletePhoto(file);
+        if (why) { result.stuck.push({ id, problem: why }); return; }
+        if (isDeleted) result.deleted.add(sameFile(file));
+        // not deleted by this run: the other server is at it and clears the path, or the folder is another one now. The next run looks again
+        else if (!result.deleted.has(sameFile(file))) return;
+    } else if (!gone.has(photo) || await isThere(file)) return; // or it came back in this moment
     // counted here: both servers can clean at the same moment, and only one of them finds the path still there
-    result.photos += stored ? await change(`UPDATE feedback SET ${column} = NULL WHERE id = ? AND ${column} = ?`, [feedback.id, stored]) : 1;
+    let cleared = 1;
+    try { if (stored) cleared = await change(`UPDATE feedback SET ${column} = NULL WHERE id = ? AND ${column} = ?`, [id, stored]); } catch (error) {
+        if (wasThere) deletedHere.add(sameFile(file));
+        throw error;
+    }
+    deletedHere.delete(sameFile(file));
+    if (isDeleted) result.photos += cleared; else if (!wasThere) result.notThere += cleared;
 }
 
 // Clear encrypted email of a visitor whose sign offs are all expired. A long term one, or a temporary one that still has
@@ -165,9 +208,10 @@ const idsOf = (rows) => {
 };
 
 // What this run did, and what it could not do. The lines name no visitor and no file, because a file name holds the name
-function printResult({ photos, emails, undated, stuck, failed, away, again }) {
+function printResult({ photos, notThere, emails, undated, stuck, failed, away, again }) {
     const cleared = [photos && count(photos, 'photo'), emails && count(emails, 'email address', 'email addresses')].filter(Boolean);
     if (cleared.length) console.log(`🧹 Retention cleanup: ${cleared.join(' and ')} of expired sign offs cleared`);
+    if (notThere) console.log(`🧹 Retention cleanup: ${count(notThere, 'photo')} of expired sign offs ${notThere === 1 ? 'was' : 'were'} not there any more, so only ${notThere === 1 ? 'its path was' : 'their paths were'} cleared`);
     // the photos that still stay were told when their record was deleted, and not again at every run
     if (again.deleted) console.log(`🧹 Retention cleanup: ${count(again.deleted, 'photo')} of deleted records, which could not be deleted before, ${again.deleted === 1 ? 'is' : 'are'} gone now`);
     if (again.left) console.debug(`🧹 Retention cleanup: ${count(again.left, 'photo')} of deleted records still cannot be deleted`);
@@ -183,7 +227,7 @@ function printResult({ photos, emails, undated, stuck, failed, away, again }) {
 // Main cleanup function removes expired emails and photos
 // Gives back the error when the database did not answer, so that the run of a start is done again (core/untilAnswered.js)
 async function cleanupExpiredData() {
-    const result = { photos: 0, emails: 0, undated: [], stuck: [], failed: [], away: null, again: { deleted: 0, left: 0 } };
+    const result = { photos: 0, notThere: 0, deleted: new Set(), emails: 0, undated: [], stuck: [], failed: [], away: null, again: { deleted: 0, left: 0 } };
     // a photo or an email that fails never keeps the others from being cleaned
     const step = async (work) => { try { await work(); } catch (error) { result.failed.push(error.message); if (comesBack(error)) result.away = error; } };
 
@@ -209,8 +253,12 @@ async function cleanupExpiredData() {
         console.debug(`🧹 Retention cleanup: ${count(rows.length, 'temporary sign off')} (kept ${count(days, 'day')}), ${expired.length} expired`);
         // the number that ties a sign off to its earlier tries (trace/visitNumbers.js) goes as well
         if (expired.length) await step(() => forgetVisits({ all: ask, run: change }, expired.map((feedback) => feedback.id)));
+        const photos = new Map();
+        for (const feedback of expired) photos.set(feedback, (await Promise.all(PHOTOS.map((place) => lookAt(feedback, place)))).filter(Boolean));
+        let gone = new Set(); // without an answer about the folders nothing is surely gone
+        await step(async () => { gone = await surelyGone([...photos.values()].flat().filter(({ wasThere, problem }) => !wasThere && !problem), result); });
         for (const feedback of expired) {
-            for (const photo of PHOTOS) await step(() => deletePhotoFile(feedback, photo, isOver, result));
+            for (const photo of photos.get(feedback)) await step(() => deletePhotoFile(photo, gone, isOver, result));
             if (feedback.email_encrypted) await step(() => clearEmail(feedback, isOver, result));
         }
     });
