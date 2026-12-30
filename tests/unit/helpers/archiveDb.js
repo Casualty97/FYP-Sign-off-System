@@ -11,12 +11,12 @@ const TABLES = `
     PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;
     CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT, email_encrypted TEXT, visit_count INTEGER DEFAULT 1, created_at TEXT, last_visit TEXT);
     CREATE TABLE feedback (id INTEGER PRIMARY KEY, user_id INTEGER REFERENCES users (id) ON DELETE CASCADE, comment TEXT, admin_notes TEXT, metadata TEXT, is_active INTEGER DEFAULT 1,
-        data_retention TEXT DEFAULT 'longterm', photo_path TEXT, processed_photo_path TEXT, archive_status TEXT DEFAULT 'not_archived', created_at TEXT);
+        data_retention TEXT DEFAULT 'longterm', photo_path TEXT COLLATE NOCASE, processed_photo_path TEXT COLLATE NOCASE, archive_status TEXT DEFAULT 'not_archived', created_at TEXT);
     CREATE TABLE feedback_answers (id INTEGER PRIMARY KEY, feedback_id INTEGER REFERENCES feedback (id) ON DELETE CASCADE, question_id INTEGER, answer_value TEXT, created_at TEXT);
     CREATE TABLE pledge_likes (id INTEGER PRIMARY KEY, feedback_id INTEGER, user_identifier TEXT, created_at TEXT);
     CREATE TABLE questions (id INTEGER PRIMARY KEY, question_text TEXT, question_type TEXT, display_order INTEGER);
     CREATE TABLE question_options (id INTEGER PRIMARY KEY, question_id INTEGER, option_label TEXT, display_order INTEGER);
-    CREATE TABLE lost_found_reports (id INTEGER PRIMARY KEY, item_photo_path TEXT, contact_info TEXT, status TEXT, created_at TEXT, updated_at TEXT);
+    CREATE TABLE lost_found_reports (id INTEGER PRIMARY KEY, item_photo_path TEXT COLLATE NOCASE, contact_info TEXT, status TEXT, created_at TEXT, updated_at TEXT);
     CREATE TABLE vip_management (name TEXT);
     CREATE TABLE submission_traces (id INTEGER PRIMARY KEY, feedback_id INTEGER, server TEXT, outcome TEXT, visit TEXT);
     CREATE TABLE feedback_analysis_cache (cache_key TEXT PRIMARY KEY, analysis_mode TEXT, model_name TEXT, normalized_text TEXT, source_text TEXT, sentiment TEXT, hit_count INTEGER, analyzed_at TEXT, last_used_at TEXT);
