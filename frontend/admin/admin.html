@@ -5083,10 +5083,16 @@
                                 </div>
                                 <div class="va-result" id="va-run-result" hidden></div>
                             </div>
+                            <!-- <Jun Kai start> why the button below is off -->
+                            <div class="va-view-alert" id="va-run-blocked" hidden>
+                                <span id="va-run-blocked-text" role="status"></span>
+                                <button type="button" class="ui-btn ui-btn-secondary" id="va-run-again" onclick="vaQueuePreview(0)">Check again</button>
+                            </div>
+                            <!-- <Jun Kai end> -->
                             <div class="va-dialog-foot">
                                 <button type="button" class="ui-btn ui-btn-secondary" id="va-run-view" onclick="vaViewResult()" hidden>View records</button>
                                 <button type="button" class="ui-btn ui-btn-secondary" id="va-run-cancel" onclick="vaCloseDialog('va-archive-dialog')">Cancel</button>
-                                <button type="submit" class="ui-btn ui-btn-danger" id="va-run-submit" disabled>Archive and delete</button>
+                                <button type="submit" class="ui-btn ui-btn-danger" id="va-run-submit" aria-describedby="va-run-blocked-text" disabled>Archive and delete</button>
                             </div>
                             <div class="ui-sr-only va-announce" id="va-archive-announce" aria-live="polite"></div>
                         </form>
