@@ -172,7 +172,7 @@ function healthStretchWords({ from, to, first }, now, still) {
     if (day !== healthDay(to, now)) return `${day}${start} to ${healthDay(to, now) || 'today '}${end}`;
     if (start === end) return `${day || 'at '}${start}`;
     // "6:32 to 7:02 am": am or pm once, when both times have the same
-    return `${day}${half(start) === half(end) && to - from < 12 * 3600000 ? start.split(/\s/)[0] : start} to ${end}`;
+    return `${day}${half(start) === half(end) ? start.split(/\s/)[0] : start} to ${end}`;
 }
 
 // The times of the checks that were not healthy, because a tip shows only under a mouse. The newest three stand on the card, those

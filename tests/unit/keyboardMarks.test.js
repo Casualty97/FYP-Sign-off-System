@@ -52,6 +52,7 @@ test('in high contrast every state keeps a shape, and a mark that was only a sha
     assert.match(rule(high, '.mt-track b.is-bad'), /top: 0; bottom: 0; background: CanvasText;/);
     assert.match(rule(high, '.mt-inc[data-fix="failed"]::after'), /border-radius: 0;/);
     assert.match(rule(high, '.health-h-u'), /background: none; box-shadow: inset 0 0 0 1px CanvasText;/);
+    assert.match(rule(high, '.mt-res-band[data-s="open"]'), /border-style: solid; background: linear-gradient\(CanvasText 0 0\) top[^;]*linear-gradient\(CanvasText 0 0\) bottom/);
     // two states never look the same
     for (const pair of [['.mt-inc', '.mt-inc[data-s="open"]'], ['.mt-res-band', '.mt-res-band[data-s="open"]'], ['.health-h-o, .mt-track b', '.health-h-w'], ['.health-h-o, .mt-track b', '.mt-track b.is-warn'], ['.health-h-u', '.health-h-n'], ['.wg-pair i, .wg-key i', '.wg-pair i + i, .wg-key span + span i'],
         ['.ui-switch-track', '.ui-switch input:checked + .ui-switch-track'], ['.policy-seg, .policy-swatch', '.policy-seg-stop, .policy-swatch-stop, .policy-swatch-grey']]) {
