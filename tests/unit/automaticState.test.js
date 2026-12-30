@@ -67,7 +67,7 @@ test('one that failed on Friday evening is still told on Monday, in the time of 
     const reason = 'The archive folder cannot be used (ENODEV).', monday = sgt(21, '09:00');
     assert.deepEqual(await is(monday), ['failed', 'Not working', 'since 18 Dec 2026, 6:05 pm', `Not working since 18 Dec 2026, 6:05 pm. ${reason}`]);
     assert.equal((await status.read(monday)).nextDueAt, sgt(25, '18:00').toISOString());
-    assert.deepEqual(await asked('system_admin', monday), { title: 'Automatic archiving is not working', text: `Not working since 18 Dec 2026, 6:05 pm. ${reason}`, action: 'Press "Open" beside it in "Needs you" on this page.', metric: 'Not working', open: 'page:visitor-archive' });
+    assert.deepEqual(await asked('system_admin', monday), { title: 'The visitor data archive is not working', text: `Not working since 18 Dec 2026, 6:05 pm. ${reason}`, action: 'Press "Open" beside it in "Needs you" on this page.', metric: 'Not working', open: 'page:visitor-archive' });
     const other = await asked('IT_staff', monday);
     assert.equal(other.text, 'Not working since 18 Dec 2026, 6:05 pm. Old visitor records stay in the database until it works. Tell a System Admin.');
     assert.deepEqual([other.open, JSON.stringify(other).includes('ENODEV')], [undefined, false], 'no reason and no button for who may not open the page');
@@ -144,7 +144,7 @@ test('a PC that was off at that time is not overdue, and a timer that does not b
         const [state, word, note, text] = await is(sgt(21, '09:33'));
         assert.deepEqual([state, word, note], ['overdue', 'Overdue', 'since 18 Dec 2026, 6:00 pm']);
         assert.equal(text, 'Overdue since 18 Dec 2026, 6:00 pm. The server has not begun it. Restart the kiosk server when it stays like this.');
-        assert.deepEqual([(await asked('system_admin', sgt(21, '09:33'))).title, (await asked('viewer', sgt(21, '09:33'))).open], ['Automatic archiving is overdue', undefined]);
+        assert.deepEqual([(await asked('system_admin', sgt(21, '09:33'))).title, (await asked('viewer', sgt(21, '09:33'))).open], ['The visitor data archive is overdue', undefined]);
         runner.ensureRecovered = ensureRecovered;
         end();
         await first;
@@ -172,7 +172,7 @@ test('an archive that runs says since when, one that nobody works on any more do
     db.names.set(5, {});
     const [state, , , text] = await is(sgt(18, '19:10'));
     assert.deepEqual([state, text], ['running', 'An archive is running since 18 Dec 2026, 5:50 pm. Before that it did not work since 18 Dec 2026, 6:05 pm.']);
-    assert.equal((await asked('system_admin', sgt(18, '19:10'))).title, 'Automatic archiving is not working', 'the row stays until it worked');
+    assert.equal((await asked('system_admin', sgt(18, '19:10'))).title, 'The visitor data archive is not working', 'the row stays until it worked');
 });
 
 test('what could not be read is "not known" and never fine', async () => {
@@ -195,7 +195,7 @@ test('what could not be read is "not known" and never fine', async () => {
     assert.deepEqual([state, text], ['unknown', 'Not known. The archive settings file could not be read, so nothing is archived. Check the settings on the Visitor Data Archive page and save them, then try again.']);
     // an answer that does not come holds the other alerts up for 3 seconds at most, and an error stops none of them
     const slow = await status.note(true, { ask: () => new Promise(() => {}), ms: 20 }), broken = await status.note(true, { ask: async () => { throw new Error('x'); } });
-    assert.deepEqual([slow.title, broken.title], Array(2).fill('Automatic archiving could not be checked'));
+    assert.deepEqual([slow.title, broken.title], Array(2).fill('The visitor data archive could not be checked'));
 });
 
 test('while the clock of the PC is not sure nothing is overdue, and a failure from a clock that was ahead is none', async (t) => {

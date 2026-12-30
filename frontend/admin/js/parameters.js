@@ -1072,7 +1072,7 @@ async function sendParameters(tries = 0, all = false) { // <Jun Kai/>
 }*/
 
 // <Jun Kai start>
-// "Run archive update now" (Auto archive): the window says what moves, and only that moves after a yes. When the records or the saved
+// "Run archive update now" (Auto move to Archived Feedback): the window says what moves, and only that moves after a yes. When the records or the saved
 // settings changed in between, nothing moves and the window comes again with the new number
 let archiveUpdateOpen = false; // a second click while it counts opens no second window
 async function runConfiguredArchiveNow() {
@@ -1131,7 +1131,7 @@ function archiveUpdateText(counted, again) {
         row('What changes', 'These records leave Feedback Reports, the Pledgeboard, Pulse, the School impact report and, on the Dashboard, Feedback breakdown, the Journey Passport numbers and the alerts. Feedback today, This month, Feedback trends, the leaves on the tree and the total of all pledges stay.');
         row('Way back', 'None: no page can move a record back. The records are not deleted, and Archived Feedback still shows them.');
     }
-    row('Auto archive', counted.automatic ? 'On: the same happens by itself once a day.' : 'Off: records only move when somebody presses this button.');
+    row('Auto move', counted.automatic ? 'On: the same happens by itself once a day.' : 'Off: records only move when somebody presses this button.');
     return content;
 }
 // <Jun Kai end>

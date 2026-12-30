@@ -17,7 +17,7 @@ const runner = require('./visitorRunner');
 
 const NOTE_MS = 3000; // the alerts of the Dashboard wait so long
 const LOOKS = 3;      // the timer looks every 15 minutes while the PC is awake, so a PC that slept or was off is not overdue
-const NAME = 'Automatic archiving';
+const NAME = 'The visitor data archive';
 
 let dueLooks = 0; // looks of the timer in a row that began with an archive that was due already
 const looked = (due) => { dueLooks = due ? dueLooks + 1 : 0; };

@@ -304,14 +304,14 @@ test('the button moves nothing before the yes, and says how many, from when to w
     const [[kind, title, button, text, waits, startsOnCancel]] = page.windows;
     assert.deepEqual([kind, title, button, waits, startsOnCancel], ['confirm', 'Run the archive update now?', 'Move 30 records', true, true]);
     const day = (days) => { const time = new Date(Date.now() - days * DAY + 8 * 60 * 60 * 1000); return `${time.getUTCDate()} ${['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][time.getUTCMonth()]} ${time.getUTCFullYear()}`; };
-    for (const part of ['30 of 40 records move from Feedback to Archived Feedback', `Submitted | From ${day(130)} to ${day(101)}`, 'Rule | Older than 3 months', 'the School impact report and, on the Dashboard, Feedback breakdown, the Journey Passport numbers and the alerts. Feedback today, This month, Feedback trends, the leaves on the tree and the total of all pledges stay.', 'Way back | None: no page can move a record back', 'Auto archive | Off: records only move when somebody presses this button']) assert.ok(text.includes(part), `${part} in ${text}`);
+    for (const part of ['30 of 40 records move from Feedback to Archived Feedback', `Submitted | From ${day(130)} to ${day(101)}`, 'Rule | Older than 3 months', 'the School impact report and, on the Dashboard, Feedback breakdown, the Journey Passport numbers and the alerts. Feedback today, This month, Feedback trends, the leaves on the tree and the total of all pledges stay.', 'Way back | None: no page can move a record back', 'Auto move | Off: records only move when somebody presses this button']) assert.ok(text.includes(part), `${part} in ${text}`);
     assert.doesNotMatch(text, /not saved/);
     assert.deepEqual([page.sent, inFeedback().length, page.said.at(-1)], [['GET'], 40, ['No record was moved.', 'info']]);
     await page.press();
     assert.deepEqual([page.sent, inArchive(), page.said.at(-1)], [['GET', 'GET', 'POST'], from(11, 40), ['30 records moved to Archived Feedback. 10 records stay in Feedback.', 'success']]);
     await page.press();
     assert.deepEqual([page.windows.at(-1).slice(0, 2), page.sent.length], [['alert', 'No record moves now'], 4]);
-    assert.match(page.windows.at(-1)[3], /^All 10 records stay in Feedback \| Rule \| Older than 3 months \| Auto archive/);
+    assert.match(page.windows.at(-1)[3], /^All 10 records stay in Feedback \| Rule \| Older than 3 months \| Auto move/);
 });
 
 test('the window comes again with the new number when something changed, and only its own yes moves records', async () => {
@@ -320,7 +320,7 @@ test('the window comes again with the new number when something changed, and onl
     await page.press();
     assert.deepEqual(page.windows.map(([, , button, text]) => [button, /because the records or the saved settings changed/.test(text)]), [['Move 30 records', false], ['Move 31 records', true], ['Move 36 records', true]]);
     assert.match(page.windows[2][3], /The newest 5 stay, however old they are, and all others move, also the 5 younger than 3 months\./);
-    assert.match(page.windows[2][3], /Auto archive \| On: the same happens by itself once a day/);
+    assert.match(page.windows[2][3], /Auto move \| On: the same happens by itself once a day/);
     assert.deepEqual([page.sent, inFeedback()], [['GET', 'POST', 'GET', 'POST', 'GET', 'POST'], from(1, 5)]);
 });
 
@@ -356,7 +356,7 @@ test('no help line says that the age alone decides: "Keep the latest" comes befo
     const empty = fs.readFileSync(path.join(FRONTEND, 'js/archive.js'), 'utf8').match(/emptyText: '(Nothing is archived yet[^']*)'/)[1];
     for (const text of [own, page, empty]) assert.doesNotMatch(text, /after the chosen age|counted from each submission date|older than the auto-archive period|For example, 1 month archives/);
     assert.match(own, /for="archive-archiveAfterDays"[\s\S]*?<span class="ui-help">Counts only while &quot;Keep the latest&quot; is 0\./);
-    for (const text of [page, empty]) assert.match(text, /Auto archive in Kiosk Settings/);
+    for (const text of [page, empty]) assert.match(text, /Auto move to Archived Feedback in Kiosk Settings/);
 });
 
 test('the page sends a number as it was typed', () => {

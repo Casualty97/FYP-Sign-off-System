@@ -2132,7 +2132,7 @@ router.get('/feedback-insight-summary', auth.requireAuth, async(req, res) => {
 router.get('/archive', auth.requireAuth, auth.requireAdmin, require('./feedbackList').list(true)); // <Jun Kai/> system admins only
 
 // <Jun Kai start>
-// The archive update by hand (Kiosk Settings, Auto archive). GET says what would move, for the window of the button. POST moves
+// The archive update by hand (Kiosk Settings, Auto move to Archived Feedback). GET says what would move, for the window of the button. POST moves
 // exactly that and nothing else: shown is what the window said. System admins only, like the page it sits on
 const archiveUpdateFailed = (res, error) => {
     if (!error.status) console.error('Error updating archive status:', error.message);
@@ -5395,7 +5395,7 @@ function translateToEnglish(text, callback) {
 }
 
 // <Jun Kai start>
-// Auto archive: checked 2 minutes after the server starts and then every 15 minutes, and run once per Singapore day, so
+// Auto move to Archived Feedback: checked 2 minutes after the server starts and then every 15 minutes, and run once per Singapore day, so
 // a day missed while the PC was off or asleep is caught up at the next check (the old 24-hour interval only counted
 // uptime and never fired on a PC that sleeps every night). The day of the last run is kept in backend/data.
 const AUTO_ARCHIVE_STATE = 'auto-archive-state.json';
@@ -5425,17 +5425,17 @@ function runAutoArchiveIfEnabled(now = new Date()) {
       try {
         saveAutoArchiveState({ lastRunDay: today, lastRunAt: now.toISOString(), archivedNow: result.archivedNow });
       } catch (stateError) {
-        console.error('Auto archive ran, but its last run could not be saved:', stateError.message);
+        console.error('Auto move to Archived Feedback ran, but its last run could not be saved:', stateError.message);
       }
-      console.log(`Auto archive complete: ${result.archivedNow} moved, ${result.keepRecentFeedbackCount ? `the newest ${result.keepRecentFeedbackCount} stay` : `older than ${result.archiveAfterDays} days`}`);
+      console.log(`Auto move to Archived Feedback complete: ${result.archivedNow} moved, ${result.keepRecentFeedbackCount ? `the newest ${result.keepRecentFeedbackCount} stay` : `older than ${result.archiveAfterDays} days`}`);
     }, (error) => {
       autoArchiveCheck.startedAt = 0;
-      console.error('Auto archive failed, tried again at the next check:', error.message);
+      console.error('Auto move to Archived Feedback failed, tried again at the next check:', error.message);
     });
   } catch (error) {
     // a file that cannot be read must not stop the server
     autoArchiveCheck.startedAt = 0;
-    console.error('Auto archive skipped:', error.message);
+    console.error('Auto move to Archived Feedback skipped:', error.message);
   }
 }
 
