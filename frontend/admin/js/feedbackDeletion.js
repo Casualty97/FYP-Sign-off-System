@@ -5,30 +5,47 @@
 let currentDeleteSource = 'feedback';
 let deletePhotoNote = ''; // <Jun Kai/> the server's sentence when a photo of the deleted feedback is still there
 
+// <Jun Kai start>
+// The sentence about archive files that can still hold these visitors, for the question before a delete (keptCopies.js). '' when
+// there is none. which: { ids } or { before }. The window opens with it, so it is not waited for long
+const COPIES_MS = 1500;
+let deleteTurn = 0; // the newest press of a Delete button
+async function archiveCopies(which) {
+    try {
+        const response = await fetch('/api/admin/visitor-archive/copies', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(which), signal: AbortSignal.timeout(COPIES_MS) });
+        const { success, text } = await response.json();
+        if (success && typeof text === 'string') return text;
+    } catch (error) { console.debug('Archive files not checked:', error.message); }
+    return 'It could not be checked whether an archive file holds a copy too.';
+}
+// <Jun Kai end>
+
 // Delete feedback with password verification
 async function deleteFeedback(feedbackId) {
     currentDeleteFeedbackId = feedbackId;
     currentDeleteSource = 'feedback';
-    showDeletePasswordModal();
+    await showDeletePasswordModal(); // <Jun Kai/> await
 }
 
 // Delete archived feedback (same modal, refreshes the archive table afterwards)
 async function deleteArchiveFeedback(feedbackId) {
     currentDeleteFeedbackId = feedbackId;
     currentDeleteSource = 'archive';
-    showDeletePasswordModal();
+    await showDeletePasswordModal(); // <Jun Kai/> await
 }
 
 // <Jun Kai start> The delete check in the kit look (26 Nov 2026): one password field in a kit dialog. The password is
 // checked and the feedback deleted while the window stays open, so a wrong password or a failed delete shows under
 // the field for another try. The list moves on only after the window has closed, and it follows what the delete
 // itself did (Cancel and Escape also wait for a running check in uiPrompt, so nothing is lost either way).
-function showDeletePasswordModal() {
+async function showDeletePasswordModal() {
     const feedbackId = currentDeleteFeedbackId;
     const source = currentDeleteSource;
+    const turn = deleteTurn += 1, copies = await archiveCopies({ ids: [Number(feedbackId)] });
+    if (turn !== deleteTurn) return; // pressed again meanwhile: one window, for the last press
     let deleted = false;
     let running = Promise.resolve();
-    const ask = showPasswordPrompt(`Delete feedback ${feedbackId}?\n\nIt is removed for good and cannot be undone. Enter your password to confirm.`, {
+    const ask = showPasswordPrompt(`Delete feedback ${feedbackId}?\n\nIt is removed for good and cannot be undone. ${copies && `${copies} `}Enter your password to confirm.`, {
         label: 'Your password',
         confirmText: 'Delete feedback',
         danger: true,

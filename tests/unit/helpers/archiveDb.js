@@ -64,6 +64,9 @@ function archiveDb(folder) {
     const second = new DatabaseSync(file);
     second.exec('PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 0');
     main.exec('PRAGMA busy_timeout = 0');
+    // two words of MySQL that SQLite does not have
+    main.function('LEAST', (a, b) => (a < b ? a : b));
+    main.function('CONVERT_TZ', (time, from, to) => (Number.isNaN(Date.parse(time)) ? null : new Date(Date.parse(`${time.length > 10 ? time.replace(' ', 'T') : `${time}T00:00:00`}${from}`) + parseInt(to, 10) * 3600 * 1000).toISOString().slice(0, 19).replace('T', ' ')));
 
     const db = {
         asked: [],
