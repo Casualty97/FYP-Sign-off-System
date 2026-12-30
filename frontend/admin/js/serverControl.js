@@ -343,6 +343,8 @@ function policyOverText(p, { again }) {
     return `${p.specific_date === policyYmd(new Date()) ? 'The time of this policy' : day(p.specific_date)} is over, so it would do nothing.${again ? ` Did you mean ${day(again)}?` : ''}`;
 }
 
+const policyModeText = (mode) => (mode === 'auto' ? '' : `${mode === 'manual' ? 'Manual mode is on' : 'The mode is not known'}, so this counts only once automatic mode is on.`);
+
 // The sentence of the form once the check has answered. sentence: what the form says without it, and it stays wherever it is true
 function policySaidText(p, { said, beatenBy = [], mode, closesNow }, sentence) {
     if (said.over) return policyOverText(p, said.over);
@@ -356,7 +358,7 @@ function policySaidText(p, { said, beatenBy = [], mode, closesNow }, sentence) {
         days && (days.length ? `Changed in the next 7 days: ${days.map((d) => `${policyDayText(d.from)}${d.to === d.from ? '' : ` to ${policyDayText(d.to)}`} ${policyOpenText(d.open)}`).join(', then ')}.` : 'The open hours of the next 7 days stay as they are.'),
         shut && policyShutText(shut),
         closesNow && 'This closes the kiosk now.',
-        (on || shut) && mode !== 'auto' && `${mode === 'manual' ? 'Manual mode is on' : 'The mode is not known'}, so this counts only once automatic mode is on.`
+        (on || shut) && policyModeText(mode)
     ].filter(Boolean).join(' ');
 }
 
@@ -364,7 +366,7 @@ function policySaidText(p, { said, beatenBy = [], mode, closesNow }, sentence) {
 // closed for more than 7 days in a row. Not for an edit that leaves the hours as they were
 function policyOddText(p, was, check) {
     const said = check && check.said, same = was && was.id && POLICY_PARTS.every(([part, , text]) => ['Name', 'Colour'].includes(part) || text(p) === text(was));
-    return !said || same ? '' : said.over ? policyOverText(p, said.over) : said.shut ? policyShutText(said.shut) : '';
+    return !said || same ? '' : said.over ? policyOverText(p, said.over) : said.shut ? [policyShutText(said.shut), policyModeText(check.mode)].filter(Boolean).join(' ') : '';
 }
 // <Jun Kai end>
 

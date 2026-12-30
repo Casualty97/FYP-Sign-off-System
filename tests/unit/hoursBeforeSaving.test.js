@@ -178,6 +178,9 @@ test('manual mode and an automation that is off are said, and an unknown mode is
     assert.match(says([NORMAL], p, { mode: 'manual' }), /^On Thu, 31 Dec the kiosk is then open from 6:00 am to 6:00 pm. .* Manual mode is on, so this counts only once automatic mode is on.$/);
     assert.match(says([NORMAL], p, { mode: 'unknown' }), /\. The mode is not known, so this counts only once automatic mode is on\.$/);
     for (const KIOSK_AUTOMATION of ['off', 'dry-run']) assert.equal(says([NORMAL], p, { env: { KIOSK_AUTOMATION } }), `${FORM} The automation is off or in a dry run on this PC, so no policy counts here now.`);
+    // the question before the save too. A date that is over is over in any mode
+    assert.match(asks([NORMAL], stop({ schedule_type: 'monthly', months: '1' }), { mode: 'manual' }), /^The kiosk is then closed for 31 days in a row, .* 6:00 am\. Manual mode is on, so this counts only once automatic mode is on\.$/);
+    assert.match(asks([NORMAL], onDate('2026-01-01'), { mode: 'manual' }), /Did you mean 1 Jan 2027\?$/);
     // a disabled policy keeps its own sentence
     const higher = onDate('2026-12-31', { id: 8, schedule_name: 'Higher', action: 'stop', start_time: '14:00', end_time: '15:00' });
     assert.equal(says([higher, NORMAL], { ...p, is_active: false }), FORM);

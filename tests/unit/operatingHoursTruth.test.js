@@ -768,6 +768,13 @@ test('page: a Stop that closes the kiosk for a month is asked about once, as a d
     assert.equal(a.seen.windows.length, 2);
 });
 
+test('page: in manual mode the question about a long closed time says that it does not count yet', async (t) => {
+    const a = await opened('Ann', t, { mode: 'manual' });
+    newPolicy(a, 'stop', { 'schedule-name': 'Shut', 'schedule-type': 'daily', 'policy-all-day': true });
+    await settle(await a.page.saveSchedule());
+    assert.deepEqual(a.seen.windows.map((w) => w.message), ['The kiosk is then closed from today 10:00 am, and no policy opens it again within a year. Manual mode is on, so this counts only once automatic mode is on.']);
+});
+
 test('page: a policy deleted while it is edited can be made again from the form', async (t) => {
     const a = await opened('Ann', t);
     a.page.editSchedule(1);
