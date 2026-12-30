@@ -90,7 +90,9 @@ test('a click with a slip of the hand ends edit mode again, saves nothing and op
 test('"Open" beside a topic shows its answers on the Feedback page, from the row and from the line under the title', async () => {
     const p = await dashboard(), row = (id) => Object.assign(new Part('row'), { closest: (sel) => (sel === '.wg' ? p.widget('month') : sel === '[data-open-incident]' ? { dataset: { openIncident: id } } : null) });
     for (const id of ['feedback:food', 'feedback:', 'emails-left', '31']) p.send(p.board, 'click', { target: row(id), detail: 1 });
-    for (const id of ['feedback:food', '31', '']) { const go = p.get('wg-answer').querySelector('button'); go.dataset.incident = id; p.send(go, 'click'); }
+    const go = p.get('wg-answer').querySelector('button'), alert = { id: 'x', severity: 'medium', title: 'More answers about food this week', message: '2 of them read as negative.' };
+    for (const [open, words] of [['feedback:food', 'Read the answers'], ['emails-left', 'Show the next step']]) { p.alerts = [{ ...alert, open }]; await p.tick(); assert.deepEqual([go.hidden, go.textContent, go.dataset.incident], [false, words, open]); }
+    for (const id of ['feedback:food', '31', '']) { go.dataset.incident = id; p.send(go, 'click'); }
     assert.deepEqual(p.opened, ['feedback of the week with "food"', 'feedback of the week with ""', 'incident emails-left', 'incident 31', 'feedback of the week with "food"', 'incident 31', 'incident ']);
 });
 

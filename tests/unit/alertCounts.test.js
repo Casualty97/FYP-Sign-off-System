@@ -73,8 +73,8 @@ test('visitor emails that did not go out are an alert, first of its level, and o
     const { calm, open, title, message, suggestedAction, metric } = (await alerts())[1];
     assert.deepEqual({ calm, open, title, message, suggestedAction, metric }, { calm: false, open: 'emails-left', title: left.title, message: left.text, suggestedAction: left.action, metric: left.metric });
     signOffs = []; add(4, '2026-12-26');
-    left.calm = true;
-    assert.deepEqual([await ids(), (await alerts())[0].calm], [['low visitor-emails-left'], true], 'and nothing says that all is well');
+    Object.assign(left, { calm: true, brief: 'They have to wait' });
+    assert.deepEqual([await ids(), (await alerts())[0].calm, (await alerts())[0].brief], [['low visitor-emails-left'], true, left.brief], 'and nothing says that all is well');
     Object.assign(left, { calm: false, unread: true });
     assert.deepEqual([await ids(), (await alerts())[0].open], [['medium visitor-emails-left'], undefined], 'nothing to open when it could not be read');
 });
@@ -134,6 +134,9 @@ test('complaints that the word check does not know never read as "nothing has to
     // the Feedback page lists what is not archived, so only that is there to read
     signOffs.slice(1).forEach((row) => { row.archive_status = 'archived'; });
     assert.deepEqual([(await food()).brief, (await food()).open, (await food()).message.slice(0, 19)], ['1 answer about food to read', 'feedback:food', '5 answers in 6 days']);
+    add(1, '2026-12-23', { answers: [COMPLAINTS[1]] });
+    assert.equal((await food()).brief, '2 answers about food to read', 'the same words twice, and one of the two is archived');
+    signOffs.pop();
     signOffs[0].archive_status = 'archived';
     assert.deepEqual([(await food()).brief, (await food()).open, (await food()).calm, (await food()).suggestedAction], ['5 answers about food, all of them archived', undefined, true, 'All of them are archived. Read them on the Archived Feedback page.']);
     // one that reads as negative asks for somebody

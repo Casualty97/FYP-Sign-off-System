@@ -574,18 +574,19 @@ const dashboardWidgets = (function () {
                     // what the kiosk screens show: the kiosk server keeps running in off hours and after Close kiosk,
                     // while the kiosk page shows its closed screen (kiosk: the kiosk pages' own answer)
                     const running = Boolean(entry.value.kiosk_running), kiosk = entry.value.kiosk || { open: running }, open = running && Boolean(kiosk.open);
+                    // like on Operating Hours: a day has its date. The time stays on one line
+                    const at = kiosk.opensAt ? formatPlannedTime(kiosk.opensAt).replace(/^To/, 'to').replace(/ (?=[ap]m$)/, '\u00a0') : '', cut = at.lastIndexOf(' ');
                     const closed = kiosk.byAdmin ? 'closed by an admin until Start kiosk'
-                        : kiosk.opensAt ? 'closed in off hours, opens ' + formatPlannedTime(kiosk.opensAt).replace(/^To/, 'to') // like on Operating Hours: a day has its date
+                        : kiosk.opensAt ? 'closed in off hours, opens ' + at
                         : kiosk.closedBy ? 'closed by the Stop policy "' + kiosk.closedBy + '", and no policy opens it again'
                         : 'closed, and no policy opens it again';
                     word = !running ? 'Stopped' : open ? 'Open' : 'Closed';
                     // both are told: a planned closing does not explain a kiosk server that is down
                     const down = 'the kiosk server is not answering';
-                    // in the narrowest card "Closed" stands above them already, so the last ones do not say it again. The time stands first there and stays on one line
-                    const at = kiosk.opensAt ? closed.split(', opens ')[1] : '', cut = at.lastIndexOf(' ', at.indexOf(':')), until = 'until ' + at.slice(cut + 1).replace(' ', '\u00a0') + ' ' + at.slice(0, cut);
+                    // in the narrowest card "Closed" stands above them already, so the last ones do not say it again, and one has the time first
                     notes = !running ? (kiosk.open === false ? [down + ', and the kiosk is ' + closed] : []).concat(down, 'no answer')
                         : open ? ['the kiosk page is open', 'for visitors']
-                        : [closed].concat(kiosk.byAdmin ? 'by an admin' : kiosk.opensAt ? ['opens ' + at, until, 'in off hours'] : [kiosk.closedBy ? 'closed, and no policy opens it again' : [], 'no policy opens it again'].flat());
+                        : [closed].concat(kiosk.byAdmin ? 'by an admin' : kiosk.opensAt ? ['opens ' + at, 'until ' + at.slice(cut + 1) + ' ' + at.slice(0, cut), 'in off hours'] : [kiosk.closedBy ? 'closed, and no policy opens it again' : [], 'no policy opens it again'].flat());
                     dot = open ? 'on' : running ? 'off' : 'down';
                     rows = legend([['Kiosk server', running ? 'green' : 'red', running ? 'Online' : 'Offline'], ['Kiosk page', open ? 'green' : 'soft', open ? 'Open' : 'Closed']]);
                 }
@@ -603,7 +604,7 @@ const dashboardWidgets = (function () {
                 const lead = (note) => '<div class="wg-value ' + (long ? 'is-text' : 'is-word') + '"><i class="wg-dot is-' + dot + '"></i>' + word + '</div><div class="wg-note"' + (note === notes[0] ? '' : ' title="' + esc(notes[0]) + '"') + '>' + esc(note) + '</div>';
                 // the two states stand beside the sentence only while the whole sentence fits there. Without them it has the width of the card.
                 // The letters of the word stand 0.6 px closer than they are measured
-                if (it.size !== 'S' && rows && noteThatFits([notes[0]], Math.max(wide * 0.42, whole - 0.6 * word.length) - 1, high)) {
+                if (it.size !== 'S' && rows && noteThatFits([notes[0]], Math.max(wide * 0.42, whole - 0.6 * word.length), high)) {
                     return '<div class="wg-row"><div class="wg-col is-lead">' + lead(notes[0]) + '</div><div class="wg-col">' + rows + '</div></div>';
                 }
                 return lead(noteThatFits(notes, wide, high) || notes[notes.length - 1]);

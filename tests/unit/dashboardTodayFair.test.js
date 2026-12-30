@@ -55,7 +55,7 @@ test('the edges of a day: nobody yet, nobody yesterday, the first minutes, and a
 test('the note stands whole in its card from a window of 320 px on, and always says what it compares with', async () => {
     const seen = new Set(), small = new Set();
     for (const [stats, words] of [[day(12, 9), /^(<b.*<\/b> more than by this time yesterday|9 by now yesterday)$/], [day(1500, 12345, 20000), /^(<b.*<\/b> fewer than by this time yesterday|12,345 by now yesterday)$/],
-        [day(4, 4), /^(the same as by this time yesterday|4 by now yesterday)$/], [day(0, 3, 9, { kioskNotOpenedYet: true }), /^(the kiosk has )?not opened yet today$/], [day(4, 0, 0), /^feedback, none yesterday$/]]) {
+        [day(40, 12), /^(<b.*<\/b> more than by this time yesterday|12 by now yesterday)$/], [day(4, 4), /^(the same as by this time yesterday|4 by now yesterday)$/], [day(0, 3, 9, { kioskNotOpenedYet: true }), /^(the kiosk has )?not opened yet today$/], [day(4, 0, 0), /^feedback, none yesterday$/]]) {
         const html = await widget(stats);
         for (let side = 122; side <= 254; side++) for (const size of ['S', 'M']) {
             const drawn = html(side, size), text = noteOf(drawn).replace(/<[^>]*>/g, ''), room = size === 'S' ? side - 34 : (2 * side - 18) * 0.42, high = drawn.includes('is-word') ? 30.6 : 40.8;

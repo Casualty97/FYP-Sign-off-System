@@ -75,7 +75,7 @@ function send(target, type, more = {}) {
 // moves: the springs move, as without the setting for less motion
 async function dashboard({ layout = LAYOUT, width = 1100, moves = false } = {}) {
     page.focused = null;
-    const parts = {}, timers = [], p = { today: 12, kiosk: { kiosk_running: true, kiosk: { open: true } }, asked: [], saved: [], sizes: [], opened: [], now: 0, scrolled: 0 };
+    const parts = {}, timers = [], p = { today: 12, alerts: [], kiosk: { kiosk_running: true, kiosk: { open: true } }, asked: [], saved: [], sizes: [], opened: [], now: 0, scrolled: 0 };
     const get = (id) => { if (!parts[id]) { parts[id] = new Part(id); if (id.endsWith('-page')) parts[id].marks.add('page'); } return parts[id]; }, windowOn = {}, listen = (on) => (type, fn) => (on[type] = on[type] || []).push(fn);
     get('dashboard-page').marks.add('active');
     get('wg-board').clientWidth = width;
@@ -99,7 +99,7 @@ async function dashboard({ layout = LAYOUT, width = 1100, moves = false } = {}) 
             if (options.method === 'PUT') { const sent = JSON.parse(options.body).layout; p.saved.push(sent.map((w) => w.type).join()); p.sizes.push(sent.map((w) => w.size).join()); return { ok: true, status: 200, json: async () => ({ success: true }) }; }
             p.asked.push(url);
             const body = url.endsWith('/layout') ? { layout, standard: LAYOUT, catalogue: { types: TYPES, groups: GROUPS } } : url.includes('server/status') ? p.kiosk
-                : url.endsWith('/api/admin/dashboard') ? { stats: { feedbackToday: p.today, feedbackThisMonth: 100 + p.today } } : url.includes('incidents') ? { incidents: [] } : url.includes('alerts') ? { alerts: [] } : null;
+                : url.endsWith('/api/admin/dashboard') ? { stats: { feedbackToday: p.today, feedbackThisMonth: 100 + p.today } } : url.includes('incidents') ? { incidents: [] } : url.includes('alerts') ? { alerts: p.alerts } : null;
             return { ok: !!body, status: body ? 200 : 500, json: async () => ({ success: !!body, ...body }) };
         }
     });
