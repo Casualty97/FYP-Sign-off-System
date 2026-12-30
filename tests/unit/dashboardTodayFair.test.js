@@ -69,7 +69,8 @@ test('the note stands whole in its card from a window of 320 px on, and always s
         }
     }
     // This month beside it stands whole too
-    const month = await widget(day(12, 9));
+    const month = await widget({ ...day(12, 9), feedbackThisMonth: 812 });
+    assert.match(month(122, 'S', 'month'), /<div class="wg-value is-word">812<\/div>/, 'the number of the month under a smaller size too');
     for (let side = 122; side <= 254; side++) for (const size of ['S', 'M']) {
         const drawn = month(side, size, 'month'), room = size === 'S' ? side - 34 : (2 * side - 18) * 0.42, high = drawn.includes('is-word') ? 30.6 : 40.8;
         assert.match(noteOf(drawn), /^feedback in \w+$/);
