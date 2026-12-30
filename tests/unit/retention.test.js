@@ -539,7 +539,7 @@ test('a photo folder that came back empty: every path stays, the log names the f
     assert.deepEqual(eight.filter((id) => isThere(`photos/Mei_Lin_kiosk_${id}.png`)), []);
     assert.equal(pathsLeft(eight), 0);
     // it came back empty once more: that is news again
-    for (const id of [21, 22, 23, 24, 25, 26, 27, 28, 29]) onlyPhoto(id);
+    for (const id of [21, 22, 23, 24, 25, 26, 27, 28]) onlyPhoto(id); // 9 with number 10, the same number as before
     fs.rmSync(upload('photos-elsewhere'), { recursive: true });
     moveAway();
     assert.equal(ofFolder(await clean()).length, 1);
@@ -615,7 +615,9 @@ test('two expired sign offs that show the same photo: one photo is counted, and 
     onlyPhoto(2, { photo_path: row.photo_path.toUpperCase().replace('PHOTOS/', 'photos/') });
     onlyPhoto(3, { photo_path: path.basename(row.photo_path) });
     if (process.platform !== 'win32') fs.rmSync(upload(db.row('feedback', 2).photo_path), { force: true }); // capitals name another file there
-    assert.match((await clean())[0], /: 1 photo and 3 email addresses/);
+    const lines = await clean();
+    assert.match(lines[0], /: 1 photo and 3 email addresses/);
+    if (process.platform === 'win32') assert.equal(lines.length, 1, 'nobody is told that a photo was missing');
     assert.equal(pathsLeft(process.platform === 'win32' ? [1, 2, 3] : [1, 3]), 0);
 });
 
