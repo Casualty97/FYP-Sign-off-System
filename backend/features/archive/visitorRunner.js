@@ -35,6 +35,7 @@ const STATE_FILE = 'visitor-archive-state.json';
 const ACTIVE_STATUSES = ['running', 'deleting', 'cleaning'];
 const CHUNK_SIZE = 500;
 const RECENT_VISIT_MS = 60 * 1000;
+const HAND_WAIT_MS = 30 * 1000; // somebody waits at the page, and the folder has answered a moment ago (visitorRoutes.js)
 const CHANGED_MESSAGE = 'Some records changed while the archive was being written, so nothing was deleted. Run the archive again.';
 const MISSING_FOLDER_MESSAGE = 'The archive folder is not available. Connect the drive that holds it, then try again.';
 // a run that no server works on any more, by the last status it saved
@@ -228,23 +229,29 @@ function criteriaFromSettings(s, now = new Date()) {
     };
 }
 
-async function prepareTarget(requested, savedFolder, estimatedBytes) {
+// The folder of a run and the names in it. A drive that gives no answer ends this after waitMs. No file of the archive is there
+// yet, so nothing of this try goes on when the drive answers later. The first question wakes a drive that sleeps, because the other
+// folders of the history have 5 seconds each
+async function prepareTarget(requested, savedFolder, estimatedBytes, waitMs) {
     const chosen = typeof requested === 'string' && requested.trim() ? requested.trim() : savedFolder;
-    const problem = await files.folderRealProblem(chosen || '');
-    if (problem) throw httpError(400, problem, 'folder');
     const target = chosen ? path.resolve(chosen) : files.DEFAULT_FOLDER;
-    const gone = await folderTest.goneFolders();
-    let free;
+    const ask = (work) => folderTest.inTime(target, work, waitMs, true);
+    let free, names;
     try {
-        free = await folderTest.prepare(target, gone);
+        const problem = await ask(() => files.folderRealProblem(chosen || ''));
+        if (problem) throw httpError(400, problem, 'folder');
+        const gone = await folderTest.goneFolders();
+        free = await ask((job) => folderTest.prepare(target, gone, job));
         folderTest.note({ folder: target });
+        names = await ask(() => fs.promises.readdir(target));
     } catch (error) {
+        if (error.status || comesBack(error)) throw error;
         folderTest.note({ folder: target, error });
-        throw httpError(400, error.gone ? error.message : `The archive folder cannot be used (${error.code || error.message}).`, 'folder');
+        throw httpError(400, error.gone || error.late ? error.message : `The archive folder cannot be used (${error.code || error.message}).`, 'folder');
     }
     const needed = Math.ceil(estimatedBytes * 1.1) + folderTest.MIN_FREE;
     if (free < needed) throw httpError(400, `Not enough free space in the archive folder: about ${formatSize(needed)} is needed and ${formatSize(free)} is free.`, 'folder');
-    return target;
+    return { target, names };
 }
 
 function setProgress(runId, fields) {
@@ -288,10 +295,10 @@ async function startRun({ trigger, startedBy = null, criteria, deleteAfter, fold
         const lost = selection.lostPhotos;
         if (deleteAfter && lost && req && photosGone === undefined) throw httpError(400, OLD_PAGE);
         if (deleteAfter && lost && photosGone !== undefined && photosGone !== lost) throw httpError(409, `The number of missing photos is ${lost} now${photosGone === null ? '' : `, not ${photosGone}`}. No archive was started and nothing was deleted. Look at this window again, then start.`, 'photos');
-        const target = await prepareTarget(folder, settings.folder, selection.estimatedBytes);
+        const { target, names } = await prepareTarget(folder, settings.folder, selection.estimatedBytes, trigger === 'automatic' ? folderTest.WAIT_MS : HAND_WAIT_MS);
         const startedAt = new Date();
         const used = (await query('SELECT file_name FROM visitor_archives WHERE folder = ? AND file_name IS NOT NULL', [target])).map((r) => r.file_name);
-        const fileName = files.pickArchiveName(target, startedAt, used, await fs.promises.readdir(target));
+        const fileName = files.pickArchiveName(target, startedAt, used, names);
         const c = selection.counts;
         const result = await query('INSERT INTO visitor_archives SET ?', [{
             started_at: startedAt, trigger_type: trigger, started_by: startedBy, status: 'running', stage: 'collecting',

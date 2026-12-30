@@ -15,7 +15,9 @@ const files = require('./visitorFiles');
 const LIMIT_MS = 5000;
 const MB = 1024 * 1024;
 const MIN_FREE = 50 * MB; // a run needs that much besides its own size
-const SILENT = `did not answer within ${LIMIT_MS / 1000} seconds. A drive that was asleep can need a moment, so try again.`;
+const WAIT_MS = 2 * 60 * 1000; // the archive of the timer: nobody waits for it, and a USB drive that sleeps needs up to 10 seconds
+const minutes = (ms) => (ms < 60000 ? `${Math.round(ms / 1000)} seconds` : `${Math.round(ms / 60000)} minute${ms < 90000 ? '' : 's'}`);
+const silentWords = (ms = LIMIT_MS) => `did not answer within ${minutes(ms)}. ${ms < 60000 ? 'A drive that was asleep can need a moment, so try again.' : 'Look whether it is connected and switched on.'}`;
 const formatSize = (bytes) => (bytes < MB ? `${Math.max(1, Math.round(bytes / 1024))} KB` : bytes < 1024 * MB ? `${(bytes / MB).toFixed(1)} MB` : `${(bytes / (1024 * MB)).toFixed(1)} GB`);
 const driveWords = (folder) => (path.dirname(folder) === folder ? `drive ${folder}` : `drive of ${folder}`);
 const AWAY = ['ENOENT', 'ENODEV', 'ENXIO', 'EIO', 'UNKNOWN']; // errors of a drive that is not there
@@ -37,10 +39,11 @@ function laneOf(folder) {
     const drive = files.driveOf(folder), lane = lanes.get(drive);
     return !lane || !lane.stuck || isBeside(folder, lane.at) ? drive : `${drive} 2`;
 }
-async function inTime(folder, work, limit = LIMIT_MS) {
-    const name = laneOf(folder), lane = lanes.get(name) || { last: Promise.resolve(), stuck: false }, job = { began: false, over: false };
+// forRun: an archive has a lane of its own while another folder of its drive hangs, because its folder can be well
+async function inTime(folder, work, limit = LIMIT_MS, forRun = false) {
+    const first = laneOf(folder), name = forRun && lanes.get(first)?.stuck ? `${files.driveOf(folder)} archive` : first, lane = lanes.get(name) || { last: Promise.resolve(), stuck: false }, job = { began: false, over: false };
     // whoever waited behind another folder names that one: his own was not asked
-    const silent = () => Object.assign(new Error(`The ${driveWords(job.began ? folder : lane.at)} ${SILENT}`), { late: true, began: job.began });
+    const silent = () => Object.assign(new Error(`The ${driveWords(job.began ? folder : lane.at)} ${silentWords(job.began ? limit : undefined)}`), { late: true, began: job.began, limit: job.began ? limit : undefined });
     if (lane.stuck) throw silent();
     const others = [...lanes].filter(([, one]) => one.stuck).map(([, one]) => one.at);
     if (others.length > 2) throw Object.assign(new Error(`The server still waits for an answer from ${others.join(', ')}. Try again in a minute.`), { late: true, began: false });
@@ -96,8 +99,8 @@ async function lookTyped(folder) {
 }
 
 // For staff. The code is for the person who looks after the kiosk
-function whyNot(folder, { code = 'no code', message, late, gone, link }) {
-    if (late) return `it ${SILENT}`;
+function whyNot(folder, { code = 'no code', message, late, limit, gone, link }) {
+    if (late) return `it ${silentWords(limit)}`;
     if (gone) return message;
     if (link) return `${link} leads to a folder that is not there any more (${code}). Connect its drive or put that folder back, or choose another folder.`;
     if (code === 'EBUSY') return `another program has this folder or a file in it open (${code}). Close it and try again, or choose another folder.`;
@@ -216,5 +219,5 @@ async function filesThere(list) {
 }
 const folderThere = (folder, limit) => inTime(folder, () => files.pathExists(folder), limit);
 
-module.exports = { MIN_FREE, formatSize, inTime, goneFolders, prepare, look, lookTyped, tryFolder, note, savedReport, filesThere, folderThere, isBeside };
+module.exports = { LIMIT_MS, WAIT_MS, MIN_FREE, formatSize, inTime, minutes, goneFolders, prepare, look, lookTyped, tryFolder, note, savedReport, filesThere, folderThere, isBeside };
 // <Jun Kai end>
