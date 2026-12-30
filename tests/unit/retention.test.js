@@ -178,12 +178,21 @@ test('a photo in the right folder goes, in whatever form its path is stored, and
     fs.writeFileSync(path.join(outside, 'uploads/photos/a7.png'), 'a file outside');
     forms.forEach((stored, n) => { fs.writeFileSync(upload(`photos/a${n + 1}.png`), 'photo'); db.add('users', { id: n + 1, name: 'Mei' }); db.add('feedback', { id: n + 1, user_id: n + 1, data_retention: 'temporary', created_at: daysAgo(30), metadata: null, photo_path: stored, processed_photo_path: null }); });
     db.add('users', { id: 7, name: 'Mei' });
-    db.add('feedback', { id: 7, user_id: 7, data_retention: 'temporary', created_at: daysAgo(30), metadata: null, photo_path: path.join(outside, 'uploads/photos/a7.png'), processed_photo_path: null });
+    db.add('feedback', { id: 7, user_id: 7, data_retention: 'temporary', created_at: daysAgo(30), metadata: null, photo_path: path.relative(paths.UPLOADS, path.join(outside, 'uploads/photos/a7.png')), processed_photo_path: null });
     const lines = await clean();
     assert.deepEqual([fs.readdirSync(upload('photos')), forms.map((stored, n) => db.row('feedback', n + 1).photo_path)], [[], forms.map(() => null)]);
     assert.equal(fs.existsSync(path.join(outside, 'uploads/photos/a7.png')), true);
     assert.match(lines.join('\n'), /6 photos of expired sign offs cleared[\s\S]*1 photo could not be deleted \(outside the uploads folder\)\..*Feedback id 7$/);
     assert.ok(db.row('feedback', 7).photo_path);
+});
+
+test('a photo on another PC is told without asking its disk, because that can hang', async (t) => {
+    signOff(1, { photo_path: null, processed_photo_path: null });
+    db.add('feedback', { id: 2, user_id: 1, data_retention: 'temporary', created_at: daysAgo(30), metadata: null, photo_path: '\\\\other-pc\\share\\photos\\b.png', processed_photo_path: null });
+    const asked = [], lstat = fs.promises.lstat;
+    t.mock.method(fs.promises, 'lstat', (file) => { asked.push(file); return lstat(file); });
+    assert.match((await clean()).join('\n'), /1 photo could not be deleted \(outside the uploads folder\)/);
+    assert.ok(asked.length > 0 && asked.every((file) => file.startsWith(paths.UPLOADS)), asked.join());
 });
 
 test('a photo under a path of another form stays while another sign off shows it, and its missing file is looked for like any other', async () => {
