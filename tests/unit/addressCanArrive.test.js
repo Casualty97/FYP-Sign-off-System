@@ -85,6 +85,15 @@ test('the pattern of Kiosk Settings still counts, also one that cannot be read',
     }
 });
 
+test('an address that is stored already gets no email either, and the passport does not look for it', async () => {
+    const { create, request } = require('./helpers/kioskRoutes'), kiosk = create();
+    const service = require('../../backend/features/email/service'), kept = [], keep = { sendMail: async (mail) => { kept.push(mail.to); return { accepted: [mail.to], rejected: [] }; } };
+    for (const [address, why] of [['siti@gmail..com', 'own'], ['na,me@gmail.com', 'own'], ['siti@gmail.com', undefined]]) assert.equal((await service.sendThankYouEmail('Siti', address, null, 'x', { previewTransport: keep })).why, why, address);
+    assert.deepEqual(kept, ['siti@gmail.com']);
+    for (const [email, status] of [['siti@gmail..com', 400], ['siti@gmail.com', 200]]) assert.equal((await request(kiosk, 'POST', '/api/feedback/visitor-passport', { body: { email } })).status, status, email);
+    kiosk.remove();
+});
+
 test('what is no text is no address', () => {
     for (const odd of [undefined, null, '', ' ', 0, 7, {}, [], '@', '.', '<>', '<@>', '@.', 'a@', '@b']) assert.equal(canArrive(odd), false, JSON.stringify(odd));
 });

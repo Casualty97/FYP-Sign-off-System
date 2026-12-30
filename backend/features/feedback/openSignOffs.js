@@ -64,10 +64,10 @@ function savedWith(mark, userData) {
     return entry && entry.words === signOffOf(userData) ? entry : null;
 }
 
-// The sign off that this visit has saved already. Without an email and a name only the same words can say that it is the same visitor
+// The sign off that this visit has saved already
 function savedIn(visitMark, userData) {
-    const entry = visits.get(visitMark), visitor = visitorOf(userData);
-    return entry && entry.visitor === visitor && (visitor || entry.words === signOffOf(userData)) ? entry : null;
+    const entry = visits.get(visitMark);
+    return entry && entry.visitor === visitorOf(userData) ? entry : null;
 }
 
 // Is this what the record of the first one holds? record: its metadata. A picture that cannot be read shows nothing
@@ -114,6 +114,7 @@ async function askAgain(userData, mark, get, { visitMark, theme } = {}) {
     if (before) {
         const [answer, record] = await new Promise((resolve) => { get(STILL_SQL, [before.commit.feedbackId], (error, row) => resolve(error ? [null] : String(row?.metadata).includes(before.saveId) ? ['saved', row.metadata] : ['not-saved'])); });
         const same = Boolean(again) || (answer === 'saved' && sameAs(record, before, userData, theme));
+        // without an email and a name only the same words and picture say that it is the same visitor
         if (answer !== 'not-saved' && (same || before.visitor)) return { entry: before, before, answer, same };
         if (answer === 'not-saved') forget(before);
     }

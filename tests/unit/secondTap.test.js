@@ -403,12 +403,14 @@ function photo(kiosk, content) {
 }
 test('another picture or another frame after Back is a change, and the same picture under a new name is none', async () => {
     const looks = { captureMode: 'photo', selectedFaceAccessory: 'none', beautyFilterStrength: 'medium' };
-    for (const [content, change, same] of [['one', {}, true], ['two', {}, false], ['one', { theme: 'ocean' }, false], ['one', { selectedFaceAccessory: 'cap' }, false], ['one', { beautyFilterStrength: 'off' }, false], ['one', { captureMode: 'boomerang' }, false], ['gone', {}, false]]) {
+    for (const [content, change, same] of [['one', {}, true], ['two', {}, false], ['one', { theme: 'ocean' }, false], ['one', { selectedFaceAccessory: 'cap' }, false], ['one', { beautyFilterStrength: 'off' }, false], ['one', { captureMode: 'boomerang' }, false], ['gone', {}, false], ['both gone', {}, false]]) {
         const kiosk = open(), visitMark = newMark(), send = (photoId, more = {}) => tap(kiosk, newMark(), { visitMark, theme: 'nature', photoSkipped: false, photoId, ...looks, ...more });
         const first = photo(kiosk, 'one');
         assert.equal((await send(first)).status, 200);
         if (content === 'gone') fs.rmSync(path.join(kiosk.uploads, 'photos', first)); // a picture that cannot be read shows nothing
-        const again = await send(photo(kiosk, content === 'gone' ? 'one' : content), change);
+        const next = photo(kiosk, /gone/.test(content) ? 'one' : content);
+        if (content === 'both gone') for (const name of [first, next]) fs.rmSync(path.join(kiosk.uploads, 'photos', name));
+        const again = await send(next, change);
         if (same) assert.deepEqual([again.status, again.body.data.visitorNumber], [200, 1]); else savedFirst(again, JSON.stringify([content, change]));
         assert.deepEqual(counts(kiosk), [1, 1, 1]);
     }
@@ -468,6 +470,11 @@ test('a visit leaves nothing behind when its entry goes', () => {
     for (let i = 0; i < 1001; i++) { from.push({ visitMark: newMark() }); openSignOffs.keep({ name: 'V' + i }, newMark(), { feedbackId: 1000 + i }, from[i]); }
     const known = (i) => Boolean(openSignOffs.firstTry({ name: 'V' + i }, null, newMark(), from[i]));
     assert.deepEqual([known(0), known(1), known(1000)], [false, true, true]);
+    // somebody else went on with the page of the first one: the end of the first entry leaves the newer one
+    from[1000] = from[1];
+    openSignOffs.keep({ name: 'V1000' }, newMark(), { feedbackId: 3000 }, from[1]);
+    openSignOffs.keep({ name: 'V2000' }, newMark(), { feedbackId: 3001 }, { visitMark: newMark() });
+    assert.deepEqual([known(1), known(1000)], [false, true]);
 });
 
 test('the marks are written nowhere, and the recorder does not matter', async () => {

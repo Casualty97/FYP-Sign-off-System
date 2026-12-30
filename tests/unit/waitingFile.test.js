@@ -33,7 +33,7 @@ function openPlace(server = 'main') {
             place.inserts++;
             return [];
         }
-        if (/^SELECT 1 FROM submission_traces WHERE feedback_id = \?/.test(sql)) return rows.filter((row) => row.feedbackId === params[0] && row.at >= ms(params[1]));
+        if (/^SELECT 1 FROM submission_traces WHERE feedback_id = \? AND received_at >= \? LIMIT 1$/.test(sql)) return rows.filter((row) => row.feedbackId === params[0] && row.at >= ms(params[1]));
         if (/OR outcome = 'saved_late'\) LIMIT 1$/.test(sql)) return rows.filter((row) => row.server === params[0] && row.at === ms(params[1]) && (row.outcome === 'saved_late' || (!row.feedbackId && [row.outcome, row.lineMs, row.gateMs, row.saveMs, row.replyMs].every((value, i) => value === params[i + 2]))));
         if (/^SELECT 1 FROM submission_traces WHERE feedback_id IS NULL/.test(sql)) return rows.filter((row) => !row.feedbackId && row.server === params[0] && row.at === ms(params[1]) && row.outcome === params[2] && row.lineMs === params[3]);
         if (/^DELETE FROM submission_traces WHERE feedback_id IS NULL AND outcome = 'client_gone'/.test(sql)) {
@@ -89,7 +89,8 @@ test('the database is away, the server is killed and starts again: every try is 
     await first.try(3, 'saved', 41);
     await first.try(4, 'gone');
     await first.try(5, 'unknown'); // its save is still looked for
-    await first.tell('email', { n: 3 });
+    await until(() => place.saved().length === 5);
+    await first.tell('email', { n: 3 }); // after the file was written
     await until(() => place.saved().length === 5 && place.saved().some((row) => row.emailState === 'failed'));
     const text = fs.readFileSync(place.file, 'utf8');
     assert.doesNotMatch(text, /zebra|quokka|example|10\.1\.2\.3|0{20}/i, 'no name, no address, no answer and no mark');
@@ -182,7 +183,7 @@ test('a visitor whose screen left and whose save ended later is one sign off, ho
     }));
 });
 
-test('a server that ends by itself writes what waits, and one that MySQL never answers does too', async () => {
+test('a server that ends by itself writes what waits, and so does one that MySQL never answers or whose save is looked for', async () => {
     const place = openPlace();
     place.down = true;
     const first = await place.start();
@@ -191,10 +192,13 @@ test('a server that ends by itself writes what waits, and one that MySQL never a
     await first.gone;
     place.silent = true;
     const second = await place.start();
-    await second.try(2);
-    await until(() => place.saved().length === 2);
+    for (const [n, kind] of [[2, 'error'], [3, 'unknown']]) {
+        await wait(700); // nothing else is written then
+        await second.try(n, kind);
+        await until(() => place.saved().length === n);
+    }
     await second.kill();
-    assert.deepEqual(await place.settle(), [1, 2]);
+    assert.deepEqual(await place.settle(), [1, 2, 3]);
 });
 
 test('with the database there no file is made', async () => {
@@ -246,8 +250,8 @@ test('a damaged file, one that another program holds and a full disk never stop 
     const damaged = openPlace();
     fs.writeFileSync(damaged.file, '{"rows":[{"rec');
     const run = await damaged.start();
+    await until(() => !fs.existsSync(damaged.file)); // so it is told once and not at every start
     await run.try(1);
-    await until(() => !fs.existsSync(damaged.file));
     assert.deepEqual([damaged.tries(), (await run.tell('count')).warnings.length], [[1], 1]);
     await run.kill();
 
@@ -268,15 +272,15 @@ test('a damaged file, one that another program holds and a full disk never stop 
     assert.deepEqual(await held.settle(), [1, 2]);
 
     const full = openPlace();
-    full.down = true;
+    full.silent = true; // so no try that ends writes the file
     const last = await full.start();
     await last.tell('refuse', { on: true });
     for (let n = 1; n <= 30; n++) await last.try(n);
-    await wait(900);
+    await until(async () => (await last.tell('count')).refused === 2); // it is tried again after 5 s
     const { waiting, warnings } = await last.tell('count');
     assert.deepEqual([waiting, warnings.filter((line) => /could not be written \(ENOSPC\)/.test(line)).length, fs.readdirSync(full.dir)], [30, 1, []]);
     await last.tell('refuse', { on: false });
-    await until(() => full.saved().length === 30); // it is tried again
+    await until(() => full.saved().length === 30);
     await last.kill();
     assert.equal((await full.settle()).length, 30);
 });

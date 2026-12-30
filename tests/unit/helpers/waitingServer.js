@@ -51,13 +51,14 @@ const STEPS = {
     email({ n }) { traces.get(n).mark('email_start'); clock += 40; traces.get(n).mark('email_done', { success: false, why: 'login' }); },
     die({ at }) { DIE[at](); },
     held({ times }) { let left = times; fs.readFileSync = (file, ...rest) => { if (String(file).startsWith(dir) && left-- > 0) throw Object.assign(new Error('held'), { code: 'EBUSY' }); return real.readFileSync(file, ...rest); }; },
-    refuse({ on }) { fs.renameSync = on ? () => { throw Object.assign(new Error('full'), { code: 'ENOSPC' }); } : real.renameSync; },
+    refuse({ on }) { fs.renameSync = on ? () => { refused++; throw Object.assign(new Error('full'), { code: 'ENOSPC' }); } : real.renameSync; },
     open() { traceStore.keepOnDisk(server, { dir }); },
     async again() { await traceStore.tryAgain(); },
-    count() { return { waiting: traceStore.unrecorded(0, Infinity), warnings }; },
+    count() { return { waiting: traceStore.unrecorded(0, Infinity), warnings, refused }; },
     exit() { process.exit(0); }
 };
 const warnings = [];
+let refused = 0;
 for (const kind of ['log', 'warn', 'error']) console[kind] = (...words) => warnings.push(words.join(' '));
 
 process.on('message', async (message) => {
