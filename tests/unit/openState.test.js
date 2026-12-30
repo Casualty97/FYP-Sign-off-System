@@ -36,7 +36,7 @@ test('not opened yet today: only when it is sure for the whole day since midnigh
     const first = new Date(Math.floor((NOW.getTime() + 8 * 3600000) / 86400000) * 86400000 - 8 * 3600000); // midnight in Singapore
     const time = (ms) => { const d = new Date(first.getTime() + ms); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); };
     const HOUR = 3600000, day = policy({ start_time: time(9 * HOUR), end_time: time(18 * HOUR) });
-    const said = (ms, over = {}) => openState.notOpenedYet({ now: new Date(first.getTime() + ms), env: {}, readMode: () => 'auto', readPolicies: () => [day], readClosed: () => null, readEvents: () => [], ...over });
+    const said = (ms, over = {}) => openState.notOpenedYet({ now: new Date(first.getTime() + ms), env: {}, readMode: () => 'auto', readPolicies: () => [day], readClosed: () => null, readEvents: () => [], readSaved: () => null, ...over });
     assert.deepEqual([0, 60000, 8 * HOUR, 9 * HOUR - 1, 9 * HOUR, 12 * HOUR, 19 * HOUR].map((ms) => said(ms)), [true, true, true, true, false, false, false]);
     // no hours decide: open
     assert.deepEqual([said(HOUR, { readPolicies: () => [] }), said(HOUR, { env: { KIOSK_AUTOMATION: 'dry-run' } }), said(HOUR, { readMode: () => 'manual' }), said(HOUR, { readMode: () => 'unknown' })], [false, false, false, false]);
@@ -45,6 +45,9 @@ test('not opened yet today: only when it is sure for the whole day since midnigh
     for (const type of ['on', 'opened', 'closed', 'mode']) assert.deepEqual([said(8 * HOUR, event(type, HOUR)), said(8 * HOUR, event(type, 0)), said(8 * HOUR, event(type, -1))], [false, false, true], type);
     assert.equal(said(8 * HOUR, event('start-ok', HOUR)), true, 'the kiosk server started, the page stayed closed');
     assert.equal(said(8 * HOUR, { readEvents: () => [{ type: 'mode', at: 'x' }] }), false, 'a time that cannot be read');
+    // the server was started again in the open hours, which writes no line, and the policies were saved after closing: nobody can know
+    const saved = (ms) => ({ readSaved: () => new Date(first.getTime() + ms).toLocaleString('sv-SE') });
+    assert.deepEqual([said(8 * HOUR, saved(HOUR)), said(8 * HOUR, saved(-60000))], [false, true]);
     // closed by hand: since before midnight, or only since this morning
     const byHand = (ms) => ({ readMode: () => 'manual', readClosed: () => ({ by: 'x', at: new Date(first.getTime() + ms).toISOString() }) });
     assert.deepEqual([said(12 * HOUR, byHand(-1)), said(12 * HOUR, byHand(8 * HOUR)), said(12 * HOUR, { readMode: () => 'manual', readClosed: () => ({ by: 'x' }) })], [true, false, false]);

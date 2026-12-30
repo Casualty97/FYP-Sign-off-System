@@ -59,16 +59,16 @@ function current(nowMs = Date.now()) {
 }
 
 // True only when it is sure that the kiosk page was closed the whole day until now (from midnight in Singapore), for the
-// Dashboard: closed by hand since before midnight, or no policy opened it. A change of the mode or the policies today that
-// opened or closed the page leaves it open, because the policies of now do not say what it was before
-function notOpenedYet({ now = new Date(), readEvents = () => control.readAutomation().events, readClosed = () => control.readModeConfig().kioskClosed, ...deps } = {}) {
+// Dashboard: closed by hand since before midnight, or no policy opened it. After a change of the mode or a save of the policies
+// today it says nothing, because the policies of now do not say what the page was before
+function notOpenedYet({ now = new Date(), readEvents = () => control.readAutomation().events, readSaved = () => control.readSchedulesConfig().last_updated, readClosed = () => control.readModeConfig().kioskClosed, ...deps } = {}) {
     try {
         const midnight = new Date(Math.floor((now.getTime() + 8 * 3600000) / 86400000) * 86400000 - 8 * 3600000);
         const today = (at) => !(new Date(at) < midnight); // a time that cannot be read counts as today
         const state = work({ now, readClosed, ...deps });
         if (state.open || readEvents().some((event) => ['on', 'opened', 'closed', 'mode'].includes(event.type) && today(event.at))) return false;
         if (state.byAdmin) return !today(readClosed().at);
-        return !policies.timeline(policiesInForce(deps), midnight, now).some((part) => part.on);
+        return !today(readSaved()) && !policies.timeline(policiesInForce(deps), midnight, now).some((part) => part.on);
     } catch { return false; }
 }
 
