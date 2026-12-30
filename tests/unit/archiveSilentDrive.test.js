@@ -70,7 +70,6 @@ function clock(t) {
 
 const OLD = new Date('2020-06-10T03:00:00Z');
 const DAILY = { ...settings.DEFAULTS.automatic, enabled: true, frequency: 'daily', enabledAt: '2026-01-01T00:00:00.000Z' };
-const STATE = () => at('data', 'visitor-archive-state.json');
 const hour = (h, m = 0) => new Date(Date.UTC(2026, 11, 24, h, m));
 const auto = () => runner.readAutomationState();
 const idle = async () => { await until(() => !runner.isBusy()); await turns(); };
@@ -153,5 +152,122 @@ test('a drive that hangs later, after its first answers, ends the wait too, and 
         t.mock.timers.reset();
         t.mock.restoreAll();
     }
+});
+
+const ENDED = /^The archive was ended, because the drive of .+hung gave no answer for 5 minutes\. Nothing was archived or deleted\. Look whether the drive is connected and switched on, then archive again\.$/;
+const OWES = /^The drive of .+hung still owes an answer from the archive of .+\. The server may still be writing there, so it starts no other archive\./;
+
+test('the drive hangs while the zip is written: the run ends with its reason, no second archive starts beside the write, and all works after it', async (t) => {
+    await fresh();
+    const drive = hang(t, HUNG, { names: [], writes: true }), pass = clock(t);
+    const first = scheduler.tick(hour(4));
+    await until(() => drive.held());
+    await first;
+    await pass(4 * 60 * 1000);
+    assert.equal(runs()[0].status, 'running', 'a slow stick has 5 minutes for each piece');
+    await pass(2 * 60 * 1000);
+    const [run] = runs();
+    assert.deepEqual([run.status, run.file_state, left(), ENDED.test(run.error_message)], ['failed', leftFiles.LEFT, 2, true], run.error_message);
+    assert.deepEqual([auto().lastAutomaticResult.status, auto().failingSince !== null], ['failed', true]);
+    // the write can still happen, so nothing else is written, also not into another folder, and the answer says why
+    assert.equal(runner.isBusy(), true);
+    await assert.rejects(start(), { status: 503, message: OWES });
+    // the timer goes on meanwhile: it deletes old files of other drives
+    fs.writeFileSync(path.join(WELL, 'old.zip'), 'zip');
+    db.add('visitor_archives', { id: 90, status: 'done', stage: 'finished', started_at: '2020-01-01 00:00:00', finished_at: '2020-01-01 00:00:00', folder: WELL, file_name: 'old.zip', file_state: 'present' });
+    settings.write({ ...settings.read(), keepFiles: { amount: 1, unit: 'years' } });
+    const second = scheduler.tick(hour(4, 15));
+    await pass(1000);
+    await second;
+    assert.equal(fs.existsSync(path.join(WELL, 'old.zip')), false);
+    assert.equal(runs().length, 2, 'and starts no archive');
+    // the drive answers: the unfinished file goes, no finished one comes out of it, and the next archive works
+    await drive.end();
+    await pass(1000);
+    await idle();
+    const mine = runs().find((one) => one.id === run.id);
+    assert.deepEqual([zips(HUNG), mine.status, mine.file_state, left()], [[], 'failed', 'none', 2]);
+    await start(HUNG);
+    await pass(1000);
+    await idle();
+    assert.deepEqual([runs().at(-1).status, left(), zips(HUNG)], ['done', 0, ['zip']]);
+});
+
+test('the drive hangs at another step of the run: it ends with the reason, and nothing was deleted', async (t) => {
+    const real = { place: leftFiles.placeOf, check: archive('visitorWriter').verifyArchive };
+    for (const [step, file_state, busy] of [['place', 'none', false], ['check', leftFiles.LEFT, false], ['rename', leftFiles.LEFT, true]]) {
+        await fresh();
+        const pass = clock(t);
+        let go, asked = false;
+        const wait = () => new Promise((resolve) => { asked = true; go = resolve; });
+        if (step === 'place') t.mock.method(leftFiles, 'placeOf', async (...all) => { if (!asked) await wait(); return real.place(...all); });
+        if (step === 'check') t.mock.method(archive('visitorWriter'), 'verifyArchive', async (...all) => { if (!asked) await wait(); return real.check(...all); });
+        if (step === 'rename') { const { rename } = fs.promises; t.mock.method(fs.promises, 'rename', async (...all) => { if (!asked) await wait(); return rename(...all); }); }
+        await start(HUNG);
+        await pass(1000);
+        await until(() => asked);
+        await pass(6 * 60 * 1000);
+        const [run] = runs();
+        assert.deepEqual([run.status, run.file_state, runner.isBusy(), left(), ENDED.test(run.error_message)], ['failed', file_state, busy, 2, true], `${step}: ${run.error_message}`);
+        if (busy) await assert.rejects(start(), { status: 503, message: OWES });
+        go();
+        await pass(1000);
+        await idle();
+        await until(() => runs()[0].file_state === 'none');
+        assert.deepEqual([zips(HUNG), left(), runner.stuck()], [[], 2, null], `${step}: its own file goes when the drive answers`);
+        await start(HUNG);
+        await pass(1000);
+        await idle();
+        assert.deepEqual([runs().at(-1).status, left()], ['done', 0], step);
+        t.mock.timers.reset();
+        t.mock.restoreAll();
+    }
+});
+
+test('after a restart the drive of the run that was cut off hangs: the timer goes on, its row says that a file may be left', async (t) => {
+    await fresh();
+    fs.writeFileSync(path.join(HUNG, 'cut.zip.partial'), 'names');
+    db.add('visitor_archives', { id: 7, status: 'running', stage: 'writing', trigger_type: 'automatic', started_at: '2026-12-24 03:00:00', folder: HUNG, file_name: 'cut.zip', delete_records: 1 });
+    settings.write({ ...settings.read(), folder: WELL });
+    const drive = hang(t, HUNG, { names: ['rm'] }), pass = clock(t);
+    const first = scheduler.tick(hour(4));
+    await pass(6000); // the server looks twice whether another one works on it
+    await until(() => drive.held());
+    await pass(6 * 60 * 1000);
+    await first;
+    await pass(1000);
+    await idle();
+    const [cut, next] = runs();
+    assert.deepEqual([cut.status, cut.file_state, next && next.status, left()], ['interrupted', leftFiles.LEFT, 'done', 0], 'and the archive that is due comes, into its own folder');
+    await drive.end();
+});
+
+test('an old file whose drive hangs in the middle of the delete holds up neither the timer nor the next file', async (t) => {
+    await fresh(WELL);
+    db.exec('DELETE FROM feedback; DELETE FROM users');
+    for (const [id, folder] of [[1, HUNG], [2, WELL]]) {
+        fs.writeFileSync(path.join(folder, `${id}.zip`), 'zip');
+        db.add('visitor_archives', { id, status: 'done', stage: 'finished', started_at: '2020-01-01 00:00:00', finished_at: '2020-01-01 00:00:00', folder, file_name: `${id}.zip`, file_state: 'present' });
+    }
+    settings.write({ ...settings.read(), keepFiles: { amount: 1, unit: 'years' } });
+    const drive = hang(t, HUNG, { names: ['rm'] }), pass = clock(t), first = scheduler.tick(hour(4));
+    await until(() => drive.held());
+    await pass(61000);
+    assert.equal(await isWaiting(first), false);
+    assert.deepEqual([runs().map((run) => run.file_state), fs.existsSync(path.join(WELL, '2.zip'))], [['present', 'expired'], false], 'the first one is not called deleted');
+    await drive.end();
+});
+
+test('a whole file that could not be read after a restart stays, and nothing of it is deleted', async (t) => {
+    await fresh();
+    await start(HUNG, { deleteAfter: false });
+    await idle();
+    const [run] = runs();
+    db.exec(`UPDATE visitor_archives SET status = 'running', stage = 'verifying' WHERE id = ${run.id}`);
+    t.mock.method(archive('finishedFile'), 'readAgain', async () => { throw Object.assign(new Error('x'), { fileLost: 'unread', why: 'its drive did not answer in time' }); });
+    const pass = clock(t), first = runner.ensureRecovered();
+    await pass(6000);
+    await first;
+    assert.deepEqual([runs()[0].status, runs()[0].file_state, zips(HUNG)], ['interrupted', leftFiles.LEFT, ['zip']]);
 });
 // <Jun Kai end>

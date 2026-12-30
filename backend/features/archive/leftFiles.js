@@ -52,12 +52,13 @@ async function look(row) {
 }
 
 // Deletes the files of a run that did not finish. True when it is sure that none is left. sure(): asked when there was
-// nothing to delete, because the files may be on another drive then. zipToo: false when another server may have finished it
-async function clear(row, sure, zipToo = true) {
+// nothing to delete, because the files may be on another drive then. zipToo(): false when another server may have finished it, or when
+// nobody waits for this any more
+async function clear(row, sure, zipToo = () => true) {
     let deleted = false;
     const go = (file) => rm(file).then(() => { deleted = true; }, () => {});
     await go(`${zipOf(row)}.partial`);
-    if (zipToo && await isOwn(row)) {
+    if (zipToo() && await isOwn(row) && zipToo()) {
         await go(zipOf(row));
         await rm(`${zipOf(row)}.sha256`).catch(() => {}); // it holds no visitor data
     }

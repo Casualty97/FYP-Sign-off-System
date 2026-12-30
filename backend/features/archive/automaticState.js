@@ -78,7 +78,7 @@ async function read(now = new Date(), folder = null) {
                 : failingSince && !behind ? ['failed', failingSince, result.error || 'The records were not archived']
                     : saved.damaged ? ['unknown', null, 'The file with the last automatic archive could not be read. The server looks again within 15 minutes.']
                         : unread ? ['unknown', null, 'The database did not answer.']
-                            : overdue ? ['overdue', Number.isNaN(period) ? null : period, 'The server has not begun it. Restart the kiosk server when it stays like this.']
+                            : overdue ? ['overdue', Number.isNaN(period) ? null : period, runner.stuck() || 'The server has not begun it. Restart the kiosk server when it stays like this.']
                                 : [(await folder)?.problem ? 'blocked' : 'waiting', null, ''];
     return {
         enabled: auto.enabled,

@@ -219,5 +219,5 @@ async function filesThere(list) {
 }
 const folderThere = (folder, limit) => inTime(folder, () => files.pathExists(folder), limit);
 
-module.exports = { LIMIT_MS, WAIT_MS, MIN_FREE, formatSize, inTime, minutes, goneFolders, prepare, look, lookTyped, tryFolder, note, savedReport, filesThere, folderThere, isBeside };
+module.exports = { LIMIT_MS, WAIT_MS, timeOf, MIN_FREE, formatSize, inTime, minutes, goneFolders, prepare, look, lookTyped, tryFolder, note, savedReport, filesThere, folderThere, isBeside };
 // <Jun Kai end>

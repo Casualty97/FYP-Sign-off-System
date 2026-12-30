@@ -71,7 +71,7 @@ async function automaticArchive(settings, now) {
 
 // an archive that is due at several looks in a row did not begin: automaticState.js says that it is overdue
 function noteLook(now) {
-    try { automaticState.looked(!runner.isBusy() && schedule.isDue(settingsStore.read().automatic, runner.readAutomationState(), now)); } catch (error) { console.debug(`Visitor archive: ${error.message}`); }
+    try { automaticState.looked((!runner.isBusy() || runner.stuck()) && schedule.isDue(settingsStore.read().automatic, runner.readAutomationState(), now)); } catch (error) { console.debug(`Visitor archive: ${error.message}`); }
 }
 
 async function tick(now = new Date()) {
