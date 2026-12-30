@@ -352,9 +352,10 @@ function createRunner(overrides = {}) {
     const LONGEST_SAVE_MS = 15 * 1000; // a sign off that waits for the database ends by then
     const half = (a, b) => Math.round((a + b) / 2);
     const awayMsOf = (stretches) => stretches.reduce((ms, [from, to]) => ms + to - from, 0);
-    // Part of an outage: only the stretches in left, [[from, to]] in ms. cut: how many failed checks lie in them nobody counted
+    // Part of an outage: only the stretches in left, [[from, to]] in ms. cut: how many failed checks lie in them nobody counted.
+    // folded: the last stretch holds the time of all later ones (databaseWatch.js), so its end is no moment and that of the outage counts
     function partOf(record, left, cut = true) {
-        const since = left[0][0], until = left[left.length - 1][1];
+        const since = left[0][0], until = record.folded ? record.until : left[left.length - 1][1];
         return {
             ...record, since, until, lastFailedAt: Math.min(Math.max(record.lastFailedAt, since), until), cut, stretches: left,
             times: Math.max(left.length, (record.times || 1) - (record.stretches || left).length + left.length), awayMs: awayMsOf(left)
@@ -399,7 +400,8 @@ function createRunner(overrides = {}) {
         }
         const worked = [...saved, ...state.checks.filter((check) => check.answered).map((check) => check.at)].sort((a, b) => a - b);
         const stretches = record.stretches || [[since, until]];
-        const pieces = stretches.map(([from, to]) => {
+        const pieces = stretches.map(([from, to], nr) => {
+            if (record.folded && nr === stretches.length - 1) return [[from, to]]; // no answer can be placed in it
             const failed = to < until ? to - LAST_ASK_MS : record.lastFailedAt, inIt = worked.filter((at) => at > from && at < to);
             const end = inIt.find((at) => at + 1000 > failed) ?? to, before = inIt.filter((at) => at + 1000 <= failed); // created_at has whole seconds
             return [from, ...before.map((at) => at + 1000)].map((at, i) => [at, before[i] ?? end]);

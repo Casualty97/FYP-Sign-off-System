@@ -325,7 +325,7 @@ test('a database that comes and goes: a "Fault" email an hour, and one last emai
     });
 });
 
-test('a database that is away at every regular check for 10 minutes and for 4 hours: one "Fault" email and a last one, each with the real beginning', async () => {
+test('a database that is away at every regular check for 10 minutes and for 4 hours: one "Fault" email, a last one with the real beginning, and an incident with the whole length', async () => {
     for (const [minutes, until, length] of [[10, '9:18 am', '10 minutes'], [240, '1:08 pm', '4 hours']]) {
         await play({}, async (k) => {
             const from = 55000, end = from + minutes * MINUTE; // 6 seconds away and 4 seconds back, from 5 seconds before a check on
@@ -333,6 +333,8 @@ test('a database that is away at every regular check for 10 minutes and for 4 ho
             assert.deepEqual(k.w.sent.map((m) => m.subject), [FAULT, `${BACK} (it was down from ${day('9:08 am')})`], `${minutes} minutes`);
             assert.match(k.w.sent[0].lines[1], /has not reached the MySQL database since 23 Dec 2026, 9:08 am /);
             assert.equal(k.w.sent[1].lines[1], `It was not answering from ${day('9:08 am')} to ${day(until)} (Singapore time), ${length}.`);
+            const rows = await k.store.list({ status: 'all' });
+            assert.deepEqual(rows.map((row) => [row.title, row.status, row.evidence.times > minutes * 5.7]), [[`Database came and went for ${length}`, 'resolved', true]]);
         });
     }
 });

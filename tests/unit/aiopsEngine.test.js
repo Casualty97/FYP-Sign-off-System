@@ -853,6 +853,18 @@ test('a restart while the database comes and goes keeps the times that were seen
         assert.equal(row.evidence.pathFailures, 1, 'the new server has no list of those checks');
         assert.doesNotMatch(row.explanation, /answered for a minute/, 'no server was there to see that');
         assert.deepEqual(again.mails.filter((m) => m[0] === 'back').length, 1);
+        // one that went on for hours: its last stretch holds the time of all later ones, so its end is no moment (databaseWatch.js)
+        const long = withOutage({ outage: () => createOutage({ file: long.file }) });
+        t.after(long.s.cleanup);
+        long.file = long.s.outageFile;
+        await long.s.minutes(6);
+        const t1 = long.s.now() - 3 * HOUR;
+        createOutage({ file: long.file }).goes({ ...going, since: t1 + 5000, folded: true, times: 1000, stretches: [[t1 + 5000, t1 + 45000], [t1 + 85000, t1 + HOUR]], lastFailedAt: t1 + 2 * HOUR }, t1 + 2 * HOUR + 5000);
+        const next = withOutage({ outage: () => createOutage({ file: long.file }) });
+        t.after(next.s.cleanup);
+        next.s.world.saves = [t1 + 20000, t1 + 30 * MINUTE]; // two sign offs were saved: one in the first time, so that one goes, and one somewhere in between
+        await next.s.minutes(6);
+        assert.deepEqual((await told(next.s)).map((i) => i[2]), ['Database came and went for 119 minutes']);
     });
 });
 

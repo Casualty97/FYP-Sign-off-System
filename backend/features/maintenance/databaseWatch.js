@@ -172,7 +172,7 @@ function createDatabaseWatch({ ask, onDown, onBack, onAnswer = null, now = () =>
         if (more) told[told.length - 1] = [told[told.length - 1][0], told[told.length - 1][1] + more];
         delete rest.began; // a moment of now(), which means nothing outside
         return {
-            ...rest, since: timeOf(state.outage, stretches[0][0]), times: stretches.length, awayMs: Math.round(sum(stretches)), repeats: goes(),
+            ...rest, ...(more ? { folded: true } : {}), since: timeOf(state.outage, stretches[0][0]), times: stretches.length, awayMs: Math.round(sum(stretches)), repeats: goes(),
             stretches: told.map((stretch) => stretch.map((at) => (at === null ? null : timeOf(state.outage, at))))
         };
     }

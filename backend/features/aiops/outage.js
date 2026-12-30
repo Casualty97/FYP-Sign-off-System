@@ -79,10 +79,10 @@ const ranOut = (error) => !!error && error.code === 'ETIMEDOUT';
 const pauseMs = (outage, nowMs, aliveMs) => nowMs - Math.max(outage.lastFailedAt, Number.isFinite(aliveMs) ? aliveMs : -Infinity);
 
 // stretches: [from, to] of each time a database that came and went did not answer (maintenance/databaseWatch.js). cut: nobody saw
-// that it answered for a minute after them
+// that it answered for a minute after them. folded: the last stretch holds the time of all later ones, so its end is no moment
 const cameAndWent = (raw) => (Array.isArray(raw.stretches) && raw.stretches.length
     && raw.stretches.every((s) => Array.isArray(s) && s.every(Number.isFinite) && s[0] <= s[1])
-    ? { cut: true, times: num(raw.times), pathFailures: num(raw.pathFailures), stretches: raw.stretches, awayMs: raw.stretches.reduce((ms, [from, to]) => ms + to - from, 0) } : {});
+    ? { cut: true, times: num(raw.times), pathFailures: num(raw.pathFailures), stretches: raw.stretches, ...(raw.folded === true ? { folded: true } : {}), awayMs: raw.stretches.reduce((ms, [from, to]) => ms + to - from, 0) } : {});
 
 function cleanFinished(raw) {
     const outage = cleanOutage(raw);
@@ -179,7 +179,7 @@ function createOutage({ file = paths.dataFile(FILE_NAME) } = {}) {
     function goes(seen, nowMs) {
         if (!seen && !state.going) return;
         const stretches = seen && seen.stretches.map(([from, to]) => [from, to ?? Math.max(from, nowMs)]);
-        if (seen) state.going = { ...seen, stretches, until: stretches[stretches.length - 1][1], endKnown: true };
+        if (seen) state.going = { ...seen, stretches, until: seen.folded ? seen.lastFailedAt : stretches[stretches.length - 1][1], endKnown: true };
         else delete state.going;
         save();
     }
