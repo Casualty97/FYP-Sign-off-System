@@ -294,7 +294,10 @@ test('a drive that hangs while the whole file is read holds nobody for ever', as
         await assert.rejects(finished.readAgain(written), { fileLost: 'unread', why: 'its drive did not answer in time' }, String(hangs));
         t.mock.restoreAll();
     }
-    await until(() => closed === 1);
+    await until(() => closed === 2); // both files that opened too late are closed
+    // the folder gives no answer, and the file in it can still be opened
+    t.mock.method(fs.promises, 'stat', async () => { throw new Error('EIO: made up'); });
+    await assert.rejects(finished.readAgain({ ...written, sha256: require('node:crypto').createHash('sha256').update('zip').digest('hex') }), { fileLost: 'away' });
 });
 
 test('an archive that keeps the records is as before: the file is not read a second time', async (t) => {

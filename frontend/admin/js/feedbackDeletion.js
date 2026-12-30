@@ -13,8 +13,8 @@ let deleteTurn = 0; // the newest press of a Delete button
 async function archiveCopies(which) {
     try {
         const response = await fetch('/api/admin/visitor-archive/copies', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(which), signal: AbortSignal.timeout(COPIES_MS) });
-        const { success, text } = await response.json();
-        if (success && typeof text === 'string') return text;
+        const { text } = await response.json();
+        if (typeof text === 'string') return text;
     } catch (error) { console.debug('Archive files not checked:', error.message); }
     return 'It could not be checked whether an archive file holds a copy too.';
 }
