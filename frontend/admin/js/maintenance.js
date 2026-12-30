@@ -423,6 +423,7 @@ function mtLocalPaint() {
         if (again) again.focus({ preventScroll: true });
     }
     if (panel && typeof box.setAttribute === 'function') box.setAttribute('aria-label', panel.title);
+    if (box.style) box.style.borderColor = mt.silent ? 'var(--l3-card-edge)' : ''; // the amber edge says that the database does not work now
     box.hidden = !html;
 }
 

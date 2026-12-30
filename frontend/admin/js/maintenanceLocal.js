@@ -495,7 +495,7 @@ const maintenanceLocal = (() => {
                 ...(mode === 'mixed' || db.answers !== false ? [] : [stepPart(db, old)].filter(Boolean)),
                 { key: 'now', head: silent ? 'What the servers showed' : 'What the servers show now', lines: now },
                 savedPart(isObj(local) ? local.preserved : undefined, when, at),
-                { key: 'unread', head: w.unread, list: names.length ? names : [w.none] }
+                { key: 'unread', head: silent ? 'Could not be read then' : w.unread, list: names.length ? names : [w.none] }
             ],
             changes: silent ? [] : changes // they say what can be done now
         };

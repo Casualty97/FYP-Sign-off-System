@@ -806,13 +806,15 @@ test('a server that falls silent while the database was down is not known like i
             assert.doesNotMatch(p.run('mtStepCards().map((c) => c.text).join()'), /reachable/i, `${how}, second ${s}`);
             // the panel tells its last answer as one from before
             assert.match(p.panel(), /The database was not reachable.*The page has no new answer from the server, so nobody knows how the database is now\./);
-            assert.doesNotMatch(p.panel(), /Database not reachable|Your next step|show now|cannot be made now/);
+            assert.equal(p.id('mt-local').style.borderColor, 'var(--l3-card-edge)', 'no amber edge');
+            assert.doesNotMatch(p.panel(), /Database not reachable|Your next step|show now|cannot be made now|until the database is back/);
         }
         assert.ok(since > 60, how + ': ' + since + ' seconds');
         // it answers again and the database is still away: amber with that answer, and never green before
         await serve(p, (url) => (url.includes(LIST) ? 500 : null), away);
         for (let ms = 0; ms < 12000; ms += 100) { await p.pass(100); if (!NO_ANSWER.test(p.head())) assert.deepEqual(page(), AMBER, `${how}, ${ms} ms after`); }
         assert.match(p.panel(), /Database not reachable/);
+        assert.equal(p.id('mt-local').style.borderColor, '');
         await serve(p, undefined, { [LOCAL]: () => local(p.t, true) });
         await p.pass(45000);
         assert.deepEqual([page()[0], p.map('database'), p.panel()], ['ok', 'ok: Running', null], how);
