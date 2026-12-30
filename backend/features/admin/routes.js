@@ -307,6 +307,7 @@ const { normalizeTreeStageMode, normalizeLeafThresholds } = require('../paramete
 const { TREE_STYLES, saveTreeCapture } = require('../parameters/tree2dStyle');
 const { normalizeScreenSize } = require('../parameters/screenSize');
 const dataRetentionCleanup = require('../archive/retention');
+const archiveUpdate = require('../archive/archiveUpdate'); // <Jun Kai/>
 const feedbackAnalysisCacheStore = require('../analysis/cacheStore');
 // <Jun Kai start>
 const deletedCounts = require('../archive/deletedCounts');
@@ -2129,32 +2130,23 @@ router.get('/feedback-insight-summary', auth.requireAuth, async(req, res) => {
 // Get archived feedback (older than 3 months)
 router.get('/archive', auth.requireAuth, auth.requireAdmin, require('./feedbackList').list(true)); // <Jun Kai/> system admins only
 
-// Manually trigger archive status update using configurable archive timing (Done by Caeden)
 // <Jun Kai start>
-// system admins only, like the Parameters page it sits on: it moves feedback off the public screens (it had no login check)
-router.post('/archive/update-status', auth.requireAuth, auth.requireAdmin, (req, res) => {
-// <Jun Kai end>
-    console.debug('Manually updating archive status with configured archive timing...');
-
-    runConfiguredArchive((err, result) => {
-        if (err) {
-            console.error('Error updating archive status:', err);
-            return res.status(500).json({
-                success: false,
-                error: 'Failed to update archive status: ' + err.message
-            });
-        }
-        
-        console.log(`Archive update complete - Archived now: ${result.archivedNow}, Archived total: ${result.archived}, Active: ${result.active}`);
-        res.json({
-            success: true,
-            archived: result.archived,
-            active: result.active,
-            archivedNow: result.archivedNow,
-            archiveAfterDays: result.archiveAfterDays
-        });
-    });
+// The archive update by hand (Kiosk Settings, Auto archive). GET says what would move, for the window of the button. POST moves
+// exactly that and nothing else: shown is what the window said. System admins only, like the page it sits on
+const archiveUpdateFailed = (res, error) => {
+    if (!error.status) console.error('Error updating archive status:', error.message);
+    return res.status(error.status || 500).json({ success: false, changed: error.changed === true, error: error.status ? error.message : `No record was moved: ${error.message}` });
+};
+router.get('/archive/update-status', auth.requireAuth, auth.requireAdmin, (req, res) => {
+    archiveUpdate.look(normalizeArchiveSettings).then((what) => res.json({ success: true, ...what }), (error) => archiveUpdateFailed(res, error));
 });
+router.post('/archive/update-status', auth.requireAuth, auth.requireAdmin, (req, res) => {
+    archiveUpdate.runByHand(normalizeArchiveSettings, req.body?.shown).then((result) => {
+        console.log(`Archive update by hand: ${result.archivedNow} moved to Archived Feedback`);
+        res.json({ success: true, ...result });
+    }, (error) => archiveUpdateFailed(res, error));
+});
+// <Jun Kai end>
 
 // Get archive statistics
 router.get('/archive/stats', auth.requireAuth, auth.requireAdmin, async (req, res) => { // <Jun Kai/> system admins only
@@ -5112,6 +5104,15 @@ router.put('/feedback-analysis-cache-storage', auth.requireAdmin, async (req, re
 // System-wide parameter configuration, including feature toggles and centralized validation rules (DONE BY CAEDEN)
 // Translation, archive timing, and auto-archive helpers added for admin controls. (Done by Caeden)
 
+// <Jun Kai start>
+// A number that decides what is deleted or moved is saved as it was typed or refused, never as another one. An empty field is no 0
+function wholeNumber(value, name, from, to) {
+  const number = typeof value === 'string' && value.trim() ? Number(value) : value;
+  if (Number.isInteger(number) && number >= from && number <= to) return number;
+  throw Object.assign(new Error(`"${name}" has to be a whole number from ${from} to ${to}`), { statusCode: 400 });
+}
+// <Jun Kai end>
+
 function normalizeContentSettings(contentSettings) {
   if (!contentSettings || typeof contentSettings !== 'object') {
     return contentSettings;
@@ -5157,15 +5158,7 @@ function normalizeContentSettings(contentSettings) {
   }
 
   if (Object.prototype.hasOwnProperty.call(normalized, 'temporaryRetentionDays')) {
-    const days = Number(normalized.temporaryRetentionDays);
-
-    if (!Number.isFinite(days) || days < 1 || days > 365) {
-      const error = new Error('Temporary retention duration must be between 1 and 365 days');
-      error.statusCode = 400;
-      throw error;
-    }
-
-    normalized.temporaryRetentionDays = Math.round(days);
+    normalized.temporaryRetentionDays = wholeNumber(normalized.temporaryRetentionDays, 'Temporary retention (days)', 1, 365); // <Jun Kai/>
   }
 
   if (Object.prototype.hasOwnProperty.call(normalized, 'pledgeExamples')) {
@@ -5209,13 +5202,7 @@ function normalizeArchiveSettings(archiveSettings) {
   }
 
   if (Object.prototype.hasOwnProperty.call(normalized, 'keepRecentFeedbackCount')) {
-    const keepRecent = Number(normalized.keepRecentFeedbackCount);
-    if (!Number.isFinite(keepRecent) || keepRecent < 0 || keepRecent > 100000) {
-      const error = new Error('Feedback retention count must be between 0 and 100000');
-      error.statusCode = 400;
-      throw error;
-    }
-    normalized.keepRecentFeedbackCount = Math.floor(keepRecent);
+    normalized.keepRecentFeedbackCount = wholeNumber(normalized.keepRecentFeedbackCount, 'Keep the latest active feedback', 0, 100000); // <Jun Kai/>
   }
 
   return normalized;
@@ -5406,97 +5393,6 @@ function translateToEnglish(text, callback) {
   }).on('error', callback);
 }
 
-function runConfiguredArchive(callback) {
-  const config = parametersConfigStore.readParametersConfig();
-  const archiveSettings = normalizeArchiveSettings(config.archiveSettings || {}) || {};
-  const archiveAfterDays = archiveSettings.archiveAfterDays || 90;
-  const keepRecentFeedbackCount = Number(archiveSettings.keepRecentFeedbackCount || 0);
-
-  const updateQuery = `
-    UPDATE feedback
-    SET archive_status = 'archived'
-    WHERE is_active = 1
-      AND archive_status = 'not_archived'
-      AND created_at < DATE_SUB(NOW(), INTERVAL ${archiveAfterDays} DAY)
-  `;
-
-  db.run(updateQuery, [], function(updateErr) {
-    if (updateErr) {
-      callback(updateErr);
-      return;
-    }
-
-    const archivedNow = this.changes || 0;
-
-    if (keepRecentFeedbackCount > 0) {
-      const countQuery = `
-        SELECT id
-        FROM feedback
-        WHERE is_active = 1
-          AND archive_status = 'not_archived'
-        ORDER BY created_at ASC, id ASC
-      `;
-
-      db.all(countQuery, [], (countErr, rows) => {
-        if (countErr) {
-          callback(countErr);
-          return;
-        }
-
-        const surplus = rows.length - keepRecentFeedbackCount;
-        if (surplus <= 0) {
-          return finalizeArchiveStats(archivedNow, archiveAfterDays, callback);
-        }
-
-        const idsToArchive = rows.slice(0, surplus).map(row => row.id);
-        if (!idsToArchive.length) {
-          return finalizeArchiveStats(archivedNow, archiveAfterDays, callback);
-        }
-
-        const placeholders = idsToArchive.map(() => '?').join(',');
-        const countArchiveQuery = `UPDATE feedback SET archive_status = 'archived' WHERE id IN (${placeholders})`;
-        db.run(countArchiveQuery, idsToArchive, function(countArchiveErr) {
-          if (countArchiveErr) {
-            callback(countArchiveErr);
-            return;
-          }
-
-          finalizeArchiveStats(archivedNow + (this.changes || 0), archiveAfterDays, callback);
-        });
-      });
-      return;
-    }
-
-    finalizeArchiveStats(archivedNow, archiveAfterDays, callback);
-  });
-}
-
-function finalizeArchiveStats(archivedNow, archiveAfterDays, callback) {
-  const archivedCountQuery = 'SELECT COUNT(*) as count FROM feedback WHERE archive_status = "archived" AND is_active = 1';
-  const activeCountQuery = 'SELECT COUNT(*) as count FROM feedback WHERE archive_status = "not_archived" AND is_active = 1';
-
-  db.get(archivedCountQuery, [], (archivedErr, archivedResult) => {
-    if (archivedErr) {
-      callback(archivedErr);
-      return;
-    }
-
-    db.get(activeCountQuery, [], (activeErr, activeResult) => {
-      if (activeErr) {
-        callback(activeErr);
-        return;
-      }
-
-      callback(null, {
-        archiveAfterDays,
-        archivedNow,
-        archived: archivedResult.count,
-        active: activeResult.count
-      });
-    });
-  });
-}
-
 // <Jun Kai start>
 // Auto archive: checked 2 minutes after the server starts and then every 15 minutes, and run once per Singapore day, so
 // a day missed while the PC was off or asleep is caught up at the next check (the old 24-hour interval only counted
@@ -5523,21 +5419,20 @@ function runAutoArchiveIfEnabled(now = new Date()) {
     }
     autoArchiveCheck.startedAt = Date.now();
 
-    runConfiguredArchive((error, result) => {
+    archiveUpdate.runByItself(normalizeArchiveSettings).then((result) => {
       autoArchiveCheck.startedAt = 0;
-      if (error) {
-        console.error('Auto archive failed, tried again at the next check:', error.message);
-        return;
-      }
       try {
         saveAutoArchiveState({ lastRunDay: today, lastRunAt: now.toISOString(), archivedNow: result.archivedNow });
       } catch (stateError) {
         console.error('Auto archive ran, but its last run could not be saved:', stateError.message);
       }
-      console.log(`Auto archive complete: ${result.archivedNow} moved after ${result.archiveAfterDays} days`);
+      console.log(`Auto archive complete: ${result.archivedNow} moved, ${result.keepRecentFeedbackCount ? `the newest ${result.keepRecentFeedbackCount} stay` : `older than ${result.archiveAfterDays} days`}`);
+    }, (error) => {
+      autoArchiveCheck.startedAt = 0;
+      console.error('Auto archive failed, tried again at the next check:', error.message);
     });
   } catch (error) {
-    // a hand-edited setting the page does not offer (for example 7 days) must not stop the server
+    // a file that cannot be read must not stop the server
     autoArchiveCheck.startedAt = 0;
     console.error('Auto archive skipped:', error.message);
   }

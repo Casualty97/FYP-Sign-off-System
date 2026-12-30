@@ -34,6 +34,7 @@ const runner = require('../../backend/features/archive/visitorRunner');
 const scheduler = require('../../backend/features/archive/visitorScheduler');
 const { lostFolders, lostText } = require('../../backend/features/archive/photoFolders');
 const { photosOfDeleted, tryAgain } = require('../../backend/features/archive/photoDelete');
+const { cleanupExpiredData } = require('../../backend/features/archive/retention');
 require('../../backend/core/clockCheck').waitMs = () => 0;
 require('../../backend/features/analysis/cacheStore').purgeTexts = async () => 0;
 test.after(() => db.end());
@@ -311,6 +312,27 @@ test('the automatic archive never answers the question: no zip and no delete at 
     assert.ok(runs.length >= 3 && runs.every((status) => status === 'failed'), JSON.stringify(runs));
     assert.deepEqual([zips(), records()], [0, 12]);
     assert.equal(runner.readAutomationState().lastAutomaticResult.error, `Nothing was archived or deleted. ${QUESTION(12)} ${CONFIRM}`);
+});
+
+test('expired photos of a lost folder keep their paths: they stop no archive, and they count when a missing photo of the archive is judged', async () => {
+    fresh();
+    const temporary = { retention: 'temporary' }, paths = () => db.rows('SELECT id FROM feedback WHERE photo_path IS NOT NULL').length;
+    kiosk(12, { gone: 12, ...temporary });
+    await cleanupExpiredData();
+    assert.equal(paths(), 12);
+    assert.equal((await runner.preview(CRITERIA)).photoQuestion, null);
+    assert.deepEqual(ends(await archive()), ['done', null, 1, 0]);
+    // 5 photos of today and one long term photo that is missing: with the 12 it is clear that the folder is a new one
+    fresh();
+    kiosk(12, { gone: 12, ...temporary });
+    kiosk(6, { gone: 1, from: 100 });
+    await cleanupExpiredData();
+    assert.equal((await runner.preview(CRITERIA)).photoQuestion.photos, 1);
+    // back in their folder they go with the next clean up, and nothing is asked any more
+    for (let id = 1; id <= 12; id++) put(`photos/Mei_${id}.png`);
+    await cleanupExpiredData();
+    assert.deepEqual([paths(), fs.readdirSync(upload('photos')).length], [6, 5]);
+    assert.equal((await runner.preview(CRITERIA)).photoQuestion, null);
 });
 
 test('a kiosk with some missing photos is never asked', async () => {
