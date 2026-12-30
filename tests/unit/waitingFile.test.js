@@ -52,13 +52,14 @@ function openPlace(server = 'main') {
         servers.add(child);
         let id = 0;
         const gone = new Promise((resolve) => child.once('exit', (code) => { servers.delete(child); resolve(code); }));
-        const ready = new Promise((resolve) => child.on('message', (message) => {
+        const ready = new Promise((resolve) => child.on('message', async (message) => {
             if (message.ready) return resolve();
             if (message.did) return waits.get(message.did)(message.result);
             place.asked.push(message.sql);
             if (place.silent) return;
             const rows = place.down ? null : place.answer(message.sql, message.params);
             if (place.killAt && /^INSERT/.test(message.sql) && place.inserts === place.killAt) return child.kill('SIGKILL'); // it is in the table, and nobody hears it
+            if (place.slowMs) await wait(place.slowMs);
             child.send(rows ? { answer: message.ask, rows: rows.length ? [{ 1: 1 }] : [] } : { answer: message.ask, error: 'ECONNREFUSED' }, () => {});
         }));
         await ready;
@@ -227,6 +228,15 @@ test('with the database there no file is made', async () => {
     await wait(900);
     clearInterval(looks);
     assert.deepEqual([place.rows.length, (await run.tell('count')).waiting], [30, 0]);
+    // visitors without a break, and each row takes a moment: at every time some rows are on their way
+    place.slowMs = 60;
+    let made = 0;
+    const watch = setInterval(() => { made += fs.readdirSync(place.dir).length; }, 5);
+    for (let n = 31; n <= 110; n++) { await run.try(n, 'saved', 40 + n); await wait(20); }
+    await until(async () => (await run.tell('count')).waiting === 0);
+    await wait(700);
+    clearInterval(watch);
+    assert.deepEqual([made, place.rows.length], [0, 110], 'a row that is only on its way is not written into a file');
     await run.kill();
 });
 

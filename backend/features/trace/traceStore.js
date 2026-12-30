@@ -188,7 +188,7 @@ function safely(write) {
 // rows that wait in a small file (keepOnDisk), so a restart during an outage does not forget them.
 const AGAIN_MS = 5000;
 const MAX_WAITING = 500;
-const waiting = new Set(); // { at, write, done, tries, busy, note, kept }; write is null while the end of the save is still looked for
+const waiting = new Set(); // { at, since, write, done, tries, busy, note, kept }; write is null while the end of the save is still looked for
 const lost = [];           // when the sign offs came in whose row found no place here, the newest 1000
 let timer = null;
 
@@ -196,7 +196,7 @@ let timer = null;
 // takes the place of one that is not in yet. note: the row is in already, and this only adds to it. kept: { row, late } for the file,
 // at first what is known while the end of the save is still looked for
 function rowFor(receivedAt, first = null) {
-    const entry = { at: receivedAt.getTime(), write: null, done: null, tries: 0, busy: false, note: false, kept: first };
+    const entry = { at: receivedAt.getTime(), since: performance.now(), write: null, done: null, tries: 0, busy: false, note: false, kept: first };
     waiting.add(entry);
     if (first) saveSoon();
     return (write, note = false, kept = null) => new Promise((done) => {
@@ -236,21 +236,23 @@ async function tryAgain() {
     for (const entry of waiting) if (!await tryRow(entry)) return;
 }
 
-// The file of the rows that wait. It is written half a second after a row came or went, so a sign off whose row is in by then costs
-// the disk nothing, and a burst of tries is one write. disk: null in everything that is not a server. read: until the old file could be
+// The file of the rows that wait. A row goes into it when it has waited for half a second, so a sign off whose row is in by then costs
+// the disk nothing, also when many come, and a burst of tries is one write. disk: null in everything that is not a server. read: until the old file could be
 // read, nothing is written over it
 const SAVE_MS = 500;
 let disk = null, read = false, saving = null;
 
 function saveSoon(ms = SAVE_MS) {
     if (!disk || !read || saving) return;
-    saving = setTimeout(saveNow, ms);
+    saving = setTimeout(() => saveNow(), ms);
     saving.unref();
 }
-function saveNow() {
+function saveNow(all = false) {
     clearTimeout(saving);
     saving = null;
-    if (!disk.write([...waiting].filter((entry) => entry.kept && !entry.note).map((entry) => entry.kept))) saveSoon(AGAIN_MS);
+    const now = performance.now(), kept = [...waiting].filter((entry) => entry.kept && !entry.note), due = kept.filter((entry) => all || now - entry.since >= SAVE_MS);
+    if (!disk.write(due.map((entry) => entry.kept))) saveSoon(AGAIN_MS);
+    else if (due.length < kept.length) saveSoon(Math.ceil(SAVE_MS - now + Math.min(...kept.filter((entry) => !due.includes(entry)).map((entry) => entry.since))));
 }
 
 // Called once by a server, before it takes sign offs. The rows of the last run count as waiting at once, and they are written like the
@@ -259,13 +261,13 @@ function keepOnDisk(server, options = {}) {
     if (disk || !tracingOn()) return;
     disk = createWaitingFile({ server, keepDays: KEEP_DAYS, ...options });
     readBack();
-    process.on('exit', () => { if (saving) saveNow(); });
+    process.on('exit', () => { if (saving) saveNow(true); });
 }
 function readBack() {
     const found = disk.read();
     if (!found) return void setTimeout(readBack, AGAIN_MS).unref(); // another program holds the file
     read = true;
-    for (const kept of found) waiting.add({ at: kept.row.receivedAt.getTime(), write: () => store.putBack(kept), done() {}, tries: 1, busy: false, note: false, kept });
+    for (const kept of found) waiting.add({ at: kept.row.receivedAt.getTime(), since: -SAVE_MS, write: () => store.putBack(kept), done() {}, tries: 1, busy: false, note: false, kept });
     saveSoon();
     if (!waiting.size) return;
     timer = timer || setTimeout(tryAgain, AGAIN_MS);
