@@ -372,11 +372,13 @@ router.post('/runs', auth.requireAuth, auth.requireAdmin, async (req, res) => {
         const criteria = parseCriteria(body, settings);
         const deleteAfter = optionalBool(body.deleteAfter, settings.deleteAfterArchive, 'deleteAfter');
         onlySavedFolder(body);
+        const { photosGone = null } = body;
+        if (photosGone !== null && !(Number.isInteger(photosGone) && photosGone > 0)) throw httpError(400, 'photosGone must be the number of photos that was confirmed.', 'photos');
         await checkPassword(req, body.password, 'run');
         // a run waits for its folder as long as it takes, so none is started on a drive that hangs
         const folder = await folderTest.look(settings.folder, true);
         if (folder.problem) throw httpError(400, folder.problem, 'folder');
-        const runId = await runner.startRun({ trigger: 'manual', startedBy: req.session.user.username, criteria, deleteAfter, req });
+        const runId = await runner.startRun({ trigger: 'manual', startedBy: req.session.user.username, criteria, deleteAfter, photosGone, req });
         res.status(202).json({ success: true, runId });
     } catch (error) { fail(res, error, 'run'); }
 });

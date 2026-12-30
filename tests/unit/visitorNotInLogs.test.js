@@ -36,7 +36,7 @@ function answer(sql, params) {
     if (/^DELETE FROM feedback WHERE id IN/.test(s)) return { affectedRows: params.flat().filter((id) => table.delete(id)).length };
     if (listed.length && /information_schema\.tables/i.test(s)) return [{ name: 'it is there' }];
     if (listed.length && /^SELECT[^]* FROM (feedback f\b|users\b|vip_management)/.test(s)) return listed;
-    const asked = s.match(/^SELECT id, (\w+) AS path FROM feedback WHERE id > /);
+    const asked = s.match(/^SELECT id, (\w+) AS path, created_at FROM feedback WHERE id > /);
     if (asked) return [...table.values()].filter((row) => row.id > params[0] && row[asked[1]]).sort((a, b) => a.id - b.id).map((row) => ({ id: row.id, path: row[asked[1]] }));
     return undefined;
 }

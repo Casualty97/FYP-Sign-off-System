@@ -58,7 +58,7 @@ const isKioskPhoto = async (file) => /[\\/](?:photos|processed|lost-found)[\\/][
 async function stillShown(query, wanted) {
     const asked = new Set(wanted.map(({ file }) => sameFile(file))), shown = new Set();
     for (const column of Object.keys(COLUMNS)) {
-        for await (const rows of namedPhotos(query, column)) {
+        for await (const rows of namedPhotos(query, column, wanted.map(({ file }) => file))) {
             for (const { path: stored } of rows) {
                 const { places, outside } = placesOf({ column, path: stored });
                 const mine = [...places, ...(outside ? [outsidePlace(stored).file] : [])].map(sameFile).filter((file) => asked.has(file));

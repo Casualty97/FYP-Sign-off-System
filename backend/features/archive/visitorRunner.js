@@ -17,6 +17,7 @@ const parametersConfigStore = require('../parameters/store');
 const settingsStore = require('./visitorSettings');
 const schedule = require('./visitorSchedule');
 const files = require('./visitorFiles');
+const photoFolders = require('./photoFolders');
 const folderTest = require('./folderTest');
 const writer = require('./visitorWriter');
 const deletedCounts = require('./deletedCounts');
@@ -172,8 +173,15 @@ async function collectRows(criteria, collectedAt) {
 async function collect(criteria, encrypt, collectedAt = new Date()) {
     const raw = await collectRows(criteria, collectedAt);
     const plan = await files.planPhotos(raw.feedback, raw.lostFound, criteria.includePhotos !== false);
+    const { lost, unread } = await photoFolders.lostFolders(query, plan.uncopied);
+    if (unread.length) {
+        const keyOf = ({ id, column }) => `${column}:${id}`, moved = new Set(unread.map(keyOf));
+        plan.missing = plan.missing.filter((photo) => !moved.has(keyOf(photo)));
+        plan.unread.push(...unread);
+    }
     const selection = writer.buildSelection(raw, plan, { encrypt: encrypt ? auth.encryptEmail : null });
     selection.vipLeaves = raw.vipLeaves;
+    selection.lostFolders = lost;
     return selection;
 }
 
@@ -195,6 +203,7 @@ async function preview(criteria) {
         },
         photoBytes: s.photoBytesOnDisk,
         photoProblem: files.unreadText(s.unreadPhotos), // '' or why nothing can be deleted now
+        photoQuestion: s.lostFolders.length ? { text: photoFolders.lostText(s.lostFolders), photos: photoFolders.howMany(s.lostFolders) } : null, // null or what staff have to confirm first
         estimatedBytes: s.estimatedBytes,
         oldest: s.oldest,
         newest: s.newest,
@@ -247,7 +256,8 @@ async function setStage(runId, stage, extra = {}) {
 // Starts a run and returns its id once the history row exists; the work carries on in the background.
 // Throws an error with .status 409 (busy), 503 (the settings file cannot be used) or 400 (nothing to archive, folder
 // problem) before any row is written.
-async function startRun({ trigger, startedBy = null, criteria, deleteAfter, folder, req = null, onFinish = null }) {
+// photosGone: how many missing photos staff confirmed as really gone (photoFolders.js), null when nobody did. Only the window sends it
+async function startRun({ trigger, startedBy = null, criteria, deleteAfter, folder, photosGone = null, req = null, onFinish = null }) {
     if (state.busy) throw httpError(409, 'An archive is already running.');
     const { settings, problem, status = 503 } = settingsStore.forRun();
     if (problem) throw httpError(status, problem);
@@ -270,6 +280,9 @@ async function startRun({ trigger, startedBy = null, criteria, deleteAfter, fold
                 ? 'Nothing to archive: the only records that match these dates are VIP leaves, and VIP leaves stay on the tree.'
                 : 'Nothing to archive: no records match these dates.');
         }
+        // somebody agreed to a number. Photos that went or came back since then were not part of it
+        const lost = photoFolders.howMany(selection.lostFolders);
+        if (deleteAfter && lost && photosGone !== null && photosGone !== lost) throw httpError(409, `The number of missing photos is ${lost} now, not ${photosGone}. No archive was started and nothing was deleted. Look at this window again, then start.`, 'photos');
         const target = await prepareTarget(folder, settings.folder, selection.estimatedBytes);
         const startedAt = new Date();
         const used = (await query('SELECT file_name FROM visitor_archives WHERE folder = ? AND file_name IS NOT NULL', [target])).map((r) => r.file_name);
@@ -286,6 +299,7 @@ async function startRun({ trigger, startedBy = null, criteria, deleteAfter, fold
         state.progress = { runId, stage: 'collecting', processedEntries: 0, totalEntries: 0, processedBytes: 0, totalBytes: 0, startedAt: startedAt.toISOString() };
         const job = {
             runId, trigger, startedBy, criteria, deleteAfter: !!deleteAfter, folder: target, fileName, startedAt, selection, onFinish,
+            confirmed: lost && photosGone === lost ? lost : 0,
             collectedAt, guard: recentGuard(collectedAt),
             // the "Leaves on the tree" setting as it was at the start; a later change only affects later archives
             leaves: { mode: settings.leaves, ...archivedLeaves.countDrawn(selection.records.feedback) },
@@ -303,7 +317,9 @@ async function startRun({ trigger, startedBy = null, criteria, deleteAfter, fold
     }
 }
 
-// An archive that keeps the records is written without the photos that nobody could read, and says so
+// Staff agreed that so many photos have no copy, and the history keeps that
+const goneText = (n) => `The records were deleted, but ${n === 1 ? '1 photo was' : `${n} photos were`} missing and ${n === 1 ? 'has' : 'have'} no copy. That was confirmed before the start.`;
+// An archive that keeps the records is written without the photos that nobody could read or find, and says so
 const withoutPhotos = (unread) => (unread ? `The archive was saved, but not every photo is in the zip. ${unread}` : null);
 const stoppedEarly = (error) => `The records were deleted, but the clean-up stopped early (${error.message}).`;
 
@@ -312,13 +328,16 @@ async function runJob(job) {
     // before the zip, because the automatic archive tries again by itself and would leave a whole zip each time
     const unread = files.unreadText(job.selection.unreadPhotos);
     if (job.deleteAfter && unread) return finishRun(job, 'failed', `${NOTHING_DONE} ${unread}`);
+    // most photos of a folder are missing, so it may be the wrong one. Only a person can say that they are really gone
+    const lost = photoFolders.lostText(job.selection.lostFolders);
+    if (job.deleteAfter && lost && !job.confirmed) return finishRun(job, 'failed', `${NOTHING_DONE} ${lost} ${photoFolders.CONFIRM}`);
     try {
         await writeAndCheck(job);
     } catch (error) {
         const why = error.unread ? `${NOTHING_DONE} ${files.unreadText([error.unread])}` : `The archive could not be written: ${error.message}`;
         return finishRun(job, 'failed', why, { file_state: job.cleared ? 'none' : leftFiles.LEFT });
     }
-    if (!job.deleteAfter) return finishRun(job, 'saved', withoutPhotos(unread));
+    if (!job.deleteAfter) return finishRun(job, 'saved', withoutPhotos(unread || lost));
     let visitorsDeleted;
     try {
         visitorsDeleted = await deleteWithFile(job);
@@ -341,7 +360,7 @@ async function runJob(job) {
         if (comesBack(error)) return endLater(job, error);
         warning = stoppedEarly(error);
     }
-    return finishRun(job, 'done', warning, { visitors_deleted: visitorsDeleted });
+    return finishRun(job, 'done', [job.confirmed && goneText(job.confirmed), warning].filter(Boolean).join(' ') || null, { visitors_deleted: visitorsDeleted });
 }
 
 // write <name>.partial -> check it -> rename -> sidecar; any error removes every file of this run (job.cleared: for sure)
