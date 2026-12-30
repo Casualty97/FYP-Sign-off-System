@@ -7,6 +7,7 @@ const { Transform } = require('stream');
 const { pipeline } = require('stream/promises');
 const zip = require('../../core/zip');
 const files = require('./visitorFiles');
+const { folderOf } = require('./photoPlace');
 const schedule = require('./visitorSchedule');
 
 const FORMAT = 'esg-kiosk-visitor-archive';
@@ -120,12 +121,14 @@ function buildSelection(raw, plan, { encrypt = null } = {}) {
             lostFound: lostFound.length,
             photos: plan.photos.length,
             missingPhotos: plan.missing.length,
+            unreadPhotos: plan.unread.length,
             temporaryTrimmed: plan.temporaryTrimmed + emailsTrimmed
         },
         ids: { feedback: feedback.map((f) => f.id), visitors: visitors.map((v) => v.id), visitorsDeleted, lostFound: lostFound.map((r) => r.id) },
         photos: plan.photos,
         photoSources: plan.sources,
         missingPhotos: plan.missing,
+        unreadPhotos: plan.unread,
         photosOnDisk: plan.onDisk,
         photoBytesOnDisk: plan.onDiskBytes,
         // JSON plus CSV of the records, uncompressed, plus the photos (stored as they are)
@@ -151,7 +154,8 @@ function readmeText(m, leaves = null) {
     const c = m.counts;
     const day = (iso) => (iso ? schedule.toSgtDay(new Date(iso)) : '');
     const count = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
-    let photoLine = `- ${count(c.photos, 'photo')}${c.missingPhotos ? ` (${count(c.missingPhotos, 'photo file')} already missing)` : ''}`;
+    const notHere = [c.missingPhotos && `${count(c.missingPhotos, 'photo file')} already missing`, c.unreadPhotos && `${count(c.unreadPhotos, 'photo file')} could not be read, see unreadPhotos in manifest.json`].filter(Boolean).join(', ');
+    let photoLine = `- ${count(c.photos, 'photo')}${notHere && ` (${notHere})`}`;
     if (!m.photosIncluded) {
         photoLine = m.deleteAfterArchive ? '- No photos: they were not kept in the zip (they were deleted with the records)' : '- No photos: they were not kept in the zip (they stayed on the server with the records)';
     }
@@ -230,12 +234,23 @@ function appendAndWait(archive, source, data) {
     });
 }
 
+const OPEN_TRIES = 3;
+const OPEN_WAIT_MS = 1000;
+// Windows shows a photo that another program holds, for example a virus scanner, but does not open it. So it is asked three times
+async function openPhoto(file) {
+    for (let turn = 1; ; turn++) {
+        try { return await fs.promises.open(file, 'r'); } catch (error) { if (turn === OPEN_TRIES || error.code === 'ENOENT') throw error; }
+        await new Promise((resolve) => setTimeout(resolve, OPEN_WAIT_MS));
+    }
+}
+
 // Streams one photo into the zip through a hash. Archiver only reads more of it when the disk has caught up, so
 // memory holds a few small chunks however big the photos are. Returns its manifest entry { size, sha256 }.
 async function appendPhoto(archive, photo, date, failed) {
-    const unreadable = (error) => new Error(`photo ${photo.entry} could not be read (${error.code || error.message})`);
+    // unread: for the sentence to staff (visitorFiles.js unreadText). A photo that is gone by now has none, the next archive looks again
+    const unreadable = (error) => Object.assign(new Error(`photo ${photo.entry} could not be read (${error.code || error.message})`), error.code !== 'ENOENT' && { unread: { ...photo.of, why: error.code || 'unknown error', folder: folderOf(photo.file) } });
     // the file existed when the records were selected; if it cannot be read now the run fails
-    const file = await fs.promises.open(photo.file, 'r').catch((error) => { throw unreadable(error); });
+    const file = await openPhoto(photo.file).catch((error) => { throw unreadable(error); });
     const hash = crypto.createHash('sha256');
     let size = 0;
     const source = file.createReadStream();
@@ -270,6 +285,7 @@ async function writeArchive(selection, meta, partialPath, onProgress = () => {})
         ids: selection.ids,
         photoSources: selection.photoSources,
         missingPhotos: selection.missingPhotos,
+        unreadPhotos: selection.unreadPhotos,
         entries: {}
     };
     const { records } = selection;

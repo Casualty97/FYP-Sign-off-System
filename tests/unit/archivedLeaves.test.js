@@ -379,7 +379,7 @@ async function readmeWith(meta) {
         answers: [], likes: [], users: [{ id: 9, name: 'Test Visitor', email_encrypted: null, visit_count: 1, created_at: created, last_visit: created }],
         userTotals: new Map([[9, { total: 1, temporary: 0 }]]), orphanIds: [], lostFound: [], questions: [], options: []
     };
-    const plan = { sources: [], photos: [], missing: [], onDisk: 0, onDiskBytes: 0, includedBytes: 0, temporaryTrimmed: 0 };
+    const plan = { sources: [], photos: [], missing: [], unread: [], onDisk: 0, onDiskBytes: 0, includedBytes: 0, temporaryTrimmed: 0 };
     const selection = writer.buildSelection(raw, plan, {});
     const file = path.join(fs.mkdtempSync(path.join(TMP, 'zip-')), 'archive.zip.partial');
     await writer.writeArchive(selection, {

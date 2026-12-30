@@ -8037,6 +8037,7 @@ html:has(.inc-drawer[open]) { overflow: hidden; }
 .va-search { width: 300px; height: 36px; }
 .va-tab-count { margin-left: 6px; font-weight: 500; color: var(--color-dark-gray); font-variant-numeric: tabular-nums; }
 .va-view-alert { display: flex; justify-content: space-between; align-items: center; flex-shrink: 0; gap: 12px; margin: 12px 24px 0; padding: 10px 12px 10px 14px; border: 1px solid #fde68a; border-radius: 10px; background: #fffbeb; font-size: 13px; line-height: 1.45; color: #78350f; }
+#va-run-blocked { margin-bottom: 14px; } /* <Jun Kai/> it stands on the line of the buttons */
 /* the status rows stay in the page while empty (zero size), so a sentence put into them is read out */
 .va-view-alert:empty { margin: 0; padding: 0; border: 0; }
 .va-view-scroll { flex: 1 1 auto; min-height: 0; overflow: auto; }

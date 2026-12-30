@@ -20,7 +20,7 @@ const files = require('./visitorFiles');
 const folderTest = require('./folderTest');
 const writer = require('./visitorWriter');
 const deletedCounts = require('./deletedCounts');
-const { photosOfDeleted } = require('./photoDelete');
+const { photosOfArchive } = require('./photoDelete');
 const archivedLeaves = require('./archivedLeaves');
 const leftFiles = require('./leftFiles');
 const finishedFile = require('./finishedFile');
@@ -37,6 +37,7 @@ const RECENT_VISIT_MS = 60 * 1000;
 const CHANGED_MESSAGE = 'Some records changed while the archive was being written, so nothing was deleted. Run the archive again.';
 const MISSING_FOLDER_MESSAGE = 'The archive folder is not available. Connect the drive that holds it, then try again.';
 // a run that no server works on any more, by the last status it saved
+const NOTHING_DONE = 'Nothing was archived or deleted.';
 const NOT_ENDED = {
     running: 'The archive stopped before its end was saved. Nothing was deleted.',
     deleting: 'It is not known yet whether the records were deleted, because that has not been read from the database yet.',
@@ -189,10 +190,11 @@ async function preview(criteria) {
     return {
         counts: {
             feedback: c.feedback, visitors: c.visitors, visitorsKept: c.visitorsKept, visitorsDeleted: c.visitorsDeleted, answers: c.answers,
-            likes: c.likes, lostFound: c.lostFound, photos: s.photosOnDisk, photosArchived: c.photos, missingPhotos: c.missingPhotos,
+            likes: c.likes, lostFound: c.lostFound, photos: s.photosOnDisk, photosArchived: c.photos, missingPhotos: c.missingPhotos, unreadPhotos: c.unreadPhotos,
             leaves: drawn.leaves, leavesNamed: drawn.named, vipLeaves: s.vipLeaves
         },
         photoBytes: s.photoBytesOnDisk,
+        photoProblem: files.unreadText(s.unreadPhotos), // '' or why nothing can be deleted now
         estimatedBytes: s.estimatedBytes,
         oldest: s.oldest,
         newest: s.newest,
@@ -301,13 +303,22 @@ async function startRun({ trigger, startedBy = null, criteria, deleteAfter, fold
     }
 }
 
+// An archive that keeps the records is written without the photos that nobody could read, and says so
+const withoutPhotos = (unread) => (unread ? `The archive was saved, but not every photo is in the zip. ${unread}` : null);
+const stoppedEarly = (error) => `The records were deleted, but the clean-up stopped early (${error.message}).`;
+
 async function runJob(job) {
+    // a photo that nobody could read has no copy, so its record stays, and with it all the others: they are one delete. The run ends
+    // before the zip, because the automatic archive tries again by itself and would leave a whole zip each time
+    const unread = files.unreadText(job.selection.unreadPhotos);
+    if (job.deleteAfter && unread) return finishRun(job, 'failed', `${NOTHING_DONE} ${unread}`);
     try {
         await writeAndCheck(job);
     } catch (error) {
-        return finishRun(job, 'failed', `The archive could not be written: ${error.message}`, { file_state: job.cleared ? 'none' : leftFiles.LEFT });
+        const why = error.unread ? `${NOTHING_DONE} ${files.unreadText([error.unread])}` : `The archive could not be written: ${error.message}`;
+        return finishRun(job, 'failed', why, { file_state: job.cleared ? 'none' : leftFiles.LEFT });
     }
-    if (!job.deleteAfter) return finishRun(job, 'saved', null);
+    if (!job.deleteAfter) return finishRun(job, 'saved', withoutPhotos(unread));
     let visitorsDeleted;
     try {
         visitorsDeleted = await deleteWithFile(job);
@@ -325,10 +336,10 @@ async function runJob(job) {
     let warning = null;
     try {
         await setStage(job.runId, 'cleaning', { status: 'cleaning', visitors_deleted: visitorsDeleted });
-        warning = await cleanUp(job.selection.photoSources, job.selection.records.feedback, job.mark);
+        warning = await cleanUp(job.manifest, job.selection.records.feedback, job.mark);
     } catch (error) {
         if (comesBack(error)) return endLater(job, error);
-        warning = `The records were deleted, but the clean-up stopped early (${error.message}).`;
+        warning = stoppedEarly(error);
     }
     return finishRun(job, 'done', warning, { visitors_deleted: visitorsDeleted });
 }
@@ -354,7 +365,7 @@ async function writeAndCheck(job) {
         await fs.promises.rename(partial, finalPath);
         await fs.promises.writeFile(sidecar, `${written.sha256}  ${job.fileName}\n`);
         await updateRun(job.runId, { file_size: written.size, file_sha256: written.sha256, key_fingerprint: meta.encryption.keyFingerprint, file_state: 'present' });
-        Object.assign(job, { fileSize: written.size, written: { file: finalPath, size: written.size, sha256: written.sha256, place } });
+        Object.assign(job, { fileSize: written.size, manifest: check.manifest, written: { file: finalPath, size: written.size, sha256: written.sha256, place } });
     } catch (error) {
         // another server may have finished the file by now, so only the unfinished one of this server goes
         const mine = { id: job.runId, started_at: job.startedAt, folder: job.folder, file_name: job.fileName };
@@ -469,15 +480,16 @@ async function purgeAnalysisCache(feedbackRecords) {
     if (texts.size) await cacheStore.purgeTexts(texts);
 }
 
-// Deletes the photo files of the deleted rows that no remaining row points at; returns a warning or null. Waits while the
+// Deletes the photo files of the deleted rows that no remaining row points at; returns a warning or null. manifest: read out of the
+// finished zip, and only the photos go that it has or that were left out on purpose (visitorFiles.js photosToDelete). Waits while the
 // database is away and throws when it stays away, because then all of it has to be done again. mark: the finished file as it
 // was read before the delete. When it is not that file any more, the photos stay: they are the only ones left
-async function cleanUp(photoSources, feedbackRecords, mark) {
+async function cleanUp(manifest, feedbackRecords, mark) {
     forgetDeleted(); // the numbers that tied them to their earlier tries (trace/visitNumbers.js)
     // before the photos are noted: the retention clean up deletes what a note names
     let note = await finishedFile.lookWell(mark).then(() => null, (error) => finishedFile.photosKept(error));
     if (!note) {
-        const photos = photosOfDeleted((photoSources || []).map((source) => ({ id: source.id, [source.column]: source.path })));
+        const photos = photosOfArchive(files.photosToDelete(manifest));
         ({ note } = await photos.finish((sql, params) => patient(() => query(sql, params))));
     }
     try {
@@ -564,7 +576,7 @@ async function recoverRow({ id, stage }, job = null) {
     const finalPath = row.folder && row.file_name ? path.join(row.folder, row.file_name) : null;
     const found = (row.status !== 'running' || row.file_state === 'present') && finalPath ? await fileOf(row, finalPath) : { why: 'the archive file is missing' };
     if (row.status === 'running') {
-        if (!found.why) return end('saved', row.delete_records ? 'Stopped before the delete step. This archive deleted nothing.' : null);
+        if (!found.why) return end('saved', row.delete_records ? 'Stopped before the delete step. This archive deleted nothing.' : withoutPhotos(files.unreadText(found.manifest.unreadPhotos || [])));
         // before the stage "writing" there was no file yet
         const cleared = !finalPath || await leftFiles.clear(row, async () => stage === 'collecting' || leftFiles.inDataFolder(row.folder));
         return end('interrupted', 'The archive stopped before its file was finished. Nothing was deleted.', { file_state: cleared ? 'none' : leftFiles.LEFT });
@@ -580,7 +592,8 @@ async function recoverRow({ id, stage }, job = null) {
     const extra = {};
     if (row.status === 'deleting') extra.visitors_deleted = (ids.visitorsDeleted || []).length - await countVisitorsLeft(ids.visitorsDeleted || []);
     const data = await writer.readArchiveData(finalPath);
-    const warning = await cleanUp(found.manifest.photoSources, data.feedback, found.mark);
+    // a fault of its own must not keep the row open, or no archive starts any more
+    const warning = await cleanUp(found.manifest, data.feedback, found.mark).catch((error) => { if (comesBack(error)) throw error; return withoutVisitor(stoppedEarly(error)); });
     return end('done', warning, extra);
 }
 

@@ -1492,6 +1492,7 @@ function vaOpenArchive() {
     vaSetText('va-run-preview-text', 'Counting the records');
     document.getElementById('va-run-summary').hidden = true;
     vaPreviewData = null;
+    vaPhotoProblem = '';
     vaResultRun = null;
     vaSetArchiveMode('setup');
     vaRunUpdateForm();
@@ -1508,6 +1509,7 @@ function vaSetArchiveMode(mode) {
     document.getElementById('va-run-submit').hidden = mode !== 'setup';
     document.getElementById('va-run-view').hidden = mode !== 'result' || !vaResultRun;
     vaSetText('va-run-cancel', mode === 'setup' ? 'Cancel' : 'Close');
+    vaRenderBlocked();
     if (mode === 'setup') vaSetText('va-archive-title', 'Archive visitor records');
     if (mode === 'live') {
         vaSetText('va-archive-title', 'Archiving');
@@ -1545,15 +1547,32 @@ function vaRunUpdateForm() {
     document.getElementById('va-run-feedback-before').disabled = !feedback;
     document.getElementById('va-run-lostfound-before').disabled = !lostFound;
     document.getElementById('va-run-resolved').disabled = !lostFound;
-    vaSetText('va-archive-sub', deleting
-        ? 'The records below are saved to a zip file and checked, then deleted from the database. This cannot be undone.'
-        : 'The records below are saved to a zip file and checked. They stay in the database.');
     vaSetText('va-run-safety', deleting
         ? 'Nothing is deleted unless the zip file passes its check. Deleted records can be opened later from History, but not restored.'
         : 'Nothing is deleted unless the zip file passes its check.');
     vaRenderDateHints();
     vaRunUpdateSubmit();
 }
+
+// <Jun Kai start>
+// A photo that cannot be read would have no copy, so an archive that deletes does not start while that is so. This is the sentence of
+// the server about it ('' when every photo can be read). It stays while the window counts again, and when that count fails, so nothing moves under the pointer
+let vaPhotoProblem = '';
+const vaCannotDelete = () => (document.getElementById('va-run-delete').checked ? vaPhotoProblem : '');
+
+// The header of the window and the line over its buttons
+function vaRenderBlocked() {
+    if (document.getElementById('va-archive-setup').hidden) { document.getElementById('va-run-blocked').hidden = true; return; }
+    const problem = vaCannotDelete(), again = document.getElementById('va-run-again');
+    vaSetText('va-archive-sub', problem ? 'Records are only deleted when all their photos are in the zip file. That is not possible now.'
+        : document.getElementById('va-run-delete').checked ? 'The records below are saved to a zip file and checked, then deleted from the database. This cannot be undone.'
+            : 'The records below are saved to a zip file and checked. They stay in the database.');
+    vaSetText('va-run-blocked-text', problem);
+    // the button that was pressed goes away with the problem, and the password is what comes next
+    if (!problem && document.activeElement === again) document.getElementById('va-run-password').focus({ preventScroll: true });
+    document.getElementById('va-run-blocked').hidden = !problem;
+}
+// <Jun Kai end>
 
 // under each date: the date in words when it is not the keep-period cut-off, and a warning when it is later
 function vaRenderDateHints() {
@@ -1593,7 +1612,8 @@ function vaRunUpdateSubmit() {
     else if (numbers && numbers.visitors) label = `${label} ${vaPlural(numbers.visitors, 'visitor')}`;
     vaSetText('va-run-submit', label);
     button.className = `ui-btn ${deleting ? 'ui-btn-danger' : 'ui-btn-primary'}`;
-    button.disabled = !numbers || !numbers.any || numbers.tooBig || vaRunStarting;
+    button.disabled = !numbers || !numbers.any || numbers.tooBig || !!vaCannotDelete() || vaRunStarting;
+    vaRenderBlocked();
 }
 
 function vaArchiveFormChanged(event) {
@@ -1630,6 +1650,8 @@ async function vaRunPreview() {
     const problem = vaCriteriaProblem(criteria);
     if (problem) {
         vaPreviewMessage(problem);
+        vaPhotoProblem = ''; // <Jun Kai/> nobody looked for these photos
+        vaRenderBlocked(); // <Jun Kai/>
         // the message points at the record types and dates, so they are shown
         document.getElementById('va-run-change').open = true;
         return;
@@ -1642,6 +1664,7 @@ async function vaRunPreview() {
         const data = await vaRequest('/api/admin/visitor-archive/preview', 'POST', criteria);
         if (seq !== vaPreviewSeq) return;
         vaPreviewData = { ...data, criteria };
+        vaPhotoProblem = data.photoProblem || '';
         vaRenderPreview();
     } catch (error) {
         if (seq !== vaPreviewSeq) return;
@@ -1657,7 +1680,7 @@ function vaRenderPreview() {
     const d = vaPreviewData;
     const c = d.counts || {};
     const types = d.criteria.types;
-    const deleting = document.getElementById('va-run-delete').checked;
+    const blocked = !!vaCannotDelete(), deleting = document.getElementById('va-run-delete').checked && !blocked;
     const numbers = vaPreviewNumbers();
     box.classList.remove('is-loading', 'is-error');
     box.dataset.drawn = '1';
@@ -1669,7 +1692,7 @@ function vaRenderPreview() {
     }
     const count = numbers.records || numbers.visitors;
     const what = numbers.records ? vaPlural(numbers.records, 'record') : `${vaPlural(numbers.visitors, 'visitor')} with no feedback left`;
-    vaSetText('va-run-preview-text', deleting
+    vaSetText('va-run-preview-text', blocked ? `${what} cannot be archived and deleted now, because ${vaPlural(c.unreadPhotos, 'photo')} could not be read.` : deleting
         ? `${what} will be saved to a zip file, checked, then deleted from the database.`
         : `${what} will be saved to a zip file and checked. ${count === 1 ? 'It stays' : 'They stay'} in the database.`);
 
@@ -1692,7 +1715,7 @@ function vaRenderPreview() {
     vaSetText('va-sum-lostfound', `${Number(c.lostFound) ? vaPlural(c.lostFound, 'report') : 'No reports'} before ${vaDayText(lfDay)}${lfNotes ? ` (${lfNotes})` : ''}`);
     document.getElementById('va-sum-feedback-row').hidden = !types.includes('feedback');
     document.getElementById('va-sum-lostfound-row').hidden = !types.includes('lostFound');
-    const photos = vaPhotoParts(c, d, deleting);
+    const photos = vaPhotoParts(c, d, deleting, blocked);
     document.getElementById('va-sum-photos').innerHTML = photos.join(', ');
     document.getElementById('va-sum-photos-row').hidden = !photos.length;
     const leaves = types.includes('feedback') ? [vaLeavesPlan(c, d.leaves, deleting), vaVipText(c.vipLeaves)].filter(Boolean).join('. ') : '';
@@ -1703,13 +1726,16 @@ function vaRenderPreview() {
     document.getElementById('va-run-summary').hidden = false;
 }
 
-// photos as HTML parts: what goes into the zip, what is deleted or left out, and what is already missing
-function vaPhotoParts(c, d, deleting) {
+// photos as HTML parts: what goes into the zip, what is deleted or left out, what is already missing and what could not be read.
+// blocked: no archive can start now, so nothing is promised about the others
+function vaPhotoParts(c, d, deleting, blocked = false) {
     const onDisk = Number(c.photos || 0);
     const kept = c.photosArchived === undefined ? (d.criteria.includePhotos ? onDisk : 0) : Number(c.photosArchived || 0);
     const missing = Number(c.missingPhotos || 0);
     const parts = [];
-    if (d.criteria.includePhotos) {
+    if (blocked) {
+        if (onDisk) parts.push(escapeHtmlSafe(`${vaNum(onDisk)} can be read`));
+    } else if (d.criteria.includePhotos) {
         // the size is the photos on disk, so it is only shown when every one of them goes into the zip
         if (kept) parts.push(escapeHtmlSafe(`${vaNum(kept)} kept in the zip${kept === onDisk ? ` (${vaBytes(d.photoBytes)})` : ''}`));
         if (onDisk > kept) parts.push(escapeHtmlSafe(`${vaNum(onDisk - kept)} ${deleting ? 'deleted without a copy' : 'left out of the zip'} (temporary consent)`));
@@ -1717,6 +1743,10 @@ function vaPhotoParts(c, d, deleting) {
         parts.push(deleting ? `<span class="va-warn-text">${vaNum(onDisk)} deleted, not kept</span>` : escapeHtmlSafe(`${vaNum(onDisk)} left out of the zip, they stay on the server`));
     }
     if (missing) parts.push(escapeHtmlSafe(`${vaNum(missing)} already missing`));
+    // <Jun Kai start> nobody knows about these, so they are not "missing"
+    const unread = Number(c.unreadPhotos || 0);
+    if (unread) parts.push(`<span class="va-warn-text">${vaNum(unread)} could not be read${blocked ? '' : `, so ${unread === 1 ? 'it is' : 'they are'} not in the zip`}</span>`);
+    // <Jun Kai end>
     return parts;
 }
 
@@ -1738,7 +1768,7 @@ async function vaStartRun(event) {
     vaPasswordReset('va-run-password');
     errorBox.hidden = true;
     const numbers = vaPreviewNumbers();
-    if (!numbers || !numbers.any || numbers.tooBig) return;
+    if (!numbers || !numbers.any || numbers.tooBig || vaCannotDelete()) return;
     if (!password.value) {
         vaPasswordError('va-run-password', 'Enter your password.');
         return;

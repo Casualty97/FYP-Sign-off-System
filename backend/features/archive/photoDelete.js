@@ -7,8 +7,7 @@ const fs = require('fs');
 const path = require('path');
 const paths = require('../../core/paths');
 const { parseJson, writeJsonAtomic } = require('../../core/jsonFile');
-const { insideUploads, plainName } = require('../../core/photoFiles');
-const { resolveUploadPath } = require('./visitorFiles');
+const { COLUMNS, onNetwork, outsidePlace, findPhoto, fileInUploads } = require('./photoPlace');
 
 const TRIES = 3;
 const WAIT_MS = 100;
@@ -36,12 +35,6 @@ const AT_ONCE = 50;    // a photo that is held takes 200 ms, and a whole folder 
 const IN_ONE_QUESTION = 500;
 const DELETE_MAX_MS = 10 * 60 * 1000; // a delete waits up to a minute for the saves of the kiosk, so it is long over by then
 const OUTSIDE = 'outside the uploads folder';
-// the columns that show a photo, with their table and the folder of a path that is only a name
-const COLUMNS = {
-    photo_path: ['feedback', 'photos'],
-    processed_photo_path: ['feedback', 'processed'],
-    item_photo_path: ['lost_found_reports', 'lost-found']
-};
 const notesFolder = () => path.join(paths.DATA, 'photos-to-delete');
 const sameFile = (file) => file.toLowerCase(); // Windows and MySQL both take no notice of capitals
 
@@ -51,22 +44,9 @@ const photosOf = (rows) => rows.flatMap((row) => Object.keys(COLUMNS)
     .filter((column) => /[^\\/.\s][^\\/]*$/.test(String(row[column] ?? ''))) // a path that ends with a folder ("photos/") names no photo
     .map((column) => ({ id: row.id, column, path: String(row[column]) })));
 
-// Two slashes in front: a folder of another PC. The disk is never asked about it, because the answer can take minutes
-const onNetwork = (place) => /^[\\/]{2}/.test(place);
-
-// Where the photo of a stored path is, or was. When there is no file (a full path from before the kiosk was moved, an
-// address), the photo of that name in the folder of the column is meant. outside: not in uploads, so it is never deleted
-function placeOf({ column, path: stored }) {
-    const [, folder] = COLUMNS[column];
-    const inFolder = (name) => (plainName(name) ? insideUploads(`${folder}/${plainName(name)}`) : null);
-    const file = inFolder(stored) || resolveUploadPath(stored);
-    const today = inFolder(stored.split(/[\\/]/).pop());
-    const full = stored.trim();
-    const found = [file, today].find((place) => place && fs.existsSync(place));
-    if (found || (file && fs.existsSync(path.dirname(file)))) return { file: found || file };
-    if (file && !onNetwork(full)) return { file: today || file };
-    return { file: onNetwork(full) ? full : path.resolve(paths.UPLOADS, full), outside: true };
-}
+// Where the photo of a stored path is, or was (photoPlace.js). A photo of an archive has its exact file, the one that is in the zip.
+// outside: the archive found none, because the path leads out of uploads. It is not looked for again: what turned up has no copy
+const placeOf = async (photo) => (photo.outside ? outsidePlace(photo.path) : photo.file ? { file: fileInUploads(photo.file) } : findPhoto(photo, 1));
 
 // Whether somebody can be told to delete this file outside uploads by hand: it is there, and it is a photo of a kiosk by its
 // folder and its name. An older version stored a name as the request gave it, so the path can lead to any file of this PC
@@ -83,7 +63,7 @@ async function stillShown(query, wanted) {
     for (let i = 0; i < names.length; i += IN_ONE_QUESTION) {
         for (const [column, [table]] of Object.entries(COLUMNS)) {
             const rows = await query(`SELECT ${column} AS path FROM ${table} WHERE ${column} IN (?)`, [names.slice(i, i + IN_ONE_QUESTION)]);
-            for (const row of rows) shown.add(sameFile(placeOf({ column, path: row.path }).file));
+            for (const row of rows) shown.add(sameFile((await placeOf({ column, path: row.path })).file));
         }
     }
     return shown;
@@ -108,9 +88,9 @@ async function deleteAll(query, note, photos, running = false) {
     const left = [];
     const waiting = [];
     for (const photo of photos) {
-        const place = placeOf(photo);
-        const key = sameFile(place.file);
-        if (!byFile.has(key)) byFile.set(key, { ...place, photos: [] });
+        const { file, outside } = await placeOf(photo);
+        const key = sameFile(file);
+        if (!byFile.has(key)) byFile.set(key, { file, outside, photos: [] });
         byFile.get(key).photos.push(photo); // two records can store the same photo in two ways, and both are asked for
     }
     const wanted = [...byFile.values()];
@@ -161,8 +141,11 @@ let notNoted = ''; // the code of the last note that could not be written, told 
 // administrator. A record that did not go keeps its photos, because it still shows them. cancel(): no record was deleted.
 // After finish, answer() is the same sentence with the paths, and auditType('feedback') the type for the line in the audit log,
 // "feedback:1 photo not deleted (EBUSY)": its column takes 50 characters.
-function photosOfDeleted(rows) {
-    const photos = photosOf(rows);
+const photosOfDeleted = (rows) => photosToGo(photosOf(rows));
+// The same for an archive, with the list of its zip: { id, column, path, file or outside } of each (visitorFiles.js photosToDelete)
+const photosOfArchive = (photos) => photosToGo(photos);
+
+function photosToGo(photos) {
     const note = path.join(notesFolder(), `${Date.now()}-${crypto.randomBytes(4).toString('hex')}.json`);
     let left = [];
     if (photos.length) {
@@ -197,7 +180,7 @@ async function tryAgain(query) {
         const note = path.join(notesFolder(), name);
         try {
             const photos = parseJson(await fs.promises.readFile(note)).photos
-                .filter((photo) => photo && Object.hasOwn(COLUMNS, photo.column) && typeof photo.path === 'string');
+                .filter((photo) => photo && Object.hasOwn(COLUMNS, photo.column) && typeof photo.path === 'string' && (photo.file === undefined || fileInUploads(photo.file)));
             const running = Date.now() - parseInt(name, 10) < DELETE_MAX_MS; // the name starts with its time
             const { deleted, left } = await deleteAll(query, note, photos, running);
             total.deleted += deleted;
@@ -213,5 +196,5 @@ async function tryAgain(query) {
     return total;
 }
 
-module.exports = { deletePhoto, photosOfDeleted, tryAgain };
+module.exports = { deletePhoto, photosOfDeleted, photosOfArchive, tryAgain };
 // <Jun Kai end>
