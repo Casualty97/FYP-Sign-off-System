@@ -38,7 +38,7 @@ function open({ limit = 1, tracing = true, needsName = true } = {}) {
         if (/FROM users/.test(sql)) return kiosk.records.size ? [{ id: 7, name: 'Siti', email_encrypted: kiosk.auth.encryptEmail(EMAIL), visit_count: 1 }] : [];
         if (/COUNT\(\*\) AS count/.test(sql)) return [{ count: kiosk.records.size }];
         if (RECORD.test(sql)) { kiosk.reads++; if (kiosk.unreadable) return Object.assign(new Error('gone'), { code: 'ECONNRESET' }); }
-        if (/SELECT f\.\*, u\.name/.test(sql)) return kiosk.records.has(params[0]) && !kiosk.unreadable ? [recordOf(kiosk, params[0])] : [];
+        if (/SELECT f\.\*, u\.name/.test(sql)) return kiosk.records.has(Number(params[0])) ? [recordOf(kiosk, Number(params[0]))] : [];
         if (/^SELECT metadata FROM feedback/.test(sql)) return kiosk.records.has(params[0]) ? [{ metadata: kiosk.metadata.get(params[0]) }] : [];
         return undefined;
     };
@@ -541,6 +541,43 @@ test('nobody could check the first one, and the visitor goes Back and changes it
         assert.equal((await tap(kiosk, newMark(), { visitMark })).status, 200, 'the same words get the thank you page');
         assert.deepEqual(counts(kiosk), [1, 1, 1], 'and the email goes out once');
         if (limit) refused(await tap(kiosk, newMark(), { visitMark: newMark(), ...change })); else assert.equal((await tap(kiosk, newMark(), { visitMark: newMark(), ...change })).status, 200);
+    }
+});
+
+test('the email of a first try that is made from its record: staff cannot send it meanwhile, and one that cannot be made is told', async () => {
+    const change = { answers: { 1: '1' } }, start = async () => {
+        const kiosk = open(), visitMark = newMark();
+        await loseCommit(kiosk, newMark(), { visitMark });
+        const [id] = kiosk.records.keys(), press = () => request(kiosk, 'POST', `/api/feedback/feedback/${id}/retry-email`, { body: {}, session: { user: { id: 1, username: 'staff', role: 'IT_staff' } } });
+        return { kiosk, press, tell: async () => savedFirst(await tap(kiosk, newMark(), { visitMark, ...change })) };
+    };
+    for (const fails of [true, false]) {
+        const { kiosk, press, tell } = await start();
+        let end;
+        kiosk.mailing = () => new Promise((resolve, reject) => { end = fails ? () => reject(new Error('421 busy')) : resolve; });
+        await tell();
+        assert.deepEqual([(await press()).status, kiosk.mails.length], [409, 1], 'it is on its way');
+        kiosk.mailing = null;
+        end();
+        await settle(60);
+        assert.equal(kiosk.table[0][2], fails ? 'failed' : 'sent');
+        assert.deepEqual([(await press()).status, kiosk.mails.length], fails ? [200, 2] : [409, 1]);
+    }
+    const { kiosk, press, tell } = await start(), { answer } = kiosk;
+    kiosk.answer = (sql, params) => (/SELECT f\.\*, u\.name/.test(sql) ? Object.assign(new Error('gone'), { code: 'ECONNRESET' }) : answer(sql, params));
+    await tell();
+    assert.deepEqual([kiosk.mails.length, kiosk.table[0][2]], [0, 'failed']);
+    kiosk.answer = answer;
+    assert.deepEqual([(await press()).status, kiosk.mails.length], [200, 1], 'staff can send it');
+});
+
+test('one email for a family, no names and no photo, and nobody could check the first one: other answers are of somebody else and are saved', async () => {
+    for (const found of [true, false]) {
+        const kiosk = open({ limit: 0, needsName: false }), visitMark = newMark(), more = { visitMark, name: '' };
+        await loseCommit(kiosk, newMark(), more);
+        if (!found) Object.assign(kiosk, { away: true, look: () => new Error('connect ECONNREFUSED') });
+        const answer = await tap(kiosk, newMark(), { ...more, answers: { 1: '1' } });
+        assert.deepEqual([answer.status, kiosk.commits], [200, 2], found ? 'the first one is found saved' : 'it is still not known');
     }
 });
 

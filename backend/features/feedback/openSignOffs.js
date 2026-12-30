@@ -68,12 +68,10 @@ function savedWith(mark, userData) {
     return entry && entry.words === signOffOf(userData) ? entry : null;
 }
 
-// The sign off that this visitor has saved already in this visit
+// The sign off that this visitor has saved already in this visit. sure is part of what makes the hash, so it is the same for both
 function savedIn(visit, userData) {
     const entry = visits.get(visit);
-    if (!entry?.sure) return null;
-    const { visitor, sure } = hashesOf(userData);
-    return sure && entry.visitor === visitor ? entry : null;
+    return entry?.sure && entry.visitor === hashesOf(userData).visitor ? entry : null;
 }
 
 // Is this what the record of the first one holds? record: its metadata. A picture that cannot be read shows nothing
