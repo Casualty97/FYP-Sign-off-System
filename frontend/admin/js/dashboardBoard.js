@@ -204,15 +204,16 @@ const dashboardBoard = (function () {
             if (!st.box || st.box.w !== st.slot.w || st.box.h !== st.slot.h) { st.box = { w: st.slot.w, h: st.slot.h }; draw(st); }
         });
         board.style.height = (p.rows ? p.rows * (m.cell + GAP) - GAP : 0) + 'px';
-        sayPlaces();
+        nameWidgets();
         kick();
         return true;
     }
-    // in edit mode a screen reader hears where a widget stands and how it moves
-    function sayPlaces() {
-        items.forEach((it, i) => {
+    // in edit mode a screen reader hears how a widget moves. Its place is said after each step, so the name has none: a name that
+    // changes under the keyboard is read out again
+    function nameWidgets() {
+        items.forEach((it) => {
             const st = live.get(it.id);
-            if (st) st.el.setAttribute('aria-label', types[it.type].name + ' widget' + (editing ? ', place ' + (i + 1) + ' of ' + items.length + '. Move it with the arrow keys.' : ''));
+            if (st) st.el.setAttribute('aria-label', types[it.type].name + ' widget' + (editing ? '. Move it with the arrow keys.' : ''));
         });
     }
     // the widgets come in one after another the first time the board is on screen
@@ -431,6 +432,8 @@ const dashboardBoard = (function () {
             moveEl.classList.add('is-on');
         }
         moveEl.querySelectorAll('[data-way]').forEach((b) => b.setAttribute('aria-disabled', String(!nextOrder(st, b.dataset.way))));
+        // room under the board, so that the last widget can stand above the bar (inView)
+        board.style.marginBottom = moveEl.offsetHeight + 42 + 'px';
         if (another) inView(st);
     }
     // done: Done or Escape. Edit mode that was only started for this move ends with it
@@ -440,6 +443,7 @@ const dashboardBoard = (function () {
         moving = null;
         st.el.classList.remove('is-moving');
         moveEl.classList.remove('is-on');
+        board.style.marginBottom = '';
         if (had && live.has(st.id)) st.el.focus({ preventScroll: true });
         if (done && began) exitEdit();
     }
@@ -547,11 +551,14 @@ const dashboardBoard = (function () {
         (st ? st.el : document.getElementById(editing ? 'wg-add' : 'wg-empty-add')).focus({ preventScroll: true });
         if (st) inView(st);
     }
-    // the page jumps, without a slide, to where the place of a widget is in view above the gallery
+    // the page jumps, without a slide, to where the place of a widget is in view above the gallery. The board takes its height at
+    // once for that: while it still grows, the page is too short to scroll to a new last row
     function inView(st) {
+        board.style.transition = 'none';
         const under = galleryOpen ? gallery.offsetHeight + 14 : moving ? moveEl.offsetHeight + 28 : 0;
         const top = board.getBoundingClientRect().top + st.slot.y - 14, low = top + st.slot.h + 28 - window.innerHeight + under;
         if (top < 0) window.scrollBy(0, top); else if (low > 0) window.scrollBy(0, Math.min(low, top));
+        board.style.transition = '';
     }
     // quiet: no Undo message (the gallery's Added button puts the widget back just as fast). byKeys: the keyboard was on this
     // widget, so it goes on to the next one
@@ -748,7 +755,7 @@ const dashboardBoard = (function () {
         hideTip();
         editing = true;
         editKeys = !!byKeys;
-        sayPlaces();
+        nameWidgets();
         board.classList.add('wg-editing');
         header();
     }
@@ -759,7 +766,7 @@ const dashboardBoard = (function () {
         board.classList.remove('wg-editing');
         endMove();
         closeGallery();
-        sayPlaces();
+        nameWidgets();
         // the buttons of edit mode go: the keyboard goes from one of them to its widget, or to "Edit widgets"
         const at = document.activeElement, own = at && board.contains(at) ? at.closest('.wg') : null, inHead = head.contains(at);
         header();

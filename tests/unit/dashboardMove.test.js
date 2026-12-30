@@ -21,7 +21,6 @@ const bar = (p, way) => p.get('wg-move').querySelectorAll('[data-way]').find((b)
 
 test('an arrow key moves the widget one place, at once, and the keyboard stays on it', async () => {
     const p = await editing();
-    assert.equal(p.widget('month').attributes['aria-label'], 'This month widget, place 2 of 9. Move it with the arrow keys.');
     p.widget('today').focus();
     assert.ok(p.key('ArrowRight').prevented, 'the page does not scroll');
     assert.equal(at(p), 'today');
@@ -30,8 +29,40 @@ test('an arrow key moves the widget one place, at once, and the keyboard stays o
     assert.equal(p.spoken(), 'Feedback today is now at place 2 of 9.');
     p.key('ArrowRight');
     assert.equal(at(p), 'today');
-    assert.equal(p.widget('today').attributes['aria-label'], 'Feedback today widget, place 3 of 9. Move it with the arrow keys.');
+    // a name that changed too would be read out beside this line, which says the same
+    assert.deepEqual([p.widget('today').attributes['aria-label'], p.spoken()], ['Feedback today widget. Move it with the arrow keys.', 'Feedback today is now at place 3 of 9.']);
     assert.equal(await saved(p), order(p), 'Tab goes through the widgets in the saved order');
+});
+
+// what the board looks like at every scroll
+function atScroll(p) {
+    const seen = [], { style } = p.board;
+    Object.defineProperty(p, 'scrolled', { get: () => 0, set() { seen.push([style.transition, style.marginBottom || '']); } });
+    return seen;
+}
+test('a board that gets a row longer has its whole height before the page scrolls to the widget', async () => {
+    const p = await editing({ width: 360 }), seen = atScroll(p);
+    p.board.getBoundingClientRect = () => ({ left: 0, top: -500, right: 360, bottom: 2000, width: 360, height: 2500 });
+    p.widget('breakdown').focus();
+    p.key('ArrowUp'); p.key('ArrowDown');
+    assert.deepEqual(seen, [['none', ''], ['none', '']], 'no easing of the height');
+    assert.equal(p.board.style.transition, '', 'other changes of the height still ease');
+    // Delete on a widget and Undo with the keyboard scroll the same way
+    p.enter(p.widget('breakdown').querySelector('.wg-remove'));
+    p.enter(p.message.querySelectorAll('button')[0] || p.message.querySelector('button'));
+    assert.ok(seen.length > 2 && seen.every(([transition]) => transition === 'none'), JSON.stringify(seen));
+});
+
+test('the board has room under it while the bar of "Move widget" is open, so the last widget can stand above the bar', async () => {
+    const p = await dashboard({ layout: BOARD, width: 360 }), seen = atScroll(p);
+    p.get('wg-move').offsetHeight = 91; // on a phone it has two lines
+    p.board.getBoundingClientRect = () => ({ left: 0, top: -500, right: 360, bottom: 2000, width: 360, height: 2500 });
+    p.send(menuEntry(p, 'breakdown', 'move'), 'click', { detail: 1 });
+    assert.deepEqual(seen, [['none', '133px']], 'the bar, 28 px to the edge of the window and 14 px to the widget, before the page scrolls');
+    p.send(bar(p, 'up'), 'click', { detail: 1 });
+    assert.equal(p.board.style.marginBottom, '133px');
+    p.key('Escape');
+    assert.equal(p.board.style.marginBottom, '');
 });
 
 test('there is no slide after an arrow key, also when the widgets move', async () => {
