@@ -124,7 +124,8 @@ function mtlBuild() {
         const m = event.target.closest('[data-mtl]');
         if (m) mtlPress(m, event);
     });
-    E.marks.addEventListener('pointerover', (event) => { const m = event.target.closest('[data-mtl]'); if (m) mtlIncTip(m, event.clientX); });
+    // the move too: further along the same bar a second one can lie, and the click does something else there
+    ['pointerover', 'pointermove'].forEach((type) => E.marks.addEventListener(type, (event) => { const m = event.target.closest('[data-mtl]'); if (m) mtlIncTip(m, event.clientX, mtlReach(event)); }));
     E.marks.addEventListener('pointerout', (event) => { const m = event.target.closest('[data-mtl]'); if (m && !m.contains(event.relatedTarget)) mtlHideTip(); });
     E.marks.addEventListener('focusin', (event) => { const m = event.target.closest('[data-mtl]'); if (m) mtlIncTip(m); });
     E.marks.addEventListener('focusout', mtlHideTip);
@@ -347,7 +348,7 @@ function mtlMarks() {
     const html = put.map(({ inc, x, w, more }) => {
         const fix = mtl.f !== 'faults' ? mtlDot(inc) : '';
         const what = (inc.test ? 'Test: ' : '') + miNoStop(incidentText(miStr(inc.title)));
-        const label = 'Incident on ' + miStamp(inc.opened_at) + ': ' + what + '. ' + miNoStop(mtlFixWord(inc)) + '. Open its file.';
+        const label = 'Incident on ' + miStamp(inc.opened_at) + ': ' + what + '. ' + (miDone(inc) ? '' : 'Still open. ') + miNoStop(mtlFixWord(inc)) + '. Open its file.';
         return `<button type="button" class="mt-inc${fix ? ' has-fix' : ''}" data-mtl="${Number(inc.id)}" data-s="${miDone(inc) ? 'closed' : 'open'}"${fix ? ` data-fix="${fix}"` : ''}${more ? ` data-more="${Number(more)}"` : ''} style="left:${((x / W) * 100).toFixed(3)}%;top:${top}px;width:${((w / W) * 100).toFixed(3)}%" aria-label="${miEsc(label)}"></button>`;
     }).join('');
     if (html === mtl.marks) return;
@@ -384,20 +385,30 @@ function mtlHideTip() {
     if (mtl.tip) mtl.tip.classList.remove('is-on');
 }
 
-// the marks under a pointer at x, reach px to each side, the pressed one first. A long bar has a free place of its own further along,
-// so it is only offered when it was the one pressed. A press on the free edge of one bar that hits another bar means the other one
+// a finger covers more than the point that it reports, a mouse does not
+const mtlReach = (event) => (event.pointerType === 'mouse' ? 0 : MTL_FINGER);
+
+// the marks under a pointer at x, reach px to each side, the pressed one first. A long bar counts only at x itself: beside it there is
+// room enough to press it alone. A press on the free edge of one bar that hits another bar means the other one
 function mtlNear(m, x, reach) {
-    const hit = (mark) => { const r = mark.getBoundingClientRect(); return r.left <= x + reach && r.right >= x - reach; };
-    const others = [...mtl.el.marks.querySelectorAll('[data-mtl]')].reverse().filter((mark) => mark !== m && mark.getBoundingClientRect().width <= 4 * MTL_FINGER && hit(mark));
+    const hit = (mark) => { const r = mark.getBoundingClientRect(), more = r.width > 4 * MTL_FINGER ? 0 : reach; return r.left <= x + more && r.right >= x - more; };
+    const others = [...mtl.el.marks.querySelectorAll('[data-mtl]')].reverse().filter((mark) => mark !== m && hit(mark));
     return hit(m) || !others.length ? [m, ...others] : others;
 }
 
 // the keyboard is on one mark and opens that one; a finger can lie on several
 function mtlPress(m, event) {
     mtlHideTip();
-    const near = event.detail === 0 ? [m] : mtlNear(m, event.clientX, event.pointerType === 'mouse' ? 0 : MTL_FINGER);
+    const near = event.detail === 0 ? [m] : mtlNear(m, event.clientX, mtlReach(event));
     if (near.length > 1) mtlPick(near[0], near);
     else miOpenFile(near[0].dataset.mtl);
+}
+
+// the menu closes and the keyboard goes to the bar of the first of these incidents that is still drawn
+function mtlUnpick(ids) {
+    mtl.pick.hidePopover();
+    const mark = ids.map((id) => mtl.el.marks.querySelector(`[data-mtl="${Number(id)}"]`)).find(Boolean);
+    if (mark) mark.focus({ preventScroll: true });
 }
 
 // several incidents under one press: a small menu names each of them, so every one can be opened
@@ -414,14 +425,21 @@ function mtlPick(m, near) {
         menu.addEventListener('click', (event) => {
             const b = event.target.closest('button[data-pick]');
             if (!b) return;
-            menu.hidePopover();
             // the file gives the keyboard back to the mark when it closes
-            const mark = mtl.el.marks.querySelector(`[data-mtl="${Number(b.dataset.pick)}"]`);
-            if (mark) mark.focus({ preventScroll: true });
+            mtlUnpick([b.dataset.pick]);
             mtlHideTip();
             miOpenFile(b.dataset.pick);
         });
+        // The browser would give the keyboard back to the bar that was pressed, but the bars can be drawn again while the menu is open.
+        // Tab past its last line and back past its first one close it too, so it never stays open behind the keyboard
+        menu.addEventListener('keydown', (event) => {
+            const lines = menu.querySelectorAll('button'), leaves = event.key === 'Tab' && event.target === lines[event.shiftKey ? 0 : lines.length - 1];
+            if (event.key !== 'Escape' && !leaves) return;
+            if (event.key === 'Escape' || event.shiftKey) event.preventDefault();
+            mtlUnpick(mtl.picked);
+        });
     }
+    mtl.picked = [m.dataset.mtl, ...near.map((mark) => mark.dataset.mtl)];
     const head = `${list.length} incidents at this place`;
     menu.setAttribute('aria-label', head);
     menu.innerHTML = `<p aria-hidden="true">${head}</p>` + list.map((inc) => `<button type="button" data-pick="${Number(inc.id)}"><b>${miEsc(miStamp(inc.opened_at))}, ${miDone(inc) ? 'closed' : 'open'}</b>` +
@@ -433,9 +451,9 @@ function mtlPick(m, near) {
     menu.querySelector('button').focus({ preventScroll: true });
 }
 
-// x: where the pointer is; without it the keyboard is on the mark
-function mtlIncTip(over, x) {
-    const near = x === undefined ? [over] : mtlNear(over, x, 0), m = near[0], inc = miIncident(m.dataset.mtl);
+// x: where the pointer is, reach: how far it reaches; without them the keyboard is on the mark
+function mtlIncTip(over, x, reach = 0) {
+    const near = x === undefined ? [over] : mtlNear(over, x, reach), m = near[0], inc = miIncident(m.dataset.mtl);
     if (!inc) return;
     const seen = Number(inc.occurrences) || 1, more = Number(m.dataset.more) || 0;
     // the title of a restart already says how it ended, so the tip says how long the admin server was gone instead

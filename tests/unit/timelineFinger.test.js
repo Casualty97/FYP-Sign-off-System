@@ -63,9 +63,15 @@ test('a press on the free edge of one bar that lies on another bar means the oth
     assert.deepEqual(page.opened, ['2']);
 });
 
-test('a long bar under a short one is not offered, because it can be pressed further along; pressed itself it is the first', () => {
+test('a long bar under another one is offered where both lie, and not to a finger beside it; pressed itself it is the first', () => {
     const [long, short] = lay(mark(1, 50, 200), mark(2, 100));
-    assert.equal(ids(line.mtlNear(short, 105, 0)), '2');
+    assert.equal(ids(line.mtlNear(short, 105, 0)), '2,1');
+    // two incidents that have been open for days, begun 20 minutes apart: the lower one shows 2 px of itself
+    const [, upper] = lay(mark(1, 50, 200), mark(2, 52, 198));
+    assert.equal(ids(line.mtlNear(upper, 150, 0)), '2,1');
+    const [, beside] = lay(mark(1, 50, 200), mark(2, 255));
+    assert.equal(ids(line.mtlNear(beside, 258, line.MTL_FINGER)), '2');
+    lay(long, short);
     assert.equal(ids(line.mtlNear(long, 90, line.MTL_FINGER)), '1,2');
 });
 
@@ -104,6 +110,47 @@ test('the choice names every incident with its time and state, the newest first,
     assert.deepEqual(page.opened, ['1']);
     assert.equal(page.menu.open, false);
     assert.equal(page.focused, a); // the file gives the keyboard back to this mark
+});
+
+test('the menu closes on Escape and when Tab leaves it, and the keyboard is on the bar of the same incident, also when the bars were drawn again', () => {
+    const [a, b] = lay(mark(1, 370), mark(2, 372)), lines = [node({ line: 1 }), node({ line: 2 })];
+    const key = (name, target, shiftKey = false) => { let stopped = false; page.menu.onkeydown({ key: name, shiftKey, target, preventDefault() { stopped = true; } }); return [page.menu.open, stopped]; };
+    const open = () => { line.mtlPick(b, [b, a]); page.menu.querySelectorAll = () => lines; page.focused = null; };
+    open();
+    const [, again] = lay(mark(1, 370), mark(2, 372)); // drawn again meanwhile
+    assert.deepEqual(key('Escape', lines[0]), [false, true]);
+    assert.equal(page.focused, again);
+    open();
+    assert.deepEqual(key('Tab', lines[0]), [true, false]); // to the second line
+    assert.equal(page.focused, null);
+    assert.deepEqual(key('Tab', lines[1]), [false, false]); // the browser goes on from the bar
+    assert.equal(page.focused, again);
+    open();
+    assert.deepEqual(key('Tab', lines[0], true), [false, true]);
+    assert.equal(page.focused, again);
+    // its bar is gone from the time line: the other one under the same press
+    open();
+    const [left] = lay(mark(1, 370));
+    key('Escape', lines[0]);
+    assert.equal(page.focused, left);
+    // and none is left: nothing takes the keyboard
+    lay(a, b);
+    open();
+    lay();
+    key('Escape', lines[0]);
+    assert.equal(page.focused, null);
+});
+
+test('the tip follows the pointer along one bar, and the name of an open incident says that it is', () => {
+    const [long] = lay(mark(1, 50, 200), mark(2, 100));
+    line.mtlIncTip(long, 60);
+    assert.match(box.tipSaid, /Click to open its file\./);
+    line.mtlIncTip(long, 104);
+    assert.match(box.tipSaid, /Click to choose which one to open\./);
+    line.mtlIncTip(long, 95, line.MTL_FINGER);
+    assert.match(box.tipSaid, /Click to choose which one to open\./);
+    assert.match(source, /\['pointerover', 'pointermove'\]\.forEach\(\(type\) => E\.marks\.addEventListener\(type/);
+    assert.match(source, /\(miDone\(inc\) \? '' : 'Still open\. '\)/);
 });
 
 test('bars that the newest list no longer knows are not offered, and one alone opens at once', () => {
