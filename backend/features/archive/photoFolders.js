@@ -7,7 +7,7 @@
 const fs = require('fs');
 const path = require('path');
 const paths = require('../../core/paths');
-const { COLUMNS, placesOf, findPhoto, namedPhotos } = require('./photoPlace');
+const { AWAY, COLUMNS, placesOf, findPhoto, namedPhotos } = require('./photoPlace');
 
 // Most: more than half of the photos, and at least so many. A few photos are missing on many kiosks, because somebody deleted them by hand
 const AT_LEAST = 6;
@@ -39,7 +39,7 @@ async function lostFolders(query, missing, read = readFolder) {
         if (!mine.length) continue;
         let made, names;
         try { ({ made, names } = await read(dir)); } catch (error) {
-            unread.push(...mine.map(({ at, ...photo }) => ({ ...photo, why: error.code || 'unknown error', folder })));
+            unread.push(...mine.map(({ at, ...photo }) => ({ ...photo, why: error.code === 'ENOENT' ? AWAY : error.code || 'unknown error', folder })));
             continue;
         }
         const isOlder = (at) => made - new Date(at).getTime() > MINUTE;

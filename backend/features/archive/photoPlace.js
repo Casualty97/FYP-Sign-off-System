@@ -45,6 +45,9 @@ function placesOf({ column, path: stored }, where = path, uploads = paths.UPLOAD
     return { places: [...new Set([named, today].filter(Boolean))], outside: !named || onNetwork(stored.trim()) };
 }
 
+// Windows leaves out dots and spaces at the end of a name, so x.png. opens x.png
+const realName = (file) => file.replace(/[. ]{1,20}$/, '');
+
 // 'photos/x.png' for a file in uploads, as it stands in the manifest of an archive and in the notes of the delete, and back
 const nameInUploads = (file) => path.relative(paths.UPLOADS, file).split(path.sep).join('/');
 // null for anything that is not a name in uploads. insideUploads would take C:/x for a folder with that name in it
@@ -104,7 +107,7 @@ const ROWS = 2000, FEW = 10;
 // these are looked for. A path always holds the name of its file, so for a few files MySQL leaves out the paths without one of their
 // names. That is much less to read, and what is left is still looked at
 async function* namedPhotos(query, column, files = []) {
-    const names = files.length <= FEW ? files.map((file) => `%${path.basename(file)}%`) : [];
+    const names = files.length <= FEW ? files.map((file) => `%${path.basename(realName(file))}%`) : [];
     const only = names.length ? ` AND (${names.map(() => `${column} LIKE ?`).join(' OR ')})` : '';
     let id = 0, rows;
     do {
@@ -114,5 +117,5 @@ async function* namedPhotos(query, column, files = []) {
     } while (rows.length === ROWS);
 }
 
-module.exports = { AWAY, LINK, COLUMNS, onNetwork, resolveUploadPath, placesOf, outsidePlace, findPhoto, folderOf, nameInUploads, fileInUploads, namedPhotos };
+module.exports = { AWAY, LINK, COLUMNS, onNetwork, resolveUploadPath, placesOf, outsidePlace, findPhoto, folderOf, nameInUploads, fileInUploads, realName, namedPhotos };
 // <Jun Kai end>

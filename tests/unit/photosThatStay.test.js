@@ -88,6 +88,7 @@ const FORMS = {
     'a way round': (dir, name) => `processed/../${dir}/${name}`,
     'a slash at the end': (dir, name) => `${dir}/${name}/`,
     'spaces around it': (dir, name) => ` ${dir}/${name} `,
+    'a dot at the end': (dir, name) => `${dir}/${name}.`, // Windows leaves it out
     'backend in front': (dir, name) => `backend/uploads/${dir}/${name}`,
     'a full path of another PC': (dir, name) => `D:\\old kiosk\\uploads\\${dir}\\${name}`,
     'the full path of this kiosk': (dir, name) => upload(`${dir}/${name}`),
@@ -113,7 +114,7 @@ test('a photo that a record still shows stays, in whatever way the two records s
                 add(2, other, { at: NEW });
                 const answer = await photosOfDeleted([{ id: 1, ...one }]).finish(query);
                 if (!isThere(photo) || answer.deleted || answer.note) lost.push(`delete, ${form}, ${column}${one === stays ? ', the other way round' : ''}: ${JSON.stringify(answer)}`);
-                if (other[column].endsWith('/')) continue; // for a delete by hand such a path names no photo, so that one stays
+                if (/[/.]$/.test(other[column])) continue; // for a delete by hand such a path names no photo, or only on Windows
                 // and with the last of them it goes
                 db.exec('DELETE FROM feedback; DELETE FROM lost_found_reports');
                 const last = await photosOfDeleted([{ id: 2, ...other }]).finish(query);
@@ -184,8 +185,12 @@ function kiosk(count, { gone = 0, column = 'photo_path', from = 1, at = OLD, ret
         add(id, { [column]: name }, { at, retention });
     }
 }
-// the folder is away while a server starts, which makes a new one (feedback/routes.js)
-function comesBackEmpty(name = 'photos') { fs.renameSync(upload(name), upload(OLD_PLACE)); fs.mkdirSync(upload(name)); }
+// the folder was away while a server started, which made a new one (feedback/routes.js). Its photos are safe, but somewhere else
+function cameBackEmpty(count) {
+    kiosk(count, { gone: count });
+    fs.mkdirSync(upload(OLD_PLACE), { recursive: true });
+    for (let id = 1; id <= count; id++) put(`${OLD_PLACE}/Mei_${id}.png`);
+}
 const today = new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Singapore' });
 const QUESTION = (photos, day = today) => `${photos} photos are not in the folder uploads/photos. This folder was made new on ${day}, after photos had been saved, so the right folder may be somewhere else. Put it back, then try again.`;
 const CONFIRM = 'When the photos are really gone, confirm that in the window of Archive now.';
@@ -194,8 +199,7 @@ const ends = (run) => [run.status, run.error_message, zips(), records()];
 
 test('a folder that comes back empty: an archive that deletes stops before its zip, and staff can confirm that the photos are gone', async () => {
     fresh();
-    kiosk(12);
-    comesBackEmpty();
+    cameBackEmpty(12);
     const { counts, photoProblem, photoQuestion } = await runner.preview(CRITERIA);
     assert.deepEqual([counts.missingPhotos, counts.unreadPhotos, photoProblem, photoQuestion], [12, 0, '', { text: QUESTION(12), photos: 12 }]);
     assert.deepEqual(ends(await archive()), ['failed', `Nothing was archived or deleted. ${QUESTION(12)} ${CONFIRM}`, 0, 12]);
@@ -207,16 +211,13 @@ test('a folder that comes back empty: an archive that deletes stops before its z
         await assert.rejects(archive({ photosGone }), { status: 409, field: 'photos', message: `The number of missing photos is 12 now, not ${photosGone}. No archive was started and nothing was deleted. Look at this window again, then start.` });
     }
     assert.deepEqual([runner.isBusy(), records()], [false, 12]);
-    // the right folder is put back: every photo is in the zip, and an answer from before does no harm
-    fs.renameSync(upload(OLD_PLACE), upload('photos/old'));
-    for (const name of fs.readdirSync(upload('photos/old'))) fs.renameSync(upload(`photos/old/${name}`), upload(`photos/${name}`));
-    fs.rmdirSync(upload('photos/old'));
+    // the photos are put back: every one is in the zip, and an answer from before does no harm
+    for (const name of fs.readdirSync(upload(OLD_PLACE))) fs.copyFileSync(upload(`${OLD_PLACE}/${name}`), upload(`photos/${name}`));
     const back = await archive({ photosGone: 12 });
     assert.deepEqual([...ends(back), back.photo_count, back.missing_photo_count, fs.readdirSync(upload('photos')).length], ['done', null, 2, 0, 12, 0, 0]);
 
     fresh();
-    kiosk(12);
-    comesBackEmpty();
+    cameBackEmpty(12);
     const run = await archive({ photosGone: 12 });
     assert.deepEqual([...ends(run), run.missing_photo_count], ['done', 'The records were deleted, but 12 photos were missing and have no copy. That was confirmed before the start.', 1, 0, 12]);
     assert.equal(fs.readdirSync(upload(OLD_PLACE)).length, 12, 'the photos in the other folder are not touched');
@@ -224,8 +225,7 @@ test('a folder that comes back empty: an archive that deletes stops before its z
 
 test('the automatic archive never answers the question: no zip and no delete at any of its tries, and its tile says where to confirm', async (t) => {
     fresh();
-    kiosk(12);
-    comesBackEmpty();
+    cameBackEmpty(12);
     save({ automatic: { ...settings.automatic, enabled: true, frequency: 'daily', enabledAt: '2020-01-01T00:00:00.000Z' } });
     const start = Date.now();
     let days = 0;
@@ -299,12 +299,15 @@ test('a folder that does not show its files: nobody knows whether its photos are
     fresh();
     kiosk(3, { gone: 1 });
     const real = fs.promises.readdir;
-    t.mock.method(fs.promises, 'readdir', (dir, ...more) => (String(dir) === upload('photos') ? Promise.reject(errorOf('EPERM')) : real.call(fs.promises, dir, ...more)));
+    let code = 'EPERM';
+    t.mock.method(fs.promises, 'readdir', (dir, ...more) => (String(dir) === upload('photos') ? Promise.reject(errorOf(code)) : real.call(fs.promises, dir, ...more)));
     const { counts, photoProblem, photoQuestion } = await runner.preview(CRITERIA);
     const why = '1 photo could not be read, because the kiosk has no rights to read in the folder uploads/photos (EPERM). It belongs to submission 1. Somebody has to repair these rights on the kiosk PC first.';
     assert.deepEqual([counts.missingPhotos, counts.unreadPhotos, photoProblem, photoQuestion], [0, 1, why, null]);
     // it goes before an answer to another question
     assert.deepEqual(ends(await archive({ photosGone: 1 })), ['failed', `Nothing was archived or deleted. ${why}`, 0, 3]);
+    code = 'ENOENT'; // it went in this moment
+    assert.match((await runner.preview(CRITERIA)).photoProblem, /^1 photo could not be read, because the folder uploads\/photos is not there\. .* Connect its drive or put the folder back, then try again\.$/);
 });
 
 test('the answer of the window goes through the route: only a whole number, and an older page is not taken for a yes', async () => {
@@ -314,8 +317,7 @@ test('the answer of the window goes through the route: only a whole number, and 
     const ask = (url, body) => request({ app }, 'POST', `/api${url}`, { body, session: { user: { id: 1, username: 'staff', role: 'system_admin' } }, waitMs: 6000000 });
     const START = { password: 'a made up one', types: ['feedback'], feedbackBefore: '2021-01-01', deleteAfter: true, leaves: 'remove' };
     fresh();
-    kiosk(7);
-    comesBackEmpty();
+    cameBackEmpty(7);
     assert.deepEqual((await ask('/preview', START)).body.photoQuestion, { text: QUESTION(7), photos: 7 });
     for (const photosGone of [true, '7', 0, -7, 7.5, [7]]) assert.equal((await ask('/runs', { ...START, photosGone })).status, 400, JSON.stringify(photosGone));
     const other = await ask('/runs', { ...START, photosGone: 6 });
