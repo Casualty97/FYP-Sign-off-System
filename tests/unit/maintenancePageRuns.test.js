@@ -822,7 +822,7 @@ test('a server that falls silent while the database was down is not known like i
 });
 
 test('every silence says where to look, for a reader at the server PC and at another one, and an answer with an error does not', QUICK, async () => {
-    const HELP = / If this lasts, look whether this PC is on the network, and whether the server PC is on, signed in to Windows and on the network\. If they are, call IT support\.$/;
+    const HELP = / If this lasts, check the network and that the server PC is on and signed in to Windows, or call IT\.$/;
     for (const how of ['lost', 500, 'hangs']) {
         for (const answers of [true, false]) { // the database before the silence
             const p = await servedPage(), sub = () => p.id('mt-verdict-sub').innerHTML, name = `${how}, database ${answers}`;

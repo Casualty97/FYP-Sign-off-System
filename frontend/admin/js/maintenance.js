@@ -508,8 +508,8 @@ function mtAsk(url, waitMs, options) {
     return Promise.race([answer, late]).finally(() => clearTimeout(timer));
 }
 
-// Nobody knows from here which PC is the one without a network, and the kiosk starts when somebody signs in to Windows on the server PC
-const MT_LOST_HELP = 'If this lasts, look whether this PC is on the network, and whether the server PC is on, signed in to Windows and on the network. If they are, call IT support.';
+// For a reader at any PC: nobody knows from here which one is without a network, and the kiosk starts when somebody signs in to Windows on the server PC
+const MT_LOST_HELP = 'If this lasts, check the network and that the server PC is on and signed in to Windows, or call IT.';
 // The state of the kiosk could not be read, and the page says so instead of the last state
 function mtLost(err) {
     mt.failed = true; mt.failStatus = err.status || null;
