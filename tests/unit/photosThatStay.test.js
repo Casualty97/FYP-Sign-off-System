@@ -153,11 +153,11 @@ test('only the photo that a record shows is kept, and when nobody can say which 
 
 test('staff are told about a photo outside uploads only when the last record that shows it goes', async () => {
     fresh();
-    const place = path.join(folder, 'old kiosk', 'photos'), photo = path.join(place, 'Mei_1.png');
-    fs.mkdirSync(place, { recursive: true });
+    const photo = path.join(folder, 'old kiosk/photos/Mei_1.png'); // beside uploads
+    fs.mkdirSync(path.dirname(photo), { recursive: true });
     fs.writeFileSync(photo, 'x');
-    add(2, { photo_path: photo.replace(/\\/g, '/') }, { at: NEW });
-    const gone = () => photosOfDeleted([{ id: 1, photo_path: photo }]).finish(query);
+    add(2, { photo_path: '..//old kiosk/./photos/Mei_1.png' }, { at: NEW });
+    const gone = () => photosOfDeleted([{ id: 1, photo_path: '../old kiosk/photos/Mei_1.png' }]).finish(query);
     assert.equal((await gone()).left, 0);
     db.exec('DELETE FROM feedback');
     assert.deepEqual([(await gone()).left, fs.existsSync(photo)], [1, true]);
