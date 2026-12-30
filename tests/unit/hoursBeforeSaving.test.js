@@ -63,6 +63,9 @@ test('a Stop policy of one date says what is left of the day, and a higher Activ
     const event = onDate('2026-12-31', { id: 4, schedule_name: 'Event', start_time: '10:00', end_time: '13:00' });
     const saved = [event, { ...NORMAL }], edited = draftCheck.check({ kind: 'save', id: 5, policy: noon }, { now: NOW, work: { env: {}, readMode: () => 'auto', readClosed: () => null }, saved: [saved[0], { ...noon, id: 5 }, saved[1]] });
     assert.equal(pageAt(NOW).policySaidText(noon, edited, FORM), 'On Thu, 31 Dec the kiosk is then open from 6:00 am to 1:00 pm and from 2:00 pm to 6:00 pm. Higher policies still win where they overlap: "Event".');
+    // the other way round: a Stop of that day that stands above a new Active policy
+    const exam = onDate('2026-12-31', { id: 6, schedule_name: 'Exam', action: 'stop', start_time: '14:00', end_time: '15:00' });
+    assert.equal(says([exam], onDate('2026-12-31', { start_time: '13:00', end_time: '16:00' })).replace(/ The kiosk is then closed .*$/, ''), 'On Thu, 31 Dec the kiosk is then open from 1:00 pm to 2:00 pm and from 3:00 pm to 4:00 pm. Higher policies still win where they overlap: "Exam".');
     // it began at 8:00 am and closes the kiosk at once
     assert.match(says([NORMAL], onDate('2026-12-30', { action: 'stop', start_time: '08:00', end_time: '12:00' })), /This closes the kiosk now\.$/);
 });
