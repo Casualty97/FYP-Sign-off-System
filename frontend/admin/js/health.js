@@ -292,18 +292,23 @@ function renderHealthPanels() {
 
 // The status line at the top: one sentence, the counts, and a tint for the worst state. It counts only the checks
 // on the page.
+let healthStatusDrawn = {};
+// A line is written only when its words changed: a screen reader says a line again each time it is written
 function setHealthStatus(tone, line, sub, counts) {
     const card = document.getElementById('health-status');
     if (!card) return;
-    card.className = `ui-card health-status health-status-${tone}`;
-    const mark = document.getElementById('health-status-mark');
-    if (mark) mark.innerHTML = uiIcon({ ok: 'check', warn: 'alert', down: 'cross', muted: 'clock' }[tone] || 'info', 22);
-    const lineEl = document.getElementById('health-status-line');
-    if (lineEl) lineEl.textContent = line;
-    const subEl = document.getElementById('health-summary-text');
-    if (subEl) subEl.textContent = sub;
-    const countsEl = document.getElementById('health-status-counts');
-    if (countsEl) countsEl.innerHTML = (counts || []).map(([n, word]) => `<span><b>${n}</b>${escapeHtmlSafe(word)}</span>`).join('');
+    const write = (id, key, value, put) => {
+        const element = document.getElementById(id);
+        if (!element || healthStatusDrawn[key] === value) return;
+        put(element);
+        healthStatusDrawn[key] = value;
+    };
+    write('health-status', 'tone', tone, (el) => { el.className = `ui-card health-status health-status-${tone}`; });
+    write('health-status-mark', 'mark', tone, (el) => { el.innerHTML = uiIcon({ ok: 'check', warn: 'alert', down: 'cross', muted: 'clock' }[tone] || 'info', 22); });
+    write('health-status-line', 'line', line, (el) => { el.textContent = line; });
+    write('health-summary-text', 'sub', sub, (el) => { el.textContent = sub; });
+    const words = (counts || []).map(([n, word]) => `<span><b>${n}</b>${escapeHtmlSafe(word)}</span>`).join('');
+    write('health-status-counts', 'counts', words, (el) => { el.innerHTML = words; });
 }
 
 function renderHealthSummary() {

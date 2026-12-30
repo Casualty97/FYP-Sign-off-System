@@ -1710,7 +1710,7 @@ async function loadAutomationStatus() {
         if (!lastAutomationStatus) {
             ['automation-next-stop-hint', 'automation-next-start-hint', 'policy-now-hint'].forEach((id) => setAutomationText(id, 'Could not be read'));
             const list = document.getElementById('automation-events');
-            if (list) list.innerHTML = '<li class="ui-empty">The history could not be read. The page tries again every minute.</li>';
+            if (list) writeScheduleHistory(list, '<li class="ui-empty">The history could not be read. The page tries again every minute.</li>');
             serverModeUnread();
             const policies = document.getElementById('policy-list');
             if (policies) policies.innerHTML = '<li class="policy-empty">The policies could not be read. The page tries again every minute.</li>';
@@ -1854,6 +1854,13 @@ const scheduleHistory = { events: [], total: 0, filter: 'all', shown: 30 };
 const HISTORY_STEP = 30;
 // What a line is called, its dot and its row: historyLines.js (shared with the page that opens after the PC was off)
 
+// The list is written only when a line changed, so what somebody marked or reads in it stays
+function writeScheduleHistory(list, html) {
+    if (scheduleHistory.drawn === html) return;
+    list.innerHTML = html;
+    scheduleHistory.drawn = html;
+}
+
 function renderScheduleHistory() {
     const list = document.getElementById('automation-events');
     if (!list) return;
@@ -1862,11 +1869,11 @@ function renderScheduleHistory() {
     const more = document.getElementById('schedule-history-more');
     if (!lines.length) {
         const none = { all: 'Nothing recorded yet', power: 'No start or stop recorded yet', schedule: 'Nothing recorded for the schedule yet' };
-        list.innerHTML = `<li class="ui-empty">${none[scheduleHistory.filter]}</li>`;
+        writeScheduleHistory(list, `<li class="ui-empty">${none[scheduleHistory.filter]}</li>`);
         if (more) more.hidden = true;
         return;
     }
-    list.innerHTML = lines.slice(0, scheduleHistory.shown).map(({ event }) => scheduleHistoryRow(event)).join('');
+    writeScheduleHistory(list, lines.slice(0, scheduleHistory.shown).map(({ event }) => scheduleHistoryRow(event)).join(''));
     if (more) {
         const shown = Math.min(scheduleHistory.shown, lines.length);
         more.hidden = lines.length <= shown;

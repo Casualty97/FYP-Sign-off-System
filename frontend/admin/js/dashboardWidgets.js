@@ -269,6 +269,13 @@ const dashboardWidgets = (function () {
     const many = (n, one, more) => num(n) + ' ' + (count(n) === 1 ? one : more);
     // the tip of each day of a feedback trend
     const trendTips = (data) => trendValues(data).map((v, i) => num(v) + ' feedback|' + dayLabel((data.labels || [])[i]));
+    // a chart in words, for somebody who hears the page: a week says every day, a longer time its sum, its highest and its newest day
+    function trendWords(data) {
+        const vals = trendValues(data), at = (i) => dayLabel((data.labels || [])[i]);
+        if (vals.length <= 7) return 'Feedback per day: ' + vals.map((v, i) => at(i) + ': ' + num(v)).join('; ');
+        const sum = vals.reduce((a, b) => a + b, 0), high = Math.max.apply(null, vals), days = vals.filter((v) => v === high).length;
+        return 'Feedback per day, last ' + vals.length + ' days: ' + num(sum) + ' in total' + (high ? ', the highest ' + num(high) + (days === 1 ? ' on ' + at(vals.indexOf(high)) : ' on ' + days + ' days') : '') + ', the newest day ' + num(vals[vals.length - 1]);
+    }
     const dayRows = (data) => (data.labels || []).map((label, i) => ({ day: String(label).split('\n')[0], date: dayLabel(label), leaves: count((data.leafData || [])[i]), pledges: count((data.pledgeData || [])[i]) }));
     const bothTip = (r) => many(r.leaves, 'leaf', 'leaves') + ', ' + many(r.pledges, 'pledge', 'pledges') + '|' + r.date;
     const RANGES = [['week', 'Week'], ['month', 'Month'], ['year', 'Year']];
@@ -344,7 +351,7 @@ const dashboardWidgets = (function () {
             return svg('<path class="wg-stroke' + second + '" d="' + curve(pts) + '" vector-effect="non-scaling-stroke"/>') +
                 pts.map((p) => '<b class="wg-point' + second + '" style="left:' + f1(p[0]) + '%;top:' + f1(p[1]) + '%"></b>').join('');
         };
-        return '<div class="wg-plot">' + gridLines(top) + '<div class="wg-chart" role="img" aria-label="Leaves and pledges per day"' + tipsOf(rows.map(bothTip)) + '>' + one('pledges', ' is-second') + one('leaves', '') + guide(false) + '</div></div>' +
+        return '<div class="wg-plot">' + gridLines(top) + '<div class="wg-chart" role="img" aria-label="Leaves and pledges per day: ' + esc(rows.map((r) => r.date + ': ' + bothTip(r).split('|')[0]).join('; ')) + '"' + tipsOf(rows.map(bothTip)) + '>' + one('pledges', ' is-second') + one('leaves', '') + guide(false) + '</div></div>' +
             '<div class="wg-xs is-days">' + rows.map((r) => '<span>' + esc(r.day) + '<b>' + num(r.leaves) + '</b><b class="is-second">' + num(r.pledges) + '</b></span>').join('') + '</div>';
     }
     // Leaves and Pledges: the total of the last 6 days over one bar per day
@@ -424,6 +431,19 @@ const dashboardWidgets = (function () {
         }
         return blocks;
     }
+    // the strip in words: how many blocks of each kind, then the newest times that were not healthy
+    function healthWords(blocks, n) {
+        const kinds = ['o', 'w', 'd', 'u', 'n'].map((tone) => [blocks.filter((b) => b.tone === tone).length, HEALTH_WORDS[tone === 'n' ? '-' : tone].toLowerCase()]).filter((kind) => kind[0]);
+        const times = [];
+        blocks.forEach((b, i) => {
+            if (b.tone !== 'w' && b.tone !== 'd') return;
+            const [what, when] = b.tip.split('|'), [from, to] = when.split(' to '), last = times[times.length - 1];
+            if (last && last.at === i - 1 && last.what === what) { last.at = i; last.to = to; } else times.push({ what, from, to, at: i });
+        });
+        const more = times.length - 4;
+        return 'Health checks over the last 24 hours, in ' + (n > 24 ? 'half hours' : 'hours') + ': ' + kinds.map((kind) => kind[0] + ' ' + (kind[0] > 1 ? kind[1].replace('needs', 'need') : kind[1])).join(', ') +
+            times.slice(-4).reverse().map((t) => '. ' + t.what + ', ' + t.from + ' to ' + t.to).join('') + (more > 0 ? '. ' + many(more, 'earlier time', 'earlier times') : '');
+    }
     function bytes(n) {
         const units = ['B', 'KB', 'MB', 'GB', 'TB'];
         let v = count(n), i = 0;
@@ -485,7 +505,7 @@ const dashboardWidgets = (function () {
                 if (state) return instead(state, 'The feedback trend');
                 const data = got('trends:' + range).value, vals = trendValues(data);
                 if (vals.length < 2) return say('No feedback to show yet.');
-                return '<div class="wg-plot" role="img" aria-label="Feedback per day">' + gridLines(niceTop(Math.max.apply(null, vals))) + line(vals, niceTop(Math.max.apply(null, vals)), true, trendTips(data)) +
+                return '<div class="wg-plot" role="img" aria-label="' + esc(trendWords(data)) + '">' + gridLines(niceTop(Math.max.apply(null, vals))) + line(vals, niceTop(Math.max.apply(null, vals)), true, trendTips(data)) +
                     (vals.some((v) => v > 0) ? '' : '<p class="wg-state is-over">No feedback in this period.</p>') + '</div>' +
                     '<div class="wg-xs">' + trendLabels(data.labels || [], range).map((label) => '<span>' + esc(label) + '</span>').join('') + '</div>';
             }
@@ -770,7 +790,8 @@ const dashboardWidgets = (function () {
                 if (!latest.length) return say('No check gave a result lately.');
                 // an hour a block when half hours would be thinner than 4 pixels
                 const wide = it.size === 'M' && ((box.w - 32) * 0.6) / 48 >= 4;
-                const strip = '<div class="wg-strip" role="img" aria-label="Health checks over the last 24 hours">' + healthBlocks(data.history, checks, wide ? 48 : 24)
+                const blocks = healthBlocks(data.history, checks, wide ? 48 : 24);
+                const strip = '<div class="wg-strip" role="img" aria-label="' + esc(healthWords(blocks, wide ? 48 : 24)) + '">' + blocks
                     .map((b) => '<i class="health-h-' + b.tone + '" data-tip="' + esc(b.tip) + '"></i>').join('') + '</div>';
                 const lead = value(latest.filter((l) => l === 'o').length, 'of ' + latest.length) + '<div class="wg-note">checks passing' + (troubled ? ', ' + troubled + (troubled === 1 ? ' needs' : ' need') + ' a look' : '') + (without ? ', ' + without + ' more gave no result' : '') + '</div>';
                 if (it.size === 'S') return lead + '<div class="wg-fill is-strip">' + strip + '</div>';

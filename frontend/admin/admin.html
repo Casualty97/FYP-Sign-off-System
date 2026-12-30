@@ -3136,7 +3136,7 @@
                                 <div class="be-card-sub">With a sample visitor</div>
                             </div>
                             <div class="be-card-body">
-                                <div class="be-mail" id="be-preview" aria-live="polite">
+                                <div class="be-mail" id="be-preview">
                                     <div class="be-mail-kicker">Republic Polytechnic · RP Xperience Centre</div>
                                     <div class="be-mail-subject" id="be-preview-subject"></div>
                                     <div class="be-mail-text">Dear Alex,</div>
@@ -3980,9 +3980,10 @@
                     </div>
                     <!-- <Jun Kai end> -->
                     <!-- <Jun Kai start> -->
-                    <div class="ui-card health-status" id="health-status" role="status" aria-live="polite">
+                    <!-- only the two lines of words are read aloud: the time beside them changes with every answer -->
+                    <div class="ui-card health-status" id="health-status">
                         <div class="health-status-mark" id="health-status-mark"></div>
-                        <div>
+                        <div role="status">
                             <div class="health-status-line" id="health-status-line">Running the checks</div>
                             <div class="health-status-sub" id="health-summary-text">The page shows each result as it comes in.</div>
                         </div>
@@ -5414,7 +5415,7 @@
                                             <button type="button" class="hw-seg-btn" data-filter="schedule" aria-pressed="false" onclick="setScheduleHistoryFilter('schedule')">Schedule</button>
                                         </div>
                                     </div>
-                                    <ul class="ui-events" id="automation-events" aria-live="polite">
+                                    <ul class="ui-events" id="automation-events">
                                         <li class="ui-empty">Loading the history</li>
                                     </ul>
                                     <div class="schedule-history-more" id="schedule-history-more" hidden>

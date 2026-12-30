@@ -1,0 +1,130 @@
+// Owner: Role 3, Jun Kai.
+// <Jun Kai start>
+// A screen reader says a place that is marked as "read aloud" again each time it is written, so a line is written only when its words
+// changed, and a preview or a list that somebody looks through carries no such mark. A chart says its values and not only its title.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const read = (...file) => fs.readFileSync(path.join(__dirname, '..', '..', 'frontend', 'admin', ...file), 'utf8').replace(/\r\n/g, '\n');
+const html = read('admin.html').replace(/<!--[\s\S]*?-->/g, '');
+const cut = (source, from, to) => { const a = source.indexOf(from); assert.notEqual(a, -1, from); return source.slice(a, source.indexOf(to, a)); };
+const tag = (id) => new RegExp(`<[a-z]+[^>]*\\bid="${id}"[^>]*>`).exec(html)[0];
+
+// parts of the page that count how often they are written
+function parts(ids) {
+    const made = {};
+    for (const id of ids) {
+        const part = made[id] = { writes: 0, shown: '' };
+        for (const name of ['textContent', 'innerHTML', 'className']) Object.defineProperty(part, name, { get: () => part.shown, set: (v) => { part.writes++; part.shown = v; } });
+    }
+    return made;
+}
+
+test('System Health: the words are read aloud, the time that changes with every answer is not', () => {
+    assert.doesNotMatch(tag('health-status'), /role=|aria-live/);
+    const card = cut(html, 'id="health-status"', 'id="health-incidents-summary"');
+    const spoken = /<div role="status">([\s\S]*?)\n {24}<\/div>/.exec(card);
+    assert.ok(spoken);
+    assert.match(spoken[1], /health-status-line/);
+    assert.match(spoken[1], /health-summary-text/);
+    assert.doesNotMatch(spoken[1], /health-checked-at/);
+    assert.match(card, /health-checked-at/);
+});
+
+test('System Health writes its status only when it changed', () => {
+    const ids = ['health-status', 'health-status-mark', 'health-status-line', 'health-summary-text', 'health-status-counts'], made = parts(ids);
+    const box = vm.createContext({ document: { getElementById: (id) => made[id] || null }, uiIcon: (name) => `<svg>${name}</svg>`, escapeHtmlSafe: String });
+    const source = read('js', 'health.js'), from = source.indexOf('let healthStatusDrawn') === -1 ? 'function setHealthStatus(' : 'let healthStatusDrawn';
+    vm.runInContext(`${cut(source, from, 'function renderHealthSummary(')}\nthis.say = setHealthStatus;`, box);
+    const writes = () => ids.map((id) => made[id].writes).join();
+    box.say('ok', 'All checks healthy', 'All 7 checks', [[7, 'healthy']]);
+    assert.equal(writes(), '1,1,1,1,1');
+    for (let i = 0; i < 4; i++) box.say('ok', 'All checks healthy', 'All 7 checks', [[7, 'healthy']]);
+    assert.equal(writes(), '1,1,1,1,1');
+    // the same line with other words under it, then a fault, then well again
+    box.say('ok', 'All checks healthy', 'All 6 checks', [[6, 'healthy']]);
+    assert.equal(writes(), '1,1,1,2,2');
+    box.say('down', '1 check is down', '5 healthy, 1 down.', [[5, 'healthy'], [1, 'down']]);
+    box.say('ok', 'All checks healthy', 'All 6 checks', [[6, 'healthy']]);
+    assert.equal(made['health-status-line'].shown, 'All checks healthy');
+    assert.equal(made['health-status'].shown, 'ui-card health-status health-status-ok');
+    assert.equal(writes(), '3,3,3,4,4');
+    // no counts at all empties them
+    box.say('down', 'Checks unavailable', 'Could not run the checks: x');
+    assert.equal(made['health-status-counts'].shown, '');
+});
+
+test('the preview of an email and the list of History are not read aloud at every change', () => {
+    assert.doesNotMatch(tag('be-preview'), /aria-live|role=/);
+    assert.doesNotMatch(tag('automation-events'), /aria-live|role=/);
+});
+
+test('History is written when a line changed, and a list that could not be read is replaced by the next answer', () => {
+    const made = parts(['automation-events']), list = made['automation-events'], source = read('js', 'serverControl.js');
+    const box = vm.createContext({ document: { getElementById: (id) => made[id] || null }, setAutomationText() {}, scheduleHistoryLine: () => ({ group: 'power' }), scheduleHistoryRow: (event) => `<li>${event.say}</li>` });
+    vm.runInContext(`const scheduleHistory = { events: [], total: 0, filter: 'all', shown: 30 };\n${cut(source, source.includes('function writeScheduleHistory(') ? 'function writeScheduleHistory(' : 'function renderScheduleHistory(', 'function setScheduleHistoryFilter(')}\nthis.h = { scheduleHistory, renderScheduleHistory, writeScheduleHistory };`, box);
+    const { h } = box;
+    h.scheduleHistory.events = [{ say: 'one' }];
+    h.renderScheduleHistory();
+    h.renderScheduleHistory();
+    assert.equal(list.writes, 1);
+    h.scheduleHistory.events = [{ say: 'two' }, { say: 'one' }];
+    h.renderScheduleHistory();
+    assert.equal(list.shown, '<li>two</li><li>one</li>');
+    // nothing yet, then an answer that failed, then again nothing: the line about the failure must not stay
+    h.scheduleHistory.events = [];
+    h.renderScheduleHistory();
+    h.writeScheduleHistory(list, 'could not be read');
+    h.renderScheduleHistory();
+    assert.match(list.shown, /Nothing recorded yet/);
+    // every place that fills the list goes through the same function, or the next answer could be left out
+    assert.doesNotMatch(source, /list\.innerHTML = '<li class="ui-empty">The history could not/);
+});
+
+// ---------- the names of the charts ----------
+async function board(sources, answers) {
+    const context = vm.createContext({
+        window: { matchMedia: () => ({ matches: true }) }, console: { error() {}, debug() {} }, setTimeout, performance, AbortSignal, uiIcon: () => '<svg></svg>', formatPlannedTime: String, escapeHtmlSafe: (t) => String(t).replace(/"/g, '&quot;'),
+        fetch: async (url) => ({ ok: true, status: 200, json: async () => ({ success: true, ...answers(url) }) })
+    });
+    vm.runInContext(`${read('js', 'dashboardWidgets.js')}\nthis.widgets = dashboardWidgets;`, context);
+    await context.widgets.load(sources);
+    return (it) => [...context.widgets.html(it, { w: 520, h: 260 }, 'Name').matchAll(/role="img" aria-label="([^"]*)"/g)].map((m) => m[1]);
+}
+const days = (n, value) => ({ labels: Array.from({ length: n }, (_, i) => `Mon\nDec ${i + 1}`), feedbackData: Array.from({ length: n }, (_, i) => value(i)) });
+
+test('the trend says every day of a week, and the sum, the highest and the newest day of a longer time', async () => {
+    let data = days(7, (i) => i);
+    let names = await board(['trends:week'], () => ({ data }));
+    assert.deepEqual(names({ type: 'trends', size: 'M' }), [`Feedback per day: ${data.labels.map((l, i) => `${l.replace('\n', ', ')}: ${i}`).join('; ')}`]);
+    data = days(30, (i) => (i === 4 ? 9 : 1));
+    names = await board(['trends:month'], () => ({ data }));
+    assert.deepEqual(names({ type: 'trends', size: 'L', range: 'month' }), ['Feedback per day, last 30 days: 38 in total, the highest 9 on Mon, Dec 5, the newest day 1']);
+    data = days(30, () => 0);
+    names = await board(['trends:month'], () => ({ data }));
+    assert.deepEqual(names({ type: 'trends', size: 'L', range: 'month' }), ['Feedback per day, last 30 days: 0 in total, the newest day 0']);
+    data = days(30, (i) => (i < 2 ? 3 : 0));
+    names = await board(['trends:month'], () => ({ data }));
+    assert.match(names({ type: 'trends', size: 'L', range: 'month' })[0], /the highest 3 on 2 days/);
+});
+
+test('the strip of the health checks says how many blocks of each kind, and the newest times with a fault first', async () => {
+    const from = Date.parse('2026-12-24T00:00:00Z'), slotMs = 1800000;
+    const answer = (kiosk) => (url) => (url.includes('layout') ? { hidden: [], options: [{ key: 'kiosk', label: 'Kiosk server' }] } : { history: { from, slotMs, slots: 48, checks: { kiosk } } });
+    const time = (i) => new Date(from + i * slotMs).toLocaleTimeString('en-SG', { hour: 'numeric', minute: '2-digit' });
+    let names = await board(['health', 'healthLayout'], answer(`${'o'.repeat(20)}dd${'o'.repeat(20)}w${'o'.repeat(5)}`));
+    assert.deepEqual(names({ type: 'health', size: 'M' }), [`Health checks over the last 24 hours, in half hours: 45 healthy, 1 needs a look, 2 down. Needs a look: Kiosk server, ${time(42)} to ${time(43)}. Down: Kiosk server, ${time(20)} to ${time(22)}`]);
+    // hours in the small card; more than four times end in a number and not in a long list
+    names = await board(['health', 'healthLayout'], answer('ddoo'.repeat(11) + 'oooo'));
+    const [name] = names({ type: 'health', size: 'S' });
+    assert.match(name, /, in hours: 13 healthy, 11 down\. /);
+    assert.equal(name.split('Down: ').length - 1, 4);
+    assert.match(name, /\. 7 earlier times$/);
+    // blocks without a result are told as such and never as healthy
+    names = await board(['health', 'healthLayout'], answer(`${'-'.repeat(40)}uu${'o'.repeat(6)}`));
+    assert.deepEqual(names({ type: 'health', size: 'M' }), ['Health checks over the last 24 hours, in half hours: 6 healthy, 2 unknown, 40 not checked']);
+});
+// <Jun Kai end>
