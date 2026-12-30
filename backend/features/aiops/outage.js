@@ -11,7 +11,7 @@
 const paths = require('../../core/paths');
 const { readJson, writeJsonAtomic } = require('../../core/jsonFile');
 const { NOT_ANSWERING, errorText, isHeld } = require('../../core/dbErrors');
-const { partOf, ofSignOff } = require('./errorParts');
+const { partOf, ofSignOff, lostDatabase } = require('./errorParts');
 
 const FILE_NAME = 'aiops-outage.json';
 const START_GRACE_MS = 5 * 60 * 1000; // after a boot MySQL often starts later than the servers, which wait for it (db.js): no incident yet
@@ -47,10 +47,11 @@ function cleanOutage(raw) {
 const SAYS_SO = /[Tt]he database (?:does|did) not answer|MySQL gave no answer within|Connection lost: The server closed the connection/;
 const CODES = new RegExp(`\\b(?:${NOT_ANSWERING.join('|')})\\b`);
 const ADDRESS = /\b(?:connect|read|write) E[A-Z]+ \S*:(\d+)\b/;
-// The mail server and the kiosk server give the same codes. Whose line it is says errorParts.js, or else the port in it
+// The mail server and the kiosk server give the same codes. Whose line it is says errorParts.js, or else the port in it. lostDatabase: also
+// a line without any words, as a lost connection to "localhost" prints it
 function ofDatabase(event, port) {
     const message = String(event.message);
-    return SAYS_SO.test(message) || (CODES.test(message) && (partOf(event) === 'database' || (ADDRESS.exec(message) || [])[1] === port));
+    return SAYS_SO.test(message) || lostDatabase(event) || (CODES.test(message) && (partOf(event) === 'database' || (ADDRESS.exec(message) || [])[1] === port));
 }
 // When a sign off got no answer from the database, by the lines that the kiosk server wrote about it
 const unansweredAt = (events, port = String(process.env.DB_PORT || 3306)) => events.filter((e) => e.level === 'error' && ofSignOff(e) && ofDatabase(e, port)).map((e) => Date.parse(e.at));
