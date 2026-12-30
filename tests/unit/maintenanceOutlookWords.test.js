@@ -119,7 +119,7 @@ test('a sign off time is only called steady after a rise was looked for', () => 
 });
 
 test('newest sign offs without a save come first in every state, and nothing beside them says steady', () => {
-    const unsaved = { n: 4, unknown: 0, since: '2026-12-16T04:00:00.000Z' };
+    const unsaved = { n: 4, unknown: 0, since: '2026-12-16T04:00:00.000Z', what: 'sign offs' };
     const row = words.mtlSignoff({ state: 'steady', n: 60, median: 400, p90: 800, leftOut: 4 }, unsaved);
     assert.deepEqual([row.name, row.value, row.warn], ['Sign offs not saved', 'the newest 4', true]);
     assert.match(row.more, /^<p class="mt-why">Since 12:04 pm no sign off has a save on record\. What follows is about the ones that were saved\.<\/p><p class="mt-why">Sign off time is steady: about 0\.4 seconds\.<\/p>/);
@@ -128,6 +128,9 @@ test('newest sign offs without a save come first in every state, and nothing bes
     const seen = (unknown) => { const r = words.mtlSignoff({ state: 'steady', n: 60, median: 400, p90: 800, leftOut: 4 }, { ...unsaved, unknown }); return [r.name, r.value, r.warn, / Nobody saw how (one|3|any) of them ended,? ?(so [^.]+)?\./.exec(r.more)?.[0].trim()]; };
     assert.deepEqual(seen(1), ['No save on record', 'newest 4 sign offs', true, 'Nobody saw how one of them ended, so it may be saved after all.']);
     assert.deepEqual(seen(3)[3], 'Nobody saw how 3 of them ended, so these may be saved after all.');
+    // visitors only when the server counted them (realSaves.js)
+    const visitors = (unknown) => words.mtlSignoff({ state: 'steady', n: 60, median: 400, p90: 800 }, { ...unsaved, unknown, what: 'visitors' }).value;
+    assert.deepEqual([visitors(0), visitors(1)], ['the newest 4 visitors', 'newest 4 visitors']);
     assert.deepEqual(seen(4)[3], 'Nobody saw how any of them ended, so these may be saved after all.');
     const early = words.mtlSignoff({ state: 'learning', n: 3, days: 1 }, unsaved);
     assert.deepEqual([early.name, early.warn, early.wait], ['Sign offs not saved', true, undefined]);

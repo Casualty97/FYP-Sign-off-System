@@ -636,11 +636,11 @@ function mtlVisitors(v, painted = Date.now()) {
     return row(usual ? `about ${usual}` : 'none usually', `<p class="mt-why">${now}${seen ? ` Counted on ${seen} of the past ${span} days.` : ''}${busy} ${why}</p>`);
 }
 
-// { n, unknown, since } of the newest sign offs without a save, while the band warns about them, or null. The answer is the one of the
+// { n, unknown, since, what } of the newest sign offs without a save, while the band warns about them, or null. The answer is the one of the
 // band (maintenanceVerdict.signOffs), so this row never says more than the top of the page
 function mtlUnsaved(o) {
     const saves = o && maintenanceVerdict.signOffs(o, Date.now()).warns ? o.readiness.saves : null;
-    return saves && { n: saves.n, unknown: saves.unknown, since: saves.first };
+    return saves && { n: saves.n, unknown: saves.unknown, since: saves.first, what: maintenanceVerdict.whatOf(saves) };
 }
 
 function mtlSignoff(s, un = null) {
@@ -650,7 +650,7 @@ function mtlSignoff(s, un = null) {
     // the newest ones in a row without a save: no time of an earlier sign off says that all is well, so this comes first
     const open = un ? un.unknown || 0 : 0;
     const row = (name, value, more, on = {}) => (un
-        ? { k: 'signoff', name: open ? 'No save on record' : 'Sign offs not saved', value: open ? `newest ${un.n} sign offs` : `the newest ${un.n}`, warn: true, more: `<p class="mt-why">Since ${maintenanceVerdict.when(Date.parse(un.since), Date.now())} no sign off has a save on record.${open ? ` Nobody saw how ${open === 1 ? 'one' : open === un.n ? 'any' : open} of them ended, so ${open === 1 ? 'it' : 'these'} may be saved after all.` : ''} What follows is about the ones that were saved.</p>${on.wait ? '' : `<p class="mt-why">${name}: ${value}.</p>`}${more}` }
+        ? { k: 'signoff', name: open ? 'No save on record' : 'Sign offs not saved', value: open ? `newest ${un.n} ${un.what}` : `the newest ${un.n}${un.what === 'visitors' ? ' visitors' : ''}`, warn: true, more: `<p class="mt-why">Since ${maintenanceVerdict.when(Date.parse(un.since), Date.now())} no sign off has a save on record.${open ? ` Nobody saw how ${open === 1 ? 'one' : open === un.n ? 'any' : open} of them ended, so ${open === 1 ? 'it' : 'these'} may be saved after all.` : ''} What follows is about the ones that were saved.</p>${on.wait ? '' : `<p class="mt-why">${name}: ${value}.</p>`}${more}` }
         : { k: 'signoff', name, value, more: more + without, ...on });
     if (!s || !['learning', 'untested', 'steady', 'changed', 'tail', 'rising'].includes(s.state)) return null;
     if (s.state === 'learning') {
