@@ -55,12 +55,19 @@ async function yesterdayByNow(now = Date.now()) {
     }
 }
 
-// Today, this week from Monday on, and this month. Yesterday whole and up to this time of day
-async function totals(now = Date.now()) {
+// what the question gives, or null when it takes longer than this
+async function inTime(question, ms) {
+    let timer;
+    const late = new Promise((done) => { timer = setTimeout(done, ms, null); });
+    try { return await Promise.race([question, late]); } finally { clearTimeout(timer); }
+}
+
+// Today, this week from Monday on, and this month. Yesterday whole and up to this time of day, for which the others wait 1.5 s at most
+async function totals(now = Date.now(), wait = 1500) {
     const list = await lastDays(31, now), today = list.at(-1);
     const sum = (days) => days.reduce((n, day) => n + day.feedback, 0);
     const sinceMonday = (new Date(today.date).getUTCDay() + 6) % 7 + 1;
-    return { yesterday: list.at(-2).feedback, yesterdayByNow: await yesterdayByNow(now), today: today.feedback, week: sum(list.slice(-sinceMonday)), month: sum(list.filter((day) => day.date.slice(0, 7) === today.date.slice(0, 7))) };
+    return { yesterday: list.at(-2).feedback, yesterdayByNow: await inTime(yesterdayByNow(now), wait), today: today.feedback, week: sum(list.slice(-sinceMonday)), month: sum(list.filter((day) => day.date.slice(0, 7) === today.date.slice(0, 7))) };
 }
 
 module.exports = { lastDays, totals, label };

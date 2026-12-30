@@ -9,7 +9,7 @@ const fs = require('fs');
 const path = require('path');
 const Module = require('module');
 
-let signOffs = [], deleted = [], asked = [], sent = [], closedSoFar = false, fail = () => null; // sign offs: { at, comment, archive_status, is_active }
+let signOffs = [], deleted = [], asked = [], sent = [], closedSoFar = false, fail = () => null, hangs = false; // sign offs: { at, comment, archive_status, is_active }
 const dayOf = (at) => new Date(at.getTime() + 8 * 3600000).toISOString().slice(0, 10);
 const groups = (rows) => [...rows.reduce((map, r) => map.set(r.day, [...(map.get(r.day) || []), r]), new Map())];
 const pool = { on() {}, getConnection() {}, promise: () => ({ query: async (sql, params) => {
@@ -17,6 +17,7 @@ const pool = { on() {}, getConnection() {}, promise: () => ({ query: async (sql,
     const code = fail(sql);
     if (code) throw Object.assign(new Error('stand in'), { code });
     if (!/GROUP BY/.test(sql)) { // yesterday up to this time of day
+        if (hangs) return new Promise(() => {});
         const [from, to, day] = params, n = signOffs.filter((r) => (r.is_active !== 0 || !/is_active = 1/.test(sql)) && r.at >= from && r.at < to).length;
         return [[/deleted_record_counts/.test(sql) ? { n, gone: String(deleted.filter((r) => r.day === day && (r.kind === 'feedback' || !/kind = 'feedback'/.test(sql))).reduce((sum, r) => sum + r.n, 0)) } : { n }]];
     }
@@ -113,6 +114,17 @@ test('yesterday up to this time is not known when feedback of yesterday was dele
     assert.deepEqual(await now(), [200, 5, null]);
     fail = (sql) => /deleted_record_counts/.test(sql) && 'ER_NO_SUCH_TABLE';
     assert.deepEqual(await now(), [200, 5, 3], 'before migration 005 nothing was deleted');
+});
+
+test('a count of yesterday that takes too long does not hold up the numbers of today', async (t) => {
+    const waiting = () => process.getActiveResourcesInfo().filter((name) => name === 'Timeout').length, before = waiting();
+    signOffs = many(5, '2026-12-26T01:00:00');
+    hangs = true;
+    t.after(() => { hangs = false; });
+    const { today, yesterdayByNow } = await signOffDays.totals(undefined, 20);
+    assert.deepEqual([today, yesterdayByNow], [5, null], 'no comparison, like for any other count that is not known');
+    hangs = false;
+    assert.deepEqual([(await signOffDays.totals(undefined, 60000)).yesterdayByNow, waiting()], [0, before], 'no timer stays behind a count that came');
 });
 
 test('the leaves and pledges of the last days count the same way', async () => {

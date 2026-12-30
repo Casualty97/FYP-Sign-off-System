@@ -36,7 +36,7 @@ test('not opened yet today: only when it is sure for the whole day since midnigh
     const first = new Date(Math.floor((NOW.getTime() + 8 * 3600000) / 86400000) * 86400000 - 8 * 3600000); // midnight in Singapore
     const time = (ms) => { const d = new Date(first.getTime() + ms); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); };
     const HOUR = 3600000, day = policy({ start_time: time(9 * HOUR), end_time: time(18 * HOUR) });
-    const said = (ms, over = {}) => openState.notOpenedYet({ now: new Date(first.getTime() + ms), env: {}, readMode: () => 'auto', readPolicies: () => [day], readClosed: () => null, readEvents: () => [], readSaved: () => null, ...over });
+    const said = (ms, over = {}) => openState.notOpenedYet({ now: new Date(first.getTime() + ms), env: {}, readMode: () => 'auto', readPolicies: () => [day], readClosed: () => null, readEvents: () => [], historyKnown: () => true, readSaved: () => null, ...over });
     assert.deepEqual([0, 60000, 8 * HOUR, 9 * HOUR - 1, 9 * HOUR, 12 * HOUR, 19 * HOUR].map((ms) => said(ms)), [true, true, true, true, false, false, false]);
     // no hours decide: open
     assert.deepEqual([said(HOUR, { readPolicies: () => [] }), said(HOUR, { env: { KIOSK_AUTOMATION: 'dry-run' } }), said(HOUR, { readMode: () => 'manual' }), said(HOUR, { readMode: () => 'unknown' })], [false, false, false, false]);

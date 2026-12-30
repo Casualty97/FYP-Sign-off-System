@@ -107,6 +107,9 @@ function readAutomation() {
     return { ...data, ...waiting, events: waiting.events.length ? byTime([...data.events, ...waiting.events]).slice(-MAX_EVENTS) : data.events };
 }
 
+// false when the lines from before could not be read and this server never knew them. A kiosk that has written none yet has no file
+const historyKnown = () => Boolean(historyFile.lastGood()) || historyFile.state() === 'missing';
+
 function saveAutomation() {
     const data = readAutomation();
     if (historyFile.state() === 'damaged' && historyFile.note().builtIn) {
@@ -307,7 +310,7 @@ const startKiosk = sharedStart(startKioskOnce);
 module.exports = {
     kioskControlConfig, fileNotes, policiesToChange,
     readSchedulesConfig, writeSchedulesConfig, onSchedulesChanged, readModeConfig, writeModeConfig, setKioskClosed, // <Jun Kai/> setKioskClosed
-    readAutomation, recordEvent, byTime, MAX_EVENTS, setLastHibernateKey,
+    readAutomation, historyKnown, recordEvent, byTime, MAX_EVENTS, setLastHibernateKey,
     resolveKioskStatus, logKioskStatusIfNeeded, startKiosk, hibernateNow, noteStartAttempt, lastStartAttempt, START_GAP_MS, sharedStart
 };
 // <Jun Kai end>

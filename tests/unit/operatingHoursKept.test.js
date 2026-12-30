@@ -310,6 +310,22 @@ test('a policy file that was deleted and made new by the other server: the last 
     assert.equal((await filesNow()).again, null);
 });
 
+test('"has not opened yet today" is only said while the History is known', () => {
+    const says = () => openState.notOpenedYet({ env: {}, readMode: () => 'manual', readClosed: () => ({ by: 'x', at: '2026-12-01T00:00:00.000Z' }) });
+    scene();
+    assert.equal(says(), true, 'closed by hand since the first of December');
+    put(HISTORY, '{"events": [{"at"');
+    assert.equal(says(), true, 'cut off just now: this server still knows the lines from before');
+    restart();
+    assert.equal(says(), false, 'after a restart nobody knows whether it was open today');
+    control.recordEvent('start-ok', 'made up');
+    assert.deepEqual([data(HISTORY).events.map((e) => e.type), says()], [['history', 'start-ok'], false], 'written new today: the line about it stands in for what is lost');
+    scene();
+    fs.rmSync(at(HISTORY));
+    restart();
+    assert.equal(says(), true, 'a kiosk that has written no line yet');
+});
+
 test('an Undo never writes over policies that are not known, and a damaged list of changes is put aside', async (t) => {
     scene();
     await send('POST', '/server-schedules', NEW);
