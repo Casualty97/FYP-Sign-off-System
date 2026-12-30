@@ -161,6 +161,15 @@ test('the sheet of the next visitor counts the one before it once', async () => 
     assert.deepEqual([after.after.n, after.after.warns, after.lines[1], after.short[1]], [2, true, ['2 other visitors could not sign off, the last try at 1:59 pm.'], '2 visitors could not sign off']);
 });
 
+test('after a restart one of the others can be the visitor of the sheet, so they are sign offs and not visitors', async () => {
+    const old = kiosk(), tap = kiosk({ started: Date.parse('2026-12-15T05:30:00Z') });
+    const first = await around([old('mei'), tap('bob'), tap('mei')], 0), last = await around([old('bob'), old('mei'), tap('mei')], 2);
+    assert.deepEqual([first.after.n, first.after.visitors, first.lines[1]], [2, false, ['2 others were not saved, the last one at 1:59 pm.']]);
+    assert.deepEqual([last.before.n, last.before.visitors, last.lines[0]], [2, false, ['The 2 sign offs before it were not saved, the last one at 1:58 pm.']]);
+    // one start of the server: these are two others for certain, also when the one of the sheet was saved
+    for (const end of ['error', 'saved']) assert.equal((await around([tap('ann', end), tap('dan'), tap('eve')], 0)).after.visitors, true, end);
+});
+
 test('the other tries of the same visitor are told as that, and not as other sign offs', async () => {
     const tap = kiosk(), rows = ['mei', 'mei', 'mei', 'mei'].map((who) => tap(who));
     const third = await around(rows, 2);

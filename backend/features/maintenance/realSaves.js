@@ -179,7 +179,7 @@ async function others({ run, own, at, until, now, savedAlone = here.savedAlone, 
             const during = missed.filter((r) => r.t > msOf(own.received_at)).length;
             // one that was saved ends the row, also when that was only known later
             const line = [...taps.map((r) => ({ t: r.t, here: !ofOwn(r), saved: false, visit: r.visit })), ...mine.filter((r) => r.saved || mineToo), ...all.filter((r) => r.save === 'saved').map((r) => ({ t: r.t, saved: true }))];
-            return { ...answer(missed, true), tried, warns: longest(line) >= UNSAVED_IN_A_ROW, gap: during > 0 || all.some((r) => r.t > oldest && !known(r)) || held(oldest + 1, at) > 0 };
+            return { ...answer(missed, true, { visit }), tried, warns: longest(line) >= UNSAVED_IN_A_ROW, gap: during > 0 || all.some((r) => r.t > oldest && !known(r)) || held(oldest + 1, at) > 0 };
         }
 
         async function afterIt(all) {
@@ -197,12 +197,14 @@ async function others({ run, own, at, until, now, savedAlone = here.savedAlone, 
             // the longest row without a save that has one of this part. It can begin in the first part and go over this sign off. A
             // saved one without a journey ends it, with the room of inARow
             const line = [...all.filter((r) => r.save === 'saved' || !done.has(r.visit)).map((r) => { const here = came.includes(r); return { t: r.t, here: here && !ofOwn(r), saved: here ? r.save === 'saved' || late.has(r) : !inRow.has(r.t), visit: r.visit }; }), ...mine, ...both.alone.flatMap((f) => [f.t, f.t + NEAR_MS]).map((t) => ({ t, saved: true }))];
-            return { ...answer(left.map(asMissed), true), tried, why, warns: longest(line) >= UNSAVED_IN_A_ROW };
+            return { ...answer(left.map(asMissed), true, { visit }), tried, why, warns: longest(line) >= UNSAVED_IN_A_ROW };
         }
     } catch { return null; }
 }
 const picked = ({ state, why, n, tries, visitors, unknown, warns, first, last }) => ({ state, why, n, tries, visitors, unknown, warns, first, last, tried: null });
-const unread = (why) => picked(count({ state: 'unread', why })), answer = (missed, any) => picked(count({ state: 'read', missed, any }));
+const unread = (why) => picked(count({ state: 'unread', why })), answer = (missed, any, own) => { const said = picked(count({ state: 'read', missed, any })); return own ? { ...said, visitors: said.visitors && apartFrom(own, missed) } : said; };
+// after a restart the visitor of the sheet has a new number, so one of the others can be that visitor
+const apartFrom = (own, missed) => tally([...missed, own]).sure;
 const asMissed = (r) => ({ t: r.t, unknown: r.save === 'unknown', visit: r.visit });
 function triesOf(missed) {
     if (!missed.length) return null;
