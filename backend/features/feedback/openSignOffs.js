@@ -133,11 +133,11 @@ async function askAgain(userData, mark, get, sent = {}) {
 const ALREADY_SAVED = 'This email address and these answers are saved already. If you sent them, you are done. If somebody else did, go back, use your own email address and submit again.';
 
 // What a visitor reads whose visit has saved a sign off already and who can have changed something since. True for both
-const SAVED_FIRST = 'Your sign off is saved already, the way you sent it the first time. If you changed something after that, the change is not saved. You are done and do not need to send it again.';
+const SAVED_FIRST = 'Your sign off is saved already. If you changed something after that, the change is not saved. You are done and do not need to send it again.';
 
 // Called in the line of saves, before anything is saved, with what askAgain() gave. Null for a sign off that is new. Gives
 // the first try when it is saved and these are the same words, or when it is one of the same visit: then changed says that
-// something can be different now. Throws commitUnknown while it is not known, also for an entry that is younger than the question
+// something can be different now, and the email of the first one is made from its record. Throws commitUnknown while it is not known, also for an entry that is younger than the question
 function firstTry(userData, asked, mark, sent = {}) {
     const again = savedWith(mark, userData), same = Boolean(again || asked?.same); // one that was saved while this tap waited in the line was not compared
     const visit = visitOf(sent), before = again || asked?.before || savedIn(visit, userData); // the first two can end while this tap waits in the line

@@ -74,6 +74,7 @@ const mailAccount = require('../email/state'); // <Jun Kai/>
 const mailWhy = require('../email/mailWhy'); // <Jun Kai/> why an email did not go out
 const { canArrive } = require('../email/address'); // <Jun Kai/>
 const auth = require('../../core/auth');
+const traceContext = require('../../core/traceContext'); // <Jun Kai/>
 const { forLog, emailForLog } = require('../../core/log'); // <Jun Kai/> no line breaks from requests, emails masked
 const requestLimit = require('../../core/requestLimit'); // <Jun Kai/> request limits per address
 const answerLimit = require('../../core/answerLimit'); // <Jun Kai/> how long a sign off waits for MySQL
@@ -712,12 +713,10 @@ router.post('/submit-feedback', requestLimit.kioskForms, async (req, res) => {
             }
         });
         // <Jun Kai start>
-        // the same visit sent it again with something changed: the first one is saved, and nobody is thanked for what is not
-        if (result?.changed) return res.status(409).json({ success: false, message: openSignOffs.SAVED_FIRST });
         // printed after the commit: a line that says "saved" before it can be about a lost feedback
         if (result) {
             savedId = result.feedbackId;
-            console.log(`✅ Saved feedback with ID: ${forLog(savedId)}, Retention: ${forLog(normalizedRetention)}, Pledge: ${userData.pledge ? 'Yes (' + forLog(userData.pledge.length) + ' chars)' : 'No'}`);
+            if (!result.changed) console.log(`✅ Saved feedback with ID: ${forLog(savedId)}, Retention: ${forLog(normalizedRetention)}, Pledge: ${userData.pledge ? 'Yes (' + forLog(userData.pledge.length) + ' chars)' : 'No'}`);
         }
         // <Jun Kai end>
 
@@ -773,11 +772,12 @@ router.post('/submit-feedback', requestLimit.kioskForms, async (req, res) => {
             responseData.data.combinedEmailQueued = true;
         }
         
-        // <Jun Kai start> a second tap without a name: what is saved can be the sign off of somebody else
-        if (result.anybody) {
-            result.entry.trace?.answered(responseData); // the row of the first try still learns whether an email is due
+        // <Jun Kai start> a second tap with something changed, or without a name: what is saved can be other words, or the sign off
+        // of somebody else. The first one is saved, and nobody is thanked for what is not
+        if (result.changed || result.anybody) {
+            if (!result.entry.thanked) result.entry.trace?.answered(responseData); // the row of the first try still learns whether an email is due
             res.status(409);
-            Object.assign(responseData, { success: false, message: openSignOffs.ALREADY_SAVED });
+            Object.assign(responseData, { success: false, message: result.changed ? openSignOffs.SAVED_FIRST : openSignOffs.ALREADY_SAVED });
             delete responseData.data;
         }
         // <Jun Kai end>
@@ -791,6 +791,7 @@ router.post('/submit-feedback', requestLimit.kioskForms, async (req, res) => {
             console.warn('Tree screens not told of the new feedback:', error.message);
         }
         if (result.entry && (!shouldQueueEmail || !await openSignOffs.emailIsDue(result.feedbackId, userData, db.getInTime, sendingAgain))) return; // <Jun Kai/> a second tap: staff can have sent it
+        if (result.changed) return void emailOfFirst(result.feedbackId); // <Jun Kai/> this tap holds other words than the record
 
         // Send combined visitor email AFTER database is committed.
         if (shouldQueueEmail && result && result.feedbackId) {
@@ -912,6 +913,83 @@ router.post('/send-email', auth.requireAuth, async (req, res) => { // <Jun Kai/>
     }
 });
 
+// <Jun Kai start> the thank you email as the record has it, for "Send the email again" and for a first try (emailOfFirst)
+const RECORD_SQL = `
+        SELECT f.*, u.name, u.email_encrypted 
+        FROM feedback f 
+        JOIN users u ON f.user_id = u.id 
+        WHERE f.id = ?
+    `;
+async function emailOfRecord(feedback, email) {
+    // <Jun Kai end>
+    const photoFilename = feedback.processed_photo_path 
+        ? feedback.processed_photo_path.split('/').pop()
+        : feedback.photo_path ? feedback.photo_path.split('/').pop() : null;
+
+    let metadata = {};
+    try {
+        metadata = feedback.metadata ? Object(JSON.parse(feedback.metadata)) : {}; // <Jun Kai/> a damaged one can hold the word null
+    } catch {
+        metadata = {};
+    }
+
+    const retryPledgeTopics = normalizePledgeTopics({
+        pledgeTopic: metadata.pledgeTopic || '',
+        pledgeTopics: metadata.pledgeTopics || []
+    });
+    const retryBadges = emailService.getBadgeSummaries({
+        pledge: feedback.comment || metadata.pledge || '',
+        pledgeTopic: metadata.pledgeTopic || '',
+        pledgeTopics: retryPledgeTopics
+    });
+    const retryBadgeSummary = retryBadges[0] || emailService.getBadgeSummary({
+        pledge: feedback.comment || metadata.pledge || '',
+        pledgeTopic: metadata.pledgeTopic || ''
+    });
+    const parameterConfig = parametersConfigStore.readParametersConfig();
+    const retryFeatureFlags = parameterConfig.featureFlags || {};
+
+    return emailService.sendThankYouEmail(
+        feedback.name,
+        email,
+        photoFilename,
+        feedback.comment || metadata.pledge || '',
+        {
+            visitDate: feedback.created_at,
+            pledgeTopic: metadata.pledgeTopic || '',
+            pledgeTopics: retryPledgeTopics,
+            retention: feedback.data_retention || metadata.retention || '',
+            includeBadge: retryFeatureFlags.badgeEmailEnabled !== false,
+            badgeKey: retryBadgeSummary.badgeKey,
+            badgeName: retryBadgeSummary.badgeName,
+            badgeNames: retryBadges.map(badge => badge.badgeName).join(', '),
+            badgeColor: retryBadgeSummary.badgeColor,
+            badgeKeys: retryBadges.map(badge => badge.badgeKey),
+            badges: retryBadges,
+            treeLeafMessage: 'Your virtual leaf has been added to the RP Xperience Centre digital tree.'
+        }
+    );
+}
+
+// <Jun Kai start>
+// The visitor sent the same sign off again with something changed, and the first one never got its email. Staff cannot send it meanwhile (sendingAgain)
+async function emailOfFirst(id) {
+    let wentOut = false;
+    try {
+        const feedback = await new Promise((resolve, reject) => db.get(RECORD_SQL, [id], (error, row) => (row ? resolve(row) : reject(error || new Error('the record is gone')))));
+        const answer = await emailOfRecord(feedback, auth.decryptEmail(feedback.email_encrypted));
+        wentOut = answer.success;
+        if (wentOut) db.run('UPDATE feedback SET email_sent = 1, email_sent_at = CURRENT_TIMESTAMP WHERE id = ?', [id], (error) => { if (error) console.error('⚠️ Email flag update failed:', error.message); });
+        else console.error('❌ Thank-you email failed:', answer.error);
+    } catch (error) {
+        console.error('❌ The thank you email of a sign off could not be made from its record:', error.code || error.name);
+        const trace = traceContext.current();
+        traceContext.note(trace, 'email_start');
+        traceContext.note(trace, 'email_done', { success: false, refused: true }); // refused: not a fault of the mail server
+    } finally { againIn(id, wentOut); }
+}
+// <Jun Kai end>
+
 // Retry sending email for feedback entry
 // <Jun Kai start> signed-in admins only. "Send the email again" on the journey sheet (frontend/admin/js/maintenanceSignOff.js)
 // refused: nothing was sent, and error is a sentence for staff. Without it nobody knows whether it was sent, and error is what
@@ -929,14 +1007,7 @@ router.post('/feedback/:id/retry-email', auth.requireAuth, async (req, res) => {
     // <Jun Kai end>
     const { id } = req.params;
     
-    const query = `
-        SELECT f.*, u.name, u.email_encrypted 
-        FROM feedback f 
-        JOIN users u ON f.user_id = u.id 
-        WHERE f.id = ?
-    `;
-    
-    db.get(query, [id], async (err, feedback) => {
+    db.get(RECORD_SQL, [id], async (err, feedback) => { // <Jun Kai/>
         // <Jun Kai start>
         if (err) return refuse(500, 'The record could not be read');
         if (!feedback) return refuse(404, 'The record is not there any more');
@@ -965,55 +1036,8 @@ router.post('/feedback/:id/retry-email', auth.requireAuth, async (req, res) => {
         let wentOut = false;
         // <Jun Kai end>
         
-        const photoFilename = feedback.processed_photo_path 
-            ? feedback.processed_photo_path.split('/').pop()
-            : feedback.photo_path ? feedback.photo_path.split('/').pop() : null;
-        
         try {
-            let metadata = {};
-            try {
-                metadata = feedback.metadata ? Object(JSON.parse(feedback.metadata)) : {}; // <Jun Kai/> a damaged one can hold the word null
-            } catch {
-                metadata = {};
-            }
-
-            const retryPledgeTopics = normalizePledgeTopics({
-                pledgeTopic: metadata.pledgeTopic || '',
-                pledgeTopics: metadata.pledgeTopics || []
-            });
-            const retryBadges = emailService.getBadgeSummaries({
-                pledge: feedback.comment || metadata.pledge || '',
-                pledgeTopic: metadata.pledgeTopic || '',
-                pledgeTopics: retryPledgeTopics
-            });
-            const retryBadgeSummary = retryBadges[0] || emailService.getBadgeSummary({
-                pledge: feedback.comment || metadata.pledge || '',
-                pledgeTopic: metadata.pledgeTopic || ''
-            });
-            const parameterConfig = parametersConfigStore.readParametersConfig();
-            const retryFeatureFlags = parameterConfig.featureFlags || {};
-
-            const emailResult = await emailService.sendThankYouEmail(
-                feedback.name,
-                email,
-                photoFilename,
-                feedback.comment || metadata.pledge || '',
-                {
-                    visitDate: feedback.created_at,
-                    pledgeTopic: metadata.pledgeTopic || '',
-                    pledgeTopics: retryPledgeTopics,
-                    retention: feedback.data_retention || metadata.retention || '',
-                    includeBadge: retryFeatureFlags.badgeEmailEnabled !== false,
-                    badgeKey: retryBadgeSummary.badgeKey,
-                    badgeName: retryBadgeSummary.badgeName,
-                    badgeNames: retryBadges.map(badge => badge.badgeName).join(', '),
-                    badgeColor: retryBadgeSummary.badgeColor,
-                    badgeKeys: retryBadges.map(badge => badge.badgeKey),
-                    badges: retryBadges,
-                    treeLeafMessage: 'Your virtual leaf has been added to the RP Xperience Centre digital tree.'
-                }
-            );
-            
+            const emailResult = await emailOfRecord(feedback, email); // <Jun Kai/>
             wentOut = emailResult.success; // <Jun Kai/>
             if (emailResult.success) {
                 db.run(

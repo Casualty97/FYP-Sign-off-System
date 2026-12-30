@@ -38,6 +38,7 @@ function open({ limit = 1, tracing = true, needsName = true } = {}) {
         if (/FROM users/.test(sql)) return kiosk.records.size ? [{ id: 7, name: 'Siti', email_encrypted: kiosk.auth.encryptEmail(EMAIL), visit_count: 1 }] : [];
         if (/COUNT\(\*\) AS count/.test(sql)) return [{ count: kiosk.records.size }];
         if (RECORD.test(sql)) { kiosk.reads++; if (kiosk.unreadable) return Object.assign(new Error('gone'), { code: 'ECONNRESET' }); }
+        if (/SELECT f\.\*, u\.name/.test(sql)) return kiosk.records.has(params[0]) && !kiosk.unreadable ? [recordOf(kiosk, params[0])] : [];
         if (/^SELECT metadata FROM feedback/.test(sql)) return kiosk.records.has(params[0]) ? [{ metadata: kiosk.metadata.get(params[0]) }] : [];
         return undefined;
     };
@@ -48,6 +49,11 @@ function open({ limit = 1, tracing = true, needsName = true } = {}) {
     };
     kiosk.recorder = require('../../backend/features/trace/submissionTrace').createTracer(store, { tracingOn: () => tracing }).watchSubmissions('main');
     return kiosk;
+}
+// what the email of a first try is made from
+function recordOf(kiosk, id) {
+    const metadata = kiosk.metadata.get(id);
+    return { id, ...kiosk.records.get(id), comment: JSON.parse(metadata).pledge, metadata, created_at: new Date(), name: 'Siti', email_encrypted: kiosk.auth.encryptEmail(EMAIL) };
 }
 async function tap(kiosk, signOffMark, { ip = TABLET, visitMark, visitBefore, theme, ...more } = {}) {
     const [preset] = kiosk.config.contentSettings.pledgePresets;
@@ -255,6 +261,21 @@ test('a fault between the save and the answer: the second tap gets the thank you
     assert.deepEqual(counts(kiosk), [1, 1, 1]);
 });
 
+test('the first one got no answer and no email, and then something is changed: its email goes out once, and not when it is switched off or the record is gone', async (t) => {
+    const { debug } = console, change = { answers: { 1: '1' } };
+    t.after(() => { console.debug = debug; });
+    for (const [why, before, mails] of [['on', () => {}, 1], ['off', (kiosk) => Object.assign(kiosk.config.featureFlags, { thankYouEmailEnabled: false, badgeEmailEnabled: false }), 0], ['sent by staff', (kiosk) => kiosk.records.forEach((record) => { record.email_sent = 1; }), 0]]) {
+        const kiosk = open(), visitMark = newMark();
+        console.debug = (text) => { if (String(text).includes('Feedback submitted')) throw new Error('broken on purpose'); };
+        assert.match((await tap(kiosk, newMark(), { visitMark })).body.message, /^Your feedback is saved/);
+        console.debug = debug;
+        before(kiosk);
+        for (let i = 0; i < 2; i++) savedFirst(await tap(kiosk, newMark(), { visitMark, ...change }), why);
+        assert.deepEqual([kiosk.commits, kiosk.mails.length], [1, mails], why);
+        Object.assign(kiosk.config.featureFlags, { thankYouEmailEnabled: true, badgeEmailEnabled: true });
+    }
+});
+
 test('without the memory for a second tap the sign off is saved and answered like before', async (t) => {
     const kiosk = open(), mark = newMark();
     let broken = null;
@@ -358,6 +379,7 @@ test('the same visit goes Back and submits again: it gets the thank you page of 
 });
 
 test('the same visit changed something after Back: it reads that the first one is saved and the change is not', async () => {
+    assert.equal(SAVED_FIRST, 'Your sign off is saved already. If you changed something after that, the change is not saved. You are done and do not need to send it again.');
     assert.doesNotMatch(SAVED_FIRST + LIMIT, /tomorrow|try again/i);
     for (const limit of [1, 3, 0]) for (const more of [{ pledge: null }, { answers: { 1: '1', 2: 'the tree' } }, { answers: {} }]) {
         const kiosk = open({ limit }), visitMark = newMark(), other = kiosk.config.contentSettings.pledgePresets[1];
@@ -508,12 +530,14 @@ test('the same visit submits again while its first one is still being saved: one
     assert.deepEqual([counts(kiosk), kiosk.table.length], [[1, 1, 1], 1]);
 });
 
-test('nobody could check the first one, and the visitor goes Back and changes it: once it is found saved, the visitor is told', async () => {
+test('nobody could check the first one, and the visitor goes Back and changes it: once it is found saved, the visitor is told, and the first one gets its email', async () => {
     for (const limit of [1, 0]) {
-        const kiosk = open({ limit }), visitMark = newMark(), change = { answers: { 2: 'something else' } };
+        const kiosk = open({ limit }), visitMark = newMark(), [one, two] = kiosk.config.contentSettings.pledgePresets, change = { pledge: two.text, pledgeTopic: two.topic };
         await loseCommit(kiosk, newMark(), { visitMark });
-        savedFirst(await tap(kiosk, newMark(), { visitMark, ...change }), `limit ${limit}`);
-        assert.equal(kiosk.commits, 1);
+        for (let i = 0; i < 2; i++) savedFirst(await tap(kiosk, newMark(), { visitMark, ...change }), `limit ${limit}`);
+        assert.deepEqual([counts(kiosk), kiosk.table.map(([, id, email]) => [id, email])], [[1, 1, 1], [[[...kiosk.records.keys()][0], 'sent']]]);
+        const [mail] = kiosk.mails, holds = ({ text }) => JSON.stringify([mail.text, mail.html]).includes(text);
+        assert.deepEqual([mail.to, holds(one), holds(two)], [EMAIL, true, false], 'it is the email of what is saved, not of the change');
         assert.equal((await tap(kiosk, newMark(), { visitMark })).status, 200, 'the same words get the thank you page');
         assert.deepEqual(counts(kiosk), [1, 1, 1], 'and the email goes out once');
         if (limit) refused(await tap(kiosk, newMark(), { visitMark: newMark(), ...change })); else assert.equal((await tap(kiosk, newMark(), { visitMark: newMark(), ...change })).status, 200);
