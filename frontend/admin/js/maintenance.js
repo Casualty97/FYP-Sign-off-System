@@ -311,6 +311,9 @@ function mtPaint() {
         // the list of the incidents cannot be read either, also while its own question still hangs. Its next good load clears this
         if (typeof incidentsError !== 'undefined' && !incidentsError) incidentsError = 'The server gives no answer.';
     } else if (mt.healthLast && !mt.healthStale) mt.health = mt.healthLast;
+    // an answer with an error is an answer, also one to the PC readings, so then the admin server is not called "Not answering"
+    const lost = silent && mt.failed && !mt.failStatus && !mt.liveStatus;
+    maintenanceLocal.silence(silent, lost); // before anything is painted: the band and the steps follow it too
     // the band is read out when it changes, so it is only written when the words changed
     let said = typeof mtBandExtra === 'function' ? mtBandExtra(v) : { text: v.text, sub: escapeHtml(maintenanceVerdict.lineOf(v, v.sub, v.real)) };
     // a new overview can end the panel or change its state
@@ -343,9 +346,6 @@ function mtPaint() {
     if (turns) document.getElementById('mt-check-say').textContent = mt.checking && !said.sub.includes('Checking the five steps') ? 'Checking the five steps now.' : '';
     btn.classList.toggle('is-busy', mt.checking);
     mtPaintSteps(mtStepCards());
-    // an answer with an error is an answer, also one to the PC readings, so then the admin server is not called "Not answering"
-    const lost = silent && mt.failed && !mt.failStatus && !mt.liveStatus;
-    maintenanceLocal.silence(silent, lost);
     const nodes = silent ? maintenanceVerdict.nodes(null, null) : maintenanceVerdict.nodes(o, mt.health, undefined, v.kiosk);
     // a part that was switched off does not come back while System Health has no answer
     if (!mt.health) nodes.ai.gone = maintenanceVerdict.nodes(null, mt.healthLast).ai.gone;

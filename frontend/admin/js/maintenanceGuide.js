@@ -274,6 +274,7 @@ const maintenanceGuide = (() => {
             newer: 'The steps of this incident were saved by a newer version of the kiosk than this page knows, so they are not shown. Reload the page.',
             pressing: 'Another step for this incident is still being worked on or saved. The buttons come back when it has ended.',
             local: 'The database does not answer right now, so no step can be saved. The buttons come back when it answers.',
+            silent: 'The server does not answer right now, so no step can be saved. The buttons come back when it answers.',
             // while a press is out. The server gives a press about 20 seconds at a slow database, and the page 30
             sending: 'This takes a few seconds, and up to 15 seconds while the database is slow. The result shows here by itself.',
             other: 'A step for another incident is still being worked on. The buttons can be used when it has ended.',
@@ -543,7 +544,7 @@ const maintenanceGuide = (() => {
     //   sending: the data-act of the press that is on its way, 'other' for a press of another incident, or null
     //   unsaved: { saved, step } of a press that got its results but was not saved for sure, or null
     //   notice:  { code, ... } of a press that was refused, or null
-    //   local:   the page shows that the database does not answer
+    //   local:   'local' while the page shows that the database does not answer, 'silent' when the server went silent after that, else false
     // Gives the parts of the fault panel: next (one step at a time, with its buttons), found (what is known so far, in a few
     // rows) and all (every check with its times and limits, folded). note: the one grey line of a guide that draws no steps,
     // or what the server said to the last press. All '' for an incident without a guide, so the panel stays as it is.
@@ -566,7 +567,7 @@ const maintenanceGuide = (() => {
         // no button while another press is out, no step can be saved or the database does not answer. A wait after a
         // check that failed only holds back the presses that time the database
         // a load in the middle of this page's own press of the incident also says pressing, and that is no other press
-        const hold = guide.pressing === true && (!view.sending || view.sending === 'other') ? WORDS.note.pressing : full ? WORDS.refusal.full : view.local ? WORDS.note.local : '';
+        const hold = guide.pressing === true && (!view.sending || view.sending === 'other') ? WORDS.note.pressing : full ? WORDS.refusal.full : view.local ? WORDS.note[view.local] : '';
         const wait = !closed && num(guide.readingAt) && !(view.shownFor >= guide.waitMs) ? say('refusal', 'wait', { retryAt: guide.readingAt }, view) : '';
         // While a press is out the buttons stay in the tab order, so the reader keeps the place: they are only marked
         // as not available, and press() sends nothing
@@ -710,7 +711,7 @@ const maintenanceGuide = (() => {
         sending: st.out ? (st.out.key === key ? st.out.act : 'other') : null,
         unsaved: st.unsaved.get(key) || null, notice: st.notice.get(key) || null,
         // only while the page shows that the database does not answer. In its other states a press is left to the server
-        local: mt.localMode === 'down'
+        local: mt.localMode === 'down' && (mt.silent ? 'silent' : 'local')
     });
 
     // the guide of an answer goes into the detail of the incident, read as the page reads it (miData keeps one object in both stores)

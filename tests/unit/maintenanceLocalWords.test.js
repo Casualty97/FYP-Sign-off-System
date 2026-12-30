@@ -1278,6 +1278,7 @@ test('a band sentence that moves under the database sentence is written as text,
     // the sentence of an open incident, which the page normally writes as text, with the line under it that is already HTML
     page.give('mtBandExtra', () => ({ text: 'Open: <img src=x onerror=alert(1)> & more', sub: '<a href="#i">See it</a>' }));
     page.mt.failed = true;
+    page.mt.live = {}; // the PC readings still come, so the server is not silent
     page.mt.local = down();
     page.mt.localMode = 'down';
     page.paint();

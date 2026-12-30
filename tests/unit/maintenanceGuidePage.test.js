@@ -273,6 +273,12 @@ test('no second request goes out while one is on its way, right after an answer,
         assert.equal(p.text().includes('The database does not answer right now, so no step can be saved.'), mode === 'down');
         if (mode === 'down') p.stale({ act: 'guide-recheck' });
     }
+    // the server went silent after that, so nobody knows how the database is
+    Object.assign(p.mt, { localMode: 'down', silent: true });
+    p.paint();
+    assert.deepEqual([p.acts(), p.text().includes('The server does not answer right now, so no step can be saved.'), p.text().includes('The database does not answer')], [[], true, false]);
+    Object.assign(p.mt, { localMode: null, silent: false });
+    p.paint();
     assert.equal(p.posts().length, 2);
     await p.press('guide-recheck');
     assert.equal(p.posts().length, 3);
