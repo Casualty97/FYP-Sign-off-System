@@ -6,6 +6,7 @@
 // and written later (rowFor).
 const emailWhy = require('./emailWhy');
 const { firstOf } = require('./visitNumbers');
+const { createWaitingFile } = require('./waitingFile');
 const query = async (sql, params) => (await require('../../core/db').sidePool('submission-trace', 2).promise().query(sql, params))[0];
 
 // SIGNOFF_TRACE=off in backend/.env stops all recording
@@ -55,6 +56,13 @@ const DROP_GONE_SQL = `DELETE FROM submission_traces
 // row without one is looked for before it is written again
 const HAS_ROW_SQL = `SELECT 1 FROM submission_traces
     WHERE feedback_id IS NULL AND server = ? AND received_at = ? AND outcome = ? AND line_ms <=> ? LIMIT 1`;
+
+// The same for a row out of the file of this server (waitingFile.js), which can be in the table already: the server was stopped after
+// the write and before the file was written again. A row with this feedback id that came in later belongs to another sign off: the ids
+// started again meanwhile. A row without an id can have become a saved one (savedLate), and that one keeps its time
+const HAS_ID_SQL = 'SELECT 1 FROM submission_traces WHERE feedback_id = ? AND received_at >= ? LIMIT 1';
+const HAS_TRY_SQL = `SELECT 1 FROM submission_traces WHERE server = ? AND received_at = ?
+    AND ((feedback_id IS NULL AND outcome = ? AND line_ms <=> ? AND gate_ms <=> ? AND save_ms <=> ? AND reply_ms <=> ?) OR outcome = 'saved_late') LIMIT 1`;
 
 const WALL_SCREEN_SQL = `INSERT INTO twin_wall_screens (kind, watching_since, last_load_at) VALUES (?, NOW(3), NOW(3)) AS fresh
     ON DUPLICATE KEY UPDATE
@@ -134,6 +142,11 @@ const store = {
         await store.addTrace(row);
         return query(DROP_GONE_SQL, [row.server, row.receivedAt]);
     },
+    async putBack({ row, late }) {
+        const there = await (row.feedbackId ? query(HAS_ID_SQL, [row.feedbackId, row.receivedAt]) : query(HAS_TRY_SQL, [row.server, row.receivedAt, row.outcome, row.lineMs, row.gateMs, row.saveMs, row.replyMs]));
+        if (!there.length) return late ? store.savedLate(row) : store.addTrace(row);
+        return late ? query(DROP_GONE_SQL, [row.server, row.receivedAt]) : undefined;
+    },
     wallSeen(kind, feedbackId, createdAt) {
         const since = createdAt instanceof Date && !Number.isNaN(createdAt.getTime()) ? createdAt : new Date(0);
         return query(WALL_SEEN_SQL[kind], [feedbackId, since]);
@@ -169,22 +182,26 @@ function safely(write) {
 }
 
 // The sign offs whose row is not in the table yet. The row goes to the same database as the sign off, so when that breaks,
-// the row waits here, in memory, and is tried again until it is in. It holds only what the table holds.
+// the row waits here, in memory, and is tried again until it is in. It holds only what the table holds. A server also keeps the
+// rows that wait in a small file (keepOnDisk), so a restart during an outage does not forget them.
 const AGAIN_MS = 5000;
 const MAX_WAITING = 500;
-const waiting = new Set(); // { at, write, done, tries, busy, note }; write is null while the end of the save is still looked for
+const waiting = new Set(); // { at, write, done, tries, busy, note, kept }; write is null while the end of the save is still looked for
 const lost = [];           // when the sign offs came in whose row found no place here, the newest 1000
 let timer = null;
 
 // For one sign off. Gives write(fn, note): fn(again) writes the row, and the promise is true once it is in. A second write
-// takes the place of one that is not in yet. note: the row is in already, and this only adds to it
-function rowFor(receivedAt) {
-    const entry = { at: receivedAt.getTime(), write: null, done: null, tries: 0, busy: false, note: false };
+// takes the place of one that is not in yet. note: the row is in already, and this only adds to it. kept: { row, late } for the file,
+// at first what is known while the end of the save is still looked for
+function rowFor(receivedAt, first = null) {
+    const entry = { at: receivedAt.getTime(), write: null, done: null, tries: 0, busy: false, note: false, kept: first };
     waiting.add(entry);
-    return (write, note = false) => new Promise((done) => {
-        Object.assign(entry, { write, done, note });
+    if (first) saveSoon();
+    return (write, note = false, kept = null) => new Promise((done) => {
+        Object.assign(entry, { write, done, note, kept });
         waiting.add(entry);
         tryRow(entry);
+        if (kept) saveSoon(); // also for a database that never answers: such a try does not end
     });
 }
 
@@ -196,6 +213,7 @@ async function tryRow(entry) {
     entry.busy = false;
     if (entry.write !== write) return tryRow(entry); // there is a newer row to write
     waiting.delete(entry);
+    if (entry.kept) saveSoon();
     if (!ok) {
         timer = timer || setTimeout(tryAgain, AGAIN_MS);
         timer.unref();
@@ -216,6 +234,42 @@ async function tryAgain() {
     for (const entry of waiting) if (!await tryRow(entry)) return;
 }
 
+// The file of the rows that wait. It is written half a second after a row came or went, so a sign off whose row is in by then costs
+// the disk nothing, and a burst of tries is one write. disk: null in everything that is not a server. read: until the old file could be
+// read, nothing is written over it
+const SAVE_MS = 500;
+let disk = null, read = false, saving = null;
+
+function saveSoon(ms = SAVE_MS) {
+    if (!disk || !read || saving) return;
+    saving = setTimeout(saveNow, ms);
+    saving.unref();
+}
+function saveNow() {
+    clearTimeout(saving);
+    saving = null;
+    if (!disk.write([...waiting].filter((entry) => entry.kept && !entry.note).map((entry) => entry.kept))) saveSoon(AGAIN_MS);
+}
+
+// Called once by a server, before it takes sign offs. The rows of the last run count as waiting at once, and they are written like the
+// others, 5 s later: a second server that was started by mistake is gone by then, because its port is taken
+function keepOnDisk(server, options = {}) {
+    if (disk || !tracingOn()) return;
+    disk = createWaitingFile({ server, keepDays: KEEP_DAYS, ...options });
+    readBack();
+    process.on('exit', () => { if (saving) saveNow(); });
+}
+function readBack() {
+    const found = disk.read();
+    if (!found) return void setTimeout(readBack, AGAIN_MS).unref(); // another program holds the file
+    read = true;
+    for (const kept of found) waiting.add({ at: kept.row.receivedAt.getTime(), write: () => store.putBack(kept), done() {}, tries: 1, busy: false, note: false, kept });
+    saveSoon();
+    if (!waiting.size) return;
+    timer = timer || setTimeout(tryAgain, AGAIN_MS);
+    timer.unref();
+}
+
 // how many sign offs came in from one time to another (ms) that are not in the table, as far as this server knows
 const unrecorded = (from, to) => [...waiting].filter((entry) => !entry.note).map((entry) => entry.at).concat(lost).filter((at) => at >= from && at <= to).length;
 
@@ -228,5 +282,5 @@ function stillOpen(at) {
 }
 const unanswered = (from, to) => [...open].filter(({ at }) => at >= from && at <= to).length;
 
-module.exports = { store, forgetVisits, forgetDeleted, safely, reportOnce, tracingOn, rowFor, tryAgain, unrecorded, stillOpen, unanswered, KEEP_DAYS, MAX_WAITING };
+module.exports = { store, forgetVisits, forgetDeleted, safely, reportOnce, tracingOn, keepOnDisk, saveSoon, rowFor, tryAgain, unrecorded, stillOpen, unanswered, KEEP_DAYS, MAX_WAITING };
 // <Jun Kai end>
