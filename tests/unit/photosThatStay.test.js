@@ -10,7 +10,6 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const vm = require('node:vm');
 
 const { archiveDb, fasterClock } = require('./helpers/archiveDb');
 const { request } = require('./helpers/kioskRoutes');
