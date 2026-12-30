@@ -20,7 +20,7 @@ const files = require('./visitorFiles');
 const folderTest = require('./folderTest');
 const writer = require('./visitorWriter');
 const deletedCounts = require('./deletedCounts');
-const { photosOfDeleted } = require('./photoDelete');
+const { photosOfArchive } = require('./photoDelete');
 const archivedLeaves = require('./archivedLeaves');
 const leftFiles = require('./leftFiles');
 const finishedFile = require('./finishedFile');
@@ -189,7 +189,7 @@ async function preview(criteria) {
     return {
         counts: {
             feedback: c.feedback, visitors: c.visitors, visitorsKept: c.visitorsKept, visitorsDeleted: c.visitorsDeleted, answers: c.answers,
-            likes: c.likes, lostFound: c.lostFound, photos: s.photosOnDisk, photosArchived: c.photos, missingPhotos: c.missingPhotos,
+            likes: c.likes, lostFound: c.lostFound, photos: s.photosOnDisk, photosArchived: c.photos, missingPhotos: c.missingPhotos, unreadPhotos: c.unreadPhotos,
             leaves: drawn.leaves, leavesNamed: drawn.named, vipLeaves: s.vipLeaves
         },
         photoBytes: s.photoBytesOnDisk,
@@ -307,7 +307,9 @@ async function runJob(job) {
     } catch (error) {
         return finishRun(job, 'failed', `The archive could not be written: ${error.message}`, { file_state: job.cleared ? 'none' : leftFiles.LEFT });
     }
-    if (!job.deleteAfter) return finishRun(job, 'saved', null);
+    // a photo that nobody could read has no copy, so its record stays, and with it all the others: they are one delete
+    const unread = files.unreadText(job.selection.unreadPhotos, job.deleteAfter);
+    if (!job.deleteAfter || unread) return finishRun(job, 'saved', unread || null);
     let visitorsDeleted;
     try {
         visitorsDeleted = await deleteWithFile(job);
@@ -325,7 +327,7 @@ async function runJob(job) {
     let warning = null;
     try {
         await setStage(job.runId, 'cleaning', { status: 'cleaning', visitors_deleted: visitorsDeleted });
-        warning = await cleanUp(job.selection.photoSources, job.selection.records.feedback, job.mark);
+        warning = await cleanUp(job.manifest, job.selection.records.feedback, job.mark);
     } catch (error) {
         if (comesBack(error)) return endLater(job, error);
         warning = `The records were deleted, but the clean-up stopped early (${error.message}).`;
@@ -354,7 +356,7 @@ async function writeAndCheck(job) {
         await fs.promises.rename(partial, finalPath);
         await fs.promises.writeFile(sidecar, `${written.sha256}  ${job.fileName}\n`);
         await updateRun(job.runId, { file_size: written.size, file_sha256: written.sha256, key_fingerprint: meta.encryption.keyFingerprint, file_state: 'present' });
-        Object.assign(job, { fileSize: written.size, written: { file: finalPath, size: written.size, sha256: written.sha256, place } });
+        Object.assign(job, { fileSize: written.size, manifest: check.manifest, written: { file: finalPath, size: written.size, sha256: written.sha256, place } });
     } catch (error) {
         // another server may have finished the file by now, so only the unfinished one of this server goes
         const mine = { id: job.runId, started_at: job.startedAt, folder: job.folder, file_name: job.fileName };
@@ -469,15 +471,16 @@ async function purgeAnalysisCache(feedbackRecords) {
     if (texts.size) await cacheStore.purgeTexts(texts);
 }
 
-// Deletes the photo files of the deleted rows that no remaining row points at; returns a warning or null. Waits while the
+// Deletes the photo files of the deleted rows that no remaining row points at; returns a warning or null. manifest: read out of the
+// finished zip, and only the photos go that it has or that were left out on purpose (visitorFiles.js photosToDelete). Waits while the
 // database is away and throws when it stays away, because then all of it has to be done again. mark: the finished file as it
 // was read before the delete. When it is not that file any more, the photos stay: they are the only ones left
-async function cleanUp(photoSources, feedbackRecords, mark) {
+async function cleanUp(manifest, feedbackRecords, mark) {
     forgetDeleted(); // the numbers that tied them to their earlier tries (trace/visitNumbers.js)
     // before the photos are noted: the retention clean up deletes what a note names
     let note = await finishedFile.lookWell(mark).then(() => null, (error) => finishedFile.photosKept(error));
     if (!note) {
-        const photos = photosOfDeleted((photoSources || []).map((source) => ({ id: source.id, [source.column]: source.path })));
+        const photos = photosOfArchive(files.photosToDelete(manifest));
         ({ note } = await photos.finish((sql, params) => patient(() => query(sql, params))));
     }
     try {
@@ -580,7 +583,7 @@ async function recoverRow({ id, stage }, job = null) {
     const extra = {};
     if (row.status === 'deleting') extra.visitors_deleted = (ids.visitorsDeleted || []).length - await countVisitorsLeft(ids.visitorsDeleted || []);
     const data = await writer.readArchiveData(finalPath);
-    const warning = await cleanUp(found.manifest.photoSources, data.feedback, found.mark);
+    const warning = await cleanUp(found.manifest, data.feedback, found.mark);
     return end('done', warning, extra);
 }
 

@@ -5,6 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const paths = require('../../core/paths');
 const schedule = require('./visitorSchedule');
+const { resolveUploadPath, findPhoto, nameInUploads } = require('./photoPlace');
 const { csvCell, toCsv } = require('../../core/csv'); // the same CSV files as everywhere
 
 const DEFAULT_FOLDER = path.join(paths.DATA, 'archives');
@@ -12,17 +13,6 @@ const IS_WINDOWS = process.platform === 'win32';
 const TEMPORARY_RETENTION = new Set(['temporary', '7days', '7day']);
 
 const isTemporary = (value) => TEMPORARY_RETENTION.has(String(value || '').toLowerCase());
-
-// 'photos/x.png', '/uploads/lost-found/x.png' -> absolute path inside uploads/, or null when it points anywhere else
-function resolveUploadPath(dbPath) {
-    if (typeof dbPath !== 'string' || !dbPath.trim()) return null;
-    let relative = dbPath.trim().replace(/\\/g, '/').replace(/^\/+/, '');
-    if (relative.toLowerCase().startsWith('uploads/')) relative = relative.slice('uploads/'.length);
-    const full = path.resolve(paths.UPLOADS, relative);
-    const rel = path.relative(paths.UPLOADS, full);
-    if (!rel || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) return null;
-    return full;
-}
 
 // The disk checks below use fs.promises, so a slow or missing drive never blocks the server
 const pathExists = (target) => fs.promises.stat(target).then(() => true, () => false);
@@ -148,14 +138,18 @@ async function prepareFolder(dir) {
     return stats.bavail * stats.bsize;
 }
 
-function photoEntryName(table, id, column, dbPath) {
-    const ext = path.extname(String(dbPath || '')).slice(1).toLowerCase();
+function photoEntryName(table, id, column, name) {
+    const ext = path.extname(String(name || '')).slice(1).toLowerCase();
     const safeExt = /^[a-z0-9]{1,5}$/.test(ext) ? ext : 'bin';
     if (table === 'lost_found_reports') return `photos/lost-found/${id}.${safeExt}`;
     return `photos/feedback/${id}-${column === 'processed_photo_path' ? 'processed' : 'raw'}.${safeExt}`;
 }
 
-// Every photo path of the selected rows: which files exist, which go into the zip, which are missing
+const WAIT_FOR = 20; // a photo that cannot be read is asked three times, but not every one of a whole broken drive
+
+// Every photo path of the selected rows: which files exist, which go into the zip, which are missing (sure) and which could not be
+// read (nobody knows). The sources go into the manifest: entry is the photo in the zip, file the one on the disk ('photos/x.png', null
+// when none was found), leftOut: staff chose archives without photos, or the visitor agreed to temporary storage only
 async function planPhotos(feedbackRows, lostFoundRows, includePhotos) {
     const wanted = [];
     for (const row of feedbackRows) {
@@ -166,27 +160,48 @@ async function planPhotos(feedbackRows, lostFoundRows, includePhotos) {
     for (const row of lostFoundRows) {
         if (row.item_photo_path) wanted.push({ table: 'lost_found_reports', id: row.id, column: 'item_photo_path', path: row.item_photo_path, temporary: false });
     }
-    const plan = { sources: [], photos: [], missing: [], onDisk: 0, onDiskBytes: 0, includedBytes: 0, temporaryTrimmed: 0 };
-    for (const item of wanted) {
-        const file = resolveUploadPath(item.path);
-        const stat = file ? await fs.promises.stat(file).catch(() => null) : null;
+    const plan = { sources: [], photos: [], missing: [], unread: [], onDisk: 0, onDiskBytes: 0, includedBytes: 0, temporaryTrimmed: 0 };
+    for (const { temporary, ...photo } of wanted) {
+        const { state, file, size, why } = await findPhoto(photo, plan.unread.length < WAIT_FOR ? undefined : 1);
+        const leftOut = !includePhotos || temporary;
         let entry = null;
-        if (!stat || !stat.isFile()) {
-            plan.missing.push({ table: item.table, id: item.id, column: item.column, path: item.path });
-        } else {
+        if (state === 'gone') plan.missing.push(photo);
+        else if (state === 'unread' && !leftOut) plan.unread.push({ ...photo, why });
+        else if (state === 'there') {
             plan.onDisk++;
-            plan.onDiskBytes += stat.size;
-            if (includePhotos && !item.temporary) {
-                entry = photoEntryName(item.table, item.id, item.column, item.path);
-                plan.photos.push({ entry, file, size: stat.size });
-                plan.includedBytes += stat.size;
+            plan.onDiskBytes += size;
+            if (!leftOut) {
+                entry = photoEntryName(photo.table, photo.id, photo.column, file);
+                plan.photos.push({ entry, file, size });
+                plan.includedBytes += size;
             } else if (includePhotos) {
                 plan.temporaryTrimmed++;
             }
         }
-        plan.sources.push({ entry, table: item.table, id: item.id, column: item.column, path: item.path });
+        plan.sources.push({ entry, ...photo, file: state !== 'gone' && (entry || leftOut) ? nameInUploads(file) : null, leftOut });
     }
     return plan;
+}
+
+// The photos that go with the records of a finished archive, by the manifest that was read out of its zip: the ones that are in the
+// zip, and the ones that were left out on purpose. Each is one exact file, because a new search can find a photo that nobody copied.
+// A version before 30 Dec 2026 wrote no file into the manifest: it had looked at one place only, and what was not there was missing
+function photosToDelete({ photoSources = [], missingPhotos = [], entries = {} }) {
+    const keyOf = ({ table, id, column }) => `${table}:${id}:${column}`, missing = new Set(missingPhotos.map(keyOf));
+    return photoSources.flatMap((source) => {
+        const older = source.file === undefined, place = older && resolveUploadPath(source.path);
+        const file = older ? place && nameInUploads(place) : source.file;
+        const goes = source.entry ? Object.hasOwn(entries, source.entry) : older ? !missing.has(keyOf(source)) : source.leftOut;
+        return goes && file ? [{ id: source.id, column: source.column, path: source.path, file }] : [];
+    });
+}
+
+// '' or the sentence about photos that could not be read. deleting: the run was to delete the records, and now it does not
+function unreadText(unread, deleting) {
+    if (!unread.length) return '';
+    const one = unread.length === 1, some = `${unread.length} ${one ? 'photo' : 'photos'}`, them = one ? 'that photo' : 'these photos', whose = `belongs to ${unread[0].table === 'feedback' ? 'submission' : 'report'} ${unread[0].id}`;
+    return `The archive was saved, but ${some} could not be read (${[...new Set(unread.map(({ why }) => why))].slice(0, 3).join(', ')}), so ${one ? 'it is' : 'they are'} not in the zip${deleting ? ' and nothing was deleted' : ''}. ${one ? 'It' : 'The first one'} ${whose}.`
+        + (deleting ? ` Archive again in a minute. When it says the same then, look at ${them} in the uploads folder of the kiosk.` : '');
 }
 
 function archiveBaseName(now) {
@@ -212,6 +227,6 @@ function pickArchiveName(folder, now, taken = [], onDisk = null) {
 
 module.exports = {
     DEFAULT_FOLDER, allDrives, isTemporary, resolveUploadPath, folderTextProblem, folderProblem, folderRealProblem, checkFolder, prepareFolder,
-    pathExists, isInside, driveOf, nameProblem, photoEntryName, planPhotos, pickArchiveName, csvCell, toCsv
+    pathExists, isInside, driveOf, nameProblem, photoEntryName, planPhotos, photosToDelete, unreadText, pickArchiveName, csvCell, toCsv
 };
 // <Jun Kai end>

@@ -348,6 +348,9 @@ test('resolveUploadPath takes both stored path shapes and never leaves uploads/'
 });
 
 test('planPhotos lists missing files and never reads a path outside uploads/', async () => {
+    const original = paths.UPLOADS;
+    paths.UPLOADS = fs.mkdtempSync(path.join(TMP, 'uploads-'));
+    for (const folder of ['photos', 'lost-found']) fs.mkdirSync(path.join(paths.UPLOADS, folder));
     const plan = await files.planPhotos(
         [
             { id: 1, photo_path: `photos/va-unit-missing-${Date.now()}.png`, processed_photo_path: null, data_retention: 'longterm' },
@@ -355,7 +358,7 @@ test('planPhotos lists missing files and never reads a path outside uploads/', a
         ],
         [{ id: 3, item_photo_path: '/uploads/lost-found/va-unit-missing.png' }],
         true
-    );
+    ).finally(() => { paths.UPLOADS = original; });
     assert.equal(plan.photos.length, 0, 'package.json exists, but it is not an upload');
     assert.deepEqual(plan.missing.map((m) => `${m.table}:${m.id}:${m.column}`), ['feedback:1:photo_path', 'feedback:2:photo_path', 'lost_found_reports:3:item_photo_path']);
     assert.ok(plan.sources.every((source) => source.entry === null));
@@ -492,7 +495,7 @@ function makeSelection({ includePhotos = true } = {}) {
             { entry: 'photos/feedback/5-processed.jpg', table: 'feedback', id: 5, column: 'processed_photo_path', path: 'processed/processed.jpg' }
         ],
         photos: [{ entry: 'photos/feedback/5-raw.png', file: photo.raw, size: 5000 }, { entry: 'photos/feedback/5-processed.jpg', file: photo.processed, size: 3000 }],
-        missing: [], onDisk: 2, onDiskBytes: 8000, includedBytes: 8000, temporaryTrimmed: 0
+        missing: [], unread: [], onDisk: 2, onDiskBytes: 8000, includedBytes: 8000, temporaryTrimmed: 0
     };
     if (!includePhotos) Object.assign(plan, { sources: plan.sources.map((s) => ({ ...s, entry: null })), photos: [], includedBytes: 0 });
     return { dir, photo, selection: writer.buildSelection(raw, plan, { encrypt: fakeEncrypt }) };
@@ -535,7 +538,7 @@ async function copyWithout(from, to, skip) {
 
 test('buildSelection: who stays in the database, what gets encrypted, what temporary consent leaves out', () => {
     const { selection } = makeSelection();
-    assert.deepEqual(selection.counts, { visitors: 1, visitorsKept: 1, visitorsDeleted: 0, feedback: 1, answers: 1, likes: 1, lostFound: 1, photos: 2, missingPhotos: 0, temporaryTrimmed: 0 });
+    assert.deepEqual(selection.counts, { visitors: 1, visitorsKept: 1, visitorsDeleted: 0, feedback: 1, answers: 1, likes: 1, lostFound: 1, photos: 2, missingPhotos: 0, unreadPhotos: 0, temporaryTrimmed: 0 });
     assert.deepEqual(selection.ids, { feedback: [5], visitors: [9], visitorsDeleted: [], lostFound: [3] });
     const report = selection.records.lostFound[0];
     assert.equal('contact_info' in report || 'feedback_progress' in report, false, 'plain contact details are never kept');
@@ -551,7 +554,7 @@ test('buildSelection: who stays in the database, what gets encrypted, what tempo
         orphanIds: [11],
         lostFound: [{ id: 4, contact_info: 'x', feedback_progress: null, created_at: CREATED }],
         questions: [], options: []
-    }, { sources: [], photos: [], missing: [], onDisk: 1, onDiskBytes: 10, includedBytes: 0, temporaryTrimmed: 1 });
+    }, { sources: [], photos: [], missing: [], unread: [], onDisk: 1, onDiskBytes: 10, includedBytes: 0, temporaryTrimmed: 1 });
     assert.deepEqual(legacy.ids.visitorsDeleted, [10, 11]);
     assert.equal(legacy.records.visitors[0].email_encrypted, null, 'temporary consent only: the email is not kept');
     assert.equal(legacy.counts.temporaryTrimmed, 2, 'one photo and one email');
@@ -569,7 +572,7 @@ test('the keyed email lookup hash is never written to an archive, also when the 
         userTotals: new Map([[10, { total: 1, temporary: 1 }], [12, { total: 1, temporary: 0 }]]),
         orphanIds: [], lostFound: [], questions: [], options: []
     };
-    const plan = { sources: [], photos: [], missing: [], onDisk: 0, onDiskBytes: 0, includedBytes: 0, temporaryTrimmed: 0 };
+    const plan = { sources: [], photos: [], missing: [], unread: [], onDisk: 0, onDiskBytes: 0, includedBytes: 0, temporaryTrimmed: 0 };
     const selection = writer.buildSelection(raw, plan, { encrypt: fakeEncrypt });
     assert.deepEqual(selection.records.visitors.map((v) => v.email_encrypted), [null, 'aa:bb:cc'], 'the email rule itself is unchanged');
     const file = path.join(fs.mkdtempSync(path.join(TMP, 'lookup-')), 'archive.zip.partial');
@@ -585,7 +588,7 @@ test('the keyed email lookup hash is never written to an archive, also when the 
 
 // <Jun Kai start> since migration 010 the contact is stored encrypted: the archive copies it, it never encrypts it twice
 test('buildSelection copies an already encrypted contact as it is and still encrypts a plain one from before', () => {
-    const plan = { sources: [], photos: [], missing: [], onDisk: 0, onDiskBytes: 0, includedBytes: 0, temporaryTrimmed: 0 };
+    const plan = { sources: [], photos: [], missing: [], unread: [], onDisk: 0, onDiskBytes: 0, includedBytes: 0, temporaryTrimmed: 0 };
     const raw = {
         feedback: [], answers: [], likes: [], users: [], userTotals: new Map(), orphanIds: [], questions: [], options: [],
         lostFound: [
@@ -616,7 +619,7 @@ test('buildSelection keeps a visitor seen at or after the guard, the same rule a
         orphanIds: [5],
         lostFound: [], questions: [], options: [], guard
     };
-    const noPhotos = { sources: [], photos: [], missing: [], onDisk: 0, onDiskBytes: 0, includedBytes: 0, temporaryTrimmed: 0 };
+    const noPhotos = { sources: [], photos: [], missing: [], unread: [], onDisk: 0, onDiskBytes: 0, includedBytes: 0, temporaryTrimmed: 0 };
     const selection = writer.buildSelection(raw, noPhotos);
     assert.deepEqual(selection.ids.visitorsDeleted, [1, 5], 'only the visitors last seen before the guard are deleted');
     assert.deepEqual(selection.records.visitors.map((v) => v.keptInDatabase), [false, true, true, true, false]);

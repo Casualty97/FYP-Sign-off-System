@@ -120,12 +120,14 @@ function buildSelection(raw, plan, { encrypt = null } = {}) {
             lostFound: lostFound.length,
             photos: plan.photos.length,
             missingPhotos: plan.missing.length,
+            unreadPhotos: plan.unread.length,
             temporaryTrimmed: plan.temporaryTrimmed + emailsTrimmed
         },
         ids: { feedback: feedback.map((f) => f.id), visitors: visitors.map((v) => v.id), visitorsDeleted, lostFound: lostFound.map((r) => r.id) },
         photos: plan.photos,
         photoSources: plan.sources,
         missingPhotos: plan.missing,
+        unreadPhotos: plan.unread,
         photosOnDisk: plan.onDisk,
         photoBytesOnDisk: plan.onDiskBytes,
         // JSON plus CSV of the records, uncompressed, plus the photos (stored as they are)
@@ -151,7 +153,8 @@ function readmeText(m, leaves = null) {
     const c = m.counts;
     const day = (iso) => (iso ? schedule.toSgtDay(new Date(iso)) : '');
     const count = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
-    let photoLine = `- ${count(c.photos, 'photo')}${c.missingPhotos ? ` (${count(c.missingPhotos, 'photo file')} already missing)` : ''}`;
+    const notHere = [c.missingPhotos && `${count(c.missingPhotos, 'photo file')} already missing`, c.unreadPhotos && `${count(c.unreadPhotos, 'photo file')} could not be read`].filter(Boolean).join(', ');
+    let photoLine = `- ${count(c.photos, 'photo')}${notHere && ` (${notHere})`}`;
     if (!m.photosIncluded) {
         photoLine = m.deleteAfterArchive ? '- No photos: they were not kept in the zip (they were deleted with the records)' : '- No photos: they were not kept in the zip (they stayed on the server with the records)';
     }
@@ -270,6 +273,7 @@ async function writeArchive(selection, meta, partialPath, onProgress = () => {})
         ids: selection.ids,
         photoSources: selection.photoSources,
         missingPhotos: selection.missingPhotos,
+        unreadPhotos: selection.unreadPhotos,
         entries: {}
     };
     const { records } = selection;
