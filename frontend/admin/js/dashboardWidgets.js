@@ -392,7 +392,7 @@ const dashboardWidgets = (function () {
             return { key, name, tip, v, note: notes[key] || '', brief: brief[key] || '', level: v === null ? 'none' : v >= line.critical ? 'down' : v >= line.warn ? 'warn' : 'ok' };
         });
     }
-    const clock = (ms) => new Date(ms).toLocaleTimeString('en-SG', { hour: 'numeric', minute: '2-digit' });
+    const clock = (ms) => new Date(ms).toLocaleTimeString('en-SG', { timeZone: 'Asia/Singapore', hour: 'numeric', minute: '2-digit' });
     // "5 min ago" in the words of the incidents list
     const ago = (iso) => (typeof incidentAgoText === 'function' ? incidentAgoText(iso, Date.now()) : shortDate(iso));
     const plainText = (text) => (typeof incidentText === 'function' ? incidentText(text) : String(text || ''));
@@ -427,22 +427,23 @@ const dashboardWidgets = (function () {
                 if (names[mine]) names[mine].push(c.label);
             });
             const head = names[worst] ? HEALTH_WORDS[worst] + ': ' + names[worst].join(', ') : HEALTH_WORDS[worst] + (worst === 'o' && names.u.length ? ', unknown: ' + names.u.join(', ') : '');
-            blocks.push({ tone: worst === '-' ? 'n' : worst, tip: head + '|' + clock(from + s * slotMs) + ' to ' + clock(from + end * slotMs) });
+            blocks.push({ tone: worst === '-' ? 'n' : worst, tip: head + '|' + (names[worst] ? 'the worst result from ' : '') + clock(from + s * slotMs) + ' to ' + clock(from + end * slotMs) });
         }
         return blocks;
     }
-    // the strip in words: how many blocks of each kind, then the newest times that were not healthy
-    function healthWords(blocks, n) {
+    // the strip in words: how many blocks of each kind, then the newest times at which a check was down or needed a look, in the
+    // words of System Health (health.js) and from early to late like there. Checks with the same times stand together
+    function healthWords(blocks, n, history, checks) {
         const kinds = ['o', 'w', 'd', 'u', 'n'].map((tone) => [blocks.filter((b) => b.tone === tone).length, HEALTH_WORDS[tone === 'n' ? '-' : tone].toLowerCase()]).filter((kind) => kind[0]);
-        const times = [];
-        blocks.forEach((b, i) => {
-            if (b.tone !== 'w' && b.tone !== 'd') return;
-            const [what, when] = b.tip.split('|'), [from, to] = when.split(' to '), last = times[times.length - 1];
-            if (last && last.at === i - 1 && last.what === what) { last.at = i; last.to = to; } else times.push({ what, from, to, at: i });
-        });
-        const more = times.length - 4;
-        return 'Health checks over the last 24 hours, in ' + (n > 24 ? 'half hours' : 'hours') + ': ' + kinds.map((kind) => kind[0] + ' ' + (kind[0] > 1 ? kind[1].replace('needs', 'need') : kind[1])).join(', ') +
-            times.slice(-4).reverse().map((t) => '. ' + t.what + ', ' + t.from + ' to ' + t.to).join('') + (more > 0 ? '. ' + many(more, 'earlier time', 'earlier times') : '');
+        const times = new Map(), now = Date.now();
+        checks.forEach((c) => ((history.stretches || {})[c.key] || { list: [] }).list.forEach((one) => {
+            if (one.state === 'u' || typeof healthStretchWords !== 'function') return;
+            const when = healthStretchWords(one, now, one.still), key = one.state + when;
+            if (times.has(key)) times.get(key).names.push(c.label); else times.set(key, { state: one.state, names: [c.label], when, to: one.to });
+        }));
+        const newest = [...times.values()].sort((a, b) => b.to - a.to);
+        return 'Health checks over the last 24 hours, the worst result of each ' + (n > 24 ? 'half hour' : 'hour') + ': ' + kinds.map((kind) => kind[0] + ' ' + (kind[0] > 1 ? kind[1].replace('needs', 'need') : kind[1])).join(', ') +
+            newest.slice(0, 4).reverse().map((t) => '. ' + HEALTH_WORDS[t.state] + ' ' + t.when + ': ' + t.names.join(', ')).join('') + (newest.length > 4 ? '. More on the System Health page' : '');
     }
     function bytes(n) {
         const units = ['B', 'KB', 'MB', 'GB', 'TB'];
@@ -791,7 +792,7 @@ const dashboardWidgets = (function () {
                 // an hour a block when half hours would be thinner than 4 pixels
                 const wide = it.size === 'M' && ((box.w - 32) * 0.6) / 48 >= 4;
                 const blocks = healthBlocks(data.history, checks, wide ? 48 : 24);
-                const strip = '<div class="wg-strip" role="img" aria-label="' + esc(healthWords(blocks, wide ? 48 : 24)) + '">' + blocks
+                const strip = '<div class="wg-strip" role="img" aria-label="' + esc(healthWords(blocks, wide ? 48 : 24, data.history, checks)) + '">' + blocks
                     .map((b) => '<i class="health-h-' + b.tone + '" data-tip="' + esc(b.tip) + '"></i>').join('') + '</div>';
                 const lead = value(latest.filter((l) => l === 'o').length, 'of ' + latest.length) + '<div class="wg-note">checks passing' + (troubled ? ', ' + troubled + (troubled === 1 ? ' needs' : ' need') + ' a look' : '') + (without ? ', ' + without + ' more gave no result' : '') + '</div>';
                 if (it.size === 'S') return lead + '<div class="wg-fill is-strip">' + strip + '</div>';

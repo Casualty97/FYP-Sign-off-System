@@ -85,10 +85,10 @@ test('History is written when a line changed, and a list that could not be read 
 });
 
 // ---------- the names of the charts ----------
-async function board(sources, answers, kind) {
+async function board(sources, answers, kind, more = {}) {
     const context = vm.createContext({
         window: { matchMedia: () => ({ matches: true }) }, console: { error() {}, debug() {} }, setTimeout, performance, AbortSignal, uiIcon: () => '<svg></svg>', formatPlannedTime: String, escapeHtmlSafe: (t) => String(t).replace(/"/g, '&quot;'),
-        fetch: async (url) => ({ ok: true, status: 200, json: async () => ({ success: true, ...answers(url) }) })
+        fetch: async (url) => ({ ok: true, status: 200, json: async () => ({ success: true, ...answers(url) }) }), ...more
     });
     vm.runInContext(`${read('js', 'dashboardWidgets.js')}\nthis.widgets = dashboardWidgets;`, context);
     await context.widgets.load(sources);
@@ -118,20 +118,18 @@ test('the lines of leaves and pledges say both numbers of every day', async () =
     assert.deepEqual(names({ type: 'daily', size: 'L' }), ['Leaves and pledges per day: Mon, Dec 21: 3 leaves, 0 pledges; Tue, Dec 22: 1 leaf, 2 pledges']);
 });
 
-test('the strip of the health checks says how many blocks of each kind, and the newest times with a fault first', async () => {
+test('the strip of the health checks says how many blocks of each kind; the times are in statesWithoutColour.test.js', async () => {
     const from = Date.parse('2026-12-24T00:00:00Z'), slotMs = 1800000;
-    const answer = (kiosk) => (url) => (url.includes('layout') ? { hidden: [], options: [{ key: 'kiosk', label: 'Kiosk server' }] } : { history: { from, slotMs, slots: 48, checks: { kiosk } } });
-    const time = (i) => new Date(from + i * slotMs).toLocaleTimeString('en-SG', { hour: 'numeric', minute: '2-digit' });
+    // an answer without the times of the checks, as an older server sends it
+    const answer = (kiosk, more = {}) => (url) => (url.includes('layout') ? { hidden: [], options: [{ key: 'kiosk', label: 'Kiosk server' }] } : { history: { from, slotMs, slots: 48, checks: { kiosk }, ...more } });
     let names = await board(['health', 'healthLayout'], answer(`${'o'.repeat(20)}dd${'o'.repeat(20)}w${'o'.repeat(5)}`));
-    assert.deepEqual(names({ type: 'health', size: 'M' }), [`Health checks over the last 24 hours, in half hours: 45 healthy, 1 needs a look, 2 down. Needs a look: Kiosk server, ${time(42)} to ${time(43)}. Down: Kiosk server, ${time(20)} to ${time(22)}`]);
-    // hours in the small card; more than four times end in a number and not in a long list
-    names = await board(['health', 'healthLayout'], answer('ddoo'.repeat(11) + 'oooo'));
-    const [name] = names({ type: 'health', size: 'S' });
-    assert.match(name, /, in hours: 13 healthy, 11 down\. /);
-    assert.equal(name.split('Down: ').length - 1, 4);
-    assert.match(name, /\. 7 earlier times$/);
+    assert.deepEqual(names({ type: 'health', size: 'M' }), ['Health checks over the last 24 hours, the worst result of each half hour: 45 healthy, 1 needs a look, 2 down']);
+    // hours in the small card; more than four times end in the page that has them and not in a long list
+    const list = Array.from({ length: 6 }, (_, i) => ({ state: 'd', from: from + i * 4 * slotMs, to: from + i * 4 * slotMs, count: 1 }));
+    names = await board(['health', 'healthLayout'], answer('dooo'.repeat(6) + 'o'.repeat(24), { stretches: { kiosk: { total: { d: 6 }, list } } }), undefined, { healthStretchWords: (one) => `at ${(one.from - from) / 3600000}` });
+    assert.deepEqual(names({ type: 'health', size: 'S' }), ['Health checks over the last 24 hours, the worst result of each hour: 18 healthy, 6 down. Down at 4: Kiosk server. Down at 6: Kiosk server. Down at 8: Kiosk server. Down at 10: Kiosk server. More on the System Health page']);
     // blocks without a result are told as such and never as healthy
     names = await board(['health', 'healthLayout'], answer(`${'-'.repeat(40)}uu${'o'.repeat(6)}`));
-    assert.deepEqual(names({ type: 'health', size: 'M' }), ['Health checks over the last 24 hours, in half hours: 6 healthy, 2 unknown, 40 not checked']);
+    assert.deepEqual(names({ type: 'health', size: 'M' }), ['Health checks over the last 24 hours, the worst result of each half hour: 6 healthy, 2 unknown, 40 not checked']);
 });
 // <Jun Kai end>

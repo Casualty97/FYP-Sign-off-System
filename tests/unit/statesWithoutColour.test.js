@@ -7,6 +7,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const history = require('../../backend/features/health/history');
 
 const read = (...file) => fs.readFileSync(path.join(__dirname, '..', '..', 'frontend', 'admin', ...file), 'utf8').replace(/\r\n/g, '\n');
 const css = read('admin.css').replace(/\/\*[\s\S]*?\*\//g, '');
@@ -107,43 +108,106 @@ test('an open incident, its band and a failed fix differ from the others by shap
 });
 
 // ---------- the times in words ----------
-const FROM = Date.parse('2026-12-24T10:30:00+08:00'), SLOT = 1800000;
+// from the results as the table has them, through the server's own module, to the words on the card. The checks run every 5
+// minutes from 10:30 am yesterday, and now is 10:19 am. The words are those of Singapore wherever the test runs
+const DAY = Date.parse('2026-12-24T00:00:00+08:00'), FROM = DAY + 10.5 * 3600000, MIN = 60000, NOW = DAY + 34 * 3600000 + 19 * MIN;
 const page = vm.createContext({ console, Intl, Map, Set, localStorage: { getItem: () => null }, sessionStorage: { getItem: () => null }, document: { addEventListener() {}, getElementById: () => null }, window: { addEventListener() {} }, escapeHtmlSafe: String, setInterval, clearInterval });
-vm.runInContext(`${read('js', 'health.js')}\nthis.say = (blocks, status, now) => { Date.now = () => now; healthHistory = { from: ${FROM}, slotMs: ${SLOT}, checks: { server: blocks } }; return healthHistoryStrip('server', status); };\nthis.open = healthTimesOpen;`, page);
-const zone = process.env.TZ;
-const say = (blocks, status = 'ok', now = FROM + 47.6 * SLOT) => {
-    process.env.TZ = 'Asia/Singapore';
-    try { return (/<p class="health-hist-when">(.*)<\/p>/.exec(page.say(blocks, status, now)) || [])[1]?.replace(/<\/?b>/g, '').replace(/\u202f/g, ' ') || ''; } finally { if (zone === undefined) delete process.env.TZ; else process.env.TZ = zone; }
-};
-const put = (...at) => { const all = Array(48).fill('o'); for (const [i, letters] of at) [...letters].forEach((l, k) => { all[i + k] = l; }); return all.join(''); };
+vm.runInContext(`${read('js', 'health.js')}\nthis.say = (history, key, status, now) => { Date.now = () => now; healthHistory = history; return healthHistoryStrip(key, status); };\nthis.open = healthTimesOpen;`, page);
+const at = (text) => { const [, day, h, m, half] = /^(yesterday )?(\d+):(\d+) (am|pm)$/.exec(text); return DAY + (day ? 0 : 1440 * MIN) + ((Number(h) % 12) + (half === 'pm' ? 12 : 0)) * 60 * MIN + Number(m) * MIN; };
+// a day of results: every 5 minutes one, healthy but for the times named here; off: no results between two times
+function day(bad = {}, { key = 'server', every = 5, off = [] } = {}) {
+    const rows = [];
+    for (let t = FROM + 2 * MIN; t <= NOW; t += every * MIN) if (!off.some(([from, to]) => t > at(from) && t < at(to))) rows.push({ key, t, status: 'ok' });
+    for (const [status, times] of Object.entries(bad)) for (const span of times) {
+        const [first, last = first] = span.split(' to ');
+        const hit = rows.filter((row) => row.t >= at(first) && row.t <= at(last));
+        assert.ok(hit.length, span);
+        for (const row of hit) row.status = status;
+    }
+    return rows;
+}
+const sent = (rows, now = NOW) => ({ from: FROM, slotMs: 30 * MIN, slots: 48, checks: history.slotsOf(rows, { from: FROM }), stretches: history.stretchesOf(rows, { from: FROM, now, everySeconds: 300 }) });
+const strip = (rows, status = 'ok', now = NOW, key = 'server') => page.say(JSON.parse(JSON.stringify(sent(rows, now))), key, status, now).replace(/\u202f/g, ' ');
+const say = (...of) => (/<p class="health-hist-when">(.*)<\/p>/.exec(strip(...of)) || [])[1]?.replace(/<\/?b>/g, '') || '';
 
-test('a healthy day has no times, and neither has a time that was not checked', () => {
-    assert.equal(say(put()), '');
-    assert.equal(say(put([3, '---'])), '');
+test('a healthy day has no times, and neither has a time without a check', () => {
+    assert.equal(say(day()), '');
+    assert.equal(say(day({}, { off: [['yesterday 6:00 pm', '8:00 am']] })), '');
 });
-test('the time of a red half hour stands on the card, neighbours as one time', () => {
-    assert.equal(say(put([32, 'dd'])), 'Down 2:30 to 3:30 am.');
-    assert.equal(say(put([1, 'uuuu'])), 'Unknown 11:00 am to 1:00 pm.');
+test('one failed check has its own time, and not the half hour around it', () => {
+    assert.equal(say(day({ down: ['2:32 am'] })), 'Down at 2:32 am.');
+    assert.equal(say(day({ unknown: ['yesterday 11:42 pm'] })), 'Unknown yesterday 11:42 pm.');
 });
-test('down comes first and the newest time first; more than three wait behind a button', () => {
-    const blocks = put([0, 'w'], [8, 'w'], [30, 'w'], [36, 'd'], [40, 'www']);
-    assert.equal(say(blocks), 'Down 4:30 to 5:00 am. Needs a look 6:30 to 8:00 am, 1:30 to 2:00 am. <button type="button" class="ui-link" data-times="server" aria-expanded="false">2 more times</button>');
+test('checks in a row go from the first to the last one that failed', () => {
+    assert.equal(say(day({ down: ['2:32 am to 2:52 am'] })), 'Down 2:32 to 2:52 am.');
+    assert.equal(say(day({ warn: ['11:32 am to 12:02 pm'].map((t) => t.replace(/(\d+:\d+ [ap]m)/g, 'yesterday $1')) })), 'Needs a look yesterday 11:32 am to 12:02 pm.');
+});
+test('a healthy check between two failed ones makes two times', () => {
+    assert.equal(say(day({ down: ['2:32 am', '3:27 am'] })), 'Down at 2:32 am, at 3:27 am.');
+});
+test('nobody knows what was while the PC was off', () => {
+    assert.equal(say(day({ down: ['yesterday 5:47 pm to 8:12 am'] }, { off: [['yesterday 6:00 pm', '8:00 am']] })), 'Down yesterday 5:47 to 5:57 pm, 8:02 to 8:12 am.');
+});
+test('across midnight both days are named', () => {
+    assert.equal(say(day({ down: ['yesterday 11:42 pm to 12:22 am'] })), 'Down yesterday 11:42 pm to today 12:22 am.');
+    assert.equal(say(day({ down: ['yesterday 10:47 am to 10:07 am'] })), 'Down yesterday 10:47 am to today 10:07 am.');
+});
+test('"since" stands only while the newest check and the card both say so, and never "to now" or "after"', () => {
+    const rows = day({ down: ['10:12 am to 10:17 am'] });
+    assert.equal(say(rows, 'down'), 'Down since 10:12 am.');
+    assert.equal(say(rows, 'ok'), 'Down 10:12 to 10:17 am.');
+    assert.equal(say(rows, 'warn'), 'Down 10:12 to 10:17 am.');
+    // healthy again since 10:07: the time is that of the failed checks
+    assert.equal(say(day({ down: ['7:57 am to 10:02 am'] }), 'ok'), 'Down 7:57 to 10:02 am.');
+    // the newest result is an hour old: nobody knows how it was in between, also when the card says down now
+    assert.equal(say(day({ down: ['8:52 am to 9:17 am'] }, { off: [['9:18 am', '10:30 am']] }), 'down'), 'Down 8:52 to 9:17 am.');
+});
+test('the beginning is not known when the oldest result had that state already', () => {
+    assert.equal(say(day({ down: ['yesterday 10:32 am to 10:17 am'] }), 'down'), 'Down in every check since yesterday 10:32 am.');
+});
+test('down comes first, the newest three stand there from early to late, the others wait behind a button', () => {
+    const rows = day({ warn: ['yesterday 10:42 am', 'yesterday 2:32 pm', '1:32 am to 1:52 am', '6:32 am to 7:47 am'], down: ['4:32 am'] });
+    assert.equal(say(rows), 'Down at 4:32 am. Needs a look 1:32 to 1:52 am, 6:32 to 7:47 am. <button type="button" class="ui-link" data-times="server" aria-expanded="false">2 more times</button>');
     page.open.add('server');
-    assert.match(say(blocks), /6:30 to 8:00 am, 1:30 to 2:00 am, 2:30 to 3:00 pm, 10:30 to 11:00 am\. <button[^>]*aria-expanded="true">Show fewer times<\/button>$/);
+    assert.match(say(rows), /^Down at 4:32 am\. Needs a look yesterday 10:42 am, yesterday 2:32 pm, 1:32 to 1:52 am, 6:32 to 7:47 am\. <button[^>]*aria-expanded="true">Show fewer times<\/button>$/);
     page.open.clear();
 });
-test('every other half hour stays short, a whole day is one time', () => {
-    const many = say('wo'.repeat(24));
-    assert.match(many, />21 more times<\/button>$/);
-    assert.equal(many.replace(/<[^>]*>/g, '').split(' to ').length - 1, 3);
-    assert.equal(say('w'.repeat(48)), 'Needs a look in every half hour.');
+test('a day with more than a hundred times: the card says how many and names the newest ten', () => {
+    const rows = day().map((row, i) => ({ ...row, status: i % 2 ? 'ok' : 'down' })), all = rows.filter((row) => row.status === 'down').length;
+    assert.ok(all > 100, String(all));
+    assert.ok(say(rows).endsWith(`>${all - 3} more times</button>`), say(rows));
+    page.open.add('server');
+    const open = say(rows).replace(/<button.*/, '');
+    page.open.clear();
+    assert.equal(open.split(' at ').length - 1, 10);
+    assert.ok(open.endsWith(`These are the newest 10 of ${all} times. The blocks above show every half hour that had one. `), open);
+    assert.ok(JSON.stringify(sent(rows).stretches).length < 1000);
 });
-test('a stretch that reaches the present half hour says "to now" only while the check has that state', () => {
-    assert.equal(say(put([46, 'dd']), 'down'), 'Down 9:30 am to now.');
-    assert.equal(say(put([46, 'dd']), 'ok'), 'Down after 9:30 am.');
-    assert.equal(say(put([46, 'dd']), 'warn'), 'Down after 9:30 am.');
+test('the answer of an older server has no times and gives no error', () => {
+    const old = sent(day({ down: ['2:32 am'] }));
+    delete old.stretches;
+    const drawn = page.say(old, 'server', 'ok', NOW);
+    assert.match(drawn, /health-h-d/);
+    assert.doesNotMatch(drawn, /health-hist-when/);
 });
-test('nearly a day long: am or pm stands at both ends', () => {
-    assert.equal(say(put([0, 'd'.repeat(47)])), 'Down 10:30 am to 10:00 am.');
+test('the tip and the spoken name of the strip say that a block is the worst result of its half hour', () => {
+    const drawn = strip(day({ down: ['yesterday 11:42 pm'], warn: ['2:32 am'] }));
+    assert.match(drawn, /title="yesterday 11:30 pm to 12:00 am: worst result Down"/);
+    assert.match(drawn, /title="2:30 am to 3:00 am: worst result Needs a look"/);
+    assert.match(drawn, /aria-label="Last 24 hours, the worst result of each half hour: 46 healthy, 1 down, 1 needs a look"/);
+});
+
+// ---------- the same times on the Dashboard ----------
+test('the strip on the Dashboard says the same times, and checks with the same time stand together', () => {
+    const words = (rows) => {
+        const context = vm.createContext({ window: { matchMedia: () => ({ matches: true }) }, console, performance, AbortSignal, uiIcon: () => '', escapeHtmlSafe: String, localStorage: { getItem: () => null }, sessionStorage: { getItem: () => null }, document: { addEventListener() {}, getElementById: () => null },
+            fetch: async (url) => ({ ok: true, status: 200, json: async () => (url.includes('layout') ? { success: true, layout: { hidden: [] }, options: [] } : { success: true, history: JSON.parse(JSON.stringify(sent(rows))) }) }) });
+        vm.runInContext(`Date.now = () => ${NOW};\n${read('js', 'health.js')}\n${read('js', 'dashboardWidgets.js')}\nthis.widgets = dashboardWidgets;`, context);
+        return context.widgets.load(['health', 'healthLayout']).then(() => context.widgets.html({ type: 'health', size: 'M' }, { w: 400, h: 170 }, 'health').replace(/\u202f/g, ' '));
+    };
+    return words([...day({ down: ['2:32 am'] }), ...day({ down: ['2:32 am'], warn: ['10:12 am to 10:17 am'] }, { key: 'disk' })]).then((html) => {
+        assert.match(html, /aria-label="Health checks over the last 24 hours, the worst result of each half hour: 46 healthy, 1 needs a look, 1 down\. Down at 2:32 am: server, disk\. Needs a look since 10:12 am: disk"/);
+        assert.match(html, /data-tip="Down: server, disk\|the worst result from 2:30 am to 3:00 am"/);
+    });
 });
 // <Jun Kai end>

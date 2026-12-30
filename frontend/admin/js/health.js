@@ -144,45 +144,52 @@ function healthHistoryStrip(key, status) {
     if (!healthHistory || !Object.keys(healthHistory.checks).length) return '';
     const blocks = healthHistory.checks[key];
     if (!blocks) return `<div class="health-hist-none">${key === 'ollama' ? 'No 24-hour history: Ollama is checked only while this page is open.' : 'No result recorded in the last 24 hours.'}</div>`;
-    const time = (ms) => new Date(ms).toLocaleTimeString('en-SG', { hour: 'numeric', minute: '2-digit' });
-    const counts = {};
+    const counts = {}, now = Date.now();
     const spans = [...blocks].map((letter, i) => {
         counts[letter] = (counts[letter] || 0) + 1;
         const start = healthHistory.from + i * healthHistory.slotMs;
-        return `<span class="health-h-${letter === '-' ? 'n' : letter}" title="${time(start)} to ${time(start + healthHistory.slotMs)}: ${HEALTH_BLOCK_WORD[letter]}"></span>`;
+        const worst = 'dwu'.includes(letter) ? 'worst result ' : '';
+        return `<span class="health-h-${letter === '-' ? 'n' : letter}" title="${healthDay(start, now)}${healthClock(start)} to ${healthClock(start + healthHistory.slotMs)}: ${worst}${HEALTH_BLOCK_WORD[letter]}"></span>`;
     }).join('');
     const others = ['d', 'w', 'u', '-'].filter((letter) => counts[letter]).map((letter) => `${counts[letter]} ${HEALTH_BLOCK_WORD[letter].toLowerCase()}`);
-    const label = `Last 24 hours, in half hours: ${counts.o || 0} healthy${others.length ? `, ${others.join(', ')}` : ''}`;
-    return `<div class="health-hist" role="img" aria-label="${escapeHtmlSafe(label)}">${spans}</div><div class="health-hist-cap"><span>24 h ago</span><span>now</span></div>${healthTimes(key, blocks, status)}`;
+    const label = `Last 24 hours, the worst result of each half hour: ${counts.o || 0} healthy${others.length ? `, ${others.join(', ')}` : ''}`;
+    return `<div class="health-hist" role="img" aria-label="${escapeHtmlSafe(label)}">${spans}</div><div class="health-hist-cap"><span>24 h ago</span><span>now</span></div>${healthTimes(key, status)}`;
 }
 
-// The times of the blocks that were not healthy, in words, because a tip shows only under a mouse: down first, the newest first.
-// Three times stand on the card, a button shows the others. A block keeps the worst result of its half hour, so a stretch says
-// "to now" only when the check still has that state, and "after 10:00 am" when it has another one again
+// A time of a check in the time zone of the kiosk, and the day before it when that is not today
+const healthClock = (ms) => new Date(ms).toLocaleTimeString('en-SG', { timeZone: 'Asia/Singapore', hour: 'numeric', minute: '2-digit' });
+function healthDay(ms, now) {
+    const day = (t) => Math.floor((t + 8 * 3600000) / 86400000), back = day(now) - day(ms);
+    return back === 0 ? '' : back === 1 ? 'yesterday ' : `${new Date(ms).toLocaleDateString('en-SG', { timeZone: 'Asia/Singapore', day: 'numeric', month: 'short' })} `;
+}
+
+// Results in a row with the same state, in words: the time of the first and of the last such result. Nothing is said about the
+// time after the last one. "since" stands only while the check still has that state, and when the oldest result of the 24 hours
+// had it already, nobody knows when it began: "in every check since"
+function healthStretchWords({ from, to, first }, now, still) {
+    const day = healthDay(from, now), start = healthClock(from), end = healthClock(to), half = (text) => text.split(/\s/).pop();
+    if (still) return `${first ? 'in every check since' : 'since'} ${day}${start}`;
+    if (day !== healthDay(to, now)) return `${day}${start} to ${healthDay(to, now) || 'today '}${end}`;
+    if (start === end) return `${day || 'at '}${start}`;
+    // "6:32 to 7:02 am": am or pm once, when both times have the same
+    return `${day}${half(start) === half(end) && to - from < 12 * 3600000 ? start.split(/\s/)[0] : start} to ${end}`;
+}
+
+// The times of the checks that were not healthy, because a tip shows only under a mouse. The newest three stand on the card, those
+// of a check that was down before the others, and a button shows the rest. The server sends the newest ten of each state (history.js).
+// An older server sends no times: then none stand here
 const HEALTH_TIMES_SHOWN = 3;
 const healthTimesOpen = new Set(); // the cards on which the button was pressed
-function healthSpan(from, to, now, still) {
-    const time = (ms) => new Date(ms).toLocaleTimeString('en-SG', { hour: 'numeric', minute: '2-digit' });
-    if (to > now) return still ? `${time(from)} to now` : `after ${time(from)}`;
-    const half = (text) => text.split(/\s/).pop();
-    // "6:30 to 7:00 am": am or pm once, when both times have the same
-    return `${half(time(from)) === half(time(to)) && to - from < 12 * 3600000 ? time(from).split(/\s/)[0] : time(from)} to ${time(to)}`;
-}
-
-function healthTimes(key, blocks, status) {
-    const { from, slotMs } = healthHistory, now = Date.now(), times = [];
-    for (const letter of ['d', 'w', 'u']) {
-        const runs = [...blocks.matchAll(new RegExp(`${letter}+`, 'g'))].reverse();
-        for (const run of runs) {
-            const start = from + run.index * slotMs, whole = run[0].length === blocks.length;
-            times.push({ letter, text: whole ? 'in every half hour' : healthSpan(start, start + run[0].length * slotMs, now, { d: 'down', w: 'warn', u: 'unknown' }[letter] === status) });
-        }
-    }
-    if (!times.length) return '';
-    const more = times.length - HEALTH_TIMES_SHOWN, open = healthTimesOpen.has(key), shown = open ? times : times.slice(0, HEALTH_TIMES_SHOWN);
-    const said = ['d', 'w', 'u'].map((letter) => [HEALTH_BLOCK_WORD[letter], shown.filter((t) => t.letter === letter)]).filter(([, list]) => list.length)
-        .map(([word, list]) => `<b>${word}</b> ${list.map((t) => t.text).join(', ')}`).join('. ');
-    return `<p class="health-hist-when">${said}.${more > 0 ? ` <button type="button" class="ui-link" data-times="${escapeHtmlSafe(key)}" aria-expanded="${open}">${open ? 'Show fewer times' : `${more} more ${more === 1 ? 'time' : 'times'}`}</button>` : ''}</p>`;
+function healthTimes(key, status) {
+    const found = healthHistory.stretches && healthHistory.stretches[key];
+    if (!found) return '';
+    const now = Date.now(), states = { d: 'down', w: 'warn', u: 'unknown' }, of = (list, state) => list.filter((one) => one.state === state).reverse();
+    const sent = Object.keys(states).flatMap((state) => of(found.list, state)), total = Object.values(found.total).reduce((sum, n) => sum + n, 0);
+    const more = total - HEALTH_TIMES_SHOWN, open = healthTimesOpen.has(key), shown = open ? sent : sent.slice(0, HEALTH_TIMES_SHOWN);
+    const said = Object.keys(states).filter((state) => of(shown, state).length)
+        .map((state) => `<b>${HEALTH_BLOCK_WORD[state]}</b> ${of(shown, state).map((one) => healthStretchWords(one, now, one.still && states[state] === status)).join(', ')}`).join('. ');
+    const rest = open && total > sent.length ? ` These are the newest ${sent.length} of ${total} times. The blocks above show every half hour that had one.` : '';
+    return `<p class="health-hist-when">${said}.${rest}${more > 0 ? ` <button type="button" class="ui-link" data-times="${escapeHtmlSafe(key)}" aria-expanded="${open}">${open ? 'Show fewer times' : `${more} more ${more === 1 ? 'time' : 'times'}`}</button>` : ''}</p>`;
 }
 
 // Refreshed at most once a minute: the background checks run every few minutes
