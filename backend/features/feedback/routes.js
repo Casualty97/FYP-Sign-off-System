@@ -685,11 +685,11 @@ router.post('/submit-feedback', requestLimit.kioskForms, async (req, res) => {
 
         // Use the connection address, never an address or VIP flag supplied by the form.
         const vipTablet = isVipTabletSubmission(parameterConfig.contentSettings?.vipTabletIp, req.socket.remoteAddress);
-        const asked = await openSignOffs.askAgain(userData, requestBody.signOffMark, db.getInTime); // <Jun Kai/> a second tap: is the first try saved?
+        const asked = await openSignOffs.askAgain(userData, requestBody.signOffMark, db.getInTime, requestBody); // <Jun Kai/> a second tap: is the first try saved?
         const { dailyLimitCheck, visitorNumber, result } = await enqueueFeedbackSubmission(async () => {
             // <Jun Kai start> a second tap: it stops here while the first try is not known, and when that one was found
             // saved after all, this answer, this visitor number and this email belong to it
-            const firstTry = openSignOffs.firstTry(userData, asked, requestBody.signOffMark);
+            const firstTry = openSignOffs.firstTry(userData, asked, requestBody.signOffMark, requestBody);
             if (firstTry) return { dailyLimitCheck: { allowed: true }, visitorNumber: firstTry.visitorNumber, result: firstTry };
             // <Jun Kai end>
             const saveDone = await saveGate.enterSave();
@@ -705,13 +705,16 @@ router.post('/submit-feedback', requestLimit.kioskForms, async (req, res) => {
                         (error, saved) => error ? reject(error) : resolve(saved)
                     );
                 });
-                openSignOffs.keep(userData, requestBody.signOffMark, result); // <Jun Kai/> its answer can get lost on the way to the tablet
+                openSignOffs.keep(userData, requestBody.signOffMark, result, requestBody); // <Jun Kai/> its answer can get lost on the way to the tablet
                 return { dailyLimitCheck, visitorNumber, result };
             } finally {
                 saveDone();
             }
         });
-        // <Jun Kai start> printed after the commit: a line that says "saved" before it can be about a lost feedback
+        // <Jun Kai start>
+        // the same visit sent it again with something changed: the first one is saved, and nobody is thanked for what is not
+        if (result?.changed) return res.status(409).json({ success: false, message: openSignOffs.SAVED_FIRST });
+        // printed after the commit: a line that says "saved" before it can be about a lost feedback
         if (result) {
             savedId = result.feedbackId;
             console.log(`✅ Saved feedback with ID: ${forLog(savedId)}, Retention: ${forLog(normalizedRetention)}, Pledge: ${userData.pledge ? 'Yes (' + forLog(userData.pledge.length) + ' chars)' : 'No'}`);
@@ -719,12 +722,14 @@ router.post('/submit-feedback', requestLimit.kioskForms, async (req, res) => {
         // <Jun Kai end>
 
         if (!dailyLimitCheck.allowed) {
+            const one = dailyLimitCheck.usedToday === 1; // <Jun Kai/>
             return res.status(429).json({
                 success: false,
                 message: `Daily feedback limit reached for this email. You can submit ${dailyLimitCheck.limit} feedback form${dailyLimitCheck.limit === 1 ? '' : 's'} per day.`,
                 errors: [{
                     field: 'email',
-                    message: `This email has already submitted ${dailyLimitCheck.usedToday} feedback form${dailyLimitCheck.usedToday === 1 ? '' : 's'} today. Please try again tomorrow.`
+                    // <Jun Kai/> it can be the visitor whose first answer got lost, so it says that the sign off is saved
+                    message: `${one ? 'A sign off' : `${dailyLimitCheck.usedToday} sign offs`} with this email address ${one ? 'is' : 'are'} saved today already. If ${one ? 'it is' : 'they are'} yours, you are done. If not, go back and use your own email address.`
                 }],
                 dailyLimit: dailyLimitCheck
             });
@@ -846,7 +851,7 @@ router.post('/submit-feedback', requestLimit.kioskForms, async (req, res) => {
     } catch (error) {
         console.error('❌ Error in submit-feedback:', error);
         if (res.headersSent) return; // <Jun Kai/> the visitor has the answer already, and a second one cannot be sent
-        if (error?.commitUnknown) openSignOffs.remember(userData, error); // <Jun Kai/> before the next save of the line starts
+        if (error?.commitUnknown) openSignOffs.remember(userData, error, requestBody); // <Jun Kai/> before the next save of the line starts
         const errorResponseTime = Date.now() - startTime;
         console.log(`⚠️ Error response sent in ${errorResponseTime}ms`);
         

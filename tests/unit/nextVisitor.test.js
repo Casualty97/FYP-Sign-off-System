@@ -13,7 +13,7 @@ const JS = path.join(__dirname, '..', '..', 'frontend', 'feedback', 'js');
 const SCRIPTS = ['core', 'lostFound', 'flowPages', 'faceDetect', 'faceFilters', 'inactivity', 'questions', 'submit', 'photo', 'overlays', 'navigation', 'backNavigation', 'config', 'language', 'nextVisitor'];
 const settle = async () => { for (let i = 0; i < 30; i += 1) await new Promise((resolve) => setImmediate(resolve)); };
 
-function openPage({ settings = {}, frames = [['nature', 'Nature Theme'], ['ocean', 'Ocean Theme']], random = () => 0.5, language = 'en', slow = null, crypto } = {}) {
+function openPage({ settings = {}, frames = [['nature', 'Nature Theme'], ['ocean', 'Ocean Theme']], random = () => 0.5, language = 'en', slow = null, crypto, kept = {} } = {}) {
     const elements = new Map();
     const listeners = {}, documentListeners = {};
     const makeElement = (id) => {
@@ -50,12 +50,12 @@ function openPage({ settings = {}, frames = [['nature', 'Nature Theme'], ['ocean
     const clock = { now: 1000000, next: 1 };
     const later = (work, ms = 0, every = null) => { timers.set(clock.next, { at: clock.now + ms, work, every }); return clock.next++; };
     const requests = [];
-    const page = { get, lists, clock, requests, kept: {}, answer: async () => ({}), camera: async () => { throw new Error('no camera in this test'); }, face: { box: { x: 1, y: 1, width: 5, height: 5 } } };
+    const page = { get, lists, clock, requests, kept, answer: async () => ({}), camera: async () => { throw new Error('no camera in this test'); }, face: { box: { x: 1, y: 1, width: 5, height: 5 } } };
     const context = vm.createContext({
         document, crypto, console: { log() {}, warn() {}, error() {}, debug() {} }, URLSearchParams, AbortController, AbortSignal: { timeout: (ms) => ({ ms }) },
         navigator: { mediaDevices: { getUserMedia: (wanted) => page.camera(wanted) } }, location: { search: '' },
         localStorage: { getItem: (key) => (key === 'kioskLanguage' ? language : null), setItem() {} },
-        sessionStorage: { setItem: (key, text) => { page.kept[key] = text; }, removeItem: (key) => { delete page.kept[key]; } }, performance: { now: () => clock.now - 1000000 },
+        sessionStorage: { getItem: (key) => (key in page.kept ? page.kept[key] : null), setItem: (key, text) => { page.kept[key] = text; }, removeItem: (key) => { delete page.kept[key]; } }, performance: { now: () => clock.now - 1000000 },
         Date: class extends Date { constructor(...given) { super(...(given.length ? given : [clock.now])); } static now() { return clock.now; } },
         Math: Object.assign(Object.create(Math), { random }),
         setTimeout: (work, ms) => later(work, ms), setInterval: (work, ms) => later(work, ms, ms), clearTimeout: (id) => timers.delete(id), clearInterval: (id) => timers.delete(id), requestAnimationFrame: () => 0, cancelAnimationFrame() {},
@@ -1308,6 +1308,39 @@ test('the mark of the visit stays the same from the start page until the page go
         marks.push(tries[0].visitMark);
     }
     assert.deepEqual([new Set(marks).size, marks.every((mark) => /^[0-9a-f]{32}$/.test(mark))], [1 + WAYS_BACK.length, true]);
+});
+
+test('a page that is loaded again before the answer goes on with the same visit, and every other load is a new one', async () => {
+    const crypto = require('node:crypto').webcrypto, kept = {}, load = (more = {}) => {
+        const page = openPage({ crypto, kept, ...more });
+        page.answer = async (url) => { if (url.endsWith('/submit-feedback') && page.lost) throw new Error('the connection broke'); return { ok: true, json: async () => ({ success: true, data: {} }) }; };
+        page.run("['setupBadgeReward', 'setupCelebrationMoment', 'setupVisitorMilestone', 'setupJourneyPassport'].forEach((name) => { window[name] = () => {}; })");
+        page.submit = async () => { page.run("showFlowPage('confirmation-page'); finalSubmit()"); await settle(); return JSON.parse(page.requests.filter(({ url }) => url.endsWith('/submit-feedback')).at(-1).options.body).visitMark; };
+        return page;
+    };
+    const first = load();
+    first.lost = true;
+    first.run("userData.name = 'Visitor A'; showFlowPage('details-page')");
+    assert.deepEqual(kept, {}, 'nothing is kept before the last check');
+    const mark = await first.submit();
+    assert.deepEqual([mark, Object.values(kept)], [first.run('window.visitMark'), [mark]], 'only the random mark is kept');
+    const again = load();
+    again.lost = true;
+    assert.equal(await again.submit(), mark, 'loaded again after the lost answer');
+    again.lost = false;
+    assert.deepEqual([await again.submit(), again.shown(), kept], [mark, 'thankyou-page', {}]);
+    assert.notEqual(load().run('window.visitMark'), mark, 'the answer came, so the next load is a new visit');
+    for (const way of WAYS_BACK) {
+        const page = load(), before = page.run('window.visitMark');
+        page.lost = true;
+        await page.submit();
+        page.run(way);
+        assert.deepEqual([kept, page.run('window.visitMark') !== before], [{}, true], way);
+    }
+    for (const odd of ['x', '', 'A'.repeat(32), `${mark}0`]) assert.match(load({ kept: { visitMark: odd } }).run('window.visitMark'), /^(?!A)[0-9a-f]{32}$/);
+    // a browser that keeps nothing, or forbids it
+    const blocked = new Proxy({}, { has() { throw new Error('forbidden'); }, set() { throw new Error('forbidden'); }, deleteProperty() { throw new Error('forbidden'); } });
+    assert.match(await load({ kept: blocked }).submit(), /^[0-9a-f]{32}$/);
 });
 
 test('a browser without random numbers signs off without a mark', async () => {

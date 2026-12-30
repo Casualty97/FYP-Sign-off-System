@@ -14,6 +14,7 @@ const VISITOR_TEXTS = '#pledge-preview-category, #pledge-preview-text, #pledge-p
 function clearVisitor() {
     if (document.body.classList.contains('submitting-feedback')) endSending(); // the sign off never got an answer
     window.visitMark = newMark();
+    keepVisit(false);
     leaveCamera();
     stopBoomerangPreview();
     userData = { selectedFaceAccessory: 'none' };
@@ -84,14 +85,26 @@ function selectFirstFrame() {
 const newMark = () => (window.crypto ? Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('') : undefined);
 
 // A second mark stays the same from the start page until the page goes back there (clearVisitor), so the server can count five
-// tries of one visitor as one (trace/visitNumbers.js).
-window.visitMark = newMark();
+// tries of one visitor as one (trace/visitNumbers.js), and a visitor who goes Back after a lost answer is not saved twice.
+// From the last check until the answer that the sign off is saved, this tab keeps the mark too. So a page that is loaded again in
+// between goes on with the same visit. It is only this random mark, and it goes with the tab.
+const VISIT_KEY = 'visitMark';
+function keepVisit(on) {
+    try {
+        if (on) sessionStorage.setItem(VISIT_KEY, window.visitMark); else sessionStorage.removeItem(VISIT_KEY);
+    } catch { /* a browser that keeps nothing: a page that is loaded again is a new visit */ }
+}
+function keptVisit() {
+    try { return /^[0-9a-f]{32}$/.exec(sessionStorage.getItem(VISIT_KEY))?.[0]; } catch { return undefined; }
+}
+window.visitMark = keptVisit() || newMark();
 
 // showFlowPage() (flowPages.js) calls this before it opens a page.
 function pageOpens(pageId) {
     // a framed photo that the page before still makes finds nobody (`mine` in overlays.js); finalSubmit() goes on after its page
     if (pageId !== 'thankyou-page') userData = { ...userData };
     window.signOffMark = newMark();
+    if (pageId === 'confirmation-page' && window.visitMark) keepVisit(true);
     leaveCamera(); // the camera page opens it again by itself
     // "Continue Without a Photo": a photo that was picked before, or is still being checked, is not sent
     if (pageId === 'confirmation-page' && userData.photoSkipped) emptyUploadPage();
@@ -189,6 +202,7 @@ window.loadFeedbackQuestions = askForQuestions;
 // every other page, with the same warning. It speaks of a photo only when the email has one (the server attaches the framed
 // one, else the raw one) and of an email only when the server sends one.
 function signOffSent(submissionData) {
+    keepVisit(false);
     startInactivityTimer();
     const photo = userData.processedPhotoId || userData.photoId;
     document.getElementById('email-sent-title').style.display = photo ? '' : 'none';
