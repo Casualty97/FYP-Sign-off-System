@@ -674,7 +674,7 @@ test('the window asks whether the photos are really gone when most of a folder a
     const { page, part, sent, seen, count, tick, choose } = openWindow([lost, lost, lost, fewer, both, all]);
     page.vaOpenArchive();
     await count();
-    const LABEL = 'These 7 photos are really gone. Delete the records without them.';
+    const LABEL = 'All 7 missing photos are really gone. Delete the records without them.';
     const asked = { header: 'Photos of these records are missing. Nothing is deleted before you answer the question at the bottom.', line: '8 records cannot be archived and deleted yet, because 7 photos are missing.', photos: '1 can be read, 7 already missing', tree: '8 leaves leave the tree; its year book still counts them', off: true, why: text };
     assert.deepEqual([seen(), tick()], [asked, [LABEL, false]]);
     part('va-run-password').value = 'a password';
@@ -717,7 +717,7 @@ test('the window asks whether the photos are really gone when most of a folder a
     vm.runInContext('vaLoad = async () => {}; vaShowLive = () => {}; vaArchiveDialogShown = () => true;', page);
     await enter();
     assert.deepEqual([sent.length, sent.at(-1)[0]], [7, 'runs']);
-    assert.equal(sent.at(-1)[1].photosGone, undefined, 'no question, so no answer is sent');
+    assert.equal(sent.at(-1)[1].photosGone, null, 'no question, and the server is told so');
 
     // what is sent, and an answer that came too late: the window counts again
     const start = openWindow([lost, Object.assign(new Error(), { status: 409 }), fewer]);
@@ -737,6 +737,14 @@ test('the window asks whether the photos are really gone when most of a folder a
     broken.choose('va-run-lostfound', true);
     await broken.count();
     assert.deepEqual([broken.seen().off, broken.seen().why, broken.tick(), broken.part('va-run-gone').checked], [true, null, null, false]);
+    // the same sentence about this folder with another number in all takes the tick away. The temporary ones are told on their own
+    const more = { ...lost, photoQuestion: { ...lost.photoQuestion, photos: 9 }, counts: { ...lost.counts, missingPhotos: 12 } };
+    const sum = openWindow([lost, more]);
+    sum.page.vaOpenArchive();
+    await sum.count();
+    sum.choose('va-run-gone', true);
+    await sum.count();
+    assert.deepEqual([sum.seen().off, sum.tick(), sum.seen().line, sum.seen().photos], [true, [LABEL.replace('7', '9'), false], '8 records cannot be archived and deleted yet, because 9 photos are missing.', '1 can be read, 9 already missing, 3 already missing (temporary consent)']);
     // closed and opened again: nothing is answered
     start.choose('va-run-gone', true);
     start.page.vaOpenArchive();

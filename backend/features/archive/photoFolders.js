@@ -1,7 +1,7 @@
 // Owner: Role 3, Jun Kai.
-// Whether a folder of photos is the one that the photos were saved in. When a server starts while that folder is away (a drive that is
-// not connected, a kiosk that was moved without its photos), it makes a new empty one, and then every older photo looks as if somebody
-// had deleted it. So an archive that deletes asks staff first when most photos of a folder are missing. The tests are in
+// Whether a folder of photos is the one that the photos were saved in. A kiosk that was moved or installed again without its photos, or
+// one whose folder somebody renamed, gets a new empty folder from the server, and then every older photo looks as if somebody had
+// deleted it. So an archive that deletes asks staff first when most photos of a folder are missing. The tests are in
 // tests/unit/photosThatStay.test.js.
 // <Jun Kai start>
 const fs = require('fs');
@@ -56,20 +56,20 @@ async function lostFolders(query, missing, read = readFolder) {
     return { lost, unread };
 }
 
-const howMany = (lost) => lost.reduce((sum, { photos }) => sum + photos, 0);
 const dayOf = (iso) => new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Singapore' });
-// '' or the sentence for staff: what is missing, why that is strange, and what to do
+// '' or the sentence for staff: what is missing, why that is strange, and what to do. The photos are copied, because the new folder can
+// already hold newer ones, and they would go with it when somebody puts the old folder in its place
 function lostText(lost) {
     if (!lost.length) return '';
-    const one = lost.length === 1, photos = howMany(lost), sum = (what) => lost.reduce((total, folder) => total + folder[what], 0).toLocaleString('en-US');
+    const one = lost.length === 1, add = (what) => lost.reduce((total, folder) => total + folder[what], 0), photos = add('photos'), sum = (what) => add(what).toLocaleString('en-US');
     const names = lost.map(({ folder }) => `uploads/${folder}`).join(', ').replace(/, ([^,]*)$/, ' and $1');
     const strange = lost.every(({ made }) => made)
         ? `${one ? 'This folder was' : 'These folders were'} made new on ${[...new Set(lost.map(({ made }) => dayOf(made)))].join(' and ')}, after photos had been saved`
         : `Of all photos in the records, ${sum('gone')} of ${sum('all')} are missing there`;
-    return `${photos === 1 ? '1 photo is' : `${photos.toLocaleString('en-US')} photos are`} not in the ${one ? 'folder' : 'folders'} ${names}. ${strange}, so the right ${one ? 'folder' : 'folders'} may be somewhere else. Put ${one ? 'it' : 'them'} back, then try again.`;
+    return `${photos === 1 ? '1 photo is' : `${photos.toLocaleString('en-US')} photos are`} not in the ${one ? 'folder' : 'folders'} ${names}. ${strange}, so the right ${one ? 'folder' : 'folders'} may be somewhere else. Copy the photos of the right ${one ? 'folder into this one' : 'folders into these'}, then check again.`;
 }
 // for the history and the tile of the automatic archive, which cannot ask
 const CONFIRM = 'When the photos are really gone, confirm that in the window of Archive now.';
 
-module.exports = { AT_LEAST, lostFolders, howMany, lostText, CONFIRM };
+module.exports = { AT_LEAST, lostFolders, lostText, CONFIRM };
 // <Jun Kai end>

@@ -186,6 +186,10 @@ test('every record is asked, not only the first 2,000, and without an answer abo
     db.asked = [];
     assert.equal((await photosOfDeleted([{ id: 1, photo_path: 'photos/Mei_1.png' }]).finish(query)).deleted, 0); // Linux tells capitals apart and finds no photo of that name, and not sure means that it stays
     assert.deepEqual(db.asked.map(({ params }) => params), Array(3).fill([0, '%Mei_1.png%']));
+    // a record without a photo: there is nothing to ask
+    db.asked = [];
+    assert.deepEqual(await photosOfDeleted([{ id: 1, photo_path: null }, { id: 2, photo_path: 'photos/' }]).finish(query), { deleted: 0, left: 0, note: '' });
+    assert.deepEqual(db.asked, []);
     // two photos, each shown by a record of its own
     put('photos/Mei_2.png');
     db.exec("UPDATE feedback SET photo_path = 'photos//Mei_2.png' WHERE id = 4498");
@@ -209,8 +213,9 @@ function cameBackEmpty(count) {
     for (let id = 1; id <= count; id++) put(`${OLD_PLACE}/Mei_${id}.png`);
 }
 const today = new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Singapore' });
-const QUESTION = (photos, day = today) => `${photos} photos are not in the folder uploads/photos. This folder was made new on ${day}, after photos had been saved, so the right folder may be somewhere else. Put it back, then try again.`;
+const QUESTION = (photos, day = today) => `${photos} photos are not in the folder uploads/photos. This folder was made new on ${day}, after photos had been saved, so the right folder may be somewhere else. Copy the photos of the right folder into this one, then check again.`;
 const CONFIRM = 'When the photos are really gone, confirm that in the window of Archive now.';
+const GONE = (photos) => `The records were deleted, but ${photos} photos were missing and have no copy. That was confirmed before the start.`;
 const zips = () => fs.readdirSync(ZIPS).filter((name) => name.endsWith('.zip')).length;
 const ends = (run) => [run.status, run.error_message, zips(), records()];
 
@@ -224,13 +229,13 @@ test('a folder that comes back empty: an archive that deletes stops before its z
     // an archive that keeps the records is not stopped and says it
     assert.deepEqual(ends(await archive({ deleteAfter: false })), ['saved', `The archive was saved, but not every photo is in the zip. ${QUESTION(12)}`, 1, 12]);
     // somebody confirmed another number than the one of now
-    for (const photosGone of [11, 13]) {
-        await assert.rejects(archive({ photosGone }), { status: 409, field: 'photos', message: `The number of missing photos is 12 now, not ${photosGone}. No archive was started and nothing was deleted. Look at this window again, then start.` });
+    for (const photosGone of [11, 13, null]) { // null: the window had nothing to ask
+        await assert.rejects(archive({ photosGone }), { status: 409, field: 'photos', message: `The number of missing photos is 12 now${photosGone === null ? '' : `, not ${photosGone}`}. No archive was started and nothing was deleted. Look at this window again, then start.` });
     }
     assert.deepEqual([runner.isBusy(), records()], [false, 12]);
     assert.equal((await archive({ deleteAfter: false, photosGone: 11 })).status, 'saved', 'nothing is deleted, so nothing has to be confirmed');
     for (const name of fs.readdirSync(ZIPS)) fs.rmSync(path.join(ZIPS, name));
-    // the photos are put back: every one is in the zip, and an answer from before does no harm
+    // the photos are copied into the folder: every one is in the zip, and an answer from before does no harm
     for (const name of fs.readdirSync(upload(OLD_PLACE))) fs.copyFileSync(upload(`${OLD_PLACE}/${name}`), upload(`photos/${name}`));
     const back = await archive({ photosGone: 12 });
     assert.deepEqual([...ends(back), back.photo_count, back.missing_photo_count, fs.readdirSync(upload('photos')).length], ['done', null, 1, 0, 12, 0, 0]);
@@ -238,8 +243,56 @@ test('a folder that comes back empty: an archive that deletes stops before its z
     fresh();
     cameBackEmpty(12);
     const run = await archive({ photosGone: 12 });
-    assert.deepEqual([...ends(run), run.missing_photo_count], ['done', 'The records were deleted, but 12 photos were missing and have no copy. That was confirmed before the start.', 1, 0, 12]);
+    assert.deepEqual([...ends(run), run.missing_photo_count], ['done', GONE(12), 1, 0, 12]);
     assert.equal(fs.readdirSync(upload(OLD_PLACE)).length, 12, 'the photos in the other folder are not touched');
+});
+
+test('one number: every photo of the archive that should be copied and is missing, also in a folder that is not asked about', async (t) => {
+    const make = () => {
+        fresh();
+        kiosk(12, { gone: 12 });
+        kiosk(3, { gone: 3, from: 20, column: 'processed_photo_path' });
+        kiosk(2, { gone: 2, from: 30, column: 'item_photo_path' });
+        kiosk(4, { gone: 4, from: 40, retention: 'temporary' }); // nobody wanted a copy of these
+    };
+    make();
+    const { counts, photoQuestion } = await runner.preview(CRITERIA);
+    assert.deepEqual([counts.missingPhotos, photoQuestion], [21, { text: QUESTION(12), photos: 17 }]);
+    await assert.rejects(archive({ photosGone: 12 }), { status: 409, message: /^The number of missing photos is 17 now, not 12\./ });
+    const run = await archive({ photosGone: 17 });
+    assert.deepEqual([run.status, run.error_message], ['done', GONE(17)]);
+    // a photo of a folder that does not show its files is not surely missing
+    make();
+    const real = fs.promises.readdir;
+    t.mock.method(fs.promises, 'readdir', (dir, ...more) => (String(dir) === upload('processed') ? Promise.reject(errorOf('EPERM')) : real.call(fs.promises, dir, ...more)));
+    assert.deepEqual((await runner.preview(CRITERIA)).photoQuestion, { text: QUESTION(12), photos: 14 });
+});
+
+test('a confirmed archive that is cut off after its delete still says how many photos have no copy', async (t) => {
+    // the answer of the commit is lost, and the clean up breaks off as when the server is killed: the next look ends the run
+    const files = require('../../backend/features/archive/visitorFiles');
+    for (const [how, warning, begin] of [
+        ['lost after', null, () => { db.onCommit = 'lost after'; }],
+        ['killed', null, () => { let once = 0; const real = files.photosToDelete; t.mock.method(files, 'photosToDelete', (...asked) => { if (!once++) throw errorOf('PROTOCOL_CONNECTION_LOST'); return real(...asked); }); }],
+        ['killed, and the zip is gone', 'The records were deleted, but the archive file is missing, so the photo clean-up was not finished.', () => { t.mock.method(files, 'photosToDelete', () => { for (const name of fs.readdirSync(ZIPS)) fs.rmSync(path.join(ZIPS, name)); throw errorOf('PROTOCOL_CONNECTION_LOST'); }); }]
+    ]) {
+        fresh();
+        cameBackEmpty(12);
+        begin();
+        const run = await archive({ photosGone: 12 });
+        db.onCommit = null;
+        await runner.ensureRecovered();
+        await until(() => row(run.id).status === 'done');
+        assert.deepEqual([row(run.id).error_message, records()], [[GONE(12), warning].filter(Boolean).join(' '), 0], how);
+        t.mock.restoreAll();
+    }
+    // an archive that nobody had to confirm says nothing about it
+    fresh();
+    kiosk(3, { gone: 1 });
+    db.onCommit = 'lost after';
+    const run = await archive();
+    db.onCommit = null;
+    assert.deepEqual([run.status, run.error_message], ['done', null]);
 });
 
 test('the automatic archive never answers the question: no zip and no delete at any of its tries, and its tile says where to confirm', async (t) => {
@@ -303,7 +356,7 @@ test('the time when the folder was made: the photos from before it count on thei
     kiosk(100, { from: 1000, at: at('09-01') });
     const day = { made: '2025-06-01T03:00:00.000Z' };
     assert.deepEqual(await look(made), { lost: [{ folder: 'photos', photos: 1, gone: 10, all: 110, ...day }], unread: [] });
-    assert.equal(lostText((await look(made)).lost), '1 photo is not in the folder uploads/photos. This folder was made new on 1 Jun 2025, after photos had been saved, so the right folder may be somewhere else. Put it back, then try again.');
+    assert.equal(lostText((await look(made)).lost), '1 photo is not in the folder uploads/photos. This folder was made new on 1 Jun 2025, after photos had been saved, so the right folder may be somewhere else. Copy the photos of the right folder into this one, then check again.');
     // no time at all, the same minute, and a folder that is older than its photos: these were deleted one by one
     for (const time of [0, NaN, at('01-01').getTime() + 60000, at('01-01').getTime() - 1]) assert.deepEqual((await look(time)).lost, [], String(time));
     assert.equal((await look(at('01-01').getTime() + 60001)).lost.length, 1);
@@ -317,7 +370,7 @@ test('the time when the folder was made: the photos from before it count on thei
     // most photos of all records are missing, in a folder that is older than they are: another folder took its place
     assert.deepEqual((await look(1, missing, ['Mei_1003.png'])).lost, [{ folder: 'photos', photos: 1, gone: 105, all: 106, made: null }]);
     assert.equal(lostText([{ folder: 'photos', photos: 1200, gone: 1050, all: 2060, made: null }, { folder: 'processed', photos: 3, gone: 4, all: 5, made: day.made }]),
-        '1,203 photos are not in the folders uploads/photos and uploads/processed. Of all photos in the records, 1,054 of 2,065 are missing there, so the right folders may be somewhere else. Put them back, then try again.');
+        '1,203 photos are not in the folders uploads/photos and uploads/processed. Of all photos in the records, 1,054 of 2,065 are missing there, so the right folders may be somewhere else. Copy the photos of the right folders into these, then check again.');
 });
 
 test('a folder that does not show its files: nobody knows whether its photos are missing, so nothing is deleted', async (t) => {
@@ -335,7 +388,7 @@ test('a folder that does not show its files: nobody knows whether its photos are
     assert.match((await runner.preview(CRITERIA)).photoProblem, /^1 photo could not be read, because the folder uploads\/photos is not there\. .* Connect its drive or put the folder back, then try again\.$/);
 });
 
-test('the answer of the window goes through the route: only a whole number, and an older page is not taken for a yes', async () => {
+test('the answer of the window goes through the route: only a whole number, and a page from before the update is told to load again', async () => {
     db.exec('CREATE TABLE IF NOT EXISTS admin_users (id INTEGER PRIMARY KEY, password_hash TEXT, is_active INTEGER); DELETE FROM admin_users');
     db.add('admin_users', { id: 1, password_hash: 'a made up one', is_active: 1 });
     const app = require('express')().use(require('express').json()).use((req, res, next) => { req.session = req.socket.testSession; req.sessionID = 'one'; next(); }).use('/api', require('../../backend/features/archive/visitorRoutes'));
@@ -347,11 +400,23 @@ test('the answer of the window goes through the route: only a whole number, and 
     for (const photosGone of [true, '7', 0, -7, 7.5, [7]]) assert.equal((await ask('/runs', { ...START, photosGone })).status, 400, JSON.stringify(photosGone));
     const other = await ask('/runs', { ...START, photosGone: 6 });
     assert.deepEqual([other.status, other.body.field, db.rows('SELECT id FROM visitor_archives').length], [409, 'photos', 0]);
-    for (const [photosGone, status, left] of [[undefined, 'failed', 7], [7, 'done', 0]]) {
-        const { body } = await ask('/runs', { ...START, photosGone });
+    // the window of today says that it had nothing to ask, and then it asks. An older page does not know the question
+    const none = await ask('/runs', { ...START, photosGone: null });
+    assert.deepEqual([none.status, none.body.field], [409, 'photos']);
+    const older = await ask('/runs', START);
+    assert.deepEqual([older.status, older.body.error], [400, 'This page is older than the last update of the kiosk, so no archive was started. Load it again (F5), then start once more.']);
+    assert.deepEqual([db.rows('SELECT id FROM visitor_archives').length, records()], [0, 7]);
+    // it can still archive without a delete, and everything when no photo has to be confirmed
+    for (const [more, status, left] of [[{ deleteAfter: false }, 'saved', 7], [{ photosGone: 7 }, 'done', 0]]) {
+        const { body } = await ask('/runs', { ...START, ...more });
         await until(() => !runner.isBusy());
         await wait(5);
         assert.deepEqual([row(body.runId).status, records()], [status, left]);
     }
+    fresh();
+    kiosk(5, { gone: 5 });
+    assert.equal((await ask('/runs', START)).status, 202);
+    await until(() => !runner.isBusy());
+    assert.equal(records(), 0);
 });
 // <Jun Kai end>

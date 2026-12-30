@@ -56,6 +56,7 @@ const isKioskPhoto = async (file) => /[\\/](?:photos|processed|lost-found)[\\/][
 // the search of the archive (photoPlace.js), because one photo can be stored in many ways: a text that is only compared misses some.
 // When that search does not find the photo of a record, each file that its path can mean counts as shown: not sure, so it stays
 async function stillShown(query, wanted) {
+    if (!wanted.length) return new Set(); // without a name every path of the database would be read
     const asked = new Set(wanted.map(({ file }) => sameFile(file))), shown = new Set();
     for (const column of Object.keys(COLUMNS)) {
         for await (const rows of namedPhotos(query, column, wanted.map(({ file }) => file))) {

@@ -1560,10 +1560,11 @@ function vaRunUpdateForm() {
 // the server about it ('' when every photo can be read). It stays while the window counts again, and when that count fails, so nothing moves under the pointer
 let vaPhotoProblem = '';
 // Most photos of a folder are missing, so the server asks whether they are really gone: { text, photos: how many }, or null. The tick
-// under it is the answer. It belongs to these photos only, so another number or another choice of records takes it away
+// under it is the answer. It belongs to these photos only, so another number or another choice of records takes it away.
+// photos: all of these records that should be in the zip and are missing. The sentence only counts the ones of the folder that it names
 let vaPhotoQuestion = null;
 function vaAskPhotos(question) {
-    if ((question && question.text) !== (vaPhotoQuestion && vaPhotoQuestion.text)) document.getElementById('va-run-gone').checked = false;
+    if (JSON.stringify(question) !== JSON.stringify(vaPhotoQuestion)) document.getElementById('va-run-gone').checked = false;
     vaPhotoQuestion = question;
 }
 const vaCannotDelete = () => (!document.getElementById('va-run-delete').checked ? ''
@@ -1580,7 +1581,7 @@ function vaRenderBlocked() {
                 : 'The records below are saved to a zip file and checked. They stay in the database.');
     vaSetText('va-run-blocked-text', why);
     document.getElementById('va-run-gone-line').hidden = !question;
-    if (question) vaSetText('va-run-gone-text', question.photos === 1 ? 'This photo is really gone. Delete the records without it.' : `These ${vaNum(question.photos)} photos are really gone. Delete the records without them.`);
+    if (question) vaSetText('va-run-gone-text', question.photos === 1 ? 'This photo is really gone. Delete the records without it.' : `All ${vaNum(question.photos)} missing photos are really gone. Delete the records without them.`);
     // the button that was pressed goes away with the problem, and the password is what comes next
     if (!why && document.activeElement === again) document.getElementById('va-run-password').focus({ preventScroll: true });
     document.getElementById('va-run-blocked').hidden = !why;
@@ -1761,7 +1762,11 @@ function vaPhotoParts(c, d, deleting, blocked = false) {
     } else if (onDisk) {
         parts.push(deleting ? `<span class="va-warn-text">${vaNum(onDisk)} deleted, not kept</span>` : escapeHtmlSafe(`${vaNum(onDisk)} left out of the zip, they stay on the server`));
     }
-    if (missing) parts.push(escapeHtmlSafe(`${vaNum(missing)} already missing`));
+    // <Jun Kai start> the question is only about the ones that should be in the zip
+    const asked = vaPhotoQuestion ? vaPhotoQuestion.photos : missing;
+    if (asked) parts.push(escapeHtmlSafe(`${vaNum(asked)} already missing`));
+    if (missing > asked) parts.push(escapeHtmlSafe(`${vaNum(missing - asked)} already missing (temporary consent)`));
+    // <Jun Kai end>
     // <Jun Kai start> nobody knows about these, so they are not "missing"
     const unread = Number(c.unreadPhotos || 0);
     if (unread) parts.push(`<span class="va-warn-text">${vaNum(unread)} could not be read${blocked ? '' : `, so ${unread === 1 ? 'it is' : 'they are'} not in the zip`}</span>`);
@@ -1793,7 +1798,7 @@ async function vaStartRun(event) {
         return;
     }
     const body = { password: password.value, ...vaPreviewData.criteria, deleteAfter: document.getElementById('va-run-delete').checked, leaves: vaPreviewData.leaves };
-    if (body.deleteAfter && vaPhotoQuestion) body.photosGone = vaPhotoQuestion.photos; // <Jun Kai/> ticked, or the button would be off
+    if (body.deleteAfter) body.photosGone = vaPhotoQuestion ? vaPhotoQuestion.photos : null; // <Jun Kai/> ticked, or the button would be off
     vaRunStarting = true;
     vaRunUpdateSubmit();
     try {
