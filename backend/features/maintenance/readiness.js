@@ -113,7 +113,7 @@ function decide({ status, open, meant = null, hours = null, tablets, saves, now 
     return { level: levelOf(), runAt: run ? run.at : null, clockBack, open: isOpen, opensAt: (isOpen === false && open.opensAt) || null, byAdmin: isOpen === false && !!open.byAdmin,
         noOpening: isOpen === false && !open.byAdmin && !open.opensAt && meant === false,
         noAnswer: run ? missing : [], tablets: { ...seen, gone, expected: due },
-        saves: { state: real.state, why: real.why || null, n: real.n || 0, unknown: real.unknown || 0, warns, first: real.first || null, last: real.last || null, readAt: real.readAt || null } };
+        saves: { state: real.state, why: real.why || null, n: real.n || 0, tries: real.tries || 0, visitors: real.visitors === true, unknown: real.unknown || 0, warns, first: real.first || null, last: real.last || null, readAt: real.readAt || null } };
 }
 
 module.exports = { decide, tabletsOf, hoursOf, NEEDED, QUIET_SECONDS, SETTLE_MS, AHEAD_MS };

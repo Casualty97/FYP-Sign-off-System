@@ -6,6 +6,9 @@
 // <Jun Kai start>
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 const impact = require('../../backend/features/maintenance/impact');
 
 const MIN = 60 * 1000;
@@ -354,6 +357,45 @@ test('forIncident reads the incident and the hour after once, and a long inciden
     calls.length = 0;
     await impact.forIncident({ opened_at: new Date(T0).toISOString(), resolved_at: new Date(T0 + 2 * DAY).toISOString() }, { load, oldest, now });
     assert.deepEqual(calls, [[T0 - 16 * MIN, T0 + DAY], [T0 + 2 * DAY - 16 * MIN, T0 + 2 * DAY + HOUR]]);
+});
+
+test('a main server that started again in an outage of the database took the waiting tries with it, and the receipt says when', async () => {
+    const times = { opened_at: new Date(T0).toISOString(), resolved_at: new Date(T0 + HOUR).toISOString() }, now = T0 + 3 * HOUR;
+    const DOWN = { ...times, detector: 'services', kind: 'down', subject: 'database' }, SAVE = { ...times, detector: 'path', kind: 'down', subject: 'save' }, KIOSK = { ...times, detector: 'services', kind: 'down', subject: 'kiosk' };
+    const asked = [], started = async (from, to) => { asked.push([from, to]); return T0 + 20 * MIN; };
+    const get = async (incident, { journeys = [], again = started, health = [] } = {}) => (await impact.forIncident(incident, { load: async () => ({ journeys, walks: [], snaps: [], health }), oldest: async () => T0 - DAY, events: async () => [], tracing: () => true, missing: () => 0, now, started: again })).startedAgain;
+    const at = new Date(T0 + 20 * MIN).toISOString();
+    assert.equal(await get(DOWN), at);
+    assert.deepEqual(asked, [[T0, T0 + HOUR]]);
+    assert.equal(await get(DOWN, { journeys: [row(T0 + 30 * MIN, 'error')] }), at, 'the tries before the start are missing all the same');
+    assert.equal(await get(SAVE), at);
+    assert.equal(await get(KIOSK, { health: [{ key: 'database', status: 'down', t: T0 + 5 * MIN }] }), at, 'the database was down in another incident');
+    // the table took every row of these, so a start of the server lost nothing
+    assert.equal(await get(SAVE, { journeys: [row(T0 + 30 * MIN, 'error')] }), null);
+    assert.equal(await get(KIOSK), null);
+    // no start in it, and starts that could not be read
+    assert.equal(await get(DOWN, { again: async () => null }), null);
+    assert.equal(await get(DOWN, { again: async () => { throw new Error('held'); } }), null);
+});
+
+test('when the main server started again comes from its own readings and from this process', async (t) => {
+    const readings = require('../../backend/features/aiops/serverReadings'), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'started-again-')), was = readings._state.dir;
+    readings._state.dir = dir;
+    t.after(() => { readings._state.dir = was; fs.rmSync(dir, { recursive: true, force: true }); });
+    const line = (at, started) => JSON.stringify({ at: new Date(at).toISOString(), started: new Date(started).toISOString() }) + '\n';
+    const file = (server, ...lines) => fs.writeFileSync(path.join(dir, `${server}-2026-12-14.jsonl`), lines.join(''));
+    assert.equal(await impact.mainStartedIn(T0, T0 + HOUR), null, 'nothing was written down');
+    // it ran before the outage. The kiosk server saves no sign offs of the tablets
+    file('admin', line(T0 + MIN, T0 - DAY));
+    file('kiosk', line(T0 + 21 * MIN, T0 + 20 * MIN));
+    assert.equal(await impact.mainStartedIn(T0, T0 + HOUR), null);
+    // the first reading of the new one can come after the end
+    file('admin', line(T0 + MIN, T0 - DAY), line(T0 + 10 * MIN, T0 + 9 * MIN), line(T0 + HOUR + MIN, T0 + 59 * MIN));
+    assert.equal(await impact.mainStartedIn(T0, T0 + HOUR), T0 + 59 * MIN);
+    assert.equal(await impact.mainStartedIn(T0, T0 + 30 * MIN), T0 + 9 * MIN);
+    // this process started in it, and has written no reading yet
+    const now = Date.now(), here = now - process.uptime() * 1000;
+    assert.ok(Math.abs((await impact.mainStartedIn(here - HOUR, now)) - here) < 1000);
 });
 
 test('a reopened incident is counted from its reopening, not across the healthy time before it', async () => {
