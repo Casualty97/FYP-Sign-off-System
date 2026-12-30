@@ -21,7 +21,7 @@ const dashboardBoard = (function () {
     const empty = document.getElementById('wg-empty'), failed = document.getElementById('wg-error');
     const gallery = document.getElementById('wg-gallery'), tiles = document.getElementById('wg-tiles');
     const cats = document.getElementById('wg-cats'), search = document.getElementById('wg-search');
-    const toastEl = document.getElementById('wg-toast');
+    const toastEl = document.getElementById('wg-toast'), spoken = document.getElementById('wg-live');
 
     // ---------- state ----------
     const live = new Map();   // widget id -> its element, its springs and its place
@@ -446,13 +446,27 @@ const dashboardBoard = (function () {
         numbers(false);
         saveSoon();
         sync();
+        spoken.textContent = types[type].name + ' added, size ' + SIZE_NAME[it.size] + '. ' + onBoard();
         // the page scrolls so that the new widget's place is in view above the gallery
         const bottom = b.top + st.slot.y + st.slot.h, roof = window.innerHeight - (galleryOpen ? gallery.offsetHeight + 34 : 20);
         if (bottom > roof) window.scrollBy({ top: bottom - roof, behavior: reduce ? 'auto' : 'smooth' });
         return st;
     }
-    // quiet: no Undo message (the gallery's Added button puts the widget back just as fast)
-    function remove(st, quiet) {
+    const onBoard = () => items.length + (items.length === 1 ? ' widget is' : ' widgets are') + ' on your dashboard.';
+    // the keyboard goes to a widget of the board, or to the button that adds one when it is empty
+    function giveKeyboardTo(it) {
+        const st = it && live.get(it.id);
+        (st ? st.el : document.getElementById(editing ? 'wg-add' : 'wg-empty-add')).focus({ preventScroll: true });
+        if (st) inView(st);
+    }
+    // the page jumps, without a slide, to where the place of a widget is in view above the gallery
+    function inView(st) {
+        const top = board.getBoundingClientRect().top + st.slot.y - 14, low = top + st.slot.h + 28 - window.innerHeight + (galleryOpen ? gallery.offsetHeight + 14 : 0);
+        if (top < 0) window.scrollBy(0, top); else if (low > 0) window.scrollBy(0, Math.min(low, top));
+    }
+    // quiet: no Undo message (the gallery's Added button puts the widget back just as fast). byKeys: the keyboard was on this
+    // widget, so it goes on to the next one
+    function remove(st, quiet, byKeys) {
         const at = items.indexOf(st.it);
         if (at < 0) return;
         const name = types[st.it.type].name;
@@ -461,8 +475,9 @@ const dashboardBoard = (function () {
         relayout();
         saveSoon();
         sync();
-        if (quiet) return;
-        toast('Removed ' + name, 'Undo', () => {
+        if (byKeys) giveKeyboardTo(items[Math.min(at, items.length - 1)]);
+        if (quiet) { spoken.textContent = name + ' removed. ' + onBoard(); return; }
+        toast('Removed ' + name, 'Undo', (keys) => {
             if (items.some((i) => i.type === st.it.type)) return;
             items.splice(Math.min(at, items.length), 0, st.it);
             if (live.get(st.id) === st) {
@@ -481,14 +496,15 @@ const dashboardBoard = (function () {
             numbers(false);
             saveSoon();
             sync();
-        });
+            if (keys) giveKeyboardTo(st.it);
+        }, byKeys);
     }
     board.addEventListener('click', (e) => {
         const el = e.target.closest('.wg');
         if (!el) return;
         const st = live.get(el.dataset.id);
         if (!st) return;
-        if (e.target.closest('.wg-remove')) { remove(st); return; }
+        if (e.target.closest('.wg-remove')) { remove(st, false, e.detail === 0); return; } // detail 0: a press of a key
         if (editing) return;
         // an open incident of the Needs you card
         const incident = e.target.closest('[data-open-incident]');
@@ -566,10 +582,12 @@ const dashboardBoard = (function () {
         menu.addEventListener('click', (ev) => {
             const b = ev.target.closest('button');
             if (!b) return;
-            if (b.dataset.size) setSize(st, b.dataset.size);
-            else if (b.dataset.act === 'remove') remove(st);
-            else if (editing) exitEdit(); else enterEdit();
+            const byKeys = ev.detail === 0;
             closeMenu();
+            if (b.dataset.act === 'remove') { remove(st, false, byKeys); return; }
+            if (b.dataset.size) setSize(st, b.dataset.size);
+            else if (editing) exitEdit(); else enterEdit();
+            if (byKeys && items.includes(st.it)) giveKeyboardTo(st.it);
         });
         // the keyboard reaches the menu too (the menu key or Shift+F10 on a widget); Escape gives the focus back
         menu.dataset.widget = st.id;
@@ -612,7 +630,7 @@ const dashboardBoard = (function () {
         if (!b) return;
         if (b.id === 'wg-edit') { enterEdit(); document.getElementById('wg-done').focus({ preventScroll: true }); }
         else if (b.id === 'wg-done') { exitEdit(); document.getElementById('wg-edit').focus({ preventScroll: true }); }
-        else if (b.id === 'wg-add') openGallery();
+        else if (b.id === 'wg-add') openGallery(e.detail === 0);
         else if (b.id === 'wg-reset') reset();
         else if (b.id === 'dashboard-refresh-btn') refreshDashboard();
     });
@@ -628,7 +646,11 @@ const dashboardBoard = (function () {
         editing = false;
         board.classList.remove('wg-editing');
         closeGallery();
+        // the buttons of edit mode go: the keyboard goes from one of them to its widget, or to "Edit widgets"
+        const at = document.activeElement, own = at && board.contains(at) ? at.closest('.wg') : null, inHead = head.contains(at);
         header();
+        if (own) own.focus({ preventScroll: true });
+        else if (inHead) document.getElementById('wg-edit').focus({ preventScroll: true });
     }
     // back to the standard board: widgets that stay keep their element, the others leave or come in
     function reset() {
@@ -653,29 +675,35 @@ const dashboardBoard = (function () {
         sync();
         toast('Back to the standard dashboard');
     }
-    document.getElementById('wg-empty-add').addEventListener('click', () => { enterEdit(); openGallery(); });
+    document.getElementById('wg-empty-add').addEventListener('click', (e) => { enterEdit(); openGallery(e.detail === 0); });
     document.getElementById('wg-error-retry').addEventListener('click', load);
 
     // ---------- the gallery ----------
-    let cat = 'all', fillFrame = 0;
+    let cat = 'all';
     // the gallery is as wide as the board and sits at the bottom of the window
     function place() { const b = board.getBoundingClientRect(); gallery.style.left = b.left - 8 + 'px'; gallery.style.width = b.width + 16 + 'px'; }
-    function openGallery() {
+    // byKeys: opened with the keyboard, which then goes into the gallery. It would have to pass the whole board to get there
+    function openGallery(byKeys) {
         if (galleryOpen || !ready) return;
         galleryOpen = true;
         place();
         fill();
         gallery.classList.add('is-open');
         page.classList.add('wg-gallery-open');
+        toastEl.classList.add('is-high'); // a message that is still there does not cover the gallery
         gallery.removeAttribute('inert');
+        if (byKeys) search.focus({ preventScroll: true });
         numbers(false);
     }
     function closeGallery() {
         if (!galleryOpen) return;
+        const inside = gallery.contains(document.activeElement);
         galleryOpen = false;
         gallery.classList.remove('is-open');
         page.classList.remove('wg-gallery-open');
+        toastEl.classList.remove('is-high');
         gallery.setAttribute('inert', '');
+        if (inside) document.getElementById('wg-add').focus({ preventScroll: true });
     }
     // The widgets the gallery offers: the server sends only the types this role may have, and a widget made to open a
     // page is offered only when this role may open that page.
@@ -695,8 +723,7 @@ const dashboardBoard = (function () {
         });
     }
     function fill() {
-        const q = search.value.trim().toLowerCase(), on = {}, all = offered();
-        items.forEach((i) => { on[i.type] = 1; });
+        const q = search.value.trim().toLowerCase(), all = offered();
         const used = groups.filter((g) => all.some((t) => types[t].group === g.key));
         cats.innerHTML = [{ key: 'all', label: 'All widgets' }].concat(used).map((g) => '<button type="button" data-cat="' + esc(g.key) + '"' + (cat === g.key ? ' class="is-on" aria-pressed="true"' : ' aria-pressed="false"') + '>' + esc(g.label) +
             '<em>' + all.filter((t) => g.key === 'all' || types[t].group === g.key).length + '</em></button>').join('');
@@ -705,18 +732,36 @@ const dashboardBoard = (function () {
             const T = types[t], size = T.defaultSize, p = picture(t), k = Math.min(208 / p.w, 108 / p.h);
             return '<div class="wg-tile" data-type="' + esc(t) + '"><div class="wg-prev" inert><div class="wg" data-tone="' + W.types[t].tone + '" data-size="' + esc(size) + '" style="width:' + p.w + 'px;height:' + p.h + 'px;transform:scale(' + k.toFixed(3) + ') translate(-50%,-50%)">' +
                 '<div class="wg-shake"><div class="wg-inner">' + p.html + '</div></div></div></div>' +
-                '<div class="wg-tile-foot"><div><strong>' + esc(T.name) + '</strong><span>' + T.sizes.map((s) => SIZE_NAME[s]).join(', ') + '</span></div><button type="button" class="wg-add' + (on[t] ? ' is-on' : '') + '" aria-pressed="' + (on[t] ? 'true' : 'false') + '" aria-label="' +
-                esc((on[t] ? 'Remove ' : 'Add ') + T.name) + '">' + (on[t] ? icon('tick', 14) + 'Added' : icon('plus', 14) + 'Add') + '</button></div></div>';
+                '<div class="wg-tile-foot"><div><strong>' + esc(T.name) + '</strong><span>' + T.sizes.map((s) => SIZE_NAME[s]).join(', ') + '</span></div><button type="button" class="wg-add"></button></div></div>';
         }).join('') || '<p class="wg-none">No widget matches. Try another word.</p>';
+        marks();
     }
-    // the tiles are drawn again when the board changes, keeping the place the list was scrolled to
-    function fillSoon() {
-        cancelAnimationFrame(fillFrame);
-        fillFrame = requestAnimationFrame(() => { if (!galleryOpen) return; const top = tiles.scrollTop; fill(); tiles.scrollTop = top; });
+    // Add or Added on each tile. The board changed: the button itself stays, so the keyboard stays on it. It is a switch, so the
+    // next press takes the same widget off again
+    function marks() {
+        tiles.querySelectorAll('.wg-tile').forEach((tile) => {
+            const type = tile.dataset.type, on = items.some((i) => i.type === type), b = tile.querySelector('.wg-add');
+            if (b.getAttribute('aria-pressed') === String(on)) return;
+            b.classList.toggle('is-on', on);
+            b.setAttribute('aria-pressed', String(on));
+            b.setAttribute('aria-label', (on ? 'Remove ' : 'Add ') + types[type].name);
+            b.innerHTML = on ? icon('tick', 14) + 'Added' : icon('plus', 14) + 'Add';
+        });
     }
-    function sync() { header(); if (galleryOpen) fillSoon(); }
-    cats.addEventListener('click', (e) => { const b = e.target.closest('[data-cat]'); if (b) { cat = b.dataset.cat; fill(); tiles.scrollTop = 0; } });
+    function sync() { header(); if (galleryOpen) marks(); }
+    cats.addEventListener('click', (e) => {
+        const b = e.target.closest('[data-cat]');
+        if (!b) return;
+        cat = b.dataset.cat;
+        fill();
+        tiles.scrollTop = 0;
+        // the pressed button was drawn again: the focus goes to the new one
+        const again = Array.from(cats.querySelectorAll('[data-cat]')).find((one) => one.dataset.cat === cat);
+        if (again) again.focus({ preventScroll: true });
+    });
     search.addEventListener('input', fill);
+    // a key that is held down adds once, it does not switch on and off
+    tiles.addEventListener('keydown', (e) => { if (e.repeat && e.key === 'Enter') e.preventDefault(); });
     tiles.addEventListener('click', (e) => {
         const b = e.target.closest('.wg-add');
         if (!b) return;
@@ -849,20 +894,50 @@ const dashboardBoard = (function () {
     document.addEventListener('visibilitychange', hideTip);
 
     // ---------- small things ----------
-    let toastTimer = 0;
-    // a short message at the bottom of the page; action and run give it one button (Undo)
-    function toast(text, action, run) {
-        toastEl.innerHTML = '<span>' + esc(text) + '</span>' + (action ? '<button type="button">' + esc(action) + '</button>' : '');
+    let toastTimer = 0, toastMs = 0, toastOver = false, toastFrom = null; // toastOver: the pointer is on it. toastFrom: what had the keyboard before it
+    const toastHas = () => toastEl.contains(document.activeElement);
+    // a short message at the bottom of the page; action and run give it one button (Undo). byKeys: it answers a press of a key,
+    // so it names the key that leads to its button
+    function toast(text, action, run, byKeys) {
+        toastEl.innerHTML = '<span>' + esc(text) + '</span>' + (action ? '<button type="button" aria-keyshortcuts="F6">' + esc(action) + '</button>' + (byKeys ? '<kbd>F6</kbd>' : '') : '');
         toastEl.classList.toggle('is-high', galleryOpen);
         toastEl.classList.add('is-on');
-        if (action) toastEl.querySelector('button').addEventListener('click', () => { run(); toastEl.classList.remove('is-on'); });
-        clearTimeout(toastTimer);
-        toastTimer = setTimeout(() => toastEl.classList.remove('is-on'), action ? 6000 : 2200);
+        if (action) toastEl.querySelector('button').addEventListener('click', (e) => { run(e.detail === 0); toastAway(); });
+        toastMs = action ? 10000 : 2200;
+        toastWait();
     }
-    // Escape closes a tip, then the menu, then the gallery, then edit mode (not while another page or a dialog is open)
+    // it goes after its time, counted from when the pointer and the keyboard have left it
+    function toastWait() {
+        clearTimeout(toastTimer);
+        if (!toastOver && !toastHas()) toastTimer = setTimeout(toastAway, toastMs);
+    }
+    function toastAway() {
+        clearTimeout(toastTimer);
+        if (toastHas()) toastLeave();
+        toastEl.classList.remove('is-on');
+    }
+    // the keyboard goes back to where it was before F6, or to the header when that is gone
+    function toastLeave() {
+        (toastFrom && toastFrom.isConnected ? toastFrom : document.getElementById(editing ? 'wg-done' : 'wg-edit')).focus({ preventScroll: true });
+    }
+    toastEl.addEventListener('pointerenter', () => { toastOver = true; toastWait(); });
+    toastEl.addEventListener('pointerleave', () => { toastOver = false; toastWait(); });
+    toastEl.addEventListener('focusin', (e) => { if (!toastEl.contains(e.relatedTarget)) toastFrom = e.relatedTarget; toastWait(); });
+    toastEl.addEventListener('focusout', () => { if (toastEl.classList.contains('is-on')) setTimeout(toastWait); }); // the new place has the keyboard a moment later
+    // F6 goes to the button of a message and back. Escape closes a tip, then the message with the keyboard on it, the menu, the
+    // gallery and edit mode (not while another page or a dialog is open)
     window.addEventListener('keydown', (e) => {
-        if (e.key !== 'Escape' || !page.classList.contains('active') || document.querySelector('dialog[open]')) return;
+        if (!page.classList.contains('active') || document.querySelector('dialog[open]')) return;
+        if (e.key === 'F6' && !(e.ctrlKey || e.altKey || e.metaKey || e.shiftKey)) {
+            const b = toastEl.classList.contains('is-on') ? toastEl.querySelector('button') : null;
+            if (!b) return;
+            e.preventDefault();
+            if (toastHas()) toastLeave(); else b.focus({ preventScroll: true });
+            return;
+        }
+        if (e.key !== 'Escape') return;
         if (tipOn) hideTip();
+        else if (toastHas()) toastAway();
         else if (menu) {
             const st = live.get(menu.dataset.widget);
             closeMenu();

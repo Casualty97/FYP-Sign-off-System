@@ -10501,6 +10501,7 @@ html:not([data-theme="dark"]) .wg-add.is-on { color: color-mix(in srgb, var(--wg
 .wg-toast.is-on { transform: translate(-50%, 0); opacity: 1; visibility: visible; transition: transform var(--mo-panel) var(--mo-ease), opacity var(--mo-panel); }
 .wg-toast.is-high { bottom: calc(min(45vh, 430px) + 30px); }
 .wg-toast button { padding: 0; border: 0; background: transparent; color: var(--wg-toast-link); font: inherit; font-weight: 700; cursor: pointer; }
+.wg-toast kbd { margin-left: -4px; padding: 3px 6px; border: 1px solid color-mix(in srgb, var(--wg-toast-ink) 45%, transparent); border-radius: 5px; font: 600 12px/1 'Segoe UI', sans-serif; }
 
 /* the tip with the number under the pointer, and the part under the pointer standing out */
 .wg-tip { position: fixed; z-index: 96; left: 0; top: 0; max-width: 280px; padding: 6px 10px; border-radius: 10px; background: var(--wg-tip); color: var(--wg-tip-ink); font-size: 12px; line-height: 1.3; pointer-events: none; box-shadow: var(--wg-tip-shadow); opacity: 0; transition: opacity 0.12s; }
