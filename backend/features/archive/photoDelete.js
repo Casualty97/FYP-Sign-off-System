@@ -45,10 +45,7 @@ const photosOf = (rows) => rows.flatMap((row) => Object.keys(COLUMNS)
     .map((column) => ({ id: row.id, column, path: String(row[column]) })));
 
 // Where the photo of a stored path is, or was (photoPlace.js). A photo of an archive has its exact file, the one that is in the zip
-async function placeOf(photo) {
-    const file = photo.file && fileInUploads(photo.file);
-    return file ? { file } : findPhoto(photo, 1);
-}
+const placeOf = async (photo) => (photo.file ? { file: fileInUploads(photo.file) } : findPhoto(photo, 1));
 
 // Whether somebody can be told to delete this file outside uploads by hand: it is there, and it is a photo of a kiosk by its
 // folder and its name. An older version stored a name as the request gave it, so the path can lead to any file of this PC
@@ -182,7 +179,7 @@ async function tryAgain(query) {
         const note = path.join(notesFolder(), name);
         try {
             const photos = parseJson(await fs.promises.readFile(note)).photos
-                .filter((photo) => photo && Object.hasOwn(COLUMNS, photo.column) && typeof photo.path === 'string');
+                .filter((photo) => photo && Object.hasOwn(COLUMNS, photo.column) && typeof photo.path === 'string' && (photo.file === undefined || fileInUploads(photo.file)));
             const running = Date.now() - parseInt(name, 10) < DELETE_MAX_MS; // the name starts with its time
             const { deleted, left } = await deleteAll(query, note, photos, running);
             total.deleted += deleted;

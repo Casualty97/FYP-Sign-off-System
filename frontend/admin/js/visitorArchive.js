@@ -1703,7 +1703,7 @@ function vaRenderPreview() {
     document.getElementById('va-run-summary').hidden = false;
 }
 
-// photos as HTML parts: what goes into the zip, what is deleted or left out, and what is already missing
+// photos as HTML parts: what goes into the zip, what is deleted or left out, what is already missing and what could not be read
 function vaPhotoParts(c, d, deleting) {
     const onDisk = Number(c.photos || 0);
     const kept = c.photosArchived === undefined ? (d.criteria.includePhotos ? onDisk : 0) : Number(c.photosArchived || 0);
@@ -1717,6 +1717,10 @@ function vaPhotoParts(c, d, deleting) {
         parts.push(deleting ? `<span class="va-warn-text">${vaNum(onDisk)} deleted, not kept</span>` : escapeHtmlSafe(`${vaNum(onDisk)} left out of the zip, they stay on the server`));
     }
     if (missing) parts.push(escapeHtmlSafe(`${vaNum(missing)} already missing`));
+    // <Jun Kai start> nobody knows about these, so they are not "missing"
+    const unread = Number(c.unreadPhotos || 0);
+    if (unread) parts.push(`<span class="va-warn-text">${vaNum(unread)} could not be read${deleting ? ', and nothing is deleted while that is so' : `, so ${unread === 1 ? 'it is' : 'they are'} not in the zip`}</span>`);
+    // <Jun Kai end>
     return parts;
 }
 

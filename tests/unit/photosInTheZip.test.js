@@ -10,6 +10,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const vm = require('node:vm');
 
 const { archiveDb, fasterClock } = require('./helpers/archiveDb');
 const { until } = require('./helpers/until');
@@ -31,6 +32,8 @@ const settings = require('../../backend/config/defaults/visitor-archive-settings
 const zip = require('../../backend/core/zip');
 const files = require('../../backend/features/archive/visitorFiles');
 const runner = require('../../backend/features/archive/visitorRunner');
+const { placesOf } = require('../../backend/features/archive/photoPlace');
+const { tryAgain } = require('../../backend/features/archive/photoDelete');
 require('../../backend/features/analysis/cacheStore').purgeTexts = async () => 0;
 test.after(() => db.end());
 
@@ -187,14 +190,29 @@ test('a photo that turns up after the archive looked for it stays, because it is
     let run = await archive();
     t.mock.restoreAll();
     assert.deepEqual([run.status, run.error_message, run.photo_count, run.missing_photo_count, onDisk(), records(), notes()], ['done', null, 1, 1, 'Mei_2.png', 0, 0]);
-    // the same name in another folder is another photo: the delete goes to the file that was read
-    two('Mei_2.png');
-    put('photos/Mei_2.png.bak');
-    const real = fs.promises.open;
-    t.mock.method(fs.promises, 'open', async (file, ...rest) => { if (String(file).endsWith('.zip')) fs.writeFileSync(path.join(paths.UPLOADS, 'Mei_2.png'), 'another one'); return real.call(fs.promises, file, ...rest); });
+    // a second file at the first place that the path can mean: the delete goes to the file that was read
+    const stored = 'backend/uploads/photos/Mei_2.png', real = fs.promises.open, unlink = fs.promises.unlink;
+    const another = () => { fs.mkdirSync(path.dirname(upload(stored)), { recursive: true }); put(stored); };
+    two(stored);
+    t.mock.method(fs.promises, 'open', async (file, ...rest) => { if (String(file).endsWith('.zip')) another(); return real.call(fs.promises, file, ...rest); });
     run = await archive();
     t.mock.restoreAll();
-    assert.deepEqual([run.status, onDisk(), fs.existsSync(path.join(paths.UPLOADS, 'Mei_2.png'))], ['done', 'Mei_2.png.bak', true]);
+    assert.deepEqual([run.status, run.error_message, onDisk(), isThere(stored)], ['done', null, '', true]);
+    // the photo was held, and the clean up tries it again later
+    two(stored);
+    t.mock.method(fs.promises, 'unlink', async (file) => { if (String(file).endsWith('Mei_2.png')) throw errorOf('EIO'); return unlink.call(fs.promises, file); });
+    run = await archive();
+    t.mock.restoreAll();
+    assert.match(run.error_message, /^The records were deleted, but 1 photo could not be deleted yet \(EIO\)\./);
+    another();
+    const query = async (sql, params) => (await db.pool.promise().query(sql, params))[0];
+    assert.deepEqual([await tryAgain(query), onDisk(), isThere(stored), notes()], [{ deleted: 1, left: 0 }, '', true, 0]);
+    // a note whose file leads out of uploads names no photo
+    const outside = path.join(OLD_KIOSK, 'Mei_8.png');
+    put('photos/Mei_8.png');
+    fs.writeFileSync(outside, 'photo');
+    fs.writeFileSync(path.join(paths.DATA, 'photos-to-delete', '1.json'), JSON.stringify({ photos: [{ id: 8, column: 'photo_path', path: 'photos/Mei_8.png', file: '../old/uploads/photos/Mei_8.png' }] }));
+    assert.deepEqual([await tryAgain(query), onDisk(), fs.existsSync(outside)], [{ deleted: 0, left: 0 }, 'Mei_8.png', true]);
 });
 
 // The records of a finished run are gone and its server stopped before the photos
@@ -292,5 +310,76 @@ test('a path that leads out of the uploads folder, to another PC or through a li
     fs.mkdirSync(upload('photos/Mei_5.png'));
     const dir = await archive();
     assert.deepEqual([dir.status, dir.missing_photo_count, onDisk()], ['done', 1, 'Mei_2.png,Mei_5.png']);
+});
+
+test('a few hundred records with paths of every kind: every photo that is gone is in the zip byte by byte, or was left out on purpose', async (t) => {
+    fresh();
+    let seed = 262;
+    const pick = (n) => { seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff; return (seed >> 8) % n; };
+    const sameCapitals = fs.existsSync(path.join(folder, 'UPLOADS')), forms = Object.keys(FORMS).filter((form) => sameCapitals || form !== 'other capitals');
+    const byName = new Map(); // name of a photo -> the rows that show it
+    let turnedUp = 0;
+    for (let id = 1; id <= 400; id++) {
+        const columns = id % 4 === 0 ? ['item_photo_path'] : [['photo_path'], ['processed_photo_path'], ['photo_path', 'processed_photo_path']][pick(3)];
+        const at = pick(8) ? OLD : NEW, retention = pick(6) ? 'longterm' : 'temporary', photos = {};
+        for (const column of columns) {
+            // now and then the photo of another record, or one that is not on the disk. A new record stores its path as today
+            const dir = FOLDERS[column], others = [...byName.keys()].filter((name) => name.startsWith(`${dir}/`)), form = at === NEW ? 'as today' : forms[pick(forms.length)];
+            const name = others.length && !pick(6) ? others[pick(others.length)] : `${dir}/Mei Lin_${id}.${['png', 'jpg', 'gif'][pick(3)]}`;
+            if (!byName.has(name)) { byName.set(name, []); if (pick(12)) put(name); }
+            photos[column] = FORMS[form](dir, name.slice(dir.length + 1));
+            byName.get(name).push({ id, column, form, stays: at === NEW, onPurpose: retention === 'temporary' && column !== 'item_photo_path' });
+        }
+        add(id, photos, { at, retention });
+    }
+    for (let n = 0; n < 20; n++) put(`photos/nobody_${n}.png`);
+    const all = () => new Map(Object.values(FOLDERS).flatMap((dir) => fs.readdirSync(upload(dir)).map((name) => [`${dir}/${name}`, fs.readFileSync(upload(`${dir}/${name}`))])));
+    const before = all(), run = await archive(), after = all(), { photos } = await zipOf(run);
+    const copies = new Set([...photos.values()].map((bytes) => bytes.toString('hex'))), gone = [...before].filter(([name]) => !after.has(name));
+    const without = gone.filter(([, bytes]) => !copies.has(bytes.toString('hex')));
+    assert.deepEqual([run.status, run.error_message], ['done', null]);
+    assert.deepEqual(without.filter(([name]) => !byName.get(name).every((one) => one.onPurpose)).map(([name]) => name), [], 'gone without a copy');
+    for (const [name, rows] of byName) {
+        if (!before.has(name)) { turnedUp += rows.filter((one) => !one.stays).length; continue; }
+        assert.equal(after.has(name), rows.some((one) => one.stays), `${name}: ${JSON.stringify(rows)}`);
+        for (const { id, column, stays, onPurpose } of rows) if (!stays && !onPurpose) assert.ok(before.get(name).equals(entryOf(photos, id, column)), `${name} of ${id}`);
+    }
+    assert.equal(run.missing_photo_count, turnedUp, 'the ones that were not on the disk, and no other');
+    const went = forms.map((form) => [form, gone.filter(([name]) => byName.get(name).some((one) => one.form === form)).length]);
+    assert.ok(went.every(([, count]) => count > 5), JSON.stringify(went));
+    assert.ok(without.length > 10 && after.size > 40 && turnedUp > 10, JSON.stringify([without.length, after.size, turnedUp]));
+    t.diagnostic(`${before.size} photos of 400 records: ${gone.length} gone, ${photos.size} entries in the zip, ${without.length} left out on purpose, ${after.size} still there, ${turnedUp} missing before. Gone by the kind of path: ${went.map(([form, count]) => `${form} ${count}`).join(', ')}`);
+});
+
+test('the places of a stored path on Windows and on Linux', () => {
+    const on = (where, uploads) => (stored, column = 'photo_path') => { const { places, outside } = placesOf({ column, path: stored }, where, uploads); return [...places.map((place) => where.relative(uploads, place)), outside ? 'outside' : 'inside'].join(' | '); };
+    const windows = on(path.win32, 'C:\\kiosk\\uploads'), linux = on(path.posix, '/srv/kiosk/uploads');
+    for (const [stored, onWindows, onLinux] of [
+        ['photos/a.png', 'photos\\a.png | inside', 'photos/a.png | inside'],
+        ['a.png', 'photos\\a.png | inside', 'photos/a.png | inside'],
+        ['D:\\old\\uploads\\photos\\a.png', 'photos\\a.png | outside', 'D:/old/uploads/photos/a.png | photos/a.png | inside'],
+        ['C:\\kiosk\\uploads\\photos\\a.png', 'photos\\a.png | inside', 'C:/kiosk/uploads/photos/a.png | photos/a.png | inside'],
+        ['/old/uploads/photos/a.png', 'old\\uploads\\photos\\a.png | photos\\a.png | inside', 'old/uploads/photos/a.png | photos/a.png | inside'],
+        ['../../etc/passwd', 'photos\\passwd | outside', 'photos/passwd | outside'],
+        ['photos/../../a..png', 'outside', 'outside'],
+        ['//pc/photos/a.png', 'pc\\photos\\a.png | photos\\a.png | outside', 'pc/photos/a.png | photos/a.png | outside'],
+        ['photos/', 'photos | inside', 'photos | inside']
+    ]) assert.deepEqual([windows(stored), linux(stored)], [onWindows, onLinux], stored);
+    assert.equal(windows('http://kiosk/uploads/lost-found/a.png', 'item_photo_path').split(' | ').at(-2), 'lost-found\\a.png');
+});
+
+test('the window before an archive tells photos that could not be read apart from the missing ones', async (t) => {
+    two();
+    add(3, { photo_path: 'photos/Mei_7.png' });
+    noLook(t, 'Mei_2.png', 'EBUSY');
+    const seen = await runner.preview(CRITERIA);
+    t.mock.restoreAll();
+    assert.deepEqual([seen.counts.photos, seen.counts.photosArchived, seen.counts.missingPhotos, seen.counts.unreadPhotos], [1, 1, 1, 1]);
+    const page = vm.createContext({ console, Intl, document: { addEventListener() {}, getElementById: () => null }, window: { addEventListener() {} }, escapeHtmlSafe: String });
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '../../frontend/admin/js/visitorArchive.js'), 'utf8'), page);
+    const says = (deleting, counts = seen.counts) => page.vaPhotoParts(counts, { ...seen, criteria: { includePhotos: true } }, deleting).slice(1).join(', ');
+    assert.equal(says(true), '1 already missing, <span class="va-warn-text">1 could not be read, and nothing is deleted while that is so</span>');
+    assert.equal(says(false, { ...seen.counts, missingPhotos: 0, unreadPhotos: 2 }), '<span class="va-warn-text">2 could not be read, so they are not in the zip</span>');
+    assert.equal(says(true, { ...seen.counts, missingPhotos: 0, unreadPhotos: 0 }), '');
 });
 // <Jun Kai end>
