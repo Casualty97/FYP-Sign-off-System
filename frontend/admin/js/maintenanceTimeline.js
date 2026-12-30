@@ -12,6 +12,7 @@ const MTL_DAY = 86400000;
 const MTL_SPAN = 7 * MTL_DAY;
 const MTL_MAX = INCIDENTS_LIST_LIMIT; // incidents.js loads the incidents of the past 8 days, this many at most
 const MTL_H = 11;
+const MTL_FINGER = 12; // half of the 24 px that a finger needs
 const MTL_DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const MTL_MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const MTL_BLOCK = { o: 'Every check passed', w: 'A check needed a look', d: 'A check failed' };
@@ -121,11 +122,10 @@ function mtlBuild() {
     });
     E.marks.addEventListener('click', (event) => {
         const m = event.target.closest('[data-mtl]');
-        if (!m) return;
-        mtlHideTip();
-        miOpenFile(m.dataset.mtl);
+        if (m) mtlPress(m, event);
     });
-    E.marks.addEventListener('pointerover', (event) => { const m = event.target.closest('[data-mtl]'); if (m) mtlIncTip(m); });
+    // the move too: further along the same bar a second one can lie, and the click does something else there
+    ['pointerover', 'pointermove'].forEach((type) => E.marks.addEventListener(type, (event) => { const m = event.target.closest('[data-mtl]'); if (m) mtlIncTip(m, event.clientX, mtlReach(event)); }));
     E.marks.addEventListener('pointerout', (event) => { const m = event.target.closest('[data-mtl]'); if (m && !m.contains(event.relatedTarget)) mtlHideTip(); });
     E.marks.addEventListener('focusin', (event) => { const m = event.target.closest('[data-mtl]'); if (m) mtlIncTip(m); });
     E.marks.addEventListener('focusout', mtlHideTip);
@@ -348,7 +348,7 @@ function mtlMarks() {
     const html = put.map(({ inc, x, w, more }) => {
         const fix = mtl.f !== 'faults' ? mtlDot(inc) : '';
         const what = (inc.test ? 'Test: ' : '') + miNoStop(incidentText(miStr(inc.title)));
-        const label = 'Incident on ' + miStamp(inc.opened_at) + ': ' + what + '. ' + miNoStop(mtlFixWord(inc)) + '. Open its file.';
+        const label = 'Incident on ' + miStamp(inc.opened_at) + ': ' + what + '. ' + (miDone(inc) ? '' : 'Still open. ') + miNoStop(mtlFixWord(inc)) + '. Open its file.';
         return `<button type="button" class="mt-inc${fix ? ' has-fix' : ''}" data-mtl="${Number(inc.id)}" data-s="${miDone(inc) ? 'closed' : 'open'}"${fix ? ` data-fix="${fix}"` : ''}${more ? ` data-more="${Number(more)}"` : ''} style="left:${((x / W) * 100).toFixed(3)}%;top:${top}px;width:${((w / W) * 100).toFixed(3)}%" aria-label="${miEsc(label)}"></button>`;
     }).join('');
     if (html === mtl.marks) return;
@@ -385,8 +385,75 @@ function mtlHideTip() {
     if (mtl.tip) mtl.tip.classList.remove('is-on');
 }
 
-function mtlIncTip(m) {
-    const inc = miIncident(m.dataset.mtl);
+// a finger covers more than the point that it reports, a mouse does not
+const mtlReach = (event) => (event.pointerType === 'mouse' ? 0 : MTL_FINGER);
+
+// the marks under a pointer at x, reach px to each side, the pressed one first. A long bar counts only at x itself: beside it there is
+// room enough to press it alone. A press on the free edge of one bar that hits another bar means the other one
+function mtlNear(m, x, reach) {
+    const hit = (mark) => { const r = mark.getBoundingClientRect(), more = r.width > 4 * MTL_FINGER ? 0 : reach; return r.left <= x + more && r.right >= x - more; };
+    const others = [...mtl.el.marks.querySelectorAll('[data-mtl]')].reverse().filter((mark) => mark !== m && hit(mark));
+    return hit(m) || !others.length ? [m, ...others] : others;
+}
+
+// the keyboard is on one mark and opens that one; a finger can lie on several
+function mtlPress(m, event) {
+    mtlHideTip();
+    const near = event.detail === 0 ? [m] : mtlNear(m, event.clientX, mtlReach(event));
+    if (near.length > 1) mtlPick(near[0], near);
+    else miOpenFile(near[0].dataset.mtl);
+}
+
+// the menu closes and the keyboard goes to the bar of the first of these incidents that is still drawn
+function mtlUnpick(ids) {
+    mtl.pick.hidePopover();
+    const mark = ids.map((id) => mtl.el.marks.querySelector(`[data-mtl="${Number(id)}"]`)).find(Boolean);
+    if (mark) mark.focus({ preventScroll: true });
+}
+
+// several incidents under one press: a small menu names each of them, so every one can be opened
+function mtlPick(m, near) {
+    const list = near.map((mark) => miIncident(mark.dataset.mtl)).filter(Boolean).sort((a, b) => miMs(b.opened_at) - miMs(a.opened_at));
+    if (list.length < 2) return miOpenFile(m.dataset.mtl); // the list is newer than the bars: nothing to choose between
+    let menu = mtl.pick;
+    if (!menu) {
+        menu = mtl.pick = document.createElement('div');
+        menu.className = 'ui-menu mt-pick';
+        menu.popover = 'auto'; // the browser closes it on Escape and on a press beside it
+        menu.setAttribute('role', 'group');
+        document.body.appendChild(menu);
+        menu.addEventListener('click', (event) => {
+            const b = event.target.closest('button[data-pick]');
+            if (!b) return;
+            // the file gives the keyboard back to the mark when it closes
+            mtlUnpick([b.dataset.pick]);
+            mtlHideTip();
+            miOpenFile(b.dataset.pick);
+        });
+        // The browser would give the keyboard back to the bar that was pressed, but the bars can be drawn again while the menu is open.
+        // Tab past its last line and back past its first one close it too, so it never stays open behind the keyboard
+        menu.addEventListener('keydown', (event) => {
+            const lines = menu.querySelectorAll('button'), leaves = event.key === 'Tab' && event.target === lines[event.shiftKey ? 0 : lines.length - 1];
+            if (event.key !== 'Escape' && !leaves) return;
+            if (event.key === 'Escape' || event.shiftKey) event.preventDefault();
+            mtlUnpick(mtl.picked);
+        });
+    }
+    mtl.picked = [m.dataset.mtl, ...near.map((mark) => mark.dataset.mtl)];
+    const head = `${list.length} incidents at this place`;
+    menu.setAttribute('aria-label', head);
+    menu.innerHTML = `<p aria-hidden="true">${head}</p>` + list.map((inc) => `<button type="button" data-pick="${Number(inc.id)}"><b>${miEsc(miStamp(inc.opened_at))}, ${miDone(inc) ? 'closed' : 'open'}</b>` +
+        `${inc.test ? 'Test: ' : ''}${miEsc(miNoStop(incidentText(miStr(inc.title))))}</button>`).join('');
+    menu.showPopover();
+    const at = m.getBoundingClientRect(), w = menu.offsetWidth, h = menu.offsetHeight;
+    menu.style.left = `${Math.round(mtClamp(at.left + at.width / 2 - w / 2, 8, Math.max(8, window.innerWidth - w - 8)))}px`;
+    menu.style.top = `${Math.round(at.bottom + 8 + h <= window.innerHeight - 8 ? at.bottom + 8 : Math.max(8, at.top - 8 - h))}px`;
+    menu.querySelector('button').focus({ preventScroll: true });
+}
+
+// x: where the pointer is, reach: how far it reaches; without them the keyboard is on the mark
+function mtlIncTip(over, x, reach = 0) {
+    const near = x === undefined ? [over] : mtlNear(over, x, reach), m = near[0], inc = miIncident(m.dataset.mtl);
     if (!inc) return;
     const seen = Number(inc.occurrences) || 1, more = Number(m.dataset.more) || 0;
     // the title of a restart already says how it ended, so the tip says how long the admin server was gone instead
@@ -396,7 +463,7 @@ function mtlIncTip(m) {
         `<span>${inc.test ? 'Test: ' : ''}${miEsc(miNoStop(incidentText(miStr(inc.title))))}.${how ? ' ' + miEsc(how) + '.' : ''}</span>` +
         `<span>${miEsc(miNoStop(mtlFixWord(inc)))}.</span>` +
         (more ? `<span>${more === 1 ? '1 more incident from about this time is' : more + ' more incidents from about this time are'} under this mark.</span>` : '') +
-        '<span>Click to open its file.</span>');
+        `<span>${near.length > 1 ? 'Click to choose which one to open.' : 'Click to open its file.'}</span>`);
 }
 
 // the health block at t: its start, its end (now at the latest) and its letter (o, w, d or '' for no check), or null

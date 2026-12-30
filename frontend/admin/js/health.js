@@ -135,25 +135,62 @@ function renderHealthCard(check) {
             <div class="health-card-summary">${escapeHtmlSafe(check.summary || '')}${check.cached ? '<span class="health-cached">cached</span>' : ''}</div>
             ${healthWarnings(check).map((text) => `<p class="ui-note ui-note-warn health-card-warn">${escapeHtmlSafe(text)}</p>`).join('')}
             ${lines ? `<div class="health-card-detail">${typeof withItSupport === 'function' ? withItSupport(lines, healthLast ? healthLast.itSupport : null) : lines}</div>` : ''}
-            ${healthHistoryStrip(check.key)}
+            ${healthHistoryStrip(check.key, check.status)}
         </div>`;
 }
 
 // The last 24 hours of one check: a block per half hour, the worst result in it (empty until the history has loaded)
-function healthHistoryStrip(key) {
+function healthHistoryStrip(key, status) {
     if (!healthHistory || !Object.keys(healthHistory.checks).length) return '';
     const blocks = healthHistory.checks[key];
     if (!blocks) return `<div class="health-hist-none">${key === 'ollama' ? 'No 24-hour history: Ollama is checked only while this page is open.' : 'No result recorded in the last 24 hours.'}</div>`;
-    const time = (ms) => new Date(ms).toLocaleTimeString('en-SG', { hour: 'numeric', minute: '2-digit' });
-    const counts = {};
+    const counts = {}, now = Date.now();
     const spans = [...blocks].map((letter, i) => {
         counts[letter] = (counts[letter] || 0) + 1;
         const start = healthHistory.from + i * healthHistory.slotMs;
-        return `<span class="health-h-${letter === '-' ? 'n' : letter}" title="${time(start)} to ${time(start + healthHistory.slotMs)}: ${HEALTH_BLOCK_WORD[letter]}"></span>`;
+        const worst = 'dwu'.includes(letter) ? 'worst result ' : '';
+        return `<span class="health-h-${letter === '-' ? 'n' : letter}" title="${healthDay(start, now)}${healthClock(start)} to ${healthClock(start + healthHistory.slotMs)}: ${worst}${HEALTH_BLOCK_WORD[letter]}"></span>`;
     }).join('');
     const others = ['d', 'w', 'u', '-'].filter((letter) => counts[letter]).map((letter) => `${counts[letter]} ${HEALTH_BLOCK_WORD[letter].toLowerCase()}`);
-    const label = `Last 24 hours, in half hours: ${counts.o || 0} healthy${others.length ? `, ${others.join(', ')}` : ''}`;
-    return `<div class="health-hist" role="img" aria-label="${escapeHtmlSafe(label)}">${spans}</div><div class="health-hist-cap"><span>24 h ago</span><span>now</span></div>`;
+    const label = `Last 24 hours, the worst result of each half hour: ${counts.o || 0} healthy${others.length ? `, ${others.join(', ')}` : ''}`;
+    return `<div class="health-hist" role="img" aria-label="${escapeHtmlSafe(label)}">${spans}</div><div class="health-hist-cap"><span>24 h ago</span><span>now</span></div>${healthTimes(key, blocks, status)}`;
+}
+
+// A time of a check in the time zone of the kiosk, and the day before it when that is not today
+const healthClock = (ms) => new Date(ms).toLocaleTimeString('en-SG', { timeZone: 'Asia/Singapore', hour: 'numeric', minute: '2-digit' });
+function healthDay(ms, now) {
+    const day = (t) => Math.floor((t + 8 * 3600000) / 86400000), back = day(now) - day(ms);
+    return back === 0 ? '' : back === 1 ? 'yesterday ' : `${new Date(ms).toLocaleDateString('en-SG', { timeZone: 'Asia/Singapore', day: 'numeric', month: 'short' })} `;
+}
+
+// Results in a row with the same state, in words: the time of the first and of the last such result. Nothing is said about the
+// time after the last one. "since" stands only while the check still has that state, and when the oldest result of the 24 hours
+// had it already, nobody knows when it began: "in every check". after: a time of yesterday stands right before it, so today is named
+function healthStretchWords({ from, to, first }, now, still, after = false) {
+    const day = healthDay(from, now) || (after ? 'today ' : ''), last = healthDay(to, now) || (day ? 'today ' : ''), start = healthClock(from), end = healthClock(to), half = (text) => text.split(/\s/).pop();
+    if (still) return `${first ? 'in every check since' : 'since'} ${day}${start}`;
+    if (day === last && start === end) return `${day || 'at '}${start}`;
+    // "6:32 to 7:02 am": am or pm once, when both times have the same
+    return `${first ? 'in every check from ' : ''}${day}${day === last && half(start) === half(end) ? start.split(/\s/)[0] : start} to ${day === last ? '' : last}${end}`;
+}
+
+// The times of the checks that were not healthy, because a tip shows only under a mouse. The newest three stand on the card, those
+// of a check that was down before the others, and a button shows the rest. The server sends the newest ten of each state (history.js).
+// An older server sends no times: then none stand here
+const HEALTH_TIMES_SHOWN = 3;
+const healthTimesOpen = new Set(); // the cards on which the button was pressed
+function healthTimes(key, blocks, status) {
+    const found = healthHistory.stretches && healthHistory.stretches[key];
+    if (!found) return '';
+    const now = Date.now(), states = { d: 'down', w: 'warn', u: 'unknown' }, of = (list, state) => list.filter((one) => one.state === state).reverse();
+    const sent = Object.keys(states).flatMap((state) => of(found.list, state)), total = Object.values(found.total).reduce((sum, n) => sum + n, 0);
+    const more = total - HEALTH_TIMES_SHOWN, open = healthTimesOpen.has(key), shown = open ? sent : sent.slice(0, HEALTH_TIMES_SHOWN);
+    const said = Object.keys(states).filter((state) => of(shown, state).length)
+        .map((state) => `<b>${HEALTH_BLOCK_WORD[state]}</b> ${of(shown, state).map((one, i, all) => healthStretchWords(one, now, one.still && states[state] === status, i > 0 && healthDay(all[i - 1].to, now) !== '')).join(', ').replace(/, at /g, ', ')}`).join('. ');
+    const rest = open && total > sent.length ? ` These are the newest ${sent.length} of ${total} times. The blocks above show every half hour that had one.` : '';
+    // two greys side by side: the line names the faint one too (it is the light one on a light page and the dark one on a dark page)
+    const faint = blocks.includes('u') && blocks.includes('-') ? ' Faintest blocks: not checked.' : '';
+    return `<p class="health-hist-when">${said}.${faint}${rest}${more > 0 ? ` <button type="button" class="ui-link" data-times="${escapeHtmlSafe(key)}" aria-expanded="${open}">${open ? 'Show fewer times' : `${more} more ${more === 1 ? 'time' : 'times'}`}</button>` : ''}</p>`;
 }
 
 // Refreshed at most once a minute: the background checks run every few minutes
@@ -182,7 +219,7 @@ function renderHealthLegend() {
     const hasData = !!healthHistory && Object.keys(healthHistory.checks).length > 0;
     legend.hidden = !hasData && !healthHistoryNote && !healthHistory;
     legend.querySelectorAll('.health-legend-key').forEach((key) => { key.hidden = !hasData; });
-    if (note) note.textContent = healthHistoryNote || (hasData ? 'One block is half an hour of the background checks. Point at a block to see its time.' : 'The 24-hour history fills in while the server runs: the background checks run every few minutes.');
+    if (note) note.textContent = healthHistoryNote || (hasData ? 'One block is half an hour and shows the worst result in it.' : 'The 24-hour history fills in while the server runs: the background checks run every few minutes.');
 }
 
 function renderHealthPlaceholder(key) {
@@ -233,7 +270,13 @@ function renderHealthCards() {
         // the 30-second refresh swaps only the cards whose text changed, so hover and the rest of the grid stay still
         const sameCards = [...cards.children].map((el) => el.dataset.key).join(',') === keys.join(',');
         if (sameCards) {
-            markup.forEach((html, i) => { if (healthCardMarkup[i] !== html) cards.children[i].outerHTML = html; });
+            markup.forEach((html, i) => {
+                if (healthCardMarkup[i] === html) return;
+                // a button of this card that has the keyboard keeps it
+                const buttons = () => [...cards.children[i].querySelectorAll('button')], at = buttons().indexOf(document.activeElement);
+                cards.children[i].outerHTML = html;
+                if (at >= 0) (buttons()[at] || buttons()[0])?.focus({ preventScroll: true });
+            });
         } else {
             cards.innerHTML = markup.join('');
         }
@@ -257,18 +300,26 @@ function renderHealthPanels() {
 
 // The status line at the top: one sentence, the counts, and a tint for the worst state. It counts only the checks
 // on the page.
-function setHealthStatus(tone, line, sub, counts) {
+let healthStatusDrawn = {};
+// A line is written only when its words changed: a screen reader says a line again each time it is written
+// names: which checks are not healthy, only for a screen reader. The cards show it, but when one check gets well while another one fails,
+// the sentence stays the same and nothing would be said
+function setHealthStatus(tone, line, sub, counts, names = '') {
     const card = document.getElementById('health-status');
     if (!card) return;
-    card.className = `ui-card health-status health-status-${tone}`;
-    const mark = document.getElementById('health-status-mark');
-    if (mark) mark.innerHTML = uiIcon({ ok: 'check', warn: 'alert', down: 'cross', muted: 'clock' }[tone] || 'info', 22);
-    const lineEl = document.getElementById('health-status-line');
-    if (lineEl) lineEl.textContent = line;
-    const subEl = document.getElementById('health-summary-text');
-    if (subEl) subEl.textContent = sub;
-    const countsEl = document.getElementById('health-status-counts');
-    if (countsEl) countsEl.innerHTML = (counts || []).map(([n, word]) => `<span><b>${n}</b>${escapeHtmlSafe(word)}</span>`).join('');
+    const write = (id, key, value, put) => {
+        const element = document.getElementById(id);
+        if (!element || healthStatusDrawn[key] === value) return;
+        put(element);
+        healthStatusDrawn[key] = value;
+    };
+    write('health-status', 'tone', tone, (el) => { el.className = `ui-card health-status health-status-${tone}`; });
+    write('health-status-mark', 'mark', tone, (el) => { el.innerHTML = uiIcon({ ok: 'check', warn: 'alert', down: 'cross', muted: 'clock' }[tone] || 'info', 22); });
+    write('health-status-line', 'line', line, (el) => { el.textContent = line; });
+    write('health-summary-text', 'sub', sub, (el) => { el.textContent = sub; });
+    write('health-status-names', 'names', names, (el) => { el.textContent = names; });
+    const words = (counts || []).map(([n, word]) => `<span><b>${n}</b>${escapeHtmlSafe(word)}</span>`).join('');
+    write('health-status-counts', 'counts', words, (el) => { el.innerHTML = words; });
 }
 
 function renderHealthSummary() {
@@ -312,12 +363,14 @@ function renderHealthSummary() {
     const sub = parts.length ? `${counts.ok} healthy, ${parts.join(', ')}.${lookAt ? ' The ones to look at are listed first.' : ''}` : `All ${counts.ok} checks on this page are healthy.`;
     // the top of the page names the cards that carry the warnings
     const warned = healthLast.checks.filter((check) => healthWarnings(check).length).map((check) => `${plural(healthWarnings(check).length, 'warning', 'warnings')} on the ${check.label} card${visible.includes(check.key) ? '' : ', which is hidden under Customise'}.`);
+    const named = [['down', 'Down'], ['warn', 'Needs a look'], ['unknown', 'Unknown']].map(([status, word]) => [word, checks.filter((check) => check.status === status).map((check) => check.label)])
+        .filter(([, list]) => list.length).map(([word, list]) => `${word}: ${list.join(', ')}.`);
     const shown = [[counts.ok, 'healthy']];
     if (counts.warn) shown.push([counts.warn, counts.warn === 1 ? 'needs a look' : 'need a look']);
     if (counts.down) shown.push([counts.down, 'down']);
     if (counts.unknown) shown.push([counts.unknown, 'unknown']);
     if (counts.off) shown.push([counts.off, 'off']);
-    setHealthStatus(state, line, [...files.map((file) => file.text), old ? `These results are from ${time}, no newer ones came since.` : '', sub, ...warned].filter(Boolean).join(' '), shown);
+    setHealthStatus(state, line, [...files.map((file) => file.text), old ? `These results are from ${time}, no newer ones came since.` : '', sub, ...warned].filter(Boolean).join(' '), shown, named.join(' '));
     if (at) at.textContent = `Checked at ${time}`;
 }
 // <Jun Kai end>
@@ -752,6 +805,11 @@ function bindHealthControls() {
         cards.addEventListener('click', (event) => {
             const link = event.target.closest('[data-page]');
             if (link) showPage(link.dataset.page);
+            const times = event.target.closest('[data-times]');
+            if (!times) return;
+            const key = times.dataset.times;
+            if (!healthTimesOpen.delete(key)) healthTimesOpen.add(key);
+            renderHealthCards();
         });
     }
     const panel = document.getElementById('health-customise');
@@ -860,14 +918,27 @@ async function refreshTabletBattery() {
     }
 }
 
+// <Jun Kai start> the page is open, signed in and in a tab that can be seen
+function healthLookedAt() {
+    const page = document.getElementById('health-page');
+    return Boolean(!document.hidden && page && page.classList.contains('active') && sessionStorage.getItem('loggedUser'));
+}
+
+// back in the tab: the line on top says at once how old its results are, and new ones are asked without waiting for the next round
+document.addEventListener('visibilitychange', () => {
+    if (!healthLookedAt()) return;
+    renderHealthSummary();
+    loadHealth();
+});
+// <Jun Kai end>
+
 function startHealthPolling() {
     liveTabletCheck = null;
     if (healthRefreshTimer) clearInterval(healthRefreshTimer);
     if (tabletRefreshTimer) clearInterval(tabletRefreshTimer);
     tabletRefreshTimer = setInterval(refreshTabletBattery, 1000);
     healthRefreshTimer = setInterval(() => {
-        const page = document.getElementById('health-page');
-        if (page && page.classList.contains('active') && sessionStorage.getItem('loggedUser')) {
+        if (healthLookedAt()) { // <Jun Kai/> a tab that nobody looks at asks for nothing
             // <Jun Kai start> a request that hangs keeps the next one from starting, so the line on top says by itself that its results are old
             renderHealthSummary();
             // <Jun Kai end>

@@ -7337,7 +7337,7 @@ input:checked + .slider:before {
 .ui-label { font-size: 12px; font-weight: 600; letter-spacing: 0.02em; color: var(--color-dark-gray); }
 .ui-input, .ui-select { width: 100%; height: 38px; padding: 0 12px; border: 1px solid var(--theme-border-color); border-radius: 8px; background: var(--theme-card-bg); color: var(--theme-text-color); font-size: 14px; font-family: inherit; box-sizing: border-box; transition: border-color 0.15s ease, box-shadow 0.15s ease; }
 .ui-input::placeholder { color: var(--color-muted); }
-.ui-input:focus, .ui-select:focus { outline: none; border-color: var(--theme-btn-primary-bg); box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12); }
+.ui-input:focus, .ui-select:focus { outline: none; border-color: var(--l3-focus); box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12); }
 .ui-select { appearance: none; padding-right: 34px; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%2364748b' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'%3E%3C/polyline%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 10px center; }
 .ui-input-row { display: flex; gap: 8px; }
 .ui-input-row .ui-input { flex: 1; }
@@ -7450,7 +7450,7 @@ input:checked + .slider:before {
 .policy-seg { position: absolute; top: 3px; bottom: 3px; min-width: 2px; display: flex; align-items: center; padding: 0; overflow: hidden; border-radius: 4px; font-size: 12px; font-weight: 600; white-space: nowrap; outline: none; }
 .policy-seg-on { color: #ffffff; }
 .policy-seg-stop { color: #334155; }
-.policy-seg:focus-visible { box-shadow: 0 0 0 2px var(--theme-card-bg), 0 0 0 4px #2a78d6; }
+.policy-seg:focus-visible { outline: 2px solid var(--l3-focus); outline-offset: 2px; box-shadow: 0 0 0 2px var(--theme-card-bg); }
 .policy-seg-label { padding: 0 7px; overflow: hidden; text-overflow: ellipsis; }
 .policy-now { position: absolute; top: -4px; bottom: -4px; width: 2px; margin-left: -1px; border-radius: 1px; background: var(--theme-text-color); opacity: 0.75; pointer-events: none; }
 .policy-tip { position: fixed; z-index: 5; max-width: 280px; padding: 8px 10px; border-radius: 8px; background: #0f172a; color: #f8fafc; font-size: 12px; line-height: 1.45; box-shadow: 0 8px 22px rgba(15, 23, 42, 0.28); pointer-events: none; }
@@ -8307,10 +8307,15 @@ html[data-theme="dark"] .health-card:is(.health-unknown, .health-off) { backgrou
 .health-hist { display: grid; grid-template-columns: repeat(48, minmax(0, 1fr)); gap: 1.5px; margin-top: 14px; }
 .health-hist span { height: 16px; border-radius: 2px; }
 .health-h-o { background: #34b27b; }
-.health-h-w { background: #e8a23a; }
-.health-h-d { background: #dc4c4c; }
-.health-h-u { background: #aab4c2; }
 .health-h-n { background: #dde2e8; }
+.health-h-w { background: #e8a23a; }
+/* down is higher than the others; the times of the other states stand in words under the strip */
+.health-h-d { background: #dc4c4c; box-shadow: 0 -3px 0 #dc4c4c, 0 3px 0 #dc4c4c; }
+.health-h-u { background: #aab4c2; }
+.health-legend .health-h-d { box-shadow: 0 -2px 0 #dc4c4c, 0 2px 0 #dc4c4c; }
+.health-hist-when { margin: 6px 0 0; font-size: 13px; line-height: 1.45; color: var(--color-dark-gray); }
+/* 27 px high for a finger, in a line that stays as low as before */
+.health-hist-when .ui-link { margin: -4px 0; padding: 4px 0; font-size: 13px; }
 .health-hist-cap { display: flex; justify-content: space-between; margin-top: 4px; font-size: 12px; color: var(--color-muted); }
 .health-hist-none { margin-top: 14px; font-size: 12px; color: var(--color-muted); }
 .health-legend { display: flex; flex-wrap: wrap; gap: 8px 20px; margin: -6px 0 20px; font-size: 12px; color: var(--color-dark-gray); }
@@ -8673,7 +8678,7 @@ html:has(.page.active .va-savebar:not([hidden]) .va-savebar-confirm:not([hidden]
 .ui-search { position: relative; flex: 1 1 260px; max-width: 340px; min-width: 200px; }
 .ui-search input { width: 100%; height: 36px; padding: 0 12px 0 36px; border: 1px solid var(--theme-border-color); border-radius: 10px; background: var(--l3-field); color: var(--theme-text-color); font: inherit; font-size: 13px; }
 .ui-search input::placeholder { color: var(--color-muted); }
-.ui-search input:focus { outline: none; border-color: var(--theme-btn-primary-bg); box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12); }
+.ui-search input:focus { outline: none; border-color: var(--l3-focus); box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12); }
 .ui-search-icon { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); display: inline-flex; color: var(--color-muted); pointer-events: none; }
 
 /* a chip is a filter that shows its value; a set filter is tinted with the theme's button colour */
@@ -8863,7 +8868,7 @@ html[data-theme="dark"] .ui-tag.is-purple { background: rgba(139, 92, 246, 0.24)
 .audit-card .ui-filter-select { max-width: 160px; overflow: hidden; text-overflow: ellipsis; }
 .audit-ip-input { width: 136px; cursor: text; }
 .audit-ip-input::placeholder { color: var(--color-muted); }
-.audit-ip-input:focus { outline: none; border-color: var(--theme-btn-primary-bg); box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12); }
+.audit-ip-input:focus { outline: none; border-color: var(--l3-focus); box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12); }
 .audit-day { margin: 0; padding: 12px 20px 7px; border-bottom: 1px solid var(--theme-border-color); background: var(--theme-bg-color); font-size: 12px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--color-dark-gray); }
 .audit-list + .audit-day { border-top: 1px solid var(--theme-border-color); }
 .audit-list { list-style: none; margin: 0; padding: 0; }
@@ -8902,7 +8907,8 @@ html[data-theme="dark"] .audit-error { color: #fca5a5; }
 .ui-menu { position: fixed; inset: auto; margin: 0; min-width: 200px; padding: 6px; border: 1px solid var(--theme-border-color); border-radius: 12px; background: var(--theme-card-bg); color: var(--theme-text-color); box-shadow: 0 12px 32px rgba(15, 23, 42, 0.18); }
 .ui-menu:popover-open { display: grid; gap: 2px; }
 .ui-menu button { height: 36px; padding: 0 12px; border: 0; border-radius: 8px; background: transparent; color: var(--theme-text-color); font: inherit; font-size: 14px; text-align: left; cursor: pointer; }
-.ui-menu button:hover, .ui-menu button:focus-visible { background: var(--theme-bg-color); outline: none; }
+.ui-menu button:hover, .ui-menu button:focus-visible { background: var(--theme-bg-color); }
+.ui-menu button:focus-visible { outline: 2px solid var(--l3-focus); outline-offset: -2px; }
 html[data-theme="dark"] .ui-menu { box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45); }
 /* <Jun Kai end> */
 
@@ -9895,7 +9901,7 @@ button.treeadj-fold-toggle:focus-visible { outline: 2px solid var(--l3-focus, #2
     background-position: right 10px center !important;
 }
 #tree-adjustment-page .treeadj-fold textarea { height: auto !important; min-height: 76px !important; padding: 8px 12px !important; line-height: 1.4; }
-#tree-adjustment-page .treeadj-fold :is(input, select, textarea):not([type="range"]):not([type="checkbox"]):not([type="radio"]):not([type="color"]):not([type="file"]):focus { outline: none; border-color: var(--theme-btn-primary-bg) !important; box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12) !important; }
+#tree-adjustment-page .treeadj-fold :is(input, select, textarea):not([type="range"]):not([type="checkbox"]):not([type="radio"]):not([type="color"]):not([type="file"]):focus { outline: none; border-color: var(--l3-focus) !important; box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12) !important; }
 #tree-adjustment-page .treeadj-fold :is(input, select, textarea):not([type="range"]):not([type="checkbox"]):not([type="radio"]):not([type="color"]):not([type="file"]):disabled { background-color: var(--theme-bg-color) !important; color: var(--color-muted) !important; cursor: not-allowed; }
 /* widths: a number is short, a title is long; his time-and-unit pairs keep their own widths */
 #tree-adjustment-page .treeadj-fold input[type="number"]:not(#tree3d-orbitTime):not(#param-tintDurationHours) { width: 120px !important; }
@@ -10402,6 +10408,27 @@ html[data-theme="dark"] .wg-list > .wg-item:first-child { border-top: 0; }
     .wg-hw-S .wg-hw-tile { grid-column: 1 / -1; flex-direction: row; align-items: center; padding: 0 5px; border: 0; border-radius: 6px; background: none; }
     .wg-hw-S .wg-hw-num { margin: 0 0 0 auto; font-size: 13px; letter-spacing: 0; }
 }
+/* The state of a tile without its colour (S and M): the word under the name when the tile is high enough for one more line, else a
+   small sign, above the % on a medium widget and beside the number on a small one. The word is always there for a screen reader */
+.wg-hw-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; font-size: 12px; font-weight: 650; line-height: 15px; color: var(--wg-ink); }
+.wg-hw-sign { flex: 0 0 auto; width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; color: var(--wg-ink); }
+.wg-hw-sign.is-down path:first-child { fill: currentColor; }
+.wg-hw-sign.is-down path:last-child { stroke: var(--theme-card-bg); }
+.wg-hw-S .wg-hw-num, .wg-hw-M .wg-hw-num:has(.wg-hw-sign) { white-space: nowrap; }
+.wg-hw-S .wg-hw-sign { margin-left: 5px; vertical-align: -1px; }
+.wg-hw-M .wg-hw-sign { position: relative; top: -14px; margin-left: -10px; vertical-align: baseline; }
+.wg-hw-M { container: wg-hw / size; }
+@container wg-hw (min-height: 90px) {
+    .wg-hw-M .wg-hw-word:is(.is-warn, .is-down) { position: static; width: auto; height: auto; clip: auto; }
+    .wg-hw-M .wg-hw-sign { display: none; }
+}
+@container wg-hw-small (max-height: 106px) { .wg-hw-S .wg-hw-num { display: flex; align-items: baseline; } .wg-hw-S .wg-hw-sign { order: -1; align-self: center; margin: 0 4px 0 0; } }
+/* beside "100%" there is less room: the sign stands closer, and in a medium tile that would cut it, it is left out. The name and the tip
+   of the tile say the state then */
+.wg-hw-S .is-full .wg-hw-sign { margin-left: 2px; }
+@container wg-hw (max-width: 268px) { .wg-hw-M .is-full .wg-hw-sign { display: none; } }
+/* a phone of 320 px: the row has no room for a whole sign, so the state stands in the name and in the tip of the tile only */
+@container wg-hw-small (max-height: 106px) and (max-width: 106px) { .wg-hw-S .wg-hw-sign { display: none; } }
 .wg-hw-L .wg-hw-tile { padding: 11px 12px; }
 .wg-hw-L .wg-hw-num { margin-top: 4px; font-size: 30px; }
 .wg-hw-spark { --tone: currentColor; position: relative; flex: 1; min-height: 0; margin: 6px 4px 0 0; }
@@ -10957,8 +10984,10 @@ button.mt-row:focus-visible, .rf-row:focus-visible { outline: 2px solid var(--l3
 .mt-res-bands { position: absolute; inset: 0; }
 .mt-res-band { position: absolute; top: 0; bottom: 0; box-sizing: border-box; padding: 0; border: 0; border-radius: 2px; background: color-mix(in srgb, var(--wg-amber) 30%, transparent); cursor: pointer; }
 .mt-res-band[data-s="open"] { background: color-mix(in srgb, var(--wg-red) 26%, transparent); }
-.mt-res-band:hover, .mt-res-band:focus-visible { outline: none; box-shadow: inset 0 0 0 1.5px var(--wg-amber); }
-.mt-res-band[data-s="open"]:hover, .mt-res-band[data-s="open"]:focus-visible { box-shadow: inset 0 0 0 1.5px var(--wg-red); }
+.mt-res-band:hover { box-shadow: inset 0 0 0 1.5px var(--wg-amber); }
+.mt-res-band[data-s="open"]:hover { box-shadow: inset 0 0 0 1.5px var(--wg-red); }
+/* inside the band, because the lane cuts what stands over its edge */
+.mt-res-band:focus-visible { z-index: 1; outline: 2px solid var(--l3-focus); outline-offset: -2px; }
 .mt-res .mt-lane-note { font-size: 12px; }
 .mt-lane-note { position: absolute; left: 8px; top: 50%; transform: translateY(-50%); font-size: 12px; line-height: 1.2; white-space: nowrap; color: var(--wg-soft); }
 .mt-axis { position: relative; grid-column: 2; font-size: 12px; line-height: 16px; color: var(--wg-soft); font-variant-numeric: tabular-nums; }
@@ -10969,13 +10998,23 @@ button.mt-row:focus-visible, .rf-row:focus-visible { outline: 2px solid var(--l3
 .mt-over { position: absolute; left: calc(var(--mt-name-w) + 8px); right: 0; top: 20px; bottom: 20px; }
 .mt-marks { z-index: 4; pointer-events: none; }
 .mt-inc { position: absolute; left: 0; box-sizing: border-box; min-width: 11px; height: 11px; padding: 0; border: 0; border-radius: 4px; background: var(--wg-amber); cursor: pointer; pointer-events: auto; transition: box-shadow 0.15s; }
-.mt-inc::before { content: ""; position: absolute; inset: -5px -4px; }
-.mt-inc:hover, .mt-inc:focus-visible { outline: none; box-shadow: 0 0 0 3px color-mix(in srgb, var(--wg-amber) 35%, transparent); }
+/* 25 by 25 px for a finger; it ends in the gaps beside the lane, so the lanes above and below keep their clicks, and it lies under
+   every bar, so a click on a bar never means the one beside it */
+.mt-inc::before { content: ""; position: absolute; z-index: -1; inset: -7px; }
+.mt-inc:hover { box-shadow: 0 0 0 3px color-mix(in srgb, var(--wg-amber) 35%, transparent); }
+.mt-inc:focus-visible { z-index: 1; outline: 2px solid var(--l3-focus); outline-offset: 2px; }
 .mt-inc[data-s="open"] { background: var(--wg-red); }
-.mt-inc[data-s="open"]:hover, .mt-inc[data-s="open"]:focus-visible { box-shadow: 0 0 0 3px color-mix(in srgb, var(--wg-red) 30%, transparent); }
+.mt-inc[data-s="open"]:hover { box-shadow: 0 0 0 3px color-mix(in srgb, var(--wg-red) 30%, transparent); }
 .mt-inc.has-fix::after { content: ""; position: absolute; right: -3px; top: -3px; width: 6px; height: 6px; border: 1.5px solid var(--theme-card-bg); border-radius: 50%; background: var(--wg-green); }
 .mt-inc[data-fix="failed"]::after { background: var(--wg-red); }
+/* still open without its colour: a light point in the middle of the bar. Its tip and its name say it too */
+.mt-inc[data-s="open"] { background: radial-gradient(circle at center, var(--theme-card-bg) 0 2.2px, transparent 2.8px), var(--wg-red); }
 .mt-tip { max-width: 300px; }
+/* the choice between incidents that lie under one finger */
+.mt-pick { max-width: min(340px, calc(100vw - 16px)); max-height: 60vh; box-sizing: border-box; overflow-y: auto; }
+.mt-pick p { margin: 0; padding: 6px 12px 4px; font-size: 13px; color: var(--color-dark-gray); }
+.mt-pick button { height: auto; min-height: 44px; padding: 7px 12px; line-height: 1.35; overflow-wrap: anywhere; }
+.mt-pick b { display: block; font-size: 13px; font-weight: 600; }
 
 /* the disk prediction at the top of the side, in the colour of the Disk tile */
 .mt-ahead { flex: 0 0 auto; padding: 14px 18px 8px; }
@@ -11589,6 +11628,53 @@ dialog.rf-sheet.is-still { transition: none; }
 }
 /* "Show all 40" beside the words of the playback that count them */
 .mt-play-open.mt-play-all { margin-left: 0; }
+/* Windows high contrast (forced colours) takes every background and shadow away, and with them the blocks, the bars, the switches and
+   the marks of the keyboard that are only a shadow. Here they get the colours of that mode, and what differs only by its colour on the
+   page differs by its shape: a block that needed a look is smaller, a failed one higher, an open band has a line along its top and foot,
+   a fix that failed a square mark instead of a round one */
+@media (forced-colors: active) {
+    :is(input, select, textarea):focus-visible { outline: 2px solid Highlight !important; outline-offset: 1px; }
+    :is(.health-hist span, .wg-strip i, .health-legend i, .mt-track b, .mt-res-band, .mt-inc, .mt-inc::after, .policy-seg, .policy-swatch, .policy-now, .ui-switch-track, .ui-switch-track::before) { forced-color-adjust: none; }
+    /* the bars of the Dashboard: the first of a pair full, the second one empty, in the key too */
+    .wg-pair i, .wg-key i { forced-color-adjust: none; box-sizing: border-box; border: 1px solid CanvasText; background: CanvasText; }
+    .wg-pair i + i, .wg-key span + span i { background: Canvas; }
+    .wg-pair i u { color: CanvasText; }
+    /* the chosen button is filled. What stands in it takes the other colour of that pair, because it gets no colour of this mode by itself */
+    button:is([aria-pressed="true"], [aria-selected="true"]):not([data-colour]) { forced-color-adjust: none; background: Highlight !important; color: HighlightText !important; }
+    button:is([aria-pressed="true"], [aria-selected="true"]):not([data-colour]) * { background: none !important; color: HighlightText !important; }
+    button:is([aria-pressed="true"], [aria-selected="true"]) :is(.ui-dot, .hw-swatches span) { background: HighlightText !important; }
+    /* a button that is a colour keeps it, and the chosen one has a second edge */
+    button[data-colour] { forced-color-adjust: none; border: 1px solid CanvasText; }
+    button[data-colour][aria-pressed="true"] { box-shadow: 0 0 0 2px Canvas, 0 0 0 4px CanvasText; }
+    .nav-item.active { outline: 2px solid CanvasText; outline-offset: -2px; }
+    .nav-item.active:focus-visible { outline-color: Highlight; }
+    .ui-switch-track { background: Canvas; box-shadow: inset 0 0 0 1px CanvasText; }
+    .ui-switch-track::before { background: CanvasText; box-shadow: inset 0 0 0 2px Canvas; }
+    .ui-switch input:checked + .ui-switch-track { background: Highlight; }
+    .ui-switch input:checked + .ui-switch-track::before { background: HighlightText; }
+    .ui-switch input:focus-visible + .ui-switch-track { outline-color: Highlight; }
+    .health-h-o, .mt-track b { background: GrayText; opacity: 1; }
+    .health-h-w { position: relative; background: none; }
+    .mt-track b.is-warn { background: none; }
+    .health-h-w::before, .mt-track b.is-warn::before { content: ""; position: absolute; inset: 20% 0; border-radius: inherit; background: CanvasText; }
+    .health-h-d, .health-legend .health-h-d { background: CanvasText; box-shadow: 0 -3px 0 CanvasText, 0 3px 0 CanvasText; }
+    .mt-track b.is-bad { top: 0; bottom: 0; background: CanvasText; }
+    .health-h-u { background: none; box-shadow: inset 0 0 0 1px CanvasText; }
+    .health-h-n { background: none; box-shadow: inset 0 -1px 0 GrayText; }
+    .mt-track, .policy-track { outline: 1px solid GrayText; }
+    .mt-res-line { stroke: CanvasText; }
+    .mt-res-area { fill: GrayText; fill-opacity: 0.35; }
+    .mt-res-band { border: 1px dashed CanvasText; background: none; }
+    .mt-res-band[data-s="open"] { border-style: solid; background: linear-gradient(CanvasText 0 0) top / 100% 3px no-repeat, linear-gradient(CanvasText 0 0) bottom / 100% 3px no-repeat; }
+    .mt-inc { border: 2px solid CanvasText; background: Canvas; }
+    .mt-inc[data-s="open"] { background: radial-gradient(circle at center, Canvas 0 2.2px, transparent 2.8px), CanvasText; }
+    .mt-inc.has-fix::after, .mt-inc[data-fix="failed"]::after { border-color: Canvas; background: CanvasText; }
+    .mt-inc[data-fix="failed"]::after { border-radius: 0; }
+    .mt-inc:focus-visible, .mt-res-band:focus-visible, .policy-seg:focus-visible { outline-color: Highlight; }
+    .policy-seg, .policy-swatch { border: 1px solid CanvasText; background: Canvas !important; color: CanvasText; box-shadow: none; }
+    .policy-seg-stop, .policy-swatch-stop, .policy-swatch-grey { border-style: dashed; }
+    .policy-now { background: CanvasText; opacity: 1; }
+}
 /* the step by step help for a slow database (maintenanceGuide.js). A lead is amber and never red. A check without a
    result is an outline, so it never reads like a finding. A check that found nothing keeps the grey tag: green would
    read as ruled out, and it only says what is recorded */

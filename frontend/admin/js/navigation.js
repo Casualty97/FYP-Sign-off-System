@@ -736,7 +736,6 @@ function showPage(pageName) {
         loadFeedbackData();
     } else if (pageName === 'feedback-report') {
         loadFlaggedFeedback();
-        loadVisitorTrendsData();
         loadCacheStorageMode();
         // <Jun Kai start> the AI analysis modes follow the Local AI models switch
         if (typeof refreshAnalysisModes === 'function') refreshAnalysisModes();
