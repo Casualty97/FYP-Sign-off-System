@@ -37,6 +37,7 @@ const RECENT_VISIT_MS = 60 * 1000;
 const CHANGED_MESSAGE = 'Some records changed while the archive was being written, so nothing was deleted. Run the archive again.';
 const MISSING_FOLDER_MESSAGE = 'The archive folder is not available. Connect the drive that holds it, then try again.';
 // a run that no server works on any more, by the last status it saved
+const NOTHING_DONE = 'Nothing was archived or deleted.';
 const NOT_ENDED = {
     running: 'The archive stopped before its end was saved. Nothing was deleted.',
     deleting: 'It is not known yet whether the records were deleted, because that has not been read from the database yet.',
@@ -193,6 +194,7 @@ async function preview(criteria) {
             leaves: drawn.leaves, leavesNamed: drawn.named, vipLeaves: s.vipLeaves
         },
         photoBytes: s.photoBytesOnDisk,
+        photoProblem: files.unreadText(s.unreadPhotos), // '' or why nothing can be deleted now
         estimatedBytes: s.estimatedBytes,
         oldest: s.oldest,
         newest: s.newest,
@@ -301,15 +303,22 @@ async function startRun({ trigger, startedBy = null, criteria, deleteAfter, fold
     }
 }
 
+// An archive that keeps the records is written without the photos that nobody could read, and says so
+const withoutPhotos = (unread) => (unread ? `The archive was saved, but not every photo is in the zip. ${unread}` : null);
+const stoppedEarly = (error) => `The records were deleted, but the clean-up stopped early (${error.message}).`;
+
 async function runJob(job) {
+    // a photo that nobody could read has no copy, so its record stays, and with it all the others: they are one delete. The run ends
+    // before the zip, because the automatic archive tries again by itself and would leave a whole zip each time
+    const unread = files.unreadText(job.selection.unreadPhotos);
+    if (job.deleteAfter && unread) return finishRun(job, 'failed', `${NOTHING_DONE} ${unread}`, { file_state: 'none' });
     try {
         await writeAndCheck(job);
     } catch (error) {
-        return finishRun(job, 'failed', `The archive could not be written: ${error.message}`, { file_state: job.cleared ? 'none' : leftFiles.LEFT });
+        const why = error.unread ? `${NOTHING_DONE} ${files.unreadText([error.unread])}` : `The archive could not be written: ${error.message}`;
+        return finishRun(job, 'failed', why, { file_state: job.cleared ? 'none' : leftFiles.LEFT });
     }
-    // a photo that nobody could read has no copy, so its record stays, and with it all the others: they are one delete
-    const unread = files.unreadText(job.selection.unreadPhotos, job.deleteAfter);
-    if (!job.deleteAfter || unread) return finishRun(job, 'saved', unread || null);
+    if (!job.deleteAfter) return finishRun(job, 'saved', withoutPhotos(unread));
     let visitorsDeleted;
     try {
         visitorsDeleted = await deleteWithFile(job);
@@ -330,7 +339,7 @@ async function runJob(job) {
         warning = await cleanUp(job.manifest, job.selection.records.feedback, job.mark);
     } catch (error) {
         if (comesBack(error)) return endLater(job, error);
-        warning = `The records were deleted, but the clean-up stopped early (${error.message}).`;
+        warning = stoppedEarly(error);
     }
     return finishRun(job, 'done', warning, { visitors_deleted: visitorsDeleted });
 }
@@ -567,8 +576,7 @@ async function recoverRow({ id, stage }, job = null) {
     const finalPath = row.folder && row.file_name ? path.join(row.folder, row.file_name) : null;
     const found = (row.status !== 'running' || row.file_state === 'present') && finalPath ? await fileOf(row, finalPath) : { why: 'the archive file is missing' };
     if (row.status === 'running') {
-        const unread = found.why ? '' : files.unreadText(found.manifest.unreadPhotos || [], false);
-        if (!found.why) return end('saved', [row.delete_records && 'Stopped before the delete step. This archive deleted nothing.', unread].filter(Boolean).join(' ') || null);
+        if (!found.why) return end('saved', row.delete_records ? 'Stopped before the delete step. This archive deleted nothing.' : withoutPhotos(files.unreadText(found.manifest.unreadPhotos || [])));
         // before the stage "writing" there was no file yet
         const cleared = !finalPath || await leftFiles.clear(row, async () => stage === 'collecting' || leftFiles.inDataFolder(row.folder));
         return end('interrupted', 'The archive stopped before its file was finished. Nothing was deleted.', { file_state: cleared ? 'none' : leftFiles.LEFT });
@@ -584,7 +592,8 @@ async function recoverRow({ id, stage }, job = null) {
     const extra = {};
     if (row.status === 'deleting') extra.visitors_deleted = (ids.visitorsDeleted || []).length - await countVisitorsLeft(ids.visitorsDeleted || []);
     const data = await writer.readArchiveData(finalPath);
-    const warning = await cleanUp(found.manifest, data.feedback, found.mark);
+    // a fault of its own must not keep the row open, or no archive starts any more
+    const warning = await cleanUp(found.manifest, data.feedback, found.mark).catch((error) => { if (comesBack(error)) throw error; return withoutVisitor(stoppedEarly(error)); });
     return end('done', warning, extra);
 }
 

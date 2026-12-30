@@ -247,7 +247,7 @@ test('the copy into the zip asks three times for a photo that does not open', as
     assert.deepEqual([run.status, run.error_message, onDisk(), records(), asked], ['failed', 'The archive could not be written: photo photos/feedback/2-raw.png could not be read (ENOENT)', 'Mei_1.png,Mei_2.png', 2, 1]);
 });
 
-test('the sentence for staff names every folder and at most two reasons, and it fits into a line of the history', () => {
+test('the sentence for staff names the folders and as many reasons as a line of the history has room for', () => {
     const one = (id, why, name = 'photos', table = 'feedback') => ({ table, id, why, folder: name }), away = 'its folder is not there', text = (...unread) => files.unreadText(unread);
     assert.equal(text(), '');
     assert.equal(text(one(7, away), one(8, away, 'processed'), one(9, away)), '3 photos could not be read, because the folders uploads/photos and uploads/processed are not there. The first one belongs to submission 7. Connect its drive or put the folders back, then try again.');
@@ -255,9 +255,15 @@ test('the sentence for staff names every folder and at most two reasons, and it 
     assert.equal(text(one(5, 'EPERM', '')), '1 photo could not be read, because the kiosk has no rights to read in the folder uploads (EPERM). It belongs to submission 5. Somebody has to repair these rights on the kiosk PC first.');
     assert.equal(text(one(5, 'EBUSY'), one(6, 'EBUSY')), '2 photos could not be read, because another program has them open (EBUSY). The first one belongs to submission 5. Try again in a minute.');
     assert.equal(text(one(5, 'it is a link'), one(6, 'it is a link')), '2 photos could not be read, because they are links and no photo. The first one belongs to submission 5. Look at them in the uploads folder of the kiosk.');
-    const id = 123456789, worst = SAVED + text(...Array.from({ length: 99999 }, () => one(id, 'EIO')), ...['photos', 'processed', 'lost-found'].map((name) => one(id, 'EPERM', name)), one(id, 'EBUSY'), one(id, away));
-    assert.match(worst, /^The archive was saved.* 99999 photos could not .* 3 photos could not .* repair these rights on the kiosk PC first\. 2 more could not be read for other reasons\.$/);
-    assert.ok(worst.length <= 600, String(worst.length));
+    // two reasons, and more than the history has room for
+    assert.equal(text(one(5, 'EBUSY'), one(6, away), one(7, 'EBUSY')), '2 photos could not be read, because another program has them open (EBUSY). The first one belongs to submission 5. Try again in a minute. 1 photo could not be read, because the folder uploads/photos is not there. It belongs to submission 6. Connect its drive or put the folder back, then try again.');
+    const id = 1234567, all = ['photos', 'processed', 'lost-found'], many = [
+        [...all.map((name) => one(id, away, name)), one(id, 'EIO'), one(id, 'EBUSY'), one(id, 'EBUSY')],
+        [...Array.from({ length: 99999 }, () => one(id, 'EIO')), ...all.map((name) => one(id, 'EPERM', name)), one(id, 'EBUSY'), one(id, 'it is a link')]
+    ].map((unread) => SAVED + text(...unread));
+    assert.match(many[0], /because the folders uploads\/photos, uploads\/processed and uploads\/lost-found are not there\. .* 1 more could not be read for other reasons\.$/);
+    assert.match(many[1], /^The archive was saved.* 99999 photos could not .* another program has it open .* 4 more could not be read for other reasons\.$/);
+    assert.ok(many.every((line) => line.length <= 500), String(many.map((line) => line.length)));
 });
 
 test('a folder of photos that is away is not the same as photos that are not there', async (t) => {
@@ -393,13 +399,13 @@ test('a list in a zip that names a file outside uploads, or that is damaged: the
         t.mock.restoreAll();
         return restarted(run);
     };
-    for (const file of ['../old/uploads/photos/Mei_9.png', outside, '..', '', 5]) {
+    for (const file of ['../old/uploads/photos/Mei_9.png', outside, outside.replaceAll('\\', '/'), '..', '', 5]) {
         const run = await listed((source) => { source.file = file; });
         assert.deepEqual([run.status, run.error_message, onDisk(), fs.existsSync(outside), notes()], ['done', null, 'Mei_2.png', true, 0], String(file));
         add(3, { photo_path: 'photos/Mei_2.png' });
         assert.deepEqual([(await archive()).status, onDisk()], ['done', '']);
     }
-    const run = await listed((source) => { source.path = 5; delete source.file; });
+    const run = await listed((source) => { source.path = 5; source.entry = null; delete source.file; });
     assert.deepEqual([run.status, onDisk()], ['done', 'Mei_1.png,Mei_2.png']);
     assert.match(run.error_message, /^The records were deleted, but the clean-up stopped early \(/);
     add(3, { photo_path: 'photos/Mei_2.png' });
@@ -407,11 +413,11 @@ test('a list in a zip that names a file outside uploads, or that is damaged: the
     // the database that does not answer is no fault of the list: the row waits for it
     two();
     const waits = await archive({ deleteAfter: false });
-    db.before = (sql) => (/^SELECT photo_path AS path/.test(sql) ? Object.assign(errorOf('PROTOCOL_CONNECTION_LOST'), { fatal: true }) : null);
+    db.before = (sql) => (/^SELECT comment AS text/.test(sql) ? Object.assign(errorOf('PROTOCOL_CONNECTION_LOST'), { fatal: true }) : null);
     db.exec(`UPDATE visitor_archives SET status = 'cleaning', stage = 'cleaning', finished_at = NULL, delete_records = 1 WHERE id = ${waits.id}`);
     db.exec('DELETE FROM feedback; DELETE FROM users');
     await runner.ensureRecovered();
-    assert.deepEqual([row(waits.id).status, onDisk()], ['cleaning', 'Mei_1.png,Mei_2.png']);
+    assert.deepEqual([row(waits.id).status, onDisk()], ['cleaning', '']);
     db.before = () => null;
     await runner.ensureRecovered();
     await settled();
@@ -575,7 +581,7 @@ function openWindow(answers) {
     });
     vm.runInContext(fs.readFileSync(path.join(__dirname, '../../frontend/admin/js/visitorArchive.js'), 'utf8'), page);
     vm.runInContext("vaData = { settings: { feedback: { enabled: true, keep: { amount: 12, unit: 'months' } }, includePhotos: true }, due: { feedback: { beforeDay: '2021-01-01' } } }; vaOpenDialog = () => {};", page);
-    const seen = () => ({ header: parts['va-archive-sub'].textContent, line: parts['va-run-preview-text'].textContent, photos: parts['va-sum-photos'].innerHTML, tree: parts['va-sum-leaves'].textContent, off: parts['va-run-submit'].disabled, why: parts['va-run-blocked'].hidden ? null : parts['va-run-blocked-text'].textContent });
+    const seen = () => ({ header: part('va-archive-sub').textContent, line: part('va-run-preview-text').textContent, photos: part('va-sum-photos').innerHTML, tree: part('va-sum-leaves').textContent, off: part('va-run-submit').disabled, why: part('va-run-blocked').hidden ? null : part('va-run-blocked-text').textContent });
     return { page, part, sent, seen, count: () => page.vaRunPreview() };
 }
 const DELETES = 'The records below are saved to a zip file and checked, then deleted from the database. This cannot be undone.';

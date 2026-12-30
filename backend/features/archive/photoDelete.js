@@ -7,7 +7,7 @@ const fs = require('fs');
 const path = require('path');
 const paths = require('../../core/paths');
 const { parseJson, writeJsonAtomic } = require('../../core/jsonFile');
-const { COLUMNS, onNetwork, findPhoto, fileInUploads } = require('./photoPlace');
+const { COLUMNS, onNetwork, outsidePlace, findPhoto, fileInUploads } = require('./photoPlace');
 
 const TRIES = 3;
 const WAIT_MS = 100;
@@ -44,8 +44,9 @@ const photosOf = (rows) => rows.flatMap((row) => Object.keys(COLUMNS)
     .filter((column) => /[^\\/.\s][^\\/]*$/.test(String(row[column] ?? ''))) // a path that ends with a folder ("photos/") names no photo
     .map((column) => ({ id: row.id, column, path: String(row[column]) })));
 
-// Where the photo of a stored path is, or was (photoPlace.js). A photo of an archive has its exact file, the one that is in the zip
-const placeOf = async (photo) => (photo.file ? { file: fileInUploads(photo.file) } : findPhoto(photo, 1));
+// Where the photo of a stored path is, or was (photoPlace.js). A photo of an archive has its exact file, the one that is in the zip.
+// outside: the archive found none, because the path leads out of uploads. It is not looked for again: what turned up has no copy
+const placeOf = async (photo) => (photo.outside ? outsidePlace(photo.path) : photo.file ? { file: fileInUploads(photo.file) } : findPhoto(photo, 1));
 
 // Whether somebody can be told to delete this file outside uploads by hand: it is there, and it is a photo of a kiosk by its
 // folder and its name. An older version stored a name as the request gave it, so the path can lead to any file of this PC
@@ -141,7 +142,7 @@ let notNoted = ''; // the code of the last note that could not be written, told 
 // After finish, answer() is the same sentence with the paths, and auditType('feedback') the type for the line in the audit log,
 // "feedback:1 photo not deleted (EBUSY)": its column takes 50 characters.
 const photosOfDeleted = (rows) => photosToGo(photosOf(rows));
-// The same for an archive, with the list of its zip: { id, column, path, file } of each (visitorFiles.js photosToDelete)
+// The same for an archive, with the list of its zip: { id, column, path, file or outside } of each (visitorFiles.js photosToDelete)
 const photosOfArchive = (photos) => photosToGo(photos);
 
 function photosToGo(photos) {

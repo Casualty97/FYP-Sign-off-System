@@ -5,7 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const paths = require('../../core/paths');
 const schedule = require('./visitorSchedule');
-const { resolveUploadPath, findPhoto, nameInUploads } = require('./photoPlace');
+const { AWAY, LINK, resolveUploadPath, placesOf, findPhoto, nameInUploads, fileInUploads } = require('./photoPlace');
 const { csvCell, toCsv } = require('../../core/csv'); // the same CSV files as everywhere
 
 const DEFAULT_FOLDER = path.join(paths.DATA, 'archives');
@@ -149,7 +149,8 @@ const WAIT_FOR = 20; // a photo that cannot be read is asked three times, but no
 
 // Every photo path of the selected rows: which files exist, which go into the zip, which are missing (sure) and which could not be
 // read (nobody knows). The sources go into the manifest: entry is the photo in the zip, file the one on the disk ('photos/x.png', null
-// when none was found), leftOut: staff chose archives without photos, or the visitor agreed to temporary storage only
+// when none was found), leftOut: staff chose archives without photos, or the visitor agreed to temporary storage only, outside: none was
+// found, and the path leads out of uploads
 async function planPhotos(feedbackRows, lostFoundRows, includePhotos) {
     const wanted = [];
     for (const row of feedbackRows) {
@@ -161,48 +162,64 @@ async function planPhotos(feedbackRows, lostFoundRows, includePhotos) {
         if (row.item_photo_path) wanted.push({ table: 'lost_found_reports', id: row.id, column: 'item_photo_path', path: row.item_photo_path, temporary: false });
     }
     const plan = { sources: [], photos: [], missing: [], unread: [], onDisk: 0, onDiskBytes: 0, includedBytes: 0, temporaryTrimmed: 0 };
+    let waited = 0;
     for (const { temporary, ...photo } of wanted) {
-        const { state, file, size, why } = await findPhoto(photo, plan.unread.length < WAIT_FOR ? undefined : 1);
+        const { state, file, size, why, folder, outside } = await findPhoto(photo, waited < WAIT_FOR ? undefined : 1);
+        if (state === 'unread') waited++;
         const leftOut = !includePhotos || temporary;
         let entry = null;
         if (state === 'gone') plan.missing.push(photo);
-        else if (state === 'unread' && !leftOut) plan.unread.push({ ...photo, why });
+        else if (state === 'unread' && !leftOut) plan.unread.push({ ...photo, why, folder });
         else if (state === 'there') {
             plan.onDisk++;
             plan.onDiskBytes += size;
             if (!leftOut) {
                 entry = photoEntryName(photo.table, photo.id, photo.column, file);
-                plan.photos.push({ entry, file, size });
+                plan.photos.push({ entry, file, size, of: { table: photo.table, id: photo.id } });
                 plan.includedBytes += size;
             } else if (includePhotos) {
                 plan.temporaryTrimmed++;
             }
         }
-        plan.sources.push({ entry, ...photo, file: state !== 'gone' && (entry || leftOut) ? nameInUploads(file) : null, leftOut });
+        plan.sources.push({ entry, ...photo, file: state !== 'gone' && (entry || leftOut) ? nameInUploads(file) : null, leftOut, ...(outside && { outside }) });
     }
     return plan;
 }
 
 // The photos that go with the records of a finished archive, by the manifest that was read out of its zip: the ones that are in the
 // zip, and the ones that were left out on purpose. Each is one exact file, because a new search can find a photo that nobody copied.
+// A file that is not in uploads is no photo of a kiosk and stays. outside: nothing is deleted, but staff are told when a photo is there.
 // A version before 30 Dec 2026 wrote no file into the manifest: it had looked at one place only, and what was not there was missing
 function photosToDelete({ photoSources = [], missingPhotos = [], entries = {} }) {
     const keyOf = ({ table, id, column }) => `${table}:${id}:${column}`, missing = new Set(missingPhotos.map(keyOf));
     return photoSources.flatMap((source) => {
         const older = source.file === undefined, place = older && resolveUploadPath(source.path);
         const file = older ? place && nameInUploads(place) : source.file;
+        if (!source.entry && (older ? placesOf(source).outside : source.outside)) return [{ id: source.id, column: source.column, path: source.path, outside: true }];
         const goes = source.entry ? Object.hasOwn(entries, source.entry) : older ? !missing.has(keyOf(source)) : source.leftOut;
-        return goes && file ? [{ id: source.id, column: source.column, path: source.path, file }] : [];
+        return goes && fileInUploads(file) ? [{ id: source.id, column: source.column, path: source.path, file }] : [];
     });
 }
 
-// '' or the sentence about photos that could not be read. deleting: the run was to delete the records, and now it does not
-function unreadText(unread, deleting) {
-    if (!unread.length) return '';
-    const one = unread.length === 1, some = `${unread.length} ${one ? 'photo' : 'photos'}`, them = one ? 'that photo' : 'these photos', whose = `belongs to ${unread[0].table === 'feedback' ? 'submission' : 'report'} ${unread[0].id}`;
-    const reasons = [...new Set(unread.map(({ why }) => why))].slice(0, 3), held = reasons.some((why) => /^(EBUSY|EPERM|EACCES)$/.test(why)) ? `another program may have ${one ? 'it' : 'them'} open, ` : '';
-    return `The archive was saved, but ${some} could not be read (${held}${reasons.join(', ')}), so ${one ? 'it is' : 'they are'} not in the zip${deleting ? ' and nothing was deleted' : ''}. ${one ? 'It' : 'The first one'} ${whose}.`
-        + (deleting ? ` Archive again in a minute. When it says the same then, look at ${them} in the uploads folder of the kiosk.` : '');
+const NO_RIGHTS = /^(EPERM|EACCES)$/;
+const ROOM = 390; // a line of the history has 500 characters, with the words before and after this
+// '' or, for each reason, how many photos could not be read, why, the first record and what staff can do. unread: { table, id, why, folder }
+// of each. Reasons that do not fit any more are only counted
+function unreadText(unread) {
+    let text = '', more = 0;
+    for (const same of Object.values(Object.groupBy(unread, ({ why }) => (NO_RIGHTS.test(why) ? 'rights' : why)))) {
+        const [{ table, id, why }] = same, one = same.length === 1, them = one ? 'it' : 'them';
+        const names = [...new Set(same.map(({ folder }) => (folder ? `uploads/${folder}` : 'uploads')))], single = names.length === 1;
+        const folders = `the ${single ? 'folder' : 'folders'} ${names.join(', ').replace(/, ([^,]*)$/, ' and $1')}`;
+        const [because, advice] = why === AWAY ? [`${folders} ${single ? 'is' : 'are'} not there`, `Connect its drive or put the ${single ? 'folder' : 'folders'} back, then try again.`]
+            : NO_RIGHTS.test(why) ? [`the kiosk has no rights to read in ${folders} (${why})`, 'Somebody has to repair these rights on the kiosk PC first.']
+                : why === 'EBUSY' ? [`another program has ${them} open (EBUSY)`, 'Try again in a minute.']
+                    : why === LINK ? [`${one ? 'it is a link' : 'they are links'} and no photo`, `Look at ${them} in the uploads folder of the kiosk.`]
+                        : [`the disk gave an error (${why})`, `Try again in a minute. When it says the same then, look at ${them} in the uploads folder of the kiosk.`];
+        const told = `${same.length} ${one ? 'photo' : 'photos'} could not be read, because ${because}. ${one ? 'It' : 'The first one'} belongs to ${table === 'feedback' ? 'submission' : 'report'} ${id}. ${advice}`;
+        if (text && text.length + told.length >= ROOM) more += same.length; else text += `${text && ' '}${told}`;
+    }
+    return more ? `${text} ${more} more could not be read for other reasons.` : text;
 }
 
 function archiveBaseName(now) {
