@@ -132,7 +132,7 @@ const archiveView = makeSubmissionList({
     onTick: () => updateArchiveSelectionCount(),
     beforeOpen: () => closeArchiveDeletePanel(false),
     keepRoom: () => !document.getElementById('archive-delete-panel').hidden,
-    emptyText: 'Nothing is archived yet. Feedback moves here once it is older than the auto-archive period.',
+    emptyText: 'Nothing is archived yet. Feedback moves here by the rule under Auto archive in Kiosk Settings.',
     filteredText: 'No archived submission matches these filters.',
 });
 function updateArchiveCounts(total, filtered, activeFilters) { archiveView.showFilterState(activeFilters); }
