@@ -16,6 +16,7 @@ const learning = require('./learning');
 const fixes = require('./fixes');
 const verifyFix = require('./verifyFix');
 const outageTracker = require('./outage');
+const reliability = require('./reliability');
 const { createFaultMail } = require('./faultMail');
 const { errorText, isHeld } = require('../../core/dbErrors');
 const { saveState } = require('../trace/saveState');
@@ -75,6 +76,8 @@ function createRunner(overrides = {}) {
         databaseBackAt: 0,
         // the newest outages with an incident, [{ from, to }] in ms, from the last check before each (outage.js withoutOutages)
         outages: [],
+        // the ones from before this start are in the database. outagesRead: they were read, once. startedAt: when this server started
+        outagesRead: false, startedAt: d.now().getTime(),
         // the newest checks that reached the database or found it away, [{ at, answered }] in ms: more than half a day of them
         checks: [],
         // since: of the newest outage saveSeen() looked at
@@ -258,8 +261,29 @@ function createRunner(overrides = {}) {
     const SEEN_EARLIER_MS = 15 * 1000;
     // the outages whose error lines are told already, and the one that still goes on (or whose end nobody has confirmed yet)
     function outagesNow(nowMs) {
-        const seen = seenOutage();
-        return seen && !seen.until && seen.pathFailures ? [...state.outages, { from: seen.since - SEEN_EARLIER_MS, to: nowMs }] : state.outages;
+        const seen = seenOutage(), told = [...state.outages];
+        // Until the outages from before this start are read, nobody knows whether an incident tells the older lines, so they do not count
+        if (!state.outagesRead) told.push({ from: -Infinity, to: Math.min(state.startedAt, nowMs) });
+        if (seen && !seen.until && seen.pathFailures) told.push({ from: seen.since - SEEN_EARLIER_MS, to: nowMs });
+        return told;
+    }
+    // The log lines stay after a restart, and what this server knew of the outages does not. So their times are read from their
+    // incidents, by the first check that reaches the database. One that is still open is in the file of outage.js
+    async function readOutages(nowMs) {
+        if (state.outagesRead) return;
+        try {
+            const rows = (await store.list({ status: 'all', limit: incidents.LIST_MAX, since: nowMs - DAY })).filter((row) => row.fingerprint === incidents.OUTAGE_FINGERPRINT), earlier = [];
+            for (const row of rows) {
+                for (const ep of reliability.episodesOf(row, await store.events(row.id))) {
+                    if (ep.resolvedAt !== null) earlier.push({ from: Math.min(ep.startedAt ?? ep.openedAt, ep.openedAt) - state.intervalSeconds * 1000, to: ep.resolvedAt });
+                }
+            }
+            state.outages = [...earlier, ...state.outages].sort((a, b) => a.to - b.to).slice(-outageTracker.KEEP_FINISHED);
+            state.outagesRead = true;
+        } catch (error) {
+            if (outageTracker.notThrough(error)) throw error;
+            logOnce(`earlier database outages not read: ${error.message}`);
+        }
     }
 
     // Runs from before the database answered again belong to the outage incident, so a stale "database down" health
@@ -589,6 +613,7 @@ function createRunner(overrides = {}) {
             // database (it is silent, or it answers and only that statement waits), and sends nothing after it
             const waiting = await late();
             if (waiting) throw waiting;
+            await readOutages(nowMs);
             await writeOutages(nowMs, aliveMs);
             const result = await engine.tick();
             checked(true);
@@ -673,7 +698,7 @@ function createRunner(overrides = {}) {
         if (extra && typeof extra.linkBase === 'function') linkBase = extra.linkBase;
         const conf = current();
         state.intervalSeconds = Number(conf.intervalSeconds) || settings.DEFAULTS.intervalSeconds;
-        state.awakeSince = d.now().getTime();
+        state.awakeSince = state.startedAt = d.now().getTime();
         d.recorder().start(current);
         reader.load();
         // the seven Example incidents were replaced by Send a test incident (17 Nov 2026): any left in the tables go once
