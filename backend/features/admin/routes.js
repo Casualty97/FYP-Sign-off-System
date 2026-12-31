@@ -1494,7 +1494,7 @@ router.delete('/feedback/:id', auth.requireAuth, requestLimit.passwordChecks, as
             WHERE f.id = ?
         `;
         
-        db.get(getFeedbackQuery, [id], (err, feedback) => {
+        db.get(getFeedbackQuery, [id], async (err, feedback) => { // <Jun Kai/> async: the VIP check below
             if (err) {
                 console.error('❌ Error fetching feedback data:', err);
                 return res.status(500).json({ error: 'Database error: ' + err.message });
@@ -1515,6 +1515,14 @@ router.delete('/feedback/:id', auth.requireAuth, requestLimit.passwordChecks, as
             // Step 2: delete this feedback row (answers and likes cascade). The visitor's users row is only
             // removed when no other feedback points at it, so a returning visitor keeps their other entries.
             // <Jun Kai start>
+            // a VIP leaf stays on the tree, like in Permanent Data Deletion (delete-selected and delete-by-date below)
+            try {
+                const vipKept = (await archivedLeaves.vipLeafIds('f.id = ?', [feedback.id])).length;
+                if (vipKept) return res.status(409).json({ success: false, vipKept, error: `Nothing was deleted. ${archivedLeaves.vipKeptText(vipKept)}` });
+            } catch (vipErr) {
+                console.error('❌ Error checking VIP leaves before deletion:', vipErr);
+                return res.status(500).json({ success: false, error: 'Database error: ' + vipErr.message });
+            }
             // both deletes are counted (deleted_record_counts, so the visitor number never repeats) and take turns with
             // kiosk saves, like the archive's
             beforeDelete(req, res, 'DELETE_FEEDBACK', 'feedback', id);
