@@ -338,9 +338,10 @@ function policyShutText({ from, until, begun }) {
         : `The kiosk is then closed from ${at}, and no policy opens it again within a year.`;
 }
 
-function policyOverText(p, { over: { again }, lost, keep }) {
+function policyOverText(p, { over: { again }, lost, keep }, closing) {
     const day = (ymd) => policyDateText(ymd).replace(/^\w+, /, '');
-    return [`${p.specific_date === policyYmd(new Date()) ? 'The time of this policy' : day(p.specific_date)} is over, so ${lost || keep ? 'the policy would not count any more' : 'it would do nothing'}.${again ? ` Did you mean ${day(again)}?` : ''}`, policyLostText({ lost, keep })].filter(Boolean).join(' ');
+    return [`${p.specific_date === policyYmd(new Date()) ? 'The time of this policy' : day(p.specific_date)} is over, so ${lost || keep ? 'the policy would not count any more' : 'it would do nothing'}.`, closing,
+        again && `Did you mean ${day(again)}?`, policyLostText({ lost, keep })].filter(Boolean).join(' ');
 }
 
 const policyDaysChanged = (days) => `Changed in the next 7 days: ${days.map((d) => `${policyDayText(d.from)}${d.to === d.from ? '' : ` to ${policyDayText(d.to)}`} ${policyOpenText(d.open)}`).join(', then ')}.`;
@@ -351,7 +352,8 @@ const policyModeText = (mode) => (mode === 'auto' ? '' : `${mode === 'manual' ? 
 
 // The sentence of the form once the check has answered. sentence: what the form says without it, and it stays wherever it is true
 function policySaidText(p, { said, beatenBy = [], mode, closesNow }, sentence) {
-    if (said.over) return [policyOverText(p, said), ...(policyLostText(said) ? [closesNow && 'This closes the kiosk now.', policyModeText(mode)] : [])].filter(Boolean).join(' ');
+    const closing = closesNow && 'This closes the kiosk now.', takes = policyLostText(said);
+    if (said.over) return [policyOverText(p, said, takes && closing), takes && policyModeText(mode)].filter(Boolean).join(' ');
     if (said.off) return `${sentence} The automation is off or in a dry run on this PC, so no policy counts here now.`;
     const { day, days, shut } = said, names = (list) => list.map((name) => `"${name}"`).join(', ');
     const on = day || days; // not for a disabled one
@@ -361,15 +363,15 @@ function policySaidText(p, { said, beatenBy = [], mode, closesNow }, sentence) {
     const wider = policyIsStop(p) ? [] : (day ? [covers(day.also, 'this day'), covers(day.later, 'the next day')] : [covers(said.wider || [], 'these days')]).filter(Boolean);
     return [
         !day || day.as ? sentence : both ? `${kioskOn(day, day.date, next.date)}.` : `${kioskOn(day, day.date)}${next ? `, and on ${policyDayText(next.date)} ${policyOpenText(next.open)}` : ''}.`,
+        closing, // the most important one, so it does not stand at the end of five lines
         next && day.as && `${kioskOn(next, next.date)}.`,
         ...wider,
         wider.length && `For shorter hours${day ? ' that day' : ''}, add a Stop policy for the rest.`,
         on && beatenBy.length && `Higher policies still win where they overlap: ${names(beatenBy)}.`,
         days && (days.length ? policyDaysChanged(days) : 'The open hours of the next 7 days stay as they are.'),
-        policyLostText(said),
+        takes,
         shut && policyShutText(shut),
-        closesNow && 'This closes the kiosk now.',
-        (on || shut || policyLostText(said)) && policyModeText(mode)
+        (on || shut || takes) && policyModeText(mode)
     ].filter(Boolean).join(' ');
 }
 

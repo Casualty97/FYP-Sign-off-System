@@ -71,7 +71,7 @@ test('a Stop policy of one date says what is left of the day, and a higher Activ
     const under = { ...noon, id: 5 }, whole = { ...event, start_time: '12:00', end_time: '14:00' };
     assert.equal(says([whole, under], under, { id: 5 }).replace(/ The kiosk is then closed .*$/, ''), 'On Thu, 31 Dec the kiosk is then open from 12:00 pm to 2:00 pm. Higher policies still win where they overlap: "Event".');
     // it began at 8:00 am and closes the kiosk at once
-    assert.match(says([NORMAL], onDate('2026-12-30', { action: 'stop', start_time: '08:00', end_time: '12:00' })), /This closes the kiosk now\.$/);
+    assert.match(says([NORMAL], onDate('2026-12-30', { action: 'stop', start_time: '08:00', end_time: '12:00' })), /^On Wed, 30 Dec the kiosk is then [^.]+\. This closes the kiosk now\./);
 });
 
 test('a policy over midnight is followed to its end, on the last day of the year too', () => {
@@ -170,9 +170,9 @@ const NEW_YEAR = { ...WEEK, schedule_type: 'specific_date', specific_date: '2027
 const thursday = (h, m = 0) => ({ now: new Date(2026, 11, 31, h, m), id: 1 }), BOTH = 'To keep the old hours too, add a new policy instead of changing this one.';
 
 test('weekdays that become one date: the form names the other days that lose their hours, and how both can stay', () => {
-    const later = 'Mon, 4 Jan 2027 to Wed, 6 Jan 2027 closed all day.', all = `Changed in the next 7 days: Thu, 31 Dec closed all day, then ${later} ${BOTH}`;
+    const now = 'This closes the kiosk now.', later = 'Mon, 4 Jan 2027 to Wed, 6 Jan 2027 closed all day.', all = `Changed in the next 7 days: Thu, 31 Dec closed all day, then ${later} ${BOTH}`;
     assert.equal(says([WEEK, WEEKEND], NEW_YEAR, thursday(8)), `${FORM} ${all}`);
-    assert.equal(says([WEEK, WEEKEND], NEW_YEAR, thursday(10)), `${FORM} ${all} This closes the kiosk now.`, 'the kiosk is open right now');
+    assert.equal(says([WEEK, WEEKEND], NEW_YEAR, thursday(10)), `${FORM} ${now} ${all}`, 'the kiosk is open right now, and this stands before the days');
     assert.equal(says([WEEK, WEEKEND], NEW_YEAR, thursday(19)), `${FORM} Changed in the next 7 days: ${later} ${BOTH}`, 'today is over');
     // midnight: the first moment of the date itself, and a date over midnight that names the day after itself
     assert.equal(says([WEEK, WEEKEND], NEW_YEAR, { now: new Date(2027, 0, 1), id: 1 }), `${FORM} Changed in the next 7 days: Mon, 4 Jan to Thu, 7 Jan closed all day. ${BOTH}`);
@@ -207,15 +207,15 @@ test('nothing more is said about other days when they lose nothing', () => {
     assert.equal(says([WEEK, NORMAL], NEW_YEAR, at).includes('Changed in'), false, 'another policy covers every day');
     assert.equal(check([NORMAL], onDate('2026-01-01')).said.lost, undefined, 'a new one that is over');
     assert.equal(says([], onDate('2026-01-01')), '1 Jan 2026 is over, so it would do nothing. Did you mean 1 Jan 2027?', 'the first policy of all, and it is over: the question before the save says what it closes');
-    assert.equal(says([], onDate('2027-01-02')), `${FORM} The kiosk is then closed from Sat, 2 Jan 6:00 pm, and no policy opens it again within a year. This closes the kiosk now.`, 'the first policy of all');
+    assert.equal(says([], onDate('2027-01-02')), `${FORM} This closes the kiosk now. The kiosk is then closed from Sat, 2 Jan 6:00 pm, and no policy opens it again within a year.`, 'the first policy of all');
 });
 
 test('a saved policy that is switched off in the form or gets a date that is over says what goes', () => {
     const goes = 'Changed in the next 7 days: Thu, 31 Dec to Fri, 1 Jan 2027 closed all day, then Mon, 4 Jan 2027 to Wed, 6 Jan 2027 closed all day.', past = { ...NEW_YEAR, specific_date: '2026-01-01' };
     assert.equal(says([WEEK, WEEKEND], { ...WEEK, is_active: false }, thursday(8)), `${FORM} ${goes}`);
-    const words = `1 Jan 2026 is over, so the policy would not count any more. Did you mean 1 Jan 2027? ${goes} ${BOTH}`;
+    const over = '1 Jan 2026 is over, so the policy would not count any more.', more = `Did you mean 1 Jan 2027? ${goes} ${BOTH}`, words = `${over} ${more}`;
     assert.deepEqual([says([WEEK, WEEKEND], past, thursday(8)), asks([WEEK, WEEKEND], past, { ...thursday(8), was: WEEK })], [words, words]);
-    assert.equal(says([WEEK, WEEKEND], past, thursday(10)), `${words} This closes the kiosk now.`);
+    assert.deepEqual([says([WEEK, WEEKEND], past, thursday(10)), asks([WEEK, WEEKEND], past, { ...thursday(10), was: WEEK })], [`${over} This closes the kiosk now. ${more}`, words], 'the window before the save says it above this text already');
     const manual = { ...thursday(8), mode: 'manual' }, counts = 'Manual mode is on, so this counts only once automatic mode is on.';
     assert.deepEqual([says([WEEK, WEEKEND], past, manual), says([WEEK, WEEKEND], { ...WEEK, is_active: false }, manual)], [`${words} ${counts}`, `${FORM} ${goes} ${counts}`]);
 });
