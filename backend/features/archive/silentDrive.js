@@ -52,7 +52,13 @@ function begin(one) {
     // a change is waited for: "not deleted" could be wrong
     const timer = one.job || one.how ? null : timers.setTimeout(() => { over = true; one.reject(late(`The ${driveWords(one.folder)} gave no answer for ${minutes(LIMITS.giveUpMs)}. Look whether it is connected and switched on.`, true)); }, LIMITS.giveUpMs);
     Promise.resolve().then(one.call).then((answer) => { if (over && answer && answer.close) answer.close().catch(() => {}); one.resolve(answer); }, one.reject)
-        .finally(() => { timers.clearTimeout(timer); out.delete(mark); if (one.job && !(one.job.out -= 1) && one.job.back) one.job.back(); next(); });
+        .finally(() => {
+            timers.clearTimeout(timer);
+            out.delete(mark);
+            if (one.job && one.job.alive && !one.job.over) one.job.alive(); // slow is not silent
+            if (one.job && !(one.job.out -= 1) && one.job.back) one.job.back();
+            next();
+        });
 }
 
 function next() {
@@ -123,7 +129,7 @@ async function zipReader(file) {
 // How long an archive waits for its drive while its file is written, checked or cleared away. Windows cannot take a call back, so after the
 // limit only the wait ends: the call that is out can still happen later, and whoever asked has to look after it then (rest). Its next calls
 // never begin.
-// work(job) begins at once. job.alive() says that the drive has done something, job.over is true after the limit. bytes: what the drive may
+// work(job) begins at once. job.alive() says that the drive has done something (every answer does), job.over is true after the limit. bytes: what the drive may
 // have to write or read in one go, at 1 MB a second. The time is counted in steps, so a night in which the PC slept counts as one of them
 function onDrive(folder, work, bytes = 0) {
     const limit = LIMITS.quietMs + Number(bytes || 0) / 1000, job = { over: false, folder, alive: () => { if (job.over) throw silent(); quiet = 0; } };

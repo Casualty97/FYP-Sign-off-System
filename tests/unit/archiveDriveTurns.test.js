@@ -244,6 +244,13 @@ test('a delete that hangs is waited for, because the drive can still do it. A qu
     assert.equal(fs.existsSync(file), false);
 });
 
+test('a slow drive that answers every call is not called silent', async () => {
+    const { gate } = await fresh([]);
+    Object.assign(gate.LIMITS, { quietMs: 20000, stepMs: 1000 }); // 200 ms here
+    const slow = async () => { for (let i = 0; i < 10; i++) await gate.turn(DRIVES[0], () => sleep(50)); return 'saved'; };
+    assert.equal(await gate.onDrive(DRIVES[0], slow).catch((error) => error.message), 'saved');
+});
+
 test('a write that hangs in the middle of the zip: no other archive starts before it has come back, also not on another drive', async () => {
     const kiosk = await fresh([]), { gate, runner } = kiosk;
     Object.assign(gate.LIMITS, { quietMs: 20000, stepMs: 1000 }); // 200 ms here
