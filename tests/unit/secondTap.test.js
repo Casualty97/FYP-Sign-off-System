@@ -560,11 +560,11 @@ test('the email of a first try that is made from its record: staff cannot send i
         let end;
         kiosk.mailing = () => new Promise((resolve, reject) => { end = fails ? () => reject(new Error('421 busy')) : resolve; });
         await tell();
-        assert.deepEqual([(await press()).status, kiosk.mails.length], [409, 1], 'it is on its way');
+        assert.deepEqual([(await press()).status, kiosk.mails.length, kiosk.table[0][2]], [409, 1, 'queued'], 'it is on its way, and the row of the first one says so');
         kiosk.mailing = null;
         end();
         await settle(60);
-        assert.equal(kiosk.table[0][2], fails ? 'failed' : 'sent');
+        assert.deepEqual([kiosk.table[0][2], kiosk.queries.some(({ sql, params }) => /^UPDATE feedback SET email_sent = 1/.test(sql) && params[0] === kiosk.table[0][1])], [fails ? 'failed' : 'sent', !fails]);
         assert.deepEqual([(await press()).status, kiosk.mails.length], fails ? [200, 2] : [409, 1]);
     }
     const { kiosk, press, tell } = await start(), { answer } = kiosk;
@@ -573,6 +573,28 @@ test('the email of a first try that is made from its record: staff cannot send i
     assert.deepEqual([kiosk.mails.length, kiosk.table[0][2]], [0, 'failed']);
     kiosk.answer = answer;
     assert.deepEqual([(await press()).status, kiosk.mails.length], [200, 1], 'staff can send it');
+});
+
+test('the emails are switched off while the first one is on its way, and something is changed: the row still says what was promised', async () => {
+    const kiosk = open(), visitMark = newMark(), { featureFlags } = kiosk.config;
+    let end;
+    kiosk.mailing = () => new Promise((resolve) => { end = resolve; });
+    await tap(kiosk, newMark(), { visitMark });
+    Object.assign(featureFlags, { thankYouEmailEnabled: false, badgeEmailEnabled: false });
+    savedFirst(await tap(kiosk, newMark(), { visitMark, answers: { 1: '1' } }));
+    assert.equal(kiosk.table[0][2], 'queued');
+    Object.assign(featureFlags, { thankYouEmailEnabled: true, badgeEmailEnabled: true });
+    end();
+    await settle(60);
+    assert.deepEqual([kiosk.table[0][2], kiosk.mails.length], ['sent', 1]);
+});
+
+test('with an email and a name: while the first one is not known, other words of another visit are not saved either', async () => {
+    const kiosk = open({ limit: 0 });
+    await loseCommit(kiosk, newMark(), { visitMark: newMark() });
+    Object.assign(kiosk, { away: true, look: () => new Error('connect ECONNREFUSED') });
+    assert.match((await tap(kiosk, newMark(), { visitMark: newMark(), answers: { 1: '1' } })).body.message, /could not check/);
+    assert.equal(kiosk.commits, 1);
 });
 
 test('one email for a family, no names and no photo, and nobody could check the first one: other answers are of somebody else and are saved', async () => {

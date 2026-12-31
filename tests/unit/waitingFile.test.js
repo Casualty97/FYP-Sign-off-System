@@ -294,6 +294,10 @@ test('the clock of the PC is wrong at a start: the tries stay in the file until 
         assert.ok(wrong.write([]));
         assert.deepEqual([lines(), start(Date.now).read().map((entry) => entry.row.lineMs)], [[1, 2], [1, 2]], 'the clock is right again');
     }
+    // one that looks older than a year goes for good
+    fs.writeFileSync(file, JSON.stringify({ rows: [row(1, at - 366 * DAY)] }));
+    const old = createWaitingFile({ server: 'main', dir, keepDays: 30, log: { warn() {} } });
+    assert.deepEqual([old.read(), old.write([]), fs.existsSync(file)], [[], true, false]);
     // the new ones go first when there is no room for all
     fs.writeFileSync(file, JSON.stringify({ rows: [row(1, at + 3 * DAY)] }));
     const full = createWaitingFile({ server: 'main', dir, keepDays: 30, log: { warn() {} } });
