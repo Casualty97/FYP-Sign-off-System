@@ -9166,7 +9166,12 @@ html[data-theme="dark"] .theme-row-dots span { box-shadow: inset 0 0 0 1px rgba(
 .theme-preview-page > .theme-preview-text { color: var(--preview-sub); }
 /* only the small card of the sample: the card around it has the same class name and keeps the look of every card */
 .theme-preview-page > .theme-preview-card { margin-top: 10px; padding: 10px; border: 1px solid var(--preview-border); border-radius: 8px; background: var(--preview-card-bg); }
-.theme-preview-card-title { font-weight: 700; color: var(--preview-heading); }
+/* the head of the sample card and its two rows have a colour of their own only when one was picked (themePreviewColours); without one the
+   head has no edge and the rows are not there */
+.theme-preview-card-title { margin: calc(-1 * var(--preview-head-pad, 0px)) calc(-1 * var(--preview-head-pad, 0px)) var(--preview-head-pad, 0px); padding: var(--preview-head-pad, 0px); border-radius: 7px 7px 0 0; font-weight: 700; background: var(--preview-head-bg, transparent); color: var(--preview-head-text, var(--preview-heading)); }
+.theme-preview-item { margin-top: 6px; padding: 5px 8px; border-radius: 6px; }
+.theme-preview-item.is-hover { display: var(--preview-hover, none); background: var(--preview-hover-bg); color: var(--preview-hover-text); }
+.theme-preview-item.is-open { display: var(--preview-active, none); background: var(--preview-active-bg); color: var(--preview-active-text); }
 .theme-preview-buttons { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .theme-preview-btn { padding: 4px 8px; border-radius: 6px; background: var(--preview-btn-bg); color: var(--preview-btn-text); font-weight: 600; }
 .theme-preview-btn.is-second { background: transparent; color: var(--preview-heading); box-shadow: inset 0 0 0 1px var(--preview-border); }
