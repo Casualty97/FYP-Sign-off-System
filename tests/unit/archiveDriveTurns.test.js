@@ -28,15 +28,15 @@ const driveOf = (target) => DRIVES.find((drive) => String(target) === drive || S
 const sleep = fasterClock(100); // the waits for the database, not the ones for a drive
 const until = (ready) => untilIt(ready, { ms: 20000, step: () => sleep(1) });
 
-// The drives. dead: these give no answer after `left` more calls. out: the calls that are out just now, most: the most of them at one time
-const drives = { dead: new Set(), left: 0, out: [], waiting: [], most: 0, mostOnOne: 0 };
-function count(target, call) {
+// The drives. dead: these give no answer after `left` more calls, or only to the calls of the name `only`. out: the calls that are out just now, most: the most of them at one time
+const drives = { dead: new Set(), left: 0, only: null, out: [], waiting: [], most: 0, mostOnOne: 0 };
+function count(target, call, name = '') {
     const drive = driveOf(target);
     if (!drive) return call();
     drives.out.push(drive);
     drives.most = Math.max(drives.most, drives.out.length);
     drives.mostOnOne = Math.max(drives.mostOnOne, drives.out.filter((one) => one === drive).length);
-    const hangs = drives.dead.has(drive) && drives.left-- <= 0;
+    const hangs = drives.dead.has(drive) && (drives.only ? drives.only.test(name) : drives.left-- <= 0);
     const answer = hangs ? new Promise((resolve) => { drives.waiting.push(resolve); }).then(call) : call();
     return answer.finally(() => { drives.out.splice(drives.out.indexOf(drive), 1); });
 }
@@ -59,7 +59,7 @@ for (const name of ['open', 'fstat', 'read', 'write', 'writev', 'fsync', 'close'
     fs[name] = (first, ...rest) => {
         const file = name === 'open' ? first : opened.get(first), done = rest.at(-1);
         if (typeof done !== 'function' || !driveOf(file)) return real(first, ...rest);
-        count(file, () => new Promise((resolve) => { real(first, ...rest.slice(0, -1), (...answer) => resolve(answer)); })).then((answer) => {
+        count(file, () => new Promise((resolve) => { real(first, ...rest.slice(0, -1), (...answer) => resolve(answer)); }), name).then((answer) => {
             if (name === 'open' && !answer[0]) opened.set(answer[1], file);
             done(...answer);
         });
@@ -198,9 +198,10 @@ test('while a drive hangs everybody hears it at once, and the others go on', asy
 });
 
 test('a drive that hangs in the middle of a check is not called a damaged file, and one that hangs at a delete is not called deleted', async () => {
-    for (const after of [2, 4, 8, 16]) {
+    for (const after of [2, 4, 8, 16]) for (const sum of [whole.row.file_sha256, null]) { // null: an old row that knows no checksum
         const kiosk = await fresh();
         await kiosk.runner.ensureRecovered();
+        if (!sum) db.exec('UPDATE visitor_archives SET file_sha256 = NULL');
         kiosk.gate.LIMITS.giveUpMs = 60;
         drives.dead.add(DRIVES[0]);
         drives.left = after;
@@ -226,12 +227,12 @@ test('a call that waits when the limit of its job is over never begins', async (
 });
 
 test('a delete that hangs is waited for, because the drive can still do it. A question is given up after its time', async () => {
-    const { gate, files } = await fresh(), file = path.join(DRIVES[0], 'left.zip.partial');
+    const { gate, files, leftFiles } = await fresh(), file = path.join(DRIVES[0], 'left.zip.partial');
     gate.LIMITS.giveUpMs = 30;
     drives.dead.add(DRIVES[1]);
     const asked = await gate.disk.stat(DRIVES[1]).catch((error) => error);
     assert.deepEqual([asked.late, asked.began, /gave no answer for/.test(asked.message)], [true, true, true]);
-    await assert.rejects(files.pathExists(DRIVES[1]), { late: true }, 'not known is not "not there"');
+    for (const ask of [files.pathExists, leftFiles.placeOf]) await assert.rejects(ask(DRIVES[1]), { late: true }, 'not known is not "not there"');
     answerAgain();
     drives.dead.add(DRIVES[0]);
     let told = false;
@@ -241,6 +242,26 @@ test('a delete that hangs is waited for, because the drive can still do it. A qu
     answerAgain();
     await going;
     assert.equal(fs.existsSync(file), false);
+});
+
+test('a write that hangs in the middle of the zip: no other archive starts before it has come back, also not on another drive', async () => {
+    const kiosk = await fresh([]), { gate, runner } = kiosk;
+    Object.assign(gate.LIMITS, { quietMs: 20000, stepMs: 1000 }); // 200 ms here
+    drives.dead.add(DRIVES[0]);
+    drives.only = /^writev?$/;
+    await begin(kiosk, DRIVES[0], true);
+    await until(() => drives.waiting.length === 1);
+    await until(() => runner.stuck());
+    await sleep(150);
+    assert.deepEqual([drives.waiting.length, Boolean(runner.stuck())], [1, true]);
+    await assert.rejects(begin(kiosk, DRIVES[1]), { status: 503 });
+    answerAgain();
+    drives.only = null;
+    await idle(kiosk);
+    assert.deepEqual([runner.stuck(), records(), fs.readdirSync(DRIVES[0]), db.rows('SELECT status, file_state FROM visitor_archives').map((row) => [row.status, row.file_state])], [null, 2, [], [['failed', 'none']]]);
+    await begin(kiosk, DRIVES[1], true);
+    await idle(kiosk);
+    assert.equal(records(), 0);
 });
 
 test('two folders on the drive of the server: one after the other, and side by side only when the first one is silent', async () => {
