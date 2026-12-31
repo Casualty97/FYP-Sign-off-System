@@ -132,12 +132,17 @@ async function deadLink(folder) {
 // Before a run and for a test: makes the folder when it is not there, and tries a small file. An empty new folder in the place of one
 // that was moved away would make its archive files look deleted, and the timer would write that into the history. Real paths are
 // compared, because a folder can have a second name: a junction, a letter of subst, a short name
-async function prepare(target, gone, job = {}) {
+async function movedAway(target, gone) {
     const real = gone.length && await realWay(target);
     for (const one of gone) {
         if (!files.isInside(one.unsure ? target : real, one.real) || (one.unsure && await files.pathExists(one.folder))) continue;
-        throw Object.assign(new Error(`${one.folder} is not there any more, and it held archive files. Connect its drive or put the folder back, then try again. Or choose another folder.`), { gone: true });
+        return `${one.folder} is not there any more, and it held archive files. Connect its drive or put the folder back, then try again. Or choose another folder.`;
     }
+    return null;
+}
+async function prepare(target, gone, job = {}) {
+    const moved = await movedAway(target, gone);
+    if (moved) throw Object.assign(new Error(moved), { gone: true });
     if (job.over) return null;
     try { return await files.prepareFolder(target); } catch (error) {
         if (['EEXIST', 'ENOTDIR', 'ENOENT'].includes(error.code) && !job.over) error.link = await deadLink(target);
@@ -189,12 +194,31 @@ function note({ folder, error, problem }, stayed = false) {
     } catch (failed) { console.warn(`Visitor archive: the test of the folder was not noted (${failed.code || failed.message})`); }
 }
 
-// look() for the saved folder, with the last try. What the look finds now counts first, except for a folder that stayed
+// What the last look at the saved folder found, for "Needs you": it must not wake the drive every minute
+let seen = null; // { folder, problem, failed, at }
+const lastSeen = () => (seen && seen.folder === savedTarget() ? seen : null);
 async function savedReport() {
+    const folder = savedTarget(), report = await reportNow();
+    seen = { folder, problem: report.problem, failed: report.failed && !report.moved, at: Date.now() };
+    return report;
+}
+
+// The question of a run, without a write: a folder that was moved away with archive files is not made again, so no archive can start
+async function movedNow(target) {
+    try {
+        const gone = await goneFolders(LIMIT_MS);
+        return gone.length ? await inTime(target, () => movedAway(target, gone)) : null;
+    } catch (error) { return error.late ? error.message : null; } // the page says itself that the database is away
+}
+
+// look() for the saved folder, with the last try. What the look finds now counts first, except for a folder that stayed
+async function reportNow() {
     const { folder } = settingsStore.read(), target = targetOf(folder);
     const last = lastNote(), at = new Date(Date.parse(last.at));
     const counts = last.folder === target && last.pc === os.hostname() && at <= new Date() && [null, `${last.problem}`].includes(last.problem);
-    const report = { ...await look(folder), saved: true, testedAt: counts && !last.problem ? at.toISOString() : null };
+    const now = await look(folder), moved = now.problem || now.exists ? null : await movedNow(target);
+    if (moved) return { ...now, problem: moved, saved: true, testedAt: null, failed: true, moved: true };
+    const report = { ...now, saved: true, testedAt: counts && !last.problem ? at.toISOString() : null };
     if (counts && last.problem && last.stayed === true) return { ...report, failed: true, problem: `${STAYED} ${last.problem}` };
     if (report.problem || !counts || !last.problem) return report;
     return { ...report, failed: true, problem: `On ${timeOf(at)} the server could not use the folder ${target}: ${last.problem} Press Check folder to test it again.` };
@@ -208,5 +232,5 @@ async function filesThere(list) {
 }
 const folderThere = (folder, limit) => inTime(folder, () => files.pathExists(folder), limit);
 
-module.exports = { LIMIT_MS, WAIT_MS, timeOf, MIN_FREE, formatSize, inTime, minutes, goneFolders, prepare, look, lookTyped, tryFolder, note, savedReport, filesThere, folderThere, isBeside };
+module.exports = { LIMIT_MS, WAIT_MS, timeOf, MIN_FREE, formatSize, inTime, minutes, goneFolders, prepare, look, lookTyped, tryFolder, note, savedReport, lastSeen, filesThere, folderThere, isBeside };
 // <Jun Kai end>

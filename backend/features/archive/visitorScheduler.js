@@ -4,6 +4,7 @@
 const settingsStore = require('./visitorSettings');
 const schedule = require('./visitorSchedule');
 const runner = require('./visitorRunner');
+const folderTest = require('./folderTest');
 const automaticState = require('./automaticState');
 const saveGate = require('./saveGate');
 const cacheStore = require('../analysis/cacheStore');
@@ -74,6 +75,12 @@ function noteLook(now) {
     try { automaticState.looked((!runner.isBusy() || runner.stuck()) && schedule.isDue(settingsStore.read().automatic, runner.readAutomationState(), now)); } catch (error) { console.debug(`Visitor archive: ${error.message}`); }
 }
 
+// "Needs you" says before the next archive that it cannot start. Once a day, so that the drive can sleep, and at every look while the folder has a problem
+async function lookAtFolder() {
+    const seen = folderTest.lastSeen();
+    if (!seen || seen.problem || Date.now() - seen.at > 24 * 60 * 60 * 1000) await folderTest.savedReport();
+}
+
 async function tick(now = new Date()) {
     noteLook(now);
     if (state.ticking) return;
@@ -94,6 +101,7 @@ async function tick(now = new Date()) {
         if (!settings.automatic.enabled) return;
         const latest = settingsStore.forRun(); // read again: staff may have switched it off while the timer waited for a drive
         if (!latest.problem) await automaticArchive(latest.settings, now);
+        lookAtFolder().catch((error) => console.debug(`Visitor archive: the folder was not looked at (${error.message})`)); // nobody waits for its drive
     } catch (error) {
         console.debug(`Visitor archive: tick failed (${error.message})`);
         notStarted(now, error);

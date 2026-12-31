@@ -1413,6 +1413,37 @@ test('a run does not make a folder that was moved away, and asks nothing while a
     await drive.end();
 });
 
+test('a folder that was moved away with archive files: the page, the tile and "Needs you" say that no archive can start, as a run does', async (t) => {
+    const moved = path.join(PAST, 'moved'), automaticState = archive('automaticState'), needsYou = () => automaticState.note(true);
+    await fresh(moved);
+    settings.write({ ...settings.read(), automatic: DAILY });
+    assert.deepEqual([(await report()).problem, (await page()).automatic.state, await needsYou()], [null, 'waiting', null], 'a new folder that nobody used yet is made by the archive');
+    zip(1, moved, false);
+    visitor();
+    const { folder, automatic } = await page(), asRun = await run(undefined).catch((error) => error.message);
+    db.exec('DELETE FROM feedback; DELETE FROM users');
+    assert.match(folder.problem, /moved is not there any more, and it held archive files\. Connect its drive or put the folder back/);
+    assert.deepEqual([folder.problem, automatic.state, automatic.word], [asRun, 'blocked', 'Not ready']);
+    assert.deepEqual([(await needsYou()).title, (await automaticState.note(false)).text.includes(moved)], ['The visitor data archive is not ready', false]);
+    assert.equal(fs.existsSync(moved), false, 'nobody makes it by looking');
+    // the timer finds it without the page, and it finds that the folder is back
+    archive('folderTest').lastSeen().problem = null;
+    archive('folderTest').lastSeen().at = 0;
+    await archive('visitorScheduler').tick(new Date());
+    await until(() => archive('folderTest').lastSeen().problem);
+    assert.equal((await needsYou()).metric, 'Not ready');
+    fs.mkdirSync(moved);
+    fs.rmSync(NOTE, { force: true });
+    await archive('visitorScheduler').tick(new Date());
+    await until(() => !archive('folderTest').lastSeen().problem);
+    assert.equal(await needsYou(), null);
+    // it is asked of the drive once a day, not at every look
+    const asked = watch(t);
+    await archive('visitorScheduler').tick(new Date());
+    await turns(60);
+    assert.deepEqual(asked.filter(([, target]) => inside(PAST, target)), []);
+});
+
 test('a folder with such a name that was saved before the rule stops neither the other settings nor an archive', async (t) => {
     const before = at('Archives.');
     const real = files.nameProblem;

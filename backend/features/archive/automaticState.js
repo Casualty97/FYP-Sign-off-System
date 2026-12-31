@@ -13,6 +13,7 @@ const { isFree } = require('./runLock');
 const settingsStore = require('./visitorSettings');
 const schedule = require('./visitorSchedule');
 const files = require('./visitorFiles');
+const folderTest = require('./folderTest');
 const runner = require('./visitorRunner');
 
 const NOTE_MS = 3000; // the alerts of the Dashboard wait so long
@@ -32,7 +33,7 @@ const sentence = (text) => text[0].toUpperCase() + text.slice(1) + (/[.!?]$/.tes
 function wordsOf(state, since, why) {
     const from = since ? `since ${timeOf(since)}` : '';
     if (state === 'failed') return { word: 'Not working', note: from, text: `Not working ${from}. ${sentence(why)}` };
-    if (state === 'blocked') return { word: 'Not ready', note: 'the archive folder has a problem', text: 'The archive folder has a problem, so the next archive cannot start.' };
+    if (state === 'blocked') return { word: 'Not ready', note: 'the archive folder has a problem', text: `The archive folder has a problem, so the next archive ${why || 'cannot start'}.` };
     if (state === 'overdue') return { word: 'Overdue', note: from, text: `Overdue${from && ` ${from}`}. ${why}` };
     if (state === 'running') return { word: 'Running', note: from, text: `An archive is running ${from}.${why ? ` ${why}` : ''}` };
     if (state === 'unknown') return { word: 'Not known', note: 'it could not be read', text: `Not known. ${why}` };
@@ -67,8 +68,8 @@ async function endFailure(now = new Date()) {
     } catch (error) { console.debug(`Visitor archive: the end of the failure was not noted (${error.message})`); }
 }
 
-// What the archive page and the tile get as "automatic". folder: what folderTest.savedReport() found, when the page asked for it. note() does
-// not ask, because the Dashboard would wake the drive every minute
+// What the archive page and the tile get as "automatic". folder: what folderTest.savedReport() finds, when the page asks for it. note() takes
+// what the last look found, because the Dashboard would wake the drive every minute
 async function read(now = new Date(), folder = null) {
     const { settings, problem: refused, status: stop } = settingsStore.forRun('nothing is archived');
     const problem = stop !== 409 && settingsStore.note().problem && refused; // a kiosk that never saved them has none, and nothing is wrong. 409: they are being saved just now
@@ -80,6 +81,7 @@ async function read(now = new Date(), folder = null) {
         running = await runningNow();
         if (result.status === 'done' || await doneByHand(settings, saved, now)) failingSince = null;
     } catch (error) { unread = error; }
+    const found = folder ? await folder : folderTest.lastSeen();
     // it was due while staff archived by hand, so it waits behind that one: no failure yet
     const behind = failingSince && !last.runId && last.at === failingSince && last.error === runner.ALREADY_RUNS;
     const overdue = dueLooks >= LOOKS && schedule.isDue(auto, saved, now), period = overdue ? Date.parse(schedule.periodKey(auto, saved, now)) : NaN;
@@ -90,7 +92,7 @@ async function read(now = new Date(), folder = null) {
                     : saved.damaged ? ['unknown', null, 'The file with the last automatic archive could not be read. The server looks again within 15 minutes.']
                         : unread ? ['unknown', null, 'The database did not answer.']
                             : overdue ? ['overdue', Number.isNaN(period) ? null : period, runner.stuck() || 'The server has not begun it. Restart the kiosk server when it stays like this.']
-                                : [(await folder)?.problem ? 'blocked' : 'waiting', null, ''];
+                                : [found?.problem ? 'blocked' : 'waiting', null, found?.failed && !found.moved ? 'may not start' : '']; // failed: only its last test, and the folder can be repaired since
     return {
         enabled: auto.enabled,
         nextDueAt: isoOf(schedule.nextDueAt(auto, saved, now)),
@@ -111,8 +113,8 @@ async function note(mayOpen, { ask = read, ms = NOTE_MS } = {}) {
         one = { state: 'unknown', ...wordsOf('unknown', null, 'It could not be read.') };
     } finally { clearTimeout(timer); }
     const failing = one.state === 'running' && one.failingSince;
-    if (!failing && !['failed', 'overdue', 'unknown'].includes(one.state)) return null;
-    const title = one.state === 'unknown' ? `${NAME} could not be checked` : one.state === 'overdue' ? `${NAME} is overdue` : `${NAME} is not working`;
+    if (!failing && !['failed', 'overdue', 'unknown', 'blocked'].includes(one.state)) return null;
+    const title = one.state === 'unknown' ? `${NAME} could not be checked` : one.state === 'overdue' ? `${NAME} is overdue` : one.state === 'blocked' ? `${NAME} is not ready` : `${NAME} is not working`;
     const others = one.state === 'unknown' ? 'Whether old visitor records are archived is not known. Tell a System Admin.' : `${one.word} ${one.note}. Old visitor records stay in the database until it works. Tell a System Admin.`;
     return {
         title, text: mayOpen ? one.text : others, metric: one.word,
