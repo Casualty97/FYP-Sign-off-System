@@ -352,7 +352,7 @@ function mapRowsToVisitors(rows, vipSet) {
             pledgeTopics,
             pledgeSnippet,
             hasPublicName: canShowName,
-            privacyLabel: canShowName ? 'Name shown with long-term consent' : 'Name hidden for privacy'
+            privacyLabel: canShowName ? 'Name shown while the record is kept' : 'Name hidden for privacy' // <Jun Kai/> no screen asks for a consent
         };
     });
 }
