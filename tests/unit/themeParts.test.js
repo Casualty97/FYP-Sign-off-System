@@ -205,6 +205,23 @@ test('a head colour that cannot be read is left out: the head stays as it is, an
     assert.equal(tab.rule(line, 'color'), 'var(--color-dark-gray)');
 });
 
+test('a page with colours of its own keeps the head of the overall theme until somebody picks a text colour there', async () => {
+    const tab = await fresh(), seen = {}, head = (tag) => tab.rule(`#users-page .ui-page-header ${tag}`, 'color');
+    tab.show('theme-preview', { style: { setProperty(name, value) { seen[name] = value; } } });
+    const sample = () => { tab.run("updatePreview('users-page')"); return [seen['--preview-title'], seen['--preview-sub']]; };
+    put(tab, { ...tab.run('THEME_STARTERS[0].colors') }); // Emerald
+    tab.run("themeSettings['users-page'].useGlobal = false; applyThemeSettings()");
+    assert.deepEqual([head('h2'), head('p'), tab.rule('.page-header h2', 'color')], [undefined, undefined, '#064E3B']);
+    assert.deepEqual(sample(), ['#064E3B', '#3F6B5A']);
+    put(tab, { 'primary-text': '#1E293B' }, 'users-page');
+    assert.deepEqual([head('h2'), sample()[0]], ['#1E293B', '#1E293B']);
+    // under a dark overall theme the title would be white on the light page
+    const dark = await fresh();
+    put(dark, { 'page-background': '#0F172A' });
+    dark.run("themeSettings['users-page'].useGlobal = false; applyThemeSettings()");
+    assert.deepEqual([dark.colour('primary-text'), dark.rule('#users-page .ui-page-header h2', 'color')], ['#FFFFFF', 'var(--theme-text-color)']);
+});
+
 // what a browser or the server holds from before, for an account that never picked one of the five
 const OLD = { 'button-color': '#ffffffff', 'card-item-hover-bg': '#f1f5f9', 'card-item-hover-text': '#64748b', 'card-item-active-bg': '#ede9fe', 'card-item-active-text': '#7c3aed' };
 const upper = (colours) => Object.fromEntries(Object.entries(colours).map(([key, value]) => [key, value.toUpperCase()]));

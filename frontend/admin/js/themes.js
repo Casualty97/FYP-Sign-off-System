@@ -2126,9 +2126,9 @@ function themePreviewColours(sectionId) {
     // the title and the line below it outside the card: the theme's text colours when they read on the page colour, as on the real
     // pages. The line of a page without a colour of its own is that of the overall theme
     const onPage = (option, from) => { const text = themeChosen(from, option); return text && themeContrast(text, themeHex(from['page-background']) || '#F3F6FA') >= 4.5 ? text : null; };
-    set('--preview-title', onPage('primary-text', colors), THEME_KIT.text);
-    const overall = !themeOverallText('secondary-text', themeHex(colors['page-background'])).lost && onPage('secondary-text', themeEffectiveColors('global'));
-    set('--preview-sub', onPage('secondary-text', colors) || overall, THEME_KIT.muted);
+    const overall = (option) => !themeOverallText(option, themeHex(colors['page-background'])).lost && onPage(option, themeEffectiveColors('global'));
+    set('--preview-title', onPage('primary-text', colors) || overall('primary-text'), THEME_KIT.text);
+    set('--preview-sub', onPage('secondary-text', colors) || overall('secondary-text'), THEME_KIT.muted);
     set('--preview-header-bg', themePanel(frame, 'admin-header-bg').spots[0], '#FFFFFF');
     set('--preview-header-text', themePanelText(frame, 'primary-header-text').color, '#1E293B');
     set('--preview-nav-bg', themePanel(frame, 'navbar-background').spots[0], '#FFFFFF');
@@ -2228,7 +2228,8 @@ function applyThemeSettings() {
                 if (useGlobal && (optionId === 'primary-text' || optionId === 'secondary-text')) return;
                 // a page text colour that cannot be read on the page colour (below 4.5:1, like the old default grey
                 // #959595 on white) is left out, so the page keeps its own readable colour
-                if ((optionId === 'primary-text' || optionId === 'secondary-text') && colors['page-background'] && themeContrast(cssValue, colors['page-background']) < 4.5) {
+                const headText = optionId === 'primary-text' || optionId === 'secondary-text', nobody = headText && !section.isGlobal && !themeChosen(colors, optionId); // <Jun Kai/> nobody picked one here: the overall one stays
+                if (nobody || (headText && colors['page-background'] && themeContrast(cssValue, colors['page-background']) < 4.5)) {
                     if (section.isGlobal || !themeOverallText(optionId, colors['page-background']).lost) return;
                     cssValue = optionId === 'primary-text' ? 'var(--theme-text-color)' : 'var(--color-dark-gray)'; // nor can the overall one, on the colour of this page
                 }
