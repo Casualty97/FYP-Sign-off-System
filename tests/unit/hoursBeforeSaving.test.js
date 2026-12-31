@@ -206,7 +206,7 @@ test('nothing more is said about other days when they lose nothing', () => {
     assert.equal(says([event, WEEK, WEEKEND], { ...event, end_time: '09:30' }, { ...at, id: 3 }), says([WEEK, WEEKEND], { ...event, end_time: '09:30' }, { now: at.now }), 'the date stays');
     assert.equal(says([WEEK, NORMAL], NEW_YEAR, at).includes('Changed in'), false, 'another policy covers every day');
     assert.equal(check([NORMAL], onDate('2026-01-01')).said.lost, undefined, 'a new one that is over');
-    assert.equal(says([], onDate('2026-01-01')), '1 Jan 2026 is over, so it would do nothing. Did you mean 1 Jan 2027?', 'the first policy of all, and it is over: the question before the save says what it closes');
+    for (const mode of ['auto', 'manual']) assert.equal(says([], onDate('2026-01-01'), { mode }), '1 Jan 2026 is over, so it would do nothing. Did you mean 1 Jan 2027?', 'the first policy of all, and it is over: the question before the save says what it closes');
     assert.equal(says([], onDate('2027-01-02')), `${FORM} This closes the kiosk now. The kiosk is then closed from Sat, 2 Jan 6:00 pm, and no policy opens it again within a year.`, 'the first policy of all');
 });
 
