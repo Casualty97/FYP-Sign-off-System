@@ -251,6 +251,18 @@ for (const [name, colours] of Object.entries(BEFORE)) {
     });
 }
 
+test('a set from before with one colour picked looks as if that colour was picked today', async () => {
+    const base = { 'card-header-background': '#F8FAFC', ...upper(OLD) }, five = Object.keys(NOW);
+    for (const picked of five) for (const value of ['#F0FDF4', '#0F172A', '#166534']) for (const head of ['#F8FAFC', '#FFFFFFFF', '#052E1B']) {
+        const colours = { ...base, 'card-header-background': head, [picked]: value };
+        const old = await open(new Map([['adminThemeSettings_user_kai', JSON.stringify({ global: { useGlobal: false, colors: colours } })]]), server(), { signIn: false });
+        const today = await fresh(); put(today, { [picked]: value });
+        const css = (tab) => tab.run('themePartCss(themeSettings.global.colors, "")'), lines = (tab) => five.map((option) => hint(tab, option)).join('|');
+        assert.ok(css(today).length > 40 || value === '#F0FDF4' || lines(today).length > 10, 'the pick of today shows');
+        assert.deepEqual([css(old), lines(old)], [css(today), lines(today)], `${picked} ${value}, header ${head}`);
+    }
+});
+
 test('a colour that is picked now stays after the next sign in, also one that was an old default', async () => {
     const storage = new Map(), themes = server(), tab = await open(storage, themes);
     put(tab, { 'page-background': '#0F172A' });

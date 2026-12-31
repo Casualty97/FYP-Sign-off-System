@@ -1091,14 +1091,15 @@ function themeAdoptGlassFrame(colors) {
 
 // The five colours of the card parts changed nothing until they were mapped onto the cards of today. A set from before holds their
 // old defaults, and a header colour that came along with the page colour. Nobody picked those, so they become the defaults of now.
-// The old backgrounds are no colour that the page offers. The old hover text (Gray) and the dark header colour (Forest) are, so they
-// only go when an old default beside them shows that the set is from before.
+// One old default that no field offers shows that the set is from before. The old hover text (Gray) and the dark header colour (Forest) are
+// offered, so they go only in such a set.
 function themeAdoptParts(colors) {
     if (!colors) return;
     const now = getCustomDefaultColors(), is = (key, ...old) => old.some((value) => themeSameColor(colors[key], value));
     const oldHover = is('card-item-hover-bg', '#f1f5f9'), oldActive = is('card-item-active-bg', '#ede9fe'), oldText = is('card-item-active-text', '#7c3aed', '#0a1e81');
-    if (is('card-header-background', '#f8fafc') || ((oldHover || oldActive || oldText) && is('card-header-background', '#052e1b'))) colors['card-header-background'] = now['card-header-background'];
-    if (oldHover && is('card-item-hover-text', '#64748b')) colors['card-item-hover-text'] = now['card-item-hover-text'];
+    if (!is('card-header-background', '#f8fafc') && !oldHover && !oldActive && !oldText) return;
+    if (is('card-header-background', '#f8fafc', '#052e1b')) colors['card-header-background'] = now['card-header-background'];
+    if (is('card-item-hover-text', '#64748b')) colors['card-item-hover-text'] = now['card-item-hover-text'];
     if (oldHover) colors['card-item-hover-bg'] = now['card-item-hover-bg'];
     if (oldActive) colors['card-item-active-bg'] = now['card-item-active-bg'];
     if (oldText) colors['card-item-active-text'] = now['card-item-active-text']; // the second is what migrateOldColors made of the first
