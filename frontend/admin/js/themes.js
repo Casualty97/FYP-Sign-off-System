@@ -1736,7 +1736,9 @@ function themePartCss(colors, scope) {
         if (look.sub) lines.push(`--color-dark-gray: ${look.sub}`, `--color-muted: ${look.sub}`);
         if (look.link) lines.push(`--l3-link: ${look.link}`, `--l3-focus: ${look.link}`);
         set(parts.join(', '), lines);
-        // the keyboard ring of a button stands on the part, not on the button
+        // the keyboard ring of a row belongs to the row and not to its cells, and the one of a button stands on the part, not on the button
+        const rows = parts.filter((part) => part.endsWith(' td')).map((part) => part.slice(0, -3));
+        if (look.link && rows.length) set(rows.join(', '), [`--l3-focus: ${look.link}`]);
         if (look.link) set(`:is(${parts.join(', ')}) :is(.ui-btn, .ui-check input):focus-visible`, [`outline-color: ${look.link} !important`]);
         // the card is rounded, and so is the strip at its top
         if (option === 'card-header-background') set(parts.map((part) => part + ':first-child').join(', '), ['border-radius: 17px 17px 0 0']);

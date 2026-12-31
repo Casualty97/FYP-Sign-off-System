@@ -138,6 +138,20 @@ test('whatever has a ground of its own in a card head or in a row keeps its own 
     for (const name of ['--theme-text-color: #1E293B', '--theme-card-text: #475569', '--color-dark-gray: #475569', '--color-muted: #5C6A80']) assert.ok(rule.includes(name), name);
 });
 
+test('the keyboard ring of a row can be seen on every colour, also beside a button colour of its own', async () => {
+    const css = fs.readFileSync(path.join(ADMIN, 'admin.css'), 'utf8');
+    assert.match(css, /\.fb-table tbody tr\[data-feedback-id\]:focus-visible \{ outline: 2px solid var\(--l3-focus\); outline-offset: -2px; \}/); // inside the row, in the row's own colour
+    for (const button of [null, '#047857', '#D97706', '#B91C1C']) for (const [option, part] of [['card-item-hover-bg', HOVER], ['card-item-active-bg', OPEN]]) {
+        const tab = await fresh();
+        if (button) put(tab, { 'button-color': button });
+        for (const value of [...swatches(tab, option), '#0F766E', '#808080']) {
+            put(tab, { [option]: value });
+            const ring = tab.rule(part.replace(/ td$/, ''), '--l3-focus') || tab.run('themeKitColours(themeSettings.global.colors)').accent || '#2563EB';
+            assert.ok(ratio(tab, ring, value) >= 3, `${ring} on ${value}`);
+        }
+    }
+});
+
 test('a picked row text is used where it can be read; where it cannot, the row shows another colour and the field says so', async () => {
     for (const [text, ground, part, word] of [['card-item-hover-text', 'card-item-hover-bg', HOVER, 'hover'], ['card-item-active-text', 'card-item-active-bg', OPEN, 'active']]) {
         const tab = await fresh();
