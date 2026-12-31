@@ -2220,10 +2220,12 @@ function applyThemeSettings() {
                     css += `:root { ${THEME_GLASS_VARIABLES[optionId]}: ${cssValue}; }\n`; // how solid it is: themeFrameCss
                     return;
                 }
+                // the head of a page without colours of its own is painted by the overall rule alone
+                if (useGlobal && (optionId === 'primary-text' || optionId === 'secondary-text')) return;
                 // a page text colour that cannot be read on the page colour (below 4.5:1, like the old default grey
                 // #959595 on white) is left out, so the page keeps its own readable colour
                 if ((optionId === 'primary-text' || optionId === 'secondary-text') && colors['page-background'] && themeContrast(cssValue, colors['page-background']) < 4.5) {
-                    if (section.isGlobal || useGlobal || themeOverallText(optionId, colors['page-background'])) return;
+                    if (section.isGlobal || themeOverallText(optionId, colors['page-background'])) return;
                     cssValue = optionId === 'primary-text' ? 'var(--theme-text-color)' : 'var(--color-dark-gray)'; // nor can the overall one, on the colour of this page
                 }
                 if (optionId === 'page-background') {

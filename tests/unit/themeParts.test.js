@@ -122,7 +122,9 @@ test('the head of every page with colours of its own shows them', async () => {
     assert.ok(html.includes('<div id="vip-page" class="page" aria-hidden="true"></div>')); // empty: the VIPs are a card on Tree Leaves now
     for (const id of pages.filter((one) => one !== 'vip-page')) {
         const at = html.search(new RegExp(`<div id="${id}" class="page[" ]`));
+        assert.ok(at > 0, id);
         assert.match(html.slice(at, at + 1600), /<div class="ui-page-header[" ]/, id);
+        assert.deepEqual([tab.rule(`#${id} .ui-page-header h2`, 'color'), tab.rule(`#${id} .ui-page-header p`, 'color')], [undefined, undefined], 'without colours of its own the overall rule counts');
         tab.run(`themeSettings['${id}'].useGlobal = false`);
         put(tab, { 'primary-text': '#166534', 'secondary-text': '#1E293B' }, id);
         assert.deepEqual([tab.rule(`#${id} .ui-page-header h2`, 'color'), tab.rule(`#${id} .ui-page-header p`, 'color')], ['#166534', '#1E293B'], id);
