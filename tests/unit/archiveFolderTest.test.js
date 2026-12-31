@@ -1423,7 +1423,7 @@ test('a folder that was moved away with archive files: the page, the tile and "N
     const { folder, automatic } = await page(), asRun = await run(undefined).catch((error) => error.message);
     db.exec('DELETE FROM feedback; DELETE FROM users');
     assert.match(folder.problem, /moved is not there any more, and it held archive files\. Connect its drive or put the folder back/);
-    assert.deepEqual([folder.problem, automatic.state, automatic.word], [asRun, 'blocked', 'Not ready']);
+    assert.deepEqual([folder.problem, automatic.state, automatic.text], [asRun, 'blocked', 'The archive folder has a problem, so the next archive cannot start.']);
     assert.deepEqual([(await needsYou()).title, (await automaticState.note(false)).text.includes(moved)], ['The visitor data archive is not ready', false]);
     assert.equal(fs.existsSync(moved), false, 'nobody makes it by looking');
     // the timer finds it without the page, and it finds that the folder is back
@@ -1442,6 +1442,16 @@ test('a folder that was moved away with archive files: the page, the tile and "N
     await archive('visitorScheduler').tick(new Date());
     await turns(60);
     assert.deepEqual(asked.filter(([, target]) => inside(PAST, target)), []);
+});
+
+test('when an archive by hand has ended, the server looks whether it ended the failure of the automatic one', async (t) => {
+    await fresh();
+    visitor();
+    const ended = t.mock.method(archive('automaticState'), 'endFailure', async () => {});
+    const { status, body } = await send('POST', '/runs', { types: ['feedback'], feedbackBefore: '2021-01-01', deleteAfter: false, password: 'made up' });
+    assert.equal(status, 202, body.error);
+    await idle();
+    assert.equal(ended.mock.callCount(), 1);
 });
 
 test('a folder with such a name that was saved before the rule stops neither the other settings nor an archive', async (t) => {
