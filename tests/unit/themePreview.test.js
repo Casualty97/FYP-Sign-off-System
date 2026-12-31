@@ -52,12 +52,13 @@ for (const [state, make] of Object.entries(STATES)) {
     });
 }
 
-test('an untouched overall theme: 12 of the 26 fields are in the sample', async () => {
+test('an untouched overall theme: 17 of the 26 fields are in the sample', async () => {
     const { fields, says } = await sample();
     const [not, shown] = [true, false].map((want) => [...fields('global')].filter(({ id }) => says('global', id) === want).map(({ id }) => id));
     assert.deepEqual(shown, ['page-background', 'primary-text', 'secondary-text', 'admin-header-bg', 'primary-header-text', 'navbar-background', 'navbar-secondary-text',
-        'card-background', 'card-border-color', 'card-primary-text', 'card-secondary-text', 'button-color']);
-    assert.equal(not.length, 14);
+        'card-background', 'card-header-background', 'card-border-color', 'card-primary-text', 'card-secondary-text',
+        'card-item-hover-bg', 'card-item-hover-text', 'card-item-active-bg', 'card-item-active-text', 'button-color']);
+    assert.equal(not.length, 9);
 });
 
 test('the line below the title of the sample has the colour that the page gives it, and in dark mode none of the theme', async () => {
@@ -72,13 +73,14 @@ test('the line below the title of the sample has the colour that the page gives 
     }
     tab.pick('page-background', '#FFFFFF');
     tab.pick('secondary-text', '#166534');
-    // a page with colours of its own keeps the line of the overall theme, because its own colour does not reach the head of the page
+    // a page with colours of its own shows the line of the overall theme until it picks one, as its head does
     tab.run("themeSettings['users-page'].useGlobal = false");
-    tab.pick('secondary-text', '#1E293B', 'users-page');
     look('users-page');
     assert.equal(seen['--preview-sub'], '#166534');
-    assert.match(read('admin.html'), /<div id="users-page" class="page">[^]{0,900}?<div class="ui-page-header">/);
-    assert.ok(tab.run("getSelectorsForOption('users-page', 'secondary-text')").every((one) => one === '#users-page .page-header p'));
+    tab.pick('secondary-text', '#1E293B', 'users-page');
+    tab.run('applyThemeSettings()');
+    look('users-page');
+    assert.deepEqual([seen['--preview-sub'], tab.rule('#users-page .ui-page-header p', 'color')], ['#1E293B', '#1E293B']);
     root.theme = 'dark';
     look('global');
     assert.equal(seen['--preview-sub'], '#A7B4C4');

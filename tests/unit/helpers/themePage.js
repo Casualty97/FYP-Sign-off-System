@@ -38,11 +38,11 @@ const settle = () => new Promise(setImmediate);
 // One tab of a browser (storage: a Map). Opening one again on the same storage is what a new sign in gives, and with
 // signIn: false what a refresh gives
 async function open(storage, themes, { name = 'kai', signIn = true } = {}) {
-    const parts = { 'theme-status': { dataset: {} } };
+    const parts = { 'theme-status': { dataset: {} } }, heard = {};
     const element = () => ({ dataset: {}, classList: { toggle() {} }, style: { setProperty() {} }, setAttribute() {}, append() {}, querySelector: () => element(), querySelectorAll: () => [], addEventListener() {} });
     const world = vm.createContext({
         console: { log() {}, warn() {}, error() {} }, setTimeout() {}, escapeHtml: String, uiConfirm: async () => true, showNotification() {},
-        fetch: themes.answer, window: { addEventListener() {} },
+        fetch: themes.answer, window: { addEventListener: (event, work) => { heard[event] = work; } },
         sessionStorage: { getItem: (key) => ({ loggedUser: name, accountId: name === 'kai' ? '1' : '2' }[key] || null) },
         localStorage: { getItem: (key) => (storage.has(key) ? storage.get(key) : null), setItem: (key, value) => { storage.set(key, String(value)); }, removeItem: (key) => { storage.delete(key); } },
         document: { getElementById: (id) => parts[id] || null, createElement: element, querySelector: () => null, querySelectorAll: () => [], addEventListener() {}, head: { appendChild: (made) => { parts[made.id] = made; } }, documentElement: { dataset: {} } }
@@ -56,6 +56,7 @@ async function open(storage, themes, { name = 'kai', signIn = true } = {}) {
         run, says: () => parts['theme-status'],
         show: (id, element) => { parts[id] = element; },
         page: () => run('initThemeSettings()'), // Style & Theme is opened
+        fire: (event) => heard[event](),
         pick: (option, value, section = 'global') => run(`updateColor('${section}', '${option}', '${value}')`),
         save: async () => { run('saveThemeSettings()'); await settle(); },
         colour: (option, section = 'global') => run(`themeEffectiveColors('${section}')['${option}']`).toUpperCase(),
