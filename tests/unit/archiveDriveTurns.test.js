@@ -149,6 +149,7 @@ async function together(callers, dead, after) {
     const all = callers.map(([name, n]) => ask(name, n));
     await sleep(15);
     all.push(...['the page', 'an archive', 'the timer'].map((name) => ask(name, dead.at(-1))));
+    for (let n = 0; n < 50 && !drives.waiting.length; n++) await sleep(5); // a slow PC needs longer until it asks
     await sleep(35); // now the first call is a silent one
     const later = NAMES.filter((_, n) => n % 3 === after % 3).map((name) => ask(name, dead[0]));
     await sleep(10);

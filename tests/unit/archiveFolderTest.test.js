@@ -112,7 +112,7 @@ async function afterRestart() {
 const SILENT = /did not answer within 5 seconds\. A drive that was asleep can need a moment, so try again\.|still gives no answer since \d+ \w+ \d{4}, \d+:\d\d [ap]m\. Look whether it is connected and switched on\./; // the first one, and everybody after it
 
 // one of the drives that hang answers again
-async function letBack(drive, folder) { drive.letGo(null, folder); await until(() => drive.held() === 1); await turns(); }
+async function letBack(drive, folder) { drive.letGo(null, folder); await until(() => !busy && archive('silentDrive').callsOut() === 1); await turns(); }
 
 // every question to the disk, with its name and its place. own: answers that are made up
 function watch(t, own = {}) {
