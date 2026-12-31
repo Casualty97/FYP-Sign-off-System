@@ -31,7 +31,6 @@ const asLost = (error) => (error.fileLost ? error : lost('unread', error.late ? 
 
 async function openIn(place, file) {
     try { return await disk.open(file, 'r'); } catch (error) {
-        if (error.late) throw lost('unread', NO_ANSWER);
         const now = await placeOf(path.dirname(file));
         if (!now || now !== place) throw lost('away');
         throw ['ENOENT', 'ENOTDIR'].includes(error.code) ? lost('gone') : lost('unread', error.code || error.message);
