@@ -1710,7 +1710,7 @@ function themePart(colors, option) {
     const paint = Boolean(fill || text);
     // the usual words stay when they can be read, otherwise the nearest shade that can
     const shade = (color, goal) => (themeContrast(color, under) >= 4.5 ? null : themeShade(color, [under], goal));
-    return { low, paint, fill, text: text || shade(kit.text || THEME_KIT.text, 7), sub: text || shade(kit.sub || THEME_KIT.muted, 5), link: shade(kit.accent || '#2563EB', 5), warn: Boolean(shade('#B91C1C', 5) || shade('#92400E', 5)), kit };
+    return { low, paint, fill, text: text || shade(kit.text || THEME_KIT.text, 7), title: text || (shade('#475569', 5) && (kit.text || THEME_KIT.text)), sub: text || shade(kit.sub || THEME_KIT.muted, 5), link: shade(kit.accent || '#2563EB', 5), warn: Boolean(shade('#B91C1C', 5) || shade('#92400E', 5)), kit };
 }
 
 // the colours that the parts use on a page: the overall ones, with those on top that the row of this page offers and that were picked there
@@ -1730,7 +1730,8 @@ function themePartCss(colors, scope) {
         if (!look.paint) continue;
         const set = (selectors, lines) => { css += `${selectors} { ${lines.join('; ')}; }\n`; };
         const lines = look.fill ? [`background: ${look.fill} !important`] : [];
-        if (look.text) lines.push(`color: ${look.text}`, `--theme-text-color: ${look.text}`, `--theme-card-text: ${look.text}`);
+        if (look.text) lines.push(`color: ${look.text}`, `--theme-text-color: ${look.text}`);
+        if (look.text || look.title) lines.push(`--theme-card-text: ${look.text || look.title}`); // some titles are a lighter grey
         if (look.sub) lines.push(`--color-dark-gray: ${look.sub}`, `--color-muted: ${look.sub}`);
         if (look.link) lines.push(`--l3-link: ${look.link}`, `--l3-focus: ${look.link}`);
         set(parts.join(', '), lines);

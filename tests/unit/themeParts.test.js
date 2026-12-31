@@ -59,13 +59,13 @@ test('the words on a painted part can be read, whatever else is picked', async (
         for (const [option, part] of [['card-header-background', HEAD], ['card-item-hover-bg', HOVER], ['card-item-active-bg', OPEN]]) for (const value of [...swatches(tab, option), '#808080', '#7A1FA2']) {
             put(tab, { [option]: value });
             const usual = tab.run('themeKitColours(themeSettings.global.colors)');
-            for (const [name, plain] of [['--theme-text-color', usual.text || '#1E293B'], ['--color-dark-gray', usual.sub || '#64748B'], ['--l3-link', usual.accent || '#2563EB']]) {
+            for (const [name, plain] of [['--theme-text-color', usual.text || '#1E293B'], ['--theme-card-text', '#475569'], ['--color-dark-gray', usual.sub || '#64748B'], ['--l3-link', usual.accent || '#2563EB']]) {
                 const colour = tab.rule(part, name) || plain; words += 1;
                 assert.ok(ratio(tab, colour, value) >= 4.5, `${name} ${colour} on ${option} ${value} with ${JSON.stringify(more)}`);
             }
         }
     }
-    assert.ok(words > 300);
+    assert.ok(words > 400);
 });
 
 test('on a dark part the pills get a light ground, and buttons and fields keep their usual words', async () => {
