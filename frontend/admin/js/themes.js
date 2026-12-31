@@ -181,6 +181,18 @@ function levenshteinDistance(a, b) {
 
 // ==================== 21. THEME CONFIGURATION ====================
 
+// <Jun Kai start> The parts of a card on the pages of today: the strip with its title, a row or entry that answers the mouse, and
+// the open one of them. themePartCss paints them, and only in a colour that somebody picked.
+const THEME_PARTS = {
+    'card-header-background': ['.ui-card .ui-card-header', '.ui-card .fr-card-head', '.ui-card .be-card-head', '.ui-card .ai-card-head'],
+    'card-item-hover-bg': ['.ui-card .ui-table tbody tr:not(.is-open):hover td', '.ui-card .inc-sum-row:hover', '.ui-card:not(.open) > .theme-row-head:hover', '.ui-card .be-badge:not(.is-active):hover'],
+    'card-item-active-bg': ['.ui-card .ui-table tbody tr.is-open td', '.ui-card.open > .theme-row-head', '.ui-card .be-badge.is-active']
+};
+THEME_PARTS['card-item-hover-text'] = THEME_PARTS['card-item-hover-bg'];
+THEME_PARTS['card-item-active-text'] = THEME_PARTS['card-item-active-bg'];
+const themePartsOf = (page) => Object.fromEntries(Object.entries(THEME_PARTS).map(([option, parts]) => [option, { explicit: parts.map((part) => page + part) }]));
+// <Jun Kai end>
+
 const themeConfig = {
     sections: [
         { id: 'saved-themes', name: 'Saved Themes', icon: '💾', isSavedThemes: true }, 
@@ -277,9 +289,7 @@ const themeConfig = {
                         '.data-card'
                     ]
                 },
-                'card-header-background': {
-                    explicit: ['#theme-settings-page .theme-sidebar-header', '#theme-settings-page .theme-panel-header']
-                },
+                'card-header-background': themePartsOf('')['card-header-background'], // <Jun Kai/>
                 'card-border-color': {
                     explicit: [
                         '#dashboard-page .stat-card',
@@ -318,18 +328,12 @@ const themeConfig = {
                         '.card-meta'
                     ]
                 },
-                'card-item-hover-bg': {
-                    explicit: ['#theme-settings-page .theme-section-item:hover']
-                },
-                'card-item-hover-text': {
-                    explicit: ['#theme-settings-page .theme-section-item:hover']
-                },
-                'card-item-active-bg': {
-                    explicit: ['#theme-settings-page .theme-section-item.active']
-                },
-                'card-item-active-text': {
-                    explicit: ['#theme-settings-page .theme-section-item.active']
-                }
+                // <Jun Kai start>
+                'card-item-hover-bg': themePartsOf('')['card-item-hover-bg'],
+                'card-item-hover-text': themePartsOf('')['card-item-hover-text'],
+                'card-item-active-bg': themePartsOf('')['card-item-active-bg'],
+                'card-item-active-text': themePartsOf('')['card-item-active-text']
+                // <Jun Kai end>
             },
             buttons: {
                 'button-color': {
@@ -442,8 +446,8 @@ const themeConfig = {
         'dashboard-page': {
             general: {
                 'page-background': ['#dashboard-page'],
-                'primary-text': ['#dashboard-page .page-header h2'],
-                'secondary-text': ['#dashboard-page .page-header p']
+                'primary-text': ['#dashboard-page .ui-page-header h2'],
+                'secondary-text': ['#dashboard-page .ui-page-header p']
             },
             card: {
                 'card-background': [
@@ -482,8 +486,8 @@ const themeConfig = {
         'feedback-data-page': {
             general: {
                 'page-background': ['#feedback-data-page'],
-                'primary-text': ['#feedback-data-page .page-header h2'],
-                'secondary-text': ['#feedback-data-page .page-header p']
+                'primary-text': ['#feedback-data-page .ui-page-header h2'],
+                'secondary-text': ['#feedback-data-page .ui-page-header p']
             },
             card: {
                 'card-background': ['#feedback-data-page .feedback-section'],
@@ -514,8 +518,8 @@ const themeConfig = {
         'digital-tree-page': {
             general: {
                 'page-background': ['#digital-tree-page'],
-                'primary-text': ['#digital-tree-page .page-header h2'],
-                'secondary-text': ['#digital-tree-page .page-header p']
+                'primary-text': ['#digital-tree-page .ui-page-header h2'],
+                'secondary-text': ['#digital-tree-page .ui-page-header p']
             },
             card: {
                 'card-background': ['#digital-tree-page .tree-section'],
@@ -530,8 +534,8 @@ const themeConfig = {
         'overlay-page': {
             general: {
                 'page-background': ['#overlay-page'],
-                'primary-text': ['#overlay-page .page-header h2'],
-                'secondary-text': ['#overlay-page .page-header p']
+                'primary-text': ['#overlay-page .ui-page-header h2'],
+                'secondary-text': ['#overlay-page .ui-page-header p']
             },
             card: {
                 'card-background': ['#overlay-page .overlay-section'],
@@ -546,8 +550,8 @@ const themeConfig = {
         'questions-page': {
             general: {
                 'page-background': ['#questions-page'],
-                'primary-text': ['#questions-page .page-header h2'],
-                'secondary-text': ['#questions-page .page-header p']
+                'primary-text': ['#questions-page .ui-page-header h2'],
+                'secondary-text': ['#questions-page .ui-page-header p']
             },
             card: {
                 'card-background': ['#questions-page .user-section'],
@@ -562,8 +566,8 @@ const themeConfig = {
         'users-page': {
             general: {
                 'page-background': ['#users-page'],
-                'primary-text': ['#users-page .page-header h2'],
-                'secondary-text': ['#users-page .page-header p']
+                'primary-text': ['#users-page .ui-page-header h2'],
+                'secondary-text': ['#users-page .ui-page-header p']
             },
             card: {
                 'card-background': ['#users-page .user-section'],
@@ -578,8 +582,8 @@ const themeConfig = {
         'vip-page': {
             general: {
                 'page-background': ['#vip-page'],
-                'primary-text': ['#vip-page .page-header h2'],
-                'secondary-text': ['#vip-page .page-header p']
+                'primary-text': ['#vip-page .ui-page-header h2'],
+                'secondary-text': ['#vip-page .ui-page-header p']
             },
             card: {
                 'card-background': ['#vip-page .vip-card'],
@@ -616,8 +620,8 @@ const themeConfig = {
         'form-management-page': {
             general: {
                 'page-background': ['#form-management-page'],
-                'primary-text': ['#form-management-page .page-header h2'],
-                'secondary-text': ['#form-management-page .page-header p']
+                'primary-text': ['#form-management-page .ui-page-header h2'],
+                'secondary-text': ['#form-management-page .ui-page-header p']
             },
             card: {
                 'card-background': ['#form-management-page .overlay-section', '#form-management-page .user-section'],
@@ -633,8 +637,8 @@ const themeConfig = {
         'archive-page': {
             general: {
                 'page-background': ['#archive-page'],
-                'primary-text': ['#archive-page .page-header h2'],
-                'secondary-text': ['#archive-page .page-header p']
+                'primary-text': ['#archive-page .ui-page-header h2'],
+                'secondary-text': ['#archive-page .ui-page-header p']
             },
             card: {
                 'card-background': ['#archive-page .feedback-section'],
@@ -665,8 +669,8 @@ const themeConfig = {
         'audit-page': {
             general: {
                 'page-background': ['#audit-page'],
-                'primary-text': ['#audit-page .page-header h2'],
-                'secondary-text': ['#audit-page .page-header p']
+                'primary-text': ['#audit-page .ui-page-header h2'],
+                'secondary-text': ['#audit-page .ui-page-header p']
             },
             card: {
                 'card-background': ['#audit-page .audit-section'],
@@ -689,8 +693,8 @@ const themeConfig = {
             },
             general: {
                 'page-background': ['#data-export-page'],
-                'primary-text': ['#data-export-page .page-header h2'],
-                'secondary-text': ['#data-export-page .page-header p', '#data-export-page .panel-subtitle']
+                'primary-text': ['#data-export-page .ui-page-header h2'],
+                'secondary-text': ['#data-export-page .ui-page-header p', '#data-export-page .panel-subtitle']
             },
             card: {
                 'card-background': [
@@ -721,8 +725,8 @@ const themeConfig = {
         'timer-countdown-page': {
             general: {
                 'page-background': ['#timer-countdown-page'],
-                'primary-text': ['#timer-countdown-page .page-header h2'],
-                'secondary-text': ['#timer-countdown-page .page-header p']
+                'primary-text': ['#timer-countdown-page .ui-page-header h2'],
+                'secondary-text': ['#timer-countdown-page .ui-page-header p']
             },
             card: {
                 'card-background': ['#timer-countdown-page .timer-countdown-section'],
@@ -738,8 +742,8 @@ const themeConfig = {
         'server-schedule-page': {
             general: {
                 'page-background': ['#server-schedule-page'],
-                'primary-text': ['#server-schedule-page .page-header h2'],
-                'secondary-text': ['#server-schedule-page .page-header p']
+                'primary-text': ['#server-schedule-page .ui-page-header h2'],
+                'secondary-text': ['#server-schedule-page .ui-page-header p']
             },
             card: {
                 'card-background': ['#server-schedule-page .schedule-section'],
@@ -752,24 +756,19 @@ const themeConfig = {
             }
         },
         
-        // <Jun Kai/> Style & Theme B: these keys still name the old classes, like the other redesigned pages, so they match
-        // nothing and the new cards keep the kit colours (and dark mode) until the theme is mapped onto the kit. The three
+        // <Jun Kai/> Style & Theme B: the card and button keys still name the old classes, like the other redesigned pages: the
+        // colours reach the cards through the kit's variables (themeKitLight), and the card parts are listed above. The three
         // old classes that the new page reuses (.theme-settings-form, .theme-group-title, .theme-preview) were taken out
         // here and in the overall lists, so a dark card colour never paints the editor behind its dark text
         'theme-settings-page': {
             general: {
                 'page-background': ['#theme-settings-page'],
-                'primary-text': ['#theme-settings-page .page-header h2'],
-                'secondary-text': ['#theme-settings-page .page-header p']
+                'primary-text': ['#theme-settings-page .ui-page-header h2'],
+                'secondary-text': ['#theme-settings-page .ui-page-header p']
             },
             card: {
-                'card-header-background': ['#theme-settings-page .theme-sidebar-header', '#theme-settings-page .theme-panel-header'],
+                ...themePartsOf('#theme-settings-page '), // <Jun Kai/> its cards and rows, as on every other page
                 'card-background': ['#theme-settings-page .theme-section-list', '#theme-settings-page .preview-card'],
-                'card-item-hover-bg': ['#theme-settings-page .theme-section-item:hover'],
-                'card-item-hover-text': ['#theme-settings-page .theme-section-item:hover'],
-                'card-item-active-bg': ['#theme-settings-page .theme-section-item.active'],
-                'card-item-active-text': ['#theme-settings-page .theme-section-item.active'],
-                'card-item-active': ['#theme-settings-page .theme-section-item.active'],
                 'card-primary-text': ['#theme-settings-page .theme-sidebar-header h3', '#theme-settings-page .preview-card h5', '#theme-settings-page .theme-panel-header h3'],
                 'card-secondary-text': [
                     '#theme-settings-page .preview-card p',
@@ -823,15 +822,15 @@ const themeConfig = {
         ],
         card: [
             { id: 'card-background', label: 'Card Background', default: '#ffffff', description: 'Background for cards and panels' },
-            { id: 'card-header-background', label: 'Card Header Background', default: '#f8fafc', description: 'Background for card headers' },
+            { id: 'card-header-background', label: 'Card Header Background', default: '#ffffff', /* <Jun Kai/> as the card */ description: 'Background for card headers' },
             { id: 'card-border-color', label: 'Card Border', default: '#e2e8f0', description: 'Border color for cards' },
             { id: 'card-primary-text', label: 'Card Primary Text', default: '#1e293b', description: 'Card titles and headings' },
             { id: 'card-secondary-text', label: 'Card Body Text', default: '#64748b', description: 'Card descriptions and labels' },
             { id: 'card-third-text', label: 'Card Tertiary Text', default: '#94a3b8', description: 'Card hints and helper text' },
-            { id: 'card-item-hover-bg', label: 'Card Item Hover Background', default: '#f1f5f9', description: 'Hover background for card items' },
-            { id: 'card-item-hover-text', label: 'Card Item Hover Text', default: '#64748b', description: 'Hover text color for card items' },
-            { id: 'card-item-active-bg', label: 'Card Item Active Background', default: '#ede9fe', description: 'Active state background for card items' },
-            { id: 'card-item-active-text', label: 'Card Item Active Text', default: '#7c3aed', description: 'Active state text color for card items' }
+            { id: 'card-item-hover-bg', label: 'Card Item Hover Background', default: '#fafbfc', /* <Jun Kai/> these four: as the lists look */ description: 'Hover background for card items' },
+            { id: 'card-item-hover-text', label: 'Card Item Hover Text', default: '#1e293b', description: 'Hover text color for card items' },
+            { id: 'card-item-active-bg', label: 'Card Item Active Background', default: '#eef3fd', description: 'Active state background for card items' },
+            { id: 'card-item-active-text', label: 'Card Item Active Text', default: '#1e293b', description: 'Active state text color for card items' }
         ],
             
         buttons: [
@@ -966,6 +965,7 @@ function loadThemeSettings() {
     if (saved) migrateOldColors();
     loadIndividualPageSettings();
     for (const id of ['global', 'admin-dashboard']) themeAdoptGlassFrame(themeSettings[id] && themeSettings[id].colors);
+    for (const one of Object.values(themeSettings)) themeAdoptParts(one && one.colors);
     themeRead = JSON.stringify(themeSettings);
     return Boolean(saved); // false: nothing there that can be used, so these are the default colours
 }
@@ -1003,7 +1003,9 @@ async function themeInUse() {
 function themeHasOwnOnTop(theme) {
     const note = themeNote(), kept = (JSON.parse(themeRead).global || {}).colors || {};
     if (!theme.is_active || !note || !note.own || note.theme !== theme.id) return false;
-    return Object.entries(((theme.theme_data || {}).global || {}).colors || {}).some(([key, value]) => !themeSameColor(kept[key], value));
+    const its = { ...((theme.theme_data || {}).global || {}).colors };
+    themeAdoptParts(its); // as the kept ones were when they were read
+    return Object.entries(its).some(([key, value]) => !themeSameColor(kept[key], value));
 }
 // <Jun Kai end>
 
@@ -1086,6 +1088,21 @@ function themeAdoptGlassFrame(colors) {
     // the page colour under the wash moves with it, when it is still the old white
     if (themeSameColor(colors['page-background'], THEME_OLD_PAGE)) colors['page-background'] = THEME_GLASS_PAGE;
 }
+
+// The five colours of the card parts changed nothing until they were mapped onto the cards of today. A set from before holds their
+// old defaults, and a header colour that came along with the page colour. Nobody picked those, so they become the defaults of now.
+// The old backgrounds are no colour that the page offers. The old hover text (Gray) and the dark header colour (Forest) are, so they
+// only go when an old default beside them shows that the set is from before.
+function themeAdoptParts(colors) {
+    if (!colors) return;
+    const now = getCustomDefaultColors(), is = (key, ...old) => old.some((value) => themeSameColor(colors[key], value));
+    const oldHover = is('card-item-hover-bg', '#f1f5f9'), oldActive = is('card-item-active-bg', '#ede9fe'), oldText = is('card-item-active-text', '#7c3aed', '#0a1e81');
+    if (is('card-header-background', '#f8fafc') || ((oldHover || oldActive || oldText) && is('card-header-background', '#052e1b'))) colors['card-header-background'] = now['card-header-background'];
+    if (oldHover && is('card-item-hover-text', '#64748b')) colors['card-item-hover-text'] = now['card-item-hover-text'];
+    if (oldHover) colors['card-item-hover-bg'] = now['card-item-hover-bg'];
+    if (oldActive) colors['card-item-active-bg'] = now['card-item-active-bg'];
+    if (oldText) colors['card-item-active-text'] = now['card-item-active-text']; // the second is what migrateOldColors made of the first
+}
 // <Jun Kai end>
 
 // Custom default theme - modify these colors to your preference
@@ -1108,10 +1125,12 @@ function getCustomDefaultColors() {
         'card-primary-text': '#000000ff',          // Black card primary text
         'card-secondary-text': '#000000ff',        // Black card secondary text
         'card-third-text': '#808080',              // Gray card tertiary text
-        'card-item-hover-bg': '#f1f5f9',           // Light blue-gray hover background
-        'card-item-hover-text': '#64748b',         // Gray hover text
-        'card-item-active-bg': '#ede9fe',          // Light purple active background
-        'card-item-active-text': '#7c3aed',        // Purple active text
+        // <Jun Kai start> the look of the lists today: the row under the mouse and the open row
+        'card-item-hover-bg': '#fafbfc',
+        'card-item-hover-text': '#1e293b',
+        'card-item-active-bg': '#eef3fd',
+        'card-item-active-text': '#1e293b',
+        // <Jun Kai end>
         
         // ==================== BUTTON COLORS ====================
         'button-color': '#ffffffff',               // White button background
@@ -1550,9 +1569,13 @@ function getPresetOptionsForColor(option, currentColor) {
         value: normalizeThemeColor(preset.value)
     }));
 
+
     if (normalizedCurrent && !presets.some(preset => preset.value === normalizedCurrent)) {
         presets.unshift({ label: 'Current', value: normalizedCurrent });
     }
+    // <Jun Kai/> the way back to the look without a colour of its own
+    const usual = normalizeThemeColor(option.default);
+    if (THEME_PARTS[option.id] && !presets.some(preset => preset.value === usual)) presets.unshift({ label: 'Default', value: usual });
 
     return presets;
 }
@@ -1677,6 +1700,53 @@ function themeKitLight(colors, scope) {
     return css;
 }
 
+// The head of a card, the row under the mouse and the open row: the picked background, and words that can be read on it (4.5:1). A
+// row text that was picked is used when it can be read there, and themeTextHint says when it cannot. null: nothing to paint
+const THEME_PART_TEXTS = { 'card-item-hover-bg': 'card-item-hover-text', 'card-item-active-bg': 'card-item-active-text' };
+function themePart(colors, option) {
+    const kit = themeKitColours(colors), fill = themeChosen(colors, option), own = themeChosen(colors, THEME_PART_TEXTS[option]);
+    const usual = option === 'card-item-active-bg' ? themeMixHex(kit.card || THEME_KIT.card, kit.accent || '#2563EB', 0.08) : getCustomDefaultColors()[option];
+    const under = fill || usual, low = own ? themeContrast(own, under) : 21, text = own && low >= 4.5 ? own : null;
+    const paint = Boolean(fill || text);
+    // the usual words stay when they can be read, otherwise the nearest shade that can
+    const shade = (color, goal) => (themeContrast(color, under) >= 4.5 ? null : themeShade(color, [under], goal));
+    return { low, paint, fill, text: text || shade(kit.text || THEME_KIT.text, 7), sub: text || shade(kit.sub || THEME_KIT.muted, 5), link: shade(kit.accent || '#2563EB', 5), warn: Boolean(shade('#B91C1C', 5) || shade('#92400E', 5)), kit };
+}
+
+// the colours that the parts use on a page: the overall ones, with those on top that the row of this page offers and that were picked there
+function themePartColors(sectionId) {
+    const overall = (themeSettings.global && themeSettings.global.colors) || {}, own = themeSettings[sectionId];
+    const offers = 'card-header-background' in ((themeConfig.selectorMapping[sectionId] || {}).card || {});
+    if (sectionId === 'global' || !offers || !own || own.useGlobal !== false) return overall;
+    return { ...overall, ...Object.fromEntries(Object.entries(own.colors).filter(([key]) => themeChosen(own.colors, key))) };
+}
+
+// Buttons, fields and tags stand on a light ground of their own, so they keep the usual words
+const THEME_PART_KEEPS = '.ui-btn:not(.ui-btn-icon), .ui-info, .hw-segment, .ui-input, .ui-select, .ui-thumb, .ui-code';
+function themePartCss(colors, scope) {
+    let css = '';
+    for (const option of ['card-header-background', 'card-item-hover-bg', 'card-item-active-bg']) {
+        const look = themePart(colors, option), parts = THEME_PARTS[option].map((part) => scope + part);
+        if (!look.paint) continue;
+        const set = (selectors, lines) => { css += `${selectors} { ${lines.join('; ')}; }\n`; };
+        const lines = look.fill ? [`background: ${look.fill} !important`] : [];
+        if (look.text) lines.push(`color: ${look.text}`, `--theme-text-color: ${look.text}`, `--theme-card-text: ${look.text}`);
+        if (look.sub) lines.push(`--color-dark-gray: ${look.sub}`, `--color-muted: ${look.sub}`);
+        if (look.link) lines.push(`--l3-link: ${look.link}`, `--l3-focus: ${look.link}`);
+        set(parts.join(', '), lines);
+        // the card is rounded, and so is the strip at its top
+        if (option === 'card-header-background') set(parts.map((part) => part + ':first-child').join(', '), ['border-radius: 17px 17px 0 0']);
+        const inside = (what) => `:is(${parts.join(', ')}) :is(${what})`;
+        if (look.text || look.sub) set(inside(THEME_PART_KEEPS), [`--theme-text-color: ${look.kit.text || THEME_KIT.text}`, `--color-dark-gray: ${look.kit.sub || '#475569'}`, `--color-muted: ${look.kit.sub || '#5C6A80'}`]);
+        // the pills let the ground shine through, so on a dark one they get a light ground; red and brown words take the colour of the row
+        if (look.warn) {
+            set(inside('.ui-pill'), ['background-image: linear-gradient(rgb(255 255 255 / 0.93) 0 0)']);
+            set(inside('.is-error, .users-no-email'), ['color: inherit']);
+        }
+    }
+    return css;
+}
+
 // dark mode: only the accent
 function themeKitDark(colors, scope) {
     const button = themeChosen(colors, 'button-color');
@@ -1760,6 +1830,11 @@ function themeFrameCss() {
 
 // the line under a picked text colour that cannot be read where it stands, or ''
 function themeTextHint(sectionId, option) {
+    const part = Object.keys(THEME_PART_TEXTS).find((key) => THEME_PART_TEXTS[key] === option);
+    if (part) {
+        const { low } = themePart(themePartColors(sectionId), part);
+        return low < 4.5 ? `This cannot be read on the ${part === 'card-item-hover-bg' ? 'hover' : 'active'} background (${(Math.floor(low * 10) / 10).toFixed(1)} to 1, 4.5 is needed), so the row shows a colour that can.` : '';
+    }
     if (sectionId !== 'global' && sectionId !== 'admin-dashboard') return '';
     const elsewhere = sectionId === 'global' && (themeSettings['admin-dashboard'] || {}).useGlobal === false; // the menu, the top bar and Logout have colours of their own
     const colors = themeEffectiveColors(sectionId), ratio = (low) => `${(Math.floor(low * 10) / 10).toFixed(1)} to 1, 4.5 is needed`;
@@ -1778,11 +1853,10 @@ function applyBackgroundCompanionColors(sectionId, backgroundColor) {
     if (!themeSettings[sectionId]?.colors) return;
 
     const colors = themeSettings[sectionId].colors;
-    const companion = isDarkThemeColor(backgroundColor) ? {
+    const companion = isDarkThemeColor(backgroundColor) ? { // <Jun Kai/> neither set holds a card header colour: without one it looks as the card
         'primary-text': '#FFFFFF',
         'secondary-text': '#D1FAE5',
         'card-background': '#083B3A',
-        'card-header-background': '#052E1B',
         'card-border-color': '#0F766E',
         'card-primary-text': '#FFFFFF',
         'card-secondary-text': '#D1FAE5',
@@ -1793,7 +1867,6 @@ function applyBackgroundCompanionColors(sectionId, backgroundColor) {
         'primary-text': '#000000',
         'secondary-text': '#64748B',
         'card-background': '#FFFFFF',
-        'card-header-background': '#F8FAFC',
         'card-border-color': '#E2E8F0',
         'card-primary-text': '#000000',
         'card-secondary-text': '#334155',
@@ -1814,7 +1887,8 @@ function createColorControl(option, sectionId, isDisabled) {
     const currentColor = themeSafeColor(normalizeThemeColor(themeSettings[sectionId]?.colors[option.id] || option.default), normalizeThemeColor(option.default)); // <Jun Kai/>
     
     const hint = themeTextHint(sectionId, option.id); // <Jun Kai/>
-    const about = [option.description, themeNotInPreview(sectionId, option) && 'Not in the preview.'].filter(Boolean).join('. '); // <Jun Kai/>
+    const note = document.documentElement.dataset.theme !== 'dark' ? themeNotInPreview(sectionId, option) && 'Not in the preview.' : option.id !== 'button-color' && 'Shows in light mode only.'; // <Jun Kai/>
+    const about = [option.description, note].filter(Boolean).join('. '); // <Jun Kai/>
     const selectors = getSelectorsForOption(sectionId, option.id);
     const selectorCount = selectors.length;
     
@@ -2004,7 +2078,7 @@ function updatePreview(sectionId) {
     if (document.documentElement.dataset.theme === 'dark') {
         Object.assign(look, { '--preview-bg': '#0B1120', '--preview-header-bg': '#0F172A', '--preview-header-text': '#F1F5F9', '--preview-nav-bg': '#0F172A',
             '--preview-nav-text': '#CBD5E1', '--preview-card-bg': THEME_KIT.darkCard, '--preview-border': '#263244', '--preview-heading': '#E5E7EB',
-            '--preview-text': '#A7B4C4', '--preview-sub': '#A7B4C4', '--preview-title': '#F1F5F9', '--preview-btn-bg': '#2563EB', '--preview-btn-text': '#FFFFFF' });
+            '--preview-text': '#A7B4C4', '--preview-sub': '#A7B4C4', '--preview-title': '#F1F5F9', '--preview-btn-bg': '#2563EB', '--preview-btn-text': '#FFFFFF' }, THEME_PREVIEW_PLAIN);
         const button = themeChosen(themeEffectiveColors(sectionId), 'button-color');
         const fill = button ? themeReadable(button, ['#FFFFFF'], 4.5, '#000000') : null;
         if (fill && themeContrast(fill, THEME_KIT.darkCard) >= 3) look['--preview-btn-bg'] = fill;
@@ -2013,7 +2087,10 @@ function updatePreview(sectionId) {
     // <Jun Kai end>
 }
 
-// <Jun Kai start> the colours of the sample in light mode: a small page with header, sidebar and a card, as this row makes it
+// <Jun Kai start> the parts of a card in the sample show only with a colour that was picked for them
+const THEME_PREVIEW_PLAIN = { '--preview-head-pad': '0px', '--preview-head-bg': 'transparent', '--preview-head-text': 'var(--preview-heading)', '--preview-hover': 'none', '--preview-active': 'none' };
+
+// the colours of the sample in light mode: a small page with header, sidebar and a card, as this row makes it
 function themePreviewColours(sectionId) {
     const look = {};
     const colors = themeEffectiveColors(sectionId);
@@ -2029,11 +2106,25 @@ function themePreviewColours(sectionId) {
     set('--preview-text', kit.sub, THEME_KIT.muted);
     set('--preview-btn-bg', kit.accent, '#2563EB');
     set('--preview-btn-text', kit.onAccent, '#FFFFFF');
+    Object.assign(look, THEME_PREVIEW_PLAIN);
+    const parts = themePartColors(sectionId), head = themePart(parts, 'card-header-background');
+    if (head.paint) {
+        Object.assign(look, { '--preview-head-pad': '10px', '--preview-head-bg': head.fill });
+        set('--preview-head-text', head.text, look['--preview-heading']);
+    }
+    for (const name of ['hover', 'active']) {
+        const row = themePart(parts, `card-item-${name}-bg`);
+        if (!row.paint) continue;
+        look[`--preview-${name}`] = 'block';
+        set(`--preview-${name}-bg`, row.fill, themeConfig.colorOptions.card.find((one) => one.id === `card-item-${name}-bg`).default);
+        set(`--preview-${name}-text`, row.text, look['--preview-heading']);
+    }
     // the title and the line below it outside the card: the theme's text colours when they read on the page colour, as on the real
-    // pages. The line is that of the overall theme: the Secondary Text of one page does not reach the head of most pages
+    // pages. The line of a page without a colour of its own is that of the overall theme
     const onPage = (option, from) => { const text = themeChosen(from, option); return text && themeContrast(text, themeHex(from['page-background']) || '#F3F6FA') >= 4.5 ? text : null; };
     set('--preview-title', onPage('primary-text', colors), THEME_KIT.text);
-    set('--preview-sub', onPage('secondary-text', themeEffectiveColors('global')), THEME_KIT.muted);
+    const overall = themeOverallText('secondary-text', themeHex(colors['page-background'])) && onPage('secondary-text', themeEffectiveColors('global'));
+    set('--preview-sub', onPage('secondary-text', colors) || overall, THEME_KIT.muted);
     set('--preview-header-bg', themePanel(frame, 'admin-header-bg').spots[0], '#FFFFFF');
     set('--preview-header-text', themePanelText(frame, 'primary-header-text').color, '#1E293B');
     set('--preview-nav-bg', themePanel(frame, 'navbar-background').spots[0], '#FFFFFF');
@@ -2061,6 +2152,7 @@ function themeNotInPreview(sectionId, option) {
 // <Jun Kai/> the preview follows a Light / Dark switch right away (colorScheme.js sends admin-color-scheme)
 window.addEventListener('admin-color-scheme', () => {
     if (document.getElementById('theme-preview') && typeof currentSection !== 'undefined') updatePreview(currentSection);
+    if (document.getElementById('theme-settings-form')?.children.length) renderThemeControls(currentSection); // <Jun Kai/> the notes say what counts in this mode
     const previewFor = document.getElementById('theme-preview-for');
     const section = typeof currentSection !== 'undefined' && themeConfig.sections.find((s) => s.id === currentSection);
     if (previewFor && section) previewFor.textContent = themePreviewCaption(section.name);
@@ -2071,6 +2163,13 @@ function themePreviewCaption(name) {
     return document.documentElement.dataset.theme === 'dark'
         ? `${name}. In dark mode only the button colour shows here. Switch to light mode to see more of the colours.`
         : `${name}. Changes show here before you save. Fields marked "Not in the preview" do not. Colours that are hard to read can be left out.`;
+}
+
+// <Jun Kai/> the overall text colour that shows in the head of a page, when it can be read on the overall page colour and on the one of
+// this page too; otherwise null
+function themeOverallText(option, page) {
+    const colors = (themeSettings.global && themeSettings.global.colors) || {}, text = colors[option];
+    return text && [colors['page-background'], page].every((under) => !under || themeContrast(text, under) >= 4.5) ? text : null;
 }
 
 // Apply theme settings to the actual page using CSS selectors
@@ -2107,6 +2206,7 @@ function applyThemeSettings() {
                 const selectors = expandSelectorPatterns(config);
                 const color = colors[optionId];
                 
+                if (THEME_PARTS[optionId]) return; // <Jun Kai/> themePartCss paints them, and only in a picked colour
                 if (!color || !selectors || selectors.length === 0) return;
 
                 let cssProperty = 'color';
@@ -2121,7 +2221,10 @@ function applyThemeSettings() {
                 }
                 // a page text colour that cannot be read on the page colour (below 4.5:1, like the old default grey
                 // #959595 on white) is left out, so the page keeps its own readable colour
-                if ((optionId === 'primary-text' || optionId === 'secondary-text') && colors['page-background'] && themeContrast(cssValue, colors['page-background']) < 4.5) return;
+                if ((optionId === 'primary-text' || optionId === 'secondary-text') && colors['page-background'] && themeContrast(cssValue, colors['page-background']) < 4.5) {
+                    if (section.isGlobal || useGlobal || themeOverallText(optionId, colors['page-background'])) return;
+                    cssValue = optionId === 'primary-text' ? 'var(--theme-text-color)' : 'var(--color-dark-gray)'; // nor can the overall one, on the colour of this page
+                }
                 if (optionId === 'page-background') {
                     if (section.isGlobal) {
                         css += `:root { --l3-page-tint: ${cssValue}; }\n`; // <Jun Kai/> the preview takes its colours from updatePreview
@@ -2198,7 +2301,7 @@ function applyThemeSettings() {
     // old-style page keeps its selector lists above); dark mode's accent goes into its own stylesheet, cleared when empty
     let dark = '';
     const globalColors = themeSettings.global && themeSettings.global.colors;
-    css += themeKitLight(globalColors, ':root');
+    css += themeKitLight(globalColors, ':root') + themePartCss(globalColors, '');
     dark += themeKitDark(globalColors, ':root');
     themeConfig.sections.forEach((section) => {
         if (section.isGlobal || section.isSavedThemes || section.id === 'admin-dashboard') return;
@@ -2207,6 +2310,8 @@ function applyThemeSettings() {
         const page = document.getElementById(section.id);
         if (!page || !page.querySelector('.ui-card')) return;
         css += themeKitLight(own.colors, '#' + section.id);
+        const parts = themePartColors(section.id);
+        if (parts !== globalColors) css += themePartCss(parts, '#' + section.id + ' ');
         dark += themeKitDark(own.colors, '#' + section.id);
     });
     let darkEl = document.getElementById('dynamic-theme-dark-accent');
@@ -2660,6 +2765,7 @@ function applyThemeData(themeData, themeId = null) {
     }
     themeTakeKept();
     themeSettings.global = { useGlobal: false, colors: { ...getDefaultThemeSettings().global.colors, ...themeData.global.colors } };
+    themeAdoptParts(themeSettings.global.colors);
     themeKeep({ theme: themeId, own: false });
     applyThemeSettings();
 }

@@ -1,0 +1,195 @@
+// Owner: Role 3, Jun Kai.
+// <Jun Kai start>
+// Style & Theme: the five colours of the card parts (the head of a card, the row under the mouse, the open row) and the head of a
+// page with colours of its own reach the pages of today. A set of colours from before this worked still changes nothing.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { server, open } = require('./helpers/themePage');
+
+const ADMIN = path.join(__dirname, '../../frontend/admin');
+const html = fs.readFileSync(path.join(ADMIN, 'admin.html'), 'utf8');
+const pageCode = html + fs.readdirSync(path.join(ADMIN, 'js')).filter((name) => name.endsWith('.js')).map((name) => fs.readFileSync(path.join(ADMIN, 'js', name), 'utf8')).join('\n').replace(/const THEME_PARTS = \{[^]*?\n\};/, '');
+const HEAD = '.ui-card .ui-card-header', HOVER = '.ui-card .ui-table tbody tr:not(.is-open):hover td', OPEN = '.ui-card .ui-table tbody tr.is-open td';
+const NOW = { 'card-header-background': '#FFFFFFFF', 'card-item-hover-bg': '#FAFBFC', 'card-item-hover-text': '#1E293B', 'card-item-active-bg': '#EEF3FD', 'card-item-active-text': '#1E293B' };
+
+const fresh = async () => { const tab = await open(new Map(), server()); tab.run('applyThemeSettings()'); return tab; };
+const partsOf = (tab, option) => [...tab.run(`THEME_PARTS['${option}']`)];
+const swatches = (tab, option) => [...tab.run(`getThemeColorPresets({ id: '${option}' }).map((one) => one.value)`)];
+const put = (tab, colours, section = 'global') => { for (const [option, value] of Object.entries(colours)) tab.pick(option, value, section); tab.run('applyThemeSettings()'); };
+const ratio = (tab, a, b) => tab.run(`themeContrast('${a}', '${b}')`);
+const painted = (tab) => Object.keys(NOW).flatMap((option) => partsOf(tab, option)).filter((part) => ['background', 'color'].some((one) => tab.rule(part, one) !== undefined || tab.rule(`#theme-settings-page ${part}`, one) !== undefined));
+const hint = (tab, option, row = 'global') => tab.run(`themeTextHint('${row}', '${option}')`);
+
+test('an account that picked nothing gets no rule for the parts of a card', async () => {
+    const tab = await fresh();
+    assert.deepEqual(painted(tab), []);
+    for (const [option, value] of Object.entries(NOW)) assert.equal(tab.colour(option), value);
+});
+
+test('each of the three backgrounds paints every part it stands for, in every colour the page offers', async () => {
+    const tab = await fresh();
+    for (const option of ['card-header-background', 'card-item-hover-bg', 'card-item-active-bg']) {
+        const parts = partsOf(tab, option), offered = swatches(tab, option);
+        assert.ok(parts.length >= 3 && offered.length >= 8);
+        for (const value of offered) {
+            put(tab, { [option]: value });
+            for (const part of parts) assert.equal(tab.rule(part, 'background'), value, `${option} ${value} on ${part}`);
+        }
+        put(tab, { [option]: NOW[option].slice(0, 7) }); // the way back, which the field offers as its first colour
+        assert.deepEqual(painted(tab), []);
+        assert.equal(tab.run(`getPresetOptionsForColor(themeConfig.colorOptions.card.find((one) => one.id === '${option}'), '#2563EB')[0].value`), NOW[option].slice(0, 7));
+    }
+});
+
+test('the parts are there: every class of the lists is used by a page', async () => {
+    const tab = await fresh();
+    const names = new Set(Object.keys(NOW).flatMap((option) => partsOf(tab, option)).flatMap((part) => part.replace(/:not\([^)]*\)/g, '').match(/\.[a-z-]+/g)).map((name) => name.slice(1)));
+    assert.ok(names.size >= 9);
+    assert.doesNotMatch(pageCode, /const THEME_PARTS = /);
+    for (const name of names) assert.ok(new RegExp(`['"\` ]${name}['"\` $]`).test(pageCode), name);
+});
+
+test('the words on a painted part can be read, whatever else is picked', async () => {
+    let words = 0;
+    for (const more of [{}, { 'button-color': '#D97706' }, { 'card-background': '#EFF6FF', 'card-primary-text': '#166534', 'card-secondary-text': '#64748B' }, { 'page-background': '#0F172A' }]) {
+        const tab = await fresh();
+        put(tab, more);
+        for (const [option, part] of [['card-header-background', HEAD], ['card-item-hover-bg', HOVER], ['card-item-active-bg', OPEN]]) for (const value of [...swatches(tab, option), '#808080', '#7A1FA2']) {
+            put(tab, { [option]: value });
+            const usual = tab.run('themeKitColours(themeSettings.global.colors)');
+            for (const [name, plain] of [['--theme-text-color', usual.text || '#1E293B'], ['--color-dark-gray', usual.sub || '#64748B'], ['--l3-link', usual.accent || '#2563EB']]) {
+                const colour = tab.rule(part, name) || plain; words += 1;
+                assert.ok(ratio(tab, colour, value) >= 4.5, `${name} ${colour} on ${option} ${value} with ${JSON.stringify(more)}`);
+            }
+        }
+    }
+    assert.ok(words > 300);
+});
+
+test('on a dark part the pills get a light ground, and buttons and fields keep their usual words', async () => {
+    const tab = await fresh(), sheet = () => tab.run('themePartCss(themeSettings.global.colors, "")');
+    put(tab, { 'card-header-background': '#0F172A' });
+    assert.match(sheet(), /:is\(\.ui-pill\) \{ background-image: linear-gradient\(rgb\(255 255 255 \/ 0\.93\) 0 0\); \}/);
+    assert.match(sheet(), /:is\(\.is-error, \.users-no-email\) \{ color: inherit; \}/);
+    assert.match(sheet(), /:is\(\.ui-btn:not\(\.ui-btn-icon\), \.ui-info, [^)]*\) \{ --theme-text-color: #1E293B; --color-dark-gray: #475569; --color-muted: #5C6A80; \}/);
+    assert.equal(tab.rule(`${HEAD}:first-child`, 'border-radius'), '17px 17px 0 0');
+    put(tab, { 'card-header-background': '#F0FDF4' });
+    assert.doesNotMatch(sheet(), /ui-pill|ui-btn/);
+    assert.equal(tab.rule(HEAD, '--theme-text-color'), undefined, 'the usual words stay where they can be read');
+});
+
+test('a picked row text is used where it can be read; where it cannot, the row shows another colour and the field says so', async () => {
+    for (const [text, ground, part, word] of [['card-item-hover-text', 'card-item-hover-bg', HOVER, 'hover'], ['card-item-active-text', 'card-item-active-bg', OPEN, 'active']]) {
+        const tab = await fresh();
+        put(tab, { [text]: '#166534' });
+        assert.deepEqual([tab.rule(part, 'color'), tab.rule(part, '--color-dark-gray'), tab.rule(part, 'background'), hint(tab, text)], ['#166534', '#166534', undefined, '']);
+        put(tab, { [ground]: '#0F172A' });
+        assert.ok(ratio(tab, tab.rule(part, 'color'), '#0F172A') >= 4.5);
+        assert.equal(hint(tab, text), `This cannot be read on the ${word} background (2.5 to 1, 4.5 is needed), so the row shows a colour that can.`);
+        assert.equal(hint(tab, ground), '');
+        const alone = await fresh(); // a text that cannot be read on the look of today paints nothing
+        put(alone, { [text]: '#FEF3C7' });
+        assert.deepEqual(painted(alone), []);
+        assert.match(hint(alone, text), /^This cannot be read on the /);
+    }
+});
+
+test('the row under the mouse and the open row stay apart', async () => {
+    const tab = await fresh();
+    for (const part of partsOf(tab, 'card-item-hover-bg')) assert.ok(part.includes(':hover') && (part.includes(':not(') || part.includes('.inc-sum-row')), part);
+    put(tab, { 'card-item-hover-bg': '#EFF6FF' });
+    assert.equal(tab.rule(OPEN, 'background'), undefined);
+});
+
+test('Style & Theme with colours of its own: a part it did not pick is the overall one', async () => {
+    const tab = await fresh(), own = (part) => `#theme-settings-page ${part}`;
+    for (const id of ['theme-settings-page', 'users-page']) tab.show(id, { querySelector: () => ({}) }); // both have cards
+    put(tab, { 'card-header-background': '#0F766E' });
+    tab.run("themeSettings['theme-settings-page'].useGlobal = false");
+    put(tab, { 'card-item-hover-bg': '#EFF6FF' }, 'theme-settings-page');
+    assert.deepEqual([tab.rule(own(HOVER), 'background'), tab.rule(HOVER, 'background'), tab.rule(HEAD, 'background'), tab.rule(own(HEAD), 'background')], ['#EFF6FF', undefined, '#0F766E', '#0F766E']);
+    // a page whose row does not offer them has the overall ones, also when it once took over a copy of all colours
+    tab.run("themeSettings['users-page'].useGlobal = false; themeSettings['users-page'].colors['card-header-background'] = '#B91C1C'; applyThemeSettings()");
+    assert.equal(tab.rule(`#users-page ${HEAD}`, 'background'), undefined);
+});
+
+test('the head of every page with colours of its own shows them', async () => {
+    const tab = await fresh();
+    const pages = [...tab.run("Object.entries(themeConfig.selectorMapping).filter(([id, own]) => id !== 'global' && own.general && own.general['page-background']).map(([id]) => id)")];
+    assert.equal(pages.length, 15);
+    assert.ok(html.includes('<div id="vip-page" class="page" aria-hidden="true"></div>')); // empty: the VIPs are a card on Tree Leaves now
+    for (const id of pages.filter((one) => one !== 'vip-page')) {
+        const at = html.search(new RegExp(`<div id="${id}" class="page[" ]`));
+        assert.match(html.slice(at, at + 1600), /<div class="ui-page-header[" ]/, id);
+        tab.run(`themeSettings['${id}'].useGlobal = false`);
+        put(tab, { 'primary-text': '#166534', 'secondary-text': '#1E293B' }, id);
+        assert.deepEqual([tab.rule(`#${id} .ui-page-header h2`, 'color'), tab.rule(`#${id} .ui-page-header p`, 'color')], ['#166534', '#1E293B'], id);
+    }
+});
+
+test('a head colour that cannot be read is left out: the overall one shows when it can be read there, otherwise the usual grey', async () => {
+    const tab = await fresh(), line = '#users-page .ui-page-header p';
+    tab.run("themeSettings['users-page'].useGlobal = false");
+    put(tab, {});
+    assert.equal(tab.rule(line, 'color'), 'var(--color-dark-gray)', 'the look without any colour');
+    put(tab, { 'secondary-text': '#166534' });
+    assert.equal(tab.rule(line, 'color'), undefined, 'the rule of the overall colour counts');
+    put(tab, { 'page-background': '#0F172A' });
+    assert.equal(tab.colour('secondary-text'), '#D1FAE5'); // reads on the dark overall page, not on the light one of Users
+    assert.equal(tab.rule(line, 'color'), 'var(--color-dark-gray)');
+});
+
+// what a browser or the server holds from before, for an account that never picked one of the five
+const OLD = { 'button-color': '#ffffffff', 'card-item-hover-bg': '#f1f5f9', 'card-item-hover-text': '#64748b', 'card-item-active-bg': '#ede9fe', 'card-item-active-text': '#7c3aed' };
+const upper = (colours) => Object.fromEntries(Object.entries(colours).map(([key, value]) => [key, value.toUpperCase()]));
+const BEFORE = {
+    'the defaults': { 'card-header-background': '#ffffffff', ...OLD },
+    'the defaults, read once more': { 'card-header-background': '#ffffffff', ...OLD, 'card-item-active-text': '#0a1e81' },
+    'a light page colour': { 'page-background': '#F0FDF4', 'card-header-background': '#F8FAFC', ...OLD },
+    'a dark page colour': { 'page-background': '#0F172A', 'card-header-background': '#052E1B', ...OLD, 'card-item-active-text': '#0a1e81' },
+    'a saved theme': { 'card-header-background': '#F8FAFC', ...upper(OLD) },
+    'a theme without the five': { 'button-color': '#047857' }
+};
+for (const [name, colours] of Object.entries(BEFORE)) {
+    test(`a set from before changes no part of a card: ${name}`, async () => {
+        const storage = new Map([['adminThemeSettings_user_kai', JSON.stringify({ global: { useGlobal: false, colors: colours }, 'theme-settings-page': { useGlobal: false, colors: colours } })]]);
+        const kept = await open(storage, server(), { signIn: false });
+        kept.show('theme-settings-page', { querySelector: () => ({}) }); kept.run('applyThemeSettings()');
+        assert.deepEqual(painted(kept), [], 'kept in the browser');
+        const saved = server(); saved.add('Ours', colours); saved.use(1);
+        const tab = await open(new Map(), saved);
+        assert.deepEqual(painted(tab), [], 'a saved theme');
+        for (const [option, value] of Object.entries(NOW)) assert.equal(tab.colour(option).replace(/FF$/, ''), value.replace(/FF$/, ''), option);
+        await tab.save();
+        const theme = { ...saved.themes[0], is_active: true };
+        assert.equal(tab.run(`themeHasOwnOnTop(${JSON.stringify(theme)})`), false, 'and its card does not say that something was changed on top');
+        tab.pick('button-color', '#2563EB'); await tab.save();
+        assert.equal(tab.run(`themeHasOwnOnTop(${JSON.stringify(theme)})`), true);
+    });
+}
+
+test('a colour that is picked now stays after the next sign in, also one that was an old default', async () => {
+    const storage = new Map(), themes = server(), tab = await open(storage, themes);
+    put(tab, { 'page-background': '#0F172A' });
+    assert.deepEqual(painted(tab), [], 'a page colour brings no colour for the head of the cards');
+    put(tab, { 'card-header-background': '#052E1B', 'card-item-hover-text': '#64748B' });
+    await tab.save();
+    const next = await open(storage, themes);
+    assert.deepEqual([next.colour('card-header-background'), next.colour('card-item-hover-text')], ['#052E1B', '#64748B']);
+    assert.equal(next.rule(HEAD, 'background'), '#052E1B');
+});
+
+test('in dark mode every field but the button colour says that it shows in light mode only', async () => {
+    const tab = await fresh(), says = (id) => tab.run(`createColorControl(getColorOptionsForSection('global').find((one) => one.id === '${id}'), 'global', false).innerHTML`);
+    const ids = [...tab.run("getColorOptionsForSection('global').map((one) => one.id)")], NOTE = 'Shows in light mode only.';
+    assert.equal(ids.length, 26);
+    assert.deepEqual(ids.filter((id) => says(id).includes(NOTE)), []);
+    tab.run('document').documentElement.dataset.theme = 'dark';
+    assert.deepEqual(ids.filter((id) => !says(id).includes(NOTE)), ['button-color']);
+    assert.deepEqual(ids.filter((id) => says(id).includes('Not in the preview')), []);
+    // and that is so: the sheet for dark mode has a rule for the button colour only
+    for (const id of ids) assert.equal(tab.run(`themeKitDark({ '${id}': '#0F766E' }, ':root')`) !== '', id === 'button-color', id);
+});
+// <Jun Kai end>
