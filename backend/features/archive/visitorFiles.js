@@ -4,6 +4,7 @@
 const fs = require('fs');
 const path = require('path');
 const paths = require('../../core/paths');
+const { disk } = require('./silentDrive');
 const schedule = require('./visitorSchedule');
 const { AWAY, LINK, resolveUploadPath, placesOf, findPhoto, nameInUploads, fileInUploads } = require('./photoPlace');
 const { csvCell, toCsv } = require('../../core/csv'); // the same CSV files as everywhere
@@ -14,8 +15,8 @@ const TEMPORARY_RETENTION = new Set(['temporary', '7days', '7day']);
 
 const isTemporary = (value) => TEMPORARY_RETENTION.has(String(value || '').toLowerCase());
 
-// The disk checks below use fs.promises, so a slow or missing drive never blocks the server
-const pathExists = (target) => fs.promises.stat(target).then(() => true, () => false);
+// The disk checks below take their turn (silentDrive.js), so a slow or missing drive never blocks the server. A drive that owes an answer is no "not there"
+const pathExists = (target) => disk.stat(target).then(() => true, (error) => { if (error.late) throw error; return false; });
 
 async function nearestExisting(target) {
     let current = path.resolve(target);
@@ -32,7 +33,7 @@ async function realPath(target) {
     const resolved = path.resolve(target);
     const existing = await nearestExisting(resolved);
     if (!existing) return resolved;
-    const real = await fs.promises.realpath(existing).catch(() => existing);
+    const real = await disk.realpath(existing).catch((error) => { if (error.late) throw error; return existing; });
     return path.join(real, path.relative(existing, resolved));
 }
 
@@ -105,17 +106,18 @@ async function checkFolder(folder) {
     const existing = await nearestExisting(resolved);
     if (!existing) return { ...report, problem: 'This drive or folder does not exist.' };
     try {
-        if (!(await fs.promises.stat(existing)).isDirectory()) {
+        if (!(await disk.stat(existing)).isDirectory()) {
             return { ...report, problem: existing === resolved ? 'This path is a file, not a folder.' : 'Part of this path is a file, not a folder.' };
         }
-        const canWrite = await fs.promises.access(existing, fs.constants.W_OK).then(() => true, () => false);
+        const canWrite = await disk.access(existing, fs.constants.W_OK).then(() => true, (error) => { if (error.late) throw error; return false; });
         report.exists = existing === resolved;
         if (report.exists) report.writable = canWrite;
         else report.willCreate = canWrite;
-        const stats = await fs.promises.statfs(existing);
+        const stats = await disk.statfs(existing);
         report.freeBytes = stats.bavail * stats.bsize;
         report.totalBytes = stats.blocks * stats.bsize;
     } catch (error) {
+        if (error.late) throw error;
         return { ...report, problem: `The folder could not be checked (${error.code || error.message}).` };
     }
     if (report.exists && !report.writable) report.problem = 'The server cannot write to this folder.';
@@ -125,16 +127,16 @@ async function checkFolder(folder) {
 
 // Before a run: create the folder, prove a file can be written, seen, read and removed, return the free bytes
 async function prepareFolder(dir) {
-    await fs.promises.mkdir(dir, { recursive: true });
+    await disk.mkdir(dir, { recursive: true });
     const probe = path.join(dir, `.write-test-${process.pid}-${Date.now()}.tmp`);
-    const clean = () => fs.promises.rm(probe, { force: true, maxRetries: 5 });
+    const clean = () => disk.rm(probe, { force: true, maxRetries: 5 });
     try {
-        await fs.promises.writeFile(probe, 'ok');
-        const names = await fs.promises.readdir(dir);
-        if (!names.includes(path.basename(probe)) || String(await fs.promises.readFile(probe)) !== 'ok') throw Object.assign(new Error('the test file came back changed'), { code: 'CHANGED' });
+        await disk.writeFile(probe, 'ok');
+        const names = await disk.readdir(dir);
+        if (!names.includes(path.basename(probe)) || String(await disk.readFile(probe)) !== 'ok') throw Object.assign(new Error('the test file came back changed'), { code: 'CHANGED' });
     } catch (error) { await clean().catch(() => {}); throw error; } // a full disk keeps an empty file
     await clean();
-    const stats = await fs.promises.statfs(dir);
+    const stats = await disk.statfs(dir);
     return stats.bavail * stats.bsize;
 }
 

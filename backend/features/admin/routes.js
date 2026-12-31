@@ -498,14 +498,14 @@ function buildJourneyPassport(rows) {
 // Dashboard intervention alerts for staff action. <Jun Kai start> The database counts, see alertCounts.js
 router.get('/intervention-alerts', auth.requireAuth, async (req, res) => {
     try {
-        const activeCampaign = getActiveCampaignSettings(), [counts, left] = await Promise.all([require('./alertCounts').read(), require('../trace/emailsLeft').note()]);
+        const activeCampaign = getActiveCampaignSettings(), [counts, left, archive] = await Promise.all([require('./alertCounts').read(), require('../trace/emailsLeft').note(), require('../archive/automaticState').note(req.session.user.role === 'system_admin')]);
         let health = null;
         try {
             health = resolveHealthDetails();
         } catch (healthError) {
             console.warn('Intervention alert health check unavailable:', healthError.message);
         }
-        res.json({ success: true, generatedAt: new Date().toISOString(), activeCampaign, alerts: getInterventionAlerts(counts, health, activeCampaign, left) });
+        res.json({ success: true, generatedAt: new Date().toISOString(), activeCampaign, alerts: getInterventionAlerts(counts, health, activeCampaign, left, archive) });
     } catch (error) {
         console.error('Error loading the numbers for the alerts:', error);
         res.status(500).json({ success: false, error: 'The alerts could not be read from the database' });
@@ -1840,7 +1840,7 @@ function getCampaignKeywordList(campaign) {
 }
 
 // <Jun Kai start> from the counts of alertCounts.js: a text that was written 30 times is one item with n 30
-function getInterventionAlerts(counts, health, campaign = null, left = null) { // <Jun Kai/> left: the visitor emails that did not go out (trace/emailsLeft.js)
+function getInterventionAlerts(counts, health, campaign = null, left = null, archive = null) { // <Jun Kai/> left: the visitor emails that did not go out (trace/emailsLeft.js). archive: automatic archiving that needs somebody (archive/automaticState.js)
     const { feedback: todayFeedback, pledges: todayPledges, photos: todayPhotos } = counts.today;
     const pledgeRate = todayFeedback > 0 ? todayPledges / todayFeedback : 1;
     const photoRate = todayFeedback > 0 ? todayPhotos / todayFeedback : 1;
@@ -1864,6 +1864,7 @@ function getInterventionAlerts(counts, health, campaign = null, left = null) { /
     // <Jun Kai start> open: what the button of its row in "Needs you" opens. calm: the row is told but asks for nobody now, so it does not count there. brief: a calm
     // one in the words of the line under the title of the Dashboard, which never says "no alert" beside it
     if (left) alerts.push({ ...buildInterventionAlert('visitor-emails-left', left.calm ? 'low' : 'medium', left.title, left.text, left.action, left.metric), calm: left.calm, brief: left.brief, ...(left.unread ? {} : { open: 'emails-left' }) });
+    if (archive) alerts.push({ ...buildInterventionAlert('automatic-archive', 'medium', archive.title, archive.text, archive.action, archive.metric), ...(archive.open ? { open: archive.open } : {}) });
     // <Jun Kai end>
 
     if (focusThisWeek >= 2 && focusThisWeek >= Math.max(2, Math.ceil(focusPreviousWeek * 1.5))) {
@@ -2140,7 +2141,7 @@ router.get('/feedback-insight-summary', auth.requireAuth, async(req, res) => {
 router.get('/archive', auth.requireAuth, auth.requireAdmin, require('./feedbackList').list(true)); // <Jun Kai/> system admins only
 
 // <Jun Kai start>
-// The archive update by hand (Kiosk Settings, Auto archive). GET says what would move, for the window of the button. POST moves
+// The archive update by hand (Kiosk Settings, Auto move to Archived Feedback). GET says what would move, for the window of the button. POST moves
 // exactly that and nothing else: shown is what the window said. System admins only, like the page it sits on
 const archiveUpdateFailed = (res, error) => {
     if (!error.status) console.error('Error updating archive status:', error.message);
@@ -5403,7 +5404,7 @@ function translateToEnglish(text, callback) {
 }
 
 // <Jun Kai start>
-// Auto archive: checked 2 minutes after the server starts and then every 15 minutes, and run once per Singapore day, so
+// Auto move to Archived Feedback: checked 2 minutes after the server starts and then every 15 minutes, and run once per Singapore day, so
 // a day missed while the PC was off or asleep is caught up at the next check (the old 24-hour interval only counted
 // uptime and never fired on a PC that sleeps every night). The day of the last run is kept in backend/data.
 const AUTO_ARCHIVE_STATE = 'auto-archive-state.json';
@@ -5433,17 +5434,17 @@ function runAutoArchiveIfEnabled(now = new Date()) {
       try {
         saveAutoArchiveState({ lastRunDay: today, lastRunAt: now.toISOString(), archivedNow: result.archivedNow });
       } catch (stateError) {
-        console.error('Auto archive ran, but its last run could not be saved:', stateError.message);
+        console.error('Auto move to Archived Feedback ran, but its last run could not be saved:', stateError.message);
       }
-      console.log(`Auto archive complete: ${result.archivedNow} moved, ${result.keepRecentFeedbackCount ? `the newest ${result.keepRecentFeedbackCount} stay` : `older than ${result.archiveAfterDays} days`}`);
+      console.log(`Auto move to Archived Feedback complete: ${result.archivedNow} moved, ${result.keepRecentFeedbackCount ? `the newest ${result.keepRecentFeedbackCount} stay` : `older than ${result.archiveAfterDays} days`}`);
     }, (error) => {
       autoArchiveCheck.startedAt = 0;
-      console.error('Auto archive failed, tried again at the next check:', error.message);
+      console.error('Auto move to Archived Feedback failed, tried again at the next check:', error.message);
     });
   } catch (error) {
     // a file that cannot be read must not stop the server
     autoArchiveCheck.startedAt = 0;
-    console.error('Auto archive skipped:', error.message);
+    console.error('Auto move to Archived Feedback skipped:', error.message);
   }
 }
 

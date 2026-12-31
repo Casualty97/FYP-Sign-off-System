@@ -223,7 +223,7 @@ The Photo Timer takes 0 to 30 seconds, on the page and on the server (26 Dec 202
 
 **Known issues (from the October 2026 review, line numbers refer to the layout before the restructure where noted)**
 
-- Auto-archive never ran when the PC hibernates every night (old 6466-6487): fixed in November 2026, see docs/features/archive.md.
+- The move to Archived Feedback by itself (then called auto archive) never ran when the PC hibernates every night (old 6466-6487): fixed in November 2026, see docs/features/archive.md.
 - Waking from hibernation needs a PC whose firmware supports RTC wake (most desktops do); that is for the system-level part of Role 4.
 
 **Hibernation at the system level belongs to Role 4 (12 Nov 2026)**

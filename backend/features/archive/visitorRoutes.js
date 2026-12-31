@@ -3,8 +3,9 @@
 // <Jun Kai start>
 const crypto = require('crypto');
 const express = require('express');
-const fs = require('fs');
 const path = require('path');
+const { once } = require('events');
+const { pipeline } = require('stream/promises');
 const { isDeepStrictEqual } = require('util'); // <Jun Kai/>
 const auth = require('../../core/auth');
 const requestLimit = require('../../core/requestLimit'); // <Jun Kai/> request limits per address
@@ -19,6 +20,7 @@ const folderTest = require('./folderTest');
 const writer = require('./visitorWriter');
 const runner = require('./visitorRunner');
 const leftFiles = require('./leftFiles');
+const { disk, readStream, known } = require('./silentDrive');
 const unusedPhotos = require('./unusedPhotos');
 const oneDeletion = require('./oneDeletion');
 const keptCopies = require('./keptCopies');
@@ -63,6 +65,7 @@ function pruneSessions(now) {
 
 function fail(res, error, what) {
     if (error.status) return res.status(error.status).json({ success: false, error: error.message, ...(error.field ? { field: error.field } : {}) });
+    if (error.late) return res.status(503).json({ success: false, error: error.message }); // a drive that owes an answer (silentDrive.js)
     if (error.forStaff) return res.status(500).json({ success: false, error: error.forStaff }); // the settings file could not be saved
     if (error.code === 'ER_NO_SUCH_TABLE') return res.status(503).json({ success: false, error: 'Table visitor_archives is missing: run npm run db:migrate' });
     console.error(`Visitor archive ${what} failed: ${error.message}`);
@@ -183,14 +186,14 @@ async function presentFile(row) {
     if (row.file_state === leftFiles.LEFT && await leftFiles.look(row) === 'whole') return file; // <Jun Kai/>
     if (row.file_state !== 'present' || !file) throw httpError(404, 'This run has no archive file.');
     const [there] = await folderTest.filesThere([file]);
-    if (there === null) throw httpError(503, `The server could not look into the folder ${row.folder}. An archive drive may not answer. Check the drives, then try again.`);
+    if (there === null) throw known(row.folder) || httpError(503, `The server could not look into the folder ${row.folder}. An archive drive may not answer. Check the drives, then try again.`);
     if (!there) throw httpError(404, 'The archive file is missing.');
     return file;
 }
 
 async function sha256File(file) {
     const hash = crypto.createHash('sha256');
-    for await (const chunk of fs.createReadStream(file)) hash.update(chunk);
+    for await (const chunk of readStream(file)) hash.update(chunk);
     return hash.digest('hex');
 }
 
@@ -431,9 +434,11 @@ router.get('/runs/:id/download', auth.requireAuth, auth.requireAdmin, requireUnl
         const file = await presentFile(row);
         logAudit('VISITOR_ARCHIVE_DOWNLOAD', req.session.user.username, 'visitor_archive', row.id, req);
         watchDownload(req, res, 'VISITOR_ARCHIVE_DOWNLOAD', req.session.user.username, 'visitor_archive', row.id); // <Jun Kai/>
-        res.download(file, row.file_name, { dotfiles: 'allow', headers: { 'Content-Type': 'application/zip' } }, (error) => {
-            if (error && !res.headersSent) fail(res, error, 'download');
-        });
+        // not res.download: each piece of the file takes its turn at the drive (silentDrive.js)
+        const { size } = await disk.stat(file), source = readStream(file);
+        await once(source, 'open'); // an error until here still gets its sentence
+        res.attachment(row.file_name).set({ 'Content-Type': 'application/zip', 'Content-Length': String(size), 'Cache-Control': 'no-store' });
+        await pipeline(source, res).catch(() => {}); // the browser says that it broke off
     } catch (error) { fail(res, error, 'download'); }
 });
 
@@ -463,7 +468,7 @@ router.get('/runs/:id/photo', auth.requireAuth, auth.requireAdmin, requireUnlock
         const data = await archiveData(row);
         const listed = data.manifest && data.manifest.entries ? data.manifest.entries : {};
         if (!name.startsWith('photos/') || !Object.prototype.hasOwnProperty.call(listed, name)) throw httpError(404, 'This photo is not in the archive.');
-        handle = await zip.openZip(await presentFile(row));
+        handle = await writer.openArchive(await presentFile(row));
         const entry = (await zip.listEntries(handle)).get(name);
         if (!entry) throw httpError(404, 'This photo is not in the archive.');
         res.set({
@@ -576,6 +581,8 @@ router.delete('/runs/:id/file', auth.requireAuth, auth.requireAdmin, async (req,
         if (runner.ACTIVE_STATUSES.includes(row.status)) throw httpError(409, 'Wait until this archive has finished.');
         if (row.file_state !== 'present' && !res.locals.whole) throw httpError(404, 'This archive has no file to delete.'); // <Jun Kai/> whole
         await checkPassword(req, req.body ? req.body.password : undefined, 'delete-file');
+        const silent = known(row.folder);
+        if (silent) throw silent;
         // the file is read before the turn, because a drive that hangs would hold up every other deletion
         const shown = req.body.there, inFile = shown === 0 ? null : await recordsIn(row).catch(() => null);
         await oneDeletion.ofFile(row.id, async (still) => {
@@ -583,7 +590,7 @@ router.delete('/runs/:id/file', auth.requireAuth, auth.requireAdmin, async (req,
             await still();
             // once more right before the file goes: reading whose it is can take 20 seconds
             await runner.removeArchiveFile(row, 'deleted', undefined, () => still().then(() => true)); // 409 when the drive of the folder is not plugged in
-        }, () => files.pathExists(runner.archivePath(row)));
+        }, () => files.pathExists(runner.archivePath(row)).catch(() => false));
         if (viewCache && viewCache.key.startsWith(`${row.id}:`)) viewCache = null;
         logAudit('VISITOR_ARCHIVE_DELETE_FILE', req.session.user.username, 'visitor_archive', row.id, req);
         res.json({ success: true, run: await runner.describeRun(await runner.getRunRow(row.id)) });

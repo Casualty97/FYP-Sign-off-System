@@ -121,6 +121,30 @@ test('answers that somebody should read are a grey row with "Open", and nothing 
     }
 });
 
+test('the tile of the archive says the same as its page: when it does not work it counts no days', async () => {
+    const { wordsOf } = require('../../backend/features/archive/automaticState'), day = 24 * 3600 * 1000, since = '2026-12-18T10:05:00.000Z';
+    const tile = async (state, why, more) => {
+        const page = await dashboard({ series: { automatic: { enabled: true, nextDueAt: new Date(Date.now() + 3.5 * day).toISOString(), state, ...wordsOf(state, since, why), ...more }, totals: { files: 2, bytes: 2048 } } });
+        await page.load('archive');
+        return words(page.html('archive', 'S'));
+    };
+    assert.equal(await tile('failed', 'x'), 'Card Not working since 18 Dec 2026, 6:05 pm');
+    assert.equal(await tile('overdue', 'x'), 'Card Overdue since 18 Dec 2026, 6:05 pm');
+    assert.equal(await tile('running', ''), 'Card Running since 18 Dec 2026, 6:05 pm');
+    assert.equal(await tile('blocked'), 'Card Not ready the archive folder has a problem');
+    assert.equal(await tile('unknown', 'x'), 'Card Not known it could not be read');
+    assert.equal(await tile('waiting', ''), 'Card 4 days to the next archive');
+    assert.equal(await tile('off', '', { enabled: false }), 'Card Switched off automatic archiving');
+});
+
+test('"Open" beside automatic archiving opens its page, and only for who may open it', () => {
+    const board = fs.readFileSync(path.join(__dirname, '../../frontend/admin/js/dashboardBoard.js'), 'utf8').replace(/\r\n/g, '\n');
+    const opened = [], context = vm.createContext({ openPage: (key) => opened.push(key), openIncidentsPage: (id) => opened.push('incident ' + id), showFeedbackOfWeek: (word) => opened.push('feedback ' + word) });
+    vm.runInContext(/    function openNeed\(id\) \{\n[^]*?\n    \}\n/.exec(board)[0], context);
+    for (const id of ['page:visitor-archive', 'feedback:food', 'emails-left', '7']) context.openNeed(id);
+    assert.deepEqual(opened, ['visitor-archive', 'feedback food', 'incident emails-left', 'incident 7']);
+});
+
 test('slow numbers whose last load failed are due at the next refresh, not 5 minutes later', async () => {
     const page = await dashboard({}), age = () => page.widgets.age('overview');
     assert.equal(age(), Infinity, 'never loaded');

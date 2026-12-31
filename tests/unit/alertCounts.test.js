@@ -44,12 +44,12 @@ Module._load = load;
 const source = fs.readFileSync(path.resolve(__dirname, '../../backend/features/admin/routes.js'), 'utf8').replace(/\r\n/g, '\n');
 const part = (from, to) => { const start = source.indexOf(from); assert.ok(start > 0, from); return source.slice(start, source.indexOf(to, start)); };
 const { judge, names } = require('../../backend/features/analysis/wordRules');
-let health = null, campaign = {}, route = null, emails = async () => null; // emails: what trace/emailsLeft.js says
+let health = null, campaign = {}, route = null, emails = async () => null, archive = async () => null, role = 'system_admin'; // emails: what trace/emailsLeft.js says, archive: archive/automaticState.js
 new Function('router', 'auth', 'require', 'resolveHealthDetails', 'parametersConfigStore', 'normalizeInsightText', 'judge', 'names',
     part("\nrouter.get('/intervention-alerts'", '// RP Xperience Centre Journey Passport dashboard summary') + part('\nfunction isUsefulInsightText(', '\nfunction countKeywordHits(') + part('\nconst asksForReview = ', '\nfunction buildSuggestedActions(') + part('\nfunction buildInterventionAlert(', '// AI Insight Summary for admin feedback analysis'))(
-    { get: (url, ...handlers) => { route = handlers.at(-1); } }, {}, (name) => (name === './alertCounts' ? alertCounts : { note: () => emails() }), () => health, { readParametersConfig: () => ({ campaignSettings: campaign }) },
+    { get: (url, ...handlers) => { route = handlers.at(-1); } }, {}, (name) => (name === './alertCounts' ? alertCounts : { note: (...given) => (/automaticState$/.test(name) ? archive(...given) : emails()) }), () => health, { readParametersConfig: () => ({ campaignSettings: campaign }) },
     (value) => String(value || '').replace(/\s+/g, ' ').trim(), judge, names);
-const answer = () => new Promise((resolve) => { const res = { code: 200, status(code) { res.code = code; return res; }, json: (body) => resolve({ status: res.code, body }) }; route({ query: {} }, res); });
+const answer = () => new Promise((resolve) => { const res = { code: 200, status(code) { res.code = code; return res; }, json: (body) => resolve({ status: res.code, body }) }; route({ query: {}, session: { user: { role } } }, res); });
 const alerts = async () => { const { status, body } = await answer(); assert.equal(status, 200); return body.alerts; };
 const ids = async () => (await alerts()).map((alert) => `${alert.severity} ${alert.id}`);
 
@@ -62,7 +62,7 @@ const CAMERA = { ok: true, cameraCaptureEnabled: true }, STORAGE = { ok: true };
 
 test.beforeEach((t) => {
     t.mock.timers.enable({ apis: ['Date'], now: at('2026-12-26T17:30:00').getTime() }); // Saturday, the week began on 21 December
-    signOffs = []; asked = []; fail = () => null; emails = async () => null; health = { camera: CAMERA, storage: STORAGE }; campaign = {};
+    signOffs = []; asked = []; fail = () => null; emails = async () => null; archive = async () => null; role = 'system_admin'; health = { camera: CAMERA, storage: STORAGE }; campaign = {};
 });
 
 test('visitor emails that did not go out are an alert, first of its level, and only one that can be done now asks for somebody', async () => {
@@ -77,6 +77,16 @@ test('visitor emails that did not go out are an alert, first of its level, and o
     assert.deepEqual([await ids(), (await alerts())[0].calm, (await alerts())[0].brief], [['low visitor-emails-left'], true, left.brief], 'and nothing says that all is well');
     Object.assign(left, { calm: false, unread: true });
     assert.deepEqual([await ids(), (await alerts())[0].open], [['medium visitor-emails-left'], undefined], 'nothing to open when it could not be read');
+});
+
+test('automatic archiving that does not work is an alert for everybody, and only somebody who may open its page gets the reason and the button', async () => {
+    const asked = [];
+    archive = async (mayOpen) => { asked.push(mayOpen); return { title: 'Automatic archiving is not working', text: mayOpen ? 'reason' : 'none', action: 'Look.', metric: 'Not working', ...(mayOpen ? { open: 'page:visitor-archive' } : {}) }; };
+    add(4, '2026-12-26');
+    const [{ id, severity, title, message, calm, open }, ...more] = await alerts();
+    assert.deepEqual([id, severity, title, message, calm, open, more], ['automatic-archive', 'medium', 'Automatic archiving is not working', 'reason', undefined, 'page:visitor-archive', []], 'and nothing says that all is well');
+    for (role of ['IT_staff', 'viewer', undefined]) { const [one] = await alerts(); assert.deepEqual([one.message, 'open' in one], ['none', false]); }
+    assert.deepEqual(asked, [true, false, false, false]);
 });
 
 test('with the same visitors every day no topic grows, however busy the centre is', async () => {

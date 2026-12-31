@@ -2478,7 +2478,7 @@
                     <div class="ui-page-header">
                         <div>
                             <h2>Archived Feedback</h2>
-                            <p>Feedback that moved here by the rule under Auto archive in Kiosk Settings. After its keep period, set on <button type="button" class="inline-link-btn" onclick="showPage('visitor-archive')">Visitor Data Archive</button>, feedback can be saved to disk and removed from the database.</p>
+                            <p>Feedback that moved here by the rule under Auto move to Archived Feedback in Kiosk Settings. After its keep period, set on <button type="button" class="inline-link-btn" onclick="showPage('visitor-archive')">Visitor Data Archive</button>, feedback can be saved to disk and removed from the database.</p>
                         </div>
                         <span id="archive-deletion-controls" hidden><button type="button" class="ui-btn ui-btn-danger" onclick="openArchiveDeletePanel()"><span data-fb-icon="trash"></span>Delete by date</button></span>
                     </div>
@@ -3723,12 +3723,12 @@
                                 </div>
                             </section>
 
-                            <!-- Behind the scenes: Auto archive (Done by Caeden) -->
-                            <section class="ui-card pa-group" id="pa-group-archive" data-pa-group="archive" data-pa-name="Auto archive" hidden>
-                                <div class="ui-card-header"><div><h3>Behind the scenes: Auto archive</h3><p>Which feedback moves from Feedback into Archived Feedback: by its age, or all but the newest.</p></div></div>
+                            <!-- Behind the scenes: Auto move to Archived Feedback (Done by Caeden) -->
+                            <section class="ui-card pa-group" id="pa-group-archive" data-pa-group="archive" data-pa-name="Auto move to Archived Feedback" hidden>
+                                <div class="ui-card-header"><div><h3>Behind the scenes: Auto move to Archived Feedback</h3><p>Which feedback moves from Feedback into Archived Feedback: by its age, or all but the newest.</p></div></div>
                                 <div class="ui-card-body" id="archive-tab">
                                     <div class="pa-settings">
-                                        <label class="pa-setting"><span class="pa-setting-text"><strong>Auto archive</strong><small>Move feedback into Archived Feedback by itself once a day, by the rule below</small></span><span class="ui-switch"><input type="checkbox" id="archive-autoArchiveEnabled"><span class="ui-switch-track"></span></span></label>
+                                        <label class="pa-setting"><span class="pa-setting-text"><strong>Auto move to Archived Feedback</strong><small>Move feedback into Archived Feedback by itself once a day, by the rule below</small></span><span class="ui-switch"><input type="checkbox" id="archive-autoArchiveEnabled"><span class="ui-switch-track"></span></span></label>
                                     </div>
                                     <div class="ui-form-grid pa-form">
                                         <div class="ui-field">
@@ -3855,7 +3855,7 @@
                         <div class="ui-card-body pa-behind-list">
                             <button type="button" class="ui-btn ui-btn-secondary pa-behind-btn" data-pa-step="look" aria-controls="pa-group-look" onclick="showParameterStep('look', true)"><span data-fb-icon="droplet"></span>Backgrounds &amp; look<span class="ui-sr-only pa-step-flag" hidden>, not saved yet</span></button>
                             <button type="button" class="ui-btn ui-btn-secondary pa-behind-btn" data-pa-step="campaign" aria-controls="pa-group-campaign" onclick="showParameterStep('campaign', true)"><span data-fb-icon="star"></span>Smart campaign mode<span class="ui-sr-only pa-step-flag" hidden>, not saved yet</span></button>
-                            <button type="button" class="ui-btn ui-btn-secondary pa-behind-btn" data-pa-step="archive" aria-controls="pa-group-archive" onclick="showParameterStep('archive', true)"><span data-fb-icon="archive"></span>Auto archive<span class="ui-sr-only pa-step-flag" hidden>, not saved yet</span></button>
+                            <button type="button" class="ui-btn ui-btn-secondary pa-behind-btn" data-pa-step="archive" aria-controls="pa-group-archive" onclick="showParameterStep('archive', true)"><span data-fb-icon="archive"></span>Auto move to Archived Feedback<span class="ui-sr-only pa-step-flag" hidden>, not saved yet</span></button>
                         </div>
                     </section>
 

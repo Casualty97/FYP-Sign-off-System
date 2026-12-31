@@ -800,7 +800,8 @@ const dashboardWidgets = (function () {
                     '<div class="wg-day-x"><span>24 h ago</span><span>now</span></div></div></div>';
             }
         },
-        // when the next automatic archive of old visitor data runs, and what the archives hold
+        // when the next automatic archive of old visitor data runs, and what the archives hold. word and note: when it runs now, does not
+        // work, is overdue or is not known, in the words of the server (automaticState.js)
         archive: {
             icon: 'archive', tone: 'violet', page: 'visitor-archive', needs: () => ['archive'],
             render: (it) => {
@@ -808,8 +809,8 @@ const dashboardWidgets = (function () {
                 if (state) return instead(state, 'The visitor data archive');
                 const data = got('archive').value, auto = data.automatic || {}, totals = data.totals || {}, due = Date.parse(auto.nextDueAt || '');
                 const days = Number.isNaN(due) ? null : Math.max(0, Math.ceil((due - Date.now()) / 86400000));
-                const head = !auto.enabled ? word('Switched off') : days === null ? word('Not planned') : days === 0 ? word('Today') : value(days, days === 1 ? 'day' : 'days');
-                const lead = head + '<div class="wg-note">' + (!auto.enabled ? 'automatic archiving' : days === null ? 'no next archive yet' : auto.waitsForClock ? 'to the next archive, at the earliest' : days === 0 ? 'the next archive is due' : 'to the next archive') + '</div>';
+                const head = auto.word ? word(auto.word) : !auto.enabled ? word('Switched off') : days === null ? word('Not planned') : days === 0 ? word('Today') : value(days, days === 1 ? 'day' : 'days');
+                const lead = head + '<div class="wg-note">' + (auto.word ? esc(auto.note) : !auto.enabled ? 'automatic archiving' : days === null ? 'no next archive yet' : auto.waitsForClock ? 'to the next archive, at the earliest' : days === 0 ? 'the next archive is due' : 'to the next archive') + '</div>';
                 if (it.size === 'S') return lead;
                 // files on a drive that did not answer are not counted as kept, so 0 or their size would not be true then
                 const files = (n, what) => '<div><strong>' + num(n) + '</strong><span>' + (n === 1 ? 'file' : 'files') + what + '</span></div>', kept = count(totals.files), unchecked = count(totals.unchecked);

@@ -274,6 +274,7 @@ test('what the short look sees of a large file, and what only the whole file sho
 });
 
 test('a drive that hangs while the whole file is read holds nobody for ever', async (t) => {
+    const gate = require('../../backend/features/archive/silentDrive');
     const finished = require('../../backend/features/archive/finishedFile'), real = fs.promises.open, before = finished.LIMITS.pieceMs;
     t.after(() => { finished.LIMITS.pieceMs = before; });
     finished.LIMITS.pieceMs = 60;
@@ -288,11 +289,12 @@ test('a drive that hangs while the whole file is read holds nobody for ever', as
             calls += 1;
             if (calls === hangs) return new Promise((resolve) => { setTimeout(resolve, 200 * 200, lateHandle); }); // 200 ms
             const handle = await real.apply(fs.promises, args);
-            if (hangs === 3 && calls === 2) handle.read = () => new Promise(() => {});
+            if (hangs === 3 && calls === 2) handle.read = () => new Promise((resolve) => { setTimeout(resolve, 200 * 200, { bytesRead: 0 }); });
             return handle;
         });
         await assert.rejects(finished.readAgain(written), { fileLost: 'unread', why: 'its drive did not answer in time' }, String(hangs));
         t.mock.restoreAll();
+        await until(() => gate.callsOut() === 0); // the drive answers again
     }
     await until(() => closed === 2); // both files that opened too late are closed
     // the folder gives no answer, and the file in it can still be opened

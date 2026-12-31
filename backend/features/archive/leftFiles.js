@@ -3,23 +3,23 @@
 // photos. When it is not sure that the file is gone, the row of the run says so (file_state LEFT), the page names the file and
 // staff can delete it there. A finished zip with the same name can be the only copy of another archive, so only its own goes.
 // <Jun Kai start>
-const fs = require('fs');
 const path = require('path');
 const timers = require('timers'); // real time, also in the tests with a faster clock
 const { execFile } = require('child_process');
 const db = require('../../core/db');
 const paths = require('../../core/paths');
 const { patient } = require('./runLock');
+const { disk, turn } = require('./silentDrive');
 
 const LEFT = 'partial';
 const LIMITS = { ownMs: 20 * 1000 }; // the tests wait shorter
 const query = async (sql, params) => (await db.pool.promise().query(sql, params))[0];
 const zipOf = (row) => path.join(row.folder, row.file_name);
 const refusal = (message, status = 409) => Object.assign(new Error(message), { status });
-const rm = (file) => fs.promises.rm(file, { maxRetries: 5 }); // Windows can hold a new file for a moment. No force: a file that is not there was not deleted
+const rm = (file) => disk.rm(file, { maxRetries: 5 }); // Windows can hold a new file for a moment. No force: a file that is not there was not deleted
 
 // Tells two drives apart that get the same letter one after the other
-const placeOf = (folder) => fs.promises.stat(folder).then((stat) => `${stat.dev}:${stat.ino}`, () => null);
+const placeOf = (folder) => disk.stat(folder).then((stat) => `${stat.dev}:${stat.ino}`, (error) => { if (error.late) throw error; return null; });
 
 // What zipOwner.js reads, or only { late } when it has no answer after 20 seconds. Nobody waits for a program that cannot be stopped either
 const ownerOf = (file) => new Promise((resolve) => {
@@ -32,7 +32,8 @@ const ownerOf = (file) => new Promise((resolve) => {
 // own: whether the finished zip with this name is the one of this run. null: it cannot be read, so nobody knows. gone: no such file.
 // late: the drive gave no answer
 async function whose(row) {
-    const { archiveId, createdAt, sum, gone = false, late = false } = await ownerOf(zipOf(row));
+    // the program has files of its own to wait for, but a drive that owes an answer is not asked by it either
+    const { archiveId, createdAt, sum, gone = false, late = false } = await turn(row.folder, () => ownerOf(zipOf(row))).catch(() => ({ late: true }));
     if (!createdAt) return { gone, late, own: !!(sum && row.file_sha256 && sum.startsWith(row.file_sha256)) || null }; // damaged: its checksum file can tell it
     return { gone, late, own: archiveId === row.id && Math.abs(new Date(createdAt) - new Date(row.started_at)) <= 1000 }; // the row has no milliseconds
 }
@@ -42,7 +43,7 @@ const isOwn = async (row) => (await whose(row)).own;
 // that cannot be read), 'other' (only the zip of another archive), 'missing', 'unreadable' (the folder is there, but nobody can
 // look into it, like on a broken stick), or null when there is no such folder
 async function look(row) {
-    const names = await fs.promises.readdir(row.folder).catch(({ code }) => (code === 'ENOENT' ? null : 'unreadable'));
+    const names = await disk.readdir(row.folder).catch((error) => { if (error.late) throw error; return error.code === 'ENOENT' ? null : 'unreadable'; });
     if (!names || names === 'unreadable') return names;
     const zip = names.includes(row.file_name);
     const own = zip && await isOwn(row);
@@ -52,12 +53,13 @@ async function look(row) {
 }
 
 // Deletes the files of a run that did not finish. True when it is sure that none is left. sure(): asked when there was
-// nothing to delete, because the files may be on another drive then. zipToo: false when another server may have finished it
-async function clear(row, sure, zipToo = true) {
+// nothing to delete, because the files may be on another drive then. zipToo(): false when another server may have finished it, or when
+// nobody waits for this any more
+async function clear(row, sure, zipToo = () => true) {
     let deleted = false;
     const go = (file) => rm(file).then(() => { deleted = true; }, () => {});
     await go(`${zipOf(row)}.partial`);
-    if (zipToo && await isOwn(row)) {
+    if (zipToo() && await isOwn(row) && zipToo()) {
         await go(zipOf(row));
         await rm(`${zipOf(row)}.sha256`).catch(() => {}); // it holds no visitor data
     }
@@ -110,7 +112,7 @@ async function findForgotten() {
             FROM visitor_archives v WHERE file_state IN ('none', 'deleted') AND status IN ('failed', 'interrupted') AND folder IS NOT NULL AND file_name IS NOT NULL
             AND NOT EXISTS (SELECT 1 FROM visitor_archives r WHERE r.file_name = v.file_name AND r.status NOT IN ('done', 'saved', 'failed', 'interrupted'))`, []);
         for (const row of rows) {
-            const left = await look(row);
+            const left = await look(row).catch((error) => { if (error.late) return null; throw error; }); // the folders on other drives are looked at all the same
             if (left === 'whole' || left === 'unfinished' || (left === 'unknown' && !row.taken)) await query("UPDATE visitor_archives SET file_state = ? WHERE id = ? AND file_state IN ('none', 'deleted')", [LEFT, row.id]);
         }
     } catch (error) {
