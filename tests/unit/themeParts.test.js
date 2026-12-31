@@ -14,6 +14,17 @@ const pageCode = html + fs.readdirSync(path.join(ADMIN, 'js')).filter((name) => 
 const HEAD = '.ui-card .ui-card-header', HOVER = '.ui-card .ui-table tbody tr:not(.is-open):hover td', OPEN = '.ui-card .ui-table tbody tr.is-open td';
 const NOW = { 'card-header-background': '#FFFFFFFF', 'card-item-hover-bg': '#FAFBFC', 'card-item-hover-text': '#1E293B', 'card-item-active-bg': '#EEF3FD', 'card-item-active-text': '#1E293B' };
 
+// what stands in a card head in admin.html, and what the lists put into their cells
+function partsOfPage() {
+    const heads = [...html.matchAll(/<(div|header)[^>]*class="[^"]*(?:ui-card-header|fr-card-head|be-card-head|ai-card-head)[^>]*>/g)].map((at) => {
+        const tag = new RegExp(`<(/?)${at[1]}\\b`, 'g'); tag.lastIndex = at.index + at[0].length;
+        for (let depth = 1, one; depth && (one = tag.exec(html));) { depth += one[1] ? -1 : 1; if (!depth) return html.slice(at.index, one.index); }
+        return '';
+    });
+    const rows = fs.readdirSync(path.join(ADMIN, 'js')).filter((name) => name.endsWith('.js')).map((name) => fs.readFileSync(path.join(ADMIN, 'js', name), 'utf8')).flatMap((code) => [...code.matchAll(/<td\b[^]*?<\/td>/g)].map(([cell]) => cell));
+    return { heads, rows };
+}
+
 const fresh = async () => { const tab = await open(new Map(), server()); tab.run('applyThemeSettings()'); return tab; };
 const partsOf = (tab, option) => [...tab.run(`THEME_PARTS['${option}']`)];
 const swatches = (tab, option) => [...tab.run(`getThemeColorPresets({ id: '${option}' }).map((one) => one.value)`)];
@@ -95,7 +106,7 @@ test('an icon button can be seen in every colour that a part offers: at rest, un
         const words = tab.rule(part, '--theme-text-color'), kept = sheet.find((line) => line.includes(':is(.ui-btn:not(.ui-btn-icon), .ui-btn-icon:hover:not(:disabled), '));
         const pointed = kept ? kept.match(/--theme-text-color: (#[0-9A-F]{6});/)[1] : words || '#1E293B';
         assert.ok(ratio(tab, pointed, light) >= 3, `under the mouse on ${value}`);
-        const ring = (sheet.find((line) => line.includes(':is(.ui-btn, .ui-check input):focus-visible')) || 'outline-color: #2563EB !important').match(/outline-color: (#[0-9A-F]{6}) !important/)[1];
+        const ring = (sheet.find((line) => line.includes(`:is(${tab.run('THEME_PART_RINGS')}):focus-visible`)) || 'outline-color: #2563EB !important').match(/outline-color: (#[0-9A-F]{6}) !important/)[1];
         assert.ok(ratio(tab, ring, value) >= 3, `the ring on ${value}`);
         tried += 1;
     }
@@ -109,14 +120,8 @@ test('whatever has a ground of its own in a card head or in a row keeps its own 
     const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter(([, , body]) => /(^|;)\s*background(-color)?:\s*(?!\s|none|transparent)/.test(body) && /(^|;)\s*color:\s*var\(--(theme-card-text|theme-text-color|color-dark-gray|color-muted|l3-link)/.test(body));
     const names = rules.flatMap(([, sel]) => sel.trim().split(/,(?![^(]*\))/)).filter((sel) => !sel.includes('data-theme')).map((sel) => sel.trim().split(/[\s>+~]+(?![^([]*[)\]])/).at(-1));
     assert.ok(names.length > 40 && names.includes('button[aria-checked="true"]') && names.includes('.ui-btn-secondary'));
-    // the parts of a card head, and of a row: what stands in them in admin.html, and what the lists put there
-    const heads = [...html.matchAll(/<(div|header)[^>]*class="[^"]*(?:ui-card-header|fr-card-head|be-card-head|ai-card-head)[^>]*>/g)].map((at) => {
-        const tag = new RegExp(`<(/?)${at[1]}\\b`, 'g'); tag.lastIndex = at.index + at[0].length;
-        for (let depth = 1, one; depth && (one = tag.exec(html));) { depth += one[1] ? -1 : 1; if (!depth) return html.slice(at.index, one.index); }
-        return '';
-    });
+    const { heads, rows } = partsOfPage();
     assert.ok(heads.length > 40);
-    const rows = fs.readdirSync(path.join(ADMIN, 'js')).filter((name) => name.endsWith('.js')).map((name) => fs.readFileSync(path.join(ADMIN, 'js', name), 'utf8')).flatMap((code) => [...code.matchAll(/<td\b[^]*?<\/td>/g)].map(([cell]) => cell));
     assert.ok(rows.length > 40);
     const inside = heads.concat(rows).join('\n'), used = (name) => new RegExp(`["' ]${name}["' ]`).test(inside);
     const open = [...new Set(names)].filter((name) => {
@@ -137,6 +142,11 @@ test('whatever has a ground of its own in a card head or in a row keeps its own 
         const line = tab.run('themePartCss(themeSettings.global.colors, "")').split('\n').find((one) => one.includes(':is(.fr-modes)'));
         assert.ok(ratio(tab, line ? line.match(/--color-dark-gray: (#[0-9A-F]{6})/)[1] : tab.rule(HEAD, '--color-dark-gray') || '#64748B', tab.run(`themeMixHex('${value}', '#94A3B8', 0.08)`)) >= 4.5, value);
     }
+    // a keyboard ring in the button blue around something that stands there takes a colour that can be seen on the part
+    const rings = css.split('\n').filter((line) => /:focus-visible/.test(line) && /outline: 2px solid (var\(--theme-btn-primary-bg\)|#2563eb|#3b82f6)/.test(line) && !/outline-offset: -/.test(line)).flatMap((line) => line.split('{')[0].split(',')).map((one) => one.trim().split(/\s+/).at(-1).match(/\.([a-z][\w-]*)/)?.[1]).filter((one) => one && used(one));
+    assert.ok(rings.length >= 2);
+    const listed = tab.run('THEME_PART_RINGS').split(', ');
+    assert.deepEqual([...new Set(rings)].filter((one) => !listed.includes(`.${one}`) && !one.startsWith('ui-btn') && !['health-rename-btn', 'health-customise-close'].includes(one)), []);
     // and what is kept gets back all four words of the page
     put(tab, { 'card-header-background': '#0F766E' });
     const rule = tab.run('themePartCss(themeSettings.global.colors, "")').split('\n').find((line) => line.includes('.fr-modes button[aria-checked="true"]'));
