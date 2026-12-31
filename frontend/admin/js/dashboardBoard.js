@@ -727,7 +727,7 @@ const dashboardBoard = (function () {
         const go = box.querySelector('button');
         go.hidden = a.id === undefined;
         go.dataset.incident = a.id === undefined ? '' : a.id;
-        go.textContent = a.id === '' ? 'Open Maintenance' : String(a.id).startsWith('feedback:') ? 'Read the answers' : 'Show the next step';
+        go.textContent = a.id === '' ? 'Open Maintenance' : String(a.id).startsWith('feedback:') ? 'Read the answers' : String(a.id).startsWith('page:') ? 'Open its page' : 'Show the next step';
     }
     document.querySelector('#wg-answer button').addEventListener('click', (e) => openNeed(e.currentTarget.dataset.incident));
     function header() {

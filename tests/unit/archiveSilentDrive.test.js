@@ -42,6 +42,7 @@ const isWaiting = async (promise) => { let waits = true; promise.catch(() => {})
 const EVERY = ['stat', 'statfs', 'realpath', 'readlink', 'access', 'readdir', 'mkdir', 'writeFile', 'readFile', 'rm', 'rename', 'open'];
 let busy = 0; // real questions to the disk that are on their way
 // a drive that gives no answer: these questions about it wait until letGo(). Writing into a file of it waits too when `writes` is on
+// (without writev, which Node takes instead when several pieces wait on a busy PC)
 function hang(t, folder, { names = EVERY, writes = false, ends = '' } = {}) {
     const asked = [];
     let waiting = [], on = true;
@@ -54,7 +55,7 @@ function hang(t, folder, { names = EVERY, writes = false, ends = '' } = {}) {
     }
     if (writes) {
         const real = fs.createWriteStream;
-        t.mock.method(fs, 'createWriteStream', (target, options) => (!inside(folder, target) ? real(target, options) : real(target, { ...options, fs: { ...fs, write: (...all) => (on ? hold(`write ${path.basename(target)}`, (error) => (error ? all.at(-1)(error) : fs.write(...all))) : fs.write(...all)) } })));
+        t.mock.method(fs, 'createWriteStream', (target, options) => (!inside(folder, target) ? real(target, options) : real(target, { ...options, fs: { ...fs, writev: undefined, write: (...all) => (on ? hold(`write ${path.basename(target)}`, (error) => (error ? all.at(-1)(error) : fs.write(...all))) : fs.write(...all)) } })));
     }
     const letGo = (error) => { const all = waiting; waiting = []; all.forEach((go) => go(error)); };
     // the drive is well again, and nothing goes on into the next test
@@ -166,6 +167,8 @@ test('the drive hangs while the zip is written: the run ends with its reason, no
     const first = scheduler.tick(hour(4));
     await until(() => drive.held());
     await first;
+    // every entry is in the memory by now: each new one would be a sign of life
+    await until(() => { const { processedEntries: n, totalEntries: all } = runner.progressFor(runs()[0].id); return n && n === all; });
     await pass(4 * 60 * 1000);
     assert.equal(runs()[0].status, 'running', 'a slow stick has 5 minutes for each piece');
     await pass(2 * 60 * 1000);
