@@ -190,7 +190,7 @@ async function archiveStep(cookie) {
     const photoFiles = [path.join(ROOT, 'uploads', 'photos', photoId), path.join(ROOT, 'uploads', 'processed', processedPhotoId), path.join(ROOT, report.body.itemPhotoPath)];
     const onDisk = photoFiles.filter((f) => fs.existsSync(f)).length;
     check(onDisk === 3, `the 3 seeded photo files are in this checkout's uploads folder (${onDisk}/3)`);
-    // a VIP leaf of the same age: a name on the VIP list with long-term consent, which the archive must leave alone
+    // a VIP leaf of the same age: a name on the VIP list whose sign off is kept long term, which the archive must leave alone
     vipName = `Vip Smoke ${stamp}`;
     await conn.query('INSERT INTO vip_management (name) VALUES (?)', [vipName]);
     const [vipUser] = await conn.query('INSERT INTO users (name, visit_count, created_at, last_visit) VALUES (?, 1, ?, ?)', [vipName, old, old]);
@@ -230,7 +230,7 @@ async function archiveStep(cookie) {
       await expect(`PUT /api/admin/visitor-archive/settings saves "Leaves on the tree" as ${choice}`, `${API}/settings`, (r) => r.body && r.body.success === true && r.body.settings && r.body.settings.leaves === choice || r.text.slice(0, 160), put({ leaves: choice }));
     }
     await expect('GET /api/admin/visitor-archive/overview reads the saved choice back', `${API}/overview`, (r) => r.body && r.body.settings && r.body.settings.leaves === 'initials' || r.text.slice(0, 160), { headers: { cookie } });
-    // the tree shows a name only with long-term consent, and only such a leaf keeps initials
+    // the tree shows a name only while the sign off is kept long term, and only such a leaf keeps initials
     const nameShown = ['longterm', 'indefinite'].includes(String(row.data_retention || '').toLowerCase());
     const leafLabel = nameShown ? 'A. S.' : 'Visitor';
     leafId = row.id;

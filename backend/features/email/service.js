@@ -815,11 +815,10 @@ function formatRetentionSummary(retention, retentionDays) {
         return `${safeDays} ${safeDays === 1 ? 'day' : 'days'} temporary retention`;
     }
 
-    if (normalized === 'longterm' || normalized === 'indefinite') {
-        return 'Long-term display consent';
-    }
-
-    return 'Visitor-selected retention';
+    // <Jun Kai start> No screen asks for a consent or for a time, so none is claimed. Every other kind stays until staff delete it or the automatic
+    // archive does, also one that is not known (retention.js)
+    return 'Kept until the centre deletes it';
+    // <Jun Kai end>
 }
 
 function stripPhotoAttachmentSentence(text) {

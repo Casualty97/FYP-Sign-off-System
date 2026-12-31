@@ -56,6 +56,8 @@ Sends the thank-you and badge emails through Gmail, Outlook or custom SMTP from 
 
 When the file with the mail account (backend/data/emailConfig.json) is damaged, the page says that the saved account cannot be read, and not that no account is set up. Both servers go on with the login that worked last. Only a server that starts while the file is damaged has none. A copy of the damaged file is kept before a new account is saved (see "A settings file that is cut off or damaged" in [parameters.md](parameters.md)). That copy can hold the old login, so it stays in backend/data: git ignores it and the data export leaves it out. A change of the mail account leaves a line in Audit Logs with who and when, never the account itself.
 
+The line "Data retention" of the thank you email says "Kept until the centre deletes it" (31 Dec 2026), and the leaf on the tree wall says "Name shown on the tree". Before, both spoke of a long-term consent, but no screen asks a visitor for one: every new sign off is saved as long term, and it stays until staff or an archive run remove it (see [archive.md](archive.md)). Only sign offs from before that were saved as temporary say a number of days.
+
 **Two admins with the Mail Account page open** (29 Dec 2026)
 
 Until 29 Dec 2026 every save sent the whole form. When Anna had changed the sender address and Ben, with the page open since before, then changed only the SMTP username, his save put the old sender address back and nobody was told. Now a save says which account the page had read (`seen`), and `backend/features/email/accountSeen.js` compares that with the saved one, first before the mail server is asked and again after its answer.
