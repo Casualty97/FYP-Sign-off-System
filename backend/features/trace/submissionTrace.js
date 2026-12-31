@@ -19,7 +19,8 @@
 // confirmed commit, so a row that has one is a saved feedback, even when the answer was an error.
 // Each row also gets the number of its sign off (visitNumbers.js), which the further taps of the same visitor share.
 // Only the first time of each step counts. Recording never stops or slows a submission: the row is written after the
-// reply, and one that cannot be written is tried again later (traceStore.js). Any problem is reported once.
+// reply, and one that cannot be written is tried again later (traceStore.js), also after a restart (waitingFile.js). Any problem is
+// reported once.
 const traceStore = require('./traceStore');
 const traceContext = require('../../core/traceContext');
 const { untilAnswered, AGAIN_MS } = require('../../core/untilAnswered');
@@ -86,6 +87,7 @@ function createTracer(store = traceStore.store, { now = Date.now, tracingOn = tr
         let looking = false; // the end of the commit is still looked for
         let first = null;    // the trace of the first try, when this is the same sign off again
         let write = null;    // writes the row (traceStore.js rowFor)
+        let kept = null;     // { row, late }: what the file holds while the row waits (waitingFile.js)
 
         const gap = (from, to) => (steps[from] === undefined || steps[to] === undefined ? null : Math.max(0, Math.round(steps[to] - steps[from])));
 
@@ -105,6 +107,8 @@ function createTracer(store = traceStore.store, { now = Date.now, tracingOn = tr
         // tried again like the row
         function addEmail(result) {
             if (!finished || !written || !feedbackId) return;
+            Object.assign(kept.row, { emailState: result.state, emailMs: result.ms, emailWhy: result.why });
+            traceStore.saveSoon();
             const key = { feedbackId, receivedAt: new Date(steps.received) };
             written = written.then((ok) => ok && write(() => store.setEmail(key, result), true).then(() => ok));
         }
@@ -128,7 +132,8 @@ function createTracer(store = traceStore.store, { now = Date.now, tracingOn = tr
                 saveMs: gap('gate_passed', 'committed'), committedAt: new Date(steps.committed), outcome: 'saved_late', waitedBehind
             };
             // also when the first write failed: this one holds the whole row
-            written = write(() => store.savedLate(late));
+            kept = { row: { ...late }, late: true };
+            written = write(() => store.savedLate(late), false, kept);
         }
 
         // Nobody could check the commit in time. answer: 'saved', 'not-saved', or null when it stays not known
@@ -148,9 +153,7 @@ function createTracer(store = traceStore.store, { now = Date.now, tracingOn = tr
             const { status, gone } = ended;
             const outcome = outcomeFor(status, gone, steps.line_left !== undefined, feedbackId === null && steps.commit_unknown !== undefined);
             if (!outcome) return;
-            write = write || traceStore.rowFor(new Date(steps.received));
-            if (looking) return;
-            row = {
+            const known = {
                 feedbackId,
                 server,
                 source,
@@ -167,7 +170,11 @@ function createTracer(store = traceStore.store, { now = Date.now, tracingOn = tr
                 emailMs: email ? email.ms : null,
                 ...(email && email.why ? { emailWhy: email.why } : {})
             };
-            written = write((again) => store.addTrace(row, again));
+            kept = { row: { ...known } };
+            write = write || traceStore.rowFor(new Date(steps.received), looking ? kept : null);
+            if (looking) return;
+            row = known;
+            written = write((again) => store.addTrace(row, again), false, kept);
         }
 
         return {
@@ -278,7 +285,10 @@ function createTracer(store = traceStore.store, { now = Date.now, tracingOn = tr
 const tracer = createTracer();
 
 module.exports = {
-    watchSubmissions: tracer.watchSubmissions,
+    watchSubmissions(server) {
+        guard(traceStore.keepOnDisk)(server);
+        return tracer.watchSubmissions(server);
+    },
     startCleanup: tracer.startCleanup,
     createTracer,
     outcomeFor,

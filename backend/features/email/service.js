@@ -35,6 +35,7 @@ const { getEmailConfig, emailConfigProblem, emailConfigMark } = require('./confi
 const { mailFault } = require('./mailFault'); // <Jun Kai/>
 const accountState = require('./state'); // <Jun Kai/>
 const mailWhy = require('./mailWhy'); // <Jun Kai/> why an email did not go out, as one word
+const { canArrive } = require('./address'); // <Jun Kai/>
 const { getBadgeEmailTemplates } = require('./templateStore');
 const parametersConfigStore = require('../parameters/store');
 
@@ -1244,7 +1245,7 @@ async function sendThankYouEmail(name, email, photoFilename, pledgeText, visitOp
         }
 
         
-        if (!email || !email.includes('@')) {
+        if (!canArrive(email)) { // <Jun Kai/>
             console.error('❌ Invalid email address:', emailForLog(email)); // <Jun Kai/>
             return {
                 success: false,
