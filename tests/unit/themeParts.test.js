@@ -183,6 +183,38 @@ test('a colour that is picked now stays after the next sign in, also one that wa
     assert.equal(next.rule(HEAD, 'background'), '#052E1B');
 });
 
+test('the sample shows a part once a colour is picked for it, with the words that the pages use, and none of them in dark mode', async () => {
+    const tab = await fresh(), seen = {}, show = () => tab.run("updatePreview('global')");
+    tab.show('theme-preview', { style: { setProperty(name, value) { seen[name] = value; } } });
+    const now = () => ['head-pad', 'head-bg', 'hover', 'active'].map((name) => seen[`--preview-${name}`]);
+    show();
+    assert.deepEqual(now(), ['0px', 'transparent', 'none', 'none']);
+    put(tab, { 'card-header-background': '#0F172A', 'card-item-hover-bg': '#0F766E', 'card-item-active-text': '#1E3A8A' });
+    show();
+    assert.deepEqual(now(), ['10px', '#0F172A', 'block', 'block']);
+    assert.deepEqual([seen['--preview-head-text'], seen['--preview-hover-bg'], seen['--preview-hover-text']], [tab.rule(HEAD, 'color'), '#0F766E', tab.rule(HOVER, 'color')]);
+    assert.deepEqual([seen['--preview-active-bg'].toUpperCase(), seen['--preview-active-text']], ['#EEF3FD', '#1E3A8A']);
+    tab.run('document').documentElement.dataset.theme = 'dark';
+    show();
+    assert.deepEqual(now(), ['0px', 'transparent', 'none', 'none']);
+    // the page has a row for each, and hides it as long as the variable says none
+    const css = fs.readFileSync(path.join(ADMIN, 'admin.css'), 'utf8');
+    for (const [row, name] of [['is-hover', 'hover'], ['is-open', 'active']]) {
+        assert.match(html, new RegExp(`class="theme-preview-item ${row}"`));
+        assert.match(css, new RegExp(`\\.theme-preview-item\\.${row} \\{ display: var\\(--preview-${name}, none\\);`));
+    }
+});
+
+test('the notes of the fields follow a switch between light and dark, on Style & Theme only', async () => {
+    const tab = await fresh();
+    tab.run('var drawn = []; renderThemeControls = (row) => drawn.push(row);');
+    tab.fire('admin-color-scheme');
+    assert.equal(tab.run('drawn.length'), 0, 'the page was never opened');
+    tab.show('theme-settings-form', { children: [{}] });
+    tab.fire('admin-color-scheme');
+    assert.deepEqual([...tab.run('drawn')], [tab.run('currentSection')]);
+});
+
 test('in dark mode every field but the button colour says that it shows in light mode only', async () => {
     const tab = await fresh(), says = (id) => tab.run(`createColorControl(getColorOptionsForSection('global').find((one) => one.id === '${id}'), 'global', false).innerHTML`);
     const ids = [...tab.run("getColorOptionsForSection('global').map((one) => one.id)")], NOTE = 'Shows in light mode only.';
