@@ -99,8 +99,8 @@ const maintenanceImpact = (() => {
             const early = s ? s.early : d.early || 0;
             let e = d, colon = ': ';
             const cut = r.journeysCut || (s && s.cut), it = (k) => (k === s.saved ? (k === 1 ? 'it' : 'they') : k === 1 ? 'one of the saved ones' : k + ' of the saved ones');
-            // the main server started again in this time, so tries that waited in its memory are lost: "none" would say too much
-            const down = r.databaseDown || r.unrecordedWhy === 'database', again = r.startedAgain ? ' started again at ' + ctx.clock(Date.parse(r.startedAgain)) : '', LOST = ' A try that was not in the records by then is lost.', empty = !alone && !all && !early && !(s && s.sent);
+            // the main server started again in this time. The tries that waited are in its file (trace/waitingFile.js), but not the newest ones: "none" would say too much
+            const down = r.databaseDown || r.unrecordedWhy === 'database', again = r.startedAgain ? ' started again at ' + ctx.clock(Date.parse(r.startedAgain)) : '', LOST = ' A try that was still running then, or had just ended, can be missing.', empty = !alone && !all && !early && !(s && s.sent);
             if (empty) {
                 out.lead = near ? 'No visitor sign off is known to be saved ' + span + '.' : none(!half && !cut, known ? 'visitor sign off that came in or was saved ' : 'saved visitor sign off ') + span + '.';
                 if (known && r.open) out.soft.push('A sign off that is still being saved is only recorded once it ends.');

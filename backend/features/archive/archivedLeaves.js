@@ -35,7 +35,7 @@ function initialsOf(name) {
     return picked.map((letter) => `${letter.toUpperCase()}.`).join(' ');
 }
 
-// The tree only shows a name with long-term consent (mapRowsToVisitors in the tree routes); the same rule here
+// The tree only shows the name of a sign off that is kept long term (mapRowsToVisitors in the tree routes); the same rule here
 function nameShown(retention) {
     const value = String(retention || '').toLowerCase();
     return value === 'longterm' || value === 'indefinite';
@@ -60,7 +60,7 @@ const vipNameSet = (rows) => new Set((rows || []).map((v) => vipKey(v.name)).fil
 
 // The ids of the VIP leaves among the feedback rows that match `where` (SQL about the table as f, with its params).
 // Used by everything that archives or bulk-deletes submissions, so that a VIP leaf never leaves the tree that way.
-// The SQL reads the names of all rows with long-term consent and compares none of them; isVipLeaf decides.
+// The SQL reads the names of all rows that are kept long term and compares none of them; isVipLeaf decides.
 async function vipLeafIds(where, params = []) {
     const query = async (sql, values) => (await db().pool.promise().query(sql, values))[0];
     let listed;
@@ -81,7 +81,7 @@ async function vipLeafIds(where, params = []) {
 // "1 VIP leaf was kept: ..." for the answers of the delete routes; '' when none was kept
 function vipKeptText(count) {
     if (!count) return '';
-    return `${count} VIP ${count === 1 ? 'leaf was' : 'leaves were'} kept: a VIP leaf stays on the tree. To delete one, take the name off the VIP list first.`;
+    return `${count} VIP ${count === 1 ? 'leaf was' : 'leaves were'} kept: a VIP leaf stays on the tree. To delete one, use the bin in its row, or take the name off the VIP list first.`;
 }
 
 // Initials only when the admin chose them and the tree was showing the name: archiving never shows more than before

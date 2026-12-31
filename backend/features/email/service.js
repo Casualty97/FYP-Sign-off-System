@@ -35,6 +35,7 @@ const { getEmailConfig, emailConfigProblem, emailConfigMark } = require('./confi
 const { mailFault } = require('./mailFault'); // <Jun Kai/>
 const accountState = require('./state'); // <Jun Kai/>
 const mailWhy = require('./mailWhy'); // <Jun Kai/> why an email did not go out, as one word
+const { canArrive } = require('./address'); // <Jun Kai/>
 const { getBadgeEmailTemplates } = require('./templateStore');
 const parametersConfigStore = require('../parameters/store');
 
@@ -814,11 +815,10 @@ function formatRetentionSummary(retention, retentionDays) {
         return `${safeDays} ${safeDays === 1 ? 'day' : 'days'} temporary retention`;
     }
 
-    if (normalized === 'longterm' || normalized === 'indefinite') {
-        return 'Long-term display consent';
-    }
-
-    return 'Visitor-selected retention';
+    // <Jun Kai start> No screen asks for a consent or for a time, so none is claimed. Every other kind stays until staff delete it or the automatic
+    // archive does, also one that is not known (retention.js)
+    return 'Kept until the centre deletes it';
+    // <Jun Kai end>
 }
 
 function stripPhotoAttachmentSentence(text) {
@@ -1244,7 +1244,7 @@ async function sendThankYouEmail(name, email, photoFilename, pledgeText, visitOp
         }
 
         
-        if (!email || !email.includes('@')) {
+        if (!canArrive(email)) { // <Jun Kai/>
             console.error('❌ Invalid email address:', emailForLog(email)); // <Jun Kai/>
             return {
                 success: false,
