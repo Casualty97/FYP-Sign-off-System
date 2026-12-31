@@ -68,6 +68,12 @@ function clock(t) {
     const now = performance.now.bind(performance);
     let ahead = 0;
     t.mock.timers.enable({ apis: ['setTimeout'] });
+    // clearing a timer of the clock before takes another one out of this clock (a fault of Node's test clock), so it only clears its own
+    const { setTimeout: set, clearTimeout: clear } = globalThis, mine = new WeakSet();
+    for (const place of [globalThis, require('node:timers')]) {
+        place.setTimeout = (...all) => { const timer = set(...all); mine.add(timer); return timer; };
+        place.clearTimeout = (timer) => { if (timer && mine.has(timer)) clear(timer); };
+    }
     t.mock.method(performance, 'now', () => now() + ahead);
     return async (ms, step = 1000) => { for (let left = ms; left > 0; left -= step) { do await turns(6); while (busy); ahead += Math.min(step, left); t.mock.timers.tick(Math.min(step, left)); } await turns(); };
 }
