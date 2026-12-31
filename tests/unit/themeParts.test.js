@@ -196,6 +196,22 @@ test('Style & Theme with colours of its own: a part it did not pick is the overa
     assert.equal(tab.rule(`#users-page ${HEAD}`, 'background'), undefined);
 });
 
+test('a default on Style & Theme says so when the overall colour shows there instead', async () => {
+    const tab = await fresh(), page = 'theme-settings-page', says = (value) => `The default leaves this to the overall theme, so its colour shows here (${value}).`;
+    tab.show(page, { querySelector: () => ({}) }); // it has cards
+    put(tab, { 'card-header-background': '#0F766E', 'card-item-active-bg': '#0F172A', 'card-item-hover-text': '#166534' });
+    assert.equal(hint(tab, 'card-header-background', page), '', 'the row follows the overall theme');
+    tab.run(`themeSettings['${page}'].useGlobal = false`);
+    put(tab, { 'card-item-hover-bg': '#EFF6FF' }, page);
+    assert.deepEqual(['card-header-background', 'card-item-hover-bg', 'card-item-hover-text', 'card-item-active-bg'].map((option) => hint(tab, option, page)), [says('#0F766E'), '', says('#166534'), says('#0F172A')]);
+    assert.match(hint(tab, 'card-item-active-text', page), /^This cannot be read on the active background/);
+    put(tab, { 'card-header-background': '#2563EB' }, page);
+    assert.equal(hint(tab, 'card-header-background', page), '');
+    put(tab, { 'card-header-background': '#FFFFFF' }, page); // the swatch "Default" is pressed
+    assert.deepEqual([hint(tab, 'card-header-background', page), tab.rule(`#${page} ${HEAD}`, 'background')], [says('#0F766E'), '#0F766E']);
+    assert.equal(hint(tab, 'card-header-background'), '', 'the overall row has nothing above it');
+});
+
 test('the head of every page with colours of its own shows them', async () => {
     const tab = await fresh();
     const pages = [...tab.run("Object.entries(themeConfig.selectorMapping).filter(([id, own]) => id !== 'global' && own.general && own.general['page-background']).map(([id]) => id)")];

@@ -1837,8 +1837,10 @@ function themeFrameCss() {
 function themeTextHint(sectionId, option) {
     const part = Object.keys(THEME_PART_TEXTS).find((key) => THEME_PART_TEXTS[key] === option);
     if (sectionId !== 'global' && (themeSettings[sectionId] || {}).useGlobal !== false && THEME_PARTS[option]) return ''; // its fields are switched off
-    if (part) {
-        const { low } = themePart(themePartColors(sectionId), part);
+    if (THEME_PARTS[option]) {
+        const low = part ? themePart(themePartColors(sectionId), part).low : 21;
+        const counts = sectionId !== 'global' && low >= 4.5 && !themeChosen(themeSettings[sectionId].colors, option) && themeChosen(themeEffectiveColors('global'), option);
+        if (counts) return `The default leaves this to the overall theme, so its colour shows here (${counts}).`;
         return low < 4.5 ? `This cannot be read on the ${part === 'card-item-hover-bg' ? 'hover' : 'active'} background (${(Math.floor(low * 10) / 10).toFixed(1)} to 1, 4.5 is needed), so the row shows a colour that can.` : '';
     }
     if (sectionId !== 'global' && sectionId !== 'admin-dashboard') return '';
