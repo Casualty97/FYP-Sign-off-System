@@ -39,14 +39,14 @@ const isWaiting = async (promise) => { let waits = true; promise.catch(() => {})
 const EVERY = ['stat', 'statfs', 'realpath', 'readlink', 'access', 'readdir', 'mkdir', 'writeFile', 'readFile', 'rm', 'rename', 'open'];
 let busy = 0; // real questions to the disk that are on their way
 // a drive that gives no answer: these questions about it wait until letGo(). Writing into a file of it waits too when `writes` is on
-function hang(t, folder, { names = EVERY, writes = false } = {}) {
+function hang(t, folder, { names = EVERY, writes = false, ends = '' } = {}) {
     const asked = [];
     let waiting = [], on = true;
     const hold = (what, go) => { asked.push(what); waiting.push(go); };
     for (const name of EVERY) {
         const real = fs.promises[name];
         const ask = (...all) => { busy++; return real(...all).finally(() => { busy--; }); };
-        t.mock.method(fs.promises, name, (target, ...rest) => (!on || !names.includes(name) || !inside(folder, target) ? ask(target, ...rest)
+        t.mock.method(fs.promises, name, (target, ...rest) => (!on || !names.includes(name) || !inside(folder, target) || !String(target).endsWith(ends) ? ask(target, ...rest)
             : new Promise((resolve, reject) => { hold(`${name} ${path.basename(String(target))}`, (error) => (error ? reject(error) : resolve(ask(target, ...rest)))); })));
     }
     if (writes) {
@@ -240,6 +240,62 @@ test('after a restart the drive of the run that was cut off hangs: the timer goe
     const [cut, next] = runs();
     assert.deepEqual([cut.status, cut.file_state, next && next.status, left()], ['interrupted', leftFiles.LEFT, 'done', 0], 'and the archive that is due comes, into its own folder');
     await drive.end();
+});
+
+test('the limit of a step: a sign of life starts it again, a big file has more, and after it nobody goes on', async (t) => {
+    const { onDrive } = archive('silentDrive'), pass = clock(t), MINUTE = 60 * 1000;
+    let job, end;
+    const ask = (bytes) => { const asked = onDrive('E:', (given) => { job = given; return new Promise((resolve) => { end = resolve; }); }, bytes); asked.catch(() => {}); return asked; };
+    let asked = ask();
+    await pass(4 * MINUTE);
+    job.alive();
+    await pass(4 * MINUTE);
+    assert.equal(await isWaiting(asked), true, '8 minutes, but it did something in between');
+    await pass(1.5 * MINUTE);
+    await assert.rejects(asked, { late: true, message: 'the drive of E: gave no answer for 5 minutes' });
+    assert.throws(() => job.alive(), { late: true }, 'whoever writes on hears that it is over');
+    end();
+    asked = ask(300e6); // 300 MB are 5 minutes more
+    await pass(9 * MINUTE);
+    assert.equal(await isWaiting(asked), true);
+    await pass(1.5 * MINUTE);
+    await assert.rejects(asked, { message: 'the drive of E: gave no answer for 10 minutes' });
+    end();
+    asked = ask();
+    await turns(1);
+    end('answer');
+    assert.equal(await asked, 'answer');
+});
+
+test('a clear away that comes back after the limit does not take the whole file any more', async (t) => {
+    // after a restart
+    await fresh();
+    await start(HUNG, { deleteAfter: false });
+    await idle();
+    db.exec("UPDATE visitor_archives SET status = 'running', stage = 'verifying', file_state = 'none'");
+    let drive = hang(t, HUNG, { names: ['rm'] }), pass = clock(t);
+    const looked = runner.ensureRecovered();
+    await pass(6000);
+    await until(() => drive.held());
+    await pass(6 * 60 * 1000);
+    await looked;
+    await drive.end();
+    assert.deepEqual([runs()[0].status, runs()[0].file_state, zips(HUNG)], ['interrupted', leftFiles.LEFT, ['zip']]);
+    t.mock.timers.reset();
+    t.mock.restoreAll();
+    // in a run: its checksum file could not be written, so it clears away
+    await fresh();
+    drive = hang(t, HUNG, { names: ['rm'], ends: '.partial' });
+    const { writeFile } = fs.promises;
+    t.mock.method(fs.promises, 'writeFile', async (file, ...rest) => { if (String(file).endsWith('.sha256')) throw new Error('made up'); return writeFile(file, ...rest); });
+    pass = clock(t);
+    await start(HUNG);
+    await pass(1000);
+    await until(() => drive.held());
+    await pass(6 * 60 * 1000);
+    await idle();
+    await drive.end();
+    assert.deepEqual([runs()[0].status, runs()[0].file_state, zips(HUNG), left()], ['failed', leftFiles.LEFT, ['zip'], 2]);
 });
 
 test('an old file whose drive hangs in the middle of the delete holds up neither the timer nor the next file', async (t) => {

@@ -105,6 +105,22 @@ test('an archive by hand that deleted the same records ends the failure, and ano
     assert.deepEqual((await is(sgt(25, '18:10'))).slice(0, 3), ['failed', 'Not working', 'since 25 Dec 2026, 6:05 pm']);
 });
 
+test('one by hand from before the failure does not end it, and neither does one that left the lost and found reports out', async (t) => {
+    fresh({ lostFound: { ...defaults.lostFound, enabled: true } });
+    const settings = require('../../backend/features/archive/visitorSettings').read(), all = { ...runner.criteriaFromSettings(settings, sgt(21, '10:00')) };
+    assert.equal(await byHand(sgt(17, '10:00'), { criteria: { ...all, types: ['feedback', 'lostFound'] } }), 'done');
+    visitor();
+    AWAY(t);
+    await look(sgt(18, '18:05'));
+    assert.equal((await is(sgt(18, '18:10')))[0], 'failed', 'its dates reach further, but it was before');
+    folderTest.prepare.mock.restore();
+    assert.equal(await byHand(sgt(21, '10:00'), { criteria: { ...all, types: ['feedback'], lostFoundBefore: null } }), 'done');
+    assert.equal((await is(sgt(21, '11:00')))[0], 'failed', 'without lost and found');
+    visitor();
+    assert.equal(await byHand(sgt(21, '10:00'), { criteria: all }), 'done');
+    assert.deepEqual(await is(sgt(21, '11:00')), WAITS);
+});
+
 test('one that fails by hand after a good automatic one says nothing about the automatic one', async (t) => {
     fresh();
     await look(sgt(18, '18:05'));
@@ -173,6 +189,40 @@ test('an archive that runs says since when, one that nobody works on any more do
     const [state, , , text] = await is(sgt(18, '19:10'));
     assert.deepEqual([state, text], ['running', 'An archive is running since 18 Dec 2026, 5:50 pm. Before that it did not work since 18 Dec 2026, 6:05 pm.']);
     assert.equal((await asked('system_admin', sgt(18, '19:10'))).title, 'The visitor data archive is not working', 'the row stays until it worked');
+});
+
+test('an archive of staff that takes long makes nothing overdue, one that waits behind it for a second look did not work, and a stuck drive says its name', async (t) => {
+    fresh();
+    db.add('visitor_archives', { id: 5, status: 'running', stage: 'writing', trigger_type: 'manual', started_at: '2026-12-18 09:50:00', folder: ZIPS, file_name: 'x.zip' });
+    db.names.set(5, {});
+    for (const time of ['18:05', '18:20']) await look(sgt(18, time));
+    db.names.clear();
+    db.exec("UPDATE visitor_archives SET status = 'saved'");
+    assert.deepEqual((await is(sgt(18, '18:25'))).slice(0, 3), ['failed', 'Not working', 'since 18 Dec 2026, 6:05 pm']);
+    // this server itself works on one for four looks
+    fresh();
+    let busy = t.mock.method(runner, 'isBusy', () => true);
+    for (const time of ['18:05', '18:20', '18:35', '18:50']) await scheduler.tick(sgt(18, time));
+    assert.deepEqual(await is(sgt(18, '18:51')), WAITS);
+    // and here its drive owes an answer
+    const stuck = t.mock.method(runner, 'stuck', () => 'The drive of E: still owes an answer.');
+    for (const time of ['19:05', '19:20', '19:35']) await scheduler.tick(sgt(18, time));
+    assert.equal((await is(sgt(18, '19:36')))[3], 'Overdue since 18 Dec 2026, 6:00 pm. The drive of E: still owes an answer.');
+    busy.mock.restore();
+    stuck.mock.restore();
+});
+
+test('a folder with a problem is told before the archive is due, and a save of the settings is no fault', async (t) => {
+    fresh();
+    const now = sgt(18, '12:00'), seen = async (folder) => { const { state, text } = await status.read(now, folder); return [state, text]; };
+    assert.deepEqual(await seen(Promise.resolve({ problem: 'x' })), ['blocked', 'The archive folder has a problem, so the next archive cannot start.']);
+    assert.deepEqual(await seen({ problem: null }), ['waiting', '']);
+    const store = require('../../backend/features/archive/visitorSettings'), settings = store.read();
+    t.mock.method(store, 'note', () => ({ problem: 'x' }));
+    const forRun = t.mock.method(store, 'forRun', () => ({ settings, status: 409, problem: 'being saved' }));
+    assert.deepEqual(await is(now), WAITS);
+    forRun.mock.mockImplementation(() => ({ settings, problem: 'broken' }));
+    assert.deepEqual((await is(now))[3], 'Not known. broken');
 });
 
 test('what could not be read is "not known" and never fine', async () => {
