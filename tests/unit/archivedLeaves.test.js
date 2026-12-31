@@ -164,7 +164,7 @@ test('finding the VIP leaves among some rows: the SQL compares no name, the rule
         if (had) require.cache[dbPath] = had; else delete require.cache[dbPath];
     }
     assert.equal(leaves.vipKeptText(0), '');
-    assert.equal(leaves.vipKeptText(1), '1 VIP leaf was kept: a VIP leaf stays on the tree. To delete one, take the name off the VIP list first.');
+    assert.equal(leaves.vipKeptText(1), '1 VIP leaf was kept: a VIP leaf stays on the tree. To delete one, use the bin in its row, or take the name off the VIP list first.');
     assert.match(leaves.vipKeptText(2), /^2 VIP leaves were kept:/);
 });
 

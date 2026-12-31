@@ -44,6 +44,7 @@ async function showDeletePasswordModal() {
     const turn = deleteTurn += 1, copies = await archiveCopies({ ids: [Number(feedbackId)] });
     if (turn !== deleteTurn) return; // pressed again meanwhile: one window, for the last press
     let deleted = false;
+    let vipConfirmed = false; // this window has said that the record is the leaf of a VIP
     let running = Promise.resolve();
     const ask = showPasswordPrompt(`Delete feedback ${feedbackId}?\n\nIt is removed for good and cannot be undone. ${copies && `${copies} `}Enter your password to confirm.`, {
         label: 'Your password',
@@ -52,8 +53,9 @@ async function showDeletePasswordModal() {
         rootClass: 'delete-access-modal',
         check: (password) => {
             if (deleted) return null; // a second Enter while the window closes deletes nothing again
-            running = verifyDeleteAccess(password, feedbackId).then((problem) => {
+            running = verifyDeleteAccess(password, feedbackId, vipConfirmed).then((problem) => {
                 if (!problem) deleted = true;
+                else if (problem.ask) vipConfirmed = true;
                 return problem;
             });
             return running;
@@ -68,7 +70,7 @@ async function showDeletePasswordModal() {
 }
 
 // Verify the password, then delete: resolves with nothing when the feedback is gone, or with the reason it is not
-async function verifyDeleteAccess(password, feedbackId = currentDeleteFeedbackId) {
+async function verifyDeleteAccess(password, feedbackId = currentDeleteFeedbackId, vipConfirmed = false) {
     if (!sessionStorage.getItem('loggedUser')) return 'Your session has ended. Sign in again.';
     const response = await fetch('/api/admin/verify-password', {
         method: 'POST',
@@ -77,19 +79,20 @@ async function verifyDeleteAccess(password, feedbackId = currentDeleteFeedbackId
     });
     const data = await response.json().catch(() => ({}));
     if (!data.success) return data.error || 'That password is not right. Try again.';
-    return performFeedbackDeletion(feedbackId, password);
+    return performFeedbackDeletion(feedbackId, password, vipConfirmed);
 }
 
-// Perform the actual feedback deletion: nothing when it worked, else the reason
-async function performFeedbackDeletion(feedbackId, password) {
+// Perform the actual feedback deletion: nothing when it worked, else the reason, or the question about a VIP leaf (uiPrompt's ask)
+async function performFeedbackDeletion(feedbackId, password, vipConfirmed = false) {
     console.log('🗑️ Deleting feedback ID:', feedbackId);
     try {
         const response = await fetch(`/api/admin/feedback/${feedbackId}`, {
             method: 'DELETE',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ password }) // the server checks it again before it deletes
+            body: JSON.stringify(vipConfirmed ? { password, vipConfirmed } : { password }) // the server checks it again before it deletes
         });
         const data = await response.json().catch(() => ({}));
+        if (data.vipLeaf) return { ask: data.error, confirmText: 'Delete the VIP leaf' };
         if (!response.ok || !data.success) return data.error || `The server answered with status ${response.status}. Load the page again to see whether the feedback is still there.`;
         deletePhotoNote = data.photoNote || '';
         return null;

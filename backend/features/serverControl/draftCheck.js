@@ -11,7 +11,7 @@ const policyChanges = require('./policyChanges');
 // change: { kind: 'save', id (none for a new policy), policy } | { kind: 'toggle', id, is_active } | { kind: 'delete', id }
 // | { kind: 'enable-all' } | { kind: 'disable-all' } | { kind: 'default-order' } | { kind: 'order', ids } | { kind: 'mode', mode: 'auto' or 'manual' }.
 // { kind: 'undo', id } puts the list from before the newest save back (policyChanges.undo), id: the number of that save.
-// Answers { list, policy, undo } or { status, error }.
+// Answers { list, policy, existing, undo } or { status, error }.
 function draft(saved, change) {
     const kind = change && change.kind;
     if (kind === 'undo') {
@@ -26,7 +26,7 @@ function draft(saved, change) {
         const checked = policies.normalize(change.policy || {}, existing);
         if (checked.error) return { status: 400, error: checked.error };
         const policy = existing ? { ...existing, ...checked.policy, id: existing.id } : { id: -1, ...checked.policy };
-        return { list: policies.place(saved, policy, index).list, policy };
+        return { list: policies.place(saved, policy, index).list, policy, existing };
     }
     if ((kind === 'toggle' || kind === 'delete') && index === -1) return { status: 400, error: 'Which policy? id is missing' };
     if (kind === 'toggle') return { list: saved.map((p, i) => (i === index ? { ...p, is_active: !!change.is_active } : p)) };
@@ -145,6 +145,35 @@ function longShut(before, after, now) {
     return null;
 }
 
+// Whether the kiosk is closed at a time between the two moments at which it was open
+function loses(was, list, from, to) {
+    const shut = pieces(list, from, to).filter((s) => !s.on);
+    return shut.length > 0 && pieces(was, from, to).some((s) => s.on && shut.some((one) => one.start < s.end && s.start < one.end));
+}
+
+// The days of the next 7 whose open hours change, today only what is still to come, equal neighbours together [{ from, to, open }].
+// less: only the days that lose open hours (loses). told: dates that are said already
+function daysChanged(was, list, now, less = false, told = []) {
+    const days = [];
+    for (let i = 0; i < 7; i++) {
+        const day = dayAt(now, i), end = dayAt(now, i + 1), from = i ? day : now, date = policies.localYmd(day), open = openOn(list, day, end), last = days.at(-1);
+        if (told.includes(date) || JSON.stringify(openOn(was, from, end)) === JSON.stringify(openOn(list, from, end))) continue;
+        if (less && !loses(was, list, from, end)) continue;
+        if (last && last.to === policies.localYmd(dayAt(day, -1)) && JSON.stringify(last.open) === JSON.stringify(open)) last.to = date;
+        else days.push({ from: date, to: date, open });
+    }
+    return days;
+}
+
+// The policies that hold the kiosk to hours in automatic mode, null for none
+const inForceOf = (list, work) => openState.policiesInForce({ ...work, readMode: () => 'auto', readPolicies: () => list });
+
+// What a switch or a delete takes away: { lost, shut }, as in said
+function taken(before, after, now, work) {
+    const was = inForceOf(before, work), list = inForceOf(after, work);
+    return { lost: daysChanged(was, list, now, true), shut: longShut(was, list, now) };
+}
+
 // What the form says about a policy before it is saved, worked out as in automatic mode:
 //   over    { again }: its one date is over, so it would never do anything. again: the next year in which that day is still to come
 //   off     the automation is off or a dry run on this PC, so no policy counts
@@ -152,30 +181,38 @@ function longShut(before, after, now) {
 //   days    any other: the days of the next 7 whose open hours change, equal neighbours together [{ from, to, open }], and wider: the names of
 //           the policies that keep the kiosk open outside of its hours on one of these days
 //   shut    longShut
-function said(before, after, policy, now, work) {
-    const inForce = (list) => openState.policiesInForce({ ...work, readMode: () => 'auto', readPolicies: () => list });
-    const list = inForce(after), was = inForce(before), enabled = policies.isEnabled(policy);
+//   lost    a saved policy that gets one date or is switched off: the other days of the next 7 that lose open hours, like days
+//   keep    it got another kind (weekly to one date) and hours go on a day of the saved one, also after these 7 days. An Active policy that is
+//           added beside the others only adds hours, so then both can stay
+function said(before, after, policy, now, work, existing) {
+    const list = inForceOf(after, work), was = inForceOf(before, work), enabled = policies.isEnabled(policy);
+    const less = (told) => {
+        if (!existing) return {};
+        const lost = daysChanged(was, list, now, true, told), goes = (day) => policies.windowOn(existing, day) && loses(was, list, new Date(Math.max(day, now)), dayAt(day, 2));
+        const keep = existing.schedule_type !== policy.schedule_type && policies.actionOf(policy) === 'active' && Array.from({ length: LOOK_DAYS }, (_, i) => dayAt(now, i)).some(goes);
+        return { ...(lost.length && { lost }), ...(keep && { keep }) };
+    };
     if (enabled && policy.schedule_type === 'specific_date') {
         const date = policy.specific_date, ends = (text) => { const [y, m, d] = text.split('-').map(Number), day = new Date(y, m - 1, d); return policies.localYmd(day) === text ? policies.windowOn({ ...policy, specific_date: text }, day).endAt : null; };
         if (ends(date) <= now) {
             const years = date === policies.localYmd(now) ? [] : Array.from({ length: 9 }, (_, i) => `${now.getFullYear() + i}${date.slice(4)}`);
-            return { over: { again: years.find((text) => ends(text) > now) || null } };
+            return { over: { again: years.find((text) => ends(text) > now) || null }, ...less() };
         }
     }
     if (!list && after.some(policies.isEnabled)) return { off: true };
     const shut = longShut(was, list, now);
-    if (!enabled) return { shut };
-    if (policy.schedule_type === 'specific_date') { const [y, m, d] = policy.specific_date.split('-').map(Number); return { day: dateOf(was, list, policy, new Date(y, m - 1, d), now), shut }; }
-    const days = [], wider = new Set();
-    for (let i = 0; i < 7; i++) {
-        const day = dayAt(now, i), end = dayAt(now, i + 1), from = i ? day : now, date = policies.localYmd(day), open = openOn(list, day, end), last = days.at(-1);
-        if (policies.windowOn(policy, day)) { const [{ also, later }] = dayOf(list, policy, day); [...also, ...later].forEach((name) => wider.add(name)); }
-        // today only what is still to come
-        if (JSON.stringify(openOn(was, from, end)) === JSON.stringify(openOn(list, from, end))) continue;
-        if (last && last.to === policies.localYmd(dayAt(day, -1)) && JSON.stringify(last.open) === JSON.stringify(open)) last.to = date;
-        else days.push({ from: date, to: date, open });
+    if (!enabled) return { shut, ...less() };
+    if (policy.schedule_type === 'specific_date') {
+        const [y, m, d] = policy.specific_date.split('-').map(Number), day = dateOf(was, list, policy, new Date(y, m - 1, d), now);
+        return { day, shut, ...less([day.date, day.next && day.next.date]) };
     }
-    return { days, wider: [...wider], shut };
+    const wider = new Set();
+    for (let i = 0; i < 7; i++) {
+        const day = dayAt(now, i);
+        if (policies.windowOn(policy, day)) { const [{ also, later }] = dayOf(list, policy, day); [...also, ...later].forEach((name) => wider.add(name)); }
+    }
+    const { keep } = less();
+    return { days: daysChanged(was, list, now), wider: [...wider], shut, ...(keep && { keep }) };
 }
 
 // opts.work goes to openState.work, like policyChanges.pending (the tests give it the mode and the environment)
@@ -198,7 +235,8 @@ function check(change, { now = new Date(), work = {}, saved = null } = {}) {
         newlyEndless: after.open && Boolean(after.why) && !(before.open && before.why), // nothing closes the kiosk any more
         closedByAdmin: built.mode ? control.readModeConfig().kioskClosed || null : null,
         beatenBy: built.policy ? policies.beatenBy(built.list, built.policy, now) : [],
-        ...(built.policy && { said: said(list, built.list, built.policy, now, work) }),
+        ...(built.policy && { said: said(list, built.list, built.policy, now, work, built.existing) }),
+        ...(['toggle', 'delete'].includes(change.kind) && { said: taken(list, built.list, now, work) }),
         ...(built.undo && { undo: { ...built.undo, opensAt: before.opensAt } }), // what goes, and when the hours of now open the kiosk
         days: next === 'auto' ? openDays(built.list, now, work) : null
     };
