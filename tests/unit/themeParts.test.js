@@ -73,7 +73,7 @@ test('on a dark part the pills get a light ground, and buttons and fields keep t
     put(tab, { 'card-header-background': '#0F172A' });
     assert.match(sheet(), /:is\(\.ui-pill\) \{ background-image: linear-gradient\(rgb\(255 255 255 \/ 0\.93\) 0 0\); \}/);
     assert.match(sheet(), /:is\(\.is-error, \.users-no-email\) \{ color: inherit; \}/);
-    assert.match(sheet(), /:is\(\.ui-btn:not\(\.ui-btn-icon\), [^{]*\) \{ --theme-text-color: #1E293B; --color-dark-gray: #475569; --color-muted: #5C6A80; \}/);
+    assert.match(sheet(), /:is\(\.ui-btn:not\(\.ui-btn-icon\), [^{]*\) \{ --theme-text-color: #1E293B; --theme-card-text: #475569; --color-dark-gray: #475569; --color-muted: #5C6A80; \}/);
     assert.equal(tab.rule(`${HEAD}:first-child`, 'border-radius'), '17px 17px 0 0');
     put(tab, { 'card-header-background': '#F0FDF4' });
     assert.doesNotMatch(sheet(), /ui-pill|ui-btn/);
@@ -100,6 +100,42 @@ test('an icon button can be seen in every colour that a part offers: at rest, un
         tried += 1;
     }
     assert.ok(tried >= 26);
+});
+
+test('whatever has a ground of its own in a card head or in a row keeps its own words there', async () => {
+    const tab = await fresh(), keeps = tab.run('THEME_PART_KEEPS').split(', ');
+    // every rule of admin.css that paints a ground and takes its words from a colour that a painted part changes
+    const css = fs.readFileSync(path.join(ADMIN, 'admin.css'), 'utf8').replace(/\/\*[^]*?\*\//g, '');
+    const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter(([, , body]) => /(^|;)\s*background(-color)?:\s*(?!\s|none|transparent)/.test(body) && /(^|;)\s*color:\s*var\(--(theme-card-text|theme-text-color|color-dark-gray|color-muted|l3-link)/.test(body));
+    const names = rules.flatMap(([, sel]) => sel.trim().split(/,(?![^(]*\))/)).filter((sel) => !sel.includes('data-theme')).map((sel) => sel.trim().split(/[\s>+~]+(?![^([]*[)\]])/).at(-1));
+    assert.ok(names.length > 40 && names.includes('button[aria-checked="true"]') && names.includes('.ui-btn-secondary'));
+    // the parts of a card head, and of a row: what stands in them in admin.html, and what the lists put there
+    const heads = [...html.matchAll(/<(div|header)[^>]*class="[^"]*(?:ui-card-header|fr-card-head|be-card-head|ai-card-head)[^>]*>/g)].map((at) => {
+        const tag = new RegExp(`<(/?)${at[1]}\\b`, 'g'); tag.lastIndex = at.index + at[0].length;
+        for (let depth = 1, one; depth && (one = tag.exec(html));) { depth += one[1] ? -1 : 1; if (!depth) return html.slice(at.index, one.index); }
+        return '';
+    });
+    assert.ok(heads.length > 40);
+    const rows = fs.readdirSync(path.join(ADMIN, 'js')).filter((name) => name.endsWith('.js')).map((name) => fs.readFileSync(path.join(ADMIN, 'js', name), 'utf8')).flatMap((code) => [...code.matchAll(/<td\b[^]*?<\/td>/g)].map(([cell]) => cell));
+    assert.ok(rows.length > 40);
+    const inside = heads.concat(rows).join('\n'), used = (name) => new RegExp(`["' ]${name}["' ]`).test(inside);
+    const open = [...new Set(names)].filter((name) => {
+        const classes = [...name.matchAll(/\.([a-z][\w-]*)/g)].map(([, one]) => one).filter((one) => !one.startsWith('is-'));
+        if (name === 'button[aria-checked="true"]') return !keeps.includes('.fr-modes ' + name); // the open mode of Feedback Reports
+        if (!classes.length || !classes.every(used)) return false;
+        return !keeps.some((keep) => keep === name || keep.replace(/:not\([^)]*\)/, '') === `.${classes[0]}`) && !(classes[0] === 'ui-btn-secondary' || classes[0] === 'hw-seg-btn' || classes[0].startsWith('ui-info'));
+    });
+    assert.deepEqual(open, []);
+    // the closed modes stand on a thin veil over the head
+    for (const value of swatches(tab, 'card-header-background')) {
+        put(tab, { 'card-header-background': value });
+        const line = tab.run('themePartCss(themeSettings.global.colors, "")').split('\n').find((one) => one.includes(':is(.fr-modes)'));
+        assert.ok(ratio(tab, line ? line.match(/--color-dark-gray: (#[0-9A-F]{6})/)[1] : tab.rule(HEAD, '--color-dark-gray') || '#64748B', tab.run(`themeMixHex('${value}', '#94A3B8', 0.08)`)) >= 4.5, value);
+    }
+    // and what is kept gets back all four words of the page
+    put(tab, { 'card-header-background': '#0F766E' });
+    const rule = tab.run('themePartCss(themeSettings.global.colors, "")').split('\n').find((line) => line.includes('.fr-modes button[aria-checked="true"]'));
+    for (const name of ['--theme-text-color: #1E293B', '--theme-card-text: #475569', '--color-dark-gray: #475569', '--color-muted: #5C6A80']) assert.ok(rule.includes(name), name);
 });
 
 test('a picked row text is used where it can be read; where it cannot, the row shows another colour and the field says so', async () => {

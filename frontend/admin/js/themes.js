@@ -1721,8 +1721,8 @@ function themePartColors(sectionId) {
     return { ...overall, ...Object.fromEntries(Object.entries(own.colors).filter(([key]) => themeChosen(own.colors, key))) };
 }
 
-// Buttons, fields and tags stand on a light ground of their own, so they keep the usual words
-const THEME_PART_KEEPS = '.ui-btn:not(.ui-btn-icon), .ui-btn-icon:hover:not(:disabled), .ui-info, .hw-segment, .ui-input, .ui-select, .ui-thumb, .ui-code';
+// What stands on a light ground of its own keeps the usual words. themeParts.test.js goes through admin.css and names whatever is missing here
+const THEME_PART_KEEPS = '.ui-btn:not(.ui-btn-icon), .ui-btn-icon:hover:not(:disabled), .ui-info, .hw-segment, .fr-modes button[aria-checked="true"], .ui-input, .ui-select, .ui-thumb, .ui-code';
 function themePartCss(colors, scope) {
     let css = '';
     for (const option of ['card-header-background', 'card-item-hover-bg', 'card-item-active-bg']) {
@@ -1740,7 +1740,8 @@ function themePartCss(colors, scope) {
         // the card is rounded, and so is the strip at its top
         if (option === 'card-header-background') set(parts.map((part) => part + ':first-child').join(', '), ['border-radius: 17px 17px 0 0']);
         const inside = (what) => `:is(${parts.join(', ')}) :is(${what})`;
-        if (look.text || look.sub) set(inside(THEME_PART_KEEPS), [`--theme-text-color: ${look.kit.text || THEME_KIT.text}`, `--color-dark-gray: ${look.kit.sub || '#475569'}`, `--color-muted: ${look.kit.sub || '#5C6A80'}`]);
+        if (look.text) set(inside('.fr-modes'), [`--color-dark-gray: ${look.text}`]); // its thin veil takes a little of the contrast
+        if (look.text || look.title || look.sub) set(inside(THEME_PART_KEEPS), [`--theme-text-color: ${look.kit.text || THEME_KIT.text}`, `--theme-card-text: ${look.kit.text || '#475569'}`, `--color-dark-gray: ${look.kit.sub || '#475569'}`, `--color-muted: ${look.kit.sub || '#5C6A80'}`]);
         // the pills let the ground shine through, so on a dark one they get a light ground; red and brown words take the colour of the row
         if (look.warn) {
             set(inside('.ui-pill'), ['background-image: linear-gradient(rgb(255 255 255 / 0.93) 0 0)']);
