@@ -109,7 +109,7 @@ async function afterRestart() {
     for (const name of Object.keys(kept)) if (ours(name)) delete require.cache[name];
     try { return { ...await archive('folderTest').savedReport(), run: archive('visitorSettings').forRun().problem, settings: archive('visitorSettings').read() }; } finally { for (const name of Object.keys(kept)) require.cache[name] = kept[name]; }
 }
-const SILENT = /did not answer within 5 seconds\. A drive that was asleep can need a moment, so try again\.|still gives no answer since \d+ \w+ \d{4}, \d+:\d\d [ap]m\. Look whether it is connected and switched on\./; // the first one, and everybody after it
+const SILENT = /did not answer within 5 seconds\. A drive that was asleep can need a moment, so try again\.|gave no answer from \d+ \w+ \d{4}, \d+:\d\d [ap]m on\. Look whether it is connected and switched on\./; // the first one, and everybody after it
 
 // one of the drives that hang answers again
 async function letBack(drive, folder) { drive.letGo(null, folder); await until(() => !busy && archive('silentDrive').callsOut() === 1); await turns(); }
@@ -231,7 +231,7 @@ test('Check folder on the drive of the server answers beside a dead junction, an
     await again(5100);
     const { problem } = (await late).body.folder;
     assert.ok(SILENT.test(problem) && problem.startsWith(`The drive of ${DIR} did not answer`), `the drive itself hangs: ${problem}`);
-    assert.ok((await lookAt({ folder: OLD })).body.folder.problem.startsWith(`The drive of ${DIR} still gives no answer`), 'so all its folders wait');
+    assert.ok((await lookAt({ folder: OLD })).body.folder.problem.startsWith(`The drive of ${DIR} gave no answer from`), 'so all its folders wait');
     await all.end();
 });
 
@@ -1035,7 +1035,7 @@ test('a healthy saved folder waits while a typed folder and one of the history a
     await until(() => drive.held() === 2);
     await pass(5100);
     await Promise.all(both);
-    assert.match((await check({ saved: true })).body.folder.problem, /^The server still waits for an answer from .*(hung and .*past|past and .*hung)\. Look whether these drives are connected and switched on, then try again\.$/, 'two of the 4 threads are held, so no third drive is asked');
+    assert.match((await check({ saved: true })).body.folder.problem, /^The server waited for an answer from .*(hung and .*past|past and .*hung)\. Look whether these drives are connected and switched on, then try again\.$/, 'two of the 4 threads are held, so no third drive is asked');
     await letBack(drive, HUNG);
     assert.equal(isReady((await check({ saved: true })).body.folder), true);
     const { folder, totals } = await page();
@@ -1081,7 +1081,7 @@ test('three folders that hang: the page waits 5 seconds once and not for each, a
     for (let n = 0; n < 5; n++) await Promise.all([page(), lookAt({ folder: NEW }), check({ saved: true }), send('GET', '/runs')]);
     for (const ask of [() => lookAt({ folder: OLD }), () => save({ folder: OLD })]) {
         const said = JSON.stringify((await ask()).body);
-        for (const part of ['The server still waits for an answer from ', 'hung', 'new', ' and ', ', then try again.']) assert.ok(said.includes(part), said);
+        for (const part of ['The server waited for an answer from ', 'hung', 'new', ' and ', ', then try again.']) assert.ok(said.includes(part), said);
     }
     assert.equal(drive.held(), 2);
     await drive.end();
@@ -1547,7 +1547,7 @@ test('a junction on the drive of the server that leads to a dead drive does not 
     await late(second);
     await atOnce(third);
     assert.equal(drive.held(), 2, 'a second junction holds one more, and a third one none');
-    assert.match((await lookAt({ folder: path.join(PAST, 'a', 'deep') })).body.folder.problem, /^The server still waits for an answer from /);
+    assert.match((await lookAt({ folder: path.join(PAST, 'a', 'deep') })).body.folder.problem, /^The server waited for an answer from /);
     assert.equal(drive.held(), 2, 'never a third thread, on no drive');
     await drive.end();
 });

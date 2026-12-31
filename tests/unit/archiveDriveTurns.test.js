@@ -190,7 +190,7 @@ test('while a drive hangs everybody hears it at once, and the others go on', asy
     await sleep(25);
     for (const ask of [() => kiosk.send('POST', run(1, '/verify')), () => kiosk.send('GET', run(1, '/copies')), () => kiosk.send('DELETE', run(1, '/file'), { password: 'made up' }), () => kiosk.send('DELETE', '/runs/12/file', { password: 'made up' })]) {
         const { status, body } = await ask();
-        assert.ok(status >= 409 && /still gives no answer since \d+ \w+ \d{4}, \d+:\d\d [ap]m/.test(body.error), JSON.stringify([status, body]));
+        assert.ok(status >= 409 && /gave no answer from \d+ \w+ \d{4}, \d+:\d\d [ap]m on\./.test(body.error), JSON.stringify([status, body]));
     }
     assert.equal((await kiosk.send('POST', run(0, '/verify'))).body.ok, true, 'the other drive');
     assert.equal(drives.waiting.length, 1);
@@ -207,7 +207,7 @@ test('a drive that hangs in the middle of a check is not called a damaged file, 
         drives.dead.add(DRIVES[0]);
         drives.left = after;
         const { status, body } = await kiosk.send('POST', run(0, '/verify'));
-        assert.deepEqual([status, /gave no answer for|still gives no answer since/.test(body.error), body.problems], [503, true, undefined], `${after}: ${JSON.stringify(body)}`);
+        assert.deepEqual([status, /gave no answer for|gave no answer from/.test(body.error), body.problems], [503, true, undefined], `${after}: ${JSON.stringify(body)}`);
         answerAgain();
         await until(() => kiosk.gate.callsOut() === 0);
         assert.equal((await kiosk.send('POST', run(0, '/verify'))).body.ok, true);

@@ -119,7 +119,7 @@ test('the drive gives no answer when the automatic archive begins: the wait ends
     assert.match(last.error, /did not answer within 2 minutes/);
     // Archive now on the same drive: at once the true reason, no "already running" and no second thread
     const { status, message } = await start(HUNG).catch((error) => error);
-    assert.deepEqual([status, /still gives no answer since/.test(message), runner.isBusy(), drive.held()], [400, true, false, 1], message);
+    assert.deepEqual([status, /gave no answer from/.test(message), runner.isBusy(), drive.held()], [400, true, false, 1], message);
     const old = path.join(WELL, 'old.zip'), YEAR = { amount: 1, unit: 'years' };
     fs.writeFileSync(old, 'zip');
     db.add('visitor_archives', { id: 90, status: 'done', stage: 'finished', started_at: '2020-01-01 00:00:00', finished_at: '2020-01-01 00:00:00', folder: WELL, file_name: 'old.zip', file_state: 'present' });

@@ -40,8 +40,8 @@ const hasTurn = (folder) => out.size < MOST && ![...out].some((call) => isBeside
 // What is known about a drive that owes an answer, as an error, or null. job: its own calls do not count
 function known(folder, job = null) {
     const silent = [...out].filter((call) => isSilent(call) && !(job && call.job === job)), mine = silent.find((call) => isBeside(folder, call.folder));
-    if (mine) return late(`The ${driveWords(mine.folder)} still gives no answer since ${timeOf(mine.since)}. Look whether it is connected and switched on.`);
-    return silent.length < MOST ? null : late(`The server still waits for an answer from ${silent.map((call) => call.folder).join(' and ')}. Look whether these drives are connected and switched on, then try again.`);
+    if (mine) return late(`The ${driveWords(mine.folder)} gave no answer from ${timeOf(mine.since)} on. Look whether it is connected and switched on.`);
+    return silent.length < MOST ? null : late(`The server waited for an answer from ${silent.map((call) => call.folder).join(' and ')}. Look whether these drives are connected and switched on, then try again.`);
 }
 
 function begin(one) {
