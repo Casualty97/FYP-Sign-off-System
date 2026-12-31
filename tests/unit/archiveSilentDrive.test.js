@@ -12,6 +12,9 @@ const path = require('node:path');
 const said = [];
 for (const name of ['log', 'warn', 'debug', 'error', 'info']) console[name] = (line) => { said.push(String(line)); };
 fs.fsyncSync = () => {};
+// the programs that read whose a zip is (zipOwner.js): how many were started and how many have ended
+const childProcess = require('node:child_process'), { execFile } = childProcess, programs = { begun: 0, ended: 0 };
+childProcess.execFile = (file, args, options, done) => { programs.begun++; return execFile(file, args, options, (...all) => { programs.ended++; done(...all); }); };
 const { archiveDb } = require('./helpers/archiveDb');
 const { until: untilIt } = require('./helpers/until');
 const DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'silent-drive-'));
@@ -275,11 +278,13 @@ test('a clear away that comes back after the limit does not take the whole file 
     db.exec("UPDATE visitor_archives SET status = 'running', stage = 'verifying', file_state = 'none'");
     let drive = hang(t, HUNG, { names: ['rm'] }), pass = clock(t);
     const looked = runner.ensureRecovered();
+    // what still goes on after the limit: it reads whose the zip is, and then it could delete it
+    const over = async () => { const { begun } = programs; await drive.end(); await until(() => programs.begun > begun && programs.begun === programs.ended); await drive.end(); };
     await pass(6000);
     await until(() => drive.held());
     await pass(6 * 60 * 1000);
     await looked;
-    await drive.end();
+    await over();
     assert.deepEqual([runs()[0].status, runs()[0].file_state, zips(HUNG)], ['interrupted', leftFiles.LEFT, ['zip']]);
     t.mock.timers.reset();
     t.mock.restoreAll();
@@ -294,7 +299,7 @@ test('a clear away that comes back after the limit does not take the whole file 
     await until(() => drive.held());
     await pass(6 * 60 * 1000);
     await idle();
-    await drive.end();
+    await over();
     assert.deepEqual([runs()[0].status, runs()[0].file_state, zips(HUNG), left()], ['failed', leftFiles.LEFT, ['zip'], 2]);
 });
 
