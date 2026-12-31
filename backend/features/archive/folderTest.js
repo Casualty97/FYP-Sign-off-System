@@ -2,7 +2,6 @@
 // Can the server write into the archive folder? Windows says yes for every folder until a file is really written, so the saved
 // folder and a new one are tested with a small file. For a typed folder only its drive is asked. A drive that hangs holds nobody up.
 // <Jun Kai start>
-const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const paths = require('../../core/paths');
@@ -11,48 +10,39 @@ const answerLimit = require('../../core/answerLimit');
 const { readJson, writeJsonAtomic } = require('../../core/jsonFile');
 const settingsStore = require('./visitorSettings');
 const files = require('./visitorFiles');
+const { disk, known, inJob, end, allBack, isBeside, minutes, timeOf, driveWords } = require('./silentDrive');
 
 const LIMIT_MS = 5000;
 const MB = 1024 * 1024;
 const MIN_FREE = 50 * MB; // a run needs that much besides its own size
 const WAIT_MS = 2 * 60 * 1000; // the archive of the timer: nobody waits for it, and a USB drive that sleeps needs up to 10 seconds
-const minutes = (ms) => (ms < 60000 ? `${Math.round(ms / 1000)} seconds` : `${Math.round(ms / 60000)} minute${ms < 90000 ? '' : 's'}`);
 const silentWords = (ms = LIMIT_MS) => `did not answer within ${minutes(ms)}. ${ms < 60000 ? 'A drive that was asleep can need a moment, so try again.' : 'Look whether it is connected and switched on.'}`;
 const formatSize = (bytes) => (bytes < MB ? `${Math.max(1, Math.round(bytes / 1024))} KB` : bytes < 1024 * MB ? `${(bytes / MB).toFixed(1)} MB` : `${(bytes / (1024 * MB)).toFixed(1)} GB`);
-const driveWords = (folder) => (path.dirname(folder) === folder ? `drive ${folder}` : `drive of ${folder}`);
 const AWAY = ['ENOENT', 'ENODEV', 'ENXIO', 'EIO', 'UNKNOWN']; // errors of a drive that is not there
 const tooFull = (folder, free) => (free !== null && free < MIN_FREE ? `Only ${formatSize(free)} is free on the ${driveWords(folder)}. An archive needs at least ${MIN_FREE / MB} MB.` : null);
 const targetOf = (folder) => (folder ? path.resolve(folder) : files.DEFAULT_FOLDER);
 const savedTarget = () => targetOf(settingsStore.read().folder);
 
-// One job at a time for each drive, and 5 seconds. A job on a drive that hangs holds one of the 4 threads that the server has for all its
-// files, whatever folder it asks for. So everybody after it is told at once, and while 3 drives are stuck no other one is asked
+// One job at a time for each drive, and 5 seconds. Everybody after a job that hangs is told at once. That a drive which hangs holds one
+// thread of the server and never more is the work of silentDrive.js, for every file call
 const lanes = new Map(); // drive: { last, stuck, at }, at: the folder that is asked just now
-// A junction on the drive of the server can lead to a dead drive. So its other folders have a second lane meanwhile, but not the ones
-// beside the stuck folder: C:\Link\a and C:\Link\b are behind the same junction
-function isBeside(folder, stuck) {
-    const drive = files.driveOf(folder), above = path.dirname(stuck);
-    if (drive !== files.driveOf(stuck) || drive !== files.driveOf(paths.ROOT)) return drive === files.driveOf(stuck);
-    return files.isInside(folder, path.dirname(above) === above ? stuck : above);
-}
+// The other folders on the drive of the server have a second lane while one hangs there (isBeside)
 function laneOf(folder) {
     const drive = files.driveOf(folder), lane = lanes.get(drive);
     return !lane || !lane.stuck || isBeside(folder, lane.at) ? drive : `${drive} 2`;
 }
-// forRun: an archive has a lane of its own while another folder of its drive hangs, because its folder can be well
-async function inTime(folder, work, limit = LIMIT_MS, forRun = false) {
-    const first = laneOf(folder), name = forRun && lanes.get(first)?.stuck ? `${files.driveOf(folder)} archive` : first, lane = lanes.get(name) || { last: Promise.resolve(), stuck: false }, job = { began: false, over: false };
+async function inTime(folder, work, limit = LIMIT_MS) {
+    const name = laneOf(folder), lane = lanes.get(name) || { last: Promise.resolve(), stuck: false }, job = { began: false, over: false, folder };
     // whoever waited behind another folder names that one: his own was not asked
-    const silent = () => Object.assign(new Error(`The ${driveWords(job.began ? folder : lane.at)} ${silentWords(job.began ? limit : undefined)}`), { late: true, began: job.began, limit: job.began ? limit : undefined });
-    if (lane.stuck) throw silent();
-    const others = [...lanes].filter(([, one]) => one.stuck).map(([, one]) => one.at);
-    if (others.length > 2) throw Object.assign(new Error(`The server still waits for an answer from ${others.join(', ')}. Try again in a minute.`), { late: true, began: false });
+    const silent = () => Object.assign(known(folder, job) || new Error(`The ${driveWords(job.began ? folder : lane.at)} ${silentWords(job.began ? limit : undefined)}`), { late: true, began: job.began, limit: job.began ? limit : undefined });
+    const answer = known(folder) || (lane.stuck && silent());
+    if (answer) throw answer;
     lanes.set(name, lane);
-    const turn = lane.last.then(() => { job.began = true; lane.at = folder; return job.over ? null : work(job); });
-    lane.last = turn.catch(() => {}).then(() => { job.over = true; lane.stuck = false; });
+    const turn = lane.last.then(() => { job.began = true; lane.at = folder; return job.over ? null : inJob(job, work); });
+    lane.last = turn.catch(() => {}).then(() => allBack(job)).then(() => { job.over = true; lane.stuck = false; });
     let timer;
     // setImmediate: when the server itself stood still, an answer that is there by now still counts
-    const late = new Promise((_, refuse) => { timer = setTimeout(() => setImmediate(() => { if (!job.over) { job.over = lane.stuck = true; refuse(silent()); } }), limit).unref(); });
+    const late = new Promise((_, refuse) => { timer = setTimeout(() => setImmediate(() => { if (!job.over) { const why = silent(); lane.stuck = true; end(job); refuse(why); } }), limit).unref(); });
     return Promise.race([turn, late]).finally(() => clearTimeout(timer));
 }
 
@@ -90,7 +80,7 @@ async function lookTyped(folder) {
     const report = { path: text, isDefault: false, drive, exists: null, writable: null, willCreate: null, freeBytes: null, totalBytes: null, problem };
     if (!drive) return { ...report, problem: problem || 'Choose a folder on a drive of this PC.' };
     try {
-        const { bavail, blocks, bsize } = await inTime(drive, () => fs.promises.statfs(drive));
+        const { bavail, blocks, bsize } = await inTime(drive, () => disk.statfs(drive));
         return { ...report, freeBytes: bavail * bsize, totalBytes: blocks * bsize };
     } catch (error) {
         // another error: the free room is not known, and that is no problem of the folder
@@ -115,9 +105,9 @@ function whyNot(folder, { code = 'no code', message, late, limit, gone, link }) 
 
 // The real path. Also for a link whose target is gone, and for folders that are not there yet
 async function realWay(folder, turns = 100) {
-    const real = await fs.promises.realpath(folder).catch(() => null), up = path.dirname(folder);
+    const real = await disk.realpath(folder).catch(() => null), up = path.dirname(folder);
     if (real || up === folder || !turns) return real || folder;
-    const above = await realWay(up, turns - 1), link = await fs.promises.readlink(folder).catch(() => null);
+    const above = await realWay(up, turns - 1), link = await disk.readlink(folder).catch(() => null);
     return link ? realWay(path.resolve(above, link), turns - 1) : path.join(above, path.basename(folder));
 }
 
@@ -127,14 +117,14 @@ async function realWay(folder, turns = 100) {
 async function goneFolders(limit) {
     const sql = `SELECT ${limit ? `/*+ MAX_EXECUTION_TIME(${limit - 500}) */ ` : ''}DISTINCT folder FROM visitor_archives WHERE file_state = 'present' AND folder IS NOT NULL`;
     const rows = limit ? await new Promise((resolve, reject) => { answerLimit.ask(db.pool, sql, [], limit, (error, found) => (error ? reject(error) : resolve(found))); }) : (await db.pool.promise().query(sql))[0];
-    const answers = await askAll(rows.map((row) => row.folder), async (folder) => (await fs.promises.stat(folder).then(() => false, isGone) ? { folder, real: await realWay(folder) } : null));
+    const answers = await askAll(rows.map((row) => row.folder), async (folder) => (await disk.stat(folder).then(() => false, isGone) ? { folder, real: await realWay(folder) } : null));
     return rows.map(({ folder }) => (answers.has(folder) ? answers.get(folder) : { folder, real: path.resolve(folder), unsure: true })).filter(Boolean);
 }
 
 // The link in this path whose folder is gone, or null: a junction to a folder that was moved away
 async function deadLink(folder) {
     for (let one = folder, up; (up = path.dirname(one)) !== one; one = up) {
-        if (await fs.promises.readlink(one).then(() => fs.promises.stat(one)).then(() => false, ({ code, syscall }) => syscall === 'stat' && isGone({ code }))) return one;
+        if (await disk.readlink(one).then(() => disk.stat(one)).then(() => false, ({ code, syscall }) => syscall === 'stat' && isGone({ code }))) return one;
     }
     return null;
 }
@@ -182,7 +172,6 @@ async function tryFolder(folder) {
 const noteFile = () => paths.dataFile('visitor-archive-folder.json');
 let unwritten = null; // a try that could not be noted, so that an older note does not say Ready
 
-const timeOf = (at) => at.toLocaleString('en-SG', { timeZone: 'Asia/Singapore', day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true });
 const lastNote = () => unwritten || readJson(noteFile(), null) || {};
 
 // stayed: a save was refused because of this folder, but the one from before could not be put back. That is said until the folder works or
@@ -214,7 +203,7 @@ async function savedReport() {
 // For files of the history: true, false, or null when nobody knows. Each folder is read once. For Windows A.zip and a.zip are one name
 async function filesThere(list) {
     const plain = (name) => (process.platform === 'win32' ? name.toLowerCase() : name);
-    const names = await askAll(list.filter(Boolean).map((file) => path.dirname(file)), (folder) => fs.promises.readdir(folder).then((all) => new Set(all.map(plain)), (error) => { if (isGone(error)) return new Set(); throw error; }));
+    const names = await askAll(list.filter(Boolean).map((file) => path.dirname(file)), (folder) => disk.readdir(folder).then((all) => new Set(all.map(plain)), (error) => { if (isGone(error)) return new Set(); throw error; }));
     return list.map((file) => (file ? names.has(path.dirname(file)) ? names.get(path.dirname(file)).has(plain(path.basename(file))) : null : false));
 }
 const folderThere = (folder, limit) => inTime(folder, () => files.pathExists(folder), limit);

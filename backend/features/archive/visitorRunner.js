@@ -24,7 +24,7 @@ const deletedCounts = require('./deletedCounts');
 const { photosOfArchive } = require('./photoDelete');
 const archivedLeaves = require('./archivedLeaves');
 const leftFiles = require('./leftFiles');
-const { onDrive } = require('./silentDrive');
+const { onDrive, disk, answered } = require('./silentDrive');
 const finishedFile = require('./finishedFile');
 const saveGate = require('./saveGate');
 const oneDeletion = require('./oneDeletion');
@@ -237,7 +237,7 @@ function criteriaFromSettings(s, now = new Date()) {
 async function prepareTarget(requested, savedFolder, estimatedBytes, waitMs) {
     const chosen = typeof requested === 'string' && requested.trim() ? requested.trim() : savedFolder;
     const target = chosen ? path.resolve(chosen) : files.DEFAULT_FOLDER;
-    const ask = (work) => folderTest.inTime(target, work, waitMs, true);
+    const ask = (work) => folderTest.inTime(target, work, waitMs);
     let free, names;
     try {
         const problem = await ask(() => files.folderRealProblem(chosen || ''));
@@ -245,7 +245,7 @@ async function prepareTarget(requested, savedFolder, estimatedBytes, waitMs) {
         const gone = await folderTest.goneFolders();
         free = await ask((job) => folderTest.prepare(target, gone, job));
         folderTest.note({ folder: target });
-        names = await ask(() => fs.promises.readdir(target));
+        names = await ask(() => disk.readdir(target));
     } catch (error) {
         if (error.status || comesBack(error)) throw error;
         folderTest.note({ folder: target, error });
@@ -345,7 +345,7 @@ const stoppedEarly = (error) => `The records were deleted, but the clean-up stop
 async function afterSilence(job) {
     state.progress = null;
     if (job.silent.writes) state.stuck = `The drive of ${job.folder} still owes an answer from the archive of ${folderTest.timeOf(job.startedAt)}. The server may still be writing there, so it starts no other archive. Connect the drive again or pull it out. If that does not help, restart the kiosk server.`;
-    const tidy = job.silent.rest.catch(() => {}).then(async () => {
+    const tidy = job.silent.rest.catch(() => {}).then(() => answered(job.folder)).then(async () => {
         if (await clearFiles(job)) await query("UPDATE visitor_archives SET file_state = 'none' WHERE id = ? AND file_state = ?", [job.runId, leftFiles.LEFT]);
     }).catch((error) => console.debug(`Visitor archive ${job.runId}: ${error.message}`)); // its row says that a file may be left
     if (job.silent.writes) await tidy;
@@ -412,8 +412,8 @@ async function writeAndCheck(job) {
         await setStage(job.runId, 'verifying');
         const check = await drive(() => writer.verifyArchive(partial, { ids: job.selection.ids }), false);
         if (!check.ok) throw new Error(`the finished file did not pass the check (${check.problems[0]})`);
-        await drive(() => fs.promises.rename(partial, finalPath), true);
-        await drive(() => fs.promises.writeFile(sidecar, `${written.sha256}  ${job.fileName}\n`), true);
+        await drive(() => disk.rename(partial, finalPath), true);
+        await drive(() => disk.writeFile(sidecar, `${written.sha256}  ${job.fileName}\n`), true);
         await updateRun(job.runId, { file_size: written.size, file_sha256: written.sha256, key_fingerprint: meta.encryption.keyFingerprint, file_state: 'present' });
         Object.assign(job, { fileSize: written.size, manifest: check.manifest, written: { file: finalPath, size: written.size, sha256: written.sha256, place: job.place } });
     } catch (error) {
@@ -443,7 +443,7 @@ async function deleteWithFile(job) {
 async function endWithoutFile(job, error) {
     const [status, message, fields] = finishedFile.endOf(error, job.folder);
     // the checksum file of a zip that is not there says nothing, and it holds no visitor data
-    if (error.fileLost === 'gone') await fs.promises.rm(`${job.written.file}.sha256`, { force: true }).catch(() => {});
+    if (error.fileLost === 'gone') await disk.rm(`${job.written.file}.sha256`, { force: true }).catch(() => {});
     return finishRun(job, status, message, fields);
 }
 
@@ -761,11 +761,11 @@ async function removeArchiveFile(row, fileState, limit, stillDue = () => true) {
         if (!there) throw httpError(409, MISSING_FOLDER_MESSAGE);
         if (!await stillDue()) throw httpError(409, 'The keep time was made longer in the meantime.');
         const remove = async () => {
-            await fs.promises.rm(file, { force: true, maxRetries: 5 });
-            await fs.promises.rm(`${file}.sha256`, { force: true, maxRetries: 5 }).catch(() => {}); // it holds no visitor data, and the zip is gone
+            await disk.rm(file, { force: true, maxRetries: 5 });
+            await disk.rm(`${file}.sha256`, { force: true, maxRetries: 5 }).catch(() => {}); // it holds no visitor data, and the zip is gone
         };
         // the timer goes on after its limit. Somebody at the page waits, because the drive has answered a moment ago and "not deleted" could be wrong
-        await (limit ? folderTest.inTime(row.folder, remove, limit) : remove());
+        await (limit ? folderTest.inTime(row.folder, remove, limit) : remove()).catch((error) => { throw error.late ? Object.assign(httpError(409, `${error.message} ${error.began ? 'It is not known whether the archive file was deleted.' : 'The archive file was not deleted.'}`), { late: true }) : error; });
     }
     await patient(() => query('UPDATE visitor_archives SET ? WHERE id = ?', [{ file_state: fileState, file_deleted_at: new Date() }, row.id])).catch(() => { throw Object.assign(httpError(503, 'The archive file was deleted, but its line in the history could not be changed. Press Delete again later.'), { fileGone: true }); });
 }

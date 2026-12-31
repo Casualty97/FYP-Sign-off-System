@@ -6,6 +6,7 @@ const fs = require('fs');
 const { Transform } = require('stream');
 const { pipeline } = require('stream/promises');
 const zip = require('../../core/zip');
+const { disk, writeStream, zipReader } = require('./silentDrive');
 const files = require('./visitorFiles');
 const { folderOf } = require('./photoPlace');
 const schedule = require('./visitorSchedule');
@@ -313,7 +314,7 @@ async function writeArchive(selection, meta, partialPath, onProgress = () => {})
     archive.on('warning', (error) => archive.destroy(error)); // never skip an entry silently
     const fileHash = crypto.createHash('sha256');
     const hasher = new Transform({ transform(chunk, encoding, callback) { fileHash.update(chunk); callback(null, chunk); } });
-    const written = pipeline(archive, hasher, fs.createWriteStream(partialPath, { flush: true }));
+    const written = pipeline(archive, hasher, writeStream(partialPath, { flush: true }));
     // every wait below also ends when the pipeline fails (full disk, unplugged drive); an entry can never finish then
     const failed = new Promise((resolve, reject) => { written.catch(reject); });
     failed.catch(() => {}); // only raced below; this stops a failure between two waits counting as unhandled
@@ -331,14 +332,14 @@ async function writeArchive(selection, meta, partialPath, onProgress = () => {})
         step(0); // its size was not known for totalBytes
         // finalize() settles before the file is on disk, so wait for the write stream too
         await Promise.race([Promise.all([archive.finalize(), written]), failed]);
-        const size = (await fs.promises.stat(partialPath)).size;
+        const size = (await disk.stat(partialPath)).size;
         if (size !== archive.pointer()) throw new Error(`The zip file is ${size} bytes on disk but ${archive.pointer()} bytes were written.`);
         return { size, sha256: fileHash.digest('hex'), manifest };
     } catch (error) {
         archive.destroy(error);
         // when the disk failed first, that is the real reason (the later steps only saw a closed stream)
         const reason = await written.then(() => error, (pipelineError) => pipelineError);
-        await fs.promises.rm(partialPath, { force: true, maxRetries: 5 });
+        await disk.rm(partialPath, { force: true, maxRetries: 5 }).catch((fault) => { if (!fault.late) throw fault; }); // the run clears it away later
         throw reason;
     }
 }
@@ -368,6 +369,13 @@ function checkRecords(manifest, data, expected, problems) {
     }
 }
 
+// A zip in an archive folder. A drive that owes an answer is told as such and never as a damaged file
+async function openArchive(file) {
+    const through = await zipReader(file);
+    try { return await zip.openZip(file, through); } catch (error) { through.reader.close(() => {}); throw error; }
+}
+const unlessLate = (error) => { if (error.late) throw error; return error; };
+
 // Opens the zip, checks every entry against the manifest (sha256 + CRC) and the record files against the manifest
 // counts and ids (and against expected.ids when given). Returns { ok, checkedEntries, problems, manifest }.
 async function verifyArchive(file, expected = null) {
@@ -376,8 +384,9 @@ async function verifyArchive(file, expected = null) {
     let manifest = null;
     let handle;
     try {
-        handle = await zip.openZip(file);
+        handle = await openArchive(file);
     } catch (error) {
+        unlessLate(error);
         return { ok: false, checkedEntries, problems: [`The file is not a readable zip (${error.message}).`], manifest };
     }
     try {
@@ -401,20 +410,20 @@ async function verifyArchive(file, expected = null) {
                         const { sha256: hash, size } = await zip.hashEntry(handle, entry);
                         if (hash !== listed[name].sha256 || size !== listed[name].size) problems.push(`${name} does not match its checksum.`);
                     } catch (error) {
-                        problems.push(`${name} could not be read (${error.message}).`);
+                        problems.push(`${name} could not be read (${unlessLate(error).message}).`);
                     }
                     checkedEntries++;
                 }
                 const data = {};
                 for (const [key, name] of Object.entries(DATA_FILES)) {
                     if (!entries.has(name)) continue;
-                    try { data[key] = await zip.readJsonEntry(handle, entries.get(name)); } catch (error) { problems.push(`${name} could not be read (${error.message}).`); }
+                    try { data[key] = await zip.readJsonEntry(handle, entries.get(name)); } catch (error) { problems.push(`${name} could not be read (${unlessLate(error).message}).`); }
                 }
                 checkRecords(manifest, data, expected, problems);
             }
         }
     } catch (error) {
-        problems.push(`The archive could not be checked (${error.message}).`);
+        problems.push(`The archive could not be checked (${unlessLate(error).message}).`);
     } finally {
         handle.close();
     }
@@ -423,7 +432,7 @@ async function verifyArchive(file, expected = null) {
 
 // The manifest and record files of a finished archive (for the View dialog and for recovery)
 async function readArchiveData(file) {
-    const handle = await zip.openZip(file);
+    const handle = await openArchive(file);
     try {
         const entries = await zip.listEntries(handle);
         const read = async (name, fallback) => (entries.has(name) ? zip.readJsonEntry(handle, entries.get(name)) : fallback);
@@ -438,5 +447,5 @@ async function readArchiveData(file) {
     }
 }
 
-module.exports = { FORMAT, buildSelection, writeArchive, verifyArchive, readArchiveData, topicsOf, appendAndWait };
+module.exports = { FORMAT, buildSelection, writeArchive, openArchive, verifyArchive, readArchiveData, topicsOf, appendAndWait };
 // <Jun Kai end>

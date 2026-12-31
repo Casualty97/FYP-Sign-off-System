@@ -27,6 +27,7 @@ Object.assign(require('../../backend/core/paths'), { dataFile: (name) => at('dat
 
 const archive = (name) => require(`../../backend/features/archive/${name}`);
 const runner = archive('visitorRunner'), files = archive('visitorFiles'), settings = archive('visitorSettings'), scheduler = archive('visitorScheduler'), leftFiles = archive('leftFiles');
+const gate = archive('silentDrive');
 const HUNG = at('hung'), WELL = at('well');
 // each of these folders stands for a drive of its own, so one can hang while the others are well
 const { driveOf } = files;
@@ -114,11 +115,9 @@ test('the drive gives no answer when the automatic archive begins: the wait ends
     const { lastAutomaticResult: last, failingSince } = auto();
     assert.deepEqual([last.status, failingSince !== null, left()], ['failed', true, 2]);
     assert.match(last.error, /did not answer within 2 minutes/);
-    // Archive now on the same drive: at once the true reason, and no "already running"
-    const again = start(HUNG).catch((error) => error);
-    await pass(31000);
-    const { status, message } = await again;
-    assert.deepEqual([status, /did not answer within/.test(message), runner.isBusy(), drive.held()], [400, true, false, 2], message);
+    // Archive now on the same drive: at once the true reason, no "already running" and no second thread
+    const { status, message } = await start(HUNG).catch((error) => error);
+    assert.deepEqual([status, /still gives no answer since/.test(message), runner.isBusy(), drive.held()], [400, true, false, 1], message);
     const old = path.join(WELL, 'old.zip'), YEAR = { amount: 1, unit: 'years' };
     fs.writeFileSync(old, 'zip');
     db.add('visitor_archives', { id: 90, status: 'done', stage: 'finished', started_at: '2020-01-01 00:00:00', finished_at: '2020-01-01 00:00:00', folder: WELL, file_name: 'old.zip', file_state: 'present' });
@@ -287,8 +286,8 @@ test('a clear away that comes back after the limit does not take the whole file 
     db.exec("UPDATE visitor_archives SET status = 'running', stage = 'verifying', file_state = 'none'");
     let drive = hang(t, HUNG, { names: ['rm'] }), pass = clock(t);
     const looked = runner.ensureRecovered();
-    // what still goes on after the limit: it reads whose the zip is, and then it could delete it
-    const over = async () => { const { begun } = programs; await drive.end(); await until(() => programs.begun > begun && programs.begun === programs.ended); await drive.end(); };
+    // the drive answers after the limit: the calls that were still to come never begin
+    const over = async () => { const { begun } = programs; await drive.end(); await until(() => gate.callsOut() === 0); await drive.end(); assert.equal(programs.begun, begun); };
     await pass(6000);
     await until(() => drive.held());
     await pass(6 * 60 * 1000);

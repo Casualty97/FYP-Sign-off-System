@@ -15,10 +15,10 @@
 // The tests are in tests/unit/archiveLooksAgain.test.js.
 // <Jun Kai start>
 const crypto = require('crypto');
-const fs = require('fs');
 const path = require('path');
 const timers = require('timers'); // real time, also in the tests with a faster clock
 const folderTest = require('./folderTest');
+const { disk, inJob, end } = require('./silentDrive');
 const { placeOf } = require('./leftFiles');
 
 const PART = 64 * 1024;
@@ -27,8 +27,11 @@ const LIMITS = { lookMs: 5000, pieceMs: 60 * 1000 }; // the tests wait shorter
 const NO_ANSWER = 'its drive did not answer in time';
 const lost = (fileLost, why = '') => Object.assign(new Error(`the finished file: ${fileLost}${why && `, ${why}`}`), { fileLost, why });
 
+const asLost = (error) => (error.fileLost ? error : lost('unread', error.late ? NO_ANSWER : error.code || error.message));
+
 async function openIn(place, file) {
-    try { return await fs.promises.open(file, 'r'); } catch (error) {
+    try { return await disk.open(file, 'r'); } catch (error) {
+        if (error.late) throw lost('unread', NO_ANSWER);
         const now = await placeOf(path.dirname(file));
         if (!now || now !== place) throw lost('away');
         throw ['ENOENT', 'ENOTDIR'].includes(error.code) ? lost('gone') : lost('unread', error.code || error.message);
@@ -47,35 +50,36 @@ async function glance(place, file) {
         }
         if (await placeOf(path.dirname(file)) !== place) throw lost('away'); // a file with the same name on another drive
         return { size, time, ends: hash.digest('hex') };
-    } catch (error) { throw error.fileLost ? error : lost('unread', error.code || error.message); } finally { handle.close().catch(() => {}); }
+    } catch (error) { throw asLost(error); } finally { handle.close().catch(() => {}); }
 }
 
 // A drive that hangs never answers, and the archive must not wait for it for ever
-function inTime(work) {
+function inTime(ask) {
     let timer;
-    const late = new Promise((resolve, reject) => { timer = timers.setTimeout(() => reject(lost('unread', NO_ANSWER)), LIMITS.pieceMs); });
+    const job = { over: false }, work = inJob(job, ask);
+    const late = new Promise((resolve, reject) => { timer = timers.setTimeout(() => { end(job); reject(lost('unread', NO_ANSWER)); }, LIMITS.pieceMs); });
+    work.then((handle) => { if (job.over && handle && handle.close) handle.close().catch(() => {}); }, () => {}); // opened after the limit
     return Promise.race([work, late]).finally(() => timers.clearTimeout(timer));
 }
 
 async function checksumOf(place, file) {
-    const opening = openIn(place, file), hash = crypto.createHash('sha256'), piece = Buffer.alloc(PIECE);
-    const handle = await inTime(opening).catch((error) => { opening.then((late) => late.close()).catch(() => {}); throw error; });
+    const hash = crypto.createHash('sha256'), piece = Buffer.alloc(PIECE), handle = await inTime(() => openIn(place, file));
     try {
         for (let at = 0, bytesRead; ; at += bytesRead) {
-            ({ bytesRead } = await inTime(handle.read(piece, 0, PIECE, at)));
+            ({ bytesRead } = await inTime(() => handle.read(piece, 0, PIECE, at)));
             if (!bytesRead) return hash.digest('hex');
             hash.update(piece.subarray(0, bytesRead));
         }
-    } catch (error) { throw error.fileLost ? error : lost('unread', error.code || error.message); } finally { handle.close().catch(() => {}); }
+    } catch (error) { throw asLost(error); } finally { handle.close().catch(() => {}); }
 }
 
 // Reads the whole file and compares it with what was written: { file, size, sha256 }. place: the folder as it was then
 // (leftFiles.placeOf), or nothing when this is the first look. Gives the mark that look() compares with. The short look comes
 // first: what changes while the file is read is found by the next look
 async function readAgain({ file, size, sha256, place }) {
-    const from = place === undefined ? await inTime(placeOf(path.dirname(file))) : place;
+    const from = place === undefined ? await inTime(() => placeOf(path.dirname(file))) : place;
     if (!from) throw lost('away');
-    const seen = await inTime(glance(from, file));
+    const seen = await inTime(() => glance(from, file));
     if (seen.size !== Number(size) || await checksumOf(from, file) !== sha256) throw lost('changed');
     return { file, sha256, place: from, ...seen };
 }
@@ -83,7 +87,7 @@ async function readAgain({ file, size, sha256, place }) {
 // Right before something that cannot be taken back. Its drive has 5 seconds
 async function look(mark) {
     const seen = await folderTest.inTime(path.dirname(mark.file), () => glance(mark.place, mark.file), LIMITS.lookMs)
-        .catch((error) => { throw error.fileLost ? error : lost('unread', error.late ? NO_ANSWER : error.code || error.message); });
+        .catch((error) => { throw asLost(error); });
     if (['size', 'time', 'ends'].some((key) => seen[key] !== mark[key])) throw lost('touched');
 }
 
