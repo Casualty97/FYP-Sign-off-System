@@ -14,6 +14,7 @@ const DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'hours-before-'));
 process.env.SCHEDULE_CONFIG_PATH = path.join(DIR, 'kiosk-schedules.json');
 test.after(() => fs.rmSync(DIR, { recursive: true, force: true }));
 const draftCheck = require('../../backend/features/serverControl/draftCheck');
+const policies = require('../../backend/features/serverControl/policies');
 
 // Wednesday 30 Dec 2026, 9:00 am in Singapore
 const NOW = new Date(2026, 11, 30, 9, 0, 0);
@@ -144,7 +145,7 @@ test('a date that is over is said and asked once, with the next year in which th
     // an old policy whose colour or name is changed is not asked about, one whose hours change is
     const old = { ...past, id: 7 };
     assert.equal(asks([NORMAL, old], { ...past, schedule_name: 'New Year', color: 'rose' }, { id: 7, was: old }), '');
-    assert.match(asks([NORMAL, old], { ...past, specific_date: '2026-01-02' }, { id: 7, was: old }), /^2 Jan 2026 is over/);
+    assert.match(asks([NORMAL, old], { ...past, specific_date: '2026-01-02' }, { id: 7, was: old }), /^2 Jan 2026 is over, so it would do nothing\. Did you mean 2 Jan 2027\?$/);
     // a disabled one does nothing anyway
     assert.equal(says([NORMAL], { ...past, is_active: false }), FORM);
 });
@@ -161,6 +162,79 @@ test('every day, weeks and months: only the days of the next 7 that change', () 
     assert.equal(says([], policy({ schedule_type: 'weekly', days_of_week: '4,2' })), `${FORM} Changed in the next 7 days: Wed, 30 Dec open from 8:00 am to 6:00 pm, then Thu, 31 Dec to Sun, 3 Jan 2027 closed all day, then Mon, 4 Jan 2027 open from 8:00 am to 6:00 pm, then Tue, 5 Jan 2027 closed all day.`);
     // hours of today that are over already change nothing today
     assert.deepEqual(check([NORMAL], policy({ start_time: '05:00', end_time: '08:00' })).said.days, [{ from: '2026-12-31', to: '2027-01-05', open: [{ from: '05:00', to: '18:00' }] }]);
+});
+
+// Thursday 31 Dec 2026. The Weekend policy stands beside the one that is changed
+const WEEK = policy({ id: 1, schedule_name: 'Weekdays', schedule_type: 'weekly', days_of_week: '2,3,4,5,6', start_time: '09:00' }), WEEKEND = policy({ id: 2, schedule_name: 'Weekend', schedule_type: 'weekly', days_of_week: '1,7', start_time: '10:00', end_time: '14:00' });
+const NEW_YEAR = { ...WEEK, schedule_type: 'specific_date', specific_date: '2027-01-01', start_time: '13:00', end_time: '16:00' };
+const thursday = (h, m = 0) => ({ now: new Date(2026, 11, 31, h, m), id: 1 }), BOTH = 'To keep the old hours too, add a new policy instead of changing this one.';
+
+test('weekdays that become one date: the form names the other days that lose their hours, and how both can stay', () => {
+    const later = 'Mon, 4 Jan 2027 to Wed, 6 Jan 2027 closed all day.', all = `Changed in the next 7 days: Thu, 31 Dec closed all day, then ${later} ${BOTH}`;
+    assert.equal(says([WEEK, WEEKEND], NEW_YEAR, thursday(8)), `${FORM} ${all}`);
+    assert.equal(says([WEEK, WEEKEND], NEW_YEAR, thursday(10)), `${FORM} ${all} This closes the kiosk now.`, 'the kiosk is open right now');
+    assert.equal(says([WEEK, WEEKEND], NEW_YEAR, thursday(19)), `${FORM} Changed in the next 7 days: ${later} ${BOTH}`, 'today is over');
+    // midnight: the first moment of the date itself, and a date over midnight that names the day after itself
+    assert.equal(says([WEEK, WEEKEND], NEW_YEAR, { now: new Date(2027, 0, 1), id: 1 }), `${FORM} Changed in the next 7 days: Mon, 4 Jan to Thu, 7 Jan closed all day. ${BOTH}`);
+    assert.equal(says([WEEK, WEEKEND], { ...NEW_YEAR, specific_date: '2027-01-04', start_time: '20:00', end_time: '02:00' }, thursday(19)), `${FORM} On Tue, 5 Jan 2027 the kiosk is then open from 12:00 am to 2:00 am. Changed in the next 7 days: Fri, 1 Jan 2027 closed all day, then Wed, 6 Jan 2027 closed all day. ${BOTH}`);
+    assert.match(says([WEEK, WEEKEND], NEW_YEAR, { ...thursday(8), mode: 'manual' }), /instead of changing this one\. Manual mode is on, so this counts only once automatic mode is on\.$/);
+    // the date itself is the only one of the next 7 days that changes, and the Fridays after it go all the same
+    assert.equal(says([{ ...WEEK, days_of_week: '6' }, WEEKEND, { ...WEEK, id: 3, days_of_week: '2,3,4,5' }], NEW_YEAR, thursday(8)), `${FORM} ${BOTH}`);
+    const fridays = { ...WEEK, days_of_week: '6' };
+    assert.equal(says([fridays, WEEKEND], { ...NEW_YEAR, start_time: '09:00', end_time: '18:00' }, thursday(8)), `${FORM} ${BOTH}`, 'the date has the same hours, and only later Fridays go');
+    // an event of this morning is over, so nothing of it can be kept
+    const event = { ...NEW_YEAR, specific_date: '2026-12-31', start_time: '09:00', end_time: '12:00' };
+    assert.equal(check([event, WEEKEND], { ...event, schedule_type: 'weekly', days_of_week: '3' }, thursday(19)).said.keep, undefined);
+});
+
+test('the advice to add a new policy is only given when nothing is lost that way', () => {
+    const at = thursday(8), stops = stop({ ...NEW_YEAR, action: 'stop', all_day: true, start_time: '00:00', end_time: '00:00' });
+    // the new one is a Stop: beside the saved one it would still take 1 January away
+    assert.equal(says([WEEK, WEEKEND], stops, at), 'On Fri, 1 Jan 2027 the kiosk is then closed all day. Changed in the next 7 days: Thu, 31 Dec closed all day, then Mon, 4 Jan 2027 to Wed, 6 Jan 2027 closed all day.');
+    // another kind that keeps every hour, the same kind on fewer days, and a policy that was disabled
+    assert.equal(says([WEEK, WEEKEND], { ...WEEK, schedule_type: 'daily' }, at), `${FORM} Changed in the next 7 days: Sat, 2 Jan 2027 to Sun, 3 Jan 2027 open from 9:00 am to 6:00 pm.`);
+    assert.equal(says([WEEK, WEEKEND], { ...WEEK, days_of_week: '2,3,4' }, at), `${FORM} Changed in the next 7 days: Thu, 31 Dec to Fri, 1 Jan 2027 closed all day.`);
+    assert.equal(says([{ ...WEEK, is_active: false }, WEEKEND], NEW_YEAR, at), FORM);
+    // every day, but shorter
+    assert.equal(says([WEEK, WEEKEND], { ...WEEK, schedule_type: 'daily', start_time: '13:00', end_time: '14:00' }, at), `${FORM} "Weekend" also covers these days. For shorter hours, add a Stop policy for the rest. Changed in the next 7 days: Thu, 31 Dec to Fri, 1 Jan 2027 open from 1:00 pm to 2:00 pm, then Mon, 4 Jan 2027 to Wed, 6 Jan 2027 open from 1:00 pm to 2:00 pm. ${BOTH}`);
+});
+
+test('nothing more is said about other days when they lose nothing', () => {
+    const at = thursday(8);
+    assert.equal(says([WEEK, WEEKEND], NEW_YEAR, { now: at.now }), 'On Fri, 1 Jan 2027 the kiosk is then open from 9:00 am to 6:00 pm. "Weekdays" also covers this day. For shorter hours that day, add a Stop policy for the rest.', 'a new policy');
+    const event = onDate('2027-01-02', { id: 3, start_time: '08:00', end_time: '09:00' });
+    assert.equal(says([event, WEEK, WEEKEND], { ...event, end_time: '09:30' }, { ...at, id: 3 }), says([WEEK, WEEKEND], { ...event, end_time: '09:30' }, { now: at.now }), 'the date stays');
+    assert.equal(says([WEEK, NORMAL], NEW_YEAR, at).includes('Changed in'), false, 'another policy covers every day');
+    assert.equal(check([NORMAL], onDate('2026-01-01')).said.lost, undefined, 'a new one that is over');
+    assert.equal(says([], onDate('2027-01-02')), `${FORM} The kiosk is then closed from Sat, 2 Jan 6:00 pm, and no policy opens it again within a year. This closes the kiosk now.`, 'the first policy of all');
+});
+
+test('a saved policy that is switched off in the form or gets a date that is over says what goes', () => {
+    const goes = 'Changed in the next 7 days: Thu, 31 Dec to Fri, 1 Jan 2027 closed all day, then Mon, 4 Jan 2027 to Wed, 6 Jan 2027 closed all day.', past = { ...NEW_YEAR, specific_date: '2026-01-01' };
+    assert.equal(says([WEEK, WEEKEND], { ...WEEK, is_active: false }, thursday(8)), `${FORM} ${goes}`);
+    const words = `1 Jan 2026 is over, so the policy would not count any more. Did you mean 1 Jan 2027? ${goes} ${BOTH}`;
+    assert.deepEqual([says([WEEK, WEEKEND], past, thursday(8)), asks([WEEK, WEEKEND], past, { ...thursday(8), was: WEEK })], [words, words]);
+    assert.equal(says([WEEK, WEEKEND], past, thursday(10)), `${words} This closes the kiosk now.`);
+    const manual = { ...thursday(8), mode: 'manual' }, counts = 'Manual mode is on, so this counts only once automatic mode is on.';
+    assert.deepEqual([says([WEEK, WEEKEND], past, manual), says([WEEK, WEEKEND], { ...WEEK, is_active: false }, manual)], [`${words} ${counts}`, `${FORM} ${goes} ${counts}`]);
+});
+
+test('every hour that a switch or a delete takes away in the next 7 days is on a day that is named, for many made up lists', () => {
+    let seed = 11, named = 0;
+    const pick = (n) => { seed = (seed + 0x6D2B79F5) | 0; let v = Math.imul(seed ^ (seed >>> 15), 1 | seed); v = (v + Math.imul(v ^ (v >>> 7), 61 | v)) ^ v; return ((v ^ (v >>> 14)) >>> 0) % n; };
+    const some = (id) => { const from = pick(24), type = ['daily', 'weekly', 'monthly', 'specific_date'][pick(4)]; return policy({ id, schedule_name: `P${id}`, action: pick(3) ? 'active' : 'stop', schedule_type: type, days_of_week: `${1 + pick(7)},${1 + pick(7)}`, months: `${pick(2) ? 12 : 1}`, specific_date: type === 'specific_date' ? `2027-01-0${1 + pick(6)}` : null, start_time: `${String(from).padStart(2, '0')}:00`, end_time: `${String((from + 1 + pick(22)) % 24).padStart(2, '0')}:30` }); };
+    // minute by minute, without the check: who is on top decides, and without an enabled policy the kiosk is open
+    const openAt = (list, at) => { const on = list.filter(policies.isEnabled); if (!on.length) return true; const first = on.find((p) => [0, -1].some((i) => { const w = policies.windowOn(p, new Date(at.getFullYear(), at.getMonth(), at.getDate() + i)); return w && w.startAt <= at && at < w.endAt; })); return Boolean(first) && first.action === 'active'; };
+    for (let round = 0; round < 120; round++) {
+        const saved = policies.defaultOrder(Array.from({ length: 1 + pick(4) }, (_, i) => some(i + 1))), id = 1 + pick(saved.length), change = pick(2) ? { kind: 'delete', id } : { kind: 'toggle', id, is_active: false }, left = saved.filter((p) => p.id !== id), now = new Date(2026, 11, 31, pick(24), 30);
+        const want = new Set();
+        for (let at = now, end = new Date(2027, 0, 7); at < end; at = new Date(+at + 30 * 60000)) if (openAt(saved, at) && !openAt(left, at)) want.add(policies.localYmd(at));
+        const { lost } = draftCheck.check(change, { now, work: { env: {}, readMode: () => 'auto', readClosed: () => null }, saved }).said, got = [];
+        for (const { from, to } of lost) for (let d = new Date(`${from}T00:00:00`); policies.localYmd(d) <= to; d.setDate(d.getDate() + 1)) got.push(policies.localYmd(d));
+        named += got.length ? 1 : 0;
+        assert.deepEqual(got, [...want], JSON.stringify([saved, change, now]));
+    }
+    assert.ok(named > 20 && named < 110, `${named} of 120 lose something`);
 });
 
 test('a kiosk that is closed for more than 7 days in a row is said and asked once, with the day it opens again', () => {
@@ -205,7 +279,6 @@ test('exactly 7 days are not more than 7 days, and a time that was closed before
 });
 
 // The whole calendar, without a limit that the check has: every closed time from `now` on, and the first long one in the next 400 days that is news
-const policies = require('../../backend/features/serverControl/policies');
 function closedIn(list, now, days = 900) {
     const out = [], end = new Date(now.getFullYear(), now.getMonth(), now.getDate() + days);
     for (const s of list.some(policies.isEnabled) ? policies.timeline(list, now, end) : []) if (!s.on) { if (out.length && +out.at(-1)[1] === +s.start) out.at(-1)[1] = s.end; else out.push([s.start, s.end]); }
