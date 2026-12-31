@@ -154,6 +154,29 @@ test('a picked row text is used where it can be read; where it cannot, the row s
     }
 });
 
+test('the way back is called Default and comes first in all five fields, and no colour is offered twice', async () => {
+    const tab = await fresh();
+    for (const [option, usual] of Object.entries(NOW)) for (const current of [usual.slice(0, 7), '#0F172A', '#123456', '#64748B']) {
+        const offered = [...tab.run(`getPresetOptionsForColor(themeConfig.colorOptions.card.find((one) => one.id === '${option}'), '${current}').map((one) => one.label + ' ' + one.value)`)];
+        assert.equal(offered[0], `Default ${usual.slice(0, 7)}`, option);
+        assert.equal(offered.filter((one) => one.startsWith('Default')).length, 1);
+        const values = offered.map((one) => one.split(' ').at(-1));
+        assert.equal(new Set(values).size, values.length, option);
+        assert.ok(values.includes(current));
+    }
+});
+
+test('a text that the row replaces has its line, the default one too, and a row that follows the overall theme has none', async () => {
+    const tab = await fresh();
+    for (const [text, ground, part] of [['card-item-hover-text', 'card-item-hover-bg', HOVER], ['card-item-active-text', 'card-item-active-bg', OPEN]]) for (const value of swatches(tab, ground)) for (const word of swatches(tab, text)) {
+        put(tab, { [ground]: value, [text]: word });
+        const shown = tab.rule(part, 'color') || '#1E293B', replaced = shown !== word;
+        assert.equal(hint(tab, text).startsWith('This cannot be read on the '), replaced, `${word} on ${value}`);
+        assert.equal(replaced, ratio(tab, word, value) < 4.5);
+        assert.equal(hint(tab, text, 'theme-settings-page'), '');
+    }
+});
+
 test('the row under the mouse and the open row stay apart', async () => {
     const tab = await fresh();
     for (const part of partsOf(tab, 'card-item-hover-bg')) assert.ok(part.includes(':hover') && (part.includes(':not(') || part.includes('.inc-sum-row')), part);

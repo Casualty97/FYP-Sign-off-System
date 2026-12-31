@@ -1574,9 +1574,9 @@ function getPresetOptionsForColor(option, currentColor) {
     if (normalizedCurrent && !presets.some(preset => preset.value === normalizedCurrent)) {
         presets.unshift({ label: 'Current', value: normalizedCurrent });
     }
-    // <Jun Kai/> the way back to the look without a colour of its own
+    // <Jun Kai/> the way back to the look without a colour of its own: always the first one, under the same name in all five fields
     const usual = normalizeThemeColor(option.default);
-    if (THEME_PARTS[option.id] && !presets.some(preset => preset.value === usual)) presets.unshift({ label: 'Default', value: usual });
+    if (THEME_PARTS[option.id]) return [{ label: 'Default', value: usual }, ...presets.filter(preset => preset.value !== usual)];
 
     return presets;
 }
@@ -1705,9 +1705,9 @@ function themeKitLight(colors, scope) {
 // row text that was picked is used when it can be read there, and themeTextHint says when it cannot. null: nothing to paint
 const THEME_PART_TEXTS = { 'card-item-hover-bg': 'card-item-hover-text', 'card-item-active-bg': 'card-item-active-text' };
 function themePart(colors, option) {
-    const kit = themeKitColours(colors), fill = themeChosen(colors, option), own = themeChosen(colors, THEME_PART_TEXTS[option]);
+    const kit = themeKitColours(colors), fill = themeChosen(colors, option), own = themeChosen(colors, THEME_PART_TEXTS[option]), words = own || kit.text || THEME_KIT.text;
     const usual = option === 'card-item-active-bg' ? themeMixHex(kit.card || THEME_KIT.card, kit.accent || '#2563EB', 0.08) : getCustomDefaultColors()[option];
-    const under = fill || usual, low = own ? themeContrast(own, under) : 21, text = own && low >= 4.5 ? own : null;
+    const under = fill || usual, low = themeContrast(words, under), text = own && low >= 4.5 ? own : null;
     const paint = Boolean(fill || text);
     // the usual words stay when they can be read, otherwise the nearest shade that can
     const shade = (color, goal) => (themeContrast(color, under) >= 4.5 ? null : themeShade(color, [under], goal));
@@ -1836,6 +1836,7 @@ function themeFrameCss() {
 // the line under a picked text colour that cannot be read where it stands, or ''
 function themeTextHint(sectionId, option) {
     const part = Object.keys(THEME_PART_TEXTS).find((key) => THEME_PART_TEXTS[key] === option);
+    if (sectionId !== 'global' && (themeSettings[sectionId] || {}).useGlobal !== false && THEME_PARTS[option]) return ''; // its fields are switched off
     if (part) {
         const { low } = themePart(themePartColors(sectionId), part);
         return low < 4.5 ? `This cannot be read on the ${part === 'card-item-hover-bg' ? 'hover' : 'active'} background (${(Math.floor(low * 10) / 10).toFixed(1)} to 1, 4.5 is needed), so the row shows a colour that can.` : '';
