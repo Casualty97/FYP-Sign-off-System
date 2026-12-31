@@ -50,7 +50,9 @@ function hang(t, folder, { names = EVERY, writes = false, ends = '' } = {}) {
     const hold = (what, go) => { asked.push(what); waiting.push(go); };
     for (const name of EVERY) {
         const real = fs.promises[name];
-        const ask = (...all) => { busy++; return real(...all).finally(() => { busy--; }); };
+        const counted = (call) => (...all) => { busy++; return call(...all).finally(() => { busy--; }); };
+        // the questions through an open file count too, or the clock below runs past the limit of a healthy drive
+        const ask = name !== 'open' ? counted(real) : counted(async (...all) => { const file = await real(...all); for (const one of ['read', 'stat', 'close']) file[one] = counted(file[one].bind(file)); return file; });
         t.mock.method(fs.promises, name, (target, ...rest) => (!on || !names.includes(name) || !inside(folder, target) || !String(target).endsWith(ends) ? ask(target, ...rest)
             : new Promise((resolve, reject) => { hold(`${name} ${path.basename(String(target))}`, (error) => (error ? reject(error) : resolve(ask(target, ...rest)))); })));
     }
