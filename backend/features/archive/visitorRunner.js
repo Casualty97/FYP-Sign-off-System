@@ -249,7 +249,7 @@ async function prepareTarget(requested, savedFolder, estimatedBytes, waitMs) {
     } catch (error) {
         if (error.status || comesBack(error)) throw error;
         folderTest.note({ folder: target, error });
-        throw httpError(400, error.gone || error.late ? error.message : `The archive folder cannot be used (${error.code || error.message}).`, 'folder');
+        throw httpError(400, error.gone || error.late ? error.message : `The archive folder cannot be used: ${folderTest.whyNot(target, error)}`, 'folder');
     }
     const needed = Math.ceil(estimatedBytes * 1.1) + folderTest.MIN_FREE;
     if (free < needed) throw httpError(400, `Not enough free space in the archive folder: about ${formatSize(needed)} is needed and ${formatSize(free)} is free.`, 'folder');

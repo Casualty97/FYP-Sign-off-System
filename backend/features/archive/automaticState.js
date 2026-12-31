@@ -9,6 +9,7 @@
 // Tests: tests/unit/automaticState.test.js
 const path = require('path');
 const db = require('../../core/db');
+const { comesBack } = require('../../core/dbErrors');
 const { isFree } = require('./runLock');
 const settingsStore = require('./visitorSettings');
 const schedule = require('./visitorSchedule');
@@ -27,18 +28,22 @@ const query = async (sql, params = []) => (await db.pool.promise().query(sql, pa
 const isoOf = (value) => (value ? new Date(value).toISOString() : null);
 // "24 Dec 2026, 4:00 pm", in Singapore wherever the PC thinks it is
 const timeOf = (at) => new Date(at).toLocaleString('en-SG', { timeZone: 'Asia/Singapore', day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true }).replace('Sept', 'Sep');
+// The code of an error helps the person at the kiosk and stands in the history of the archive page. A headline and a row say it in words
+const withoutCodes = (text) => text.replace(/ \((?:no code|[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*)\)/g, '');
 const sentence = (text) => text[0].toUpperCase() + text.slice(1) + (/[.!?]$/.test(text) ? '' : '.');
 
 // word and note: for a tile. text: whole sentences for staff who may open the archive page, they can name a folder
 function wordsOf(state, since, why) {
     const from = since ? `since ${timeOf(since)}` : '';
-    if (state === 'failed') return { word: 'Not working', note: from, text: `Not working ${from}. ${sentence(why)}` };
+    if (state === 'failed') return { word: 'Not working', note: from, text: `Not working ${from}. ${sentence(withoutCodes(why))}` };
     if (state === 'blocked') return { word: 'Not ready', note: 'the archive folder has a problem', text: `The archive folder has a problem, so the next archive ${why || 'cannot start'}.` };
     if (state === 'overdue') return { word: 'Overdue', note: from, text: `Overdue${from && ` ${from}`}. ${why}` };
     if (state === 'running') return { word: 'Running', note: from, text: `An archive is running ${from}.${why ? ` ${why}` : ''}` };
     if (state === 'unknown') return { word: 'Not known', note: 'it could not be read', text: `Not known. ${why}` };
     return { word: '', note: '', text: '' };
 }
+
+const databaseWords = (error) => (error.code === 'ER_NO_SUCH_TABLE' ? 'A table of the archive is missing in the database. Run npm run db:migrate on the kiosk PC.' : comesBack(error) ? 'The database did not answer.' : 'The database could not be read.');
 
 // The run that somebody works on now. One that no server works on any more is none: the timer ends it
 async function runningNow() {
@@ -89,8 +94,8 @@ async function read(now = new Date(), folder = null) {
         : !auto.enabled ? ['off', null, '']
             : running ? ['running', running.started_at, failingSince && !behind ? `Before that it did not work since ${timeOf(failingSince)}.` : '']
                 : failingSince && !behind ? ['failed', failingSince, result.error || 'The records were not archived']
-                    : saved.damaged ? ['unknown', null, 'The file with the last automatic archive could not be read. The server looks again within 15 minutes.']
-                        : unread ? ['unknown', null, 'The database did not answer.']
+                    : saved.damaged ? ['unknown', null, 'The file with the last automatic archive could not be read, so it is not known how that one went. The next automatic archive writes the file again.']
+                        : unread ? ['unknown', null, databaseWords(unread)]
                             : overdue ? ['overdue', Number.isNaN(period) ? null : period, runner.stuck() || 'The server has not begun it. Restart the kiosk server when it stays like this.']
                                 : [found?.problem ? 'blocked' : 'waiting', null, found?.failed && !found.moved ? 'may not start' : '']; // failed: only its last test, and the folder can be repaired since
     return {
@@ -115,7 +120,7 @@ async function note(mayOpen, { ask = read, ms = NOTE_MS } = {}) {
     const failing = one.state === 'running' && one.failingSince;
     if (!failing && !['failed', 'overdue', 'unknown', 'blocked'].includes(one.state)) return null;
     const title = one.state === 'unknown' ? `${NAME} could not be checked` : one.state === 'overdue' ? `${NAME} is overdue` : one.state === 'blocked' ? `${NAME} is not ready` : `${NAME} is not working`;
-    const others = one.state === 'unknown' ? 'Whether old visitor records are archived is not known. Tell a System Admin.' : `${one.word} ${one.note}. Old visitor records stay in the database until it works. Tell a System Admin.`;
+    const others = one.state === 'unknown' ? 'Tell a System Admin. Whether old visitor records are archived is not known.' : `Tell a System Admin. ${one.word}${one.state === 'blocked' ? ', ' : ' '}${one.note}. Old visitor records stay in the database until it works.`; // the row shows one line, and a tablet has no mouse for the rest
     return {
         title, text: mayOpen ? one.text : others, metric: one.word,
         action: mayOpen ? 'Press "Open" beside it in "Needs you" on this page.' : 'Tell a System Admin.', ...(mayOpen ? { open: 'page:visitor-archive' } : {})

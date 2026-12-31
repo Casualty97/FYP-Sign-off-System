@@ -187,6 +187,7 @@ function note({ folder, error, problem }, stayed = false) {
     const why = problem || (error ? `The server could not use the folder ${now}: ${whyNot(now, error)}` : null);
     const still = stayed || (why && last.stayed === true && last.folder === now && last.pc === os.hostname() && [now, undefined].includes(folder));
     if (folder !== now && !still) return;
+    if (!why && !stayed) seen = { folder: now, problem: null, at: Date.now() }; // it worked just now
     unwritten = { folder: now, at: at.toISOString(), problem: stayed ? 'Choose another folder and save, or press Check folder for the reason.' : still ? `Last try on ${timeOf(at)}: ${why}` : error ? whyNot(now, error) : null, pc: os.hostname(), ...(still && { stayed: true }) };
     try {
         writeJsonAtomic(noteFile(), unwritten);
@@ -232,5 +233,5 @@ async function filesThere(list) {
 }
 const folderThere = (folder, limit) => inTime(folder, () => files.pathExists(folder), limit);
 
-module.exports = { LIMIT_MS, WAIT_MS, timeOf, MIN_FREE, formatSize, inTime, minutes, goneFolders, prepare, look, lookTyped, tryFolder, note, savedReport, lastSeen, filesThere, folderThere, isBeside };
+module.exports = { LIMIT_MS, WAIT_MS, timeOf, MIN_FREE, formatSize, inTime, minutes, whyNot, goneFolders, prepare, look, lookTyped, tryFolder, note, savedReport, lastSeen, filesThere, folderThere, isBeside };
 // <Jun Kai end>

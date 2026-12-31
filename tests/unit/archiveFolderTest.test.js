@@ -514,7 +514,7 @@ test('a run notes for the saved folder that it could write or not, and nothing f
     assert.deepEqual(noted(), good, 'another folder that refuses');
     t.mock.restoreAll();
     refuse(t, OLD, 'EACCES');
-    await assert.rejects(run(undefined), { status: 400, message: 'The archive folder cannot be used (EACCES).' });
+    await assert.rejects(run(undefined), { status: 400, message: 'The archive folder cannot be used: it is not allowed to write, read and delete files there (EACCES). Ask the person who looks after the kiosk to allow it, or choose another folder.' });
     assert.match((await report()).problem, /not allowed to write, read and delete files there \(EACCES\)/, 'the failed run at night is on the page');
 });
 

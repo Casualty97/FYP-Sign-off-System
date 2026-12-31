@@ -64,12 +64,13 @@ test('one that failed on Friday evening is still told on Monday, in the time of 
     assert.deepEqual(await is(sgt(18, '17:00')), WAITS);
     const away = AWAY(t);
     for (const time of ['18:05', '19:10', '20:15']) await look(sgt(18, time)); // the three tries of this week
-    const reason = 'The archive folder cannot be used (ENODEV).', monday = sgt(21, '09:00');
+    const reason = 'The archive folder cannot be used: the drive cannot be reached. Connect it and try again, or choose another folder.', monday = sgt(21, '09:00');
     assert.deepEqual(await is(monday), ['failed', 'Not working', 'since 18 Dec 2026, 6:05 pm', `Not working since 18 Dec 2026, 6:05 pm. ${reason}`]);
     assert.equal((await status.read(monday)).nextDueAt, sgt(25, '18:00').toISOString());
     assert.deepEqual(await asked('system_admin', monday), { title: 'The visitor data archive is not working', text: `Not working since 18 Dec 2026, 6:05 pm. ${reason}`, action: 'Press "Open" beside it in "Needs you" on this page.', metric: 'Not working', open: 'page:visitor-archive' });
     const other = await asked('IT_staff', monday);
-    assert.equal(other.text, 'Not working since 18 Dec 2026, 6:05 pm. Old visitor records stay in the database until it works. Tell a System Admin.');
+    assert.equal(other.text, 'Tell a System Admin. Not working since 18 Dec 2026, 6:05 pm. Old visitor records stay in the database until it works.', 'the row shows one line, so what to do stands first');
+    assert.match((await status.read(monday)).lastResult.error, /cannot be reached \(ENODEV\)/, 'the code stands on the archive page');
     assert.deepEqual([other.open, JSON.stringify(other).includes('ENODEV')], [undefined, false], 'no reason and no button for who may not open the page');
     // the drive is back, and the next Friday works
     away.mock.restore();
@@ -266,11 +267,20 @@ test('what could not be read is "not known" and never fine', async () => {
     const now = sgt(18, '12:00');
     fs.writeFileSync(STATE, '{ "failingSi');
     assert.deepEqual((await is(now)).slice(0, 2), ['unknown', 'Not known']);
-    assert.match((await is(now))[3], /^Not known\. The file with the last automatic archive could not be read\./);
+    assert.match((await is(now))[3], /^Not known\. The file with the last automatic archive could not be read, so it is not known how that one went\. The next automatic archive writes the file again\./);
+    await look(sgt(18, '18:05'));
+    assert.deepEqual(await is(sgt(18, '18:10')), WAITS, 'as it says');
     fs.rmSync(STATE);
     db.goAway();
     assert.deepEqual(await is(now), ['unknown', 'Not known', 'it could not be read', 'Not known. The database did not answer.']);
-    assert.equal((await asked('viewer', now)).text, 'Whether old visitor records are archived is not known. Tell a System Admin.');
+    assert.equal((await asked('viewer', now)).text, 'Tell a System Admin. Whether old visitor records are archived is not known.');
+    for (const [code, words] of [['ER_NO_SUCH_TABLE', 'A table of the archive is missing in the database. Run npm run db:migrate on the kiosk PC.'], ['ER_PARSE_ERROR', 'The database could not be read.']]) {
+        db.comeBack();
+        db.before = () => { throw errorOf(code); };
+        assert.equal((await is(now))[3], `Not known. ${words}`);
+        db.before = () => null;
+    }
+    db.goAway();
     // what is known stays known: it failed before the database went away
     fs.writeFileSync(STATE, JSON.stringify({ failingSince: sgt(18, '09:00').toISOString(), lastAutomaticResult: { at: sgt(18, '09:00').toISOString(), status: 'failed', runId: null, error: 'x' } }));
     assert.equal((await is(now))[0], 'failed');
@@ -282,6 +292,17 @@ test('what could not be read is "not known" and never fine', async () => {
     // an answer that does not come holds the other alerts up for 3 seconds at most, and an error stops none of them
     const slow = await status.note(true, { ask: () => new Promise(() => {}), ms: 20 }), broken = await status.note(true, { ask: async () => { throw new Error('x'); } });
     assert.deepEqual([slow.title, broken.title], Array(2).fill('The visitor data archive could not be checked'));
+});
+
+test('a folder that failed its last test and can be repaired since: the next archive may not start, and after one that worked nothing is said', async () => {
+    fresh();
+    const saved = require('../../backend/features/archive/visitorSettings').read().folder, now = sgt(18, '12:00');
+    folderTest.note({ folder: saved, error: errorOf('ENOSPC') });
+    const { state, text } = await status.read(now, folderTest.savedReport());
+    assert.deepEqual([state, text], ['blocked', 'The archive folder has a problem, so the next archive may not start.']);
+    assert.deepEqual((await asked('viewer', now)).text, 'Tell a System Admin. Not ready, the archive folder has a problem. Old visitor records stay in the database until it works.');
+    await look(sgt(18, '18:05'));
+    assert.deepEqual([await is(sgt(18, '18:10')), await asked('viewer', sgt(18, '18:10'))], [WAITS, null]);
 });
 
 test('while the clock of the PC is not sure nothing is overdue, and a failure from a clock that was ahead is none', async (t) => {
