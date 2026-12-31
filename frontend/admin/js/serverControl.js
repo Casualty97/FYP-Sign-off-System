@@ -351,7 +351,7 @@ const policyModeText = (mode) => (mode === 'auto' ? '' : `${mode === 'manual' ? 
 
 // The sentence of the form once the check has answered. sentence: what the form says without it, and it stays wherever it is true
 function policySaidText(p, { said, beatenBy = [], mode, closesNow }, sentence) {
-    if (said.over) return [policyOverText(p, said), closesNow && 'This closes the kiosk now.', policyLostText(said) && policyModeText(mode)].filter(Boolean).join(' ');
+    if (said.over) return [policyOverText(p, said), ...(policyLostText(said) ? [closesNow && 'This closes the kiosk now.', policyModeText(mode)] : [])].filter(Boolean).join(' ');
     if (said.off) return `${sentence} The automation is off or in a dry run on this PC, so no policy counts here now.`;
     const { day, days, shut } = said, names = (list) => list.map((name) => `"${name}"`).join(', ');
     const on = day || days; // not for a disabled one
