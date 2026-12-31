@@ -136,6 +136,14 @@ test('the drive gives no answer when the automatic archive begins: the wait ends
     assert.deepEqual([zips(HUNG), runs().length], [[], 1], 'the drive answers at last: nothing of the first try goes on');
 });
 
+test('a full disk ends the archive with words that staff understand, and nothing is deleted', async (t) => {
+    await fresh(WELL);
+    t.mock.method(fs.promises, 'rename', async () => { throw Object.assign(new Error('ENOSPC: no space left on device, rename'), { code: 'ENOSPC' }); });
+    await start();
+    await idle();
+    assert.deepEqual([runs()[0].status, runs()[0].error_message, left()], ['failed', 'The archive could not be written: the drive is full (ENOSPC). Make room on it, or choose a folder on another drive.', 2]);
+});
+
 test('a drive that sleeps for 40 seconds gets the archive of the timer', async (t) => {
     await fresh();
     const drive = hang(t, HUNG), pass = clock(t), first = scheduler.tick(hour(4));
