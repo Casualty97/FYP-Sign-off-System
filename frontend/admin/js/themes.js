@@ -2124,7 +2124,7 @@ function themePreviewColours(sectionId) {
     // pages. The line of a page without a colour of its own is that of the overall theme
     const onPage = (option, from) => { const text = themeChosen(from, option); return text && themeContrast(text, themeHex(from['page-background']) || '#F3F6FA') >= 4.5 ? text : null; };
     set('--preview-title', onPage('primary-text', colors), THEME_KIT.text);
-    const overall = themeOverallText('secondary-text', themeHex(colors['page-background'])) && onPage('secondary-text', themeEffectiveColors('global'));
+    const overall = !themeOverallText('secondary-text', themeHex(colors['page-background'])).lost && onPage('secondary-text', themeEffectiveColors('global'));
     set('--preview-sub', onPage('secondary-text', colors) || overall, THEME_KIT.muted);
     set('--preview-header-bg', themePanel(frame, 'admin-header-bg').spots[0], '#FFFFFF');
     set('--preview-header-text', themePanelText(frame, 'primary-header-text').color, '#1E293B');
@@ -2166,11 +2166,12 @@ function themePreviewCaption(name) {
         : `${name}. Changes show here before you save. Fields marked "Not in the preview" do not. Colours that are hard to read can be left out.`;
 }
 
-// <Jun Kai/> the overall text colour that shows in the head of a page, when it can be read on the overall page colour and on the one of
-// this page too; otherwise null
+// <Jun Kai/> the overall text colour that the overall rule gives the head of a page (null: it leaves it out, because it cannot be read on
+// the overall page colour), and lost: it clearly cannot be read on the colour of this page (below 3:1)
 function themeOverallText(option, page) {
-    const colors = (themeSettings.global && themeSettings.global.colors) || {}, text = colors[option];
-    return text && [colors['page-background'], page].every((under) => !under || themeContrast(text, under) >= 4.5) ? text : null;
+    const colors = (themeSettings.global && themeSettings.global.colors) || {}, own = colors[option], under = colors['page-background'];
+    const text = own && (!under || themeContrast(own, under) >= 4.5) ? own : null;
+    return { text, lost: Boolean(text && page && themeContrast(text, page) < 3) };
 }
 
 // Apply theme settings to the actual page using CSS selectors
@@ -2225,7 +2226,7 @@ function applyThemeSettings() {
                 // a page text colour that cannot be read on the page colour (below 4.5:1, like the old default grey
                 // #959595 on white) is left out, so the page keeps its own readable colour
                 if ((optionId === 'primary-text' || optionId === 'secondary-text') && colors['page-background'] && themeContrast(cssValue, colors['page-background']) < 4.5) {
-                    if (section.isGlobal || themeOverallText(optionId, colors['page-background'])) return;
+                    if (section.isGlobal || !themeOverallText(optionId, colors['page-background']).lost) return;
                     cssValue = optionId === 'primary-text' ? 'var(--theme-text-color)' : 'var(--color-dark-gray)'; // nor can the overall one, on the colour of this page
                 }
                 if (optionId === 'page-background') {

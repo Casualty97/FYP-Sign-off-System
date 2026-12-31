@@ -131,13 +131,17 @@ test('the head of every page with colours of its own shows them', async () => {
     }
 });
 
-test('a head colour that cannot be read is left out: the overall one shows when it can be read there, otherwise the usual grey', async () => {
+test('a head colour that cannot be read is left out: the head stays as it is, and is the usual grey only where the overall colour is lost on this page', async () => {
     const tab = await fresh(), line = '#users-page .ui-page-header p';
     tab.run("themeSettings['users-page'].useGlobal = false");
     put(tab, {});
-    assert.equal(tab.rule(line, 'color'), 'var(--color-dark-gray)', 'the look without any colour');
+    assert.equal(tab.rule(line, 'color'), undefined, 'nothing was picked, so nothing is painted');
     put(tab, { 'secondary-text': '#166534' });
     assert.equal(tab.rule(line, 'color'), undefined, 'the rule of the overall colour counts');
+    put(tab, { 'page-background': '#F0FDF4' });
+    put(tab, { 'secondary-text': '#64748B' }); // 4.3 to 1 on the page colour of Users: it showed there before, so it stays
+    assert.ok(ratio(tab, '#64748B', '#F3F6FA') < 4.5);
+    assert.equal(tab.rule(line, 'color'), undefined);
     put(tab, { 'page-background': '#0F172A' });
     assert.equal(tab.colour('secondary-text'), '#D1FAE5'); // reads on the dark overall page, not on the light one of Users
     assert.equal(tab.rule(line, 'color'), 'var(--color-dark-gray)');
