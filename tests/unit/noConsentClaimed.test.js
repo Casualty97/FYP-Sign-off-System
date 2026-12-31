@@ -32,7 +32,7 @@ async function email(retention) {
 }
 
 test('the leaf card says why the name is there without a consent that nobody gave', async () => {
-    const shown = [true, 'Name shown while the record is kept'], hidden = [false, 'Name hidden for privacy'];
+    const shown = [true, 'Name shown on the tree'], hidden = [false, 'Name hidden for privacy'];
     assert.deepEqual(await leafCards(['longterm', 'indefinite', 'temporary', null]), [shown, shown, hidden, hidden]);
 });
 
