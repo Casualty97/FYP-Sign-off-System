@@ -979,10 +979,10 @@ async function emailOfFirst(id) {
         const feedback = await new Promise((resolve, reject) => db.get(RECORD_SQL, [id], (error, row) => (row ? resolve(row) : reject(error || new Error('the record is gone')))));
         const answer = await emailOfRecord(feedback, auth.decryptEmail(feedback.email_encrypted));
         wentOut = answer.success;
-        if (wentOut) db.run('UPDATE feedback SET email_sent = 1, email_sent_at = CURRENT_TIMESTAMP WHERE id = ?', [id], (error) => { if (error) console.error('⚠️ Email flag update failed:', error.message); });
+        if (wentOut) db.run('UPDATE feedback SET email_sent = 1, email_sent_at = CURRENT_TIMESTAMP WHERE id = ?', [id], (error) => { if (error) console.error('⚠️ Email flag update failed:', error.code || error.name); });
         else console.error('❌ Thank-you email failed:', answer.error);
     } catch (error) {
-        console.error('❌ The thank you email of a sign off could not be made from its record:', error.code || error.name);
+        console.error('❌ The thank you of a first try could not be made from its record:', error.code || error.name);
         const trace = traceContext.current();
         traceContext.note(trace, 'email_start');
         traceContext.note(trace, 'email_done', { success: false, refused: true }); // refused: not a fault of the mail server
