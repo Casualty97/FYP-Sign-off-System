@@ -19,6 +19,7 @@ const files = require('./visitorFiles');
 const folderTest = require('./folderTest');
 const writer = require('./visitorWriter');
 const runner = require('./visitorRunner');
+const automaticState = require('./automaticState');
 const leftFiles = require('./leftFiles');
 const { disk, readStream, known } = require('./silentDrive');
 const unusedPhotos = require('./unusedPhotos');
@@ -381,7 +382,7 @@ router.post('/runs', auth.requireAuth, auth.requireAdmin, async (req, res) => {
         // a run waits for its folder as long as it takes, so none is started on a drive that hangs
         const folder = await folderTest.look(settings.folder, true);
         if (folder.problem) throw httpError(400, folder.problem, 'folder');
-        const runId = await runner.startRun({ trigger: 'manual', startedBy: req.session.user.username, criteria, deleteAfter, photosGone, req });
+        const runId = await runner.startRun({ trigger: 'manual', startedBy: req.session.user.username, criteria, deleteAfter, photosGone, req, onFinish: () => automaticState.endFailure() });
         res.status(202).json({ success: true, runId });
     } catch (error) { fail(res, error, 'run'); }
 });

@@ -45,15 +45,26 @@ async function runningNow() {
     return row && (runner.progressFor(row.id) || !await isFree(row.id)) ? row : null;
 }
 
-// An archive that staff started and that deleted everything the failed one should have: old records do not wait any more, and the folder works
+// An archive that staff started and that deleted everything the failed one should have: old records do not wait any more, and the folder works.
+// Its dates alone do not say it: with "Only resolved reports" or chosen records it leaves some behind, so what was due then is counted
 async function doneByHand(settings, { failingSince, lastAutomaticResult }, now) {
     if (!failingSince) return false;
     const failed = new Date((lastAutomaticResult || {}).at || failingSince);
-    const { types, feedbackBefore, lostFoundBefore } = runner.criteriaFromSettings(settings, failed);
+    const criteria = runner.criteriaFromSettings(settings, failed), { types, feedbackBefore, lostFoundBefore } = criteria;
     const folder = settings.folder ? path.resolve(settings.folder) : files.DEFAULT_FOLDER;
-    const rows = await query("SELECT feedback_before, lost_found_before, folder FROM visitor_archives WHERE status = 'done' AND delete_records = 1 AND started_at >= ? AND started_at <= ? ORDER BY id DESC LIMIT 20", [failed, now]);
+    const rows = await query("SELECT feedback_before, lost_found_before, folder FROM visitor_archives WHERE status = 'done' AND delete_records = 1 AND started_at >= ? AND started_at <= ? ORDER BY id DESC LIMIT 20", [failed, new Date(now.getTime() + 1000)]); // MySQL rounds a time up to the next second
     const covers = (value, before) => value && new Date(value).getTime() >= Math.floor(before.getTime() / 1000) * 1000;
-    return rows.some((row) => row.folder === folder && (!types.includes('feedback') || covers(row.feedback_before, feedbackBefore)) && (!types.includes('lostFound') || covers(row.lost_found_before, lostFoundBefore)));
+    const covered = rows.some((row) => row.folder === folder && (!types.includes('feedback') || covers(row.feedback_before, feedbackBefore)) && (!types.includes('lostFound') || covers(row.lost_found_before, lostFoundBefore)));
+    if (!covered) return false;
+    const { counts } = await runner.preview(criteria);
+    return !counts.feedback && !counts.lostFound && !counts.visitors;
+}
+
+// Right after an archive by hand. The end is written down, because other settings later (a shorter keep time, another folder) are no new failure
+async function endFailure(now = new Date()) {
+    try {
+        if (await doneByHand(settingsStore.read(), runner.readAutomationState(), now)) runner.writeAutomationState({ ...runner.readAutomationState(), failingSince: null });
+    } catch (error) { console.debug(`Visitor archive: the end of the failure was not noted (${error.message})`); }
 }
 
 // What the archive page and the tile get as "automatic". folder: what folderTest.savedReport() found, when the page asked for it. note() does
@@ -109,5 +120,5 @@ async function note(mayOpen, { ask = read, ms = NOTE_MS } = {}) {
     };
 }
 
-module.exports = { read, note, doneByHand, looked, wordsOf, LOOKS };
+module.exports = { read, note, doneByHand, endFailure, looked, wordsOf, LOOKS };
 // <Jun Kai end>

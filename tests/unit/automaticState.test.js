@@ -98,6 +98,7 @@ test('an archive by hand that deleted the same records ends the failure, and ano
     visitor();
     assert.equal(await byHand(monday), 'done');
     assert.deepEqual([await is(sgt(21, '11:00')), (await status.read(sgt(21, '11:00'))).failingSince], [WAITS, null]);
+    await status.endFailure(sgt(21, '11:00')); // as the route does when the archive has ended
     // the next one fails again, and that is a new failure
     visitor();
     AWAY(t);
@@ -119,6 +120,41 @@ test('one by hand from before the failure does not end it, and neither does one 
     visitor();
     assert.equal(await byHand(sgt(21, '10:00'), { criteria: all }), 'done');
     assert.deepEqual(await is(sgt(21, '11:00')), WAITS);
+});
+
+test('one by hand that leaves due records behind does not end the failure: only resolved reports, or chosen records', async (t) => {
+    fresh({ lostFound: { ...defaults.lostFound, enabled: true, onlyResolved: false } });
+    const all = { ...runner.criteriaFromSettings(require('../../backend/features/archive/visitorSettings').read(), sgt(21, '10:00')) }, fails = async () => (await is(sgt(21, '11:00')))[0];
+    const report = (id, state) => db.add('lost_found_reports', { id, status: state, created_at: OLD, updated_at: OLD });
+    report(1, 'resolved');
+    report(2, 'open');
+    db.add('users', { id: 2, name: 'Second visitor', created_at: OLD, last_visit: OLD });
+    db.add('feedback', { id: 2, user_id: 2, comment: 'pledge', metadata: '{}', created_at: OLD });
+    AWAY(t);
+    await look(sgt(18, '18:05'));
+    folderTest.prepare.mock.restore();
+    assert.equal(await byHand(sgt(21, '10:00'), { criteria: { ...all, onlyResolved: true } }), 'done');
+    assert.deepEqual([await fails(), db.rows('SELECT id FROM lost_found_reports').length, db.rows('SELECT id FROM feedback').length], ['failed', 1, 0], 'an open report is still due');
+    db.exec('DELETE FROM lost_found_reports');
+    assert.equal(await fails(), WAITS[0], 'now nothing is due any more');
+    visitor();
+    db.add('users', { id: 2, name: 'Second visitor', created_at: OLD, last_visit: OLD });
+    db.add('feedback', { id: 2, user_id: 2, comment: 'pledge', metadata: '{}', created_at: OLD });
+    assert.equal(await byHand(sgt(21, '10:00'), { criteria: { ...all, only: { feedbackIds: [1], lostFoundIds: [] } } }), 'done');
+    assert.equal(await fails(), 'failed', 'one of the two was not chosen');
+});
+
+test('a failure that ended by hand stays ended when the settings change, and at once: MySQL rounds the start of the archive up', async (t) => {
+    fresh();
+    AWAY(t);
+    await look(sgt(18, '18:05'));
+    folderTest.prepare.mock.restore();
+    assert.equal(await byHand(new Date('2026-12-21T02:00:01Z')), 'done');
+    const now = new Date('2026-12-21T02:00:00.600Z'); // the row says :01
+    assert.equal((await is(now))[0], WAITS[0]);
+    await status.endFailure(now);
+    save({ feedback: { ...defaults.feedback, keep: { amount: 1, unit: 'months' } }, folder: path.join(folder, 'elsewhere') });
+    assert.deepEqual([(await is(sgt(22, '10:00')))[0], runner.readAutomationState().failingSince], [WAITS[0], null]);
 });
 
 test('one that fails by hand after a good automatic one says nothing about the automatic one', async (t) => {
