@@ -129,7 +129,7 @@ function onDrive(folder, work, bytes = 0) {
     const limit = LIMITS.quietMs + Number(bytes || 0) / 1000, job = { over: false, folder, alive: () => { if (job.over) throw silent(); quiet = 0; } };
     const silent = () => Object.assign(new Error(`the drive of ${folder} gave no answer for ${minutes(limit)}`), { late: true, rest });
     let quiet = 0, timer;
-    const rest = Promise.resolve().then(() => inJob(job, work)).catch(async (error) => { await allBack(job); throw error; });
+    const rest = Promise.resolve().then(() => inJob(job, work));
     const limited = new Promise((resolve, reject) => {
         const step = () => { timer = setTimeout(() => { quiet += LIMITS.stepMs; if (quiet < limit) return step(); end(job); reject(silent()); }, LIMITS.stepMs); };
         step();

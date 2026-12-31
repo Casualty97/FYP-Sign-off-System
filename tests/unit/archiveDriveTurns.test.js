@@ -225,6 +225,23 @@ test('a call that waits when the limit of its job is over never begins', async (
     assert.deepEqual([fs.existsSync(path.join(DRIVES[0], 'left.zip.partial')), begun], [true, ['other']]);
 });
 
+test('a delete that hangs is waited for, because the drive can still do it. A question is given up after its time', async () => {
+    const { gate } = await fresh(), file = path.join(DRIVES[0], 'left.zip.partial');
+    gate.LIMITS.giveUpMs = 30;
+    drives.dead.add(DRIVES[1]);
+    const asked = await gate.disk.stat(DRIVES[1]).catch((error) => error);
+    assert.deepEqual([asked.late, asked.began, /gave no answer for/.test(asked.message)], [true, true, true]);
+    answerAgain();
+    drives.dead.add(DRIVES[0]);
+    let told = false;
+    const going = gate.disk.rm(file).then(() => { told = true; });
+    await sleep(80);
+    assert.deepEqual([told, fs.existsSync(file)], [false, true]);
+    answerAgain();
+    await going;
+    assert.equal(fs.existsSync(file), false);
+});
+
 test('two folders on the drive of the server: one after the other, and side by side only when the first one is silent', async () => {
     const { gate, files } = await fresh(), begun = [];
     files.driveOf = () => 'C:'; // the server runs from there too, and a folder of it can lead to a dead drive
