@@ -362,7 +362,7 @@ async function runJob(job) {
     try {
         await writeAndCheck(job);
     } catch (error) {
-        const why = error.unread ? `${NOTHING_DONE} ${files.unreadText([error.unread])}` : error.late ? `The archive was ended, because ${error.message}. ${NOTHING_DONE} Look whether the drive is connected and switched on, then archive again.` : `The archive could not be written: ${error.message}`;
+        const why = error.unread ? `${NOTHING_DONE} ${files.unreadText([error.unread])}` : error.late ? `The archive was ended, because ${error.message}. ${NOTHING_DONE} Look whether the drive is connected and switched on, then archive again.` : `The archive could not be written: ${/^E[A-Z]+$/.test(error.code) ? folderTest.whyNot(job.folder, error) : error.message}`;
         return finishRun(job, 'failed', why, { file_state: job.cleared ? 'none' : leftFiles.LEFT });
     }
     if (!job.deleteAfter) return finishRun(job, 'saved', withoutPhotos(unread || lost));
@@ -583,6 +583,7 @@ function ended(job, status, error, audit = true) {
     const c = job.selection.counts;
     if (status === 'failed' || status === 'interrupted') console.log(`Visitor archive ${job.runId} ${status}: ${error}`);
     else console.log(`Visitor archive ${job.runId} ${status === 'done' ? 'done, records deleted' : 'saved, records kept'}: ${job.fileName} (${formatSize(job.fileSize || 0)}), ${c.feedback} feedback, ${c.lostFound} lost & found${error ? `. ${error}` : ''}`);
+    if (job.trigger === 'manual' && status === 'done') require('./automaticState').endFailure(); // it catches its own errors
     if (job.onFinish) {
         try { job.onFinish({ runId: job.runId, status, error }); } catch (callbackError) { console.debug(`Visitor archive ${job.runId}: ${callbackError.message}`); }
     }

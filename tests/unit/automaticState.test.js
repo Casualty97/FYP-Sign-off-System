@@ -27,6 +27,9 @@ const defaults = require('../../backend/config/defaults/visitor-archive-settings
 const runner = require('../../backend/features/archive/visitorRunner'), scheduler = require('../../backend/features/archive/visitorScheduler');
 const status = require('../../backend/features/archive/automaticState'), folderTest = require('../../backend/features/archive/folderTest');
 const clockCheck = require('../../backend/core/clockCheck');
+// the archives by hand end today and their rows say another day, so the tests ask for the end of a failure themselves
+const { endFailure } = status;
+status.endFailure = async () => {};
 test.after(() => db.end());
 
 const SETTINGS = paths.dataFile('visitor-archive-settings.json'), STATE = paths.dataFile('visitor-archive-state.json');
@@ -99,7 +102,7 @@ test('an archive by hand that deleted the same records ends the failure, and ano
     visitor();
     assert.equal(await byHand(monday), 'done');
     assert.deepEqual([await is(sgt(21, '11:00')), (await status.read(sgt(21, '11:00'))).failingSince], [WAITS, null]);
-    await status.endFailure(sgt(21, '11:00')); // as the route does when the archive has ended
+    await endFailure(sgt(21, '11:00'));
     // the next one fails again, and that is a new failure
     visitor();
     AWAY(t);
@@ -153,7 +156,7 @@ test('a failure that ended by hand stays ended when the settings change, and at 
     assert.equal(await byHand(new Date('2026-12-21T02:00:01Z')), 'done');
     const now = new Date('2026-12-21T02:00:00.600Z'); // the row says :01
     assert.equal((await is(now))[0], WAITS[0]);
-    await status.endFailure(now);
+    await endFailure(now);
     save({ feedback: { ...defaults.feedback, keep: { amount: 1, unit: 'months' } }, folder: path.join(folder, 'elsewhere') });
     assert.deepEqual([(await is(sgt(22, '10:00')))[0], runner.readAutomationState().failingSince], [WAITS[0], null]);
 });

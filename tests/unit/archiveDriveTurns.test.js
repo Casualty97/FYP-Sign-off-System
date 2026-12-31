@@ -225,6 +225,21 @@ test('a call that waits when the limit of its job is over never begins', async (
     assert.deepEqual([fs.existsSync(path.join(DRIVES[0], 'left.zip.partial')), begun], [true, ['other']]);
 });
 
+test('two folders on the drive of the server: one after the other, and side by side only when the first one is silent', async () => {
+    const { gate, files } = await fresh(), begun = [];
+    files.driveOf = () => 'C:'; // the server runs from there too, and a folder of it can lead to a dead drive
+    let answer;
+    const first = gate.turn(at('one', 'a'), () => new Promise((resolve) => { answer = resolve; }));
+    const second = gate.turn(at('two', 'b'), () => { begun.push('second'); });
+    await new Promise(setImmediate);
+    assert.deepEqual([gate.callsOut(), begun], [1, []]);
+    await second;
+    await until(() => gate.callsOut() === 1); // the first one is still out
+    assert.deepEqual(begun, ['second']);
+    answer();
+    await first;
+});
+
 test('an archive that is downloaded is the file, in pieces that take their turn', async () => {
     const kiosk = await fresh(), express = require('express');
     const app = express().use((req, res, next) => { req.session = { user: { id: 1, username: 'ben', role: 'system_admin' } }; req.sessionID = 'one'; next(); }).use(kiosk.router);

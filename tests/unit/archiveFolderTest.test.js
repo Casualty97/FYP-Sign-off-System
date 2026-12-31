@@ -1448,10 +1448,12 @@ test('when an archive by hand has ended, the server looks whether it ended the f
     await fresh();
     visitor();
     const ended = t.mock.method(archive('automaticState'), 'endFailure', async () => {});
-    const { status, body } = await send('POST', '/runs', { types: ['feedback'], feedbackBefore: '2021-01-01', deleteAfter: false, password: 'made up' });
-    assert.equal(status, 202, body.error);
-    await idle();
-    assert.equal(ended.mock.callCount(), 1);
+    for (const [deleteAfter, calls] of [[false, 0], [true, 1]]) {
+        const { status, body } = await send('POST', '/runs', { types: ['feedback'], feedbackBefore: '2021-01-01', deleteAfter, password: 'made up', leaves: settings.read().leaves });
+        assert.equal(status, 202, body.error);
+        await idle();
+        assert.equal(ended.mock.callCount(), calls);
+    }
 });
 
 test('a folder with such a name that was saved before the rule stops neither the other settings nor an archive', async (t) => {
