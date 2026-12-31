@@ -126,6 +126,11 @@ test('whatever has a ground of its own in a card head or in a row keeps its own 
         return !keeps.some((keep) => keep === name || keep.replace(/:not\([^)]*\)/, '') === `.${classes[0]}`) && !(classes[0] === 'ui-btn-secondary' || classes[0] === 'hw-seg-btn' || classes[0].startsWith('ui-info'));
     });
     assert.deepEqual(open, []);
+    // also where only the lighter titles change, beside a dark Card Body Text
+    const grey = await fresh();
+    put(grey, { 'card-secondary-text': '#111111', 'card-header-background': '#A3A3A3' });
+    assert.deepEqual([grey.rule(HEAD, '--color-dark-gray'), grey.rule(HEAD, '--theme-card-text')], [undefined, '#1E293B']);
+    assert.match(grey.run('themePartCss(themeSettings.global.colors, "")'), /:is\(\.ui-btn[^{]*\{[^}]*--theme-card-text: #475569;/);
     // the closed modes stand on a thin veil over the head
     for (const value of swatches(tab, 'card-header-background')) {
         put(tab, { 'card-header-background': value });
@@ -187,6 +192,7 @@ test('a text that the row replaces has its line, the default one too, and a row 
         const shown = tab.rule(part, 'color') || '#1E293B', replaced = shown !== word;
         assert.equal(hint(tab, text).startsWith('This cannot be read on the '), replaced, `${word} on ${value}`);
         assert.equal(replaced, ratio(tab, word, value) < 4.5);
+        if (replaced) assert.ok(hint(tab, text).includes(`(${(Math.floor(ratio(tab, word, value) * 10) / 10).toFixed(1)} to 1,`), hint(tab, text));
         assert.equal(hint(tab, text, 'theme-settings-page'), '');
     }
 });
@@ -263,6 +269,7 @@ test('a page with colours of its own keeps the head of the overall theme until s
     tab.show('theme-preview', { style: { setProperty(name, value) { seen[name] = value; } } });
     const sample = () => { tab.run("updatePreview('users-page')"); return [seen['--preview-title'], seen['--preview-sub']]; };
     put(tab, { ...tab.run('THEME_STARTERS[0].colors') }); // Emerald
+    assert.deepEqual([head('h2'), head('p')], [undefined, undefined], 'a page that follows the overall theme has no rule of its own');
     tab.run("themeSettings['users-page'].useGlobal = false; applyThemeSettings()");
     assert.deepEqual([head('h2'), head('p'), tab.rule('.page-header h2', 'color')], [undefined, undefined, '#064E3B']);
     assert.deepEqual(sample(), ['#064E3B', '#3F6B5A']);
@@ -314,6 +321,13 @@ test('a set from before with one colour picked looks as if that colour was picke
         assert.ok(css(today).length > 40 || value === '#F0FDF4' || lines(today).length > 10, 'the pick of today shows');
         assert.deepEqual([css(old), lines(old)], [css(today), lines(today)], `${picked} ${value}, header ${head}`);
     }
+});
+
+test('each old default that no field offers shows by itself that a set is from before; without one Gray and Forest are picks', async () => {
+    const tab = await fresh(), adopt = (colours) => tab.run(`(() => { const set = ${JSON.stringify({ 'card-header-background': '#052E1B', 'card-item-hover-bg': '#EFF6FF', 'card-item-hover-text': '#64748B', 'card-item-active-bg': '#EFF6FF', 'card-item-active-text': '#166534', ...colours })}; themeAdoptParts(set); return [set['card-header-background'], set['card-item-hover-text']].join(' ').toUpperCase(); })()`);
+    assert.equal(adopt({}), '#052E1B #64748B');
+    for (const sign of [{ 'card-item-hover-bg': '#f1f5f9' }, { 'card-item-active-bg': '#ede9fe' }, { 'card-item-active-text': '#7c3aed' }, { 'card-item-active-text': '#0a1e81' }]) assert.equal(adopt(sign), '#FFFFFFFF #1E293B', JSON.stringify(sign));
+    assert.equal(adopt({ 'card-header-background': '#F8FAFC' }), '#FFFFFFFF #1E293B');
 });
 
 test('a colour that is picked now stays after the next sign in, also one that was an old default', async () => {
