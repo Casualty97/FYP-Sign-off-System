@@ -1722,7 +1722,7 @@ function themePartColors(sectionId) {
 }
 
 // Buttons, fields and tags stand on a light ground of their own, so they keep the usual words
-const THEME_PART_KEEPS = '.ui-btn:not(.ui-btn-icon), .ui-info, .hw-segment, .ui-input, .ui-select, .ui-thumb, .ui-code';
+const THEME_PART_KEEPS = '.ui-btn:not(.ui-btn-icon), .ui-btn-icon:hover:not(:disabled), .ui-info, .hw-segment, .ui-input, .ui-select, .ui-thumb, .ui-code';
 function themePartCss(colors, scope) {
     let css = '';
     for (const option of ['card-header-background', 'card-item-hover-bg', 'card-item-active-bg']) {
@@ -1735,6 +1735,8 @@ function themePartCss(colors, scope) {
         if (look.sub) lines.push(`--color-dark-gray: ${look.sub}`, `--color-muted: ${look.sub}`);
         if (look.link) lines.push(`--l3-link: ${look.link}`, `--l3-focus: ${look.link}`);
         set(parts.join(', '), lines);
+        // the keyboard ring of a button stands on the part, not on the button
+        if (look.link) set(`:is(${parts.join(', ')}) :is(.ui-btn, .ui-check input):focus-visible`, [`outline-color: ${look.link} !important`]);
         // the card is rounded, and so is the strip at its top
         if (option === 'card-header-background') set(parts.map((part) => part + ':first-child').join(', '), ['border-radius: 17px 17px 0 0']);
         const inside = (what) => `:is(${parts.join(', ')}) :is(${what})`;

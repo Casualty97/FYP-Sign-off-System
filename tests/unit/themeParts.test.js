@@ -73,11 +73,33 @@ test('on a dark part the pills get a light ground, and buttons and fields keep t
     put(tab, { 'card-header-background': '#0F172A' });
     assert.match(sheet(), /:is\(\.ui-pill\) \{ background-image: linear-gradient\(rgb\(255 255 255 \/ 0\.93\) 0 0\); \}/);
     assert.match(sheet(), /:is\(\.is-error, \.users-no-email\) \{ color: inherit; \}/);
-    assert.match(sheet(), /:is\(\.ui-btn:not\(\.ui-btn-icon\), \.ui-info, [^)]*\) \{ --theme-text-color: #1E293B; --color-dark-gray: #475569; --color-muted: #5C6A80; \}/);
+    assert.match(sheet(), /:is\(\.ui-btn:not\(\.ui-btn-icon\), [^{]*\) \{ --theme-text-color: #1E293B; --color-dark-gray: #475569; --color-muted: #5C6A80; \}/);
     assert.equal(tab.rule(`${HEAD}:first-child`, 'border-radius'), '17px 17px 0 0');
     put(tab, { 'card-header-background': '#F0FDF4' });
     assert.doesNotMatch(sheet(), /ui-pill|ui-btn/);
     assert.equal(tab.rule(HEAD, '--theme-text-color'), undefined, 'the usual words stay where they can be read');
+});
+
+test('an icon button can be seen in every colour that a part offers: at rest, under the mouse, pressed and with the keyboard on it', async () => {
+    const css = fs.readFileSync(path.join(ADMIN, 'admin.css'), 'utf8'), rule = (name) => css.split('\n').find((line) => line.startsWith(name + ' {'));
+    // what the button is made of: at rest it stands on the part, under the mouse it gets a light ground
+    assert.match(rule('.ui-btn-icon'), /color: var\(--color-dark-gray\); background: transparent;/);
+    assert.match(rule('.ui-btn-icon:hover:not(:disabled)'), /background: var\(--theme-bg-color\); color: var\(--theme-text-color\);/);
+    assert.doesNotMatch(css, /ui-btn(-icon)?:active/, 'pressed looks as under the mouse');
+    const light = css.match(/--theme-bg-color: (#[0-9a-f]{6});/)[1], tab = await fresh();
+    let tried = 0;
+    for (const [option, part] of [['card-header-background', HEAD], ['card-item-hover-bg', HOVER], ['card-item-active-bg', OPEN]]) for (const value of swatches(tab, option)) {
+        put(tab, { ...Object.fromEntries(Object.entries(NOW).map(([key, usual]) => [key, usual.slice(0, 7)])), [option]: value });
+        const sheet = tab.run('themePartCss(themeSettings.global.colors, "")').split('\n'), rest = tab.rule(part, '--color-dark-gray') || '#64748B';
+        assert.ok(ratio(tab, rest, value) >= 3, `at rest on ${value}`);
+        const words = tab.rule(part, '--theme-text-color'), kept = sheet.find((line) => line.includes(':is(.ui-btn:not(.ui-btn-icon), .ui-btn-icon:hover:not(:disabled), '));
+        const pointed = kept ? kept.match(/--theme-text-color: (#[0-9A-F]{6});/)[1] : words || '#1E293B';
+        assert.ok(ratio(tab, pointed, light) >= 3, `under the mouse on ${value}`);
+        const ring = (sheet.find((line) => line.includes(':is(.ui-btn, .ui-check input):focus-visible')) || 'outline-color: #2563EB !important').match(/outline-color: (#[0-9A-F]{6}) !important/)[1];
+        assert.ok(ratio(tab, ring, value) >= 3, `the ring on ${value}`);
+        tried += 1;
+    }
+    assert.ok(tried >= 26);
 });
 
 test('a picked row text is used where it can be read; where it cannot, the row shows another colour and the field says so', async () => {
