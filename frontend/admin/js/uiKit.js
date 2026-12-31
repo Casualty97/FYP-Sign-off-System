@@ -336,6 +336,7 @@ document.addEventListener('keydown', (event) => {
 //   // "wrong password, try again" in the same dialog: check returns an error text to stay open, or nothing to close
 //   const ok = await uiPrompt({ title: 'Confirm it is you', label: 'Your password', type: 'password',
 //       check: async (value) => (await passwordIsRight(value)) ? null : 'That password is not right. Try again.' });
+//   // check may also return { ask, confirmText }: nothing was wrong, but the dialog asks once more, with this text on its button
 //   await uiAlert({ title: 'Could not save', message: 'The server did not answer.' }); // only when it must be read; else showNotification
 // Texts are set as plain text (line breaks kept), never as HTML.
 // still: for a question about something that is open on the page, for example one sign off (uiAskAbout above)
@@ -383,6 +384,7 @@ function uiDialog(options, input) {
             else { dialog.classList.add('is-closing'); setTimeout(close, 150); }
         };
         let busy = false;
+        let askedAgain = 0; // when check asked once more: a double click does not answer that question unread
         if (still) uiAskAbout(dialog, still, () => {
             if (busy) return;
             if (!done) [done, answer] = [true, cancelled];
@@ -398,7 +400,7 @@ function uiDialog(options, input) {
         };
         dialog.querySelector('form').addEventListener('submit', async (event) => {
             event.preventDefault();
-            if (busy || done || (wait && performance.now() - shown < wait)) return; // no second run while it checks or while it closes
+            if (busy || done || (wait && performance.now() - shown < wait) || (askedAgain && performance.now() - askedAgain < 500)) return; // no second run while it checks or while it closes
             if (!field) return finish(cancel ? true : undefined);
             const value = field.value;
             if (input.required !== false && !value.trim()) {
@@ -424,7 +426,13 @@ function uiDialog(options, input) {
                 if (cancelButton) cancelButton.disabled = false;
                 okButton.textContent = label;
                 if (done) return;
-                if (problem) { showError(String(problem)); return; }
+                if (problem) showError(String(problem.ask || problem));
+                if (problem && problem.ask) {
+                    field.removeAttribute('aria-invalid');
+                    okButton.textContent = problem.confirmText;
+                    askedAgain = performance.now();
+                }
+                if (problem) return;
             }
             finish(value);
         });

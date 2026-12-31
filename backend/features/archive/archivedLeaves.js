@@ -81,7 +81,7 @@ async function vipLeafIds(where, params = []) {
 // "1 VIP leaf was kept: ..." for the answers of the delete routes; '' when none was kept
 function vipKeptText(count) {
     if (!count) return '';
-    return `${count} VIP ${count === 1 ? 'leaf was' : 'leaves were'} kept: a VIP leaf stays on the tree. To delete one, take the name off the VIP list first.`;
+    return `${count} VIP ${count === 1 ? 'leaf was' : 'leaves were'} kept: a VIP leaf stays on the tree. To delete one, use the bin in its row, or take the name off the VIP list first.`;
 }
 
 // Initials only when the admin chose them and the tree was showing the name: archiving never shows more than before
